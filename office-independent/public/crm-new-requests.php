@@ -363,12 +363,12 @@ if (isset($item)) {
     }
 } else {
     echo '<h1>Aanvragen · Leads</h1><p>Alleen actieve, nog niet omgezette leads. Bestaande klanten horen bij Deals.</p><p><a href="'.$h($base).'/crm/aanvragen/nieuw">+ Nieuwe lead</a></p><div class="leads-dashboard">';
-    $stages = ['new'=>'Nieuw','contacted'=>'Contact gelegd','qualified'=>'Gekwalificeerd','accepted'=>'Geaccepteerd'];
+    $stages = ['new'=>'Nieuw','contacted'=>'In behandeling','onhold'=>'Onhold','qualified'=>'Gekwalificeerd','rejected'=>'Afgewezen','junk'=>'Junk','accepted'=>'Geaccepteerd (historisch)'];
     foreach (array_keys($counts) as $stageCode) {
         if (!isset($stages[$stageCode])) $stages[$stageCode] = ucfirst(str_replace('_',' ',(string)$stageCode));
     }
     echo '<section aria-label="Leads trechter"><h2>Leadtrechter</h2><p>Fasen van breed naar smal; klik op een segment om leads in die fase te tonen.</p><div class="lead-funnel">';
-    $funnelStages = array_slice($stages, 0, 4, true);
+    $funnelStages = array_intersect_key($stages, array_flip(['new','contacted','qualified']));
     $funnelWidths = [100, 86, 72, 58, 44];
     $previousCount = null;
     $stageIndex = 0;
@@ -436,7 +436,7 @@ if (isset($item)) {
             echo '<section data-stage="'.$h($stageCode).'"><h3>'.$h($stageLabel).' · '.count(array_filter($items,static fn(array $row): bool => $row['stage'] === $stageCode)).'</h3>';
             foreach ($items as $row) {
                 if ($row['stage'] !== $stageCode) continue;
-                echo '<article class="lead-kanban-card" draggable="true" data-lead-id="'.(int)$row['id'].'" data-stage="'.$h($row['stage']).'"><a href="'.$h($base).'/crm/aanvragen/detail?id='.(int)$row['id'].'"><strong>'.$h($row['title']).'</strong></a><p>'.$h($row['relation_name']).'</p><small>'.$h($row['source_name']).' · '.($row['owner_operator_id'] ? $h($row['owner_operator_id']) : 'Niet toegewezen').'</small><div class="lead-move-actions"><label>Verplaats naar <select class="lead-move-select" aria-label="Verplaats lead naar fase">'; foreach (['new'=>'Nieuw','contacted'=>'Contact gelegd','qualified'=>'Gekwalificeerd','accepted'=>'Geaccepteerd'] as $moveCode=>$moveLabel) { if (in_array($moveCode, ['new'=>['contacted'],'contacted'=>['new','qualified'],'qualified'=>['contacted','accepted'],'accepted'=>['qualified']][$stageCode] ?? [], true)) echo '<option value="'.$h($moveCode).'">'.$h($moveLabel).'</option>'; } echo '</select></label><button type="button" class="lead-move-button">Verplaatsen</button></div></article>';
+                echo '<article class="lead-kanban-card" draggable="true" data-lead-id="'.(int)$row['id'].'" data-stage="'.$h($row['stage']).'"><a href="'.$h($base).'/crm/aanvragen/detail?id='.(int)$row['id'].'"><strong>'.$h($row['title']).'</strong></a><p>'.$h($row['relation_name']).'</p><small>'.$h($row['source_name']).' · '.($row['owner_operator_id'] ? $h($row['owner_operator_id']) : 'Niet toegewezen').'</small><div class="lead-move-actions"><label>Verplaats naar <select class="lead-move-select" aria-label="Verplaats lead naar fase">'; foreach (['new'=>'Nieuw','contacted'=>'In behandeling','onhold'=>'Onhold','qualified'=>'Gekwalificeerd','rejected'=>'Afgewezen','junk'=>'Junk','accepted'=>'Geaccepteerd (historisch)'] as $moveCode=>$moveLabel) { if (in_array($moveCode, ['new'=>['contacted','onhold','rejected','junk'],'contacted'=>['new','qualified','onhold','rejected','junk'],'onhold'=>['new','contacted','qualified','rejected','junk'],'qualified'=>['contacted','onhold','rejected','junk'],'rejected'=>['contacted'],'junk'=>['new'],'accepted'=>['qualified']][$stageCode] ?? [], true)) echo '<option value="'.$h($moveCode).'">'.$h($moveLabel).'</option>'; } echo '</select></label><button type="button" class="lead-move-button">Verplaatsen</button></div></article>';
             }
             echo '</section>';
         }
