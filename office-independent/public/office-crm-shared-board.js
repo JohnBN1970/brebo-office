@@ -2,7 +2,7 @@
 'use strict';
 const configs={
  lead:{root:'lead-board',card:'[data-lead-id]',zone:'section[data-stage]',id:'leadId',endpoint:'/office-test/crm/aanvragen/fase',next:{new:['contacted','onhold','rejected','junk'],contacted:['new','qualified','onhold','rejected','junk'],onhold:['new','contacted','qualified','rejected','junk'],qualified:['contacted','onhold','rejected','junk'],rejected:['contacted'],junk:['new'],accepted:['qualified']}},
- deal:{root:'crm-kanban-drag',card:'[data-crm-id]',zone:'[data-crm-stage]:not([data-crm-id])',id:'dealId',endpoint:'/office-test/crm/verkoopkansen/fase',next:{lead:['prospect','lost'],prospect:['opportunity','lost'],opportunity:['proposal','lost'],proposal:['negotiation','won','lost'],negotiation:['proposal','won','lost'],won:[],lost:['prospect']}}
+ deal:{root:'crm-kanban-drag',card:'[data-crm-id]',zone:'[data-crm-stage]:not([data-crm-id])',id:'dealId',endpoint:'/office-test/crm/verkoopkansen/fase',next:{lead:['prospect','lost'],prospect:['opportunity','proposal','onhold','lost'],opportunity:['proposal','onhold','lost'],proposal:['opportunity','negotiation','onhold','won','lost'],negotiation:['opportunity','proposal','onhold','won','lost'],onhold:['prospect','opportunity','proposal','negotiation','lost'],won:[],lost:[]}}
 };
 Object.entries(configs).forEach(([type,cfg])=>{
  const root=document.getElementById(cfg.root);if(!root)return;
