@@ -29,7 +29,7 @@ if (session_status()!==PHP_SESSION_ACTIVE) {
 if (!isset($_SESSION['crm_create_csrf'])) $_SESSION['crm_create_csrf']=bin2hex(random_bytes(32));
 $errors=[];
 $values=['relation_kind'=>'company','display_name'=>'','legal_name'=>'','chamber_of_commerce'=>'','vat_number'=>'','email'=>'','phone'=>'','street'=>'','postal_code'=>'','city'=>'','country_code'=>'NL','given_name'=>'','family_name'=>'','contact_email'=>'','contact_phone'=>'','job_title'=>''];
-$roles=['customer','prospect','supplier'];
+$roles=['supplier'];
 $selected=[];
 if ($method==='POST') {
     if (!hash_equals((string)$_SESSION['crm_create_csrf'],(string)($_POST['csrf']??''))) { http_response_code(403); exit('Ongeldige formulierbeveiliging.'); }
@@ -85,7 +85,7 @@ foreach (['company'=>'Bedrijf / organisatie','person'=>'Persoon'] as $key=>$labe
 echo '</select></label>';
 foreach ($fields as $key=>$label) echo '<label>'.$label.'<input name="'.$key.'" maxlength="'.($key==='country_code'?2:255).'" value="'.$h($values[$key]).'"'.($key==='display_name'?' required':'').'></label>';
 echo '</div><h2>Rollen</h2>';
-foreach (['customer'=>'Klant','prospect'=>'Prospect','supplier'=>'Leverancier'] as $key=>$label) echo '<label><input type="checkbox" name="roles[]" value="'.$key.'"'.(in_array($key,$selected,true)?' checked':'').'> '.$label.'</label>';
+foreach (['supplier'=>'Leverancier'] as $key=>$label) echo '<label><input type="checkbox" name="roles[]" value="'.$key.'"'.(in_array($key,$selected,true)?' checked':'').'> '.$label.'</label>';
 echo '<h2>Primaire contactpersoon (optioneel)</h2><div class="grid">';
 foreach (['given_name'=>'Voornaam','family_name'=>'Achternaam','contact_email'=>'E-mail contactpersoon','contact_phone'=>'Telefoon contactpersoon','job_title'=>'Functie'] as $key=>$label) echo '<label>'.$label.'<input name="'.$key.'" value="'.$h($values[$key]).'"></label>';
 echo '</div><button type="submit">Relatie opslaan</button></form></section></main></body></html>';
