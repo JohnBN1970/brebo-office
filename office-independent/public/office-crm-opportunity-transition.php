@@ -56,6 +56,24 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='save_contract_basis') {
+        if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
+        $basis=$_POST['contract_basis']??null;
+        $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT);
+        if (!is_string($basis)||!in_array($basis,['fixed','time_materials','mixed'],true)||!$revision||$revision<1) {http_response_code(400);exit('Ongeldige soort Deal.');}
+        try {
+            $db->beginTransaction();
+            $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+            $q->execute([$operator->operatorId]);
+            if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
+            $q=$db->prepare("UPDATE office_crm_opportunities SET contract_basis=?,revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
+            $q->execute([$basis,$id,$revision]);
+            if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
+            $db->commit();
+            $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
+        } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();http_response_code(409);exit('Soort Deal niet opgeslagen. Ververs de pagina.');}
+    }
     if ($action==='save_deal_details') {
         if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true)) { http_response_code(403); exit('Deal wijzigen niet toegestaan.'); }
         $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT);
@@ -232,7 +250,18 @@ try {
         echo '<p><a href="/office-test/crm/relaties">Naar relatiebeheer</a></p>';
     }
 } catch (Throwable $e) { echo '<p>Relatiegegevens tijdelijk niet beschikbaar.</p>'; }
-echo '</div><div class="panel"><h2>Commercieel</h2><dl class="commercial-fields"><dt>Verwachte opdrachtwaarde</dt><dd>'.($item['expected_value']===null?'Niet ingevuld':$h($item['currency']).' '.number_format((float)$item['expected_value'],2,',','.')).'</dd><dt>Verwachte opdrachtdatum</dt><dd>'.$h($item['expected_close_date']?:'Niet ingevuld').'</dd><dt>Volgende actie</dt><dd>'.$h($item['next_action']?:'Niet ingevuld').'</dd><dt>Actiedatum</dt><dd>'.$h($item['next_action_at']?:'Niet ingevuld').'</dd></dl></div><aside class="panel"><h2>Werkstroom</h2><p>Huidige fase: '.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</p><p><a href="'.$h($dealUrl.'&tab=gebouwen').'">Gebouwen beheren</a></p></aside></div>';
+echo '</div><div class="panel"><h2>Commercieel</h2>';
+if (getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')==='enabled') {
+    $q=$db->prepare('SELECT contract_basis FROM office_crm_opportunities WHERE id=?');
+    $q->execute([$id]);$basis=$q->fetchColumn();
+    $labels=['fixed'=>'Aangenomen werk','time_materials'=>'Regiewerk','mixed'=>'Gemengd'];
+    if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
+        echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Soort Deal<select name="contract_basis" required><option value="">Selecteer soort Deal</option>';
+        foreach ($labels as $key=>$label) echo '<option value="'.$h($key).'"'.($basis===$key?' selected':'').'>'.$h($label).'</option>';
+        echo '</select></label><button name="action" value="save_contract_basis">Soort Deal opslaan</button></form>';
+    } else echo '<p>Soort Deal: '.$h($labels[$basis]??'Niet vastgesteld').'</p>';
+} else echo '<p>Soort Deal: nog niet geactiveerd.</p>';
+echo '<dl class="commercial-fields"><dt>Verwachte opdrachtwaarde</dt><dd>'.($item['expected_value']===null?'Niet ingevuld':$h($item['currency']).' '.number_format((float)$item['expected_value'],2,',','.')).'</dd><dt>Verwachte opdrachtdatum</dt><dd>'.$h($item['expected_close_date']?:'Niet ingevuld').'</dd><dt>Volgende actie</dt><dd>'.$h($item['next_action']?:'Niet ingevuld').'</dd><dt>Actiedatum</dt><dd>'.$h($item['next_action_at']?:'Niet ingevuld').'</dd></dl></div><aside class="panel"><h2>Werkstroom</h2><p>Huidige fase: '.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</p><p><a href="'.$h($dealUrl.'&tab=gebouwen').'">Gebouwen beheren</a></p></aside></div>';
 }
 if ($tab==='gebouwen' && $buildingReady) {
     echo '<h2>Gekoppelde gebouwen</h2>';
