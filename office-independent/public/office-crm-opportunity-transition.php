@@ -103,6 +103,7 @@ if ($method==='POST') {
             $p=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $p->execute([$operator->operatorId]);
             if (!$p->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
+            try {
             $bid=(new \Brebo\Office\Buildings\OfficeBuildingCreateService($db))->create($_POST['new_building'],static fn():bool=>true);
             $grant=$db->prepare('INSERT INTO office_building_register_grants (building_id,operator_id) VALUES (?,?)');
             $grant->execute([$bid,$operator->operatorId]);
@@ -113,14 +114,34 @@ if ($method==='POST') {
                     $auditRow=$snapshot->fetch(PDO::FETCH_ASSOC);
                     if (!$auditRow) throw new DomainException('building_snapshot_unavailable');
                     (new \Brebo\Office\Buildings\OfficeBuildingAudit($db))->record((int)$bid,(int)$operator->operatorId,'created','register',null,null,$auditRow);
+            } catch (DomainException $duplicate) {
+                if ($duplicate->getMessage()!=='building_address_candidate_exists') throw $duplicate;
+                $input=$_POST['new_building'];
+                if (!empty($input['bag_id'])) {
+                    require_once dirname(__DIR__).'/src/Buildings/OfficePdokAddressLookup.php';
+                    $input=array_replace($input,(new \Brebo\Office\Buildings\OfficePdokAddressLookup())->verify($input['bag_id']));
+                }
+                $q=$db->prepare("SELECT b.id FROM office_buildings b WHERE UPPER(REPLACE(b.postal_code,' ',''))=? AND LOWER(TRIM(b.street_address))=LOWER(?) FOR UPDATE");
+                $q->execute([strtoupper(str_replace(' ','',trim($input['postal_code']))),trim($input['street_address'])]);
+                $matches=$q->fetchAll(PDO::FETCH_COLUMN);
+                if (count($matches)!==1) throw new DomainException('building_address_ambiguous');
+                $bid=(int)$matches[0];
+                $q=$db->prepare("SELECT b.id FROM office_buildings b WHERE b.id=? AND b.active=1 AND (EXISTS (SELECT 1 FROM office_building_register_grants g WHERE g.building_id=b.id AND g.operator_id=?) OR EXISTS (SELECT 1 FROM office_project_buildings pb JOIN office_project_memberships m ON m.project_id=pb.project_id WHERE pb.building_id=b.id AND m.operator_id=? AND m.permission IN ('read','manage'))) FOR UPDATE");
+                $q->execute([$bid,$operator->operatorId,$operator->operatorId]);
+                if (!$q->fetchColumn()) throw new DomainException('building_address_access_required');
+            }
             $linkService->replaceBuildings($id,array_merge($linked,[(int)$bid]),$revision,(int)$operator->operatorId);
             $db->commit();
         } catch (Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
-            http_response_code(409);exit('Gebouwregistratie en koppeling niet opgeslagen. Controleer het adres en ververs de deal.');
+            http_response_code(409);exit(match($e->getMessage()) {
+                'building_address_ambiguous'=>'Adres niet uniek. Selecteer het juiste gebouw uit het register.',
+                'building_address_access_required'=>'Adres kan niet worden gekoppeld met de huidige toegangsrechten.',
+                default=>'Gebouwregistratie en koppeling niet opgeslagen. Controleer het adres en ververs de deal.'
+            });
         }
         $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
-        header('Location: /office-test/crm/verkoopkansen',true,303);exit;
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=gebouwen',true,303);exit;
     }
     if ($action==='replace_buildings') {
         if (!$buildingReady || $missing!==[]) {http_response_code(403);exit;}
