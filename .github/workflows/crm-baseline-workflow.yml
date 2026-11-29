@@ -16,3 +16,4 @@ jobs:
       - run: php office-independent/tests/OfficeCrmBaselineDealHistoryTest.php
       - run: php office-independent/tests/OfficeCrmBaselineClassificationTest.php
       - run: php office-independent/tests/OfficeCrmRelationTypesTest.php
+      - run: php office-independent/tests/OfficeCrmStageHistoryViewTest.php
