@@ -56,6 +56,27 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='save_deal_categories') {
+        if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
+        $catalog=['montage'=>'Montage','kozijnen'=>'Kozijnen','glas'=>'Glas','inspectie'=>'Inspectie','advies'=>'Advies','onderhoud'=>'Onderhoud','mjop'=>'MJOP','projectmanagement'=>'Projectmanagement'];
+        $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT);
+        $categories=$_POST['categories']??[];
+        if (!$revision || $revision<1 || !is_array($categories) || count($categories)>count($catalog)) {http_response_code(400);exit;}
+        foreach ($categories as $category) if (!is_string($category)||!isset($catalog[$category])) {http_response_code(400);exit;}
+        $categories=array_unique($categories);
+        try {
+            $db->beginTransaction();
+            $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+            $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
+            $q=$db->prepare("UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
+            $q->execute([$id,$revision]);if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
+            $q=$db->prepare('DELETE FROM office_crm_deal_categories WHERE opportunity_id=?');$q->execute([$id]);
+            $q=$db->prepare('INSERT INTO office_crm_deal_categories (opportunity_id,category_code,assigned_by) VALUES (?,?,?)');
+            foreach ($categories as $category) $q->execute([$id,$category,$operator->operatorId]);
+            $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
+        } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();$_SESSION['deal_category_error']=$id;header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;}
+    }
     if ($action==='save_deal_team') {
         if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_TEAM_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
         $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT);
@@ -293,6 +314,27 @@ if (getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')==='enabled') {
     } else echo '<p>Soort Deal: '.$h($labels[$basis]??'Niet vastgesteld').'</p>';
 } else echo '<p>Soort Deal: nog niet geactiveerd.</p>';
 echo '<dl class="commercial-fields"><dt>Verwachte opdrachtwaarde</dt><dd>'.($item['expected_value']===null?'Niet ingevuld':$h($item['currency']).' '.number_format((float)$item['expected_value'],2,',','.')).'</dd><dt>Verwachte opdrachtdatum</dt><dd>'.$h($item['expected_close_date']?:'Niet ingevuld').'</dd><dt>Volgende actie</dt><dd>'.$h($item['next_action']?:'Niet ingevuld').'</dd><dt>Actiedatum</dt><dd>'.$h($item['next_action_at']?:'Niet ingevuld').'</dd></dl></div>';
+echo '<div class="panel"><h2>Categorieën en instrumenten</h2>';
+if (getenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED')==='enabled') {
+    try {
+        $catalog=['montage'=>'Montage','kozijnen'=>'Kozijnen','glas'=>'Glas','inspectie'=>'Inspectie','advies'=>'Advies','onderhoud'=>'Onderhoud','mjop'=>'MJOP','projectmanagement'=>'Projectmanagement'];
+        $q=$db->prepare('SELECT category_code FROM office_crm_deal_categories WHERE opportunity_id=?');$q->execute([$id]);$categories=$q->fetchAll(PDO::FETCH_COLUMN);
+        $editable=$operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true);
+        if (($_SESSION['deal_category_error']??null)===$id) {unset($_SESSION['deal_category_error']);echo '<p role="alert">Categorieën niet opgeslagen. Controleer de actuele Deal en probeer opnieuw.</p>';}
+        if ($editable) echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
+        foreach ($catalog as $code=>$label) {
+            if ($editable) echo '<label style="display:flex;align-items:center;gap:8px"><input style="width:auto" type="checkbox" name="categories[]" value="'.$h($code).'"'.(in_array($code,$categories,true)?' checked':'').'>'.$h($label).'</label>';
+            elseif (in_array($code,$categories,true)) echo '<p>'.$h($label).'</p>';
+        }
+        if ($editable) echo '<button name="action" value="save_deal_categories">Categorieën opslaan</button></form>';
+        $instruments=[];
+        $mapping=['montage'=>['Calculatie','Opname','Measure'],'kozijnen'=>['Calculatie','Opname','Measure'],'glas'=>['Calculatie','Opname','Measure'],'onderhoud'=>['Calculatie','Opname'],'inspectie'=>['Opname','Inspectieformulier'],'advies'=>['Opname'],'mjop'=>['Opname','Inspectieformulier','MJOP-werkbank'],'projectmanagement'=>['Dienstbegroting']];
+        foreach ($categories as $code) $instruments=array_merge($instruments,$mapping[$code]??[]);
+        if ($categories) $instruments[]='Offertestudio';
+        echo '<h3>Voorgestelde instrumenten</h3><p>'.$h($instruments?implode(' · ',array_unique($instruments)):'Selecteer eerst categorieën.').'</p>';
+    } catch (Throwable $e) {echo '<p>Categorieën tijdelijk niet beschikbaar.</p>';}
+} else echo '<p>Categorieën nog niet geactiveerd.</p>';
+echo '</div>';
 echo '<div class="panel"><h2>Dealorganisatie</h2>';
 if (getenv('OFFICE_CRM_DEAL_TEAM_SCHEMA_VERIFIED')==='enabled') {
     try {
