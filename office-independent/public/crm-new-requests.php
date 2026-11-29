@@ -140,7 +140,7 @@ try {
                     $q->execute([$id,(string)$operator->operatorId,'Omgezet naar deal #'.$dealId]);
                 }
                 $db->commit();
-                header('Location: '.$base.'/crm/verkoopkansen?created='.$dealId,true,303);exit;
+                header('Location: '.$base.'/crm/verkoopkansen/fase?id='.$dealId,true,303);exit;
             } catch (Throwable $e) {
                 if ($db->inTransaction()) $db->rollBack();
                 http_response_code(409);
