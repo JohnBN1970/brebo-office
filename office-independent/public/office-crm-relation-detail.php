@@ -27,6 +27,8 @@ try {
     if (!$relation) { http_response_code(404); exit('Relatie niet gevonden.'); }
     $stmt=$db->prepare('SELECT role_code FROM office_crm_relation_roles WHERE relation_id=? ORDER BY role_code');
     $stmt->execute([$id]); $roles=$stmt->fetchAll(PDO::FETCH_COLUMN);
+    require_once dirname(__DIR__).'/src/Crm/OfficeCrmRelationClassification.php';
+    $classification=\Brebo\Office\Crm\OfficeCrmRelationClassification::forRelation($db,$id);
     $stmt=$db->prepare('SELECT p.id AS contact_id,p.given_name,p.family_name,p.email,p.phone,c.job_title,c.is_primary FROM office_crm_relation_contacts c JOIN office_crm_contact_people p ON p.id=c.contact_id WHERE c.relation_id=? AND p.status=? ORDER BY c.is_primary DESC,p.family_name,p.given_name');
     $stmt->execute([$id,'active']); $contacts=$stmt->fetchAll(PDO::FETCH_ASSOC);
     $stmt=$db->prepare("SELECT manager.display_name,rep.valid_from,rep.valid_until FROM office_crm_relation_representations rep JOIN office_crm_relations manager ON manager.id=rep.representative_relation_id WHERE rep.principal_relation_id=? AND rep.representation_type='property_management' AND (rep.valid_from IS NULL OR rep.valid_from<=CURRENT_DATE()) AND (rep.valid_until IS NULL OR rep.valid_until>=CURRENT_DATE()) ORDER BY manager.display_name");
@@ -71,7 +73,7 @@ echo '<p>Status: '.$h(['active'=>'Actief','inactive'=>'Inactief','archived'=>'Ge
 echo '<section><h2>Relatiegegevens</h2><dl>';
 $fields=['legal_name'=>'Statutaire naam','chamber_of_commerce'=>'KvK-nummer','vat_number'=>'Btw-nummer','email'=>'E-mail','phone'=>'Telefoon','street'=>'Straat en huisnummer','postal_code'=>'Postcode','city'=>'Plaats','country_code'=>'Landcode'];
 foreach ($fields as $key=>$label) echo '<dt>'.$label.'</dt><dd>'.$h($relation[$key]??'').'</dd>';
-echo '</dl></section><section><h2>Relatierollen</h2><p>'.$h(implode(', ',array_map(static fn(string $code):string=>$roleLabels[$code]??$code,$roles))?:'Geen rollen vastgelegd').'</p></section><section><h2>Contactpersonen</h2>';
+echo '</dl></section><section><h2>Classificatie</h2><p>'.$h($classification['classification']??'—').'</p>'.($classification['also_supplier']?'<p>✓ Tevens leverancier</p>':'').'</section><section><h2>Contactpersonen</h2>';
 if (getenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED')==='enabled' && $relation['status']==='active') echo '<p><a href="/office-test/crm/relaties/contactpersoon/nieuw?relation_id='.$id.'">+ Contactpersoon toevoegen</a></p>';
 if (!$contacts) echo '<p>Geen contactpersonen vastgelegd.</p>';
 else {
