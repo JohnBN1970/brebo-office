@@ -292,12 +292,12 @@ try {
     $q->execute([$item['relation_id']]);$relation=$q->fetch(PDO::FETCH_ASSOC);
     if (!$relation) { echo '<p>Geen relatie beschikbaar.</p>'; }
     else {
-        echo '<h3>'.$h($relation['display_name']).'</h3><p>'.$h(trim(($relation['street']??'').' '.($relation['postal_code']??'').' '.($relation['city']??''))).'</p><p>'.$h($relation['email']??'').' · '.$h($relation['phone']??'').'</p>';
+        echo '<h3>'.$h($relation['display_name']).'</h3><p>'.$h(trim(($relation['street']??'').' '.($relation['postal_code']??'').' '.($relation['city']??''))).'</p><p>'.$h(implode(' · ',array_filter([$relation['email']??'', $relation['phone']??''],static fn($v)=>trim((string)$v)!==''))).'</p>';
         $q=$db->prepare("SELECT c.id,c.given_name,c.family_name,c.email,c.phone,rc.job_title FROM office_crm_relation_contacts rc JOIN office_crm_contact_people c ON c.id=rc.contact_id WHERE rc.relation_id=? AND c.status='active' ORDER BY rc.is_primary DESC,c.family_name,c.id");
         $q->execute([$item['relation_id']]);$contacts=$q->fetchAll(PDO::FETCH_ASSOC);
         if (!$contacts) echo '<p>Geen actieve contactpersonen gekoppeld.</p>';
         foreach ($contacts as $c) {
-            echo '<div class="contact-row"><strong>'.$h(trim($c['given_name'].' '.$c['family_name'])).'</strong>'.((int)$c['id']===(int)$item['contact_id']?' · Dealcontact':'').'<p>'.$h($c['job_title']??'').'</p><p>'.$h($c['email']??'').' · '.$h($c['phone']??'').'</p></div>';
+            echo '<div class="contact-row"><strong>'.$h(trim($c['given_name'].' '.$c['family_name'])).'</strong>'.((int)$c['id']===(int)$item['contact_id']?' · Dealcontact':'').'<p>'.$h($c['job_title']??'').'</p><p>'.$h(implode(' · ',array_filter([$c['email']??'', $c['phone']??''],static fn($v)=>trim((string)$v)!==''))).'</p></div>';
         }
         echo '<p><a href="/office-test/crm/relaties">Naar relatiebeheer</a></p>';
     }
@@ -366,7 +366,15 @@ if (getenv('OFFICE_CRM_DEAL_TEAM_SCHEMA_VERIFIED')==='enabled') {
         if ($editable) echo '<button name="action" value="save_deal_team">Dealorganisatie opslaan</button></form>';
     } catch (Throwable $e) {echo '<p>Dealorganisatie tijdelijk niet beschikbaar.</p>';}
 } else echo '<p>Dealorganisatie nog niet geactiveerd.</p>';
-echo '</div><aside class="panel"><h2>Werkstroom</h2><p>Huidige fase: '.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</p><p><a href="'.$h($dealUrl.'&tab=gebouwen').'">Gebouwen beheren</a></p></aside></div>';
+echo '</div><aside class="panel"><h2>Werkstroom</h2><p>Huidige fase: '.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</p><p><a href="'.$h($dealUrl.'&tab=gebouwen').'">Gebouwen beheren</a></p>';
+foreach (array_unique($instruments??[]) as $instrument) {
+    echo '<div class="contact-row"><strong>'.$h($instrument).'</strong>';
+    if ($instrument==='Calculatie') echo '<p><a href="'.$h($dealUrl.'&tab=calculaties').'">Naar calculaties</a></p>';
+    elseif ($instrument==='Offertestudio') echo '<p><a href="'.$h($dealUrl.'&tab=offertes').'">Naar offerteoverzicht</a> · Studio-koppeling nog open</p>';
+    else echo '<p>Werkbankkoppeling nog niet beschikbaar</p>';
+    echo '</div>';
+}
+echo '</aside></div>';
 }
 if ($tab==='gebouwen' && $buildingReady) {
     echo '<h2>Gekoppelde gebouwen</h2>';
