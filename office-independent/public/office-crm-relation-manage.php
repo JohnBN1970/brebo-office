@@ -36,7 +36,7 @@ if (!$relation) { http_response_code(404); exit('Relatie niet gevonden.'); }
 $errors=[];
 $fields=['display_name'=>255,'legal_name'=>255,'chamber_of_commerce'=>32,'vat_number'=>48,'email'=>254,'invoice_email'=>254,'offer_email'=>254,'billing_street'=>255,'billing_postal_code'=>32,'billing_city'=>128,'billing_country_code'=>2,'phone'=>48,'street'=>255,'postal_code'=>32,'city'=>128,'country_code'=>2];
 $labels=['display_name'=>'Relatienaam','legal_name'=>'Statutaire naam','chamber_of_commerce'=>'KvK-nummer','vat_number'=>'Btw-nummer','email'=>'Algemene e-mail','invoice_email'=>'Factuur e-mail','offer_email'=>'Offerte e-mail','billing_street'=>'Factuuradres: straat en huisnummer','billing_postal_code'=>'Factuuradres: postcode','billing_city'=>'Factuuradres: plaats','billing_country_code'=>'Factuuradres: landcode','phone'=>'Telefoon','street'=>'Straat en huisnummer','postal_code'=>'Postcode','city'=>'Plaats','country_code'=>'Landcode'];
-$roles=['customer'=>'Klant','prospect'=>'Geïnteresseerde','supplier'=>'Leverancier'];
+$roles=['supplier'=>'Leverancier'];
 $stmt=$db->prepare('SELECT role_code FROM office_crm_relation_roles WHERE relation_id=?');$stmt->execute([$id]);$selected=$stmt->fetchAll(PDO::FETCH_COLUMN);
 if ($method==='POST') {
  $token=$_POST['csrf']??'';
@@ -78,7 +78,7 @@ if ($method==='POST') {
     $updates=implode(',',array_map(static fn($c)=>$c.'=?',$cols));
     $stmt=$db->prepare('UPDATE office_crm_relations SET '.$updates.' WHERE id=?');
     $stmt->execute([...array_map(static fn($c)=>$relation[$c]!==''?$relation[$c]:null,$cols),$id]);
-    $db->prepare('DELETE FROM office_crm_relation_roles WHERE relation_id=?')->execute([$id]);
+    $db->prepare('DELETE FROM office_crm_relation_roles WHERE relation_id=? AND role_code=\'supplier\'')->execute([$id]);
     $insert=$db->prepare('INSERT INTO office_crm_relation_roles(relation_id,role_code) VALUES(?,?)');
     foreach ($selected as $role) $insert->execute([$id,$role]);
     } elseif ($action==='archive') {
