@@ -31,6 +31,9 @@ jobs:
           php -l office-independent/public/index.php
           php -l office-independent/deployment/hostinger/office-test-index.php
       - name: JS syntax
-        run: node --check office-independent/public/office-crm-shared-board.js
+        run: |
+          node --check office-independent/public/office-crm-shared-board.js
+          node --check office-independent/public/office-deal-ajax.js
+          php -l office-independent/public/office-deal-ajax-asset.php
       - name: Shared board contracts
         run: php office-independent/tests/OfficeCrmSharedBoardContractTest.php
