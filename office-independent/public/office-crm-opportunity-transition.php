@@ -103,6 +103,7 @@ if ($method==='POST') {
             $p=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $p->execute([$operator->operatorId]);
             if (!$p->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
+            try {
             $bid=(new \Brebo\Office\Buildings\OfficeBuildingCreateService($db))->create($_POST['new_building'],static fn():bool=>true);
             $grant=$db->prepare('INSERT INTO office_building_register_grants (building_id,operator_id) VALUES (?,?)');
             $grant->execute([$bid,$operator->operatorId]);
@@ -113,14 +114,34 @@ if ($method==='POST') {
                     $auditRow=$snapshot->fetch(PDO::FETCH_ASSOC);
                     if (!$auditRow) throw new DomainException('building_snapshot_unavailable');
                     (new \Brebo\Office\Buildings\OfficeBuildingAudit($db))->record((int)$bid,(int)$operator->operatorId,'created','register',null,null,$auditRow);
+            } catch (DomainException $duplicate) {
+                if ($duplicate->getMessage()!=='building_address_candidate_exists') throw $duplicate;
+                $input=$_POST['new_building'];
+                if (!empty($input['bag_id'])) {
+                    require_once dirname(__DIR__).'/src/Buildings/OfficePdokAddressLookup.php';
+                    $input=array_replace($input,(new \Brebo\Office\Buildings\OfficePdokAddressLookup())->verify($input['bag_id']));
+                }
+                $q=$db->prepare("SELECT b.id FROM office_buildings b WHERE UPPER(REPLACE(b.postal_code,' ',''))=? AND LOWER(TRIM(b.street_address))=LOWER(?) FOR UPDATE");
+                $q->execute([strtoupper(str_replace(' ','',trim($input['postal_code']))),trim($input['street_address'])]);
+                $matches=$q->fetchAll(PDO::FETCH_COLUMN);
+                if (count($matches)!==1) throw new DomainException('building_address_ambiguous');
+                $bid=(int)$matches[0];
+                $q=$db->prepare("SELECT b.id FROM office_buildings b WHERE b.id=? AND b.active=1 AND (EXISTS (SELECT 1 FROM office_building_register_grants g WHERE g.building_id=b.id AND g.operator_id=?) OR EXISTS (SELECT 1 FROM office_project_buildings pb JOIN office_project_memberships m ON m.project_id=pb.project_id WHERE pb.building_id=b.id AND m.operator_id=? AND m.permission IN ('read','manage'))) FOR UPDATE");
+                $q->execute([$bid,$operator->operatorId,$operator->operatorId]);
+                if (!$q->fetchColumn()) throw new DomainException('building_address_access_required');
+            }
             $linkService->replaceBuildings($id,array_merge($linked,[(int)$bid]),$revision,(int)$operator->operatorId);
             $db->commit();
         } catch (Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
-            http_response_code(409);exit('Gebouwregistratie en koppeling niet opgeslagen. Controleer het adres en ververs de deal.');
+            http_response_code(409);exit(match($e->getMessage()) {
+                'building_address_ambiguous'=>'Adres niet uniek. Selecteer het juiste gebouw uit het register.',
+                'building_address_access_required'=>'Adres kan niet worden gekoppeld met de huidige toegangsrechten.',
+                default=>'Gebouwregistratie en koppeling niet opgeslagen. Controleer het adres en ververs de deal.'
+            });
         }
         $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
-        header('Location: /office-test/crm/verkoopkansen',true,303);exit;
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=gebouwen',true,303);exit;
     }
     if ($action==='replace_buildings') {
         if (!$buildingReady || $missing!==[]) {http_response_code(403);exit;}
@@ -170,21 +191,34 @@ if ($method==='POST') {
 }
 }
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deal wijzigen · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:750px;margin:32px auto;padding:20px}section{background:white;border:1px solid #dbe1e8;border-radius:12px;padding:24px}label{display:block;margin:18px 0}select,input:not([type=hidden]),textarea{padding:10px;width:100%;box-sizing:border-box}button{padding:12px 20px;background:#175a91;color:white;border:0;border-radius:6px}a{color:#175a91}</style></head><body><main><p><a href="/office-test/crm/verkoopkansen">Terug naar deals</a></p><h1>'.$h($item['title']).'</h1><section><p>Huidige fase: '.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</p>';
+$tabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','calculaties'=>'Calculaties','offertes'=>'Offertes','communicatie'=>'Communicatie','historie'=>'Historie'];
+$tab=is_string($_GET['tab']??null)&&isset($tabs[$_GET['tab']])?$_GET['tab']:'overzicht';
+if ($method==='POST' && in_array($action??'', ['create_building','replace_buildings'],true)) $tab='gebouwen';
+$dealUrl='/office-test/crm/verkoopkansen/fase?id='.$id;
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deal · BREBO Office</title><style>body{font:15px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:1440px;margin:auto;padding:24px}section,.deal-head,.panel{background:white;border:1px solid #dbe1e8;border-radius:12px;padding:24px;margin-bottom:16px}h1{margin:8px 0}h2{font-size:19px}label{display:block;margin:14px 0}select,input:not([type=hidden]),textarea{padding:10px;width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:6px}button{padding:10px 16px;background:#175a91;color:white;border:0;border-radius:6px}a{color:#175a91}.phases,.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.phases span,.tabs a{padding:10px 14px;border-radius:6px;background:#edf2f7;text-decoration:none}.phases .active,.tabs .active{background:#175a91;color:white}.workspace-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px}.metrics{display:flex;gap:24px;flex-wrap:wrap}.metrics div{min-width:130px}.metrics small{display:block;color:#526478}.metrics strong{font-size:20px}@media(max-width:760px){.workspace-grid{grid-template-columns:1fr}main{padding:12px}}</style></head><body><main><header class="deal-head"><a href="/office-test/crm/verkoopkansen">← Deals</a><h1>'.$h($item['title']).'</h1><p>Deal #'.$id.' · Revisie '.(int)$item['revision'].'</p><div class="phases" aria-label="Dealfasen">';
+foreach (['prospect','opportunity','proposal','negotiation','onhold','won','lost'] as $phase) echo '<span'.($item['stage']===$phase?' class="active" aria-current="step"':'').'>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($phase)).'</span>';
+echo '</div><div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Revisie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
+foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.($tab===$key?' class="active" aria-current="page"':'').'>'.$h($label).'</a>';
+echo '</nav></header><section>';
 if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
-echo '<h2>Dealgegevens</h2><p>Revisie: '.(int)$item['revision'].'</p>';
+if ($tab==='historie') {
     if (getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled') {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmStageHistoryView.php';
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmFunnel.php';
         try { echo \Brebo\Office\Crm\OfficeCrmStageHistoryView::render($db,(int)$item['id'],false); }
         catch (Throwable $e) { echo '<p>Fasehistorie tijdelijk niet beschikbaar.</p>'; }
     }
+}
+if ($tab==='overzicht') {
+echo '<div class="workspace-grid"><div class="panel"><h2>Dealgegevens</h2><p>Revisie: '.(int)$item['revision'].'</p>';
 if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Dealnaam<input name="title" required maxlength="255" value="'.$h($item['title']).'"></label><label>Omschrijving en scope<textarea name="description" rows="6">'.$h($item['description']??'').'</textarea></label><button name="action" value="save_deal_details">Dealgegevens opslaan</button></form>';
 } else {
     echo '<p>'.$h($item['description']??'').'</p>';
 }
-if ($buildingReady) {
+echo '</div><aside class="panel"><h2>Werkstroom</h2><p>Huidige fase: '.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</p><p><a href="'.$h($dealUrl.'&tab=gebouwen').'">Gebouwen beheren</a></p></aside></div>';
+}
+if ($tab==='gebouwen' && $buildingReady) {
     echo '<h2>Gekoppelde gebouwen</h2>';
     if ($missing!==[]) echo '<p>Niet alle gekoppelde gebouwen zijn toegankelijk. Wijzigen is geblokkeerd.</p>';
     else {
@@ -199,7 +233,7 @@ if ($buildingReady) {
 }
 // Projectless Deal -> Calc link. The launch endpoint rechecks session, authorization,
 // CSRF, revision and the verified test database before any draft is created.
-if ($item['status']==='open'
+if ($tab==='calculaties' && $item['status']==='open'
     && in_array($item['stage'],['prospect','opportunity','proposal','negotiation'],true)
     && getenv('OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED')==='enabled'
     && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled') {
@@ -209,7 +243,7 @@ if ($item['status']==='open'
 
 // A won CRM stage alone is not proof of a created Office project.
 // Show only a persisted transfer; never invent a project link.
-if ($item['stage']==='won') {
+if ($tab==='overzicht' && $item['stage']==='won') {
     try {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmProjectHandoff.php';
         $linkedProject=(new \Brebo\Office\Crm\OfficeCrmProjectHandoff($db))->projectId($id);
@@ -252,10 +286,14 @@ if ($item['stage']==='won') {
     }
 }
 
+if ($tab==='overzicht') {
 if ($next===[]) echo '<p>Geen volgende fase beschikbaar.</p>';
 else {
     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Volgende fase<select name="stage">';
     foreach ($next as $stage) echo '<option value="'.$h($stage).'">'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($stage)).'</option>';
     echo '</select></label><button type="submit">Fase bevestigen</button></form>';
 }
+}
+if (in_array($tab,['offertes','communicatie'],true)) echo '<p>Dit onderdeel is nog niet aangesloten op de Dealwerkruimte.</p>';
+if ($tab==='gebouwen' && !$buildingReady) echo '<p>Gebouwbeheer is niet beschikbaar voor deze Deal.</p>';
 echo '</section></main></body></html>';
