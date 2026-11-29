@@ -215,10 +215,13 @@ try {
         $ownerStats = $db->query("SELECT COALESCE(NULLIF(owner_operator_id,''),'') AS owner, COUNT(*) AS total FROM office_crm_leads WHERE status='active' AND converted_opportunity_id IS NULL GROUP BY owner ORDER BY total DESC")->fetchAll(PDO::FETCH_ASSOC);
         $sourceStats = $db->query("SELECT s.code,s.label,COUNT(l.id) AS total,
             COALESCE(SUM(CASE WHEN l.converted_opportunity_id IS NOT NULL THEN 1 ELSE 0 END),0) AS converted
-            FROM office_crm_lead_sources s LEFT JOIN office_crm_leads l ON l.source_id=s.id
+            FROM office_crm_lead_sources s LEFT JOIN office_crm_leads l ON l.source_id=s.id AND l.stage<>'junk'
             GROUP BY s.id,s.code,s.label ORDER BY total DESC,s.label ASC")->fetchAll(PDO::FETCH_ASSOC);
         $counts = $db->query("SELECT stage,COUNT(*) AS total FROM office_crm_leads WHERE status='active' AND converted_opportunity_id IS NULL GROUP BY stage")->fetchAll(PDO::FETCH_KEY_PAIR);
-        $convertedCount = (int)$db->query("SELECT COUNT(*) FROM office_crm_leads WHERE converted_opportunity_id IS NOT NULL")->fetchColumn();
+        $convertedCount = (int)$db->query("SELECT COUNT(*) FROM office_crm_leads WHERE converted_opportunity_id IS NOT NULL AND stage<>'junk'")->fetchColumn();
+        require_once dirname(__DIR__).'/src/Crm/OfficeCrmLeadConversionReport.php';
+        $conversionYear=(int)gmdate('Y');
+        $conversion=\Brebo\Office\Crm\OfficeCrmLeadConversionReport::forReceivedYear($db,$conversionYear);
         $stmt = $db->prepare("SELECT l.id,l.title,l.stage,l.received_at,l.source_detail,l.campaign,l.owner_operator_id,
             s.label AS source_name,s.code AS source_code,r.display_name AS relation_name
             FROM office_crm_leads l JOIN office_crm_lead_sources s ON s.id=l.source_id
@@ -376,9 +379,7 @@ if (isset($item)) {
         $amount = (int)($counts[$stageCode] ?? 0);
         $topWidth = $funnelWidths[$stageIndex];
         $bottomWidth = $funnelWidths[$stageIndex + 1];
-        $retention = ($previousCount !== null && $previousCount > 0)
-            ? round(100 * $amount / $previousCount) . '% doorstroom'
-            : ($previousCount === 0 ? 'Geen voorgaande leads' : 'Instroom');
+        $retention = 'Actuele fasevoorraad';
         $url = $base.'/crm/aanvragen?fase='.rawurlencode((string)$stageCode);
         $clip = 'polygon('.((100-$topWidth)/2).'% 0, '.((100+$topWidth)/2).'% 0, '.((100+$bottomWidth)/2).'% 100%, '.((100-$bottomWidth)/2).'% 100%)';
         echo '<a class="lead-funnel__step" href="'.$h($url).'"'.($stageFilter===$stageCode?' aria-current="true"':'').'><span><strong>'.$h($stageLabel).' · '.$amount.'</strong><small>'.$h($retention).'</small></span></a>';
@@ -387,8 +388,9 @@ if (isset($item)) {
     }
     $convertedClip = 'polygon(28% 0,72% 0,65% 100%,35% 100%)';
     echo '<div class="lead-funnel__step lead-funnel__step--converted"><span><strong>Omgezet naar deal · '.$convertedCount.'</strong><small>Afgeronde conversies</small></span></div></div><p><a href="'.$h($base).'/crm/aanvragen">Alle open leads</a></p></section>';
+    echo '<section aria-label="Leadconversie"><h2>Conversie · '.$conversionYear.'</h2><p>Ontvangen leads: '.$conversion['leads'].' · Omgezet: '.$conversion['converted'].' · Afgewezen: '.$conversion['rejected'].' · Conversie: '.($conversion['conversion_percent']===null?'—':number_format($conversion['conversion_percent'],2,',','.').'%').'</p><p>Ontvangstjaar, inclusief historische leads, exclusief Junk.</p></section>';
     $sourceTotal = array_sum(array_map(static fn(array $row): int => (int)$row['total'], $sourceStats));
-    echo '<section aria-label="Leads per bron"><h2>KPI · Herkomstbronnen</h2><p>Totaal '.$sourceTotal.' geregistreerde leads, inclusief reeds omgezette leads. De grafiek toont het aandeel per bron; klik op een bron in de legenda om open leads te filteren.</p>';
+    echo '<section aria-label="Leads per bron"><h2>KPI · Herkomstbronnen</h2><p>Totaal '.$sourceTotal.' geregistreerde leads, inclusief reeds omgezette en afgewezen leads, exclusief Junk. De grafiek toont het aandeel per bron; klik op een bron in de legenda om open leads te filteren.</p>';
     $sourceColors = ['#5b8def','#21b6a8','#f2b84b','#a78bfa','#f17e75','#57c5e5','#92bb64','#df86bf','#ed9955','#8395ab'];
     $pieStops = [];
     $pieOffset = 0.0;
