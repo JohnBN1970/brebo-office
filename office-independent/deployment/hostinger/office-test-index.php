@@ -90,6 +90,7 @@ $routes = [
   '/office-test/crm/verkoopkansen/nieuw' => 'office-crm-opportunity-create.php',
   '/office-test/crm/verkoopkansen/fase' => 'office-crm-opportunity-transition.php',
   '/office-test/crm/verkoopkansen/drag.js' => 'office-crm-kanban-drag.php',
+  '/office-test/crm/verkoopkansen/deal.js' => 'office-deal-ajax-asset.php',
   '/office-test/crm/board.css' => 'office-crm-shared-board-style.php',
   '/office-test/crm/aanvragen/stijl.css' => 'office-leads-styles.php',
   '/office-test/crm/aanvragen/board.js' => 'office-crm-kanban-drag.php',
