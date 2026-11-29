@@ -56,6 +56,34 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='save_deal_team') {
+        if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_TEAM_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
+        $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT);
+        if (!$revision || $revision<1) {http_response_code(400);exit;}
+        $team=[];
+        foreach (['responsible','backup','calculator','reviewer'] as $role) {
+            $raw=$_POST[$role]??null;
+            if ($raw==='') {$team[$role]=null;continue;}
+            $person=is_string($raw)?filter_var($raw,FILTER_VALIDATE_INT):false;
+            if (!$person || $person<1) {http_response_code(400);exit;}
+            $team[$role]=$person;
+        }
+        if ($team['responsible']!==null && $team['responsible']===$team['backup']) {http_response_code(400);exit('Vervanger moet een andere medewerker zijn.');}
+        try {
+            $db->beginTransaction();
+            $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+            $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
+            $q=$db->prepare('SELECT id FROM office_inzet_people WHERE id=? AND active=1 FOR UPDATE');
+            foreach (array_unique(array_filter($team)) as $person) {$q->execute([$person]);if (!$q->fetchColumn()) throw new DomainException('Medewerker niet actief.');}
+            $q=$db->prepare("UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
+            $q->execute([$id,$revision]);if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
+            $q=$db->prepare('DELETE FROM office_crm_deal_team WHERE opportunity_id=?');$q->execute([$id]);
+            $q=$db->prepare('INSERT INTO office_crm_deal_team (opportunity_id,role_code,person_id,assigned_by) VALUES (?,?,?,?)');
+            foreach ($team as $role=>$person) if ($person!==null) $q->execute([$id,$role,$person,$operator->operatorId]);
+            $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
+        } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();http_response_code(409);exit('Dealorganisatie niet opgeslagen. Ververs de pagina.');}
+    }
     if ($action==='save_contract_basis') {
         if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
         $basis=$_POST['contract_basis']??null;
@@ -261,7 +289,27 @@ if (getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')==='enabled') {
         echo '</select></label><button name="action" value="save_contract_basis">Soort Deal opslaan</button></form>';
     } else echo '<p>Soort Deal: '.$h($labels[$basis]??'Niet vastgesteld').'</p>';
 } else echo '<p>Soort Deal: nog niet geactiveerd.</p>';
-echo '<dl class="commercial-fields"><dt>Verwachte opdrachtwaarde</dt><dd>'.($item['expected_value']===null?'Niet ingevuld':$h($item['currency']).' '.number_format((float)$item['expected_value'],2,',','.')).'</dd><dt>Verwachte opdrachtdatum</dt><dd>'.$h($item['expected_close_date']?:'Niet ingevuld').'</dd><dt>Volgende actie</dt><dd>'.$h($item['next_action']?:'Niet ingevuld').'</dd><dt>Actiedatum</dt><dd>'.$h($item['next_action_at']?:'Niet ingevuld').'</dd></dl></div><aside class="panel"><h2>Werkstroom</h2><p>Huidige fase: '.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</p><p><a href="'.$h($dealUrl.'&tab=gebouwen').'">Gebouwen beheren</a></p></aside></div>';
+echo '<dl class="commercial-fields"><dt>Verwachte opdrachtwaarde</dt><dd>'.($item['expected_value']===null?'Niet ingevuld':$h($item['currency']).' '.number_format((float)$item['expected_value'],2,',','.')).'</dd><dt>Verwachte opdrachtdatum</dt><dd>'.$h($item['expected_close_date']?:'Niet ingevuld').'</dd><dt>Volgende actie</dt><dd>'.$h($item['next_action']?:'Niet ingevuld').'</dd><dt>Actiedatum</dt><dd>'.$h($item['next_action_at']?:'Niet ingevuld').'</dd></dl></div>';
+echo '<div class="panel"><h2>Dealorganisatie</h2>';
+if (getenv('OFFICE_CRM_DEAL_TEAM_SCHEMA_VERIFIED')==='enabled') {
+    try {
+        $q=$db->prepare('SELECT t.role_code,t.person_id,p.display_name,p.active FROM office_crm_deal_team t JOIN office_inzet_people p ON p.id=t.person_id WHERE t.opportunity_id=?');
+        $q->execute([$id]);$team=array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'role_code');
+        $people=$db->query('SELECT id,display_name FROM office_inzet_people WHERE active=1 ORDER BY display_name,id')->fetchAll(PDO::FETCH_ASSOC);
+        $editable=$operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true);
+        if ($editable) echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
+        foreach (['responsible'=>'Dealverantwoordelijke','backup'=>'Vervanger','calculator'=>'Calculator','reviewer'=>'Controleur'] as $role=>$label) {
+            $current=$team[$role]??null;
+            if (!$editable) {echo '<p>'.$h($label).': '.$h($current['display_name']??'Niet toegewezen').'</p>';continue;}
+            echo '<label>'.$h($label).'<select name="'.$h($role).'"><option value="">Niet toegewezen</option>';
+            if ($current && !(int)$current['active']) echo '<option value="'.(int)$current['person_id'].'" selected>'.$h($current['display_name']).' (inactief; opnieuw toewijzen)</option>';
+            foreach ($people as $person) echo '<option value="'.(int)$person['id'].'"'.((int)$person['id']===(int)($current['person_id']??0)?' selected':'').'>'.$h($person['display_name']).'</option>';
+            echo '</select></label>';
+        }
+        if ($editable) echo '<button name="action" value="save_deal_team">Dealorganisatie opslaan</button></form>';
+    } catch (Throwable $e) {echo '<p>Dealorganisatie tijdelijk niet beschikbaar.</p>';}
+} else echo '<p>Dealorganisatie nog niet geactiveerd.</p>';
+echo '</div><aside class="panel"><h2>Werkstroom</h2><p>Huidige fase: '.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</p><p><a href="'.$h($dealUrl.'&tab=gebouwen').'">Gebouwen beheren</a></p></aside></div>';
 }
 if ($tab==='gebouwen' && $buildingReady) {
     echo '<h2>Gekoppelde gebouwen</h2>';
