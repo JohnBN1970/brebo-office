@@ -141,6 +141,28 @@ if ($method==='POST') {
         $_SESSION['deal_commercial_error']=['id'=>$id,'revision'=>$revision,'fields'=>$fields];
         header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
     }
+    if ($action==='save_regie_ceiling') {
+        if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_REGIE_CEILING_SCHEMA_VERIFIED')!=='enabled' || getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
+        $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT);
+        $enabled=$_POST['ceiling_enabled']??'0';
+        $amount=is_string($_POST['regie_ceiling']??null)?str_replace(',','.',trim($_POST['regie_ceiling'])):'';
+        try {
+            if (!$revision || $revision<1 || !in_array($enabled,['0','1'],true) || ($enabled==='1' && (!preg_match('/^[0-9]{1,12}(?:[.][0-9]{1,2})?$/D',$amount) || !preg_match('/[1-9]/',$amount)))) throw new DomainException('Ongeldig plafond.');
+            $db->beginTransaction();
+            $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+            $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
+            $q=$db->prepare("SELECT contract_basis,regie_ceiling FROM office_crm_opportunities WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost') FOR UPDATE");
+            $q->execute([$id,$revision]);$current=$q->fetch(PDO::FETCH_ASSOC);
+            if (!$current || !in_array($current['contract_basis'],['time_materials','mixed'],true)) throw new DomainException('Plafond niet toegestaan.');
+            $q=$db->prepare("UPDATE office_crm_opportunities SET regie_ceiling=?,revision=revision+1 WHERE id=? AND revision=?");
+            $q->execute([$enabled==='1'?$amount:null,$id,$revision]);
+            if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
+            $q=$db->prepare('INSERT INTO office_crm_deal_ceiling_history (opportunity_id,old_amount,new_amount,changed_by,deal_revision) VALUES (?,?,?,?,?)');
+            $q->execute([$id,$current['regie_ceiling'],$enabled==='1'?$amount:null,$operator->operatorId,$revision+1]);
+            $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+        } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();$_SESSION['deal_ceiling_error']=$id;}
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
+    }
     if ($action==='save_contract_basis') {
         if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
         $basis=$_POST['contract_basis']??null;
@@ -151,6 +173,10 @@ if ($method==='POST') {
             $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $q->execute([$operator->operatorId]);
             if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
+            if ($basis==='fixed' && getenv('OFFICE_CRM_DEAL_REGIE_CEILING_SCHEMA_VERIFIED')==='enabled') {
+                $q=$db->prepare('SELECT regie_ceiling FROM office_crm_opportunities WHERE id=? FOR UPDATE');$q->execute([$id]);
+                if ($q->fetchColumn()!==null) throw new DomainException('Verwijder eerst het regieplafond.');
+            }
             $q=$db->prepare("UPDATE office_crm_opportunities SET contract_basis=?,revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
             $q->execute([$basis,$id,$revision]);
             if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
@@ -345,6 +371,13 @@ if (getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')==='enabled') {
         foreach ($labels as $key=>$label) echo '<option value="'.$h($key).'"'.($basis===$key?' selected':'').'>'.$h($label).'</option>';
         echo '</select></label><button name="action" value="save_contract_basis">Soort Deal opslaan</button></form>';
     } else echo '<p>Soort Deal: '.$h($labels[$basis]??'Niet vastgesteld').'</p>';
+    if (getenv('OFFICE_CRM_DEAL_REGIE_CEILING_SCHEMA_VERIFIED')==='enabled' && in_array($basis,['time_materials','mixed'],true)) {
+        $q=$db->prepare('SELECT regie_ceiling FROM office_crm_opportunities WHERE id=?');$q->execute([$id]);$ceiling=$q->fetchColumn();
+        if (($_SESSION['deal_ceiling_error']??null)===$id) {unset($_SESSION['deal_ceiling_error']);echo '<p role="alert">Plafond niet opgeslagen. Controleer bedrag en revisie.</p>';}
+        if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
+            echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Regieplafond<select name="ceiling_enabled"><option value="0"'.($ceiling===null?' selected':'').'>Geen plafond</option><option value="1"'.($ceiling!==null?' selected':'').'>Plafond toepassen</option></select></label><label>Plafondbedrag excl. btw ('.$h($item['currency']).')<input name="regie_ceiling" inputmode="decimal" maxlength="15" value="'.$h((string)$ceiling).'"></label><p>Uitsluitend regiegedeelte. Conceptafspraak, geen klantakkoord.</p><button name="action" value="save_regie_ceiling">Regieplafond opslaan</button></form>';
+        } else echo '<p>Regieplafond: '.$h($ceiling===null?'Geen plafond':$item['currency'].' '.$ceiling).'</p>';
+    }
 } else echo '<p>Soort Deal: nog niet geactiveerd.</p>';
 if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
     $values=$item;
