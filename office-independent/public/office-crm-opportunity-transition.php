@@ -170,21 +170,34 @@ if ($method==='POST') {
 }
 }
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deal wijzigen · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:750px;margin:32px auto;padding:20px}section{background:white;border:1px solid #dbe1e8;border-radius:12px;padding:24px}label{display:block;margin:18px 0}select,input:not([type=hidden]),textarea{padding:10px;width:100%;box-sizing:border-box}button{padding:12px 20px;background:#175a91;color:white;border:0;border-radius:6px}a{color:#175a91}</style></head><body><main><p><a href="/office-test/crm/verkoopkansen">Terug naar deals</a></p><h1>'.$h($item['title']).'</h1><section><p>Huidige fase: '.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</p>';
+$tabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','calculaties'=>'Calculaties','offertes'=>'Offertes','communicatie'=>'Communicatie','historie'=>'Historie'];
+$tab=is_string($_GET['tab']??null)&&isset($tabs[$_GET['tab']])?$_GET['tab']:'overzicht';
+if ($method==='POST' && in_array($action??'', ['create_building','replace_buildings'],true)) $tab='gebouwen';
+$dealUrl='/office-test/crm/verkoopkansen/fase?id='.$id;
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deal · BREBO Office</title><style>body{font:15px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:1440px;margin:auto;padding:24px}section,.deal-head,.panel{background:white;border:1px solid #dbe1e8;border-radius:12px;padding:24px;margin-bottom:16px}h1{margin:8px 0}h2{font-size:19px}label{display:block;margin:14px 0}select,input:not([type=hidden]),textarea{padding:10px;width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:6px}button{padding:10px 16px;background:#175a91;color:white;border:0;border-radius:6px}a{color:#175a91}.phases,.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.phases span,.tabs a{padding:10px 14px;border-radius:6px;background:#edf2f7;text-decoration:none}.phases .active,.tabs .active{background:#175a91;color:white}.workspace-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px}.metrics{display:flex;gap:24px;flex-wrap:wrap}.metrics div{min-width:130px}.metrics small{display:block;color:#526478}.metrics strong{font-size:20px}@media(max-width:760px){.workspace-grid{grid-template-columns:1fr}main{padding:12px}}</style></head><body><main><header class="deal-head"><a href="/office-test/crm/verkoopkansen">← Deals</a><h1>'.$h($item['title']).'</h1><p>Deal #'.$id.' · Revisie '.(int)$item['revision'].'</p><div class="phases" aria-label="Dealfasen">';
+foreach (['prospect','opportunity','proposal','negotiation','onhold','won','lost'] as $phase) echo '<span'.($item['stage']===$phase?' class="active" aria-current="step"':'').'>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($phase)).'</span>';
+echo '</div><div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Revisie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
+foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.($tab===$key?' class="active" aria-current="page"':'').'>'.$h($label).'</a>';
+echo '</nav></header><section>';
 if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
-echo '<h2>Dealgegevens</h2><p>Revisie: '.(int)$item['revision'].'</p>';
+if ($tab==='historie') {
     if (getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled') {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmStageHistoryView.php';
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmFunnel.php';
         try { echo \Brebo\Office\Crm\OfficeCrmStageHistoryView::render($db,(int)$item['id'],false); }
         catch (Throwable $e) { echo '<p>Fasehistorie tijdelijk niet beschikbaar.</p>'; }
     }
+}
+if ($tab==='overzicht') {
+echo '<div class="workspace-grid"><div class="panel"><h2>Dealgegevens</h2><p>Revisie: '.(int)$item['revision'].'</p>';
 if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Dealnaam<input name="title" required maxlength="255" value="'.$h($item['title']).'"></label><label>Omschrijving en scope<textarea name="description" rows="6">'.$h($item['description']??'').'</textarea></label><button name="action" value="save_deal_details">Dealgegevens opslaan</button></form>';
 } else {
     echo '<p>'.$h($item['description']??'').'</p>';
 }
-if ($buildingReady) {
+echo '</div><aside class="panel"><h2>Werkstroom</h2><p>Huidige fase: '.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</p><p><a href="'.$h($dealUrl.'&tab=gebouwen').'">Gebouwen beheren</a></p></aside></div>';
+}
+if ($tab==='gebouwen' && $buildingReady) {
     echo '<h2>Gekoppelde gebouwen</h2>';
     if ($missing!==[]) echo '<p>Niet alle gekoppelde gebouwen zijn toegankelijk. Wijzigen is geblokkeerd.</p>';
     else {
@@ -199,7 +212,7 @@ if ($buildingReady) {
 }
 // Projectless Deal -> Calc link. The launch endpoint rechecks session, authorization,
 // CSRF, revision and the verified test database before any draft is created.
-if ($item['status']==='open'
+if ($tab==='calculaties' && $item['status']==='open'
     && in_array($item['stage'],['prospect','opportunity','proposal','negotiation'],true)
     && getenv('OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED')==='enabled'
     && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled') {
@@ -209,7 +222,7 @@ if ($item['status']==='open'
 
 // A won CRM stage alone is not proof of a created Office project.
 // Show only a persisted transfer; never invent a project link.
-if ($item['stage']==='won') {
+if ($tab==='overzicht' && $item['stage']==='won') {
     try {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmProjectHandoff.php';
         $linkedProject=(new \Brebo\Office\Crm\OfficeCrmProjectHandoff($db))->projectId($id);
@@ -252,10 +265,14 @@ if ($item['stage']==='won') {
     }
 }
 
+if ($tab==='overzicht') {
 if ($next===[]) echo '<p>Geen volgende fase beschikbaar.</p>';
 else {
     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Volgende fase<select name="stage">';
     foreach ($next as $stage) echo '<option value="'.$h($stage).'">'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($stage)).'</option>';
     echo '</select></label><button type="submit">Fase bevestigen</button></form>';
 }
+}
+if (in_array($tab,['offertes','communicatie'],true)) echo '<p>Dit onderdeel is nog niet aangesloten op de Dealwerkruimte.</p>';
+if ($tab==='gebouwen' && !$buildingReady) echo '<p>Gebouwbeheer is niet beschikbaar voor deze Deal.</p>';
 echo '</section></main></body></html>';
