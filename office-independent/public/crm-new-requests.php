@@ -11,8 +11,9 @@ $requestMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if (!in_array($requestMethod, ['GET', 'POST'], true)) {
     header('Allow: GET, POST'); http_response_code(405); exit;
 }
+$convertAction=($_POST['lead_action']??null)==='convert';
 $buildingAction=in_array($_POST['building_action']??null,['replace_links','create','search_pdok'],true);
-if ($requestMethod === 'POST' && !$buildingAction && (
+if ($requestMethod === 'POST' && !$buildingAction && !$convertAction && (
     getenv('OFFICE_TEST_FR201_WRITE_ENABLED') !== 'enabled'
     || getenv('OFFICE_TEST_FR201_SCHEMA_VERIFIED') !== 'enabled'
     || getenv('OFFICE_TEST_FR201_READINESS_ENABLED') !== 'enabled'
@@ -83,6 +84,69 @@ try {
         }
         $routeId = $_GET['id'] ?? null;
         $id = filter_var($_POST['lead_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if ($convertAction) {
+            if (!is_int($id) || (string)$id!==$routeId) {http_response_code(400);exit;}
+            foreach (['OFFICE_CRM_LEADS_WRITE_ENABLED','OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED','OFFICE_CRM_OPPORTUNITIES_WRITE_ENABLED'] as $flag) {
+                if (getenv($flag)!=='enabled') {http_response_code(403);exit('Conversie niet beschikbaar.');}
+            }
+            try {
+                $db->beginTransaction();
+                $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+                $q->execute([$operator->operatorId]);
+                if (!$q->fetchColumn()) throw new DomainException('Geen CRM-schrijfrecht.');
+                $q=$db->prepare('SELECT id,title,description,relation_id,stage,status,converted_opportunity_id FROM office_crm_leads WHERE id=? FOR UPDATE');
+                $q->execute([$id]); $lead=$q->fetch(PDO::FETCH_ASSOC);
+                if (!$lead) throw new DomainException('Lead niet gevonden.');
+                if ($lead['converted_opportunity_id']!==null) {
+                    $dealId=(int)$lead['converted_opportunity_id'];
+                } else {
+                    if ($lead['stage']!=='qualified' || $lead['status']!=='active') throw new DomainException('Lead moet gekwalificeerd en actief zijn.');
+                    $q=$db->prepare("SELECT id FROM office_crm_relations WHERE id=? AND status='active' FOR UPDATE");
+                    $q->execute([$lead['relation_id']]);
+                    if (!$q->fetchColumn()) throw new DomainException('Koppel eerst een actieve relatie.');
+                    $ids=[];
+                    if (getenv('OFFICE_CRM_LEAD_BUILDINGS_SCHEMA_VERIFIED')==='enabled') {
+                        $q=$db->prepare('SELECT building_id FROM office_crm_lead_buildings WHERE lead_id=? ORDER BY building_id FOR UPDATE');
+                        $q->execute([$id]); $ids=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+                    }
+                    if ($ids!==[]) {
+                        foreach (['OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED','OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED','OFFICE_BUILDING_AUDIT_SCHEMA_VERIFIED'] as $flag) {
+                            if (getenv($flag)!=='enabled') throw new DomainException('Gebouwkoppeling niet beschikbaar.');
+                        }
+                        if (count($ids)>1 && getenv('OFFICE_CRM_DEAL_MULTI_BUILDINGS_SCHEMA_VERIFIED')!=='enabled') throw new DomainException('Meerdere gebouwen niet beschikbaar.');
+                        $q=$db->prepare("SELECT b.id FROM office_buildings b WHERE b.id=? AND b.active=1 AND (EXISTS (SELECT 1 FROM office_building_register_grants g WHERE g.building_id=b.id AND g.operator_id=?) OR EXISTS (SELECT 1 FROM office_project_buildings pb JOIN office_project_memberships m ON m.project_id=pb.project_id WHERE pb.building_id=b.id AND m.operator_id=? AND m.permission IN ('read','manage'))) FOR UPDATE");
+                        foreach ($ids as $bid) {
+                            $q->execute([$bid,$operator->operatorId,$operator->operatorId]);
+                            if (!$q->fetchColumn()) throw new DomainException('Geen toegang tot gekoppeld gebouw.');
+                        }
+                    }
+                    require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityRepository.php';
+                    $dealId=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->create((int)$lead['relation_id'],(string)$lead['title']);
+                    $q=$db->prepare('UPDATE office_crm_opportunities SET description=? WHERE id=?');
+                    $q->execute([$lead['description'],$dealId]);
+                    if ($ids!==[]) {
+                        require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingAudit.php';
+                        $audit=new \Brebo\Office\Buildings\OfficeBuildingAudit($db);
+                        $q=$db->prepare('INSERT INTO office_crm_deal_buildings (opportunity_id,building_id) VALUES (?,?)');
+                        foreach ($ids as $bid) {
+                            $q->execute([$dealId,$bid]);
+                            $audit->record($bid,(int)$operator->operatorId,'linked','deal',$dealId,['linked'=>false],['linked'=>true]);
+                        }
+                    }
+                    $q=$db->prepare("UPDATE office_crm_leads SET converted_opportunity_id=?,converted_at=NOW(),status='converted',stage='converted' WHERE id=? AND status='active' AND converted_opportunity_id IS NULL");
+                    $q->execute([$dealId,$id]);
+                    if ($q->rowCount()!==1) throw new DomainException('Lead gewijzigd.');
+                    $q=$db->prepare("INSERT INTO office_crm_lead_events (lead_id,actor_operator_id,event_type,old_stage,new_stage,note) VALUES (?,?,'converted','qualified','converted',?)");
+                    $q->execute([$id,(string)$operator->operatorId,'Omgezet naar deal #'.$dealId]);
+                }
+                $db->commit();
+                header('Location: '.$base.'/crm/verkoopkansen/fase?id='.$dealId,true,303);exit;
+            } catch (Throwable $e) {
+                if ($db->inTransaction()) $db->rollBack();
+                http_response_code(409);
+                exit($e instanceof DomainException ? htmlspecialchars($e->getMessage(),ENT_QUOTES,'UTF-8') : 'Conversie mislukt. Geen gegevens gewijzigd.');
+            }
+        }
         if ($buildingAction) {
             if (getenv('OFFICE_CRM_LEADS_WRITE_ENABLED')!=='enabled' || getenv('OFFICE_CRM_LEAD_BUILDINGS_SCHEMA_VERIFIED')!=='enabled' || getenv('OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
             if (!is_int($id) || (string)$id!==$routeId || !is_array($_POST['building_ids']??[]) || count($_POST['building_ids']??[])>200) {http_response_code(400);exit;}
@@ -260,7 +324,7 @@ if (isset($item)) {
         echo '<p><a href="'.$h($base).'/crm/aanvragen/status?id='.(int)$item['id'].'&amp;action='.$statusAction.'">'.($statusAction==='archive'?'Archiveren':'Herstellen').'</a></p>';
     }
     if ($item['converted_opportunity_id']) echo '<p>Omgezet naar deal #'.(int)$item['converted_opportunity_id'].'</p>';
-    elseif ($item['stage']==='qualified' && $item['status']==='active' && !empty($item['relation_name'])) echo '<p><a href="'.$h($base).'/crm/verkoopkansen/nieuw?lead_id='.(int)$item['id'].'">Maak deal van deze lead</a></p>';
+    elseif ($item['stage']==='qualified' && $item['status']==='active' && !empty($item['relation_name'])) echo '<form method="post" action="'.$h($base).'/crm/aanvragen/detail?id='.(int)$item['id'].'"><input type="hidden" name="csrf_token" value="'.$h($_SESSION['crm_lead_board_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$item['id'].'"><button type="submit" name="lead_action" value="convert">Omzetten naar Deal</button></form>';
     elseif ($item['stage']==='qualified') echo '<p>Koppel eerst een bestaande CRM-relatie voordat deze lead naar een deal kan.</p>';
     if ($base==='/office-test' && getenv('OFFICE_CRM_LEAD_BUILDINGS_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_CRM_LEADS_WRITE_ENABLED')==='enabled' && (string)$item['owner_operator_id']===(string)$operator->operatorId && $item['status']==='active' && $item['converted_opportunity_id']===null) {
         $p=$db->prepare('SELECT can_edit_crm FROM office_operator_accounts WHERE id=? AND active=1');
