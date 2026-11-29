@@ -14,3 +14,4 @@ jobs:
           php-version: '8.3'
           extensions: pdo_sqlite
       - run: php office-independent/tests/OfficeCrmBaselineDealHistoryTest.php
+      - run: php office-independent/tests/OfficeCrmBaselineClassificationTest.php
