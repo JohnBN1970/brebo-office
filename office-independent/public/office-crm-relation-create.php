@@ -28,8 +28,14 @@ if (session_status()!==PHP_SESSION_ACTIVE) {
 }
 if (!isset($_SESSION['crm_create_csrf'])) $_SESSION['crm_create_csrf']=bin2hex(random_bytes(32));
 $errors=[];
+$typeService=null; $typeOptions=[]; $typeCode='';
+if (getenv('OFFICE_CRM_RELATION_TYPES_SCHEMA_VERIFIED')==='enabled') {
+    require_once dirname(__DIR__).'/src/Crm/OfficeCrmRelationTypes.php';
+    $typeService=new \Brebo\Office\Crm\OfficeCrmRelationTypes($db);
+    $typeOptions=$typeService->options();
+}
 $values=['relation_kind'=>'company','display_name'=>'','legal_name'=>'','chamber_of_commerce'=>'','vat_number'=>'','email'=>'','phone'=>'','street'=>'','postal_code'=>'','city'=>'','country_code'=>'NL','given_name'=>'','family_name'=>'','contact_email'=>'','contact_phone'=>'','job_title'=>''];
-$roles=['customer','prospect','supplier'];
+$roles=['supplier'];
 $selected=[];
 if ($method==='POST') {
     if (!hash_equals((string)$_SESSION['crm_create_csrf'],(string)($_POST['csrf']??''))) { http_response_code(403); exit('Ongeldige formulierbeveiliging.'); }
@@ -57,6 +63,7 @@ if ($method==='POST') {
             $stmt=$db->prepare('INSERT INTO office_crm_relations ('.implode(',',$cols).') VALUES ('.implode(',',array_fill(0,count($cols),'?')).')');
             $stmt->execute(array_map(static fn($key)=>$values[$key]!==''?$values[$key]:null,$cols));
             $id=(int)$db->lastInsertId();
+            if ($typeService!==null) $typeService->save($id,(string)($_POST['relation_type']??''));
             $roleStmt=$db->prepare('INSERT INTO office_crm_relation_roles (relation_id,role_code) VALUES (?,?)');
             foreach ($selected as $role) $roleStmt->execute([$id,$role]);
             if ($hasContact) {
@@ -80,12 +87,18 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
 foreach ($errors as $error) echo '<p class="error">'.$h($error).'</p>';
 echo '<form method="post" action="/office-test/crm/relaties/nieuw"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_create_csrf']).'"><div class="grid">';
 $fields=['display_name'=>'Relatienaam *','legal_name'=>'Statutaire naam','chamber_of_commerce'=>'KvK-nummer','vat_number'=>'Btw-nummer','email'=>'E-mail','phone'=>'Telefoon','street'=>'Straat en huisnummer','postal_code'=>'Postcode','city'=>'Plaats','country_code'=>'Landcode'];
-echo '<label>Type<select name="relation_kind">';
+echo '<label>Registratievorm<select name="relation_kind">';
 foreach (['company'=>'Bedrijf / organisatie','person'=>'Persoon'] as $key=>$label) echo '<option value="'.$key.'"'.($values['relation_kind']===$key?' selected':'').'>'.$label.'</option>';
 echo '</select></label>';
+if ($typeService!==null) {
+    echo '<label>Relatietype<select name="relation_type"><option value="">Niet ingevuld</option>';
+    foreach ($typeOptions as $code=>$label) echo '<option value="'.$h($code).'"'.($code===$typeCode?' selected':'').'>'.$h($label).'</option>';
+    echo '</select></label>';
+}
+
 foreach ($fields as $key=>$label) echo '<label>'.$label.'<input name="'.$key.'" maxlength="'.($key==='country_code'?2:255).'" value="'.$h($values[$key]).'"'.($key==='display_name'?' required':'').'></label>';
 echo '</div><h2>Rollen</h2>';
-foreach (['customer'=>'Klant','prospect'=>'Prospect','supplier'=>'Leverancier'] as $key=>$label) echo '<label><input type="checkbox" name="roles[]" value="'.$key.'"'.(in_array($key,$selected,true)?' checked':'').'> '.$label.'</label>';
+foreach (['supplier'=>'Leverancier'] as $key=>$label) echo '<label><input type="checkbox" name="roles[]" value="'.$key.'"'.(in_array($key,$selected,true)?' checked':'').'> '.$label.'</label>';
 echo '<h2>Primaire contactpersoon (optioneel)</h2><div class="grid">';
 foreach (['given_name'=>'Voornaam','family_name'=>'Achternaam','contact_email'=>'E-mail contactpersoon','contact_phone'=>'Telefoon contactpersoon','job_title'=>'Functie'] as $key=>$label) echo '<label>'.$label.'<input name="'.$key.'" value="'.$h($values[$key]).'"></label>';
 echo '</div><button type="submit">Relatie opslaan</button></form></section></main></body></html>';

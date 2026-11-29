@@ -28,7 +28,7 @@ try {
  if (!is_string($csrf) || !isset($_SESSION['crm_lead_board_csrf']) || !hash_equals($_SESSION['crm_lead_board_csrf'],$csrf)) { http_response_code(403); echo json_encode(['error'=>'Sessie verlopen; vernieuw de pagina']); exit; }
  $id=filter_var($_POST['lead_id']??null,FILTER_VALIDATE_INT);
  $target=$_POST['stage']??null;
- $next=['new'=>['contacted'],'contacted'=>['qualified','new'],'qualified'=>['contacted','accepted'],'accepted'=>['qualified']];
+ $next=['new'=>['contacted','onhold','rejected','junk'],'contacted'=>['new','qualified','onhold','rejected','junk'],'onhold'=>['new','contacted','qualified','rejected','junk'],'qualified'=>['contacted','onhold','rejected','junk'],'rejected'=>['contacted'],'junk'=>['new'],'accepted'=>['qualified']];
  if (!$id || !is_string($target) || !in_array($target,array_keys($next),true)) { http_response_code(400); exit; }
  $db->beginTransaction();
  $stmt=$db->prepare('SELECT stage,status,converted_opportunity_id FROM office_crm_leads WHERE id=? FOR UPDATE');

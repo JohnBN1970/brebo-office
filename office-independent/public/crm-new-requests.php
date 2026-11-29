@@ -215,10 +215,13 @@ try {
         $ownerStats = $db->query("SELECT COALESCE(NULLIF(owner_operator_id,''),'') AS owner, COUNT(*) AS total FROM office_crm_leads WHERE status='active' AND converted_opportunity_id IS NULL GROUP BY owner ORDER BY total DESC")->fetchAll(PDO::FETCH_ASSOC);
         $sourceStats = $db->query("SELECT s.code,s.label,COUNT(l.id) AS total,
             COALESCE(SUM(CASE WHEN l.converted_opportunity_id IS NOT NULL THEN 1 ELSE 0 END),0) AS converted
-            FROM office_crm_lead_sources s LEFT JOIN office_crm_leads l ON l.source_id=s.id
+            FROM office_crm_lead_sources s LEFT JOIN office_crm_leads l ON l.source_id=s.id AND l.stage<>'junk'
             GROUP BY s.id,s.code,s.label ORDER BY total DESC,s.label ASC")->fetchAll(PDO::FETCH_ASSOC);
         $counts = $db->query("SELECT stage,COUNT(*) AS total FROM office_crm_leads WHERE status='active' AND converted_opportunity_id IS NULL GROUP BY stage")->fetchAll(PDO::FETCH_KEY_PAIR);
-        $convertedCount = (int)$db->query("SELECT COUNT(*) FROM office_crm_leads WHERE converted_opportunity_id IS NOT NULL")->fetchColumn();
+        $convertedCount = (int)$db->query("SELECT COUNT(*) FROM office_crm_leads WHERE converted_opportunity_id IS NOT NULL AND stage<>'junk'")->fetchColumn();
+        require_once dirname(__DIR__).'/src/Crm/OfficeCrmLeadConversionReport.php';
+        $conversionYear=(int)gmdate('Y');
+        $conversion=\Brebo\Office\Crm\OfficeCrmLeadConversionReport::forReceivedYear($db,$conversionYear);
         $stmt = $db->prepare("SELECT l.id,l.title,l.stage,l.received_at,l.source_detail,l.campaign,l.owner_operator_id,
             s.label AS source_name,s.code AS source_code,r.display_name AS relation_name
             FROM office_crm_leads l JOIN office_crm_lead_sources s ON s.id=l.source_id
@@ -245,6 +248,12 @@ header('Content-Type: text/html; charset=utf-8');
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aanvragen · BREBO Office</title><link rel="stylesheet" href="'.$h($base).'/crm/aanvragen/stijl.css"><link rel="stylesheet" href="'.$h($base).'/crm/board.css"></head><body><main><p><a href="'.$h($base).'/crm/verkoopkansen">Deals</a> · <a href="'.$h($base).'/crm/relaties">Relaties</a></p>';
 if (isset($item)) {
     echo '<h1>'.$h($item['title']).'</h1>';
+    {
+        require_once dirname(__DIR__).'/src/Crm/OfficeCrmStageHistoryView.php';
+        require_once dirname(__DIR__).'/src/Crm/OfficeCrmFunnel.php';
+        try { echo \Brebo\Office\Crm\OfficeCrmStageHistoryView::render($db,(int)$item['id'],true); }
+        catch (Throwable $e) { echo '<p>Fasehistorie tijdelijk niet beschikbaar.</p>'; }
+    }
     if (getenv('OFFICE_CRM_LEADS_WRITE_ENABLED')==='enabled' && $item['status']==='active' && $item['converted_opportunity_id']===null) echo '<p><a href="'.$h($base).'/crm/aanvragen/bewerken?id='.(int)$item['id'].'">Bewerken</a></p>';
     if (getenv('OFFICE_CRM_LEADS_WRITE_ENABLED')==='enabled' && $item['converted_opportunity_id']===null && in_array($item['status'],['active','archived'],true)) {
         $statusAction=$item['status']==='active'?'archive':'restore';
@@ -363,12 +372,12 @@ if (isset($item)) {
     }
 } else {
     echo '<h1>Aanvragen · Leads</h1><p>Alleen actieve, nog niet omgezette leads. Bestaande klanten horen bij Deals.</p><p><a href="'.$h($base).'/crm/aanvragen/nieuw">+ Nieuwe lead</a></p><div class="leads-dashboard">';
-    $stages = ['new'=>'Nieuw','contacted'=>'Contact gelegd','qualified'=>'Gekwalificeerd','accepted'=>'Geaccepteerd'];
+    $stages = ['new'=>'Nieuw','contacted'=>'In behandeling','onhold'=>'Onhold','qualified'=>'Gekwalificeerd','rejected'=>'Afgewezen','junk'=>'Junk','accepted'=>'Geaccepteerd (historisch)'];
     foreach (array_keys($counts) as $stageCode) {
         if (!isset($stages[$stageCode])) $stages[$stageCode] = ucfirst(str_replace('_',' ',(string)$stageCode));
     }
     echo '<section aria-label="Leads trechter"><h2>Leadtrechter</h2><p>Fasen van breed naar smal; klik op een segment om leads in die fase te tonen.</p><div class="lead-funnel">';
-    $funnelStages = array_slice($stages, 0, 4, true);
+    $funnelStages = array_intersect_key($stages, array_flip(['new','contacted','qualified']));
     $funnelWidths = [100, 86, 72, 58, 44];
     $previousCount = null;
     $stageIndex = 0;
@@ -376,9 +385,7 @@ if (isset($item)) {
         $amount = (int)($counts[$stageCode] ?? 0);
         $topWidth = $funnelWidths[$stageIndex];
         $bottomWidth = $funnelWidths[$stageIndex + 1];
-        $retention = ($previousCount !== null && $previousCount > 0)
-            ? round(100 * $amount / $previousCount) . '% doorstroom'
-            : ($previousCount === 0 ? 'Geen voorgaande leads' : 'Instroom');
+        $retention = 'Actuele fasevoorraad';
         $url = $base.'/crm/aanvragen?fase='.rawurlencode((string)$stageCode);
         $clip = 'polygon('.((100-$topWidth)/2).'% 0, '.((100+$topWidth)/2).'% 0, '.((100+$bottomWidth)/2).'% 100%, '.((100-$bottomWidth)/2).'% 100%)';
         echo '<a class="lead-funnel__step" href="'.$h($url).'"'.($stageFilter===$stageCode?' aria-current="true"':'').'><span><strong>'.$h($stageLabel).' · '.$amount.'</strong><small>'.$h($retention).'</small></span></a>';
@@ -387,8 +394,9 @@ if (isset($item)) {
     }
     $convertedClip = 'polygon(28% 0,72% 0,65% 100%,35% 100%)';
     echo '<div class="lead-funnel__step lead-funnel__step--converted"><span><strong>Omgezet naar deal · '.$convertedCount.'</strong><small>Afgeronde conversies</small></span></div></div><p><a href="'.$h($base).'/crm/aanvragen">Alle open leads</a></p></section>';
+    echo '<section aria-label="Leadconversie"><h2>Conversie · '.$conversionYear.'</h2><p>Ontvangen leads: '.$conversion['leads'].' · Omgezet: '.$conversion['converted'].' · Afgewezen: '.$conversion['rejected'].' · Conversie: '.($conversion['conversion_percent']===null?'—':number_format($conversion['conversion_percent'],2,',','.').'%').'</p><p>Ontvangstjaar, inclusief historische leads, exclusief Junk.</p></section>';
     $sourceTotal = array_sum(array_map(static fn(array $row): int => (int)$row['total'], $sourceStats));
-    echo '<section aria-label="Leads per bron"><h2>KPI · Herkomstbronnen</h2><p>Totaal '.$sourceTotal.' geregistreerde leads, inclusief reeds omgezette leads. De grafiek toont het aandeel per bron; klik op een bron in de legenda om open leads te filteren.</p>';
+    echo '<section aria-label="Leads per bron"><h2>KPI · Herkomstbronnen</h2><p>Totaal '.$sourceTotal.' geregistreerde leads, inclusief reeds omgezette en afgewezen leads, exclusief Junk. De grafiek toont het aandeel per bron; klik op een bron in de legenda om open leads te filteren.</p>';
     $sourceColors = ['#5b8def','#21b6a8','#f2b84b','#a78bfa','#f17e75','#57c5e5','#92bb64','#df86bf','#ed9955','#8395ab'];
     $pieStops = [];
     $pieOffset = 0.0;
@@ -436,7 +444,7 @@ if (isset($item)) {
             echo '<section data-stage="'.$h($stageCode).'"><h3>'.$h($stageLabel).' · '.count(array_filter($items,static fn(array $row): bool => $row['stage'] === $stageCode)).'</h3>';
             foreach ($items as $row) {
                 if ($row['stage'] !== $stageCode) continue;
-                echo '<article class="lead-kanban-card" draggable="true" data-lead-id="'.(int)$row['id'].'" data-stage="'.$h($row['stage']).'"><a href="'.$h($base).'/crm/aanvragen/detail?id='.(int)$row['id'].'"><strong>'.$h($row['title']).'</strong></a><p>'.$h($row['relation_name']).'</p><small>'.$h($row['source_name']).' · '.($row['owner_operator_id'] ? $h($row['owner_operator_id']) : 'Niet toegewezen').'</small><div class="lead-move-actions"><label>Verplaats naar <select class="lead-move-select" aria-label="Verplaats lead naar fase">'; foreach (['new'=>'Nieuw','contacted'=>'Contact gelegd','qualified'=>'Gekwalificeerd','accepted'=>'Geaccepteerd'] as $moveCode=>$moveLabel) { if (in_array($moveCode, ['new'=>['contacted'],'contacted'=>['new','qualified'],'qualified'=>['contacted','accepted'],'accepted'=>['qualified']][$stageCode] ?? [], true)) echo '<option value="'.$h($moveCode).'">'.$h($moveLabel).'</option>'; } echo '</select></label><button type="button" class="lead-move-button">Verplaatsen</button></div></article>';
+                echo '<article class="lead-kanban-card" draggable="true" data-lead-id="'.(int)$row['id'].'" data-stage="'.$h($row['stage']).'"><a href="'.$h($base).'/crm/aanvragen/detail?id='.(int)$row['id'].'"><strong>'.$h($row['title']).'</strong></a><p>'.$h($row['relation_name']).'</p><small>'.$h($row['source_name']).' · '.($row['owner_operator_id'] ? $h($row['owner_operator_id']) : 'Niet toegewezen').'</small><div class="lead-move-actions"><label>Verplaats naar <select class="lead-move-select" aria-label="Verplaats lead naar fase">'; foreach (['new'=>'Nieuw','contacted'=>'In behandeling','onhold'=>'Onhold','qualified'=>'Gekwalificeerd','rejected'=>'Afgewezen','junk'=>'Junk','accepted'=>'Geaccepteerd (historisch)'] as $moveCode=>$moveLabel) { if (in_array($moveCode, ['new'=>['contacted','onhold','rejected','junk'],'contacted'=>['new','qualified','onhold','rejected','junk'],'onhold'=>['new','contacted','qualified','rejected','junk'],'qualified'=>['contacted','onhold','rejected','junk'],'rejected'=>['contacted'],'junk'=>['new'],'accepted'=>['qualified']][$stageCode] ?? [], true)) echo '<option value="'.$h($moveCode).'">'.$h($moveLabel).'</option>'; } echo '</select></label><button type="button" class="lead-move-button">Verplaatsen</button></div></article>';
             }
             echo '</section>';
         }

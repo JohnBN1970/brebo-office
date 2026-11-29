@@ -31,6 +31,7 @@ final class OfficeCrmLeadConversion
                 return $id; // Idempotent retry, no duplicate opportunity.
             }
             if ($lead['status'] !== 'active') throw new RuntimeException('Lead is not active.');
+            if ($lead['stage'] !== 'qualified') throw new RuntimeException('Lead is not qualified.');
             $relation = $this->db->prepare("SELECT id FROM office_crm_relations WHERE id=? AND status='active' LIMIT 1");
             $relation->execute([$customerRelationId]);
             if (!$relation->fetchColumn()) throw new RuntimeException('Relation not active.');

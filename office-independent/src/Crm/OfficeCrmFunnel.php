@@ -9,22 +9,24 @@ namespace Brebo\Office\Crm;
  */
 final class OfficeCrmFunnel {
     public const STAGES = [
-        'lead' => 'Lead',
-        'prospect' => 'Prospect',
-        'opportunity' => 'Deal',
+        'prospect' => 'Intake',
+        'opportunity' => 'Calculatie',
         'proposal' => 'Offerte',
         'negotiation' => 'Onderhandeling',
-        'won' => 'Akkoord',
-        'lost' => 'Niet gegund',
+        'onhold' => 'Onhold',
+        'won' => 'Gegund',
+        'lost' => 'Verloren',
+        'lead' => 'Lead (historisch)',
     ];
     public const NEXT = [
         'lead' => ['prospect', 'lost'],
-        'prospect' => ['opportunity', 'lost'],
-        'opportunity' => ['proposal', 'lost'],
-        'proposal' => ['negotiation', 'won', 'lost'],
-        'negotiation' => ['proposal', 'won', 'lost'],
+        'prospect' => ['opportunity', 'proposal', 'onhold', 'lost'],
+        'opportunity' => ['proposal', 'onhold', 'lost'],
+        'proposal' => ['opportunity', 'negotiation', 'onhold', 'won', 'lost'],
+        'negotiation' => ['opportunity', 'proposal', 'onhold', 'won', 'lost'],
+        'onhold' => ['prospect', 'opportunity', 'proposal', 'negotiation', 'lost'],
         'won' => [],
-        'lost' => ['prospect'],
+        'lost' => [],
     ];
     public static function canTransition(string $from, string $to): bool {
         return in_array($to, self::NEXT[$from] ?? [], true);

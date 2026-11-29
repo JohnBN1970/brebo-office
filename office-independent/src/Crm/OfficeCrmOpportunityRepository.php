@@ -34,12 +34,14 @@ final class OfficeCrmOpportunityRepository {
     public function transition(int $id,string $from,string $to,?int $actorId=null): bool {
         if ($id<1 || !OfficeCrmFunnel::canTransition($from,$to)) return false;
         $recordAward=$to==='won' && getenv('OFFICE_CRM_AWARD_HISTORY_SCHEMA_VERIFIED')==='enabled';
-        if ($recordAward) {
+         $recordHistory=getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled';
+        $transactional=$recordAward || $recordHistory;
+        if ($transactional) {
             if (!$actorId || $this->db->inTransaction()) throw new \DomainException('Award transaction requires operator');
             $this->db->beginTransaction();
         }
         try {
-            if ($recordAward) {
+            if ($transactional) {
                 $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
                 $actor=$this->db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1'.$lock);
                 $actor->execute([$actorId]);
@@ -48,16 +50,22 @@ final class OfficeCrmOpportunityRepository {
             $stmt=$this->db->prepare("UPDATE office_crm_opportunities SET stage=?,status=?,revision=revision+1 WHERE id=? AND stage=? AND status='open'");
             $stmt->execute([$to,in_array($to,['won','lost'],true)?'closed':'open',$id,$from]);
             $ok=$stmt->rowCount()===1;
-            if ($recordAward) {
+            if ($transactional) {
                 if ($ok) {
+                    if ($recordHistory) {
+                        $event=$this->db->prepare('INSERT INTO office_crm_opportunity_stage_events (opportunity_id,actor_operator_id,old_stage,new_stage) VALUES (?,?,?,?)');
+                        $event->execute([$id,$actorId,$from,$to]);
+                    }
+                    if ($recordAward) {
                     require_once __DIR__.'/OfficeCrmAwardRecorder.php';
                     (new OfficeCrmAwardRecorder($this->db))->record($id,$actorId);
+                    }
                     $this->db->commit();
                 } else $this->db->rollBack();
             }
             return $ok;
         } catch (\Throwable $e) {
-            if ($recordAward && $this->db->inTransaction()) $this->db->rollBack();
+            if ($transactional && $this->db->inTransaction()) $this->db->rollBack();
             throw $e;
         }
     }
