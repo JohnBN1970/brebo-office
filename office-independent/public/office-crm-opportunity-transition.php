@@ -108,6 +108,39 @@ if ($method==='POST') {
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
         } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();http_response_code(409);exit('Dealorganisatie niet opgeslagen. Ververs de pagina.');}
     }
+    if ($action==='save_commercial') {
+        if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true)) {http_response_code(403);exit;}
+        $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT);
+        $fields=[];
+        foreach (['expected_value','expected_close_date','next_action','next_action_at'] as $key) {
+            $fields[$key]=is_string($_POST[$key]??null)?trim($_POST[$key]):null;
+        }
+        $dateValid=static function($value,$format) {
+            if ($value==='') return true;
+            if (!is_string($value)) return false;
+            $d=DateTimeImmutable::createFromFormat('!'.$format,$value);
+            return $d!==false && $d->format($format)===$value && (int)$d->format('Y')>=1000;
+        };
+        $valid=$revision && $revision>0 && !in_array(null,$fields,true)
+            && ($fields['expected_value']==='' || preg_match('/^[0-9]{1,12}(?:[.,][0-9]{1,2})?$/D',$fields['expected_value']))
+            && strlen($fields['next_action'])<=255
+            && $dateValid($fields['expected_close_date'],'Y-m-d')
+            && $dateValid($fields['next_action_at'],'Y-m-d\TH:i');
+        if ($valid) {
+            try {
+                $db->beginTransaction();
+                $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+                $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
+                $q=$db->prepare("UPDATE office_crm_opportunities SET expected_value=?,expected_close_date=?,next_action=?,next_action_at=?,revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
+                $q->execute([$fields['expected_value']===''?null:str_replace(',','.',$fields['expected_value']),$fields['expected_close_date']?:null,$fields['next_action']===''?null:$fields['next_action'],$fields['next_action_at']===''?null:str_replace('T',' ',$fields['next_action_at']).':00',$id,$revision]);
+                if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
+                $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+                header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
+            } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();}
+        }
+        $_SESSION['deal_commercial_error']=['id'=>$id,'revision'=>$revision,'fields'=>$fields];
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
+    }
     if ($action==='save_contract_basis') {
         if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
         $basis=$_POST['contract_basis']??null;
@@ -313,7 +346,23 @@ if (getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')==='enabled') {
         echo '</select></label><button name="action" value="save_contract_basis">Soort Deal opslaan</button></form>';
     } else echo '<p>Soort Deal: '.$h($labels[$basis]??'Niet vastgesteld').'</p>';
 } else echo '<p>Soort Deal: nog niet geactiveerd.</p>';
-echo '<dl class="commercial-fields"><dt>Verwachte opdrachtwaarde</dt><dd>'.($item['expected_value']===null?'Niet ingevuld':$h($item['currency']).' '.number_format((float)$item['expected_value'],2,',','.')).'</dd><dt>Verwachte opdrachtdatum</dt><dd>'.$h($item['expected_close_date']?:'Niet ingevuld').'</dd><dt>Volgende actie</dt><dd>'.$h($item['next_action']?:'Niet ingevuld').'</dd><dt>Actiedatum</dt><dd>'.$h($item['next_action_at']?:'Niet ingevuld').'</dd></dl></div>';
+if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
+    $values=$item;
+    $values['next_action_at']=str_replace(' ','T',substr((string)$item['next_action_at'],0,16));
+    $error=$_SESSION['deal_commercial_error']??null;
+    if (is_array($error) && $error['id']===$id) {
+        unset($_SESSION['deal_commercial_error']);
+        echo '<p role="alert" style="color:#b91c1c">Commerciële gegevens niet opgeslagen. Controleer de invoer en actuele revisie.</p>';
+        if ((int)$error['revision']===(int)$item['revision']) $values=array_replace($values,$error['fields']);
+    }
+    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
+    foreach (['expected_value'=>['Verwachte opdrachtwaarde ('.$item['currency'].')','text',' inputmode="decimal" maxlength="15"'],'expected_close_date'=>['Verwachte opdrachtdatum','date',''],'next_action'=>['Volgende actie','text',' maxlength="255"'],'next_action_at'=>['Actiedatum en tijd','datetime-local','']] as $key=>$field) {
+        echo '<label>'.$h($field[0]).'<input name="'.$h($key).'" type="'.$field[1].'"'.$field[2].' value="'.$h((string)($values[$key]??'')).'"></label>';
+    }
+    echo '<button name="action" value="save_commercial">Commerciële gegevens opslaan</button></form></div>';
+} else {
+    echo '<dl class="commercial-fields"><dt>Verwachte opdrachtwaarde</dt><dd>'.($item['expected_value']===null?'Niet ingevuld':$h($item['currency']).' '.number_format((float)$item['expected_value'],2,',','.')).'</dd><dt>Verwachte opdrachtdatum</dt><dd>'.$h($item['expected_close_date']?:'Niet ingevuld').'</dd><dt>Volgende actie</dt><dd>'.$h($item['next_action']?:'Niet ingevuld').'</dd><dt>Actiedatum</dt><dd>'.$h($item['next_action_at']?:'Niet ingevuld').'</dd></dl></div>';
+}
 echo '<div class="panel"><h2>Categorieën en instrumenten</h2>';
 if (getenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED')==='enabled') {
     try {
