@@ -34,6 +34,7 @@ try {
     if (!in_array($status,['active','inactive','archived','all'],true)) { http_response_code(400); exit('Ongeldige status.'); }
     $sql = "SELECT r.id,r.display_name,r.relation_kind,r.city,r.email,r.status,
             GROUP_CONCAT(DISTINCT rr.role_code ORDER BY rr.role_code SEPARATOR ', ') AS roles,
+            CASE WHEN (EXISTS (SELECT 1 FROM office_crm_leads l WHERE l.relation_id=r.id) OR EXISTS (SELECT 1 FROM office_crm_opportunities o WHERE o.relation_id=r.id)) THEN 1 ELSE 0 END AS has_commercial_history,
             GROUP_CONCAT(DISTINCT manager.display_name ORDER BY manager.display_name SEPARATOR ', ') AS managers,
             COUNT(DISTINCT rc.contact_id) AS contact_count
             FROM office_crm_relations r
@@ -48,13 +49,14 @@ try {
     $params = [];
     if ($status!=='all') { $sql.=' AND r.status=?'; $params[]=$status; }
     if ($search !== '') { $sql .= ' AND (r.display_name LIKE ? OR r.city LIKE ?)'; $params[]='%'.$search.'%'; $params[]='%'.$search.'%'; }
-    if ($role !== '') { $sql .= ' AND EXISTS (SELECT 1 FROM office_crm_relation_roles filter_role WHERE filter_role.relation_id=r.id AND filter_role.role_code=?)'; $params[]=$role; }
+    if ($role === 'prospect') { $sql .= " AND (EXISTS (SELECT 1 FROM office_crm_leads l WHERE l.relation_id=r.id) OR EXISTS (SELECT 1 FROM office_crm_opportunities o WHERE o.relation_id=r.id)) AND NOT EXISTS (SELECT 1 FROM office_crm_relation_roles c WHERE c.relation_id=r.id AND c.role_code='customer')"; }
+    else if ($role !== '') { $sql .= ' AND EXISTS (SELECT 1 FROM office_crm_relation_roles filter_role WHERE filter_role.relation_id=r.id AND filter_role.role_code=?)'; $params[]=$role; }
     $sql .= ' GROUP BY r.id,r.display_name,r.relation_kind,r.city,r.email,r.status ORDER BY r.display_name,r.id LIMIT 250';
     $stmt=$db->prepare($sql); $stmt->execute($params); $relations=$stmt->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) { http_response_code(503); exit('Relatiebeheer tijdelijk niet beschikbaar.'); }
 $h=static fn(mixed $v):string=>htmlspecialchars((string)$v, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relaties · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:1200px;margin:32px auto;padding:20px}section{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:22px;overflow:auto}table{width:100%;border-collapse:collapse}td,th{padding:12px;border-bottom:1px solid #dbe1e8;text-align:left}form{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px}input,select,button{padding:9px;border:1px solid #b8c5d3;border-radius:6px}a{color:#175a91}</style></head><body><main><h1>Relaties</h1><p>Klanten, geïnteresseerden, leveranciers en vertegenwoordiging door vastgoedbeheerders.</p><section><form method="get"><label>Zoeken <input name="q" value="'.$h($search).'"></label><label>Rol <select name="role">';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relaties · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:1200px;margin:32px auto;padding:20px}section{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:22px;overflow:auto}table{width:100%;border-collapse:collapse}td,th{padding:12px;border-bottom:1px solid #dbe1e8;text-align:left}form{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px}input,select,button{padding:9px;border:1px solid #b8c5d3;border-radius:6px}a{color:#175a91}</style></head><body><main><h1>Relaties</h1><p>Klanten, geïnteresseerden, leveranciers en vertegenwoordiging door vastgoedbeheerders.</p><section><form method="get"><label>Zoeken <input name="q" value="'.$h($search).'"></label><label>Classificatie <select name="role">';
 foreach ([''=>'Alle relaties','customer'=>'Klanten','prospect'=>'Geïnteresseerden','supplier'=>'Leveranciers'] as $key=>$label)
     echo '<option value="'.$h($key).'"'.($role===$key?' selected':'').'>'.$h($label).'</option>';
 echo '</select></label><label>Status <select name="status">';
@@ -81,11 +83,15 @@ if (getenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED')==='enabled') {
     );
 }
 if ($relations === []) echo '<p>Geen relaties gevonden.</p>';
-else { echo '<table><thead><tr><th>Selectie</th><th>Relatie</th><th>Soort</th><th>Rollen</th><th>Vestigingsplaats</th><th>Contactpersonen</th><th>Vastgoedbeheerder</th></tr></thead><tbody>';
+else { echo '<table><thead><tr><th>Selectie</th><th>Relatie</th><th>Soort</th><th>Classificatie</th><th>Vestigingsplaats</th><th>Contactpersonen</th><th>Vastgoedbeheerder</th></tr></thead><tbody>';
 require_once dirname(__DIR__).'/src/Crm/OfficeCrmRelationPolicy.php';
 foreach ($relations as $item) {
     $roleCodes=($item['roles']??'')!==''?explode(', ',(string)$item['roles']):[];
-    $displayRoles=implode(', ',array_map(static fn(string $code):string=>\Brebo\Office\Crm\OfficeCrmRelationPolicy::roleLabel($code),$roleCodes));
+    $customer=in_array('customer',$roleCodes,true);
+    $supplier=in_array('supplier',$roleCodes,true);
+    $interested=(int)$item['has_commercial_history']===1;
+    $displayRoles=$customer?'Klant':($interested?'Geïnteresseerde':($supplier?'Leverancier':''));
+    if ($supplier && ($customer || $interested)) $displayRoles.=' · ✓ Tevens leverancier';
     $url='/office-test/crm/relaties/detail?id='.(int)$item['id'];
     echo '<tr><td><input type="radio" name="selected_relation" value="'.(int)$item['id'].'" aria-label="Selecteer '.$h($item['display_name']).'"></td><td><a href="'.$h($url).'">'.$h($item['display_name']).'</a></td><td>'.$h(\Brebo\Office\Crm\OfficeCrmRelationPolicy::kindLabel((string)$item['relation_kind'])).'</td><td>'.$h($displayRoles).'</td><td>'.$h($item['city']??'').'</td><td>'.$h($item['contact_count']).'</td><td>'.$h($item['managers']??'').'</td></tr>';
 }
