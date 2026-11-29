@@ -68,7 +68,10 @@ if ($method==='POST') {
             if (!$person || $person<1) {http_response_code(400);exit;}
             $team[$role]=$person;
         }
-        if ($team['responsible']!==null && $team['responsible']===$team['backup']) {http_response_code(400);exit('Vervanger moet een andere medewerker zijn.');}
+        if ($team['responsible']!==null && $team['responsible']===$team['backup']) {
+            $_SESSION['deal_team_validation']=['id'=>$id,'revision'=>$revision,'team'=>$team];
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
+        }
         try {
             $db->beginTransaction();
             $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
@@ -297,6 +300,18 @@ if (getenv('OFFICE_CRM_DEAL_TEAM_SCHEMA_VERIFIED')==='enabled') {
         $q->execute([$id]);$team=array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'role_code');
         $people=$db->query('SELECT id,display_name FROM office_inzet_people WHERE active=1 ORDER BY display_name,id')->fetchAll(PDO::FETCH_ASSOC);
         $editable=$operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true);
+        $validation=$_SESSION['deal_team_validation']??null;
+        if (is_array($validation) && (int)$validation['id']===$id) {
+            unset($_SESSION['deal_team_validation']);
+            if ($editable && (int)$validation['revision']===(int)$item['revision']) {
+                echo '<p role="alert" style="color:#991b1b;background:#fef2f2;padding:12px;border:1px solid #fecaca;border-radius:6px">Vervanger moet een andere medewerker zijn. Kies een andere medewerker of laat Vervanger voorlopig leeg.</p>';
+                $available=array_column($people,null,'id');
+                foreach ($validation['team'] as $role=>$person) {
+                    if ($person===null) unset($team[$role]);
+                    elseif (isset($available[$person])) $team[$role]=['person_id'=>$person,'display_name'=>$available[$person]['display_name'],'active'=>1];
+                }
+            }
+        }
         if ($editable) echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
         foreach (['responsible'=>'Dealverantwoordelijke','backup'=>'Vervanger','calculator'=>'Calculator','reviewer'=>'Controleur'] as $role=>$label) {
             $current=$team[$role]??null;
