@@ -538,4 +538,4 @@ else {
 if ($tab==='overzicht') echo '</div>';
 if (in_array($tab,['offertes','communicatie'],true)) echo '<p>Dit onderdeel is nog niet aangesloten op de Dealwerkruimte.</p>';
 if ($tab==='gebouwen' && !$buildingReady) echo '<p>Gebouwbeheer is niet beschikbaar voor deze Deal.</p>';
-echo '</section></main><script src="/office-test/office-deal-ajax.js" defer></script></body></html>';
+echo '</section></main><script src="/office-test/crm/verkoopkansen/deal.js" defer></script></body></html>';
