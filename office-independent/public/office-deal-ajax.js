@@ -21,7 +21,7 @@ document.addEventListener('submit',async e=>{
  const root=document.querySelector('main');
  if(!root||!root.contains(form))return;
  const dirty=[...root.querySelectorAll('form')].some(f=>f!==form&&[...f.querySelectorAll('input:not([type=hidden]),textarea,select')].some(x=>initial.has(x)&&initial.get(x)!==(x.type==='checkbox'?x.checked:x.value)));
- if(dirty){alert('Sla eerst wijzigingen in het andere blok op of herstel die invoer.');return;}
+ if(dirty){alert('Er zijn wijzigingen in meerdere blokken. Herstel de invoer in de andere blokken voordat u opslaat.');return;}
  const data=new FormData(form);data.set('action',button.value);
  const feedback=document.createElement('p');feedback.setAttribute('role','status');feedback.textContent='Opslaan…';form.append(feedback);
  busy=true;
@@ -35,6 +35,17 @@ document.addEventListener('submit',async e=>{
   const doc=new DOMParser().parseFromString(await response.text(),'text/html');
   const next=doc.querySelector('main');
   if(!next||!next.querySelector('.deal-head'))throw Error('Onverwacht antwoord. Ververs de pagina.');
+  const errors=[...next.querySelectorAll('[role="alert"]')];
+  if(errors.length){
+   // Keep the submitted values and original revision; do not silently rebase a failed write.
+   feedback.textContent=errors.map(x=>x.textContent.trim()).join(' ');
+   feedback.setAttribute('role','alert');
+   return;
+  }
+  const oldRevision=form.querySelector('[name="revision"]')?.value;
+  const freshRevision=next.querySelector('[name="revision"]')?.value;
+  if(!oldRevision||!freshRevision||Number(freshRevision)!==Number(oldRevision)+1)
+   throw Error('Opslag niet eenduidig bevestigd. Ververs de Deal voordat u opnieuw opslaat.');
   const y=window.scrollY;
   root.replaceWith(next);sync();capture();window.scrollTo(0,y);
   const saved=next.querySelector('button[name="action"][value="'+button.value+'"]')?.form;
