@@ -415,6 +415,25 @@ if ($tab==='wijzigingen') {
     foreach ($q->fetchAll(\PDO::FETCH_ASSOC) as $request) echo '<article class="panel"><h3>Verzoek #'.(int)$request['id'].'</h3><p>'.$h($request['external_requester']).' · '.$h($request['received_at']).' · '.$h($request['status']).'</p><p>'.$h($request['reason']).'</p></article>';
 }
 if ($tab==='historie') {
+    if (getenv('OFFICE_CRM_DEAL_EVALUATION_SCHEMA_VERIFIED')==='enabled') {
+        echo '<div class="panel"><h2>Dealevaluatie</h2>';
+        try {
+            $evaluationQuery=$db->prepare('SELECT outcome,primary_reason,reasons_json,explanation,recorded_by,recorded_at FROM office_crm_deal_evaluations WHERE opportunity_id=? ORDER BY id DESC LIMIT 100');
+            $evaluationQuery->execute([$id]);
+            $evaluationRows=$evaluationQuery->fetchAll(PDO::FETCH_ASSOC);
+            $evaluationLabels=['price'=>'Prijs','technical'=>'Technisch','internal'=>'Interne fout','planning'=>'Planning of capaciteit','commercial'=>'Commercieel','competition'=>'Concurrentie','contract'=>'Contractvoorwaarden','customer_cancelled'=>'Project geannuleerd','own_decision'=>'Eigen beslissing','unknown'=>'Onbekend','direct_award'=>'Direct gegund','internal_error'=>'Interne fout','scope'=>'Scopewijziging','other_conditions'=>'Overige voorwaarden'];
+            if (!$evaluationRows) echo '<p>Nog geen evaluatie geregistreerd.</p>';
+            foreach ($evaluationRows as $evaluationRow) {
+                $reasonCodes=json_decode($evaluationRow['reasons_json'],true,512,JSON_THROW_ON_ERROR);
+                echo '<div class="contact-row"><strong>'.$h($evaluationRow['outcome']==='lost'?'Verloren':'Gegund').'</strong><p>Hoofdreden: '.$h($evaluationLabels[$evaluationRow['primary_reason']]??$evaluationRow['primary_reason']).'</p>';
+                foreach ($reasonCodes as $reasonCode) if ($reasonCode!==$evaluationRow['primary_reason']) echo '<p>Aanvullende reden: '.$h($evaluationLabels[$reasonCode]??$reasonCode).'</p>';
+                if ($evaluationRow['explanation']!=='') echo '<p>'.$h($evaluationRow['explanation']).'</p>';
+                echo '<p>'.$h($evaluationRow['recorded_at']).' · Account #'.(int)$evaluationRow['recorded_by'].'</p></div>';
+            }
+        } catch (Throwable $e) { echo '<p role="alert">Evaluatiegegevens niet beschikbaar.</p>'; }
+        echo '</div>';
+    }
+
     echo '<div class="panel"><h2>Wijzigingshistorie</h2>';
     if (getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled') {
         try {
