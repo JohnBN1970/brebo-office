@@ -383,7 +383,7 @@ if ($method==='POST') {
     $to=is_string($_POST['stage']??null)?$_POST['stage']:'';
     if (!in_array($to,$next,true)) { http_response_code(400); exit('Ongeldige faseovergang.'); }
     try {
-        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)$item['stage'],$to,(int)$operator->operatorId);
+        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)$item['stage'],$to,(int)$operator->operatorId,$to==='lost'?['primary'=>$_POST['loss_primary']??null,'reasons'=>array_merge(is_string($_POST['loss_primary']??null)?[$_POST['loss_primary']]:[],is_array($_POST['loss_reasons']??null)?$_POST['loss_reasons']:[]),'explanation'=>$_POST['loss_explanation']??null]:null);
         if (!$ok) { http_response_code(409); exit('De deal is intussen gewijzigd. Vernieuw de pagina.'); }
         $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
         header('Location: /office-test/crm/verkoopkansen?updated='.$id,true,303); exit;
@@ -636,7 +636,16 @@ if ($next===[]) echo '<p>Geen volgende fase beschikbaar.</p>';
 else {
     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Volgende fase<select name="stage">';
     foreach ($next as $stage) echo '<option value="'.$h($stage).'">'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($stage)).'</option>';
-    echo '</select></label><button type="submit">Fase bevestigen</button></form>';
+    echo '</select></label>';
+    if (in_array('lost',$next,true) && getenv('OFFICE_CRM_DEAL_EVALUATION_SCHEMA_VERIFIED')==='enabled') {
+        $lossLabels=['price'=>'Prijs','technical'=>'Technisch','internal'=>'Interne fout','planning'=>'Planning of capaciteit','commercial'=>'Commercieel','competition'=>'Concurrentie','contract'=>'Contractvoorwaarden','customer_cancelled'=>'Project geannuleerd','own_decision'=>'Eigen beslissing','unknown'=>'Onbekend'];
+        echo '<fieldset data-loss-fields><legend>Reden niet-gunning (alleen bij Verloren)</legend><label>Hoofdreden<select name="loss_primary"><option value="">Selecteer hoofdreden</option>';
+        foreach ($lossLabels as $code=>$label) echo '<option value="'.$h($code).'">'.$h($label).'</option>';
+        echo '</select></label><p>Eventuele aanvullende redenen</p>';
+        foreach ($lossLabels as $code=>$label) if ($code!=='unknown') echo '<label><input type="checkbox" name="loss_reasons[]" value="'.$h($code).'">'.$h($label).'</label>';
+        echo '<label>Toelichting<textarea name="loss_explanation" maxlength="15000"></textarea></label></fieldset>';
+    }
+    echo '<button type="submit">Fase bevestigen</button></form>';
 }
 }
 if ($tab==='overzicht') echo '</div>';
