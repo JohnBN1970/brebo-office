@@ -56,6 +56,29 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='register_external_change') {
+        if (!$operator->canEditCrm || getenv('OFFICE_CRM_DEAL_FORMAL_REVISION_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
+        require_once dirname(__DIR__).'/src/Crm/OfficeExternalChangeRequestWriter.php';
+        try {
+            $db->beginTransaction();
+            $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+            $q->execute([(int)$operator->operatorId]);
+            if (!$q->fetchColumn()) throw new \DomainException('Geen schrijfrecht.');
+            $field=static function(string $key): string {
+                if (!is_string($_POST[$key]??null)) throw new \InvalidArgumentException('Ongeldige invoer.');
+                return $_POST[$key];
+            };
+            $received=str_replace('T',' ',$field('received_at')).':00';
+            (new \Brebo\Office\Crm\OfficeExternalChangeRequestWriter($db))->register($id,(int)$operator->operatorId,$field('requester'),$received,$field('reason'),$field('evidence'),['scope'=>$field('impact_scope'),'cost'=>$field('impact_cost'),'planning'=>$field('impact_planning')]);
+            $db->commit();
+            $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            $_SESSION['external_change_notice']='Wijzigingsverzoek geregistreerd.';
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            http_response_code(422);exit('Registratie niet bevestigd. Ga terug en controleer de invoer.');
+        }
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=wijzigingen',true,303);exit;
+    }
     $historyEnabled=getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled';
     $snapshot=static function(string $action) use ($db,$id): array {
         $columns=match($action) {
@@ -369,6 +392,7 @@ if ($method==='POST') {
 }
 header('Content-Type: text/html; charset=utf-8');
 $tabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','calculaties'=>'Calculaties','offertes'=>'Offertes','communicatie'=>'Communicatie','historie'=>'Historie'];
+if (getenv('OFFICE_CRM_DEAL_FORMAL_REVISION_SCHEMA_VERIFIED')==='enabled') $tabs['wijzigingen']='Wijzigingsverzoeken';
 $tab=is_string($_GET['tab']??null)&&isset($tabs[$_GET['tab']])?$_GET['tab']:'overzicht';
 if ($method==='POST' && in_array($action??'', ['create_building','replace_buildings'],true)) $tab='gebouwen';
 $dealUrl='/office-test/crm/verkoopkansen/fase?id='.$id;
@@ -378,6 +402,18 @@ echo '</div><div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\O
 foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.($tab===$key?' class="active" aria-current="page"':'').'>'.$h($label).'</a>';
 echo '</nav></header><section class="workspace-body">';
 if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
+if ($tab==='wijzigingen') {
+    echo '<h2>Externe wijzigingsverzoeken</h2>';
+    if (isset($_SESSION['external_change_notice'])) {echo '<p role="status">'.$h($_SESSION['external_change_notice']).'</p>';unset($_SESSION['external_change_notice']);}
+    if ($operator->canEditCrm) {
+        echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Externe aanvrager<input name="requester" required maxlength="255"></label><label>Ontvangen op<input type="datetime-local" name="received_at" required></label><label>Aanleiding<textarea name="reason" required maxlength="15000"></textarea></label><label>Bewijsreferentie<input name="evidence" required maxlength="512"></label>';
+        foreach (['scope'=>'Scope','cost'=>'Kosten','planning'=>'Planning'] as $key=>$label) echo '<label>Gevolgen voor '.$h($label).'<textarea name="impact_'.$key.'" required maxlength="4000"></textarea></label>';
+        echo '<button name="action" value="register_external_change">Wijzigingsverzoek registreren</button></form>';
+    }
+    $q=$db->prepare('SELECT id,external_requester,received_at,reason,status FROM office_crm_deal_change_requests WHERE opportunity_id=? ORDER BY id DESC LIMIT 100');
+    $q->execute([$id]);
+    foreach ($q->fetchAll(\PDO::FETCH_ASSOC) as $request) echo '<article class="panel"><h3>Verzoek #'.(int)$request['id'].'</h3><p>'.$h($request['external_requester']).' · '.$h($request['received_at']).' · '.$h($request['status']).'</p><p>'.$h($request['reason']).'</p></article>';
+}
 if ($tab==='historie') {
     echo '<div class="panel"><h2>Wijzigingshistorie</h2>';
     if (getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled') {
