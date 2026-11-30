@@ -34,7 +34,7 @@ const saveAndLeave=choice('Opslaan en doorgaan',()=>{
  if(busy)return;
  const forms=dirtyForms();
  if(!forms.length&&!failed){leave();return;}
- if(forms.length!==1||!eligible(forms[0])||!forms[0].reportValidity()){message.textContent='Controleer de gewijzigde blokken en sla deze eerst op.';return;}
+ if(!forms.length||forms.some(f=>!eligible(f)||!f.reportValidity())){message.textContent='Controleer de gewijzigde blokken en sla deze eerst op.';return;}
  guard.close();forms[0].requestSubmit(forms[0].querySelector('button[name="action"]'));
 });
 const discard=choice('Doorgaan zonder opslaan',()=>{if(!busy)leave();});
@@ -59,7 +59,7 @@ const schedule=e=>{
  clearTimeout(timer);
  const form=e.target.form;
  timer=setTimeout(()=>{
-  if(busy||!form.isConnected||!changed(form)||!form.checkValidity()||dirtyForms().some(f=>f!==form))return;
+  if(busy||!form.isConnected||!changed(form)||!form.checkValidity())return;
   form.dataset.autosaving='1';
   form.requestSubmit(form.querySelector('button[name="action"]'));
   delete form.dataset.autosaving;
@@ -77,8 +77,9 @@ document.addEventListener('submit',async e=>{
  if(busy)return;
  const root=document.querySelector('main');
  if(!root||!root.contains(form))return;
- const dirty=[...root.querySelectorAll('form')].some(f=>f!==form&&[...f.querySelectorAll('input:not([type=hidden]),textarea,select')].some(x=>initial.has(x)&&initial.get(x)!==(x.type==='checkbox'?x.checked:x.value)));
- if(dirty){alert('Er zijn wijzigingen in meerdere blokken. Herstel de invoer in de andere blokken voordat u opslaat.');return;}
+ const pending=dirtyForms().filter(f=>f!==form);
+ if(pending.some(f=>!eligible(f))){alert('Sla de overige gewijzigde formulieren eerst afzonderlijk op.');return;}
+ const drafts=pending.map(f=>({action:f.querySelector('button[name="action"]').value,fields:[...f.querySelectorAll('input:not([type=hidden]),textarea,select')].filter(x=>initial.has(x)&&initial.get(x)!==(x.type==='checkbox'?x.checked:x.value)).map(x=>({name:x.name,type:x.type,value:x.value,checked:x.checked}))}));
  const data=new FormData(form);data.set('action',button.value);
  if(form.dataset.autosaving==='1')data.set('save_source','autosave');
  delete form.dataset.autosaving;
@@ -106,12 +107,25 @@ document.addEventListener('submit',async e=>{
   if(!oldRevision||!freshRevision||Number(freshRevision)!==Number(oldRevision)+1)
    throw Error('Opslag niet eenduidig bevestigd. Ververs de Deal voordat u opnieuw opslaat.');
   const y=window.scrollY;
-  root.replaceWith(next);sync();capture();window.scrollTo(0,y);
+  // Validate that all pending fields still exist before replacing the current view.
+  const restore=[];
+  for(const draft of drafts){
+   const target=next.querySelector('button[name="action"][value="'+draft.action+'"]')?.form;
+   if(!target)throw Error('Een ander gewijzigd blok is niet meer beschikbaar. Kopieer de invoer voordat u ververst.');
+   for(const field of draft.fields){
+    const input=[...target.elements].find(x=>x.name===field.name&&x.type===field.type&&(field.type!=='checkbox'||x.value===field.value));
+    if(!input||input.tagName==='SELECT'&&![...input.options].some(o=>o.value===field.value))throw Error('Een gewijzigde keuze is niet meer beschikbaar. Controleer de invoer.');
+    restore.push([input,field]);
+   }
+  }
+  root.replaceWith(next);sync();capture();
+  for(const [input,field] of restore){if(field.type==='checkbox')input.checked=field.checked;else input.value=field.value;}
+  sync();window.scrollTo(0,y);
   const saved=next.querySelector('button[name="action"][value="'+button.value+'"]')?.form;
   if(saved&&!next.querySelector('[role="alert"]')){
    const msg=document.createElement('p');msg.setAttribute('role','status');msg.textContent='Gegevens bijgewerkt.';saved.append(msg);
   }
  }catch(err){failed=true;feedback.textContent=err.message||'Opslaan niet bevestigd. Ververs de pagina.';feedback.setAttribute('role','alert');}
- finally{controls.forEach(x=>x.disabled=false);busy=false;indicator();saveAndLeave.disabled=discard.disabled=false;if(pendingUrl&&!failed&&!dirtyForms().length){leave();}else if(pendingUrl&&failed){message.textContent='Opslag niet bevestigd. Controleer de invoer.';if(!guard.open)guard.showModal();}}
+ finally{controls.forEach(x=>x.disabled=false);busy=false;indicator();saveAndLeave.disabled=discard.disabled=false;if(pendingUrl&&!failed&&!dirtyForms().length){leave();}else if(!failed&&(pendingUrl||enabled())&&dirtyForms().length){const nextForm=dirtyForms()[0];if(eligible(nextForm)&&nextForm.checkValidity()){nextForm.dataset.autosaving='1';queueMicrotask(()=>{if(!busy&&nextForm.isConnected)nextForm.requestSubmit(nextForm.querySelector('button[name="action"]'));delete nextForm.dataset.autosaving;});}else if(pendingUrl){message.textContent='Controleer de resterende invoer.';if(!guard.open)guard.showModal();}}else if(pendingUrl&&failed){message.textContent='Opslag niet bevestigd. Controleer de invoer.';if(!guard.open)guard.showModal();}}
 });
 })();
