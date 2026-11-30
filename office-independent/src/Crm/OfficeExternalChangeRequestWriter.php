@@ -16,11 +16,29 @@ final class OfficeExternalChangeRequestWriter
             if (!is_string($impact[$key]??null) || trim($impact[$key])==='' || mb_strlen($impact[$key])>4000) throw new \InvalidArgumentException('Impact assessment required: '.$key);
             $assessment[$key]=trim($impact[$key]);
         }
-        $q=$this->db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? AND status='open' AND stage IN ('proposal','negotiation') FOR UPDATE');
+        $q=$this->db->prepare('SELECT stage FROM office_crm_opportunities WHERE id=? AND status='open' AND stage IN ('proposal','negotiation') FOR UPDATE');
         $q->execute([$deal]);
-        if (!$q->fetchColumn()) throw new \DomainException('Open Deal in offer or negotiation phase required.');
+        $stage=$q->fetchColumn();
+        if (!$stage) throw new \DomainException('Open Deal in offer or negotiation phase required.');
+        // A proposal is not proof of dispatch. Do not start negotiation from a draft.
+        if ($stage==='proposal') {
+            if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') throw new \DomainException('Quotation schema not verified.');
+            $sent=$this->db->prepare("SELECT id FROM office_quotations WHERE opportunity_id=? AND status='sent' ORDER BY id DESC LIMIT 1 FOR UPDATE");
+            $sent->execute([$deal]);
+            if (!$sent->fetchColumn()) throw new \DomainException('Sent quotation required.');
+        }
         $q=$this->db->prepare('INSERT INTO office_crm_deal_change_requests (opportunity_id,external_requester,received_at,reason,evidence_reference,impact_assessment,registered_by) VALUES (?,?,?,?,?,?,?)');
         if (!$q->execute([$deal,$requester,$receivedAt,$reason,$evidence,json_encode($assessment,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$actor])) throw new \RuntimeException('Request not persisted.');
-        return (int)$this->db->lastInsertId();
+        $requestId=(int)$this->db->lastInsertId();
+        if ($stage==='proposal') {
+            $update=$this->db->prepare("UPDATE office_crm_opportunities SET stage='negotiation',revision=revision+1 WHERE id=? AND stage='proposal' AND status='open'");
+            $update->execute([$deal]);
+            if ($update->rowCount()!==1) throw new \RuntimeException('Negotiation transition failed.');
+            if (getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled') {
+                $event=$this->db->prepare("INSERT INTO office_crm_opportunity_stage_events (opportunity_id,actor_operator_id,old_stage,new_stage) VALUES (?,?,'proposal','negotiation')");
+                $event->execute([$deal,$actor]);
+            }
+        }
+        return $requestId;
     }
 }
