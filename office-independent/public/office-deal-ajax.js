@@ -11,6 +11,39 @@ const sync=()=>{
 };
 document.addEventListener('change',e=>{if(e.target.matches('select[name="ceiling_enabled"]'))sync();});
 sync();
+// Progressive enhancement: retain the inline loss fields without JavaScript.
+const lossDialog=document.createElement('dialog');
+lossDialog.setAttribute('aria-label','Niet-gunning bevestigen');
+document.body.append(lossDialog);
+let lossForm=null,lossFields=null,lossSubmitter=null,lossConfirmed=false;
+const restoreLoss=()=>{if(lossForm&&lossFields){lossForm.append(lossFields);lossFields.hidden=true;}lossForm=null;lossFields=null;lossSubmitter=null;};
+lossDialog.addEventListener('cancel',()=>restoreLoss());
+document.addEventListener('submit',e=>{
+ const form=e.target;
+ if(!(form instanceof HTMLFormElement))return;
+ const fields=form.querySelector('[data-loss-fields]');
+ if(!fields||form.querySelector('[name="stage"]')?.value!=='lost')return;
+ if(lossConfirmed){lossConfirmed=false;allowLeave=true;return;}
+ e.preventDefault();
+ if(busy||dirtyForms().some(f=>f!==form)){alert('Sla eerst de overige wijzigingen op.');return;}
+ lossForm=form;lossFields=fields;lossSubmitter=e.submitter;
+ fields.hidden=false;
+ lossDialog.replaceChildren(fields);
+ const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Annuleren';
+ cancel.onclick=()=>{restoreLoss();lossDialog.close();};
+ const confirm=document.createElement('button');confirm.type='button';confirm.textContent='Bevestigen';
+ confirm.onclick=()=>{
+  const primary=fields.querySelector('[name="loss_primary"]');
+  if(!primary.value){primary.focus();alert('Selecteer de hoofdreden.');return;}
+  const target=lossForm,submitter=lossSubmitter;
+  restoreLoss();lossDialog.close();lossConfirmed=true;
+  target.requestSubmit(submitter||undefined);
+  lossConfirmed=false;
+ };
+ lossDialog.append(cancel,confirm);lossDialog.showModal();
+});
+const hideLossFields=()=>document.querySelectorAll('[data-loss-fields]').forEach(x=>x.hidden=true);
+hideLossFields();
 const initial=new WeakMap();
 const capture=()=>document.querySelectorAll('main input:not([type=hidden]),main textarea,main select').forEach(x=>initial.set(x,x.type==='checkbox'?x.checked:x.value));
 capture();
@@ -118,7 +151,7 @@ document.addEventListener('submit',async e=>{
     restore.push([input,field]);
    }
   }
-  root.replaceWith(next);sync();capture();
+  root.replaceWith(next);sync();hideLossFields();capture();
   for(const [input,field] of restore){if(field.type==='checkbox')input.checked=field.checked;else input.value=field.value;}
   sync();window.scrollTo(0,y);
   const saved=next.querySelector('button[name="action"][value="'+button.value+'"]')?.form;
