@@ -16,9 +16,9 @@ final class OfficeExternalChangeRequestWriter
             if (!is_string($impact[$key]??null) || trim($impact[$key])==='' || mb_strlen($impact[$key])>4000) throw new \InvalidArgumentException('Impact assessment required: '.$key);
             $assessment[$key]=trim($impact[$key]);
         }
-        $q=$this->db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? FOR UPDATE');
+        $q=$this->db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? AND status='open' AND stage IN ('proposal','negotiation') FOR UPDATE');
         $q->execute([$deal]);
-        if (!$q->fetchColumn()) throw new \DomainException('Deal missing.');
+        if (!$q->fetchColumn()) throw new \DomainException('Open Deal in offer or negotiation phase required.');
         $q=$this->db->prepare('INSERT INTO office_crm_deal_change_requests (opportunity_id,external_requester,received_at,reason,evidence_reference,impact_assessment,registered_by) VALUES (?,?,?,?,?,?,?)');
         if (!$q->execute([$deal,$requester,$receivedAt,$reason,$evidence,json_encode($assessment,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$actor])) throw new \RuntimeException('Request not persisted.');
         return (int)$this->db->lastInsertId();
