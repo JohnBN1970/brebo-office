@@ -374,11 +374,31 @@ if ($method==='POST' && in_array($action??'', ['create_building','replace_buildi
 $dealUrl='/office-test/crm/verkoopkansen/fase?id='.$id;
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deal · BREBO Office</title><style>body{font:15px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:1440px;margin:auto;padding:24px}section,.deal-head,.panel{background:white;border:1px solid #dbe1e8;border-radius:12px;padding:24px;margin-bottom:16px}h1{margin:8px 0}h2{font-size:19px}label{display:block;margin:14px 0}select,input:not([type=hidden]),textarea{padding:10px;width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:6px}button{padding:10px 16px;background:#175a91;color:white;border:0;border-radius:6px}a{color:#175a91}.phases,.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.phases span,.tabs a{padding:10px 14px;border-radius:6px;background:#edf2f7;text-decoration:none}.phases .active,.tabs .active{background:#175a91;color:white}.workspace-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px}.metrics{display:flex;gap:24px;flex-wrap:wrap}.metrics div{min-width:130px}.metrics small{display:block;color:#526478}.metrics strong{font-size:20px}@media(max-width:760px){.workspace-grid{grid-template-columns:1fr}main{padding:12px}}.phases{flex-wrap:nowrap;gap:0;overflow-x:auto;padding:4px 0 8px}.phases span{flex:1 0 auto;min-width:90px;text-align:center;padding:14px 22px 14px 28px;margin-left:-12px;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%,14px 50%);border-radius:0;color:#fff;opacity:.65;font-weight:600}.phases span:first-child{margin-left:0;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%);padding-left:16px}.phases span.active{opacity:1;box-shadow:inset 0 -5px 0 rgba(0,0,0,.35);font-weight:800}.phases .phase-prospect{background:#475569}.phases .phase-opportunity{background:#1d4ed8}.phases .phase-proposal{background:#0e7490}.phases .phase-negotiation{background:#6d28d9}.phases .phase-onhold{background:#a16207}.phases .phase-won{background:#15803d}.phases .phase-lost{background:#b91c1c}.deal-head{border-color:#dbe1e8;border-radius:8px}.workspace-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}.workspace-grid .panel{margin:0;padding:20px;border:1px solid #dbe1e8;border-radius:8px;box-shadow:none;min-width:0}.panel h2{font-size:16px;font-weight:650;margin:0 0 16px;padding-bottom:12px;border-bottom:1px solid #e8ecf0}.panel label{font-size:13px;font-weight:600;color:#475569}.panel input,.panel textarea,.panel select{margin-top:6px;font:inherit;font-weight:400;color:#19293a;background:#fff}.panel button{cursor:pointer}.panel button:focus-visible,.panel a:focus-visible{outline:2px solid #175a91;outline-offset:3px}main>section.workspace-body{background:transparent;border:0;padding:0}.workspace-body>.panel{margin-top:20px;border-radius:8px}.workspace-body>.panel h2{margin-top:0}@media(max-width:760px){.workspace-grid{grid-template-columns:1fr}}.contact-row{border-top:1px solid #e8ecf0;padding:12px 0}.contact-row p{margin:4px 0;color:#526478;overflow-wrap:anywhere}.panel h3{font-size:16px;margin:0 0 8px}.commercial-fields{display:grid;grid-template-columns:1fr;gap:5px;margin:0}.commercial-fields dt{font-size:13px;color:#526478}.commercial-fields dd{margin:0 0 12px;font-weight:600;overflow-wrap:anywhere}</style></head><body><main><header class="deal-head"><a href="/office-test/crm/verkoopkansen">← Deals</a><h1>'.$h($item['title']).'</h1><p>Deal #'.$id.' · Revisie '.(int)$item['revision'].'</p><div class="phases" aria-label="Dealfasen">';
 foreach (['prospect','opportunity','proposal','negotiation','onhold','won','lost'] as $phase) echo '<span class="phase-'.$h($phase).($item['stage']===$phase?' active':'').'"'.($item['stage']===$phase?' aria-current="step"':'').'>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($phase)).'</span>';
-echo '</div><div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Revisie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
+echo '</div><div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Dataversie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
 foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.($tab===$key?' class="active" aria-current="page"':'').'>'.$h($label).'</a>';
 echo '</nav></header><section class="workspace-body">';
 if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
 if ($tab==='historie') {
+    echo '<div class="panel"><h2>Wijzigingshistorie</h2>';
+    if (getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled') {
+        try {
+            $q=$db->prepare('SELECT actor_id,data_version,field_code,old_value,new_value,source,changed_at FROM office_crm_deal_mutation_history WHERE opportunity_id=? ORDER BY id DESC LIMIT 100');
+            $q->execute([$id]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            $labels=['title'=>'Dealnaam','description'=>'Omschrijving','expected_value'=>'Verwachte verkoopwaarde','expected_close_date'=>'Verwachte opdrachtdatum','next_action'=>'Volgende actie','next_action_at'=>'Actiedatum','contract_basis'=>'Soort Deal','regie_ceiling'=>'Regieplafond','categories'=>'Categorieën','team'=>'Dealorganisatie'];
+            $format=static function(string $json):string {
+                $value=json_decode($json,true,512,JSON_THROW_ON_ERROR);
+                if ($value===null || $value==='') return '—';
+                return is_array($value)?json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):(string)$value;
+            };
+            if (!$rows) echo '<p>Nog geen geregistreerde mutaties.</p>';
+            foreach ($rows as $row) {
+                echo '<div style="border-bottom:1px solid #dbe1e8;padding:12px 0;overflow-wrap:anywhere"><strong>'.$h($labels[$row['field_code']]??$row['field_code']).'</strong><p><del>'.$h($format($row['old_value'])).'</del> → '.$h($format($row['new_value'])).'</p><small>'.$h($row['changed_at']).' · Account #'.(int)$row['actor_id'].' · Dataversie '.(int)$row['data_version'].' · '.$h($row['source']).'</small></div>';
+            }
+            if (count($rows)===100) echo '<p>Laatste 100 mutaties weergegeven.</p>';
+        } catch (Throwable $e) {echo '<p>Wijzigingshistorie tijdelijk niet beschikbaar.</p>';}
+    } else echo '<p>Wijzigingshistorie nog niet geactiveerd.</p>';
+    echo '</div>';
+
     if (getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled') {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmStageHistoryView.php';
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmFunnel.php';
@@ -387,7 +407,7 @@ if ($tab==='historie') {
     }
 }
 if ($tab==='overzicht') {
-echo '<div class="workspace-grid"><div class="panel"><h2>Dealgegevens</h2><p>Revisie: '.(int)$item['revision'].'</p>';
+echo '<div class="workspace-grid"><div class="panel"><h2>Dealgegevens</h2><p>Technische dataversie: '.(int)$item['revision'].'</p>';
 if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Dealnaam<input name="title" required maxlength="255" value="'.$h($item['title']).'"></label><label>Omschrijving en scope<textarea name="description" rows="6">'.$h($item['description']??'').'</textarea></label><button name="action" value="save_deal_details">Dealgegevens opslaan</button></form>';
 } else {
