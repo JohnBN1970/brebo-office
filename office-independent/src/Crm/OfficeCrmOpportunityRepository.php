@@ -41,7 +41,8 @@ final class OfficeCrmOpportunityRepository {
             if (!$evaluation || !is_string($evaluation['primary']??null) || !is_array($evaluation['reasons']??null) || !is_string($evaluation['explanation']??null) || strlen($evaluation['explanation'])>60000) throw new \DomainException('Verliesreden verplicht.');
             OfficeDealEvaluationPolicy::validateLoss($evaluation['primary'],$evaluation['reasons'],$evaluation['explanation']);
         }
-        $transactional=$recordAward || $recordHistory || $recordLoss;
+        $recordAwardEvaluation=$to==='won' && getenv('OFFICE_CRM_DEAL_EVALUATION_SCHEMA_VERIFIED')==='enabled';
+        $transactional=$recordAward || $recordHistory || $recordLoss || $recordAwardEvaluation;
         if ($transactional) {
             if (!$actorId || $this->db->inTransaction()) throw new \DomainException('Award transaction requires operator');
             $this->db->beginTransaction();
@@ -70,6 +71,12 @@ final class OfficeCrmOpportunityRepository {
                         $event=$this->db->prepare("INSERT INTO office_crm_deal_evaluations (opportunity_id,outcome,primary_reason,reasons_json,explanation,currency,data_version,recorded_by) SELECT id,'lost',?,?,?,currency,revision,? FROM office_crm_opportunities WHERE id=? AND stage='lost'");
                         $event->execute([$evaluation['primary'],json_encode(array_values(array_unique($evaluation['reasons'])),JSON_THROW_ON_ERROR),trim($evaluation['explanation']),$actorId,$id]);
                         if ($event->rowCount()!==1) throw new \RuntimeException('Evaluation not recorded.');
+                    }
+                    if ($recordAwardEvaluation) {
+                        // Until offer release and change completeness are proven, never infer direct award.
+                        $event=$this->db->prepare("INSERT INTO office_crm_deal_evaluations (opportunity_id,outcome,primary_reason,reasons_json,explanation,currency,data_version,recorded_by) SELECT id,'won','unknown',?,'',currency,revision,? FROM office_crm_opportunities WHERE id=? AND stage='won'");
+                        $event->execute([json_encode(['unknown'],JSON_THROW_ON_ERROR),$actorId,$id]);
+                        if ($event->rowCount()!==1) throw new \RuntimeException('Award evaluation not recorded.');
                     }
                     $this->db->commit();
                 } else $this->db->rollBack();
