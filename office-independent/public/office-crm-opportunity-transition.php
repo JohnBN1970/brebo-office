@@ -56,6 +56,42 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    $historyEnabled=getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled';
+    $snapshot=static function(string $action) use ($db,$id): array {
+        $columns=match($action) {
+            'save_deal_details'=>'title,description',
+            'save_commercial'=>'expected_value,expected_close_date,next_action,next_action_at',
+            'save_contract_basis'=>'contract_basis',
+            'save_regie_ceiling'=>'regie_ceiling',
+            default=>null
+        };
+        if ($columns!==null) {
+            $q=$db->prepare('SELECT '.$columns.' FROM office_crm_opportunities WHERE id=? FOR UPDATE');
+            $q->execute([$id]);$row=$q->fetch(PDO::FETCH_ASSOC);
+            if (!$row) throw new DomainException('Deal ontbreekt.');
+            return $row;
+        }
+        if ($action==='save_deal_categories') {
+            $q=$db->prepare('SELECT category_code FROM office_crm_deal_categories WHERE opportunity_id=? ORDER BY category_code FOR UPDATE');
+            $q->execute([$id]);return ['categories'=>$q->fetchAll(PDO::FETCH_COLUMN)];
+        }
+        if ($action==='save_deal_team') {
+            $q=$db->prepare('SELECT role_code,person_id FROM office_crm_deal_team WHERE opportunity_id=? ORDER BY role_code FOR UPDATE');
+            $q->execute([$id]);return ['team'=>$q->fetchAll(PDO::FETCH_KEY_PAIR)];
+        }
+        throw new LogicException('Unknown history action.');
+    };
+    $beforeMutation=static function() use ($historyEnabled,$snapshot,$action,$db,$id): array {
+        if (!$historyEnabled) return [];
+        $q=$db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? FOR UPDATE');
+        $q->execute([$id]);if (!$q->fetchColumn()) throw new DomainException('Deal ontbreekt.');
+        return $snapshot($action);
+    };
+    $recordMutation=static function(array $before,int $revision) use ($historyEnabled,$snapshot,$action,$db,$id,$operator): void {
+        if (!$historyEnabled) return;
+        require_once dirname(__DIR__).'/src/Crm/OfficeDealMutationHistory.php';
+        (new \\Brebo\\Office\\Crm\\OfficeDealMutationHistory($db))->record($id,(int)$operator->operatorId,$revision+1,$before,$snapshot($action),'manual');
+    };
     if ($action==='save_deal_categories') {
         if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
         $catalog=['montage'=>'Montage','kozijnen'=>'Kozijnen','glas'=>'Glas','inspectie'=>'Inspectie','advies'=>'Advies','onderhoud'=>'Onderhoud','mjop'=>'MJOP','projectmanagement'=>'Projectmanagement'];
@@ -66,6 +102,7 @@ if ($method==='POST') {
         $categories=array_unique($categories);
         try {
             $db->beginTransaction();
+            $before=$beforeMutation();
             $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
             $q=$db->prepare("UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
@@ -73,6 +110,7 @@ if ($method==='POST') {
             $q=$db->prepare('DELETE FROM office_crm_deal_categories WHERE opportunity_id=?');$q->execute([$id]);
             $q=$db->prepare('INSERT INTO office_crm_deal_categories (opportunity_id,category_code,assigned_by) VALUES (?,?,?)');
             foreach ($categories as $category) $q->execute([$id,$category,$operator->operatorId]);
+            $recordMutation($before,(int)$revision);
             $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
         } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();$_SESSION['deal_category_error']=$id;header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;}
@@ -95,6 +133,7 @@ if ($method==='POST') {
         }
         try {
             $db->beginTransaction();
+            $before=$beforeMutation();
             $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
             $q=$db->prepare('SELECT id FROM office_inzet_people WHERE id=? AND active=1 FOR UPDATE');
@@ -104,6 +143,7 @@ if ($method==='POST') {
             $q=$db->prepare('DELETE FROM office_crm_deal_team WHERE opportunity_id=?');$q->execute([$id]);
             $q=$db->prepare('INSERT INTO office_crm_deal_team (opportunity_id,role_code,person_id,assigned_by) VALUES (?,?,?,?)');
             foreach ($team as $role=>$person) if ($person!==null) $q->execute([$id,$role,$person,$operator->operatorId]);
+            $recordMutation($before,(int)$revision);
             $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
         } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();http_response_code(409);exit('Dealorganisatie niet opgeslagen. Ververs de pagina.');}
@@ -129,12 +169,14 @@ if ($method==='POST') {
         if ($valid) {
             try {
                 $db->beginTransaction();
+            $before=$beforeMutation();
                 $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
                 $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
                 $q=$db->prepare("UPDATE office_crm_opportunities SET expected_value=?,expected_close_date=?,next_action=?,next_action_at=?,revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
                 $q->execute([$fields['expected_value']===''?null:str_replace(',','.',$fields['expected_value']),$fields['expected_close_date']?:null,$fields['next_action']===''?null:$fields['next_action'],$fields['next_action_at']===''?null:str_replace('T',' ',$fields['next_action_at']).':00',$id,$revision]);
                 if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
-                $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+                $recordMutation($before,(int)$revision);
+            $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
                 header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
             } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();}
         }
@@ -149,6 +191,7 @@ if ($method==='POST') {
         try {
             if (!$revision || $revision<1 || !in_array($enabled,['0','1'],true) || ($enabled==='1' && (!preg_match('/^[0-9]{1,12}(?:[.][0-9]{1,2})?$/D',$amount) || !preg_match('/[1-9]/',$amount)))) throw new DomainException('Ongeldig plafond.');
             $db->beginTransaction();
+            $before=$beforeMutation();
             $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
             $q=$db->prepare("SELECT contract_basis,regie_ceiling FROM office_crm_opportunities WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost') FOR UPDATE");
@@ -159,6 +202,7 @@ if ($method==='POST') {
             if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
             $q=$db->prepare('INSERT INTO office_crm_deal_ceiling_history (opportunity_id,old_amount,new_amount,changed_by,deal_revision) VALUES (?,?,?,?,?)');
             $q->execute([$id,$current['regie_ceiling'],$enabled==='1'?$amount:null,$operator->operatorId,$revision+1]);
+            $recordMutation($before,(int)$revision);
             $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
         } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();$_SESSION['deal_ceiling_error']=$id;}
         header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
@@ -170,6 +214,7 @@ if ($method==='POST') {
         if (!is_string($basis)||!in_array($basis,['fixed','time_materials','mixed'],true)||!$revision||$revision<1) {http_response_code(400);exit('Ongeldige soort Deal.');}
         try {
             $db->beginTransaction();
+            $before=$beforeMutation();
             $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $q->execute([$operator->operatorId]);
             if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
@@ -180,6 +225,7 @@ if ($method==='POST') {
             $q=$db->prepare("UPDATE office_crm_opportunities SET contract_basis=?,revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
             $q->execute([$basis,$id,$revision]);
             if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
+            $recordMutation($before,(int)$revision);
             $db->commit();
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
@@ -193,12 +239,14 @@ if ($method==='POST') {
         if ($revision===false || $revision<1 || $title==='' || strlen($title)>255 || strlen($description)>60000) { http_response_code(400); exit('Ongeldige dealgegevens.'); }
         try {
             $db->beginTransaction();
+            $before=$beforeMutation();
             $p=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $p->execute([$operator->operatorId]);
             if (!$p->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
             $q=$db->prepare("UPDATE office_crm_opportunities SET title=?,description=?,revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
             $q->execute([$title,$description,$id,$revision]);
             if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
+            $recordMutation($before,(int)$revision);
             $db->commit();
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303); exit;
