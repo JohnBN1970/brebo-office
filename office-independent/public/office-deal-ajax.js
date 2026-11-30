@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const actions=new Set(['save_deal_details','save_commercial','save_contract_basis','save_regie_ceiling','save_deal_categories','save_deal_team']);
-let busy=false,timer;
+let busy=false,timer,failed=false,allowLeave=false,pendingUrl=null;
 const enabled=()=>!!document.querySelector('[data-office-autosave="enabled"]');
 const sync=()=>{
  document.querySelectorAll('select[name="ceiling_enabled"]').forEach(select=>{
@@ -17,7 +17,44 @@ capture();
 const changed=form=>[...form.querySelectorAll('input:not([type=hidden]),textarea,select')].some(x=>initial.has(x)&&initial.get(x)!==(x.type==='checkbox'?x.checked:x.value));
 const eligible=form=>actions.has(form?.querySelector('button[name="action"]')?.value);
 const dirtyForms=()=>[...document.querySelectorAll('main form')].filter(f=>changed(f));
+const indicator=()=>{
+ const head=document.querySelector('.deal-head');if(!head)return;
+ let node=head.querySelector('[data-save-indicator]');
+ if(!node){node=document.createElement('p');node.dataset.saveIndicator='1';node.setAttribute('role','status');head.append(node);}
+ node.textContent=busy?'Bezig met opslaan…':failed?'Niet opgeslagen – controleer invoer':dirtyForms().length?'Niet-opgeslagen wijzigingen':'Alle wijzigingen opgeslagen';
+};
+const guard=document.createElement('dialog');
+guard.setAttribute('aria-label','Niet-opgeslagen wijzigingen');
+const message=document.createElement('p');
+message.textContent='Er zijn wijzigingen die nog niet zijn opgeslagen.';
+guard.append(message);
+const choice=(label,fn)=>{const button=document.createElement('button');button.type='button';button.textContent=label;button.addEventListener('click',fn);guard.append(button);return button;};
+const leave=()=>{allowLeave=true;location.assign(pendingUrl);};
+const saveAndLeave=choice('Opslaan en doorgaan',()=>{
+ if(busy)return;
+ const forms=dirtyForms();
+ if(!forms.length&&!failed){leave();return;}
+ if(forms.length!==1||!eligible(forms[0])||!forms[0].reportValidity()){message.textContent='Controleer de gewijzigde blokken en sla deze eerst op.';return;}
+ guard.close();forms[0].requestSubmit(forms[0].querySelector('button[name="action"]'));
+});
+const discard=choice('Doorgaan zonder opslaan',()=>{if(!busy)leave();});
+choice('Op deze pagina blijven',()=>{pendingUrl=null;guard.close();});
+guard.addEventListener('cancel',()=>{pendingUrl=null;});
+document.body.append(guard);
+document.addEventListener('click',e=>{
+ const link=e.target.closest('a[href]');
+ if(!link||e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||link.download||link.target&&link.target!=='_self')return;
+ const url=new URL(link.href,location.href);
+ if(!['http:','https:'].includes(url.protocol)||url.href===location.href||url.pathname===location.pathname&&url.search===location.search)return;
+ if(!busy&&!dirtyForms().length&&!failed)return;
+ e.preventDefault();clearTimeout(timer);pendingUrl=url.href;
+ message.textContent=busy?'Opslag loopt nog. Wacht op bevestiging.':'Er zijn wijzigingen die nog niet zijn opgeslagen.';
+ saveAndLeave.disabled=discard.disabled=busy;
+ if(!guard.open)guard.showModal();
+});
+indicator();
 const schedule=e=>{
+ indicator();
  if(!enabled()||busy||!eligible(e.target.form))return;
  clearTimeout(timer);
  const form=e.target.form;
@@ -31,7 +68,7 @@ const schedule=e=>{
 document.addEventListener('input',schedule);
 document.addEventListener('change',schedule);
 window.addEventListener('beforeunload',e=>{
- if(busy||dirtyForms().length){e.preventDefault();e.returnValue='';}
+ if(!allowLeave&&(busy||dirtyForms().length||failed)){e.preventDefault();e.returnValue='';}
 });
 document.addEventListener('submit',async e=>{
  const form=e.target,button=e.submitter;
@@ -46,7 +83,7 @@ document.addEventListener('submit',async e=>{
  if(form.dataset.autosaving==='1')data.set('save_source','autosave');
  delete form.dataset.autosaving;
  const feedback=document.createElement('p');feedback.setAttribute('role','status');feedback.textContent='Opslaan…';form.append(feedback);
- busy=true;
+ busy=true;failed=false;indicator();
  const controls=[...root.querySelectorAll('button,input,select,textarea')].filter(x=>!x.disabled);
  controls.forEach(x=>x.disabled=true);
  try{
@@ -61,7 +98,7 @@ document.addEventListener('submit',async e=>{
   if(errors.length){
    // Keep the submitted values and original revision; do not silently rebase a failed write.
    feedback.textContent=errors.map(x=>x.textContent.trim()).join(' ');
-   feedback.setAttribute('role','alert');
+   feedback.setAttribute('role','alert');failed=true;
    return;
   }
   const oldRevision=form.querySelector('[name="revision"]')?.value;
@@ -74,7 +111,7 @@ document.addEventListener('submit',async e=>{
   if(saved&&!next.querySelector('[role="alert"]')){
    const msg=document.createElement('p');msg.setAttribute('role','status');msg.textContent='Gegevens bijgewerkt.';saved.append(msg);
   }
- }catch(err){feedback.textContent=err.message||'Opslaan niet bevestigd. Ververs de pagina.';feedback.setAttribute('role','alert');}
- finally{controls.forEach(x=>x.disabled=false);busy=false;}
+ }catch(err){failed=true;feedback.textContent=err.message||'Opslaan niet bevestigd. Ververs de pagina.';feedback.setAttribute('role','alert');}
+ finally{controls.forEach(x=>x.disabled=false);busy=false;indicator();saveAndLeave.disabled=discard.disabled=false;if(pendingUrl&&!failed&&!dirtyForms().length){leave();}else if(pendingUrl&&failed){message.textContent='Opslag niet bevestigd. Controleer de invoer.';if(!guard.open)guard.showModal();}}
 });
 })();
