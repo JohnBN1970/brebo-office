@@ -31,11 +31,17 @@ final class OfficeCrmOpportunityRepository {
         $stmt->execute([$relationId,$contactId,$title]);
         return (int)$this->db->lastInsertId();
     }
-    public function transition(int $id,string $from,string $to,?int $actorId=null): bool {
+    public function transition(int $id,string $from,string $to,?int $actorId=null,?array $evaluation=null): bool {
         if ($id<1 || !OfficeCrmFunnel::canTransition($from,$to)) return false;
         $recordAward=$to==='won' && getenv('OFFICE_CRM_AWARD_HISTORY_SCHEMA_VERIFIED')==='enabled';
          $recordHistory=getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled';
-        $transactional=$recordAward || $recordHistory;
+        $recordLoss=$to==='lost' && getenv('OFFICE_CRM_DEAL_EVALUATION_SCHEMA_VERIFIED')==='enabled';
+        if ($recordLoss) {
+            require_once __DIR__.'/OfficeDealEvaluationPolicy.php';
+            if (!$evaluation || !is_string($evaluation['primary']??null) || !is_array($evaluation['reasons']??null) || !is_string($evaluation['explanation']??null) || strlen($evaluation['explanation'])>60000) throw new \DomainException('Verliesreden verplicht.');
+            OfficeDealEvaluationPolicy::validateLoss($evaluation['primary'],$evaluation['reasons'],$evaluation['explanation']);
+        }
+        $transactional=$recordAward || $recordHistory || $recordLoss;
         if ($transactional) {
             if (!$actorId || $this->db->inTransaction()) throw new \DomainException('Award transaction requires operator');
             $this->db->beginTransaction();
@@ -59,6 +65,11 @@ final class OfficeCrmOpportunityRepository {
                     if ($recordAward) {
                     require_once __DIR__.'/OfficeCrmAwardRecorder.php';
                     (new OfficeCrmAwardRecorder($this->db))->record($id,$actorId);
+                    }
+                    if ($recordLoss) {
+                        $event=$this->db->prepare("INSERT INTO office_crm_deal_evaluations (opportunity_id,outcome,primary_reason,reasons_json,explanation,currency,data_version,recorded_by) SELECT id,'lost',?,?,?,currency,revision,? FROM office_crm_opportunities WHERE id=? AND stage='lost'");
+                        $event->execute([$evaluation['primary'],json_encode(array_values(array_unique($evaluation['reasons'])),JSON_THROW_ON_ERROR),trim($evaluation['explanation']),$actorId,$id]);
+                        if ($event->rowCount()!==1) throw new \RuntimeException('Evaluation not recorded.');
                     }
                     $this->db->commit();
                 } else $this->db->rollBack();
