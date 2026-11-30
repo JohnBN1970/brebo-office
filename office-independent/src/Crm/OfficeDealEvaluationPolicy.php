@@ -7,7 +7,7 @@ final class OfficeDealEvaluationPolicy
     public const LOSS_REASONS=['price','technical','internal','planning','commercial','competition','contract','customer_cancelled','own_decision','unknown'];
     public static function validateLoss(string $primary,array $reasons,string $explanation): void
     {
-        if (!in_array($primary,self::LOSS_REASONS,true) || !in_array($primary,$reasons,true) || array_diff($reasons,self::LOSS_REASONS) || trim($explanation)==='') throw new \DomainException('Loss reason and explanation required.');
+        if (!in_array($primary,self::LOSS_REASONS,true) || !in_array($primary,$reasons,true) || array_diff($reasons,self::LOSS_REASONS)) throw new \DomainException('Loss reason required.');
         if (in_array('unknown',$reasons,true) && count(array_unique($reasons))!==1) throw new \DomainException('Unknown cannot be combined with known reasons.');
     }
     // Monetary amounts are integer cents; percentage input is basis points.
