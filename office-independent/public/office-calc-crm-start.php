@@ -108,7 +108,9 @@ try {
     $q->execute([$opportunityId]);
     $drafts = $q->fetchAll(PDO::FETCH_ASSOC);
     // Never choose an arbitrary draft once a Deal has multiple calculations.
-    if (count($drafts)>1 && !($method==='POST' && $new)) {
+    $multi = getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED')==='enabled';
+    $list = $method==='GET' && $multi;
+    if (count($drafts)>1 && !$list && !($method==='POST' && $new)) {
         if ($db->inTransaction()) $db->rollBack();
         $deny(409);
     }
@@ -126,7 +128,7 @@ try {
         $collaboration = new \Brebo\Office\Calculation\OfficeCalcDraftCollaboration($db);
         $mayOpen = $collaboration->canEdit($actor, (int)$draft['id']);
     }
-    if (is_array($draft) && (!$mayOpen
+    if (!$list && is_array($draft) && (!$mayOpen
             || $draft['project_id'] !== null)) {
         if ($db->inTransaction()) $db->rollBack();
         $deny(403);
@@ -168,5 +170,21 @@ echo '<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport"
 echo '<title>Calculatie starten · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#24374b;max-width:660px;margin:8vh auto;padding:24px}main{background:white;border-radius:12px;padding:28px}button{background:#33529a;color:white;border:0;border-radius:6px;padding:12px 18px}a{color:#33529a}</style>';
 echo '<main><small>BREBO OFFICE / DEALS / CALCULATIE</small><h1>Calculatie starten</h1>';
 echo '<p>Deal: <strong>'.$h((string)$deal['title']).'</strong></p><p>Er wordt geen project aangemaakt. De calculatie blijft gekoppeld aan deze deal.</p>';
+if ($list) {
+    echo '<h2>Calculaties</h2><ul>';
+    foreach ($drafts as $item) {
+        $allowedDraft=(int)$item['created_by']===$actor;
+        if (!$allowedDraft && getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED')==='enabled' && getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED')==='enabled') {
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDraftCollaboration.php';
+            $allowedDraft=(new \Brebo\Office\Calculation\OfficeCalcDraftCollaboration($db))->canEdit($actor,(int)$item['id']);
+        }
+        if ($allowedDraft && $item['project_id']===null) echo '<li><a href="/office-test/calculatie?draft_id='.(int)$item['id'].'">Calculatie #'.(int)$item['id'].'</a></li>';
+    }
+    echo '</ul>';
+    if ($deal['stage']==='negotiation' || !$drafts) {
+        echo '<form method="post" action="/office-test/calculatie/start"><input type="hidden" name="opportunity_id" value="'.$opportunityId.'"><input type="hidden" name="revision" value="'.(int)$deal['revision'].'"><input type="hidden" name="csrf" value="'.$h($csrf).'">'.($deal['stage']==='negotiation'?'<input type="hidden" name="intent" value="new">':'').'<button type="submit">+ Nieuwe calculatie</button></form>';
+    }
+} else {
 echo '<form method="post" action="/office-test/calculatie/start"><input type="hidden" name="opportunity_id" value="'.$opportunityId.'"><input type="hidden" name="revision" value="'.(int)$deal['revision'].'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button type="submit">'.(is_array($draft)?'Bestaande calculatie openen':'Conceptcalculatie aanmaken').'</button></form>';
+}
 echo '<p><a href="/office-test/crm/verkoopkansen">Terug naar Deals</a></p></main>';
