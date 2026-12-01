@@ -52,7 +52,11 @@ if ($method === 'POST') {
     if (!is_string($size) || !ctype_digit($size) || (int)$size < 1 || (int)$size > 2048) $deny(413);
     if (!preg_match('/^application\/x-www-form-urlencoded(?:\s*;\s*charset=UTF-8)?$/iD', (string)($_SERVER['CONTENT_TYPE'] ?? ''))) $deny(415);
     require_once dirname(__DIR__) . '/src/Calculation/OfficeCalcOpportunityLaunchInput.php';
-    $payload = \Brebo\Office\Calculation\OfficeCalcOpportunityLaunchInput::parse($_POST);
+    $new = ($_POST['intent'] ?? '') === 'new';
+    if (isset($_POST['intent']) && (!$new || getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED') !== 'enabled')) $deny(400);
+    $input = $_POST;
+    unset($input['intent']);
+    $payload = \Brebo\Office\Calculation\OfficeCalcOpportunityLaunchInput::parse($input);
     if ($payload === null || $payload['opportunity_id'] !== $opportunityId) $deny(400);
 }
 try {
@@ -104,11 +108,17 @@ try {
     $q->execute([$opportunityId]);
     $drafts = $q->fetchAll(PDO::FETCH_ASSOC);
     // Never choose an arbitrary draft once a Deal has multiple calculations.
-    if (count($drafts)>1) {
+    if (count($drafts)>1 && !($method==='POST' && $new)) {
         if ($db->inTransaction()) $db->rollBack();
         $deny(409);
     }
-    $draft = $drafts[0] ?? false;
+    if ($method==='POST' && $new) {
+        if ($deal['stage'] !== 'negotiation') { $db->rollBack(); $deny(409); }
+        $lockActor=$db->prepare('SELECT 1 FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+        $lockActor->execute([$actor]);
+        if (!$lockActor->fetchColumn()) { $db->rollBack(); $deny(403); }
+    }
+    $draft = ($method==='POST' && $new) ? false : ($drafts[0] ?? false);
     $mayOpen = !is_array($draft) || (int)$draft['created_by'] === $actor;
     if (!$mayOpen && getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED') === 'enabled'
         && getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED') === 'enabled') {
@@ -136,6 +146,13 @@ try {
             $insert = $db->prepare('INSERT INTO office_calc_crm_drafts (opportunity_id,crm_revision,created_by,project_id,calculation_id) VALUES (?,?,?,NULL,?)');
             $insert->execute([$opportunityId,(int)$deal['revision'],$actor,$calculationId]);
             $draftId = (int)$db->lastInsertId();
+            if ($new) {
+                $advance=$db->prepare('UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=? AND revision=?');
+                $advance->execute([$opportunityId,(int)$deal['revision']]);
+                if ($advance->rowCount()!==1) throw new RuntimeException('Deal version conflict');
+                $sync=$db->prepare('UPDATE office_calc_crm_drafts SET crm_revision=? WHERE id=?');
+                $sync->execute([(int)$deal['revision']+1,$draftId]);
+            }
         }
         if ($draftId < 1) throw new RuntimeException('Draft identity unavailable');
         $db->commit();
