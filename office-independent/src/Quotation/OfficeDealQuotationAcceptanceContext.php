@@ -10,12 +10,17 @@ final class OfficeDealQuotationAcceptanceContext
         if (!$this->db->inTransaction() || min($dealId,$quotationId,$expectedVersion)<1 || trim($acceptanceReference)==='') {
             throw new \DomainException('Verified acceptance transaction required');
         }
-        $q=$this->db->prepare("SELECT id,opportunity_id,calculation_id,calculation_version,version,status FROM office_quotations WHERE id=? AND opportunity_id=? FOR UPDATE");
+        $q=$this->db->prepare("SELECT id,opportunity_id,calculation_id,calculation_version,version,status,currency,amount_ex_vat_cents FROM office_quotations WHERE id=? AND opportunity_id=? FOR UPDATE");
         $q->execute([$quotationId,$dealId]);
         $row=$q->fetch(\PDO::FETCH_ASSOC);
         if (!$row || $row['status']!=='accepted' || (int)$row['version']!==$expectedVersion || (int)$row['calculation_id']<1 || (int)$row['calculation_version']<1) {
             throw new \DomainException('Exact accepted quotation unavailable');
         }
-        return ['status'=>'accepted','crm_opportunity_id'=>(string)$dealId,'quotation_id'=>$quotationId,'quotation_version'=>$expectedVersion,'calculation_id'=>(int)$row['calculation_id'],'calculation_version'=>(int)$row['calculation_version'],'accepted_revision'=>$acceptanceReference];
+        $amount=(string)($row['amount_ex_vat_cents']??'');
+        $currency=(string)($row['currency']??'');
+        if (!preg_match('/^(0|[1-9][0-9]{0,13})$/D',$amount) || !preg_match('/^[A-Z]{3}$/D',$currency)) {
+            throw new \DomainException('Accepted commercial amount unavailable');
+        }
+        return ['accepted_sale_cents'=>(int)$amount,'currency'=>$currency,'status'=>'accepted','crm_opportunity_id'=>(string)$dealId,'quotation_id'=>$quotationId,'quotation_version'=>$expectedVersion,'calculation_id'=>(int)$row['calculation_id'],'calculation_version'=>(int)$row['calculation_version'],'accepted_revision'=>$acceptanceReference];
     }
 }
