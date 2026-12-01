@@ -17,6 +17,11 @@ jobs:
           php -l office-independent/src/Crm/OfficeCrmOpportunityRepository.php
           php office-independent/tests/OfficeDealEvaluationPolicyTest.php
           php office-independent/tests/OfficeFormalRevisionPolicyTest.php
+      - name: Multi-calculation acceptance regression
+        run: |
+          php -l office-independent/public/office-calc-crm-start.php
+          php -l office-independent/src/Calculation/OfficeCalcCrmTransferService.php
+          php office-independent/tests/OfficeAcceptedQuotationCalculationGuardTest.php
       - name: Browser script syntax
         run: |
           node --check office-independent/public/office-deal-ajax.js
