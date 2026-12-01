@@ -51,6 +51,21 @@ final class OfficeCrmDirectProjectTransfer
                 $this->db->commit();
                 return (int)$projectId;
             }
+            if (getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED')==='enabled') {
+                $draft=$this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE opportunity_id=? LIMIT 1'.$lock);
+                $draft->execute([$opportunityId]);
+                if ($draft->fetchColumn()!==false) {
+                    throw new DomainException('Deal with calculation requires verified quotation transfer');
+                }
+                if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {
+                    throw new DomainException('Quotation schema not verified');
+                }
+                $offer=$this->db->prepare("SELECT id FROM office_quotations WHERE opportunity_id=? AND status IN ('sent','accepted') LIMIT 1".$lock);
+                $offer->execute([$opportunityId]);
+                if ($offer->fetchColumn()!==false) {
+                    throw new DomainException('Deal with issued quotation requires verified acceptance transfer');
+                }
+            }
             // Adapter must persist a native Office project using this same PDO transaction.
             $projectId=$createProject($this->db,$opportunity);
             if (!is_int($projectId) || $projectId<1 || !$this->db->inTransaction()) {
