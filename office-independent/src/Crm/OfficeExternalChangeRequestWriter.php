@@ -16,7 +16,7 @@ final class OfficeExternalChangeRequestWriter
             if (!is_string($impact[$key]??null) || trim($impact[$key])==='' || mb_strlen($impact[$key])>4000) throw new \InvalidArgumentException('Impact assessment required: '.$key);
             $assessment[$key]=trim($impact[$key]);
         }
-        $q=$this->db->prepare('SELECT stage FROM office_crm_opportunities WHERE id=? AND status='open' AND stage IN ('proposal','negotiation') FOR UPDATE');
+        $q=$this->db->prepare("SELECT stage FROM office_crm_opportunities WHERE id=? AND status='open' AND stage IN ('proposal','negotiation') FOR UPDATE");
         $q->execute([$deal]);
         $stage=$q->fetchColumn();
         if (!$stage) throw new \DomainException('Open Deal in offer or negotiation phase required.');
