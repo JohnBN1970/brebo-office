@@ -102,7 +102,13 @@ try {
     }
     $q = $db->prepare('SELECT id,crm_revision,created_by,project_id FROM office_calc_crm_drafts WHERE opportunity_id=?');
     $q->execute([$opportunityId]);
-    $draft = $q->fetch(PDO::FETCH_ASSOC);
+    $drafts = $q->fetchAll(PDO::FETCH_ASSOC);
+    // Never choose an arbitrary draft once a Deal has multiple calculations.
+    if (count($drafts)>1) {
+        if ($db->inTransaction()) $db->rollBack();
+        $deny(409);
+    }
+    $draft = $drafts[0] ?? false;
     $mayOpen = !is_array($draft) || (int)$draft['created_by'] === $actor;
     if (!$mayOpen && getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED') === 'enabled'
         && getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED') === 'enabled') {
