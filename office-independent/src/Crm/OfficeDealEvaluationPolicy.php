@@ -21,14 +21,22 @@ final class OfficeDealEvaluationPolicy
     // Monetary amounts are integer cents; percentage input is basis points.
     public static function adjustedPrice(int $original,string $mode,int $value): int
     {
-        if ($original<0) throw new \InvalidArgumentException('Invalid original price.');
+        // Match the existing DECIMAL(14,2) commercial amount range.
+        $limit=99999999999999;
+        if ($original<0 || $original>$limit || $value < -$limit || $value>$limit) throw new \InvalidArgumentException('Invalid price input.');
+        if ($mode==='percentage' && abs($value)>10000) throw new \DomainException('Percentage adjustment exceeds 100 percent.');
+        $delta=0;
+        if ($mode==='percentage') {
+            $product=$original*$value;
+            $delta=intdiv(abs($product)+5000,10000)*($product<0?-1:1);
+        }
         $price=match($mode) {
             'amount'=>$original+$value,
-            'percentage'=>$original+round($original*($value/10000),0,PHP_ROUND_HALF_UP),
+            'percentage'=>$original+$delta,
             'target'=>$value,
             default=>throw new \InvalidArgumentException('Invalid adjustment mode.')
         };
-        if ($price<0 || $price>=PHP_INT_MAX) throw new \DomainException('Invalid resulting price.');
+        if ($price<0 || $price>$limit) throw new \DomainException('Invalid resulting price.');
         return (int)$price;
     }
 }
