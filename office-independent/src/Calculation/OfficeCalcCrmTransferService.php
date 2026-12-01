@@ -155,6 +155,19 @@ final class OfficeCalcCrmTransferService
             if ($transferId < 1) {
                 throw new DomainException('Transfer was not persisted');
             }
+            if ($multi) {
+                if (getenv('OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED')!=='enabled') {
+                    throw new DomainException('Accepted commercial basis schema not verified');
+                }
+                $sale=$acceptance['accepted_sale_cents']??null;
+                $currency=$acceptance['currency']??null;
+                if (!is_int($sale)||$sale<0||!is_string($currency)||!preg_match('/^[A-Z]{3}$/D',$currency)) {
+                    throw new DomainException('Accepted commercial basis missing');
+                }
+                $basis=$this->db->prepare("INSERT INTO office_deal_accepted_quotation_basis (transfer_id,quotation_id,quotation_version,calculation_id,calculation_version,accepted_sale_cents,currency) SELECT ?,id,version,calculation_id,calculation_version,amount_ex_vat_cents,currency FROM office_quotations WHERE id=? AND opportunity_id=? AND version=? AND calculation_id=? AND calculation_version=? AND status='accepted' AND amount_ex_vat_cents=? AND currency=?");
+                $basis->execute([$transferId,$acceptance['quotation_id'],$acceptance['crm_opportunity_id'],$acceptance['quotation_version'],$acceptance['calculation_id'],$acceptance['calculation_version'],$sale,$currency]);
+                if ($basis->rowCount()!==1) throw new DomainException('Accepted commercial basis not persisted');
+            }
             $baseline = $this->db->prepare(
                 'INSERT INTO office_calc_work_budget_baselines (acceptance_transfer_id, version_number) VALUES (?, 1)'
             );
