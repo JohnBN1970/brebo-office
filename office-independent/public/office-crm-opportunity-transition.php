@@ -113,7 +113,7 @@ if ($method==='POST') {
     $recordMutation=static function(array $before,int $revision) use ($historyEnabled,$snapshot,$action,$db,$id,$operator): void {
         if (!$historyEnabled) return;
         require_once dirname(__DIR__).'/src/Crm/OfficeDealMutationHistory.php';
-        (new \\Brebo\\Office\\Crm\\OfficeDealMutationHistory($db))->record($id,(int)$operator->operatorId,$revision+1,$before,$snapshot($action),($_POST['save_source']??'')==='autosave'?'autosave':'manual');
+        (new \Brebo\Office\Crm\OfficeDealMutationHistory($db))->record($id,(int)$operator->operatorId,$revision+1,$before,$snapshot($action),($_POST['save_source']??'')==='autosave'?'autosave':'manual');
     };
     if ($action==='save_deal_categories') {
         if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
