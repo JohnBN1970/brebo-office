@@ -107,11 +107,12 @@ final class OfficeCalcCrmTransferService
             }
             // Check the persisted Deal draft before creating any project or budget.
             require_once __DIR__.'/OfficeCalcDealRevisionGuard.php';
-            $draftQuery = $this->db->prepare('SELECT id, calculation_id FROM office_calc_crm_drafts WHERE opportunity_id=? FOR UPDATE');
-            $draftQuery->execute([$acceptance['crm_opportunity_id']]);
+            $multi=getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED')==='enabled';
+            $draftQuery = $this->db->prepare('SELECT id, calculation_id FROM office_calc_crm_drafts WHERE opportunity_id=?'.($multi?' AND calculation_id=?':'').' FOR UPDATE');
+            $draftQuery->execute($multi?[$acceptance['crm_opportunity_id'],$acceptance['calculation_id']]:[$acceptance['crm_opportunity_id']]);
             $drafts = $draftQuery->fetchAll(PDO::FETCH_ASSOC);
             if (count($drafts) !== 1) {
-                throw new DomainException('Acceptance requires exactly one persisted Deal calculation draft');
+                throw new DomainException('Acceptance requires exactly one matching persisted Deal calculation draft');
             }
             foreach ($drafts as $draft) {
                 if ((string)$draft['calculation_id'] !== (string)$acceptance['calculation_id']) {
