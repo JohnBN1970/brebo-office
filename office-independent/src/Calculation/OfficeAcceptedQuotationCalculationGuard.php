@@ -18,7 +18,8 @@ final class OfficeAcceptedQuotationCalculationGuard
         if (!is_int($calculationVersion)||$calculationVersion<1) {
             throw new \DomainException('Exact calculation version required');
         }
-        $q=$this->db->prepare("SELECT opportunity_id,calculation_id,calculation_version,version,status FROM office_quotations WHERE id=? FOR UPDATE");
+        $lock=$this->db->getAttribute(\PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' FOR UPDATE';
+        $q=$this->db->prepare("SELECT opportunity_id,calculation_id,calculation_version,version,status FROM office_quotations WHERE id=?".$lock);
         $q->execute([$quotationId]);
         $row=$q->fetch(\PDO::FETCH_ASSOC);
         if (!$row || $row['status']!=='accepted'
@@ -28,7 +29,7 @@ final class OfficeAcceptedQuotationCalculationGuard
             || (int)$row['version']!==$quotationVersion) {
             throw new \DomainException('Accepted quotation does not match calculation version');
         }
-        $version=$this->db->prepare('SELECT v.id FROM calculation_versions v JOIN calculations c ON c.id=v.calculation_id WHERE c.office_calculation_id=? AND v.version_no=? FOR UPDATE');
+        $version=$this->db->prepare('SELECT v.id FROM calculation_versions v JOIN calculations c ON c.id=v.calculation_id WHERE c.office_calculation_id=? AND v.version_no=?'.$lock);
         $version->execute([$acceptance['calculation_id'],$calculationVersion]);
         if (count($version->fetchAll(\PDO::FETCH_COLUMN))!==1) {
             throw new \DomainException('Canonical calculation version not found');
