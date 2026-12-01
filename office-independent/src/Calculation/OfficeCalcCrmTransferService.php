@@ -108,6 +108,13 @@ final class OfficeCalcCrmTransferService
             // Check the persisted Deal draft before creating any project or budget.
             require_once __DIR__.'/OfficeCalcDealRevisionGuard.php';
             $multi=getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED')==='enabled';
+            if ($multi) {
+                if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {
+                    throw new DomainException('Quotation schema not verified');
+                }
+                require_once __DIR__.'/OfficeAcceptedQuotationCalculationGuard.php';
+                (new OfficeAcceptedQuotationCalculationGuard($this->db))->assertMatches($acceptance);
+            }
             $draftQuery = $this->db->prepare('SELECT id, calculation_id FROM office_calc_crm_drafts WHERE opportunity_id=?'.($multi?' AND calculation_id=?':'').' FOR UPDATE');
             $draftQuery->execute($multi?[$acceptance['crm_opportunity_id'],$acceptance['calculation_id']]:[$acceptance['crm_opportunity_id']]);
             $drafts = $draftQuery->fetchAll(PDO::FETCH_ASSOC);
