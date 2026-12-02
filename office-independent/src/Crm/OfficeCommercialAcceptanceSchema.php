@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 return <<<'SQL'
-CREATE TABLEIF NOT EXISTS office_commercial_acceptances (
+CREATE TABLE IF NOT EXISTS office_commercial_acceptances (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
  opportunity_id BIGINT UNSIGNED NOT NULL,
  quotation_id BIGINT UNSIGNED NULL,
