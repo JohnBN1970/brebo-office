@@ -14,7 +14,7 @@ final class OfficeIssuedQuotationReader
     {
         if (min($dealId,$quotationId,$version)<1) throw new DomainException('Invalid quotation identity');
         require_once dirname(__DIR__).'/Crm/OfficeOrderNumbers.php';
-        $q=$this->db->prepare('SELECT v.snapshot_json,v.snapshot_sha256,n.series_id,n.offer_revision,n.calculation_version
+        $q=$this->db->prepare('SELECT v.snapshot_json,v.snapshot_sha256,n.snapshot_sha256 AS registered_sha256,n.series_id,n.offer_revision,n.calculation_version
             FROM office_quotation_versions v
             JOIN office_quotations q ON q.id=v.quotation_id
             JOIN office_order_quotation_numbers n ON n.quotation_id=v.quotation_id AND n.quotation_version=v.version
@@ -24,7 +24,7 @@ final class OfficeIssuedQuotationReader
         if (count($rows)!==1) throw new DomainException('Registered quotation version unavailable');
         $row=$rows[0];
         $raw=(string)$row['snapshot_json'];
-        if (!hash_equals((string)$row['snapshot_sha256'],hash('sha256',$raw))) {
+        if (!hash_equals((string)$row['registered_sha256'],(string)$row['snapshot_sha256']) || !hash_equals((string)$row['snapshot_sha256'],hash('sha256',$raw))) {
             throw new DomainException('Quotation snapshot integrity failure');
         }
         $snapshot=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
