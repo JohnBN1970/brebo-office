@@ -40,6 +40,9 @@ jobs:
           php office-independent/tests/OfficeIssuedQuotationMailReceiptBridgeTest.php
           php -l office-independent/src/Quotation/OfficeIssuedQuotationStoredAttachmentVerifier.php
           php office-independent/tests/OfficeIssuedQuotationStoredAttachmentVerifierTest.php
+          php -l packages/brebo-mail-gateway/src/Infrastructure/PostfixSendmailTransport.php
+          php -l packages/brebo-mail-gateway/src/Infrastructure/QuotationPdfMimeMessage.php
+          php packages/brebo-mail-gateway/tests/quotation_pdf_mime_smoke.php
       - name: Browser script syntax
         run: |
           node --check office-independent/public/office-deal-ajax.js
