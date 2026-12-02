@@ -96,6 +96,8 @@ final class OfficeCrmDirectProjectTransfer
             }
             $save=$this->db->prepare('INSERT INTO office_crm_direct_project_transfers (opportunity_id,project_id,relation_id) VALUES (?,?,?)');
             $save->execute([$opportunityId,$projectId,(int)$opportunity['relation_id']]);
+            require_once __DIR__.'/OfficeOrderNumbers.php';
+            OfficeOrderNumbers::reserve($this->db,'direct_project_id',$projectId);
             $this->db->commit();
             return $projectId;
         } catch (\Throwable $e) {

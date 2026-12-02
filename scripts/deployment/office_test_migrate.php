@@ -247,3 +247,22 @@ if ($previous!==false && !hash_equals((string)$previous,$acceptanceHash)) {
 $db->exec($acceptanceSql);
 $db->query('SELECT opportunity_id,quotation_id,acceptance_kind,evidence_document_id,accepted_by_operator_id,accepted_at,contract_amount_ex_vat_cents,idempotency_key FROM office_commercial_acceptances LIMIT 0');
 $dealReviewRecord->execute([$acceptanceId,$acceptanceHash]);
+
+require_once $candidate.'/src/Crm/OfficeOrderNumbers.php';
+$seriesSql=\Brebo\Office\Crm\OfficeOrderNumbers::SCHEMA;
+$seriesId='crm-order-number-series-v1';
+$seriesHash=hash('sha256',$seriesSql);
+$lookup->execute([$seriesId]);
+$previous=$lookup->fetchColumn();
+if ($previous!==false && !hash_equals((string)$previous,$seriesHash)) throw new RuntimeException('ORDER_SERIES_CHECKSUM_CHANGED');
+$db->exec($seriesSql);
+$knownTable=$db->prepare('SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
+foreach (['office_calc_crm_drafts'=>'calculation_id','office_crm_direct_project_transfers'=>'project_id'] as $table=>$column) {
+    $knownTable->execute([$table]);
+    if (!$knownTable->fetchColumn()) continue;
+    $key=$column==='project_id' ? 'direct_project_id' : 'calculation_id';
+    $db->exec("INSERT INTO office_order_number_series ($key)
+        SELECT DISTINCT t.$column FROM $table t LEFT JOIN office_order_number_series s ON s.$key=t.$column
+        WHERE s.id IS NULL AND t.$column>0 ORDER BY t.$column ON DUPLICATE KEY UPDATE id=office_order_number_series.id");
+}
+$dealReviewRecord->execute([$seriesId,$seriesHash]);

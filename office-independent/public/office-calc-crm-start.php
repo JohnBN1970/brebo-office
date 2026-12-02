@@ -148,13 +148,8 @@ try {
             $insert = $db->prepare('INSERT INTO office_calc_crm_drafts (opportunity_id,crm_revision,created_by,project_id,calculation_id) VALUES (?,?,?,NULL,?)');
             $insert->execute([$opportunityId,(int)$deal['revision'],$actor,$calculationId]);
             $draftId = (int)$db->lastInsertId();
-            if ($new) {
-                $advance=$db->prepare('UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=? AND revision=?');
-                $advance->execute([$opportunityId,(int)$deal['revision']]);
-                if ($advance->rowCount()!==1) throw new RuntimeException('Deal version conflict');
-                $sync=$db->prepare('UPDATE office_calc_crm_drafts SET crm_revision=? WHERE id=?');
-                $sync->execute([(int)$deal['revision']+1,$draftId]);
-            }
+            require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
+            \Brebo\Office\Crm\OfficeOrderNumbers::reserve($db,'calculation_id',$calculationId);
         }
         if ($draftId < 1) throw new RuntimeException('Draft identity unavailable');
         $db->commit();

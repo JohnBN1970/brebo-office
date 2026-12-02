@@ -15,6 +15,7 @@ $db->exec("CREATE TABLE office_crm_direct_project_transfers (opportunity_id INTE
 $db->exec("CREATE TABLE office_calc_crm_acceptance_transfers (crm_opportunity_id INTEGER,office_project_id INTEGER)");
 $db->exec("INSERT INTO office_crm_opportunities VALUES (1,5,'Directe opdracht','won','closed'),(2,5,'Nog niet gegund','proposal','open')");
 $db->exec(<<<'SQL'
+CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER UNIQUE,direct_project_id INTEGER UNIQUE);
 CREATE TABLE office_quotations(id INTEGER,opportunity_id INTEGER,status TEXT);
 CREATE TABLE office_calc_crm_drafts(id INTEGER,opportunity_id INTEGER);
 CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER UNIQUE,quotation_id INTEGER,acceptance_kind TEXT,evidence_document_id INTEGER,accepted_by_operator_id INTEGER,accepted_at TEXT,contract_amount_ex_vat_cents INTEGER,idempotency_key TEXT UNIQUE);

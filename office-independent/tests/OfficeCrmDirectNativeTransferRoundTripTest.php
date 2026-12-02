@@ -9,6 +9,7 @@ $db=new PDO('sqlite::memory:',null,null,[
 ]);
 $db->exec('PRAGMA foreign_keys=ON');
 $db->exec(<<<'SQL'
+CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER UNIQUE,direct_project_id INTEGER UNIQUE);
 CREATE TABLE office_quotations(id INTEGER,opportunity_id INTEGER,status TEXT);
 CREATE TABLE office_calc_crm_drafts(id INTEGER,opportunity_id INTEGER);
 CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER UNIQUE,quotation_id INTEGER,acceptance_kind TEXT,evidence_document_id INTEGER,accepted_by_operator_id INTEGER,accepted_at TEXT,contract_amount_ex_vat_cents INTEGER,idempotency_key TEXT UNIQUE);
@@ -62,6 +63,7 @@ $db->exec('DELETE FROM office_quotations');
 if ((int)$db->query('SELECT COUNT(*) FROM office_commercial_acceptances')->fetchColumn()!==0) throw new RuntimeException('Rejected evidence persisted');
 $first=$accept->transferForOperator(7,101,20,'1500,25');
 if ((int)$db->query('SELECT contract_amount_ex_vat_cents FROM office_commercial_acceptances')->fetchColumn()!==150025) throw new RuntimeException('Incorrect direct order value');
+if (\Brebo\Office\Crm\OfficeOrderNumbers::directAward($db,$first)!=='G-000001-01') throw new RuntimeException('Gunningsnummer ontbreekt');
 $second=$accept->transferForOperator(7,101);
 expectReject(fn()=>$accept->transferForOperator(9,101),'authorized creator cannot view other project');
 $db->exec("INSERT INTO office_project_memberships VALUES ({$first},9,'read')");
