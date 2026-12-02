@@ -61,8 +61,8 @@ SQL;
         if ($quotationId < 1 || $version < 1) {
             throw new DomainException('Ongeldige offerteversie.');
         }
-        $q=$db->prepare('SELECT id FROM office_order_number_series WHERE quotation_id=?');
-        $q->execute([$quotationId]);
+        $q=$db->prepare('SELECT s.id FROM office_order_number_series s JOIN office_quotation_versions v ON v.quotation_id=s.quotation_id WHERE s.quotation_id=? AND v.version=?');
+        $q->execute([$quotationId,$version]);
         $series=$q->fetchColumn();
         return $series===false ? null : self::format('O',(int)$series,$version);
     }

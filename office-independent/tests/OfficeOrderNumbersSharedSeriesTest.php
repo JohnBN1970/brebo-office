@@ -14,6 +14,8 @@ $db->exec('CREATE TABLE office_order_number_series (
     quotation_id INTEGER UNIQUE,
     CHECK ((calculation_id IS NOT NULL)+(direct_project_id IS NOT NULL)+(quotation_id IS NOT NULL)=1)
 )');
+$db->exec('CREATE TABLE office_quotation_versions(quotation_id INTEGER,version INTEGER,PRIMARY KEY(quotation_id,version))');
+$db->exec('INSERT INTO office_quotation_versions VALUES (30,2),(31,3)');
 $db->beginTransaction();
 N::reserve($db,'calculation_id',23);
 N::reserveQuotation($db,30);
@@ -23,6 +25,7 @@ $q=$db->query('SELECT id,calculation_id,direct_project_id,quotation_id FROM offi
 if (count($q)!==3 || (int)$q[0]['calculation_id']!==23 || (int)$q[1]['quotation_id']!==30 || (int)$q[2]['direct_project_id']!==77) {
     throw new RuntimeException('Shared C/O/G series order is incorrect');
 }
+if (N::quotation($db,30,3)!==null) throw new RuntimeException('Offertenummer zonder eigen versie');
 if (N::quotation($db,30,2)!=='O-000002-02' || N::directAward($db,77)!=='G-000003-01'
     || N::format('C',1,1)!=='C-000001-01') {
     throw new RuntimeException('Shared C/O/G formatting is incorrect');
