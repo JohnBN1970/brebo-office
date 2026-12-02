@@ -266,7 +266,38 @@ try {
           $adapter = new \Brebo\Office\Mail\OfficeMailPostfixTransportAdapter($transport);
           $dispatcher = new \Brebo\Office\Mail\OfficeMailOutboundDispatchService($db, $ledger);
           $key = hash_hmac('sha256', $operatorId . '|' . $nonce, $csrfSecret);
-          $result = $dispatcher->dispatch($operatorId, $mailboxId, $recipient, $subject, $bodyText, $key, [$adapter, 'send']);
+          $pdf=null;
+          $number=$_POST['quotation_number']??'';
+          if ($number!=='') {
+            if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled' || !is_string($number) || !preg_match('/^O-([0-9]{6,18})-([0-9]{2,9})$/D',$number,$parts)) {
+              throw new RuntimeException('Ongeldig offertenummer.');
+            }
+            $db->beginTransaction();
+            try {
+              $q=$db->prepare("SELECT n.quotation_id,n.quotation_version,q.opportunity_id
+                FROM office_order_quotation_numbers n JOIN office_quotations q ON q.id=n.quotation_id
+                JOIN office_quotation_budget_bindings b ON b.quotation_id=n.quotation_id AND b.quotation_version=n.quotation_version
+                JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=q.opportunity_id
+                JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
+                WHERE n.series_id=? AND n.offer_revision=? AND b.opportunity_id=q.opportunity_id
+                  AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators c WHERE c.draft_id=d.id AND c.operator_id=a.id)) FOR UPDATE");
+              $q->execute([$operatorId,(int)$parts[1],(int)$parts[2]]);
+              $offers=$q->fetchAll(PDO::FETCH_ASSOC);
+              if (count($offers)!==1) throw new RuntimeException('Offerte niet beschikbaar.');
+              $offer=$offers[0];
+              require_once $root.'/src/Quotation/OfficeIssuedQuotationPdf.php';
+              $storage=new \Brebo\Office\Documents\OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT'));
+              $pdf=(new \Brebo\Office\Quotation\OfficeIssuedQuotationPdf($db,$storage))->issue(
+                (int)$offer['opportunity_id'],(int)$offer['quotation_id'],(int)$offer['quotation_version']);
+              if ($pdf['filename']!==$number.'.pdf') throw new RuntimeException('Offertenummer komt niet overeen.');
+              $db->commit();
+            } catch (Throwable $e) {
+              if ($db->inTransaction()) $db->rollBack();
+              throw $e;
+            }
+            $key=hash('sha256','issued-quotation:'.$pdf['quotation_id'].':'.$pdf['quotation_version']);
+          }
+          $result = $dispatcher->dispatch($operatorId, $mailboxId, $recipient, $subject, $bodyText, $key, [$adapter, 'send'], $pdf);
           echo "MAIL_SEND=ACCEPTED\nDELIVERY_ID=" . (int)$result['delivery_id'] . "\n";
         } catch (Throwable $sendError) {
           error_log('office_mail_send_failed: ' . $sendError::class);
@@ -654,6 +685,10 @@ h2{margin-top:0}table{width:100%;border-collapse:collapse;background:white}td,th
 <p class="muted">Verzenden wordt pas beschikbaar na activering van de mailgateway.</p>
 <label for="mail-compose-to">Aan</label>
 <input id="mail-compose-to" name="recipient" type="text" autocomplete="off" placeholder="E-mailadres">
+<?php if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled'): ?>
+<label for="mail-quotation-number">Vrijgegeven offerte als PDF bijvoegen (optioneel)</label>
+<input id="mail-quotation-number" name="quotation_number" type="text" placeholder="O-000123-01">
+<?php endif; ?>
 <label for="mail-compose-subject">Onderwerp</label>
 <input id="mail-compose-subject" name="subject" type="text">
 <label for="mail-compose-body">Bericht</label>

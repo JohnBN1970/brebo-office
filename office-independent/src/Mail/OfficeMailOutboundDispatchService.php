@@ -67,6 +67,7 @@ final class OfficeMailOutboundDispatchService {
       if (isset($quotationPdf['filename']) && !hash_equals($verified['filename'],(string)$quotationPdf['filename'])) {
         throw new RuntimeException('Issued quotation PDF filename mismatch');
       }
+      $quotationIdentity=[$quotationPdf['deal_id'],$quotationPdf['quotation_id'],$quotationPdf['quotation_version']];
       $quotationPdf=$verified;
     }
     if ($quotationPdf !== null && $this->db->inTransaction()) {
@@ -106,6 +107,10 @@ final class OfficeMailOutboundDispatchService {
         try {
           (new OfficeMailQuotationAttachmentEvidence($this->db))->record(
             $deliveryId,$quotationPdf['bytes'],$quotationPdf['sha256']
+          );
+          require_once dirname(__DIR__).'/Quotation/OfficeIssuedQuotationMailReceiptBridge.php';
+          (new \Brebo\Office\Quotation\OfficeIssuedQuotationMailReceiptBridge($this->db))->register(
+            $quotationIdentity[0],$quotationIdentity[1],$quotationIdentity[2],$deliveryId,$quotationPdf['sha256']
           );
           $this->db->commit();
         } catch (Throwable $e) {
