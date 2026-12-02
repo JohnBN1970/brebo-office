@@ -19,7 +19,7 @@ final class OfficeIssuedQuotationMailReceiptBridge
      * A transport reference alone does not prove which attachment was sent.
      */
     public function register(int $dealId,int $quotationId,int $version,int $mailDeliveryId,
-        string $documentSha256,callable $verifyAttachment): array
+        string $documentSha256,?callable $verifyAttachment=null): array
     {
         if (!$this->db->inTransaction() || $mailDeliveryId<1
             || !preg_match('/^[a-f0-9]{64}$/D',$documentSha256)) {
@@ -32,6 +32,12 @@ final class OfficeIssuedQuotationMailReceiptBridge
         $mail=$q->fetch(PDO::FETCH_ASSOC);
         if (!$mail || $mail['status']!=='accepted' || trim((string)$mail['transport_reference'])==='') {
             throw new DomainException('Accepted Office mail transport receipt required');
+        }
+        if ($verifyAttachment===null) {
+            require_once __DIR__.'/OfficeIssuedQuotationStoredAttachmentVerifier.php';
+            $verifyAttachment=static function(PDO $db,int $deliveryId,string $sha): bool {
+                return (new OfficeIssuedQuotationStoredAttachmentVerifier($db))->verify($deliveryId,$sha);
+            };
         }
         if ($verifyAttachment($this->db,$mailDeliveryId,$documentSha256)!==true) {
             throw new DomainException('Issued quotation attachment not verified in sent mail');
