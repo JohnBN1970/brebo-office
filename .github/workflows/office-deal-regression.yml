@@ -32,6 +32,8 @@ jobs:
           php office-independent/tests/OfficeIssuedQuotationAcceptanceContextTest.php
           php -l office-independent/src/Quotation/OfficeIssuedQuotationOutputSource.php
           php office-independent/tests/OfficeIssuedQuotationOutputSourceTest.php
+          php -l office-independent/src/Quotation/OfficeIssuedQuotationDocumentRegister.php
+          php office-independent/tests/OfficeIssuedQuotationDocumentRegisterTest.php
       - name: Browser script syntax
         run: |
           node --check office-independent/public/office-deal-ajax.js
