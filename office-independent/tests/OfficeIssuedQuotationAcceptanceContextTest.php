@@ -5,7 +5,10 @@ use Brebo\Office\Quotation\OfficeDealQuotationAcceptanceContext;
 $db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $db->exec("CREATE TABLE office_quotations(id INTEGER PRIMARY KEY,opportunity_id INTEGER,calculation_id INTEGER,calculation_version INTEGER,version INTEGER,status TEXT,currency TEXT,amount_ex_vat_cents INTEGER);
 CREATE TABLE office_quotation_versions(quotation_id INTEGER,version INTEGER,snapshot_json TEXT,snapshot_sha256 TEXT);
-CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER,quotation_id INTEGER,acceptance_kind TEXT,evidence_reference TEXT,contract_amount_ex_vat_cents INTEGER);
+CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER,quotation_id INTEGER,acceptance_kind TEXT,evidence_reference TEXT,contract_amount_ex_vat_cents INTEGER,evidence_document_id INTEGER,idempotency_key TEXT);
+CREATE TABLE office_quotation_budget_bindings(quotation_id INTEGER,quotation_version INTEGER,opportunity_id INTEGER,calculation_version INTEGER,cost_sha256 TEXT);
+CREATE TABLE office_documents(id INTEGER,original_id INTEGER,lifecycle_status TEXT);
+CREATE TABLE office_document_originals(id INTEGER,byte_size INTEGER,sha256 TEXT);
 CREATE TABLE office_issued_quotation_documents(quotation_id INTEGER,quotation_version INTEGER,document_sha256 TEXT);
 CREATE TABLE office_issued_quotation_deliveries(quotation_id INTEGER,quotation_version INTEGER,document_sha256 TEXT);
 CREATE TABLE office_order_quotation_numbers(quotation_id INTEGER,quotation_version INTEGER,series_id INTEGER,offer_revision INTEGER,calculation_version INTEGER,snapshot_sha256 TEXT);
@@ -17,7 +20,13 @@ $db->prepare('INSERT INTO office_order_quotation_numbers VALUES(30,1,123,1,2,?)'
 $pdfHash=hash('sha256','issued-pdf');
 $db->prepare('INSERT INTO office_issued_quotation_documents VALUES(30,1,?)')->execute([$pdfHash]);
 $db->prepare('INSERT INTO office_issued_quotation_deliveries VALUES(30,1,?)')->execute([$pdfHash]);
-$db->exec("INSERT INTO office_commercial_acceptances VALUES(7,30,'quotation','proof-1',12500)");
+$costHash=hash('sha256','unit-test cost snapshot');
+$key=hash('sha256','quotation-30-v1-'.$costHash);
+$db->prepare('INSERT INTO office_quotation_budget_bindings VALUES(30,1,7,2,?)')->execute([$costHash]);
+$db->exec("INSERT INTO office_documents VALUES(50,51,'active')");
+$db->prepare('INSERT INTO office_document_originals VALUES(51,25,?)')->execute([hash('sha256','unit-test proof')]);
+$accept=$db->prepare("INSERT INTO office_commercial_acceptances VALUES(7,30,'quotation','proof-1',?,50,?)");
+$accept->execute([12500,$key]);
 $ctx=new OfficeDealQuotationAcceptanceContext($db);
 function blocked(callable $fn): void {
     try {$fn();} catch (DomainException $ok) {return;}
@@ -32,7 +41,10 @@ blocked(fn()=>$ctx->resolve(7,30,1,''));
 blocked(fn()=>$ctx->resolve(7,30,1,'different-proof'));
 $db->exec("DELETE FROM office_commercial_acceptances WHERE quotation_id=30");
 blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
-$db->exec("INSERT INTO office_commercial_acceptances VALUES(7,30,'quotation','proof-1',12501)");
+$accept->execute([12500,hash('sha256','quotation-30-v2-'.$costHash)]);
+blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
+$db->exec('DELETE FROM office_commercial_acceptances');
+$accept->execute([12501,$key]);
 blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
 $db->exec("UPDATE office_commercial_acceptances SET contract_amount_ex_vat_cents=12500");
 $db->exec("UPDATE office_issued_quotation_deliveries SET document_sha256='wrong'");
@@ -46,6 +58,9 @@ $db->exec("UPDATE office_quotations SET currency='EUR',calculation_version=3 WHE
 blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
 $db->exec("UPDATE office_quotations SET calculation_version=2 WHERE id=30");
 $db->exec("UPDATE office_quotation_versions SET snapshot_json='{}' WHERE quotation_id=30");
+blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
+$db->prepare('UPDATE office_quotation_versions SET snapshot_json=?')->execute([$raw]);
+$db->exec('DELETE FROM office_document_originals');
 blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
 $db->rollBack();
 echo "ISSUED_QUOTATION_ACCEPTANCE_CONTEXT=PASS\n";
