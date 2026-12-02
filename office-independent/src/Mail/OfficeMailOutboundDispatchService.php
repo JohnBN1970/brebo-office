@@ -41,6 +41,34 @@ final class OfficeMailOutboundDispatchService {
     if (!OfficeMailOutgoingPolicy::enabled()) {
       throw new RuntimeException('Uitgaande Office e-mail staat uit.');
     }
+    if ($quotationPdf !== null) {
+      // Every issued-quotation attachment must match the immutable registered
+      // document before reserving a mail delivery or invoking the transport.
+      foreach (['deal_id','quotation_id','quotation_version','bytes'] as $field) {
+        if (!array_key_exists($field,$quotationPdf)) {
+          throw new RuntimeException('Issued quotation identity required for PDF dispatch');
+        }
+      }
+      foreach (['deal_id','quotation_id','quotation_version'] as $field) {
+        if (!is_int($quotationPdf[$field]) || $quotationPdf[$field]<1) {
+          throw new RuntimeException('Invalid issued quotation identity');
+        }
+      }
+      if (!is_string($quotationPdf['bytes'])) {
+        throw new RuntimeException('Invalid issued quotation PDF bytes');
+      }
+      require_once dirname(__DIR__).'/Quotation/OfficeIssuedQuotationOutputSource.php';
+      $verified=(new \\Brebo\\Office\\Quotation\\OfficeIssuedQuotationOutputSource($this->db))
+        ->registeredPdfForDispatch($quotationPdf['deal_id'],$quotationPdf['quotation_id'],
+          $quotationPdf['quotation_version'],$quotationPdf['bytes']);
+      if (isset($quotationPdf['sha256']) && !hash_equals($verified['sha256'],(string)$quotationPdf['sha256'])) {
+        throw new RuntimeException('Issued quotation PDF digest mismatch');
+      }
+      if (isset($quotationPdf['filename']) && !hash_equals($verified['filename'],(string)$quotationPdf['filename'])) {
+        throw new RuntimeException('Issued quotation PDF filename mismatch');
+      }
+      $quotationPdf=$verified;
+    }
     if ($quotationPdf !== null && $this->db->inTransaction()) {
       throw new RuntimeException('Quotation PDF evidence requires its own transaction');
     }
