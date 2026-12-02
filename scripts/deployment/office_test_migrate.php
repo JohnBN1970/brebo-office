@@ -234,3 +234,16 @@ $dealReviewRecord->execute([$dealReviewMigrationId,$dealReviewChecksum]);
 echo "OFFICE_TEST_DEAL_REVIEW_SCHEMA_PASS\n";
 
 
+
+$acceptanceSql=require $candidate.'/src/Crm/OfficeCommercialAcceptanceSchema.php';
+$acceptanceId='crm-commercial-acceptance-v1';
+$acceptanceHash=hash('sha256',$acceptanceSql);
+$lookup=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+$lookup->execute([$acceptanceId]);
+$previous=$lookup->fetchColumn();
+if ($previous!==false && !hash_equals((string)$previous,$acceptanceHash)) {
+    throw new RuntimeException('COMMERCIAL_ACCEPTANCE_SCHEMA_CHECKSUM_CHANGED');
+}
+$db->exec($acceptanceSql);
+$db->query('SELECT opportunity_id,quotation_id,acceptance_kind,evidence_document_id,accepted_by_operator_id,accepted_at,contract_amount_ex_vat_cents,idempotency_key FROM office_commercial_acceptances LIMIT 0');
+$dealReviewRecord->execute([$acceptanceId,$acceptanceHash]);

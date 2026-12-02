@@ -361,13 +361,18 @@ if ($method==='POST') {
         } catch (Throwable $e) {http_response_code(409);exit('Gebouwkoppelingen niet opgeslagen. Ververs de pagina.');}
     }
     if ($action==='create_direct_project') {
-        if (!$directEnabled || $item['stage']!=='won' || !in_array($item['status'],['closed','won'],true)) {
+        if (!$directEnabled || !$operator->canEditCrm || $item['stage']!=='won' || !in_array($item['status'],['closed','won'],true)) {
             http_response_code(403); exit('Directe projectoverdracht niet beschikbaar.');
         }
         try {
             require_once dirname(__DIR__).'/src/Crm/OfficeCrmDirectProjectAcceptance.php';
+            $documentId=filter_var($_POST['evidence_document_id']??null,FILTER_VALIDATE_INT);
+            $price=$_POST['contract_price']??null;
+            if (!$documentId || $documentId<1 || !is_string($price)) {
+                http_response_code(422); exit('Vul het bewijsdocument en de overeengekomen opdrachtwaarde in.');
+            }
             $projectId=(new \Brebo\Office\Crm\OfficeCrmDirectProjectAcceptance($db))
-                ->transferForOperator((int)$operator->operatorId,$id);
+                ->transferForOperator((int)$operator->operatorId,$id,$documentId,trim($price));
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: '.\Brebo\Office\Intake\OfficeMount::route('projecten/detail',['id'=>$projectId]),true,303);
             exit;
@@ -637,10 +642,10 @@ if ($tab==='overzicht' && $item['stage']==='won') {
                 $permission->execute([$operator->operatorId]);
                 if ((int)($counts['calc_count']??-1)>0 || (int)($counts['direct_count']??-1)>0) {
                     echo '<p role="status">Er bestaat een overdrachtsregistratie die niet als geldig project kan worden geopend. Laat deze eerst controleren; er wordt geen tweede project aangemaakt.</p>';
-                } elseif ($permission->fetchColumn()===false) {
+                } elseif (!$operator->canEditCrm || $permission->fetchColumn()===false) {
                     echo '<p role="status">Projectaanmaak niet toegestaan voor het huidige Office-account. De beheerder moet de bevoegdheid Projecten: aanmaken controleren.</p>';
                 } else {
-                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="create_direct_project"><button type="submit">Maak project voor directe opdracht</button></form>';
+                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="create_direct_project"><label>Documentnummer van de opdrachtmail of ondertekende opdracht uit het relatiedossier<input required type="number" min="1" name="evidence_document_id"></label><label>Overeengekomen opdrachtwaarde in euro exclusief btw<input required inputmode="decimal" name="contract_price"></label><button type="submit">Maak project voor directe opdracht</button></form>';
                 }
             }
         }
