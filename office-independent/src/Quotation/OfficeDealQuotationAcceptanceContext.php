@@ -10,7 +10,8 @@ final class OfficeDealQuotationAcceptanceContext
         if (!$this->db->inTransaction() || min($dealId,$quotationId,$expectedVersion)<1 || trim($acceptanceReference)==='') {
             throw new \DomainException('Verified acceptance transaction required');
         }
-        $q=$this->db->prepare("SELECT id,opportunity_id,calculation_id,calculation_version,version,status,currency,amount_ex_vat_cents FROM office_quotations WHERE id=? AND opportunity_id=? FOR UPDATE");
+        $lock=$this->db->getAttribute(\PDO::ATTR_DRIVER_NAME)==='mysql' ? ' FOR UPDATE' : '';
+        $q=$this->db->prepare("SELECT id,opportunity_id,calculation_id,calculation_version,version,status,currency,amount_ex_vat_cents FROM office_quotations WHERE id=? AND opportunity_id=?".$lock);
         $q->execute([$quotationId,$dealId]);
         $row=$q->fetch(\PDO::FETCH_ASSOC);
         if (!$row || $row['status']!=='accepted' || (int)$row['version']!==$expectedVersion || (int)$row['calculation_id']<1 || (int)$row['calculation_version']<1) {
