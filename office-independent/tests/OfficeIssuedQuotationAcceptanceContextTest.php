@@ -99,3 +99,5 @@ $costDb->exec("UPDATE office_quotation_budget_bindings SET cost_json='{}'");
 blocked($read);
 $costDb->rollBack();
 echo "ISSUED_QUOTATION_COST_BASIS=PASS\n";
+
+require_once __DIR__.'/OfficeTestIssuedQuotationMigrationRunnerContractTest.php';
