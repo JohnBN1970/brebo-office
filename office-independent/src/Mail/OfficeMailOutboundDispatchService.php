@@ -41,6 +41,9 @@ final class OfficeMailOutboundDispatchService {
     if (!OfficeMailOutgoingPolicy::enabled()) {
       throw new RuntimeException('Uitgaande Office e-mail staat uit.');
     }
+    if ($quotationPdf !== null && $this->db->inTransaction()) {
+      throw new RuntimeException('Quotation PDF evidence requires its own transaction');
+    }
     $deliveryId = $this->ledger->reserve($idempotencyKey, $mailboxId, $operatorId, $draft);
     try {
       if (!OfficeMailOutgoingPolicy::enabled()) {
@@ -70,9 +73,6 @@ final class OfficeMailOutboundDispatchService {
       if ($quotationPdf !== null) {
         // Never claim a verified PDF delivery without durable attachment evidence.
         // The mail transport may already have accepted the message at this point.
-        if ($this->db->inTransaction()) {
-          throw new RuntimeException('Quotation PDF evidence requires its own transaction');
-        }
         require_once __DIR__.'/OfficeMailQuotationAttachmentEvidence.php';
         $this->db->beginTransaction();
         try {
