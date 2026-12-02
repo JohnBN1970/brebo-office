@@ -328,3 +328,57 @@ echo "OFFICE_TEST_ORDER_QUOTATION_REGISTER_PASS\\n";
 
 echo "OFFICE_TEST_ORDER_SERIES_QUOTATION_V2_PASS\\n";
 
+// Issued quotation evidence schema: additive only, checksummed, and fail-closed.
+// This runner is explicitly restricted to the isolated Office-test config above.
+// Parent tables are checked before any DDL; this does not enable feature flags.
+$quotationEvidenceMigrations = [
+    '20261201_deal_accepted_quotation_basis.sql' => [
+        'office_deal_accepted_quotation_basis',
+        'office_calc_crm_acceptance_transfers',
+    ],
+    '20261202_issued_quotation_documents.sql' => [
+        'office_issued_quotation_documents',
+        'office_order_quotation_numbers',
+    ],
+    '20261202_issued_quotation_deliveries.sql' => [
+        'office_issued_quotation_deliveries',
+        'office_issued_quotation_documents',
+    ],
+    '20261202_mail_quotation_attachment_evidence.sql' => [
+        'office_mail_quotation_attachment_evidence',
+        'office_mail_outbound_deliveries',
+    ],
+];
+$tableExists = $db->prepare('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
+foreach ($quotationEvidenceMigrations as $file => [$targetTable, $parentTable]) {
+    $migrationPath = $candidate.'/migrations/'.$file;
+    if (!is_file($migrationPath) || is_link($migrationPath)) {
+        throw new RuntimeException('QUOTATION_MIGRATION_SOURCE_MISSING='.$file);
+    }
+    $tableExists->execute([$parentTable]);
+    if ((int)$tableExists->fetchColumn() !== 1) {
+        throw new RuntimeException('QUOTATION_MIGRATION_PARENT_MISSING='.$parentTable);
+    }
+    $sql = file_get_contents($migrationPath);
+    if (!is_string($sql)) throw new RuntimeException('QUOTATION_MIGRATION_READ_FAILED='.$file);
+    $sql = preg_replace('/^--[^\\n]*\\n/m', '', $sql);
+    $sql = trim($sql);
+    if (!preg_match('/^CREATE TABLE IF NOT EXISTS '.preg_quote($targetTable,'/').' \\(/D', $sql)
+        || !str_ends_with($sql, 'ENGINE=InnoDB;') && !str_ends_with($sql, 'ENGINE=InnoDB')) {
+        throw new RuntimeException('QUOTATION_MIGRATION_SCOPE_INVALID='.$file);
+    }
+    $migrationId = 'issued-quotation-'.$file;
+    $migrationHash = hash('sha256', $sql);
+    $lookup->execute([$migrationId]);
+    $previousHash = $lookup->fetchColumn();
+    if ($previousHash !== false && !hash_equals((string)$previousHash, $migrationHash)) {
+        throw new RuntimeException('QUOTATION_MIGRATION_CHECKSUM_CHANGED='.$file);
+    }
+    $db->exec($sql);
+    $db->query('SELECT 1 FROM `'.$targetTable.'` LIMIT 0');
+    $dealReviewRecord->execute([$migrationId, $migrationHash]);
+    echo 'OFFICE_TEST_QUOTATION_SCHEMA_PASS='.$targetTable."\\n";
+}
+echo "OFFICE_TEST_ISSUED_QUOTATION_EVIDENCE_SCHEMA_PASS\\n";
+
+
