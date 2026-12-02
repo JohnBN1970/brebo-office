@@ -29,8 +29,12 @@ final class OfficeAcceptedQuotationCalculationGuard
             || (int)$row['version']!==$quotationVersion) {
             throw new \DomainException('Accepted quotation does not match calculation version');
         }
-        $version=$this->db->prepare('SELECT v.id FROM calculation_versions v JOIN calculations c ON c.id=v.calculation_id WHERE c.office_calculation_id=? AND v.version_no=?'.$lock);
-        $version->execute([$acceptance['calculation_id'],$calculationVersion]);
+        $version=$this->db->prepare('SELECT v.id FROM office_order_quotation_numbers n
+            JOIN office_order_number_series s ON s.id=n.series_id
+            JOIN calculations c ON c.office_calculation_id=s.calculation_id
+            JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=n.calculation_version
+            WHERE n.quotation_id=? AND n.quotation_version=? AND s.calculation_id=? AND n.calculation_version=?'.$lock);
+        $version->execute([$quotationId,$quotationVersion,$acceptance['calculation_id'],$calculationVersion]);
         if (count($version->fetchAll(\PDO::FETCH_COLUMN))!==1) {
             throw new \DomainException('Canonical calculation version not found');
         }
