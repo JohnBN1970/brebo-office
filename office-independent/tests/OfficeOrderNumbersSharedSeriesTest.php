@@ -26,3 +26,21 @@ if (N::calculation($db,12)!=='C-000123-01' || N::reserveQuotation($db,30,1,7)!==
 try {N::reserveQuotation($db,30,1,8);throw new RuntimeException('Verkeerde Deal toegestaan');} catch (DomainException $ok) {}
 $db->commit();
 echo "ORDER_CHAIN_SERIES=PASS\n";
+
+$db->exec("CREATE TABLE office_quotations(id INTEGER PRIMARY KEY,opportunity_id INTEGER,version INTEGER);
+CREATE TABLE office_deal_accepted_quotation_basis(transfer_id INTEGER,quotation_id INTEGER,quotation_version INTEGER,calculation_id INTEGER,calculation_version INTEGER);
+CREATE TABLE office_calc_crm_acceptance_transfers(id INTEGER,crm_opportunity_id INTEGER,office_project_id INTEGER);
+INSERT INTO office_quotations VALUES(30,7,2),(31,7,3);
+INSERT INTO office_deal_accepted_quotation_basis VALUES(9,31,1,456,1);
+INSERT INTO office_calc_crm_acceptance_transfers VALUES(9,7,88)");
+$old=N::findQuotation($db,'O-000123-02',7);
+if (!$old || (int)$old['quotation_id']!==31 || (int)$old['quotation_version']!==1
+    || $old['calculation_number']!=='C-000123-01' || (int)$old['office_project_id']!==88
+    || N::findQuotation($db,'O-000123-02',8)!==null
+    || N::findQuotation($db,'O-000123-03',7)!==null
+    || N::findQuotation($db,'O-000123-2',7)!==null) {
+    throw new RuntimeException('Historical quotation lookup failed');
+}
+$unaccepted=N::findQuotation($db,'O-000123-01',7);
+if (!$unaccepted || $unaccepted['office_project_id']!==null) throw new RuntimeException('Incorrect award attribution');
+echo "ORDER_CHAIN_HISTORICAL_LOOKUP=PASS\n";
