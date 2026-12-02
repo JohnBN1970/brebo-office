@@ -87,11 +87,14 @@ final class OfficeMailOutboundDispatchService {
       }
       return ['delivery_id'=>$deliveryId, 'status'=>'accepted', 'reference'=>$reference];
     } catch (Throwable $e) {
-      // Do not retry automatically: transport acceptance may be unknown.
-      try {
-        $this->ledger->markUnknown($deliveryId);
-      } catch (Throwable $ledgerError) {
-        error_log('office_mail_outbound_unknown_status_failed: '.$ledgerError::class);
+      // Once transport has accepted a message, never overwrite that receipt
+      // with unknown if subsequent attachment-evidence persistence fails.
+      if (!isset($reference) || !is_string($reference) || $reference==='') {
+        try {
+          $this->ledger->markUnknown($deliveryId);
+        } catch (Throwable $ledgerError) {
+          error_log('office_mail_outbound_unknown_status_failed: '.$ledgerError::class);
+        }
       }
       throw $e;
     }
