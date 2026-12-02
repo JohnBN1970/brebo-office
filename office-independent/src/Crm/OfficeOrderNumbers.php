@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS office_order_quotation_numbers (
     series_id BIGINT UNSIGNED NOT NULL,
     offer_revision INT UNSIGNED NOT NULL,
     calculation_version INT UNSIGNED NOT NULL,
+    snapshot_sha256 CHAR(64) NOT NULL,
     PRIMARY KEY (quotation_id,quotation_version),
     UNIQUE KEY uq_offer_number (series_id,offer_revision),
     FOREIGN KEY (series_id) REFERENCES office_order_number_series(id)
@@ -66,7 +67,7 @@ SQL;
         }
         $lock=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql' ? ' FOR UPDATE' : '';
         $source=$db->prepare("SELECT s.id,b.calculation_version,b.cost_json,b.cost_sha256,
-                c.id AS native_id,v.id AS version_id
+                c.id AS native_id,v.id AS version_id,q.snapshot_json,q.snapshot_sha256
             FROM office_quotation_budget_bindings b
             JOIN office_quotation_versions q ON q.quotation_id=b.quotation_id AND q.version=b.quotation_version
             JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=b.opportunity_id
@@ -84,18 +85,19 @@ SQL;
             || (int)($cost['native_version_id']??0)!==(int)$row['version_id']) {
             throw new DomainException('De vastgelegde calculatieversie komt niet overeen.');
         }
+        if (!hash_equals((string)$row['snapshot_sha256'],hash('sha256',(string)$row['snapshot_json']))) throw new DomainException('Offerte-inhoud gewijzigd.');
         $series=(int)$row['id'];
-        $existing=$db->prepare('SELECT series_id,offer_revision,calculation_version FROM office_order_quotation_numbers WHERE quotation_id=? AND quotation_version=?'.$lock);
+        $existing=$db->prepare('SELECT series_id,offer_revision,calculation_version,snapshot_sha256 FROM office_order_quotation_numbers WHERE quotation_id=? AND quotation_version=?'.$lock);
         $existing->execute([$quotationId,$version]);
         if ($entry=$existing->fetch(PDO::FETCH_ASSOC)) {
-            if ((int)$entry['series_id']!==$series || (int)$entry['calculation_version']!==(int)$row['calculation_version']) throw new DomainException('Offertebron gewijzigd.');
+            if (!hash_equals((string)$entry['snapshot_sha256'],(string)$row['snapshot_sha256']) || (int)$entry['series_id']!==$series || (int)$entry['calculation_version']!==(int)$row['calculation_version']) throw new DomainException('Offertebron gewijzigd.');
             return self::format('O',$series,(int)$entry['offer_revision']);
         }
         $last=$db->prepare('SELECT offer_revision FROM office_order_quotation_numbers WHERE series_id=? ORDER BY offer_revision DESC LIMIT 1'.$lock);
         $last->execute([$series]);
         $revision=(int)$last->fetchColumn()+1;
-        $write=$db->prepare('INSERT INTO office_order_quotation_numbers (quotation_id,quotation_version,series_id,offer_revision,calculation_version) VALUES (?,?,?,?,?)');
-        $write->execute([$quotationId,$version,$series,$revision,$row['calculation_version']]);
+        $write=$db->prepare('INSERT INTO office_order_quotation_numbers (quotation_id,quotation_version,series_id,offer_revision,calculation_version,snapshot_sha256) VALUES (?,?,?,?,?,?)');
+        $write->execute([$quotationId,$version,$series,$revision,$row['calculation_version'],$row['snapshot_sha256']]);
         return self::format('O',$series,$revision);
     }
 
