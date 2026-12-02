@@ -57,7 +57,7 @@ final class OfficeDealQuotationAcceptanceContext
             JOIN office_document_originals o ON o.id=proof.original_id AND o.byte_size>0
             WHERE a.opportunity_id=? AND a.quotation_id=?
               AND a.acceptance_kind='quotation'".$lock);
-        $evidence->execute([$expectedVersion,(int)$row['calculation_version'],$dealId,$quotationId]);
+        $evidence->execute([$expectedVersion,$issuedCalculationVersion,$dealId,$quotationId]);
         $proofs=$evidence->fetchAll(\PDO::FETCH_ASSOC);
         if (count($proofs)!==1 || !is_string($proofs[0]['evidence_reference'])
             || !preg_match('/^[a-f0-9]{64}$/D',(string)$proofs[0]['evidence_sha256'])
@@ -68,6 +68,6 @@ final class OfficeDealQuotationAcceptanceContext
             || !hash_equals((string)$proofs[0]['document_sha256'],(string)$proofs[0]['delivered_sha256'])) {
             throw new \DomainException('Exact issued quotation acceptance evidence unavailable');
         }
-        return ['accepted_sale_cents'=>(int)$amount,'currency'=>$currency,'status'=>'accepted','crm_opportunity_id'=>(string)$dealId,'quotation_id'=>$quotationId,'quotation_version'=>$expectedVersion,'calculation_id'=>(int)$row['calculation_id'],'calculation_version'=>(int)$row['calculation_version'],'accepted_revision'=>$acceptanceReference];
+        return ['accepted_sale_cents'=>(int)$amount,'currency'=>$currency,'status'=>'accepted','crm_opportunity_id'=>(string)$dealId,'quotation_id'=>$quotationId,'quotation_version'=>$expectedVersion,'calculation_id'=>(int)$row['calculation_id'],'calculation_version'=>$issuedCalculationVersion,'accepted_revision'=>$acceptanceReference];
     }
 }
