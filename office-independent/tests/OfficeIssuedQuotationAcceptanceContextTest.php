@@ -61,7 +61,10 @@ if ($historicalAfterHeaderChange['accepted_sale_cents']!==12500 || $historicalAf
     throw new RuntimeException('Historical acceptance did not retain immutable issued commercial values');
 }
 $db->exec("UPDATE office_quotations SET amount_ex_vat_cents=12500,currency='EUR',calculation_version=3 WHERE id=30");
-blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
+$historicalAfterCalcRevision=$ctx->resolve(7,30,1,'proof-1');
+if ($historicalAfterCalcRevision['calculation_version']!==2 || $historicalAfterCalcRevision['quotation_version']!==1) {
+    throw new RuntimeException('Historical acceptance did not retain the issued calculation version');
+}
 $db->exec("UPDATE office_quotations SET calculation_version=2 WHERE id=30");
 $db->exec("UPDATE office_quotation_versions SET snapshot_json='{}' WHERE quotation_id=30");
 blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
