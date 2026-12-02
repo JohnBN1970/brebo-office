@@ -1,0 +1,110 @@
+name: Office-test issued quotation schema and backup preflight
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type AUDIT-OFFICE-TEST-QUOTATION (read-only; no restore or migration)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: office-test-issued-quotation-preflight
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    environment: office-test-vps
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/office-autosave-history-revision
+          persist-credentials: false
+      - name: Validate migration sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in \
+            office-independent/migrations/20261201_deal_accepted_quotation_basis.sql \
+            office-independent/migrations/20261202_issued_quotation_documents.sql \
+            office-independent/migrations/20261202_issued_quotation_deliveries.sql \
+            office-independent/migrations/20261202_mail_quotation_attachment_evidence.sql; do
+            test -s "$file"
+          done
+          echo "QUOTATION_MIGRATION_SOURCES=READY"
+      - name: Read-only Office-test database and backup audit
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          HOST: ${{ secrets.VPS_OFFICE_TEST_HOST }}
+          PORT: ${{ secrets.VPS_OFFICE_TEST_PORT }}
+          USER: ${{ secrets.VPS_OFFICE_TEST_USER }}
+          KEY: ${{ secrets.VPS_OFFICE_TEST_SSH_KEY }}
+          HOST_KEY: ${{ secrets.VPS_OFFICE_TEST_HOST_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$CONFIRMATION" = AUDIT-OFFICE-TEST-QUOTATION
+          for name in HOST PORT USER KEY HOST_KEY; do
+            test -n "${!name}" || { echo "::error::Missing VPS setting: $name"; exit 1; }
+          done
+          test "$USER" = brebo-deploy
+          [[ "$PORT" =~ ^[0-9]+$ ]]
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$KEY" > ~/.ssh/office_test_audit_key
+          chmod 600 ~/.ssh/office_test_audit_key
+          printf '%s\\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/office_test_audit_key -p "$PORT" "$USER@$HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          base=/srv/brebo/office-test/current
+          config=/etc/brebo/office-test-db.env
+          test -d "$base"
+          echo "ACTIVE_RELEASE=$(readlink -f "$base")"
+          if ! command -v mysql >/dev/null 2>&1; then
+            echo "MYSQL_CLIENT=UNAVAILABLE"
+            exit 1
+          fi
+          if test ! -r "$config"; then
+            echo "DB_CONFIG=NOT_READABLE_BY_DEPLOY"
+            echo "DATABASE_AUDIT=BLOCKED_NO_NARROW_READ_ONLY_HELPER"
+            exit 1
+          fi
+          # Never print credentials or SQL row contents.
+          set -a
+          . "$config"
+          set +a
+          test -n "${OFFICE_TEST_DB_NAME:-}"
+          test "$OFFICE_TEST_DB_NAME" = brebo_office_test
+          test -n "${OFFICE_TEST_DB_USER:-}" && test -n "${OFFICE_TEST_DB_PASSWORD:-}"
+          opts=$(mktemp)
+          trap 'rm -f "$opts"' EXIT
+          chmod 600 "$opts"
+          printf '[client]\\nuser=%s\\npassword=%s\\nhost=localhost\\n' "$OFFICE_TEST_DB_USER" "$OFFICE_TEST_DB_PASSWORD" > "$opts"
+          mysql --defaults-extra-file="$opts" --batch --skip-column-names "$OFFICE_TEST_DB_NAME" -e 'SELECT DATABASE()' | grep -Fx brebo_office_test
+          required='office_calc_crm_acceptance_transfers office_commercial_acceptances office_order_quotation_numbers office_order_number_series office_quotations office_quotation_versions office_quotation_budget_bindings office_calc_crm_drafts office_mail_outbound_deliveries office_documents office_document_originals office_document_contexts'
+          missing=0
+          for table in $required; do
+            count=$(mysql --defaults-extra-file="$opts" --batch --skip-column-names "$OFFICE_TEST_DB_NAME" -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='$table'")
+            if test "$count" = 1; then echo "TABLE_$table=READY"; else echo "TABLE_$table=MISSING"; missing=1; fi
+          done
+          backup_dir=/srv/brebo/office-test/backups
+          latest=''
+          for f in "$backup_dir"/office-test-pre-quotation-*.sql.gz; do
+            test -f "$f" || continue
+            if test -z "$latest" || test "$f" -nt "$latest"; then latest="$f"; fi
+          done
+          if test -n "$latest"; then
+            gzip -t "$latest"
+            echo "QUOTATION_BACKUP=FOUND_AND_GZIP_VALID"
+            echo "QUOTATION_BACKUP_SHA256=$(sha256sum "$latest" | cut -d ' ' -f1)"
+          else
+            echo "QUOTATION_BACKUP=NOT_FOUND"
+            missing=1
+          fi
+          test "$missing" = 0
+          echo "DATABASE_AUDIT=PASS"
+          echo "MIGRATIONS_EXECUTED=NO"
+          echo "RESTORE_VERIFIED=NO"
+          REMOTE
