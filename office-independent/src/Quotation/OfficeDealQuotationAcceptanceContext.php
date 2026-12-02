@@ -39,6 +39,26 @@ final class OfficeDealQuotationAcceptanceContext
             || (string)$issuedAmount!==$amount) {
             throw new \DomainException('Accepted commercial values do not match issued quotation');
         }
+        // Verify the persisted customer acceptance against the exact issued PDF
+        // and its confirmed transport delivery. A caller-provided reference alone
+        // is not acceptance evidence.
+        $evidence=$this->db->prepare("SELECT a.evidence_reference,a.contract_amount_ex_vat_cents,
+                d.document_sha256,l.document_sha256 AS delivered_sha256
+            FROM office_commercial_acceptances a
+            JOIN office_issued_quotation_documents d
+              ON d.quotation_id=a.quotation_id AND d.quotation_version=?
+            JOIN office_issued_quotation_deliveries l
+              ON l.quotation_id=d.quotation_id AND l.quotation_version=d.quotation_version
+            WHERE a.opportunity_id=? AND a.quotation_id=?
+              AND a.acceptance_kind='quotation'");
+        $evidence->execute([$expectedVersion,$dealId,$quotationId]);
+        $proofs=$evidence->fetchAll(\\PDO::FETCH_ASSOC);
+        if (count($proofs)!==1 || !is_string($proofs[0]['evidence_reference'])
+            || !hash_equals($acceptanceReference,$proofs[0]['evidence_reference'])
+            || (string)$proofs[0]['contract_amount_ex_vat_cents']!==$amount
+            || !hash_equals((string)$proofs[0]['document_sha256'],(string)$proofs[0]['delivered_sha256'])) {
+            throw new \\DomainException('Exact issued quotation acceptance evidence unavailable');
+        }
         return ['accepted_sale_cents'=>(int)$amount,'currency'=>$currency,'status'=>'accepted','crm_opportunity_id'=>(string)$dealId,'quotation_id'=>$quotationId,'quotation_version'=>$expectedVersion,'calculation_id'=>(int)$row['calculation_id'],'calculation_version'=>(int)$row['calculation_version'],'accepted_revision'=>$acceptanceReference];
     }
 }
