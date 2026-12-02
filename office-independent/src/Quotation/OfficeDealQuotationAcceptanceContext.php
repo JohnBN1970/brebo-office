@@ -27,6 +27,17 @@ final class OfficeDealQuotationAcceptanceContext
         if (!preg_match('/^(0|[1-9][0-9]{0,13})$/D',$amount) || !preg_match('/^[A-Z]{3}$/D',$currency)) {
             throw new \DomainException('Accepted commercial amount unavailable');
         }
+        // Fail closed if commercial values differ from the issued, immutable snapshot.
+        $snapshot=$issued['snapshot'];
+        $issuedAmount=$snapshot['amount_ex_vat_cents']??null;
+        $issuedCurrency=$snapshot['currency']??null;
+        if ((!is_int($issuedAmount) && !is_string($issuedAmount))
+            || !preg_match('/^(0|[1-9][0-9]{0,13})$/D',(string)$issuedAmount)
+            || !is_string($issuedCurrency)
+            || !hash_equals($currency,$issuedCurrency)
+            || (string)$issuedAmount!==$amount) {
+            throw new \DomainException('Accepted commercial values do not match issued quotation');
+        }
         return ['accepted_sale_cents'=>(int)$amount,'currency'=>$currency,'status'=>'accepted','crm_opportunity_id'=>(string)$dealId,'quotation_id'=>$quotationId,'quotation_version'=>$expectedVersion,'calculation_id'=>(int)$row['calculation_id'],'calculation_version'=>(int)$row['calculation_version'],'accepted_revision'=>$acceptanceReference];
     }
 }
