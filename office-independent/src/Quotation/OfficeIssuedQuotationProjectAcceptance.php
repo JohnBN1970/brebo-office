@@ -33,12 +33,12 @@ final class OfficeIssuedQuotationProjectAcceptance
             if ((!is_int($amount) && !is_string($amount)) || !preg_match('/^(0|[1-9][0-9]{0,13})$/D',(string)$amount)) throw new DomainException('Vastgesteld offertebedrag ontbreekt.');
             $q=$this->db->prepare("SELECT b.cost_sha256,d.id AS draft_id
                 FROM office_quotations q JOIN office_quotation_budget_bindings b ON b.quotation_id=q.id AND b.quotation_version=? AND b.opportunity_id=q.opportunity_id
-                JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=q.opportunity_id AND d.calculation_id=q.calculation_id
+                JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=q.opportunity_id AND d.calculation_id=(SELECT s.calculation_id FROM office_order_quotation_numbers n JOIN office_order_number_series s ON s.id=n.series_id WHERE n.quotation_id=? AND n.quotation_version=?)
                 JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
                 JOIN office_module_permissions g ON g.operator_id=a.id AND g.module='projects' AND g.permission='create'
                 WHERE q.id=? AND q.opportunity_id=? AND q.relation_id=?
                 AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id)) FOR UPDATE");
-            $q->execute([$version,$actor,$quotation,$deal,$relation]);
+            $q->execute([$version,$quotation,$version,$actor,$quotation,$deal,$relation]);
             $offer=$q->fetch(PDO::FETCH_ASSOC);
             if (!$offer) throw new DomainException('Exacte offerte of bevoegdheid ontbreekt.');
             $q=$this->db->prepare("SELECT p.id FROM office_documents p JOIN office_document_originals o ON o.id=p.original_id AND o.byte_size>0
