@@ -46,25 +46,65 @@ SQL;
         return $row ? self::format('C',(int)$row['id'],(int)$row['revision']) : null;
     }
 
-    public static function reserveQuotation(PDO $db,int $quotationId): void
+    public const QUOTATION_SCHEMA = <<<'SQL'
+CREATE TABLE IF NOT EXISTS office_order_quotation_numbers (
+    quotation_id BIGINT UNSIGNED NOT NULL,
+    quotation_version INT UNSIGNED NOT NULL,
+    series_id BIGINT UNSIGNED NOT NULL,
+    offer_revision INT UNSIGNED NOT NULL,
+    calculation_version INT UNSIGNED NOT NULL,
+    PRIMARY KEY (quotation_id,quotation_version),
+    UNIQUE KEY uq_offer_number (series_id,offer_revision),
+    FOREIGN KEY (series_id) REFERENCES office_order_number_series(id)
+) ENGINE=InnoDB
+SQL;
+
+    public static function reserveQuotation(PDO $db,int $quotationId,int $version,int $dealId): string
     {
-        if (!$db->inTransaction() || $quotationId<1) {
-            throw new DomainException('Transactie en geldige offerte vereist.');
+        if (!$db->inTransaction() || min($quotationId,$version,$dealId)<1) {
+            throw new DomainException('Transactie en geldige offerteversie vereist.');
         }
-        // The v2 schema permits exactly one source per allocated series row.
-        $q=$db->prepare('INSERT INTO office_order_number_series (quotation_id) VALUES (?)');
-        $q->execute([$quotationId]);
+        $lock=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql' ? ' FOR UPDATE' : '';
+        $source=$db->prepare("SELECT s.id,b.calculation_version,b.cost_json,b.cost_sha256,
+                c.id AS native_id,v.id AS version_id
+            FROM office_quotation_budget_bindings b
+            JOIN office_quotation_versions q ON q.quotation_id=b.quotation_id AND q.version=b.quotation_version
+            JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=b.opportunity_id
+            JOIN calculations c ON c.office_calculation_id=d.calculation_id
+            JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=b.calculation_version
+            JOIN office_order_number_series s ON s.calculation_id=d.calculation_id
+            WHERE b.quotation_id=? AND b.quotation_version=? AND b.opportunity_id=?".$lock);
+        $source->execute([$quotationId,$version,$dealId]);
+        $rows=$source->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows)!==1) throw new DomainException('Unieke calculatiegrondslag ontbreekt.');
+        $row=$rows[0];
+        $cost=json_decode($row['cost_json'],true,512,JSON_THROW_ON_ERROR);
+        if (!hash_equals($row['cost_sha256'],hash('sha256',$row['cost_json']))
+            || (int)($cost['native_calculation_id']??0)!==(int)$row['native_id']
+            || (int)($cost['native_version_id']??0)!==(int)$row['version_id']) {
+            throw new DomainException('De vastgelegde calculatieversie komt niet overeen.');
+        }
+        $series=(int)$row['id'];
+        $existing=$db->prepare('SELECT series_id,offer_revision,calculation_version FROM office_order_quotation_numbers WHERE quotation_id=? AND quotation_version=?'.$lock);
+        $existing->execute([$quotationId,$version]);
+        if ($entry=$existing->fetch(PDO::FETCH_ASSOC)) {
+            if ((int)$entry['series_id']!==$series || (int)$entry['calculation_version']!==(int)$row['calculation_version']) throw new DomainException('Offertebron gewijzigd.');
+            return self::format('O',$series,(int)$entry['offer_revision']);
+        }
+        $last=$db->prepare('SELECT offer_revision FROM office_order_quotation_numbers WHERE series_id=? ORDER BY offer_revision DESC LIMIT 1'.$lock);
+        $last->execute([$series]);
+        $revision=(int)$last->fetchColumn()+1;
+        $write=$db->prepare('INSERT INTO office_order_quotation_numbers (quotation_id,quotation_version,series_id,offer_revision,calculation_version) VALUES (?,?,?,?,?)');
+        $write->execute([$quotationId,$version,$series,$revision,$row['calculation_version']]);
+        return self::format('O',$series,$revision);
     }
 
     public static function quotation(PDO $db,int $quotationId,int $version): ?string
     {
-        if ($quotationId < 1 || $version < 1) {
-            throw new DomainException('Ongeldige offerteversie.');
-        }
-        $q=$db->prepare('SELECT s.id FROM office_order_number_series s JOIN office_quotation_versions v ON v.quotation_id=s.quotation_id WHERE s.quotation_id=? AND v.version=?');
+        $q=$db->prepare('SELECT series_id,offer_revision FROM office_order_quotation_numbers WHERE quotation_id=? AND quotation_version=?');
         $q->execute([$quotationId,$version]);
-        $series=$q->fetchColumn();
-        return $series===false ? null : self::format('O',(int)$series,$version);
+        $row=$q->fetch(PDO::FETCH_ASSOC);
+        return $row ? self::format('O',(int)$row['series_id'],(int)$row['offer_revision']) : null;
     }
 
     public static function directAward(PDO $db,int $project): ?string
