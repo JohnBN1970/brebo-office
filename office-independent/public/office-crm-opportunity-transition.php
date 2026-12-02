@@ -56,6 +56,46 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='issue_quotation_number') {
+        // This records an immutable number for an ALREADY approved exact version.
+        // It does not send the quotation or mark it accepted.
+        $enabled=\Brebo\Office\\Intake\\OfficeMount::isTest()
+            && getenv('OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED')==='enabled'
+            && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled';
+        if (!$enabled || !$operator->canEditCrm) { http_response_code(403); exit('Offerte-uitgifte niet beschikbaar.'); }
+        $quotationId=filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT);
+        $quotationVersion=filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT);
+        if (!is_int($quotationId) || !is_int($quotationVersion) || min($quotationId,$quotationVersion)<1) {
+            http_response_code(400); exit('Ongeldige offerteversie.');
+        }
+        try {
+            $db->beginTransaction();
+            $rights=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+            $rights->execute([(int)$operator->operatorId]);
+            if (!$rights->fetchColumn()) throw new \DomainException('Geen uitgifterecht.');
+            $dealLock=$db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? AND status=\'open\' AND stage IN (\'proposal\',\'negotiation\') FOR UPDATE');
+            $dealLock->execute([$id]);
+            if (!$dealLock->fetchColumn()) throw new \DomainException('Deal niet beschikbaar voor offerte-uitgifte.');
+            $offer=$db->prepare("SELECT q.id FROM office_quotations q
+                JOIN office_quotation_versions v ON v.quotation_id=q.id AND v.version=?
+                WHERE q.id=? AND q.opportunity_id=? AND q.version=? AND q.status='approved'
+                  AND q.approved_by IS NOT NULL AND q.approved_at IS NOT NULL FOR UPDATE");
+            $offer->execute([$quotationVersion,$quotationId,$id,$quotationVersion]);
+            if (!$offer->fetchColumn()) throw new \DomainException('Exacte goedgekeurde offerteversie ontbreekt.');
+            require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
+            $number=\Brebo\Office\\Crm\\OfficeOrderNumbers::reserveQuotation($db,$quotationId,$quotationVersion,$id);
+            $db->commit();
+            $_SESSION['quotation_number_notice']='Offertenummer '.$number.' vastgelegd. Verzending is nog niet bevestigd.';
+            $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);
+            exit;
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            error_log('Deal quotation number issue failed ('.get_class($e).')');
+            http_response_code(409);
+            exit('Offertenummer niet vastgelegd. Controleer de goedkeuring, calculatiegrondslag en nummerregistratie.');
+        }
+    }
     if ($action==='register_external_change') {
         if (!$operator->canEditCrm || getenv('OFFICE_CRM_DEAL_FORMAL_REVISION_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
         require_once dirname(__DIR__).'/src/Crm/OfficeExternalChangeRequestWriter.php';
@@ -673,7 +713,62 @@ else {
 }
 }
 if ($tab==='overzicht') echo '</div>';
-if (in_array($tab,['offertes','communicatie'],true)) echo '<p>Dit onderdeel is nog niet aangesloten op de Dealwerkruimte.</p>';
+if ($tab==='offertes') {
+    echo '<div class="panel"><h2>Offerteversies en uitgiftenummers</h2>';
+    if (isset($_SESSION['quotation_number_notice'])) {
+        echo '<p role="status">'.$h($_SESSION['quotation_number_notice']).'</p>';
+        unset($_SESSION['quotation_number_notice']);
+    }
+    $numbersReady=\Brebo\Office\\Intake\\OfficeMount::isTest()
+        && getenv('OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED')==='enabled'
+        && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled';
+    if (!$numbersReady) {
+        echo '<p>De offerte-uitgifteregistratie is nog niet geactiveerd op Office-test.</p>';
+    } else {
+        try {
+            $offers=$db->prepare("SELECT q.id AS quotation_id,q.title,q.version AS current_version,q.status,
+                    q.approved_by,q.approved_at,v.version AS quotation_version,
+                    n.series_id,n.offer_revision
+                FROM office_quotations q
+                JOIN office_quotation_versions v ON v.quotation_id=q.id
+                LEFT JOIN office_order_quotation_numbers n ON n.quotation_id=q.id AND n.quotation_version=v.version
+                WHERE q.opportunity_id=?
+                ORDER BY q.id DESC,v.version DESC LIMIT 100");
+            $offers->execute([$id]);
+            $rows=$offers->fetchAll(PDO::FETCH_ASSOC);
+            if (!$rows) echo '<p>Voor deze Deal zijn nog geen offerteversies aangetroffen.</p>';
+            foreach ($rows as $offer) {
+                $issued=$offer['series_id']!==null;
+                $version=(int)$offer['quotation_version'];
+                $isApproved=$offer['status']==='approved'
+                    && $version===(int)$offer['current_version']
+                    && $offer['approved_by']!==null && $offer['approved_at']!==null;
+                echo '<div class="contact-row"><strong>'.$h($offer['title']).' · versie '.$version.'</strong>';
+                echo '<p>Status: '.$h($offer['status']).'</p>';
+                if ($issued) {
+                    require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
+                    echo '<p>Vastgelegd nummer: <strong>'.$h(\Brebo\Office\\Crm\\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision'])).'</strong></p>';
+                } elseif ($isApproved && $operator->canEditCrm && $item['status']==='open'
+                    && in_array($item['stage'],['proposal','negotiation'],true)) {
+                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
+                    echo '<input type="hidden" name="action" value="issue_quotation_number">';
+                    echo '<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'">';
+                    echo '<input type="hidden" name="quotation_version" value="'.$version.'">';
+                    echo '<button type="submit">O-nummer vastleggen voor goedgekeurde versie</button></form>';
+                } else {
+                    echo '<p>Geen O-nummer uitgegeven. Uitgifte vereist een actuele, goedgekeurde versie.</p>';
+                }
+                echo '</div>';
+            }
+            echo '<p>Het vastleggen van een nummer is geen bewijs van verzending of acceptatie.</p>';
+        } catch (\Throwable $e) {
+            error_log('Deal quotation list unavailable ('.get_class($e).')');
+            echo '<p>Offerteversies tijdelijk niet beschikbaar. Controleer de schemas en featureflags.</p>';
+        }
+    }
+    echo '</div>';
+}
+if ($tab==='communicatie') echo '<p>Dit onderdeel is nog niet aangesloten op de Dealwerkruimte.</p>';
 if ($tab==='gebouwen' && !$buildingReady) echo '<p>Gebouwbeheer is niet beschikbaar voor deze Deal.</p>';
 if (getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_CRM_DEAL_AUTOSAVE_ENABLED')==='enabled') echo '<span hidden data-office-autosave="enabled"></span>';
 echo '</section></main><script src="/office-test/crm/verkoopkansen/deal.js" defer></script></body></html>';
