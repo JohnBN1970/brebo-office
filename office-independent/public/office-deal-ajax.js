@@ -81,7 +81,16 @@ document.addEventListener('click',e=>{
  if(!['http:','https:'].includes(url.protocol)||url.href===location.href||url.pathname===location.pathname&&url.search===location.search)return;
  if(!busy&&!dirtyForms().length&&!failed)return;
  e.preventDefault();clearTimeout(timer);pendingUrl=url.href;
- message.textContent=busy?'Opslag loopt nog. Wacht op bevestiging.':'Er zijn wijzigingen die nog niet zijn opgeslagen.';
+ if(busy)return;
+ const forms=dirtyForms();
+ if(enabled()&&!failed&&forms.length&&forms.every(f=>eligible(f)&&f.checkValidity())){
+  const first=forms[0];
+  first.dataset.autosaving='1';
+  first.requestSubmit(first.querySelector('button[name="action"]'));
+  delete first.dataset.autosaving;
+  return;
+ }
+ message.textContent='Er zijn wijzigingen die nog niet zijn opgeslagen.';
  saveAndLeave.disabled=discard.disabled=busy;
  if(!guard.open)guard.showModal();
 });
@@ -96,7 +105,7 @@ const schedule=e=>{
   form.dataset.autosaving='1';
   form.requestSubmit(form.querySelector('button[name="action"]'));
   delete form.dataset.autosaving;
- },800);
+ },e.target.matches('select,input[type=checkbox],input[type=radio]')?0:800);
 };
 document.addEventListener('input',schedule);
 document.addEventListener('change',schedule);
