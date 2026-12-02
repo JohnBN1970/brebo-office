@@ -21,7 +21,7 @@ final class OfficeDealQuotationAcceptanceContext
         require_once __DIR__.'/OfficeIssuedQuotationReader.php';
         $issued=(new OfficeIssuedQuotationReader($this->db))->read($dealId,$quotationId,$expectedVersion);
         $issuedCalculationVersion=(int)$issued['calculation_version'];
-        if ($issuedCalculationVersion<1) throw new \\DomainException('Issued quotation calculation version unavailable');
+        if ($issuedCalculationVersion<1) throw new \DomainException('Issued quotation calculation version unavailable');
         $snapshot=$issued['snapshot'];
         $amount=(string)($snapshot['amount_ex_vat_cents']??'');
         $currency=(string)($snapshot['currency']??'');
