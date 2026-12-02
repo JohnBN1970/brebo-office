@@ -54,11 +54,13 @@ $db->exec("UPDATE office_commercial_acceptances SET contract_amount_ex_vat_cents
 $db->exec("UPDATE office_issued_quotation_deliveries SET document_sha256='wrong'");
 blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
 $db->prepare('UPDATE office_issued_quotation_deliveries SET document_sha256=?')->execute([$pdfHash]);
-$db->exec("UPDATE office_quotations SET amount_ex_vat_cents=12501 WHERE id=30");
-blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
-$db->exec("UPDATE office_quotations SET amount_ex_vat_cents=12500,currency='USD' WHERE id=30");
-blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
-$db->exec("UPDATE office_quotations SET currency='EUR',calculation_version=3 WHERE id=30");
+// Mutable commercial header values must not override the immutable issued snapshot.
+$db->exec("UPDATE office_quotations SET amount_ex_vat_cents=12501,currency='USD' WHERE id=30");
+$historicalAfterHeaderChange=$ctx->resolve(7,30,1,'proof-1');
+if ($historicalAfterHeaderChange['accepted_sale_cents']!==12500 || $historicalAfterHeaderChange['currency']!=='EUR') {
+    throw new RuntimeException('Historical acceptance did not retain immutable issued commercial values');
+}
+$db->exec("UPDATE office_quotations SET amount_ex_vat_cents=12500,currency='EUR',calculation_version=3 WHERE id=30");
 blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
 $db->exec("UPDATE office_quotations SET calculation_version=2 WHERE id=30");
 $db->exec("UPDATE office_quotation_versions SET snapshot_json='{}' WHERE quotation_id=30");
