@@ -309,5 +309,22 @@ if (!$quotationColumnExists) {
 }
 $db->query('SELECT quotation_id FROM office_order_number_series LIMIT 0');
 $dealReviewRecord->execute([$numberV2,$numberV2Hash]);
+ 
+// Add only the quotation-number register. The C/G series and the other
+// financial/operational migrations remain untouched.
+$quotationRegisterId='crm-order-quotation-register-v1';
+$quotationRegisterSql=\Brebo\Office\Crm\OfficeOrderNumbers::QUOTATION_SCHEMA;
+$quotationRegisterHash=hash('sha256',$quotationRegisterSql);
+$lookup->execute([$quotationRegisterId]);
+$existingQuotationRegisterHash=$lookup->fetchColumn();
+if ($existingQuotationRegisterHash!==false
+    && !hash_equals((string)$existingQuotationRegisterHash,$quotationRegisterHash)) {
+    throw new RuntimeException('ORDER_QUOTATION_REGISTER_CHECKSUM_CHANGED');
+}
+$db->exec($quotationRegisterSql);
+$db->query('SELECT quotation_id,quotation_version,series_id,offer_revision,calculation_version FROM office_order_quotation_numbers LIMIT 0');
+$dealReviewRecord->execute([$quotationRegisterId,$quotationRegisterHash]);
+echo "OFFICE_TEST_ORDER_QUOTATION_REGISTER_PASS\\n";
+
 echo "OFFICE_TEST_ORDER_SERIES_QUOTATION_V2_PASS\\n";
 
