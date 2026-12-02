@@ -15,12 +15,15 @@ final class OfficeDealQuotationTransfer
             || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {
             throw new \DomainException('Verified quotation transfer transaction required');
         }
-        $lock=$this->db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? FOR UPDATE');
+        $lock=$this->db->prepare('SELECT id,title,stage,status FROM office_crm_opportunities WHERE id=? FOR UPDATE');
         $lock->execute([$dealId]);
-        if (!$lock->fetchColumn()) throw new \DomainException('Deal not found');
+        $deal=$lock->fetch(\PDO::FETCH_ASSOC);
+        if (!$deal || $deal['stage']!=='won' || !in_array($deal['status'],['won','closed'],true)) throw new \DomainException('Deal not awarded');
         require_once __DIR__.'/OfficeDealQuotationAcceptanceContext.php';
         require_once dirname(__DIR__).'/Calculation/OfficeCalcCrmTransferService.php';
         $context=(new OfficeDealQuotationAcceptanceContext($this->db))->resolve($dealId,$quotationId,$quotationVersion,$acceptanceReference);
-        return (new \Brebo\Office\Calculation\OfficeCalcCrmTransferService($this->db))->transferInTransaction($context,$lines,$createProject,$verifyCrmAcceptance);
+        return (new \Brebo\Office\Calculation\OfficeCalcCrmTransferService($this->db))->transferInTransaction($context,$lines,static function(\PDO $db,array $acceptance) use ($createProject,$deal): int {
+            return $createProject($db,$deal);
+        },$verifyCrmAcceptance);
     }
 }
