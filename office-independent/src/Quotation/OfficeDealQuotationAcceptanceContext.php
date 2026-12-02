@@ -16,6 +16,12 @@ final class OfficeDealQuotationAcceptanceContext
         if (!$row || $row['status']!=='accepted' || (int)$row['version']!==$expectedVersion || (int)$row['calculation_id']<1 || (int)$row['calculation_version']<1) {
             throw new \DomainException('Exact accepted quotation unavailable');
         }
+        // Require the immutable registered quotation version before any project transfer.
+        require_once __DIR__.'/OfficeIssuedQuotationReader.php';
+        $issued=(new OfficeIssuedQuotationReader($this->db))->read($dealId,$quotationId,$expectedVersion);
+        if ((int)$issued['calculation_version'] !== (int)$row['calculation_version']) {
+            throw new \DomainException('Issued quotation calculation version mismatch');
+        }
         $amount=(string)($row['amount_ex_vat_cents']??'');
         $currency=(string)($row['currency']??'');
         if (!preg_match('/^(0|[1-9][0-9]{0,13})$/D',$amount) || !preg_match('/^[A-Z]{3}$/D',$currency)) {
