@@ -16,6 +16,7 @@ final class OfficeIssuedQuotationProjectAcceptance
         if (min($actor,$deal,$quotation,$version,$document)<1 || $this->db->inTransaction()) throw new DomainException('Ongeldige acceptatie.');
         require_once __DIR__.'/OfficeDealQuotationTransfer.php';
         require_once __DIR__.'/OfficeIssuedQuotationCosts.php';
+        require_once __DIR__.'/OfficeIssuedQuotationReader.php';
         require_once dirname(__DIR__).'/Crm/OfficeCrmNativeProjectAdapter.php';
         $this->db->beginTransaction();
         try {
@@ -26,14 +27,18 @@ final class OfficeIssuedQuotationProjectAcceptance
             $direct=$this->db->prepare('SELECT project_id FROM office_crm_direct_project_transfers WHERE opportunity_id=? FOR UPDATE');
             $direct->execute([$deal]);
             if ($direct->fetchColumn()!==false) throw new DomainException('Bestaande directe overdracht.');
-            $q=$this->db->prepare("SELECT q.amount_ex_vat_cents,b.cost_sha256,d.id AS draft_id
-                FROM office_quotations q JOIN office_quotation_budget_bindings b ON b.quotation_id=q.id AND b.quotation_version=q.version AND b.opportunity_id=q.opportunity_id
+            $issued=(new OfficeIssuedQuotationReader($this->db))->read($deal,$quotation,$version);
+            $snapshot=$issued['snapshot'];
+            $amount=$snapshot['amount_ex_vat_cents']??null;
+            if ((!is_int($amount) && !is_string($amount)) || !preg_match('/^(0|[1-9][0-9]{0,13})$/D',(string)$amount)) throw new DomainException('Vastgesteld offertebedrag ontbreekt.');
+            $q=$this->db->prepare("SELECT b.cost_sha256,d.id AS draft_id
+                FROM office_quotations q JOIN office_quotation_budget_bindings b ON b.quotation_id=q.id AND b.quotation_version=? AND b.opportunity_id=q.opportunity_id
                 JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=q.opportunity_id AND d.calculation_id=q.calculation_id
                 JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
                 JOIN office_module_permissions g ON g.operator_id=a.id AND g.module='projects' AND g.permission='create'
-                WHERE q.id=? AND q.version=? AND q.opportunity_id=? AND q.relation_id=? AND q.status IN ('approved','sent')
+                WHERE q.id=? AND q.opportunity_id=? AND q.relation_id=?
                 AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id)) FOR UPDATE");
-            $q->execute([$actor,$quotation,$version,$deal,$relation]);
+            $q->execute([$version,$actor,$quotation,$deal,$relation]);
             $offer=$q->fetch(PDO::FETCH_ASSOC);
             if (!$offer) throw new DomainException('Exacte offerte of bevoegdheid ontbreekt.');
             $q=$this->db->prepare("SELECT p.id FROM office_documents p JOIN office_document_originals o ON o.id=p.original_id AND o.byte_size>0
@@ -46,10 +51,12 @@ final class OfficeIssuedQuotationProjectAcceptance
             $ref='quotation-'.$quotation.'-v'.$version.'-'.$offer['cost_sha256'];
             $q=$this->db->prepare("INSERT INTO office_commercial_acceptances(opportunity_id,quotation_id,acceptance_kind,evidence_document_id,evidence_reference,accepted_by_operator_id,accepted_at,contract_amount_ex_vat_cents,idempotency_key)
                 VALUES(?,?,'quotation',?,?,?,CURRENT_TIMESTAMP,?,?)");
-            $q->execute([$deal,$quotation,$document,$ref,$actor,$offer['amount_ex_vat_cents'],hash('sha256',$ref)]);
+            $q->execute([$deal,$quotation,$document,$ref,$actor,(string)$amount,hash('sha256',$ref)]);
             $q=$this->db->prepare("UPDATE office_quotations SET status='accepted' WHERE id=? AND version=? AND status IN ('approved','sent')");
             $q->execute([$quotation,$version]);
-            if ($q->rowCount()!==1) throw new DomainException('Offerte gewijzigd.');
+            // The quotation header is mutable and may already point at a newer version.
+            // Historical acceptance is recorded against the immutable version/evidence;
+            // never rewrite the current header when accepting an older issued version.
             $lines=OfficeIssuedQuotationCosts::read($this->db,$deal,$quotation,$version);
             $result=(new OfficeDealQuotationTransfer($this->db))->transfer($deal,$quotation,$version,$ref,$lines,
                 new OfficeCrmNativeProjectAdapter($actor,true),
