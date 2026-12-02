@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS office_order_number_series (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     calculation_id BIGINT UNSIGNED NULL UNIQUE,
     direct_project_id BIGINT UNSIGNED NULL UNIQUE,
-    CHECK ((calculation_id IS NULL) <> (direct_project_id IS NULL))
+    quotation_id BIGINT UNSIGNED NULL UNIQUE,
+    CHECK ((calculation_id IS NOT NULL) + (direct_project_id IS NOT NULL) + (quotation_id IS NOT NULL) = 1)
 ) ENGINE=InnoDB
 SQL;
 
@@ -26,7 +27,7 @@ SQL;
 
     public static function reserve(PDO $db,string $source,int $id): void
     {
-        if (!$db->inTransaction() || $id<1 || !in_array($source,['calculation_id','direct_project_id'],true)) {
+        if (!$db->inTransaction() || $id<1 || !in_array($source,['calculation_id','direct_project_id','quotation_id'],true)) {
             throw new DomainException('Transactie en geldige bron vereist.');
         }
         $insert=$db->prepare("INSERT INTO office_order_number_series ($source) VALUES (?)");
@@ -42,6 +43,17 @@ SQL;
         $q->execute([$draft]);
         $row=$q->fetch(PDO::FETCH_ASSOC);
         return $row ? self::format('C',(int)$row['id'],(int)$row['revision']) : null;
+    }
+
+    public static function quotation(PDO $db,int $quotationId,int $version): ?string
+    {
+        if ($quotationId < 1 || $version < 1) {
+            throw new DomainException('Ongeldige offerteversie.');
+        }
+        $q=$db->prepare('SELECT s.id FROM office_order_number_series s WHERE s.quotation_id=?');
+        $q->execute([$quotationId]);
+        $series=$q->fetchColumn();
+        return $series===false ? null : self::format('O',(int)$series,$version);
     }
 
     public static function directAward(PDO $db,int $project): ?string
