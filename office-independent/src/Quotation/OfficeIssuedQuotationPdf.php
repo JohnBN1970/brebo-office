@@ -38,8 +38,15 @@ final class OfficeIssuedQuotationPdf
             } finally { fclose($tmp); }
             (new OfficeIssuedQuotationDocumentRegister($this->db))->record($deal,$quotation,$version,$stored['storage_key'],$stored['sha256']);
         }
-        return $source->registeredPdfForDispatch($deal,$quotation,$version,$bytes)
-            + ['deal_id'=>$deal,'quotation_id'=>$quotation,'quotation_version'=>$version];
+        $dispatch=$source->registeredPdfForDispatch($deal,$quotation,$version,$bytes);
+        if (!is_string($reference) || $reference==='') {
+            $lookup=$this->db->prepare('SELECT document_reference FROM office_issued_quotation_documents WHERE quotation_id=? AND quotation_version=?');
+            $lookup->execute([$quotation,$version]);
+            $reference=$lookup->fetchColumn();
+        }
+        if (!is_string($reference) || $reference==='') throw new DomainException('Geregistreerde documentreferentie ontbreekt.');
+        return $dispatch + ['document_reference'=>$reference,
+            'deal_id'=>$deal,'quotation_id'=>$quotation,'quotation_version'=>$version];
     }
 
     private static function render(array $data): string
