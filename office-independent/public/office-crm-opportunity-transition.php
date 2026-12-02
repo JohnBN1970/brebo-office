@@ -726,6 +726,20 @@ if ($tab==='offertes') {
         echo '<p>De offerte-uitgifteregistratie is nog niet geactiveerd op Office-test.</p>';
     } else {
         try {
+            if (getenv('OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED')==='enabled') {
+                require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
+                $searchNumber=is_string($_GET['offer_number']??null)?trim($_GET['offer_number']):'';
+                echo '<form method="get"><input type="hidden" name="id" value="'.(int)$id.'"><input type="hidden" name="tab" value="offertes">';
+                echo '<label>Historisch offertenummer <input name="offer_number" maxlength="30" placeholder="O-000123-02" value="'.$h($searchNumber).'"></label><button type="submit">Zoeken</button></form>';
+                if ($searchNumber!=='') {
+                    $match=\Brebo\Office\Crm\OfficeOrderNumbers::findQuotation($db,$searchNumber,(int)$id);
+                    if ($match===null) echo '<p>Geen overeenkomst binnen deze Deal.</p>';
+                    else {
+                        echo '<p><strong>'.$h($match['quotation_number']).'</strong> · offerteversie '.(int)$match['quotation_version'].' · calculatie '.$h($match['calculation_number']).'</p>';
+                        echo '<p>'.($match['office_project_id']===null?'Geen projectoverdracht geregistreerd.':'Overgedragen naar project #'.(int)$match['office_project_id']).'</p>';
+                    }
+                }
+            }
             $offers=$db->prepare("SELECT q.id AS quotation_id,q.title,q.version AS current_version,q.status,
                     q.approved_by,q.approved_at,v.version AS quotation_version,
                     n.series_id,n.offer_revision
