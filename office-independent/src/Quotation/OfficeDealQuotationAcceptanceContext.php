@@ -20,9 +20,8 @@ final class OfficeDealQuotationAcceptanceContext
         // Require the immutable registered quotation version before any project transfer.
         require_once __DIR__.'/OfficeIssuedQuotationReader.php';
         $issued=(new OfficeIssuedQuotationReader($this->db))->read($dealId,$quotationId,$expectedVersion);
-        if ((int)$issued['calculation_version'] !== (int)$row['calculation_version']) {
-            throw new \DomainException('Issued quotation calculation version mismatch');
-        }
+        $issuedCalculationVersion=(int)$issued['calculation_version'];
+        if ($issuedCalculationVersion<1) throw new \\DomainException('Issued quotation calculation version unavailable');
         $snapshot=$issued['snapshot'];
         $amount=(string)($snapshot['amount_ex_vat_cents']??'');
         $currency=(string)($snapshot['currency']??'');
