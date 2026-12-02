@@ -7,23 +7,14 @@ use DomainException;
 
 final class OfficeOrderNumbers
 {
-    // The deployed v1 table remains unchanged. Quotation identifiers live in
-    // a separate one-to-one binding table but reserve the same global sequence.
+    // Do not change this v1 checksum: deployment migrates quotation_id in a
+    // separate, reviewed v2 step after the existing C/G identities are loaded.
     public const SCHEMA = <<<'SQL'
 CREATE TABLE IF NOT EXISTS office_order_number_series (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     calculation_id BIGINT UNSIGNED NULL UNIQUE,
     direct_project_id BIGINT UNSIGNED NULL UNIQUE,
     CHECK ((calculation_id IS NULL) <> (direct_project_id IS NULL))
-) ENGINE=InnoDB
-SQL;
-
-    public const QUOTATION_SCHEMA = <<<'SQL'
-CREATE TABLE IF NOT EXISTS office_order_quotation_numbers (
-    quotation_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
-    series_id BIGINT UNSIGNED NOT NULL UNIQUE,
-    CONSTRAINT fk_office_quote_number_series FOREIGN KEY (series_id)
-      REFERENCES office_order_number_series(id)
 ) ENGINE=InnoDB
 SQL;
 
@@ -60,13 +51,9 @@ SQL;
         if (!$db->inTransaction() || $quotationId<1) {
             throw new DomainException('Transactie en geldige offerte vereist.');
         }
-        $exists=$db->prepare('SELECT series_id FROM office_order_quotation_numbers WHERE quotation_id=?');
-        $exists->execute([$quotationId]);
-        if ($exists->fetchColumn()!==false) return;
-        $db->exec('INSERT INTO office_order_number_series (calculation_id,direct_project_id) VALUES (NULL,NULL)');
-        $seriesId=(int)$db->lastInsertId();
-        $save=$db->prepare('INSERT INTO office_order_quotation_numbers (quotation_id,series_id) VALUES (?,?)');
-        $save->execute([$quotationId,$seriesId]);
+        // The v2 schema permits exactly one source per allocated series row.
+        $q=$db->prepare('INSERT INTO office_order_number_series (quotation_id) VALUES (?)');
+        $q->execute([$quotationId]);
     }
 
     public static function quotation(PDO $db,int $quotationId,int $version): ?string
@@ -74,7 +61,7 @@ SQL;
         if ($quotationId < 1 || $version < 1) {
             throw new DomainException('Ongeldige offerteversie.');
         }
-        $q=$db->prepare('SELECT n.series_id FROM office_order_quotation_numbers n WHERE n.quotation_id=?');
+        $q=$db->prepare('SELECT id FROM office_order_number_series WHERE quotation_id=?');
         $q->execute([$quotationId]);
         $series=$q->fetchColumn();
         return $series===false ? null : self::format('O',(int)$series,$version);
