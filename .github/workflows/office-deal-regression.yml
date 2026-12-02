@@ -43,6 +43,7 @@ jobs:
           php -l packages/brebo-mail-gateway/src/Infrastructure/PostfixSendmailTransport.php
           php -l packages/brebo-mail-gateway/src/Infrastructure/QuotationPdfMimeMessage.php
           php packages/brebo-mail-gateway/tests/quotation_pdf_mime_smoke.php
+          php -l office-independent/src/Mail/OfficeMailQuotationAttachmentEvidence.php
           php -l office-independent/src/Mail/OfficeMailOutboundDispatchService.php
           php -l office-independent/src/Mail/OfficeMailPostfixTransportAdapter.php
           php office-independent/tests/OfficeMailQuotationPdfAdapterTest.php
