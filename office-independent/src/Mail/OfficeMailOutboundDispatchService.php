@@ -58,7 +58,7 @@ final class OfficeMailOutboundDispatchService {
         throw new RuntimeException('Invalid issued quotation PDF bytes');
       }
       require_once dirname(__DIR__).'/Quotation/OfficeIssuedQuotationOutputSource.php';
-      $verified=(new \\Brebo\\Office\\Quotation\\OfficeIssuedQuotationOutputSource($this->db))
+      $verified=(new \Brebo\Office\Quotation\OfficeIssuedQuotationOutputSource($this->db))
         ->registeredPdfForDispatch($quotationPdf['deal_id'],$quotationPdf['quotation_id'],
           $quotationPdf['quotation_version'],$quotationPdf['bytes']);
       if (isset($quotationPdf['sha256']) && !hash_equals($verified['sha256'],(string)$quotationPdf['sha256'])) {
