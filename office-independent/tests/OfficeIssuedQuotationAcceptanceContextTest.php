@@ -30,6 +30,11 @@ if ($result['accepted_sale_cents']!==12500 || $result['currency']!=='EUR' || $re
 blocked(fn()=>$ctx->resolve(7,30,2,'proof-1'));
 blocked(fn()=>$ctx->resolve(7,30,1,''));
 blocked(fn()=>$ctx->resolve(7,30,1,'different-proof'));
+$db->exec("DELETE FROM office_commercial_acceptances WHERE quotation_id=30");
+blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
+$db->exec("INSERT INTO office_commercial_acceptances VALUES(7,30,'quotation','proof-1',12501)");
+blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
+$db->exec("UPDATE office_commercial_acceptances SET contract_amount_ex_vat_cents=12500");
 $db->exec("UPDATE office_issued_quotation_deliveries SET document_sha256='wrong'");
 blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
 $db->prepare('UPDATE office_issued_quotation_deliveries SET document_sha256=?')->execute([$pdfHash]);
