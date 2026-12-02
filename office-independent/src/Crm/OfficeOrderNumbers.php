@@ -107,6 +107,32 @@ SQL;
         return $row ? self::format('O',(int)$row['series_id'],(int)$row['offer_revision']) : null;
     }
 
+    /** Exact historical number lookup; caller must enforce Deal read access. */
+    public static function findQuotation(PDO $db,string $number,int $dealId): ?array
+    {
+        if ($dealId<1 || !preg_match('/^O-([0-9]{6,18})-([0-9]{2,9})$/D',$number,$m)) return null;
+        $series=(int)$m[1]; $revision=(int)$m[2];
+        if (min($series,$revision)<1 || self::format('O',$series,$revision)!==$number) return null;
+        $q=$db->prepare('SELECT n.quotation_id,n.quotation_version,n.calculation_version,s.calculation_id,
+                q.opportunity_id,t.office_project_id
+            FROM office_order_quotation_numbers n
+            JOIN office_order_number_series s ON s.id=n.series_id
+            JOIN office_quotations q ON q.id=n.quotation_id
+            LEFT JOIN office_deal_accepted_quotation_basis a ON a.quotation_id=n.quotation_id
+                AND a.quotation_version=n.quotation_version AND a.calculation_id=s.calculation_id
+                AND a.calculation_version=n.calculation_version
+            LEFT JOIN office_calc_crm_acceptance_transfers t ON t.id=a.transfer_id
+                AND t.crm_opportunity_id=q.opportunity_id
+            WHERE n.series_id=? AND n.offer_revision=? AND q.opportunity_id=?');
+        $q->execute([$series,$revision,$dealId]);
+        $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows)!==1) return null;
+        $row=$rows[0];
+        $row['quotation_number']=$number;
+        $row['calculation_number']=self::format('C',$series,(int)$row['calculation_version']);
+        return $row;
+    }
+
     public static function directAward(PDO $db,int $project): ?string
     {
         $q=$db->prepare('SELECT id FROM office_order_number_series WHERE direct_project_id=?');
