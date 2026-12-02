@@ -56,6 +56,21 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='accept_issued_quotation') {
+        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()) {http_response_code(403);exit;}
+        try {
+            require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationProjectAcceptance.php';
+            $service=new \Brebo\Office\Quotation\OfficeIssuedQuotationProjectAcceptance($db);
+            $project=$service->accept((int)$operator->operatorId,$id,
+                (int)filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT),
+                (int)filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT),
+                (int)filter_var($_POST['evidence_document_id']??null,FILTER_VALIDATE_INT));
+            header('Location: '.\Brebo\Office\Intake\OfficeMount::route('projecten/detail',['id'=>$project['project_id']]),true,303);
+            exit;
+        } catch (Throwable $e) {
+            http_response_code(409);exit('Overdracht geweigerd. Controleer de gunning, verzending, klantbewijs, calculatiecontrole en bevoegdheden.');
+        }
+    }
     if ($action==='issue_quotation_number') {
         // This records an immutable number for an ALREADY approved exact version.
         // It does not send the quotation or mark it accepted.
@@ -762,6 +777,13 @@ if ($tab==='offertes') {
                 if ($issued) {
                     require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
                     echo '<p>Vastgelegd nummer: <strong>'.$h(\Brebo\Office\Crm\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision'])).'</strong></p>';
+                    if ($operator->canEditCrm && $item['stage']==='won' && $version===(int)$offer['current_version']
+                        && in_array($offer['status'],['approved','sent'],true)) {
+                        echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
+                        echo '<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'"><input type="hidden" name="quotation_version" value="'.$version.'">';
+                        echo '<label>Documentnummer klantakkoord voor deze offerteversie<input name="evidence_document_id" type="number" min="1" required></label>';
+                        echo '<button name="action" value="accept_issued_quotation">Akkoord vastleggen en project aanmaken</button></form>';
+                    }
                 } elseif ($isApproved && $operator->canEditCrm && $item['status']==='open'
                     && in_array($item['stage'],['proposal','negotiation'],true)) {
                     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';

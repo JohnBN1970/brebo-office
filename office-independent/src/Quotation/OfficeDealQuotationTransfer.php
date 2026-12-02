@@ -22,7 +22,10 @@ final class OfficeDealQuotationTransfer
         require_once __DIR__.'/OfficeDealQuotationAcceptanceContext.php';
         require_once dirname(__DIR__).'/Calculation/OfficeCalcCrmTransferService.php';
         $context=(new OfficeDealQuotationAcceptanceContext($this->db))->resolve($dealId,$quotationId,$quotationVersion,$acceptanceReference);
-        return (new \Brebo\Office\Calculation\OfficeCalcCrmTransferService($this->db))->transferInTransaction($context,$lines,static function(\PDO $db,array $acceptance) use ($createProject,$deal): int {
+        require_once __DIR__.'/OfficeIssuedQuotationCosts.php';
+        $storedLines=OfficeIssuedQuotationCosts::read($this->db,$dealId,$quotationId,$quotationVersion);
+        if ($lines!==$storedLines) throw new \DomainException('Werkbegroting wijkt af van de vastgestelde kostengrondslag.');
+        return (new \Brebo\Office\Calculation\OfficeCalcCrmTransferService($this->db))->transferInTransaction($context,$storedLines,static function(\PDO $db,array $acceptance) use ($createProject,$deal): int {
             return $createProject($db,$deal);
         },$verifyCrmAcceptance);
     }

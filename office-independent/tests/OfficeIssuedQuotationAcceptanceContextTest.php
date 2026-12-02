@@ -64,3 +64,29 @@ $db->exec('DELETE FROM office_document_originals');
 blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
 $db->rollBack();
 echo "ISSUED_QUOTATION_ACCEPTANCE_CONTEXT=PASS\n";
+
+require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationCosts.php';
+$costDb=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$costDb->exec("CREATE TABLE office_quotation_budget_bindings(quotation_id INTEGER,quotation_version INTEGER,calculation_version INTEGER,draft_id INTEGER,opportunity_id INTEGER,cost_json TEXT,cost_sha256 TEXT);
+CREATE TABLE office_order_quotation_numbers(quotation_id INTEGER,quotation_version INTEGER,calculation_version INTEGER,series_id INTEGER);
+CREATE TABLE office_calc_crm_drafts(id INTEGER,opportunity_id INTEGER,calculation_id INTEGER);
+CREATE TABLE office_order_number_series(id INTEGER,calculation_id INTEGER);
+CREATE TABLE calculations(id INTEGER,office_calculation_id INTEGER);
+CREATE TABLE calculation_versions(id INTEGER,calculation_id INTEGER,version_no INTEGER);
+INSERT INTO office_order_quotation_numbers VALUES(30,1,2,123);
+INSERT INTO office_calc_crm_drafts VALUES(77,7,9);
+INSERT INTO office_order_number_series VALUES(123,9);
+INSERT INTO calculations VALUES(51,9);
+INSERT INTO calculation_versions VALUES(121,51,2),(122,51,3)");
+$costJson=json_encode(['native_calculation_id'=>51,'native_version_id'=>121,'lines'=>[
+    ['line_id'=>'labour-1','cost_type'=>'labor','quantity_decimal'=>'1.2500','unit_cost_decimal'=>'42.7500']]],JSON_THROW_ON_ERROR);
+$costDb->prepare('INSERT INTO office_quotation_budget_bindings VALUES(30,1,2,77,7,?,?)')->execute([$costJson,hash('sha256',$costJson)]);
+$costDb->beginTransaction();
+$read=static fn()=>\Brebo\Office\Quotation\OfficeIssuedQuotationCosts::read($costDb,7,30,1);
+$lines=$read();
+if (count($lines)!==1 || $lines[0]['line_id']!=='labour-1' || $lines[0]['budget_decimal']!=='53.4375'
+    || $lines[0]['unit_cost_cents']!==5344) throw new RuntimeException('Vastgestelde kostprijs gewijzigd.');
+$costDb->exec("UPDATE office_quotation_budget_bindings SET cost_json='{}'");
+blocked($read);
+$costDb->rollBack();
+echo "ISSUED_QUOTATION_COST_BASIS=PASS\n";

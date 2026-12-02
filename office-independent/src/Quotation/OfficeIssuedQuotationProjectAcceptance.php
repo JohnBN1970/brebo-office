@@ -1,0 +1,69 @@
+<?php
+declare(strict_types=1);
+namespace Brebo\Office\Quotation;
+
+use Brebo\Office\Crm\OfficeCrmNativeProjectAdapter;
+use DomainException;
+use PDO;
+
+final class OfficeIssuedQuotationProjectAcceptance
+{
+    public function __construct(private PDO $db) {}
+
+    /** Award is explicitly recorded in CRM before accepting the source for transfer. */
+    public function accept(int $actor,int $deal,int $quotation,int $version,int $document): array
+    {
+        if (min($actor,$deal,$quotation,$version,$document)<1 || $this->db->inTransaction()) throw new DomainException('Ongeldige acceptatie.');
+        require_once __DIR__.'/OfficeDealQuotationTransfer.php';
+        require_once __DIR__.'/OfficeIssuedQuotationCosts.php';
+        require_once dirname(__DIR__).'/Crm/OfficeCrmNativeProjectAdapter.php';
+        $this->db->beginTransaction();
+        try {
+            $q=$this->db->prepare("SELECT relation_id FROM office_crm_opportunities WHERE id=? AND stage='won' AND status IN ('closed','won') FOR UPDATE");
+            $q->execute([$deal]);
+            $relation=$q->fetchColumn();
+            if (!$relation) throw new DomainException('Gegunde Deal vereist.');
+            $direct=$this->db->prepare('SELECT project_id FROM office_crm_direct_project_transfers WHERE opportunity_id=? FOR UPDATE');
+            $direct->execute([$deal]);
+            if ($direct->fetchColumn()!==false) throw new DomainException('Bestaande directe overdracht.');
+            $q=$this->db->prepare("SELECT q.amount_ex_vat_cents,b.cost_sha256,d.id AS draft_id
+                FROM office_quotations q JOIN office_quotation_budget_bindings b ON b.quotation_id=q.id AND b.quotation_version=q.version AND b.opportunity_id=q.opportunity_id
+                JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=q.opportunity_id AND d.calculation_id=q.calculation_id
+                JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
+                JOIN office_module_permissions g ON g.operator_id=a.id AND g.module='projects' AND g.permission='create'
+                WHERE q.id=? AND q.version=? AND q.opportunity_id=? AND q.relation_id=? AND q.status IN ('approved','sent')
+                AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id)) FOR UPDATE");
+            $q->execute([$actor,$quotation,$version,$deal,$relation]);
+            $offer=$q->fetch(PDO::FETCH_ASSOC);
+            if (!$offer) throw new DomainException('Exacte offerte of bevoegdheid ontbreekt.');
+            $q=$this->db->prepare("SELECT p.id FROM office_documents p JOIN office_document_originals o ON o.id=p.original_id AND o.byte_size>0
+                WHERE p.id=? AND p.lifecycle_status='active'
+                AND EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=p.id AND c.context_type='organization' AND c.context_id=? AND c.relation_role IN ('contractual','correspondence'))
+                AND NOT EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=p.id AND (c.context_type<>'organization' OR c.context_id<>?))
+                AND NOT EXISTS (SELECT 1 FROM office_issued_quotation_documents i WHERE i.document_sha256=o.sha256) FOR UPDATE");
+            $q->execute([$document,(string)$relation,(string)$relation]);
+            if (!$q->fetchColumn()) throw new DomainException('Klantbewijs uit het relatiedossier vereist.');
+            $ref='quotation-'.$quotation.'-v'.$version.'-'.$offer['cost_sha256'];
+            $q=$this->db->prepare("INSERT INTO office_commercial_acceptances(opportunity_id,quotation_id,acceptance_kind,evidence_document_id,evidence_reference,accepted_by_operator_id,accepted_at,contract_amount_ex_vat_cents,idempotency_key)
+                VALUES(?,?,'quotation',?,?,?,CURRENT_TIMESTAMP,?,?)");
+            $q->execute([$deal,$quotation,$document,$ref,$actor,$offer['amount_ex_vat_cents'],hash('sha256',$ref)]);
+            $q=$this->db->prepare("UPDATE office_quotations SET status='accepted' WHERE id=? AND version=? AND status IN ('approved','sent')");
+            $q->execute([$quotation,$version]);
+            if ($q->rowCount()!==1) throw new DomainException('Offerte gewijzigd.');
+            $lines=OfficeIssuedQuotationCosts::read($this->db,$deal,$quotation,$version);
+            $result=(new OfficeDealQuotationTransfer($this->db))->transfer($deal,$quotation,$version,$ref,$lines,
+                new OfficeCrmNativeProjectAdapter($actor,true),
+                static function(PDO $db,array $context,array $actual) use ($deal,$quotation,$version,$ref): bool {
+                    return hash_equals($ref,$context['accepted_revision']) && $actual===OfficeIssuedQuotationCosts::read($db,$deal,$quotation,$version);
+                });
+            $q=$this->db->prepare('UPDATE office_calc_crm_drafts SET project_id=? WHERE id=? AND project_id IS NULL');
+            $q->execute([$result['project_id'],$offer['draft_id']]);
+            if ($q->rowCount()!==1) throw new DomainException('Calculatie is al overgedragen.');
+            $this->db->commit();
+            return $result;
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+}
