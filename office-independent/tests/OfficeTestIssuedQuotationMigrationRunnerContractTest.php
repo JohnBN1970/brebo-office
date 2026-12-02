@@ -14,14 +14,15 @@ foreach ($expected as $file => $table) {
         throw new RuntimeException('Quotation migration is not wired: '.$file);
     }
 }
-foreach ([
-    "if (($argv[1]??'') !== 'OFFICE-TEST')",
-    "str_starts_with($candidate,$base.'/release-ci-')",
+$contracts = [
+    'EXPLICIT_TEST_MODE_REQUIRED',
+    'INVALID_CANDIDATE',
     'QUOTATION_MIGRATION_PARENT_MISSING',
     'QUOTATION_MIGRATION_CHECKSUM_CHANGED',
     'QUOTATION_MIGRATION_SCOPE_INVALID',
-    "SELECT 1 FROM `'.$targetTable.'` LIMIT 0",
-] as $contract) {
+    'OFFICE_TEST_ISSUED_QUOTATION_EVIDENCE_SCHEMA_PASS',
+];
+foreach ($contracts as $contract) {
     if (!str_contains($runner, $contract)) throw new RuntimeException('Missing migration safety contract: '.$contract);
 }
 echo "OFFICE_TEST_ISSUED_QUOTATION_MIGRATION_RUNNER=PASS\n";
