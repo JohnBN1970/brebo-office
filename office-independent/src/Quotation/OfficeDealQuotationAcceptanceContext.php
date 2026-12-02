@@ -52,12 +52,12 @@ final class OfficeDealQuotationAcceptanceContext
             WHERE a.opportunity_id=? AND a.quotation_id=?
               AND a.acceptance_kind='quotation'");
         $evidence->execute([$expectedVersion,$dealId,$quotationId]);
-        $proofs=$evidence->fetchAll(\\PDO::FETCH_ASSOC);
+        $proofs=$evidence->fetchAll(\PDO::FETCH_ASSOC);
         if (count($proofs)!==1 || !is_string($proofs[0]['evidence_reference'])
             || !hash_equals($acceptanceReference,$proofs[0]['evidence_reference'])
             || (string)$proofs[0]['contract_amount_ex_vat_cents']!==$amount
             || !hash_equals((string)$proofs[0]['document_sha256'],(string)$proofs[0]['delivered_sha256'])) {
-            throw new \\DomainException('Exact issued quotation acceptance evidence unavailable');
+            throw new \DomainException('Exact issued quotation acceptance evidence unavailable');
         }
         return ['accepted_sale_cents'=>(int)$amount,'currency'=>$currency,'status'=>'accepted','crm_opportunity_id'=>(string)$dealId,'quotation_id'=>$quotationId,'quotation_version'=>$expectedVersion,'calculation_id'=>(int)$row['calculation_id'],'calculation_version'=>(int)$row['calculation_version'],'accepted_revision'=>$acceptanceReference];
     }
