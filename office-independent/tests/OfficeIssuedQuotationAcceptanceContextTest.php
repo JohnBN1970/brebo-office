@@ -36,6 +36,10 @@ blocked(fn()=>$ctx->resolve(7,30,1,'proof-1'));
 $db->beginTransaction();
 $result=$ctx->resolve(7,30,1,'proof-1');
 if ($result['accepted_sale_cents']!==12500 || $result['currency']!=='EUR' || $result['calculation_version']!==2) throw new RuntimeException('Accepted context mismatch');
+// A newer mutable quotation header must not invalidate an already issued version.
+$db->exec("UPDATE office_quotations SET version=2,status='approved' WHERE id=30");
+$historical=$ctx->resolve(7,30,1,'proof-1');
+if ($historical['quotation_version']!==1 || $historical['accepted_sale_cents']!==12500) throw new RuntimeException('Historical issued quotation was not accepted independently of current header');
 blocked(fn()=>$ctx->resolve(7,30,2,'proof-1'));
 blocked(fn()=>$ctx->resolve(7,30,1,''));
 blocked(fn()=>$ctx->resolve(7,30,1,'different-proof'));
