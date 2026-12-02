@@ -30,6 +30,8 @@ jobs:
           php -l office-independent/src/Quotation/OfficeDealQuotationAcceptanceContext.php
           php -l office-independent/tests/OfficeIssuedQuotationAcceptanceContextTest.php
           php office-independent/tests/OfficeIssuedQuotationAcceptanceContextTest.php
+          php -l office-independent/tests/OfficeTestIssuedQuotationMigrationRunnerContractTest.php
+          php office-independent/tests/OfficeTestIssuedQuotationMigrationRunnerContractTest.php
           php -l office-independent/src/Quotation/OfficeIssuedQuotationOutputSource.php
           php office-independent/tests/OfficeIssuedQuotationOutputSourceTest.php
           php -l office-independent/tests/OfficeIssuedQuotationPdfDispatchGuardTest.php
