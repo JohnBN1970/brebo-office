@@ -19,9 +19,8 @@ final class OfficeIssuedQuotationStoredAttachmentVerifier
         if ($mailDeliveryId<1 || !preg_match('/^[a-f0-9]{64}$/D',$expectedSha256)) {
             throw new DomainException('Invalid attachment verification identity');
         }
-        // The current Office outbound mail ledger contains only subject/body
-        // hashes and transport status. It has no attachment identity or bytes.
-        // Never substitute a body hash or an unverified client-supplied digest.
-        return false;
+        require_once dirname(__DIR__).'/Mail/OfficeMailQuotationAttachmentEvidence.php';
+        return (new \Brebo\Office\Mail\OfficeMailQuotationAttachmentEvidence($this->db))
+            ->matches($mailDeliveryId,$expectedSha256);
     }
 }
