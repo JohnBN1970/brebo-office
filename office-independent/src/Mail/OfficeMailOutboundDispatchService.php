@@ -28,7 +28,8 @@ final class OfficeMailOutboundDispatchService {
     string $subject,
     string $body,
     string $idempotencyKey,
-    callable $transportSend
+    callable $transportSend,
+    ?array $quotationPdf = null
   ): array {
     $preflight = OfficeMailSendPreflight::check(
       $this->db, $operatorId, $mailboxId, $recipient, $subject, $body
@@ -45,12 +46,23 @@ final class OfficeMailOutboundDispatchService {
       if (!OfficeMailOutgoingPolicy::enabled()) {
         throw new RuntimeException('Uitgaande Office e-mail staat uit.');
       }
-      $reference = $transportSend([
+      if ($quotationPdf !== null) {
+        if (!isset($quotationPdf['bytes'],$quotationPdf['filename'],$quotationPdf['sha256'])
+            || !is_string($quotationPdf['bytes']) || !is_string($quotationPdf['filename'])
+            || !is_string($quotationPdf['sha256'])
+            || !preg_match('/^[a-f0-9]{64}$/D',$quotationPdf['sha256'])
+            || !hash_equals(hash('sha256',$quotationPdf['bytes']),$quotationPdf['sha256'])) {
+          throw new RuntimeException('Invalid issued quotation PDF attachment');
+        }
+      }
+      $payload = [
         'from'=>$preflight['from'],
         'to'=>$preflight['to'],
         'subject'=>$preflight['subject'],
         'text'=>$preflight['text'],
-      ]);
+      ];
+      if ($quotationPdf !== null) $payload['quotation_pdf']=$quotationPdf;
+      $reference = $transportSend($payload);
       if (!is_string($reference) || $reference === '') {
         throw new RuntimeException('Transport gaf geen verzendbevestiging.');
       }
