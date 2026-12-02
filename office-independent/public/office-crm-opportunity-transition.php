@@ -59,7 +59,7 @@ if ($method==='POST') {
     if ($action==='issue_quotation_number') {
         // This records an immutable number for an ALREADY approved exact version.
         // It does not send the quotation or mark it accepted.
-        $enabled=\Brebo\Office\\Intake\\OfficeMount::isTest()
+        $enabled=\Brebo\Office\Intake\OfficeMount::isTest()
             && getenv('OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED')==='enabled'
             && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled';
         if (!$enabled || !$operator->canEditCrm) { http_response_code(403); exit('Offerte-uitgifte niet beschikbaar.'); }
@@ -83,7 +83,7 @@ if ($method==='POST') {
             $offer->execute([$quotationVersion,$quotationId,$id,$quotationVersion]);
             if (!$offer->fetchColumn()) throw new \DomainException('Exacte goedgekeurde offerteversie ontbreekt.');
             require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
-            $number=\Brebo\Office\\Crm\\OfficeOrderNumbers::reserveQuotation($db,$quotationId,$quotationVersion,$id);
+            $number=\Brebo\Office\Crm\OfficeOrderNumbers::reserveQuotation($db,$quotationId,$quotationVersion,$id);
             $db->commit();
             $_SESSION['quotation_number_notice']='Offertenummer '.$number.' vastgelegd. Verzending is nog niet bevestigd.';
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
@@ -719,7 +719,7 @@ if ($tab==='offertes') {
         echo '<p role="status">'.$h($_SESSION['quotation_number_notice']).'</p>';
         unset($_SESSION['quotation_number_notice']);
     }
-    $numbersReady=\Brebo\Office\\Intake\\OfficeMount::isTest()
+    $numbersReady=\Brebo\Office\Intake\OfficeMount::isTest()
         && getenv('OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED')==='enabled'
         && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled';
     if (!$numbersReady) {
@@ -747,7 +747,7 @@ if ($tab==='offertes') {
                 echo '<p>Status: '.$h($offer['status']).'</p>';
                 if ($issued) {
                     require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
-                    echo '<p>Vastgelegd nummer: <strong>'.$h(\Brebo\Office\\Crm\\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision'])).'</strong></p>';
+                    echo '<p>Vastgelegd nummer: <strong>'.$h(\Brebo\Office\Crm\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision'])).'</strong></p>';
                 } elseif ($isApproved && $operator->canEditCrm && $item['status']==='open'
                     && in_array($item['stage'],['proposal','negotiation'],true)) {
                     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
