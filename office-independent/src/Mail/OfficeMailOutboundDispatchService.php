@@ -67,6 +67,24 @@ final class OfficeMailOutboundDispatchService {
         throw new RuntimeException('Transport gaf geen verzendbevestiging.');
       }
       $this->ledger->markAccepted($deliveryId, $reference);
+      if ($quotationPdf !== null) {
+        // Never claim a verified PDF delivery without durable attachment evidence.
+        // The mail transport may already have accepted the message at this point.
+        if ($this->db->inTransaction()) {
+          throw new RuntimeException('Quotation PDF evidence requires its own transaction');
+        }
+        require_once __DIR__.'/OfficeMailQuotationAttachmentEvidence.php';
+        $this->db->beginTransaction();
+        try {
+          (new OfficeMailQuotationAttachmentEvidence($this->db))->record(
+            $deliveryId,$quotationPdf['bytes'],$quotationPdf['sha256']
+          );
+          $this->db->commit();
+        } catch (Throwable $e) {
+          if ($this->db->inTransaction()) $this->db->rollBack();
+          throw $e;
+        }
+      }
       return ['delivery_id'=>$deliveryId, 'status'=>'accepted', 'reference'=>$reference];
     } catch (Throwable $e) {
       // Do not retry automatically: transport acceptance may be unknown.
