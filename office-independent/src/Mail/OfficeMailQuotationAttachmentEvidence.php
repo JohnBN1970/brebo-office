@@ -48,12 +48,15 @@ final class OfficeMailQuotationAttachmentEvidence
     public function matches(int $mailDeliveryId,string $sha256): bool
     {
         if ($mailDeliveryId<1 || !preg_match('/^[a-f0-9]{64}$/D',$sha256)) return false;
-        $q=$this->db->prepare("SELECT e.document_sha256 FROM office_mail_quotation_attachment_evidence e
+        $q=$this->db->prepare("SELECT e.document_sha256,e.transport_reference,m.transport_reference AS mail_reference
+            FROM office_mail_quotation_attachment_evidence e
             JOIN office_mail_outbound_deliveries m ON m.id=e.mail_delivery_id
-            AND m.status='accepted' AND m.transport_reference=e.transport_reference
+            AND m.status='accepted'
             WHERE e.mail_delivery_id=?");
         $q->execute([$mailDeliveryId]);
-        $hash=$q->fetchColumn();
-        return is_string($hash) && hash_equals($hash,$sha256);
+        $row=$q->fetch(PDO::FETCH_ASSOC);
+        return $row!==false && is_string($row['mail_reference']) && $row['mail_reference']!==''
+            && hash_equals($row['mail_reference'],(string)$row['transport_reference'])
+            && hash_equals((string)$row['document_sha256'],$sha256);
     }
 }
