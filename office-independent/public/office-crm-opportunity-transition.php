@@ -56,18 +56,28 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
-    if ($action==='accept_issued_quotation') {
+    if (in_array($action,['accept_issued_quotation','review_issued_quotation_revision'],true)) {
         if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()) {http_response_code(403);exit;}
         try {
             require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationProjectAcceptance.php';
             $service=new \Brebo\Office\Quotation\OfficeIssuedQuotationProjectAcceptance($db);
-            $project=$service->accept((int)$operator->operatorId,$id,
-                (int)filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT),
-                (int)filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT),
+            $quotationId=(int)filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT);
+            $quotationVersion=(int)filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT);
+            if ($action==='review_issued_quotation_revision') {
+                $service->reviewAwardedRevision((int)$operator->operatorId,$id,$quotationId,$quotationVersion,
+                    (int)filter_var($_POST['deal_revision']??null,FILTER_VALIDATE_INT));
+                $_SESSION['quotation_number_notice']='De actuele Deal-revisie is gecontroleerd voor deze calculatie.';
+                header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);
+                exit;
+            }
+            $project=$service->accept((int)$operator->operatorId,$id,$quotationId,$quotationVersion,
                 (int)filter_var($_POST['evidence_document_id']??null,FILTER_VALIDATE_INT));
             header('Location: '.\Brebo\Office\Intake\OfficeMount::route('projecten/detail',['id'=>$project['project_id']]),true,303);
             exit;
         } catch (Throwable $e) {
+            if ($action==='review_issued_quotation_revision') {
+                http_response_code(409);exit('De revisiecontrole is niet vastgelegd. Vernieuw de Deal en controleer de offerte en bevoegdheden.');
+            }
             http_response_code(409);exit('Overdracht geweigerd. Controleer de gunning, verzending, klantbewijs, calculatiecontrole en bevoegdheden.');
         }
     }
@@ -781,6 +791,9 @@ if ($tab==='offertes') {
                         && in_array($offer['status'],['approved','sent'],true)) {
                         echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
                         echo '<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'"><input type="hidden" name="quotation_version" value="'.$version.'">';
+                        echo '<input type="hidden" name="deal_revision" value="'.(int)$item['revision'].'">';
+                        echo '<p>Controleer de Deal-wijzigingen voor deze calculatie voordat je het akkoord verwerkt.</p>';
+                        echo '<button name="action" value="review_issued_quotation_revision" formnovalidate>Deal-wijzigingen gecontroleerd</button>';
                         echo '<label>Documentnummer klantakkoord voor deze offerteversie<input name="evidence_document_id" type="number" min="1" required></label>';
                         echo '<button name="action" value="accept_issued_quotation">Akkoord vastleggen en project aanmaken</button></form>';
                     }

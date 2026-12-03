@@ -10,6 +10,34 @@ final class OfficeIssuedQuotationProjectAcceptance
 {
     public function __construct(private PDO $db) {}
 
+    public function reviewAwardedRevision(int $actor,int $deal,int $quotation,int $version,int $revision): void
+    {
+        if (min($actor,$deal,$quotation,$version,$revision)<1) throw new DomainException('Ongeldige revisiecontrole.');
+        require_once dirname(__DIR__).'/Calculation/OfficeCalcDealRevisionGuard.php';
+        require_once __DIR__.'/OfficeIssuedQuotationReader.php';
+        $query=$this->db->prepare('SELECT b.draft_id FROM office_quotation_budget_bindings b
+            JOIN office_order_quotation_numbers n ON n.quotation_id=b.quotation_id AND n.quotation_version=b.quotation_version
+            JOIN office_order_number_series s ON s.id=n.series_id
+            JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=b.opportunity_id AND d.calculation_id=s.calculation_id
+            WHERE b.opportunity_id=? AND b.quotation_id=? AND b.quotation_version=?');
+        $query->execute([$deal,$quotation,$version]);
+        $draft=(int)$query->fetchColumn();
+        $rights=static function(PDO $db,int $reviewer,int $opportunity) use ($query,$draft,$deal,$quotation,$version): bool {
+            if ($opportunity!==$deal) return false;
+            $query->execute([$deal,$quotation,$version]);
+            if ((int)$query->fetchColumn()!==$draft) return false;
+            (new OfficeIssuedQuotationReader($db))->read($deal,$quotation,$version);
+            $q=$db->prepare("SELECT 1 FROM office_calc_crm_drafts d JOIN office_operator_accounts a
+                ON a.id=? AND a.active=1 AND a.can_edit_crm=1
+                JOIN office_module_permissions g ON g.operator_id=a.id AND g.module='projects' AND g.permission='create'
+                WHERE d.id=? AND (d.created_by=a.id OR EXISTS
+                (SELECT 1 FROM office_calc_crm_draft_collaborators c WHERE c.draft_id=d.id AND c.operator_id=a.id))");
+            $q->execute([$reviewer,$draft]);
+            return $q->fetchColumn()!==false;
+        };
+        (new \Brebo\Office\Calculation\OfficeCalcDealRevisionGuard($this->db))->review($draft,$actor,$revision,$rights,true);
+    }
+
     /** Award is explicitly recorded in CRM before accepting the source for transfer. */
     public function accept(int $actor,int $deal,int $quotation,int $version,int $document): array
     {

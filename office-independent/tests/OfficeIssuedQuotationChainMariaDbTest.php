@@ -144,9 +144,12 @@ try {
     reject(fn()=>$acceptance->accept(7,$deal,30,2,50),'Registered quotation version unavailable');
     reject(fn()=>$acceptance->accept(7,$deal,30,1,50),'Deal gewijzigd');
     check((int)$db->query('SELECT COUNT(*) FROM office_commercial_acceptances')->fetchColumn()===0,'Failed acceptance rolled back');
-    // Simulate an existing, separately approved review of the award revision.
-    // The workbench review action itself is tested above on the open Deal.
-    $db->exec('INSERT INTO office_calc_deal_revision_reviews VALUES(12,4,7)');
+    reject(fn()=>$acceptance->reviewAwardedRevision(99,$deal,30,1,4),'Geen bevoegdheid');
+    reject(fn()=>$acceptance->reviewAwardedRevision(7,$deal,30,1,3),'Deal opnieuw gewijzigd');
+    $acceptance->reviewAwardedRevision(7,$deal,30,1,4);
+    $acceptance->reviewAwardedRevision(7,$deal,30,1,4);
+    check((int)$db->query('SELECT COUNT(*) FROM office_calc_deal_revision_reviews WHERE draft_id=12 AND deal_revision=4 AND reviewed_by=7')->fetchColumn()===1,
+        'One review of the awarded Deal revision');
     $result = $acceptance->accept(7,$deal,30,1,50);
     reject(fn()=>$acceptance->accept(7,$deal,30,1,50),'Duplicate entry');
     $db->beginTransaction();
