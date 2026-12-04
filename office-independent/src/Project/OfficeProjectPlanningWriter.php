@@ -33,8 +33,12 @@ final class OfficeProjectPlanningWriter
         }
         $this->db->beginTransaction();
         try {
+            // Serialize concurrent edits on MySQL/MariaDB before checking dependencies.
+            // SQLite tests use the transaction's native locking (no FOR UPDATE syntax).
+            $lockSuffix = $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+                ? ' FOR UPDATE' : '';
             $stmt = $this->db->prepare(
-                'SELECT * FROM office_project_plan_activities WHERE project_id=? AND id=?'
+                'SELECT * FROM office_project_plan_activities WHERE project_id=? AND id=?' . $lockSuffix
             );
             $stmt->execute([$projectId,$activityId]);
             $current = $stmt->fetch(PDO::FETCH_ASSOC);
