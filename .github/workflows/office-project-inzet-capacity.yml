@@ -9,6 +9,7 @@ on:
       - 'office-independent/tests/OfficeProjectInzetAvailabilityReaderTest.php'
       - 'office-independent/tests/OfficeProjectCapacityGanttPresenterTest.php'
       - 'office-independent/tests/OfficeProjectInzetCapacityScopeTest.php'
+      - 'office-independent/tests/OfficeProjectCapacityGanttAccessTest.php'
       - 'office-independent/src/Project/OfficeProjectCapacityGanttPresenter.php'
       - 'office-independent/public/office-projects.php'
       - '.github/workflows/office-project-inzet-capacity.yml'
@@ -35,6 +36,10 @@ jobs:
           php -l office-independent/src/Project/OfficeProjectCapacityGanttPresenter.php
           php -l office-independent/tests/OfficeProjectCapacityGanttPresenterTest.php
           php office-independent/tests/OfficeProjectCapacityGanttPresenterTest.php
+      - name: Gantt personnel identity and permission guard regression
+        run: |
+          php -l office-independent/tests/OfficeProjectCapacityGanttAccessTest.php
+          php office-independent/tests/OfficeProjectCapacityGanttAccessTest.php
       - name: Scoped personnel and project authorization regression
         run: |
           php -l office-independent/tests/OfficeProjectInzetCapacityScopeTest.php
