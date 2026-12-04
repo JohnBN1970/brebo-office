@@ -753,9 +753,34 @@ if ($tab==='offertes') {
                     $draftId=(int)$source['draft_id'];
                     $versionNo=(int)$source['version_no'];
                     $amount=number_format((float)$source['direct_cost'],2,',','.');
-                    echo '<tr><td>#'.$draftId.'</td><td>'.str_pad((string)$versionNo,2,'0',STR_PAD_LEFT).'</td><td>€ '.$h($amount).'</td><td><a href="/office-test/calculatie?draft_id='.$draftId.'">Open calculatie</a></td></tr>';
+                    echo '<tr><td>#'.$draftId.'</td><td>'.str_pad((string)$versionNo,2,'0',STR_PAD_LEFT).'</td><td>€ '.$h($amount).'</td><td><a href="/office-test/calculatie?draft_id='.$draftId.'">Open calculatie</a> · <a href="/office-test/crm/verkoopkansen/fase?id='.(int)$id.'&amp;tab=offertes&amp;source_draft='.$draftId.'&amp;source_version='.$versionNo.'">Controleer offertebron</a></td></tr>';
                 }
                 echo '</tbody></table>';
+            }
+            $selectedDraft=filter_var($_GET['source_draft']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $selectedVersion=filter_var($_GET['source_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if (is_int($selectedDraft) && is_int($selectedVersion)) {
+                $detailQuery=$db->prepare('SELECT c.id AS calculation_id,v.id AS version_id,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL LIMIT 1');
+                $detailQuery->execute([$selectedVersion,$selectedDraft,$id]);
+                $selected=$detailQuery->fetch(PDO::FETCH_ASSOC);
+                if (!$selected) echo '<p role="alert">De geselecteerde calculatierevisie behoort niet tot deze Deal.</p>';
+                else {
+                    $linesQuery=$db->prepare('SELECT description,quantity,labour_unit_cost,material_unit_cost,equipment_unit_cost,subcontracting_unit_cost,other_unit_cost FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
+                    $linesQuery->execute([(int)$selected['version_id']]);
+                    $selectedLines=$linesQuery->fetchAll(PDO::FETCH_ASSOC);
+                    $sum='0.0000';
+                    echo '<h3>Broncontrole · concept #'.$selectedDraft.' · revisie '.$selectedVersion.'</h3><table><thead><tr><th>Omschrijving</th><th>Hoeveelheid</th><th>Kostprijs excl. btw</th></tr></thead><tbody>';
+                    foreach ($selectedLines as $line) {
+                        $unitCost='0.0000';
+                        foreach (['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $field) $unitCost=bcadd($unitCost,(string)$line[$field],4);
+                        $lineCost=bcmul((string)$line['quantity'],$unitCost,8);
+                        $sum=bcadd($sum,$lineCost,8);
+                        echo '<tr><td>'.$h($line['description']).'</td><td>'.$h($line['quantity']).'</td><td>€ '.$h(number_format((float)$lineCost,2,',','.')).'</td></tr>';
+                    }
+                    echo '</tbody></table>';
+                    $match=bccomp($sum,(string)$selected['direct_cost'],4)===0;
+                    echo '<p>'.($match && $selectedLines!==[]?'Kostprijscontrole geslaagd.':'Kostprijscontrole niet geslaagd; offerteoverdracht geblokkeerd.').'</p>';
+                }
             }
             echo '<p>Deze bedragen zijn kostprijzen, geen verkoopprijzen. Een offerteconcept en O-nummer ontstaan pas na afzonderlijke vastlegging en goedkeuring.</p>';
         } catch (Throwable $e) {
