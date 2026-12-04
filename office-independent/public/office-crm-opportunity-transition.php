@@ -829,8 +829,21 @@ if ($tab==='offertes') {
                         echo '<p>Uitgiftecontrole nog niet beschikbaar; controleer de installatie van het offerte-register.</p>';
                     }
 
+                    // Acceptance is only actionable after the exact issued PDF has confirmed delivery.
+                    $deliveryReady=false;
+                    try {
+                        $ready=$db->prepare('SELECT 1 FROM office_issued_quotation_documents d
+                            JOIN office_issued_quotation_deliveries l
+                              ON l.quotation_id=d.quotation_id AND l.quotation_version=d.quotation_version
+                              AND l.document_sha256=d.document_sha256
+                            WHERE d.quotation_id=? AND d.quotation_version=? LIMIT 1');
+                        $ready->execute([(int)$offer['quotation_id'],$version]);
+                        $deliveryReady=$ready->fetchColumn()!==false;
+                    } catch (\Throwable $readinessError) {
+                        $deliveryReady=false;
+                    }
                     if ($operator->canEditCrm && $item['stage']==='won' && $version===(int)$offer['current_version']
-                        && in_array($offer['status'],['approved','sent'],true)) {
+                        && in_array($offer['status'],['approved','sent'],true) && $deliveryReady) {
                         echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
                         echo '<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'"><input type="hidden" name="quotation_version" value="'.$version.'">';
                         echo '<input type="hidden" name="deal_revision" value="'.(int)$item['revision'].'">';
