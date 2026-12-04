@@ -14,6 +14,8 @@ on:
       - 'office-independent/src/Project/OfficeProjectCapacityGanttPresenter.php'
       - 'office-independent/public/office-projects.php'
       - '.github/workflows/office-project-inzet-capacity.yml'
+      - 'office-independent/tests/OfficeProcurementChainProjectionTest.php'
+      - 'office-independent/src/WorkingBudget/MaterialProcurementProjection.php'
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,3 +53,8 @@ jobs:
           php office-independent/tests/OfficeProjectInzetCapacityScopeTest.php
       - name: Availability and capacity regression
         run: php office-independent/tests/OfficeProjectInzetAvailabilityReaderTest.php
+      - name: Procurement budget-order-partial receipt regression
+        run: |
+          php -l office-independent/src/WorkingBudget/MaterialProcurementProjection.php
+          php -l office-independent/tests/OfficeProcurementChainProjectionTest.php
+          php office-independent/tests/OfficeProcurementChainProjectionTest.php
