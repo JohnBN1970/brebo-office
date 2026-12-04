@@ -624,6 +624,31 @@ if ($kanbanView) {
     ? array_values(array_filter($projects, static fn(array $project): bool =>
         in_array(strtolower(trim((string)($project['status'] ?? ''))), ['kritiek', 'critical'], true)))
     : $projects;
+  // Capacity is optional and only available when the operator's project scope
+  // and personnel identities have been resolved by trusted Office tables.
+  if (!$demo && getenv('OFFICE_PROJECT_CAPACITY_GANTT_ENABLED') === 'enabled' && $visibleProjects !== []) {
+    try {
+      require_once dirname(__DIR__) . '/src/Project/OfficeProjectInzetCapacityService.php';
+      require_once dirname(__DIR__) . '/src/Project/OfficeProjectCapacityGanttPresenter.php';
+      $projectIds = array_values(array_unique(array_map('intval', array_column($visibleProjects, 'id'))));
+      $placeholders = implode(',', array_fill(0, count($projectIds), '?'));
+      $peopleQuery = $db->prepare("SELECT DISTINCT t.person_id FROM office_inzet_project_team t
+        INNER JOIN office_inzet_people p ON p.id=t.person_id AND p.active=1
+        WHERE t.project_id IN ($placeholders)");
+      $peopleQuery->execute($projectIds);
+      $personIds = array_map('intval', $peopleQuery->fetchAll(PDO::FETCH_COLUMN));
+      if ($personIds !== []) {
+        $fromCapacity = (new DateTimeImmutable('today'))->modify('monday this week')->modify('-14 days');
+        $throughCapacity = $fromCapacity->modify('+83 days');
+        $capacity = (new \\Brebo\\Office\\Project\\OfficeProjectInzetCapacityService($db))
+          ->readForAuthorizedScope($fromCapacity->format('Y-m-d'), $throughCapacity->format('Y-m-d'), $personIds, $projectIds);
+        $visibleProjects = \\Brebo\\Office\\Project\\OfficeProjectCapacityGanttPresenter::enrich($visibleProjects, $capacity);
+      }
+    } catch (Throwable $capacityError) {
+      error_log('Office project capacity Gantt unavailable: '.get_class($capacityError));
+      echo '<p role="status">Personeelscapaciteit tijdelijk niet beschikbaar; planningsdata blijft zichtbaar.</p>';
+    }
+  }
   echo '<form method="get" action="' . $escape($base . '/projecten') . '" style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0">'
     . '<input type="hidden" name="view" value="gantt">';
   if ($criticalOnly) echo '<input type="hidden" name="filter" value="kritiek">';
