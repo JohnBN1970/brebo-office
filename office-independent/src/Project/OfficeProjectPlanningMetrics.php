@@ -10,7 +10,7 @@ final class OfficeProjectPlanningMetrics {
   public static function summarize(array $items, ?string $today = null): array {
     $today = $today ?? (new DateTimeImmutable('today'))->format('Y-m-d');
     $result = ['total'=>0,'done'=>0,'active'=>0,'waiting'=>0,'critical'=>0,
-      'overdue'=>0,'due_soon'=>0,'completion_percent'=>0,'planned_percent'=>0,'schedule_variance_pp'=>0,'attention'=>[]];
+      'overdue'=>0,'due_soon'=>0,'at_risk'=>0,'completion_percent'=>0,'planned_percent'=>0,'schedule_variance_pp'=>0,'attention'=>[]];
     $plannedUnits = 0;
     $todayDate = new DateTimeImmutable($today);
     foreach ($items as $item) {
@@ -29,10 +29,11 @@ final class OfficeProjectPlanningMetrics {
       if ($status === 'waiting') $result['waiting']++;
       if ($status === 'critical') $result['critical']++;
       if ($status !== 'done' && $end < $today) $result['overdue']++;
+      if ($status === 'planned' && $start < $today && $end >= $today) $result['at_risk']++;
       if ($status !== 'done' && $end >= $today && $end <= (new DateTimeImmutable($today))->modify('+7 days')->format('Y-m-d')) $result['due_soon']++;
-      if ($status === 'critical' || ($status !== 'done' && $end < $today)) {
+      if ($status === 'critical' || ($status !== 'done' && $end < $today) || ($status === 'planned' && $start < $today && $end >= $today)) {
         $result['attention'][] = ['title'=>(string)($item['title'] ?? ''),'end'=>$end,
-          'reason'=>$status === 'critical' ? 'Kritiek' : 'Over tijd'];
+          'reason'=>$status === 'critical' ? 'Kritiek' : ($end < $today ? 'Over tijd' : 'Nog niet gestart')];
       }
     }
     $result['completion_percent'] = $result['total'] > 0
