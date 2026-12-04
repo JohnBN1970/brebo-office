@@ -670,6 +670,26 @@ h2{margin-top:0}table{width:100%;border-collapse:collapse;background:white}td,th
 <?php
 $quotationCompose = is_string($_GET['quotation_number'] ?? null) ? trim($_GET['quotation_number']) : '';
 if ($quotationCompose !== '' && !preg_match('/^O-[0-9]{6,18}-[0-9]{2,9}$/D', $quotationCompose)) $quotationCompose = '';
+if ($quotationCompose !== '') {
+  // A URL parameter is not authorization: verify access before pre-filling the composer.
+  try {
+    $parts = explode('-', $quotationCompose);
+    $lookup = $db->prepare("SELECT n.quotation_id
+      FROM office_order_quotation_numbers n
+      JOIN office_quotations q ON q.id=n.quotation_id
+      JOIN office_quotation_budget_bindings b ON b.quotation_id=n.quotation_id AND b.quotation_version=n.quotation_version
+      JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=q.opportunity_id
+      JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
+      WHERE n.series_id=? AND n.offer_revision=? AND b.opportunity_id=q.opportunity_id
+        AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators c WHERE c.draft_id=d.id AND c.operator_id=a.id))
+      LIMIT 2");
+    $lookup->execute([$operatorId,(int)$parts[1],(int)$parts[2]]);
+    if (count($lookup->fetchAll(PDO::FETCH_COLUMN)) !== 1) $quotationCompose = '';
+  } catch (\Throwable $e) {
+    $quotationCompose = '';
+  }
+}
+
 ?>
 <section id="mail-compose" class="mail-compose" <?= $quotationCompose !== '' ? '' : 'hidden' ?> aria-label="E-mailconcept">
 <form method="post" action="/office-test/email">
