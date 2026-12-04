@@ -32,12 +32,12 @@ final class OfficeProjectPlanningReadiness
             $end = $activity['ends_at'] ?? null;
             if ($start === null || $end === null || $start === '' || $end === '') {
                 $blockers[] = $label . ': start- of einddatum ontbreekt';
-                continue;
-            }
-            $s = strtotime((string)$start);
-            $e = strtotime((string)$end);
-            if ($s === false || $e === false || $e <= $s) {
-                $blockers[] = $label . ': ongeldige planningperiode';
+            } else {
+                $s = strtotime((string)$start);
+                $e = strtotime((string)$end);
+                if ($s === false || $e === false || $e <= $s) {
+                    $blockers[] = $label . ': ongeldige planningperiode';
+                }
             }
             if ((int)($activity['planned_minutes'] ?? 0) <= 0) {
                 $blockers[] = $label . ': geplande inzet ontbreekt';
