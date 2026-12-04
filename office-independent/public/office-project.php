@@ -886,6 +886,7 @@ if ($activeTab === 'uitvoering' && \Brebo\Office\Intake\OfficeMount::isTest()) {
       .'<div class="project-metric"><span>Verschil t.o.v. planning</span><strong>'.(int)$health['schedule_variance_pp'].' pp</strong></div>'
       .'<div class="project-metric"><span>Over tijd</span><strong>'.(int)$health['overdue'].'</strong></div>'
       .'<div class="project-metric"><span>Nog niet gestart</span><strong>'.(int)$health['at_risk'].'</strong></div>'
+      .'<div class="project-metric"><span>Mijlpalen gereed</span><strong>'.(int)$health['milestones_done'].' / '.(int)$health['milestones'].'</strong></div>'
       .'<div class="project-metric"><span>Kritiek</span><strong>'.(int)$health['critical'].'</strong></div>'
       .'</div>';
     if ($health['attention'] !== []) {
