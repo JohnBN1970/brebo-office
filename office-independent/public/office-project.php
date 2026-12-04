@@ -1529,6 +1529,33 @@ if ($activeTab === 'planning') {
       $planningRows = $db->prepare('SELECT a.id,a.code,a.title,a.status,a.starts_at,a.ends_at,a.planned_minutes,a.revision,w.code AS wbs_code FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id WHERE a.project_id=? ORDER BY a.code,a.id');
       $planningRows->execute([(int)$projectId]);
       $planningActivities = $planningRows->fetchAll(PDO::FETCH_ASSOC);
+      // Read-only, project-scoped staffing check. Take-off and budget remain fail-closed.
+      $planningPersonnelAssigned = false;
+      try {
+        $planningTeamQuery = $db->prepare(
+          'SELECT COUNT(*) FROM office_inzet_project_team t ' .
+          'JOIN office_inzet_people p ON p.id=t.person_id ' .
+          'WHERE t.project_id=? AND p.active=1'
+        );
+        $planningTeamQuery->execute([(int)$projectId]);
+        $planningPersonnelAssigned = (int)$planningTeamQuery->fetchColumn() > 0;
+      } catch (\Throwable $planningTeamError) {
+        // Missing or inaccessible staffing schema cannot authorize release.
+      }
+      require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningReadiness.php';
+      $planningReadiness = \Brebo\Office\Project\OfficeProjectPlanningReadiness::assess(
+        $planningActivities,
+        false, // Await authoritative Take-off release reader.
+        $planningPersonnelAssigned,
+        false  // Await authoritative locked-budget reader.
+      );
+      $planningHtml .= '<h3>Uitvoeringsgereedheid (voorlopig)</h3>';
+      $planningHtml .= '<p>Vrijgave blijft geblokkeerd totdat Take-off en werkbegroting via hun bronregistraties zijn gecontroleerd.</p>';
+      $planningHtml .= '<ul>';
+      foreach ($planningReadiness['blockers'] as $planningBlocker) {
+        $planningHtml .= '<li>' . htmlspecialchars($planningBlocker, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</li>';
+      }
+      $planningHtml .= '</ul>';
       require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningGantt.php';
       $planningHtml .= \Brebo\Office\Project\OfficeProjectPlanningGantt::render($planningActivities);
       $planningHtml .= '<table><thead><tr><th>Activiteit</th><th>Omschrijving</th><th>WBS</th><th>Start</th><th>Einde</th><th>Minuten</th><th>Status</th><th>Revisie</th></tr></thead><tbody>';
