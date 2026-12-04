@@ -632,10 +632,18 @@ if ($kanbanView) {
       require_once dirname(__DIR__) . '/src/Project/OfficeProjectCapacityGanttPresenter.php';
       $projectIds = array_values(array_unique(array_map('intval', array_column($visibleProjects, 'id'))));
       $placeholders = implode(',', array_fill(0, count($projectIds), '?'));
+      // Fail closed: team membership alone is not personnel-data authorization.
+      // Require an explicitly linked active Office identity and manage permission
+      // on every project whose personnel capacity is included.
       $peopleQuery = $db->prepare("SELECT DISTINCT t.person_id FROM office_inzet_project_team t
         INNER JOIN office_inzet_people p ON p.id=t.person_id AND p.active=1
+        INNER JOIN office_account_personnel_links l ON l.person_id=p.id
+        INNER JOIN office_operator_accounts linked_account ON linked_account.id=l.operator_id AND linked_account.active=1
+        INNER JOIN office_project_memberships m ON m.project_id=t.project_id
+          AND m.operator_id=? AND m.permission='manage'
+        INNER JOIN office_operator_accounts viewer ON viewer.id=m.operator_id AND viewer.active=1
         WHERE t.project_id IN ($placeholders)");
-      $peopleQuery->execute($projectIds);
+      $peopleQuery->execute([(int)$operator->operatorId, ...$projectIds]);
       $personIds = array_map('intval', $peopleQuery->fetchAll(PDO::FETCH_COLUMN));
       if ($personIds !== []) {
         $fromCapacity = (new DateTimeImmutable('today'))->modify('monday this week')->modify('-14 days');
