@@ -812,13 +812,18 @@ if ($tab==='offertes') {
                             echo '<p>Document: nog geen definitieve PDF geregistreerd.</p>';
                         } else {
                             echo '<p>Document: definitieve PDF geregistreerd.</p>';
-                            $deliveryCheck=$db->prepare('SELECT document_sha256,confirmed_at FROM office_issued_quotation_deliveries WHERE quotation_id=? AND quotation_version=?');
+                            $deliveryCheck=$db->prepare('SELECT document_sha256,recipient,transport_reference,confirmed_at FROM office_issued_quotation_deliveries WHERE quotation_id=? AND quotation_version=?');
                             $deliveryCheck->execute([(int)$offer['quotation_id'],$version]);
                             $delivery=$deliveryCheck->fetch(PDO::FETCH_ASSOC);
                             if (!$delivery) echo '<p>Verzending: nog geen bevestigd verzendbewijs.</p>';
                             elseif (!hash_equals($documentHash,(string)$delivery['document_sha256']))
                                 echo '<p>Verzending: documentcontrole mislukt; overdracht blokkeren.</p>';
-                            else echo '<p>Verzending: bevestigd voor de geregistreerde PDF.</p>';
+                            else {
+                                echo '<p>Verzending: bevestigd voor de geregistreerde PDF.</p>';
+                                echo '<p>Ontvanger: '.$h($delivery['recipient']).'</p>';
+                                echo '<p>Verzendbewijs: '.$h($delivery['transport_reference']).'</p>';
+                                echo '<p>Bevestigd op: '.$h($delivery['confirmed_at']).'</p>';
+                            }
                         }
                     } catch (\Throwable $chainError) {
                         echo '<p>Uitgiftecontrole nog niet beschikbaar; controleer de installatie van het offerte-register.</p>';
