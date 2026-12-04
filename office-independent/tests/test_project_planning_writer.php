@@ -40,6 +40,14 @@ $reject(static fn()=>$writer->updateDraft(4,1,1,1,true,['title'=>'Verouderd']));
 $reject(static fn()=>$writer->updateDraft(4,1,2,1,false,['title'=>'Onbevoegd']));
 $reject(static fn()=>$writer->updateDraft(4,1,2,1,true,['ends_at'=>'2027-01-05 10:00:00']));
 $reject(static fn()=>$writer->updateDraft(4,1,2,1,true,['status'=>'done']));
+$db->exec("UPDATE office_project_plan_dependencies SET dependency_type='SS' WHERE project_id=4");
+$reject(static fn()=>$writer->updateDraft(4,2,1,1,true,['starts_at'=>'2027-01-03 08:00:00']));
+$db->exec("UPDATE office_project_plan_dependencies SET dependency_type='FF' WHERE project_id=4");
+$reject(static fn()=>$writer->updateDraft(4,2,1,1,true,['ends_at'=>'2027-01-04 10:00:00']));
+$db->exec("UPDATE office_project_plan_dependencies SET dependency_type='SF' WHERE project_id=4");
+$reject(static fn()=>$writer->updateDraft(4,2,1,1,true,['ends_at'=>'2027-01-04 07:00:00']));
+$db->exec("UPDATE office_project_plan_dependencies SET dependency_type='FS' WHERE project_id=4");
+
 $row=$db->query('SELECT title,revision,ends_at FROM office_project_plan_activities WHERE id=1')->fetch(PDO::FETCH_ASSOC);
 if ($row['title']!=='Voorbereiding gecontroleerd' || (int)$row['revision']!==2 || $row['ends_at']!=='2027-01-04 12:00:00') {
     throw new RuntimeException('Rollback of revisiecontrole onjuist');
