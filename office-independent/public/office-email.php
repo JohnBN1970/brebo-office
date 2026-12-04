@@ -667,7 +667,11 @@ h2{margin-top:0}table{width:100%;border-collapse:collapse;background:white}td,th
 <button type="button" class="mail-compose-open" data-action="reply">Beantwoorden</button>
 <button type="button" class="mail-compose-open" data-action="forward">Doorsturen</button>
 </div>
-<section id="mail-compose" class="mail-compose" hidden aria-label="E-mailconcept">
+<?php
+$quotationCompose = is_string($_GET['quotation_number'] ?? null) ? trim($_GET['quotation_number']) : '';
+if ($quotationCompose !== '' && !preg_match('/^O-[0-9]{6,18}-[0-9]{2,9}$/D', $quotationCompose)) $quotationCompose = '';
+?>
+<section id="mail-compose" class="mail-compose" <?= $quotationCompose !== '' ? '' : 'hidden' ?> aria-label="E-mailconcept">
 <form method="post" action="/office-test/email">
 
 <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
@@ -687,10 +691,10 @@ h2{margin-top:0}table{width:100%;border-collapse:collapse;background:white}td,th
 <input id="mail-compose-to" name="recipient" type="text" autocomplete="off" placeholder="E-mailadres">
 <?php if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled'): ?>
 <label for="mail-quotation-number">Vrijgegeven offerte als PDF bijvoegen (optioneel)</label>
-<input id="mail-quotation-number" name="quotation_number" type="text" placeholder="O-000123-01">
+<input id="mail-quotation-number" name="quotation_number" type="text" placeholder="O-000123-01" value="<?= htmlspecialchars($quotationCompose,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
 <?php endif; ?>
 <label for="mail-compose-subject">Onderwerp</label>
-<input id="mail-compose-subject" name="subject" type="text">
+<input id="mail-compose-subject" name="subject" type="text" value="<?= $quotationCompose !== '' ? htmlspecialchars('Offerte '.$quotationCompose,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') : '' ?>">
 <label for="mail-compose-body">Bericht</label>
 <textarea id="mail-compose-body" name="body_text" rows="9" placeholder="Schrijf je bericht..."></textarea>
 <div class="mail-reply-actions">
