@@ -1555,6 +1555,15 @@ if ($activeTab === 'planning') {
       } catch (\Throwable $planningBudgetError) {
         // Missing baseline schema or inaccessible data cannot authorize release.
       }
+      $planningTakeoffReleased = false;
+      try {
+        require_once dirname(__DIR__) . '/src/Project/OfficeProjectKickstartPolicy.php';
+        require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningTakeoffGate.php';
+        $planningTakeoffReleased = (new \Brebo\Office\Project\OfficeProjectPlanningTakeoffGate($db))
+          ->isReleased((int)$projectId);
+      } catch (\Throwable $planningTakeoffError) {
+        // Missing schema, incomplete checklist or inaccessible records block release.
+      }
       require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningReadiness.php';
       $planningReadiness = \Brebo\Office\Project\OfficeProjectPlanningReadiness::assess(
         $planningActivities,
@@ -1563,7 +1572,7 @@ if ($activeTab === 'planning') {
         $planningWorkBudgetLocked // Canonical locked acceptance baseline.
       );
       $planningHtml .= '<h3>Uitvoeringsgereedheid (voorlopig)</h3>';
-      $planningHtml .= '<p>Vrijgave blijft geblokkeerd totdat Take-off via de bronregistratie is gecontroleerd. Personeel en vergrendelde werkbegroting worden per project gecontroleerd.</p>';
+      $planningHtml .= '<p>Vrijgave wordt alleen beoordeeld op de projectgebonden Take-off, personeelsinzet, werkbegroting en volledige planningsgegevens.</p>';
       $planningHtml .= '<ul>';
       foreach ($planningReadiness['blockers'] as $planningBlocker) {
         $planningHtml .= '<li>' . htmlspecialchars($planningBlocker, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</li>';
