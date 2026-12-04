@@ -17,7 +17,8 @@ $days = $service->readForAuthorizedScope('2026-12-04','2026-12-04',[7],[11]);
 if (count($days)!==1 || $days[0]['person_id']!==7 || $days[0]['projects']!==[11=>300]) {
     throw new RuntimeException('SCOPED_DATA_LEAK');
 }
-if ($days[0]['status']!=='within_capacity') throw new RuntimeException('UNEXPECTED_SCOPE_STATUS');
+if ($days[0]['status']!=='overbooked' || $days[0]['overload_minutes']!==60 || $days[0]['planned_minutes']!==540 || $days[0]['external_load_minutes']!==240) throw new RuntimeException('CROSS_PROJECT_OVERLOAD_NOT_DETECTED');
+if (array_key_exists(99,$days[0]['projects'])) throw new RuntimeException('EXTERNAL_PROJECT_LEAK');
 try {
     $service->readForAuthorizedScope('2026-12-04','2026-12-04',[],[11]);
     throw new RuntimeException('EMPTY_SCOPE_NOT_REJECTED');
