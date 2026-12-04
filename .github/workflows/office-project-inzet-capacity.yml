@@ -10,6 +10,7 @@ on:
       - 'office-independent/tests/OfficeProjectCapacityGanttPresenterTest.php'
       - 'office-independent/tests/OfficeProjectInzetCapacityScopeTest.php'
       - 'office-independent/tests/OfficeProjectCapacityGanttAccessTest.php'
+      - 'office-independent/tests/OfficeProjectCapacityGanttSqlIntegrationTest.php'
       - 'office-independent/src/Project/OfficeProjectCapacityGanttPresenter.php'
       - 'office-independent/public/office-projects.php'
       - '.github/workflows/office-project-inzet-capacity.yml'
@@ -40,6 +41,10 @@ jobs:
         run: |
           php -l office-independent/tests/OfficeProjectCapacityGanttAccessTest.php
           php office-independent/tests/OfficeProjectCapacityGanttAccessTest.php
+      - name: SQL personnel authorization integration scenarios
+        run: |
+          php -l office-independent/tests/OfficeProjectCapacityGanttSqlIntegrationTest.php
+          php office-independent/tests/OfficeProjectCapacityGanttSqlIntegrationTest.php
       - name: Scoped personnel and project authorization regression
         run: |
           php -l office-independent/tests/OfficeProjectInzetCapacityScopeTest.php
