@@ -72,7 +72,7 @@ try {
   $canManage = (new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canManage((int) $operator->operatorId, $projectId);
   // Test-only project planning writes; actor and project scope are server-derived.
   if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['plan_action'])) {
-    if (!\\Brebo\\Office\\Intake\\OfficeMount::isTest() || !$canManage || $_POST['plan_action'] !== 'save') {
+    if (!\Brebo\Office\Intake\OfficeMount::isTest() || !$canManage || $_POST['plan_action'] !== 'save') {
       http_response_code(403); exit('Projectplanning wijzigen niet toegestaan.');
     }
     $csrf = $_POST['csrf'] ?? null;
@@ -83,14 +83,14 @@ try {
     }
     require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanWriter.php';
     try {
-      (new \\Brebo\\Office\\Project\\OfficeProjectPlanWriter($db))->save(
+      (new \Brebo\Office\Project\OfficeProjectPlanWriter($db))->save(
         (int)$operator->operatorId, (int)$projectId, $_POST
       );
       header('Location: /office-test/projecten/detail?id='.(int)$projectId.'&tab=uitvoering&plan_saved=1', true, 303);
       exit;
-    } catch (\\InvalidArgumentException $planError) {
+    } catch (\InvalidArgumentException $planError) {
       http_response_code(422); exit('Planningsgegevens ongeldig: '.$planError->getMessage());
-    } catch (\\RuntimeException $planError) {
+    } catch (\RuntimeException $planError) {
       http_response_code(409); exit('Planning niet opgeslagen.');
     }
   }
