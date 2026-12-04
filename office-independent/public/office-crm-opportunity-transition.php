@@ -57,7 +57,7 @@ if ($method==='POST') {
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
     if ($action==='create_quotation_draft') {
-        if (!$operator->canEditCrm || !\\Brebo\\Office\\Intake\\OfficeMount::isTest()
+        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
             || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
             || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled'
             || getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')!=='enabled') {
@@ -68,11 +68,11 @@ if ($method==='POST') {
         if (!is_int($sourceDraft) || !is_int($sourceVersion)) {http_response_code(400);exit('Ongeldige calculatierevisie.');}
         try {
             require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
-            $created=\\Brebo\\Office\\Quotation\\OfficeCalculationQuotationDraft::create($db,$id,$sourceDraft,$sourceVersion,(int)$operator->operatorId);
+            $created=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::create($db,$id,$sourceDraft,$sourceVersion,(int)$operator->operatorId);
             $_SESSION['quotation_number_notice']='Offerteconcept #'.$created.' vastgelegd; nog niet goedgekeurd of uitgegeven.';
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);exit;
-        } catch (\\DomainException $e) {http_response_code(409);exit('Offerteconcept niet aangemaakt: '.$e->getMessage());}
-        catch (\\Throwable $e) {http_response_code(503);exit('Offerteconcept tijdelijk niet beschikbaar.');}
+        } catch (\DomainException $e) {http_response_code(409);exit('Offerteconcept niet aangemaakt: '.$e->getMessage());}
+        catch (\Throwable $e) {http_response_code(503);exit('Offerteconcept tijdelijk niet beschikbaar.');}
     }
     if (in_array($action,['accept_issued_quotation','review_issued_quotation_revision'],true)) {
         if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()) {http_response_code(403);exit;}
