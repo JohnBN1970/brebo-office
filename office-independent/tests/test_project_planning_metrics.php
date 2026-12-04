@@ -16,4 +16,17 @@ foreach (['total'=>4,'done'=>1,'active'=>1,'critical'=>1,'overdue'=>1,'due_soon'
 if (count($m['attention']) !== 2) throw new RuntimeException('Expected two attention items');
 $empty = OfficeProjectPlanningMetrics::summarize([], '2026-12-04');
 if ($empty['completion_percent'] !== 0) throw new RuntimeException('Empty planning must be 0%');
+$timeline = OfficeProjectPlanningMetrics::summarize([
+ ['title'=>'Halverwege','planned_start'=>'2026-12-01','planned_end'=>'2026-12-10','status'=>'planned'],
+ ['title'=>'Toekomst','planned_start'=>'2026-12-20','planned_end'=>'2026-12-30','status'=>'planned'],
+], '2026-12-05');
+if ($timeline['planned_percent'] !== 25 || $timeline['schedule_variance_pp'] !== -25) {
+  throw new RuntimeException('Expected 25% scheduled and -25 percentage points variance');
+}
+$finished = OfficeProjectPlanningMetrics::summarize([
+ ['title'=>'Afgerond','planned_start'=>'2026-12-01','planned_end'=>'2026-12-05','status'=>'done'],
+], '2026-12-05');
+if ($finished['planned_percent'] !== 100 || $finished['schedule_variance_pp'] !== 0) {
+  throw new RuntimeException('Completed task should be on schedule');
+}
 echo "PROJECT_PLANNING_METRICS_TEST_OK\n";
