@@ -691,6 +691,14 @@ if ($quotationCompose !== '') {
 }
 
 ?>
+<?php $quotationRecipient = '';
+if ($quotationCompose !== '' && is_string($_GET['recipient'] ?? null)) {
+  $candidate = trim($_GET['recipient']);
+  if (filter_var($candidate, FILTER_VALIDATE_EMAIL) && strlen($candidate) <= 254) {
+    $quotationRecipient = $candidate;
+  }
+}
+ ?>
 <section id="mail-compose" class="mail-compose" <?= $quotationCompose !== '' ? '' : 'hidden' ?> aria-label="E-mailconcept">
 <form method="post" action="/office-test/email">
 
@@ -708,7 +716,7 @@ if ($quotationCompose !== '') {
 </select>
 <p class="muted">Verzenden wordt pas beschikbaar na activering van de mailgateway.</p>
 <label for="mail-compose-to">Aan</label>
-<input id="mail-compose-to" name="recipient" type="text" autocomplete="off" placeholder="E-mailadres">
+<input id="mail-compose-to" name="recipient" type="text" autocomplete="off" placeholder="E-mailadres" value="<?= htmlspecialchars($quotationRecipient,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
 <?php if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled'): ?>
 <label for="mail-quotation-number">Vrijgegeven offerte als PDF bijvoegen (optioneel)</label>
 <input id="mail-quotation-number" name="quotation_number" type="text" placeholder="O-000123-01" value="<?= htmlspecialchars($quotationCompose,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
