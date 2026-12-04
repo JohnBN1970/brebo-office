@@ -1,0 +1,39 @@
+name: Project planning validation
+on:
+  pull_request:
+    paths:
+      - 'office-independent/src/Project/OfficeProjectPlanReader.php'
+      - 'office-independent/src/Project/OfficeProjectPlanWriter.php'
+      - 'office-independent/src/Project/OfficeNativeProjectAccess.php'
+      - 'office-independent/public/office-project.php'
+      - 'office-independent/tests/test_project_plan_writer.php'
+      - 'office-independent/tests/test_project_portfolio_gantt.php'
+      - '.github/workflows/project-planning-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  project-planning:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP runtime
+        run: |
+          php -v
+          php -m | grep -i pdo
+          php -m | grep -i sqlite
+          php -m | grep -i mbstring
+      - name: Syntax validation
+        run: |
+          set -euo pipefail
+          php -l office-independent/public/office-project.php
+          php -l office-independent/src/Project/OfficeNativeProjectAccess.php
+          php -l office-independent/src/Project/OfficeProjectPlanReader.php
+          php -l office-independent/src/Project/OfficeProjectPlanWriter.php
+          php -l office-independent/tests/test_project_plan_writer.php
+          php -l office-independent/tests/test_project_portfolio_gantt.php
+      - name: Regression tests
+        run: |
+          set -euo pipefail
+          php office-independent/tests/test_project_portfolio_gantt.php
+          php office-independent/tests/test_project_plan_writer.php
