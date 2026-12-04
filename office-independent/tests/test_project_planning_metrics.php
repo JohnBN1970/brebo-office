@@ -10,7 +10,7 @@ $items = [
   ['title'=>'Ongeldig','planned_start'=>'2026-02-30','planned_end'=>'2026-12-06','status'=>'planned'],
 ];
 $m = OfficeProjectPlanningMetrics::summarize($items, '2026-12-04');
-foreach (['total'=>4,'done'=>1,'active'=>1,'critical'=>1,'overdue'=>1,'due_soon'=>2,'completion_percent'=>25] as $key=>$expected) {
+foreach (['total'=>4,'done'=>1,'active'=>1,'critical'=>1,'overdue'=>1,'due_soon'=>2,'at_risk'=>0,'completion_percent'=>25] as $key=>$expected) {
   if ($m[$key] !== $expected) throw new RuntimeException("$key expected $expected, got ".$m[$key]);
 }
 if (count($m['attention']) !== 2) throw new RuntimeException('Expected two attention items');
@@ -20,7 +20,7 @@ $timeline = OfficeProjectPlanningMetrics::summarize([
  ['title'=>'Halverwege','planned_start'=>'2026-12-01','planned_end'=>'2026-12-10','status'=>'planned'],
  ['title'=>'Toekomst','planned_start'=>'2026-12-20','planned_end'=>'2026-12-30','status'=>'planned'],
 ], '2026-12-05');
-if ($timeline['planned_percent'] !== 25 || $timeline['schedule_variance_pp'] !== -25) {
+if ($timeline['planned_percent'] !== 25 || $timeline['schedule_variance_pp'] !== -25 || $timeline['at_risk'] !== 1) {
   throw new RuntimeException('Expected 25% scheduled and -25 percentage points variance');
 }
 $finished = OfficeProjectPlanningMetrics::summarize([
