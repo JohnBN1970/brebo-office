@@ -19,8 +19,11 @@ final class OfficeProjectPlanWriter {
     if (!(new OfficeNativeProjectAccess($this->db))->canManage($operatorId, $projectId)) {
       throw new RuntimeException('Geen beheerrecht op dit project.');
     }
-    $id = filter_var($input['id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-    $id = $id === false ? null : $id;
+    $id = null;
+    if (array_key_exists('id', $input)) {
+      $id = filter_var($input['id'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+      if ($id === false) throw new InvalidArgumentException('Ongeldig taaknummer.');
+    }
     $title = trim((string)($input['title'] ?? ''));
     $start = (string)($input['planned_start'] ?? '');
     $end = (string)($input['planned_end'] ?? '');
