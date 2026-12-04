@@ -902,6 +902,30 @@ if ($activeTab === 'uitvoering' && \Brebo\Office\Intake\OfficeMount::isTest()) {
         $executionHtml .= '</tr>';
       }
       $executionHtml .= '</tbody></table>';
+      if ($canManage) {
+        $executionHtml .= '<h4>Bestaande planningstaken wijzigen</h4>';
+        foreach ($items as $item) {
+          $taskId = (int)($item['id'] ?? 0);
+          if ($taskId < 1) continue;
+          $executionHtml .= '<details><summary>'.$escape((string)$item['title']).' (taak '.$taskId.')</summary>'
+            .'<form method="post"><input type="hidden" name="plan_action" value="save">'
+            .'<input type="hidden" name="csrf" value="'.$escape($csrfToken).'">'
+            .'<input type="hidden" name="id" value="'.$taskId.'">'
+            .'<label>Taaknaam <input name="title" maxlength="200" required value="'.$escape((string)$item['title']).'"></label>'
+            .'<label>Startdatum <input type="date" name="planned_start" required value="'.$escape((string)$item['planned_start']).'"></label>'
+            .'<label>Einddatum <input type="date" name="planned_end" required value="'.$escape((string)$item['planned_end']).'"></label>'
+            .'<label>Status <select name="status">';
+          foreach (['planned'=>'Gepland','in_progress'=>'In uitvoering','waiting'=>'In wacht','critical'=>'Kritiek','done'=>'Gereed'] as $value=>$label) {
+            $selected = (string)($item['status'] ?? '') === $value ? ' selected' : '';
+            $executionHtml .= '<option value="'.$value.'"'.$selected.'>'.$label.'</option>';
+          }
+          $executionHtml .= '</select></label>'
+            .'<label>Volgorde <input type="number" name="sort_order" min="0" max="1000000" value="'.(int)($item['sort_order'] ?? 0).'"></label>'
+            .'<label>Aandachtspunt <input name="critical_note" maxlength="500" value="'.$escape((string)($item['critical_note'] ?? '')).'"></label>'
+            .'<button type="submit">Wijzigingen opslaan</button></form></details>';
+        }
+      }
+
     }
   } catch (\Throwable $planError) {
     error_log('Office execution planning unavailable: '.get_class($planError));
