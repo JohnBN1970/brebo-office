@@ -10,7 +10,7 @@ final class OfficeProjectPlanningMetrics {
   public static function summarize(array $items, ?string $today = null): array {
     $today = $today ?? (new DateTimeImmutable('today'))->format('Y-m-d');
     $result = ['total'=>0,'done'=>0,'active'=>0,'waiting'=>0,'critical'=>0,
-      'overdue'=>0,'due_soon'=>0,'at_risk'=>0,'completion_percent'=>0,'planned_percent'=>0,'schedule_variance_pp'=>0,'attention'=>[]];
+      'overdue'=>0,'due_soon'=>0,'at_risk'=>0,'milestones'=>0,'milestones_done'=>0,'milestones_due_soon'=>0,'completion_percent'=>0,'planned_percent'=>0,'schedule_variance_pp'=>0,'attention'=>[]];
     $plannedUnits = 0;
     $todayDate = new DateTimeImmutable($today);
     foreach ($items as $item) {
@@ -18,6 +18,14 @@ final class OfficeProjectPlanningMetrics {
       $end = (string)($item['planned_end'] ?? '');
       if (!self::dateOk($start) || !self::dateOk($end) || $end < $start) continue;
       $result['total']++;
+      // A one-day task is an operational milestone; no schema migration required.
+      $milestone = $start === $end;
+      if ($milestone) {
+        $result['milestones']++;
+        if ((string)($item['status'] ?? '') === 'done') $result['milestones_done']++;
+        if ((string)($item['status'] ?? '') !== 'done' && $end >= $today
+            && $end <= $todayDate->modify('+7 days')->format('Y-m-d')) $result['milestones_due_soon']++;
+      }
       $startDate = new DateTimeImmutable($start);
       $endDate = new DateTimeImmutable($end);
       $days = max(1, (int)$startDate->diff($endDate)->days + 1);
