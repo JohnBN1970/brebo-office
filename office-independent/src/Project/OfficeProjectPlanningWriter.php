@@ -56,23 +56,34 @@ final class OfficeProjectPlanningWriter
             OfficeProjectPlanningPolicy::assertActivity($next);
             $start = $next['starts_at'];
             $end = $next['ends_at'];
-            if ($start !== null && $end !== null) {
-                $deps = $this->db->prepare(
-                    'SELECT p.ends_at AS predecessor_end, s.starts_at AS successor_start, ' .
-                    'd.lag_minutes, d.predecessor_id, d.successor_id ' .
-                    'FROM office_project_plan_dependencies d ' .
-                    'JOIN office_project_plan_activities p ON p.project_id=d.project_id AND p.id=d.predecessor_id ' .
-                    'JOIN office_project_plan_activities s ON s.project_id=d.project_id AND s.id=d.successor_id ' .
-                    'WHERE d.project_id=? AND (d.predecessor_id=? OR d.successor_id=?) AND d.dependency_type=\'FS\''
-                );
-                $deps->execute([$projectId,$activityId,$activityId]);
-                foreach ($deps->fetchAll(PDO::FETCH_ASSOC) as $dep) {
-                    $predEnd = (int)$dep['predecessor_id'] === $activityId ? $end : $dep['predecessor_end'];
-                    $succStart = (int)$dep['successor_id'] === $activityId ? $start : $dep['successor_start'];
-                    if ($predEnd !== null && $succStart !== null &&
-                        strtotime((string)$succStart) < strtotime((string)$predEnd) + 60*(int)$dep['lag_minutes']) {
-                        throw new DomainException('Finish-start afhankelijkheid geschonden');
-                    }
+            // Validate every supported dependency type against the proposed dates.
+            // Unscheduled draft endpoints remain allowed until publication checks.
+            $deps = $this->db->prepare(
+                'SELECT p.starts_at AS predecessor_start, p.ends_at AS predecessor_end, ' .
+                's.starts_at AS successor_start, s.ends_at AS successor_end, ' .
+                'd.dependency_type, d.lag_minutes, d.predecessor_id, d.successor_id ' .
+                'FROM office_project_plan_dependencies d ' .
+                'JOIN office_project_plan_activities p ON p.project_id=d.project_id AND p.id=d.predecessor_id ' .
+                'JOIN office_project_plan_activities s ON s.project_id=d.project_id AND s.id=d.successor_id ' .
+                'WHERE d.project_id=? AND (d.predecessor_id=? OR d.successor_id=?)'
+            );
+            $deps->execute([$projectId,$activityId,$activityId]);
+            foreach ($deps->fetchAll(PDO::FETCH_ASSOC) as $dep) {
+                $isPred = (int)$dep['predecessor_id'] === $activityId;
+                $isSucc = (int)$dep['successor_id'] === $activityId;
+                $type = (string)$dep['dependency_type'];
+                $predField = in_array($type, ['SS','SF'], true) ? 'start' : 'end';
+                $succField = in_array($type, ['FF','SF'], true) ? 'end' : 'start';
+                $predValue = $isPred ? ($predField === 'start' ? $start : $end)
+                    : $dep['predecessor_' . $predField];
+                $succValue = $isSucc ? ($succField === 'start' ? $start : $end)
+                    : $dep['successor_' . $succField];
+                if (!in_array($type, ['FS','SS','FF','SF'], true)) {
+                    throw new DomainException('Onbekend afhankelijkheidstype');
+                }
+                if ($predValue !== null && $succValue !== null &&
+                    strtotime((string)$succValue) < strtotime((string)$predValue) + 60*(int)$dep['lag_minutes']) {
+                    throw new DomainException('Planningsafhankelijkheid ' . $type . ' geschonden');
                 }
             }
             $update = $this->db->prepare(
