@@ -47,8 +47,12 @@ final class OfficeCalculationQuotationDraft
             $costLines=[];$sum='0.00000000';
             foreach ($rows as $line) {
                 $quantity=(string)$line['quantity'];
+                if (!preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\\.[0-9]{1,4})?$/D',$quantity) || bccomp($quantity,'0',4)<=0) {
+                    throw new DomainException('Ongeldige hoeveelheid in calculatiebron.');
+                }
                 foreach ($types as $field=>$kind) {
-                    $unit=(string)$line[$field];
+                    $unit=(string)($line[$field]??'0');
+                    if (!preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,4})?$/D',$unit)) throw new DomainException('Ongeldige kostprijs in calculatiebron.');
                     if (bccomp($unit,'0',4)===0) continue;
                     $costLines[]=[
                         'line_id'=>(string)$line['id'].'-'.$kind,
