@@ -7,6 +7,9 @@ on:
       - 'office-independent/src/Project/OfficeProjectInzet*.php'
       - 'office-independent/src/Project/OfficeProjectResourceCapacity.php'
       - 'office-independent/tests/OfficeProjectInzetAvailabilityReaderTest.php'
+      - 'office-independent/tests/OfficeProjectCapacityGanttPresenterTest.php'
+      - 'office-independent/src/Project/OfficeProjectCapacityGanttPresenter.php'
+      - 'office-independent/public/office-projects.php'
       - '.github/workflows/office-project-inzet-capacity.yml'
   workflow_dispatch:
 permissions:
@@ -25,5 +28,11 @@ jobs:
           for file in office-independent/src/Project/OfficeProjectInzet*.php office-independent/src/Project/OfficeProjectResourceCapacity.php office-independent/tests/OfficeProjectInzetAvailabilityReaderTest.php; do
             php -l "$file"
           done
+      - name: Gantt capacity syntax and presentation regression
+        run: |
+          php -l office-independent/public/office-projects.php
+          php -l office-independent/src/Project/OfficeProjectCapacityGanttPresenter.php
+          php -l office-independent/tests/OfficeProjectCapacityGanttPresenterTest.php
+          php office-independent/tests/OfficeProjectCapacityGanttPresenterTest.php
       - name: Availability and capacity regression
         run: php office-independent/tests/OfficeProjectInzetAvailabilityReaderTest.php
