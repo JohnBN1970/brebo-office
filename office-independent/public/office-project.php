@@ -70,6 +70,30 @@ try {
     exit('Project niet gevonden.');
   }
   $canManage = (new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canManage((int) $operator->operatorId, $projectId);
+  // Test-only project planning writes; actor and project scope are server-derived.
+  if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['plan_action'])) {
+    if (!\Brebo\Office\Intake\OfficeMount::isTest() || !$canManage || $_POST['plan_action'] !== 'save') {
+      http_response_code(403); exit('Projectplanning wijzigen niet toegestaan.');
+    }
+    $csrf = $_POST['csrf'] ?? null;
+    $cookie = $_COOKIE['office_project_csrf'] ?? null;
+    if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
+        || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
+      http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanWriter.php';
+    try {
+      (new \Brebo\Office\Project\OfficeProjectPlanWriter($db))->save(
+        (int)$operator->operatorId, (int)$projectId, $_POST
+      );
+      header('Location: /office-test/projecten/detail?id='.(int)$projectId.'&tab=uitvoering&plan_saved=1', true, 303);
+      exit;
+    } catch (\InvalidArgumentException $planError) {
+      http_response_code(422); exit('Planningsgegevens ongeldig: '.$planError->getMessage());
+    } catch (\RuntimeException $planError) {
+      http_response_code(409); exit('Planning niet opgeslagen.');
+    }
+  }
   // Office-test draft creation: project and actor are server-derived.
   if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['handover_action'])) {
     if (!\Brebo\Office\Intake\OfficeMount::isTest() || !$canManage || $_POST['handover_action'] !== 'create') {
@@ -853,6 +877,39 @@ if ($activeTab === 'uitvoering' && \Brebo\Office\Intake\OfficeMount::isTest()) {
     require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanReader.php';
     $planned = \Brebo\Office\Project\OfficeProjectPlanReader::enrich($db, [['id'=>(int)$projectId]]);
     $items = $planned[0]['plan_items'] ?? [];
+    require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanningMetrics.php';
+    $health = \Brebo\Office\Project\OfficeProjectPlanningMetrics::summarize($items);
+    $executionHtml .= '<div class="project-metrics">'
+      .'<div class="project-metric"><span>Planningstaken</span><strong>'.(int)$health['total'].'</strong></div>'
+      .'<div class="project-metric"><span>Gereed</span><strong>'.(int)$health['completion_percent'].'%</strong></div>'
+      .'<div class="project-metric"><span>Planning volgens tijd</span><strong>'.(int)$health['planned_percent'].'%</strong></div>'
+      .'<div class="project-metric"><span>Verschil t.o.v. planning</span><strong>'.(int)$health['schedule_variance_pp'].' pp</strong></div>'
+      .'<div class="project-metric"><span>Over tijd</span><strong>'.(int)$health['overdue'].'</strong></div>'
+      .'<div class="project-metric"><span>Nog niet gestart</span><strong>'.(int)$health['at_risk'].'</strong></div>'
+      .'<div class="project-metric"><span>Mijlpalen gereed</span><strong>'.(int)$health['milestones_done'].' / '.(int)$health['milestones'].'</strong></div>'
+      .'<div class="project-metric"><span>Kritiek</span><strong>'.(int)$health['critical'].'</strong></div>'
+      .'</div>';
+    if ($health['attention'] !== []) {
+      $executionHtml .= '<h4>Aandacht nodig</h4><ul>';
+      foreach ($health['attention'] as $alert) {
+        $executionHtml .= '<li>'.$escape($alert['title']).' — '.$escape($alert['reason']).' ('.$escape($alert['end']).')</li>';
+      }
+      $executionHtml .= '</ul>';
+    }
+
+    if (($_GET['plan_saved'] ?? '') === '1') $executionHtml .= '<p role="status">Planningsregel opgeslagen.</p>';
+    if ($canManage) {
+      $executionHtml .= '<details><summary>Planningsregel toevoegen</summary><form method="post">'
+        .'<input type="hidden" name="plan_action" value="save">'
+        .'<input type="hidden" name="csrf" value="'.$escape($csrfToken).'">'
+        .'<label>Taaknaam <input name="title" maxlength="200" required></label>'
+        .'<label>Startdatum <input type="date" name="planned_start" required></label>'
+        .'<label>Einddatum <input type="date" name="planned_end" required></label>'
+        .'<label>Status <select name="status"><option value="planned">Gepland</option><option value="in_progress">In uitvoering</option><option value="waiting">In wacht</option><option value="critical">Kritiek</option><option value="done">Gereed</option></select></label>'
+        .'<label>Volgorde <input type="number" name="sort_order" min="0" max="1000000" value="0"></label>'
+        .'<label>Aandachtspunt <input name="critical_note" maxlength="500"></label>'
+        .'<button type="submit">Planningsregel opslaan</button></form></details>';
+    }
     if ($items === []) {
       $executionHtml .= '<p>Geen planningsregels beschikbaar.</p>';
     } else {
@@ -865,6 +922,30 @@ if ($activeTab === 'uitvoering' && \Brebo\Office\Intake\OfficeMount::isTest()) {
         $executionHtml .= '</tr>';
       }
       $executionHtml .= '</tbody></table>';
+      if ($canManage) {
+        $executionHtml .= '<h4>Bestaande planningstaken wijzigen</h4>';
+        foreach ($items as $item) {
+          $taskId = (int)($item['id'] ?? 0);
+          if ($taskId < 1) continue;
+          $executionHtml .= '<details><summary>'.$escape((string)$item['title']).' (taak '.$taskId.')</summary>'
+            .'<form method="post"><input type="hidden" name="plan_action" value="save">'
+            .'<input type="hidden" name="csrf" value="'.$escape($csrfToken).'">'
+            .'<input type="hidden" name="id" value="'.$taskId.'">'
+            .'<label>Taaknaam <input name="title" maxlength="200" required value="'.$escape((string)$item['title']).'"></label>'
+            .'<label>Startdatum <input type="date" name="planned_start" required value="'.$escape((string)$item['planned_start']).'"></label>'
+            .'<label>Einddatum <input type="date" name="planned_end" required value="'.$escape((string)$item['planned_end']).'"></label>'
+            .'<label>Status <select name="status">';
+          foreach (['planned'=>'Gepland','in_progress'=>'In uitvoering','waiting'=>'In wacht','critical'=>'Kritiek','done'=>'Gereed'] as $value=>$label) {
+            $selected = (string)($item['status'] ?? '') === $value ? ' selected' : '';
+            $executionHtml .= '<option value="'.$value.'"'.$selected.'>'.$label.'</option>';
+          }
+          $executionHtml .= '</select></label>'
+            .'<label>Volgorde <input type="number" name="sort_order" min="0" max="1000000" value="'.(int)($item['sort_order'] ?? 0).'"></label>'
+            .'<label>Aandachtspunt <input name="critical_note" maxlength="500" value="'.$escape((string)($item['critical_note'] ?? '')).'"></label>'
+            .'<button type="submit">Wijzigingen opslaan</button></form></details>';
+        }
+      }
+
     }
   } catch (\Throwable $planError) {
     error_log('Office execution planning unavailable: '.get_class($planError));

@@ -15,13 +15,17 @@ final class OfficeProjectPlanReader {
     $table = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'office_project_plan_items'");
     if ((int)$table->fetchColumn() === 0) return $projects;
     $placeholders = implode(',', array_fill(0, count($ids), '?'));
-    $stmt = $db->prepare("SELECT project_id, title, planned_start, planned_end, status, critical_note
+    $stmt = $db->prepare("SELECT id, project_id, title, planned_start, planned_end, status, critical_note, sort_order
       FROM office_project_plan_items WHERE project_id IN ($placeholders)
-      ORDER BY project_id, planned_start, id");
+      ORDER BY project_id, sort_order, planned_start, id");
     $stmt->execute($ids);
     $byProject = [];
     $itemsByProject = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $item) {
+      // Reject malformed or reversed schedule dates before aggregating portfolio ranges.
+      $start = (string)($item['planned_start'] ?? '');
+      $end = (string)($item['planned_end'] ?? '');
+      if (!self::validDate($start) || !self::validDate($end) || $end < $start) continue;
       $id = (int)$item['project_id'];
       $itemsByProject[$id][] = $item;
       if (!isset($byProject[$id])) {
@@ -45,5 +49,11 @@ final class OfficeProjectPlanReader {
     }
     unset($project);
     return $projects;
+  }
+
+  private static function validDate(string $value): bool {
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) return false;
+    $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+    return $date !== false && $date->format('Y-m-d') === $value;
   }
 }
