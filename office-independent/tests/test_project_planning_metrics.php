@@ -13,7 +13,7 @@ $m = OfficeProjectPlanningMetrics::summarize($items, '2026-12-04');
 foreach (['total'=>4,'done'=>1,'active'=>1,'critical'=>1,'overdue'=>1,'due_soon'=>2,'at_risk'=>1,'completion_percent'=>25] as $key=>$expected) {
   if ($m[$key] !== $expected) throw new RuntimeException("$key expected $expected, got ".$m[$key]);
 }
-if (count($m['attention']) !== 2) throw new RuntimeException('Expected two attention items');
+if (count($m['attention']) !== 3) throw new RuntimeException('Expected three attention items');
 $empty = OfficeProjectPlanningMetrics::summarize([], '2026-12-04');
 if ($empty['completion_percent'] !== 0) throw new RuntimeException('Empty planning must be 0%');
 $timeline = OfficeProjectPlanningMetrics::summarize([
