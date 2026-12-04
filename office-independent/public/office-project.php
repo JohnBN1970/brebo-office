@@ -1542,15 +1542,28 @@ if ($activeTab === 'planning') {
       } catch (\Throwable $planningTeamError) {
         // Missing or inaccessible staffing schema cannot authorize release.
       }
+      // Verify the canonical accepted-project baseline, not a UI summary.
+      $planningWorkBudgetLocked = false;
+      try {
+        $planningBudgetQuery = $db->prepare(
+          'SELECT COUNT(*) FROM office_calc_work_budget_baselines b ' .
+          'JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id ' .
+          'WHERE t.office_project_id=? AND b.locked_at IS NOT NULL'
+        );
+        $planningBudgetQuery->execute([(int)$projectId]);
+        $planningWorkBudgetLocked = (int)$planningBudgetQuery->fetchColumn() > 0;
+      } catch (\Throwable $planningBudgetError) {
+        // Missing baseline schema or inaccessible data cannot authorize release.
+      }
       require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningReadiness.php';
       $planningReadiness = \Brebo\Office\Project\OfficeProjectPlanningReadiness::assess(
         $planningActivities,
         false, // Await authoritative Take-off release reader.
         $planningPersonnelAssigned,
-        false  // Await authoritative locked-budget reader.
+        $planningWorkBudgetLocked // Canonical locked acceptance baseline.
       );
       $planningHtml .= '<h3>Uitvoeringsgereedheid (voorlopig)</h3>';
-      $planningHtml .= '<p>Vrijgave blijft geblokkeerd totdat Take-off en werkbegroting via hun bronregistraties zijn gecontroleerd.</p>';
+      $planningHtml .= '<p>Vrijgave blijft geblokkeerd totdat Take-off via de bronregistratie is gecontroleerd. Personeel en vergrendelde werkbegroting worden per project gecontroleerd.</p>';
       $planningHtml .= '<ul>';
       foreach ($planningReadiness['blockers'] as $planningBlocker) {
         $planningHtml .= '<li>' . htmlspecialchars($planningBlocker, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</li>';
