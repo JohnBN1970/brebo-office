@@ -787,6 +787,8 @@ if ($tab==='offertes') {
                 if ($issued) {
                     require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
                     echo '<p>Vastgelegd nummer: <strong>'.$h(\Brebo\Office\Crm\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision'])).'</strong></p>';
+                    $number=\\Brebo\\Office\\Crm\\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision']);
+                    echo '<p><a href="/office-test/email?quotation_number='.rawurlencode($number).'#mail-compose">Offerte voorbereiden in Office-mail</a></p>';
                     // Read-only chain status. Missing review-only tables must not break Deal access.
                     try {
                         $documentCheck=$db->prepare('SELECT document_sha256 FROM office_issued_quotation_documents WHERE quotation_id=? AND quotation_version=?');
