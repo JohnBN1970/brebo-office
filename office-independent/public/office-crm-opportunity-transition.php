@@ -56,6 +56,24 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='create_quotation_draft') {
+        if (!$operator->canEditCrm || !\\Brebo\\Office\\Intake\\OfficeMount::isTest()
+            || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
+            || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled'
+            || getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')!=='enabled') {
+            http_response_code(403); exit('Offerteconcepten niet vrijgegeven.');
+        }
+        $sourceDraft=filter_var($_POST['source_draft']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $sourceVersion=filter_var($_POST['source_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!is_int($sourceDraft) || !is_int($sourceVersion)) {http_response_code(400);exit('Ongeldige calculatierevisie.');}
+        try {
+            require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
+            $created=\\Brebo\\Office\\Quotation\\OfficeCalculationQuotationDraft::create($db,$id,$sourceDraft,$sourceVersion,(int)$operator->operatorId);
+            $_SESSION['quotation_number_notice']='Offerteconcept #'.$created.' vastgelegd; nog niet goedgekeurd of uitgegeven.';
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);exit;
+        } catch (\\DomainException $e) {http_response_code(409);exit('Offerteconcept niet aangemaakt: '.$e->getMessage());}
+        catch (\\Throwable $e) {http_response_code(503);exit('Offerteconcept tijdelijk niet beschikbaar.');}
+    }
     if (in_array($action,['accept_issued_quotation','review_issued_quotation_revision'],true)) {
         if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()) {http_response_code(403);exit;}
         try {
@@ -780,6 +798,13 @@ if ($tab==='offertes') {
                     echo '</tbody></table>';
                     $match=bccomp($sum,(string)$selected['direct_cost'],4)===0;
                     echo '<p>'.($match && $selectedLines!==[]?'Kostprijscontrole geslaagd.':'Kostprijscontrole niet geslaagd; offerteoverdracht geblokkeerd.').'</p>';
+                }
+            }
+            if ($operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled'
+                && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
+                echo '<p>Maak een offerteconcept vanuit een specifieke revisie. Dit geeft nog geen O-nummer uit.</p>';
+                foreach ($sources as $source) {
+                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="create_quotation_draft"><input type="hidden" name="source_draft" value="'.(int)$source['draft_id'].'"><input type="hidden" name="source_version" value="'.(int)$source['version_no'].'"><button type="submit">Offerteconcept maken · calculatie #'.(int)$source['draft_id'].' revisie '.(int)$source['version_no'].'</button></form>';
                 }
             }
             echo '<p>Deze bedragen zijn kostprijzen, geen verkoopprijzen. Een offerteconcept en O-nummer ontstaan pas na afzonderlijke vastlegging en goedkeuring.</p>';
