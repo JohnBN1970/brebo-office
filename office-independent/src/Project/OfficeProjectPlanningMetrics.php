@@ -10,12 +10,19 @@ final class OfficeProjectPlanningMetrics {
   public static function summarize(array $items, ?string $today = null): array {
     $today = $today ?? (new DateTimeImmutable('today'))->format('Y-m-d');
     $result = ['total'=>0,'done'=>0,'active'=>0,'waiting'=>0,'critical'=>0,
-      'overdue'=>0,'due_soon'=>0,'completion_percent'=>0,'attention'=>[]];
+      'overdue'=>0,'due_soon'=>0,'completion_percent'=>0,'planned_percent'=>0,'schedule_variance_pp'=>0,'attention'=>[]];
+    $plannedUnits = 0;
+    $todayDate = new DateTimeImmutable($today);
     foreach ($items as $item) {
       $start = (string)($item['planned_start'] ?? '');
       $end = (string)($item['planned_end'] ?? '');
       if (!self::dateOk($start) || !self::dateOk($end) || $end < $start) continue;
       $result['total']++;
+      $startDate = new DateTimeImmutable($start);
+      $endDate = new DateTimeImmutable($end);
+      $days = max(1, (int)$startDate->diff($endDate)->days + 1);
+      $elapsed = $todayDate < $startDate ? 0 : ($todayDate >= $endDate ? $days : (int)$startDate->diff($todayDate)->days + 1);
+      $plannedUnits += 100 * $elapsed / $days;
       $status = (string)($item['status'] ?? 'planned');
       if ($status === 'done') $result['done']++;
       if ($status === 'in_progress') $result['active']++;
@@ -30,6 +37,8 @@ final class OfficeProjectPlanningMetrics {
     }
     $result['completion_percent'] = $result['total'] > 0
       ? (int)round(100*$result['done']/$result['total']) : 0;
+    $result['planned_percent'] = $result['total'] > 0 ? (int)round($plannedUnits / $result['total']) : 0;
+    $result['schedule_variance_pp'] = $result['completion_percent'] - $result['planned_percent'];
     return $result;
   }
   private static function dateOk(string $value): bool {
