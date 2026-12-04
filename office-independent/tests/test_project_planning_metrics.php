@@ -29,4 +29,12 @@ $finished = OfficeProjectPlanningMetrics::summarize([
 if ($finished['planned_percent'] !== 100 || $finished['schedule_variance_pp'] !== 0) {
   throw new RuntimeException('Completed task should be on schedule');
 }
+$milestones = OfficeProjectPlanningMetrics::summarize([
+ ['title'=>'Opdracht','planned_start'=>'2026-12-01','planned_end'=>'2026-12-01','status'=>'done'],
+ ['title'=>'Oplevering','planned_start'=>'2026-12-07','planned_end'=>'2026-12-07','status'=>'planned'],
+ ['title'=>'Uitvoering','planned_start'=>'2026-12-01','planned_end'=>'2026-12-20','status'=>'in_progress'],
+], '2026-12-04');
+if ($milestones['milestones'] !== 2 || $milestones['milestones_done'] !== 1 || $milestones['milestones_due_soon'] !== 1) {
+  throw new RuntimeException('Milestone metrics do not match schedule');
+}
 echo "PROJECT_PLANNING_METRICS_TEST_OK\n";
