@@ -640,9 +640,9 @@ if ($kanbanView) {
       if ($personIds !== []) {
         $fromCapacity = (new DateTimeImmutable('today'))->modify('monday this week')->modify('-14 days');
         $throughCapacity = $fromCapacity->modify('+83 days');
-        $capacity = (new \\Brebo\\Office\\Project\\OfficeProjectInzetCapacityService($db))
+        $capacity = (new \Brebo\Office\Project\\OfficeProjectInzetCapacityService($db))
           ->readForAuthorizedScope($fromCapacity->format('Y-m-d'), $throughCapacity->format('Y-m-d'), $personIds, $projectIds);
-        $visibleProjects = \\Brebo\\Office\\Project\\OfficeProjectCapacityGanttPresenter::enrich($visibleProjects, $capacity);
+        $visibleProjects = \Brebo\Office\Project\\OfficeProjectCapacityGanttPresenter::enrich($visibleProjects, $capacity);
       }
     } catch (Throwable $capacityError) {
       error_log('Office project capacity Gantt unavailable: '.get_class($capacityError));
