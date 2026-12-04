@@ -83,6 +83,21 @@ final class OfficeProjectPlanningWriter
             if ($update->rowCount() !== 1) {
                 throw new DomainException('Gelijktijdige wijziging gedetecteerd');
             }
+            $fields = ['title','starts_at','ends_at','planned_minutes','status','revision'];
+            $before = array_intersect_key($current, array_flip($fields));
+            $after = array_intersect_key($next, array_flip($fields));
+            $after['revision'] = $expectedRevision + 1;
+            $event = $this->db->prepare(
+                'INSERT INTO office_project_plan_events ' .
+                '(project_id,activity_id,revision_before,revision_after,actor_user_id,event_type,before_json,after_json) ' .
+                'VALUES (?,?,?,?,?,?,?,?)'
+            );
+            $event->execute([
+                $projectId, $activityId, $expectedRevision, $expectedRevision+1,
+                $actorId, 'draft_updated',
+                json_encode($before, JSON_THROW_ON_ERROR),
+                json_encode($after, JSON_THROW_ON_ERROR),
+            ]);
             $this->db->commit();
             return $expectedRevision+1;
         } catch (Throwable $e) {
