@@ -788,7 +788,21 @@ if ($tab==='offertes') {
                     require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
                     echo '<p>Vastgelegd nummer: <strong>'.$h(\Brebo\Office\Crm\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision'])).'</strong></p>';
                     $number=\Brebo\Office\Crm\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision']);
-                    echo '<p><a href="/office-test/email?quotation_number='.rawurlencode($number).'#mail-compose">Offerte voorbereiden in Office-mail</a></p>';
+                    $mailLink='/office-test/email?quotation_number='.rawurlencode($number);
+                    // Prefer the explicitly selected Deal contact; never silently send to another relation.
+                    try {
+                        $recipientQuery=$db->prepare("SELECT c.email FROM office_crm_relation_contacts rc
+                            JOIN office_crm_contact_people c ON c.id=rc.contact_id
+                            WHERE rc.relation_id=? AND c.id=? AND c.status='active' LIMIT 1");
+                        $recipientQuery->execute([(int)$item['relation_id'],(int)$item['contact_id']]);
+                        $recipient=$recipientQuery->fetchColumn();
+                        if (is_string($recipient) && filter_var($recipient,FILTER_VALIDATE_EMAIL)) {
+                            $mailLink.='&recipient='.rawurlencode($recipient);
+                        }
+                    } catch (\Throwable $recipientError) {
+                        // The composer still opens without a recipient.
+                    }
+                    echo '<p><a href="'.$h($mailLink).'#mail-compose">Offerte voorbereiden in Office-mail</a></p>';
                     // Read-only chain status. Missing review-only tables must not break Deal access.
                     try {
                         $documentCheck=$db->prepare('SELECT document_sha256 FROM office_issued_quotation_documents WHERE quotation_id=? AND quotation_version=?');
