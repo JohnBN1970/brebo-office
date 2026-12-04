@@ -70,6 +70,30 @@ try {
     exit('Project niet gevonden.');
   }
   $canManage = (new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canManage((int) $operator->operatorId, $projectId);
+  // Test-only project planning writes; actor and project scope are server-derived.
+  if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['plan_action'])) {
+    if (!\\Brebo\\Office\\Intake\\OfficeMount::isTest() || !$canManage || $_POST['plan_action'] !== 'save') {
+      http_response_code(403); exit('Projectplanning wijzigen niet toegestaan.');
+    }
+    $csrf = $_POST['csrf'] ?? null;
+    $cookie = $_COOKIE['office_project_csrf'] ?? null;
+    if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
+        || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
+      http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanWriter.php';
+    try {
+      (new \\Brebo\\Office\\Project\\OfficeProjectPlanWriter($db))->save(
+        (int)$operator->operatorId, (int)$projectId, $_POST
+      );
+      header('Location: /office-test/projecten/detail?id='.(int)$projectId.'&tab=uitvoering&plan_saved=1', true, 303);
+      exit;
+    } catch (\\InvalidArgumentException $planError) {
+      http_response_code(422); exit('Planningsgegevens ongeldig: '.$planError->getMessage());
+    } catch (\\RuntimeException $planError) {
+      http_response_code(409); exit('Planning niet opgeslagen.');
+    }
+  }
   // Office-test draft creation: project and actor are server-derived.
   if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['handover_action'])) {
     if (!\Brebo\Office\Intake\OfficeMount::isTest() || !$canManage || $_POST['handover_action'] !== 'create') {
@@ -853,6 +877,19 @@ if ($activeTab === 'uitvoering' && \Brebo\Office\Intake\OfficeMount::isTest()) {
     require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanReader.php';
     $planned = \Brebo\Office\Project\OfficeProjectPlanReader::enrich($db, [['id'=>(int)$projectId]]);
     $items = $planned[0]['plan_items'] ?? [];
+    if (($_GET['plan_saved'] ?? '') === '1') $executionHtml .= '<p role="status">Planningsregel opgeslagen.</p>';
+    if ($canManage) {
+      $executionHtml .= '<details><summary>Planningsregel toevoegen</summary><form method="post">'
+        .'<input type="hidden" name="plan_action" value="save">'
+        .'<input type="hidden" name="csrf" value="'.$escape($csrfToken).'">'
+        .'<label>Taaknaam <input name="title" maxlength="200" required></label>'
+        .'<label>Startdatum <input type="date" name="planned_start" required></label>'
+        .'<label>Einddatum <input type="date" name="planned_end" required></label>'
+        .'<label>Status <select name="status"><option value="planned">Gepland</option><option value="in_progress">In uitvoering</option><option value="waiting">In wacht</option><option value="critical">Kritiek</option><option value="done">Gereed</option></select></label>'
+        .'<label>Volgorde <input type="number" name="sort_order" min="0" max="1000000" value="0"></label>'
+        .'<label>Aandachtspunt <input name="critical_note" maxlength="500"></label>'
+        .'<button type="submit">Planningsregel opslaan</button></form></details>';
+    }
     if ($items === []) {
       $executionHtml .= '<p>Geen planningsregels beschikbaar.</p>';
     } else {
