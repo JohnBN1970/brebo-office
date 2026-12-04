@@ -739,6 +739,30 @@ else {
 }
 if ($tab==='overzicht') echo '</div>';
 if ($tab==='offertes') {
+    // Read-only, revision-specific source selection. A draft is not an issued quotation.
+    if ($operator->canEditCrm && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled') {
+        echo '<div class="panel"><h2>Calculaties als offertebron</h2>';
+        try {
+            $sourceQuery=$db->prepare('SELECT d.id AS draft_id,c.id AS native_calculation_id,v.id AS native_version_id,v.version_no,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL ORDER BY d.id DESC,v.version_no DESC LIMIT 100');
+            $sourceQuery->execute([$id]);
+            $sources=$sourceQuery->fetchAll(PDO::FETCH_ASSOC);
+            if ($sources===[]) echo '<p>Geen opgeslagen calculatieversies beschikbaar.</p>';
+            else {
+                echo '<table><thead><tr><th>Calculatieconcept</th><th>Revisie</th><th>Directe kostprijs excl. btw</th><th>Werkbank</th></tr></thead><tbody>';
+                foreach ($sources as $source) {
+                    $draftId=(int)$source['draft_id'];
+                    $versionNo=(int)$source['version_no'];
+                    $amount=number_format((float)$source['direct_cost'],2,',','.');
+                    echo '<tr><td>#'.$draftId.'</td><td>'.str_pad((string)$versionNo,2,'0',STR_PAD_LEFT).'</td><td>€ '.$h($amount).'</td><td><a href="/office-test/calculatie?draft_id='.$draftId.'">Open calculatie</a></td></tr>';
+                }
+                echo '</tbody></table>';
+            }
+            echo '<p>Deze bedragen zijn kostprijzen, geen verkoopprijzen. Een offerteconcept en O-nummer ontstaan pas na afzonderlijke vastlegging en goedkeuring.</p>';
+        } catch (Throwable $e) {
+            echo '<p>Calculatiebronnen tijdelijk niet beschikbaar.</p>';
+        }
+        echo '</div>';
+    }
     echo '<div class="panel"><h2>Offerteversies en uitgiftenummers</h2>';
     if (isset($_SESSION['quotation_number_notice'])) {
         echo '<p role="status">'.$h($_SESSION['quotation_number_notice']).'</p>';
