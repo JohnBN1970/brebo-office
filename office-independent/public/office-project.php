@@ -1528,8 +1528,11 @@ if ($activeTab === 'planning') {
     } else {
       $planningRows = $db->prepare('SELECT a.id,a.code,a.title,a.status,a.starts_at,a.ends_at,a.planned_minutes,a.revision,w.code AS wbs_code FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id WHERE a.project_id=? ORDER BY a.code,a.id');
       $planningRows->execute([(int)$projectId]);
+      $planningActivities = $planningRows->fetchAll(PDO::FETCH_ASSOC);
+      require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningGantt.php';
+      $planningHtml .= \Brebo\Office\Project\OfficeProjectPlanningGantt::render($planningActivities);
       $planningHtml .= '<table><thead><tr><th>Activiteit</th><th>Omschrijving</th><th>WBS</th><th>Start</th><th>Einde</th><th>Minuten</th><th>Status</th><th>Revisie</th></tr></thead><tbody>';
-      foreach ($planningRows->fetchAll(PDO::FETCH_ASSOC) as $planningRow) {
+      foreach ($planningActivities as $planningRow) {
         $planningHtml .= '<tr>';
         foreach (['code','title','wbs_code','starts_at','ends_at','planned_minutes','status','revision'] as $planningColumn) {
           $planningHtml .= '<td>' . htmlspecialchars((string)($planningRow[$planningColumn] ?? '—'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td>';
