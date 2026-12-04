@@ -787,6 +787,27 @@ if ($tab==='offertes') {
                 if ($issued) {
                     require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
                     echo '<p>Vastgelegd nummer: <strong>'.$h(\Brebo\Office\Crm\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision'])).'</strong></p>';
+                    // Read-only chain status. Missing review-only tables must not break Deal access.
+                    try {
+                        $documentCheck=$db->prepare('SELECT document_sha256 FROM office_issued_quotation_documents WHERE quotation_id=? AND quotation_version=?');
+                        $documentCheck->execute([(int)$offer['quotation_id'],$version]);
+                        $documentHash=$documentCheck->fetchColumn();
+                        if (!is_string($documentHash) || !preg_match('/^[a-f0-9]{64}$/D',$documentHash)) {
+                            echo '<p>Document: nog geen definitieve PDF geregistreerd.</p>';
+                        } else {
+                            echo '<p>Document: definitieve PDF geregistreerd.</p>';
+                            $deliveryCheck=$db->prepare('SELECT document_sha256,confirmed_at FROM office_issued_quotation_deliveries WHERE quotation_id=? AND quotation_version=?');
+                            $deliveryCheck->execute([(int)$offer['quotation_id'],$version]);
+                            $delivery=$deliveryCheck->fetch(PDO::FETCH_ASSOC);
+                            if (!$delivery) echo '<p>Verzending: nog geen bevestigd verzendbewijs.</p>';
+                            elseif (!hash_equals($documentHash,(string)$delivery['document_sha256']))
+                                echo '<p>Verzending: documentcontrole mislukt; overdracht blokkeren.</p>';
+                            else echo '<p>Verzending: bevestigd voor de geregistreerde PDF.</p>';
+                        }
+                    } catch (\Throwable $chainError) {
+                        echo '<p>Uitgiftecontrole nog niet beschikbaar; controleer de installatie van het offerte-register.</p>';
+                    }
+
                     if ($operator->canEditCrm && $item['stage']==='won' && $version===(int)$offer['current_version']
                         && in_array($offer['status'],['approved','sent'],true)) {
                         echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
