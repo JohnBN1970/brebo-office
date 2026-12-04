@@ -31,7 +31,7 @@ final class OfficeProjectInzetCapacityService
         $people = array_values(array_unique($authorizedPersonIds));
         $projects = array_values(array_unique($authorizedProjectIds));
         $pm = implode(',', array_fill(0, count($people), '?'));
-        $qm = implode(',', array_fill(0, count($projects), '?'));
+        $authorizedProjects = array_fill_keys($projects, true);
         $end = $through->modify('+1 day');
         $bounds = [$end->format('Y-m-d H:i:s'), $from->format('Y-m-d H:i:s')];
 
@@ -59,9 +59,9 @@ final class OfficeProjectInzetCapacityService
         $stmt = $this->db->prepare("SELECT id, project_id, person_id, starts_at, ends_at
             FROM office_inzet_shifts
             WHERE starts_at < ? AND ends_at > ? AND person_id IN ($pm)
-              AND project_id IN ($qm) AND status NOT IN ('cancelled','canceled')
+              AND status NOT IN ('cancelled','canceled')
             ORDER BY person_id, starts_at, id");
-        $stmt->execute([...$bounds, ...$people, ...$projects]);
+        $stmt->execute([...$bounds, ...$people]);
         $assignments = [];
         $serial = 0;
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -70,7 +70,21 @@ final class OfficeProjectInzetCapacityService
                     'person_id'=>(int)$row['person_id'],'date'=>$date,'minutes'=>$minutes];
             }
         }
-        return OfficeProjectResourceCapacity::compare(array_values($availability), $assignments);
+        $days = OfficeProjectResourceCapacity::compare(array_values($availability), $assignments);
+        // Count every shift for the selected employee to detect cross-project
+        // overload, but never return IDs or minutes per unauthorized project.
+        foreach ($days as &$day) {
+            $visible = [];
+            $externalMinutes = 0;
+            foreach ($day['projects'] as $projectId => $minutes) {
+                if (isset($authorizedProjects[(int)$projectId])) $visible[$projectId] = $minutes;
+                else $externalMinutes += $minutes;
+            }
+            $day['projects'] = $visible;
+            $day['external_load_minutes'] = $externalMinutes;
+        }
+        unset($day);
+        return $days;
     }
 
     /** @return list<array{string,int,DateTimeImmutable,DateTimeImmutable}> */
