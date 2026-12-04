@@ -61,9 +61,9 @@ checkGantt(substr_count($phases, 'class="portfolio-gantt-row"') === 2, 'only hea
 checkGantt(str_contains($phases, 'W'.(new DateTimeImmutable('monday this week'))->modify('-14 days')->format('W / o')), 'year included in timeline');
 // The plan reader must reject invalid and reversed dates before portfolio aggregation.
 require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanReader.php';
-$dateCheck = new ReflectionMethod(\\Brebo\\Office\\Project\\OfficeProjectPlanReader::class, 'validDate');
+$dateCheck = new ReflectionMethod(\Brebo\Office\Project\OfficeProjectPlanReader::class, 'validDate');
 checkGantt($dateCheck->invoke(null, '2026-12-04') === true, 'valid schedule date accepted');
 checkGantt($dateCheck->invoke(null, '2026-02-30') === false, 'impossible schedule date rejected');
 checkGantt($dateCheck->invoke(null, '2026-12-04 10:00') === false, 'timestamp rejected as date');
 checkGantt($dateCheck->invoke(null, '2026-13-01') === false, 'invalid month rejected');
-echo "GANTT_RENDER_TEST_OK\\n";
+echo "GANTT_RENDER_TEST_OK\n";
