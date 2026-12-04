@@ -135,6 +135,54 @@ try {
     header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.$projectId.'&tab=gebouwen', true, 303);
     exit;
   }
+  // Native draft planning edits, scoped to authenticated project manager and Office-test.
+  if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['planning_action'])) {
+    if (!\Brebo\Office\Intake\OfficeMount::isTest()
+        || getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') !== 'enabled'
+        || !$canManage || $_POST['planning_action'] !== 'update_draft') {
+      http_response_code(403); exit('Planning bewerken niet toegestaan.');
+    }
+    $csrf = $_POST['csrf'] ?? null;
+    $cookie = $_COOKIE['office_project_csrf'] ?? null;
+    if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
+        || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
+      http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    $activityId = filter_var($_POST['activity_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+    $revision = filter_var($_POST['revision'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+    $minutes = filter_var($_POST['planned_minutes'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0]]);
+    if (!is_int($activityId) || !is_int($revision) || $minutes === false) {
+      http_response_code(422); exit('Ongeldige planningsgegevens.');
+    }
+    $dates = [];
+    foreach (['starts_at','ends_at'] as $dateField) {
+      $raw = trim((string)($_POST[$dateField] ?? ''));
+      if ($raw === '') { $dates[$dateField] = null; continue; }
+      $dt = \DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i', $raw);
+      if (!$dt || $dt->format('Y-m-d\\TH:i') !== $raw) {
+        http_response_code(422); exit('Ongeldige datum of tijd.');
+      }
+      $dates[$dateField] = $dt->format('Y-m-d H:i:s');
+    }
+    try {
+      require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningPolicy.php';
+      require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningWriter.php';
+      (new \Brebo\Office\Project\OfficeProjectPlanningWriter($db))->updateDraft(
+        (int)$projectId, $activityId, $revision, (int)$operator->operatorId, $canManage,
+        ['title'=>trim((string)($_POST['title'] ?? '')),
+         'planned_minutes'=>$minutes,
+         'starts_at'=>$dates['starts_at'], 'ends_at'=>$dates['ends_at']]
+      );
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=planning&saved=1', true, 303);
+      exit;
+    } catch (\DomainException|\InvalidArgumentException $planningWriteError) {
+      http_response_code(422);
+      exit('Planning niet opgeslagen: '.htmlspecialchars($planningWriteError->getMessage(), ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8'));
+    } catch (\Throwable $planningWriteError) {
+      error_log('Office planning update failed: '.get_class($planningWriteError));
+      http_response_code(503); exit('Planning tijdelijk niet beschikbaar.');
+    }
+  }
   // WBS/RBS writes: only project managers in Office-test, with double-submit CSRF.
   if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['breakdown_action'])) {
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
@@ -1478,7 +1526,7 @@ if ($activeTab === 'planning') {
     if ((int)$planningSchema->fetchColumn() !== 3) {
       $planningHtml .= '<p>Planningsschema nog niet beschikbaar.</p>';
     } else {
-      $planningRows = $db->prepare('SELECT a.code,a.title,a.status,a.starts_at,a.ends_at,a.planned_minutes,a.revision,w.code AS wbs_code FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id WHERE a.project_id=? ORDER BY a.code,a.id');
+      $planningRows = $db->prepare('SELECT a.id,a.code,a.title,a.status,a.starts_at,a.ends_at,a.planned_minutes,a.revision,w.code AS wbs_code FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id WHERE a.project_id=? ORDER BY a.code,a.id');
       $planningRows->execute([(int)$projectId]);
       $planningHtml .= '<table><thead><tr><th>Activiteit</th><th>Omschrijving</th><th>WBS</th><th>Start</th><th>Einde</th><th>Minuten</th><th>Status</th><th>Revisie</th></tr></thead><tbody>';
       foreach ($planningRows->fetchAll(PDO::FETCH_ASSOC) as $planningRow) {
@@ -1487,6 +1535,19 @@ if ($activeTab === 'planning') {
           $planningHtml .= '<td>' . htmlspecialchars((string)($planningRow[$planningColumn] ?? '—'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td>';
         }
         $planningHtml .= '</tr>';
+        if ($canManage && $planningRow['status'] === 'draft') {
+          $planningHtml .= '<tr><td colspan="8"><form method="post" action="' .
+            htmlspecialchars(\Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=planning', ENT_QUOTES, 'UTF-8') .
+            '"><input type="hidden" name="planning_action" value="update_draft">' .
+            '<input type="hidden" name="csrf" value="' . htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') . '">' .
+            '<input type="hidden" name="activity_id" value="' . (int)$planningRow['id'] . '">' .
+            '<input type="hidden" name="revision" value="' . (int)$planningRow['revision'] . '">' .
+            '<label>Omschrijving <input name="title" maxlength="255" required value="' . htmlspecialchars((string)$planningRow['title'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8') . '"></label> ' .
+            '<label>Start <input type="datetime-local" name="starts_at" value="' . htmlspecialchars($planningRow['starts_at'] ? str_replace(' ', 'T', substr((string)$planningRow['starts_at'],0,16)) : '', ENT_QUOTES, 'UTF-8') . '"></label> ' .
+            '<label>Einde <input type="datetime-local" name="ends_at" value="' . htmlspecialchars($planningRow['ends_at'] ? str_replace(' ', 'T', substr((string)$planningRow['ends_at'],0,16)) : '', ENT_QUOTES, 'UTF-8') . '"></label> ' .
+            '<label>Minuten <input type="number" name="planned_minutes" min="0" value="' . (int)$planningRow['planned_minutes'] . '"></label> ' .
+            '<button type="submit">Concept opslaan</button></form></td></tr>';
+        }
       }
       $planningHtml .= '</tbody></table>';
       $dependencyRows = $db->prepare('SELECT p.code AS predecessor,s.code AS successor,d.dependency_type,d.lag_minutes FROM office_project_plan_dependencies d JOIN office_project_plan_activities p ON p.project_id=d.project_id AND p.id=d.predecessor_id JOIN office_project_plan_activities s ON s.project_id=d.project_id AND s.id=d.successor_id WHERE d.project_id=? ORDER BY p.code,s.code');
