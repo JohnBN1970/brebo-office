@@ -620,10 +620,9 @@ if ($kanbanView) {
   echo '<nav aria-label="Gantt filters" style="display:flex;gap:12px;margin:12px 0">'
     . '<a href="' . $escape($ganttUrl(false)) . '"' . (!$criticalOnly ? ' aria-current="page"' : '') . '>Alle projecten</a>'
     . '<a href="' . $escape($ganttUrl(true)) . '"' . ($criticalOnly ? ' aria-current="page"' : '') . '>Alleen kritiek</a></nav>';
-  $visibleProjects = $criticalOnly
-    ? array_values(array_filter($projects, static fn(array $project): bool =>
-        in_array(strtolower(trim((string)($project['status'] ?? ''))), ['kritiek', 'critical'], true)))
-    : $projects;
+  // Enrich the complete authorized project set before applying the critical-only filter.
+  // Otherwise projects made critical by personnel overload are silently excluded.
+  $visibleProjects = $projects;
   // Capacity is optional and only available when the operator's project scope
   // and personnel identities have been resolved by trusted Office tables.
   if (!$demo && getenv('OFFICE_PROJECT_CAPACITY_GANTT_ENABLED') === 'enabled' && $visibleProjects !== []) {
@@ -656,6 +655,10 @@ if ($kanbanView) {
       error_log('Office project capacity Gantt unavailable: '.get_class($capacityError));
       echo '<p role="status">Personeelscapaciteit tijdelijk niet beschikbaar; planningsdata blijft zichtbaar.</p>';
     }
+  }
+  if ($criticalOnly) {
+    $visibleProjects = array_values(array_filter($visibleProjects, static fn(array $project): bool =>
+      in_array(strtolower(trim((string)($project['status'] ?? ''))), ['kritiek', 'critical'], true)));
   }
   echo '<form method="get" action="' . $escape($base . '/projecten') . '" style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0">'
     . '<input type="hidden" name="view" value="gantt">';
