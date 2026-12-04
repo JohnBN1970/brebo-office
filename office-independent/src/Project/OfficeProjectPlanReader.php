@@ -22,6 +22,10 @@ final class OfficeProjectPlanReader {
     $byProject = [];
     $itemsByProject = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $item) {
+      // Reject malformed or reversed schedule dates before aggregating portfolio ranges.
+      $start = (string)($item['planned_start'] ?? '');
+      $end = (string)($item['planned_end'] ?? '');
+      if (!self::validDate($start) || !self::validDate($end) || $end < $start) continue;
       $id = (int)$item['project_id'];
       $itemsByProject[$id][] = $item;
       if (!isset($byProject[$id])) {
@@ -45,5 +49,11 @@ final class OfficeProjectPlanReader {
     }
     unset($project);
     return $projects;
+  }
+
+  private static function validDate(string $value): bool {
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) return false;
+    $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+    return $date !== false && $date->format('Y-m-d') === $value;
   }
 }
