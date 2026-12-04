@@ -877,6 +877,22 @@ if ($activeTab === 'uitvoering' && \Brebo\Office\Intake\OfficeMount::isTest()) {
     require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanReader.php';
     $planned = \Brebo\Office\Project\OfficeProjectPlanReader::enrich($db, [['id'=>(int)$projectId]]);
     $items = $planned[0]['plan_items'] ?? [];
+    require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanningMetrics.php';
+    $health = \Brebo\Office\Project\OfficeProjectPlanningMetrics::summarize($items);
+    $executionHtml .= '<div class="project-metrics">'
+      .'<div class="project-metric"><span>Planningstaken</span><strong>'.(int)$health['total'].'</strong></div>'
+      .'<div class="project-metric"><span>Gereed</span><strong>'.(int)$health['completion_percent'].'%</strong></div>'
+      .'<div class="project-metric"><span>Over tijd</span><strong>'.(int)$health['overdue'].'</strong></div>'
+      .'<div class="project-metric"><span>Kritiek</span><strong>'.(int)$health['critical'].'</strong></div>'
+      .'</div>';
+    if ($health['attention'] !== []) {
+      $executionHtml .= '<h4>Aandacht nodig</h4><ul>';
+      foreach ($health['attention'] as $alert) {
+        $executionHtml .= '<li>'.$escape($alert['title']).' — '.$escape($alert['reason']).' ('.$escape($alert['end']).')</li>';
+      }
+      $executionHtml .= '</ul>';
+    }
+
     if (($_GET['plan_saved'] ?? '') === '1') $executionHtml .= '<p role="status">Planningsregel opgeslagen.</p>';
     if ($canManage) {
       $executionHtml .= '<details><summary>Planningsregel toevoegen</summary><form method="post">'
