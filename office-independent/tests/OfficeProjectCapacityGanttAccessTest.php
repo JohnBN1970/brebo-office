@@ -24,4 +24,11 @@ foreach ([
 if (!str_contains($page,"getenv('OFFICE_PROJECT_CAPACITY_GANTT_ENABLED') === 'enabled'")) {
   throw new RuntimeException('CAPACITY_FEATURE_FLAG_MISSING');
 }
+// Critical-only must run after personnel capacity enrichment.
+$enrichAt = strpos($page, 'OfficeProjectCapacityGanttPresenter::enrich(');
+$filterAt = strpos($page, 'if ($criticalOnly) {', $enrichAt === false ? 0 : $enrichAt);
+$formAt = strpos($page, 'echo \'<form method="get" action="\'', $enrichAt === false ? 0 : $enrichAt);
+if ($enrichAt === false || $filterAt === false || $formAt === false || !($enrichAt < $filterAt && $filterAt < $formAt)) {
+  throw new RuntimeException('CRITICAL_FILTER_MUST_FOLLOW_CAPACITY_ENRICHMENT');
+}
 echo "OfficeProjectCapacityGanttAccessTest OK\n";
