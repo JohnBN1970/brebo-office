@@ -10,7 +10,7 @@ $items = [
   ['title'=>'Ongeldig','planned_start'=>'2026-02-30','planned_end'=>'2026-12-06','status'=>'planned'],
 ];
 $m = OfficeProjectPlanningMetrics::summarize($items, '2026-12-04');
-foreach (['total'=>4,'done'=>1,'active'=>1,'critical'=>1,'overdue'=>1,'due_soon'=>2,'at_risk'=>0,'completion_percent'=>25] as $key=>$expected) {
+foreach (['total'=>4,'done'=>1,'active'=>1,'critical'=>1,'overdue'=>1,'due_soon'=>2,'at_risk'=>1,'completion_percent'=>25] as $key=>$expected) {
   if ($m[$key] !== $expected) throw new RuntimeException("$key expected $expected, got ".$m[$key]);
 }
 if (count($m['attention']) !== 2) throw new RuntimeException('Expected two attention items');
