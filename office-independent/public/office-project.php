@@ -1324,6 +1324,12 @@ try {
                 $financeHtml .= '<p role="alert"><strong>Contractcontrole:</strong> oorspronkelijke contractsom in Finance wijkt af van de geaccepteerde Dealofferte. Controle vereist; geen automatische aanpassing.</p>';
             } else {
                 $financeHtml .= '<p>Contractcontrole: oorspronkelijke contractsom komt overeen met de geaccepteerde Dealofferte.</p>';
+                // Current value is calculated only from the verified Finance ledger;
+                // never mix Deal forecast or quotation revisions into the cost budget.
+                $verifiedValue = $financeContracts[0]['value'];
+                $financeHtml .= '<p><strong>Actuele projectwaarde excl. btw: '
+                    . $escape('€ '.number_format((float)$verifiedValue['current'],2,',','.'))
+                    . '</strong> (contractprijs + goedgekeurd meerwerk - goedgekeurd minderwerk).</p>';
             }
         } elseif (count($financeContracts) > 1) {
             $financeHtml .= '<p role="alert">Meerdere projectcontracten: automatische vergelijking met de Dealofferte is niet eenduidig.</p>';
