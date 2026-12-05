@@ -119,6 +119,12 @@ try {
         $submitted=$_POST['csrf']??null;
         if (!is_string($submitted)||!hash_equals($csrf,$submitted)) $deny(403,'CSRF_MISMATCH');
         $action=(string)($_POST['action']??'save_line');
+        if($action==='calc_stage_transition'){
+            if($collaboration===null)$deny(503,'CALC_COLLABORATION_REQUIRED');
+            try{$collaboration->transitionWorkflow($draft,$actor,(string)($_POST['target_stage']??''),(string)($_POST['expected_revision']??''),$rights);}
+            catch(DomainException $error){http_response_code(409);header('Content-Type: text/html; charset=utf-8');echo '<p role="alert">'.htmlspecialchars($error->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</p><a href="'.$workbenchUrl.'?draft_id='.$draft.'">Terug naar calculatie</a>';exit;}
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft,true,303);exit;
+        }
         if ($action==='review_deal_revision') {
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDealRevisionGuard.php';
             (new \Brebo\Office\Calculation\OfficeCalcDealRevisionGuard($db))->review($draft,$actor,(int)($_POST['deal_revision']??0),$rights);
@@ -526,14 +532,22 @@ $calcApprovalReady=count($lines)>0&&$projectLabor['complete'];
 $calcCurrentState=$collaboration!==null?$collaboration->state($draft):null;
 $calcCanonicalStatus=(string)($calcCurrentState['calculation']['status']??'draft');
 $calcCanonicalVersionStatus=(string)($calcCurrentState['version']['status']??'draft');
-$calcStageIndex=($calcCanonicalStatus==='draft'&&$calcCanonicalVersionStatus==='draft')?0:null;
-echo '<div class="metric"><span>Status</span><strong>'.($calcStageIndex===0?'Concept':'Vergrendeld / onbekend').'</strong></div>';
+$calcWorkflowStage=$collaboration!==null?$collaboration->workflowStage($draft):'concept';
+$calcStageIndex=($calcCanonicalStatus==='draft'&&$calcCanonicalVersionStatus==='draft')?(['concept'=>0,'editing'=>1,'review'=>2][$calcWorkflowStage]??0):null;
+echo '<div class="metric"><span>Status</span><strong>'.(['Concept','In bewerking','Ter controle'][$calcStageIndex]??'Vergrendeld / onbekend').'</strong></div>';
 echo '</div><nav class="calc-stage-chevrons" aria-label="Calculatiestatus"><ol style="display:flex;flex-wrap:wrap;list-style:none;padding:0;margin:12px 0 18px;gap:3px">';
 foreach (['Concept','In bewerking','Ter controle','Goedgekeurd','Overgedragen'] as $index=>$stage) {
     $active=$calcStageIndex===$index;
     echo '<li'.($active?' aria-current="step"':'').' style="flex:1;min-width:110px;padding:12px 8px;text-align:center;font-weight:650;clip-path:polygon(0 0,calc(100% - 12px) 0,100% 50%,calc(100% - 12px) 100%,0 100%,12px 50%);background:'.($active?'#17639a':'#e7edf3').';color:'.($active?'white':'#23364a').'">'.$h($stage).'</li>';
 }
-echo '</ol><p class="muted">De status wordt uit de bestaande calculatie gelezen. Statusovergangen volgen na beveiligde servervalidatie.</p>';
+echo '</ol>';
+$calcNextStages=['concept'=>['editing'=>'In bewerking'],'editing'=>['review'=>'Ter controle'],'review'=>['editing'=>'Terug naar bewerking']];
+if($collaboration!==null&&$calcStageIndex!==null){
+    foreach($calcNextStages[$calcWorkflowStage]??[] as $stageKey=>$stageLabel){
+        echo '<form method="post" action="'.$workbenchUrl.'" style="display:inline-block;margin:0 8px 8px 0"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="action" value="calc_stage_transition"><input type="hidden" name="target_stage" value="'.$h($stageKey).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><button type="submit"'.($stageKey==='review'&&!$calcApprovalReady?' disabled title="Arbeidsuren of regels onvolledig"':'').'>'.$h($stageLabel).'</button></form>';
+    }
+}
+echo '<p class="muted">Goedkeuren en overdragen zijn nog niet beschikbaar: hiervoor zijn afzonderlijke autorisatie- en overdrachtscontroles vereist.</p>';
 if(!$calcApprovalReady)echo '<p role="status" style="padding:9px 12px;border-left:4px solid #bd6b16;background:#fff7e8">Goedkeuring geblokkeerd: '.(count($lines)===0?'er zijn nog geen calculatieregels.':'het arbeidsurenbudget is onvolledig.').'</p>';
 echo '</nav>';
 echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Data</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
