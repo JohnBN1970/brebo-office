@@ -77,6 +77,11 @@ final class OfficeCalcDraftCollaboration
         $this->locked($draft,$actor,$rights,function()use($draft,$actor,$reason,$expected):void{$state=$this->state($draft);$this->expect($expected,$state);$this->record($draft,$actor,'revision_saved',$reason,$state,$state);});
     }
     /** A reversible workflow step is an audited revision event, not a second calculation status column. */
+    /** Review is a frozen snapshot: edits must return to the editing stage first. */
+    public function assertWorkflowEditable(int $draft):void
+    {
+        if($this->workflowStage($draft)==='review')throw new DomainException('Calculatie staat ter controle. Zet de status eerst terug naar In bewerking.');
+    }
     public function workflowStage(int $draft):string
     {
         $q=$this->db->prepare("SELECT reason FROM office_calc_crm_draft_changes WHERE draft_id=? AND event_kind='revision_saved' AND reason LIKE 'CALC_STAGE:%' ORDER BY id DESC LIMIT 1");
