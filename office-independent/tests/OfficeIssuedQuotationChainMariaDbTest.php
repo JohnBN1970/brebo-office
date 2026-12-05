@@ -47,9 +47,9 @@ foreach ([
     'office_calc_crm_drafts(id BIGINT UNSIGNED PRIMARY KEY,opportunity_id BIGINT UNSIGNED,calculation_id BIGINT UNSIGNED,crm_revision BIGINT,created_by BIGINT,project_id BIGINT NULL)',
     'office_calc_crm_draft_collaborators(draft_id BIGINT UNSIGNED,operator_id BIGINT UNSIGNED)',
     'office_calc_deal_revision_reviews(draft_id BIGINT UNSIGNED,deal_revision BIGINT,reviewed_by BIGINT,UNIQUE(draft_id,deal_revision))',
-    'calculations(id BIGINT UNSIGNED PRIMARY KEY,office_calculation_id BIGINT UNSIGNED)',
-    'calculation_versions(id BIGINT UNSIGNED PRIMARY KEY,calculation_id BIGINT UNSIGNED,version_no INT)',
-    'calculation_lines(id BIGINT UNSIGNED PRIMARY KEY,version_id BIGINT UNSIGNED,quantity DECIMAL(18,4),labour_unit_cost DECIMAL(18,4))',
+    'calculations(id BIGINT UNSIGNED PRIMARY KEY,office_calculation_id BIGINT UNSIGNED,office_project_id BIGINT UNSIGNED NULL)',
+    'calculation_versions(id BIGINT UNSIGNED PRIMARY KEY,calculation_id BIGINT UNSIGNED,version_no INT,direct_cost DECIMAL(22,8) DEFAULT 0)',
+    'calculation_lines(id BIGINT UNSIGNED PRIMARY KEY,version_id BIGINT UNSIGNED,quantity DECIMAL(18,4),labour_unit_cost DECIMAL(18,4),description VARCHAR(255),sort_order INT DEFAULT 0,material_unit_cost DECIMAL(18,4) DEFAULT 0,equipment_unit_cost DECIMAL(18,4) DEFAULT 0,subcontracting_unit_cost DECIMAL(18,4) DEFAULT 0,other_unit_cost DECIMAL(18,4) DEFAULT 0)',
     'office_documents(id BIGINT UNSIGNED PRIMARY KEY,original_id BIGINT UNSIGNED,lifecycle_status VARCHAR(16))',
     'office_document_originals(id BIGINT UNSIGNED PRIMARY KEY,byte_size INT,sha256 CHAR(64))',
     'office_document_contexts(document_id BIGINT UNSIGNED,context_type VARCHAR(32),context_id VARCHAR(32),relation_role VARCHAR(32))',
@@ -89,9 +89,24 @@ check($crm->transition($deal,'prospect','opportunity',7) && $crm->transition($de
 $db->exec("INSERT INTO office_operator_accounts VALUES(7,1,1)");
 $db->exec("INSERT INTO office_module_permissions VALUES(7,'projects','create')");
 $db->prepare('INSERT INTO office_calc_crm_drafts VALUES(12,?,456,1,7,NULL)')->execute([$deal]);
-$db->exec('INSERT INTO calculations VALUES(55,456)');
-$db->exec('INSERT INTO calculation_versions VALUES(21,55,1),(22,55,2)');
-$db->exec('INSERT INTO calculation_lines VALUES(61,21,1.2500,42.7500),(62,22,1.0000,999.0000)');
+$db->exec('INSERT INTO calculations(id,office_calculation_id) VALUES(55,456)');
+$db->exec('INSERT INTO calculation_versions(id,calculation_id,version_no) VALUES(21,55,1),(22,55,2)');
+$db->exec('INSERT INTO calculation_lines(id,version_id,quantity,labour_unit_cost) VALUES(61,21,1.2500,42.7500),(62,22,1.0000,999.0000)');
+// Exercise the real calculation-to-quotation entry point with a mixed-cost revision.
+$db->exec("UPDATE calculation_lines SET description='Gemengde regel',quantity=1.2345,
+    labour_unit_cost=4.3212,material_unit_cost=2.3876 WHERE id=62");
+$db->exec('UPDATE calculation_versions SET direct_cost=(SELECT quantity*(labour_unit_cost+material_unit_cost)
+    FROM calculation_lines WHERE id=62) WHERE id=22');
+require_once $office.'/src/Quotation/OfficeCalculationQuotationDraft.php';
+$fromGrid=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::create($db,$deal,12,2,7);
+$binding=$db->prepare('SELECT cost_json,cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_id=?');
+$binding->execute([$fromGrid]);
+$bound=$binding->fetch(PDO::FETCH_ASSOC);
+$parts=json_decode($bound['cost_json'],true,512,JSON_THROW_ON_ERROR)['lines'];
+check(hash('sha256',$bound['cost_json'])===$bound['cost_sha256'] &&
+    array_column($parts,'cost_type')===['labor','material'] &&
+    array_column($parts,'quantity_decimal')===['1.2345','1.2345'] &&
+    array_column($parts,'unit_cost_decimal')===['4.3212','2.3876'],'Exact mixed-cost quotation handoff');
 $original = $db->query('SELECT * FROM calculation_lines WHERE id=61')->fetch(PDO::FETCH_ASSOC);
 $review = new OfficeCalcDealRevisionGuard($db);
 $review->review(12,7,3,static fn(PDO $db,int $actor,int $id): bool => $actor===7 && $id===$deal);

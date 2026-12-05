@@ -11,6 +11,10 @@
 5. Rapporteer `werkt / getest / blokkeert`, inclusief PR, merge-SHA, run, VPS-acceptatie en open punten. Werk deze overdracht bij bij wezenlijke wijzigingen, steeds met actuele GitHub-verificatie.
 6. Alleen fictieve testdata op Office-test; productie uitsluitend na afzonderlijke goedgekeurde release.
 
+## Calculatiewerkbank · 5 december 2026
+
+PR #2267 bevat op de werkbranch de AJAX-regelbediening en de controle op gelijktijdige wijzigingen. In een lokale browserproef bleef hoeveelheid 1,2345 exact bij openen en opslaan. Een tweede browserpagina met een verouderde revisie kreeg HTTP 409. De verwijderproef behield de eerdere regel in de historie. De gezamenlijke werkbank gebruikt hiervoor de bestaande samenwerkings- en schemavlaggen. Gebruikersacceptatie op Office-test staat open.
+
 ## GitHub-momentopname
 
 - `develop` HEAD tijdens inventarisatie: `e1ce58fb411e943f7dbe9c7f498ea1571645e95d`.

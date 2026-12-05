@@ -285,6 +285,12 @@ final class OfficeCalcCrmDraftLineRepository
             $audit->expect($expected,$before);
             $version=$this->version($draft,false);
             $codes=array_map(static fn(string $prefix):string=>$prefix.':'.$lineId,self::TYPES);
+            if (getenv('OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED')==='enabled') {
+                $sources=$this->db->prepare('SELECT s.* FROM office_calc_line_building_sources s
+                    JOIN calculation_lines l ON l.id=s.calculation_line_id WHERE l.version_id=? AND l.code IN (?,?,?,?,?)');
+                $sources->execute([$version,...array_values($codes)]);
+                $before['removed_building_sources']=$sources->fetchAll(PDO::FETCH_ASSOC);
+            }
             $q=$this->db->prepare("DELETE FROM calculation_lines WHERE version_id=? AND line_type='item' AND code IN (?,?,?,?,?)");
             $q->execute([$version,...array_values($codes)]);
             if ($q->rowCount()!==1) throw new DomainException('De gekozen calculatieregel is niet uniek of ontbreekt.');

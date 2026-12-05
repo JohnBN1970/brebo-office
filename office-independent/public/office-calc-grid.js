@@ -58,6 +58,7 @@
         selected?.removeAttribute("aria-current");
         selected = row;
         row.setAttribute("aria-current", "true");
+        if (!event.target.closest("button,a,input,select")) row.focus();
         if (event.target.closest(".calc-delete")) remove(row);
     });
     document.addEventListener("dblclick", event => {
