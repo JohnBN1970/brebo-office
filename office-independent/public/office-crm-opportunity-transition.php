@@ -855,7 +855,7 @@ if ($tab==='offertes') {
                 }
             }
             $offers=$db->prepare("SELECT q.id AS quotation_id,q.title,q.version AS current_version,q.status,
-                    q.approved_by,q.approved_at,v.version AS quotation_version,
+                    q.approved_by,q.approved_at,v.version AS quotation_version,v.snapshot_json,v.snapshot_sha256,
                     n.series_id,n.offer_revision
                 FROM office_quotations q
                 JOIN office_quotation_versions v ON v.quotation_id=q.id
@@ -873,6 +873,23 @@ if ($tab==='offertes') {
                     && $offer['approved_by']!==null && $offer['approved_at']!==null;
                 echo '<div class="contact-row"><strong>'.$h($offer['title']).' · versie '.$version.'</strong>';
                 echo '<p>Status: '.$h($offer['status']).'</p>';
+
+                // Read-only commercial price register: never infer a contract from a draft or an unverified snapshot.
+                $snapshotRaw=(string)$offer['snapshot_json'];
+                $snapshotValid=hash_equals((string)$offer['snapshot_sha256'],hash('sha256',$snapshotRaw));
+                $priceSnapshot=$snapshotValid?json_decode($snapshotRaw,true):null;
+                $priceCents=is_array($priceSnapshot)?($priceSnapshot['amount_ex_vat_cents']??null):null;
+                $validCents=(is_int($priceCents)||is_string($priceCents))
+                    && preg_match('/^(?:0|[1-9][0-9]{0,13})$/D',(string)$priceCents);
+                if ($validCents) {
+                    $cents=(string)$priceCents;
+                    $formatted=number_format(((float)$cents)/100,2,',','.');
+                    echo '<p>Verkoopprijs excl. btw: € '.$h($formatted).' · offerteversie '.$version.'</p>';
+                } else {
+                    echo '<p>Verkoopprijs: '.($snapshotValid?'nog niet vastgesteld':'broncontrole mislukt').'</p>';
+                }
+                echo '<p>Prijsregister: '.($issued?'O-nummer geregistreerd':'niet uitgegeven').' · '.($isApproved?'goedgekeurde versie':'geen actuele goedkeuring').'</p>';
+
                 if ($offer['status']==='draft' && $version===(int)$offer['current_version']
                     && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled') {
                     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="set_quotation_sale_price"><input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required placeholder="25000.00"></label><button type="submit">Verkoopprijs vastleggen als nieuwe offerteversie</button></form>';
