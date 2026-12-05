@@ -854,6 +854,23 @@ if ($tab==='offertes') {
                     }
                 }
             }
+            // Contract price comes from actual accepted evidence, not from the Deal forecast or latest draft.
+            $acceptedPrice=$db->prepare("SELECT a.quotation_id,a.contract_amount_ex_vat_cents,a.accepted_at,a.evidence_reference
+                FROM office_commercial_acceptances a
+                WHERE a.opportunity_id=? AND a.acceptance_kind='quotation'
+                ORDER BY a.accepted_at DESC LIMIT 1");
+            $acceptedPrice->execute([$id]);
+            $contract=$acceptedPrice->fetch(PDO::FETCH_ASSOC);
+            if ($contract) {
+                $contractCents=(string)$contract['contract_amount_ex_vat_cents'];
+                if (preg_match('/^(?:0|[1-9][0-9]{0,13})$/D',$contractCents)) {
+                    echo '<div class="contact-row"><strong>Vastgestelde contractprijs excl. btw: € '.$h(number_format(((float)$contractCents)/100,2,',','.')).'</strong>';
+                    echo '<p>Geaccepteerde offerte #'.(int)$contract['quotation_id'].' · acceptatie '. $h((string)$contract['accepted_at']).'</p>';
+                    echo '<p>Projectwaarde na meer- en minderwerk: nog niet gekoppeld.</p></div>';
+                }
+            } else {
+                echo '<p>Contractprijs nog niet vastgesteld: geen geregistreerde offerteacceptatie.</p>';
+            }
             $offers=$db->prepare("SELECT q.id AS quotation_id,q.title,q.version AS current_version,q.status,
                     q.approved_by,q.approved_at,v.version AS quotation_version,v.snapshot_json,v.snapshot_sha256,
                     n.series_id,n.offer_revision
