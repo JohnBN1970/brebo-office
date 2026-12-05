@@ -1312,6 +1312,26 @@ try {
         return '€ ' . number_format((float) $amount, 2, ',', '.');
     };
 
+    // Reconcile accepted Deal amount with the existing Finance contract ledger.
+    // Never auto-create or overwrite contracts: that requires a separately approved workflow.
+    if (isset($contractPrice) && is_array($contractPrice)) {
+        if (count($financeContracts) === 1) {
+            $ledgerAmount = (string)$financeContracts[0]['contract']['contract_amount'];
+            $acceptedCents = (string)$contractPrice['contract_amount_ex_vat_cents'];
+            $ledgerCents = preg_match('/^(?:0|[1-9][0-9]{0,12})\\.[0-9]{2}$/D', $ledgerAmount)
+                ? str_replace('.', '', $ledgerAmount) : null;
+            if ($ledgerCents === null || (string)(int)$ledgerCents !== $acceptedCents) {
+                $financeHtml .= '<p role="alert"><strong>Contractcontrole:</strong> oorspronkelijke contractsom in Finance wijkt af van de geaccepteerde Dealofferte. Controle vereist; geen automatische aanpassing.</p>';
+            } else {
+                $financeHtml .= '<p>Contractcontrole: oorspronkelijke contractsom komt overeen met de geaccepteerde Dealofferte.</p>';
+            }
+        } elseif (count($financeContracts) > 1) {
+            $financeHtml .= '<p role="alert">Meerdere projectcontracten: automatische vergelijking met de Dealofferte is niet eenduidig.</p>';
+        } else {
+            $financeHtml .= '<p role="alert">Geaccepteerde Dealofferte aanwezig, maar nog geen contract in Finance geregistreerd.</p>';
+        }
+    }
+
     foreach ($financeContracts as $entry) {
         $contract = $entry['contract'];
         $value = $entry['value'];
