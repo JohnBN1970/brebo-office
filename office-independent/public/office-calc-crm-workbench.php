@@ -198,14 +198,14 @@ try {
             }
             $price=$componentTotal;
         }
-        if (!is_string($price)) $deny(400,'INVALID_PRICE');
+        if (!is_string($price)) $deny(400,'PRICE_MISSING');
         $price=trim(str_replace(',', '.', $price));
         // Existing decimal values may contain storage-scale trailing zeroes.
         // Strip only insignificant zeroes; never round a non-zero digit.
         if ($collaborationEnabled && preg_match('/^[0-9]+\\.[0-9]+$/D', $price)) {
             $price=rtrim(rtrim($price, '0'), '.');
         }
-        if (!preg_match($collaborationEnabled?'/^[0-9]{1,8}(?:\\.[0-9]{1,2})?$/D':'/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price)) $deny(400,'INVALID_PRICE');
+        if (!preg_match($collaborationEnabled?'/^[0-9]{1,8}(?:\\.[0-9]{1,2})?$/D':'/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price)) $deny(400,'PRICE_FORMAT');
         [$whole,$fraction]=array_pad(explode('.',$price,2),2,'');
         $cost=((int)$whole)*100+(int)substr(str_pad($fraction,2,'0'),0,2);
         if($collaborationEnabled)$exactUnitCost=$price;
