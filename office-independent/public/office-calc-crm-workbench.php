@@ -561,6 +561,14 @@ echo '<div class="gridlayout"><section class="panel"><div class="grid-toolbar"><
 
 $total=0;
 $rowNumber=0;
+// Format displayed quantities to two decimals without modifying stored precision.
+$displayQuantity=static function($value):string {
+    $raw=str_replace(',','.',trim((string)$value));
+    if(!preg_match('/^[0-9]+(?:\\.[0-9]+)?$/D',$raw))return (string)$value;
+    if(preg_match('/^[0-9]+\\.[0-9]+$/D',$raw))$raw=rtrim(rtrim($raw,'0'),'.');
+    if(!preg_match('/^[0-9]+(?:\\.[0-9]{1,2})?$/D',$raw))return (string)$value;
+    return number_format((float)$raw,2,',','.');
+};
 foreach($lines as $line) {
     ++$rowNumber;
     $unitSum='0.0000';
@@ -590,7 +598,7 @@ foreach($lines as $line) {
         echo '<td><select form="'.$formId.'" class="calc-inline-input" name="cost_type">';
         foreach($typeLabels as $kind=>$label)echo '<option value="'.$h($kind).'"'.((string)$line['cost_type']===$kind?' selected':'').'>'.$h($label).'</option>';
         echo '</select></td>';
-        echo '<td><input form="'.$formId.'" class="calc-inline-input" type="number" name="quantity" min="0.01" step="0.01" value="'.$h($net).'" required></td>';
+        echo '<td><input form="'.$formId.'" class="calc-inline-input" type="number" name="quantity" min="0.01" step="0.01" value="'.$h(str_replace(',','.',$displayQuantity($net))).'" required></td>';
         echo '<td><input form="'.$formId.'" class="calc-inline-input" name="unit" maxlength="32" value="'.$h((string)($line['unit']??'st')).'" required></td>';
         echo '<td><input form="'.$formId.'" class="calc-inline-input calc-inline-factor" type="number" name="material_loss_percent" min="0" max="100" step="0.01" value="'.$h($lossValue).'" placeholder="0"></td>';
         if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'&&(string)$line['cost_type']==='labor'){
@@ -608,7 +616,7 @@ foreach($lines as $line) {
         echo '<td class="numeric">€ '.$rowTotal.'</td><td>'.$h($sourceLabel).'</td>';
         echo '<td><button form="'.$formId.'" type="submit">Opslaan</button> <a href="'.$workbenchUrl.'?draft_id='.$draft.'">Annuleren</a></td></tr>';
     }else{
-        echo '<tr class="calc-collapsible-line" data-calc-row="'.$rowNumber.'"><td><button type="button" class="calc-line-toggle" aria-expanded="false" aria-controls="calc-line-detail-'.$rowNumber.'" aria-label="Kostenopbouw regel '.$rowNumber.' tonen">▸</button> '.$rowNumber.'</td><td>'.$h((string)$line['description']).'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h((string)($line['quantity_decimal']??$line['quantity'])).'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['material_loss_percent']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hours']??'—')).'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
+        echo '<tr class="calc-collapsible-line" data-calc-row="'.$rowNumber.'"><td><button type="button" class="calc-line-toggle" aria-expanded="false" aria-controls="calc-line-detail-'.$rowNumber.'" aria-label="Kostenopbouw regel '.$rowNumber.' tonen">▸</button> '.$rowNumber.'</td><td>'.$h((string)$line['description']).'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h($displayQuantity($line['quantity_decimal']??$line['quantity'])).'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['material_loss_percent']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hours']??'—')).'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
         foreach($costCells as $kind){
             $component=(string)($line['cost_components'][$kind]??'0');
             echo '<td class="numeric">€ '.number_format((float)$component,2,',','.').'</td>';
