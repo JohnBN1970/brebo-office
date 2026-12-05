@@ -184,7 +184,15 @@ try {
     check((int)$db->query('SELECT COUNT(*) FROM office_project_contracts')->fetchColumn()===1,
         'Exactly one Finance contract created');
 
+    // Repeated acceptance must not duplicate Finance contracts or change their amount.
+    check((int)$db->query('SELECT COUNT(*) FROM office_project_contracts')->fetchColumn()===1,
+        'Finance contract remains unique before duplicate acceptance');
     reject(fn()=>$acceptance->accept(7,$deal,30,1,50),'Duplicate entry');
+    check((int)$db->query('SELECT COUNT(*) FROM office_project_contracts')->fetchColumn()===1,
+        'Duplicate acceptance must not create another Finance contract');
+    check($db->query('SELECT contract_amount FROM office_project_contracts')->fetchColumn()==='125.00',
+        'Duplicate acceptance must not change accepted contract amount');
+
     $db->beginTransaction();
     try {
         require_once $office.'/src/Quotation/OfficeIssuedQuotationCosts.php';
