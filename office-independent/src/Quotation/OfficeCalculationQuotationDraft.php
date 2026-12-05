@@ -130,7 +130,7 @@ final class OfficeCalculationQuotationDraft
             if ($update->rowCount()!==1) throw new DomainException('Offerteversie is inmiddels gewijzigd.');
             $db->commit();
             return $next;
-        } catch (\\Throwable $e) {
+        } catch (\Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
             throw $e;
         }
