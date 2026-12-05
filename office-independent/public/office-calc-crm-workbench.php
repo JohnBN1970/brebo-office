@@ -181,6 +181,20 @@ try {
         }else $quantity=filter_var($_POST['quantity']??null,FILTER_VALIDATE_INT);
         // Legacy callers use cents; reviewed native inputs preserve four decimal places.
         $price=$_POST['unit_price_eur']??null;
+        // Inline component editing has its own authoritative cost inputs.
+        // Validate those first and derive the unit price rather than trusting
+        // a redundant, possibly stale display field.
+        if($collaborationEnabled&&isset($_POST['component_labor'])){
+            $componentTotal='0';
+            foreach(['labor','material','equipment','subcontract','other'] as $componentKind){
+                $rawComponent=$_POST['component_'.$componentKind]??null;
+                if(!is_string($rawComponent))$deny(400,'INVALID_COMPONENT');
+                $normalizedComponent=str_replace(',','.',trim($rawComponent));
+                if(!preg_match('/^[0-9]{1,8}(?:\\.[0-9]{1,4})?$/D',$normalizedComponent))$deny(400,'INVALID_COMPONENT');
+                $componentTotal=bcadd($componentTotal,$normalizedComponent,4);
+            }
+            $price=$componentTotal;
+        }
         if (!is_string($price)) $deny(400,'INVALID_PRICE');
         $price=trim(str_replace(',', '.', $price));
         // Existing decimal values may contain storage-scale trailing zeroes.
@@ -266,7 +280,7 @@ try {
             $adjustmentMetadata=null;
             $primary=(string)($_POST['cost_type']??'');
             if(!isset($components[$primary]))$deny(400,'INVALID_COMPONENT');
-            $exactUnitCost=$components[$primary];
+            $exactUnitCost=$price; // Full component sum, not just the selected category.
         }
         $buildingElementId=null;$buildingElementRevision=null;
         if(($_POST['building_element_id']??'')!==''){
