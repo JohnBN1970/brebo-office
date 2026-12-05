@@ -65,6 +65,24 @@ final class OfficeIssuedQuotationProjectAcceptance
             $direct->execute([$deal]);
             if ($direct->fetchColumn()!==false) throw new DomainException('Bestaande directe overdracht.');
             $issued=(new OfficeIssuedQuotationReader($this->db))->read($deal,$quotation,$version);
+            // Reject before recording customer acceptance unless the exact issued PDF
+            // has a matching confirmed Office-mail delivery for this immutable version.
+            // Transport attachment verification is enforced when the delivery is registered.
+            $sent=$this->db->prepare('SELECT i.document_sha256,i.snapshot_sha256,i.quotation_number,
+                    d.document_sha256 AS delivered_sha256
+                FROM office_issued_quotation_documents i
+                JOIN office_issued_quotation_deliveries d
+                  ON d.quotation_id=i.quotation_id AND d.quotation_version=i.quotation_version
+                WHERE i.quotation_id=? AND i.quotation_version=? FOR UPDATE');
+            $sent->execute([$quotation,$version]);
+            $sentRows=$sent->fetchAll(PDO::FETCH_ASSOC);
+            if (count($sentRows)!==1
+                || !preg_match('/^[a-f0-9]{64}$/D',(string)$sentRows[0]['document_sha256'])
+                || !hash_equals((string)$sentRows[0]['snapshot_sha256'],(string)$issued['snapshot_sha256'])
+                || !hash_equals((string)$sentRows[0]['quotation_number'],(string)$issued['number'])
+                || !hash_equals((string)$sentRows[0]['document_sha256'],(string)$sentRows[0]['delivered_sha256'])) {
+                throw new DomainException('Exact verzonden offerte-PDF of documenthash ontbreekt.');
+            }
             $snapshot=$issued['snapshot'];
             $amount=$snapshot['amount_ex_vat_cents']??null;
             if ((!is_int($amount) && !is_string($amount)) || !preg_match('/^(0|[1-9][0-9]{0,13})$/D',(string)$amount)) throw new DomainException('Vastgesteld offertebedrag ontbreekt.');
