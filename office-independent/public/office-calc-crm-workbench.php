@@ -729,6 +729,29 @@ echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-lab
     form.addEventListener("submit",update);
     update();
   }
+  // When reclassifying a single-component line, move its value to the new
+  // component. Never overwrite an existing destination or mixed breakdown.
+  {
+    const formId="calc-inline-edit",form=document.getElementById(formId);
+    if(form){
+      const field=name=>document.querySelector(`[form="${formId}"][name="${name}"]`)||form.querySelector(`[name="${name}"]`);
+      const type=field("cost_type");
+      const kinds=["labor","material","equipment","subcontract","other"];
+      if(type){
+        let previousType=type.value;
+        type.addEventListener("change",()=>{
+          const nextType=type.value,source=field("component_"+previousType),target=field("component_"+nextType);
+          const read=el=>el?Number(String(el.value).replace(",",".")):NaN;
+          const nonzero=kinds.filter(kind=>{const amount=read(field("component_"+kind));return Number.isFinite(amount)&&amount!==0;});
+          if(source&&target&&nextType!==previousType&&nonzero.length===1&&nonzero[0]===previousType&&read(source)>0&&read(target)===0){
+            target.value=source.value;
+            source.value="0";
+          }
+          previousType=nextType;
+        });
+      }
+    }
+  }
   // Last edited labor cell determines the calculation; no separate selector.
   for(const formId of ["calc-inline-new","calc-inline-edit"]){
     const form=document.getElementById(formId);
