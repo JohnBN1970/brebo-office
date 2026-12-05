@@ -179,7 +179,8 @@ try {
             // Stored quantities can have more trailing zeroes than the two-decimal input scale.
             // Remove insignificant zeroes without rounding any nonzero digit.
             if(preg_match('/^[0-9]+\\.[0-9]+$/D',$exactQuantity))$exactQuantity=rtrim(rtrim($exactQuantity,'0'),'.');
-            if(!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,2})?$/D',$exactQuantity)||bccomp($exactQuantity,'0',4)<=0)$deny(400,'INVALID_QUANTITY_OR_COST');
+            if(!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,2})?$/D',$exactQuantity))$deny(400,'QUANTITY_FORMAT');
+            if(bccomp($exactQuantity,'0',4)<=0)$deny(400,'QUANTITY_NONPOSITIVE');
             $quantity=1;$unit=trim((string)($_POST['unit']??''));
         }else $quantity=filter_var($_POST['quantity']??null,FILTER_VALIDATE_INT);
         // Legacy callers use cents; reviewed native inputs preserve four decimal places.
@@ -210,7 +211,7 @@ try {
         [$whole,$fraction]=array_pad(explode('.',$price,2),2,'');
         $cost=((int)$whole)*100+(int)substr(str_pad($fraction,2,'0'),0,2);
         if($collaborationEnabled)$exactUnitCost=$price;
-        if (!is_int($quantity)||$quantity<1) $deny(400,'INVALID_QUANTITY_OR_COST');
+        if (!is_int($quantity)||$quantity<1) $deny(400,'QUANTITY_LEGACY_INVALID');
         // Optional adjustments are calculated only on new lines. Source quantities in Gebouwen are never written.
         $adjustmentReason='';$adjustmentMetadata=null;
         if($collaborationEnabled&&getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED')!=='enabled'&&(
