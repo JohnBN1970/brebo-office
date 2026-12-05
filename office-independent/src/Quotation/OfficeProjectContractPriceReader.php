@@ -24,6 +24,13 @@ final class OfficeProjectContractPriceReader
                 AND b.opportunity_id=d.opportunity_id
             JOIN office_commercial_acceptances a ON a.opportunity_id=b.opportunity_id
                 AND a.quotation_id=b.quotation_id AND a.acceptance_kind='quotation'
+                AND a.evidence_reference=CONCAT('quotation-',b.quotation_id,'-v',b.quotation_version,'-',b.cost_sha256)
+                AND a.idempotency_key=SHA2(a.evidence_reference,256)
+            JOIN office_issued_quotation_documents issued ON issued.quotation_id=b.quotation_id
+                AND issued.quotation_version=b.quotation_version
+            JOIN office_issued_quotation_deliveries delivered ON delivered.quotation_id=issued.quotation_id
+                AND delivered.quotation_version=issued.quotation_version
+                AND delivered.document_sha256=issued.document_sha256
             WHERE d.project_id=?
             ORDER BY a.accepted_at DESC");
         $q->execute([$projectId]);
