@@ -55,14 +55,42 @@ final class OfficeIssuedQuotationPdf
         $cents=$snapshot['amount_ex_vat_cents']??null;
         $currency=$snapshot['currency']??null;
         if (!is_string($snapshot['title']??null) || trim($snapshot['title'])===''
-            || !is_array($snapshot['sections']??null) || !$snapshot['sections']
             || (!is_int($cents) && !is_string($cents)) || !preg_match('/^[0-9]{1,14}$/D',(string)$cents)
             || !is_string($currency) || !preg_match('/^[A-Z]{3}$/D',$currency)) {
             throw new DomainException('Volledige vastgelegde klantofferte vereist.');
         }
-        // Never omit commercial conditions or annexes that this output model cannot render.
-        if (array_diff(array_keys($snapshot),['title','sections','amount_ex_vat_cents','currency'])) {
+        // There are two existing canonical snapshot shapes: the Offertestudio
+        // sections and the native calculation-to-quotation draft. Render every
+        // customer-facing field explicitly; never silently drop unknown fields.
+        $calculationSource=array_key_exists('source',$snapshot);
+        $allowed=$calculationSource
+            ? ['source','title','currency','direct_cost_ex_vat','commercial_sale_price_ex_vat',
+                'status','lines','amount_ex_vat_cents']
+            : ['title','sections','amount_ex_vat_cents','currency'];
+        if (array_diff(array_keys($snapshot),$allowed)) {
             throw new DomainException('Offertemodel bevat niet-ondersteunde onderdelen.');
+        }
+        if ($calculationSource) {
+            $source=$snapshot['source'];
+            if (!is_array($source) || (int)($source['deal_id']??0)!==(int)$data['deal_id']
+                || (int)($source['calculation_version']??0)!==(int)$data['calculation_version']
+                || !is_array($snapshot['lines']??null) || !$snapshot['lines']
+                || !is_string($snapshot['direct_cost_ex_vat']??null)
+                || !is_string($snapshot['commercial_sale_price_ex_vat']??null)
+                || !preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$snapshot['commercial_sale_price_ex_vat'])
+                || !in_array($snapshot['status']??null,['draft','ready','approved'],true)) {
+                throw new DomainException('Onvolledige calculatie-offerteversie.');
+            }
+            foreach ($snapshot['lines'] as $entry) {
+                if (!is_array($entry) || array_diff(array_keys($entry),['description','quantity'])
+                    || !is_string($entry['description']??null) || trim($entry['description'])===''
+                    || !is_string($entry['quantity']??null)
+                    || !preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\\.[0-9]{1,4})?$/D',$entry['quantity'])) {
+                    throw new DomainException('Ongeldige offertecalculatieregel.');
+                }
+            }
+        } elseif (!is_array($snapshot['sections']??null) || !$snapshot['sections']) {
+            throw new DomainException('Volledige vastgelegde klantofferte vereist.');
         }
         $pdf=new OfficePdfWriter();
         $heading='Offerte '.$data['document_number'];
@@ -79,9 +107,16 @@ final class OfficeIssuedQuotationPdf
             }
         };
         $line($snapshot['title']);
-        foreach ($snapshot['sections'] as $label=>$body) {
-            if (!is_string($label) || !is_string($body)) throw new DomainException('Onbekend offertehoofdstuk.');
-            $line('');$line($label);$line($body);
+        if ($calculationSource) {
+            $line('');$line('Werkzaamheden');
+            foreach ($snapshot['lines'] as $entry) {
+                $line($entry['quantity'].' x '.$entry['description']);
+            }
+        } else {
+            foreach ($snapshot['sections'] as $label=>$body) {
+                if (!is_string($label) || !is_string($body)) throw new DomainException('Onbekend offertehoofdstuk.');
+                $line('');$line($label);$line($body);
+            }
         }
         $line('');
         $line('Totaal exclusief btw: '.$currency.' '.number_format(intdiv((int)$cents,100),0,',','.').','.sprintf('%02d',(int)$cents%100));
