@@ -94,6 +94,21 @@ final class OfficeIssuedQuotationProjectAcceptance
             $q=$this->db->prepare('UPDATE office_calc_crm_drafts SET project_id=? WHERE id=? AND project_id IS NULL');
             $q->execute([$result['project_id'],$offer['draft_id']]);
             if ($q->rowCount()!==1) throw new DomainException('Calculatie is al overgedragen.');
+            // The accepted quotation is the contract source; never overwrite existing
+            // Finance contracts or alter the locked cost budget.
+            require_once dirname(__DIR__).'/Project/OfficeProjectContractRepository.php';
+            $contractRepo=new \\Brebo\\Office\\Project\\OfficeProjectContractRepository($this->db);
+            $existingContracts=$contractRepo->forProject((int)$result['project_id']);
+            if ($existingContracts!==[]) {
+                throw new DomainException('Project heeft al een financieel contract; handmatige reconciliatie vereist.');
+            }
+            $cents=(string)$amount;
+            $decimalAmount=sprintf('%s.%02d',substr(str_pad($cents,3,'0',STR_PAD_LEFT),0,-2),(int)substr(str_pad($cents,3,'0',STR_PAD_LEFT),-2));
+            if (!preg_match('/^(0|[1-9][0-9]{0,12})\\.[0-9]{2}$/D',$decimalAmount)) {
+                throw new DomainException('Contractbedrag buiten financieel bereik.');
+            }
+            $contractRepo->create((int)$result['project_id'],
+                'O-'.$quotation.'-v'.$version,null,$decimalAmount);
             $this->db->commit();
             return $result;
         } catch (\Throwable $e) {
