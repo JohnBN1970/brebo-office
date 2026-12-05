@@ -91,4 +91,49 @@ final class OfficeCalculationQuotationDraft
             throw $e;
         }
     }
+    /** Each commercial change creates a new quotation version; cost snapshot stays byte-identical. */
+    public static function setSalePrice(PDO $db,int $dealId,int $quotationId,int $actor,string $price): int
+    {
+        if (min($dealId,$quotationId,$actor)<1 || $db->inTransaction()
+            || !preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price)) {
+            throw new DomainException('Ongeldige commerciële verkoopprijs.');
+        }
+        $cents=(int)bcmul($price,'100',0);
+        $db->beginTransaction();
+        try {
+            $lock=$db->prepare("SELECT version,status FROM office_quotations WHERE id=? AND opportunity_id=? FOR UPDATE");
+            $lock->execute([$quotationId,$dealId]);
+            $quotation=$lock->fetch(PDO::FETCH_ASSOC);
+            if (!$quotation || $quotation['status']!=='draft') throw new DomainException('Alleen conceptoffertes kunnen worden gewijzigd.');
+            $current=(int)$quotation['version'];
+            $source=$db->prepare('SELECT v.snapshot_json,v.snapshot_sha256,b.draft_id,b.calculation_version,b.cost_json,b.cost_sha256
+                FROM office_quotation_versions v
+                JOIN office_quotation_budget_bindings b ON b.quotation_id=v.quotation_id AND b.quotation_version=v.version
+                WHERE v.quotation_id=? AND v.version=? FOR UPDATE');
+            $source->execute([$quotationId,$current]);
+            $row=$source->fetch(PDO::FETCH_ASSOC);
+            if (!$row || !hash_equals((string)$row['snapshot_sha256'],hash('sha256',(string)$row['snapshot_json']))
+                || !hash_equals((string)$row['cost_sha256'],hash('sha256',(string)$row['cost_json']))) {
+                throw new DomainException('Offertebronintegriteit mislukt.');
+            }
+            $snapshot=json_decode($row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
+            if (!is_array($snapshot)) throw new DomainException('Ongeldige offerteversie.');
+            $snapshot['commercial_sale_price_ex_vat']=bcadd($price,'0',2);
+            $next=$current+1;
+            $json=json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+            $v=$db->prepare('INSERT INTO office_quotation_versions (quotation_id,version,snapshot_json,snapshot_sha256,created_by) VALUES (?,?,?,?,?)');
+            $v->execute([$quotationId,$next,$json,hash('sha256',$json),$actor]);
+            $binding=$db->prepare('INSERT INTO office_quotation_budget_bindings (quotation_id,quotation_version,opportunity_id,draft_id,calculation_version,cost_json,cost_sha256) VALUES (?,?,?,?,?,?,?)');
+            $binding->execute([$quotationId,$next,$dealId,$row['draft_id'],$row['calculation_version'],$row['cost_json'],$row['cost_sha256']]);
+            $update=$db->prepare('UPDATE office_quotations SET version=?,amount_ex_vat_cents=?,updated_at=NOW() WHERE id=? AND opportunity_id=? AND status=\'draft\' AND version=?');
+            $update->execute([$next,$cents,$quotationId,$dealId,$current]);
+            if ($update->rowCount()!==1) throw new DomainException('Offerteversie is inmiddels gewijzigd.');
+            $db->commit();
+            return $next;
+        } catch (\\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+
 }
