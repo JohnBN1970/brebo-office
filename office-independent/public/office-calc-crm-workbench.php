@@ -148,7 +148,7 @@ try {
             if($collaboration===null||$materialSource===null)throw new DomainException('Geen materiaalrecht.');
             $articleId=filter_var($_POST['supplier_article_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);$priceId=filter_var($_POST['price_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             $materialQuantity=str_replace(',','.',trim((string)($_POST['material_quantity']??'1')));
-            if(!is_int($articleId)||!is_int($priceId)||!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,4})?$/D',$materialQuantity)||bccomp($materialQuantity,'0',4)<=0)$deny(400,'INVALID_MATERIAL');
+            if(!is_int($articleId)||!is_int($priceId)||!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,2})?$/D',$materialQuantity)||bccomp($materialQuantity,'0',4)<=0)$deny(400,'INVALID_MATERIAL');
             $source=$materialSource->choose($operator->operatorId,$articleId,$priceId,(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'));
             $targetLine=trim((string)($_POST['material_line_id']??''));
             if($targetLine!==''&&!preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$targetLine))$deny(400,'INVALID_LINE_ID');
@@ -514,7 +514,7 @@ foreach($children as $entry){
         echo '<input type="hidden" name="action" value="apply_montage_recipe"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'">';
         echo '<input type="hidden" name="element_id" value="'.(int)$entry['id'].'"><input type="hidden" name="element_revision" value="'.(int)$entry['revision'].'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'">';
         foreach (['hours_factor'=>'Montage-uren per '.$sourceUnit,'hourly_rate'=>'Uurtarief (€)','seal_factor'=>'Meters afdichting per '.$sourceUnit,'seal_price'=>'Afdichting (€ per meter)'] as $field=>$label) {
-            echo '<label>'.$label.' <input name="'.$field.'" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,4})?" maxlength="11" required></label>';
+            echo '<label>'.$label.' <input name="'.$field.'" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,2})?" maxlength="11" required></label>';
         }
         echo '<button type="submit">Beide regels toevoegen</button></form></details>';
     }
@@ -568,8 +568,8 @@ foreach($lines as $line) {
     $subtotal=$collaborationEnabled?bcmul((string)$line['quantity_decimal'],$unitSum,8):(int)round((float)$unitSum*100)*(int)$line['quantity'];
     if(!$collaborationEnabled)$total+=$subtotal;
     $sourceLabel=($line['price_source_type']??'manual')==='article'?($line['source_supplier'].' · '.$line['source_reference']):'Handmatig';
-    $unitCost=number_format((float)$unitSum,$collaborationEnabled?4:2,',','.');
-    $rowTotal=number_format($collaborationEnabled?(float)$subtotal:$subtotal/100,$collaborationEnabled?4:2,',','.');
+    $unitCost=number_format((float)$unitSum,2,',','.');
+    $rowTotal=number_format($collaborationEnabled?(float)$subtotal:$subtotal/100,2,',','.');
     $costCells=['labor','material','equipment','other','subcontract'];
     $editing=$edit!==null&&(string)$edit['line_id']===(string)$line['line_id'];
     if($editing){
@@ -609,13 +609,13 @@ foreach($lines as $line) {
         echo '<tr class="calc-collapsible-line" data-calc-row="'.$rowNumber.'"><td><button type="button" class="calc-line-toggle" aria-expanded="false" aria-controls="calc-line-detail-'.$rowNumber.'" aria-label="Kostenopbouw regel '.$rowNumber.' tonen">▸</button> '.$rowNumber.'</td><td>'.$h((string)$line['description']).'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h((string)($line['quantity_decimal']??$line['quantity'])).'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['material_loss_percent']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hours']??'—')).'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
         foreach($costCells as $kind){
             $component=(string)($line['cost_components'][$kind]??'0');
-            echo '<td class="numeric">€ '.number_format((float)$component,$collaborationEnabled?4:2,',','.').'</td>';
+            echo '<td class="numeric">€ '.number_format((float)$component,2,',','.').'</td>';
         }
         echo '<td class="numeric">€ '.$unitCost.'</td><td class="numeric">€ '.$rowTotal.'</td><td>'.$h($sourceLabel).'</td><td><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;edit_line_id='.rawurlencode((string)$line['line_id']).'">Wijzigen</a></td></tr>';
         echo '<tr id="calc-line-detail-'.$rowNumber.'" class="calc-line-detail" hidden><td colspan="19"><div class="calc-line-costs" aria-label="Kostenopbouw regel '.$rowNumber.'">';
         foreach($costCells as $kind){
             $component=(string)($line['cost_components'][$kind]??((string)$line['cost_type']===$kind?(string)$line['unit_cost_decimal']:'0'));
-            $componentDisplay=number_format((float)$component,$collaborationEnabled?4:2,',','.');
+            $componentDisplay=number_format((float)$component,2,',','.');
             echo '<div class="calc-line-cost"><span>'.$h($typeLabels[$kind]??$kind).' / eenheid</span><strong>€ '.$componentDisplay.'</strong></div>';
         }
         echo '<div class="calc-line-cost"><span>Regeltotaal</span><strong>€ '.$rowTotal.'</strong></div></div><p class="muted">Kosten zijn momenteel per kostensoort opgeslagen. Meerdere kostencomponenten binnen één regel volgen na de opslaguitbreiding.</p></td></tr>';
@@ -641,7 +641,7 @@ if($edit===null){
     }
     echo '</td>';
     echo '<td><select form="'.$inlineForm.'" class="calc-inline-input" name="cost_type" id="calc-inline-type"><option value="labor">Arbeid</option><option value="material">Materiaal</option><option value="equipment">Materieel</option><option value="subcontract">Onderaanneming</option><option value="other">Overig</option></select></td>';
-    echo '<td><input form="'.$inlineForm.'" class="calc-inline-input" type="number" name="quantity" min="'.($collaborationEnabled?'0.0001':'1').'" step="'.($collaborationEnabled?'0.0001':'1').'" value="1" required></td>';
+    echo '<td><input form="'.$inlineForm.'" class="calc-inline-input" type="number" name="quantity" min="'.($collaborationEnabled?'0.01':'1').'" step="'.($collaborationEnabled?'0.01':'1').'" value="1" required></td>';
     echo '<td><input form="'.$inlineForm.'" class="calc-inline-input" name="unit" maxlength="32" value="st" required></td>';
     echo '<td><input form="'.$inlineForm.'" class="calc-inline-input calc-inline-factor" type="number" name="material_loss_percent" min="0" max="100" step="0.01" placeholder="0" title="Alleen voor materiaal" '.(!($collaborationEnabled&&getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED')==='enabled')?'disabled':'').'></td>';
     if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'){
@@ -652,7 +652,7 @@ if($edit===null){
             echo '<td><select form="'.$inlineForm.'" name="labor_rate_code" class="calc-labor-discipline">'.$rateOptions.'</select></td><td><input form="'.$inlineForm.'" name="labor_hourly_rate" type="number" min="0" step="0.01" placeholder="€/uur"></td>';
         }else echo '<td>—</td><td><input form="'.$inlineForm.'" name="labor_hourly_rate" type="number" min="0" step="0.01" placeholder="€/uur"></td>';
     }else echo '<td>—</td><td>—</td><td>—</td><td>—</td>';
-    echo '<td colspan="5"><input form="'.$inlineForm.'" class="calc-inline-input" name="unit_price_eur" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,'.($collaborationEnabled?'4':'2').'})?" placeholder="Kostprijs per eenheid (€)" required></td><td>—</td><td>—</td><td>Handmatig</td><td><button form="'.$inlineForm.'" type="submit">Opslaan</button></td></tr>';
+    echo '<td colspan="5"><input form="'.$inlineForm.'" class="calc-inline-input" name="unit_price_eur" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,'.('2').'})?" placeholder="Kostprijs per eenheid (€)" required></td><td>—</td><td>—</td><td>Handmatig</td><td><button form="'.$inlineForm.'" type="submit">Opslaan</button></td></tr>';
 }
 echo '</tbody></table></div><p class="amount">Totaal: € '.number_format($collaborationEnabled?(float)$canonicalTotal:$total/100,2,',','.').'</p></section>';
 if($edit!==null){
@@ -686,9 +686,9 @@ foreach(['labor'=>'Arbeid','material'=>'Materiaal','equipment'=>'Materieel','sub
     echo '<option value="'.$key.'"'.($selectedCost===$key?' selected':'').'>'.$label.'</option>';
 }
 echo '</select></label>';
-echo '<label>Aantal <input type="number" min="'.($collaborationEnabled?'0.0001':'1').'" step="'.($collaborationEnabled?'0.0001':'1').'" name="quantity" value="'.$editQuantity.'" required></label>';
+echo '<label>Aantal <input type="number" min="'.($collaborationEnabled?'0.01':'1').'" step="'.($collaborationEnabled?'0.01':'1').'" name="quantity" value="'.$editQuantity.'" required></label>';
 if($collaborationEnabled)echo '<label>Eenheid <input name="unit" maxlength="32" value="'.$editUnit.'" required></label>';
-echo '<label>Prijs per eenheid (€) <input type="text" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,'.($collaborationEnabled?'4':'2').'})?" name="unit_price_eur" value="'.$editPrice.'" placeholder="45,00" required></label>';
+echo '<label>Prijs per eenheid (€) <input type="text" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,'.('2').'})?" name="unit_price_eur" value="'.$editPrice.'" placeholder="45,00" required></label>';
 if($collaborationEnabled&&getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED')==='enabled')echo '<fieldset><legend>Optionele calculatiecorrectie</legend><p class="muted">Materiaalverlies alleen bij type Materiaal; extra uren alleen bij type Arbeid. De ingevoerde hoeveelheid is de netto-/basishoeveelheid. Correcties worden bij opslaan doorgerekend en in de revisiereden vastgelegd.</p><label>Materiaalverlies (%) <input type="text" inputmode="decimal" name="material_loss_percent" value="'.$h((string)($edit['material_loss_percent']??'')).'" placeholder="bijv. 8"></label> <label>Extra arbeidsuren <input type="text" inputmode="decimal" name="extra_labor_hours" value="'.$h((string)($edit['extra_labor_hours']??'')).'" placeholder="bijv. 12"></label></fieldset>';
 echo '</div><button type="submit">'.($edit===null?'Regel toevoegen':'Wijzigingen opslaan').'</button>';
 echo ' <a href="'.$workbenchUrl.'?draft_id='.$draft.'">Sluiten</a>';
