@@ -779,6 +779,23 @@ echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-lab
       }
     }
   }
+  // Never silently remove mixed cost components. Require explicit review
+  // when a changed line carries amounts outside its selected cost type.
+  {
+    const form=document.getElementById("calc-inline-edit");
+    if(form){
+      const field=name=>document.querySelector('[form="calc-inline-edit"][name="'+name+'"]')||form.querySelector('[name="'+name+'"]');
+      form.addEventListener("submit",event=>{
+        const type=field("cost_type");
+        if(!type)return;
+        const kinds=["labor","material","equipment","subcontract","other"];
+        const other=kinds.filter(kind=>kind!==type.value&&Number(String(field("component_"+kind)?.value??"0").replace(",","."))>0);
+        if(other.length&& !window.confirm("Deze regel bevat ook kosten in andere kostensoorten ("+other.join(", ")+"). Controleer of dit geen dubbele kosten zijn. Toch opslaan?")){
+          event.preventDefault();
+        }
+      });
+    }
+  }
   // Last edited labor cell determines the calculation; no separate selector.
   for(const formId of ["calc-inline-new","calc-inline-edit"]){
     const form=document.getElementById(formId);
@@ -794,7 +811,7 @@ echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-lab
     }
     const norm=field("labor_norm"),hours=field("labor_hours"),qty=field("quantity"),driver=field("labor_driver");
     if(!norm||!hours||!qty||!driver)continue;
-    const format=n=>Number.isFinite(n)?String(Math.round((n+Number.EPSILON)*10000)/10000):"";
+    const format=n=>Number.isFinite(n)?String(Math.round((n+Number.EPSILON)*100)/100):"";
     const read=el=>Number(String(el.value).replace(",","."));
     const sync=()=>{
       const quantity=read(qty);
