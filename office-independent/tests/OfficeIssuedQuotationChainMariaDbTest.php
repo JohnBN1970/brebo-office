@@ -55,7 +55,6 @@ foreach ([
     'office_document_contexts(document_id BIGINT UNSIGNED,context_type VARCHAR(32),context_id VARCHAR(32),relation_role VARCHAR(32))',
     'office_projects(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,title VARCHAR(255) NOT NULL,status VARCHAR(32) NOT NULL,code VARCHAR(32) UNIQUE,description TEXT)',
     'office_project_memberships(project_id BIGINT UNSIGNED,operator_id BIGINT UNSIGNED,permission VARCHAR(32))',
-    'office_project_contracts(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,office_project_id BIGINT UNSIGNED,contract_number VARCHAR(100) NULL,client_name VARCHAR(255) NULL,contract_amount DECIMAL(15,2) NOT NULL,currency CHAR(3) NOT NULL,status VARCHAR(32) NOT NULL,signed_at DATETIME NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
     'office_crm_direct_project_transfers(opportunity_id BIGINT UNSIGNED PRIMARY KEY,project_id BIGINT UNSIGNED)',
     'office_mail_mailboxes(id BIGINT UNSIGNED PRIMARY KEY,address VARCHAR(254),label VARCHAR(100),mailbox_type VARCHAR(24),owner_operator_id VARCHAR(128),active TINYINT)',
     'office_mail_mailbox_access(mailbox_id BIGINT UNSIGNED,operator_id VARCHAR(128),can_send TINYINT)',
@@ -75,6 +74,8 @@ foreach ([
         if (trim($statement)!=='') $db->exec($statement);
     }
 }
+require_once $office.'/src/Project/OfficeProjectFinanceSchema.php';
+foreach (\Brebo\Office\Project\OfficeProjectFinanceSchema::statements() as $statement) $db->exec($statement);
 foreach ([
     'OFFICE_MAIL_OUTBOUND_ENABLED','OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED',
     'OFFICE_QUOTATIONS_SCHEMA_VERIFIED','OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED',
