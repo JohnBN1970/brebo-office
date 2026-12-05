@@ -76,6 +76,32 @@ final class OfficeCalcDraftCollaboration
     {
         $this->locked($draft,$actor,$rights,function()use($draft,$actor,$reason,$expected):void{$state=$this->state($draft);$this->expect($expected,$state);$this->record($draft,$actor,'revision_saved',$reason,$state,$state);});
     }
+    /** A reversible workflow step is an audited revision event, not a second calculation status column. */
+    public function workflowStage(int $draft):string
+    {
+        $q=$this->db->prepare("SELECT reason FROM office_calc_crm_draft_changes WHERE draft_id=? AND event_kind='revision_saved' AND reason LIKE 'CALC_STAGE:%' ORDER BY id DESC LIMIT 1");
+        $q->execute([$draft]);
+        $reason=$q->fetchColumn();
+        if(!is_string($reason))return 'concept';
+        if(preg_match('/^CALC_STAGE:(concept|editing|review)\\b/D',$reason,$match)!==1)return 'concept';
+        return $match[1];
+    }
+    public function transitionWorkflow(int $draft,int $actor,string $target,string $expected,callable $rights):void
+    {
+        $this->locked($draft,$actor,$rights,function()use($draft,$actor,$target,$expected):void{
+            $before=$this->state($draft);$this->expect($expected,$before);
+            if(($before['calculation']['status']??null)!=='draft'||($before['version']['status']??null)!=='draft')throw new DomainException('Vergrendelde calculaties kunnen niet via de conceptworkflow worden gewijzigd.');
+            $from=$this->workflowStage($draft);
+            $allowed=['concept'=>['editing'],'editing'=>['review'],'review'=>['editing']];
+            if(!in_array($target,$allowed[$from]??[],true))throw new DomainException('Deze statusovergang is niet toegestaan.');
+            if($target==='review'){
+                require_once __DIR__.'/OfficeCalcProjectLaborTotal.php';
+                if($before['lines']===[]||!OfficeCalcProjectLaborTotal::summarize($before['lines'])['complete'])throw new DomainException('Vul de calculatieregels en alle arbeidsuren in voordat je de calculatie ter controle aanbiedt.');
+            }
+            $reason='CALC_STAGE:'.$target.' vanuit '.$from;
+            $this->record($draft,$actor,'revision_saved',$reason,$before,$before);
+        });
+    }
     public function history(int $draft,int $actor,callable $rights):array
     {
         require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';(new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actor,$draft,$rights);
