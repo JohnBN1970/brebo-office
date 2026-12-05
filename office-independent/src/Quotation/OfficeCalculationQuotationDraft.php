@@ -119,6 +119,8 @@ final class OfficeCalculationQuotationDraft
             $snapshot=json_decode($row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
             if (!is_array($snapshot)) throw new DomainException('Ongeldige offerteversie.');
             $snapshot['commercial_sale_price_ex_vat']=bcadd($price,'0',2);
+            // Acceptance and project transfer read this exact integer-cents field from the issued snapshot.
+            $snapshot['amount_ex_vat_cents']=$cents;
             $next=$current+1;
             $json=json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
             $v=$db->prepare('INSERT INTO office_quotation_versions (quotation_id,version,snapshot_json,snapshot_sha256,created_by) VALUES (?,?,?,?,?)');
