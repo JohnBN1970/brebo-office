@@ -51,7 +51,7 @@ final class OfficeIssuedQuotationProjectAcceptance
         if (getenv('OFFICE_PROJECT_FINANCE_SCHEMA_VERIFIED') === 'enabled') {
             try {
                 $this->db->query('SELECT id,office_project_id,contract_number,client_name,contract_amount,currency,status,signed_at,created_at FROM office_project_contracts LIMIT 0');
-            } catch (\\PDOException $error) {
+            } catch (\PDOException $error) {
                 throw new DomainException('Financieel contractschema ontbreekt of wijkt af; projectoverdracht geblokkeerd.',0,$error);
             }
         }
