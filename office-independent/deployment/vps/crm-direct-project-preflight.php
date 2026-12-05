@@ -110,9 +110,15 @@ try {
 }
 
 $required = [
+    'office_commercial_acceptances'=>['opportunity_id','quotation_id','acceptance_kind','evidence_document_id','accepted_by_operator_id','accepted_at','contract_amount_ex_vat_cents','idempotency_key'],
+    'office_documents'=>['id','original_id','lifecycle_status'],
+    'office_document_originals'=>['id','byte_size','sha256'],
+    'office_document_contexts'=>['document_id','context_type','context_id','relation_role'],
+    'office_calc_crm_drafts'=>['id','opportunity_id'],
+    'office_quotations'=>['id','opportunity_id','status'],
     'office_projects'=>['id','title','status'],
     'office_project_memberships'=>['project_id','operator_id','permission'],
-    'office_operator_accounts'=>['id','active'],
+    'office_operator_accounts'=>['id','active','can_edit_crm'],
     'office_module_permissions'=>['operator_id','module','permission'],
     'office_crm_opportunities'=>['id','relation_id','title','stage','status'],
     'office_crm_relations'=>['id'],

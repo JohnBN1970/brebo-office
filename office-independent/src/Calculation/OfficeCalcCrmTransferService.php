@@ -107,11 +107,19 @@ final class OfficeCalcCrmTransferService
             }
             // Check the persisted Deal draft before creating any project or budget.
             require_once __DIR__.'/OfficeCalcDealRevisionGuard.php';
-            $draftQuery = $this->db->prepare('SELECT id, calculation_id FROM office_calc_crm_drafts WHERE opportunity_id=? FOR UPDATE');
-            $draftQuery->execute([$acceptance['crm_opportunity_id']]);
+            $multi=getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED')==='enabled';
+            if ($multi) {
+                if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {
+                    throw new DomainException('Quotation schema not verified');
+                }
+                require_once __DIR__.'/OfficeAcceptedQuotationCalculationGuard.php';
+                (new OfficeAcceptedQuotationCalculationGuard($this->db))->assertMatches($acceptance);
+            }
+            $draftQuery = $this->db->prepare('SELECT id, calculation_id FROM office_calc_crm_drafts WHERE opportunity_id=?'.($multi?' AND calculation_id=?':'').' FOR UPDATE');
+            $draftQuery->execute($multi?[$acceptance['crm_opportunity_id'],$acceptance['calculation_id']]:[$acceptance['crm_opportunity_id']]);
             $drafts = $draftQuery->fetchAll(PDO::FETCH_ASSOC);
             if (count($drafts) !== 1) {
-                throw new DomainException('Acceptance requires exactly one persisted Deal calculation draft');
+                throw new DomainException('Acceptance requires exactly one matching persisted Deal calculation draft');
             }
             foreach ($drafts as $draft) {
                 if ((string)$draft['calculation_id'] !== (string)$acceptance['calculation_id']) {
@@ -146,6 +154,19 @@ final class OfficeCalcCrmTransferService
             $transferId = (int)$this->db->lastInsertId();
             if ($transferId < 1) {
                 throw new DomainException('Transfer was not persisted');
+            }
+            if ($multi) {
+                if (getenv('OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED')!=='enabled') {
+                    throw new DomainException('Accepted commercial basis schema not verified');
+                }
+                $sale=$acceptance['accepted_sale_cents']??null;
+                $currency=$acceptance['currency']??null;
+                if (!is_int($sale)||$sale<0||!is_string($currency)||!preg_match('/^[A-Z]{3}$/D',$currency)) {
+                    throw new DomainException('Accepted commercial basis missing');
+                }
+                $basis=$this->db->prepare("INSERT INTO office_deal_accepted_quotation_basis (transfer_id,quotation_id,quotation_version,calculation_id,calculation_version,accepted_sale_cents,currency) SELECT ?,id,version,calculation_id,calculation_version,amount_ex_vat_cents,currency FROM office_quotations WHERE id=? AND opportunity_id=? AND version=? AND calculation_id=? AND calculation_version=? AND status='accepted' AND amount_ex_vat_cents=? AND currency=?");
+                $basis->execute([$transferId,$acceptance['quotation_id'],$acceptance['crm_opportunity_id'],$acceptance['quotation_version'],$acceptance['calculation_id'],$acceptance['calculation_version'],$sale,$currency]);
+                if ($basis->rowCount()!==1) throw new DomainException('Accepted commercial basis not persisted');
             }
             $baseline = $this->db->prepare(
                 'INSERT INTO office_calc_work_budget_baselines (acceptance_transfer_id, version_number) VALUES (?, 1)'

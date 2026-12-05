@@ -266,7 +266,38 @@ try {
           $adapter = new \Brebo\Office\Mail\OfficeMailPostfixTransportAdapter($transport);
           $dispatcher = new \Brebo\Office\Mail\OfficeMailOutboundDispatchService($db, $ledger);
           $key = hash_hmac('sha256', $operatorId . '|' . $nonce, $csrfSecret);
-          $result = $dispatcher->dispatch($operatorId, $mailboxId, $recipient, $subject, $bodyText, $key, [$adapter, 'send']);
+          $pdf=null;
+          $number=$_POST['quotation_number']??'';
+          if ($number!=='') {
+            if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled' || !is_string($number) || !preg_match('/^O-([0-9]{6,18})-([0-9]{2,9})$/D',$number,$parts)) {
+              throw new RuntimeException('Ongeldig offertenummer.');
+            }
+            $db->beginTransaction();
+            try {
+              $q=$db->prepare("SELECT n.quotation_id,n.quotation_version,q.opportunity_id
+                FROM office_order_quotation_numbers n JOIN office_quotations q ON q.id=n.quotation_id
+                JOIN office_quotation_budget_bindings b ON b.quotation_id=n.quotation_id AND b.quotation_version=n.quotation_version
+                JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=q.opportunity_id
+                JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
+                WHERE n.series_id=? AND n.offer_revision=? AND b.opportunity_id=q.opportunity_id
+                  AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators c WHERE c.draft_id=d.id AND c.operator_id=a.id)) FOR UPDATE");
+              $q->execute([$operatorId,(int)$parts[1],(int)$parts[2]]);
+              $offers=$q->fetchAll(PDO::FETCH_ASSOC);
+              if (count($offers)!==1) throw new RuntimeException('Offerte niet beschikbaar.');
+              $offer=$offers[0];
+              require_once $root.'/src/Quotation/OfficeIssuedQuotationPdf.php';
+              $storage=new \Brebo\Office\Documents\OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT'));
+              $pdf=(new \Brebo\Office\Quotation\OfficeIssuedQuotationPdf($db,$storage))->issue(
+                (int)$offer['opportunity_id'],(int)$offer['quotation_id'],(int)$offer['quotation_version']);
+              if ($pdf['filename']!==$number.'.pdf') throw new RuntimeException('Offertenummer komt niet overeen.');
+              $db->commit();
+            } catch (Throwable $e) {
+              if ($db->inTransaction()) $db->rollBack();
+              throw $e;
+            }
+            $key=hash('sha256','issued-quotation:'.$pdf['quotation_id'].':'.$pdf['quotation_version']);
+          }
+          $result = $dispatcher->dispatch($operatorId, $mailboxId, $recipient, $subject, $bodyText, $key, [$adapter, 'send'], $pdf);
           echo "MAIL_SEND=ACCEPTED\nDELIVERY_ID=" . (int)$result['delivery_id'] . "\n";
         } catch (Throwable $sendError) {
           error_log('office_mail_send_failed: ' . $sendError::class);
@@ -636,7 +667,39 @@ h2{margin-top:0}table{width:100%;border-collapse:collapse;background:white}td,th
 <button type="button" class="mail-compose-open" data-action="reply">Beantwoorden</button>
 <button type="button" class="mail-compose-open" data-action="forward">Doorsturen</button>
 </div>
-<section id="mail-compose" class="mail-compose" hidden aria-label="E-mailconcept">
+<?php
+$quotationCompose = is_string($_GET['quotation_number'] ?? null) ? trim($_GET['quotation_number']) : '';
+if ($quotationCompose !== '' && !preg_match('/^O-[0-9]{6,18}-[0-9]{2,9}$/D', $quotationCompose)) $quotationCompose = '';
+if ($quotationCompose !== '') {
+  // A URL parameter is not authorization: verify access before pre-filling the composer.
+  try {
+    $parts = explode('-', $quotationCompose);
+    $lookup = $db->prepare("SELECT n.quotation_id
+      FROM office_order_quotation_numbers n
+      JOIN office_quotations q ON q.id=n.quotation_id
+      JOIN office_quotation_budget_bindings b ON b.quotation_id=n.quotation_id AND b.quotation_version=n.quotation_version
+      JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=q.opportunity_id
+      JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
+      WHERE n.series_id=? AND n.offer_revision=? AND b.opportunity_id=q.opportunity_id
+        AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators c WHERE c.draft_id=d.id AND c.operator_id=a.id))
+      LIMIT 2");
+    $lookup->execute([$operatorId,(int)$parts[1],(int)$parts[2]]);
+    if (count($lookup->fetchAll(PDO::FETCH_COLUMN)) !== 1) $quotationCompose = '';
+  } catch (\Throwable $e) {
+    $quotationCompose = '';
+  }
+}
+
+?>
+<?php $quotationRecipient = '';
+if ($quotationCompose !== '' && is_string($_GET['recipient'] ?? null)) {
+  $candidate = trim($_GET['recipient']);
+  if (filter_var($candidate, FILTER_VALIDATE_EMAIL) && strlen($candidate) <= 254) {
+    $quotationRecipient = $candidate;
+  }
+}
+ ?>
+<section id="mail-compose" class="mail-compose" <?= $quotationCompose !== '' ? '' : 'hidden' ?> aria-label="E-mailconcept">
 <form method="post" action="/office-test/email">
 
 <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
@@ -653,9 +716,13 @@ h2{margin-top:0}table{width:100%;border-collapse:collapse;background:white}td,th
 </select>
 <p class="muted">Verzenden wordt pas beschikbaar na activering van de mailgateway.</p>
 <label for="mail-compose-to">Aan</label>
-<input id="mail-compose-to" name="recipient" type="text" autocomplete="off" placeholder="E-mailadres">
+<input id="mail-compose-to" name="recipient" type="text" autocomplete="off" placeholder="E-mailadres" value="<?= htmlspecialchars($quotationRecipient,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
+<?php if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled'): ?>
+<label for="mail-quotation-number">Vrijgegeven offerte als PDF bijvoegen (optioneel)</label>
+<input id="mail-quotation-number" name="quotation_number" type="text" placeholder="O-000123-01" value="<?= htmlspecialchars($quotationCompose,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
+<?php endif; ?>
 <label for="mail-compose-subject">Onderwerp</label>
-<input id="mail-compose-subject" name="subject" type="text">
+<input id="mail-compose-subject" name="subject" type="text" value="<?= $quotationCompose !== '' ? htmlspecialchars('Offerte '.$quotationCompose,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') : '' ?>">
 <label for="mail-compose-body">Bericht</label>
 <textarea id="mail-compose-body" name="body_text" rows="9" placeholder="Schrijf je bericht..."></textarea>
 <div class="mail-reply-actions">

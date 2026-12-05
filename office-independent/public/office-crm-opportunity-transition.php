@@ -56,6 +56,163 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='set_quotation_sale_price') {
+        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
+            || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
+            || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit('Offerteprijsbewerking niet vrijgegeven.');}
+        $quotationId=filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $salePrice=$_POST['sale_price']??null;
+        if (!is_int($quotationId) || !is_string($salePrice)) {http_response_code(400);exit('Ongeldige offerteprijs.');}
+        try {
+            require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
+            $version=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::setSalePrice($db,$id,$quotationId,(int)$operator->operatorId,trim($salePrice));
+            $_SESSION['quotation_number_notice']='Verkoopprijs opgeslagen in nieuwe offerteversie '.$version.'.';
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);exit;
+        } catch (\DomainException $e) {http_response_code(409);exit($e->getMessage());}
+        catch (\Throwable $e) {http_response_code(503);exit('Verkoopprijs tijdelijk niet beschikbaar.');}
+    }
+    if ($action==='create_quotation_draft') {
+        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
+            || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
+            || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled'
+            || getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')!=='enabled') {
+            http_response_code(403); exit('Offerteconcepten niet vrijgegeven.');
+        }
+        $sourceDraft=filter_var($_POST['source_draft']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $sourceVersion=filter_var($_POST['source_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!is_int($sourceDraft) || !is_int($sourceVersion)) {http_response_code(400);exit('Ongeldige calculatierevisie.');}
+        try {
+            require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
+            $created=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::create($db,$id,$sourceDraft,$sourceVersion,(int)$operator->operatorId);
+            $_SESSION['quotation_number_notice']='Offerteconcept #'.$created.' vastgelegd; nog niet goedgekeurd of uitgegeven.';
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);exit;
+        } catch (\DomainException $e) {http_response_code(409);exit('Offerteconcept niet aangemaakt: '.$e->getMessage());}
+        catch (\Throwable $e) {http_response_code(503);exit('Offerteconcept tijdelijk niet beschikbaar.');}
+    }
+    if (in_array($action,['accept_issued_quotation','review_issued_quotation_revision'],true)) {
+        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()) {http_response_code(403);exit;}
+        try {
+            require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationProjectAcceptance.php';
+            $service=new \Brebo\Office\Quotation\OfficeIssuedQuotationProjectAcceptance($db);
+            $quotationId=(int)filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT);
+            $quotationVersion=(int)filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT);
+            if ($action==='review_issued_quotation_revision') {
+                $service->reviewAwardedRevision((int)$operator->operatorId,$id,$quotationId,$quotationVersion,
+                    (int)filter_var($_POST['deal_revision']??null,FILTER_VALIDATE_INT));
+                $_SESSION['quotation_number_notice']='De actuele Deal-revisie is gecontroleerd voor deze calculatie.';
+                header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);
+                exit;
+            }
+            $project=$service->accept((int)$operator->operatorId,$id,$quotationId,$quotationVersion,
+                (int)filter_var($_POST['evidence_document_id']??null,FILTER_VALIDATE_INT));
+            header('Location: '.\Brebo\Office\Intake\OfficeMount::route('projecten/detail',['id'=>$project['project_id']]),true,303);
+            exit;
+        } catch (Throwable $e) {
+            if ($action==='review_issued_quotation_revision') {
+                http_response_code(409);exit('De revisiecontrole is niet vastgelegd. Vernieuw de Deal en controleer de offerte en bevoegdheden.');
+            }
+            http_response_code(409);exit('Overdracht geweigerd. Controleer de gunning, verzending, klantbewijs, calculatiecontrole en bevoegdheden.');
+        }
+    }
+    if ($action==='issue_quotation_number') {
+        // This records an immutable number for an ALREADY approved exact version.
+        // It does not send the quotation or mark it accepted.
+        $enabled=\Brebo\Office\Intake\OfficeMount::isTest()
+            && getenv('OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED')==='enabled'
+            && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled';
+        if (!$enabled || !$operator->canEditCrm) { http_response_code(403); exit('Offerte-uitgifte niet beschikbaar.'); }
+        $quotationId=filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT);
+        $quotationVersion=filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT);
+        if (!is_int($quotationId) || !is_int($quotationVersion) || min($quotationId,$quotationVersion)<1) {
+            http_response_code(400); exit('Ongeldige offerteversie.');
+        }
+        try {
+            $db->beginTransaction();
+            $rights=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+            $rights->execute([(int)$operator->operatorId]);
+            if (!$rights->fetchColumn()) throw new \DomainException('Geen uitgifterecht.');
+            $dealLock=$db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? AND status=\'open\' AND stage IN (\'proposal\',\'negotiation\') FOR UPDATE');
+            $dealLock->execute([$id]);
+            if (!$dealLock->fetchColumn()) throw new \DomainException('Deal niet beschikbaar voor offerte-uitgifte.');
+            $offer=$db->prepare("SELECT q.id FROM office_quotations q
+                JOIN office_quotation_versions v ON v.quotation_id=q.id AND v.version=?
+                WHERE q.id=? AND q.opportunity_id=? AND q.version=? AND q.status='approved'
+                  AND q.approved_by IS NOT NULL AND q.approved_at IS NOT NULL FOR UPDATE");
+            $offer->execute([$quotationVersion,$quotationId,$id,$quotationVersion]);
+            if (!$offer->fetchColumn()) throw new \DomainException('Exacte goedgekeurde offerteversie ontbreekt.');
+            require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
+            $number=\Brebo\Office\Crm\OfficeOrderNumbers::reserveQuotation($db,$quotationId,$quotationVersion,$id);
+            $db->commit();
+            $_SESSION['quotation_number_notice']='Offertenummer '.$number.' vastgelegd. Verzending is nog niet bevestigd.';
+            $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);
+            exit;
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            error_log('Deal quotation number issue failed ('.get_class($e).')');
+            http_response_code(409);
+            exit('Offertenummer niet vastgelegd. Controleer de goedkeuring, calculatiegrondslag en nummerregistratie.');
+        }
+    }
+    if ($action==='register_external_change') {
+        if (!$operator->canEditCrm || getenv('OFFICE_CRM_DEAL_FORMAL_REVISION_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
+        require_once dirname(__DIR__).'/src/Crm/OfficeExternalChangeRequestWriter.php';
+        try {
+            $db->beginTransaction();
+            $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+            $q->execute([(int)$operator->operatorId]);
+            if (!$q->fetchColumn()) throw new \DomainException('Geen schrijfrecht.');
+            $field=static function(string $key): string {
+                if (!is_string($_POST[$key]??null)) throw new \InvalidArgumentException('Ongeldige invoer.');
+                return $_POST[$key];
+            };
+            $received=str_replace('T',' ',$field('received_at')).':00';
+            (new \Brebo\Office\Crm\OfficeExternalChangeRequestWriter($db))->register($id,(int)$operator->operatorId,$field('requester'),$received,$field('reason'),$field('evidence'),['scope'=>$field('impact_scope'),'cost'=>$field('impact_cost'),'planning'=>$field('impact_planning')]);
+            $db->commit();
+            $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            $_SESSION['external_change_notice']='Wijzigingsverzoek geregistreerd.';
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            http_response_code(422);exit('Registratie niet bevestigd. Ga terug en controleer de invoer.');
+        }
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=wijzigingen',true,303);exit;
+    }
+    $historyEnabled=getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled';
+    $snapshot=static function(string $action) use ($db,$id): array {
+        $columns=match($action) {
+            'save_deal_details'=>'title,description',
+            'save_commercial'=>'expected_value,expected_close_date,next_action,next_action_at',
+            'save_contract_basis'=>'contract_basis',
+            'save_regie_ceiling'=>'regie_ceiling',
+            default=>null
+        };
+        if ($columns!==null) {
+            $q=$db->prepare('SELECT '.$columns.' FROM office_crm_opportunities WHERE id=? FOR UPDATE');
+            $q->execute([$id]);$row=$q->fetch(PDO::FETCH_ASSOC);
+            if (!$row) throw new DomainException('Deal ontbreekt.');
+            return $row;
+        }
+        if ($action==='save_deal_categories') {
+            $q=$db->prepare('SELECT category_code FROM office_crm_deal_categories WHERE opportunity_id=? ORDER BY category_code FOR UPDATE');
+            $q->execute([$id]);return ['categories'=>$q->fetchAll(PDO::FETCH_COLUMN)];
+        }
+        if ($action==='save_deal_team') {
+            $q=$db->prepare('SELECT role_code,person_id FROM office_crm_deal_team WHERE opportunity_id=? ORDER BY role_code FOR UPDATE');
+            $q->execute([$id]);return ['team'=>$q->fetchAll(PDO::FETCH_KEY_PAIR)];
+        }
+        throw new LogicException('Unknown history action.');
+    };
+    $beforeMutation=static function() use ($historyEnabled,$snapshot,$action,$db,$id): array {
+        if (!$historyEnabled) return [];
+        $q=$db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? FOR UPDATE');
+        $q->execute([$id]);if (!$q->fetchColumn()) throw new DomainException('Deal ontbreekt.');
+        return $snapshot($action);
+    };
+    $recordMutation=static function(array $before,int $revision) use ($historyEnabled,$snapshot,$action,$db,$id,$operator): void {
+        if (!$historyEnabled) return;
+        require_once dirname(__DIR__).'/src/Crm/OfficeDealMutationHistory.php';
+        (new \Brebo\Office\Crm\OfficeDealMutationHistory($db))->record($id,(int)$operator->operatorId,$revision+1,$before,$snapshot($action),($_POST['save_source']??'')==='autosave'?'autosave':'manual');
+    };
     if ($action==='save_deal_categories') {
         if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
         $catalog=['montage'=>'Montage','kozijnen'=>'Kozijnen','glas'=>'Glas','inspectie'=>'Inspectie','advies'=>'Advies','onderhoud'=>'Onderhoud','mjop'=>'MJOP','projectmanagement'=>'Projectmanagement'];
@@ -66,6 +223,7 @@ if ($method==='POST') {
         $categories=array_unique($categories);
         try {
             $db->beginTransaction();
+            $before=$beforeMutation();
             $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
             $q=$db->prepare("UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
@@ -73,6 +231,7 @@ if ($method==='POST') {
             $q=$db->prepare('DELETE FROM office_crm_deal_categories WHERE opportunity_id=?');$q->execute([$id]);
             $q=$db->prepare('INSERT INTO office_crm_deal_categories (opportunity_id,category_code,assigned_by) VALUES (?,?,?)');
             foreach ($categories as $category) $q->execute([$id,$category,$operator->operatorId]);
+            $recordMutation($before,(int)$revision);
             $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
         } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();$_SESSION['deal_category_error']=$id;header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;}
@@ -95,6 +254,7 @@ if ($method==='POST') {
         }
         try {
             $db->beginTransaction();
+            $before=$beforeMutation();
             $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
             $q=$db->prepare('SELECT id FROM office_inzet_people WHERE id=? AND active=1 FOR UPDATE');
@@ -104,6 +264,7 @@ if ($method==='POST') {
             $q=$db->prepare('DELETE FROM office_crm_deal_team WHERE opportunity_id=?');$q->execute([$id]);
             $q=$db->prepare('INSERT INTO office_crm_deal_team (opportunity_id,role_code,person_id,assigned_by) VALUES (?,?,?,?)');
             foreach ($team as $role=>$person) if ($person!==null) $q->execute([$id,$role,$person,$operator->operatorId]);
+            $recordMutation($before,(int)$revision);
             $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
         } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();http_response_code(409);exit('Dealorganisatie niet opgeslagen. Ververs de pagina.');}
@@ -129,12 +290,14 @@ if ($method==='POST') {
         if ($valid) {
             try {
                 $db->beginTransaction();
+            $before=$beforeMutation();
                 $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
                 $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
                 $q=$db->prepare("UPDATE office_crm_opportunities SET expected_value=?,expected_close_date=?,next_action=?,next_action_at=?,revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
                 $q->execute([$fields['expected_value']===''?null:str_replace(',','.',$fields['expected_value']),$fields['expected_close_date']?:null,$fields['next_action']===''?null:$fields['next_action'],$fields['next_action_at']===''?null:str_replace('T',' ',$fields['next_action_at']).':00',$id,$revision]);
                 if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
-                $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+                $recordMutation($before,(int)$revision);
+            $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
                 header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
             } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();}
         }
@@ -149,6 +312,7 @@ if ($method==='POST') {
         try {
             if (!$revision || $revision<1 || !in_array($enabled,['0','1'],true) || ($enabled==='1' && (!preg_match('/^[0-9]{1,12}(?:[.][0-9]{1,2})?$/D',$amount) || !preg_match('/[1-9]/',$amount)))) throw new DomainException('Ongeldig plafond.');
             $db->beginTransaction();
+            $before=$beforeMutation();
             $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $q->execute([$operator->operatorId]);if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
             $q=$db->prepare("SELECT contract_basis,regie_ceiling FROM office_crm_opportunities WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost') FOR UPDATE");
@@ -159,6 +323,7 @@ if ($method==='POST') {
             if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
             $q=$db->prepare('INSERT INTO office_crm_deal_ceiling_history (opportunity_id,old_amount,new_amount,changed_by,deal_revision) VALUES (?,?,?,?,?)');
             $q->execute([$id,$current['regie_ceiling'],$enabled==='1'?$amount:null,$operator->operatorId,$revision+1]);
+            $recordMutation($before,(int)$revision);
             $db->commit();$_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
         } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();$_SESSION['deal_ceiling_error']=$id;}
         header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
@@ -170,6 +335,7 @@ if ($method==='POST') {
         if (!is_string($basis)||!in_array($basis,['fixed','time_materials','mixed'],true)||!$revision||$revision<1) {http_response_code(400);exit('Ongeldige soort Deal.');}
         try {
             $db->beginTransaction();
+            $before=$beforeMutation();
             $q=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $q->execute([$operator->operatorId]);
             if (!$q->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
@@ -180,6 +346,7 @@ if ($method==='POST') {
             $q=$db->prepare("UPDATE office_crm_opportunities SET contract_basis=?,revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
             $q->execute([$basis,$id,$revision]);
             if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
+            $recordMutation($before,(int)$revision);
             $db->commit();
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;
@@ -193,12 +360,14 @@ if ($method==='POST') {
         if ($revision===false || $revision<1 || $title==='' || strlen($title)>255 || strlen($description)>60000) { http_response_code(400); exit('Ongeldige dealgegevens.'); }
         try {
             $db->beginTransaction();
+            $before=$beforeMutation();
             $p=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $p->execute([$operator->operatorId]);
             if (!$p->fetchColumn()) throw new DomainException('Geen schrijfrecht.');
             $q=$db->prepare("UPDATE office_crm_opportunities SET title=?,description=?,revision=revision+1 WHERE id=? AND revision=? AND status='open' AND stage NOT IN ('won','lost')");
             $q->execute([$title,$description,$id,$revision]);
             if ($q->rowCount()!==1) throw new DomainException('Deal intussen gewijzigd.');
+            $recordMutation($before,(int)$revision);
             $db->commit();
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303); exit;
@@ -290,13 +459,18 @@ if ($method==='POST') {
         } catch (Throwable $e) {http_response_code(409);exit('Gebouwkoppelingen niet opgeslagen. Ververs de pagina.');}
     }
     if ($action==='create_direct_project') {
-        if (!$directEnabled || $item['stage']!=='won' || !in_array($item['status'],['closed','won'],true)) {
+        if (!$directEnabled || !$operator->canEditCrm || $item['stage']!=='won' || !in_array($item['status'],['closed','won'],true)) {
             http_response_code(403); exit('Directe projectoverdracht niet beschikbaar.');
         }
         try {
             require_once dirname(__DIR__).'/src/Crm/OfficeCrmDirectProjectAcceptance.php';
+            $documentId=filter_var($_POST['evidence_document_id']??null,FILTER_VALIDATE_INT);
+            $price=$_POST['contract_price']??null;
+            if (!$documentId || $documentId<1 || !is_string($price)) {
+                http_response_code(422); exit('Vul het bewijsdocument en de overeengekomen opdrachtwaarde in.');
+            }
             $projectId=(new \Brebo\Office\Crm\OfficeCrmDirectProjectAcceptance($db))
-                ->transferForOperator((int)$operator->operatorId,$id);
+                ->transferForOperator((int)$operator->operatorId,$id,$documentId,trim($price));
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: '.\Brebo\Office\Intake\OfficeMount::route('projecten/detail',['id'=>$projectId]),true,303);
             exit;
@@ -312,7 +486,7 @@ if ($method==='POST') {
     $to=is_string($_POST['stage']??null)?$_POST['stage']:'';
     if (!in_array($to,$next,true)) { http_response_code(400); exit('Ongeldige faseovergang.'); }
     try {
-        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)$item['stage'],$to,(int)$operator->operatorId);
+        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)$item['stage'],$to,(int)$operator->operatorId,$to==='lost'?['primary'=>$_POST['loss_primary']??null,'reasons'=>array_merge(is_string($_POST['loss_primary']??null)?[$_POST['loss_primary']]:[],is_string($_POST['loss_secondary']??null)&&$_POST['loss_secondary']!==''?[$_POST['loss_secondary']]:[]),'explanation'=>$_POST['loss_explanation']??'']:null);
         if (!$ok) { http_response_code(409); exit('De deal is intussen gewijzigd. Vernieuw de pagina.'); }
         $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
         header('Location: /office-test/crm/verkoopkansen?updated='.$id,true,303); exit;
@@ -321,16 +495,68 @@ if ($method==='POST') {
 }
 header('Content-Type: text/html; charset=utf-8');
 $tabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','calculaties'=>'Calculaties','offertes'=>'Offertes','communicatie'=>'Communicatie','historie'=>'Historie'];
+if (getenv('OFFICE_CRM_DEAL_FORMAL_REVISION_SCHEMA_VERIFIED')==='enabled') $tabs['wijzigingen']='Wijzigingsverzoeken';
 $tab=is_string($_GET['tab']??null)&&isset($tabs[$_GET['tab']])?$_GET['tab']:'overzicht';
 if ($method==='POST' && in_array($action??'', ['create_building','replace_buildings'],true)) $tab='gebouwen';
 $dealUrl='/office-test/crm/verkoopkansen/fase?id='.$id;
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deal · BREBO Office</title><style>body{font:15px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:1440px;margin:auto;padding:24px}section,.deal-head,.panel{background:white;border:1px solid #dbe1e8;border-radius:12px;padding:24px;margin-bottom:16px}h1{margin:8px 0}h2{font-size:19px}label{display:block;margin:14px 0}select,input:not([type=hidden]),textarea{padding:10px;width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:6px}button{padding:10px 16px;background:#175a91;color:white;border:0;border-radius:6px}a{color:#175a91}.phases,.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.phases span,.tabs a{padding:10px 14px;border-radius:6px;background:#edf2f7;text-decoration:none}.phases .active,.tabs .active{background:#175a91;color:white}.workspace-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px}.metrics{display:flex;gap:24px;flex-wrap:wrap}.metrics div{min-width:130px}.metrics small{display:block;color:#526478}.metrics strong{font-size:20px}@media(max-width:760px){.workspace-grid{grid-template-columns:1fr}main{padding:12px}}.phases{flex-wrap:nowrap;gap:0;overflow-x:auto;padding:4px 0 8px}.phases span{flex:1 0 auto;min-width:90px;text-align:center;padding:14px 22px 14px 28px;margin-left:-12px;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%,14px 50%);border-radius:0;color:#fff;opacity:.65;font-weight:600}.phases span:first-child{margin-left:0;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%);padding-left:16px}.phases span.active{opacity:1;box-shadow:inset 0 -5px 0 rgba(0,0,0,.35);font-weight:800}.phases .phase-prospect{background:#475569}.phases .phase-opportunity{background:#1d4ed8}.phases .phase-proposal{background:#0e7490}.phases .phase-negotiation{background:#6d28d9}.phases .phase-onhold{background:#a16207}.phases .phase-won{background:#15803d}.phases .phase-lost{background:#b91c1c}.deal-head{border-color:#dbe1e8;border-radius:8px}.workspace-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}.workspace-grid .panel{margin:0;padding:20px;border:1px solid #dbe1e8;border-radius:8px;box-shadow:none;min-width:0}.panel h2{font-size:16px;font-weight:650;margin:0 0 16px;padding-bottom:12px;border-bottom:1px solid #e8ecf0}.panel label{font-size:13px;font-weight:600;color:#475569}.panel input,.panel textarea,.panel select{margin-top:6px;font:inherit;font-weight:400;color:#19293a;background:#fff}.panel button{cursor:pointer}.panel button:focus-visible,.panel a:focus-visible{outline:2px solid #175a91;outline-offset:3px}main>section.workspace-body{background:transparent;border:0;padding:0}.workspace-body>.panel{margin-top:20px;border-radius:8px}.workspace-body>.panel h2{margin-top:0}@media(max-width:760px){.workspace-grid{grid-template-columns:1fr}}.contact-row{border-top:1px solid #e8ecf0;padding:12px 0}.contact-row p{margin:4px 0;color:#526478;overflow-wrap:anywhere}.panel h3{font-size:16px;margin:0 0 8px}.commercial-fields{display:grid;grid-template-columns:1fr;gap:5px;margin:0}.commercial-fields dt{font-size:13px;color:#526478}.commercial-fields dd{margin:0 0 12px;font-weight:600;overflow-wrap:anywhere}</style></head><body><main><header class="deal-head"><a href="/office-test/crm/verkoopkansen">← Deals</a><h1>'.$h($item['title']).'</h1><p>Deal #'.$id.' · Revisie '.(int)$item['revision'].'</p><div class="phases" aria-label="Dealfasen">';
 foreach (['prospect','opportunity','proposal','negotiation','onhold','won','lost'] as $phase) echo '<span class="phase-'.$h($phase).($item['stage']===$phase?' active':'').'"'.($item['stage']===$phase?' aria-current="step"':'').'>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($phase)).'</span>';
-echo '</div><div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Revisie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
+echo '</div><div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Dataversie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
 foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.($tab===$key?' class="active" aria-current="page"':'').'>'.$h($label).'</a>';
 echo '</nav></header><section class="workspace-body">';
 if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
+if ($tab==='wijzigingen') {
+    echo '<h2>Externe wijzigingsverzoeken</h2>';
+    if (isset($_SESSION['external_change_notice'])) {echo '<p role="status">'.$h($_SESSION['external_change_notice']).'</p>';unset($_SESSION['external_change_notice']);}
+    if ($operator->canEditCrm) {
+        echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Externe aanvrager<input name="requester" required maxlength="255"></label><label>Ontvangen op<input type="datetime-local" name="received_at" required></label><label>Aanleiding<textarea name="reason" required maxlength="15000"></textarea></label><label>Bewijsreferentie<input name="evidence" required maxlength="512"></label>';
+        foreach (['scope'=>'Scope','cost'=>'Kosten','planning'=>'Planning'] as $key=>$label) echo '<label>Gevolgen voor '.$h($label).'<textarea name="impact_'.$key.'" required maxlength="4000"></textarea></label>';
+        echo '<button name="action" value="register_external_change">Wijzigingsverzoek registreren</button></form>';
+    }
+    $q=$db->prepare('SELECT id,external_requester,received_at,reason,status FROM office_crm_deal_change_requests WHERE opportunity_id=? ORDER BY id DESC LIMIT 100');
+    $q->execute([$id]);
+    foreach ($q->fetchAll(\PDO::FETCH_ASSOC) as $request) echo '<article class="panel"><h3>Verzoek #'.(int)$request['id'].'</h3><p>'.$h($request['external_requester']).' · '.$h($request['received_at']).' · '.$h($request['status']).'</p><p>'.$h($request['reason']).'</p></article>';
+}
 if ($tab==='historie') {
+    if (getenv('OFFICE_CRM_DEAL_EVALUATION_SCHEMA_VERIFIED')==='enabled') {
+        echo '<div class="panel"><h2>Dealevaluatie</h2>';
+        try {
+            $evaluationQuery=$db->prepare('SELECT outcome,primary_reason,reasons_json,explanation,recorded_by,recorded_at FROM office_crm_deal_evaluations WHERE opportunity_id=? ORDER BY id DESC LIMIT 100');
+            $evaluationQuery->execute([$id]);
+            $evaluationRows=$evaluationQuery->fetchAll(PDO::FETCH_ASSOC);
+            $evaluationLabels=['price'=>'Prijs','technical'=>'Technisch','internal'=>'Interne fout','planning'=>'Planning of capaciteit','commercial'=>'Commercieel','competition'=>'Concurrentie','contract'=>'Contractvoorwaarden','customer_cancelled'=>'Project geannuleerd','own_decision'=>'Eigen beslissing','unknown'=>'Onbekend','direct_award'=>'Direct gegund','internal_error'=>'Interne fout','scope'=>'Scopewijziging','other_conditions'=>'Overige voorwaarden'];
+            if (!$evaluationRows) echo '<p>Nog geen evaluatie geregistreerd.</p>';
+            foreach ($evaluationRows as $evaluationRow) {
+                $reasonCodes=json_decode($evaluationRow['reasons_json'],true,512,JSON_THROW_ON_ERROR);
+                echo '<div class="contact-row"><strong>'.$h($evaluationRow['outcome']==='lost'?'Verloren':'Gegund').'</strong><p>Hoofdreden: '.$h($evaluationLabels[$evaluationRow['primary_reason']]??$evaluationRow['primary_reason']).'</p>';
+                foreach ($reasonCodes as $reasonCode) if ($reasonCode!==$evaluationRow['primary_reason']) echo '<p>Aanvullende reden: '.$h($evaluationLabels[$reasonCode]??$reasonCode).'</p>';
+                if ($evaluationRow['explanation']!=='') echo '<p>'.$h($evaluationRow['explanation']).'</p>';
+                echo '<p>'.$h($evaluationRow['recorded_at']).' · Account #'.(int)$evaluationRow['recorded_by'].'</p></div>';
+            }
+        } catch (Throwable $e) { echo '<p role="alert">Evaluatiegegevens niet beschikbaar.</p>'; }
+        echo '</div>';
+    }
+
+    echo '<div class="panel"><h2>Wijzigingshistorie</h2>';
+    if (getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled') {
+        try {
+            $q=$db->prepare('SELECT actor_id,data_version,field_code,old_value,new_value,source,changed_at FROM office_crm_deal_mutation_history WHERE opportunity_id=? ORDER BY id DESC LIMIT 100');
+            $q->execute([$id]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            $labels=['title'=>'Dealnaam','description'=>'Omschrijving','expected_value'=>'Verwachte verkoopwaarde','expected_close_date'=>'Verwachte opdrachtdatum','next_action'=>'Volgende actie','next_action_at'=>'Actiedatum','contract_basis'=>'Soort Deal','regie_ceiling'=>'Regieplafond','categories'=>'Categorieën','team'=>'Dealorganisatie'];
+            $format=static function(string $json):string {
+                $value=json_decode($json,true,512,JSON_THROW_ON_ERROR);
+                if ($value===null || $value==='') return '—';
+                return is_array($value)?json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):(string)$value;
+            };
+            if (!$rows) echo '<p>Nog geen geregistreerde mutaties.</p>';
+            foreach ($rows as $row) {
+                echo '<div style="border-bottom:1px solid #dbe1e8;padding:12px 0;overflow-wrap:anywhere"><strong>'.$h($labels[$row['field_code']]??$row['field_code']).'</strong><p><del>'.$h($format($row['old_value'])).'</del> → '.$h($format($row['new_value'])).'</p><small>'.$h($row['changed_at']).' · Account #'.(int)$row['actor_id'].' · Dataversie '.(int)$row['data_version'].' · '.$h($row['source']).'</small></div>';
+            }
+            if (count($rows)===100) echo '<p>Laatste 100 mutaties weergegeven.</p>';
+        } catch (Throwable $e) {echo '<p>Wijzigingshistorie tijdelijk niet beschikbaar.</p>';}
+    } else echo '<p>Wijzigingshistorie nog niet geactiveerd.</p>';
+    echo '</div>';
+
     if (getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled') {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmStageHistoryView.php';
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmFunnel.php';
@@ -339,7 +565,7 @@ if ($tab==='historie') {
     }
 }
 if ($tab==='overzicht') {
-echo '<div class="workspace-grid"><div class="panel"><h2>Dealgegevens</h2><p>Revisie: '.(int)$item['revision'].'</p>';
+echo '<div class="workspace-grid"><div class="panel"><h2>Dealgegevens</h2><p>Technische dataversie: '.(int)$item['revision'].'</p>';
 if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Dealnaam<input name="title" required maxlength="255" value="'.$h($item['title']).'"></label><label>Omschrijving en scope<textarea name="description" rows="6">'.$h($item['description']??'').'</textarea></label><button name="action" value="save_deal_details">Dealgegevens opslaan</button></form>';
 } else {
@@ -514,10 +740,10 @@ if ($tab==='overzicht' && $item['stage']==='won') {
                 $permission->execute([$operator->operatorId]);
                 if ((int)($counts['calc_count']??-1)>0 || (int)($counts['direct_count']??-1)>0) {
                     echo '<p role="status">Er bestaat een overdrachtsregistratie die niet als geldig project kan worden geopend. Laat deze eerst controleren; er wordt geen tweede project aangemaakt.</p>';
-                } elseif ($permission->fetchColumn()===false) {
+                } elseif (!$operator->canEditCrm || $permission->fetchColumn()===false) {
                     echo '<p role="status">Projectaanmaak niet toegestaan voor het huidige Office-account. De beheerder moet de bevoegdheid Projecten: aanmaken controleren.</p>';
                 } else {
-                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="create_direct_project"><button type="submit">Maak project voor directe opdracht</button></form>';
+                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="create_direct_project"><label>Documentnummer van de opdrachtmail of ondertekende opdracht uit het relatiedossier<input required type="number" min="1" name="evidence_document_id"></label><label>Overeengekomen opdrachtwaarde in euro exclusief btw<input required inputmode="decimal" name="contract_price"></label><button type="submit">Maak project voor directe opdracht</button></form>';
                 }
             }
         }
@@ -532,10 +758,249 @@ if ($next===[]) echo '<p>Geen volgende fase beschikbaar.</p>';
 else {
     echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Volgende fase<select name="stage">';
     foreach ($next as $stage) echo '<option value="'.$h($stage).'">'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($stage)).'</option>';
-    echo '</select></label><button type="submit">Fase bevestigen</button></form>';
+    echo '</select></label>';
+    if (in_array('lost',$next,true) && getenv('OFFICE_CRM_DEAL_EVALUATION_SCHEMA_VERIFIED')==='enabled') {
+        $lossLabels=['price'=>'Prijs','technical'=>'Technisch','internal'=>'Interne fout','planning'=>'Planning of capaciteit','commercial'=>'Commercieel','competition'=>'Concurrentie','contract'=>'Contractvoorwaarden','customer_cancelled'=>'Project geannuleerd','own_decision'=>'Eigen beslissing','unknown'=>'Onbekend'];
+        echo '<fieldset data-loss-fields><legend>Reden niet-gunning (alleen bij Verloren)</legend><label>Hoofdreden<select name="loss_primary"><option value="">Selecteer hoofdreden</option>';
+        foreach ($lossLabels as $code=>$label) echo '<option value="'.$h($code).'">'.$h($label).'</option>';
+        echo '</select></label><label>Aanvullende reden (optioneel)<select name="loss_secondary"><option value="">Geen aanvullende reden</option>';
+        foreach ($lossLabels as $code=>$label) if ($code!=='unknown') echo '<option value="'.$h($code).'">'.$h($label).'</option>';
+        echo '</select></label><label>Toelichting (optioneel)<textarea name="loss_explanation" maxlength="15000"></textarea></label></fieldset>';
+    }
+    echo '<button type="submit">Fase bevestigen</button></form>';
 }
 }
 if ($tab==='overzicht') echo '</div>';
-if (in_array($tab,['offertes','communicatie'],true)) echo '<p>Dit onderdeel is nog niet aangesloten op de Dealwerkruimte.</p>';
+if ($tab==='offertes') {
+    // Read-only, revision-specific source selection. A draft is not an issued quotation.
+    if ($operator->canEditCrm && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled') {
+        echo '<div class="panel"><h2>Calculaties als offertebron</h2>';
+        try {
+            $sourceQuery=$db->prepare('SELECT d.id AS draft_id,c.id AS native_calculation_id,v.id AS native_version_id,v.version_no,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL ORDER BY d.id DESC,v.version_no DESC LIMIT 100');
+            $sourceQuery->execute([$id]);
+            $sources=$sourceQuery->fetchAll(PDO::FETCH_ASSOC);
+            if ($sources===[]) echo '<p>Geen opgeslagen calculatieversies beschikbaar.</p>';
+            else {
+                echo '<table><thead><tr><th>Calculatieconcept</th><th>Revisie</th><th>Directe kostprijs excl. btw</th><th>Werkbank</th></tr></thead><tbody>';
+                foreach ($sources as $source) {
+                    $draftId=(int)$source['draft_id'];
+                    $versionNo=(int)$source['version_no'];
+                    $amount=number_format((float)$source['direct_cost'],2,',','.');
+                    echo '<tr><td>#'.$draftId.'</td><td>'.str_pad((string)$versionNo,2,'0',STR_PAD_LEFT).'</td><td>€ '.$h($amount).'</td><td><a href="/office-test/calculatie?draft_id='.$draftId.'">Open calculatie</a> · <a href="/office-test/crm/verkoopkansen/fase?id='.(int)$id.'&amp;tab=offertes&amp;source_draft='.$draftId.'&amp;source_version='.$versionNo.'">Controleer offertebron</a></td></tr>';
+                }
+                echo '</tbody></table>';
+            }
+            $selectedDraft=filter_var($_GET['source_draft']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $selectedVersion=filter_var($_GET['source_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if (is_int($selectedDraft) && is_int($selectedVersion)) {
+                $detailQuery=$db->prepare('SELECT c.id AS calculation_id,v.id AS version_id,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL LIMIT 1');
+                $detailQuery->execute([$selectedVersion,$selectedDraft,$id]);
+                $selected=$detailQuery->fetch(PDO::FETCH_ASSOC);
+                if (!$selected) echo '<p role="alert">De geselecteerde calculatierevisie behoort niet tot deze Deal.</p>';
+                else {
+                    $linesQuery=$db->prepare('SELECT description,quantity,labour_unit_cost,material_unit_cost,equipment_unit_cost,subcontracting_unit_cost,other_unit_cost FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
+                    $linesQuery->execute([(int)$selected['version_id']]);
+                    $selectedLines=$linesQuery->fetchAll(PDO::FETCH_ASSOC);
+                    $sum='0.0000';
+                    echo '<h3>Broncontrole · concept #'.$selectedDraft.' · revisie '.$selectedVersion.'</h3><table><thead><tr><th>Omschrijving</th><th>Hoeveelheid</th><th>Kostprijs excl. btw</th></tr></thead><tbody>';
+                    foreach ($selectedLines as $line) {
+                        $unitCost='0.0000';
+                        foreach (['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $field) $unitCost=bcadd($unitCost,(string)$line[$field],4);
+                        $lineCost=bcmul((string)$line['quantity'],$unitCost,8);
+                        $sum=bcadd($sum,$lineCost,8);
+                        echo '<tr><td>'.$h($line['description']).'</td><td>'.$h($line['quantity']).'</td><td>€ '.$h(number_format((float)$lineCost,2,',','.')).'</td></tr>';
+                    }
+                    echo '</tbody></table>';
+                    $match=bccomp($sum,(string)$selected['direct_cost'],4)===0;
+                    echo '<p>'.($match && $selectedLines!==[]?'Kostprijscontrole geslaagd.':'Kostprijscontrole niet geslaagd; offerteoverdracht geblokkeerd.').'</p>';
+                }
+            }
+            if ($operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled'
+                && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
+                echo '<p>Maak een offerteconcept vanuit een specifieke revisie. Dit geeft nog geen O-nummer uit.</p>';
+                foreach ($sources as $source) {
+                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="create_quotation_draft"><input type="hidden" name="source_draft" value="'.(int)$source['draft_id'].'"><input type="hidden" name="source_version" value="'.(int)$source['version_no'].'"><button type="submit">Offerteconcept maken · calculatie #'.(int)$source['draft_id'].' revisie '.(int)$source['version_no'].'</button></form>';
+                }
+            }
+            echo '<p>Deze bedragen zijn kostprijzen, geen verkoopprijzen. Een offerteconcept en O-nummer ontstaan pas na afzonderlijke vastlegging en goedkeuring.</p>';
+        } catch (Throwable $e) {
+            echo '<p>Calculatiebronnen tijdelijk niet beschikbaar.</p>';
+        }
+        echo '</div>';
+    }
+    echo '<div class="panel"><h2>Offerteversies en uitgiftenummers</h2>';
+    if (isset($_SESSION['quotation_number_notice'])) {
+        echo '<p role="status">'.$h($_SESSION['quotation_number_notice']).'</p>';
+        unset($_SESSION['quotation_number_notice']);
+    }
+    $numbersReady=\Brebo\Office\Intake\OfficeMount::isTest()
+        && getenv('OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED')==='enabled'
+        && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled';
+    if (!$numbersReady) {
+        echo '<p>De offerte-uitgifteregistratie is nog niet geactiveerd op Office-test.</p>';
+    } else {
+        try {
+            if (getenv('OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED')==='enabled') {
+                require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
+                $searchNumber=is_string($_GET['offer_number']??null)?trim($_GET['offer_number']):'';
+                echo '<form method="get"><input type="hidden" name="id" value="'.(int)$id.'"><input type="hidden" name="tab" value="offertes">';
+                echo '<label>Historisch offertenummer <input name="offer_number" maxlength="30" placeholder="O-000123-02" value="'.$h($searchNumber).'"></label><button type="submit">Zoeken</button></form>';
+                if ($searchNumber!=='') {
+                    $match=\Brebo\Office\Crm\OfficeOrderNumbers::findQuotation($db,$searchNumber,(int)$id);
+                    if ($match===null) echo '<p>Geen overeenkomst binnen deze Deal.</p>';
+                    else {
+                        echo '<p><strong>'.$h($match['quotation_number']).'</strong> · offerteversie '.(int)$match['quotation_version'].' · calculatie '.$h($match['calculation_number']).'</p>';
+                        echo '<p>'.($match['office_project_id']===null?'Geen projectoverdracht geregistreerd.':'Overgedragen naar project #'.(int)$match['office_project_id']).'</p>';
+                    }
+                }
+            }
+            // Contract price comes from actual accepted evidence, not from the Deal forecast or latest draft.
+            $acceptedPrice=$db->prepare("SELECT a.quotation_id,a.contract_amount_ex_vat_cents,a.accepted_at,a.evidence_reference
+                FROM office_commercial_acceptances a
+                WHERE a.opportunity_id=? AND a.acceptance_kind='quotation'
+                ORDER BY a.accepted_at DESC LIMIT 1");
+            $acceptedPrice->execute([$id]);
+            $contract=$acceptedPrice->fetch(PDO::FETCH_ASSOC);
+            if ($contract) {
+                $contractCents=(string)$contract['contract_amount_ex_vat_cents'];
+                if (preg_match('/^(?:0|[1-9][0-9]{0,13})$/D',$contractCents)) {
+                    echo '<div class="contact-row"><strong>Vastgestelde contractprijs excl. btw: € '.$h(number_format(((float)$contractCents)/100,2,',','.')).'</strong>';
+                    echo '<p>Geaccepteerde offerte #'.(int)$contract['quotation_id'].' · acceptatie '. $h((string)$contract['accepted_at']).'</p>';
+                    echo '<p>Projectwaarde na meer- en minderwerk: nog niet gekoppeld.</p></div>';
+                }
+            } else {
+                echo '<p>Contractprijs nog niet vastgesteld: geen geregistreerde offerteacceptatie.</p>';
+            }
+            $offers=$db->prepare("SELECT q.id AS quotation_id,q.title,q.version AS current_version,q.status,
+                    q.approved_by,q.approved_at,v.version AS quotation_version,v.snapshot_json,v.snapshot_sha256,
+                    n.series_id,n.offer_revision
+                FROM office_quotations q
+                JOIN office_quotation_versions v ON v.quotation_id=q.id
+                LEFT JOIN office_order_quotation_numbers n ON n.quotation_id=q.id AND n.quotation_version=v.version
+                WHERE q.opportunity_id=?
+                ORDER BY q.id DESC,v.version DESC LIMIT 100");
+            $offers->execute([$id]);
+            $rows=$offers->fetchAll(PDO::FETCH_ASSOC);
+            if (!$rows) echo '<p>Voor deze Deal zijn nog geen offerteversies aangetroffen.</p>';
+            foreach ($rows as $offer) {
+                $issued=$offer['series_id']!==null;
+                $version=(int)$offer['quotation_version'];
+                $isApproved=$offer['status']==='approved'
+                    && $version===(int)$offer['current_version']
+                    && $offer['approved_by']!==null && $offer['approved_at']!==null;
+                echo '<div class="contact-row"><strong>'.$h($offer['title']).' · versie '.$version.'</strong>';
+                echo '<p>Status: '.$h($offer['status']).'</p>';
+
+                // Read-only commercial price register: never infer a contract from a draft or an unverified snapshot.
+                $snapshotRaw=(string)$offer['snapshot_json'];
+                $snapshotValid=hash_equals((string)$offer['snapshot_sha256'],hash('sha256',$snapshotRaw));
+                $priceSnapshot=$snapshotValid?json_decode($snapshotRaw,true):null;
+                $priceCents=is_array($priceSnapshot)?($priceSnapshot['amount_ex_vat_cents']??null):null;
+                $validCents=(is_int($priceCents)||is_string($priceCents))
+                    && preg_match('/^(?:0|[1-9][0-9]{0,13})$/D',(string)$priceCents);
+                if ($validCents) {
+                    $cents=(string)$priceCents;
+                    $formatted=number_format(((float)$cents)/100,2,',','.');
+                    echo '<p>Verkoopprijs excl. btw: € '.$h($formatted).' · offerteversie '.$version.'</p>';
+                } else {
+                    echo '<p>Verkoopprijs: '.($snapshotValid?'nog niet vastgesteld':'broncontrole mislukt').'</p>';
+                }
+                echo '<p>Prijsregister: '.($issued?'O-nummer geregistreerd':'niet uitgegeven').' · '.($isApproved?'goedgekeurde versie':'geen actuele goedkeuring').'</p>';
+
+                if ($offer['status']==='draft' && $version===(int)$offer['current_version']
+                    && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled') {
+                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="set_quotation_sale_price"><input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required placeholder="25000.00"></label><button type="submit">Verkoopprijs vastleggen als nieuwe offerteversie</button></form>';
+                }
+
+                if ($issued) {
+                    require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
+                    echo '<p>Vastgelegd nummer: <strong>'.$h(\Brebo\Office\Crm\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision'])).'</strong></p>';
+                    $number=\Brebo\Office\Crm\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision']);
+                    $mailLink='/office-test/email?quotation_number='.rawurlencode($number);
+                    // Prefer the explicitly selected Deal contact; never silently send to another relation.
+                    try {
+                        $recipientQuery=$db->prepare("SELECT c.email FROM office_crm_relation_contacts rc
+                            JOIN office_crm_contact_people c ON c.id=rc.contact_id
+                            WHERE rc.relation_id=? AND c.id=? AND c.status='active' LIMIT 1");
+                        $recipientQuery->execute([(int)$item['relation_id'],(int)$item['contact_id']]);
+                        $recipient=$recipientQuery->fetchColumn();
+                        if (is_string($recipient) && filter_var($recipient,FILTER_VALIDATE_EMAIL)) {
+                            $mailLink.='&recipient='.rawurlencode($recipient);
+                        }
+                    } catch (\Throwable $recipientError) {
+                        // The composer still opens without a recipient.
+                    }
+                    echo '<p><a href="'.$h($mailLink).'#mail-compose">Offerte voorbereiden in Office-mail</a></p>';
+                    // Read-only chain status. Missing review-only tables must not break Deal access.
+                    try {
+                        $documentCheck=$db->prepare('SELECT document_sha256 FROM office_issued_quotation_documents WHERE quotation_id=? AND quotation_version=?');
+                        $documentCheck->execute([(int)$offer['quotation_id'],$version]);
+                        $documentHash=$documentCheck->fetchColumn();
+                        if (!is_string($documentHash) || !preg_match('/^[a-f0-9]{64}$/D',$documentHash)) {
+                            echo '<p>Document: nog geen definitieve PDF geregistreerd.</p>';
+                        } else {
+                            echo '<p>Document: definitieve PDF geregistreerd.</p>';
+                            $deliveryCheck=$db->prepare('SELECT document_sha256,recipient,transport_reference,confirmed_at FROM office_issued_quotation_deliveries WHERE quotation_id=? AND quotation_version=?');
+                            $deliveryCheck->execute([(int)$offer['quotation_id'],$version]);
+                            $delivery=$deliveryCheck->fetch(PDO::FETCH_ASSOC);
+                            if (!$delivery) echo '<p>Verzending: nog geen bevestigd verzendbewijs.</p>';
+                            elseif (!hash_equals($documentHash,(string)$delivery['document_sha256']))
+                                echo '<p>Verzending: documentcontrole mislukt; overdracht blokkeren.</p>';
+                            else {
+                                echo '<p>Verzending: bevestigd voor de geregistreerde PDF.</p>';
+                                echo '<p>Ontvanger: '.$h($delivery['recipient']).'</p>';
+                                echo '<p>Verzendbewijs: '.$h($delivery['transport_reference']).'</p>';
+                                echo '<p>Bevestigd op: '.$h($delivery['confirmed_at']).'</p>';
+                            }
+                        }
+                    } catch (\Throwable $chainError) {
+                        echo '<p>Uitgiftecontrole nog niet beschikbaar; controleer de installatie van het offerte-register.</p>';
+                    }
+
+                    // Acceptance is only actionable after the exact issued PDF has confirmed delivery.
+                    $deliveryReady=false;
+                    try {
+                        $ready=$db->prepare('SELECT 1 FROM office_issued_quotation_documents d
+                            JOIN office_issued_quotation_deliveries l
+                              ON l.quotation_id=d.quotation_id AND l.quotation_version=d.quotation_version
+                              AND l.document_sha256=d.document_sha256
+                            WHERE d.quotation_id=? AND d.quotation_version=? LIMIT 1');
+                        $ready->execute([(int)$offer['quotation_id'],$version]);
+                        $deliveryReady=$ready->fetchColumn()!==false;
+                    } catch (\Throwable $readinessError) {
+                        $deliveryReady=false;
+                    }
+                    if ($operator->canEditCrm && $item['stage']==='won' && $version===(int)$offer['current_version']
+                        && in_array($offer['status'],['approved','sent'],true) && $deliveryReady) {
+                        echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
+                        echo '<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'"><input type="hidden" name="quotation_version" value="'.$version.'">';
+                        echo '<input type="hidden" name="deal_revision" value="'.(int)$item['revision'].'">';
+                        echo '<p>Controleer de Deal-wijzigingen voor deze calculatie voordat je het akkoord verwerkt.</p>';
+                        echo '<button name="action" value="review_issued_quotation_revision" formnovalidate>Deal-wijzigingen gecontroleerd</button>';
+                        echo '<label>Documentnummer klantakkoord voor deze offerteversie<input name="evidence_document_id" type="number" min="1" required></label>';
+                        echo '<button name="action" value="accept_issued_quotation">Akkoord vastleggen en project aanmaken</button></form>';
+                    }
+                } elseif ($isApproved && $operator->canEditCrm && $item['status']==='open'
+                    && in_array($item['stage'],['proposal','negotiation'],true)) {
+                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
+                    echo '<input type="hidden" name="action" value="issue_quotation_number">';
+                    echo '<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'">';
+                    echo '<input type="hidden" name="quotation_version" value="'.$version.'">';
+                    echo '<button type="submit">O-nummer vastleggen voor goedgekeurde versie</button></form>';
+                } else {
+                    echo '<p>Geen O-nummer uitgegeven. Uitgifte vereist een actuele, goedgekeurde versie.</p>';
+                }
+                echo '</div>';
+            }
+            echo '<p>Het vastleggen van een nummer is geen bewijs van verzending of acceptatie.</p>';
+        } catch (\Throwable $e) {
+            error_log('Deal quotation list unavailable ('.get_class($e).')');
+            echo '<p>Offerteversies tijdelijk niet beschikbaar. Controleer de schemas en featureflags.</p>';
+        }
+    }
+    echo '</div>';
+}
+if ($tab==='communicatie') echo '<p>Dit onderdeel is nog niet aangesloten op de Dealwerkruimte.</p>';
 if ($tab==='gebouwen' && !$buildingReady) echo '<p>Gebouwbeheer is niet beschikbaar voor deze Deal.</p>';
+if (getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_CRM_DEAL_AUTOSAVE_ENABLED')==='enabled') echo '<span hidden data-office-autosave="enabled"></span>';
 echo '</section></main><script src="/office-test/crm/verkoopkansen/deal.js" defer></script></body></html>';

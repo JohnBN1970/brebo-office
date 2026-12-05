@@ -14,7 +14,7 @@ use RuntimeException;
 final class OfficeMailPostfixTransportAdapter {
   public function __construct(private readonly SmtpTransportInterface $transport) {}
 
-  /** @param array{from:string,to:string,subject:string,text:string} $message */
+  /** @param array<string,mixed> $message */
   public function send(array $message): string {
     if (!OfficeMailOutgoingPolicy::enabled()) {
       throw new RuntimeException('Office uitgaande e-mail is uitgeschakeld.');
@@ -35,12 +35,24 @@ final class OfficeMailPostfixTransportAdapter {
         preg_match('/[\r\n\x00-\x1F\x7F]/', $message['from'])) {
       throw new RuntimeException('Ongeldig afzendadres.');
     }
-    $reference = $this->transport->send([
+    $payload = [
       'from'=>$message['from'],
       'to'=>$draft['recipient'],
       'subject'=>$draft['subject'],
       'text'=>$draft['body'],
-    ]);
+    ];
+    if (array_key_exists('quotation_pdf',$message)) {
+      $pdf=$message['quotation_pdf'];
+      if (!is_array($pdf) || !isset($pdf['bytes'],$pdf['filename'],$pdf['sha256'])
+          || !is_string($pdf['bytes']) || !is_string($pdf['filename'])
+          || !is_string($pdf['sha256'])
+          || !preg_match('/^[a-f0-9]{64}$/D',$pdf['sha256'])
+          || !hash_equals(hash('sha256',$pdf['bytes']),$pdf['sha256'])) {
+        throw new RuntimeException('Quotation PDF integrity verification failed');
+      }
+      $payload['quotation_pdf']=$pdf;
+    }
+    $reference = $this->transport->send($payload);
     if ($reference === '') throw new RuntimeException('Transportbevestiging ontbreekt.');
     return $reference;
   }

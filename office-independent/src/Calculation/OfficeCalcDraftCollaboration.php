@@ -38,7 +38,7 @@ final class OfficeCalcDraftCollaboration
     /** Caller owns the draft identity row lock and transaction. Audit failure must roll back the edit. */
     public function record(int $draft,int $actor,string $kind,string $reason,array $before,array $after):void
     {
-        if(!$this->db->inTransaction()||!in_array($kind,['line_saved','collaborator_granted','collaborator_removed','revision_saved'],true)||$actor<1)throw new DomainException('Ongeldige wijzigingsregistratie.');
+        if(!$this->db->inTransaction()||!in_array($kind,['line_created','line_deleted','line_saved','collaborator_granted','collaborator_removed','revision_saved'],true)||$actor<1)throw new DomainException('Ongeldige wijzigingsregistratie.');
         $reason=trim($reason);if($reason===''||mb_strlen($reason)>1000)throw new DomainException('Geef een wijzigingsreden van maximaal 1000 tekens.');
         $old=json_encode($before,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$new=json_encode($after,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         if(strlen($old)>8000000||strlen($new)>8000000)throw new DomainException('Revisie is te groot voor deze werkbank.');

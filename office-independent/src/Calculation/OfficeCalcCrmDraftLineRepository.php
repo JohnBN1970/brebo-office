@@ -70,7 +70,7 @@ final class OfficeCalcCrmDraftLineRepository
         if($exactUnitCost!==null&&!preg_match('/^[0-9]{1,8}(?:\\.[0-9]{1,4})?$/D',$exactUnitCost))throw new DomainException('Ongeldige eenheidsprijs.');
         if($unit!==null&&(trim($unit)===''||mb_strlen($unit)>32))throw new DomainException('Ongeldige eenheid.');
         if($costComponents!==null){
-            if(getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED')!=='enabled'||$exactUnitCost===null||$labor!==null||$priceSource!==null||$quantityAdjustment!==null)throw new DomainException('Gecombineerde kosten zijn voor deze regel niet beschikbaar.');
+            if(getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED')!=='enabled'||$exactUnitCost===null||$priceSource!==null)throw new DomainException('Gecombineerde kosten zijn voor deze regel niet beschikbaar.');
             if(array_keys($costComponents)!==array_keys(self::COST_COLUMNS))throw new DomainException('Alle vijf kostencomponenten zijn verplicht.');
             foreach($costComponents as $kind=>$amount){
                 if(!is_string($amount)||!preg_match('/^[0-9]{1,8}(?:\\.[0-9]{1,4})?$/D',$amount))throw new DomainException('Ongeldige kostencomponent: '.$kind);
@@ -173,6 +173,14 @@ final class OfficeCalcCrmDraftLineRepository
                     $costs[$column]=(string)$existingRow[$column];
                 }
             }
+            if ($costComponents===null && is_array($existingRow) && $existingRow['code']!==self::TYPES[$costType].':'.$lineId) {
+                $oldType=array_search(substr($existingRow['code'],0,1),self::TYPES,true);
+                $filled=array_keys(array_filter($costs,static fn(string $amount):bool=>bccomp($amount,'0',4)!==0));
+                if ($filled!==[] && $filled!==[self::COST_COLUMNS[$oldType]]) {
+                    throw new DomainException('Geef bij herindeling van een gemengde regel alle kostencomponenten op.');
+                }
+                $costs[self::COST_COLUMNS[$oldType]]='0.0000';
+            }
             $costs[self::COST_COLUMNS[$costType]]=$value;
             if($costComponents!==null){foreach(self::COST_COLUMNS as $kind=>$column)$costs[$column]=$costComponents[$kind];}
             $code=self::TYPES[$costType].':'.$lineId;
@@ -248,7 +256,7 @@ final class OfficeCalcCrmDraftLineRepository
                 }
             }
             $this->refreshDirectCost($version);
-            if($collaboration!==null)$collaboration->record($draftId,$actorId,'line_saved',$reason,$before,$collaboration->state($draftId));
+            if($collaboration!==null)$collaboration->record($draftId,$actorId,$existing===false?'line_created':'line_saved',$reason,$before,$collaboration->state($draftId));
             $this->db->commit();
         } catch (Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
@@ -256,6 +264,44 @@ final class OfficeCalcCrmDraftLineRepository
         }
     }
 
+
+    public function remove(int $draft,int $actor,string $lineId,string $expected,string $reason,callable $rights):void
+    {
+        if (getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED')!=='enabled' ||
+            getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED')!=='enabled' ||
+            !preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$lineId)) {
+            throw new DomainException('Verwijderen is niet beschikbaar.');
+        }
+        $this->db->beginTransaction();
+        try {
+            $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $q=$this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE id=?'.$lock);
+            $q->execute([$draft]);
+            if (!$q->fetchColumn()) throw new DomainException('Calculatie ontbreekt.');
+            require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+            (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actor,$draft,$rights);
+            $audit=new OfficeCalcDraftCollaboration($this->db);
+            $before=$audit->state($draft);
+            $audit->expect($expected,$before);
+            $version=$this->version($draft,false);
+            $codes=array_map(static fn(string $prefix):string=>$prefix.':'.$lineId,self::TYPES);
+            if (getenv('OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED')==='enabled') {
+                $sources=$this->db->prepare('SELECT s.* FROM office_calc_line_building_sources s
+                    JOIN calculation_lines l ON l.id=s.calculation_line_id WHERE l.version_id=? AND l.code IN (?,?,?,?,?)');
+                $sources->execute([$version,...array_values($codes)]);
+                $before['removed_building_sources']=$sources->fetchAll(PDO::FETCH_ASSOC);
+            }
+            $q=$this->db->prepare("DELETE FROM calculation_lines WHERE version_id=? AND line_type='item' AND code IN (?,?,?,?,?)");
+            $q->execute([$version,...array_values($codes)]);
+            if ($q->rowCount()!==1) throw new DomainException('De gekozen calculatieregel is niet uniek of ontbreekt.');
+            $this->refreshDirectCost($version);
+            $audit->record($draft,$actor,'line_deleted',$reason,$before,$audit->state($draft));
+            $this->db->commit();
+        } catch (Throwable $error) {
+            $this->db->rollBack();
+            throw $error;
+        }
+    }
 
     private function refreshDirectCost(int $version): void
     {
@@ -294,6 +340,7 @@ final class OfficeCalcCrmDraftLineRepository
             $q=$this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE id=?'.$lock);
             $q->execute([$draft]);
             if (!$q->fetchColumn()) throw new DomainException('Calculatie ontbreekt.');
+            require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
             (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actor,$draft,$rights);
             $q=$this->db->prepare('SELECT e.building_id,e.quantity,e.unit,e.description,e.revision FROM office_building_elements e
                 JOIN office_crm_deal_buildings b ON b.building_id=e.building_id JOIN office_calc_crm_drafts d ON d.opportunity_id=b.opportunity_id

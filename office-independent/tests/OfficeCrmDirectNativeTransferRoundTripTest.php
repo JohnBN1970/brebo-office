@@ -9,7 +9,17 @@ $db=new PDO('sqlite::memory:',null,null,[
 ]);
 $db->exec('PRAGMA foreign_keys=ON');
 $db->exec(<<<'SQL'
-CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER);
+CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER UNIQUE,direct_project_id INTEGER UNIQUE);
+CREATE TABLE office_quotations(id INTEGER,opportunity_id INTEGER,status TEXT);
+CREATE TABLE office_calc_crm_drafts(id INTEGER,opportunity_id INTEGER);
+CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER UNIQUE,quotation_id INTEGER,acceptance_kind TEXT,evidence_document_id INTEGER,accepted_by_operator_id INTEGER,accepted_at TEXT,contract_amount_ex_vat_cents INTEGER,idempotency_key TEXT UNIQUE);
+CREATE TABLE office_documents(id INTEGER,original_id INTEGER,lifecycle_status TEXT);
+CREATE TABLE office_document_originals(id INTEGER,sha256 TEXT,byte_size INTEGER);
+CREATE TABLE office_document_contexts(document_id INTEGER,context_type TEXT,context_id TEXT,relation_role TEXT);
+INSERT INTO office_documents VALUES(20,21,'active');
+INSERT INTO office_document_originals VALUES(21,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',100);
+INSERT INTO office_document_contexts VALUES(20,'organization','5','contractual');
+CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER,can_edit_crm INTEGER);
 CREATE TABLE office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT);
 CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY);
 CREATE TABLE office_crm_opportunities(id INTEGER PRIMARY KEY,relation_id INTEGER,title TEXT,stage TEXT,status TEXT);
@@ -24,7 +34,7 @@ CREATE TABLE office_crm_direct_project_transfers(
     FOREIGN KEY (project_id) REFERENCES office_projects(id),
     FOREIGN KEY (relation_id) REFERENCES office_crm_relations(id)
 );
-INSERT INTO office_operator_accounts VALUES (7,1),(8,0),(9,1);
+INSERT INTO office_operator_accounts VALUES (7,1,1),(8,0,1),(9,1,0);
 INSERT INTO office_module_permissions VALUES (7,'projects','create'),(8,'projects','create'),(9,'projects','create');
 INSERT INTO office_crm_relations VALUES (5);
 INSERT INTO office_crm_opportunities VALUES
@@ -44,7 +54,16 @@ expectReject(fn()=>$accept->transferForOperator(7,102),'not won');
 expectReject(fn()=>$accept->transferForOperator(7,103),'existing calculation transfer');
 expectReject(fn()=>$accept->transferForOperator(8,104),'inactive operator');
 expectReject(fn()=>$accept->transferForOperator(99,104),'unprivileged operator');
-$first=$accept->transferForOperator(7,101);
+expectReject(fn()=>$accept->transferForOperator(7,101),'missing acceptance');
+expectReject(fn()=>$accept->transferForOperator(7,101,999,'1500,25'),'missing document');
+expectReject(fn()=>$accept->transferForOperator(9,101,20,'1500,25'),'no CRM write permission');
+$db->exec("INSERT INTO office_quotations VALUES(1,101,'sent')");
+expectReject(fn()=>$accept->transferForOperator(7,101,20,'1500,25'),'issued quotation');
+$db->exec('DELETE FROM office_quotations');
+if ((int)$db->query('SELECT COUNT(*) FROM office_commercial_acceptances')->fetchColumn()!==0) throw new RuntimeException('Rejected evidence persisted');
+$first=$accept->transferForOperator(7,101,20,'1500,25');
+if ((int)$db->query('SELECT contract_amount_ex_vat_cents FROM office_commercial_acceptances')->fetchColumn()!==150025) throw new RuntimeException('Incorrect direct order value');
+if (\Brebo\Office\Crm\OfficeOrderNumbers::directAward($db,$first)!=='G-000001-01') throw new RuntimeException('Gunningsnummer ontbreekt');
 $second=$accept->transferForOperator(7,101);
 expectReject(fn()=>$accept->transferForOperator(9,101),'authorized creator cannot view other project');
 $db->exec("INSERT INTO office_project_memberships VALUES ({$first},9,'read')");
