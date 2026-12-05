@@ -784,7 +784,7 @@ echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-lab
   {
     const form=document.getElementById("calc-inline-edit");
     if(form){
-      const field=name=>document.querySelector('[form="calc-inline-edit"][name="'+name+'"]')||form.querySelector('[name="'+name+'"]');
+      const field=name=>document.querySelector(`[form="calc-inline-edit"][name="${name}"]`)||form.querySelector(`[name="${name}"]`);
       form.addEventListener("submit",event=>{
         const type=field("cost_type");
         if(!type)return;
