@@ -119,6 +119,10 @@ try {
         $submitted=$_POST['csrf']??null;
         if (!is_string($submitted)||!hash_equals($csrf,$submitted)) $deny(403,'CSRF_MISMATCH');
         $action=(string)($_POST['action']??'save_line');
+        if($collaboration!==null&&in_array($action,['save_line','delete_line','add_material','apply_montage_recipe'],true)){
+            try{$collaboration->assertWorkflowEditable($draft);}
+            catch(DomainException $error){http_response_code(409);header('Content-Type: text/html; charset=utf-8');echo '<p role="alert">'.htmlspecialchars($error->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</p><a href="'.$workbenchUrl.'?draft_id='.$draft.'">Terug naar calculatie</a>';exit;}
+        }
         if($action==='calc_stage_transition'){
             if($collaboration===null)$deny(503,'CALC_COLLABORATION_REQUIRED');
             try{$collaboration->transitionWorkflow($draft,$actor,(string)($_POST['target_stage']??''),(string)($_POST['expected_revision']??''),$rights);}
