@@ -176,6 +176,9 @@ try {
         $exactQuantity=null;$exactUnitCost=null;$unit=null;
         if($collaborationEnabled){
             $exactQuantity=str_replace(',','.',trim((string)($_POST['quantity']??'')));
+            // Stored quantities can have more trailing zeroes than the four-decimal input scale.
+            // Remove insignificant zeroes without rounding any nonzero digit.
+            if(preg_match('/^[0-9]+\\.[0-9]+$/D',$exactQuantity))$exactQuantity=rtrim(rtrim($exactQuantity,'0'),'.');
             if(!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,4})?$/D',$exactQuantity)||bccomp($exactQuantity,'0',4)<=0)$deny(400,'INVALID_QUANTITY_OR_COST');
             $quantity=1;$unit=trim((string)($_POST['unit']??''));
         }else $quantity=filter_var($_POST['quantity']??null,FILTER_VALIDATE_INT);
