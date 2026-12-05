@@ -164,6 +164,17 @@ try {
     } finally {
         $db->exec('RENAME TABLE office_project_contracts_unavailable TO office_project_contracts');
     }
+    // Existing but incomplete Finance schema must also fail before any writes.
+    $db->exec('ALTER TABLE office_project_contracts CHANGE contract_amount contract_amount_unavailable DECIMAL(15,2) NOT NULL');
+    try {
+        reject(fn()=>$acceptance->accept(7,$deal,30,1,50),'Financieel contractschema ontbreekt');
+        check((int)$db->query('SELECT COUNT(*) FROM office_commercial_acceptances')->fetchColumn()===0,
+            'Incomplete schema must not persist acceptance');
+        check((int)$db->query('SELECT COUNT(*) FROM office_projects')->fetchColumn()===0,
+            'Incomplete schema must not create project');
+    } finally {
+        $db->exec('ALTER TABLE office_project_contracts CHANGE contract_amount_unavailable contract_amount DECIMAL(15,2) NOT NULL');
+    }
     $result = $acceptance->accept(7,$deal,30,1,50);
     $contract=$db->query('SELECT office_project_id,contract_amount,currency,status FROM office_project_contracts')->fetch(PDO::FETCH_ASSOC);
     check($contract!==false && (int)$contract['office_project_id']===(int)$result['project_id']
