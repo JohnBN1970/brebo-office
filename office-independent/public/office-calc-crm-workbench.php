@@ -522,13 +522,17 @@ echo '</ul><p class="muted">'.$h($buildingElementsNotice).' Selectie vult omschr
 echo '<div class="metric"><span>Directe kosten</span><strong>€ '.number_format((float)$canonicalTotal,2,',','.').'</strong></div>';
 echo '<div class="metric"><span>Begrote arbeid</span><strong>'.($projectLabor['complete']?$h($projectLabor['hours']).' uur':'Onvolledig · '.$h($projectLabor['hours']).' uur bekend').'</strong></div>';
 echo '<div class="metric"><span>Regels</span><strong>'.count($lines).'</strong></div>';
-echo '<div class="metric"><span>Status</span><strong>Concept</strong></div>';
+$calcCurrentState=$collaboration!==null?$collaboration->state($draft):null;
+$calcCanonicalStatus=(string)($calcCurrentState['calculation']['status']??'draft');
+$calcCanonicalVersionStatus=(string)($calcCurrentState['version']['status']??'draft');
+$calcStageIndex=($calcCanonicalStatus==='draft'&&$calcCanonicalVersionStatus==='draft')?0:null;
+echo '<div class="metric"><span>Status</span><strong>'.($calcStageIndex===0?'Concept':'Vergrendeld / onbekend').'</strong></div>';
 echo '</div><nav class="calc-stage-chevrons" aria-label="Calculatiestatus"><ol style="display:flex;flex-wrap:wrap;list-style:none;padding:0;margin:12px 0 18px;gap:3px">';
 foreach (['Concept','In bewerking','Ter controle','Goedgekeurd','Overgedragen'] as $index=>$stage) {
-    $active=$index===0;
+    $active=$calcStageIndex===$index;
     echo '<li'.($active?' aria-current="step"':'').' style="flex:1;min-width:110px;padding:12px 8px;text-align:center;font-weight:650;clip-path:polygon(0 0,calc(100% - 12px) 0,100% 50%,calc(100% - 12px) 100%,0 100%,12px 50%);background:'.($active?'#17639a':'#e7edf3').';color:'.($active?'white':'#23364a').'">'.$h($stage).'</li>';
 }
-echo '</ol><p class="muted">Statusovergangen worden pas beschikbaar na aansluiting op rechtencontrole en revisiehistorie.</p></nav>';
+echo '</ol><p class="muted">De status wordt uit de bestaande calculatie gelezen. Statusovergangen volgen na beveiligde servervalidatie.</p></nav>';
 echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Data</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
 echo '<section class="panel" aria-label="Arbeidsbudget project"><h3>Arbeid · projecttotaal</h3><p><strong>'.$h($projectLabor['hours']).' begrote arbeidsuren</strong> uit '.$projectLabor['labor_lines'].' arbeidsregels.</p>';
 if(!$projectLabor['complete'])echo '<p role="status">Onvolledig: '.$projectLabor['unknown_lines'].' arbeidsregels hebben geen vastgelegde uren. Dit is nog geen definitief arbeidsbudget.</p>';
