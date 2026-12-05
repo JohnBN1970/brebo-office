@@ -168,6 +168,30 @@ try {
     $acceptance->reviewAwardedRevision(7,$deal,30,1,4);
     check((int)$db->query('SELECT COUNT(*) FROM office_calc_deal_revision_reviews WHERE draft_id=12 AND deal_revision=4 AND reviewed_by=7')->fetchColumn()===1,
         'One review of the awarded Deal revision');
+    // A recorded transport reference is insufficient if the delivered PDF hash
+    // no longer matches the exact immutable issued quotation document.
+    $db->exec("UPDATE office_issued_quotation_deliveries SET document_sha256='".str_repeat('a',64)."' WHERE quotation_id=30 AND quotation_version=1");
+    try {
+        reject(fn()=>$acceptance->accept(7,$deal,30,1,50),'Exact verzonden offerte-PDF of documenthash ontbreekt');
+        check((int)$db->query('SELECT COUNT(*) FROM office_commercial_acceptances')->fetchColumn()===0,
+            'Mismatched delivered document must not persist acceptance');
+        check((int)$db->query('SELECT COUNT(*) FROM office_projects')->fetchColumn()===0,
+            'Mismatched delivered document must not create a project');
+    } finally {
+        $db->prepare('UPDATE office_issued_quotation_deliveries SET document_sha256=? WHERE quotation_id=30 AND quotation_version=1')
+            ->execute([$pdf['sha256']]);
+    }
+    // A missing confirmed delivery must also fail before any acceptance write.
+    $db->exec('DELETE FROM office_issued_quotation_deliveries WHERE quotation_id=30 AND quotation_version=1');
+    try {
+        reject(fn()=>$acceptance->accept(7,$deal,30,1,50),'Exact verzonden offerte-PDF of documenthash ontbreekt');
+        check((int)$db->query('SELECT COUNT(*) FROM office_commercial_acceptances')->fetchColumn()===0,
+            'Missing delivery must not persist acceptance');
+    } finally {
+        $db->prepare('INSERT INTO office_issued_quotation_deliveries
+            (quotation_id,quotation_version,document_sha256,recipient,transport_reference) VALUES (30,1,?,?,?)')
+            ->execute([$pdf['sha256'],'buyer@example.invalid',$receipt['reference']]);
+    }
     // A verified Finance flag must fail closed when the schema is missing,
     // without recording acceptance or creating a project.
     $db->exec('RENAME TABLE office_project_contracts TO office_project_contracts_unavailable');
