@@ -52,7 +52,11 @@ if ($method === 'POST') {
     if (!is_string($size) || !ctype_digit($size) || (int)$size < 1 || (int)$size > 2048) $deny(413);
     if (!preg_match('/^application\/x-www-form-urlencoded(?:\s*;\s*charset=UTF-8)?$/iD', (string)($_SERVER['CONTENT_TYPE'] ?? ''))) $deny(415);
     require_once dirname(__DIR__) . '/src/Calculation/OfficeCalcOpportunityLaunchInput.php';
-    $payload = \Brebo\Office\Calculation\OfficeCalcOpportunityLaunchInput::parse($_POST);
+    $new = ($_POST['intent'] ?? '') === 'new';
+    if (isset($_POST['intent']) && (!$new || getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED') !== 'enabled')) $deny(400);
+    $input = $_POST;
+    unset($input['intent']);
+    $payload = \Brebo\Office\Calculation\OfficeCalcOpportunityLaunchInput::parse($input);
     if ($payload === null || $payload['opportunity_id'] !== $opportunityId) $deny(400);
 }
 try {
@@ -102,7 +106,21 @@ try {
     }
     $q = $db->prepare('SELECT id,crm_revision,created_by,project_id FROM office_calc_crm_drafts WHERE opportunity_id=?');
     $q->execute([$opportunityId]);
-    $draft = $q->fetch(PDO::FETCH_ASSOC);
+    $drafts = $q->fetchAll(PDO::FETCH_ASSOC);
+    // Never choose an arbitrary draft once a Deal has multiple calculations.
+    $multi = getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED')==='enabled';
+    $list = $method==='GET' && $multi;
+    if (count($drafts)>1 && !$list && !($method==='POST' && $new)) {
+        if ($db->inTransaction()) $db->rollBack();
+        $deny(409);
+    }
+    if ($method==='POST' && $new) {
+        if ($deal['stage'] !== 'negotiation') { $db->rollBack(); $deny(409); }
+        $lockActor=$db->prepare('SELECT 1 FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
+        $lockActor->execute([$actor]);
+        if (!$lockActor->fetchColumn()) { $db->rollBack(); $deny(403); }
+    }
+    $draft = ($method==='POST' && $new) ? false : ($drafts[0] ?? false);
     $mayOpen = !is_array($draft) || (int)$draft['created_by'] === $actor;
     if (!$mayOpen && getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED') === 'enabled'
         && getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED') === 'enabled') {
@@ -110,7 +128,7 @@ try {
         $collaboration = new \Brebo\Office\Calculation\OfficeCalcDraftCollaboration($db);
         $mayOpen = $collaboration->canEdit($actor, (int)$draft['id']);
     }
-    if (is_array($draft) && (!$mayOpen
+    if (!$list && is_array($draft) && (!$mayOpen
             || $draft['project_id'] !== null)) {
         if ($db->inTransaction()) $db->rollBack();
         $deny(403);
@@ -130,6 +148,8 @@ try {
             $insert = $db->prepare('INSERT INTO office_calc_crm_drafts (opportunity_id,crm_revision,created_by,project_id,calculation_id) VALUES (?,?,?,NULL,?)');
             $insert->execute([$opportunityId,(int)$deal['revision'],$actor,$calculationId]);
             $draftId = (int)$db->lastInsertId();
+            require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
+            \Brebo\Office\Crm\OfficeOrderNumbers::reserve($db,'calculation_id',$calculationId);
         }
         if ($draftId < 1) throw new RuntimeException('Draft identity unavailable');
         $db->commit();
@@ -140,10 +160,88 @@ try {
     if (isset($db) && $db instanceof PDO && $db->inTransaction()) $db->rollBack();
     $deny(503);
 }
+ob_start();
 $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 echo '<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
 echo '<title>Calculatie starten · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#24374b;max-width:660px;margin:8vh auto;padding:24px}main{background:white;border-radius:12px;padding:28px}button{background:#33529a;color:white;border:0;border-radius:6px;padding:12px 18px}a{color:#33529a}</style>';
 echo '<main><small>BREBO OFFICE / DEALS / CALCULATIE</small><h1>Calculatie starten</h1>';
 echo '<p>Deal: <strong>'.$h((string)$deal['title']).'</strong></p><p>Er wordt geen project aangemaakt. De calculatie blijft gekoppeld aan deze deal.</p>';
+if ($list) {
+    try {
+        require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
+        echo '<h2>Calculaties</h2><ul>';
+    foreach ($drafts as $item) {
+        $allowedDraft=(int)$item['created_by']===$actor;
+        if (!$allowedDraft && getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED')==='enabled' && getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED')==='enabled') {
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDraftCollaboration.php';
+            $allowedDraft=(new \Brebo\Office\Calculation\OfficeCalcDraftCollaboration($db))->canEdit($actor,(int)$item['id']);
+        }
+        if ($allowedDraft && $item['project_id']===null) {
+            $draftId=(int)$item['id'];
+            $number=\Brebo\Office\Crm\OfficeOrderNumbers::calculation($db,$draftId);
+            $number=$number ?? ('Calculatie #'.$draftId);
+
+            $info=$db->prepare('SELECT c.status,
+                MAX(v.version_no) AS revision
+                FROM office_calc_crm_drafts d
+                LEFT JOIN calculations c ON c.office_calculation_id=d.calculation_id
+                LEFT JOIN calculation_versions v ON v.calculation_id=c.id
+                WHERE d.id=?
+                GROUP BY c.id,c.status');
+            $info->execute([$draftId]);
+            $details=$info->fetch(PDO::FETCH_ASSOC) ?: [];
+
+            $offer=$db->prepare('SELECT q.id,q.status,n.series_id,n.offer_revision
+                FROM office_quotation_budget_bindings b
+                JOIN office_quotations q ON q.id=b.quotation_id
+                LEFT JOIN office_order_quotation_numbers n
+                  ON n.quotation_id=b.quotation_id
+                 AND n.quotation_version=b.quotation_version
+                WHERE b.draft_id=?
+                ORDER BY b.quotation_version DESC,q.id DESC
+                LIMIT 1');
+            $offer->execute([$draftId]);
+            $quotation=$offer->fetch(PDO::FETCH_ASSOC);
+
+            $hasWorkbench=isset($details['status'])
+                && $details['status']!==null;
+            $status=$hasWorkbench
+                ? (string)$details['status']
+                : 'Nog niet gestart';
+            $revision=$hasWorkbench && $details['revision']!==null
+                ? (int)$details['revision']
+                : null;
+
+            $offerText='Geen offerte';
+            if ($quotation) {
+                $offerText='Offerte #'.(int)$quotation['id'];
+                if ($quotation['series_id']!==null) {
+                    $offerText=\Brebo\Office\Crm\OfficeOrderNumbers::format(
+                        'O',(int)$quotation['series_id'],(int)$quotation['offer_revision']
+                    );
+                }
+                $offerText.=' ('.(string)$quotation['status'].')';
+            }
+
+            echo '<li><strong>'.$h($number).'</strong>'
+                .($revision===null
+                    ? ' · geen opgeslagen revisie'
+                    : ' · revisie '.sprintf('%02d',$revision))
+                .' · '.$h($status)
+                .' · '.$h($offerText)
+                .' · <a href="/office-test/calculatie?draft_id='.$draftId.'">Openen</a></li>';
+        }
+    }
+        echo '</ul>';
+    } catch (Throwable $e) {
+        if (ob_get_level()>0) ob_end_clean();
+        http_response_code(503);
+        exit('Calculatieoverzicht tijdelijk niet beschikbaar.');
+    }
+    if ($deal['stage']==='negotiation' || !$drafts) {
+        echo '<form method="post" action="/office-test/calculatie/start"><input type="hidden" name="opportunity_id" value="'.$opportunityId.'"><input type="hidden" name="revision" value="'.(int)$deal['revision'].'"><input type="hidden" name="csrf" value="'.$h($csrf).'">'.($deal['stage']==='negotiation'?'<input type="hidden" name="intent" value="new">':'').'<button type="submit">+ Nieuwe calculatie</button></form>';
+    }
+} else {
 echo '<form method="post" action="/office-test/calculatie/start"><input type="hidden" name="opportunity_id" value="'.$opportunityId.'"><input type="hidden" name="revision" value="'.(int)$deal['revision'].'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button type="submit">'.(is_array($draft)?'Bestaande calculatie openen':'Conceptcalculatie aanmaken').'</button></form>';
+}
 echo '<p><a href="/office-test/crm/verkoopkansen">Terug naar Deals</a></p></main>';

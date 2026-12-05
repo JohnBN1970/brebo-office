@@ -32,12 +32,19 @@ final class PostfixSendmailTransport implements SmtpTransportInterface {
       throw new RuntimeException('Ongeldig SMTP adres.');
     }
 
-    $raw = "From: {$from}
-To: {$to}
-Subject: {$subject}
-
-{$text}
-";
+    if (isset($message['quotation_pdf'])) {
+      require_once __DIR__.'/QuotationPdfMimeMessage.php';
+      $attachment=$message['quotation_pdf'];
+      if (!is_array($attachment) || !isset($attachment['bytes'],$attachment['filename'],$attachment['sha256'])
+          || !is_string($attachment['bytes']) || !is_string($attachment['filename'])
+          || !is_string($attachment['sha256'])
+          || !hash_equals(hash('sha256',$attachment['bytes']),$attachment['sha256'])) {
+        throw new RuntimeException('Quotation PDF attachment integrity failure');
+      }
+      $raw=QuotationPdfMimeMessage::build($from,$to,$subject,$text,$attachment['filename'],$attachment['bytes']);
+    } else {
+      $raw = "From: {$from}\r\nTo: {$to}\r\nSubject: {$subject}\r\n\r\n{$text}\r\n";
+    }
     $result = $this->runner->runWithInput($this->sendmailCommand, ['-f', $from, '--', $to], $raw);
     if ($result['exit_code'] !== 0) {
       throw new RuntimeException('Postfix sendmail transport failed: ' . trim($result['stderr']));

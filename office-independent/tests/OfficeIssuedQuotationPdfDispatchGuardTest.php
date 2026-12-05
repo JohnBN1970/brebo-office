@@ -1,0 +1,34 @@
+<?php
+declare(strict_types=1);
+require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationOutputSource.php';
+use Brebo\Office\Quotation\OfficeIssuedQuotationOutputSource;
+$db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$db->exec("CREATE TABLE office_quotations(id INTEGER PRIMARY KEY,opportunity_id INTEGER);
+CREATE TABLE office_quotation_versions(quotation_id INTEGER,version INTEGER,snapshot_json TEXT,snapshot_sha256 TEXT);
+CREATE TABLE office_order_quotation_numbers(quotation_id INTEGER,quotation_version INTEGER,series_id INTEGER,offer_revision INTEGER,calculation_version INTEGER,snapshot_sha256 TEXT);
+CREATE TABLE office_issued_quotation_documents(quotation_id INTEGER,quotation_version INTEGER,quotation_number TEXT,snapshot_sha256 TEXT,document_sha256 TEXT);
+INSERT INTO office_quotations VALUES(30,7)");
+$raw=json_encode(['amount_ex_vat_cents'=>12500,'currency'=>'EUR'],JSON_THROW_ON_ERROR);
+$hash=hash('sha256',$raw);
+$db->prepare('INSERT INTO office_quotation_versions VALUES(30,1,?,?)')->execute([$raw,$hash]);
+$db->prepare('INSERT INTO office_order_quotation_numbers VALUES(30,1,123,1,2,?)')->execute([$hash]);
+$pdf="%PDF-1.4\nissued\n%%EOF";
+$docHash=hash('sha256',$pdf);
+$source=new OfficeIssuedQuotationOutputSource($db);
+function rejects(callable $call): void {
+    try {$call();} catch (DomainException $e) {return;}
+    throw new RuntimeException('Expected issued PDF rejection');
+}
+rejects(fn()=>$source->registeredPdfForDispatch(7,30,1,$pdf));
+$number=$source->read(7,30,1)['document_number'];
+$db->prepare('INSERT INTO office_issued_quotation_documents VALUES(30,1,?,?,?)')->execute([$number,$hash,$docHash]);
+$payload=$source->registeredPdfForDispatch(7,30,1,$pdf);
+if ($payload['bytes']!==$pdf || $payload['sha256']!==$docHash || $payload['filename']!==$number.'.pdf') {
+    throw new RuntimeException('Incorrect immutable PDF payload');
+}
+rejects(fn()=>$source->registeredPdfForDispatch(7,30,1,"%PDF-1.4\nchanged"));
+rejects(fn()=>$source->registeredPdfForDispatch(7,30,1,'not-pdf'));
+rejects(fn()=>$source->registeredPdfForDispatch(7,30,2,$pdf));
+$db->exec("UPDATE office_issued_quotation_documents SET snapshot_sha256='wrong'");
+rejects(fn()=>$source->registeredPdfForDispatch(7,30,1,$pdf));
+echo "ISSUED_QUOTATION_PDF_DISPATCH_GUARD=PASS\n";
