@@ -97,7 +97,7 @@ final class OfficeIssuedQuotationProjectAcceptance
             // The accepted quotation is the contract source; never overwrite existing
             // Finance contracts or alter the locked cost budget.
             require_once dirname(__DIR__).'/Project/OfficeProjectContractRepository.php';
-            $contractRepo=new \\Brebo\\Office\\Project\\OfficeProjectContractRepository($this->db);
+            $contractRepo=new \Brebo\Office\Project\OfficeProjectContractRepository($this->db);
             $existingContracts=$contractRepo->forProject((int)$result['project_id']);
             if ($existingContracts!==[]) {
                 throw new DomainException('Project heeft al een financieel contract; handmatige reconciliatie vereist.');
