@@ -65,6 +65,25 @@ $reject(fn()=>$apply(19,2,7,$input,$collab->token($collab->state(1))));
 $expect((int)$db->query('SELECT COUNT(*) FROM office_calc_line_building_sources WHERE building_element_revision=2')->fetchColumn()===2,'Retry preserves exactly two traceable lines');
 echo "OFFICE_CALC_MONTAGE_RECIPE=PASS\n";
 
+putenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED=enabled');
+$revision=fn():string=>$collab->token($collab->state(1));
+$parts=['labor'=>'0.1234','material'=>'2.4321','equipment'=>'0','subcontract'=>'0','other'=>'0'];
+$repo->save(1,7,'mixed','material','Gemengd',1,243,null,$rights,$revision(),'Nieuwe gemengde regel','1.2345','2.4321','st',null,null,null,$parts);
+$old=$revision();
+$repo->save(1,7,'mixed','labor','Herindeling',1,12,null,$rights,$old,'Primaire kostensoort gewijzigd','1.2345','0.1234','st',null,null,null,$parts);
+$reject(fn()=>$repo->remove(1,7,'mixed',$old,'Verouderde revisie',$rights));
+$reject(fn()=>$repo->remove(1,8,'mixed',$revision(),'Geen toegang',$rights));
+$repo->remove(1,7,'mixed',$revision(),'Vervallen',$rights);
+$entry=$collab->history(1,7,$rights)[0];
+$detail=$collab->detail(1,7,(int)$entry['id'],$rights);
+$before=json_decode($detail['before_json'],true,512,JSON_THROW_ON_ERROR);
+$after=json_decode($detail['after_json'],true,512,JSON_THROW_ON_ERROR);
+$previous=array_values(array_filter($before['lines'],fn($line)=>$line['code']==='L:mixed'))[0];
+$expect($previous['labour_unit_cost']==0.1234 && $previous['material_unit_cost']==2.4321 && $previous['quantity']==1.2345,'Exacte kosten en hoeveelheid in revisie');
+$expect($entry['event_kind']==='line_deleted' && $entry['reason']==='Vervallen' && count($before['lines'])===count($after['lines'])+1,'Verwijderhistorie');
+$expect(abs(($before['version']['direct_cost']-$after['version']['direct_cost'])-1.2345*(0.1234+2.4321))<0.000001,'Totaal na verwijderen');
+echo "OFFICE_CALC_GRID_MUTATIONS=PASS\n";
+
 $db->exec("UPDATE office_crm_opportunities SET revision=5 WHERE id=11");
 $state=$collab->read(1,7,$rights,$repo);
 $repo->save(1,7,'revision-drift','labor','Controle gewijzigde deal',1,4500,null,$rights,$state['token'],'Scopecontrole');
