@@ -496,7 +496,7 @@ if (\Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_QUOTATIONS_SCHE
     if ($contractPrice !== null) {
       $contractPriceHtml='<div class="project-identity"><div><small>Geaccepteerde contractprijs excl. btw</small><strong>€ '
         .$escape(number_format(((float)$contractPrice['contract_amount_ex_vat_cents'])/100,2,',','.'))
-        .'</strong></div><div><small>Bron</small><strong>Deal #'.(int)$contractPrice['deal_id'].' · offerte #'.(int)$contractPrice['quotation_id']
+        .'</strong></div><div><small>Bron</small><strong>Deal #'.(int)$contractPrice['deal_id'].' · offerte #'.(int)$contractPrice['quotation_id'].' · versie '.(int)$contractPrice['quotation_version']
         .'</strong></div><div><small>Actuele projectwaarde</small><strong>Meer- en minderwerk nog niet gekoppeld</strong></div></div>';
     }
   } catch (\Throwable $exception) {
