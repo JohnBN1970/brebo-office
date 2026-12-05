@@ -193,6 +193,7 @@ try {
                 $rawComponent=$_POST['component_'.$componentKind]??null;
                 if(!is_string($rawComponent))$deny(400,'INVALID_COMPONENT');
                 $normalizedComponent=str_replace(',','.',trim($rawComponent));
+                if(preg_match('/^[0-9]+\\.[0-9]+$/D',$normalizedComponent))$normalizedComponent=rtrim(rtrim($normalizedComponent,'0'),'.');
                 if(!preg_match('/^[0-9]{1,8}(?:\\.[0-9]{1,2})?$/D',$normalizedComponent))$deny(400,'INVALID_COMPONENT');
                 $componentTotal=bcadd($componentTotal,$normalizedComponent,2);
             }
@@ -202,7 +203,7 @@ try {
         $price=trim(str_replace(',', '.', $price));
         // Existing decimal values may contain storage-scale trailing zeroes.
         // Strip only insignificant zeroes; never round a non-zero digit.
-        if ($collaborationEnabled && preg_match('/^[0-9]+\\.[0-9]+$/D', $price)) {
+        if (preg_match('/^[0-9]+\\.[0-9]+$/D', $price)) {
             $price=rtrim(rtrim($price, '0'), '.');
         }
         if (!preg_match($collaborationEnabled?'/^[0-9]{1,8}(?:\\.[0-9]{1,2})?$/D':'/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price)) $deny(400,'PRICE_FORMAT');
