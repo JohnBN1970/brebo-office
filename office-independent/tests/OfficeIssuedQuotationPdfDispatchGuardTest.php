@@ -31,4 +31,29 @@ rejects(fn()=>$source->registeredPdfForDispatch(7,30,1,'not-pdf'));
 rejects(fn()=>$source->registeredPdfForDispatch(7,30,2,$pdf));
 $db->exec("UPDATE office_issued_quotation_documents SET snapshot_sha256='wrong'");
 rejects(fn()=>$source->registeredPdfForDispatch(7,30,1,$pdf));
+// Native calculation drafts must use the existing final PDF renderer after
+// commercial pricing, without losing their captured quantities.
+require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationPdf.php';
+$render=new ReflectionMethod(\Brebo\Office\Quotation\OfficeIssuedQuotationPdf::class,'render');
+$native=['document_number'=>'O-000123-01','quotation_version'=>2,'deal_id'=>7,
+    'calculation_version'=>3,'snapshot'=>[
+        'source'=>['deal_id'=>7,'draft_id'=>12,'calculation_version'=>3],
+        'title'=>'Kozijnvervanging','currency'=>'EUR','direct_cost_ex_vat'=>'21.2300',
+        'commercial_sale_price_ex_vat'=>'125.00','status'=>'draft',
+        'lines'=>[['description'=>'HR++ beglazing','quantity'=>'1.2345']],
+        'amount_ex_vat_cents'=>12500,
+    ]];
+$rendered=$render->invoke(null,$native);
+if (!str_starts_with($rendered,'%PDF-')
+    || !str_contains($rendered,'O-000123-01')
+    || !str_contains($rendered,'1.2345')
+    || !str_contains($rendered,'HR++ beglazing')) {
+    throw new RuntimeException('Native Calc quotation did not render as issued customer PDF');
+}
+$incomplete=$native;
+unset($incomplete['snapshot']['amount_ex_vat_cents']);
+rejects(fn()=>$render->invoke(null,$incomplete));
+$unsupported=$native;
+$unsupported['snapshot']['hidden_customer_terms']='Do not silently omit';
+rejects(fn()=>$render->invoke(null,$unsupported));
 echo "ISSUED_QUOTATION_PDF_DISPATCH_GUARD=PASS\n";
