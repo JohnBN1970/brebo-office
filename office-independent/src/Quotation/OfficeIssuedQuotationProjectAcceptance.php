@@ -46,6 +46,15 @@ final class OfficeIssuedQuotationProjectAcceptance
         require_once __DIR__.'/OfficeIssuedQuotationCosts.php';
         require_once __DIR__.'/OfficeIssuedQuotationReader.php';
         require_once dirname(__DIR__).'/Crm/OfficeCrmNativeProjectAdapter.php';
+        // Verify the independently deployed Finance schema before changing Deal,
+        // quotation, project or work-budget records. A flag alone is insufficient.
+        if (getenv('OFFICE_PROJECT_FINANCE_SCHEMA_VERIFIED') === 'enabled') {
+            try {
+                $this->db->query('SELECT id,office_project_id,contract_number,client_name,contract_amount,currency,status,signed_at,created_at FROM office_project_contracts LIMIT 0');
+            } catch (\\PDOException $error) {
+                throw new DomainException('Financieel contractschema ontbreekt of wijkt af; projectoverdracht geblokkeerd.',0,$error);
+            }
+        }
         $this->db->beginTransaction();
         try {
             $q=$this->db->prepare("SELECT relation_id FROM office_crm_opportunities WHERE id=? AND stage='won' AND status IN ('closed','won') FOR UPDATE");
