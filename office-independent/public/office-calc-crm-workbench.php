@@ -176,10 +176,10 @@ try {
         $exactQuantity=null;$exactUnitCost=null;$unit=null;
         if($collaborationEnabled){
             $exactQuantity=str_replace(',','.',trim((string)($_POST['quantity']??'')));
-            // Stored quantities can have more trailing zeroes than the four-decimal input scale.
+            // Stored quantities can have more trailing zeroes than the two-decimal input scale.
             // Remove insignificant zeroes without rounding any nonzero digit.
             if(preg_match('/^[0-9]+\\.[0-9]+$/D',$exactQuantity))$exactQuantity=rtrim(rtrim($exactQuantity,'0'),'.');
-            if(!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,4})?$/D',$exactQuantity)||bccomp($exactQuantity,'0',4)<=0)$deny(400,'INVALID_QUANTITY_OR_COST');
+            if(!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,2})?$/D',$exactQuantity)||bccomp($exactQuantity,'0',4)<=0)$deny(400,'INVALID_QUANTITY_OR_COST');
             $quantity=1;$unit=trim((string)($_POST['unit']??''));
         }else $quantity=filter_var($_POST['quantity']??null,FILTER_VALIDATE_INT);
         // Legacy callers use cents; reviewed native inputs preserve four decimal places.
@@ -193,8 +193,8 @@ try {
                 $rawComponent=$_POST['component_'.$componentKind]??null;
                 if(!is_string($rawComponent))$deny(400,'INVALID_COMPONENT');
                 $normalizedComponent=str_replace(',','.',trim($rawComponent));
-                if(!preg_match('/^[0-9]{1,8}(?:\\.[0-9]{1,4})?$/D',$normalizedComponent))$deny(400,'INVALID_COMPONENT');
-                $componentTotal=bcadd($componentTotal,$normalizedComponent,4);
+                if(!preg_match('/^[0-9]{1,8}(?:\\.[0-9]{1,2})?$/D',$normalizedComponent))$deny(400,'INVALID_COMPONENT');
+                $componentTotal=bcadd($componentTotal,$normalizedComponent,2);
             }
             $price=$componentTotal;
         }
@@ -205,7 +205,7 @@ try {
         if ($collaborationEnabled && preg_match('/^[0-9]+\\.[0-9]+$/D', $price)) {
             $price=rtrim(rtrim($price, '0'), '.');
         }
-        if (!preg_match($collaborationEnabled?'/^[0-9]{1,8}(?:\\.[0-9]{1,4})?$/D':'/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price)) $deny(400,'INVALID_PRICE');
+        if (!preg_match($collaborationEnabled?'/^[0-9]{1,8}(?:\\.[0-9]{1,2})?$/D':'/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price)) $deny(400,'INVALID_PRICE');
         [$whole,$fraction]=array_pad(explode('.',$price,2),2,'');
         $cost=((int)$whole)*100+(int)substr(str_pad($fraction,2,'0'),0,2);
         if($collaborationEnabled)$exactUnitCost=$price;
@@ -234,7 +234,7 @@ try {
                     $adjustmentMetadata=['net_quantity'=>$calc['net_quantity'],'material_loss_percent'=>$loss,'extra_labor_hours'=>null];
                 }else{
                     if((string)($_POST['cost_type']??'')!=='labor')$deny(400,'ADJUSTMENT_TYPE');
-                    if($unit!=='uur'||!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,4})?$/D',$extra))$deny(400,'INVALID_EXTRA_HOURS');
+                    if($unit!=='uur'||!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,2})?$/D',$extra))$deny(400,'INVALID_EXTRA_HOURS');
                     $calc=\Brebo\Office\Calculation\OfficeCalcQuantityAdjustments::labor($exactQuantity,$extra,$price);
                     $adjustmentReason='Basis '.$calc['base_hours'].' + '.$extra.' extra uren = '.$calc['total_hours'].' uur';
                     $exactQuantity=$calc['total_hours'];
@@ -276,7 +276,7 @@ try {
                 $raw=$_POST['component_'.$kind]??null;
                 if(!is_string($raw))$deny(400,'INVALID_COMPONENT');
                 $amount=str_replace(',','.',trim($raw));
-                if(!preg_match('/^[0-9]{1,8}(?:\\.[0-9]{1,4})?$/D',$amount))$deny(400,'INVALID_COMPONENT');
+                if(!preg_match('/^[0-9]{1,8}(?:\\.[0-9]{1,2})?$/D',$amount))$deny(400,'INVALID_COMPONENT');
                 $components[$kind]=$amount;
             }
             if($labor!==null||trim((string)($_POST['material_loss_percent']??''))!==''||trim((string)($_POST['extra_labor_hours']??''))!=='')$deny(400,'COMPONENT_MODE_CONFLICT');
@@ -536,7 +536,7 @@ if($laborRateCatalog!==null){
     echo '</tbody></table>';
     if($collaboration!==null&&$collaboration->owns($actor,$draft)){
         echo '<form method="post" action="'.$workbenchUrl.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="action" value="save_labor_rate">';
-        echo '<label>Code <input name="rate_code" maxlength="16" required placeholder="GZ, A, B"></label><label>Functie <input name="rate_description" maxlength="160" required placeholder="Glaszetter"></label><label>€/uur <input type="number" name="rate_hourly" min="0" step="0.0001" required></label><label>Actief <input type="checkbox" name="rate_active" checked></label><button type="submit">Tarief opslaan</button></form>';
+        echo '<label>Code <input name="rate_code" maxlength="16" required placeholder="GZ, A, B"></label><label>Functie <input name="rate_description" maxlength="160" required placeholder="Glaszetter"></label><label>€/uur <input type="number" name="rate_hourly" min="0" step="0.01" required></label><label>Actief <input type="checkbox" name="rate_active" checked></label><button type="submit">Tarief opslaan</button></form>';
     }
     echo '</section>';
 }
@@ -588,19 +588,19 @@ foreach($lines as $line) {
         echo '<td><select form="'.$formId.'" class="calc-inline-input" name="cost_type">';
         foreach($typeLabels as $kind=>$label)echo '<option value="'.$h($kind).'"'.((string)$line['cost_type']===$kind?' selected':'').'>'.$h($label).'</option>';
         echo '</select></td>';
-        echo '<td><input form="'.$formId.'" class="calc-inline-input" type="number" name="quantity" min="0.0001" step="0.0001" value="'.$h($net).'" required></td>';
+        echo '<td><input form="'.$formId.'" class="calc-inline-input" type="number" name="quantity" min="0.01" step="0.01" value="'.$h($net).'" required></td>';
         echo '<td><input form="'.$formId.'" class="calc-inline-input" name="unit" maxlength="32" value="'.$h((string)($line['unit']??'st')).'" required></td>';
         echo '<td><input form="'.$formId.'" class="calc-inline-input calc-inline-factor" type="number" name="material_loss_percent" min="0" max="100" step="0.01" value="'.$h($lossValue).'" placeholder="0"></td>';
         if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'&&(string)$line['cost_type']==='labor'){
-            echo '<td><input form="'.$formId.'" name="labor_norm" type="number" min="0" step="0.0001" value="'.$h((string)($line['labor_norm']??'')).'" placeholder="Norm"></td>';
-            echo '<td><input form="'.$formId.'" name="labor_hours" type="number" min="0" step="0.0001" value="'.$h((string)($line['labor_hours']??'')).'" placeholder="Uren"></td>';
+            echo '<td><input form="'.$formId.'" name="labor_norm" type="number" min="0" step="0.01" value="'.$h((string)($line['labor_norm']??'')).'" placeholder="Norm"></td>';
+            echo '<td><input form="'.$formId.'" name="labor_hours" type="number" min="0" step="0.01" value="'.$h((string)($line['labor_hours']??'')).'" placeholder="Uren"></td>';
             if($laborRateCatalog!==null){$rateOptions='<option value="">Handmatig tarief</option>';
             foreach($laborRates as $rate)if((int)$rate['active']===1)$rateOptions.='<option value="'.$h((string)$rate['code']).'" data-hourly-rate="'.$h((string)$rate['hourly_rate']).'"'.((string)($line['labor_rate_code']??'')===(string)$rate['code']?' selected':'').'>'.$h((string)$rate['code'].' · '.$rate['description']).'</option>';
-            echo '<td><select form="'.$formId.'" name="labor_rate_code" class="calc-labor-discipline">'.$rateOptions.'</select></td><td><input form="'.$formId.'" name="labor_hourly_rate" type="number" min="0" step="0.0001" value="'.$h((string)($line['labor_hourly_rate']??'')).'" placeholder="€/uur"></td>';}else echo '<td>—</td><td><input form="'.$formId.'" name="labor_hourly_rate" type="number" min="0" step="0.0001" value="'.$h((string)($line['labor_hourly_rate']??'')).'" placeholder="€/uur"></td>';
+            echo '<td><select form="'.$formId.'" name="labor_rate_code" class="calc-labor-discipline">'.$rateOptions.'</select></td><td><input form="'.$formId.'" name="labor_hourly_rate" type="number" min="0" step="0.01" value="'.$h((string)($line['labor_hourly_rate']??'')).'" placeholder="€/uur"></td>';}else echo '<td>—</td><td><input form="'.$formId.'" name="labor_hourly_rate" type="number" min="0" step="0.01" value="'.$h((string)($line['labor_hourly_rate']??'')).'" placeholder="€/uur"></td>';
         }else echo '<td>—</td><td>—</td><td>—</td><td>—</td>';
         foreach($costCells as $kind){
             $amount=(string)($line['cost_components'][$kind]??'0');
-            echo '<td><input form="'.$formId.'" class="calc-inline-input" type="number" min="0" step="0.0001" name="component_'.$kind.'" value="'.$h($amount).'" aria-label="'.$h($typeLabels[$kind]).' per eenheid"'.(!$collaborationEnabled?' disabled':'').'></td>';
+            echo '<td><input form="'.$formId.'" class="calc-inline-input" type="number" min="0" step="0.01" name="component_'.$kind.'" value="'.$h($amount).'" aria-label="'.$h($typeLabels[$kind]).' per eenheid"'.(!$collaborationEnabled?' disabled':'').'></td>';
         }
         echo '<td><input form="'.$formId.'" class="calc-inline-input" name="unit_price_eur" inputmode="decimal" value="'.$h((string)($line['unit_cost_decimal']??str_replace(',','.',$unitCost))).'" required></td>';
         echo '<td class="numeric">€ '.$rowTotal.'</td><td>'.$h($sourceLabel).'</td>';
@@ -645,12 +645,12 @@ if($edit===null){
     echo '<td><input form="'.$inlineForm.'" class="calc-inline-input" name="unit" maxlength="32" value="st" required></td>';
     echo '<td><input form="'.$inlineForm.'" class="calc-inline-input calc-inline-factor" type="number" name="material_loss_percent" min="0" max="100" step="0.01" placeholder="0" title="Alleen voor materiaal" '.(!($collaborationEnabled&&getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED')==='enabled')?'disabled':'').'></td>';
     if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'){
-        echo '<td><input form="'.$inlineForm.'" name="labor_norm" type="number" min="0" step="0.0001" placeholder="Norm"></td><td><input form="'.$inlineForm.'" name="labor_hours" type="number" min="0" step="0.0001" placeholder="Uren"></td>';
+        echo '<td><input form="'.$inlineForm.'" name="labor_norm" type="number" min="0" step="0.01" placeholder="Norm"></td><td><input form="'.$inlineForm.'" name="labor_hours" type="number" min="0" step="0.01" placeholder="Uren"></td>';
         if($laborRateCatalog!==null){
             $rateOptions='<option value="">Handmatig tarief</option>';
             foreach($laborRates as $rate)if((int)$rate['active']===1)$rateOptions.='<option value="'.$h((string)$rate['code']).'" data-hourly-rate="'.$h((string)$rate['hourly_rate']).'">'.$h((string)$rate['code'].' · '.$rate['description'].' (€ '.$rate['hourly_rate'].'/uur)').'</option>';
-            echo '<td><select form="'.$inlineForm.'" name="labor_rate_code" class="calc-labor-discipline">'.$rateOptions.'</select></td><td><input form="'.$inlineForm.'" name="labor_hourly_rate" type="number" min="0" step="0.0001" placeholder="€/uur"></td>';
-        }else echo '<td>—</td><td><input form="'.$inlineForm.'" name="labor_hourly_rate" type="number" min="0" step="0.0001" placeholder="€/uur"></td>';
+            echo '<td><select form="'.$inlineForm.'" name="labor_rate_code" class="calc-labor-discipline">'.$rateOptions.'</select></td><td><input form="'.$inlineForm.'" name="labor_hourly_rate" type="number" min="0" step="0.01" placeholder="€/uur"></td>';
+        }else echo '<td>—</td><td><input form="'.$inlineForm.'" name="labor_hourly_rate" type="number" min="0" step="0.01" placeholder="€/uur"></td>';
     }else echo '<td>—</td><td>—</td><td>—</td><td>—</td>';
     echo '<td colspan="5"><input form="'.$inlineForm.'" class="calc-inline-input" name="unit_price_eur" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,'.($collaborationEnabled?'4':'2').'})?" placeholder="Kostprijs per eenheid (€)" required></td><td>—</td><td>—</td><td>Handmatig</td><td><button form="'.$inlineForm.'" type="submit">Opslaan</button></td></tr>';
 }
