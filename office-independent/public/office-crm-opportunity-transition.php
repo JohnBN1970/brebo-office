@@ -56,6 +56,21 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='set_quotation_sale_price') {
+        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
+            || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
+            || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit('Offerteprijsbewerking niet vrijgegeven.');}
+        $quotationId=filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $salePrice=$_POST['sale_price']??null;
+        if (!is_int($quotationId) || !is_string($salePrice)) {http_response_code(400);exit('Ongeldige offerteprijs.');}
+        try {
+            require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
+            $version=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::setSalePrice($db,$id,$quotationId,(int)$operator->operatorId,trim($salePrice));
+            $_SESSION['quotation_number_notice']='Verkoopprijs opgeslagen in nieuwe offerteversie '.$version.'.';
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);exit;
+        } catch (\DomainException $e) {http_response_code(409);exit($e->getMessage());}
+        catch (\Throwable $e) {http_response_code(503);exit('Verkoopprijs tijdelijk niet beschikbaar.');}
+    }
     if ($action==='create_quotation_draft') {
         if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
             || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
@@ -858,6 +873,11 @@ if ($tab==='offertes') {
                     && $offer['approved_by']!==null && $offer['approved_at']!==null;
                 echo '<div class="contact-row"><strong>'.$h($offer['title']).' · versie '.$version.'</strong>';
                 echo '<p>Status: '.$h($offer['status']).'</p>';
+                if ($offer['status']==='draft' && $version===(int)$offer['current_version']
+                    && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled') {
+                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="set_quotation_sale_price"><input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required placeholder="25000.00"></label><button type="submit">Verkoopprijs vastleggen als nieuwe offerteversie</button></form>';
+                }
+
                 if ($issued) {
                     require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
                     echo '<p>Vastgelegd nummer: <strong>'.$h(\Brebo\Office\Crm\OfficeOrderNumbers::format('O',(int)$offer['series_id'],(int)$offer['offer_revision'])).'</strong></p>';
