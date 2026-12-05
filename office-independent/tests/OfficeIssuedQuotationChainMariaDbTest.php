@@ -152,6 +152,18 @@ try {
     $acceptance->reviewAwardedRevision(7,$deal,30,1,4);
     check((int)$db->query('SELECT COUNT(*) FROM office_calc_deal_revision_reviews WHERE draft_id=12 AND deal_revision=4 AND reviewed_by=7')->fetchColumn()===1,
         'One review of the awarded Deal revision');
+    // A verified Finance flag must fail closed when the schema is missing,
+    // without recording acceptance or creating a project.
+    $db->exec('RENAME TABLE office_project_contracts TO office_project_contracts_unavailable');
+    try {
+        reject(fn()=>$acceptance->accept(7,$deal,30,1,50),'Financieel contractschema ontbreekt');
+        check((int)$db->query('SELECT COUNT(*) FROM office_commercial_acceptances')->fetchColumn()===0,
+            'Schema preflight must not persist acceptance');
+        check((int)$db->query('SELECT COUNT(*) FROM office_projects')->fetchColumn()===0,
+            'Schema preflight must not create project');
+    } finally {
+        $db->exec('RENAME TABLE office_project_contracts_unavailable TO office_project_contracts');
+    }
     $result = $acceptance->accept(7,$deal,30,1,50);
     $contract=$db->query('SELECT office_project_id,contract_amount,currency,status FROM office_project_contracts')->fetch(PDO::FETCH_ASSOC);
     check($contract!==false && (int)$contract['office_project_id']===(int)$result['project_id']
