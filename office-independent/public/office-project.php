@@ -490,6 +490,9 @@ if (!is_string($csrfToken) || strlen($csrfToken) !== 64 || !ctype_xdigit($csrfTo
 
 $contractPriceHtml = '';
 if (\Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED') === 'enabled' && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED') === 'enabled') {
+  require_once dirname(__DIR__).'/src/Finance/OfficeFinanceAccess.php';
+  $contractFinanceAccess = (new \Brebo\Office\Finance\OfficeFinanceAccess($db,(string)$operator->operatorId))->allows('read');
+  if ($contractFinanceAccess) {
   try {
     require_once dirname(__DIR__).'/src/Quotation/OfficeProjectContractPriceReader.php';
     $contractPrice=(new \Brebo\Office\Quotation\OfficeProjectContractPriceReader($db))->read($projectId);
@@ -502,6 +505,7 @@ if (\Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_QUOTATIONS_SCHE
   } catch (\Throwable $exception) {
     error_log('[BREBO_PROJECT_CONTRACT] '.get_class($exception));
     $contractPriceHtml='<p>Contractprijs niet beschikbaar; controle vereist.</p>';
+  }
   }
 }
 
