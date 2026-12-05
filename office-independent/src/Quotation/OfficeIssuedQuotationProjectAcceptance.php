@@ -108,7 +108,7 @@ final class OfficeIssuedQuotationProjectAcceptance
                 throw new DomainException('Contractbedrag buiten financieel bereik.');
             }
             $contractRepo->create((int)$result['project_id'],
-                'O-'.$quotation.'-v'.$version,null,$decimalAmount);
+                null,null,$decimalAmount);
             $this->db->commit();
             return $result;
         } catch (\Throwable $e) {
