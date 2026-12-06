@@ -34,6 +34,12 @@ final class OfficeProjectDetailV3View
                 . ($tab === $key ? ' aria-current="page"' : '') . '>' . $e($label) . '</a>';
         }
         // Contextual Documents entry is an external destination, not a sixth
+
+        if (rtrim($basePath, '/') === '/office-test'
+            && getenv('OFFICE_TEST_PROJECTMANAGER_ENABLED') === 'enabled') {
+            $html .= '<a href="' . $e(rtrim($basePath, '/') . '/projecten/projectmanager?id=' . $projectId) . '">Projectmanager</a>';
+        }
+
         // content pane; keep it inside the existing project tab strip.
         $html .= '<a href="' . $e(rtrim($basePath, '/') . '/documenten?project_id=' . $projectId) . '">Documenten</a>';
         if (getenv('OFFICE_BASE_PATH') === '/office-test'

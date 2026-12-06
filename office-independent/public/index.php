@@ -108,6 +108,7 @@ $routes = [
   '/office-test/inzet/onsite/activatie-uitgeven' => 'office-onsite-invitation.php',
   '/office-test/inzet/onsite/apparaat-intrekken' => 'office-onsite-device-revoke.php',
   '/office-test/projecten/detail' => 'office-project.php',
+  '/office-test/projecten/projectmanager' => 'office-projectmanager.php',
   '/office-test/inzet/projectkaart' => 'office-onsite-project-map.php',
   '/office-test/inzet/zone/aanmaken' => 'office-onsite-zone-create.php',
 ];
