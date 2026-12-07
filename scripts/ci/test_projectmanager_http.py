@@ -2,6 +2,8 @@
 from http.client import HTTPConnection
 import json
 import os
+import re
+import shutil
 from pathlib import Path
 import socket
 import subprocess
@@ -27,7 +29,52 @@ env = dict(os.environ, OFFICE_BASE_PATH="/office-test",
 
 with tempfile.TemporaryDirectory() as temp:
     router = Path(temp, "router.php")
-    router.write_text("<?php $_SERVER['HTTPS']='on'; require " + json.dumps(str(ROUTE)) + ";")
+    browser_checks = Path(temp, "browser.js")
+    browser_checks.write_text("""window.addEventListener('error', event => { document.querySelector('output').textContent = event.message; }, {once: true});
+const checks = [
+    ['Planning', 'Projectplanning in Office'],
+    ['Offertecheck & advies', 'Offerte inlezen'],
+    ['Aannemingsovereenkomst', 'Projectdocumenten openen'],
+    ['Vergaderformulier', 'Bouwvergadering'],
+    ['Communicatie', 'sjabloon'],
+    ['Checklists', 'Checklist'],
+    ['Restpunten', 'Restpunten'],
+    ['Memo', 'Memo'],
+    ['Rapporten', 'Rapporten'],
+    ['Managementrapportage', 'GOTIK uit de laatste bouwvergadering'],
+    ['Bouwdepot', 'Bouwdepot'],
+    ['Oplevering', 'Oplevering'],
+];
+try {
+    document.getElementById('openPM').click();
+    for (const [tab, title] of checks) {
+        const button = [...document.querySelectorAll('#nav button')].find(item => item.textContent === tab);
+        if (!button) throw Error('Tab ontbreekt · ' + tab);
+        button.click();
+        if (!document.getElementById('body').textContent.includes(title)) throw Error('Weergave ontbreekt · ' + tab);
+    }
+    const result = document.querySelector('output');
+    if (!result.textContent) result.textContent = 'PROJECTMANAGER_BROWSER_PASS';
+} catch (error) {
+    document.querySelector('output').textContent = error.message;
+}
+""")
+    router.write_text("""<?php
+$_SERVER['HTTPS']='on';
+if (isset($_GET['browser_fixture']) && !isset($_GET['api'])) {
+    $fixture = 'projectmanager-ci-fictional-session-1';
+    $_COOKIE['office_test_session'] = $fixture;
+    setcookie('office_test_session', $fixture, ['path'=>'/office-test/', 'secure'=>true, 'httponly'=>true]);
+    ob_start(static function (string $html): string {
+        if (!preg_match('/<script nonce="([^"]+)">/', $html, $matches)) return $html;
+        return str_replace('</html>', '<output></output><script nonce="'.$matches[1].'">'
+            .file_get_contents(BROWSER_SCRIPT_PATH).'</script></html>', $html);
+    });
+}
+require ROUTE_PATH;
+"""
+                      .replace("ROUTE_PATH", json.dumps(str(ROUTE)))
+                      .replace("BROWSER_SCRIPT_PATH", json.dumps(str(browser_checks))))
     with Path(temp, "server.log").open("w+") as log:
         process = subprocess.Popen(["php", "-S", f"127.0.0.1:{port}", str(router)],
                                    env=env, stdout=log, stderr=log)
@@ -77,6 +124,17 @@ with tempfile.TemporaryDirectory() as temp:
             assert any(row["record_key"] == "http-fixture" for row in json.loads(request(1)[1])["records"])
             status, body = request(1, query={})
             assert status == 200 and "Fictief project 1" in body and "renderOfficeProjectmanager" in body
+
+            browser = shutil.which("google-chrome") or shutil.which("chromium")
+            assert browser, "Central browser test requires Chromium"
+            command = [browser, "--headless", "--disable-gpu", "--dump-dom", "--user-data-dir=" + temp + "/chrome",
+                       f"http://127.0.0.1:{port}/office-test/projecten/projectmanager?id=1&browser_fixture=1"]
+            if os.getuid() == 0:
+                command.insert(1, "--no-sandbox")
+            result = subprocess.run(command, capture_output=True, text=True, timeout=60, check=True)
+            match = re.search(r"<output[^>]*>([^<]*)</output>", result.stdout)
+            assert match and match[1] == "PROJECTMANAGER_BROWSER_PASS", match[1] if match else result.stderr[-1000:]
+            print("PROJECTMANAGER_BROWSER_CONTRACT=PASS")
         finally:
             process.terminate()
             process.wait(timeout=5)

@@ -78,6 +78,12 @@ $decision = array_replace($advice,['state'=>'Akkoord opdrachtgever','decisionRef
 check($saveTerm($decision,3) === 4,'Record external approval');
 $paid = array_replace($decision,['state'=>'Extern betaald','paid'=>'90.00','paymentReference'=>'CI-betaalbewijs']);
 check($saveTerm($paid,4) === 5,'Record payment confirmation');
+$schedule = ['every'=>7,'first'=>'2027-03-28','time'=>'09:00','recipients'=>'test@example.invalid','dispatch'=>true];
+$localMorning = new DateTimeImmutable('2027-03-28T07:01:00Z');
+check(\Brebo\Office\Project\OfficeProjectmanagerReport::due($schedule,$localMorning) === ['2027-03-22','2027-03-28'],'Report due with Amsterdam DST');
+check(\Brebo\Office\Project\OfficeProjectmanagerReport::due($schedule,$localMorning->modify('-2 minutes')) === null,'No report before local time');
+check($repo->save(1,1,'report_schedule','main','Rapportage',$schedule,0) === 1,'Persist report schedule');
+denied(fn() => $repo->save(1,1,'report_schedule','main','Rapportage',array_replace($schedule,['recipients'=>'invalid']),1));
 $db->exec('CREATE TABLE office_operator_sessions (token_hash CHAR(64) PRIMARY KEY, operator_id BIGINT UNSIGNED, expires_at DATETIME, revoked_at DATETIME NULL)');
 foreach ([1,2,4] as $operatorId) {
     $q=$db->prepare('INSERT INTO office_operator_sessions VALUES (?, ?, ?, NULL)');

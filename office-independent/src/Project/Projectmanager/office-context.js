@@ -339,12 +339,110 @@
         });
     }
 
+    const persistCanvas = officeStorage.setItem.bind(officeStorage);
+    officeStorage.setItem = function persistWithSchedule(projectKey, value) {
+        const toggle = bodyBox.querySelector('[data-pm-schedule-dispatch]');
+        if (projectKey === key + ':reportSchedule' && toggle) {
+            value = JSON.stringify({...JSON.parse(value), dispatch: toggle.checked});
+        }
+        try {
+            persistCanvas(projectKey, value);
+        } catch (error) {
+            if (projectKey === key + ':reportSchedule') {
+                const state = bodyBox.querySelector('[data-pm-schedule-state]');
+                if (state) state.textContent = error.message;
+            }
+            throw error;
+        }
+    };
+
+    let managementObserver;
+    function managementContext() {
+        const form = bodyBox.querySelector('form');
+        const schedule = JSON.parse(officeStorage.getItem(key + ':reportSchedule') || 'null');
+        const label = el('label');
+        const toggle = el('input');
+        toggle.type = 'checkbox';
+        toggle.dataset.pmScheduleDispatch = '1';
+        toggle.checked = schedule?.dispatch === true;
+        label.append(toggle, el('span', 'Geplande verzending aanvragen'));
+        form.insertBefore(label, form.querySelector('button'));
+        const status = el('p', schedule?.dispatch
+            ? 'Geplande verzending is aangevraagd. Office-test houdt externe berichten tegen.'
+            : 'Rapportagecyclus en ontvangers kunnen per project worden opgeslagen.');
+        status.dataset.pmScheduleState = '1';
+        status.setAttribute('role', 'status');
+        form.append(status);
+        if (!context.canManage) for (const field of form.elements) field.disabled = true;
+
+        let totals;
+        function augment() {
+            const sheet = bodyBox.querySelector('.managementSheet');
+            if (!sheet || sheet.dataset.officeFacts) return;
+            sheet.dataset.officeFacts = 'true';
+            const meetings = loadDocs().filter(item => item.kind === 'Vergaderformulier' && (!item.meetingType || item.meetingType === 'Bouwvergadering'));
+            const block = el('section');
+            block.append(el('h3', 'GOTIK uit de laatste bouwvergadering'));
+            const latest = meetings.sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0];
+            if (latest) {
+                for (const [field, caption] of gotik) block.append(el('p', caption + ' · ' + (latest[field] || 'Geen bevinding vastgelegd')));
+            } else {
+                block.append(el('p', 'Geen bouwvergaderingen vastgelegd.'));
+            }
+            sheet.append(block);
+            if (totals) renderFinanceFacts(sheet);
+        }
+        function renderFinanceFacts(sheet) {
+            const metrics = [...sheet.querySelectorAll('.managementMetrics > div')];
+            for (const [label, cents] of Object.entries(totals)) {
+                const item = metrics.find(node => node.querySelector('small')?.textContent === label);
+                if (item) item.querySelector('h3').textContent = money(cents / 100);
+            }
+            const financial = el('section');
+            financial.append(el('h3', 'Financiële stand aannemer'));
+            for (const [label, cents] of Object.entries(totals)) financial.append(el('p', label + ' · ' + money(cents / 100)));
+            sheet.append(financial);
+        }
+
+        augment();
+        managementObserver = new MutationObserver(augment);
+        managementObserver.observe(bodyBox, {childList:true, subtree:true});
+        void Promise.all([projectRequest('contractor_term'), projectRequest('depot')]).then(([terms, depot]) => {
+            if (!form.isConnected) return;
+            const data = terms.records.map(record => JSON.parse(record.payload));
+            totals = {
+                'Extern bevestigd betaald': data.filter(t => t.state === 'Extern betaald').reduce((n, t) => n + Math.round(Number(t.paid) * 100), 0),
+                'Open betaaladviezen': data.filter(t => ['Geadviseerd', 'Akkoord opdrachtgever'].includes(t.state)).reduce((n, t) => n + Math.round(Number(t.advice) * 100), 0),
+            };
+            if (depot.records.length) {
+                const amounts = JSON.parse(depot.records[0].payload);
+                totals.Projectbudget = Math.round(Number(amounts.budget) * 100);
+                totals.Bouwdepot = Math.round(Number(amounts.deposit) * 100);
+            }
+            const sheet = bodyBox.querySelector('.managementSheet');
+            if (sheet) renderFinanceFacts(sheet);
+        }).catch(() => {
+            if (!form.isConnected) return;
+            for (const item of bodyBox.querySelectorAll('.managementMetrics > div')) {
+                if (['Extern bevestigd betaald', 'Open betaaladviezen'].includes(item.querySelector('small')?.textContent)) {
+                    item.querySelector('h3').textContent = 'Niet beschikbaar';
+                }
+            }
+        });
+    }
+
     const renderCanvas = render;
     render = function renderOfficeProjectmanager() {
+        managementObserver?.disconnect();
         renderCanvas();
         if (area === 'Overzicht') projectContext();
         if (area === 'Planning') officePlanning();
         if (Object.hasOwn(financeAreas, area)) void contractorFinance();
         if (area === 'Overeenkomst') void contractView();
+        if (area === 'Bestuursrapportage' && !source) managementContext();
+        if (area === 'Extra uren') {
+            bodyBox.replaceChildren(el('h2', 'Extra uren BREBO'));
+            link(panel('Geregistreerde inzet'), 'Open Arbeid & Inzet in Office', links.project + '&tab=arbeid-inzet');
+        }
     };
 })();

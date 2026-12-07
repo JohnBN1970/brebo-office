@@ -10,6 +10,7 @@ use Throwable;
 
 require_once __DIR__.'/OfficeNativeProjectAccess.php';
 require_once __DIR__.'/OfficeProjectmanagerFinance.php';
+require_once __DIR__.'/OfficeProjectmanagerReport.php';
 
 final class OfficeProjectmanagerRepository
 {
@@ -111,6 +112,13 @@ final class OfficeProjectmanagerRepository
             }
         } elseif ($documentId !== null) {
             throw new DomainException('Documentkoppeling niet toegestaan voor dit recordtype.');
+        }
+
+        if ($type === 'report_schedule') {
+            OfficeProjectmanagerReport::validate($payload);
+            if (isset($payload['dispatch']) && !is_bool($payload['dispatch'])) {
+                throw new DomainException('Ongeldige verzendinstelling.');
+            }
         }
 
         $json = json_encode(
