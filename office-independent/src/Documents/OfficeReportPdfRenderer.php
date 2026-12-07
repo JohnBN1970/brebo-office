@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Brebo\Office\Documents;
 
+require_once __DIR__.'/OfficeReportPhotoInstrument.php';
+
 final class OfficeReportPdfRenderer
 {
     public static function render(
