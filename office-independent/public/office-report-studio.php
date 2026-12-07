@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 use Brebo\Office\Documents\{OfficeReportContextGate,OfficeReportProjectAuthorization,OfficeReportDraftService,OfficePdoReportDraftStore,OfficeReportSaveHandler};
+use Brebo\Office\Documents\OfficeReportAuthorization;
+use Brebo\Office\Documents\OfficeReportDealAuthorization;
 use Brebo\Office\Intake\{WebsiteOfficeCrmCookieSessionProvider,WebsiteOfficeCrmSessionRepository};
 use Brebo\Office\Project\OfficeNativeProjectAccess;
 header('Cache-Control: no-store, private');
@@ -15,7 +17,7 @@ try {
     $src=dirname(__DIR__).'/src/';
     foreach (['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider'] as $name) require_once $src.'Intake/'.$name.'.php';
     require_once $src.'Project/OfficeNativeProjectAccess.php';
-    foreach (['OfficeReportContextGate','OfficeReportProjectAuthorization','OfficeReportDraftStore','OfficePdoReportDraftStore','OfficeReportDraftService','OfficeReportSaveHandler','OfficeReportStudioView'] as $name) require_once $src.'Documents/'.$name.'.php';
+    foreach (['OfficeReportContextGate','OfficeReportAuthorization','OfficeReportDealAuthorization','OfficeReportProjectAuthorization','OfficeReportDraftStore','OfficePdoReportDraftStore','OfficeReportDraftService','OfficeReportSaveHandler','OfficeReportStudioView'] as $name) require_once $src.'Documents/'.$name.'.php';
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '',getenv('OFFICE_INTAKE_DB_USER') ?: '',getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
     if (!$operator) {http_response_code(401);exit;}
@@ -23,23 +25,48 @@ try {
     $id=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $report=$_GET['report']??'';
     if (!$id || !is_string($report) || !preg_match('/^[A-Za-z0-9_-]{1,100}$/D',$report)) {http_response_code(400);exit;}
-    $auth=new OfficeReportProjectAuthorization(new OfficeNativeProjectAccess($db));
-    if (!$auth($actor,'project',(string)$id,'edit')) {http_response_code(403);exit;}
+    $type=$_GET['context']??'project';
+    if (!in_array($type,['deal','project'],true)) {
+        http_response_code(400);exit;
+    }
+    $projectAuth=new OfficeReportProjectAuthorization(new OfficeNativeProjectAccess($db));
+    $dealAuth=new OfficeReportDealAuthorization($db);
+    $auth=new OfficeReportAuthorization(
+        Closure::fromCallable($projectAuth),
+        static fn($a,$t,$i,$action) =>
+            ($action!=='edit' || $operator->canEditCrm)
+            && $dealAuth($a,$t,$i,$action)
+    );
+    $canEdit=$auth($actor,$type,(string)$id,'edit');
+    if (!$auth($actor,$type,(string)$id,'read')) {
+        http_response_code(403);exit;
+    }
+    if ($method==='POST' && !$canEdit) {
+        http_response_code(403);exit;
+    }
     $service=new OfficeReportDraftService(new OfficeReportContextGate(Closure::fromCallable($auth)),new OfficePdoReportDraftStore($db));
     $csrf=$_COOKIE['office_report_csrf']??'';
     if ($method==='POST') {
         $handler=new OfficeReportSaveHandler($service,static fn($a,$token):bool=>is_string($csrf)&&strlen($csrf)===64&&ctype_xdigit($csrf)&&hash_equals($csrf,$token));
-        [$code,$body]=$handler->handle($actor,'project',(string)$id,$report,(string)($_SERVER['HTTP_X_CSRF_TOKEN']??''),file_get_contents('php://input',false,null,0,2000001));
+        [$code,$body]=$handler->handle($actor,$type,(string)$id,$report,(string)($_SERVER['HTTP_X_CSRF_TOKEN']??''),file_get_contents('php://input',false,null,0,2000001));
         http_response_code($code);header('Content-Type: application/json');echo json_encode($body,JSON_THROW_ON_ERROR);exit;
     }
     if (!is_string($csrf)||strlen($csrf)!==64||!ctype_xdigit($csrf)) {
         $csrf=bin2hex(random_bytes(32));
         setcookie('office_report_csrf',$csrf,['path'=>'/office-test','secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
     }
-    $saved=$service->read($actor,'project',(string)$id,$report);
+    $saved=$service->read($actor,$type,(string)$id,$report);
     $draft=$saved['draft']??['schema_version'=>1,'status'=>'draft','chapters'=>[]];
-    $url='/office-test/rapportagestudio?id='.$id.'&report='.rawurlencode($report);
+    $url='/office-test/rapportagestudio?context='.$type.'&id='.$id.'&report='.rawurlencode($report);
     $e=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    if (!$canEdit) {
+        require_once $src.'Documents/OfficeReportReadOnlyView.php';
+        header('Content-Type: text/html; charset=UTF-8');
+        echo '<!doctype html><html lang="nl"><meta charset="utf-8"><title>Rapportagestudio</title>'
+            .OfficeReportReadOnlyView::render($draft,(int)($saved['revision']??0))
+            .'</html>';
+        exit;
+    }
     $view=OfficeReportStudioView::render($draft,'/office-test/rapportagestudio/editor.js');
     $view=str_replace('data-report-studio aria-label=', 'data-report-studio data-save-url="'.$e($url).'" data-csrf="'.$e($csrf).'" data-revision="'.$e($saved['revision']??0).'" aria-label=', $view);
     header('Content-Type: text/html; charset=UTF-8');
