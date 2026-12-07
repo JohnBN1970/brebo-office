@@ -12,6 +12,20 @@ final class OfficePdoReportDraftStore implements OfficeReportDraftStore
 {
     public function __construct(private readonly PDO $pdo) {}
 
+    public function listReports(string $contextType,string $contextId): array
+    {
+        $stmt=$this->pdo->prepare(
+            'SELECT report_id,MAX(revision) AS revision,
+                    MAX(created_at) AS updated_at
+             FROM office_report_draft_revisions
+             WHERE context_type=? AND context_id=?
+             GROUP BY report_id
+             ORDER BY updated_at DESC,report_id ASC'
+        );
+        $stmt->execute([$contextType,$contextId]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     public function read(string $contextType, string $contextId, string $reportId): ?array
     {
         $stmt = $this->pdo->prepare('SELECT revision, actor_id, draft_json, created_at FROM office_report_draft_revisions WHERE context_type=? AND context_id=? AND report_id=? ORDER BY revision DESC LIMIT 1');
