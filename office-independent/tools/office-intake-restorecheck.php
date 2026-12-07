@@ -59,7 +59,7 @@ try {
     $after = $db->query("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE'")->fetchAll(PDO::FETCH_COLUMN);
     assertGate(count($after) === 162 && count(array_intersect(TABLES, $after)) === 5, 'TABLE_VERIFICATION_FAILED');
     $foreignKeys = $db->query("SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema=DATABASE() AND table_name IN ('office_intake_requests','office_intake_request_disciplines','office_intake_attribution','office_intake_events','office_intake_lead_links')")->fetchColumn();
-    assertGate((int)$foreignKeys === 6, 'FOREIGN_KEYS_VERIFICATION_FAILED');
+    assertGate((int)$foreignKeys === 7, 'FOREIGN_KEYS_VERIFICATION_FAILED');
     $statement = $db->query("SELECT COUNT(*) FROM office_operator_accounts WHERE active=1 AND can_edit_crm=1");
     echo "ACTIVE_CRM_EDIT_OPERATORS=" . (int)$statement->fetchColumn() . "\n";
     // Exercise foreign-key enforcement without creating permanent test data.
@@ -72,7 +72,7 @@ try {
     } finally {
         $db->rollBack();
     }
-    echo "INTAKE_TABLES=5\nFOREIGN_KEYS=6\nFOREIGN_KEY_ENFORCEMENT=PASS\nTOTAL_TABLES=162\nRESTORE_MIGRATION=PASS\n";
+    echo "INTAKE_TABLES=5\nFOREIGN_KEYS=7\nFOREIGN_KEY_ENFORCEMENT=PASS\nTOTAL_TABLES=162\nRESTORE_MIGRATION=PASS\n";
 } catch (Throwable $e) {
     if (isset($db) && $db instanceof PDO && $db->inTransaction()) $db->rollBack();
     fwrite(STDERR, 'RESTORE_MIGRATION=FAIL: ' . $e->getMessage() . "\n");
