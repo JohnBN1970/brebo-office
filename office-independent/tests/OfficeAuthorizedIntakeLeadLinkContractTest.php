@@ -5,8 +5,7 @@ $source = file_get_contents(dirname(__DIR__) . '/src/Crm/OfficeAuthorizedIntakeL
 if (!is_string($source)) throw new RuntimeException('authorized_link_source_missing');
 foreach ([
     'WebsiteCrmOperatorContext', 'requireCrmEdit()', 'ctype_digit',
-    'office_operator_accounts', 'office_module_permissions',
-    "p.module = 'crm'", "p.permission = 'edit'", 'a.active = 1',
+    'office_operator_accounts', 'a.active = 1', 'a.can_edit_crm = 1',
     'intake_lead_link_permission_denied', 'OfficeVerifiedIntakeLeadLink',
     '$operator->operatorId'
 ] as $required) {
