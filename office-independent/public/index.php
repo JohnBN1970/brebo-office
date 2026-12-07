@@ -111,6 +111,14 @@ $routes = [
   '/office-test/inzet/projectkaart' => 'office-onsite-project-map.php',
   '/office-test/inzet/zone/aanmaken' => 'office-onsite-zone-create.php',
 ];
+// AI knowledge administration is restricted to the test environment.
+if ($path === '/office-test/beheer/ai-kennis') {
+  if (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED') !== 'enabled' || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED') !== 'enabled') {
+    http_response_code(404); exit;
+  }
+  require $private . '/public/office-ai-knowledge.php';
+  exit;
+}
 // Report studio remains opt-in and uses the existing test router boundary.
 if (in_array($path, ['/office-test/rapportagestudio', '/office-test/rapportagestudio/editor.js', '/office-test/rapportagestudio/autosave.js', '/office-test/rapportagestudio/style.css'], true)) {
   if (getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED') !== 'enabled' || getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED') !== 'enabled') {
