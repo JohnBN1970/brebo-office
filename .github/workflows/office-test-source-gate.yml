@@ -45,6 +45,16 @@ jobs:
           php -l office-independent/tests/OfficeCampaignAttributionTest.php
           php office-independent/tests/OfficeCampaignAttributionTest.php
 
+      - name: Validate intake attribution persistence source contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Intake/OfficeCanonicalIntakeAdapter.php
+          php -l office-independent/src/Intake/OfficeCanonicalIntakeRepository.php
+          php -l office-independent/src/Intake/OfficeCanonicalIntakeSchema.php
+          php -l office-independent/tests/OfficeCanonicalIntakeAttributionContractTest.php
+          php office-independent/tests/OfficeCanonicalIntakeAttributionContractTest.php
+
       - name: Validate module diagnostics contract
         shell: bash
         run: |
