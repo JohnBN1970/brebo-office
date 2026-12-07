@@ -94,6 +94,18 @@ check(\Brebo\Office\Project\OfficeProjectmanagerReport::due($schedule,$localMorn
 check(\Brebo\Office\Project\OfficeProjectmanagerReport::due($schedule,$localMorning->modify('-2 minutes')) === null,'No report before local time');
 check($repo->save(1,1,'report_schedule','main','Rapportage',$schedule,0) === 1,'Persist report schedule');
 denied(fn() => $repo->save(1,1,'report_schedule','main','Rapportage',array_replace($schedule,['recipients'=>'invalid']),1));
+$db->exec('UPDATE office_operator_accounts SET can_edit_crm=1 WHERE id=1');
+$db->exec('CREATE TABLE office_crm_direct_project_transfers (opportunity_id BIGINT UNSIGNED, relation_id BIGINT UNSIGNED, project_id BIGINT UNSIGNED)');
+$db->exec('CREATE TABLE office_calc_crm_acceptance_transfers (crm_opportunity_id BIGINT UNSIGNED, office_project_id BIGINT UNSIGNED)');
+$db->exec('CREATE TABLE office_crm_opportunities (id BIGINT UNSIGNED PRIMARY KEY, relation_id BIGINT UNSIGNED)');
+$db->exec('CREATE TABLE office_crm_relations (id BIGINT UNSIGNED PRIMARY KEY, display_name VARCHAR(128))');
+$db->exec('CREATE TABLE office_crm_relation_contacts (relation_id BIGINT UNSIGNED, contact_id BIGINT UNSIGNED, is_primary TINYINT)');
+$db->exec('CREATE TABLE office_crm_contact_people (id BIGINT UNSIGNED PRIMARY KEY, given_name VARCHAR(128), family_name VARCHAR(128), email VARCHAR(254), status VARCHAR(32))');
+$db->exec('INSERT INTO office_crm_direct_project_transfers VALUES (1,1,1)');
+$db->exec('INSERT INTO office_crm_opportunities VALUES (1,1)');
+$db->exec("INSERT INTO office_crm_relations VALUES (1,'Fictieve VvE')");
+$db->exec('INSERT INTO office_crm_relation_contacts VALUES (1,1,1)');
+$db->exec("INSERT INTO office_crm_contact_people VALUES (1,'Fictieve','Contactpersoon','contact@example.invalid','active')");
 $db->exec('CREATE TABLE office_operator_sessions (token_hash CHAR(64) PRIMARY KEY, operator_id BIGINT UNSIGNED, expires_at DATETIME, revoked_at DATETIME NULL)');
 foreach ([1,2,4] as $operatorId) {
     $q=$db->prepare('INSERT INTO office_operator_sessions VALUES (?, ?, ?, NULL)');

@@ -56,6 +56,9 @@ try {
         if (!button) throw Error('Tab ontbreekt · ' + tab);
         button.click();
         if (!document.getElementById('body').textContent.includes(title)) throw Error('Weergave ontbreekt · ' + tab);
+        if (tab === 'Communicatie' && !document.querySelector('#body fieldset')?.textContent.includes('contact@example.invalid')) {
+            throw Error('Bestaande CRM-contactpersoon ontbreekt bij ontvangers');
+        }
     }
     const result = document.querySelector('output');
     if (!result.textContent) result.textContent = 'PROJECTMANAGER_BROWSER_PASS';
@@ -126,6 +129,7 @@ require ROUTE_PATH;
             assert request(1, data=data, token=api["csrf"])[0] == 200, "Manager can write"
             assert request(1, data=data, token=api["csrf"])[0] == 409, "Stale revision"
             assert any(row["record_key"] == "http-fixture" for row in json.loads(request(1)[1])["records"])
+            assert "contact@example.invalid" not in request(2, query={})[1], "CRM contact policy"
             status, body = request(1, query={})
             assert status == 200 and "Fictief project 1" in body and "renderOfficeProjectmanager" in body
 
