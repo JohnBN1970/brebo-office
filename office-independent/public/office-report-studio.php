@@ -142,6 +142,33 @@ try {
     }
     $draft=$saved['draft']??['schema_version'=>1,'status'=>'draft','chapters'=>[]];
     $url='/office-test/rapportagestudio?context='.$type.'&id='.$id.'&report='.rawurlencode($report);
+    if (($_GET['view']??'')==='pdf') {
+        if (!$saved) {
+            http_response_code(404);exit;
+        }
+
+        if (!$auth($actor,$type,(string)$id,'export')) {
+            http_response_code(403);exit;
+        }
+
+        require_once $src.'Documents/OfficePdfWriter.php';
+        require_once $src.'Documents/OfficeReportPdfRenderer.php';
+
+        $pdf=\Brebo\Office\Documents\OfficeReportPdfRenderer::render(
+            $draft,(int)$saved['revision']
+        );
+
+        header('Content-Type: application/pdf');
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Disposition: attachment; filename="rapportage-'
+            .$report.'-r'.(int)$saved['revision'].'.pdf"');
+        header('Content-Length: '.strlen($pdf));
+
+        echo $pdf;
+        exit;
+    }
+
     if (($_GET['view']??'')==='print') {
         if (!$saved) {
             http_response_code(404);exit;
@@ -168,6 +195,9 @@ try {
     $toolbar='<nav class="report-toolbar"><a href="'.$e($libraryUrl).'">Rapportagebibliotheek</a>';
     if ($saved) {
         $toolbar.=' <a href="'.$e($url.'&view=print').'" target="_blank" rel="noopener">Afdrukvoorbeeld opgeslagen revisie</a>';
+    }
+    if ($saved && $auth($actor,$type,(string)$id,'export')) {
+        $toolbar.=' <a href="'.$e($url.'&view=pdf').'">Concept-PDF downloaden</a>';
     }
     $toolbar.='</nav>';
     $view=OfficeReportStudioView::render($draft,'/office-test/rapportagestudio/editor.js');
