@@ -75,7 +75,7 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, bcmath, mbstring
           coverage: none
-      - name: Run issued quotation chain with captured mail
+      - name: Run Deal HTTP and issued quotation chain with captured mail
         env:
           OFFICE_QUOTATION_CI_DB_PASSWORD: disposable-ci-fixture
         run: php office-independent/tests/OfficeIssuedQuotationChainMariaDbTest.php

@@ -56,20 +56,28 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
-    if ($action==='set_quotation_sale_price') {
+    if (in_array($action, ['set_quotation_sale_price', 'approve_quotation'], true)) {
         if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
             || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
-            || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit('Offerteprijsbewerking niet vrijgegeven.');}
+            || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit('Offertebewerking niet vrijgegeven.');}
         $quotationId=filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $quotationVersion=filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         $salePrice=$_POST['sale_price']??null;
-        if (!is_int($quotationId) || !is_string($salePrice)) {http_response_code(400);exit('Ongeldige offerteprijs.');}
+        if (!is_int($quotationId) || !is_int($quotationVersion) || ($action==='set_quotation_sale_price' && !is_string($salePrice))) {
+            http_response_code(400);exit('Ongeldige offerteversie of verkoopprijs.');
+        }
         try {
             require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
-            $version=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::setSalePrice($db,$id,$quotationId,(int)$operator->operatorId,trim($salePrice));
-            $_SESSION['quotation_number_notice']='Verkoopprijs opgeslagen in nieuwe offerteversie '.$version.'.';
+            if ($action==='approve_quotation') {
+                \Brebo\Office\Quotation\OfficeCalculationQuotationDraft::approve($db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId);
+                $_SESSION['quotation_number_notice']='Offerteversie '.$quotationVersion.' goedgekeurd.';
+            } else {
+                $version=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::setSalePrice($db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId,trim($salePrice));
+                $_SESSION['quotation_number_notice']='Verkoopprijs opgeslagen in nieuwe offerteversie '.$version.'.';
+            }
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);exit;
         } catch (\DomainException $e) {http_response_code(409);exit($e->getMessage());}
-        catch (\Throwable $e) {http_response_code(503);exit('Verkoopprijs tijdelijk niet beschikbaar.');}
+        catch (\Throwable $e) {http_response_code(503);exit('Offertebewerking tijdelijk niet beschikbaar.');}
     }
     if ($action==='create_quotation_draft') {
         if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
@@ -136,9 +144,12 @@ if ($method==='POST') {
             if (!$dealLock->fetchColumn()) throw new \DomainException('Deal niet beschikbaar voor offerte-uitgifte.');
             $offer=$db->prepare("SELECT q.id FROM office_quotations q
                 JOIN office_quotation_versions v ON v.quotation_id=q.id AND v.version=?
+                JOIN office_quotation_budget_bindings b ON b.quotation_id=v.quotation_id AND b.quotation_version=v.version AND b.opportunity_id=q.opportunity_id
+                JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=b.opportunity_id AND d.project_id IS NULL
                 WHERE q.id=? AND q.opportunity_id=? AND q.version=? AND q.status='approved'
-                  AND q.approved_by IS NOT NULL AND q.approved_at IS NOT NULL FOR UPDATE");
-            $offer->execute([$quotationVersion,$quotationId,$id,$quotationVersion]);
+                  AND q.approved_by IS NOT NULL AND q.approved_at IS NOT NULL
+                  AND (d.created_by=? OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=?)) FOR UPDATE");
+            $offer->execute([$quotationVersion,$quotationId,$id,$quotationVersion,(int)$operator->operatorId,(int)$operator->operatorId]);
             if (!$offer->fetchColumn()) throw new \DomainException('Exacte goedgekeurde offerteversie ontbreekt.');
             require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
             $number=\Brebo\Office\Crm\OfficeOrderNumbers::reserveQuotation($db,$quotationId,$quotationVersion,$id);
@@ -776,8 +787,9 @@ if ($tab==='offertes') {
     if ($operator->canEditCrm && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled') {
         echo '<div class="panel"><h2>Calculaties als offertebron</h2>';
         try {
-            $sourceQuery=$db->prepare('SELECT d.id AS draft_id,c.id AS native_calculation_id,v.id AS native_version_id,v.version_no,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL ORDER BY d.id DESC,v.version_no DESC LIMIT 100');
-            $sourceQuery->execute([$id]);
+            $sourceQuery=$db->prepare('SELECT d.id AS draft_id,c.id AS native_calculation_id,v.id AS native_version_id,v.version_no,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL
+                AND (d.created_by=? OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=?)) ORDER BY d.id DESC,v.version_no DESC LIMIT 100');
+            $sourceQuery->execute([$id,$operator->operatorId,$operator->operatorId]);
             $sources=$sourceQuery->fetchAll(PDO::FETCH_ASSOC);
             if ($sources===[]) echo '<p>Geen opgeslagen calculatieversies beschikbaar.</p>';
             else {
@@ -793,8 +805,9 @@ if ($tab==='offertes') {
             $selectedDraft=filter_var($_GET['source_draft']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             $selectedVersion=filter_var($_GET['source_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             if (is_int($selectedDraft) && is_int($selectedVersion)) {
-                $detailQuery=$db->prepare('SELECT c.id AS calculation_id,v.id AS version_id,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL LIMIT 1');
-                $detailQuery->execute([$selectedVersion,$selectedDraft,$id]);
+                $detailQuery=$db->prepare('SELECT c.id AS calculation_id,v.id AS version_id,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL
+                    AND (d.created_by=? OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=?)) LIMIT 1');
+                $detailQuery->execute([$selectedVersion,$selectedDraft,$id,$operator->operatorId,$operator->operatorId]);
                 $selected=$detailQuery->fetch(PDO::FETCH_ASSOC);
                 if (!$selected) echo '<p role="alert">De geselecteerde calculatierevisie behoort niet tot deze Deal.</p>';
                 else {
@@ -872,7 +885,8 @@ if ($tab==='offertes') {
                 echo '<p>Contractprijs nog niet vastgesteld: geen geregistreerde offerteacceptatie.</p>';
             }
             $offers=$db->prepare("SELECT q.id AS quotation_id,q.title,q.version AS current_version,q.status,
-                    q.approved_by,q.approved_at,v.version AS quotation_version,v.snapshot_json,v.snapshot_sha256,
+                    q.approved_by,q.approved_at,q.created_by AS quotation_creator,v.created_by AS version_creator,
+                    v.version AS quotation_version,v.snapshot_json,v.snapshot_sha256,
                     n.series_id,n.offer_revision
                 FROM office_quotations q
                 JOIN office_quotation_versions v ON v.quotation_id=q.id
@@ -908,8 +922,15 @@ if ($tab==='offertes') {
                 echo '<p>Prijsregister: '.($issued?'O-nummer geregistreerd':'niet uitgegeven').' · '.($isApproved?'goedgekeurde versie':'geen actuele goedkeuring').'</p>';
 
                 if ($offer['status']==='draft' && $version===(int)$offer['current_version']
-                    && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled') {
-                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="set_quotation_sale_price"><input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required placeholder="25000.00"></label><button type="submit">Verkoopprijs vastleggen als nieuwe offerteversie</button></form>';
+                    && $item['status']==='open' && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled') {
+                    $fields='<input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">'
+                        .'<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'">'
+                        .'<input type="hidden" name="quotation_version" value="'.$version.'">';
+                    echo '<form method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required placeholder="25000.00"></label><button type="submit">Verkoopprijs vastleggen als nieuwe offerteversie</button></form>';
+                    if ($validCents && (int)$priceCents>0 && in_array($item['stage'],['proposal','negotiation'],true)
+                        && !in_array((int)$operator->operatorId,[(int)$offer['quotation_creator'],(int)$offer['version_creator']],true)) {
+                        echo '<form method="post">'.$fields.'<button name="action" value="approve_quotation">Offerteversie goedkeuren</button></form>';
+                    }
                 }
 
                 if ($issued) {
