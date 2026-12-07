@@ -19,6 +19,12 @@
 5. Een merge op `develop` triggert `.github/workflows/office-test-all-modules-auto.yml` met potentieel Office-test-uitrol. Eerst expliciet uitrolakkoord en rollback-gereedheid vastleggen.
 6. Verifieer vlak vóór merge opnieuw de actuele `develop` HEAD, branchbeveiliging, verplichte checks en open overlappende PR's.
 
+
+## GitHub-ancestrycontrole (aanvulling)
+- **PR #2267 is een rechtstreekse voorouder van PR #2271**: vergelijking `77e4a8b1...c2281d1` geeft `status=ahead`, `ahead_by=45`, `behind_by=0`. De 87 overlappende paden zijn daarom niet op zichzelf een mergeconflict; #2271 bouwt voort op de code van #2267. De 32 bestanden die na #2267 veranderden zijn grotendeels intake, Marketing, tests en workflowconfiguratie. Voorkom dubbel mergen of onnodige cherry-picks.
+- **PR #2270 is wel divergent**: vergelijking `6fbe31fe...c2281d1` geeft `status=diverged`, `ahead_by=295`, `behind_by=12`. De vier gedeelde bestanden (`office-test-all-modules-auto.yml`, `OFFICE_DEVELOPMENT_STATUS.md`, `public/index.php`, `office_test_migrate.php`) vragen gerichte integratie en tests vóór merge.
+- Voor commit `c2281d117ae48f04a24f157f53de0ba9735dca6e` zijn opnieuw **44/44 GitHub Actions geslaagd**. Na deze documentatieaanvulling moet CI opnieuw gecontroleerd worden.
+
 ## Beslissing
 **MERGE=BLOCKED_PENDING_INTEGRATION_ACCEPTANCE.** Geen GO afgeven op basis van uitsluitend 44/44 CI en geïsoleerde databaseproeven.
 
