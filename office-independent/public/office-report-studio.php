@@ -81,8 +81,51 @@ try {
             http_response_code(404);exit;
         }
 
+        $approvalPhotoBytes=static function(
+            string $photoActor,
+            string $photoType,
+            string $photoContext,
+            string $documentId
+        ) use ($db,$gate,$src): string {
+
+            $storageRoot=getenv(
+                'OFFICE_TEST_REPORT_DOCUMENT_STORAGE_ROOT'
+            );
+
+            if ($photoType!=='project'
+                || !is_string($storageRoot)
+                || $storageRoot==='') {
+                throw new \RuntimeException(
+                    'approval_photo_storage_unavailable'
+                );
+            }
+
+            foreach ([
+                'OfficePrivateFileStorage',
+                'OfficeDocumentRegistry',
+                'OfficeProjectDocumentService',
+                'OfficeReportPhotoResolver',
+                'OfficeReportPhotoFactory'
+            ] as $class) {
+                require_once $src.'Documents/'.$class.'.php';
+            }
+
+            $resolver=\Brebo\Office\Documents\OfficeReportPhotoFactory::create(
+                $db,$gate,$storageRoot
+            );
+
+            $photo=$resolver->resolve(
+                $photoActor,
+                $photoType,
+                $photoContext,
+                $documentId
+            );
+
+            return $photo['bytes'];
+        };
+
         $approvalService=new \Brebo\Office\Documents\OfficeReportApprovalService(
-            $db,$approvalAuth
+            $db,$approvalAuth,$approvalPhotoBytes
         );
 
         $approvalHandler=new \Brebo\Office\Documents\OfficeReportApprovalHandler(
