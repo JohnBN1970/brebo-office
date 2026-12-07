@@ -3,6 +3,7 @@ from base64 import b64decode
 from http.client import HTTPConnection
 import json
 import os
+import uuid
 import re
 import shutil
 from pathlib import Path
@@ -167,12 +168,13 @@ require ROUTE_PATH;
             assert status == 200, body
             api = json.loads(body)
             assert api["project"]["title"] == "Fictief project 1" and api["canManage"]
-            data = {"type": "memo", "key": "http-fixture", "title": "Fictieve memo", "payload": {"value": 1}, "revision": 0}
+            fixture_key = "http-fixture-" + uuid.uuid4().hex
+            data = {"type": "memo", "key": fixture_key, "title": "Fictieve memo", "payload": {"value": 1}, "revision": 0}
             assert request(1, data=data)[0] == 403, "CSRF token is required"
             assert request(2, data=data, token=api["csrf"])[0] == 403, "Reader cannot write"
             assert request(1, data=data, token=api["csrf"])[0] == 200, "Manager can write"
             assert request(1, data=data, token=api["csrf"])[0] == 409, "Stale revision"
-            assert any(row["record_key"] == "http-fixture" for row in json.loads(request(1)[1])["records"])
+            assert any(row["record_key"] == fixture_key for row in json.loads(request(1)[1])["records"])
             assert "contact@example.invalid" not in request(2, query={})[1], "CRM contact policy"
             status, body = request(1, query={})
             assert status == 200 and "Fictief project 1" in body and "renderOfficeProjectmanager" in body
