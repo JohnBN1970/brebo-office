@@ -145,6 +145,49 @@ $approval=new OfficeReportApprovalStore($db);
 
 $documentId=null;
 
+require_once __DIR__.'/../src/Documents/OfficeReportIssuanceHandler.php';
+
+$handler=new \Brebo\Office\Documents\OfficeReportIssuanceHandler(
+    $service
+);
+
+$csrf=bin2hex(random_bytes(32));
+
+$post=[
+    'approval_action'=>'issue',
+    'revision'=>'1',
+    'csrf'=>$csrf
+];
+
+[$code]=$handler->handle(
+    '9','project','12',$report,$post,
+    bin2hex(random_bytes(32))
+);
+
+check('ISSUANCE_INVALID_CSRF_HTTP_403',$code===403);
+
+[$code]=$handler->handle(
+    '9','project','12',$report,
+    array_replace($post,['revision'=>'0']),
+    $csrf
+);
+
+check('ISSUANCE_INVALID_REVISION_HTTP_400',$code===400);
+
+[$code]=$handler->handle(
+    '7','project','12',$report,$post,$csrf
+);
+
+check('ISSUANCE_UNAUTHORIZED_HTTP_403',$code===403);
+
+[$code]=$handler->handle(
+    '9','project','12',$report,$post,$csrf
+);
+
+check('ISSUANCE_UNAPPROVED_HTTP_409',$code===409);
+
+
+
 try {
     blocked(
         'UNAPPROVED_ISSUANCE_BLOCKED',
@@ -182,9 +225,11 @@ try {
         'approval_access_denied'
     );
 
-    $result=$service->issue(
-        '9','12',$report,1
+    [$code,$result]=$handler->handle(
+        '9','project','12',$report,$post,$csrf
     );
+
+    check('ISSUANCE_AUTHORIZED_HTTP_200',$code===200);
 
     $documentId=(int)$result['document_id'];
 
