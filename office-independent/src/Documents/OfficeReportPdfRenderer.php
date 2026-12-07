@@ -7,7 +7,8 @@ final class OfficeReportPdfRenderer
 {
     public static function render(
         array $draft,
-        int $revision
+        int $revision,
+        ?\Closure $photoResolver=null
     ): string {
         $pdf=new OfficePdfWriter();
 
@@ -122,6 +123,42 @@ final class OfficeReportPdfRenderer
 
                     case 'photo':
                     case 'annotation':
+                        if ($photoResolver!==null) {
+                            $photo=$photoResolver($value('document_id'));
+
+                            $markers=$block['type']==='annotation'
+                                ?[$data]:[];
+
+                            $rendered=OfficeReportPhotoInstrument::render(
+                                $photo,$markers
+                            );
+
+                            $width=min(
+                                500,
+                                340*$rendered['width']/$rendered['height']
+                            );
+
+                            $height=$width*$rendered['height']
+                                /$rendered['width'];
+
+                            if ($y+$height>765) {
+                                $pdf->finishPage();
+                                $pdf->heading('Rapportage','Concept - vervolg');
+                                $y=165;
+                            }
+
+                            $pdf->image(
+                                $rendered['bytes'],
+                                42,$y,$width,$height
+                            );
+
+                            $y+=$height+18;
+
+                            $write($value('caption'));
+                            $write($value('description'));
+                            break;
+                        }
+
                         $write(
                             'Afbeeldingsreferentie: '.
                             $value('document_id')
