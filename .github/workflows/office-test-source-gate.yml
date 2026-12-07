@@ -71,6 +71,14 @@ jobs:
           php -l office-independent/tests/OfficeIntakeLeadLinkSchemaTest.php
           php office-independent/tests/OfficeIntakeLeadLinkSchemaTest.php
 
+      - name: Validate verified intake lead linking service
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Crm/OfficeVerifiedIntakeLeadLink.php
+          php -l office-independent/tests/OfficeVerifiedIntakeLeadLinkContractTest.php
+          php office-independent/tests/OfficeVerifiedIntakeLeadLinkContractTest.php
+
       - name: Validate module diagnostics contract
         shell: bash
         run: |
