@@ -111,6 +111,22 @@ $routes = [
   '/office-test/inzet/projectkaart' => 'office-onsite-project-map.php',
   '/office-test/inzet/zone/aanmaken' => 'office-onsite-zone-create.php',
 ];
+// Report studio remains opt-in and uses the existing test router boundary.
+if (in_array($path, ['/office-test/rapportagestudio', '/office-test/rapportagestudio/editor.js', '/office-test/rapportagestudio/autosave.js'], true)) {
+  if (getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED') !== 'enabled' || getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED') !== 'enabled') {
+    http_response_code(404); exit;
+  }
+  if ($path === '/office-test/rapportagestudio') {
+    require $private . '/public/office-report-studio.php';
+    exit;
+  }
+  if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+    header('Allow: GET'); http_response_code(405); exit;
+  }
+  header('Content-Type: application/javascript; charset=UTF-8');
+  readfile($private . '/public/' . ($path === '/office-test/rapportagestudio/editor.js' ? 'report-studio.js' : 'report-studio-autosave.js'));
+  exit;
+}
 // Browser handoff never puts signed credentials in query strings.
 if ($path === '/office-test/calc-werkbank') {
   require $private . '/public/office-calc-browser-handoff.php';
