@@ -142,6 +142,32 @@ try {
     }
     $draft=$saved['draft']??['schema_version'=>1,'status'=>'draft','chapters'=>[]];
     $url='/office-test/rapportagestudio?context='.$type.'&id='.$id.'&report='.rawurlencode($report);
+    if (($_GET['view']??'')==='word') {
+        if (!$saved) {
+            http_response_code(404);exit;
+        }
+
+        if (!$auth($actor,$type,(string)$id,'export')) {
+            http_response_code(403);exit;
+        }
+
+        require_once $src.'Documents/OfficeReportWordRenderer.php';
+
+        $word=\Brebo\Office\Documents\OfficeReportWordRenderer::render(
+            $draft,(int)$saved['revision']
+        );
+
+        header('Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Disposition: attachment; filename="rapportage-'
+            .$report.'-r'.(int)$saved['revision'].'.docx"');
+        header('Content-Length: '.strlen($word));
+
+        echo $word;
+        exit;
+    }
+
     if (($_GET['view']??'')==='pdf') {
         if (!$saved) {
             http_response_code(404);exit;
@@ -198,6 +224,8 @@ try {
     }
     if ($saved && $auth($actor,$type,(string)$id,'export')) {
         $toolbar.=' <a href="'.$e($url.'&view=pdf').'">Concept-PDF downloaden</a>';
+        $toolbar.=' <a href="'.$e($url.'&view=word').'">Concept-Word downloaden</a>';
+
     }
     $toolbar.='</nav>';
     $view=OfficeReportStudioView::render($draft,'/office-test/rapportagestudio/editor.js');
