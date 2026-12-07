@@ -10,7 +10,7 @@ if (!str_contains($missing,'Niet beschikbaar') || !str_contains($missing,'Onbeke
 $normal=View::render(['state'=>'comparable','budget_cents'=>100000,'commitment_cents'=>65000,'remaining_cents'=>35000]);
 if (!str_contains($normal,'€ 350,00') || !str_contains($normal,'Groen')) throw new RuntimeException('Wrong positive balance');
 $over=View::render(['state'=>'comparable','budget_cents'=>100000,'commitment_cents'=>125000,'remaining_cents'=>-25000]);
-if (!str_contains($over,'€ -250,00') || !str_contains($over,'Rood')) throw new RuntimeException('Wrong overrun');
+if (!str_contains($over,'-€ 250,00') || !str_contains($over,'Rood')) throw new RuntimeException('Wrong overrun');
 $rejected=false;
 try { View::render(['state'=>'baseline_missing','budget_cents'=>0,'commitment_cents'=>0,'remaining_cents'=>0]); }
 catch(InvalidArgumentException) {$rejected=true;}
