@@ -7,7 +7,8 @@ final class OfficeReportWordRenderer
 {
     public static function render(
         array $draft,
-        int $revision
+        int $revision,
+        ?\Closure $photoResolver=null
     ): string {
         $e=static fn($value):string =>
             htmlspecialchars(
@@ -33,6 +34,9 @@ final class OfficeReportWordRenderer
         };
 
         $pageBreak='<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+
+        $media=[];
+        $imageRelationships='';
 
         $body=$paragraph('BREBO Bouw en Advies B.V.',28,true);
         $body.=$paragraph($draft['title']??'Rapportage',44,true);
@@ -147,6 +151,60 @@ final class OfficeReportWordRenderer
 
                     case 'photo':
                     case 'annotation':
+                        if ($photoResolver!==null) {
+                            $photo=$photoResolver($value('document_id'));
+
+                            $rendered=OfficeReportPhotoInstrument::render(
+                                $photo,
+                                $block['type']==='annotation'?[$data]:[]
+                            );
+
+                            $number=count($media)+1;
+
+                            if ($number>100) {
+                                throw new \RuntimeException('too_many_report_images');
+                            }
+
+                            $name='photo-'.$number.'.jpg';
+                            $rid='rIdPhoto'.$number;
+
+                            $media[$name]=$rendered['bytes'];
+
+                            $imageRelationships.='<Relationship Id="'.$rid
+                                .'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"'
+                                .' Target="media/'.$name.'"/>';
+
+                            $scale=min(
+                                5500000/$rendered['width'],
+                                4200000/$rendered['height']
+                            );
+
+                            $cx=(int)round($rendered['width']*$scale);
+                            $cy=(int)round($rendered['height']*$scale);
+
+                            $body.='<w:p><w:r><w:drawing>'
+                                .'<wp:inline distT="0" distB="0" distL="0" distR="0">'
+                                .'<wp:extent cx="'.$cx.'" cy="'.$cy.'"/>'
+                                .'<wp:docPr id="'.$number.'" name="Foto '.$number.'"/>'
+                                .'<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+                                .'<pic:pic><pic:nvPicPr>'
+                                .'<pic:cNvPr id="'.$number.'" name="'.$name.'"/>'
+                                .'<pic:cNvPicPr/></pic:nvPicPr>'
+                                .'<pic:blipFill><a:blip r:embed="'.$rid.'"/>'
+                                .'<a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+                                .'<pic:spPr><a:xfrm>'
+                                .'<a:off x="0" y="0"/>'
+                                .'<a:ext cx="'.$cx.'" cy="'.$cy.'"/>'
+                                .'</a:xfrm><a:prstGeom prst="rect"><a:avLst/>'
+                                .'</a:prstGeom></pic:spPr></pic:pic>'
+                                .'</a:graphicData></a:graphic>'
+                                .'</wp:inline></w:drawing></w:r></w:p>';
+
+                            $body.=$paragraph($value('caption'));
+                            $body.=$paragraph($value('description'));
+                            break;
+                        }
+
                         $body.=$paragraph(
                             'Afbeeldingsreferentie: '.$value('document_id')
                         );
@@ -162,7 +220,7 @@ final class OfficeReportWordRenderer
         }
 
         $document='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            .'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            .'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
             .'<w:body>'.$body
             .'<w:sectPr>'
             .'<w:pgSz w:w="11906" w:h="16838"/>'
@@ -173,6 +231,7 @@ final class OfficeReportWordRenderer
             .'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             .'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             .'<Default Extension="xml" ContentType="application/xml"/>'
+            .'<Default Extension="jpg" ContentType="image/jpeg"/>'
             .'<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
             .'</Types>';
 
@@ -197,6 +256,21 @@ final class OfficeReportWordRenderer
             $ok=$zip->addFromString('[Content_Types].xml',$types)
                 && $zip->addFromString('_rels/.rels',$rels)
                 && $zip->addFromString('word/document.xml',$document);
+
+            if ($media!==[]) {
+                $ok=$ok && $zip->addFromString(
+                    'word/_rels/document.xml.rels',
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    .$imageRelationships.'</Relationships>'
+                );
+
+                foreach ($media as $name=>$bytes) {
+                    $ok=$ok && $zip->addFromString(
+                        'word/media/'.$name,$bytes
+                    );
+                }
+            }
 
             $closed=$zip->close();
 
