@@ -57,6 +57,7 @@ final class OfficeReportIssuanceHandler
             $status=match ($code) {
                 'approval_access_denied',
                 'report_access_denied',
+                'report_context_access_denied',
                 'project_access_denied'=>403,
 
                 'report_issuance_disabled'=>404,

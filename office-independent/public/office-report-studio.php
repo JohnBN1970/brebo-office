@@ -53,6 +53,28 @@ try {
         && getenv('OFFICE_TEST_REPORT_APPROVAL_ENABLED')==='enabled'
         && getenv('OFFICE_TEST_REPORT_APPROVAL_SCHEMA_VERIFIED')==='enabled';
 
+    $issuanceEnabled=$approvalEnabled
+        && getenv('OFFICE_TEST_REPORT_ISSUANCE_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_REPORT_ISSUANCE_SCHEMA_VERIFIED')==='enabled'
+        && getenv('OFFICE_TEST_REPORT_MANIFEST_ENABLED')==='enabled';
+
+    $reportStorageRoot=getenv(
+        'OFFICE_TEST_REPORT_DOCUMENT_STORAGE_ROOT'
+    );
+
+    $reportAdministration=getenv(
+        'OFFICE_TEST_REPORT_ADMINISTRATION_CODE'
+    );
+
+    $issuanceConfigured=$issuanceEnabled
+        && is_string($reportStorageRoot)
+        && $reportStorageRoot!==''
+        && is_string($reportAdministration)
+        && preg_match(
+            '/^[A-Z0-9_-]{1,40}$/D',
+            $reportAdministration
+        )===1;
+
     $approvalHtml='';
 
     if ($approvalEnabled) {
@@ -74,6 +96,160 @@ try {
         $approvalAuth=new \Brebo\Office\Documents\OfficeReportApprovalAuthorization(
             $gate,\Closure::fromCallable($centralAccess)
         );
+    }
+
+    if ($approvalPost
+        && ($_POST['approval_action']??null)==='issue') {
+
+        if (!$issuanceConfigured || $report==='') {
+            http_response_code(404);exit;
+        }
+
+        foreach ([
+            'OfficePrivateFileStorage',
+            'OfficeDocumentRegistry',
+            'OfficeProjectDocumentService',
+            'OfficeReportPhotoResolver',
+            'OfficeReportPhotoFactory',
+            'OfficeReportIssuanceService',
+            'OfficeReportIssuanceHandler'
+        ] as $class) {
+            require_once $src.'Documents/'.$class.'.php';
+        }
+
+        $storage=new \Brebo\Office\Documents\OfficePrivateFileStorage(
+            $reportStorageRoot
+        );
+
+        $photoResolver=static function(
+            string $photoActor,
+            string $photoType,
+            string $photoContext,
+            string $documentId
+        ) use ($db,$gate,$reportStorageRoot):array {
+            return \Brebo\Office\Documents\OfficeReportPhotoFactory::create(
+                $db,$gate,$reportStorageRoot
+            )->resolve(
+                $photoActor,$photoType,
+                $photoContext,$documentId
+            );
+        };
+
+        $issuanceService=new \Brebo\Office\Documents\OfficeReportIssuanceService(
+            $db,$approvalAuth,$storage,
+            static fn(string $project):string =>
+                $reportAdministration,
+            $photoResolver
+        );
+
+        $handler=new \Brebo\Office\Documents\OfficeReportIssuanceHandler(
+            $issuanceService
+        );
+
+        $cookie=$_COOKIE['office_report_csrf']??'';
+
+        [$code,$result]=$handler->handle(
+            $actor,$type,(string)$id,$report,$_POST,
+            is_string($cookie)?$cookie:''
+        );
+
+        if ($code===200) {
+            header(
+                'Location: /office-test/rapportagestudio?context=project'
+                .'&id='.$id.'&report='.rawurlencode($report),
+                true,303
+            );
+            exit;
+        }
+
+        http_response_code($code);
+        header('Content-Type: application/json');
+        echo json_encode($result,JSON_THROW_ON_ERROR);
+        exit;
+    }
+
+    if ($method==='GET'
+        && ($_GET['view']??null)==='issued-pdf') {
+
+        if (!$issuanceEnabled || $report==='') {
+            http_response_code(404);exit;
+        }
+
+        if (!$auth($actor,$type,(string)$id,'export')) {
+            http_response_code(403);exit;
+        }
+
+        if (!is_string($reportStorageRoot)
+            || $reportStorageRoot==='') {
+            http_response_code(503);exit;
+        }
+
+        $query=$db->prepare(
+            'SELECT report_number,document_id,pdf_hash
+             FROM office_report_issuances
+             WHERE project_id=? AND report_id=?
+             ORDER BY revision DESC LIMIT 1'
+        );
+
+        $query->execute([(string)$id,$report]);
+
+        $receipt=$query->fetch(PDO::FETCH_ASSOC);
+
+        if (!$receipt) {
+            http_response_code(404);exit;
+        }
+
+        foreach ([
+            'OfficePrivateFileStorage',
+            'OfficeDocumentRegistry',
+            'OfficeProjectDocumentService'
+        ] as $class) {
+            require_once $src.'Documents/'.$class.'.php';
+        }
+
+        $storage=new \Brebo\Office\Documents\OfficePrivateFileStorage(
+            $reportStorageRoot
+        );
+
+        $documents=new \Brebo\Office\Documents\OfficeProjectDocumentService(
+            $db,$storage,
+            new \Brebo\Office\Documents\OfficeDocumentRegistry($db),
+            new OfficeNativeProjectAccess($db)
+        );
+
+        try {
+            $document=$documents->authorizedDownload(
+                (int)$actor,$id,(int)$receipt['document_id']
+            );
+        } catch (RuntimeException $error) {
+            http_response_code(403);exit;
+        }
+
+        $number=$receipt['report_number'];
+
+        if (!preg_match('/^R[0-9]{4}-[0-9]{6,}$/D',$number)
+            || $document['mime_type']!=='application/pdf') {
+            http_response_code(409);exit;
+        }
+
+        $bytes=file_get_contents($document['path']);
+
+        if ($bytes===false
+            || !hash_equals(
+                $receipt['pdf_hash'],hash('sha256',$bytes)
+            )) {
+            http_response_code(409);exit;
+        }
+
+        header('Content-Type: application/pdf');
+        header(
+            'Content-Disposition: attachment; filename="'
+            .$number.'.pdf"'
+        );
+        header('Content-Length: '.strlen($bytes));
+
+        echo $bytes;
+        exit;
     }
 
     if ($approvalPost) {
@@ -527,6 +703,10 @@ try {
             }
         }
 
+        $permissions['issuance_enabled']=$issuanceConfigured;
+        $permissions['download']=$issuanceEnabled
+            && $auth($actor,$type,(string)$id,'export');
+
         $approvalHtml=\Brebo\Office\Documents\OfficeReportApprovalView::render(
             $approval,$permissions,$url,$csrf
         );
@@ -543,6 +723,7 @@ try {
         require_once $src.'Documents/OfficeReportReadOnlyView.php';
         header('Content-Type: text/html; charset=UTF-8');
         echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio</title>'
+            .'<nav class="report-toolbar"><a href="/office-test/rapportagestudio?context='.$e($type).'&amp;id='.$e($id).'">Rapportagebibliotheek</a> <a href="'.$e($url.'&view=print').'">Afdrukvoorbeeld</a></nav>'
             .$approvalHtml.OfficeReportReadOnlyView::render($draft,(int)($saved['revision']??0))
             .'</html>';
         exit;
