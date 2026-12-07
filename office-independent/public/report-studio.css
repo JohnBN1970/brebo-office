@@ -132,3 +132,38 @@
         break-inside:avoid;
     }
 }
+
+.report-photo-frame {
+    position:relative;
+    display:inline-block;
+    max-width:100%;
+    line-height:0;
+}
+
+.report-photo-frame img {
+    display:block;
+    max-width:100%;
+    height:auto;
+}
+
+.report-photo-marker {
+    position:absolute;
+    transform:translate(-50%,-50%);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    width:30px;
+    height:30px;
+    background:#b42318;
+    color:white;
+    border:2px solid white;
+    border-radius:50%;
+    font-weight:bold;
+    line-height:1;
+    pointer-events:none;
+    box-shadow:0 1px 5px #0006;
+}
+
+.report-photo-marker[hidden] {
+    display:none;
+}

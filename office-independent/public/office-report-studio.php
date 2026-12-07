@@ -142,6 +142,65 @@ try {
     }
     $draft=$saved['draft']??['schema_version'=>1,'status'=>'draft','chapters'=>[]];
     $url='/office-test/rapportagestudio?context='.$type.'&id='.$id.'&report='.rawurlencode($report);
+    if (($_GET['view']??'')==='photo') {
+        if ($type!=='project') {
+            http_response_code(404);exit;
+        }
+
+        $storageRoot=getenv('OFFICE_TEST_REPORT_DOCUMENT_STORAGE_ROOT');
+
+        if (!is_string($storageRoot) || $storageRoot==='') {
+            http_response_code(503);exit;
+        }
+
+        foreach ([
+            'OfficePrivateFileStorage',
+            'OfficeDocumentRegistry',
+            'OfficeProjectDocumentService',
+            'OfficeReportPhotoResolver',
+            'OfficeReportPhotoHandler'
+        ] as $class) {
+            require_once $src.'Documents/'.$class.'.php';
+        }
+
+        $storage=new \Brebo\Office\Documents\OfficePrivateFileStorage(
+            $storageRoot
+        );
+
+        $registry=new \Brebo\Office\Documents\OfficeDocumentRegistry($db);
+
+        $documents=new \Brebo\Office\Documents\OfficeProjectDocumentService(
+            $db,$storage,$registry,new OfficeNativeProjectAccess($db)
+        );
+
+        $resolver=new \Brebo\Office\Documents\OfficeReportPhotoResolver(
+            $gate,\Closure::fromCallable([$documents,'authorizedDownload'])
+        );
+
+        $handler=new \Brebo\Office\Documents\OfficeReportPhotoHandler(
+            $resolver
+        );
+
+        $documentId=$_GET['document']??'';
+
+        if (!is_string($documentId)) {
+            http_response_code(400);exit;
+        }
+
+        $response=$handler->handle(
+            $actor,$type,(string)$id,$documentId
+        );
+
+        http_response_code($response['status']);
+
+        foreach ($response['headers'] as $name=>$value) {
+            header($name.': '.$value);
+        }
+
+        echo $response['body'];
+        exit;
+    }
+
     if (($_GET['view']??'')==='word') {
         if (!$saved) {
             http_response_code(404);exit;

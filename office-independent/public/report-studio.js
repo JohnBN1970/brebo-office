@@ -73,6 +73,87 @@ function init(root) {
      }).format(quantity*price)));
    }
   }
+
+  if(block.type==='photo'||block.type==='annotation'){
+   const documentId=String(data.document_id||'').trim();
+   const url=new URL(window.location.href);
+
+   if(url.searchParams.get('context')!=='project'){
+    preview.append(node('p','Foto-instrument beschikbaar in projectdossiers.'));
+   }else if(/^[1-9][0-9]{0,15}$/.test(documentId)){
+    url.searchParams.set('view','photo');
+    url.searchParams.set('document',documentId);
+
+    const frame=node('div');
+    frame.className='report-photo-frame';
+
+    const image=node('img');
+    image.alt='Projectfoto '+documentId;
+    image.draggable=false;
+    image.referrerPolicy='no-referrer';
+
+    const marker=node('span');
+    marker.className='report-photo-marker';
+    marker.textContent='1';
+    marker.hidden=true;
+
+    const drawMarker=()=>{
+     const x=number(data.x);
+     const y=number(data.y);
+     const valid=block.type==='annotation'
+       &&Number.isFinite(x)&&Number.isFinite(y)
+       &&x>=0&&x<=100&&y>=0&&y<=100;
+
+     marker.hidden=!valid;
+
+     if(valid){
+      marker.style.left=x+'%';
+      marker.style.top=y+'%';
+     }
+    };
+
+    image.addEventListener('load',drawMarker);
+
+    image.addEventListener('error',()=>{
+     frame.replaceChildren(
+      node('p','Foto niet beschikbaar of geen toegangsrecht.')
+     );
+    });
+
+    if(block.type==='annotation'){
+     image.style.cursor='crosshair';
+
+     image.addEventListener('click',event=>{
+      const rect=image.getBoundingClientRect();
+
+      if(rect.width<=0||rect.height<=0)return;
+
+      const clamp=v=>Math.max(0,Math.min(100,v));
+
+      data.x=String(Math.round(
+       clamp((event.clientX-rect.left)/rect.width*100)*100
+      )/100);
+
+      data.y=String(Math.round(
+       clamp((event.clientY-rect.top)/rect.height*100)*100
+      )/100);
+
+      changed();
+      render();
+     });
+
+     preview.append(node('p','Klik op de foto om de markering te plaatsen.'));
+    }
+
+    frame.append(image,marker);
+    preview.append(frame);
+
+    image.src=url.toString();
+   }else{
+    preview.append(node('p','Selecteer een geldig document-ID.'));
+   }
+  }
+
   return preview;
  }
  function render(){
