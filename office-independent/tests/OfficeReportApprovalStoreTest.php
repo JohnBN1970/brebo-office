@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/OfficeReportTestDatabase.php';
+
 use Brebo\Office\Documents\OfficeReportApprovalStore;
 
 require_once __DIR__.'/../src/Documents/OfficeReportApproval.php';
@@ -26,16 +28,12 @@ function blocked(
     throw new RuntimeException($label.' FAIL');
 }
 
-$db=new PDO(
-    'mysql:unix_socket=/run/mysqld/mysqld.sock;dbname=brebo_report_studio_dev_20261207',
-    'root','',
-    [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]
-);
+$db=OfficeReportTestDatabase::connect();
 
 check(
     'ISOLATED_DATABASE',
     $db->query('SELECT DATABASE()')->fetchColumn()
-        ==='brebo_report_studio_dev_20261207'
+        ===OfficeReportTestDatabase::name()
 );
 
 $store=new OfficeReportApprovalStore($db);

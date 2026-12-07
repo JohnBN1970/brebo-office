@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/OfficeReportTestDatabase.php';
+
 use Brebo\Office\Documents\OfficePdoReportDraftStore;
 use Brebo\Office\Documents\OfficeReportDraftService;
 use Brebo\Office\Documents\OfficeReportContextGate;
@@ -14,18 +16,10 @@ foreach ([
     require_once __DIR__.'/../src/Documents/'.$class.'.php';
 }
 
-$db = new PDO(
-    'mysql:unix_socket=/run/mysqld/mysqld.sock;dbname=brebo_report_studio_dev_20261207;charset=utf8mb4',
-    'root',
-    '',
-    [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_EMULATE_PREPARES => false
-    ]
-);
+$db = OfficeReportTestDatabase::connect();
 
 if ($db->query('SELECT DATABASE()')->fetchColumn()
-    !== 'brebo_report_studio_dev_20261207') {
+    !== OfficeReportTestDatabase::name()) {
     throw new RuntimeException('Unsafe database');
 }
 
