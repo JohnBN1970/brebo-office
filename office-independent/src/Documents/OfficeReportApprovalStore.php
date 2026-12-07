@@ -113,6 +113,27 @@ final class OfficeReportApprovalStore
 
         $row['revision']=(int)$row['revision'];
 
+        require_once __DIR__.'/OfficeReportApprovalAuthorization.php';
+
+        $authors=$this->pdo->prepare(
+            'SELECT DISTINCT actor_id
+             FROM office_report_draft_revisions
+             WHERE context_type=?
+               AND context_id=?
+               AND report_id=?
+               AND revision<=?'
+        );
+
+        $authors->execute([$type,$id,$report,$revision]);
+
+        foreach ($authors->fetchAll(\PDO::FETCH_COLUMN) as $author) {
+            OfficeReportApprovalAuthorization::requireIndependentReviewer(
+                $reviewer,
+                (string)$author,
+                (string)$row['submitted_by']
+            );
+        }
+
         $result=OfficeReportApproval::review(
             $row,$reviewer,$revision,$snapshot,
             $approved,$comment
