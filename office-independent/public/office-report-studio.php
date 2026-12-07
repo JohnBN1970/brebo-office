@@ -24,7 +24,7 @@ try {
     $actor=(string)$operator->operatorId;
     $id=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $report=$_GET['report']??'';
-    if (!$id || !is_string($report) || !preg_match('/^[A-Za-z0-9_-]{1,100}$/D',$report)) {http_response_code(400);exit;}
+    if (!$id || !is_string($report) || ($report!=='' && !preg_match('/^[A-Za-z0-9_-]{1,100}$/D',$report))) {http_response_code(400);exit;}
     $type=$_GET['context']??'project';
     if (!in_array($type,['deal','project'],true)) {
         http_response_code(400);exit;
@@ -45,6 +45,29 @@ try {
         http_response_code(403);exit;
     }
     $service=new OfficeReportDraftService(new OfficeReportContextGate(Closure::fromCallable($auth)),new OfficePdoReportDraftStore($db));
+    if ($report==='') {
+        if ($method!=='GET') {
+            http_response_code(400);exit;
+        }
+
+        require_once $src.'Documents/OfficeReportLibraryService.php';
+        require_once $src.'Documents/OfficeReportLibraryView.php';
+
+        $library=new \Brebo\Office\Documents\OfficeReportLibraryService(
+            new OfficeReportContextGate(Closure::fromCallable($auth)),
+            new OfficePdoReportDraftStore($db)
+        );
+
+        $reports=$library->listReports($actor,$type,(string)$id);
+
+        header('Content-Type: text/html; charset=UTF-8');
+        echo '<!doctype html><html lang="nl"><meta charset="utf-8"><title>Rapportagebibliotheek</title>'
+            .OfficeReportLibraryView::render(
+                $reports,$type,(string)$id,$canEdit
+            ).'</html>';
+        exit;
+    }
+
     $csrf=$_COOKIE['office_report_csrf']??'';
     if ($method==='POST') {
         $handler=new OfficeReportSaveHandler($service,static fn($a,$token):bool=>is_string($csrf)&&strlen($csrf)===64&&ctype_xdigit($csrf)&&hash_equals($csrf,$token));

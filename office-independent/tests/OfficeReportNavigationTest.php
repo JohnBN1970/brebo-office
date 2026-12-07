@@ -34,7 +34,7 @@ foreach (['kanban','list','calendar'] as $view) {
 
     foreach ([1,2,3] as $id) {
         check(
-            str_contains($html,'context=deal&amp;id='.$id.'&amp;report=rapportage'),
+            str_contains($html,'context=deal&amp;id='.$id),
             strtoupper($view).'_DEAL_'.$id
         );
     }

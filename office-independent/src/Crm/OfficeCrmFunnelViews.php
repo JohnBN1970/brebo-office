@@ -59,7 +59,7 @@ final class OfficeCrmFunnelViews {
         if (getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED')==='enabled'
             && getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED')==='enabled') {
             $dealLink.=' <a href="/office-test/rapportagestudio?context=deal&amp;id='
-                .$id.'&amp;report=rapportage">Rapportagestudio</a>';
+                .$id.'">Rapportagestudio</a>';
         }
         if ((string)($item['stage']??'')==='won') {
             $projectId=filter_var($item['project_id']??null,FILTER_VALIDATE_INT);

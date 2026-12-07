@@ -743,7 +743,7 @@ $dossierNav .= '<a href="'.$escape(\Brebo\Office\Intake\OfficeMount::route('docu
 if (getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED')==='enabled'
     && getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED')==='enabled') {
     $dossierNav .= '<a href="'.$escape(
-        '/office-test/rapportagestudio?context=project&id='.$projectId.'&report=rapportage'
+        '/office-test/rapportagestudio?context=project&id='.$projectId.''
     ).'">Rapportagestudio</a>';
 }
 if (\Brebo\Office\Intake\OfficeMount::isTest()
