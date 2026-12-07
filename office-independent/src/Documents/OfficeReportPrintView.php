@@ -5,7 +5,8 @@ final class OfficeReportPrintView
 {
     public static function render(
         array $draft,
-        int $revision
+        int $revision,
+        ?\Closure $photoResolver=null
     ): string {
         $e=static fn($value):string =>
             htmlspecialchars(
@@ -106,6 +107,21 @@ final class OfficeReportPrintView
 
                     case 'photo':
                     case 'annotation':
+                        if ($photoResolver!==null) {
+                            $photo=$photoResolver(
+                                $value('document_id')
+                            );
+
+                            $html.=\Brebo\Office\Documents\OfficeReportPhotoHtml::render(
+                                $photo,
+                                $block['type']==='annotation'?[$data]:[],
+                                $value('caption'),
+                                $value('description')
+                            );
+
+                            break;
+                        }
+
                         $html.='<p>Afbeeldingsreferentie: '
                             .$e($value('document_id')).'</p>';
                         $html.='<p>'.$e($value('caption')).' '

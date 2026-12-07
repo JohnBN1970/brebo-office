@@ -323,11 +323,47 @@ try {
             http_response_code(404);exit;
         }
         require_once $src.'Documents/OfficeReportPrintView.php';
+
+        foreach ([
+            'OfficePrivateFileStorage',
+            'OfficeDocumentRegistry',
+            'OfficeProjectDocumentService',
+            'OfficeReportPhotoResolver',
+            'OfficeReportPhotoFactory',
+            'OfficeReportAnnotation',
+            'OfficeReportPhotoInstrument',
+            'OfficeReportPhotoHtml'
+        ] as $class) {
+            require_once $src.'Documents/'.$class.'.php';
+        }
+
+        $photoCallback=null;
+
+        if (\Brebo\Office\Documents\OfficeReportPhotoFactory::requiresPhotos($draft)) {
+            $storageRoot=getenv('OFFICE_TEST_REPORT_DOCUMENT_STORAGE_ROOT');
+
+            if ($type!=='project'
+                || !is_string($storageRoot)
+                || $storageRoot==='') {
+                http_response_code(503);exit;
+            }
+
+            $photoResolver=\Brebo\Office\Documents\OfficeReportPhotoFactory::create(
+                $db,$gate,$storageRoot
+            );
+
+            $photoCallback=static fn(string $documentId):array =>
+                $photoResolver->resolve(
+                    $actor,$type,(string)$id,$documentId
+                );
+        }
+
+
         header('Content-Type: text/html; charset=UTF-8');
         echo '<!doctype html><html lang="nl"><meta charset="utf-8">'
             .'<link rel="stylesheet" href="/office-test/rapportagestudio/style.css">'
             .'<title>Rapportage afdrukvoorbeeld</title>'
-            .OfficeReportPrintView::render($draft,(int)$saved['revision'])
+            .OfficeReportPrintView::render($draft,(int)$saved['revision'],$photoCallback)
             .'</html>';
         exit;
     }
