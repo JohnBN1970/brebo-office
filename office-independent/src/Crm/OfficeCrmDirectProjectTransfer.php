@@ -65,6 +65,17 @@ final class OfficeCrmDirectProjectTransfer
                 require_once dirname(__DIR__).'/Buildings/OfficeDealProjectBuildingTransfer.php';
                 (new \Brebo\Office\Buildings\OfficeDealProjectBuildingTransfer($this->db))->transfer($opportunityId,$projectId);
             }
+            if (
+                getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED') === 'enabled'
+                && getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED') === 'enabled'
+            ) {
+                require_once dirname(__DIR__)
+                    .'/Documents/OfficeReportProjectTransfer.php';
+
+                (new \Brebo\Office\Documents\OfficeReportProjectTransfer(
+                    $this->db
+                ))->transfer($opportunityId,$projectId);
+            }
             $save=$this->db->prepare('INSERT INTO office_crm_direct_project_transfers (opportunity_id,project_id,relation_id) VALUES (?,?,?)');
             $save->execute([$opportunityId,$projectId,(int)$opportunity['relation_id']]);
             $this->db->commit();
