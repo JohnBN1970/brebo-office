@@ -71,7 +71,8 @@ final class OfficeCanonicalIntakeAdapter
         return $repository->register(
             $mapped['source'],
             $mapped['request'],
-            $mapped['relation_id']
+            $mapped['relation_id'],
+            $mapped['marketing_attribution']
         );
     }
 }
