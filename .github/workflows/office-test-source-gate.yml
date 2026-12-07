@@ -37,6 +37,14 @@ jobs:
           test -s office-independent/schema/office-test-blueprint-approval-modes.sql
           echo "Source checks passed; no deployment or activation performed."
 
+      - name: Validate Marketing attribution contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Marketing/OfficeCampaignAttribution.php
+          php -l office-independent/tests/OfficeCampaignAttributionTest.php
+          php office-independent/tests/OfficeCampaignAttributionTest.php
+
       - name: Validate module diagnostics contract
         shell: bash
         run: |
