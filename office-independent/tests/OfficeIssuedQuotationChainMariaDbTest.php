@@ -76,6 +76,23 @@ foreach ([
 }
 require_once $office.'/src/Project/OfficeProjectFinanceSchema.php';
 foreach (\Brebo\Office\Project\OfficeProjectFinanceSchema::statements() as $statement) $db->exec($statement);
+require_once dirname($office).'/scripts/deployment/office_test_order_number_migration.php';
+$db->exec('CREATE TABLE office_development_migrations (migration_id VARCHAR(190) PRIMARY KEY, checksum CHAR(64) NOT NULL) ENGINE=InnoDB');
+$db->exec('INSERT INTO office_order_number_series (calculation_id) VALUES (456)');
+$db->exec('INSERT INTO office_order_number_series (direct_project_id) VALUES (99)');
+officeTestMigrateOrderNumberSeries($db);
+officeTestMigrateOrderNumberSeries($db);
+check((int)$db->query('SELECT id FROM office_order_number_series WHERE calculation_id=456')->fetchColumn()===1
+    && OfficeOrderNumbers::directAward($db,99)==='G-000002-01', 'Existing calculation and direct project identities survive migration');
+check((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===1, 'Migration is registered once');
+$db->beginTransaction();
+try {
+    $db->exec('INSERT INTO office_order_number_series (quotation_id) VALUES (99)');
+    reject(fn()=>$db->exec('INSERT INTO office_order_number_series (quotation_id,calculation_id) VALUES (100,100)'), 'chk_order_number_one_source');
+    reject(fn()=>$db->exec('INSERT INTO office_order_number_series (quotation_id) VALUES (99)'), 'Duplicate entry');
+} finally {
+    $db->rollBack();
+}
 foreach ([
     'OFFICE_MAIL_OUTBOUND_ENABLED','OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED',
     'OFFICE_QUOTATIONS_SCHEMA_VERIFIED','OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED',
@@ -127,7 +144,6 @@ $storage = sys_get_temp_dir().'/brebo-quotation-ci-'.bin2hex(random_bytes(8));
 check(mkdir($storage,0700),'Private test storage');
 try {
     $db->beginTransaction();
-    OfficeOrderNumbers::reserve($db,'calculation_id',456);
     $number = OfficeOrderNumbers::reserveQuotation($db,30,1,$deal);
     $pdf = (new OfficeIssuedQuotationPdf($db,new OfficePrivateFileStorage($storage)))->issue($deal,30,1);
     $db->commit();

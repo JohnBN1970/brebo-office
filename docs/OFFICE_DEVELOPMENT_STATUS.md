@@ -2,6 +2,12 @@
 
 **Momentopname 20 november 2026.** Dit bestand is een overdrachtshulp, geen realtime-feed. GitHub en Office-test zijn leidend.
 
+## Office-test-verificatie 7 december 2026
+
+- `develop` staat op `f2bc6198654ffec663212811db974f7d9518380c`. De actieve VPS-release `1ebb5d6a6d22ca16ab841aaa61263df15b9ca4db` is een voorouder van de werkbranch van [PR #2267](https://github.com/JohnBN1970/brebo-office/pull/2267). Houd deze bronbasis aan bij de vergelijking met de werkelijke runtimebestanden. Zie de [VPS-integriteitscontrole](https://github.com/JohnBN1970/brebo-office/actions/runs/47763067252).
+- De migratie van de gedeelde serienummers is gecontroleerd op een tijdelijke MariaDB 10.11-database. De regressie doorloopt twee installaties en controleert het behoud van bestaande C- en G-nummers, de unieke offertebron en de commerciële keten met fictieve gegevens.
+- [PR #2270](https://github.com/JohnBN1970/brebo-office/pull/2270) registreert Projectmanager V27 in de centrale installer. De gezamenlijke ingelogde Office-test-acceptatie en de terugzetproef staan open.
+
 ## Verplicht voor iedere ontwikkelchat
 
 1. Lees `AGENTS.md` en `docs/OFFICE_TEST_DEVELOPMENT_PIPELINE.md`.
