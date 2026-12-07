@@ -182,16 +182,21 @@ try {
 $assertCount('office_intake_lead_links', 1);
 
 
-/** Verify live CRM rights, inactive accounts, and authenticated actor attribution. */
-$db->exec("CREATE TABLE office_operator_accounts (id BIGINT UNSIGNED NOT NULL PRIMARY KEY, active TINYINT NOT NULL) ENGINE=InnoDB");
+/** Verify current CRM edit rights, inactive accounts, and authenticated actor attribution. */
+$db->exec("CREATE TABLE office_operator_accounts (
+    id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    active TINYINT NOT NULL,
+    can_edit_crm TINYINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB");
 $db->exec("CREATE TABLE office_module_permissions (
-    operator_id BIGINT UNSIGNED NOT NULL, module VARCHAR(32) NOT NULL,
+    operator_id VARCHAR(128) NOT NULL, module VARCHAR(32) NOT NULL,
     permission VARCHAR(32) NOT NULL,
     PRIMARY KEY (operator_id,module,permission)
 ) ENGINE=InnoDB");
-$db->exec("INSERT INTO office_operator_accounts (id,active) VALUES (201,1),(202,1),(203,0)");
+$db->exec("INSERT INTO office_operator_accounts (id,active,can_edit_crm) VALUES
+    (201,1,1),(202,1,0),(203,0,1)");
 $db->exec("INSERT INTO office_module_permissions (operator_id,module,permission) VALUES
-    (201,'crm','edit'),(202,'crm','view'),(203,'crm','edit')");
+    ('201','finance','read'),('202','finance','read'),('203','projects','create')");
 $authorized = new OfficeAuthorizedIntakeLeadLink($db);
 $operator = new WebsiteCrmOperatorContext('201','ci-session',true);
 if ($authorized->link($operator,$campaignId,101,true) !== 101) {
