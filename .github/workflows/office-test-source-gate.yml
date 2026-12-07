@@ -55,6 +55,14 @@ jobs:
           php -l office-independent/tests/OfficeCanonicalIntakeAttributionContractTest.php
           php office-independent/tests/OfficeCanonicalIntakeAttributionContractTest.php
 
+      - name: Validate CRM intake attribution read contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Crm/OfficeIntakeLeadAttribution.php
+          php -l office-independent/tests/OfficeIntakeLeadAttributionContractTest.php
+          php office-independent/tests/OfficeIntakeLeadAttributionContractTest.php
+
       - name: Validate module diagnostics contract
         shell: bash
         run: |
