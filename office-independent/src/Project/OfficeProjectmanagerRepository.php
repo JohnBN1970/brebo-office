@@ -9,6 +9,7 @@ use DomainException;
 use Throwable;
 
 require_once __DIR__.'/OfficeNativeProjectAccess.php';
+require_once __DIR__.'/OfficeProjectmanagerFinance.php';
 
 final class OfficeProjectmanagerRepository
 {
@@ -47,7 +48,7 @@ final class OfficeProjectmanagerRepository
 
     private function validateType(string $type): void
     {
-        if (!in_array($type, self::TYPES, true)) {
+        if (!in_array($type, self::TYPES, true) && !in_array($type, OfficeProjectmanagerFinance::TYPES, true)) {
             throw new DomainException('Ongeldig recordtype.');
         }
     }
@@ -59,6 +60,7 @@ final class OfficeProjectmanagerRepository
     ): array {
         $this->authorize($projectId, $operatorId, false);
         $this->validateType($type);
+        if (in_array($type, OfficeProjectmanagerFinance::TYPES, true)) OfficeProjectmanagerFinance::authorize($this->db, $operatorId, false);
 
         $q = $this->db->prepare(
             'SELECT record_key, title, payload, revision, updated_at
@@ -85,6 +87,14 @@ final class OfficeProjectmanagerRepository
     ): int {
         $this->authorize($projectId, $operatorId, true);
         $this->validateType($type);
+
+        $isFinance = in_array($type, OfficeProjectmanagerFinance::TYPES, true);
+        if ($isFinance) {
+            OfficeProjectmanagerFinance::authorize($this->db, $operatorId, true);
+            if (trim($title) === '' || ($type === 'depot' && $key !== 'main')) {
+                throw new DomainException('Ongeldige financiële registratie.');
+            }
+        }
 
         if (!preg_match('/^[a-zA-Z0-9_-]{1,64}$/D', $key)
             || mb_strlen($title) > 255
@@ -116,7 +126,7 @@ final class OfficeProjectmanagerRepository
 
         try {
             $q = $this->db->prepare(
-                'SELECT id, revision, archived_at
+                'SELECT id, title, payload, revision, archived_at
                  FROM office_projectmanager_records
                  WHERE project_id=? AND record_type=?
                  AND record_key=? FOR UPDATE'
@@ -124,6 +134,18 @@ final class OfficeProjectmanagerRepository
 
             $q->execute([$projectId, $type, $key]);
             $record = $q->fetch(PDO::FETCH_ASSOC);
+            if ($isFinance) {
+                $prior = $record === false ? null : json_decode($record['payload'], true, 64, JSON_THROW_ON_ERROR);
+                OfficeProjectmanagerFinance::validate($type, $payload, $prior);
+                if ($type !== 'depot' && $prior !== null
+                    && ($prior['state'] !== 'Concept' || $payload['state'] !== 'Concept')) {
+                    $unchanged = $record['title'] === $title;
+                    foreach ($prior as $field => $value) {
+                        if ($field !== 'state' && ($payload[$field] ?? null) !== $value) $unchanged = false;
+                    }
+                    if (!$unchanged) throw new DomainException('Eerdere financiële vastlegging moet behouden blijven.');
+                }
+            }
 
             if ($record === false) {
                 if ($expectedRevision !== 0) {
@@ -228,6 +250,7 @@ final class OfficeProjectmanagerRepository
     {
         $this->authorize($projectId, $operatorId, false);
         $this->validateType($type);
+        if (in_array($type, OfficeProjectmanagerFinance::TYPES, true)) OfficeProjectmanagerFinance::authorize($this->db, $operatorId, false);
         $query = $this->db->prepare(
             'SELECT h.revision, h.action, h.operator_id, h.created_at
              FROM office_projectmanager_history h

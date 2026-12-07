@@ -17,11 +17,11 @@ if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_projectmanager_ci'
 if ((int)$db->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()')->fetchColumn() !== 0) {
     throw new RuntimeException('Empty disposable database required.');
 }
-$db->exec('CREATE TABLE office_projects (id BIGINT UNSIGNED PRIMARY KEY)');
-$db->exec('CREATE TABLE office_operator_accounts (id BIGINT UNSIGNED PRIMARY KEY, active TINYINT NOT NULL)');
+$db->exec('CREATE TABLE office_projects (id BIGINT UNSIGNED PRIMARY KEY, code VARCHAR(32), title VARCHAR(128), status VARCHAR(32))');
+$db->exec('CREATE TABLE office_operator_accounts (id BIGINT UNSIGNED PRIMARY KEY, active TINYINT NOT NULL, can_edit_crm TINYINT NOT NULL DEFAULT 0)');
 $db->exec('CREATE TABLE office_project_memberships (project_id BIGINT UNSIGNED, operator_id BIGINT UNSIGNED, permission VARCHAR(16))');
-$db->exec('INSERT INTO office_projects VALUES (1),(2)');
-$db->exec('INSERT INTO office_operator_accounts VALUES (1,1),(2,1),(3,0),(4,1)');
+$db->exec("INSERT INTO office_projects VALUES (1,'CI-1','Fictief project 1','active'),(2,'CI-2','Fictief project 2','active')");
+$db->exec('INSERT INTO office_operator_accounts (id,active) VALUES (1,1),(2,1),(3,0),(4,1)');
 $db->exec("INSERT INTO office_project_memberships VALUES (1,1,'manage'),(1,2,'read'),(1,3,'manage'),(2,4,'manage')");
 $sql = file_get_contents(__DIR__.'/../schema/20261206_projectmanager.sql');
 foreach (explode(';', $sql) as $statement) {
@@ -61,4 +61,26 @@ check($repo->list(1,1,'contract_version') === [],'Rejected links leave no contra
 check($repo->save(1,1,'contract_version','contract-1','Fixture',['documentId'=>1,'status'=>'Ondertekend'],0,1) === 1,'Contract links a project document');
 denied(fn() => $repo->save(1,1,'contract_version','contract-1','Fixture',['documentId'=>1,'status'=>'Concept'],1,1));
 check((int)$db->query('SELECT COUNT(*) FROM office_projectmanager_document_links WHERE project_id=1 AND document_id=1')->fetchColumn() === 1,'One persisted document link');
+$db->exec('CREATE TABLE office_module_permissions (operator_id BIGINT UNSIGNED, module VARCHAR(32), permission VARCHAR(32))');
+$db->exec("INSERT INTO office_module_permissions VALUES (1,'finance','read'),(1,'finance','draft_edit')");
+denied(fn() => $repo->list(1,2,'contractor_term'));
+$term = ['state'=>'Concept','amount'=>'100.00','reference'=>'Fictieve termijnstaat'];
+$saveTerm = fn(array $payload, int $revision) => $repo->save(1,1,'contractor_term','term-1','Termijn 1',$payload,$revision);
+check($saveTerm($term,0) === 1,'Register contractor term');
+denied(fn() => $saveTerm(array_replace($term,['state'=>'Extern betaald']),1));
+$term = array_replace($term,['state'=>'Gecontroleerd','checked'=>'90.00','checkReference'=>'CI-controle']);
+check($saveTerm($term,1) === 2,'Record verified amount');
+$advice = array_replace($term,['state'=>'Geadviseerd','advice'=>'90.00','adviceReference'=>'CI-advies']);
+denied(fn() => $saveTerm(array_replace($advice,['advice'=>'100.00']),2));
+denied(fn() => $saveTerm(array_replace($advice,['reference'=>'Overschreven bron']),2));
+check($saveTerm($advice,2) === 3,'Record pay advice');
+$decision = array_replace($advice,['state'=>'Akkoord opdrachtgever','decisionReference'=>'CI-besluit']);
+check($saveTerm($decision,3) === 4,'Record external approval');
+$paid = array_replace($decision,['state'=>'Extern betaald','paid'=>'90.00','paymentReference'=>'CI-betaalbewijs']);
+check($saveTerm($paid,4) === 5,'Record payment confirmation');
+$db->exec('CREATE TABLE office_operator_sessions (token_hash CHAR(64) PRIMARY KEY, operator_id BIGINT UNSIGNED, expires_at DATETIME, revoked_at DATETIME NULL)');
+foreach ([1,2,4] as $operatorId) {
+    $q=$db->prepare('INSERT INTO office_operator_sessions VALUES (?, ?, ?, NULL)');
+    $q->execute([hash('sha256','projectmanager-ci-fictional-session-'.$operatorId),$operatorId,gmdate('Y-m-d H:i:s',time()+600)]);
+}
 echo "PROJECTMANAGER_STORAGE_CONTRACT=PASS\n";

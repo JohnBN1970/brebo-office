@@ -124,12 +124,19 @@ try {
     $repo = new \Brebo\Office\Project\OfficeProjectmanagerRepository($db);
     $actor = (int)$operator->operatorId;
 
+    $financePermissions = new \Brebo\Office\Finance\OfficeFinanceAccess($db, (string)$actor);
+    $financeTypes = \Brebo\Office\Project\OfficeProjectmanagerFinance::TYPES;
     try {
       if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $type = $_GET['type'] ?? '';
 
         if (!is_string($type)) {
           $respond(400, ['error'=>'Ongeldig recordtype']);
+        }
+
+        $financial = in_array($type, $financeTypes, true);
+        if ($financial && !$financePermissions->allows('read')) {
+          $respond(403, ['error'=>'Financiële toegang geweigerd']);
         }
 
         $token = $_COOKIE['office_pm_csrf'] ?? '';
@@ -159,6 +166,7 @@ try {
             'status'=>$project['status']
           ],
           'canManage'=>$canManage,
+          'canFinanceWrite'=>$financial && $canManage && $financePermissions->allows('draft_edit'),
           'csrf'=>$token,
           'records'=>$repo->list($projectId, $actor, $type)
         ]);
@@ -202,6 +210,11 @@ try {
           || !is_int($data['revision'] ?? null)
           || (isset($data['documentId']) && !is_int($data['documentId']))) {
         $respond(422, ['error'=>'Ongeldige recordgegevens']);
+      }
+
+      if (in_array($data['type'], $financeTypes, true)
+          && (!$financePermissions->allows('read') || !$financePermissions->allows('draft_edit'))) {
+        $respond(403, ['error'=>'Financiële schrijfrechten vereist']);
       }
 
       $revision = $repo->save(

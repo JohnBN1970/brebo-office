@@ -60,10 +60,10 @@
         }
     }
 
-    async function contractRequest(parameters = {}, data, token) {
+    async function projectRequest(type, parameters = {}, data, token) {
         const url = new URL(location.href);
         url.searchParams.set('api', '1');
-        url.searchParams.set('type', 'contract_version');
+        url.searchParams.set('type', type);
         Object.entries(parameters).forEach(([name, value]) => url.searchParams.set(name, value));
         const response = await fetch(url, data ? {
             method: 'POST',
@@ -85,7 +85,7 @@
         box.append(status);
         let result;
         try {
-            result = await contractRequest();
+            result = await projectRequest('contract_version');
             status.textContent = result.records.length ? '' : 'Geen contractversies vastgelegd.';
         } catch (error) {
             status.textContent = error.message;
@@ -105,7 +105,7 @@
             history.ontoggle = async () => {
                 if (!history.open || history.children.length > 1) return;
                 try {
-                    const log = await contractRequest({history: record.record_key});
+                    const log = await projectRequest('contract_version', {history: record.record_key});
                     log.history.forEach(entry => history.append(el('p', [
                         'Revisie ' + entry.revision, entry.action, entry.created_at, 'Medewerker ' + entry.operator_id,
                     ].join(' · '))));
@@ -146,7 +146,7 @@
             submit.disabled = true;
             const documentId = Number(doc.value);
             try {
-                await contractRequest({}, {
+                await projectRequest('contract_version', {}, {
                     type: 'contract_version', key: crypto.randomUUID(), title: version.value.trim(),
                     revision: 0, documentId,
                     payload: {documentId, status: phase.value, contractor: contractor.value, offer: offer.value, notes: notes.value},
@@ -164,12 +164,187 @@
         };
     }
 
+    const financeAreas = {
+        'Financieel dashboard': ['depot', 'contractor_term', 'contractor_change'],
+        'Bouwdepot': ['depot'],
+        'Termijnstaat': ['contractor_term'],
+        'Meer- en minderwerk': ['contractor_change'],
+        'Betaaladviezen': ['contractor_term'],
+        'Financiele rapportage': ['depot', 'contractor_term', 'contractor_change'],
+    };
+    const financeNames = {depot: 'Bouwdepot en projectbudget', contractor_term: 'Termijnen aannemer', contractor_change: 'Meer- en minderwerk aannemer'};
+    const termSteps = {
+        Concept: ['Gecontroleerd'],
+        Gecontroleerd: ['Geadviseerd'],
+        Geadviseerd: ['Akkoord opdrachtgever', 'Afgewezen'],
+        'Akkoord opdrachtgever': ['Extern betaald'],
+    };
+    const amounts = {
+        Gecontroleerd: ['checked', 'Gecontroleerd bedrag (€)'],
+        Geadviseerd: ['advice', 'Geadviseerd bedrag (€)'],
+        'Extern betaald': ['paid', 'Extern betaald bedrag (€)'],
+    };
+    const evidence = {
+        Gecontroleerd: ['checkReference', 'Referentie controlestaat'],
+        Geadviseerd: ['adviceReference', 'Referentie betaaladvies'],
+        'Akkoord opdrachtgever': ['decisionReference', 'Referentie akkoord opdrachtgever'],
+        Afgewezen: ['decisionReference', 'Referentie afwijzing opdrachtgever'],
+        'Extern betaald': ['paymentReference', 'Referentie externe betalingsbevestiging'],
+    };
+    let financeViewRequest = 0;
+
+    async function contractorFinance() {
+        const view = area;
+        const requestId = ++financeViewRequest;
+        bodyBox.replaceChildren(el('h2', view));
+        if (view === 'Financieel dashboard' || view === 'Financiele rapportage') financeContext();
+        const feedback = el('p', 'Financiële registratie laden…');
+        feedback.setAttribute('role', 'status');
+        bodyBox.append(feedback);
+        let responses;
+        try {
+            responses = await Promise.all(financeAreas[view].map(type => projectRequest(type)));
+        } catch (error) {
+            feedback.textContent = error.message;
+            return;
+        }
+        if (area !== view || financeViewRequest !== requestId) return;
+        feedback.textContent = '';
+
+        function addField(form, caption, value = '', type = 'text') {
+            const wrapper = el('label', caption);
+            const field = el('input');
+            field.type = type;
+            field.value = value;
+            field.required = true;
+            if (type === 'number') {
+                field.min = '0';
+                field.step = '0.01';
+            } else {
+                field.maxLength = 255;
+            }
+            wrapper.append(field);
+            form.append(wrapper);
+            return field;
+        }
+
+        function attachSubmit(form, label, api, type, record, readInput) {
+            const button = el('button', label);
+            form.append(button);
+            form.onsubmit = async event => {
+                event.preventDefault();
+                const {title, payload} = readInput();
+                button.disabled = true;
+                try {
+                    await projectRequest(type, {}, {
+                        type, key: record?.record_key || (type === 'depot' ? 'main' : crypto.randomUUID()),
+                        title, payload, revision: Number(record?.revision || 0),
+                    }, api.csrf);
+                    if (area === view && financeViewRequest === requestId) {
+                        await contractorFinance();
+                        const result = bodyBox.querySelector('[role=status]');
+                        if (result && !result.textContent) result.textContent = 'Financiële registratie opgeslagen.';
+                    }
+                } catch (error) {
+                    feedback.textContent = error.message;
+                    feedback.scrollIntoView({block: 'nearest'});
+                } finally {
+                    button.disabled = false;
+                }
+            };
+        }
+
+        const terms = responses[financeAreas[view].indexOf('contractor_term')]?.records.map(record => JSON.parse(record.payload)) || [];
+        const confirmed = terms.filter(t => t.state === 'Extern betaald').reduce((n, t) => n + Math.round(Number(t.paid) * 100), 0);
+        const openAdvice = terms.filter(t => ['Geadviseerd', 'Akkoord opdrachtgever'].includes(t.state)).reduce((n, t) => n + Math.round(Number(t.advice) * 100), 0);
+        if (financeAreas[view].includes('contractor_term')) {
+            const box = panel('Financiële stand aannemer');
+            box.append(el('p', 'Extern bevestigd betaald ' + money(confirmed / 100)), el('p', 'Open betaaladviezen ' + money(openAdvice / 100)));
+        }
+
+        financeAreas[view].forEach((type, i) => {
+            const api = responses[i];
+            const box = panel(financeNames[type]);
+            if (type === 'depot') {
+                const record = api.records[0];
+                const values = record ? JSON.parse(record.payload) : {};
+                if (record) {
+                    box.append(el('p', 'Projectbudget ' + money(Number(values.budget))),
+                        el('p', 'Vastgelegd bouwdepot ' + money(Number(values.deposit))),
+                        el('p', values.reference));
+                    if (financeAreas[view].includes('contractor_term')) {
+                        box.append(el('p', 'Resterend depot na bevestigde betalingen ' + money((Math.round(Number(values.deposit) * 100) - confirmed) / 100)));
+                    }
+                }
+                if (!api.canFinanceWrite || view === 'Financiele rapportage') return;
+                const form = el('form');
+                box.append(form);
+                const budget = addField(form, 'Projectbudget (€)', values.budget, 'number');
+                const deposit = addField(form, 'Vastgelegd bouwdepot (€)', values.deposit, 'number');
+                const reference = addField(form, 'Referentie budget en depot', values.reference);
+                attachSubmit(form, 'Budget en depot opslaan', api, type, record, () => ({
+                    title: 'Bouwdepot en projectbudget',
+                    payload: {budget: Number(budget.value).toFixed(2), deposit: Number(deposit.value).toFixed(2), reference: reference.value.trim()},
+                }));
+                return;
+            }
+
+            const isTerm = type === 'contractor_term';
+            for (const record of api.records) {
+                const entry = JSON.parse(record.payload);
+                const card = el('article');
+                card.append(el('h4', record.title), el('p', [entry.kind, entry.state, money(Number(entry.amount)), entry.reference].filter(Boolean).join(' · ')));
+                for (const [field, caption] of [...Object.values(amounts), ...new Map(Object.values(evidence).map(pair => [pair[0], pair])).values()]) {
+                    if (entry[field]) card.append(el('p', caption + ' · ' + (field in {checked:1, advice:1, paid:1} ? money(Number(entry[field])) : entry[field])));
+                }
+                box.append(card);
+                const steps = isTerm ? termSteps[entry.state] : entry.state === 'Concept' ? ['Akkoord opdrachtgever', 'Afgewezen'] : null;
+                if (!api.canFinanceWrite || !steps || view === 'Financiele rapportage') continue;
+                for (const next of steps) {
+                    const details = el('details');
+                    details.append(el('summary', next === 'Extern betaald' ? 'Externe betalingsbevestiging vastleggen' : next));
+                    const form = el('form');
+                    details.append(form);
+                    card.append(details);
+                    const amountField = amounts[next];
+                    const number = amountField ? addField(form, amountField[1], '', 'number') : null;
+                    const [field, caption] = evidence[next];
+                    const reference = addField(form, caption);
+                    attachSubmit(form, 'Vastlegging bewaren', api, type, record, () => {
+                        const payload = {...entry, state: next, [field]: reference.value.trim()};
+                        if (amountField) payload[amountField[0]] = Number(number.value).toFixed(2);
+                        return {title: record.title, payload};
+                    });
+                }
+            }
+
+            if (!api.canFinanceWrite || !['Termijnstaat', 'Meer- en minderwerk'].includes(view)) return;
+            const form = el('form');
+            box.append(form);
+            const title = addField(form, isTerm ? 'Termijnnummer en omschrijving' : 'Wijzigingsnummer en omschrijving');
+            const reference = addField(form, isTerm ? 'Referentie termijnstaat / contract' : 'Referentie wijzigingsvoorstel / contract');
+            const amount = addField(form, 'Bedrag (€)', '', 'number');
+            const kind = el('select');
+            if (!isTerm) {
+                const label = el('label', 'Soort wijziging');
+                kind.add(new Option('Meerwerk'));
+                kind.add(new Option('Minderwerk'));
+                label.append(kind);
+                form.append(label);
+            }
+            attachSubmit(form, isTerm ? 'Termijnstaat registreren' : 'Wijzigingsvoorstel registreren', api, type, null, () => ({
+                title: title.value.trim(),
+                payload: {reference: reference.value.trim(), amount: Number(amount.value).toFixed(2), state: 'Concept', ...(!isTerm && {kind: kind.value})},
+            }));
+        });
+    }
+
     const renderCanvas = render;
     render = function renderOfficeProjectmanager() {
         renderCanvas();
         if (area === 'Overzicht') projectContext();
         if (area === 'Planning') officePlanning();
-        if (area === 'Financieel dashboard') financeContext();
+        if (Object.hasOwn(financeAreas, area)) void contractorFinance();
         if (area === 'Overeenkomst') void contractView();
     };
 })();

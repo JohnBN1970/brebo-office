@@ -109,6 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           php office-independent/tests/projectmanager-storage-contract.php
+          python3 scripts/ci/test_projectmanager_http.py
           python3 -c 'from pathlib import Path; print(Path("office-independent/src/Project/Projectmanager/integrated-v27.html").read_text().split("<script>", 1)[1].split("</script>", 1)[0])' | node --check
       - name: Validate native project detail repository
         run: php office-independent/tests/OfficeNativeProjectRepositoryTest.php
