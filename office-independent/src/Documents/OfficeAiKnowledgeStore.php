@@ -71,6 +71,65 @@ final class OfficeAiKnowledgeStore
         }
     }
 
+    public function revise(string $actor, string $type, string $scope, string $id,
+        int $expectedRevision, string $title, string $content, string $source): int
+    {
+        $this->access($actor, $type, $scope, 'create');
+        if (trim($title) === '' || strlen($title) > 255 || trim($content) === ''
+            || strlen($content) > 100000 || trim($source) === '' || strlen($source) > 1000
+            || $expectedRevision < 1 || $expectedRevision >= 4294967295) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        if ($this->db->inTransaction()) {
+            throw new RuntimeException('knowledge_outer_transaction_denied');
+        }
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare('SELECT * FROM office_ai_knowledge_revisions
+                WHERE knowledge_id=? AND scope_type=? AND scope_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE');
+            $q->execute([$id,$type,$scope]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$row || (int)$row['revision'] !== $expectedRevision) {
+                throw new RuntimeException('knowledge_revision_conflict');
+            }
+            $next = $expectedRevision + 1;
+            $q = $this->db->prepare('INSERT INTO office_ai_knowledge_revisions
+                (knowledge_id,revision,scope_type,scope_id,domain_code,title,content,source_reference,content_sha256,authored_by)
+                VALUES (?,?,?,?,?,?,?,?,?,?)');
+            $q->execute([$id,$next,$type,$scope,$row['domain_code'],$title,$content,$source,hash('sha256',$content),$actor]);
+            $this->db->commit();
+            return $next;
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    public function withdraw(string $actor, string $type, string $scope, string $id, int $revision): void
+    {
+        $this->access($actor, $type, $scope, 'withdraw');
+        if ($this->db->inTransaction()) {
+            throw new RuntimeException('knowledge_outer_transaction_denied');
+        }
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare('SELECT revision,status FROM office_ai_knowledge_revisions
+                WHERE knowledge_id=? AND scope_type=? AND scope_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE');
+            $q->execute([$id,$type,$scope]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$row || (int)$row['revision'] !== $revision || $row['status'] === 'withdrawn') {
+                throw new RuntimeException('knowledge_revision_conflict');
+            }
+            $q = $this->db->prepare("UPDATE office_ai_knowledge_revisions SET status='withdrawn'
+                WHERE knowledge_id=? AND revision=?");
+            $q->execute([$id,$revision]);
+            $this->db->commit();
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
     public function approved(string $actor, string $type, string $scope, string $domain): array
     {
         $this->access($actor, $type, $scope, 'read');
