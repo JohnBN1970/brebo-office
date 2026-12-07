@@ -188,10 +188,23 @@ try {
             'SELECT report_number,document_id,pdf_hash
              FROM office_report_issuances
              WHERE project_id=? AND report_id=?
-             ORDER BY revision DESC LIMIT 1'
+               AND revision=?
+             LIMIT 1'
         );
 
-        $query->execute([(string)$id,$report]);
+        $downloadRevision=filter_var(
+            $_GET['revision']??null,
+            FILTER_VALIDATE_INT,
+            ['options'=>['min_range'=>1]]
+        );
+
+        if ($downloadRevision===false) {
+            http_response_code(400);exit;
+        }
+
+        $query->execute([
+            (string)$id,$report,$downloadRevision
+        ]);
 
         $receipt=$query->fetch(PDO::FETCH_ASSOC);
 

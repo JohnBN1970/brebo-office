@@ -90,7 +90,7 @@ check(
 
 check(
     'FINAL_DOWNLOAD_VISIBLE',
-    str_contains($html,'view=issued-pdf')
+    str_contains($html,'view=issued-pdf&amp;revision=3')
 );
 
 check(

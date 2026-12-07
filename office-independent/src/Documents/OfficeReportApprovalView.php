@@ -46,7 +46,7 @@ final class OfficeReportApprovalView
 
             if (($permissions['download']??false)===true) {
                 $html.='<a class="report-download" href="'
-                    .$e($url.'&view=issued-pdf')
+                    .$e($url.'&view=issued-pdf&revision='.$revision)
                     .'">Definitieve PDF downloaden</a>';
             }
 
