@@ -139,6 +139,40 @@ final class OfficeAiKnowledgeStore
         }
     }
 
+    public function catalogue(string $actor, string $type, string $scope, string $domain,
+        int $offset = 0): array
+    {
+        $this->access($actor, $type, $scope, 'read');
+        if (!preg_match('/^[a-z0-9_-]{1,64}$/D', $domain) || $offset < 0 || $offset > 100000) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        $q = $this->db->prepare("SELECT k.knowledge_id,k.revision,k.domain_code,k.title,
+            k.status,k.source_reference,k.authored_by,k.authored_at,k.approved_by,k.approved_at
+            FROM office_ai_knowledge_revisions k
+            WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=?
+            AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
+                WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)
+            ORDER BY k.knowledge_id LIMIT 100 OFFSET ".$offset);
+        $q->execute([$type,$scope,$domain]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function history(string $actor, string $type, string $scope, string $id): array
+    {
+        $this->access($actor, $type, $scope, 'read');
+        if (!preg_match('/^[a-f0-9]{32}$/D', $id)) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        $q = $this->db->prepare('SELECT k.*,w.withdrawn_by,w.withdrawn_at,w.reason AS withdrawal_reason
+            FROM office_ai_knowledge_revisions k
+            LEFT JOIN office_ai_knowledge_withdrawals w
+                ON w.knowledge_id=k.knowledge_id AND w.revision=k.revision
+            WHERE k.knowledge_id=? AND k.scope_type=? AND k.scope_id=?
+            ORDER BY k.revision DESC LIMIT 100');
+        $q->execute([$id,$type,$scope]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     public function approved(string $actor, string $type, string $scope, string $domain): array
     {
         $this->access($actor, $type, $scope, 'read');
