@@ -16,11 +16,28 @@ final class OfficeProjectmanagerContext
     /** Use only after the native project access check. */
     public function read(int $projectId, string $actor, bool $canReadCrm): array
     {
-        $buildings = $this->optional('buildings', fn() => $this->rows(
-            'SELECT b.id, b.building_name
-               FROM office_project_buildings pb JOIN office_buildings b ON b.id = pb.building_id
-              WHERE pb.project_id = ? ORDER BY b.building_name, b.id', [$projectId]
-        ));
+        require_once dirname(__DIR__).'/Buildings/OfficeBuildingRepository.php';
+        require_once dirname(__DIR__).'/Buildings/OfficeBuildingZoneRepository.php';
+        require_once __DIR__.'/OfficeBuildingElementRepository.php';
+        $buildings = $this->optional('buildings', fn() =>
+            (new \Brebo\Office\Buildings\OfficeBuildingRepository($this->db))->forProject((string)$projectId)
+        );
+        $zones = $this->optional('zones', fn() =>
+            (new \Brebo\Office\Buildings\OfficeBuildingZoneRepository($this->db))->forProject(
+                (string)$projectId,
+                fn(string $id): bool => (new OfficeNativeProjectAccess($this->db))->canRead((int)$actor, (int)$id)
+            )
+        );
+        $elements = [];
+        foreach ($buildings ?? [] as $building) {
+            $entries = $this->optional('building elements', fn() =>
+                (new OfficeBuildingElementRepository($this->db))->forBuilding((int)$building['id'])
+            );
+            foreach ($entries ?? [] as $element) {
+                $elements[] = ['id'=>$element['id'], 'building'=>$building['building_name'],
+                    'code'=>$element['element_code'], 'title'=>$element['description']];
+            }
+        }
         $team = $this->optional('team', fn() => $this->rows(
             'SELECT p.display_name, t.role_label
                FROM office_inzet_project_team t JOIN office_inzet_people p ON p.id = t.person_id
@@ -40,10 +57,11 @@ final class OfficeProjectmanagerContext
         ));
         $client = $canReadCrm ? $this->optional('relation', fn() => $this->client($projectId)) : null;
         return ['buildings' => $buildings, 'team' => $team, 'plan' => $plan,
-            'client' => $client, 'documents' => $documents, 'serviceFinance' => $this->finance($projectId, $actor)];
+            'client' => $client['name'] ?? null, 'contacts'=>$client['contacts'] ?? [], 'documents' => $documents,
+            'zones'=>$zones, 'elements'=>$elements, 'serviceFinance' => $this->finance($projectId, $actor)];
     }
 
-    private function client(int $projectId): ?string
+    private function client(int $projectId): ?array
     {
         require_once dirname(__DIR__).'/Crm/OfficeCrmProjectHandoff.php';
         $links = $this->rows(
@@ -64,7 +82,13 @@ final class OfficeProjectmanagerContext
         if ($deal === null || ($links[0]['relation_id'] !== null && (int)$links[0]['relation_id'] !== (int)$deal['relation_id'])) {
             return null;
         }
-        return $deal['display_name'];
+        $contacts = $this->rows(
+            "SELECT p.id,p.given_name,p.family_name,p.email FROM office_crm_contact_people p
+             JOIN office_crm_relation_contacts c ON c.contact_id=p.id
+             WHERE c.relation_id=? AND p.status='active' ORDER BY c.is_primary DESC,p.family_name,p.given_name,p.id",
+            [(int)$deal['relation_id']]
+        );
+        return ['name'=>$deal['display_name'], 'contacts'=>$contacts];
     }
 
     private function finance(int $projectId, string $actor): ?array

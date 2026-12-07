@@ -49,10 +49,14 @@ $row = $repo->list(1,1,'memo')[0];
 check((int)$row['revision'] === 2 && json_decode($row['payload'],true)['value'] === 2,'Preserved revision');
 check(count($repo->history(1,2,'memo','test')) === 2,'History visible to project reader');
 denied(fn() => $repo->history(1,4,'memo','test'));
-$db->exec('CREATE TABLE office_documents (id BIGINT UNSIGNED PRIMARY KEY, lifecycle_status VARCHAR(32))');
-$db->exec('CREATE TABLE office_document_contexts (document_id BIGINT UNSIGNED, context_type VARCHAR(32), context_id VARCHAR(100))');
-$db->exec("INSERT INTO office_documents VALUES (1,'active'),(2,'active'),(3,'active'),(4,'archived')");
-$db->exec("INSERT INTO office_document_contexts VALUES (1,'project','1'),(2,'project','2'),(3,'project','1'),(3,'project','2'),(4,'project','1')");
+require_once __DIR__.'/../src/Documents/OfficeDocumentRegistry.php';
+foreach (\Brebo\Office\Documents\OfficeDocumentRegistry::schema() as $statement) $db->exec($statement);
+$db->exec("INSERT INTO office_document_originals (id,sha256,storage_provider,storage_key,byte_size) VALUES (1,REPEAT('0',64),'office_private','fixture-document',1)");
+$db->exec("INSERT INTO office_documents (id,original_id,title,original_filename,mime_type,lifecycle_status) VALUES
+ (1,1,'Document 1','fixture.txt','text/plain','active'),(2,1,'Document 2','fixture.txt','text/plain','active'),
+ (3,1,'Document 3','fixture.txt','text/plain','active'),(4,1,'Document 4','fixture.txt','text/plain','archived')");
+$db->exec("INSERT INTO office_document_contexts (document_id,context_type,context_id,relation_role) VALUES
+ (1,'project','1','origin'),(2,'project','2','origin'),(3,'project','1','origin'),(3,'project','2','origin'),(4,'project','1','origin')");
 foreach ([2,3,4] as $documentId) {
     denied(fn() => $repo->save(1,1,'contract_version','invalid-'.$documentId,'Fixture',
         ['documentId'=>$documentId,'status'=>'Concept'],0,$documentId));
@@ -78,6 +82,12 @@ $decision = array_replace($advice,['state'=>'Akkoord opdrachtgever','decisionRef
 check($saveTerm($decision,3) === 4,'Record external approval');
 $paid = array_replace($decision,['state'=>'Extern betaald','paid'=>'90.00','paymentReference'=>'CI-betaalbewijs']);
 check($saveTerm($paid,4) === 5,'Record payment confirmation');
+$memo = ['id'=>'memo-ci-history','kind'=>'Memo','title'=>'Fixture'];
+$repo->save(1,1,'restpoints','main','Dossier',[$memo],0);
+$rest = ['id'=>'rest-ci-history','kind'=>'Restpunten','title'=>'Punt'];
+$repo->save(1,1,'restpoints','main','Dossier',[$memo,$rest],1);
+$repo->save(1,1,'restpoints','main','Dossier',[array_replace($memo,['archivedAt'=>'2027-01-03']),$rest],2);
+check(array_map('intval',array_column($repo->history(1,2,'restpoints','main','memo-ci-history'),'revision')) === [3,1],'Only changes to selected document');
 $schedule = ['every'=>7,'first'=>'2027-03-28','time'=>'09:00','recipients'=>'test@example.invalid','dispatch'=>true];
 $localMorning = new DateTimeImmutable('2027-03-28T07:01:00Z');
 check(\Brebo\Office\Project\OfficeProjectmanagerReport::due($schedule,$localMorning) === ['2027-03-22','2027-03-28'],'Report due with Amsterdam DST');

@@ -40,6 +40,35 @@
         display('Projectteam', native.team?.map(item => [item.display_name, item.role_label].filter(Boolean).join(' · ')), 'Projectteam tijdelijk niet beschikbaar.');
     }
 
+    function buildingContext() {
+        const card = panel('Locaties uit Office');
+        const options = [
+            ...(native.buildings || []).map(item => item.building_name),
+            ...(native.zones || []).map(item => item.building_name + ' · ' + item.zone_name),
+            ...(native.elements || []).map(item => [item.building, item.code, item.title].filter(Boolean).join(' · ')),
+        ];
+        if (options.length) {
+            const locations = el('datalist');
+            locations.id = 'officeProjectLocations';
+            options.forEach(item => locations.append(new Option(item)));
+            bodyBox.append(locations);
+            for (const label of bodyBox.querySelectorAll('label')) {
+                const input = label.querySelector('input[type=text],input:not([type])');
+                if (input && /locatie|gebouw|woning/i.test(label.firstChild.textContent)) input.setAttribute('list', locations.id);
+            }
+        }
+        link(card, 'Gebouwen en bouwdelen in Office', links.project + '&tab=gebouwen');
+        card.append(el('br'));
+        link(card, 'Inspecties in Office', '/office-test/inspecties?project_id=' + context.project.id);
+    }
+
+    function contactContext() {
+        if (!native.contacts?.length) return;
+        display('Contactpersonen opdrachtgever uit Office', native.contacts.map(item =>
+            [item.given_name + ' ' + item.family_name, item.email].filter(Boolean).join(' · ')
+        ));
+    }
+
     function officePlanning() {
         display('Projectplanning in Office', native.plan?.map(item =>
             [item.title, item.planned_start + ' t/m ' + item.planned_end, item.status].join(' · ')
@@ -431,12 +460,187 @@
         });
     }
 
+    const documentAreas = ['Restpunten', 'Vergaderformulier', 'Memo', 'Rapporten'];
+    const readDocuments = loadDocs;
+    const saveDocuments = saveDocs;
+    loadDocs = () => readDocuments().filter(item => !item.archivedAt && !item.deletedAt);
+    const photoUploads = new Map();
+    function storePhoto(image) {
+        if (!image?.data?.startsWith('data:image/jpeg;base64,')) return image;
+        if (photoUploads.has(image.data)) return photoUploads.get(image.data);
+        const bytes = Uint8Array.from(atob(image.data.split(',')[1]), char => char.charCodeAt(0));
+        officeStorage.getItem(key + ':documenten');
+        const url = new URL(location.href);
+        url.searchParams.set('api', '1');
+        url.searchParams.set('type', 'photo_upload');
+        const request = new XMLHttpRequest();
+        request.open('POST', url, false);
+        request.setRequestHeader('X-CSRF-Token', context.csrf);
+        const formData = new FormData();
+        formData.append('photo', new Blob([bytes], {type:'image/jpeg'}), 'foto.jpg');
+        request.send(formData);
+        if (request.status !== 200) throw new Error('Foto opslaan in Office Documenten is niet gelukt.');
+        const documentId = JSON.parse(request.responseText).documentId;
+        url.searchParams.delete('api');
+        url.searchParams.delete('type');
+        url.searchParams.set('document', documentId);
+        url.searchParams.set('inline', '1');
+        const linked = {...image, documentId, data:url.pathname + url.search};
+        photoUploads.set(image.data, linked);
+        return linked;
+    }
+
+    saveDocs = items => {
+        const ids = new Set(items.map(item => item.id));
+        const retained = readDocuments().filter(item => (item.archivedAt || item.deletedAt) && !ids.has(item.id));
+        try {
+            const updated = items.map(item => item.image?.data?.startsWith('data:') ? {...item, image:storePhoto(item.image)} : item);
+            const saved = saveDocuments([...updated, ...retained]);
+            if (saved) photoUploads.clear();
+            return saved;
+        } catch (error) {
+            alert(error.message);
+            return false;
+        }
+    };
+
+    function recordHistory(parent, record) {
+        const history = el('details');
+        history.append(el('summary', 'Wijzigingshistorie'));
+        history.ontoggle = async () => {
+            if (!history.open || history.children.length > 1) return;
+            try {
+                const log = await projectRequest('restpoints', {history:'main', entry:record.id});
+                if (!log.history.length) history.append(el('p', 'Geen wijzigingen gevonden.'));
+                log.history.forEach(entry => history.append(el('p',
+                    'Revisie ' + entry.revision + ' · ' + entry.created_at + ' · Medewerker ' + entry.operator_id
+                )));
+            } catch (error) {
+                history.append(el('p', error.message));
+            }
+        };
+        parent.append(history);
+    }
+
+    function documentEdit(card, record, records) {
+        const specifications = {
+            Memo: [['author','Afzender'],['for','Ontvanger'],['memoText','Memo','textarea'],['followup','Gevraagde actie of besluit','textarea']],
+            Restpunten: [['place','Locatie'],['finding','Constatering en gewenst herstel','textarea'],['owner','Verantwoordelijke partij'],['due','Herstel vóór','date']],
+            Vergaderformulier: [
+                ['people','Aanwezigen'],['chair','Voorzitter'],
+                ...(meetingTypes[record.meetingType] || gotik).map(([field, caption]) => [field, caption, 'textarea']),
+                ['agenda','Aanvullende agenda','textarea'],['decision','Besluiten','textarea'],
+                ['actions','Acties','textarea'],['next','Volgend overleg','date'],
+            ],
+            Rapporten: [['for','Ontvanger'],['period','Verslagperiode'],['summary','Voortgang','textarea'],['decision','Gevraagd besluit','textarea']],
+        };
+        const toggle = el('button', 'Bewerken');
+        const form = el('form');
+        form.hidden = true;
+        const fields = new Map();
+        const sectionFields = [];
+        function field(key, label, type, value) {
+            const wrapper = el('label', label);
+            const input = el(type === 'textarea' ? 'textarea' : 'input');
+            if (type !== 'textarea') input.type = type || 'text';
+            input.defaultValue = value || '';
+            input.value = value || '';
+            input.required = ['title', 'date'].includes(key);
+            wrapper.append(input);
+            form.append(wrapper);
+            return input;
+        }
+        const spec = [['title','Titel'],['date','Datum','date'],...specifications[record.kind]];
+        for (const [key,label,type] of spec) {
+            if (record.sections && ['summary', 'decision'].includes(key)) continue;
+            fields.set(key, field(key, label, type, record[key]));
+        }
+        for (const [label, value] of record.sections || []) {
+            sectionFields.push([label, field(null, label, 'textarea', value)]);
+        }
+        form.append(el('button', 'Wijzigingen opslaan'));
+        const cancel = el('button', 'Annuleren');
+        cancel.type = 'button';
+        cancel.onclick = () => { form.reset(); form.hidden = true; };
+        form.append(cancel);
+        form.onsubmit = event => {
+            event.preventDefault();
+            const updated = {...record, ...Object.fromEntries([...fields].map(([key, input]) => [key, input.value.trim()]))};
+            if (record.sections) updated.sections = sectionFields.map(([label, input]) => [label, input.value.trim()]);
+            saveDocs(records.map(item => item.id === record.id ? updated : item));
+        };
+        toggle.onclick = () => { form.hidden = false; form.querySelector('input').focus(); };
+        card.ondblclick = event => {
+            if (event.target.closest('button, a, input, textarea, select, summary')) return;
+            toggle.click();
+        };
+        card.append(toggle, form);
+    }
+
+    function documentControls() {
+        const records = readDocuments();
+        const current = records.filter(record => record.kind === area && !record.archivedAt && !record.deletedAt).reverse();
+        const section = bodyBox.querySelector(':scope > section');
+        const cards = [...section.querySelectorAll(':scope > article')];
+        if (cards.length !== current.length) return;
+        const filter = el('input');
+        filter.type = 'search';
+        filter.placeholder = 'Zoek op titel, locatie of tekst';
+        filter.setAttribute('aria-label', 'Dossierstukken zoeken');
+        section.insertBefore(filter, cards[0] || null);
+        filter.oninput = () => {
+            const search = filter.value.trim().toLocaleLowerCase('nl');
+            cards.forEach((card, i) => { card.hidden = !documentLines(current[i]).join(' ').toLocaleLowerCase('nl').includes(search); });
+        };
+        cards.forEach((card, i) => {
+            const record = current[i];
+            recordHistory(card, record);
+            if (!context.canManage) return;
+            documentEdit(card, record, records);
+            for (const [label, field] of [['Archiveren','archivedAt'],['Verwijderen','deletedAt']]) {
+                const button = el('button', label);
+                button.onclick = () => {
+                    if (confirm(record.title + ' · ' + label.toLowerCase() + '?')) {
+                        saveDocs(records.map(item => item.id === record.id ? {...item, [field]:new Date().toISOString()} : item));
+                    }
+                };
+                card.append(button);
+            }
+        });
+        const archived = records.filter(record => record.kind === area && (record.archivedAt || record.deletedAt));
+        if (archived.length) {
+            const list = el('details');
+            list.append(el('summary', 'Archief en verwijderde stukken (' + archived.length + ')'));
+            for (const record of archived) {
+                const card = el('article');
+                card.append(el('h3', record.title), el('p', record.deletedAt ? 'Verwijderd' : 'Gearchiveerd'));
+                recordHistory(card, record);
+                if (context.canManage) {
+                    const restore = el('button', 'Herstellen');
+                    restore.onclick = () => saveDocs(records.map(item => {
+                        if (item.id !== record.id) return item;
+                        const updated = {...item};
+                        delete updated.archivedAt;
+                        delete updated.deletedAt;
+                        return updated;
+                    }));
+                    card.append(restore);
+                }
+                list.append(card);
+            }
+            section.append(list);
+        }
+    }
+
     const renderCanvas = render;
     render = function renderOfficeProjectmanager() {
         managementObserver?.disconnect();
         renderCanvas();
+        if (documentAreas.includes(area)) documentControls();
         if (area === 'Overzicht') projectContext();
         if (area === 'Planning') officePlanning();
+        if (['Restpunten','Checklists','Oplevering','Rapporten'].includes(area)) buildingContext();
+        if (area === 'Communicatie') contactContext();
         if (Object.hasOwn(financeAreas, area)) void contractorFinance();
         if (area === 'Overeenkomst') void contractView();
         if (area === 'Bestuursrapportage' && !source) managementContext();

@@ -78,6 +78,18 @@ try {
   }
 
 
+  $projectDocuments = static function () use ($db): \Brebo\Office\Documents\OfficeProjectDocumentService {
+    foreach (['OfficePrivateFileStorage', 'OfficeDocumentRegistry', 'OfficeProjectDocumentService'] as $file) {
+      require_once dirname(__DIR__).'/src/Documents/'.$file.'.php';
+    }
+    return new \Brebo\Office\Documents\OfficeProjectDocumentService(
+      $db,
+      new \Brebo\Office\Documents\OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT')),
+      new \Brebo\Office\Documents\OfficeDocumentRegistry($db),
+      new \Brebo\Office\Project\OfficeNativeProjectAccess($db)
+    );
+  };
+
   if (isset($_GET['document'])) {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
       http_response_code(405);
@@ -88,19 +100,11 @@ try {
       http_response_code(400);
       exit;
     }
-    foreach (['OfficePrivateFileStorage', 'OfficeDocumentRegistry', 'OfficeProjectDocumentService'] as $file) {
-      require_once dirname(__DIR__).'/src/Documents/'.$file.'.php';
-    }
     try {
-      $files = new \Brebo\Office\Documents\OfficeProjectDocumentService(
-        $db,
-        new \Brebo\Office\Documents\OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT')),
-        new \Brebo\Office\Documents\OfficeDocumentRegistry($db),
-        new \Brebo\Office\Project\OfficeNativeProjectAccess($db)
-      );
-      $file = $files->authorizedDownload((int)$operator->operatorId, $projectId, $documentId);
-      header('Content-Type: application/octet-stream');
-      header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode($file['filename']));
+      $file = $projectDocuments()->authorizedDownload((int)$operator->operatorId, $projectId, $documentId);
+      $inline = ($_GET['inline'] ?? '') === '1' && in_array($file['mime_type'], ['image/jpeg', 'image/png'], true);
+      header('Content-Type: '.($inline ? $file['mime_type'] : 'application/octet-stream'));
+      header('Content-Disposition: '.($inline ? 'inline' : 'attachment')."; filename*=UTF-8''".rawurlencode($file['filename']));
       readfile($file['path']);
     } catch (\RuntimeException) {
       http_response_code(404);
@@ -152,10 +156,10 @@ try {
         ]);
 
         if (isset($_GET['history'])) {
-          if (!is_string($_GET['history'])) {
+          if (!is_string($_GET['history']) || (isset($_GET['entry']) && !is_string($_GET['entry']))) {
             $respond(400, ['error'=>'Ongeldige recordsleutel']);
           }
-          $respond(200, ['history'=>$repo->history($projectId, $actor, $type, $_GET['history'])]);
+          $respond(200, ['history'=>$repo->history($projectId, $actor, $type, $_GET['history'], $_GET['entry'] ?? null)]);
         }
 
         $respond(200, [
@@ -189,6 +193,21 @@ try {
       $contentType = strtolower(
         trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0])
       );
+
+      if (($_GET['type'] ?? '') === 'photo_upload') {
+        $upload = $_FILES['photo'] ?? [];
+        if ($contentType !== 'multipart/form-data' || ($upload['error'] ?? null) !== UPLOAD_ERR_OK
+            || !is_string($upload['tmp_name'] ?? null)) {
+          $respond(422, ['error'=>'Kies een geldige foto']);
+        }
+        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($upload['tmp_name']);
+        if (!in_array($mime, ['image/jpeg', 'image/png'], true)) {
+          $respond(422, ['error'=>'Kies een JPEG- of PNG-foto']);
+        }
+        $documentId = $projectDocuments()->upload($actor, $projectId, $upload['tmp_name'],
+          'projectmanager-foto-'.bin2hex(random_bytes(6)).($mime === 'image/png' ? '.png' : '.jpg'), 'Projectmanager-foto');
+        $respond(200, ['documentId'=>$documentId]);
+      }
 
       if ($contentType !== 'application/json') {
         $respond(415, ['error'=>'JSON vereist']);

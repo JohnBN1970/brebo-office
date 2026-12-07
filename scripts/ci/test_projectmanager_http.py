@@ -1,4 +1,5 @@
 """Exercise the actual Office route on loopback with the disposable MySQL fixtures."""
+from base64 import b64decode
 from http.client import HTTPConnection
 import json
 import os
@@ -29,6 +30,9 @@ env = dict(os.environ, OFFICE_BASE_PATH="/office-test",
 
 with tempfile.TemporaryDirectory() as temp:
     router = Path(temp, "router.php")
+    storage = Path(temp, "storage")
+    storage.mkdir()
+    env["OFFICE_DOCUMENT_STORAGE_ROOT"] = str(storage)
     browser_checks = Path(temp, "browser.js")
     browser_checks.write_text("""window.addEventListener('error', event => { document.querySelector('output').textContent = event.message; }, {once: true});
 const checks = [
@@ -124,6 +128,26 @@ require ROUTE_PATH;
             assert any(row["record_key"] == "http-fixture" for row in json.loads(request(1)[1])["records"])
             status, body = request(1, query={})
             assert status == 200 and "Fictief project 1" in body and "renderOfficeProjectmanager" in body
+
+            image = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZcAAAAASUVORK5CYII=")
+            boundary = "projectmanager-ci-form"
+            payload = (f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="fixture.png"\r\n'
+                       f'Content-Type: image/png\r\n\r\n').encode() + image + f"\r\n--{boundary}--\r\n".encode()
+            conn = HTTPConnection("127.0.0.1", port, timeout=5)
+            route = "/office-test/projecten/projectmanager?id=1"
+            cookie = "office_test_session=projectmanager-ci-fictional-session-1; office_pm_csrf=" + api["csrf"]
+            conn.request("POST", route + "&api=1&type=photo_upload", payload, {
+                "Content-Type": "multipart/form-data; boundary=" + boundary, "Cookie": cookie, "X-CSRF-Token": api["csrf"]})
+            response = conn.getresponse()
+            body = response.read()
+            assert response.status == 200, body
+            document = json.loads(body)["documentId"]
+            conn.request("GET", route + f"&document={document}&inline=1", headers={"Cookie": cookie})
+            response = conn.getresponse()
+            assert response.status == 200 and response.getheader("Content-Type") == "image/png" and response.read() == image
+            conn.close()
+            assert request(4, query={"document": document})[0] == 404, "Project photo scope"
+            print("PROJECTMANAGER_DOCUMENT_HTTP=PASS")
 
             browser = shutil.which("google-chrome") or shutil.which("chromium")
             assert browser, "Central browser test requires Chromium"

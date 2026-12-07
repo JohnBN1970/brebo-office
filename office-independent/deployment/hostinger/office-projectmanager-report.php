@@ -71,7 +71,8 @@ foreach ($schedules->fetchAll(PDO::FETCH_ASSOC) as $row) {
         };
         // Financial amounts are not put in outgoing mail. The internal report uses Finance grants.
         $body = OfficeProjectmanagerReport::text($row['title'], $period,
-            $read('activities'), $read('restpoints'), $read('planning_review'), []);
+            $read('activities'), array_values(array_filter($read('restpoints'),
+                static fn(array $item): bool => empty($item['archivedAt']) && empty($item['deletedAt']))), $read('planning_review'), []);
         $subject = 'Managementrapportage '.$row['title'].' · '.$period[1];
         foreach (OfficeProjectmanagerReport::recipients($settings) as $recipient) {
             $deliveryKey = hash('sha256', 'office-projectmanager|'.$projectId.'|'.$period[1].'|'.$recipient);

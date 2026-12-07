@@ -254,20 +254,44 @@ final class OfficeProjectmanagerRepository
         }
     }
 
-    public function history(int $projectId, int $operatorId, string $type, string $key): array
+    public function history(int $projectId, int $operatorId, string $type, string $key, ?string $entry = null): array
     {
         $this->authorize($projectId, $operatorId, false);
         $this->validateType($type);
         if (in_array($type, OfficeProjectmanagerFinance::TYPES, true)) OfficeProjectmanagerFinance::authorize($this->db, $operatorId, false);
         $query = $this->db->prepare(
-            'SELECT h.revision, h.action, h.operator_id, h.created_at
+            'SELECT h.revision, h.action, h.operator_id, h.created_at, h.payload
              FROM office_projectmanager_history h
              JOIN office_projectmanager_records r ON r.id=h.record_id AND r.project_id=h.project_id
              WHERE r.project_id=? AND r.record_type=? AND r.record_key=?
              ORDER BY h.revision DESC LIMIT 100'
         );
         $query->execute([$projectId, $type, $key]);
-        return $query->fetchAll(PDO::FETCH_ASSOC);
+        $history = [];
+        $newer = null;
+        $newerPayload = null;
+        while ($revision = $query->fetch(PDO::FETCH_ASSOC)) {
+            $payload = $revision['payload'];
+            unset($revision['payload']);
+            if ($entry === null) {
+                $history[] = $revision;
+                continue;
+            }
+            $currentPayload = null;
+            foreach (json_decode($payload, true, 64, JSON_THROW_ON_ERROR) as $record) {
+                if (is_array($record) && ($record['id'] ?? null) === $entry) {
+                    $currentPayload = $record;
+                    break;
+                }
+            }
+            if ($newer !== null && $newerPayload !== $currentPayload) $history[] = $newer;
+            $newer = $revision;
+            $newerPayload = $currentPayload;
+        }
+        if ($entry !== null && $newer !== null && $newerPayload !== null && (int)$newer['revision'] === 1) {
+            $history[] = $newer;
+        }
+        return $history;
     }
 
 }
