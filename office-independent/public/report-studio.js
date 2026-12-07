@@ -39,7 +39,17 @@ function init(root) {
      const input=node('textarea');input.value=block.data.text||'';input.setAttribute('aria-label','Rapporttekst');input.style.width='100%';
      input.addEventListener('input',()=>{block.data.text=input.value;changed();});box.append(input);
     }else if(block.type==='page_break'){box.append(node('hr'));}
-    else{box.append(node('p','Instrumentweergave nog niet beschikbaar'));}
+    else{
+     const fields={photo:['document_id','caption'],annotation:['document_id','description','x','y'],table:['title','rows'],chart:['title','values'],risk_matrix:['description','probability','impact'],cost_estimate:['description','quantity','unit','unit_price']};
+     const names={document_id:'Document-ID',caption:'Bijschrift',description:'Omschrijving',x:'X (%)',y:'Y (%)',title:'Titel',rows:'Tabelregels',values:'Grafiekwaarden',probability:'Kans (1–5)',impact:'Impact (1–5)',quantity:'Hoeveelheid',unit:'Eenheid',unit_price:'Eenheidsprijs'};
+     for(const key of fields[block.type]||[]){
+      const label=node('label',names[key]+' ');
+      const input=node(['rows','values','description'].includes(key)?'textarea':'input');
+      input.value=block.data[key]??'';
+      input.addEventListener('input',()=>{block.data[key]=input.value;changed();});
+      label.append(input);box.append(label,node('br'));
+     }
+    }
     const up=button('Omhoog',()=>move(chapter,block.id,chapter,index-1));up.disabled=index===0;
     const down=button('Omlaag',()=>move(chapter,block.id,chapter,index+1));down.disabled=index===chapter.blocks.length-1;
     box.append(up,down,button('Verwijderen',()=>{if(confirm('Blok verwijderen?')){chapter.blocks.splice(index,1);changed();render();}}));
@@ -48,7 +58,7 @@ function init(root) {
   }
   for(const [type,label] of Object.entries(labels)){
    const b=button(label,()=>{const chapter=chapters.find(c=>c.id===selected);if(!chapter)return;chapter.blocks.push({id:id(),type,data:{}});changed();render();});
-   b.disabled=!selected||!['text','page_break'].includes(type);tools.append(b);
+   b.disabled=!selected;tools.append(b);
   }
  }
  q('[data-report-add-chapter]').addEventListener('click',()=>{const title=prompt('Naam hoofdstuk')?.trim();if(!title)return;selected=id();chapters.push({id:selected,title,blocks:[]});changed();render();});
