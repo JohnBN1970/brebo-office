@@ -119,7 +119,7 @@ try {
         $reports=$library->listReports($actor,$type,(string)$id);
 
         header('Content-Type: text/html; charset=UTF-8');
-        echo '<!doctype html><html lang="nl"><meta charset="utf-8"><title>Rapportagebibliotheek</title>'
+        echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagebibliotheek</title>'
             .OfficeReportLibraryView::render(
                 $reports,$type,(string)$id,$canEdit,$canEdit?$csrf:''
             ).'</html>';
@@ -137,21 +137,43 @@ try {
         setcookie('office_report_csrf',$csrf,['path'=>'/office-test','secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
     }
     $saved=$service->read($actor,$type,(string)$id,$report);
+    if (!$canEdit && !$saved) {
+        http_response_code(404);exit;
+    }
     $draft=$saved['draft']??['schema_version'=>1,'status'=>'draft','chapters'=>[]];
     $url='/office-test/rapportagestudio?context='.$type.'&id='.$id.'&report='.rawurlencode($report);
+    if (($_GET['view']??'')==='print') {
+        if (!$saved) {
+            http_response_code(404);exit;
+        }
+        require_once $src.'Documents/OfficeReportPrintView.php';
+        header('Content-Type: text/html; charset=UTF-8');
+        echo '<!doctype html><html lang="nl"><meta charset="utf-8">'
+            .'<link rel="stylesheet" href="/office-test/rapportagestudio/style.css">'
+            .'<title>Rapportage afdrukvoorbeeld</title>'
+            .OfficeReportPrintView::render($draft,(int)$saved['revision'])
+            .'</html>';
+        exit;
+    }
     $e=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     if (!$canEdit) {
         require_once $src.'Documents/OfficeReportReadOnlyView.php';
         header('Content-Type: text/html; charset=UTF-8');
-        echo '<!doctype html><html lang="nl"><meta charset="utf-8"><title>Rapportagestudio</title>'
+        echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio</title>'
             .OfficeReportReadOnlyView::render($draft,(int)($saved['revision']??0))
             .'</html>';
         exit;
     }
+    $libraryUrl='/office-test/rapportagestudio?context='.$type.'&id='.$id;
+    $toolbar='<nav class="report-toolbar"><a href="'.$e($libraryUrl).'">Rapportagebibliotheek</a>';
+    if ($saved) {
+        $toolbar.=' <a href="'.$e($url.'&view=print').'" target="_blank" rel="noopener">Afdrukvoorbeeld opgeslagen revisie</a>';
+    }
+    $toolbar.='</nav>';
     $view=OfficeReportStudioView::render($draft,'/office-test/rapportagestudio/editor.js');
     $view=str_replace('data-report-studio aria-label=', 'data-report-studio data-save-url="'.$e($url).'" data-csrf="'.$e($csrf).'" data-revision="'.$e($saved['revision']??0).'" aria-label=', $view);
     header('Content-Type: text/html; charset=UTF-8');
-    echo '<!doctype html><html lang="nl"><meta charset="utf-8"><title>Rapportagestudio</title>'.$view.'<script defer src="/office-test/rapportagestudio/autosave.js"></script></html>';
+    echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio</title>'.$toolbar.$view.'<script defer src="/office-test/rapportagestudio/autosave.js"></script></html>';
 } catch (Throwable $error) {
     error_log('Office report studio: '.get_class($error));
     http_response_code(503);exit('Rapportagestudio tijdelijk niet beschikbaar.');

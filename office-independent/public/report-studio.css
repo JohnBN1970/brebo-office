@@ -59,3 +59,76 @@
     background: #dceedd;
     padding: 12px;
 }
+
+.report-toolbar {
+    display:flex;
+    gap:18px;
+    padding:15px;
+    background:#edf2f7;
+}
+
+.report-print {
+    font-family:Arial,sans-serif;
+    color:#24354a;
+    max-width:210mm;
+    margin:auto;
+    padding:15mm;
+    box-sizing:border-box;
+}
+
+.report-print h1 {
+    font-size:30pt;
+    color:#315b91;
+}
+
+.report-print h2 {
+    color:#315b91;
+    border-bottom:2px solid #315b91;
+    padding-bottom:8px;
+}
+
+.report-print table {
+    border-collapse:collapse;
+    width:100%;
+}
+
+.report-print td {
+    border:1px solid #b8c5d3;
+    padding:8px;
+}
+
+.report-print-bar {
+    margin:8px 0;
+}
+
+.report-print-chapter {
+    margin-top:20px;
+}
+
+@page {
+    size:A4;
+    margin:18mm;
+}
+
+@media print {
+    .report-print {
+        max-width:none;
+        margin:0;
+        padding:0;
+        print-color-adjust:exact;
+        -webkit-print-color-adjust:exact;
+    }
+    .report-cover,
+    .report-contents {
+        break-after:page;
+    }
+    .report-print-chapter {
+        break-before:page;
+    }
+    .report-page-break {
+        break-before:page;
+    }
+    .report-print tr {
+        break-inside:avoid;
+    }
+}

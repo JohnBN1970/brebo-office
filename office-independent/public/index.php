@@ -112,7 +112,7 @@ $routes = [
   '/office-test/inzet/zone/aanmaken' => 'office-onsite-zone-create.php',
 ];
 // Report studio remains opt-in and uses the existing test router boundary.
-if (in_array($path, ['/office-test/rapportagestudio', '/office-test/rapportagestudio/editor.js', '/office-test/rapportagestudio/autosave.js'], true)) {
+if (in_array($path, ['/office-test/rapportagestudio', '/office-test/rapportagestudio/editor.js', '/office-test/rapportagestudio/autosave.js', '/office-test/rapportagestudio/style.css'], true)) {
   if (getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED') !== 'enabled' || getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED') !== 'enabled') {
     http_response_code(404); exit;
   }
@@ -122,6 +122,11 @@ if (in_array($path, ['/office-test/rapportagestudio', '/office-test/rapportagest
   }
   if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     header('Allow: GET'); http_response_code(405); exit;
+  }
+  if ($path === '/office-test/rapportagestudio/style.css') {
+    header('Content-Type: text/css; charset=UTF-8');
+    readfile($private . '/public/report-studio.css');
+    exit;
   }
   header('Content-Type: application/javascript; charset=UTF-8');
   readfile($private . '/public/' . ($path === '/office-test/rapportagestudio/editor.js' ? 'report-studio.js' : 'report-studio-autosave.js'));
