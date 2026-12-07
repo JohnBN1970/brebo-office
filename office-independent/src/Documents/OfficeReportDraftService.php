@@ -29,6 +29,9 @@ final class OfficeReportDraftService
             || !is_array($draft['chapters'] ?? null)) {
             throw new InvalidArgumentException('invalid_report_draft');
         }
+        require_once __DIR__.'/OfficeReportTemplates.php';
+        require_once __DIR__.'/OfficeReportDraftValidator.php';
+        OfficeReportDraftValidator::validate($draft);
         return $this->store->append($type, $id, $reportId, $expectedRevision, $actor, $draft);
     }
 

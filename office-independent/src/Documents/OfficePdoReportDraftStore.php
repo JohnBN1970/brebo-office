@@ -23,7 +23,24 @@ final class OfficePdoReportDraftStore implements OfficeReportDraftStore
              ORDER BY updated_at DESC,report_id ASC'
         );
         $stmt->execute([$contextType,$contextId]);
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $reports=$stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        foreach ($reports as &$report) {
+            $saved=$this->read(
+                $contextType,$contextId,$report['report_id']
+            );
+
+            $draft=$saved['draft']??[];
+
+            $report['title']=$draft['title']
+                ??$report['report_id'];
+
+            $report['report_type']=$draft['report_type']
+                ??'free';
+        }
+
+        unset($report);
+        return $reports;
     }
 
     public function read(string $contextType, string $contextId, string $reportId): ?array

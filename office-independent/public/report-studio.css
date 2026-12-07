@@ -1,0 +1,61 @@
+[data-report-studio] {
+    font-family: Arial, sans-serif;
+    color: #24354a;
+}
+[data-report-studio] button {
+    cursor: pointer;
+    margin: 3px;
+    padding: 7px 10px;
+}
+[data-report-studio] article {
+    box-shadow: 0 3px 14px #00000012;
+}
+[data-report-studio] article section {
+    border: 1px solid #dce2e9;
+    padding: 12px;
+    margin: 10px 0;
+}
+[data-report-studio] input,
+[data-report-studio] textarea {
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 7px;
+}
+.report-metadata {
+    padding: 14px;
+    background: #edf2f7;
+    margin-bottom: 15px;
+}
+.report-instrument-preview {
+    margin: 12px 0;
+}
+.report-instrument-preview table {
+    border-collapse: collapse;
+    width: 100%;
+}
+.report-instrument-preview td {
+    border: 1px solid #ccd5df;
+    padding: 7px;
+}
+.report-chart-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0;
+}
+.report-chart-bar {
+    background: #315b91;
+    min-height: 20px;
+}
+.report-instrument-preview[data-risk="high"] {
+    background: #f9d8d8;
+    padding: 12px;
+}
+.report-instrument-preview[data-risk="medium"] {
+    background: #fff0c7;
+    padding: 12px;
+}
+.report-instrument-preview[data-risk="low"] {
+    background: #dceedd;
+    padding: 12px;
+}

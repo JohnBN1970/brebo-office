@@ -17,9 +17,86 @@ function init(root) {
    to.blocks.splice(Math.max(0,Math.min(position,to.blocks.length)),0,block);
    changed();render();
  }
+
+ function instrumentPreview(block){
+  const preview=node('div');
+  preview.className='report-instrument-preview';
+  const data=block.data;
+  const number=v=>{
+   if(String(v??'').trim()==='')return NaN;
+   return Number(String(v).replace(',','.'));
+  };
+  if(block.type==='table'){
+   const table=node('table');
+   for(const line of String(data.rows||'').split('\n').filter(Boolean)){
+    const row=node('tr');
+    for(const value of line.split(';')){
+     row.append(node('td',value.trim()));
+    }
+    table.append(row);
+   }
+   preview.append(table);
+  }
+  if(block.type==='chart'){
+   const values=String(data.values||'').split(/[;\n]/)
+    .map(number).filter(v=>Number.isFinite(v)&&v>=0);
+   const max=Math.max(1,...values);
+   values.forEach((value,i)=>{
+    const row=node('div');
+    row.className='report-chart-row';
+    row.append(node('span',String(i+1)));
+    const bar=node('div');
+    bar.className='report-chart-bar';
+    bar.style.width=(100*value/max)+'%';
+    row.append(bar,node('span',String(value)));
+    preview.append(row);
+   });
+  }
+  if(block.type==='risk_matrix'){
+   const probability=number(data.probability);
+   const impact=number(data.impact);
+   if(Number.isInteger(probability)&&probability>=1&&probability<=5
+      &&Number.isInteger(impact)&&impact>=1&&impact<=5){
+    const score=probability*impact;
+    preview.append(node('strong','Risicoscore: '+score+' / 25'));
+    preview.dataset.risk=score>=15?'high':score>=6?'medium':'low';
+   }
+  }
+  if(block.type==='cost_estimate'){
+   const quantity=number(data.quantity);
+   const price=number(data.unit_price);
+   if(Number.isFinite(quantity)&&Number.isFinite(price)
+      &&quantity>=0&&price>=0&&Number.isFinite(quantity*price)){
+    preview.append(node('strong',
+     new Intl.NumberFormat('nl-NL',{
+      style:'currency',currency:'EUR'
+     }).format(quantity*price)));
+   }
+  }
+  return preview;
+ }
  function render(){
   const nav=q('[data-report-chapters]'), pages=q('[data-report-pages]'), tools=q('[data-report-tools]');
   nav.replaceChildren();pages.replaceChildren();tools.replaceChildren();
+  const meta=node('section');
+  meta.className='report-metadata';
+  const titleLabel=node('label','Rapportnaam ');
+  const titleInput=node('input');
+  titleInput.setAttribute('data-report-title-input','');
+  titleInput.maxLength=200;
+  titleInput.value=draft.title||'';
+  titleInput.placeholder='Naam rapportage';
+  titleInput.addEventListener('change',()=>{
+   const value=titleInput.value.trim();
+   if(!value){titleInput.value=draft.title||'';return;}
+   draft.title=value;
+   changed();
+  });
+  titleLabel.append(titleInput);
+  meta.append(titleLabel);
+  meta.append(node('p','Rapportagetype: '+(draft.report_type||'free')));
+  pages.append(meta);
+
   for(const chapter of chapters){
    const link=button(chapter.title,()=>{selected=chapter.id;render();pages.querySelectorAll('article')[chapters.indexOf(chapter)]?.scrollIntoView({block:'start'});});
    link.setAttribute('aria-pressed',String(selected===chapter.id));nav.append(link);
@@ -46,10 +123,11 @@ function init(root) {
       const label=node('label',names[key]+' ');
       const input=node(['rows','values','description'].includes(key)?'textarea':'input');
       input.value=block.data[key]??'';
-      input.addEventListener('input',()=>{block.data[key]=input.value;changed();});
+      input.addEventListener('input',()=>{block.data[key]=input.value;changed();const preview=box.querySelector('.report-instrument-preview');if(preview)preview.replaceWith(instrumentPreview(block));});
       label.append(input);box.append(label,node('br'));
      }
     }
+    box.append(instrumentPreview(block));
     const up=button('Omhoog',()=>move(chapter,block.id,chapter,index-1));up.disabled=index===0;
     const down=button('Omlaag',()=>move(chapter,block.id,chapter,index+1));down.disabled=index===chapter.blocks.length-1;
     box.append(up,down,button('Verwijderen',()=>{if(confirm('Blok verwijderen?')){chapter.blocks.splice(index,1);changed();render();}}));

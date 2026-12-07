@@ -46,12 +46,70 @@ try {
     }
     $service=new OfficeReportDraftService(new OfficeReportContextGate(Closure::fromCallable($auth)),new OfficePdoReportDraftStore($db));
     if ($report==='') {
-        if ($method!=='GET') {
-            http_response_code(400);exit;
-        }
-
+        require_once $src.'Documents/OfficeReportTemplates.php';
+        require_once $src.'Documents/OfficeReportFactory.php';
+        require_once $src.'Documents/OfficeReportCreateService.php';
         require_once $src.'Documents/OfficeReportLibraryService.php';
         require_once $src.'Documents/OfficeReportLibraryView.php';
+
+        $csrf=$_COOKIE['office_report_csrf']??'';
+        $validCsrf=is_string($csrf)
+            && strlen($csrf)===64
+            && ctype_xdigit($csrf);
+
+        if ($method==='POST') {
+            $token=$_POST['csrf']??null;
+
+            if (!$canEdit || !$validCsrf
+                || !is_string($token)
+                || !hash_equals($csrf,$token)) {
+                http_response_code(403);exit;
+            }
+
+            $title=$_POST['title']??null;
+            $reportType=$_POST['report_type']??null;
+
+            if (($_POST['action']??'')!=='create'
+                || !is_string($title)
+                || !is_string($reportType)) {
+                http_response_code(400);exit;
+            }
+
+            try {
+                $creator=new \Brebo\Office\Documents\OfficeReportCreateService($service);
+
+                $created=$creator->create(
+                    $actor,$type,(string)$id,$title,$reportType
+                );
+            } catch (InvalidArgumentException $error) {
+                http_response_code(400);
+                exit('Ongeldige rapportnaam of rapportagetype.');
+            } catch (RuntimeException $error) {
+                if ($error->getMessage()==='report_deal_locked'
+                    || $error->getMessage()==='report_revision_conflict') {
+                    http_response_code(409);exit;
+                }
+                if ($error->getMessage()==='report_context_access_denied') {
+                    http_response_code(403);exit;
+                }
+                throw $error;
+            }
+
+            header('Location: /office-test/rapportagestudio?context='
+                .$type.'&id='.$id.'&report='
+                .rawurlencode($created['report_id']),true,303);
+            exit;
+        }
+
+        if (!$validCsrf && $canEdit) {
+            $csrf=bin2hex(random_bytes(32));
+            setcookie('office_report_csrf',$csrf,[
+                'path'=>'/office-test',
+                'secure'=>true,
+                'httponly'=>true,
+                'samesite'=>'Strict'
+            ]);
+        }
 
         $library=new \Brebo\Office\Documents\OfficeReportLibraryService(
             new OfficeReportContextGate(Closure::fromCallable($auth)),
@@ -63,7 +121,7 @@ try {
         header('Content-Type: text/html; charset=UTF-8');
         echo '<!doctype html><html lang="nl"><meta charset="utf-8"><title>Rapportagebibliotheek</title>'
             .OfficeReportLibraryView::render(
-                $reports,$type,(string)$id,$canEdit
+                $reports,$type,(string)$id,$canEdit,$canEdit?$csrf:''
             ).'</html>';
         exit;
     }

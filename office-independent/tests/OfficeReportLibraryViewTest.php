@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/../src/Documents/OfficeReportTemplates.php';
 require_once __DIR__.'/../src/Documents/OfficeReportLibraryView.php';
 
 $reports=[
@@ -8,15 +9,17 @@ $reports=[
     ['report_id'=>'advies','revision'=>1,'updated_at'=>'2026-12-07']
 ];
 
-$edit=OfficeReportLibraryView::render($reports,'project','12',true);
+$edit=OfficeReportLibraryView::render($reports,'project','12',true,str_repeat('a',64));
 $read=OfficeReportLibraryView::render($reports,'project','12',false);
-$empty=OfficeReportLibraryView::render([],'deal','15',true);
+$empty=OfficeReportLibraryView::render([],'deal','15',true,str_repeat('a',64));
 
 foreach ([
     'REPORTS_VISIBLE'=>str_contains($edit,'inspectie')
         && str_contains($edit,'advies'),
     'CREATE_AVAILABLE'=>str_contains($edit,'Nieuwe rapportage'),
-    'UNIQUE_REPORT_ID'=>preg_match('/report=R-[a-f0-9]{32}/',$edit)===1,
+    'CREATE_FORM'=>str_contains($edit,'method="post"'),
+    'CSRF_PRESENT'=>str_contains($edit,'name="csrf"'),
+    'TEMPLATE_SELECTION'=>str_contains($edit,'name="report_type"'),
     'READ_ONLY_NO_CREATE'=>!str_contains($read,'Nieuwe rapportage'),
     'PROJECT_LINK'=>str_contains($edit,'context=project&amp;id=12'),
     'DEAL_LINK'=>str_contains($empty,'context=deal&amp;id=15'),
