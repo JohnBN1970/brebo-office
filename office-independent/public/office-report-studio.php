@@ -41,7 +41,7 @@ try {
     $url='/office-test/rapportagestudio?id='.$id.'&report='.rawurlencode($report);
     $e=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $view=OfficeReportStudioView::render($draft,'/office-test/rapportagestudio/editor.js');
-    $view=str_replace('data-report-studio ', 'data-report-studio data-save-url="'.$e($url).'" data-csrf="'.$e($csrf).'" data-revision="'.$e($saved['revision']??0).'" ', $view);
+    $view=str_replace('data-report-studio aria-label=', 'data-report-studio data-save-url="'.$e($url).'" data-csrf="'.$e($csrf).'" data-revision="'.$e($saved['revision']??0).'" aria-label=', $view);
     header('Content-Type: text/html; charset=UTF-8');
     echo '<!doctype html><html lang="nl"><meta charset="utf-8"><title>Rapportagestudio</title>'.$view.'<script defer src="/office-test/rapportagestudio/autosave.js"></script></html>';
 } catch (Throwable $error) {
