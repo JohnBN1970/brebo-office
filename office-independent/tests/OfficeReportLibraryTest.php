@@ -62,4 +62,43 @@ check(!isset($indexed['opname']),'CONTEXT_ISOLATION');
 check(count($store->listReports('deal','12'))===1,'DEAL_LIBRARY');
 check($store->listReports('project','999')===[],'EMPTY_LIBRARY');
 
+
+require_once __DIR__.'/../src/Documents/OfficeReportContextGate.php';
+require_once __DIR__.'/../src/Documents/OfficeReportLibraryService.php';
+
+$gate=new \Brebo\Office\Documents\OfficeReportContextGate(
+    static fn($actor,$type,$id,$action):bool =>
+        $actor==='7' && $type==='project'
+        && $id==='12' && $action==='read'
+);
+
+$library=new \Brebo\Office\Documents\OfficeReportLibraryService(
+    $gate,$store
+);
+
+check(
+    count($library->listReports('7','project','12'))===2,
+    'AUTHORIZED_LIBRARY'
+);
+
+foreach ([
+    ['8','project','12'],
+    ['7','project','13'],
+    ['7','deal','12'],
+    ['7','invalid','12'],
+    ['7','project','0']
+] as [$actor,$type,$id]) {
+    $denied=false;
+
+    try {
+        $library->listReports($actor,$type,$id);
+    } catch (RuntimeException $error) {
+        $denied=$error->getMessage()==='report_context_access_denied';
+    }
+
+    check($denied,'LIBRARY_DENIED_'.$actor.'_'.$type.'_'.$id);
+}
+
+echo "REPORT_LIBRARY_AUTHORIZATION=PASS\n";
+
 echo "REPORT_LIBRARY=PASS\n";
