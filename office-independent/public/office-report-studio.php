@@ -239,9 +239,41 @@ try {
         require_once $src.'Documents/OfficePdfWriter.php';
         require_once $src.'Documents/OfficeReportPdfRenderer.php';
 
+        foreach ([
+            'OfficePrivateFileStorage',
+            'OfficeDocumentRegistry',
+            'OfficeProjectDocumentService',
+            'OfficeReportPhotoResolver',
+            'OfficeReportPhotoFactory',
+            'OfficeReportAnnotation',
+            'OfficeReportPhotoInstrument'
+        ] as $class) {
+            require_once $src.'Documents/'.$class.'.php';
+        }
+
+        $photoCallback=null;
+
+        if (\Brebo\Office\Documents\OfficeReportPhotoFactory::requiresPhotos($draft)) {
+            $storageRoot=getenv('OFFICE_TEST_REPORT_DOCUMENT_STORAGE_ROOT');
+
+            if ($type!=='project'
+                || !is_string($storageRoot)
+                || $storageRoot==='') {
+                http_response_code(503);exit;
+            }
+
+            $photoResolver=\Brebo\Office\Documents\OfficeReportPhotoFactory::create(
+                $db,$gate,$storageRoot
+            );
+
+            $photoCallback=static fn(string $documentId):array =>
+                $photoResolver->resolve(
+                    $actor,$type,(string)$id,$documentId
+                );
+        }
+
         $pdf=\Brebo\Office\Documents\OfficeReportPdfRenderer::render(
-            $draft,(int)$saved['revision']
-        );
+            $draft,(int)$saved['revision'],$photoCallback);
 
         header('Content-Type: application/pdf');
         header('Cache-Control: private, no-store');
