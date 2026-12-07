@@ -25,6 +25,7 @@ final class OfficeReportApprovalView
             'draft'=>'Concept',
             'submitted'=>'Ter beoordeling',
             'approved'=>'Goedgekeurd',
+            'issued'=>'Uitgegeven',
             'rejected'=>'Afgekeurd',
             default=>'Onbekende status'
         };
@@ -36,6 +37,20 @@ final class OfficeReportApprovalView
 
         if (!empty($approval['review_comment'])) {
             $html.='<p>'.$e($approval['review_comment']).'</p>';
+        }
+
+        if ($status==='issued') {
+            $html.='<p>Rapportnummer: <strong>'
+                .$e($approval['report_number']??'')
+                .'</strong></p>';
+
+            if (($permissions['download']??false)===true) {
+                $html.='<a class="report-download" href="'
+                    .$e($url.'&view=issued-pdf')
+                    .'">Definitieve PDF downloaden</a>';
+            }
+
+            return $html.'</section>';
         }
 
         if ($revision<1 || $csrf==='') {
@@ -68,6 +83,12 @@ final class OfficeReportApprovalView
             && ($permissions['review']??false)===true) {
             $html.=$form('approve','Goedkeuren');
             $html.=$form('reject','Afkeuren',true);
+        }
+
+        if ($status==='approved'
+            && ($permissions['issue']??false)===true
+            && ($permissions['issuance_enabled']??false)===true) {
+            $html.=$form('issue','Definitief uitgeven');
         }
 
         return $html.'</section>';

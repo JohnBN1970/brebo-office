@@ -38,6 +38,30 @@ final class OfficeReportApprovalStatus
 
         $row=$query->fetch(\PDO::FETCH_ASSOC);
 
+        if ($row
+            && $row['status']==='approved'
+            && $type==='project'
+            && getenv('OFFICE_TEST_REPORT_ISSUANCE_ENABLED')==='enabled'
+            && getenv('OFFICE_TEST_REPORT_ISSUANCE_SCHEMA_VERIFIED')==='enabled') {
+
+            $issued=$this->pdo->prepare(
+                'SELECT report_number,document_id,
+                        issued_at,issued_by,pdf_hash
+                 FROM office_report_issuances
+                 WHERE project_id=? AND report_id=?
+                   AND revision=?'
+            );
+
+            $issued->execute([$id,$report,$revision]);
+
+            $receipt=$issued->fetch(\PDO::FETCH_ASSOC);
+
+            if ($receipt) {
+                $row=array_merge($row,$receipt);
+                $row['status']='issued';
+            }
+        }
+
         return $row?:[
             'status'=>'draft',
             'revision'=>$revision
