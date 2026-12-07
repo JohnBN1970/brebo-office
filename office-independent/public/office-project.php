@@ -739,6 +739,13 @@ foreach ($tabs as $key => $label) {
   $dossierNav .= '<a ' . ($activeTab === $key ? 'aria-current="page" ' : '') . 'href="' . $escape($projectUrl . '&tab=' . $key) . '">' . $escape($label) . '</a>';
 }
 $dossierNav .= '<a href="'.$escape(\Brebo\Office\Intake\OfficeMount::route('documenten',['project_id'=>$projectId])).'">Documenten</a>';
+
+if (getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED')==='enabled'
+    && getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED')==='enabled') {
+    $dossierNav .= '<a href="'.$escape(
+        '/office-test/rapportagestudio?context=project&id='.$projectId.'&report=rapportage'
+    ).'">Rapportagestudio</a>';
+}
 if (\Brebo\Office\Intake\OfficeMount::isTest()
   && getenv('OFFICE_TEST_PROCESS_FORMS_CATALOG_ENABLED') === 'enabled') {
   $dossierNav .= '<a href="'.$escape(\Brebo\Office\Intake\OfficeMount::basePath().'/procesformulieren?project_id='.(int)$projectId).'">Procesformulieren</a>';
