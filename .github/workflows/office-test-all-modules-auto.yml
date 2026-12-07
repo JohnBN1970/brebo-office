@@ -49,6 +49,7 @@ jobs:
         run: |
           php office-independent/tests/report-draft-regression.php
           php office-independent/tests/OfficeReportContextGateTest.php
+          php office-independent/tests/OfficeReportSaveHandlerTest.php
       - name: Verify canonical Calc building truth reader
         run: php office-independent/tests/OfficeCalcBuildingTruthReaderTest.php
       - name: Verify canonical native building columns
