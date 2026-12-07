@@ -25,13 +25,12 @@ final class OfficeAuthorizedIntakeLeadLink
         if (!$identityVerified || !ctype_digit($operator->operatorId) || (int) $operator->operatorId < 1) {
             throw new \DomainException('intake_lead_link_authorization_required');
         }
-        // Check the live database grant; neither a browser role nor a session
-        // capability alone authorizes linking.
+        // Match the existing Office CRM edit policy: a trusted session capability
+        // AND the current active account's can_edit_crm grant. The module
+        // permissions table does not define a separate crm/edit grant.
         $permission = $this->db->prepare(
             "SELECT 1 FROM office_operator_accounts a
-             JOIN office_module_permissions p ON p.operator_id = a.id
-             WHERE a.id = ? AND a.active = 1
-               AND p.module = 'crm' AND p.permission = 'edit'
+             WHERE a.id = ? AND a.active = 1 AND a.can_edit_crm = 1
              LIMIT 1"
         );
         $permission->execute([$operator->operatorId]);
