@@ -41,7 +41,7 @@ check(
 $store=new OfficeReportApprovalStore($db);
 
 $report='TEST-'.bin2hex(random_bytes(16));
-$snapshot='{"title":"Test rapportage"}';
+$snapshot='{"title":"Test rapportage","chapters":[]}';
 
 blocked(
     'TRANSACTION_REQUIRED',
@@ -143,7 +143,7 @@ try {
 
     $insert->execute([
         'project','12',$report,2,'7',
-        '{"title":"Gewijzigde rapportage"}'
+        '{"title":"Gewijzigde rapportage","chapters":[]}'
     ]);
 
     blocked(

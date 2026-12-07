@@ -14,6 +14,13 @@ final class OfficeReportPhotoManifest
     ): array {
         $manifest=[];
 
+        if (!isset($draft['chapters'])
+            || !is_array($draft['chapters'])) {
+            throw new \RuntimeException(
+                'invalid_report_manifest_structure'
+            );
+        }
+
         foreach ($draft['chapters'] as $chapter) {
             foreach ($chapter['blocks'] as $block) {
                 if (!in_array(

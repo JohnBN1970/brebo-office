@@ -3,10 +3,13 @@ declare(strict_types=1);
 
 namespace Brebo\Office\Documents;
 
+require_once __DIR__.'/OfficeReportApprovalManifestStore.php';
+
 final class OfficeReportApprovalStore
 {
     public function __construct(
-        private readonly \PDO $pdo
+        private readonly \PDO $pdo,
+        private readonly ?\Closure $resolvePhotoBytes=null
     ) {}
 
     private function requireTransaction():void
@@ -45,6 +48,50 @@ final class OfficeReportApprovalStore
         return $row['draft_json'];
     }
 
+    private function manifestWithoutPhotos(
+        string $snapshot
+    ): void {
+        $draft=json_decode(
+            $snapshot,true,512,JSON_THROW_ON_ERROR
+        );
+
+        OfficeReportPhotoManifest::capture(
+            $draft,
+            static function(string $documentId): string {
+                throw new \RuntimeException(
+                    'approval_photo_manifest_disabled'
+                );
+            }
+        );
+    }
+
+    private function manifest(
+        string $snapshot,
+        string $actor,
+        string $type,
+        string $id
+    ): array {
+        $draft=json_decode(
+            $snapshot,true,512,JSON_THROW_ON_ERROR
+        );
+
+        return OfficeReportPhotoManifest::capture(
+            $draft,
+            function(string $documentId)
+                use ($actor,$type,$id): string {
+                if ($this->resolvePhotoBytes===null) {
+                    throw new \RuntimeException(
+                        'approval_photo_resolver_required'
+                    );
+                }
+
+                return ($this->resolvePhotoBytes)(
+                    $actor,$type,$id,$documentId
+                );
+            }
+        );
+    }
+
     public function submit(
         string $type,
         string $id,
@@ -76,6 +123,21 @@ final class OfficeReportApprovalStore
             $approval['snapshot_hash'],
             $actor
         ]);
+
+        if (getenv('OFFICE_TEST_REPORT_MANIFEST_ENABLED')==='enabled') {
+            $manifest=$this->manifest(
+                $snapshot,$actor,$type,$id
+            );
+
+            (new OfficeReportApprovalManifestStore(
+                $this->pdo
+            ))->save(
+                $type,$id,$report,$revision,$manifest
+            );
+        } else {
+            // Photo reports must not bypass integrity protection.
+            $this->manifestWithoutPhotos($snapshot);
+        }
 
         return $approval;
     }
@@ -132,6 +194,31 @@ final class OfficeReportApprovalStore
                 (string)$author,
                 (string)$row['submitted_by']
             );
+        }
+
+        if ($approved) {
+            if (getenv('OFFICE_TEST_REPORT_MANIFEST_ENABLED')==='enabled') {
+                $saved=(new OfficeReportApprovalManifestStore(
+                    $this->pdo
+                ))->read(
+                    $type,$id,$report,$revision
+                );
+
+                $current=$this->manifest(
+                    $snapshot,$reviewer,$type,$id
+                );
+
+                if (!hash_equals(
+                    OfficeReportPhotoManifest::hash($saved),
+                    OfficeReportPhotoManifest::hash($current)
+                )) {
+                    throw new \RuntimeException(
+                        'approved_photo_manifest_changed'
+                    );
+                }
+            } else {
+                $this->manifestWithoutPhotos($snapshot);
+            }
         }
 
         $result=OfficeReportApproval::review(

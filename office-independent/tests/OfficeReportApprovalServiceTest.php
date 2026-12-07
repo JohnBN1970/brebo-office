@@ -92,7 +92,7 @@ try {
 
     $insert->execute([
         'project','12',$report,1,'7',
-        '{"title":"Test rapportage"}'
+        '{"title":"Test rapportage","chapters":[]}'
     ]);
 
     blocked(

@@ -7,7 +7,8 @@ final class OfficeReportApprovalService
 {
     public function __construct(
         private readonly \PDO $pdo,
-        private readonly OfficeReportApprovalAuthorization $auth
+        private readonly OfficeReportApprovalAuthorization $auth,
+        private readonly ?\Closure $resolvePhotoBytes=null
     ) {}
 
     private function execute(
@@ -47,7 +48,9 @@ final class OfficeReportApprovalService
                 $actor,$type,$id,$action
             );
 
-            $store=new OfficeReportApprovalStore($this->pdo);
+            $store=new OfficeReportApprovalStore(
+                $this->pdo,$this->resolvePhotoBytes
+            );
 
             $result=$operation($store);
 

@@ -74,7 +74,7 @@ try {
 
     $q->execute([
         'project','12',$report,1,'7',
-        '{"title":"HTTP regressietest"}'
+        '{"title":"HTTP regressietest","chapters":[]}'
     ]);
 
     $request=[
