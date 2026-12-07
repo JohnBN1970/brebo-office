@@ -1,0 +1,50 @@
+<?php
+declare(strict_types=1);
+
+use Brebo\Office\Project\OfficeProjectmanagerRepository;
+
+require_once __DIR__.'/../src/Project/OfficeProjectmanagerRepository.php';
+
+// Dedicated disposable database only; never use the Office runtime DSN.
+$dsn = getenv('PROJECTMANAGER_TEST_DSN');
+if (!is_string($dsn) || !preg_match('/^mysql:host=(?:localhost|127\.0\.0\.1);dbname=brebo_projectmanager_ci(?:;charset=utf8mb4)?$/D', $dsn)) {
+    throw new RuntimeException('Dedicated local Projectmanager CI database required.');
+}
+$db = new PDO($dsn, getenv('PROJECTMANAGER_TEST_USER') ?: '', getenv('PROJECTMANAGER_TEST_PASSWORD') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
+if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_projectmanager_ci') {
+    throw new RuntimeException('Wrong database.');
+}
+if ((int)$db->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()')->fetchColumn() !== 0) {
+    throw new RuntimeException('Empty disposable database required.');
+}
+$db->exec('CREATE TABLE office_projects (id BIGINT UNSIGNED PRIMARY KEY)');
+$db->exec('CREATE TABLE office_operator_accounts (id BIGINT UNSIGNED PRIMARY KEY, active TINYINT NOT NULL)');
+$db->exec('CREATE TABLE office_project_memberships (project_id BIGINT UNSIGNED, operator_id BIGINT UNSIGNED, permission VARCHAR(16))');
+$db->exec('INSERT INTO office_projects VALUES (1),(2)');
+$db->exec('INSERT INTO office_operator_accounts VALUES (1,1),(2,1),(3,0),(4,1)');
+$db->exec("INSERT INTO office_project_memberships VALUES (1,1,'manage'),(1,2,'read'),(1,3,'manage'),(2,4,'manage')");
+$sql = file_get_contents(__DIR__.'/../sql/20261206_projectmanager.sql');
+foreach (explode(';', $sql) as $statement) {
+    if (trim($statement) !== '') $db->exec($statement);
+}
+$repo = new OfficeProjectmanagerRepository($db);
+function check(bool $ok, string $label): void {
+    if (!$ok) throw new RuntimeException($label);
+}
+function denied(callable $fn): void {
+    try { $fn(); } catch (DomainException $e) { return; }
+    throw new RuntimeException('Expected rejection');
+}
+check($repo->save(1,1,'memo','test','Fixture',['value'=>1],0) === 1,'Create revision');
+check($repo->save(1,1,'memo','test','Fixture',['value'=>2],1) === 2,'Update revision');
+denied(fn() => $repo->save(1,1,'memo','test','Fixture',['value'=>3],1));
+denied(fn() => $repo->save(1,2,'memo','test','Fixture',[],2));
+denied(fn() => $repo->list(1,3,'memo'));
+denied(fn() => $repo->list(1,4,'memo'));
+denied(fn() => $repo->list(1,1,'invalid'));
+check(count($repo->list(1,2,'memo')) === 1,'Read membership');
+check($repo->list(2,4,'memo') === [],'Project isolation');
+check((int)$db->query('SELECT COUNT(*) FROM office_projectmanager_history')->fetchColumn() === 2,'History and rejected writes');
+$row = $repo->list(1,1,'memo')[0];
+check((int)$row['revision'] === 2 && json_decode($row['payload'],true)['value'] === 2,'Preserved revision');
+echo "PROJECTMANAGER_STORAGE_CONTRACT=PASS\n";
