@@ -11,6 +11,11 @@ require_once dirname(__DIR__) . '/src/Intake/OfficeIntakeProcessPlan.php';
 require_once dirname(__DIR__) . '/src/Intake/OfficeCanonicalIntakeSchema.php';
 require_once dirname(__DIR__) . '/src/Intake/OfficeCanonicalIntakeRepository.php';
 
+require_once dirname(__DIR__) . '/src/Crm/OfficeIntakeLeadLinkSchema.php';
+require_once dirname(__DIR__) . '/src/Crm/OfficeVerifiedIntakeLeadLink.php';
+
+use Brebo\Office\Crm\OfficeIntakeLeadLinkSchema;
+use Brebo\Office\Crm\OfficeVerifiedIntakeLeadLink;
 use Brebo\Office\Intake\OfficeCanonicalIntakeRepository;
 use Brebo\Office\Intake\OfficeCanonicalIntakeSchema;
 
@@ -132,5 +137,44 @@ $assertCount('office_intake_attribution', 1);
 $assertCount('office_intake_events', 3);
 $repo->register('website', ['request_id' => 'NO-CAMPAIGN-2026-001', 'disciplines' => ['advies']]);
 $assertCount('office_intake_attribution', 1);
+
+
+// Dedicated CI-only CRM fixture: no Office-test or production tables are touched.
+$db->exec("CREATE TABLE office_crm_leads (
+    id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    relation_id BIGINT UNSIGNED NULL,
+    status VARCHAR(24) NOT NULL
+) ENGINE=InnoDB");
+foreach (OfficeIntakeLeadLinkSchema::statements() as $sql) {
+    $db->exec($sql);
+}
+$db->exec("INSERT INTO office_crm_leads (id, relation_id, status) VALUES
+    (101, 7, 'active'), (102, 7, 'active'), (103, NULL, 'inactive')");
+$linker = new OfficeVerifiedIntakeLeadLink($db);
+if ($linker->link($id, 101, 'ci-reviewer', true) !== 101
+    || $linker->link($id, 101, 'ci-reviewer', true) !== 101) {
+    throw new RuntimeException('verified_link_retry_failed');
+}
+$assertCount('office_intake_lead_links', 1);
+foreach ([
+    [$id, 102, 'ci-reviewer', true, 'intake_already_linked_to_different_lead'],
+    [$id, 103, 'ci-reviewer', true, 'active_lead_not_found'],
+    [9999, 101, 'ci-reviewer', true, 'intake_not_found'],
+] as [$intakeToLink, $leadToLink, $actor, $verified, $message]) {
+    try {
+        $linker->link($intakeToLink, $leadToLink, $actor, $verified);
+        throw new RuntimeException('unsafe_intake_link_accepted');
+    } catch (DomainException $expected) {
+        if ($expected->getMessage() !== $message) {
+            throw $expected;
+        }
+    }
+}
+try {
+    $linker->link($id, 101, 'ci-reviewer', false);
+    throw new RuntimeException('unverified_intake_link_accepted');
+} catch (InvalidArgumentException $expected) {
+}
+$assertCount('office_intake_lead_links', 1);
 
 echo "OfficeCanonicalIntakeRepositoryMySqlTest OK\n";
