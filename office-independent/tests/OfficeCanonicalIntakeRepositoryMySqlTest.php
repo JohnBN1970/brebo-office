@@ -100,4 +100,37 @@ if (!is_array($unresolvedRow) || $unresolvedRow['building_id'] !== null
 $assertCount('office_intake_requests', 2);
 $assertCount('office_intake_request_disciplines', 3);
 $assertCount('office_intake_events', 2);
+
+// Attribution is stored only for trusted, explicitly attributed intake.
+$campaign = ['campaign_id' => 12, 'campaign_source_code' => 'winter_2026', 'first_touch_channel' => 'email'];
+$campaignPayload = ['request_id' => 'CAMPAIGN-2026-001', 'disciplines' => ['bouw']];
+$campaignId = $repo->register('website', $campaignPayload, null, $campaign);
+$retryId = $repo->register('website', $campaignPayload, null, $campaign);
+if ($retryId !== $campaignId) {
+    throw new RuntimeException('attribution_retry_created_duplicate');
+}
+$read = $db->prepare('SELECT campaign_id, campaign_source_code, first_touch_channel FROM office_intake_attribution WHERE request_id = ?');
+$read->execute([$campaignId]);
+$saved = $read->fetch(PDO::FETCH_ASSOC);
+if (!is_array($saved) || (int) $saved['campaign_id'] !== 12
+    || $saved['campaign_source_code'] !== 'winter_2026'
+    || $saved['first_touch_channel'] !== 'email') {
+    throw new RuntimeException('attribution_not_persisted');
+}
+$assertCount('office_intake_attribution', 1);
+try {
+    $repo->register('website', $campaignPayload, null, [
+        'campaign_id' => 13, 'campaign_source_code' => 'winter_2026', 'first_touch_channel' => 'email',
+    ]);
+    throw new RuntimeException('attribution_conflict_accepted');
+} catch (DomainException $expected) {
+    if ($expected->getMessage() !== 'intake_retry_attribution_conflict') {
+        throw $expected;
+    }
+}
+$assertCount('office_intake_attribution', 1);
+$assertCount('office_intake_events', 3);
+$repo->register('website', ['request_id' => 'NO-CAMPAIGN-2026-001', 'disciplines' => ['advies']]);
+$assertCount('office_intake_attribution', 1);
+
 echo "OfficeCanonicalIntakeRepositoryMySqlTest OK\n";
