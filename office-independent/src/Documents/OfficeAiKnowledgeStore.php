@@ -105,9 +105,12 @@ final class OfficeAiKnowledgeStore
         }
     }
 
-    public function withdraw(string $actor, string $type, string $scope, string $id, int $revision): void
+    public function withdraw(string $actor, string $type, string $scope, string $id, int $revision, string $reason): void
     {
         $this->access($actor, $type, $scope, 'withdraw');
+        if (trim($reason) === '' || strlen($reason) > 1000) {
+            throw new RuntimeException('knowledge_withdrawal_reason_required');
+        }
         if ($this->db->inTransaction()) {
             throw new RuntimeException('knowledge_outer_transaction_denied');
         }
@@ -123,6 +126,12 @@ final class OfficeAiKnowledgeStore
             $q = $this->db->prepare("UPDATE office_ai_knowledge_revisions SET status='withdrawn'
                 WHERE knowledge_id=? AND revision=?");
             $q->execute([$id,$revision]);
+            if ($q->rowCount() !== 1) {
+                throw new RuntimeException('knowledge_withdrawal_conflict');
+            }
+            $q = $this->db->prepare('INSERT INTO office_ai_knowledge_withdrawals
+                (knowledge_id,revision,withdrawn_by,reason) VALUES (?,?,?,?)');
+            $q->execute([$id,$revision,$actor,$reason]);
             $this->db->commit();
         } catch (Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
