@@ -24,6 +24,8 @@ jobs:
       - run: python -m pip install PyYAML==6.0.2
       - name: Verify Hostinger deployment shell syntax
         run: bash -n scripts/deployment/deploy_office_test.sh
+      - name: Verify VPS deployment shell syntax
+        run: bash -n scripts/deployment/deploy_office_test_vps.sh
       - name: Verify VPS CRM readiness diagnostics shell syntax
         run: bash -n scripts/deployment/check_office_test_vps_readiness.sh
       - name: Verify Office-test migration statement parameter contracts
@@ -188,6 +190,12 @@ jobs:
           cp -a office-independent scripts /tmp/office-development-package/
           mkdir -p /tmp/office-development-package/packages
           cp -a packages/brebo-finance-core /tmp/office-development-package/packages/
+          gateway=/tmp/office-development-package/office-independent/packages/brebo-mail-gateway/src
+          mkdir -p "$gateway"
+          (cd packages/brebo-mail-gateway/src &&
+            cp --parents Contract/SmtpTransportInterface.php Contract/StdinCommandRunnerInterface.php \
+              Infrastructure/NativeStdinCommandRunner.php Infrastructure/PostfixSendmailTransport.php \
+              Infrastructure/QuotationPdfMimeMessage.php "$gateway")
           find /tmp/office-development-package -type d -name __pycache__ -prune -exec rm -rf {} +
           tar -czf /tmp/office-development-package.tgz -C /tmp/office-development-package .
       - name: Prepare source inventory
@@ -195,7 +203,7 @@ jobs:
           python - <<'PY'
           import pathlib,hashlib,json
           root=pathlib.Path('office-independent')
-          paths=[p for area in ['src','public','schema','deployment','modules'] for p in (root/area).rglob('*') if p.is_file()]
+          paths=[p for area in ['src','public','schema','migrations','deployment','modules'] for p in (root/area).rglob('*') if p.is_file()]
           pathlib.Path('/tmp/office-source-manifest.json').write_text(json.dumps({str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}))
           PY
       - name: Deploy isolated Office-test and run HTTP acceptance
