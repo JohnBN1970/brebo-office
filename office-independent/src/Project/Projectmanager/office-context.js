@@ -372,7 +372,8 @@
     officeStorage.setItem = function persistWithSchedule(projectKey, value) {
         const toggle = bodyBox.querySelector('[data-pm-schedule-dispatch]');
         if (projectKey === key + ':reportSchedule' && toggle) {
-            value = JSON.stringify({...JSON.parse(value), dispatch: toggle.checked});
+            const finance = bodyBox.querySelector('[data-pm-schedule-finance]');
+            value = JSON.stringify({...JSON.parse(value), dispatch: toggle.checked, includeFinance:finance?.checked === true});
         }
         try {
             persistCanvas(projectKey, value);
@@ -438,6 +439,14 @@
         managementObserver.observe(bodyBox, {childList:true, subtree:true});
         void Promise.all([projectRequest('contractor_term'), projectRequest('depot')]).then(([terms, depot]) => {
             if (!form.isConnected) return;
+            const check = el('input');
+            check.type = 'checkbox';
+            check.dataset.pmScheduleFinance = '1';
+            check.checked = schedule?.includeFinance === true;
+            check.disabled = !context.canManage;
+            const label = el('label');
+            label.append(check, el('span', 'Financiële stand opnemen in het verzendrapport'));
+            form.insertBefore(label, form.querySelector('button'));
             const data = terms.records.map(record => JSON.parse(record.payload));
             totals = {
                 'Extern bevestigd betaald': data.filter(t => t.state === 'Extern betaald').reduce((n, t) => n + Math.round(Number(t.paid) * 100), 0),

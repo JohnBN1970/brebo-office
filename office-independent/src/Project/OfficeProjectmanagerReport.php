@@ -56,7 +56,7 @@ final class OfficeProjectmanagerReport
         return [$day->modify('-'.($every - 1).' days')->format('Y-m-d'), $day->format('Y-m-d')];
     }
 
-    public static function text(string $project, array $period, array $activities, array $documents, array $planning, array $terms): string
+    public static function text(string $project, array $period, array $activities, array $documents, array $planning, ?array $finance = null): string
     {
         [$from, $to] = $period;
         $active = array_filter($activities, static fn(array $item): bool => empty($item['done']) && ($item['area'] ?? '') !== 'Toezicht');
@@ -84,12 +84,20 @@ final class OfficeProjectmanagerReport
         }
         $lines[] = '';
         $lines[] = 'Open acties en restpunten';
+        foreach (($planning['milestones'] ?? []) as $milestone) {
+            if (empty($milestone['done'])) $lines[] = 'Mijlpaal · '.($milestone['name'] ?? '').' · '.($milestone['date'] ?? '');
+        }
         foreach ($active as $item) $lines[] = implode(' · ', array_filter([$item['values'][0] ?? '', $item['owner'] ?? '', $item['date'] ?? '']));
         foreach ($rest as $item) $lines[] = implode(' · ', array_filter([$item['place'] ?? '', $item['title'] ?? '', $item['due'] ?? '']));
-        if ($terms !== []) {
+        if ($finance !== null) {
+            $lines[] = '';
+            $lines[] = 'Financiële stand aannemer';
+            foreach (['budget'=>'Projectbudget','deposit'=>'Vastgelegd bouwdepot'] as $key => $label) {
+                if (isset($finance['depot'][$key])) $lines[] = $label.' € '.number_format(self::cents($finance['depot'][$key]) / 100, 2, ',', '.');
+            }
             $advised = 0;
             $paid = 0;
-            foreach ($terms as $term) {
+            foreach ($finance['terms'] as $term) {
                 if (in_array($term['state'] ?? '', ['Geadviseerd','Akkoord opdrachtgever'], true)) $advised += self::cents($term['advice']);
                 if (($term['state'] ?? '') === 'Extern betaald') $paid += self::cents($term['paid']);
             }

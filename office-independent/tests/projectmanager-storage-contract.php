@@ -93,6 +93,11 @@ $localMorning = new DateTimeImmutable('2027-03-28T07:01:00Z');
 check(\Brebo\Office\Project\OfficeProjectmanagerReport::due($schedule,$localMorning) === ['2027-03-22','2027-03-28'],'Report due with Amsterdam DST');
 check(\Brebo\Office\Project\OfficeProjectmanagerReport::due($schedule,$localMorning->modify('-2 minutes')) === null,'No report before local time');
 check($repo->save(1,1,'report_schedule','main','Rapportage',$schedule,0) === 1,'Persist report schedule');
+denied(fn() => $repo->save(2,4,'report_schedule','main','Rapportage',array_replace($schedule,['includeFinance'=>true]),0));
+$report = \Brebo\Office\Project\OfficeProjectmanagerReport::text('Fictief project',['2027-03-22','2027-03-28'],[],[],[],
+    ['depot'=>['budget'=>'125.00','deposit'=>'100.00'],'terms'=>[$paid]]);
+check(str_contains($report,'Vastgelegd bouwdepot € 100,00') && str_contains($report,'Extern bevestigd betaald € 90,00'),'Optional financial report figures');
+
 denied(fn() => $repo->save(1,1,'report_schedule','main','Rapportage',array_replace($schedule,['recipients'=>'invalid']),1));
 $db->exec('UPDATE office_operator_accounts SET can_edit_crm=1 WHERE id=1');
 $db->exec('CREATE TABLE office_crm_direct_project_transfers (opportunity_id BIGINT UNSIGNED, relation_id BIGINT UNSIGNED, project_id BIGINT UNSIGNED)');

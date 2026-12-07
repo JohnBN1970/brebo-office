@@ -119,6 +119,12 @@ final class OfficeProjectmanagerRepository
             if (isset($payload['dispatch']) && !is_bool($payload['dispatch'])) {
                 throw new DomainException('Ongeldige verzendinstelling.');
             }
+            if (isset($payload['includeFinance']) && !is_bool($payload['includeFinance'])) {
+                throw new DomainException('Ongeldige financiële rapportage-instelling.');
+            }
+            if (($payload['includeFinance'] ?? false) === true) {
+                OfficeProjectmanagerFinance::authorize($this->db, $operatorId, false);
+            }
         }
 
         $json = json_encode(
