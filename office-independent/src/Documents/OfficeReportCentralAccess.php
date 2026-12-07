@@ -1,0 +1,64 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Documents;
+
+use Brebo\Office\Project\OfficeNativeProjectAccess;
+
+final class OfficeReportCentralAccess
+{
+    public function __construct(
+        private readonly \PDO $pdo
+    ) {}
+
+    public function __invoke(
+        string $actor,
+        string $permission,
+        string $type,
+        string $id
+    ):bool {
+        if ($type!=='project'
+            || !preg_match('/^[1-9][0-9]*$/D',$actor)
+            || !preg_match('/^[1-9][0-9]*$/D',$id)) {
+            return false;
+        }
+
+        $grant=match ($permission) {
+            'report.submit'=>'submit',
+            'report.review'=>'review',
+            'report.issue'=>'issue',
+            default=>null
+        };
+
+        if ($grant===null) {
+            return false;
+        }
+
+        $projects=new OfficeNativeProjectAccess($this->pdo);
+
+        if (!$projects->canRead((int)$actor,(int)$id)) {
+            return false;
+        }
+
+        if ($grant!=='review'
+            && !$projects->canManage((int)$actor,(int)$id)) {
+            return false;
+        }
+
+        $query=$this->pdo->prepare(
+            "SELECT 1
+             FROM office_module_permissions p
+             JOIN office_operator_accounts a
+               ON a.id=p.operator_id
+             WHERE p.operator_id=?
+               AND p.module='reports'
+               AND p.permission=?
+               AND a.active=1
+             LIMIT 1"
+        );
+
+        $query->execute([(int)$actor,$grant]);
+
+        return $query->fetchColumn()!==false;
+    }
+}
