@@ -12,7 +12,9 @@ $token = bin2hex(random_bytes(32));
 $stmt = $db->prepare('INSERT INTO office_operator_sessions VALUES (?, ?, ?, NULL)');
 $stmt->execute([hash('sha256',$token),'7',gmdate('Y-m-d H:i:s',time()+3600)]);
 $public = realpath(__DIR__.'/../public');
-file_put_contents($dir.'/router.php', '<?php $_SERVER["HTTPS"]="on"; require '.var_export($public.'/index.php',true).';');
+// The VPS router deliberately requires a deployed release and a fixed production host.
+// Exercise the Marketing controller directly in this isolated HTTP fixture.
+file_put_contents($dir.'/router.php', '<?php $_SERVER["HTTPS"]="on"; require '.var_export($public.'/office-marketing.php',true).';');
 $socket = stream_socket_server('tcp://127.0.0.1:0');
 $address = stream_socket_get_name($socket,false);
 fclose($socket);
