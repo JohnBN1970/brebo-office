@@ -42,7 +42,7 @@ try {
  [$headers,$body]=$request($token);
  if (!str_contains($headers[0]??'',' 200 ') || !is_string($body) ||
      !str_contains($body,'href="/office-test/crm/aanvragen"') || !str_contains($body,'BREBO Marketing')) {
-  throw new RuntimeException('Authenticated Marketing failed: '.implode(' ', $headers));
+  throw new RuntimeException('Authenticated Marketing failed: '.implode(' ', $headers).' Body: '.substr((string)$body,0,300).' Server log: '.substr((string)@file_get_contents($dir.'/server.log'),-2500));
  }
  foreach ([null, str_repeat('x',64)] as $invalid) {
   [$headers]=$request($invalid);
