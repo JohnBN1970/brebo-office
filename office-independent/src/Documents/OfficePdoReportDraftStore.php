@@ -61,10 +61,38 @@ final class OfficePdoReportDraftStore implements OfficeReportDraftStore
         int $expectedRevision, string $actor, array $draft): int
     {
         if ($contextType !== 'deal') {
-            return $this->appendRevision(
-                $contextType, $contextId, $reportId,
-                $expectedRevision, $actor, $draft
-            );
+            if (!$this->approvalProtectionEnabled()) {
+                return $this->appendRevision(
+                    $contextType,$contextId,$reportId,
+                    $expectedRevision,$actor,$draft
+                );
+            }
+
+            $ownsTransaction=!$this->pdo->inTransaction();
+
+            if ($ownsTransaction) {
+                $this->pdo->beginTransaction();
+            }
+
+            try {
+                $revision=$this->appendRevision(
+                    $contextType,$contextId,$reportId,
+                    $expectedRevision,$actor,$draft
+                );
+
+                if ($ownsTransaction) {
+                    $this->pdo->commit();
+                }
+
+                return $revision;
+
+            } catch (\Throwable $error) {
+                if ($ownsTransaction && $this->pdo->inTransaction()) {
+                    $this->pdo->rollBack();
+                }
+
+                throw $error;
+            }
         }
 
         if ($this->pdo->inTransaction()) {
@@ -114,6 +142,66 @@ final class OfficePdoReportDraftStore implements OfficeReportDraftStore
         }
     }
 
+    private function approvalProtectionEnabled():bool
+    {
+        return getenv('OFFICE_TEST_REPORT_APPROVAL_ENABLED')==='enabled'
+            && getenv('OFFICE_TEST_REPORT_APPROVAL_SCHEMA_VERIFIED')==='enabled';
+    }
+
+    private function lockEditableRevision(
+        string $type,
+        string $id,
+        string $report,
+        int $expected
+    ):void {
+        if (!$this->pdo->inTransaction()) {
+            throw new RuntimeException('transaction_required');
+        }
+
+        $query=$this->pdo->prepare(
+            'SELECT revision
+             FROM office_report_draft_revisions
+             WHERE context_type=?
+               AND context_id=?
+               AND report_id=?
+             ORDER BY revision DESC
+             LIMIT 1 FOR UPDATE'
+        );
+
+        $query->execute([$type,$id,$report]);
+
+        $current=$query->fetchColumn();
+        $current=$current===false?0:(int)$current;
+
+        if ($current!==$expected) {
+            throw new RuntimeException('report_revision_conflict');
+        }
+
+        if ($current===0) {
+            return;
+        }
+
+        $query=$this->pdo->prepare(
+            'SELECT status
+             FROM office_report_approvals
+             WHERE context_type=?
+               AND context_id=?
+               AND report_id=?
+               AND revision=?
+             FOR UPDATE'
+        );
+
+        $query->execute([$type,$id,$report,$current]);
+
+        $status=$query->fetchColumn();
+
+        require_once __DIR__.'/OfficeReportRevisionProtection.php';
+
+        OfficeReportRevisionProtection::assertEditable(
+            $status===false?null:(string)$status
+        );
+    }
+
     private function appendRevision(
         string $contextType, string $contextId, string $reportId,
         int $expectedRevision, string $actor, array $draft
@@ -121,6 +209,13 @@ final class OfficePdoReportDraftStore implements OfficeReportDraftStore
         if ($expectedRevision < 0 || $expectedRevision >= 4294967295) {
             throw new InvalidArgumentException('invalid_report_revision');
         }
+        if ($this->approvalProtectionEnabled()) {
+            $this->lockEditableRevision(
+                $contextType,$contextId,$reportId,
+                $expectedRevision
+            );
+        }
+
         $current = $this->read($contextType, $contextId, $reportId);
         if (($current['revision'] ?? 0) !== $expectedRevision) {
             throw new RuntimeException('report_revision_conflict');

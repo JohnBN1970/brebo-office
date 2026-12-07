@@ -44,7 +44,8 @@ try {
     if ($method==='POST' && !$canEdit) {
         http_response_code(403);exit;
     }
-    $service=new OfficeReportDraftService(new OfficeReportContextGate(Closure::fromCallable($auth)),new OfficePdoReportDraftStore($db));
+    $gate=new OfficeReportContextGate(Closure::fromCallable($auth));
+    $service=new OfficeReportDraftService($gate,new OfficePdoReportDraftStore($db));
     if ($report==='') {
         require_once $src.'Documents/OfficeReportTemplates.php';
         require_once $src.'Documents/OfficeReportFactory.php';

@@ -37,6 +37,9 @@ final class OfficeReportSaveHandler
         } catch (JsonException | InvalidArgumentException $e) {
             return [400, ['error' => 'invalid_request']];
         } catch (RuntimeException $e) {
+            if ($e->getMessage() === 'report_revision_locked') {
+                return [409, ['error' => 'report_revision_locked']];
+            }
             if ($e->getMessage() === 'report_deal_locked') {
                 return [409, ['error' => 'report_deal_locked']];
             }
