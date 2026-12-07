@@ -1,0 +1,88 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Documents;
+
+use PDO;
+use RuntimeException;
+use Closure;
+use Throwable;
+
+final class OfficeAiKnowledgeStore
+{
+    public function __construct(private readonly PDO $db, private readonly Closure $authorize) {}
+
+    private function access(string $actor, string $type, string $scope, string $action): void
+    {
+        if (!preg_match('/^[1-9][0-9]{0,30}$/D', $actor)
+            || !in_array($type, ['company','deal','project'], true)
+            || !preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $scope)
+            || ($this->authorize)($actor, $type, $scope, $action) !== true) {
+            throw new RuntimeException('knowledge_access_denied');
+        }
+    }
+
+    public function create(string $actor, string $type, string $scope, string $domain,
+        string $title, string $content, string $source): string
+    {
+        $this->access($actor, $type, $scope, 'create');
+        if (!preg_match('/^[a-z0-9_-]{1,64}$/D', $domain)
+            || trim($title) === '' || strlen($title) > 255
+            || trim($content) === '' || strlen($content) > 100000
+            || trim($source) === '' || strlen($source) > 1000) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        $id = bin2hex(random_bytes(16));
+        $q = $this->db->prepare('INSERT INTO office_ai_knowledge_revisions
+            (knowledge_id,revision,scope_type,scope_id,domain_code,title,content,source_reference,content_sha256,authored_by)
+            VALUES (?,1,?,?,?,?,?,?,?,?)');
+        $q->execute([$id,$type,$scope,$domain,$title,$content,$source,hash('sha256',$content),$actor]);
+        return $id;
+    }
+
+    public function approve(string $actor, string $type, string $scope, string $id, int $revision): void
+    {
+        $this->access($actor, $type, $scope, 'review');
+        if ($this->db->inTransaction()) {
+            throw new RuntimeException('knowledge_outer_transaction_denied');
+        }
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare('SELECT * FROM office_ai_knowledge_revisions
+                WHERE knowledge_id=? AND scope_type=? AND scope_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE');
+            $q->execute([$id,$type,$scope]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$row || (int)$row['revision'] !== $revision || $row['status'] !== 'draft'
+                || $row['authored_by'] === $actor
+                || !hash_equals($row['content_sha256'],hash('sha256',$row['content']))) {
+                throw new RuntimeException('knowledge_approval_denied');
+            }
+            $q = $this->db->prepare("UPDATE office_ai_knowledge_revisions SET status='approved',
+                approved_by=?, approved_at=CURRENT_TIMESTAMP(6)
+                WHERE knowledge_id=? AND revision=? AND status='draft'");
+            $q->execute([$actor,$id,$revision]);
+            if ($q->rowCount() !== 1) {
+                throw new RuntimeException('knowledge_approval_conflict');
+            }
+            $this->db->commit();
+        } catch (Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    public function approved(string $actor, string $type, string $scope, string $domain): array
+    {
+        $this->access($actor, $type, $scope, 'read');
+        $q = $this->db->prepare("SELECT k.* FROM office_ai_knowledge_revisions k
+            WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=? AND k.status='approved'
+            AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
+                WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)
+            ORDER BY k.knowledge_id LIMIT 100");
+        $q->execute([$type,$scope,$domain]);
+        return array_values(array_filter($q->fetchAll(PDO::FETCH_ASSOC),
+            static fn(array $r): bool => !empty($r['approved_by']) && !empty($r['approved_at'])
+                && $r['approved_by'] !== $r['authored_by']
+                && hash_equals($r['content_sha256'],hash('sha256',$r['content']))));
+    }
+}
