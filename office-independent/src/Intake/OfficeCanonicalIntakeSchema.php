@@ -41,6 +41,17 @@ final class OfficeCanonicalIntakeSchema
                 CONSTRAINT fk_intake_discipline_request FOREIGN KEY (request_id)
                     REFERENCES office_intake_requests(id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS office_intake_attribution (
+                request_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+                campaign_id BIGINT UNSIGNED NULL,
+                campaign_source_code VARCHAR(64) NULL,
+                first_touch_channel VARCHAR(32) NULL,
+                captured_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_intake_attribution_campaign (campaign_id),
+                KEY idx_intake_attribution_source (campaign_source_code),
+                CONSTRAINT fk_intake_attribution_request FOREIGN KEY (request_id)
+                    REFERENCES office_intake_requests(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS office_intake_events (
                 id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 request_id BIGINT UNSIGNED NOT NULL,
