@@ -39,6 +39,8 @@ jobs:
           set -euo pipefail
           find office-independent scripts/deployment -type f -name '*.php' -print0 | xargs -0 -r -n 1 -P 4 php -l > /tmp/php-lint.log || { grep -v 'No syntax errors' /tmp/php-lint.log; exit 1; }
           echo OFFICE_SOURCE_LINT_PASS
+      - name: Verify authenticated Marketing route
+        run: php office-independent/tests/OfficeMarketingAuthenticatedHttpTest.php
       - name: Validate CL-204 projectopname contracts and draft handling
         run: |
           php office-independent/tests/test_cl204_projectopname.php
