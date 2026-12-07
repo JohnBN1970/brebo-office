@@ -29,6 +29,64 @@ final class OfficePdoReportDraftStore implements OfficeReportDraftStore
     public function append(string $contextType, string $contextId, string $reportId,
         int $expectedRevision, string $actor, array $draft): int
     {
+        if ($contextType !== 'deal') {
+            return $this->appendRevision(
+                $contextType, $contextId, $reportId,
+                $expectedRevision, $actor, $draft
+            );
+        }
+
+        if ($this->pdo->inTransaction()) {
+            throw new RuntimeException('report_transaction_conflict');
+        }
+
+        $this->pdo->beginTransaction();
+
+        try {
+            $lock = $this->pdo->prepare(
+                'SELECT stage,status FROM office_crm_opportunities WHERE id=? FOR UPDATE'
+            );
+            $lock->execute([$contextId]);
+            $deal = $lock->fetch(PDO::FETCH_ASSOC);
+
+            if (!is_array($deal)
+                || $deal['status'] !== 'open'
+                || in_array($deal['stage'], ['won','lost'], true)) {
+                throw new RuntimeException('report_deal_locked');
+            }
+
+            foreach ([
+                'SELECT 1 FROM office_crm_direct_project_transfers WHERE opportunity_id=?',
+                'SELECT 1 FROM office_calc_crm_acceptance_transfers WHERE crm_opportunity_id=?'
+            ] as $sql) {
+                $transfer = $this->pdo->prepare($sql);
+                $transfer->execute([$contextId]);
+
+                if ($transfer->fetchColumn() !== false) {
+                    throw new RuntimeException('report_deal_locked');
+                }
+            }
+
+            $revision = $this->appendRevision(
+                $contextType, $contextId, $reportId,
+                $expectedRevision, $actor, $draft
+            );
+
+            $this->pdo->commit();
+            return $revision;
+
+        } catch (\Throwable $error) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+    }
+
+    private function appendRevision(
+        string $contextType, string $contextId, string $reportId,
+        int $expectedRevision, string $actor, array $draft
+    ): int {
         if ($expectedRevision < 0 || $expectedRevision >= 4294967295) {
             throw new InvalidArgumentException('invalid_report_revision');
         }
