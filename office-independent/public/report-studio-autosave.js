@@ -9,9 +9,41 @@ function init(root) {
  if(url.origin!==location.origin)return;
  const status=root.querySelector('[data-report-status]');
  let timer, pending=null, saving=false, blocked=false;
+ const submitForms=Array.from(document.querySelectorAll('form'))
+  .filter(form=>form.querySelector(
+   'input[name="approval_action"][value="submit"]'
+  ));
+
+ function syncApproval(){
+  const disabled=Boolean(pending||saving||blocked||revision<1);
+
+  for(const form of submitForms){
+   const field=form.querySelector('input[name="revision"]');
+   if(field)field.value=String(revision);
+
+   for(const button of form.querySelectorAll(
+    'button[type="submit"],button:not([type]),input[type="submit"]'
+   )){
+    button.disabled=disabled;
+   }
+  }
+ }
+
+ for(const form of submitForms){
+  form.addEventListener('submit',event=>{
+   if(pending||saving||blocked||revision<1){
+    event.preventDefault();
+    status.textContent='Sla eerst alle wijzigingen op.';
+   }
+  });
+ }
+
+ syncApproval();
+
  async function save(){
   if(saving||blocked||!pending)return;
   saving=true;
+  syncApproval();
   const draft=pending;pending=null;
   status.textContent='Opslaan…';
   try{
@@ -23,10 +55,11 @@ function init(root) {
    revision=result.revision;root.dataset.revision=String(revision);
    status.textContent=pending?'Wijzigingen wachten op opslag':'Opgeslagen — revisie '+revision;
   }catch(error){pending=pending||draft;blocked=true;status.textContent='Opslag niet bevestigd — lokale wijzigingen behouden. Automatisch opslaan gestopt.';}
-  finally{saving=false;if(pending&&!blocked)void save();}
+  finally{saving=false;syncApproval();if(pending&&!blocked)void save();}
  }
  root.addEventListener('report:draft-change',event=>{
   pending=event.detail;
+  syncApproval();
   clearTimeout(timer);
   if(blocked){status.textContent='Niet opgeslagen — controleer opslagconflict of verbindingsfout';return;}
   timer=setTimeout(save,800);

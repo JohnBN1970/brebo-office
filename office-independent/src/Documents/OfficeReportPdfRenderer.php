@@ -8,27 +8,50 @@ final class OfficeReportPdfRenderer
     public static function render(
         array $draft,
         int $revision,
-        ?\Closure $photoResolver=null
+        ?\Closure $photoResolver=null,
+        ?string $issuedNumber=null
     ): string {
+
+        if ($issuedNumber!==null
+            && !preg_match('/^R[0-9]{4}-[0-9]{6,}$/D',$issuedNumber)) {
+            throw new \InvalidArgumentException('invalid_report_number');
+        }
+
+        $label=$issuedNumber===null
+            ?'Concept'
+            :'Definitief - '.$issuedNumber;
+
+        if ($issuedNumber!==null && $photoResolver===null) {
+            foreach ($draft['chapters'] as $chapter) {
+                foreach ($chapter['blocks'] as $block) {
+                    if (in_array(
+                        $block['type'],['photo','annotation'],true
+                    )) {
+                        throw new \RuntimeException('photo_resolver_required');
+                    }
+                }
+            }
+        }
+
         $pdf=new OfficePdfWriter();
 
         $title=$draft['title']??'Rapportage';
 
-        $pdf->heading('Rapportage','Concept - revisie '.$revision);
+        $pdf->heading('Rapportage',$label.' - revisie '.$revision);
 
         $y=180;
 
         $write=static function(
             string $text,
             float $size=11
-        ) use ($pdf,&$y):void {
+        ) use ($pdf,&$y,$label):void {
             foreach (explode("\n",$text) as $paragraph) {
                 $lines=explode("\n",wordwrap($paragraph,80,"\n",true));
 
                 foreach ($lines as $line) {
                     if ($y>765) {
                         $pdf->finishPage();
-                        $pdf->heading('Rapportage','Concept - vervolg');
+                        $pdf->heading('Rapportage',$label.' - vervolg');
                         $y=165;
                     }
 
@@ -42,7 +65,9 @@ final class OfficeReportPdfRenderer
 
         $write($title,18);
         $write('BREBO Bouw en Advies B.V.');
-        $write('CONCEPT - NIET DEFINITIEF VRIJGEGEVEN');
+        $write($issuedNumber===null
+            ?'CONCEPT - NIET DEFINITIEF VRIJGEGEVEN'
+            :'DEFINITIEF - '.$issuedNumber);
 
         $pdf->finishPage();
         $pdf->heading('Inhoudsopgave');
@@ -54,7 +79,7 @@ final class OfficeReportPdfRenderer
 
         foreach ($draft['chapters'] as $i=>$chapter) {
             $pdf->finishPage();
-            $pdf->heading('Rapportage','Concept - revisie '.$revision);
+            $pdf->heading('Rapportage',$label.' - revisie '.$revision);
             $y=165;
 
             $write(($i+1).'. '.$chapter['title'],16);
@@ -143,7 +168,7 @@ final class OfficeReportPdfRenderer
 
                             if ($y+$height>765) {
                                 $pdf->finishPage();
-                                $pdf->heading('Rapportage','Concept - vervolg');
+                                $pdf->heading('Rapportage',$label.' - vervolg');
                                 $y=165;
                             }
 
@@ -169,7 +194,7 @@ final class OfficeReportPdfRenderer
 
                     case 'page_break':
                         $pdf->finishPage();
-                        $pdf->heading('Rapportage','Concept - vervolg');
+                        $pdf->heading('Rapportage',$label.' - vervolg');
                         $y=165;
                         break;
                 }
