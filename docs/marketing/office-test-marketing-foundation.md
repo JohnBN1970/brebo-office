@@ -27,3 +27,21 @@ External marketing is managed internally in BREBO Office on the Hostinger VPS. T
 
 ## Status
 Specification committed on a feature branch only. No executable module, schema migration, deployment or production change is claimed.
+
+## Audit 2026-12-07 — implementation gates (M1, M3, M5)
+The authenticated Marketing route regression is covered by `OfficeMarketingAuthenticatedHttpTest.php`; this does **not** establish campaign functionality or live acceptance. The page still contains placeholders for campaigns, marketing materials and results.
+
+### Source ownership and integrity
+- Marketing owns campaign identifiers, channel, source code and attribution metadata only; CRM owns leads, deals and quotations, Documenten owns files, FinanceCenter owns realized revenue.
+- An intake must retain its original source metadata and optional campaign identifier through intake-to-lead and lead-to-deal conversion. Unknown or deleted campaigns must never be silently reattributed.
+- Campaign reports must count distinct canonical intake/lead/deal/quotation records; no revenue should be inferred from quote value or duplicated across multiple campaigns.
+- All campaign and document links must use existing Office operator sessions, explicit server-side permissions and project/record scoping. A visible navigation link alone is not authorization.
+
+### Required tests before implementation can be marked complete
+1. Campaign create/update/archive, duplicate source-code rejection, validation and CSRF protection, using isolated database fixtures.
+2. Intake attribution survives lead conversion, repeat intake remains idempotent, and unmatched campaign source stays visible without inventing a match.
+3. Document links enforce the existing Documenten access policy; unauthorized operators cannot read or attach material.
+4. Funnel totals (intake, qualified leads, deals, issued quotations, accepted assignments and realized revenue) reconcile to traceable source IDs, including zero and missing-source cases.
+5. No new standalone CRM, invoice ledger or document store; no production schema activation. Live Office-test verification remains a separate release gate.
+
+**Status:** Contract and test criteria documented; M1/M3/M5 are **not implemented** by this documentation update. No active database or VPS changes.
