@@ -13,9 +13,13 @@ require_once dirname(__DIR__) . '/src/Intake/OfficeCanonicalIntakeRepository.php
 
 require_once dirname(__DIR__) . '/src/Crm/OfficeIntakeLeadLinkSchema.php';
 require_once dirname(__DIR__) . '/src/Crm/OfficeVerifiedIntakeLeadLink.php';
+require_once dirname(__DIR__) . '/src/Crm/OfficeAuthorizedIntakeLeadLink.php';
+require_once dirname(__DIR__) . '/src/Intake/WebsiteCrmOperatorContext.php';
 
 use Brebo\Office\Crm\OfficeIntakeLeadLinkSchema;
 use Brebo\Office\Crm\OfficeVerifiedIntakeLeadLink;
+use Brebo\Office\Crm\OfficeAuthorizedIntakeLeadLink;
+use Brebo\Office\Intake\WebsiteCrmOperatorContext;
 use Brebo\Office\Intake\OfficeCanonicalIntakeRepository;
 use Brebo\Office\Intake\OfficeCanonicalIntakeSchema;
 
@@ -176,5 +180,45 @@ try {
 } catch (InvalidArgumentException $expected) {
 }
 $assertCount('office_intake_lead_links', 1);
+
+
+/** Verify live CRM rights, inactive accounts, and authenticated actor attribution. */
+$db->exec("CREATE TABLE office_operator_accounts (id BIGINT UNSIGNED NOT NULL PRIMARY KEY, active TINYINT NOT NULL) ENGINE=InnoDB");
+$db->exec("CREATE TABLE office_module_permissions (
+    operator_id BIGINT UNSIGNED NOT NULL, module VARCHAR(32) NOT NULL,
+    permission VARCHAR(32) NOT NULL,
+    PRIMARY KEY (operator_id,module,permission)
+) ENGINE=InnoDB");
+$db->exec("INSERT INTO office_operator_accounts (id,active) VALUES (201,1),(202,1),(203,0)");
+$db->exec("INSERT INTO office_module_permissions (operator_id,module,permission) VALUES
+    (201,'crm','edit'),(202,'crm','view'),(203,'crm','edit')");
+$authorized = new OfficeAuthorizedIntakeLeadLink($db);
+$operator = new WebsiteCrmOperatorContext('201','ci-session',true);
+if ($authorized->link($operator,$campaignId,101,true) !== 101) {
+    throw new RuntimeException('authorized_link_failed');
+}
+
+$checkActor=$db->prepare('SELECT verified_by FROM office_intake_lead_links WHERE intake_id=?');
+$checkActor->execute([$campaignId]);
+if ($checkActor->fetchColumn() !== '201') throw new RuntimeException('link_actor_not_from_session');
+foreach ([
+    [new WebsiteCrmOperatorContext('202','ci-session',true), 'intake_lead_link_permission_denied'],
+    [new WebsiteCrmOperatorContext('203','ci-session',true), 'intake_lead_link_permission_denied'],
+    [new WebsiteCrmOperatorContext('201','ci-session',false), 'CRM edit permission required.'],
+] as [$candidate,$message]) {
+    try {
+        $authorized->link($candidate,$unresolved,101,true);
+        throw new RuntimeException('unauthorized_link_accepted');
+    } catch (DomainException $expected) {
+        if ($expected->getMessage() !== $message) throw $expected;
+    }
+}
+try {
+    $authorized->link($operator,$unresolved,101,false);
+    throw new RuntimeException('identity_not_verified_accepted');
+} catch (DomainException $expected) {
+    if ($expected->getMessage() !== 'intake_lead_link_authorization_required') throw $expected;
+}
+$assertCount('office_intake_lead_links',2);
 
 echo "OfficeCanonicalIntakeRepositoryMySqlTest OK\n";
