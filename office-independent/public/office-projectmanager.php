@@ -78,6 +78,36 @@ try {
   }
 
 
+  if (isset($_GET['document'])) {
+    if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
+      http_response_code(405);
+      exit;
+    }
+    $documentId = filter_var($_GET['document'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+    if ($documentId === false) {
+      http_response_code(400);
+      exit;
+    }
+    foreach (['OfficePrivateFileStorage', 'OfficeDocumentRegistry', 'OfficeProjectDocumentService'] as $file) {
+      require_once dirname(__DIR__).'/src/Documents/'.$file.'.php';
+    }
+    try {
+      $files = new \Brebo\Office\Documents\OfficeProjectDocumentService(
+        $db,
+        new \Brebo\Office\Documents\OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT')),
+        new \Brebo\Office\Documents\OfficeDocumentRegistry($db),
+        new \Brebo\Office\Project\OfficeNativeProjectAccess($db)
+      );
+      $file = $files->authorizedDownload((int)$operator->operatorId, $projectId, $documentId);
+      header('Content-Type: application/octet-stream');
+      header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode($file['filename']));
+      readfile($file['path']);
+    } catch (\RuntimeException) {
+      http_response_code(404);
+    }
+    exit;
+  }
+
   // PROJECTMANAGER_API_V1
   if (isset($_GET['api'])) {
     header('Content-Type: application/json; charset=UTF-8');
@@ -113,6 +143,13 @@ try {
           'httponly'=>true,
           'samesite'=>'Strict'
         ]);
+
+        if (isset($_GET['history'])) {
+          if (!is_string($_GET['history'])) {
+            $respond(400, ['error'=>'Ongeldige recordsleutel']);
+          }
+          $respond(200, ['history'=>$repo->history($projectId, $actor, $type, $_GET['history'])]);
+        }
 
         $respond(200, [
           'project'=>[
@@ -162,7 +199,8 @@ try {
           || !is_string($data['key'] ?? null)
           || !is_string($data['title'] ?? null)
           || !is_array($data['payload'] ?? null)
-          || !is_int($data['revision'] ?? null)) {
+          || !is_int($data['revision'] ?? null)
+          || (isset($data['documentId']) && !is_int($data['documentId']))) {
         $respond(422, ['error'=>'Ongeldige recordgegevens']);
       }
 
@@ -173,7 +211,8 @@ try {
         $data['key'],
         $data['title'],
         $data['payload'],
-        $data['revision']
+        $data['revision'],
+        $data['documentId'] ?? null
       );
 
       $respond(200, [
@@ -201,15 +240,27 @@ try {
   // Render only the reviewed test interface; no production route.
   $nonce = base64_encode(random_bytes(24));
   header("Content-Security-Policy: default-src 'none'; script-src 'nonce-$nonce' blob:; worker-src blob:; connect-src 'self' blob:; img-src 'self' data: blob:; style-src 'unsafe-inline'; font-src data: blob:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+  require_once dirname(__DIR__).'/src/Project/OfficeProjectmanagerContext.php';
+  $officeContext = (new \Brebo\Office\Project\OfficeProjectmanagerContext($db))->read(
+    $projectId, (string)$operator->operatorId, $operator->canEditCrm
+  );
   $context = json_encode(['project'=>[
     'id'=>(string)$projectId, 'name'=>(string)$project['title'],
-    'client'=>'Opdrachtgever (relatiekoppeling nog niet beschikbaar)',
-    'storage'=>'brebo-projectmanager:'.$projectId
-  ], 'canManage'=>$canManage, 'csrf'=>''], JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+    'code'=>$project['code'], 'status'=>$project['status'],
+    'client'=>$officeContext['client'] ?? 'Opdrachtgever',
+    'storage'=>'brebo-projectmanager:'.$projectId,
+  ], 'office'=>$officeContext, 'canManage'=>$canManage, 'csrf'=>''],
+    JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
   $html = file_get_contents(dirname(__DIR__).'/src/Project/Projectmanager/integrated-v27.html');
   if ($html === false || substr_count($html, '<script>') !== 1) {
     throw new RuntimeException('Interface unavailable');
   }
+  $integration = file_get_contents(dirname(__DIR__).'/src/Project/Projectmanager/office-context.js');
+  if ($integration === false || stripos($integration, '</script') !== false
+      || substr_count($html, '</script>') !== 1) {
+    throw new RuntimeException('Office context interface unavailable');
+  }
+  $html = str_replace('</script>', '</script><script nonce="'.$nonce.'">'.$integration.'</script>', $html);
   echo str_replace('<script>', '<script nonce="'.$nonce.'">window.OFFICE_PM='.$context.';</script><script nonce="'.$nonce.'">', $html);
 
 } catch (\Throwable $error) {

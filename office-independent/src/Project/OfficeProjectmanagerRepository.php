@@ -23,6 +23,7 @@ final class OfficeProjectmanagerRepository
         'communication_templates',
         'report_schedule',
         'planning_review',
+        'contract_version',
         'memo'
     ];
 
@@ -79,7 +80,8 @@ final class OfficeProjectmanagerRepository
         string $key,
         string $title,
         array $payload,
-        int $expectedRevision
+        int $expectedRevision,
+        ?int $documentId = null
     ): int {
         $this->authorize($projectId, $operatorId, true);
         $this->validateType($type);
@@ -88,6 +90,17 @@ final class OfficeProjectmanagerRepository
             || mb_strlen($title) > 255
             || $expectedRevision < 0) {
             throw new DomainException('Ongeldige recordgegevens.');
+        }
+
+        if ($type === 'contract_version') {
+            if ($documentId === null || $documentId < 1 || $expectedRevision !== 0
+                || trim($title) === ''
+                || !in_array($payload['status'] ?? null, ['Concept', 'Ter ondertekening', 'Ondertekend'], true)
+                || ($payload['documentId'] ?? null) !== $documentId) {
+                throw new DomainException('Koppel een geldig projectdocument en voeg een nieuwe contractversie toe.');
+            }
+        } elseif ($documentId !== null) {
+            throw new DomainException('Documentkoppeling niet toegestaan voor dit recordtype.');
         }
 
         $json = json_encode(
@@ -163,6 +176,13 @@ final class OfficeProjectmanagerRepository
                 ]);
             }
 
+            if ($documentId !== null) {
+                $this->assertProjectDocument($projectId, $documentId);
+                $link = $this->db->prepare('INSERT INTO office_projectmanager_document_links
+                    (project_id, record_id, document_id, created_by_operator_id) VALUES (?, ?, ?, ?)');
+                $link->execute([$projectId, $id, $documentId, $operatorId]);
+            }
+
             $q = $this->db->prepare(
                 'INSERT INTO office_projectmanager_history
                  (record_id, project_id, revision, action,
@@ -187,4 +207,36 @@ final class OfficeProjectmanagerRepository
             throw $error;
         }
     }
+    private function assertProjectDocument(int $projectId, int $documentId): void
+    {
+        $q = $this->db->prepare(
+            "SELECT d.id FROM office_documents d
+             WHERE d.id=? AND d.lifecycle_status='active'
+             AND EXISTS (SELECT 1 FROM office_document_contexts c
+                 WHERE c.document_id=d.id AND c.context_type='project' AND c.context_id=?)
+             AND NOT EXISTS (SELECT 1 FROM office_document_contexts c
+                 WHERE c.document_id=d.id AND NOT (c.context_type='project' AND c.context_id=?))
+             FOR UPDATE"
+        );
+        $q->execute([$documentId, (string)$projectId, (string)$projectId]);
+        if ($q->fetchColumn() === false) {
+            throw new DomainException('Document is niet beschikbaar binnen dit project.');
+        }
+    }
+
+    public function history(int $projectId, int $operatorId, string $type, string $key): array
+    {
+        $this->authorize($projectId, $operatorId, false);
+        $this->validateType($type);
+        $query = $this->db->prepare(
+            'SELECT h.revision, h.action, h.operator_id, h.created_at
+             FROM office_projectmanager_history h
+             JOIN office_projectmanager_records r ON r.id=h.record_id AND r.project_id=h.project_id
+             WHERE r.project_id=? AND r.record_type=? AND r.record_key=?
+             ORDER BY h.revision DESC LIMIT 100'
+        );
+        $query->execute([$projectId, $type, $key]);
+        return $query->fetchAll(PDO::FETCH_ASSOC);
+    }
+
 }

@@ -23,7 +23,7 @@ $db->exec('CREATE TABLE office_project_memberships (project_id BIGINT UNSIGNED, 
 $db->exec('INSERT INTO office_projects VALUES (1),(2)');
 $db->exec('INSERT INTO office_operator_accounts VALUES (1,1),(2,1),(3,0),(4,1)');
 $db->exec("INSERT INTO office_project_memberships VALUES (1,1,'manage'),(1,2,'read'),(1,3,'manage'),(2,4,'manage')");
-$sql = file_get_contents(__DIR__.'/../sql/20261206_projectmanager.sql');
+$sql = file_get_contents(__DIR__.'/../schema/20261206_projectmanager.sql');
 foreach (explode(';', $sql) as $statement) {
     if (trim($statement) !== '') $db->exec($statement);
 }
@@ -47,4 +47,18 @@ check($repo->list(2,4,'memo') === [],'Project isolation');
 check((int)$db->query('SELECT COUNT(*) FROM office_projectmanager_history')->fetchColumn() === 2,'History and rejected writes');
 $row = $repo->list(1,1,'memo')[0];
 check((int)$row['revision'] === 2 && json_decode($row['payload'],true)['value'] === 2,'Preserved revision');
+check(count($repo->history(1,2,'memo','test')) === 2,'History visible to project reader');
+denied(fn() => $repo->history(1,4,'memo','test'));
+$db->exec('CREATE TABLE office_documents (id BIGINT UNSIGNED PRIMARY KEY, lifecycle_status VARCHAR(32))');
+$db->exec('CREATE TABLE office_document_contexts (document_id BIGINT UNSIGNED, context_type VARCHAR(32), context_id VARCHAR(100))');
+$db->exec("INSERT INTO office_documents VALUES (1,'active'),(2,'active'),(3,'active'),(4,'archived')");
+$db->exec("INSERT INTO office_document_contexts VALUES (1,'project','1'),(2,'project','2'),(3,'project','1'),(3,'project','2'),(4,'project','1')");
+foreach ([2,3,4] as $documentId) {
+    denied(fn() => $repo->save(1,1,'contract_version','invalid-'.$documentId,'Fixture',
+        ['documentId'=>$documentId,'status'=>'Concept'],0,$documentId));
+}
+check($repo->list(1,1,'contract_version') === [],'Rejected links leave no contracts');
+check($repo->save(1,1,'contract_version','contract-1','Fixture',['documentId'=>1,'status'=>'Ondertekend'],0,1) === 1,'Contract links a project document');
+denied(fn() => $repo->save(1,1,'contract_version','contract-1','Fixture',['documentId'=>1,'status'=>'Concept'],1,1));
+check((int)$db->query('SELECT COUNT(*) FROM office_projectmanager_document_links WHERE project_id=1 AND document_id=1')->fetchColumn() === 1,'One persisted document link');
 echo "PROJECTMANAGER_STORAGE_CONTRACT=PASS\n";

@@ -235,7 +235,7 @@ echo "OFFICE_TEST_DEAL_REVIEW_SCHEMA_PASS\n";
 
 
 // Projectmanager: register only the reviewed, additive tables.
-$projectmanagerPath = $candidate.'/sql/20261206_projectmanager.sql';
+$projectmanagerPath = $candidate.'/schema/20261206_projectmanager.sql';
 $projectmanagerSql = file_get_contents($projectmanagerPath);
 if ($projectmanagerSql === false) throw new RuntimeException('PROJECTMANAGER_SCHEMA_SOURCE_MISSING');
 $projectmanagerTables = [
