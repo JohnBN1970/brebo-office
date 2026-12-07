@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as temp:
     storage.mkdir()
     env["OFFICE_DOCUMENT_STORAGE_ROOT"] = str(storage)
     browser_checks = Path(temp, "browser.js")
-    browser_checks.write_text("""window.addEventListener('error', event => { document.querySelector('output').textContent = event.message; }, {once: true});
+    browser_checks.write_text(r"""window.addEventListener('error', event => { document.querySelector('output').textContent = event.message; }, {once: true});
 const checks = [
     ['Planning', 'Projectplanning in Office'],
     ['Offertecheck & advies', 'Offerte inlezen'],
@@ -49,6 +49,19 @@ const checks = [
     ['Bouwdepot', 'Bouwdepot'],
     ['Oplevering', 'Oplevering'],
 ];
+const buttonNamed = (name, root = document) => {
+    const button = [...root.querySelectorAll('button')].find(item => item.textContent === name);
+    if (!button) throw Error('Knop ontbreekt · ' + name);
+    return button;
+};
+async function chooseFile(name, text) {
+    const input = document.querySelector('#body input[type=file]');
+    const selection = new DataTransfer();
+    selection.items.add(new File([text], name, {type:'text/csv'}));
+    input.files = selection.files;
+    await input.onchange();
+}
+(async () => {
 try {
     document.getElementById('openPM').click();
     for (const [tab, title] of checks) {
@@ -60,11 +73,42 @@ try {
             throw Error('Bestaande CRM-contactpersoon ontbreekt bij ontvangers');
         }
     }
+    window.confirm = () => true;
+    buttonNamed('Planning', document.getElementById('nav')).click();
+    buttonNamed('Planning inladen').click();
+    await chooseFile('Planning-FICTIEF.csv', 'Werkzaamheid;Start;Einde;Locatie\nWerk pakket A;01-03-2027;05-03-2027;Vleugel 1');
+    buttonNamed('Gecontroleerde regels overnemen').click();
+    if (planningState().versions.at(-1)?.tasks[0]?.values[0] !== 'Werk pakket A') throw Error('Planningimport niet opgeslagen');
+    buttonNamed('Gantt-planning').click();
+    if (!document.getElementById('body').textContent.includes('Werk pakket A')) throw Error('Gantt mist de geïmporteerde activiteit');
+
+    buttonNamed('Offertecheck & advies', document.getElementById('nav')).click();
+    await chooseFile('Aannemer-A-FICTIEF.csv', 'Kozijnen;1100,00');
+    buttonNamed('Gecontroleerde posten opnemen').click();
+    await chooseFile('Aannemer-B-FICTIEF.csv', 'Kozijnen;1250,00');
+    buttonNamed('Gecontroleerde posten opnemen').click();
+    if (document.querySelectorAll('.quoteMatrix tr:first-child th').length !== 3) throw Error('Offertes ontbreken naast elkaar');
+    for (const select of document.querySelectorAll('.quoteMatrix select')) {
+        select.value = select.options.length > 4 ? '8' : 'Goedgekeurd';
+        select.dispatchEvent(new Event('change'));
+    }
+    if (!document.getElementById('body').textContent.includes('8,0 / 10')) throw Error('Offertecijfer ontbreekt');
+
+    buttonNamed('Memo', document.getElementById('nav')).click();
+    const memo = document.querySelector('#body article');
+    buttonNamed('Bewerken', memo).click();
+    memo.querySelector('input').value = 'Gewijzigde fictieve memo';
+    buttonNamed('Wijzigingen opslaan', memo).click();
+    if (!loadDocs().some(item => item.title === 'Gewijzigde fictieve memo')) throw Error('Memo wijziging ontbreekt');
+    buttonNamed('Archiveren', document.querySelector('#body article')).click();
+    if (loadDocs().some(item => item.title === 'Gewijzigde fictieve memo')) throw Error('Memo archiveren ontbreekt');
+
     const result = document.querySelector('output');
     if (!result.textContent) result.textContent = 'PROJECTMANAGER_BROWSER_PASS';
 } catch (error) {
     document.querySelector('output').textContent = error.message;
 }
+})();
 """)
     router.write_text("""<?php
 $_SERVER['HTTPS']='on';
@@ -155,7 +199,7 @@ require ROUTE_PATH;
 
             browser = shutil.which("google-chrome") or shutil.which("chromium")
             assert browser, "Central browser test requires Chromium"
-            command = [browser, "--headless", "--disable-gpu", "--dump-dom", "--user-data-dir=" + temp + "/chrome",
+            command = [browser, "--headless", "--disable-gpu", "--dump-dom", "--virtual-time-budget=10000", "--user-data-dir=" + temp + "/chrome",
                        f"http://127.0.0.1:{port}/office-test/projecten/projectmanager?id=1&browser_fixture=1"]
             if os.getuid() == 0:
                 command.insert(1, "--no-sandbox")

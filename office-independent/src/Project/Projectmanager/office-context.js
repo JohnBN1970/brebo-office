@@ -461,7 +461,8 @@
     }
 
     const documentAreas = ['Restpunten', 'Vergaderformulier', 'Memo', 'Rapporten'];
-    const readDocuments = loadDocs;
+    const readCanvasDocuments = loadDocs;
+    const readDocuments = () => readCanvasDocuments().map((item, index) => item.id ? item : {...item, id:'legacy-document-'+index});
     const saveDocuments = saveDocs;
     loadDocs = () => readDocuments().filter(item => !item.archivedAt && !item.deletedAt);
     const photoUploads = new Map();
@@ -579,6 +580,11 @@
 
     function documentControls() {
         const records = readDocuments();
+        if (!context.canManage) {
+            for (const form of bodyBox.querySelectorAll('form')) {
+                for (const field of form.elements) field.disabled = true;
+            }
+        }
         const current = records.filter(record => record.kind === area && !record.archivedAt && !record.deletedAt).reverse();
         const section = bodyBox.querySelector(':scope > section');
         const cards = [...section.querySelectorAll(':scope > article')];

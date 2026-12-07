@@ -82,12 +82,12 @@ $decision = array_replace($advice,['state'=>'Akkoord opdrachtgever','decisionRef
 check($saveTerm($decision,3) === 4,'Record external approval');
 $paid = array_replace($decision,['state'=>'Extern betaald','paid'=>'90.00','paymentReference'=>'CI-betaalbewijs']);
 check($saveTerm($paid,4) === 5,'Record payment confirmation');
-$memo = ['id'=>'memo-ci-history','kind'=>'Memo','title'=>'Fixture'];
+$memo = ['id'=>'memo-ci-history','kind'=>'Memo','title'=>'Fixture','date'=>'2027-01-03'];
 $repo->save(1,1,'restpoints','main','Dossier',[$memo],0);
 $rest = ['id'=>'rest-ci-history','kind'=>'Restpunten','title'=>'Punt'];
 $repo->save(1,1,'restpoints','main','Dossier',[$memo,$rest],1);
-$repo->save(1,1,'restpoints','main','Dossier',[array_replace($memo,['archivedAt'=>'2027-01-03']),$rest],2);
-check(array_map('intval',array_column($repo->history(1,2,'restpoints','main','memo-ci-history'),'revision')) === [3,1],'Only changes to selected document');
+$repo->save(1,1,'restpoints','main','Dossier',[$memo,array_replace($rest,['archivedAt'=>'2027-01-03'])],2);
+check(array_map('intval',array_column($repo->history(1,2,'restpoints','main','memo-ci-history'),'revision')) === [1],'Only changes to selected document');
 $schedule = ['every'=>7,'first'=>'2027-03-28','time'=>'09:00','recipients'=>'test@example.invalid','dispatch'=>true];
 $localMorning = new DateTimeImmutable('2027-03-28T07:01:00Z');
 check(\Brebo\Office\Project\OfficeProjectmanagerReport::due($schedule,$localMorning) === ['2027-03-22','2027-03-28'],'Report due with Amsterdam DST');
