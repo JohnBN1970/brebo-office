@@ -88,6 +88,21 @@ jobs:
           php office-independent/tests/OfficeCalcDraftMaterialSourceTest.php
       - name: Validate project WBS and RBS projections
         run: php office-independent/tests/OfficeProjectBreakdownTest.php
+      - name: Verify Projectmanager storage and authorization
+        env:
+          PROJECTMANAGER_TEST_DSN: mysql:host=127.0.0.1;dbname=brebo_projectmanager_ci;charset=utf8mb4
+          PROJECTMANAGER_TEST_USER: projectmanager_ci
+          PROJECTMANAGER_TEST_PASSWORD: projectmanager_ci
+        run: |
+          set -euo pipefail
+          sudo systemctl start mysql
+          sudo mysql <<'SQL'
+          CREATE DATABASE brebo_projectmanager_ci CHARACTER SET utf8mb4;
+          CREATE USER 'projectmanager_ci'@'127.0.0.1' IDENTIFIED BY 'projectmanager_ci';
+          GRANT ALL PRIVILEGES ON brebo_projectmanager_ci.* TO 'projectmanager_ci'@'127.0.0.1';
+          SQL
+          php office-independent/tests/projectmanager-storage-contract.php
+          python3 -c 'from pathlib import Path; print(Path("office-independent/src/Project/Projectmanager/integrated-v27.html").read_text().split("<script>", 1)[1].split("</script>", 1)[0])' | node --check
       - name: Validate native project detail repository
         run: php office-independent/tests/OfficeNativeProjectRepositoryTest.php
       - name: Validate native work budget and costs
