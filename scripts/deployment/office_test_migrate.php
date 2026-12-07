@@ -341,4 +341,37 @@ foreach ($quotationEvidenceMigrations as $file => [$targetTable, $parentTable]) 
 }
 echo "OFFICE_TEST_ISSUED_QUOTATION_EVIDENCE_SCHEMA_PASS\\n";
 
+// Projectmanager: register only the reviewed, additive tables.
+$projectmanagerPath = $candidate.'/schema/20261206_projectmanager.sql';
+$projectmanagerSql = file_get_contents($projectmanagerPath);
+if ($projectmanagerSql === false) throw new RuntimeException('PROJECTMANAGER_SCHEMA_SOURCE_MISSING');
+$projectmanagerTables = [
+    'office_projectmanager_records',
+    'office_projectmanager_history',
+    'office_projectmanager_document_links',
+];
+$projectmanagerStatements = array_values(array_filter(array_map('trim', explode(';', $projectmanagerSql))));
+if (count($projectmanagerStatements) !== count($projectmanagerTables)) {
+    throw new RuntimeException('UNREVIEWED_PROJECTMANAGER_MIGRATION');
+}
+foreach ($projectmanagerTables as $index => $table) {
+    if (!preg_match('/^CREATE TABLE IF NOT EXISTS '.preg_quote($table, '/').'\s*\(/D', $projectmanagerStatements[$index])) {
+        throw new RuntimeException('UNREVIEWED_PROJECTMANAGER_MIGRATION');
+    }
+}
+$projectmanagerId = 'projectmanager-v1';
+$projectmanagerHash = hash('sha256', $projectmanagerSql);
+$lookup = $db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+$lookup->execute([$projectmanagerId]);
+$previous = $lookup->fetchColumn();
+if ($previous !== false && !hash_equals((string)$previous, $projectmanagerHash)) {
+    throw new RuntimeException('PROJECTMANAGER_MIGRATION_CHECKSUM_CHANGED');
+}
+foreach ($projectmanagerStatements as $statement) $db->exec($statement);
+$db->query('SELECT project_id, record_type, record_key, title, payload, revision, archived_at, created_by_operator_id, updated_by_operator_id, updated_at FROM office_projectmanager_records LIMIT 0');
+$db->query('SELECT record_id, project_id, revision, action, payload, operator_id FROM office_projectmanager_history LIMIT 0');
+$db->query('SELECT record_id, project_id, document_id, created_by_operator_id FROM office_projectmanager_document_links LIMIT 0');
+$register = $db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id, checksum) VALUES (?, ?)');
+$register->execute([$projectmanagerId, $projectmanagerHash]);
+echo "OFFICE_TEST_PROJECTMANAGER_SCHEMA_PASS\n";
 
