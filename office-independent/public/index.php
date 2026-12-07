@@ -83,6 +83,7 @@ $routes = [
   '/office-test/crm/aanvragen/nieuw' => 'office-crm-lead-create.php',
   '/office-test/crm/aanvragen/fase' => 'office-crm-lead-board-transition.php',
   '/office-test/projecten' => 'office-projects.php',
+  '/office-test/projecten/projectmanager' => 'office-projectmanager.php',
   '/office-test/gebouwen' => 'office-buildings.php',
   '/office-test/kwaliteit' => 'office-governance.php',
   '/office-test/risicos' => 'office-governance.php',
