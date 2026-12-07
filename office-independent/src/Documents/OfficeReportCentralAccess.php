@@ -54,6 +54,13 @@ final class OfficeReportCentralAccess
                AND p.module='reports'
                AND p.permission=?
                AND a.active=1
+               AND EXISTS (
+                   SELECT 1
+                   FROM office_module_permissions r
+                   WHERE r.operator_id=p.operator_id
+                     AND r.module='reports'
+                     AND r.permission='read'
+               )
              LIMIT 1"
         );
 

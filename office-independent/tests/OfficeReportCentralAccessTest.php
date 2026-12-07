@@ -44,6 +44,11 @@ $db->exec(
          (13,11,'manage');
 
      INSERT INTO office_module_permissions VALUES
+         (7,'reports','read'),
+         (8,'reports','read'),
+         (9,'reports','read'),
+         (10,'reports','read'),
+         (11,'reports','read'),
          (7,'reports','submit'),
          (8,'reports','review'),
          (9,'reports','issue'),
@@ -74,6 +79,15 @@ foreach ($cases as $i=>$case) {
         $acl($actor,$permission,$type,$id)===$expected
     );
 }
+
+$db->exec("DELETE FROM office_module_permissions
+    WHERE operator_id=8 AND module='reports'
+    AND permission='read'");
+
+check(
+    'MISSING_MODULE_READ_DENIED',
+    !$acl('8','report.review','project','12')
+);
 
 $html=OfficeReportApprovalView::render(
     ['status'=>'draft','revision'=>2],

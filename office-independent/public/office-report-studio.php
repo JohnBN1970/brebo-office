@@ -7,7 +7,7 @@ use Brebo\Office\Intake\{WebsiteOfficeCrmCookieSessionProvider,WebsiteOfficeCrmS
 use Brebo\Office\Project\OfficeNativeProjectAccess;
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
-header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
 if (getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED') !== 'enabled' || getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED') !== 'enabled'
     || getenv('OFFICE_BASE_PATH') !== '/office-test' || ($_SERVER['HTTPS'] ?? '') !== 'on'
     || ($_SERVER['HTTP_HOST'] ?? '') !== 'office-test.brebobv.nl') {http_response_code(404);exit;}
@@ -41,11 +41,76 @@ try {
     if (!$auth($actor,$type,(string)$id,'read')) {
         http_response_code(403);exit;
     }
-    if ($method==='POST' && !$canEdit) {
+    $approvalPost=$method==='POST'
+        && array_key_exists('approval_action',$_POST);
+
+    if ($method==='POST' && !$canEdit && !$approvalPost) {
         http_response_code(403);exit;
     }
     $gate=new OfficeReportContextGate(Closure::fromCallable($auth));
     $service=new OfficeReportDraftService($gate,new OfficePdoReportDraftStore($db));
+    $approvalEnabled=$type==='project'
+        && getenv('OFFICE_TEST_REPORT_APPROVAL_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_REPORT_APPROVAL_SCHEMA_VERIFIED')==='enabled';
+
+    $approvalHtml='';
+
+    if ($approvalEnabled) {
+        foreach ([
+            'OfficeReportCentralAccess',
+            'OfficeReportApprovalAuthorization',
+            'OfficeReportApproval',
+            'OfficeReportApprovalStore',
+            'OfficeReportApprovalService',
+            'OfficeReportApprovalStatus',
+            'OfficeReportApprovalView',
+            'OfficeReportApprovalHandler'
+        ] as $class) {
+            require_once $src.'Documents/'.$class.'.php';
+        }
+
+        $centralAccess=new \Brebo\Office\Documents\OfficeReportCentralAccess($db);
+
+        $approvalAuth=new \Brebo\Office\Documents\OfficeReportApprovalAuthorization(
+            $gate,\Closure::fromCallable($centralAccess)
+        );
+    }
+
+    if ($approvalPost) {
+        if (!$approvalEnabled || $report==='') {
+            http_response_code(404);exit;
+        }
+
+        $approvalService=new \Brebo\Office\Documents\OfficeReportApprovalService(
+            $db,$approvalAuth
+        );
+
+        $approvalHandler=new \Brebo\Office\Documents\OfficeReportApprovalHandler(
+            $approvalService
+        );
+
+        $cookie=$_COOKIE['office_report_csrf']??'';
+
+        [$code,$result]=$approvalHandler->handle(
+            $actor,$type,(string)$id,$report,$_POST,
+            is_string($cookie)?$cookie:''
+        );
+
+        if ($code===200) {
+            header(
+                'Location: /office-test/rapportagestudio?context='
+                .$type.'&id='.$id.'&report='.rawurlencode($report),
+                true,303
+            );
+            exit;
+        }
+
+        http_response_code($code);
+        header('Content-Type: application/json');
+        echo json_encode($result,JSON_THROW_ON_ERROR);
+        exit;
+    }
+
     if ($report==='') {
         require_once $src.'Documents/OfficeReportTemplates.php';
         require_once $src.'Documents/OfficeReportFactory.php';
@@ -368,12 +433,74 @@ try {
             .'</html>';
         exit;
     }
+    if ($approvalEnabled && $saved) {
+        $approvalStatus=new \Brebo\Office\Documents\OfficeReportApprovalStatus(
+            $db,$gate
+        );
+
+        $approval=$approvalStatus->read(
+            $actor,$type,(string)$id,$report,
+            (int)$saved['revision']
+        );
+
+        $permissions=[];
+
+        foreach (['submit','review','issue'] as $action) {
+            try {
+                $approvalAuth->requireAccess(
+                    $actor,$type,(string)$id,$action
+                );
+
+                $permissions[$action]=true;
+
+            } catch (\RuntimeException $error) {
+                $permissions[$action]=false;
+            }
+        }
+
+        if ($approval['status']==='submitted') {
+            $authors=$db->prepare(
+                'SELECT DISTINCT actor_id
+                 FROM office_report_draft_revisions
+                 WHERE context_type=? AND context_id=?
+                   AND report_id=? AND revision<=?'
+            );
+
+            $authors->execute([
+                $type,(string)$id,$report,
+                (int)$saved['revision']
+            ]);
+
+            foreach ($authors->fetchAll(PDO::FETCH_COLUMN) as $author) {
+                try {
+                    \Brebo\Office\Documents\OfficeReportApprovalAuthorization::
+                        requireIndependentReviewer(
+                            $actor,(string)$author,
+                            (string)$approval['submitted_by']
+                        );
+                } catch (\RuntimeException $error) {
+                    $permissions['review']=false;
+                }
+            }
+        }
+
+        $approvalHtml=\Brebo\Office\Documents\OfficeReportApprovalView::render(
+            $approval,$permissions,$url,$csrf
+        );
+
+        if (!in_array(
+            $approval['status'],['draft','rejected'],true
+        )) {
+            $canEdit=false;
+        }
+    }
+
     $e=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     if (!$canEdit) {
         require_once $src.'Documents/OfficeReportReadOnlyView.php';
         header('Content-Type: text/html; charset=UTF-8');
         echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio</title>'
-            .OfficeReportReadOnlyView::render($draft,(int)($saved['revision']??0))
+            .$approvalHtml.OfficeReportReadOnlyView::render($draft,(int)($saved['revision']??0))
             .'</html>';
         exit;
     }
@@ -391,7 +518,7 @@ try {
     $view=OfficeReportStudioView::render($draft,'/office-test/rapportagestudio/editor.js');
     $view=str_replace('data-report-studio aria-label=', 'data-report-studio data-save-url="'.$e($url).'" data-csrf="'.$e($csrf).'" data-revision="'.$e($saved['revision']??0).'" aria-label=', $view);
     header('Content-Type: text/html; charset=UTF-8');
-    echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio</title>'.$toolbar.$view.'<script defer src="/office-test/rapportagestudio/autosave.js"></script></html>';
+    echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio</title>'.$toolbar.$approvalHtml.$view.'<script defer src="/office-test/rapportagestudio/autosave.js"></script></html>';
 } catch (Throwable $error) {
     error_log('Office report studio: '.get_class($error));
     http_response_code(503);exit('Rapportagestudio tijdelijk niet beschikbaar.');
