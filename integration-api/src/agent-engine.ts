@@ -2,7 +2,7 @@
 import type { KnowledgeEngine, KnowledgeRevision } from "./agent-knowledge";
 export interface AgentContext {
   readonly actorId: string;
-  readonly scope: { readonly kind: "deal" | "project"; readonly id: string };
+  readonly scope: { readonly kind: "deal" | "project" | "calculation_draft"; readonly id: string };
 }
 export interface AgentTool {
   readonly id: string;
