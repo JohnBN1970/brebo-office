@@ -8,9 +8,18 @@ export interface AgentTool {
   readonly id: string;
   readonly description: string;
 }
+export interface CalculationProposal {
+  readonly line_id: string;
+  readonly field: "quantity" | "labor_norm" | "unit_price";
+  readonly proposed_value: string;
+  readonly reason: string;
+  readonly source: string;
+}
+
 export interface AgentProposal {
   readonly text: string;
   readonly suggestedTools: readonly string[];
+  readonly calculationProposals?: readonly CalculationProposal[];
 }
 export interface AgentProvider {
   propose(input: { task: string; tools: readonly AgentTool[]; knowledge?: readonly KnowledgeRevision[] }): Promise<AgentProposal>;
