@@ -37,7 +37,7 @@ $router=tempnam(sys_get_temp_dir(),'engineering-router-');
 file_put_contents($router, "<?php \$_SERVER['HTTPS']='on'; require ".var_export(realpath(__DIR__.'/../public/office-project.php'),true).";");
 $port=random_int(20000,45000);
 $env=array_merge(getenv(),[
-    'OFFICE_BASE_PATH'=>'/office-test','OFFICE_PUBLIC_HOST'=>'localhost:'.$port,
+    'OFFICE_BASE_PATH'=>'/office-test','OFFICE_PUBLIC_HOST'=>'127.0.0.1:'.$port,
     'OFFICE_NATIVE_PROJECTS_ENABLED'=>'enabled','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_TEST_ENGINEERING_ENABLED'=>'enabled',
     'OFFICE_INTAKE_PDO_DSN'=>$dsn,
