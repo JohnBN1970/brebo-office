@@ -156,7 +156,7 @@ jobs:
         run: |
           npm ci
           npm run typecheck
-          npm test -- agent-knowledge agent-engine
+          npm test -- --config vitest.agent.config.ts
       - name: Verify Finance editor and debtor interactions
         run: |
           set -euo pipefail
