@@ -1,3 +1,4 @@
+import { calculationProposalsSchema } from "./agent-calculation-proposals";
 /** Proposal-only orchestration. No tool execution or business mutations. */
 import type { KnowledgeEngine, KnowledgeRevision } from "./agent-knowledge";
 export interface AgentContext {
@@ -61,7 +62,17 @@ export class AgentEngine {
         proposal.suggestedTools.some(id => !allowed.has(id))) {
       throw new Error("Invalid agent proposal.");
     }
+    const structured = calculationProposalsSchema.safeParse(
+      proposal.calculationProposals ?? []
+    );
+    if (!structured.success ||
+        (context.scope.kind !== "calculation_draft" &&
+         structured.data.length > 0)) {
+      throw new Error("Invalid structured calculation proposal.");
+    }
     return { text: proposal.text, suggestedTools: [...new Set(proposal.suggestedTools)],
+      ...(context.scope.kind === "calculation_draft"
+        ? { calculationProposals: structured.data } : {}),
       ...(knowledge.length ? { knowledgeSources: knowledge.map(({id, revision, source}) => ({id, revision, source})) } : {}),
       humanReviewRequired: true as const };
   }
