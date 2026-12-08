@@ -151,6 +151,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify AI engine TypeScript and knowledge regressions
+        working-directory: integration-api
+        run: |
+          npm ci
+          npm run typecheck
+          npm test -- agent-knowledge agent-engine
       - name: Verify Finance editor and debtor interactions
         run: |
           set -euo pipefail
