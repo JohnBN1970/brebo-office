@@ -164,6 +164,44 @@ function init(root) {
 
   return preview;
  }
+ function renderAi(tools){
+  if(root.dataset.aiEnabled!=='1')return;
+  const panel=node('section');panel.className='report-ai-panel';
+  panel.append(node('h2','AI-assistent'));
+  const action=node('select');action.setAttribute('aria-label','AI-opdracht');
+  for(const [value,label] of Object.entries({write:'Concepttekst schrijven',improve:'Tekst verbeteren',review:'Hoofdstuk controleren',summary:'Samenvatting maken',advice:'Conceptadvies'})){
+   const option=node('option',label);option.value=value;action.append(option);
+  }
+  const instruction=node('textarea');instruction.placeholder='Aanvullende instructie';instruction.maxLength=2000;
+  const status=node('p');status.setAttribute('role','status');
+  const output=node('textarea');output.hidden=true;output.setAttribute('aria-label','Bewerkbaar AI-voorstel');
+  const sources=node('div');
+  let snapshot=null,chapterId=null;
+  const accept=button('Voorstel invoegen',()=>{
+   const chapter=chapters.find(c=>c.id===chapterId);
+   if(!chapter||JSON.stringify(draft)!==snapshot){status.textContent='Rapport gewijzigd. Vraag een nieuw voorstel aan.';return;}
+   if(!output.value.trim())return;
+   chapter.blocks.push({id:id(),type:'text',data:{text:output.value}});
+   changed();render();
+  });accept.hidden=true;
+  const request=button('Vraag AI',async()=>{
+   request.disabled=true;accept.hidden=true;output.hidden=true;sources.replaceChildren();
+   snapshot=JSON.stringify(draft);chapterId=selected;
+   status.textContent='AI-voorstel wordt voorbereid…';
+   try{
+    const url=new URL(root.dataset.saveUrl,window.location.href);url.searchParams.set('view','ai-proposal');
+    const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf},body:JSON.stringify({chapterId,action:action.value,instruction:instruction.value,revision:Number(root.dataset.revision)})});
+    if(!response.ok)throw new Error('AI niet beschikbaar of rapport nog niet opgeslagen.');
+    const result=await response.json();
+    if(result.humanReviewRequired!==true||result.chapterId!==chapterId||typeof result.text!=='string')throw new Error('Ongeldig AI-voorstel.');
+    if(JSON.stringify(draft)!==snapshot||selected!==chapterId)throw new Error('Rapport gewijzigd. Vraag een nieuw voorstel aan.');
+    output.value=result.text;output.hidden=false;accept.hidden=false;
+    for(const source of result.knowledgeSources||[])sources.append(node('p',String(source.source||'')+' — revisie '+String(source.revision||'')));
+    status.textContent='Conceptvoorstel — controleer feiten en bronnen.';
+   }catch(error){status.textContent=error.message;}finally{request.disabled=false;}
+  });
+  panel.append(action,instruction,request,status,output,sources,accept);tools.append(panel);
+ }
  function render(){
   const nav=q('[data-report-chapters]'), pages=q('[data-report-pages]'), tools=q('[data-report-tools]');
   nav.replaceChildren();pages.replaceChildren();tools.replaceChildren();
@@ -235,6 +273,7 @@ function init(root) {
    const b=button(label,()=>{const chapter=chapters.find(c=>c.id===selected);if(!chapter)return;addBlock(chapter,type);});
    b.disabled=!selected;b.draggable=!!selected;b.addEventListener('dragstart',e=>{toolDrag=type;e.dataTransfer.setData('text/plain',type);e.dataTransfer.effectAllowed='copy';});b.addEventListener('dragend',()=>{toolDrag=null;});tools.append(b);
   }
+  renderAi(tools);
  }
  q('[data-report-add-chapter]').addEventListener('click',()=>{const title=prompt('Naam hoofdstuk')?.trim();if(!title)return;selected=id();chapters.push({id:selected,title,blocks:[]});changed();render();});
  render();
