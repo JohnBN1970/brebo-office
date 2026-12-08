@@ -443,11 +443,11 @@ try {
             $savedAi=$service->read($actor,$type,(string)$id,$report);
             if (!$savedAi||$savedAi['revision']!==$input['revision']) {http_response_code(409);exit;}
             foreach (['OfficeAiKnowledgeAccess','OfficeAiKnowledgeStore','OfficeAiKnowledgeView','OfficeAiKnowledgeContext','OfficeAiProposalClient','OfficeReportAiAssistant'] as $class) require_once $src.'Documents/'.$class.'.php';
-            $access=new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeAccess($db);
+            $access=new \Brebo\Office\Documents\OfficeAiKnowledgeAccess($db);
             if (!$access($actor,'project',(string)$id,'read')) {http_response_code(403);exit;}
-            $store=new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
-            $client=new \\Brebo\\Office\\Documents\\OfficeAiProposalClient(new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeContext($store));
-            $assistant=new \\Brebo\\Office\\Documents\\OfficeReportAiAssistant(Closure::fromCallable([$client,'propose']));
+            $store=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
+            $client=new \Brebo\Office\Documents\OfficeAiProposalClient(new \Brebo\Office\Documents\OfficeAiKnowledgeContext($store));
+            $assistant=new \Brebo\Office\Documents\OfficeReportAiAssistant(Closure::fromCallable([$client,'propose']));
             $knowledgeIds=[];
             $knowledgeBytes=0;
             foreach ($store->approved($actor,'project',(string)$id,'inspection') as $source) {
