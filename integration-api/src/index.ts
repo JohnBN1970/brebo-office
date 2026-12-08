@@ -208,7 +208,8 @@ async function analyze(request: Request, env: Env, path: string, requestId: stri
 
 const agentRequestSchema = z.object({
   actorId: z.string().regex(/^[1-9][0-9]{0,18}$/),
-  projectId: z.string().regex(/^[1-9][0-9]{0,18}$/),
+  projectId: z.string().regex(/^[1-9][0-9]{0,18}$/).optional(),
+  calculationDraftId: z.string().regex(/^[1-9][0-9]{0,18}$/).optional(),
   task: z.string().trim().min(1).max(12000),
   knowledge: z.array(z.object({
     id: z.string().regex(/^[a-f0-9]{32}$/), revision: z.number().int().positive(),
@@ -216,7 +217,7 @@ const agentRequestSchema = z.object({
     source: z.string().min(1).max(1000), status: z.literal("approved"),
     approvedBy: z.string().min(1).max(191), approvedAt: z.string().refine(v => Number.isFinite(Date.parse(v))),
   }).strict()).max(20),
-}).strict();
+}).strict().refine(v => Boolean(v.projectId) !== Boolean(v.calculationDraftId) && (!v.calculationDraftId || v.knowledge.length === 0));
 
 async function agentProposal(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
   if ((env as Env & { OFFICE_AGENT_PROPOSALS_ENABLED?: string }).OFFICE_AGENT_PROPOSALS_ENABLED !== "enabled")
@@ -228,6 +229,7 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
   const parsed = agentRequestSchema.safeParse(raw);
   if (!parsed.success) return errorResponse(400, "invalid_request", "Invalid agent request.", requestId);
   const data = parsed.data;
+  if (data.calculationDraftId && (env as Env & { OFFICE_AGENT_CALCULATION_ENABLED?: string }).OFFICE_AGENT_CALCULATION_ENABLED !== "enabled") return errorResponse(404, "not_found", "Endpoint not found.", requestId);
   if (new Set(data.knowledge.map(k => k.id)).size !== data.knowledge.length)
     return errorResponse(400, "invalid_request", "Duplicate knowledge.", requestId);
   const requestHash = await sha256Hex(requestId);
@@ -239,8 +241,8 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
   if (decision === "budget_exhausted") return errorResponse(429,"budget_exhausted","Budget limit reached.",requestId);
   // The signed Office server is the authority for project access and knowledge selection.
   // No browser callers or executable tools are accepted.
-  const context = {actorId:data.actorId,scope:{kind:"project" as const,id:data.projectId}};
-  const matches = (c: typeof context | import("./agent-engine").AgentContext) => c.actorId===context.actorId && c.scope.kind==="project" && c.scope.id===context.scope.id;
+  const context: import("./agent-engine").AgentContext = {actorId:data.actorId,scope:data.calculationDraftId ? {kind:"calculation_draft",id:data.calculationDraftId} : {kind:"project",id:data.projectId!}};
+  const matches = (c: typeof context | import("./agent-engine").AgentContext) => c.actorId===context.actorId && c.scope.kind===context.scope.kind && c.scope.id===context.scope.id;
   const knowledge = new KnowledgeEngine({current:async c=>matches(c)?data.knowledge:[]},{canRead:async c=>matches(c)});
   const engine = new AgentEngine(createAgentProvider(env),{canAccess:async c=>matches(c),canUse:async()=>false},[],knowledge);
   try {
