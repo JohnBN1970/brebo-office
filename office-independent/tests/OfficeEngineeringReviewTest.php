@@ -14,7 +14,13 @@ check(count($memo['questions'])===2,'disciplines');
 check($memo['technical_approval']===false,'no technical approval');
 $memo = OfficeEngineeringReview::submitForReview($memo);
 $hash = hash('sha256','immutable memo');
-$memo = OfficeEngineeringReview::authorizeSending($memo, 7, 'engineer@example.test', $hash);
+try {
+ OfficeEngineeringReview::authorizeSending($memo, 7, 'engineer@example.test', $hash, '7');
+ throw new RuntimeException('self authorization accepted');
+} catch (RuntimeException $e) {
+ check($e->getMessage()==='Vierogencontrole: opsteller mag eigen memo niet autoriseren','self authorization blocked');
+}
+$memo = OfficeEngineeringReview::authorizeSending($memo, 7, 'engineer@example.test', $hash, 'operator-8');
 try {
  OfficeEngineeringReview::recordDelivery($memo, hash('sha256','other'), 'mail:1');
  throw new RuntimeException('wrong hash accepted');
