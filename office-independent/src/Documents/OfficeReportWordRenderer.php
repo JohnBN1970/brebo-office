@@ -24,10 +24,12 @@ final class OfficeReportWordRenderer
         $paragraph=static function(
             string $text,
             int $size=22,
-            bool $bold=false
+            bool $bold=false, bool $italic=false, bool $underline=false
         ) use ($e):string {
             return '<w:p><w:r><w:rPr>'
                 .($bold?'<w:b/>':'')
+                .($italic?'<w:i/>':'')
+                .($underline?'<w:u w:val="single"/>':'')
                 .'<w:sz w:val="'.$size.'"/>'
                 .'</w:rPr><w:t xml:space="preserve">'
                 .$e($text).'</w:t></w:r></w:p>';
@@ -66,7 +68,7 @@ final class OfficeReportWordRenderer
                 switch ($block['type']) {
                     case 'text':
                         foreach (explode("\n",$value('text')) as $line) {
-                            $body.=$paragraph($line);
+                            $body.=$paragraph($line,($data['style']??'')==='heading'?32:22,($data['style']??'')==='heading'||($data['bold']??false)===true,($data['italic']??false)===true,($data['underline']??false)===true);
                         }
                         break;
 
