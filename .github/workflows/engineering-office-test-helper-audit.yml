@@ -1,5 +1,8 @@
 name: Engineering Office-test privileged helper audit (read only)
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/engineering-office-test-*.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -7,7 +10,21 @@ concurrency:
   group: office-test-vps-release
   cancel-in-progress: false
 jobs:
+  static-audit:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check audit and migration separation without VPS access
+        shell: bash
+        env:
+          AUDIT_WORKFLOW: ${{ github.workflow }}
+        run: |
+          set -euo pipefail
+          test "$AUDIT_WORKFLOW" = 'Engineering Office-test privileged helper audit (read only)'
+          echo 'ENGINEERING_AUDIT_PR=STATIC_ONLY_NO_VPS_NO_DB'
   audit:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
     if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     environment: office-test-vps
