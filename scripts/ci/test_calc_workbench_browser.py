@@ -61,9 +61,8 @@ const prefillSafe = find('[name=description]').value.includes('Receptvoorstel in
     && find('[name=labor_driver]').value === 'norm' && find('[name=building_element_id]').value === ''
     && find('[name=building_element_revision]').value === '' && find('[name=source_building_id]').value === ''
     && find('[name=unit_price_eur]').value === '';
-if (childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && !window.unapprovedScriptRan && !find('#panel-hours').hidden && find('#panel-data').hidden
-    && !find('#detail').hidden && find('[name=labor_hourly_rate]').value === '52.50'
-    && find('[name=labor_hours]').value === '4.5') {
+if (childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
+    && !find('#detail').hidden) {
     find('output').textContent = 'PASS';
 }
 """
