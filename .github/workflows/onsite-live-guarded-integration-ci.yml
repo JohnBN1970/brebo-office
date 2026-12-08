@@ -4,6 +4,8 @@ on:
     paths:
       - 'office-independent/deployment/hostinger/integrate-onsite-approval-live-guarded.py'
       - '.github/workflows/onsite-approved-hours-guarded-deploy.yml'
+      - 'office-independent/src/Project/OfficeNativeProjectAccess.php'
+      - 'office-independent/src/Inzet/OfficeInzetHoursOverview.php'
       - 'office-independent/src/Inzet/OfficeOnSite*.php'
       - 'office-independent/tests/OfficeOnSite*.php'
       - 'office-independent/tests/OfficePersonnelAccountLinkTest.php'
@@ -29,6 +31,7 @@ jobs:
       - name: OnSite regression tests
         run: |
           set -euo pipefail
+          php office-independent/tests/OfficeOnSiteWeekBoundaryTest.php
           php office-independent/tests/OfficePersonnelAccountLinkTest.php
           php -l office-independent/src/Inzet/OfficePersonnelAccountLink.php
           php -l office-independent/public/office-personnel.php

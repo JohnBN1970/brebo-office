@@ -91,6 +91,12 @@ jobs:
         run: |
           php office-independent/tests/office-calc-deal-revision-guard.php
           php office-independent/tests/OfficeCalcDraftCollaborationTest.php
+      - name: Verify building recipe proposal contracts
+        run: |
+          php office-independent/tests/OfficeBuildingServiceRouterTest.php
+          php office-independent/tests/OfficeBuildingRecipeProposalTest.php
+          php office-independent/tests/OfficeDealBuildingRecipeContextTest.php
+          php office-independent/tests/OfficeDealBuildingRealElementsTest.php
       - name: Validate calculation arithmetic contracts
         run: |
           set -euo pipefail

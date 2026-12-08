@@ -1,0 +1,103 @@
+name: Engineering Office-test privileged helper audit (read only)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/engineering-office-test-*.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: office-test-vps-release
+  cancel-in-progress: false
+jobs:
+  static-audit:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify read-only audit workflow contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=.github/workflows/engineering-office-test-helper-audit.yml
+          grep -Fq 'workflow_dispatch:' "$file"
+          ! grep -Eq '^[[:space:]]{0,2}(push|schedule):' "$file"
+          grep -Fq "github.ref == 'refs/heads/develop'" "$file"
+          grep -Fq 'environment: office-test-vps' "$file"
+          ! grep -Eq 'sudo[[:space:]]+-n[[:space:]]+(/usr/local/sbin/brebo-engineering-test-(apply|backup-verify|plan)|php|mysql|bash|sh)' "$file"
+          echo 'ENGINEERING_AUDIT=STATIC_READ_ONLY_CONTRACT_PASS'
+  audit:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    environment: office-test-vps
+    timeout-minutes: 8
+    steps:
+      - name: Inspect helper presence, ownership and sudo policy without running helpers
+        shell: bash
+        env:
+          HOST: ${{ secrets.VPS_OFFICE_TEST_HOST }}
+          PORT: ${{ secrets.VPS_OFFICE_TEST_PORT }}
+          USER: ${{ secrets.VPS_OFFICE_TEST_USER }}
+          KEY: ${{ secrets.VPS_OFFICE_TEST_SSH_KEY }}
+          HOST_KEY: ${{ secrets.VPS_OFFICE_TEST_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          for key in HOST PORT USER KEY HOST_KEY; do test -n "${!key}"; done
+          test "$USER" = brebo-deploy
+          [[ "$PORT" =~ ^[0-9]+$ ]]
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/engineering_audit_key
+          chmod 600 ~/.ssh/engineering_audit_key
+          trap 'rm -f ~/.ssh/engineering_audit_key' EXIT
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/engineering_audit_key -p "$PORT" "$USER@$HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          test "$(id -un)" = brebo-deploy
+          release=$(readlink -f /srv/brebo/office-test/current)
+          [[ "$release" =~ ^/srv/brebo/office-test/releases/[a-f0-9]{40}$ ]]
+          test "$(cat "$release/.office-source-sha")" = "${release##*/}"
+          test -f "$release/deployment/vps/engineering-migrate.php"
+          echo "ENGINEERING_RELEASE=VERIFIED"
+          failed=0
+          for directory in /usr /usr/local /usr/local/sbin; do
+            if test -L "$directory" || test "$(stat -c '%u' "$directory")" != 0; then
+              echo "ENGINEERING_HELPER_PARENT=UNSAFE_OWNER_OR_SYMLINK"
+              failed=1
+              continue
+            fi
+            directory_mode=$(stat -c '%a' "$directory")
+            if (( (8#$directory_mode & 8#022) != 0 )); then
+              echo "ENGINEERING_HELPER_PARENT=GROUP_OR_WORLD_WRITABLE"
+              failed=1
+            fi
+          done
+          for name in backup-verify plan apply; do
+            path="/usr/local/sbin/brebo-engineering-test-$name"
+            if test ! -f "$path" || test -L "$path"; then
+              echo "ENGINEERING_HELPER_$name=MISSING_OR_SYMLINK"
+              failed=1
+              continue
+            fi
+            owner=$(stat -c '%u' "$path")
+            mode=$(stat -c '%a' "$path")
+            if test "$owner" != 0 || (( (8#$mode & 8#022) != 0 )); then
+              echo "ENGINEERING_HELPER_$name=UNSAFE_OWNER_OR_WRITABLE"
+              failed=1
+              continue
+            fi
+            if sudo -n -l "$path" >/dev/null 2>&1; then
+              echo "ENGINEERING_HELPER_$name=PRESENT_ROOT_OWNED_SUDO_ALLOWED mode=$mode"
+            else
+              echo "ENGINEERING_HELPER_$name=SUDO_NOT_ALLOWED"
+              failed=1
+            fi
+          done
+          # Do not print sudo -l output: it may expose unrelated host policy.
+          if test "$failed" != 0; then
+            echo "ENGINEERING_HELPER_AUDIT=BLOCKED"
+            exit 1
+          fi
+          echo "ENGINEERING_HELPER_AUDIT=PASS"
+          REMOTE
