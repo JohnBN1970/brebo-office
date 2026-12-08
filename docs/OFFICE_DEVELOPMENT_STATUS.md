@@ -37,3 +37,7 @@
 | Restpunten | Concrete blokkade en eerstvolgende actie |
 
 **Belangrijk:** dit document werkt zichzelf niet bij. Iedere chat moet live GitHub opnieuw controleren.
+
+## Projectmanager V27 — 7 december 2026
+
+[PR #2270](https://github.com/JohnBN1970/brebo-office/pull/2270) bevat de Projectmanager-kandidaat op `feature/office-projectmanager-integration`. De centrale bronpoort test de additieve migratie in de tijdelijke MySQL-omgeving en voert opslag-, HTTP- en Chromium-proeven uit. De gebruiksacceptatie op Office-test en de operationele aansluiting van de geplande verzendtaak volgen bij de gezamenlijke eindcontrole. Zie de [vrijgaveprocedure voor Projectmanager](OFFICE_TEST_DEVELOPMENT_PIPELINE.md#projectmanager-v27).

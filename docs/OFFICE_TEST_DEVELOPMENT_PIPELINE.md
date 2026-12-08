@@ -32,3 +32,13 @@ De voormalige productie-pushtrigger op `develop` is verwijderd. De productiework
 - De productieworkflow wordt niet tijdens een ontwikkelopdracht aangezet. Met zelfreviewpreventie moet de uiteindelijke releasegoedkeurder verschillen van de identiteit die de release start.
 - Runtime-only afhankelijkheden zijn nog niet allemaal als bron in GitHub aanwezig. De centrale installer bewaart ze; verwijderingen en conflicten vragen een expliciete technische reconciliatie door de uitvoerder.
 - De huidige migratie- en acceptatieroute bevat het startdossier als eerste scenario. Voeg nieuwe modulemigraties en functionele scenario's aan deze centrale route toe, niet via losse deployments.
+
+## Projectmanager V27
+
+De centrale installer registreert `projectmanager-v1` uit `office-independent/schema/20261206_projectmanager.sql`. Deze additieve migratie maakt opslag, revisiehistorie en documentkoppelingen aan. De centrale bronpoort oefent het schema op een tijdelijke MySQL-container. De HTTP- en browserfixtures gebruiken uitsluitend verzonnen projecten, accounts, CRM-contacten en afbeeldingen.
+
+Vrijgave op Office-test begint bij een gecontroleerde kandidaat. Controleer de geregistreerde checksum en maak een herstelpunt van database en Office Documenten. Zet daarna `OFFICE_TEST_PROJECTMANAGER_ENABLED=enabled` alleen voor de gecontroleerde Office-test-kandidaat. Open vanuit een fictief project de Projectmanager en controleer de projectgrens, lees- en schrijfrechten en Finance-rechten met afzonderlijke accounts. Controleer vervolgens een realistisch bestand per importformaat, een foto vanaf mobiel met hercontrole en een PDF uit het rapport. Kijk in Finance na of de BREBO-dienstverlening en de gegevens van de aannemer in de juiste dossiers staan. Voer een terugzetproef uit met een dossier, bijlagen en revisiehistorie.
+
+De opdrachtgeversrapportage bewaart cyclus, lokale verzendtijd, ontvangers en het verzoek tot verzending centraal. De CLI-taak `deployment/hostinger/office-projectmanager-report.php` gebruikt de bestaande Office-mailservice en het verzendregister. Toets configuratie, mailboxrechten en periodieke uitvoering bij de latere eindcontrole. De taak geeft op Office-test altijd `PROJECTMANAGER_REPORT_DISPATCH=DISABLED` terug. De uitgaande taak maakt een tekstsamenvatting. Intern kan de managementrapportage als PDF worden opgeslagen.
+
+Leg het exacte SHA, de centrale bronpoort en de resultaten van de gezamenlijke acceptatie vast. De eerdere release en configuratie blijven het terugvalpunt. De additieve tabellen en reeds bewaarde Projectmanager-dossiers blijven beschikbaar na terugval.

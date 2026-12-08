@@ -14,6 +14,19 @@ jobs:
   validate:
     name: Office-test source gate
     runs-on: ubuntu-latest
+    services:
+      projectmanager-db:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture-root-only
+          MYSQL_DATABASE: brebo_projectmanager_ci
+          MYSQL_USER: projectmanager_ci
+          MYSQL_PASSWORD: projectmanager_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s --health-timeout=5s --health-retries=8
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -94,6 +107,19 @@ jobs:
           php office-independent/tests/OfficeCalcDraftMaterialSourceTest.php
       - name: Validate project WBS and RBS projections
         run: php office-independent/tests/OfficeProjectBreakdownTest.php
+      - name: Verify Projectmanager storage and authorization
+        env:
+          PROJECTMANAGER_TEST_DSN: mysql:host=127.0.0.1;dbname=brebo_projectmanager_ci;charset=utf8mb4
+          PROJECTMANAGER_TEST_USER: projectmanager_ci
+          PROJECTMANAGER_TEST_PASSWORD: projectmanager_ci
+        run: |
+          set -euo pipefail
+          php office-independent/tests/projectmanager-storage-contract.php
+          python3 scripts/ci/test_projectmanager_http.py
+          php -l office-independent/deployment/hostinger/office-projectmanager-report.php
+          OFFICE_BASE_PATH=/office-test OFFICE_PROJECTMANAGER_REPORT_DISPATCH_ENABLED=enabled OFFICE_MAIL_OUTBOUND_ENABLED=enabled OFFICE_MAIL_TRANSPORT_ENABLED=enabled php office-independent/deployment/hostinger/office-projectmanager-report.php --send | grep -Fx PROJECTMANAGER_REPORT_DISPATCH=DISABLED
+          node --check office-independent/src/Project/Projectmanager/office-context.js
+          python3 -c 'from pathlib import Path; print(Path("office-independent/src/Project/Projectmanager/integrated-v27.html").read_text().split("<script>", 1)[1].split("</script>", 1)[0])' | node --check
       - name: Validate native project detail repository
         run: php office-independent/tests/OfficeNativeProjectRepositoryTest.php
       - name: Validate native work budget and costs
