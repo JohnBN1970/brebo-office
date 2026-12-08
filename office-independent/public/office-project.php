@@ -93,17 +93,17 @@ try {
       try {
         require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
         require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringAnswerApprovalController.php';
-        \\Brebo\\Office\\Engineering\\OfficeEngineeringAnswerApprovalController::approve(
-          $db, new \\Brebo\\Office\\Project\\OfficeNativeProjectAccess($db),
+        \Brebo\Office\Engineering\OfficeEngineeringAnswerApprovalController::approve(
+          $db, new \Brebo\Office\Project\OfficeNativeProjectAccess($db),
           (int) $operator->operatorId, $projectId, $memoId, $questionId, $buildingId
         );
-      } catch (\\RuntimeException $error) {
+      } catch (\RuntimeException $error) {
         http_response_code(403); exit('Technische antwoordgoedkeuring geweigerd.');
-      } catch (\\Throwable $error) {
+      } catch (\Throwable $error) {
         error_log('office_engineering_answer_approval_failed: '.$error::class);
         http_response_code(503); exit('Technisch antwoord kon niet worden goedgekeurd.');
       }
-      header('Location: '.\\Brebo\\Office\\Intake\\OfficeMount::basePath()
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
         .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_approved=1', true, 303);
       exit;
     }
