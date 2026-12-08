@@ -1,0 +1,48 @@
+name: Engineering Office-test GitHub-only provisioning preflight
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: office-test-vps-release
+  cancel-in-progress: false
+jobs:
+  verify-provisioning-capability:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    environment: office-test-vps
+    timeout-minutes: 8
+    steps:
+      - name: Check root provisioning prerequisite without executing helpers
+        shell: bash
+        env:
+          HOST: ${{ secrets.VPS_OFFICE_TEST_HOST }}
+          PORT: ${{ secrets.VPS_OFFICE_TEST_PORT }}
+          USER: ${{ secrets.VPS_OFFICE_TEST_USER }}
+          KEY: ${{ secrets.VPS_OFFICE_TEST_SSH_KEY }}
+          HOST_KEY: ${{ secrets.VPS_OFFICE_TEST_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          for key in HOST PORT USER KEY HOST_KEY; do
+            test -n "${!key}" || { echo "::error::Missing $key"; exit 1; }
+          done
+          test "$USER" = brebo-deploy
+          [[ "$PORT" =~ ^[0-9]+$ ]]
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/engineering_provision_key
+          chmod 600 ~/.ssh/engineering_provision_key
+          trap 'rm -f ~/.ssh/engineering_provision_key' EXIT
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/engineering_provision_key -p "$PORT" "$USER@$HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          test "$(id -un)" = brebo-deploy
+          # Never execute sudo or migration commands here.
+          if sudo -n -l /usr/local/sbin/brebo-engineering-test-provision >/dev/null 2>&1; then
+            echo "ENGINEERING_PROVISIONING=EXPLICIT_SUDO_ENTRY_PRESENT"
+          else
+            echo "::error::ENGINEERING_PROVISIONING=BLOCKED_ROOT_BOOTSTRAP_REQUIRED"
+            echo "GitHub cannot create its own root permissions. An administrator must first install a narrowly scoped, root-owned provisioning entrypoint and sudoers allowlist."
+            exit 1
+          fi
+          REMOTE
