@@ -1,0 +1,60 @@
+name: Engineering Office-test guarded migration
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type MIGRATE-ENGINEERING-OFFICE-TEST to permit the test-only migration'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: office-test-vps-release
+  cancel-in-progress: false
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/develop' && inputs.confirmation == 'MIGRATE-ENGINEERING-OFFICE-TEST'
+    runs-on: ubuntu-latest
+    environment: office-test-vps-engineering-migration
+    timeout-minutes: 15
+    steps:
+      - name: Verify release, tested backup and migrate isolated Office-test schema
+        shell: bash
+        env:
+          HOST: ${{ secrets.VPS_OFFICE_TEST_HOST }}
+          PORT: ${{ secrets.VPS_OFFICE_TEST_PORT }}
+          USER: ${{ secrets.VPS_OFFICE_TEST_USER }}
+          KEY: ${{ secrets.VPS_OFFICE_TEST_SSH_KEY }}
+          HOST_KEY: ${{ secrets.VPS_OFFICE_TEST_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          for key in HOST PORT USER KEY HOST_KEY; do
+            test -n "${!key}" || { echo "::error::Missing $key"; exit 1; }
+          done
+          test "$USER" = brebo-deploy
+          [[ "$PORT" =~ ^[0-9]+$ ]]
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/engineering_key
+          chmod 600 ~/.ssh/engineering_key
+          trap 'rm -f ~/.ssh/engineering_key' EXIT
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/engineering_key -p "$PORT" "$USER@$HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          release=$(readlink -f /srv/brebo/office-test/current)
+          [[ "$release" =~ ^/srv/brebo/office-test/releases/[a-f0-9]{40}$ ]]
+          test "$(cat "$release/.office-source-sha")" = "${release##*/}"
+          test -f "$release/deployment/vps/engineering-migrate.php"
+          echo "ENGINEERING_RELEASE=VERIFIED"
+          # Fail closed: an administrator must provision exact root-owned, no-argument
+          # helpers and sudoers rules for the isolated test database. Never grant
+          # arbitrary sudo/php/mysql access to the deployment account.
+          sudo -n /usr/local/sbin/brebo-engineering-test-backup-verify
+          echo "ENGINEERING_BACKUP=VERIFIED"
+          sudo -n /usr/local/sbin/brebo-engineering-test-plan
+          echo "ENGINEERING_PLAN=PASS"
+          sudo -n /usr/local/sbin/brebo-engineering-test-apply
+          echo "ENGINEERING_APPLY=EXECUTED"
+          sudo -n /usr/local/sbin/brebo-engineering-test-plan
+          echo "ENGINEERING_POSTCHECK=PASS"
+          REMOTE
