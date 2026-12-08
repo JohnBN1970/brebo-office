@@ -24,3 +24,30 @@ if (count($week['intervals'])!==2 || array_sum(array_column($week['intervals'],'
 $denied=$reader->forManagerWeek('reader','7','2026-11-15 23:00:00');
 if ($denied['intervals']!==[]) throw new RuntimeException('Read-only member accessed manager presence');
 echo "ONSITE_ISO_UTC_WEEK_BOUNDARY=PASS\n";
+
+require_once __DIR__.'/../src/Project/OfficeNativeProjectAccess.php';
+require_once __DIR__.'/../src/Inzet/OfficeInzetHoursOverview.php';
+$db->exec('CREATE TABLE office_projects (id INTEGER PRIMARY KEY)');
+$db->exec('INSERT INTO office_projects VALUES (7)');
+$db->exec("ATTACH DATABASE ':memory:' AS information_schema");
+$db->exec('CREATE TABLE information_schema.tables (table_schema TEXT, table_name TEXT)');
+$db->exec("INSERT INTO information_schema.tables VALUES ('office','office_onsite_event_inbox')");
+$db->sqliteCreateFunction('DATABASE', static fn(): string => 'office');
+$overview = new \Brebo\Office\Inzet\OfficeInzetHoursOverview($db);
+foreach (['reader', 'leader'] as $account) {
+    $result = $overview->forProject($account, 7);
+    if (!$result['available'] || count($result['sessions']) !== 3) {
+        throw new RuntimeException('Authorized Office account lost registered OnSite sessions');
+    }
+}
+$db->exec("INSERT INTO office_operator_accounts VALUES ('01',1),('1',1)");
+$db->exec("INSERT INTO office_project_memberships VALUES ('01',7,'read')");
+if (count($overview->forProject('01', 7)['sessions']) !== 3) {
+    throw new RuntimeException('Leading zero lost from Office identity');
+}
+try {
+    $overview->forProject('1', 7);
+    throw new RuntimeException('OnSite evidence leaked to a different account');
+} catch (DomainException $expected) {
+}
+echo "ONSITE_INZET_OPERATOR_IDENTITY=PASS\n";
