@@ -475,7 +475,7 @@ if ($tab==='gebouwen' && $buildingReady) {
 // AND explicitly granted to the signed-in operator. No implicit grant.
 if ($tab==='engineering') {
     echo '<h2>Engineeringcontrole per gebouw</h2>';
-    if (!\Brebo\Office\Intake\\OfficeMount::isTest()
+    if (!\Brebo\Office\Intake\OfficeMount::isTest()
         || getenv('OFFICE_TEST_ENGINEERING_ENABLED')!=='enabled'
         || getenv('OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED')!=='enabled'
         || getenv('OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED')!=='enabled') {
@@ -500,7 +500,7 @@ if ($tab==='engineering') {
             if ($allowedBuildings===[]) echo '<p>Geen toegankelijke gekoppelde gebouwen.</p>';
             foreach ($allowedBuildings as $building) {
                 echo '<h3>'.$h($building['building_name']).'</h3>';
-                echo \Brebo\Office\Engineering\\OfficeEngineeringDealPanel::forAuthorizedDealBuilding(
+                echo \Brebo\Office\Engineering\OfficeEngineeringDealPanel::forAuthorizedDealBuilding(
                     $db,$id,(int)$building['id'],true,true
                 );
             }
