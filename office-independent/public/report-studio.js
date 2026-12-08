@@ -164,6 +164,28 @@ function init(root) {
 
   return preview;
  }
+ function renderPhotos(tools){
+  const base=new URL(root.dataset.saveUrl||window.location.href,window.location.href);
+  if(base.searchParams.get('context')!=='project')return;
+  const panel=node('section');panel.className='report-photo-library';
+  panel.append(node('h2','Projectfoto’s'));
+  const status=node('p');status.setAttribute('role','status');
+  const grid=node('div');grid.className='report-photo-grid';
+  const search=node('input');search.placeholder='Zoek foto';search.setAttribute('aria-label','Zoek projectfoto');
+  let photos=[];
+  const insert=(photo,type)=>{const chapter=chapters.find(c=>c.id===selected);if(!chapter)return;chapter.blocks.push({id:id(),type,data:{document_id:String(photo.id)}});changed();render();};
+  const show=()=>{grid.replaceChildren();for(const photo of photos.filter(p=>String(p.original_filename).toLowerCase().includes(search.value.toLowerCase()))){
+   const tile=node('div');tile.className='report-photo-tile';
+   const image=node('img');image.loading='lazy';image.alt=String(photo.original_filename);
+   const url=new URL(base);url.searchParams.set('view','photo');url.searchParams.set('document',String(photo.id));image.src=url.toString();
+   tile.append(image,node('p',String(photo.original_filename)),button('Toevoegen',()=>insert(photo,'photo')),button('Markeren',()=>insert(photo,'annotation')));grid.append(tile);
+  }};
+  search.addEventListener('input',show);
+  const load=async()=>{status.textContent='Foto’s laden…';try{const url=new URL(base);url.searchParams.set('view','photo-list');const response=await fetch(url,{credentials:'same-origin'});if(!response.ok)throw Error('Fotobibliotheek niet beschikbaar.');const result=await response.json();if(!Array.isArray(result.photos))throw Error('Ongeldige fotolijst.');photos=result.photos;show();status.textContent=photos.length+' foto’s';}catch(error){status.textContent=error.message;}};
+  const upload=node('input');upload.type='file';upload.accept='image/jpeg,image/png';upload.setAttribute('aria-label','Projectfoto uploaden');
+  upload.addEventListener('change',async()=>{if(!upload.files[0])return;upload.disabled=true;try{const body=new FormData();body.append('photo',upload.files[0]);const url=new URL(base);url.searchParams.set('view','photo-upload');const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':root.dataset.csrf},body});if(!response.ok)throw Error('Upload geweigerd of mislukt.');await load();}catch(error){status.textContent=error.message;}finally{upload.disabled=false;upload.value='';}});
+  panel.append(button('Open fotobibliotheek',load),upload,search,status,grid);tools.append(panel);
+ }
  function renderAi(tools){
   if(root.dataset.aiEnabled!=='1')return;
   const panel=node('section');panel.className='report-ai-panel';
@@ -294,6 +316,7 @@ function init(root) {
    const b=button(label,()=>{const chapter=chapters.find(c=>c.id===selected);if(!chapter)return;addBlock(chapter,type);});
    b.disabled=!selected;b.draggable=!!selected;b.addEventListener('dragstart',e=>{toolDrag=type;e.dataTransfer.setData('text/plain',type);e.dataTransfer.effectAllowed='copy';});b.addEventListener('dragend',()=>{toolDrag=null;});tools.append(b);
   }
+  renderPhotos(tools);
   renderAi(tools);
  }
  q('[data-report-add-chapter]').addEventListener('click',()=>{const title=prompt('Naam hoofdstuk')?.trim();if(!title)return;selected=id();chapters.push({id:selected,title,blocks:[]});changed();render();});
