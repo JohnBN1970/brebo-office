@@ -1798,12 +1798,24 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
 #project-werkbank > .office-kickstart-panel{background:var(--office-surface, var(--surface, #172234));color:var(--office-text, var(--text, #eef4fc));border:1px solid var(--office-border, #40516a);border-radius:12px;padding:24px;margin-top:20px}#project-werkbank > .office-kickstart-panel h3,#project-werkbank > .office-kickstart-panel p{color:inherit}#project-werkbank > .office-kickstart-panel [role=status]{border-left:3px solid #7caef2;padding-left:12px;line-height:1.5}</style></head><body><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($homeUrl) . '">Overzicht</a><a class="office-side-item" aria-current="page" href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten') . '">Projecten</a><a class="office-side-item" href="' . $escape($projectUrl . '&tab=arbeid-inzet') . '">Arbeid &amp; Inzet</a></nav></aside><main><p><a href="' . $escape($homeUrl) . '">← Mijn werkplek</a></p><section>' . $dossierNav . '<div id="project-gegevens"><h1>' . $escape((string) ($project['title'] ?? 'Project ' . $projectId)) . '</h1><div class="project-identity"><div><small>Projectnummer</small><strong>' . (int) $project['id'] . '</strong></div><div><small>Code</small><strong>' . $escape((string) ($project['code'] ?? '')) . '</strong></div><div><small>Status</small><strong>' . $escape((string) ($statusLabel ?? 'Onbekend')) . '</strong></div></div></div>' . $inspectionActions . '<div class="project-related-actions"><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten', ['project_id' => (int)$projectId])) . '">Projectdocumenten</a> <a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten/nieuw', ['project_id' => (int)$projectId])) . '">Nieuw document</a></div>' . ($activeTab === 'overzicht' ? $demoNotice . ($isDashboardDemo ? $demoDashboardHtml : $dashboardHtml) : '') . ($activeTab === 'gebouwen' ? '<div id="project-gebouwen">' . $buildingHtml . $housingHtml . $totalsHtml . $formHtml . '</div>' : '') . ($activeTab === 'werkvoorbereiding' ? $workbenchHtml : '') . ($activeTab === 'uitvoering' ? $executionHtml . $breakdownHtml : '') . ($activeTab === 'oplevering' ? $handoverHtml : '') . ($activeTab === 'arbeid-inzet' ? $arbeidInzetHtml : '') . ($activeTab === 'werkbegroting' ? $workBudgetTabHtml . $financialSectionHtml : '') . ($activeTab === 'wbs-rbs' ? $breakdownHtml : '')
   . ($activeTab === 'overzicht' && \Brebo\Office\Intake\OfficeMount::isTest()
       && getenv('OFFICE_TEST_ENGINEERING_ENABLED') === 'enabled'
-      ? (static function () use ($db, $projectId): string {
+      ? (static function () use ($db, $projectId, $canManage): string {
           try {
             require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringProjectPanel.php';
-            return \Brebo\Office\Engineering\OfficeEngineeringProjectPanel::forAuthorizedProject(
+            $panel = \Brebo\Office\Engineering\OfficeEngineeringProjectPanel::forAuthorizedProject(
               $db, (int) $projectId, true
             );
+            if ($canManage) {
+              $csrf = $_COOKIE['office_project_csrf'] ?? null;
+              if (is_string($csrf) && strlen($csrf) === 64 && ctype_xdigit($csrf)) {
+                require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringReview.php';
+                require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringDraftFormView.php';
+                $panel .= \Brebo\Office\Engineering\OfficeEngineeringDraftFormView::render(
+                  (int) $projectId, $csrf,
+                  \Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=overzicht'
+                );
+              }
+            }
+            return $panel;
           } catch (\Throwable $engineeringError) {
             error_log('office_engineering_panel_unavailable: ' . $engineeringError::class);
             return '<section aria-label="Engineeringcontrole"><h2>Engineeringcontrole</h2>'
