@@ -76,6 +76,14 @@ jobs:
           ENGINEERING_TEST_USER: root
           ENGINEERING_TEST_PASSWORD: engineering-ci-root
         run: php office-independent/tests/OfficeEngineeringMariaDbIntegrationTest.php
+      - name: Reset isolated CI database for independent HTTP fixture
+        env:
+          MYSQL_PWD: engineering-ci-root
+        run: |
+          set -eu
+          mysql -h 127.0.0.1 -u root -e "DROP DATABASE IF EXISTS engineering_ci; CREATE DATABASE engineering_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+          mysql -h 127.0.0.1 -u root engineering_ci < office-independent/sql/20261208_engineering_memos.sql
+          mysql -h 127.0.0.1 -u root engineering_ci < office-independent/sql/20261208_engineering_building_ownership.sql
       - name: Exercise authenticated Office HTTP approval sessions
         env:
           ENGINEERING_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=engineering_ci;charset=utf8mb4
