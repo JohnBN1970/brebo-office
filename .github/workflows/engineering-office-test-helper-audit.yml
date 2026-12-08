@@ -25,7 +25,6 @@ jobs:
           echo 'ENGINEERING_AUDIT_PR=STATIC_ONLY_NO_VPS_NO_DB'
   audit:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
-    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     environment: office-test-vps
     timeout-minutes: 8
