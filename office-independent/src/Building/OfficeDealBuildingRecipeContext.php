@@ -34,6 +34,7 @@ final class OfficeDealBuildingRecipeContext
                     'id' => (string)$element['id'],
                     'code' => (string)$element['element_code'],
                     'revision' => (int)($element['revision'] ?? 0),
+                    'housing_type_id' => $element['housing_type_id'] ?? null,
                     'classification_code' => (string)$element['classification_code'],
                     'type' => self::classifyElement((string)$element['description']),
                     'quantity' => (string)$element['quantity'],
