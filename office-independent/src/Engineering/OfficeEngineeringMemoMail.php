@@ -16,13 +16,13 @@ final class OfficeEngineeringMemoMail
     {
         if (($memo['status'] ?? '') !== 'authorized'
             || ($memo['send_authorized'] ?? false) !== true
-            || empty($memo['recipient']) || empty($memo['reviewer_operator_id'])
+            || empty($memo['recipient']) || empty($memo['reviewer_operator_id'] ?? $memo['reviewer_id'] ?? null)
             || trim($renderedDocument) === ''
             || trim($subject) === '') {
             throw new RuntimeException('Engineeringmemo niet verzendgereed');
         }
         $hash = hash('sha256', $renderedDocument);
-        if (!hash_equals((string) ($memo['document_sha256'] ?? ''), $hash)) {
+        if (!hash_equals((string) ($memo['document_sha256'] ?? $memo['issued_document_hash'] ?? ''), $hash)) {
             throw new RuntimeException('Engineeringmemo is gewijzigd na autorisatie');
         }
         $revision = (int) ($memo['revision'] ?? 0);
