@@ -11,7 +11,7 @@ if (!str_contains($html,'RFI-register') || !str_contains($html,'RFI-0011')
  || !str_contains($html,'&lt;script&gt;')) {
  throw new RuntimeException('Dashboard escaping regression');
 }
-$detailsHtml=OfficeEngineeringDashboardView::render([['id'=>11,'project_id'=>7,'building_id'=>2,'status'=>'draft']], [11=>[['discipline'=>'bouwkundig','question'=>'<script>test</script>','source_ref'=>'test:1','building_part_ref'=>null,'status'=>'open']]]);
+$detailsHtml=OfficeEngineeringDashboardView::render([['id'=>11,'project_id'=>7,'building_id'=>2,'created_by'=>'42','status'=>'draft']], [11=>[['discipline'=>'bouwkundig','question'=>'<script>test</script>','source_ref'=>'test:1','building_part_ref'=>null,'status'=>'open']]]);
 if (!str_contains($detailsHtml,'<details>') || !str_contains($detailsHtml,'&lt;script&gt;test&lt;/script&gt;') || str_contains($detailsHtml,'<script>') || !str_contains($detailsHtml,'Niet opgegeven')) {
  throw new RuntimeException('Engineering memo detail rendering regression');
 }
@@ -19,8 +19,8 @@ $historyHtml=OfficeEngineeringDashboardView::render([['id'=>11]], [], [11=>[['ev
 if (!str_contains($historyHtml,'Wijzigingshistorie bekijken') || !str_contains($historyHtml,'&lt;script&gt;audit&lt;/script&gt;') || str_contains($historyHtml,'<script>')) {
  throw new RuntimeException('Engineering audit history escaping regression');
 }
-$reviewContext=['project_id'=>7,'enabled'=>true,'csrf'=>str_repeat('a',64),'action'=>'/office-test/projecten/detail?id=7'];
-$reviewHtml=OfficeEngineeringDashboardView::render([['id'=>11,'project_id'=>7,'building_id'=>2,'status'=>'draft']], [], [], $reviewContext);
+$reviewContext=['operator_id'=>'42','project_id'=>7,'enabled'=>true,'csrf'=>str_repeat('a',64),'action'=>'/office-test/projecten/detail?id=7'];
+$reviewHtml=OfficeEngineeringDashboardView::render([['id'=>11,'project_id'=>7,'building_id'=>2,'created_by'=>'42','status'=>'draft']], [], [], $reviewContext);
 if (!str_contains($reviewHtml,'name="engineering_action" value="submit_review"')
     || !str_contains($reviewHtml,'name="engineering_memo_id" value="11"')
     || !str_contains($reviewHtml,'name="engineering_building_id" value="2"')) {
@@ -42,3 +42,8 @@ foreach (['draft'=>'Concept','review'=>'Interne controle','authorized'=>'Goedgek
     $rendered=OfficeEngineeringDashboardView::render([['id'=>13,'project_id'=>7,'building_id'=>2,'status'=>$state]]);
     if (!str_contains($rendered, '<td>'.$label.'</td>')) throw new RuntimeException('RFI status label regression: '.$state);
 }
+
+$otherAuthor=OfficeEngineeringDashboardView::render([['id'=>14,'project_id'=>7,'building_id'=>2,'created_by'=>'99','status'=>'draft']], [], [], $reviewContext);
+if (str_contains($otherAuthor,'submit_review')) throw new RuntimeException('Other author can submit RFI for review');
+$missingAuthor=OfficeEngineeringDashboardView::render([['id'=>15,'project_id'=>7,'building_id'=>2,'status'=>'draft']], [], [], $reviewContext);
+if (str_contains($missingAuthor,'submit_review')) throw new RuntimeException('Missing RFI author must fail closed');
