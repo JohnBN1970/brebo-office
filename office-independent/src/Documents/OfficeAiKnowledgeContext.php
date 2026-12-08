@@ -19,7 +19,7 @@ final class OfficeAiKnowledgeContext
         }
         $result=[];
         $bytes=0;
-        foreach ($this->store->approved($actor,'project',$project,$domain) as $row) {
+        foreach ($this->store->approvedSelected($actor,'project',$project,$domain,$ids) as $row) {
             if (!in_array($row['knowledge_id'],$ids,true)) continue;
             $bytes+=strlen($row['content'])+strlen($row['title'])+strlen($row['source_reference']);
             if ($bytes>40000) throw new \RuntimeException('knowledge_context_too_large');
