@@ -6,7 +6,7 @@ use Brebo\Office\Engineering\OfficeEngineeringReview;
 function check(bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
-$memo = OfficeEngineeringReview::draft(['deal_id'=>42], [
+$memo = OfficeEngineeringReview::draft(['deal_id'=>42,'building_id'=>8], [
  ['discipline'=>'glas','question'=>'Welke brandklasse?','source_ref'=>'drawing:K14'],
  ['discipline'=>'constructie','question'=>'Welke bevestiging?','source_ref'=>'drawing:C02'],
 ]);
