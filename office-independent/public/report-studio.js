@@ -10,6 +10,13 @@ function init(root) {
  const node = (tag, text) => {const e=document.createElement(tag); if(text!==undefined)e.textContent=text; return e;};
  const button = (label, action) => {const b=node('button',label);b.type='button';b.addEventListener('click',action);return b;};
  const id = () => crypto.randomUUID();
+ const controls=node('div');controls.className='report-workbench-controls';
+ const toggle=(label,cls)=>{const b=button(label,()=>{const active=root.classList.toggle(cls);b.setAttribute('aria-pressed',String(active));});b.setAttribute('aria-pressed','false');return b;};
+ const zoom=node('select');zoom.setAttribute('aria-label','Zoom werkblad');
+ for(const value of [75,90,100,110,125]){const o=node('option',value+'%');o.value=String(value);zoom.append(o);}
+ zoom.value='100';zoom.addEventListener('change',()=>root.style.setProperty('--report-zoom',String(Number(zoom.value)/100)));
+ controls.append(toggle('Hoofdstukken','report-hide-chapters'),toggle('Instrumenten','report-hide-tools'),zoom);
+ root.querySelector('[data-report-status]').after(controls);
  const changed = () => {root.dataset.draft=JSON.stringify(draft);q('[data-report-status]').textContent='Concept — niet opgeslagen';root.dispatchEvent(new CustomEvent('report:draft-change',{bubbles:true,detail:JSON.parse(root.dataset.draft)}));};
  function move(from, blockId, to, position) {
    const index=from.blocks.findIndex(b=>b.id===blockId);
@@ -183,8 +190,14 @@ function init(root) {
    const link=button(chapter.title,()=>{selected=chapter.id;render();});
    link.setAttribute('aria-pressed',String(selected===chapter.id));nav.append(link);
    if(chapter.id!==selected)continue;
+   const pager=node('div');pager.className='report-pager';
+   const ci=chapters.indexOf(chapter);
+   const prev=button('← Vorige',()=>{selected=chapters[ci-1].id;render();});prev.disabled=ci===0;
+   const next=button('Volgende →',()=>{selected=chapters[ci+1].id;render();});next.disabled=ci===chapters.length-1;
+   pager.append(prev,node('span','Hoofdstuk '+(ci+1)+' van '+chapters.length),next);pages.append(pager);
    const page=node('article');page.style.cssText='background:white;color:#24354a;max-width:210mm;min-height:297mm;padding:8%;box-sizing:border-box;margin-bottom:1rem;border:1px solid #ddd';
    page.append(node('h2',chapter.title));
+   if(!chapter.blocks.length){const empty=button('+ Begin met schrijven',()=>addBlock(chapter,'text'));empty.className='report-empty-action';page.append(empty);}
    page.addEventListener('dragover',e=>{if(dragged||toolDrag)e.preventDefault();});
    page.addEventListener('drop',e=>{if(toolDrag){e.preventDefault();const type=toolDrag;toolDrag=null;addBlock(chapter,type);return;}if(!dragged)return;e.preventDefault();const d=dragged;dragged=null;move(d.chapter,d.id,chapter,chapter.blocks.length);});
    chapter.blocks.forEach((block,index)=>{
@@ -197,7 +210,8 @@ function init(root) {
     box.append(handle);
     if(block.type==='text'){
      const input=node('textarea');input.value=block.data.text||'';input.setAttribute('aria-label','Rapporttekst');input.style.width='100%';input.placeholder='Schrijf hier je rapporttekst…';input.rows=Math.max(4,input.value.split('\n').length+1);
-     input.addEventListener('input',()=>{block.data.text=input.value;changed();});box.append(input);
+     const fit=()=>{input.style.height='auto';input.style.height=Math.max(100,input.scrollHeight+2)+'px';};
+     input.addEventListener('input',()=>{block.data.text=input.value;fit();changed();});box.append(input);requestAnimationFrame(fit);
     }else if(block.type==='page_break'){box.append(node('hr'));}
     else{
      const fields={photo:['document_id','caption'],annotation:['document_id','description','x','y'],table:['title','rows'],chart:['title','values'],risk_matrix:['description','probability','impact'],cost_estimate:['description','quantity','unit','unit_price']};
