@@ -14,8 +14,11 @@ final class OfficeEngineeringMemoMail
 {
     public static function prepare(array $memo, string $renderedDocument, string $subject): array
     {
+        $persistedAuthorization = !empty($memo['reviewer_operator_id'])
+            && preg_match('/^[a-f0-9]{64}$/D', (string)($memo['document_sha256'] ?? '')) === 1;
+        $legacyAuthorization = ($memo['send_authorized'] ?? false) === true;
         if (($memo['status'] ?? '') !== 'authorized'
-            || ($memo['send_authorized'] ?? false) !== true
+            || (!$persistedAuthorization && !$legacyAuthorization)
             || empty($memo['recipient']) || empty($memo['reviewer_operator_id'] ?? $memo['reviewer_id'] ?? null)
             || trim($renderedDocument) === ''
             || trim($subject) === '') {
