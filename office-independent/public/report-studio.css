@@ -243,3 +243,14 @@ body:has([data-report-studio]) .report-toolbar a { color:white; text-decoration:
 [data-report-pages] { overflow-x:auto; }
 [data-report-studio] .report-empty-action { border-style:dashed; width:100%; padding:24px; }
 @media(max-width:850px) { [data-report-studio].report-hide-chapters > div:not(.report-workbench-controls),[data-report-studio].report-hide-tools > div:not(.report-workbench-controls) { grid-template-columns:1fr!important; } }
+
+/* Chapter editing and AI workbench controls */
+[data-report-studio] .report-chapter-heading { width:100%; font-size:25px; font-weight:700; color:#25366b; border:0; border-bottom:3px solid #5147a0; border-radius:0; padding:8px 0 12px; }
+.report-chapter-actions { display:flex; flex-wrap:wrap; gap:4px; justify-content:flex-end; margin-bottom:12px; }
+[data-report-studio] select { max-width:100%; font:inherit; font-size:13px; padding:8px; border:1px solid #cbd4e2; border-radius:6px; background:white; color:#25366b; }
+.report-ai-panel { display:grid; gap:8px; margin-top:16px; padding-top:16px; border-top:1px solid #dce2e9; }
+.report-ai-panel textarea { width:100%; }
+.report-ai-panel textarea[hidden],.report-ai-panel button[hidden] { display:none; }
+.report-ai-panel p { font-size:12px; line-height:1.5; margin:0; overflow-wrap:anywhere; }
+[data-report-studio] .report-ai-panel button { cursor:pointer; }
+[data-report-studio] article section > button,[data-report-studio] article section > select { font-size:12px; }
