@@ -40,9 +40,12 @@ final class OfficeBuildingRecipeProposal
             }
             $type = strtolower(trim($part['type']));
             $quantity = $part['quantity'] ?? null;
-            if (!is_int($quantity) || $quantity <= 0) {
+            if (!is_string($quantity) || !preg_match('/^(?:[0-9]{1,14})(?:\\.[0-9]{1,4})?$/D', $quantity) || (float)$quantity <= 0) {
                 $questions[] = 'Hoeveelheid controleren voor bouwdeel '.(string)$part['id'];
                 $quantity = null;
+            }
+            if ($type === 'unclassified') {
+                $questions[] = 'Bouwdeel '.(string)$part['id'].' vereist classificatiecontrole';
             }
             foreach ($routing['recipe_candidates'] as $recipe) {
                 if (!is_string($recipe) || !isset(self::APPLICABLE_TYPES[$recipe])
@@ -53,7 +56,7 @@ final class OfficeBuildingRecipeProposal
                     'building_part_id' => (string)$part['id'],
                     'recipe_code' => $recipe,
                     'quantity' => $quantity,
-                    'unit' => 'st',
+                    'unit' => is_string($part['unit'] ?? null) ? $part['unit'] : 'st',
                     'labor_norm' => null,
                     'material_unit_cost_cents' => null,
                     'equipment_unit_cost_cents' => null,
