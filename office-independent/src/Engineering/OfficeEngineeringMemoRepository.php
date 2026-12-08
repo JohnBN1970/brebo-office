@@ -329,6 +329,55 @@ final class OfficeEngineeringMemoRepository
         }
     }
 
+    /**
+     * Close a dispatched RFI only after every technical answer has been
+     * independently approved. Does not grant technical release.
+     * Caller must enforce project rights, building access and CSRF.
+     */
+    public function closeAfterApprovedAnswers(
+        int $memoId,
+        int $buildingId,
+        string $authenticatedOperatorId
+    ): void {
+        if ($memoId < 1 || $buildingId < 1 || trim($authenticatedOperatorId) === '') {
+            throw new RuntimeException('Ongeldige RFI-afsluiting');
+        }
+        $this->db->beginTransaction();
+        try {
+            $lock = $this->db->prepare("SELECT id, status FROM office_engineering_memos
+                WHERE id = :id AND building_id = :building_id FOR UPDATE");
+            $lock->execute([':id' => $memoId, ':building_id' => $buildingId]);
+            $memo = $lock->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($memo) || $memo['status'] !== 'answered') {
+                throw new RuntimeException('RFI is niet gereed voor afsluiting');
+            }
+            $count = $this->db->prepare("SELECT COUNT(*) AS total,
+                SUM(CASE WHEN status = 'answer_approved' THEN 1 ELSE 0 END) AS approved
+                FROM office_engineering_questions WHERE memo_id = :memo_id");
+            $count->execute([':memo_id' => $memoId]);
+            $result = $count->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($result) || (int)$result['total'] < 1
+                || (int)$result['total'] !== (int)$result['approved']) {
+                throw new RuntimeException('Niet alle RFI-antwoorden zijn goedgekeurd');
+            }
+            $update = $this->db->prepare("UPDATE office_engineering_memos
+                SET status = 'closed'
+                WHERE id = :id AND building_id = :building_id AND status = 'answered'");
+            $update->execute([':id' => $memoId, ':building_id' => $buildingId]);
+            if ($update->rowCount() !== 1) {
+                throw new RuntimeException('RFI-afsluiting geweigerd');
+            }
+            $this->recordEvent($memoId, 'rfi_closed', trim($authenticatedOperatorId), [
+                'building_id' => $buildingId,
+                'approved_questions' => (int)$result['approved'],
+            ]);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
     /** @return array<string,mixed>|null */
     public function find(int $memoId): ?array
     {

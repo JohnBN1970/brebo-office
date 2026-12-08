@@ -74,7 +74,7 @@ try {
   if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['engineering_action'])) {
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
         || getenv('OFFICE_TEST_ENGINEERING_ENABLED') !== 'enabled'
-        || !$canManage || !in_array($_POST['engineering_action'], ['create_draft', 'record_answer', 'approve_answer'], true)) {
+        || !$canManage || !in_array($_POST['engineering_action'], ['create_draft', 'submit_review', 'record_answer', 'approve_answer', 'close_rfi', 'authorize_rfi'], true)) {
       http_response_code(403); exit('Engineeringactie niet toegestaan.');
     }
     $csrf = $_POST['csrf'] ?? null;
@@ -82,6 +82,104 @@ try {
     if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
         || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
       http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    if ($_POST['engineering_action'] === 'submit_review') {
+      $memoId = filter_var($_POST['engineering_memo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $buildingId = filter_var($_POST['engineering_building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      if (!is_int($memoId) || !is_int($buildingId)) {
+        http_response_code(422); exit('Ongeldige engineeringselectie.');
+      }
+      try {
+        $scope = $db->prepare('SELECT 1 FROM office_engineering_memos m
+          INNER JOIN office_project_buildings pb ON pb.building_id = m.building_id
+          WHERE m.id = :memo_id AND m.project_id = :project_id
+          AND m.building_id = :building_id AND pb.project_id = :scope_project LIMIT 1');
+        $scope->execute([':memo_id'=>$memoId, ':project_id'=>$projectId,
+          ':building_id'=>$buildingId, ':scope_project'=>$projectId]);
+        if (!$scope->fetchColumn()) {
+          http_response_code(403); exit('Engineeringmemo behoort niet tot dit project.');
+        }
+        require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
+        (new \Brebo\Office\Engineering\OfficeEngineeringMemoRepository($db))
+          ->submitForReview($memoId, $buildingId, (string) $operator->operatorId);
+      } catch (\RuntimeException $error) {
+        http_response_code(403); exit('Indienen voor controle geweigerd.');
+      } catch (\Throwable $error) {
+        error_log('office_engineering_submit_review_failed: '.$error::class);
+        http_response_code(503); exit('Engineeringmemo kon niet worden ingediend.');
+      }
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
+        .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_review_submitted=1', true, 303);
+      exit;
+    }
+    if ($_POST['engineering_action'] === 'authorize_rfi') {
+      $memoId = filter_var($_POST['engineering_memo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $buildingId = filter_var($_POST['engineering_building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $recipient = trim((string)($_POST['engineering_recipient'] ?? ''));
+      if (!is_int($memoId) || !is_int($buildingId)
+          || !filter_var($recipient, FILTER_VALIDATE_EMAIL) || strlen($recipient) > 254) {
+        http_response_code(422); exit('Ongeldige RFI-selectie of ontvanger.');
+      }
+      try {
+        $scope = $db->prepare('SELECT 1 FROM office_engineering_memos m
+          INNER JOIN office_project_buildings pb ON pb.building_id = m.building_id
+          WHERE m.id = :memo_id AND m.project_id = :project_id
+          AND m.building_id = :building_id AND pb.project_id = :scope_project LIMIT 1');
+        $scope->execute([':memo_id'=>$memoId, ':project_id'=>$projectId,
+          ':building_id'=>$buildingId, ':scope_project'=>$projectId]);
+        if (!$scope->fetchColumn()) {
+          http_response_code(403); exit('RFI behoort niet tot dit project.');
+        }
+        require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
+        require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRenderer.php';
+        $repository = new \Brebo\Office\Engineering\OfficeEngineeringMemoRepository($db);
+        $memo = $repository->find($memoId);
+        if (!is_array($memo) || (int)$memo['project_id'] !== $projectId
+            || (int)$memo['building_id'] !== $buildingId
+            || ($memo['status'] ?? '') !== 'review') {
+          http_response_code(403); exit('RFI is niet ter beoordeling aangeboden.');
+        }
+        $document = \Brebo\Office\Engineering\OfficeEngineeringMemoRenderer::render($memo);
+        $repository->authorizeReview($memoId, $buildingId, (string)$operator->operatorId,
+          $recipient, hash('sha256', $document), $canManage);
+      } catch (\RuntimeException $error) {
+        http_response_code(403); exit('RFI-autorisatie geweigerd.');
+      } catch (\Throwable $error) {
+        error_log('office_rfi_authorization_failed: '.$error::class);
+        http_response_code(503); exit('RFI kon niet worden geautoriseerd.');
+      }
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
+        .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_authorized=1', true, 303);
+      exit;
+    }
+    if ($_POST['engineering_action'] === 'close_rfi') {
+      $memoId = filter_var($_POST['engineering_memo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $buildingId = filter_var($_POST['engineering_building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      if (!is_int($memoId) || !is_int($buildingId)) {
+        http_response_code(422); exit('Ongeldige RFI-selectie.');
+      }
+      try {
+        $scope = $db->prepare('SELECT 1 FROM office_engineering_memos m
+          INNER JOIN office_project_buildings pb ON pb.building_id = m.building_id
+          WHERE m.id = :memo_id AND m.project_id = :project_id
+          AND m.building_id = :building_id AND pb.project_id = :scope_project LIMIT 1');
+        $scope->execute([':memo_id'=>$memoId, ':project_id'=>$projectId,
+          ':building_id'=>$buildingId, ':scope_project'=>$projectId]);
+        if (!$scope->fetchColumn()) {
+          http_response_code(403); exit('RFI behoort niet tot dit project.');
+        }
+        require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
+        (new \Brebo\Office\Engineering\OfficeEngineeringMemoRepository($db))
+          ->closeAfterApprovedAnswers($memoId, $buildingId, (string)$operator->operatorId);
+      } catch (\RuntimeException $error) {
+        http_response_code(403); exit('RFI-afsluiting geweigerd: controleer alle goedgekeurde antwoorden.');
+      } catch (\Throwable $error) {
+        error_log('office_rfi_closure_failed: '.$error::class);
+        http_response_code(503); exit('RFI kon niet worden afgesloten.');
+      }
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
+        .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_closed=1', true, 303);
+      exit;
     }
     if ($_POST['engineering_action'] === 'record_answer') {
       $memoId = filter_var($_POST['engineering_memo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -116,7 +214,7 @@ try {
         http_response_code(503); exit('Technisch antwoord kon niet worden geregistreerd.');
       }
       header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
-        .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_answer_saved=1', true, 303);
+        .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_answer_saved=1', true, 303);
       exit;
     }
     if ($_POST['engineering_action'] === 'approve_answer') {
@@ -140,7 +238,7 @@ try {
         http_response_code(503); exit('Technisch antwoord kon niet worden goedgekeurd.');
       }
       header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
-        .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_approved=1', true, 303);
+        .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_approved=1', true, 303);
       exit;
     }
     $engineeringBuildingId = filter_var($_POST['engineering_building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -178,7 +276,7 @@ try {
       http_response_code(503); exit('Engineeringconcept kon niet worden opgeslagen.');
     }
     header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
-      .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_saved=1', true, 303);
+      .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_saved=1', true, 303);
     exit;
   }
   // Office-test draft creation: project and actor are server-derived.
@@ -838,6 +936,9 @@ $inzetHtml .= '</section>';
 // Project dossier orientation only: links target sections already rendered below.
 // One dossier navigation: select a real view, not anchors into a long page.
 $tabs = ['overzicht' => 'Overzicht', 'gebouwen' => 'Gebouwen', 'werkvoorbereiding' => 'Werkvoorbereiding', 'uitvoering' => 'Uitvoering', 'arbeid-inzet' => 'Arbeid & Inzet', 'werkbegroting' => 'Werkbegroting'];
+if (\Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_TEST_ENGINEERING_ENABLED') === 'enabled') {
+  $tabs = array_slice($tabs, 0, 3, true) + ['rfi' => 'RFI'] + array_slice($tabs, 3, null, true);
+}
 if (\Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_TEST_WBS_RBS_ENABLED') === 'enabled') $tabs['wbs-rbs'] = 'WBS / RBS';
 if (\Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_TEST_GOVERNANCE_ENABLED') === 'enabled' && getenv('OFFICE_TEST_GOVERNANCE_SCHEMA_VERIFIED') === 'enabled') $tabs['oplevering'] = 'Oplevering';
 $activeTab = (string) ($_GET['tab'] ?? 'overzicht');
@@ -1872,13 +1973,20 @@ if (\Brebo\Office\Intake\OfficeNavigation::financeVisible()) {
 $financialSectionHtml .= '</div>';
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Project - BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#1b2634;margin:0}main{max-width:1000px;margin:40px auto;padding:24px}section{background:white;padding:28px;border:1px solid #dbe1e8;border-radius:12px}dt{font-weight:700;margin-top:16px}dd{margin:4px 0}.modules{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}.module{border:1px solid #dbe1e8;border-radius:10px;padding:18px;background:#f8fafc}.module strong,.module small{display:block}.module small{color:#58697c;margin-top:8px}form{display:grid;gap:12px;max-width:460px}label{display:grid;gap:5px}input,select,button{padding:10px;font:inherit}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;border-bottom:1px solid #dbe1e8}.office-shell{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}.office-sidebar{background:#162639;color:#fff;padding:24px 14px}.office-brand{font-size:20px;font-weight:750;margin:0 10px 25px}.office-side-item{display:block;padding:12px 14px;border-radius:8px;color:#e7edf5;text-decoration:none;margin:3px 0}.office-side-item[aria-current]{background:#30516d;color:white}.office-shell main{max-width:none;margin:0;min-width:0;padding:28px clamp(18px,4vw,55px)}.project-buildings-panel{padding:20px;margin:0 0 18px;background:#fff;border:1px solid #dbe1e8;border-radius:12px}.project-buildings-panel h2{margin:0 0 16px;font-size:20px}.project-building-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.project-building-item{border:1px solid #dbe1e8;border-radius:10px;padding:16px;background:#f8fafc;line-height:1.7}.project-building-item strong{display:block}.project-buildings-panel table{display:table}.project-buildings-panel table th{background:#f8fafc}.project-identity{display:flex;flex-wrap:wrap;gap:12px 26px;align-items:center;padding:14px 18px;background:#f8fafc;border:1px solid #dbe1e8;border-radius:10px;margin:16px 0 22px}.project-identity div{display:grid;gap:3px}.project-identity small{font-size:12px;color:#63748a}.project-identity strong{font-size:15px}.project-related-actions{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 20px}.project-related-actions a{color:#175a91;font-weight:650}.project-demo-banner{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:15px 18px;border:1px solid #cba74b;border-radius:12px;background:#fff8e6;margin:16px 0}.project-demo-banner span{flex:1}.project-demo-banner a,.project-demo-link{color:#175a91;font-weight:700}.project-demo-bar{height:15px;background:#edf2f7;border-radius:10px;margin:12px 0;overflow:hidden}.project-demo-bar span{display:block;height:100%;border-radius:10px}.project-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0 28px}.project-metric,.project-panel{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:22px;min-width:0}.project-metric span,.project-metric small{display:block;color:#64748b;font-size:13px}.project-metric strong{display:block;font-size:clamp(23px,2vw,32px);margin:8px 0;color:#162639}.project-dashboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.project-panel h3{margin-top:0}.project-muted{color:#63748a;line-height:1.6}.project-progress{height:13px;border-radius:30px;background:#e8eef4;overflow:hidden;margin:18px 0}.project-progress-fill{height:100%;background:#175a91;border-radius:30px}.office-dossier-nav a[aria-current]{background:#30516d;color:white}.office-shell>main>section{max-width:none}.project-dashboard h2{margin:18px 0}@media(max-width:1000px){.project-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.project-metrics,.project-dashboard-grid{grid-template-columns:1fr}}.office-dossier-nav{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:24px;padding-bottom:14px;border-bottom:1px solid #dbe1e8}.office-dossier-nav a{padding:9px 12px;background:#edf3f8;border-radius:8px;text-decoration:none;color:#234a68;font-weight:650}.office-dossier-nav a:focus-visible{outline:3px solid #e9a72c}.office-tabs{display:flex;gap:20px;border-bottom:1px solid #dbe1e8;margin-bottom:20px}.office-tab{padding:12px 2px;text-decoration:none;color:#34465a}.office-tab[aria-current]{border-bottom:3px solid #2e688e;font-weight:700}@media(max-width:700px){.office-shell{grid-template-columns:1fr}.office-sidebar{padding:12px}.office-brand{margin:0 0 10px}.office-sidebar nav{display:flex;gap:6px}.office-shell main{padding:18px}}
 #project-werkbank > .office-kickstart-panel{background:var(--office-surface, var(--surface, #172234));color:var(--office-text, var(--text, #eef4fc));border:1px solid var(--office-border, #40516a);border-radius:12px;padding:24px;margin-top:20px}#project-werkbank > .office-kickstart-panel h3,#project-werkbank > .office-kickstart-panel p{color:inherit}#project-werkbank > .office-kickstart-panel [role=status]{border-left:3px solid #7caef2;padding-left:12px;line-height:1.5}</style></head><body><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($homeUrl) . '">Overzicht</a><a class="office-side-item" aria-current="page" href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten') . '">Projecten</a><a class="office-side-item" href="' . $escape($projectUrl . '&tab=arbeid-inzet') . '">Arbeid &amp; Inzet</a></nav></aside><main><p><a href="' . $escape($homeUrl) . '">← Mijn werkplek</a></p><section>' . $dossierNav . '<div id="project-gegevens"><h1>' . $escape((string) ($project['title'] ?? 'Project ' . $projectId)) . '</h1><div class="project-identity"><div><small>Projectnummer</small><strong>' . (int) $project['id'] . '</strong></div><div><small>Code</small><strong>' . $escape((string) ($project['code'] ?? '')) . '</strong></div><div><small>Status</small><strong>' . $escape((string) ($statusLabel ?? 'Onbekend')) . '</strong></div></div></div>' . $inspectionActions . '<div class="project-related-actions"><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten', ['project_id' => (int)$projectId])) . '">Projectdocumenten</a> <a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten/nieuw', ['project_id' => (int)$projectId])) . '">Nieuw document</a></div>' . ($activeTab === 'overzicht' ? $demoNotice . ($isDashboardDemo ? $demoDashboardHtml : $dashboardHtml) : '') . ($activeTab === 'gebouwen' ? '<div id="project-gebouwen">' . $buildingHtml . $housingHtml . $totalsHtml . $formHtml . '</div>' : '') . ($activeTab === 'werkvoorbereiding' ? $workbenchHtml : '') . ($activeTab === 'uitvoering' ? $executionHtml . $breakdownHtml : '') . ($activeTab === 'oplevering' ? $handoverHtml : '') . ($activeTab === 'arbeid-inzet' ? $arbeidInzetHtml : '') . ($activeTab === 'werkbegroting' ? $workBudgetTabHtml . $financialSectionHtml : '') . ($activeTab === 'wbs-rbs' ? $breakdownHtml : '')
-  . ($activeTab === 'overzicht' && \Brebo\Office\Intake\OfficeMount::isTest()
+  . ($activeTab === 'rfi' && \Brebo\Office\Intake\OfficeMount::isTest()
       && getenv('OFFICE_TEST_ENGINEERING_ENABLED') === 'enabled'
       ? (static function () use ($db, $projectId, $canManage, $buildings, $csrfToken): string {
           try {
             require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringProjectPanel.php';
             $panel = \Brebo\Office\Engineering\OfficeEngineeringProjectPanel::forAuthorizedProject(
-              $db, (int) $projectId, true
+              $db, (int) $projectId, true, [
+                'enabled' => $canManage,
+                'project_id' => (int)$projectId,
+                'operator_id' => (string)$operator->operatorId,
+                'csrf' => $csrfToken,
+                'action' => \Brebo\Office\Intake\OfficeMount::basePath()
+                  .'/projecten/detail?id='.(int)$projectId.'&tab=rfi',
+              ]
             );
             if ($canManage) {
               $csrf = $_COOKIE['office_project_csrf'] ?? null;
@@ -1886,13 +1994,13 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
                 require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringAnswerApprovalView.php';
                 $panel .= \Brebo\Office\Engineering\OfficeEngineeringAnswerApprovalView::render(
                   $db, (int) $projectId, $csrfToken,
-                  \Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=overzicht'
+                  \Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=rfi'
                 );
                 require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringReview.php';
                 require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringDraftFormView.php';
                 $panel .= \Brebo\Office\Engineering\OfficeEngineeringDraftFormView::render(
                   (int) $projectId, $csrf,
-                  \Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=overzicht',
+                  \Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=rfi',
                   $buildings
                 );
               }

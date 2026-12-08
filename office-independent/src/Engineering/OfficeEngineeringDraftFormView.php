@@ -24,9 +24,9 @@ final class OfficeEngineeringDraftFormView
             $buildingOptions .= '<option value="'.$id.'">'.$e($name !== '' ? $name : 'Gebouw '.$id).'</option>';
         }
         if ($buildingOptions === '') {
-            return '<section><h3>Engineeringvraag toevoegen</h3><p>Koppel eerst een gebouw aan dit project.</p></section>';
+            return '<section><h3>Nieuwe RFI aanmaken</h3><p>Koppel eerst een gebouw aan dit project.</p></section>';
         }
-        return '<section aria-labelledby="engineering-new-title"><h3 id="engineering-new-title">Engineeringvraag toevoegen</h3>'
+        return '<section aria-labelledby="engineering-new-title"><h3 id="engineering-new-title">Nieuwe RFI aanmaken</h3>'
             .'<form method="post" action="'.$e($action).'">'
             .'<input type="hidden" name="engineering_action" value="create_draft">'
             .'<input type="hidden" name="csrf" value="'.$e($csrf).'">'
@@ -36,6 +36,6 @@ final class OfficeEngineeringDraftFormView
             .'<label>Technische vraag <textarea name="engineering_question" maxlength="4000" required></textarea></label>'
             .'<label>Bronverwijzing <input name="engineering_source_ref" maxlength="512" required></label>'
             .'<label>Bouwdeelreferentie (optioneel) <input name="engineering_building_part_ref" maxlength="190"></label>'
-            .'<button type="submit">Engineeringconcept opslaan</button></form></section>';
+            .'<button type="submit">RFI-concept opslaan</button></form></section>';
     }
 }

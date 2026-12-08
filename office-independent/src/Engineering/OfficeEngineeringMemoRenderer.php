@@ -30,8 +30,8 @@ final class OfficeEngineeringMemoRenderer
             $lines[] = sprintf('%d. [%s] %s', $index + 1,
                 (string) $question['discipline'], (string) $question['question']);
             $lines[] = '   Bron: '.(string) $question['source_ref'];
-            if (!empty($question['building_part_id'])) {
-                $lines[] = '   Bouwdeel: '.(string) $question['building_part_id'];
+            if (!empty($question['building_part_ref'] ?? $question['building_part_id'] ?? null)) {
+                $lines[] = '   Bouwdeel: '.(string) ($question['building_part_ref'] ?? $question['building_part_id']);
             }
             $lines[] = '   Status: '.(string) ($question['status'] ?? 'open');
             $lines[] = '';

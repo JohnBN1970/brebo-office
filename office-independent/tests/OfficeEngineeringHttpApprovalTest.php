@@ -46,7 +46,8 @@ $env=array_merge(getenv(),[
     'OFFICE_INTAKE_DB_USER'=>getenv('ENGINEERING_TEST_USER') ?: '',
     'OFFICE_INTAKE_DB_PASSWORD'=>getenv('ENGINEERING_TEST_PASSWORD') ?: ''
 ]);
-$proc=proc_open(['php','-S','127.0.0.1:'.$port,$router],[0=>['pipe','r'],1=>['file',sys_get_temp_dir().'/engineering-http-server.log','a'],2=>['file',sys_get_temp_dir().'/engineering-http-server.log','a']],$pipes,null,$env);
+$serverLog=sys_get_temp_dir().'/engineering-http-server-'.bin2hex(random_bytes(6)).'.log';
+$proc=proc_open(['php','-S','127.0.0.1:'.$port,$router],[0=>['pipe','r'],1=>['file',$serverLog,'a'],2=>['file',$serverLog,'a']],$pipes,null,$env);
 if (!is_resource($proc)) throw new RuntimeException('Could not start isolated HTTP server');
 $csrf=bin2hex(random_bytes(32));
 $request=static function (?int $actor, array $changes=[], bool $sendCsrf=true) use ($port,$tokens,$csrf,$memo,$question): array {
@@ -62,9 +63,12 @@ $request=static function (?int $actor, array $changes=[], bool $sendCsrf=true) u
     preg_match('/^HTTP\/\S+\s+(\d+)/',$headers[0] ?? '',$match);
     return [(int)($match[1] ?? 0),$body,$headers];
 };
-$assert=static function (int $expected, ?int $actor, array $changes=[], bool $sendCsrf=true) use ($request): void {
+$assert=static function (int $expected, ?int $actor, array $changes=[], bool $sendCsrf=true) use ($request,$serverLog): void {
     [$status,$body]=$request($actor,$changes,$sendCsrf);
-    if ($status!==$expected) throw new RuntimeException("HTTP actor ".($actor??'anonymous').": expected $expected, got $status: ".substr((string)$body,0,200));
+    if ($status!==$expected) {
+        $log=is_file($serverLog) ? (string) file_get_contents($serverLog) : '';
+        throw new RuntimeException("HTTP actor ".($actor??'anonymous').": expected $expected, got $status: ".substr((string)$body,0,200)." Server diagnostics: ".substr($log,-3000));
+    }
 };
 try {
     usleep(500000);
@@ -101,4 +105,5 @@ try {
     proc_terminate($proc);
     proc_close($proc);
     @unlink($router);
+    @unlink($serverLog);
 }
