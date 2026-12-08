@@ -8,12 +8,17 @@ final class OfficePdfWriter
     private array $pages=[];
     private string $stream='';
     private array $images=[];
-    public function text(float $x,float $y,string $text,float $size=10): void
+    public function text(float $x,float $y,string $text,float $size=10,bool $bold=false,bool $italic=false,bool $underline=false): void
     {
         $bytes=iconv('UTF-8','Windows-1252//TRANSLIT',$text);
         if ($bytes===false) throw new \RuntimeException('PDF encoding failed.');
         $bytes=str_replace(['\\','(',')',"\r","\n"],['\\\\','\\(','\\)',' ',' '],$bytes);
-        $this->stream.=sprintf("0 g BT /F1 %.2F Tf 1 0 0 1 %.2F %.2F Tm (%s) Tj ET\n",$size,$x,842-$y,$bytes);
+        $font=$bold?($italic?'F4':'F2'):($italic?'F3':'F1');
+        $this->stream.=sprintf("0 g BT /%s %.2F Tf 1 0 0 1 %.2F %.2F Tm (%s) Tj ET\n",$font,$size,$x,842-$y,$bytes);
+        if ($underline) {
+            $width=strlen(iconv('UTF-8','Windows-1252//TRANSLIT',$text))*$size*0.5;
+            $this->stream.=sprintf("q 0 G 0.5 w %.2F %.2F m %.2F %.2F l S Q\n",$x,840-$y,$x+$width,840-$y);
+        }
     }
     public function image(string $bytes,float $x,float $top,float $width,float $height,array $markers=[]): void
     {
@@ -75,9 +80,15 @@ final class OfficePdfWriter
         $this->stream.="0.7 G 42 42 m 553 42 l S\n";
         $this->text(42,817,'BREBO Bouw en Advies B.V.',8);
         $this->text(495,817,'Pagina '.(count($this->pages)+1),8);
+        $fonts='/F1 3 0 R ';
+        foreach (['F2'=>'Helvetica-Bold','F3'=>'Helvetica-Oblique','F4'=>'Helvetica-BoldOblique'] as $name=>$base) {
+            $fontId=count($this->objects)+1;
+            $this->objects[$fontId]='<< /Type /Font /Subtype /Type1 /BaseFont /'.$base.' /Encoding /WinAnsiEncoding >>';
+            $fonts.='/'.$name.' '.$fontId.' 0 R ';
+        }
         $id=count($this->objects)+1;$streamId=$id+1;
         $resources='';foreach($this->images as $name=>$imageId)$resources.='/'.$name.' '.$imageId.' 0 R ';
-        $this->objects[$id]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> /XObject << '.$resources.' >> >> /Contents '.$streamId.' 0 R >>';
+        $this->objects[$id]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << '.$fonts.' >> /XObject << '.$resources.' >> >> /Contents '.$streamId.' 0 R >>';
         $this->objects[$streamId]='<< /Length '.strlen($this->stream)." >>\nstream\n".$this->stream."endstream";
         $this->pages[]=$id.' 0 R';$this->stream='';$this->images=[];
     }
