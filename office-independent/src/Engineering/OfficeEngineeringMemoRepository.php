@@ -71,6 +71,41 @@ final class OfficeEngineeringMemoRepository
         }
     }
 
+    /**
+     * Submit a persisted draft for independent review. The caller must enforce
+     * Office edit rights, building access and CSRF before invoking this method.
+     */
+    public function submitForReview(int $memoId, int $buildingId, string $authenticatedOperatorId): void
+    {
+        if ($memoId < 1 || $buildingId < 1 || trim($authenticatedOperatorId) === '') {
+            throw new RuntimeException('Memo, gebouw en Office-operator vereist');
+        }
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare("UPDATE office_engineering_memos
+                SET status = 'review'
+                WHERE id = :id AND building_id = :building_id
+                  AND status = 'draft' AND created_by = :actor");
+            $stmt->execute([
+                ':id' => $memoId,
+                ':building_id' => $buildingId,
+                ':actor' => $authenticatedOperatorId,
+            ]);
+            if ($stmt->rowCount() !== 1) {
+                throw new RuntimeException('Memo is niet bewerkbaar door deze opsteller of niet meer in concept');
+            }
+            $this->recordEvent($memoId, 'submitted_for_review', $authenticatedOperatorId, [
+                'building_id' => $buildingId,
+            ]);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $error;
+        }
+    }
+
     /** @return array<string,mixed>|null */
     public function find(int $memoId): ?array
     {
