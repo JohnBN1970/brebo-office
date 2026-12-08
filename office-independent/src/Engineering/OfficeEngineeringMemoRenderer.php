@@ -14,7 +14,7 @@ final class OfficeEngineeringMemoRenderer
             throw new RuntimeException('Engineeringmemo bevat geen vragen');
         }
         $lines = [
-            'RFI - TECHNISCH INFORMATIEVERZOEK',
+            'ENGINEERINGMEMO',
             'Deal: '.(string) ($memo['deal_id'] ?? '-'),
             'Project: '.(string) ($memo['project_id'] ?? '-'),
             'Gebouw: '.(string) ($memo['building_id'] ?? '-'),
