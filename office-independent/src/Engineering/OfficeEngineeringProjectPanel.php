@@ -37,6 +37,19 @@ final class OfficeEngineeringProjectPanel
             ORDER BY m.updated_at DESC, m.id DESC LIMIT 100');
         $query->execute([':project_id' => $projectId]);
         $memos = $query->fetchAll(PDO::FETCH_ASSOC) ?: [];
-        return OfficeEngineeringDashboardView::render($memos);
+        // Only load questions belonging to memo IDs already scoped through this project's buildings.
+        $questionsByMemo = [];
+        if ($memos !== []) {
+            $memoIds = array_map(static fn(array $memo): int => (int) $memo['id'], $memos);
+            $placeholders = implode(',', array_fill(0, count($memoIds), '?'));
+            $questionsQuery = $db->prepare('SELECT memo_id, id, discipline, building_part_ref, question, source_ref, status
+                FROM office_engineering_questions WHERE memo_id IN ('.$placeholders.')
+                ORDER BY memo_id, id');
+            $questionsQuery->execute($memoIds);
+            foreach ($questionsQuery->fetchAll(PDO::FETCH_ASSOC) ?: [] as $question) {
+                $questionsByMemo[(int) $question['memo_id']][] = $question;
+            }
+        }
+        return OfficeEngineeringDashboardView::render($memos, $questionsByMemo);
     }
 }
