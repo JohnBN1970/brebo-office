@@ -41,7 +41,7 @@ foreach ($proposal['lines'] as $line) {
 }
 if (($found['1/window_supply']['quantity'] ?? null) !== '2.1250'
     || ($found['2/glass_supply']['quantity'] ?? null) !== '8.2500'
-    || ($found['4/window_supply']['quantity'] ?? 'unexpected') !== null
+    || (!isset($found['4/window_supply']) || $found['4/window_supply']['quantity'] !== null)
     || !in_array('Bouwdeel 4 is per woningtype; bepaal eerst de totale gebouwhoeveelheid', $proposal['questions'], true)
     || isset($found['2/glass_install'])
     || !in_array('Bouwdeel 3 vereist classificatiecontrole', $proposal['questions'], true)) {
