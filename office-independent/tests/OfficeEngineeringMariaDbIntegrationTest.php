@@ -68,4 +68,44 @@ try {
 if ((int)$db->query("SELECT COUNT(*) FROM office_engineering_events WHERE event_type='answer_recorded'")->fetchColumn()!==1) {
     throw new RuntimeException('Engineering answer audit event missing or duplicated');
 }
+// Two distinct Office actors: the answer author must never approve their own answer.
+try {
+    $repo->approveQuestionAnswer($id, $questionId, 8, 'engineering-ci', true);
+    throw new LogicException('Self-approval accepted');
+} catch (RuntimeException $expected) {
+    if ($expected instanceof LogicException) throw $expected;
+}
+try {
+    $repo->approveQuestionAnswer($id, $questionId, 8, 'engineering-reviewer', false);
+    throw new LogicException('Approval without permission accepted');
+} catch (RuntimeException $expected) {
+    if ($expected instanceof LogicException) throw $expected;
+}
+try {
+    $repo->approveQuestionAnswer($id, $questionId, 9, 'engineering-reviewer', true);
+    throw new LogicException('Wrong-building approval accepted');
+} catch (RuntimeException $expected) {
+    if ($expected instanceof LogicException) throw $expected;
+}
+if ($repo->find($id)['questions'][0]['status'] !== 'answered_pending_review') {
+    throw new RuntimeException('Denied approval modified the question');
+}
+$repo->approveQuestionAnswer($id, $questionId, 8, 'engineering-reviewer', true);
+if ($repo->find($id)['questions'][0]['status'] !== 'answer_approved') {
+    throw new RuntimeException('Independent reviewer approval not persisted');
+}
+try {
+    $repo->approveQuestionAnswer($id, $questionId, 8, 'engineering-reviewer', true);
+    throw new LogicException('Duplicate approval accepted');
+} catch (RuntimeException $expected) {
+    if ($expected instanceof LogicException) throw $expected;
+}
+$approvalEvents = $db->query("SELECT actor_operator_id, question_id, payload_json
+    FROM office_engineering_events WHERE event_type = 'answer_approved'")->fetchAll(PDO::FETCH_ASSOC);
+if (count($approvalEvents) !== 1
+    || $approvalEvents[0]['actor_operator_id'] !== 'engineering-reviewer'
+    || (int)$approvalEvents[0]['question_id'] !== $questionId
+    || (json_decode($approvalEvents[0]['payload_json'], true)['answer_actor'] ?? null) !== 'engineering-ci') {
+    throw new RuntimeException('Independent approval audit event missing or incorrect');
+}
 echo "Engineering isolated MariaDB persistence PASS\n";
