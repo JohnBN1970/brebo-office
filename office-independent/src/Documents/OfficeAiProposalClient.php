@@ -8,6 +8,20 @@ final class OfficeAiProposalClient {
     if (getenv('OFFICE_BASE_PATH') !== '/office-test' || !preg_match('/^[1-9][0-9]{0,18}$/D',$actor) || !preg_match('/^[1-9][0-9]{0,18}$/D',$project) || trim($task)==='' || strlen($task)>12000) throw new \RuntimeException('AI request denied.');
     $payload=['actorId'=>$actor,'projectId'=>$project,'task'=>$task,'knowledge'=>$this->knowledge->select($actor,$project,$domain,$ids)];
 
+    return $this->send($payload);
+  }
+
+  public function proposeCalculation(string $actor,string $draft,string $task): array {
+    if (getenv('OFFICE_BASE_PATH') !== '/office-test'
+        || getenv('OFFICE_TEST_AI_CALCULATION_ENABLED') !== 'enabled'
+        || !preg_match('/^[1-9][0-9]{0,18}$/D',$actor)
+        || !preg_match('/^[1-9][0-9]{0,18}$/D',$draft)
+        || trim($task)==='' || strlen($task)>12000) throw new \RuntimeException('AI calculation request denied.');
+    // Internal transport only: caller must enforce authenticated draft access.
+    return $this->send(['actorId'=>$actor,'calculationDraftId'=>$draft,'task'=>$task,'knowledge'=>[]]);
+  }
+
+  private function send(array $payload): array {
     if (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || !function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
     if (getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled' || getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled') throw new \RuntimeException('AI disabled.');
     $secret=getenv('OFFICE_INTEGRATION_SHARED_SECRET');
