@@ -157,6 +157,53 @@ final class OfficeEngineeringMemoRepository
         }
     }
 
+    /**
+     * Record evidence only after the existing Office mail dispatcher confirms
+     * delivery. The caller must pass the dispatch receipt, not a user-entered
+     * value. A hash mismatch or repeated receipt cannot advance the memo.
+     */
+    public function recordDispatchReceipt(
+        int $memoId,
+        int $buildingId,
+        string $documentHash,
+        string $deliveryReference,
+        string $authenticatedOperatorId
+    ): void {
+        if ($memoId < 1 || $buildingId < 1
+            || !preg_match('/^[a-f0-9]{64}$/D', $documentHash)
+            || trim($deliveryReference) === '' || trim($authenticatedOperatorId) === '') {
+            throw new RuntimeException('Ongeldig engineeringverzendbewijs');
+        }
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare("UPDATE office_engineering_memos
+                SET status = 'sent', delivery_reference = :delivery
+                WHERE id = :id AND building_id = :building_id
+                    AND status = 'authorized' AND document_sha256 = :hash
+                    AND delivery_reference IS NULL");
+            $stmt->execute([
+                ':delivery' => $deliveryReference,
+                ':id' => $memoId,
+                ':building_id' => $buildingId,
+                ':hash' => $documentHash,
+            ]);
+            if ($stmt->rowCount() !== 1) {
+                throw new RuntimeException('Verzendbewijs geweigerd: status, gebouw of documenthash wijkt af');
+            }
+            $this->recordEvent($memoId, 'delivery_recorded', $authenticatedOperatorId, [
+                'building_id' => $buildingId,
+                'document_sha256' => $documentHash,
+                'delivery_reference' => $deliveryReference,
+            ]);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $error;
+        }
+    }
+
     /** @return array<string,mixed>|null */
     public function find(int $memoId): ?array
     {
