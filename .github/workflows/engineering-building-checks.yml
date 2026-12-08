@@ -6,6 +6,7 @@ on:
       - 'office-independent/src/Engineering/**'
       - 'office-independent/tests/OfficeEngineering*Test.php'
       - 'office-independent/sql/20261208_engineering*.sql'
+      - 'office-independent/deployment/vps/engineering-migrate.php'
       - '.github/workflows/engineering-building-checks.yml'
   workflow_dispatch:
 
@@ -25,6 +26,7 @@ jobs:
       - name: PHP syntax checks
         run: |
           set -eu
+          php -l office-independent/deployment/vps/engineering-migrate.php
           find office-independent/src/Engineering -name '*.php' -print0 | xargs -0 -n1 php -l
           find office-independent/tests -maxdepth 1 -name 'OfficeEngineering*Test.php' -print0 | xargs -0 -n1 php -l
       - name: Engineering contracts without database
@@ -39,6 +41,7 @@ jobs:
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringDealPanelTest.php
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringRepositoryBuildingTest.php
           php office-independent/tests/OfficeEngineeringSchemaOwnershipTest.php
+          php office-independent/tests/OfficeEngineeringMigrationContractTest.php
           php office-independent/tests/OfficeEngineeringAuthorizationGuardTest.php
           php office-independent/tests/OfficeEngineeringAnswerApprovalContractTest.php
           php office-independent/tests/OfficeEngineeringAnswerApprovalRouteTest.php
