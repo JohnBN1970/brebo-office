@@ -1907,7 +1907,12 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
           try {
             require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringProjectPanel.php';
             $panel = \Brebo\Office\Engineering\OfficeEngineeringProjectPanel::forAuthorizedProject(
-              $db, (int) $projectId, true
+              $db, (int) $projectId, true, [
+                'enabled' => $canManage,
+                'csrf' => $csrfToken,
+                'action' => \\Brebo\\Office\\Intake\\OfficeMount::basePath()
+                  .'/projecten/detail?id='.(int)$projectId.'&tab=overzicht',
+              ]
             );
             if ($canManage) {
               $csrf = $_COOKIE['office_project_csrf'] ?? null;
