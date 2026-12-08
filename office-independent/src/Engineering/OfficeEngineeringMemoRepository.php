@@ -21,6 +21,10 @@ final class OfficeEngineeringMemoRepository
             || empty($memo['questions']) || !is_array($memo['questions'])) {
             throw new RuntimeException('Ongeldig engineeringconcept of Office-operator');
         }
+        $buildingId = filter_var($memo['building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!is_int($buildingId)) {
+            throw new RuntimeException('Engineeringconcept vereist een bestaand gebouw');
+        }
         $this->db->beginTransaction();
         try {
             $stmt = $this->db->prepare('INSERT INTO office_engineering_memos
@@ -29,7 +33,7 @@ final class OfficeEngineeringMemoRepository
             $stmt->execute([
                 ':deal_id' => $memo['deal_id'] ?? null,
                 ':project_id' => $memo['project_id'] ?? null,
-                ':building_id' => $memo['building_id'] ?? null,
+                ':building_id' => $buildingId,
                 ':revision' => (int) ($memo['revision'] ?? 1),
                 ':status' => 'draft',
                 ':created_by' => $operatorId,
