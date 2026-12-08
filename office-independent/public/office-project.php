@@ -1909,6 +1909,7 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
             $panel = \Brebo\Office\Engineering\OfficeEngineeringProjectPanel::forAuthorizedProject(
               $db, (int) $projectId, true, [
                 'enabled' => $canManage,
+                'project_id' => (int)$projectId,
                 'csrf' => $csrfToken,
                 'action' => \Brebo\Office\Intake\OfficeMount::basePath()
                   .'/projecten/detail?id='.(int)$projectId.'&tab=overzicht',
