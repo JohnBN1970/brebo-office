@@ -125,10 +125,13 @@ try {
                 require_once dirname(__DIR__).'/src/Documents/'.$class.'.php';
             $store=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,static fn()=>false);
             $client=new \Brebo\Office\Documents\OfficeAiProposalClient(new \Brebo\Office\Documents\OfficeAiKnowledgeContext($store));
-            $snapshot=static function(int $user,int $id) use($db,$repo,$rights):array {
-                $q=$db->prepare('SELECT crm_revision FROM office_calc_crm_drafts WHERE id=?');
-                $q->execute([$id]);
-                return ['revision'=>(int)$q->fetchColumn(),'lines'=>$repo->list($id,$user,$rights)];
+            $snapshot=static function(int $user,int $id) use($collaboration,$repo,$rights):array {
+                $workspace=$collaboration->read($id,$user,$rights,$repo);
+                return [
+                    'revision'=>$workspace['version_no'],
+                    'revision_token'=>$workspace['token'],
+                    'lines'=>$workspace['lines']
+                ];
             };
             $assistant=new \Brebo\Office\Calculation\OfficeCalcAiAssistant(new \Brebo\Office\Calculation\OfficeCalcCrmDraftAccess($db),$rights,$snapshot,
                 static fn(int $user,int $id,string $task)=>$client->proposeCalculation((string)$user,(string)$id,$task));

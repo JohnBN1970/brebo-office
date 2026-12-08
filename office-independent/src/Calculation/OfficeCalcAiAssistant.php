@@ -57,6 +57,17 @@ final class OfficeCalcAiAssistant
             throw new DomainException('Invalid structured proposals');
         }
 
+        $lines = [];
+
+        foreach ($snapshot['lines'] as $line) {
+            if (is_array($line) && is_string($line['line_id'] ?? null)) {
+                if (isset($lines[$line['line_id']])) {
+                    throw new DomainException('Ambiguous calculation line');
+                }
+                $lines[$line['line_id']] = $line;
+            }
+        }
+
         $validated = [];
         $seen = [];
 
@@ -73,6 +84,37 @@ final class OfficeCalcAiAssistant
             }
 
             $seen[$key] = true;
+            $line = $lines[$checked['line_id']] ?? null;
+
+            if ($line === null) {
+                throw new DomainException('Unknown calculation line');
+            }
+
+            $column = match ($checked['field']) {
+                'quantity' => 'quantity_decimal',
+                'labor_norm' => 'labor_norm',
+                'unit_price' => 'unit_cost_decimal'
+            };
+
+            $original = $line[$column] ?? null;
+
+            if (!is_string($original)
+                || !preg_match('/^[0-9]{1,12}(?:[.][0-9]{1,4})?$/D', $original)) {
+                throw new DomainException('Original value unavailable');
+            }
+
+            if ($checked['field'] === 'labor_norm'
+                && ($line['cost_type'] ?? null) !== 'labor') {
+                throw new DomainException('Invalid labor proposal');
+            }
+
+            if ($checked['field'] === 'quantity'
+                && !preg_match('/^[0-9]{1,6}(?:[.][0-9]{1,4})?$/D',
+                    $checked['proposed_value'])) {
+                throw new DomainException('Invalid quantity range');
+            }
+
+            $checked['original_value'] = $original;
             $validated[] = $checked;
         }
 
@@ -83,6 +125,7 @@ final class OfficeCalcAiAssistant
         return ['draft_id'=>$draft, 'revision'=>$snapshot['revision'],
             'mode'=>$mode, 'text'=>$result['text'],
             'calculationProposals'=>$validated,
+            'revision_token'=>$snapshot['revision_token']??null,
             'humanReviewRequired'=>true];
     }
 }
