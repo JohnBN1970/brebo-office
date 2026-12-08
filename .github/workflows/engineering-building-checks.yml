@@ -5,6 +5,7 @@ on:
     paths:
       - 'office-independent/src/Engineering/**'
       - 'office-independent/tests/OfficeEngineering*Test.php'
+      - 'office-independent/sql/20261208_engineering*.sql'
       - '.github/workflows/engineering-building-checks.yml'
   workflow_dispatch:
 
@@ -38,3 +39,37 @@ jobs:
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringDealPanelTest.php
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringRepositoryBuildingTest.php
           php office-independent/tests/OfficeEngineeringSchemaOwnershipTest.php
+
+  engineering-mariadb:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: engineering-ci-root
+          MARIADB_DATABASE: engineering_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: pdo_mysql
+      - name: Apply proposed schema only to isolated CI database
+        env:
+          MYSQL_PWD: engineering-ci-root
+        run: |
+          set -eu
+          mysql -h 127.0.0.1 -u root engineering_ci < office-independent/sql/20261208_engineering_memos.sql
+          mysql -h 127.0.0.1 -u root engineering_ci < office-independent/sql/20261208_engineering_building_ownership.sql
+      - name: Exercise real MariaDB engineering persistence
+        env:
+          ENGINEERING_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=engineering_ci;charset=utf8mb4
+          ENGINEERING_TEST_USER: root
+          ENGINEERING_TEST_PASSWORD: engineering-ci-root
+        run: php office-independent/tests/OfficeEngineeringMariaDbIntegrationTest.php
