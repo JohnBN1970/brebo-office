@@ -8,7 +8,7 @@ $source = file_get_contents($path);
 if (!is_string($source)) throw new RuntimeException('Engineering migration missing');
 $required = [
     "'--plan'", "'--apply'", 'CONFIRM-OFFICE-TEST-ENGINEERING',
-    'posix_geteuid', '/srv/brebo/office-test/current',
+    'posix_geteuid', "$base.'/current'",
     '/etc/brebo/office-test-db.env', 'brebo_office_test',
     'RELEASE_IDENTITY', 'PRIVATE_CONFIG_REQUIRED', 'DATABASE_IDENTITY_MISMATCH',
     'PLAN_ONLY_NO_WRITES', 'PARTIAL_OWNERSHIP_SCHEMA_MANUAL_REVIEW',
