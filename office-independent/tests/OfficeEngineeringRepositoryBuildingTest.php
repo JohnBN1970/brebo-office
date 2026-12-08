@@ -20,6 +20,8 @@ $db->exec('CREATE TABLE office_engineering_questions (
 $db->exec('CREATE TABLE office_engineering_events (
  id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, event_type TEXT,
  actor_operator_id TEXT, payload_json TEXT)');
+$db->exec('CREATE TABLE office_buildings (id INTEGER PRIMARY KEY)');
+$db->exec('INSERT INTO office_buildings (id) VALUES (8)');
 $repo = new OfficeEngineeringMemoRepository($db);
 $memo = OfficeEngineeringReview::draft(['deal_id'=>10,'building_id'=>8], [
  ['discipline'=>'glas','question'=>'Welke glasopbouw?','source_ref'=>'plan:A','building_part_id'=>'K1'],
