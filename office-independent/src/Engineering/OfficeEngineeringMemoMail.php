@@ -33,10 +33,15 @@ final class OfficeEngineeringMemoMail
         if ($revision < 1) {
             throw new RuntimeException('Ongeldige memorevisie');
         }
+        // Validate the same outbound message contract used by native Office mail.
+        require_once __DIR__.'/../Mail/OfficeMailOutgoingPolicy.php';
+        $draft = \Brebo\Office\Mail\OfficeMailOutgoingPolicy::validateDraft(
+            (string)$memo['recipient'], $subject, $renderedDocument
+        );
         return [
-            'recipient' => $memo['recipient'],
-            'subject' => $subject,
-            'body' => $renderedDocument,
+            'recipient' => $draft['recipient'],
+            'subject' => $draft['subject'],
+            'body' => $draft['body'],
             'document_hash' => $hash,
             'idempotency_key' => 'engineering:'.hash('sha256', implode('|', [
                 (string) $memoId,
