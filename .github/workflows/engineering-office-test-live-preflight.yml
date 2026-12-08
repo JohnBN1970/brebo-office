@@ -39,7 +39,7 @@ jobs:
           test "$(cat "$release/.office-source-sha")" = "${release##*/}"
           test -f "$release/deployment/vps/engineering-migrate.php"
           echo "ENGINEERING_RELEASE=VERIFIED"
-          if ! sudo -n php "$release/deployment/vps/engineering-migrate.php" --plan; then
+          if ! sudo -n /usr/local/sbin/brebo-engineering-test-plan; then
             echo "::error::Engineering plan unavailable; configure exact sudoers allowlist for root-owned migration helper, not unrestricted sudo."
             exit 1
           fi
