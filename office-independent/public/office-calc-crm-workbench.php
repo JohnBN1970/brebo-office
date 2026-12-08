@@ -501,7 +501,11 @@ if($method==='GET' && $calcDealBuildings!==[] && $collaborationEnabled
                 echo '<h3>'.$h((string)$candidate['building_name']).'</h3>';
                 echo '<table><thead><tr><th>Bouwdeel</th><th>Recept</th><th>Hoeveelheid</th><th>Controle</th></tr></thead><tbody>';
                 foreach($candidate['lines'] as $candidateLine){
-                    echo '<tr><td>'.$h((string)$candidateLine['building_part_id']).'</td><td>'.$h((string)$candidateLine['recipe_code']).'</td><td>'.$h((string)($candidateLine['quantity']??'Onbekend')).' '.$h((string)$candidateLine['unit']).'</td><td>Te controleren</td></tr>';
+                    echo '<tr><td>'.$h((string)$candidateLine['building_part_id']).'</td><td>'.$h((string)$candidateLine['recipe_code']).'</td><td>'.$h((string)($candidateLine['quantity']??'Onbekend')).' '.$h((string)$candidateLine['unit']).'</td><td>Te controleren';
+                    if($candidateLine['quantity']!==null){
+                        echo ' · <a class="calc-recipe-prefill" href="#calc-inline-new" data-recipe-code="'.$h((string)$candidateLine['recipe_code']).'" data-recipe-quantity="'.$h((string)$candidateLine['quantity']).'" data-recipe-unit="'.$h((string)$candidateLine['unit']).'">Voorbereiden</a>';
+                    }
+                    echo '</td></tr>';
                 }
                 if($candidate['lines']===[])echo '<tr><td colspan="4">Geen automatisch passende bouwdelen; controleer de scope.</td></tr>';
                 echo '</tbody></table>';
@@ -513,6 +517,8 @@ if($method==='GET' && $calcDealBuildings!==[] && $collaborationEnabled
     }
     echo '</section>';
 }
+// Prepared proposals are intentionally not saved. The calculator must enter a
+// verified cost type and unit price through the existing canonical save form.
 echo '<div class="calc-view-controls"><button type="button" id="calc-toggle-elements" aria-expanded="true" aria-controls="calc-elements">Elementen inklappen</button> <button type="button" id="calc-pin-elements" aria-pressed="true">📌 Vastgezet</button> <button type="button" id="calc-popout-elements">Elementen in nieuw venster</button></div><div class="workbench" id="calc-workbench"><aside id="calc-elements" class="element-tree" aria-label="Elementenboom"><h2>Elementen · Bouwkosten</h2><label for="calc-element-search">Zoek groep of bouwdeel</label><input id="calc-element-search" type="search" placeholder="Code of omschrijving" autocomplete="off" aria-controls="calc-element-list"><p id="calc-element-search-status" role="status" aria-live="polite"></p><ul id="calc-element-list">';
 foreach(['00 Bouwdeel algemeen','10 Sloopwerkzaamheden','16 Funderingen','21 Buitenwanden','22 Binnenwanden','23 Vloeren','24 Trappen en hellingen','27 Daken','31 Buitenwandopeningen','32 Binnenwandopeningen','33 Vloeropeningen','34 Balustrades en leuningen','37 Dakopeningen','41 Buitenwandafwerkingen','42 Binnenwandafwerkingen','43 Vloerafwerkingen','45 Plafondafwerkingen','47 Dakafwerkingen','50 Energieopwekking','51 Warmteopwekking','52 Afvoeren','53 Water','54 Gassen','56 Warmtedistributie','57 Luchtbehandeling','61 Elektrotechnische voorzieningen','62 Krachtstroom','63 Verlichting','65 Beveiliging','73 Vaste keukenvoorzieningen','74 Vaste sanitaire voorzieningen','90 Terrein','98 Stelposten'] as $element){$group=substr($element,0,2);$children=$buildingElements[$group]??[];
 echo '<li><details><summary>'.$h($element).'</summary><a href="#calc-inline-new" class="calc-element-select" data-element="'.$h($element).'">Nieuwe regel in deze groep</a>';
