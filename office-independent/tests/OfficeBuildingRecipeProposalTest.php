@@ -33,7 +33,7 @@ if (!in_array('window_supply', $codes['K-01'] ?? [], true)
     || in_array('glass_install', $codes['GL-01'] ?? [], true)) {
     throw new RuntimeException('Incorrect service-to-building-part routing');
 }
-if ($proposal['questions'] === [] || $building['parts'][0]['quantity'] !== 8) {
+if ($proposal['questions'] === [] || $building['parts'][0]['quantity'] !== '8') {
     throw new RuntimeException('Scope questions or building snapshot lost');
 }
 echo "BUILDING_RECIPE_PROPOSAL=PASS\n";
