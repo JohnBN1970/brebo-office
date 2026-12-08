@@ -425,6 +425,35 @@ try {
     }
 
     $csrf=$_COOKIE['office_report_csrf']??'';
+    $aiEnabled=$type==='project' && $canEdit
+        && getenv('OFFICE_TEST_REPORT_AI_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')==='enabled'
+        && is_file($src.'Documents/OfficeAiProposalClient.php');
+    if ($method==='POST' && ($_GET['view']??'')==='ai-proposal') {
+        header('Content-Type: application/json');
+        if (!$aiEnabled) {http_response_code(404);exit;}
+        if (!is_string($csrf)||strlen($csrf)!==64||!ctype_xdigit($csrf)
+            || !hash_equals($csrf,(string)($_SERVER['HTTP_X_CSRF_TOKEN']??''))) {http_response_code(403);exit;}
+        try {
+            $input=json_decode(file_get_contents('php://input',false,null,0,16385),true,16,JSON_THROW_ON_ERROR);
+            if (!is_array($input)||!is_int($input['revision']??null)||!is_string($input['chapterId']??null)
+                ||!is_string($input['action']??null)||!is_string($input['instruction']??null)) throw new InvalidArgumentException();
+            $savedAi=$service->read($actor,$type,(string)$id,$report);
+            if (!$savedAi||$savedAi['revision']!==$input['revision']) {http_response_code(409);exit;}
+            foreach (['OfficeAiKnowledgeAccess','OfficeAiKnowledgeStore','OfficeAiKnowledgeView','OfficeAiKnowledgeContext','OfficeAiProposalClient','OfficeReportAiAssistant'] as $class) require_once $src.'Documents/'.$class.'.php';
+            $access=new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeAccess($db);
+            if (!$access($actor,'project',(string)$id,'read')) {http_response_code(403);exit;}
+            $store=new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
+            $client=new \\Brebo\\Office\\Documents\\OfficeAiProposalClient(new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeContext($store));
+            $assistant=new \\Brebo\\Office\\Documents\\OfficeReportAiAssistant(Closure::fromCallable([$client,'propose']));
+            $proposal=$assistant->propose($actor,(string)$id,$savedAi['draft'],$input['chapterId'],$input['action'],$input['instruction'],[]);
+            echo json_encode($proposal,JSON_THROW_ON_ERROR);
+        } catch (InvalidArgumentException|JsonException $error) {http_response_code(400);}
+          catch (Throwable $error) {http_response_code(503);}
+        exit;
+    }
     if ($method==='POST') {
         $handler=new OfficeReportSaveHandler($service,static fn($a,$token):bool=>is_string($csrf)&&strlen($csrf)===64&&ctype_xdigit($csrf)&&hash_equals($csrf,$token));
         [$code,$body]=$handler->handle($actor,$type,(string)$id,$report,(string)($_SERVER['HTTP_X_CSRF_TOKEN']??''),file_get_contents('php://input',false,null,0,2000001));
@@ -753,7 +782,8 @@ try {
     }
     $toolbar.='</nav>';
     $view=OfficeReportStudioView::render($draft,'/office-test/rapportagestudio/editor.js');
-    $view=str_replace('data-report-studio aria-label=', 'data-report-studio data-save-url="'.$e($url).'" data-csrf="'.$e($csrf).'" data-revision="'.$e($saved['revision']??0).'" aria-label=', $view);
+    if ($aiEnabled) $view=str_replace('data-report-studio aria-label=', 'data-report-studio data-ai-enabled="1" aria-label=', $view);
+    $view=str_replace('data-report-studio '.($aiEnabled?'data-ai-enabled="1" ':'').'aria-label=', 'data-report-studio '.($aiEnabled?'data-ai-enabled="1" ':'').'data-save-url="'.$e($url).'" data-csrf="'.$e($csrf).'" data-revision="'.$e($saved['revision']??0).'" aria-label=', $view);
     header('Content-Type: text/html; charset=UTF-8');
     echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio</title>'.$toolbar.$approvalHtml.$view.'<script defer src="/office-test/rapportagestudio/autosave.js"></script></html>';
 } catch (Throwable $error) {
