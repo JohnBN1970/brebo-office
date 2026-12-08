@@ -185,6 +185,7 @@ function init(root) {
    changed();render();
   });accept.hidden=true;
   const request=button('Vraag AI',async()=>{
+   if(root.dataset.aiSaved!=='1'){status.textContent='Wacht tot het rapport is opgeslagen.';return;}
    request.disabled=true;accept.hidden=true;output.hidden=true;sources.replaceChildren();
    snapshot=JSON.stringify(draft);chapterId=selected;
    status.textContent='AI-voorstel wordt voorbereid…';
