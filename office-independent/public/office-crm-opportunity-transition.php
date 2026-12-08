@@ -320,7 +320,7 @@ if ($method==='POST') {
 }
 }
 header('Content-Type: text/html; charset=utf-8');
-$tabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','calculaties'=>'Calculaties','offertes'=>'Offertes','communicatie'=>'Communicatie','historie'=>'Historie'];
+$tabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','engineering'=>'Engineering','calculaties'=>'Calculaties','offertes'=>'Offertes','communicatie'=>'Communicatie','historie'=>'Historie'];
 $tab=is_string($_GET['tab']??null)&&isset($tabs[$_GET['tab']])?$_GET['tab']:'overzicht';
 if ($method==='POST' && in_array($action??'', ['create_building','replace_buildings'],true)) $tab='gebouwen';
 $dealUrl='/office-test/crm/verkoopkansen/fase?id='.$id;
@@ -468,6 +468,45 @@ if ($tab==='gebouwen' && $buildingReady) {
         if (getenv('OFFICE_BUILDING_CREATE_ENABLED')==='enabled') {
             require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingCreateForm.php';
             echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><input type="hidden" name="action" value="create_building">'.\Brebo\Office\Buildings\OfficeBuildingCreateForm::render($pdokForm??[]).'</form>';
+        }
+    }
+}
+// Read-only engineering history is scoped to buildings linked to this Deal
+// AND explicitly granted to the signed-in operator. No implicit grant.
+if ($tab==='engineering') {
+    echo '<h2>Engineeringcontrole per gebouw</h2>';
+    if (!\Brebo\Office\Intake\OfficeMount::isTest()
+        || getenv('OFFICE_TEST_ENGINEERING_ENABLED')!=='enabled'
+        || getenv('OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED')!=='enabled'
+        || getenv('OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED')!=='enabled') {
+        echo '<p>Engineeringcontrole is nog niet geactiveerd.</p>';
+    } else {
+        try {
+            require_once dirname(__DIR__).'/src/Engineering/OfficeEngineeringDealPanel.php';
+            $engineeringBuildings=$db->prepare(
+                "SELECT DISTINCT b.id,b.building_name FROM office_crm_deal_buildings d
+                 INNER JOIN office_buildings b ON b.id=d.building_id
+                 WHERE d.opportunity_id=:deal_id AND
+                   (EXISTS (SELECT 1 FROM office_building_register_grants g
+                            WHERE g.building_id=b.id AND g.operator_id=:operator_id)
+                    OR EXISTS (SELECT 1 FROM office_project_buildings pb
+                               INNER JOIN office_project_memberships m ON m.project_id=pb.project_id
+                               WHERE pb.building_id=b.id AND m.operator_id=:member_id
+                                 AND m.permission IN ('read','manage')))
+                 ORDER BY b.building_name,b.id"
+            );
+            $engineeringBuildings->execute([':deal_id'=>$id,':operator_id'=>$operator->operatorId,':member_id'=>$operator->operatorId]);
+            $allowedBuildings=$engineeringBuildings->fetchAll(PDO::FETCH_ASSOC);
+            if ($allowedBuildings===[]) echo '<p>Geen toegankelijke gekoppelde gebouwen.</p>';
+            foreach ($allowedBuildings as $building) {
+                echo '<h3>'.$h($building['building_name']).'</h3>';
+                echo \Brebo\Office\Engineering\OfficeEngineeringDealPanel::forAuthorizedDealBuilding(
+                    $db,$id,(int)$building['id'],true,true
+                );
+            }
+        } catch (Throwable $engineeringError) {
+            error_log('office_deal_engineering_unavailable: '.$engineeringError::class);
+            echo '<p>Engineeringhistorie tijdelijk niet beschikbaar.</p>';
         }
     }
 }

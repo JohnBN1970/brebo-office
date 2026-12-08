@@ -1,0 +1,48 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Engineering;
+
+use RuntimeException;
+
+/**
+ * Builds an immutable, reviewable Office-mail dispatch instruction.
+ * Caller must resolve authorization, persist revision, and use the existing
+ * OfficeMailOutboundDispatchService. Never sends directly.
+ */
+final class OfficeEngineeringMemoMail
+{
+    public static function prepare(array $memo, string $renderedDocument, string $subject): array
+    {
+        if (($memo['status'] ?? '') !== 'authorized'
+            || ($memo['send_authorized'] ?? false) !== true
+            || empty($memo['recipient']) || empty($memo['reviewer_id'])
+            || trim($renderedDocument) === ''
+            || trim($subject) === '') {
+            throw new RuntimeException('Engineeringmemo niet verzendgereed');
+        }
+        $hash = hash('sha256', $renderedDocument);
+        if (!hash_equals((string) ($memo['issued_document_hash'] ?? ''), $hash)) {
+            throw new RuntimeException('Engineeringmemo is gewijzigd na autorisatie');
+        }
+        $revision = (int) ($memo['revision'] ?? 0);
+        if ($revision < 1) {
+            throw new RuntimeException('Ongeldige memorevisie');
+        }
+        return [
+            'recipient' => $memo['recipient'],
+            'subject' => $subject,
+            'body' => $renderedDocument,
+            'document_hash' => $hash,
+            'idempotency_key' => 'engineering:'.hash('sha256', implode('|', [
+                (string) ($memo['deal_id'] ?? ''),
+                (string) ($memo['project_id'] ?? ''),
+                (string) ($memo['building_id'] ?? ''),
+                (string) $revision,
+                $hash,
+            ])),
+            'status' => 'requires_office_mail_dispatch',
+            'transport' => 'OfficeMailOutboundDispatchService',
+        ];
+    }
+}

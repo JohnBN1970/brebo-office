@@ -469,6 +469,56 @@ if(getenv('OFFICE_CALC_BUILDING_CONTEXT_ENABLED')==='enabled'){
     }
     echo '</section>';
 }
+// Read-only recipe preview: explicit operator-selected service, never persisted as Deal scope.
+if($method==='GET' && $calcDealBuildings!==[] && $collaborationEnabled
+    && getenv('OFFICE_CALC_RECIPE_PREVIEW_ENABLED')==='enabled'
+    && getenv('OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED')==='enabled'
+    && getenv('OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED')==='enabled'){
+    $serviceOptions=[
+        'montage'=>'Montage','kozijnen_leveren'=>'Kozijnen leveren',
+        'kozijnen_leveren_plaatsen'=>'Kozijnen leveren en plaatsen',
+        'glas_leveren'=>'Glas leveren','glas_plaatsen'=>'Glas plaatsen',
+        'glas_leveren_plaatsen'=>'Glas leveren en plaatsen',
+        'bouw'=>'Bouw','mjop'=>'MJOP','bouwadvies'=>'Bouwadvies',
+        'bouwbegeleiding'=>'Bouwbegeleiding',
+    ];
+    $selectedService=(string)($_GET['recipe_service']??'');
+    echo '<section class="panel" aria-label="Receptvoorstellen"><h2>Receptvoorstellen per gebouw</h2>';
+    echo '<p class="muted">Voorvertoning op basis van een gekozen dienst. Controleer eerst of deze dienst daadwerkelijk in de Deal is opgedragen. Er worden geen calculatieregels opgeslagen.</p>';
+    echo '<form method="get" action="'.$workbenchUrl.'"><input type="hidden" name="draft_id" value="'.(int)$draft.'">';
+    echo '<label for="recipe-service">Dienst</label> <select id="recipe-service" name="recipe_service"><option value="">Kies een dienst</option>';
+    foreach($serviceOptions as $key=>$label)echo '<option value="'.$h($key).'"'.($selectedService===$key?' selected':'').'>'.$h($label).'</option>';
+    echo '</select> <button type="submit">Toon voorstellen</button></form>';
+    if($selectedService!=='' && isset($serviceOptions[$selectedService])){
+        try{
+            require_once dirname(__DIR__).'/src/Crm/OfficeCrmDealBuildingLink.php';
+            require_once dirname(__DIR__).'/src/Building/OfficeBuildingServiceRouter.php';
+            require_once dirname(__DIR__).'/src/Building/OfficeBuildingRecipeProposal.php';
+            require_once dirname(__DIR__).'/src/Building/OfficeDealBuildingRecipeContext.php';
+            $preview=(new \Brebo\Office\Building\OfficeDealBuildingRecipeContext($db))
+                ->proposeFromOfficeElements((int)$dealId,[$selectedService]);
+            foreach($preview['buildings'] as $candidate){
+                echo '<h3>'.$h((string)$candidate['building_name']).'</h3>';
+                echo '<table><thead><tr><th>Bouwdeel</th><th>Recept</th><th>Hoeveelheid</th><th>Controle</th></tr></thead><tbody>';
+                foreach($candidate['lines'] as $candidateLine){
+                    echo '<tr><td>'.$h((string)$candidateLine['building_part_id']).'</td><td>'.$h((string)$candidateLine['recipe_code']).'</td><td>'.$h((string)($candidateLine['quantity']??'Onbekend')).' '.$h((string)$candidateLine['unit']).'</td><td>Te controleren';
+                    if($candidateLine['quantity']!==null){
+                        echo ' · <a class="calc-recipe-prefill" href="#calc-inline-new" data-recipe-code="'.$h((string)$candidateLine['recipe_code']).'" data-recipe-quantity="'.$h((string)$candidateLine['quantity']).'" data-recipe-unit="'.$h((string)$candidateLine['unit']).'">Voorbereiden</a>';
+                    }
+                    echo '</td></tr>';
+                }
+                if($candidate['lines']===[])echo '<tr><td colspan="4">Geen automatisch passende bouwdelen; controleer de scope.</td></tr>';
+                echo '</tbody></table>';
+                foreach($candidate['questions'] as $question)echo '<p class="muted">'.$h((string)$question).'</p>';
+            }
+        }catch(Throwable){
+            echo '<p role="alert">Receptvoorstellen niet beschikbaar; controleer de gebouw- en bouwdelenkoppeling.</p>';
+        }
+    }
+    echo '</section>';
+}
+// Prepared proposals are intentionally not saved. The calculator must enter a
+// verified cost type and unit price through the existing canonical save form.
 echo '<div class="calc-view-controls"><button type="button" id="calc-toggle-elements" aria-expanded="true" aria-controls="calc-elements">Elementen inklappen</button> <button type="button" id="calc-pin-elements" aria-pressed="true">📌 Vastgezet</button> <button type="button" id="calc-popout-elements">Elementen in nieuw venster</button></div><div class="workbench" id="calc-workbench"><aside id="calc-elements" class="element-tree" aria-label="Elementenboom"><h2>Elementen · Bouwkosten</h2><label for="calc-element-search">Zoek groep of bouwdeel</label><input id="calc-element-search" type="search" placeholder="Code of omschrijving" autocomplete="off" aria-controls="calc-element-list"><p id="calc-element-search-status" role="status" aria-live="polite"></p><ul id="calc-element-list">';
 foreach(['00 Bouwdeel algemeen','10 Sloopwerkzaamheden','16 Funderingen','21 Buitenwanden','22 Binnenwanden','23 Vloeren','24 Trappen en hellingen','27 Daken','31 Buitenwandopeningen','32 Binnenwandopeningen','33 Vloeropeningen','34 Balustrades en leuningen','37 Dakopeningen','41 Buitenwandafwerkingen','42 Binnenwandafwerkingen','43 Vloerafwerkingen','45 Plafondafwerkingen','47 Dakafwerkingen','50 Energieopwekking','51 Warmteopwekking','52 Afvoeren','53 Water','54 Gassen','56 Warmtedistributie','57 Luchtbehandeling','61 Elektrotechnische voorzieningen','62 Krachtstroom','63 Verlichting','65 Beveiliging','73 Vaste keukenvoorzieningen','74 Vaste sanitaire voorzieningen','90 Terrein','98 Stelposten'] as $element){$group=substr($element,0,2);$children=$buildingElements[$group]??[];
 echo '<li><details><summary>'.$h($element).'</summary><a href="#calc-inline-new" class="calc-element-select" data-element="'.$h($element).'">Nieuwe regel in deze groep</a>';
@@ -744,6 +794,38 @@ echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-lab
     qty.addEventListener("input",sync);
     form.addEventListener("submit",sync);
   }
+  // Proposal selection is a prefill only. Never submit automatically or
+  // associate derived work with the source element without explicit review.
+  document.querySelectorAll(".calc-recipe-prefill").forEach(link=>link.addEventListener("click",event=>{
+    event.preventDefault();
+    const form=document.getElementById("calc-inline-new");
+    const field=name=>document.querySelector("[form=calc-inline-new][name="+name+"]");
+    const description=field("description"),quantity=field("quantity"),unit=field("unit");
+    if(!form||!description||!quantity||!unit)return;
+    const code=link.dataset.recipeCode||"";
+    const amount=link.dataset.recipeQuantity||"";
+    if(!/^[a-z_]+$/.test(code)||!/^[0-9]{1,6}(\.[0-9]{1,4})?$/.test(amount))return;
+    if(description.value.trim()!==""&&!window.confirm("Huidige invoer vervangen door dit receptvoorstel?"))return;
+    const costType=field("cost_type");
+    const types={window_supply:"material",glass_supply:"material",seal:"material",install:"labor",glass_install:"labor",equipment:"equipment",transport:"other"};
+    if(costType){costType.value=types[code]||"other";costType.dispatchEvent(new Event("change",{bubbles:true}));}
+     for(const name of ["labor_norm","labor_hours","labor_hourly_rate","labor_rate_code","material_loss_percent","extra_labor_hours"]){
+       const input=field(name);if(input)input.value="";
+     }
+     const driver=form.querySelector("[name=labor_driver]");if(driver)driver.value="norm";
+    description.value="Receptvoorstel "+code+" (normen en prijzen controleren)";
+    quantity.value=amount;
+    unit.value=link.dataset.recipeUnit||"st";
+    for(const name of ["building_element_id","building_element_revision","source_building_id"]){
+      const source=form.querySelector("[name="+name+"]");
+      if(source)source.value="";
+    }
+    const price=field("unit_price_eur");
+    if(price)price.value="";
+    quantity.dispatchEvent(new Event("input",{bubbles:true}));
+    document.querySelector("[data-calc-tab=data]")?.click();
+    description.focus();
+  }));
   // Reference codes are not building quantities: only prefill a new draft line.
   document.querySelectorAll(".calc-element-select").forEach(button=>button.addEventListener("click",event=>{
     event.preventDefault();
