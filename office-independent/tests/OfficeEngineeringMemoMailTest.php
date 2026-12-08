@@ -54,13 +54,13 @@ $invalidRecipient['recipient']="test@example.test\r\nBcc: other@example.test";
 try {
  OfficeEngineeringMemoMail::prepare($invalidRecipient,$body,'RFI');
  throw new RuntimeException('Header injection recipient accepted');
-} catch (RuntimeException $e) {
+} catch (\InvalidArgumentException $e) {
  if ($e->getMessage() !== 'Ongeldig ontvangstadres.') throw $e;
 }
 $invalidSubject="RFI\nBcc: other@example.test";
 try {
  OfficeEngineeringMemoMail::prepare($memo,$body,$invalidSubject);
  throw new RuntimeException('Header injection subject accepted');
-} catch (RuntimeException $e) {
+} catch (\InvalidArgumentException $e) {
  if ($e->getMessage() !== 'Ongeldig onderwerp.') throw $e;
 }
