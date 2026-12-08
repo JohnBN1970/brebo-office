@@ -32,7 +32,7 @@ final class OfficeEngineeringDealPanel
         }
         require_once __DIR__.'/OfficeEngineeringMemoRepository.php';
         require_once __DIR__.'/OfficeEngineeringDashboardView.php';
-        $memos = (new OfficeEngineeringMemoRepository($db))->listForDealAndBuilding($dealId, $buildingId);
+        $memos = (new OfficeEngineeringMemoRepository($db))->listForBuilding($buildingId);
         return OfficeEngineeringDashboardView::render($memos);
     }
 }
