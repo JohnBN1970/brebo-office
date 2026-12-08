@@ -204,6 +204,59 @@ final class OfficeEngineeringMemoRepository
         }
     }
 
+    /**
+     * Record a sourced answer for a dispatched question. This is not a
+     * technical approval; an independent reviewer must still assess it.
+     */
+    public function recordQuestionAnswer(
+        int $memoId,
+        int $questionId,
+        int $buildingId,
+        string $answer,
+        string $sourceRef,
+        string $authenticatedOperatorId
+    ): void {
+        if ($memoId < 1 || $questionId < 1 || $buildingId < 1
+            || trim($answer) === '' || trim($sourceRef) === ''
+            || trim($authenticatedOperatorId) === '') {
+            throw new RuntimeException('Antwoord, bron, gebouw en Office-operator vereist');
+        }
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare("UPDATE office_engineering_questions
+                SET status = 'answered_pending_review'
+                WHERE id = :question_id AND memo_id = :memo_id AND status = 'open'
+                AND EXISTS (SELECT 1 FROM office_engineering_memos m
+                    WHERE m.id = :parent_id AND m.building_id = :building_id
+                    AND m.status IN ('sent','answered'))");
+            $stmt->execute([
+                ':question_id' => $questionId, ':memo_id' => $memoId,
+                ':parent_id' => $memoId, ':building_id' => $buildingId,
+            ]);
+            if ($stmt->rowCount() !== 1) {
+                throw new RuntimeException('Vraag is niet verzonden, reeds beantwoord of hoort bij ander gebouw');
+            }
+            $memoUpdate = $this->db->prepare("UPDATE office_engineering_memos
+                SET status = 'answered' WHERE id = :id AND building_id = :building_id
+                AND status IN ('sent','answered')");
+            $memoUpdate->execute([':id' => $memoId, ':building_id' => $buildingId]);
+            $payload = json_encode(['answer' => trim($answer), 'source_ref' => trim($sourceRef)],
+                JSON_THROW_ON_ERROR);
+            $event = $this->db->prepare("INSERT INTO office_engineering_events
+                (memo_id, question_id, event_type, actor_operator_id, source_ref, payload_json)
+                VALUES (:memo_id, :question_id, 'answer_recorded', :actor, :source_ref, :payload)");
+            $event->execute([
+                ':memo_id' => $memoId, ':question_id' => $questionId,
+                ':actor' => $authenticatedOperatorId, ':source_ref' => trim($sourceRef),
+                ':payload' => $payload,
+            ]);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
     /** @return array<string,mixed>|null */
     public function find(int $memoId): ?array
     {
