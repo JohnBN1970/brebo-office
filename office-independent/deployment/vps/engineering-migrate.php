@@ -65,10 +65,27 @@ try {
         $q->execute([$table]);
         return $q->fetchAll(PDO::FETCH_COLUMN);
     };
+    // Privileged SQL must be immutable to the unprivileged Office-test deploy account.
+    // These are the reviewed SHA-256 digests of the Engineering SQL files.
+    $schemaHashes = [
+        '20261208_engineering_memos.sql' => 'b6f902bd345822426c37a3fdd9dfa5cf2c5c294338e621481dc21d0612391ab4',
+        '20261208_engineering_building_ownership.sql' => 'b4b9f94da042803f38b1014c478096ffcc98020d9dee81ed6c3f7b56e9e89583',
+    ];
+    $trustedRoot = '/opt/brebo-engineering';
+    foreach (['/opt', $trustedRoot, $trustedRoot.'/sql'] as $directory) {
+        if (!is_dir($directory) || is_link($directory) || fileowner($directory) !== 0
+            || (fileperms($directory) & 0022) !== 0) {
+            throw new RuntimeException('TRUSTED_SCHEMA_DIRECTORY_REQUIRED');
+        }
+    }
     $schemas = [];
-    foreach (['20261208_engineering_memos.sql','20261208_engineering_building_ownership.sql'] as $name) {
-        $path = $release.'/sql/'.$name;
-        if (!is_file($path) || is_link($path)) throw new RuntimeException('SCHEMA_FILE_MISSING_'.$name);
+    foreach ($schemaHashes as $name => $digest) {
+        $path = $trustedRoot.'/sql/'.$name;
+        if (!is_file($path) || is_link($path) || fileowner($path) !== 0
+            || (fileperms($path) & 0022) !== 0
+            || !hash_equals($digest, (string)hash_file('sha256', $path))) {
+            throw new RuntimeException('TRUSTED_SCHEMA_INTEGRITY_'.$name);
+        }
         $sql = file_get_contents($path);
         if (!is_string($sql)) throw new RuntimeException('SCHEMA_UNREADABLE_'.$name);
         $schemas[$name] = $sql;
