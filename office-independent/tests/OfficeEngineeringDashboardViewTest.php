@@ -47,3 +47,13 @@ $otherAuthor=OfficeEngineeringDashboardView::render([['id'=>14,'project_id'=>7,'
 if (str_contains($otherAuthor,'submit_review')) throw new RuntimeException('Other author can submit RFI for review');
 $missingAuthor=OfficeEngineeringDashboardView::render([['id'=>15,'project_id'=>7,'building_id'=>2,'status'=>'draft']], [], [], $reviewContext);
 if (str_contains($missingAuthor,'submit_review')) throw new RuntimeException('Missing RFI author must fail closed');
+
+$overview=OfficeEngineeringDashboardView::render(
+    [['id'=>21,'project_id'=>7,'building_id'=>2,'status'=>'review'],
+     ['id'=>22,'project_id'=>7,'building_id'=>2,'status'=>'sent']],
+    [22=>[['discipline'=>'glas','question'=>'Detail?','source_ref'=>'plan:A','status'=>'answered_pending_review']]],
+    [22=>[['event_type'=>'delivery_recorded','actor_operator_id'=>'12','source_ref'=>'plan:A','created_at'=>'2026-12-09']]]
+);
+foreach (['2 totaal','1 in controle','1 verzonden','Antwoord ter beoordeling','Verzendbewijs geregistreerd'] as $label) {
+    if (!str_contains($overview,$label)) throw new RuntimeException('RFI overview or audit label missing: '.$label);
+}
