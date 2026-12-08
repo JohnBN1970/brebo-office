@@ -106,6 +106,57 @@ final class OfficeEngineeringMemoRepository
         }
     }
 
+    /**
+     * Authorize exactly one persisted review revision. Reviewer rights and
+     * building access must be checked by the authenticated Office controller.
+     * This method additionally enforces persisted author/reviewer separation.
+     * It does not send mail or grant technical approval.
+     */
+    public function authorizeReview(
+        int $memoId,
+        int $buildingId,
+        string $reviewerOperatorId,
+        string $recipient,
+        string $documentHash,
+        bool $reviewerHasPermission
+    ): void {
+        if ($memoId < 1 || $buildingId < 1 || trim($reviewerOperatorId) === ''
+            || !$reviewerHasPermission || !filter_var($recipient, FILTER_VALIDATE_EMAIL)
+            || !preg_match('/^[a-f0-9]{64}$/D', $documentHash)) {
+            throw new RuntimeException('Ongeldige engineeringautorisatie');
+        }
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare("UPDATE office_engineering_memos
+                SET status = 'authorized', recipient = :recipient,
+                    reviewer_operator_id = :reviewer, document_sha256 = :hash
+                WHERE id = :id AND building_id = :building_id
+                    AND status = 'review' AND created_by <> :author");
+            $stmt->execute([
+                ':recipient' => $recipient,
+                ':reviewer' => $reviewerOperatorId,
+                ':hash' => $documentHash,
+                ':id' => $memoId,
+                ':building_id' => $buildingId,
+                ':author' => $reviewerOperatorId,
+            ]);
+            if ($stmt->rowCount() !== 1) {
+                throw new RuntimeException('Memo niet beoordeelbaar of vierogencontrole geweigerd');
+            }
+            $this->recordEvent($memoId, 'sending_authorized', $reviewerOperatorId, [
+                'building_id' => $buildingId,
+                'document_sha256' => $documentHash,
+                'recipient' => $recipient,
+            ]);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $error;
+        }
+    }
+
     /** @return array<string,mixed>|null */
     public function find(int $memoId): ?array
     {
