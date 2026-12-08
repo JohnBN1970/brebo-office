@@ -44,6 +44,10 @@ try {
     check($store->approved('7','project','12',$domain)===[], 'draft excluded');
     check($store->catalogue('7','project','12',$domain)[0]['status']==='draft','catalogue draft');
     denied(fn()=> $store->history('7','project','13',$id),'knowledge_access_denied');
+    require_once __DIR__.'/../src/Documents/OfficeAiKnowledgeContext.php';
+    $context = new \Brebo\Office\Documents\OfficeAiKnowledgeContext($store);
+    denied(fn()=> $context->select('7','12','calculation',[$id]),'knowledge_selection_unavailable');
+    denied(fn()=> $context->select('7','13','calculation',[]),'knowledge_access_denied');
     $handler=new OfficeAiKnowledgeHandler($store);
     $csrf=str_repeat('a',64);
     $post=['action'=>'approve','knowledge_id'=>$id,'revision'=>'1','csrf'=>$csrf];
