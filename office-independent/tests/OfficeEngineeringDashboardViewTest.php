@@ -37,3 +37,8 @@ echo "Engineering dashboard rendering PASS\n";
 
 $foreign=OfficeEngineeringDashboardView::render([['id'=>12,'project_id'=>8,'building_id'=>2,'status'=>'draft']], [], [], $reviewContext);
 if (str_contains($foreign,'submit_review')) throw new RuntimeException('Cross-project RFI review action leak');
+
+foreach (['draft'=>'Concept','review'=>'Interne controle','authorized'=>'Goedgekeurd voor verzending','sent'=>'Verzonden','answered'=>'Beantwoord','closed'=>'Afgesloten'] as $state=>$label) {
+    $rendered=OfficeEngineeringDashboardView::render([['id'=>13,'project_id'=>7,'building_id'=>2,'status'=>$state]]);
+    if (!str_contains($rendered, '<td>'.$label.'</td>')) throw new RuntimeException('RFI status label regression: '.$state);
+}
