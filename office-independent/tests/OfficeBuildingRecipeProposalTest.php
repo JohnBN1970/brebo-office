@@ -33,6 +33,12 @@ if (!in_array('window_supply', $codes['K-01'] ?? [], true)
     || in_array('glass_install', $codes['GL-01'] ?? [], true)) {
     throw new RuntimeException('Incorrect service-to-building-part routing');
 }
+foreach ($proposal['lines'] as $line) {
+    if (in_array($line['recipe_code'], ['seal', 'equipment'], true)
+        && ($line['quantity'] !== null || $line['unit'] !== null)) {
+        throw new RuntimeException('Seal and equipment quantities require explicit calculator measurement');
+    }
+}
 if ($proposal['questions'] === [] || $building['parts'][0]['quantity'] !== '8') {
     throw new RuntimeException('Scope questions or building snapshot lost');
 }
