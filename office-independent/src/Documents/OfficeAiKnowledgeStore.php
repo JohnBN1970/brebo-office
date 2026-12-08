@@ -1,0 +1,234 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Documents;
+
+use PDO;
+use RuntimeException;
+use Closure;
+use Throwable;
+
+final class OfficeAiKnowledgeStore
+{
+    public function __construct(private readonly PDO $db, private readonly Closure $authorize) {}
+
+    private function access(string $actor, string $type, string $scope, string $action): void
+    {
+        if (!preg_match('/^[1-9][0-9]{0,30}$/D', $actor)
+            || !in_array($type, ['company','deal','project'], true)
+            || !preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $scope)
+            || ($this->authorize)($actor, $type, $scope, $action) !== true) {
+            throw new RuntimeException('knowledge_access_denied');
+        }
+    }
+
+    public function create(string $actor, string $type, string $scope, string $domain,
+        string $title, string $content, string $source): string
+    {
+        $this->access($actor, $type, $scope, 'create');
+        if (!preg_match('/^[a-z0-9_-]{1,64}$/D', $domain)
+            || trim($title) === '' || strlen($title) > 255
+            || trim($content) === '' || strlen($content) > 100000
+            || trim($source) === '' || strlen($source) > 1000) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        $id = bin2hex(random_bytes(16));
+        $q = $this->db->prepare('INSERT INTO office_ai_knowledge_revisions
+            (knowledge_id,revision,scope_type,scope_id,domain_code,title,content,source_reference,content_sha256,authored_by)
+            VALUES (?,1,?,?,?,?,?,?,?,?)');
+        $q->execute([$id,$type,$scope,$domain,$title,$content,$source,hash('sha256',$content),$actor]);
+        return $id;
+    }
+
+    public function approve(string $actor, string $type, string $scope, string $id, int $revision): void
+    {
+        $this->access($actor, $type, $scope, 'review');
+        if ($this->db->inTransaction()) {
+            throw new RuntimeException('knowledge_outer_transaction_denied');
+        }
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare('SELECT * FROM office_ai_knowledge_revisions
+                WHERE knowledge_id=? AND scope_type=? AND scope_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE');
+            $q->execute([$id,$type,$scope]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$row || (int)$row['revision'] !== $revision || $row['status'] !== 'draft'
+                || $row['authored_by'] === $actor
+                || !hash_equals($row['content_sha256'],hash('sha256',$row['content']))) {
+                throw new RuntimeException('knowledge_approval_denied');
+            }
+            $q = $this->db->prepare("UPDATE office_ai_knowledge_revisions SET status='approved',
+                approved_by=?, approved_at=CURRENT_TIMESTAMP(6)
+                WHERE knowledge_id=? AND revision=? AND status='draft'");
+            $q->execute([$actor,$id,$revision]);
+            if ($q->rowCount() !== 1) {
+                throw new RuntimeException('knowledge_approval_conflict');
+            }
+            $this->db->commit();
+        } catch (Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    public function revise(string $actor, string $type, string $scope, string $id,
+        int $expectedRevision, string $title, string $content, string $source): int
+    {
+        $this->access($actor, $type, $scope, 'create');
+        if (trim($title) === '' || strlen($title) > 255 || trim($content) === ''
+            || strlen($content) > 100000 || trim($source) === '' || strlen($source) > 1000
+            || $expectedRevision < 1 || $expectedRevision >= 4294967295) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        if ($this->db->inTransaction()) {
+            throw new RuntimeException('knowledge_outer_transaction_denied');
+        }
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare('SELECT * FROM office_ai_knowledge_revisions
+                WHERE knowledge_id=? AND scope_type=? AND scope_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE');
+            $q->execute([$id,$type,$scope]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$row || (int)$row['revision'] !== $expectedRevision) {
+                throw new RuntimeException('knowledge_revision_conflict');
+            }
+            $next = $expectedRevision + 1;
+            $q = $this->db->prepare('INSERT INTO office_ai_knowledge_revisions
+                (knowledge_id,revision,scope_type,scope_id,domain_code,title,content,source_reference,content_sha256,authored_by)
+                VALUES (?,?,?,?,?,?,?,?,?,?)');
+            $q->execute([$id,$next,$type,$scope,$row['domain_code'],$title,$content,$source,hash('sha256',$content),$actor]);
+            $this->db->commit();
+            return $next;
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    public function withdraw(string $actor, string $type, string $scope, string $id, int $revision, string $reason): void
+    {
+        $this->access($actor, $type, $scope, 'withdraw');
+        if (trim($reason) === '' || strlen($reason) > 1000) {
+            throw new RuntimeException('knowledge_withdrawal_reason_required');
+        }
+        if ($this->db->inTransaction()) {
+            throw new RuntimeException('knowledge_outer_transaction_denied');
+        }
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare('SELECT revision,status FROM office_ai_knowledge_revisions
+                WHERE knowledge_id=? AND scope_type=? AND scope_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE');
+            $q->execute([$id,$type,$scope]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$row || (int)$row['revision'] !== $revision || $row['status'] === 'withdrawn') {
+                throw new RuntimeException('knowledge_revision_conflict');
+            }
+            $q = $this->db->prepare("UPDATE office_ai_knowledge_revisions SET status='withdrawn'
+                WHERE knowledge_id=? AND revision=?");
+            $q->execute([$id,$revision]);
+            if ($q->rowCount() !== 1) {
+                throw new RuntimeException('knowledge_withdrawal_conflict');
+            }
+            $q = $this->db->prepare('INSERT INTO office_ai_knowledge_withdrawals
+                (knowledge_id,revision,withdrawn_by,reason) VALUES (?,?,?,?)');
+            $q->execute([$id,$revision,$actor,$reason]);
+            $this->db->commit();
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    public function catalogue(string $actor, string $type, string $scope, string $domain,
+        int $offset = 0): array
+    {
+        $this->access($actor, $type, $scope, 'read');
+        if (!preg_match('/^[a-z0-9_-]{1,64}$/D', $domain) || $offset < 0 || $offset > 100000) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        $q = $this->db->prepare("SELECT k.knowledge_id,k.revision,k.domain_code,k.title,
+            k.status,k.source_reference,k.authored_by,k.authored_at,k.approved_by,k.approved_at
+            FROM office_ai_knowledge_revisions k
+            WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=?
+            AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
+                WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)
+            ORDER BY k.knowledge_id LIMIT 100 OFFSET ".$offset);
+        $q->execute([$type,$scope,$domain]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function history(string $actor, string $type, string $scope, string $id): array
+    {
+        $this->access($actor, $type, $scope, 'read');
+        if (!preg_match('/^[a-f0-9]{32}$/D', $id)) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        $q = $this->db->prepare('SELECT k.*,w.withdrawn_by,w.withdrawn_at,w.reason AS withdrawal_reason
+            FROM office_ai_knowledge_revisions k
+            LEFT JOIN office_ai_knowledge_withdrawals w
+                ON w.knowledge_id=k.knowledge_id AND w.revision=k.revision
+            WHERE k.knowledge_id=? AND k.scope_type=? AND k.scope_id=?
+            ORDER BY k.revision DESC LIMIT 100');
+        $q->execute([$id,$type,$scope]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+
+    /**
+     * Resolve precisely the explicitly requested approved sources.
+     * Never paginate the AI input set: an approved item beyond the catalogue's
+     * first 100 rows must not silently disappear from the proposal context.
+     */
+    public function approvedSelected(string $actor, string $type, string $scope, string $domain, array $ids): array
+    {
+        $this->access($actor, $type, $scope, 'read');
+        if (!preg_match('/^[a-z0-9_-]{1,64}$/D', $domain) || count($ids) > 20) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        foreach ($ids as $id) {
+            if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/D', $id)) {
+                throw new RuntimeException('knowledge_invalid_input');
+            }
+        }
+        if (count(array_unique($ids)) !== count($ids)) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        if ($ids === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $q = $this->db->prepare("SELECT k.* FROM office_ai_knowledge_revisions k
+            WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=? AND k.status='approved'
+            AND k.knowledge_id IN (".$placeholders.")
+            AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
+                WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)");
+        $q->execute(array_merge([$type, $scope, $domain], $ids));
+        $rows = array_values(array_filter($q->fetchAll(PDO::FETCH_ASSOC),
+            static fn(array $r): bool => !empty($r['approved_by']) && !empty($r['approved_at'])
+                && $r['approved_by'] !== $r['authored_by']
+                && hash_equals($r['content_sha256'], hash('sha256', $r['content']))));
+        if (count($rows) !== count($ids)) {
+            throw new RuntimeException('knowledge_selection_unavailable');
+        }
+        $byId = [];
+        foreach ($rows as $row) {
+            $byId[$row['knowledge_id']] = $row;
+        }
+        return array_map(static fn(string $id): array => $byId[$id], $ids);
+    }
+
+    public function approved(string $actor, string $type, string $scope, string $domain): array
+    {
+        $this->access($actor, $type, $scope, 'read');
+        $q = $this->db->prepare("SELECT k.* FROM office_ai_knowledge_revisions k
+            WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=? AND k.status='approved'
+            AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
+                WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)
+            ORDER BY k.knowledge_id LIMIT 100");
+        $q->execute([$type,$scope,$domain]);
+        return array_values(array_filter($q->fetchAll(PDO::FETCH_ASSOC),
+            static fn(array $r): bool => !empty($r['approved_by']) && !empty($r['approved_at'])
+                && $r['approved_by'] !== $r['authored_by']
+                && hash_equals($r['content_sha256'],hash('sha256',$r['content']))));
+    }
+}
