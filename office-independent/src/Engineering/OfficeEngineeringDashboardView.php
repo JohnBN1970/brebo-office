@@ -51,18 +51,18 @@ final class OfficeEngineeringDashboardView
             $details = $questionRows !== ''
                 ? '<details><summary>Technische vragen bekijken</summary><ul>'.$questionRows.'</ul></details>'
                 : '<span>Geen vragen beschikbaar</span>';
-            $rows .= '<tr><td>'.$esc($id).'</td><td>'.$esc($memo['project_id'] ?? '-')
+            $rows .= '<tr><td>'.$esc('RFI-'.str_pad((string)$id, 4, '0', STR_PAD_LEFT)).'</td><td>'.$esc($memo['project_id'] ?? '-')
                 .'</td><td>'.$esc($memo['building_id'] ?? '-').'</td><td>'
                 .$esc($memo['revision'] ?? 1).'</td><td>'.$esc($status)
                 .'</td><td>'.$esc($memo['updated_at'] ?? '').'</td><td>'.$details.$history.$reviewAction.'</td></tr>';
         }
         if ($rows === '') {
-            $rows = '<tr><td colspan="7">Geen engineeringmemo\'s voor dit project.</td></tr>';
+            $rows = '<tr><td colspan="7">Geen RFI's voor dit project.</td></tr>';
         }
         return '<section class="office-engineering-dashboard" aria-labelledby="engineering-title">'
-            .'<h2 id="engineering-title">Engineeringcontrole</h2>'
-            .'<p>Technische vragen en memo\'s per project. Technische vrijgave wordt afzonderlijk beoordeeld.</p>'
-            .'<table><thead><tr><th>Memo</th><th>Project</th><th>Gebouw</th>'
+            .'<h2 id="engineering-title">RFI-register</h2>'
+            .'<p>Technische informatieverzoeken (Request for Information) per project en gebouw. Antwoorden en technische goedkeuring worden afzonderlijk vastgelegd.</p>'
+            .'<table><thead><tr><th>RFI-nummer</th><th>Project</th><th>Gebouw</th>'
             .'<th>Revisie</th><th>Status</th><th>Bijgewerkt</th><th>Inhoud</th></tr></thead><tbody>'
             .$rows.'</tbody></table></section>';
     }
