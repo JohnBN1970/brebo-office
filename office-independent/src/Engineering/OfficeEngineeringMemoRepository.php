@@ -318,7 +318,7 @@ final class OfficeEngineeringMemoRepository
                 ':actor' => trim($authenticatedReviewerId), ':payload' => $payload,
             ]);
             $this->db->commit();
-        } catch (\\Throwable $error) {
+        } catch (\Throwable $error) {
             if ($this->db->inTransaction()) $this->db->rollBack();
             throw $error;
         }
