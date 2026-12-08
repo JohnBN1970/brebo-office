@@ -26,6 +26,14 @@ $repo = new OfficeEngineeringMemoRepository($db);
 $memo = OfficeEngineeringReview::draft(['deal_id'=>10,'building_id'=>8], [
  ['discipline'=>'glas','question'=>'Welke glasopbouw?','source_ref'=>'plan:A','building_part_id'=>'K1'],
 ]);
+try {
+ $invalid = $memo;
+ $invalid['building_id'] = 999999;
+ $repo->createDraft($invalid, 'operator-1');
+ throw new LogicException('Nonexistent Office building accepted');
+} catch (RuntimeException $expected) {
+ if ($expected instanceof LogicException) throw $expected;
+}
 $id=$repo->createDraft($memo,'operator-1');
 if ($id<1) throw new RuntimeException('No engineering memo created');
 if (count($repo->listForBuilding(8))!==1 || count($repo->listForBuilding(9))!==0) {
