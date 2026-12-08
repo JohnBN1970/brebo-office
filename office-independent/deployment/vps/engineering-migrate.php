@@ -105,9 +105,20 @@ try {
     $questionCols = $getColumns($db, 'office_engineering_questions');
     $memoNeedsAlter = $memoCols === [] || !in_array('engineering_building_scope', $memoCols, true);
     $questionNeedsAlter = $questionCols === [] || !in_array('zone_ref', $questionCols, true);
-    // Partial ownership migrations require manual review, not a blind rerun.
-    if (!$missing['office_engineering_memos'] && $memoNeedsAlter && in_array('engineering_building_scope', $memoCols, true)) {
-        throw new RuntimeException('PARTIAL_MEMO_OWNERSHIP');
+    // Never attempt ADD COLUMN twice when a previous run completed only part of an ALTER.
+    // Indexes are checked separately because a present column does not prove a complete migration.
+    $indexQuery = $db->prepare(
+        'SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=? LIMIT 1'
+    );
+    $hasIndex = static function (string $table, string $index) use ($db, $indexQuery): bool {
+        $indexQuery->execute([$table, $index]);
+        return $indexQuery->fetchColumn() !== false;
+    };
+    $memoIndex = $hasIndex('office_engineering_memos', 'ix_engineering_building_history');
+    $questionIndex = $hasIndex('office_engineering_questions', 'ix_engineering_building_part');
+    if ((!$missing['office_engineering_memos'] && ($memoNeedsAlter === $memoIndex))
+        || (!$missing['office_engineering_questions'] && ($questionNeedsAlter === $questionIndex))) {
+        throw new RuntimeException('PARTIAL_OWNERSHIP_SCHEMA_MANUAL_REVIEW');
     }
     if ($mode === '--plan') {
         echo 'ENGINEERING_OWNERSHIP_MEMOS='.($memoNeedsAlter ? 'PENDING' : 'PRESENT')."\n";
@@ -130,6 +141,10 @@ try {
         if (!in_array($column, $getColumns($db, $table), true)) {
             throw new RuntimeException('POST_INSTALL_OWNERSHIP_MISMATCH_'.$table);
         }
+    }
+    if (!$hasIndex('office_engineering_memos', 'ix_engineering_building_history')
+        || !$hasIndex('office_engineering_questions', 'ix_engineering_building_part')) {
+        throw new RuntimeException('POST_INSTALL_OWNERSHIP_INDEX_MISSING');
     }
     echo "ENGINEERING_SCHEMA=READY\n";
 } catch (Throwable $e) {
