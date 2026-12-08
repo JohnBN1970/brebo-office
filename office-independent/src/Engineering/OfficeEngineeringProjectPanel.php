@@ -50,6 +50,19 @@ final class OfficeEngineeringProjectPanel
                 $questionsByMemo[(int) $question['memo_id']][] = $question;
             }
         }
-        return OfficeEngineeringDashboardView::render($memos, $questionsByMemo);
+        // Audit history is read-only and restricted to the same authorized memo set.
+        $eventsByMemo = [];
+        if ($memos !== []) {
+            $memoIds = array_map(static fn(array $memo): int => (int) $memo['id'], $memos);
+            $placeholders = implode(',', array_fill(0, count($memoIds), '?'));
+            $eventsQuery = $db->prepare('SELECT memo_id, question_id, event_type, actor_operator_id, source_ref, created_at
+                FROM office_engineering_events WHERE memo_id IN ('.$placeholders.')
+                ORDER BY memo_id, created_at, id');
+            $eventsQuery->execute($memoIds);
+            foreach ($eventsQuery->fetchAll(PDO::FETCH_ASSOC) ?: [] as $event) {
+                $eventsByMemo[(int) $event['memo_id']][] = $event;
+            }
+        }
+        return OfficeEngineeringDashboardView::render($memos, $questionsByMemo, $eventsByMemo);
     }
 }
