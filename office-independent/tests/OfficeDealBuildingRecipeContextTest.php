@@ -20,7 +20,7 @@ $db->exec("INSERT INTO office_buildings VALUES (17,'Building A',1),(18,'Building
 $db->exec('INSERT INTO office_crm_deal_buildings VALUES (9,17),(9,18)');
 $context = new OfficeDealBuildingRecipeContext($db);
 $result = $context->propose(9, ['kozijnen_leveren_plaatsen'], static function (int $id): array {
-    return [['id' => 'K-'.$id, 'type' => 'kozijn', 'quantity' => 2]];
+    return [['id' => 'K-'.$id, 'type' => 'kozijn', 'quantity' => '2']];
 });
 if (count($result['buildings']) !== 2 || !$result['requires_calculator_approval']) {
     throw new RuntimeException('Multi-building deal context lost');
