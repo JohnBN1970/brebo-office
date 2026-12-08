@@ -19,6 +19,9 @@ final class OfficeEngineeringReview
 
     public static function draft(array $context, array $findings): array
     {
+        if (filter_var($context['building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+            throw new InvalidArgumentException('Engineering vereist een expliciet gebouw');
+        }
         if (empty($context['project_id']) && empty($context['deal_id'])) {
             throw new InvalidArgumentException('Project of Deal vereist');
         }
