@@ -448,7 +448,15 @@ try {
             $store=new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
             $client=new \\Brebo\\Office\\Documents\\OfficeAiProposalClient(new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeContext($store));
             $assistant=new \\Brebo\\Office\\Documents\\OfficeReportAiAssistant(Closure::fromCallable([$client,'propose']));
-            $proposal=$assistant->propose($actor,(string)$id,$savedAi['draft'],$input['chapterId'],$input['action'],$input['instruction'],[]);
+            $knowledgeIds=[];
+            $knowledgeBytes=0;
+            foreach ($store->approved($actor,'project',(string)$id,'inspection') as $source) {
+                $size=strlen($source['content'])+strlen($source['title'])+strlen($source['source_reference']);
+                if (count($knowledgeIds)>=20 || $knowledgeBytes+$size>12000) break;
+                $knowledgeIds[]=$source['knowledge_id'];
+                $knowledgeBytes+=$size;
+            }
+            $proposal=$assistant->propose($actor,(string)$id,$savedAi['draft'],$input['chapterId'],$input['action'],$input['instruction'],$knowledgeIds);
             echo json_encode($proposal,JSON_THROW_ON_ERROR);
         } catch (InvalidArgumentException|JsonException $error) {http_response_code(400);}
           catch (Throwable $error) {http_response_code(503);}
