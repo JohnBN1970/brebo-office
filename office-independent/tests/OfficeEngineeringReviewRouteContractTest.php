@@ -46,3 +46,11 @@ $closeHandler = substr($source, $start, $end - $start);
 foreach (['office_project_buildings', 'm.project_id = :project_id', 'm.building_id = :building_id', 'closeAfterApprovedAnswers(', 'http_response_code(403)'] as $required) {
     if (!str_contains($closeHandler, $required)) throw new RuntimeException('RFI close handler missing: '.$required);
 }
+
+$authorizeStart = strpos($source, "if (\$_POST['engineering_action'] === 'authorize_rfi')");
+$authorizeEnd = strpos($source, "if (\$_POST['engineering_action'] === 'close_rfi')", $authorizeStart === false ? 0 : $authorizeStart);
+if ($authorizeStart === false || $authorizeEnd === false || $authorizeEnd <= $authorizeStart) throw new RuntimeException('RFI authorization route missing');
+$authorizeHandler = substr($source, $authorizeStart, $authorizeEnd - $authorizeStart);
+foreach (['office_project_buildings', 'm.project_id = :project_id', 'FILTER_VALIDATE_EMAIL', 'OfficeEngineeringMemoRenderer::render(', "hash('sha256', \$document)", 'authorizeReview(', '$canManage'] as $required) {
+    if (!str_contains($authorizeHandler, $required)) throw new RuntimeException('RFI authorization route missing guard: '.$required);
+}
