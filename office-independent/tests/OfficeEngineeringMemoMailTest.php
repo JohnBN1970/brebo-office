@@ -14,6 +14,7 @@ $memo = OfficeEngineeringReview::authorizeSending($memo, 9, 'consultant@example.
 $memo['reviewer_operator_id'] = $memo['reviewer_id'];
 $memo['document_sha256'] = $memo['issued_document_hash'];
 unset($memo['reviewer_id'], $memo['issued_document_hash']);
+unset($memo['send_authorized']);
 $prepared = OfficeEngineeringMemoMail::prepare($memo,$body,'RFI');
 if ($prepared['status'] !== 'requires_office_mail_dispatch' || $prepared['document_hash'] !== hash('sha256',$body)) {
  throw new RuntimeException('Memo dispatch contract invalid');
@@ -25,3 +26,12 @@ try {
  if ($e->getMessage() !== 'Engineeringmemo is gewijzigd na autorisatie') throw $e;
 }
 echo "Engineering memo mail contract PASS\n";
+
+$missingReviewer=$memo;
+unset($missingReviewer['reviewer_operator_id']);
+try {
+ OfficeEngineeringMemoMail::prepare($missingReviewer,$body,'RFI');
+ throw new RuntimeException('Missing persisted reviewer accepted');
+} catch (RuntimeException $e) {
+ if ($e->getMessage() !== 'Engineeringmemo niet verzendgereed') throw $e;
+}
