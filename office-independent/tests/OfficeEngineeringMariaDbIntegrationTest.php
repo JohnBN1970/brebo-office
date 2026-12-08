@@ -138,7 +138,7 @@ try {
 $approvalEvents = $db->query("SELECT actor_operator_id, question_id, payload_json
     FROM office_engineering_events WHERE event_type = 'answer_approved'")->fetchAll(PDO::FETCH_ASSOC);
 if (count($approvalEvents) !== 1
-    || $approvalEvents[0]['actor_operator_id'] !== 'engineering-reviewer'
+    || $approvalEvents[0]['actor_operator_id'] !== '202'
     || (int)$approvalEvents[0]['question_id'] !== $questionId
     || (json_decode($approvalEvents[0]['payload_json'], true)['answer_actor'] ?? null) !== '101') {
     throw new RuntimeException('Independent approval audit event missing or incorrect');
