@@ -28,6 +28,7 @@ final class OfficeEngineeringMemoMail
         if (!hash_equals((string) ($memo['document_sha256'] ?? $memo['issued_document_hash'] ?? ''), $hash)) {
             throw new RuntimeException('Engineeringmemo is gewijzigd na autorisatie');
         }
+        $memoId = (int) ($memo['id'] ?? 0);
         $revision = (int) ($memo['revision'] ?? 0);
         if ($revision < 1) {
             throw new RuntimeException('Ongeldige memorevisie');
@@ -38,6 +39,7 @@ final class OfficeEngineeringMemoMail
             'body' => $renderedDocument,
             'document_hash' => $hash,
             'idempotency_key' => 'engineering:'.hash('sha256', implode('|', [
+                (string) $memoId,
                 (string) ($memo['deal_id'] ?? ''),
                 (string) ($memo['project_id'] ?? ''),
                 (string) ($memo['building_id'] ?? ''),
