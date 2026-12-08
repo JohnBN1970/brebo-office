@@ -32,7 +32,7 @@ final class OfficeEngineeringAnswerApprovalView
                 .'<input type="hidden" name="engineering_memo_id" value="'.(int)$row['memo_id'].'">'
                 .'<input type="hidden" name="engineering_question_id" value="'.(int)$row['question_id'].'">'
                 .'<input type="hidden" name="engineering_building_id" value="'.(int)$row['building_id'].'">'
-                .'<p>Memo '.(int)$row['memo_id'].' · Gebouw '.(int)$row['building_id']
+                .'<p>RFI-'.str_pad((string)(int)$row['memo_id'], 4, '0', STR_PAD_LEFT).' · Gebouw '.(int)$row['building_id']
                 .' · '.$esc($row['question']).'</p>'
                 .'<button type="submit">Technisch antwoord goedkeuren</button></form>';
         }
