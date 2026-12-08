@@ -76,3 +76,9 @@ jobs:
           ENGINEERING_TEST_USER: root
           ENGINEERING_TEST_PASSWORD: engineering-ci-root
         run: php office-independent/tests/OfficeEngineeringMariaDbIntegrationTest.php
+      - name: Exercise authenticated Office HTTP approval sessions
+        env:
+          ENGINEERING_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=engineering_ci;charset=utf8mb4
+          ENGINEERING_TEST_USER: root
+          ENGINEERING_TEST_PASSWORD: engineering-ci-root
+        run: php office-independent/tests/OfficeEngineeringHttpApprovalTest.php
