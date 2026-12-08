@@ -34,6 +34,25 @@ if (count($repo->listForDealAndBuilding(10,8))!==1
  throw new RuntimeException('Deal and building isolation failed');
 }
 if (count($repo->find($id)['questions'])!==1) throw new RuntimeException('Question not persisted');
+foreach ([['operator-2',8],['operator-1',9]] as [$actor,$building]) {
+ try {
+  $repo->submitForReview($id,$building,$actor);
+  throw new LogicException('Unauthorized review submission accepted');
+ } catch (RuntimeException $expected) {
+  if ($expected instanceof LogicException) throw $expected;
+ }
+}
+$repo->submitForReview($id,8,'operator-1');
+if ($repo->find($id)['status']!=='review') throw new RuntimeException('Review transition not persisted');
+try {
+ $repo->submitForReview($id,8,'operator-1');
+ throw new LogicException('Duplicate review submission accepted');
+} catch (RuntimeException $expected) {
+ if ($expected instanceof LogicException) throw $expected;
+}
+if ((int)$db->query("SELECT COUNT(*) FROM office_engineering_events")->fetchColumn()!==2) {
+ throw new RuntimeException('Review transition event not recorded exactly once');
+}
 try {
  $repo->createDraft(['status'=>'draft','building_id'=>null,'questions'=>[['discipline'=>'glas']]],'operator-1');
  throw new RuntimeException('Missing building accepted');
