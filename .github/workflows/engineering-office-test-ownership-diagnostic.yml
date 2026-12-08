@@ -1,0 +1,59 @@
+name: Engineering Office-test ownership diagnostic
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/develop'
+    environment: office-test-vps
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect immutable release ownership without sudo
+        shell: bash
+        env:
+          HOST: ${{ secrets.VPS_OFFICE_TEST_HOST }}
+          PORT: ${{ secrets.VPS_OFFICE_TEST_PORT }}
+          USER: ${{ secrets.VPS_OFFICE_TEST_USER }}
+          KEY: ${{ secrets.VPS_OFFICE_TEST_SSH_KEY }}
+          HOST_KEY: ${{ secrets.VPS_OFFICE_TEST_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          for key in HOST PORT USER KEY HOST_KEY; do
+            test -n "${!key}" || { echo "::error::Missing $key"; exit 1; }
+          done
+          test "$USER" = brebo-deploy
+          [[ "$PORT" =~ ^[0-9]+$ ]]
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/engineering_ownership_key
+          chmod 600 ~/.ssh/engineering_ownership_key
+          trap 'rm -f ~/.ssh/engineering_ownership_key' EXIT
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/engineering_ownership_key -p "$PORT" "$USER@$HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          test "$(id -un)" = brebo-deploy
+          root=/srv/brebo/office-test
+          release="$(readlink -f "$root/current")"
+          [[ "$release" =~ ^/srv/brebo/office-test/releases/[a-f0-9]{40}$ ]]
+          test -f "$release/.office-source-sha"
+          test "$(cat "$release/.office-source-sha")" = "${release##*/}"
+          echo 'ENGINEERING_RELEASE=VERIFIED'
+          for path in /srv /srv/brebo "$root" "$root/releases" "$release" "$release/deployment" "$release/deployment/vps" "$release/deployment/vps/engineering-migrate.php"; do
+            if test -L "$path" || test ! -e "$path"; then
+              echo "ENGINEERING_OWNERSHIP=BLOCKED_MISSING_OR_SYMLINK"
+              exit 1
+            fi
+            uid="$(stat -c '%u' "$path")"
+            mode="$(stat -c '%a' "$path")"
+            if test "$uid" = 0 && (( (8#$mode & 8#022) == 0 )); then
+              echo "ENGINEERING_PATH=${path##*/}:ROOT_PROTECTED"
+            else
+              echo "ENGINEERING_PATH=${path##*/}:NOT_ROOT_PROTECTED"
+              echo 'ENGINEERING_OWNERSHIP=BLOCKED_PRIVILEGED_EXECUTION_UNSAFE'
+              exit 1
+            fi
+          done
+          echo 'ENGINEERING_OWNERSHIP=ROOT_PROTECTED'
+          REMOTE
