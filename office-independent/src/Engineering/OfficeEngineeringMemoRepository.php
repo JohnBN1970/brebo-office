@@ -27,6 +27,11 @@ final class OfficeEngineeringMemoRepository
         }
         $this->db->beginTransaction();
         try {
+            $buildingCheck = $this->db->prepare('SELECT id FROM office_buildings WHERE id = :building_id');
+            $buildingCheck->execute([':building_id' => $buildingId]);
+            if ($buildingCheck->fetchColumn() === false) {
+                throw new RuntimeException('Engineeringconcept vereist een bestaand gebouw');
+            }
             $stmt = $this->db->prepare('INSERT INTO office_engineering_memos
                 (deal_id, project_id, building_id, revision, status, created_by)
                 VALUES (:deal_id, :project_id, :building_id, :revision, :status, :created_by)');
