@@ -254,3 +254,13 @@ body:has([data-report-studio]) .report-toolbar a { color:white; text-decoration:
 .report-ai-panel p { font-size:12px; line-height:1.5; margin:0; overflow-wrap:anywhere; }
 [data-report-studio] .report-ai-panel button { cursor:pointer; }
 [data-report-studio] article section > button,[data-report-studio] article section > select { font-size:12px; }
+
+[data-report-studio] .report-photo-library{margin-top:16px;padding-top:12px;border-top:1px solid #dce2eb}
+[data-report-studio] .report-photo-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:420px;overflow:auto}
+[data-report-studio] .report-photo-tile{min-width:0;border:1px solid #dce2eb;border-radius:8px;padding:6px;background:#fff}
+[data-report-studio] .report-photo-tile img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px}
+[data-report-studio] .report-photo-tile p{font-size:11px;overflow-wrap:anywhere;margin:4px 0}
+[data-report-studio] .report-photo-tile button{width:100%;font-size:11px;margin-top:3px}
+[data-report-studio] .report-photo-library input{box-sizing:border-box;width:100%;margin:5px 0}
+[data-report-studio] .report-text-formatting{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+[data-report-studio] .report-text-formatting button[aria-pressed="true"]{background:#263b70;color:white}
