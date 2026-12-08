@@ -11,18 +11,26 @@ release="$(readlink -f /srv/brebo/office-test/current)"
 [[ "$release" =~ ^/srv/brebo/office-test/releases/[a-f0-9]{40}$ ]] || exit 1
 test "$(cat "$release/.office-source-sha")" = "${release##*/}" || exit 1
 test -f "$release/deployment/vps/engineering-migrate.php" || exit 1
-# The root-run migration source and release ancestry must not be writable by deploy users.
-for directory in /srv /srv/brebo /srv/brebo/office-test /srv/brebo/office-test/releases "$release" "$release/deployment" "$release/deployment/vps"; do
-  test ! -L "$directory"
+# Never run PHP or SQL from the deploy-writable release as root.
+# The reviewed root-owned migration must be installed separately and pinned.
+trusted=/opt/brebo-engineering
+for directory in /opt "$trusted" "$trusted/bin" "$trusted/sql"; do
+  test -d "$directory" && test ! -L "$directory"
   test "$(stat -c '%u' "$directory")" = 0
   mode="$(stat -c '%a' "$directory")"
   (( (8#$mode & 8#022) == 0 ))
 done
-migration="$release/deployment/vps/engineering-migrate.php"
-test ! -L "$migration"
+migration="$trusted/bin/engineering-migrate.php"
+test -f "$migration" && test ! -L "$migration"
 test "$(stat -c '%u' "$migration")" = 0
 mode="$(stat -c '%a' "$migration")"
 (( (8#$mode & 8#022) == 0 ))
+# Explicitly reviewed SHA-256 of the current root-owned PHP is required.
+# No automatic copying of deploy-writable source into privileged execution.
+expected_php_sha="${ENGINEERING_TRUSTED_PHP_SHA256:-}"
+[[ "$expected_php_sha" =~ ^[a-f0-9]{64}$ ]] || { echo 'PROVISION=TRUSTED_PHP_SHA_REQUIRED'; exit 1; }
+echo "$expected_php_sha  $migration" | sha256sum -c - >/dev/null
+php -l "$migration" >/dev/null
 id brebo-deploy >/dev/null
 for directory in /usr /usr/local /usr/local/sbin /etc /etc/sudoers.d; do
   test ! -L "$directory"
@@ -53,10 +61,14 @@ cat > /usr/local/sbin/brebo-engineering-test-plan <<'HELPER'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$#" -eq 0 && "${EUID}" -eq 0 ]] || exit 2
-release="$(readlink -f /srv/brebo/office-test/current)"
-[[ "$release" =~ ^/srv/brebo/office-test/releases/[a-f0-9]{40}$ ]] || exit 1
-test "$(cat "$release/.office-source-sha")" = "${release##*/}"
-exec /usr/bin/php "$release/deployment/vps/engineering-migrate.php" --plan
+# Only the separately reviewed, root-owned code may run as root.
+trusted=/opt/brebo-engineering
+for path in /opt "$trusted" "$trusted/bin" "$trusted/sql" "$trusted/bin/engineering-migrate.php"; do
+  test ! -L "$path" && test "$(stat -c '%u' "$path")" = 0
+  mode="$(stat -c '%a' "$path")"
+  (( (8#$mode & 8#022) == 0 ))
+done
+exec /usr/bin/php "$trusted/bin/engineering-migrate.php" --plan
 HELPER
 install -o root -g root -m 0755 /dev/null /usr/local/sbin/brebo-engineering-test-apply
 cat > /usr/local/sbin/brebo-engineering-test-apply <<'HELPER'
