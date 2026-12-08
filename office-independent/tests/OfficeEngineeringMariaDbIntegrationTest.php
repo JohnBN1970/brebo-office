@@ -16,6 +16,8 @@ $db = new PDO($dsn, getenv('ENGINEERING_TEST_USER') ?: '', getenv('ENGINEERING_T
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
 $database = (string) $db->query('SELECT DATABASE()')->fetchColumn();
 if ($database !== 'engineering_ci') throw new RuntimeException('Refusing to test outside engineering_ci');
+$db->exec('CREATE TABLE office_buildings (id BIGINT UNSIGNED PRIMARY KEY)');
+$db->exec('INSERT INTO office_buildings (id) VALUES (8)');
 $repo = new OfficeEngineeringMemoRepository($db);
 $memo = OfficeEngineeringReview::draft(['deal_id'=>10,'building_id'=>8], [
     ['discipline'=>'glas','question'=>'Welke glasopbouw?','source_ref'=>'plan:A','building_part_id'=>'K1'],
