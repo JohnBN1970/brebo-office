@@ -8,8 +8,8 @@ use Brebo\Office\Building\OfficeBuildingServiceRouter;
 use Brebo\Office\Building\OfficeBuildingRecipeProposal;
 
 $building = ['id' => 17, 'parts' => [
-    ['id' => 'K-01', 'type' => 'kozijn', 'quantity' => 8],
-    ['id' => 'GL-01', 'type' => 'glas', 'quantity' => 4],
+    ['id' => 'K-01', 'type' => 'kozijn', 'quantity' => '8'],
+    ['id' => 'GL-01', 'type' => 'glas', 'quantity' => '4'],
 ]];
 $routing = OfficeBuildingServiceRouter::propose($building, [
     'id' => 9,
