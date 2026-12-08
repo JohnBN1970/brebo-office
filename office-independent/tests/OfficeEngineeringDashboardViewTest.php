@@ -66,3 +66,10 @@ $pendingQuestion=[30=>[['discipline'=>'glas','question'=>'Detail','source_ref'=>
 if (str_contains(OfficeEngineeringDashboardView::render($approvedRfi,$pendingQuestion,[],$reviewContext),'close_rfi')) throw new RuntimeException('Pending answer can close RFI');
 if (str_contains(OfficeEngineeringDashboardView::render($approvedRfi,[],[],$reviewContext),'close_rfi')) throw new RuntimeException('Empty RFI can close');
 if (str_contains(OfficeEngineeringDashboardView::render($approvedRfi,$approvedQuestion),'close_rfi')) throw new RuntimeException('Read-only RFI can close');
+
+$reviewRfi = [['id'=>44,'project_id'=>7,'building_id'=>2,'status'=>'review','created_by'=>'other-operator']];
+$authorizeHtml = OfficeEngineeringDashboardView::render($reviewRfi,[],[],$reviewContext);
+if (!str_contains($authorizeHtml,'value="authorize_rfi"') || !str_contains($authorizeHtml,'name="engineering_recipient"')) throw new RuntimeException('Reviewer authorization form missing');
+$reviewRfi[0]['created_by'] = (string)$reviewContext['operator_id'];
+if (str_contains(OfficeEngineeringDashboardView::render($reviewRfi,[],[],$reviewContext),'authorize_rfi')) throw new RuntimeException('Author may authorize own RFI');
+if (str_contains(OfficeEngineeringDashboardView::render($reviewRfi),'authorize_rfi')) throw new RuntimeException('Read-only RFI may authorize');
