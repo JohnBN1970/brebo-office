@@ -1,0 +1,78 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Building;
+
+use InvalidArgumentException;
+
+/**
+ * Builds reviewable work-package proposals from a Deal service scope and a
+ * building-part snapshot. This is not AI inference and does not price work.
+ */
+final class OfficeBuildingRecipeProposal
+{
+    private const APPLICABLE_TYPES = [
+        'window_supply' => ['kozijn', 'window'],
+        'install' => ['kozijn', 'window'],
+        'glass_supply' => ['glas', 'glass'],
+        'glass_install' => ['glas', 'glass'],
+        'seal' => ['kozijn', 'window', 'glas', 'glass'],
+        'equipment' => ['kozijn', 'window', 'glas', 'glass'],
+    ];
+
+    public static function fromRouting(array $routing): array
+    {
+        if (($routing['status'] ?? null) !== 'proposed'
+            || ($routing['requires_calculator_approval'] ?? null) !== true
+            || !is_array($routing['recipe_candidates'] ?? null)
+            || !is_array($routing['building_part_snapshot'] ?? null)) {
+            throw new InvalidArgumentException('Unapproved routing proposal required');
+        }
+
+        $lines = [];
+        $questions = $routing['questions'] ?? [];
+        foreach ($routing['building_part_snapshot'] as $part) {
+            if (!is_array($part) || !isset($part['id'], $part['type'])
+                || !is_scalar($part['id']) || trim((string)$part['id']) === ''
+                || !is_string($part['type'])) {
+                $questions[] = 'Bouwdeel mist een geldig ID of type';
+                continue;
+            }
+            $type = strtolower(trim($part['type']));
+            $quantity = $part['quantity'] ?? null;
+            if (!is_int($quantity) || $quantity <= 0) {
+                $questions[] = 'Hoeveelheid controleren voor bouwdeel '.(string)$part['id'];
+                $quantity = null;
+            }
+            foreach ($routing['recipe_candidates'] as $recipe) {
+                if (!is_string($recipe) || !isset(self::APPLICABLE_TYPES[$recipe])
+                    || !in_array($type, self::APPLICABLE_TYPES[$recipe], true)) {
+                    continue;
+                }
+                $lines[] = [
+                    'building_part_id' => (string)$part['id'],
+                    'recipe_code' => $recipe,
+                    'quantity' => $quantity,
+                    'unit' => 'st',
+                    'labor_norm' => null,
+                    'material_unit_cost_cents' => null,
+                    'equipment_unit_cost_cents' => null,
+                    'status' => 'requires_review',
+                ];
+            }
+        }
+        foreach ($routing['recipe_candidates'] as $recipe) {
+            if (!isset(self::APPLICABLE_TYPES[$recipe])) {
+                $questions[] = 'Werkpakket '.$recipe.' vereist aparte scopebepaling';
+            }
+        }
+        return [
+            'building_id' => $routing['building_id'] ?? null,
+            'deal_id' => $routing['deal_id'] ?? null,
+            'lines' => $lines,
+            'questions' => array_values(array_unique($questions)),
+            'status' => 'proposed',
+            'requires_calculator_approval' => true,
+        ];
+    }
+}
