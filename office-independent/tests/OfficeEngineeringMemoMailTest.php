@@ -35,3 +35,16 @@ try {
 } catch (RuntimeException $e) {
  if ($e->getMessage() !== 'Engineeringmemo niet verzendgereed') throw $e;
 }
+
+$firstRfi = $memo;
+$firstRfi['id'] = 101;
+$secondRfi = $memo;
+$secondRfi['id'] = 102;
+$firstDispatch = OfficeEngineeringMemoMail::prepare($firstRfi,$body,'RFI');
+$secondDispatch = OfficeEngineeringMemoMail::prepare($secondRfi,$body,'RFI');
+if ($firstDispatch['idempotency_key'] === $secondDispatch['idempotency_key']) {
+ throw new RuntimeException('Different RFIs share mail dispatch idempotency key');
+}
+if ($firstDispatch['idempotency_key'] !== OfficeEngineeringMemoMail::prepare($firstRfi,$body,'RFI')['idempotency_key']) {
+ throw new RuntimeException('Repeated RFI preparation is not idempotent');
+}
