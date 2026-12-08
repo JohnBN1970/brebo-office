@@ -23,6 +23,8 @@ $db->exec('INSERT INTO office_crm_deal_buildings VALUES (9,17)');
 $db->exec("INSERT INTO office_building_elements VALUES (1,17,NULL,'31','K-01','Kozijn hout','st','2.1250','drawing','D-01')");
 $db->exec("INSERT INTO office_building_elements VALUES (2,17,NULL,'31','G-01','Glas HR++','m2','8.2500','measurement','M-01')");
 $db->exec("INSERT INTO office_building_elements VALUES (3,17,NULL,'27','D-01','Dakvlak','m2','40','manual',NULL)");
+$db->exec("INSERT INTO office_housing_types VALUES (4,17)");
+$db->exec("INSERT INTO office_building_elements VALUES (4,17,4,'31','K-04','Kozijn woningtype','st','2','manual',NULL)");
 putenv('OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED=enabled');
 putenv('OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED=enabled');
 $result = (new OfficeDealBuildingRecipeContext($db))->proposeFromOfficeElements(9, ['kozijnen_leveren_plaatsen', 'glas_leveren']);
@@ -39,6 +41,8 @@ foreach ($proposal['lines'] as $line) {
 }
 if (($found['1/window_supply']['quantity'] ?? null) !== '2.1250'
     || ($found['2/glass_supply']['quantity'] ?? null) !== '8.2500'
+    || ($found['4/window_supply']['quantity'] ?? 'unexpected') !== null
+    || !in_array('Bouwdeel 4 is per woningtype; bepaal eerst de totale gebouwhoeveelheid', $proposal['questions'], true)
     || isset($found['2/glass_install'])
     || !in_array('Bouwdeel 3 vereist classificatiecontrole', $proposal['questions'], true)) {
     throw new RuntimeException('Incorrect building element mapping or precision');
