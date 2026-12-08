@@ -12,7 +12,7 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
 $db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $db->exec('CREATE TABLE office_engineering_memos (
  id INTEGER PRIMARY KEY AUTOINCREMENT, deal_id INTEGER, project_id INTEGER, building_id INTEGER NOT NULL,
- revision INTEGER, status TEXT, created_by TEXT, recipient TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+ revision INTEGER, status TEXT, created_by TEXT, recipient TEXT, reviewer_operator_id TEXT, document_sha256 TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
  updated_at TEXT DEFAULT CURRENT_TIMESTAMP)');
 $db->exec('CREATE TABLE office_engineering_questions (
  id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, discipline TEXT, building_part_ref TEXT,
@@ -53,6 +53,31 @@ try {
 if ((int)$db->query("SELECT COUNT(*) FROM office_engineering_events")->fetchColumn()!==2) {
  throw new RuntimeException('Review transition event not recorded exactly once');
 }
+$hash=hash('sha256','reviewed immutable engineering document');
+foreach ([['operator-1',true,8],['operator-2',false,8],['operator-2',true,9]] as [$actor,$allowed,$building]) {
+ try {
+  $repo->authorizeReview($id,$building,$actor,'engineer@example.test',$hash,$allowed);
+  throw new LogicException('Unauthorized review approval accepted');
+ } catch (RuntimeException $expected) {
+  if ($expected instanceof LogicException) throw $expected;
+ }
+}
+$repo->authorizeReview($id,8,'operator-2','engineer@example.test',$hash,true);
+$approved=$repo->find($id);
+if ($approved['status']!=='authorized' || $approved['document_sha256']!==$hash
+    || $approved['reviewer_operator_id']!=='operator-2') {
+ throw new RuntimeException('Review authorization not persisted');
+}
+try {
+ $repo->authorizeReview($id,8,'operator-3','engineer@example.test',$hash,true);
+ throw new LogicException('Duplicate approval accepted');
+} catch (RuntimeException $expected) {
+ if ($expected instanceof LogicException) throw $expected;
+}
+if ((int)$db->query("SELECT COUNT(*) FROM office_engineering_events")->fetchColumn()!==3) {
+ throw new RuntimeException('Authorization event count mismatch');
+}
+
 try {
  $repo->createDraft(['status'=>'draft','building_id'=>null,'questions'=>[['discipline'=>'glas']]],'operator-1');
  throw new RuntimeException('Missing building accepted');
