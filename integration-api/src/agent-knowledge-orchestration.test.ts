@@ -28,7 +28,8 @@ describe("agent knowledge orchestration", () => {
   it("passes only approved authorized knowledge and records provenance", async () => {
     const { engine, propose } = setup();
     const result = await engine.propose(context, "Bereken montage", ["norm","draft","withdrawn","private"]);
-    expect(propose.mock.calls[0][0].knowledge).toEqual([approved]);
+    expect(propose).toHaveBeenCalledTimes(1);
+    expect(propose.mock.calls[0]?.[0].knowledge).toEqual([approved]);
     expect(result.knowledgeSources).toEqual([{id:"norm",revision:2,source:"Meetstaat"}]);
     expect(result.humanReviewRequired).toBe(true);
   });
