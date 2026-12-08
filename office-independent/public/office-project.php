@@ -1913,6 +1913,7 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
               $db, (int) $projectId, true, [
                 'enabled' => $canManage,
                 'project_id' => (int)$projectId,
+                'operator_id' => (string)$operator->operatorId,
                 'csrf' => $csrfToken,
                 'action' => \Brebo\Office\Intake\OfficeMount::basePath()
                   .'/projecten/detail?id='.(int)$projectId.'&tab=rfi',
