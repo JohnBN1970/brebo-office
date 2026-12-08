@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Brebo\Office\Building;
 
 use Brebo\Office\Crm\OfficeCrmDealBuildingLink;
+use Brebo\Office\Project\OfficeBuildingElementRepository;
 use InvalidArgumentException;
 use PDO;
 use RuntimeException;
@@ -16,6 +17,41 @@ use RuntimeException;
 final class OfficeDealBuildingRecipeContext
 {
     public function __construct(private PDO $db) {}
+
+    /** Read actual Office building elements; never writes to the building register. */
+    public function proposeFromOfficeElements(int $dealId, array $services): array
+    {
+        if (getenv('OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED') !== 'enabled'
+            || getenv('OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED') !== 'enabled') {
+            throw new RuntimeException('Building element schema not verified');
+        }
+        $reader = new OfficeBuildingElementRepository($this->db);
+        return $this->propose($dealId, $services, static function (int $buildingId) use ($reader): array {
+            $parts = [];
+            foreach ($reader->forBuilding($buildingId) as $element) {
+                $parts[] = [
+                    'id' => (string)$element['id'],
+                    'code' => (string)$element['element_code'],
+                    'classification_code' => (string)$element['classification_code'],
+                    'type' => self::classifyElement((string)$element['description']),
+                    'quantity' => (string)$element['quantity'],
+                    'unit' => (string)$element['unit'],
+                    'source_kind' => $element['source_kind'] ?? null,
+                    'source_reference' => $element['source_reference'] ?? null,
+                ];
+            }
+            return $parts;
+        });
+    }
+
+    /** Classification is conservative: ambiguous descriptions require review. */
+    private static function classifyElement(string $description): string
+    {
+        $value = mb_strtolower($description, 'UTF-8');
+        if (str_contains($value, 'kozijn')) return 'kozijn';
+        if (str_contains($value, 'glas') || str_contains($value, 'beglazing')) return 'glas';
+        return 'unclassified';
+    }
 
     public function propose(int $dealId, array $services, callable $readBuildingParts): array
     {
