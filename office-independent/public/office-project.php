@@ -100,15 +100,15 @@ try {
           http_response_code(403); exit('Engineeringmemo behoort niet tot dit project.');
         }
         require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
-        (new \\Brebo\\Office\\Engineering\\OfficeEngineeringMemoRepository($db))
+        (new \Brebo\Office\Engineering\OfficeEngineeringMemoRepository($db))
           ->submitForReview($memoId, $buildingId, (string) $operator->operatorId);
-      } catch (\\RuntimeException $error) {
+      } catch (\RuntimeException $error) {
         http_response_code(403); exit('Indienen voor controle geweigerd.');
-      } catch (\\Throwable $error) {
+      } catch (\Throwable $error) {
         error_log('office_engineering_submit_review_failed: '.$error::class);
         http_response_code(503); exit('Engineeringmemo kon niet worden ingediend.');
       }
-      header('Location: '.\\Brebo\\Office\\Intake\\OfficeMount::basePath()
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
         .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_review_submitted=1', true, 303);
       exit;
     }
