@@ -47,4 +47,23 @@ foreach ([
         throw new RuntimeException('Goedkeuringscontroller mist contract: '.$needle);
     }
 }
+// Verify the CSRF, feature-flag and project-rights gates precede approval dispatch.
+$approvalBranch = strpos($project, "=== 'approve_answer') {");
+$csrfGate = strpos($project, 'hash_equals($cookie, $csrf)');
+$permissionGate = strpos($project, '|| !$canManage');
+$flagGate = strpos($project, "getenv('OFFICE_TEST_ENGINEERING_ENABLED') !== 'enabled'");
+if ($approvalBranch === false || $csrfGate === false || $permissionGate === false
+    || $flagGate === false || $csrfGate >= $approvalBranch
+    || $permissionGate >= $approvalBranch || $flagGate >= $approvalBranch) {
+    throw new RuntimeException('Approval route bypasses feature flag, permission or CSRF');
+}
+foreach (['engineering_memo_id', 'engineering_question_id', 'engineering_building_id'] as $field) {
+    if (!str_contains($project, "filter_var(" . '
+ . "_POST['" . $field . "'] ?? null, FILTER_VALIDATE_INT")) {
+        throw new RuntimeException('Approval route does not validate input: '.$field);
+    }
+}
+if (!str_contains($project, '(int) $operator->operatorId, $projectId, $memoId, $questionId, $buildingId')) {
+    throw new RuntimeException('Approval reviewer is not bound to authenticated Office identity');
+}
 echo "Engineering approval route contract PASS\n";
