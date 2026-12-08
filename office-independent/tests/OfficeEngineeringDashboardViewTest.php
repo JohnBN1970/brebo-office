@@ -57,3 +57,12 @@ $overview=OfficeEngineeringDashboardView::render(
 foreach (['2 totaal','1 in controle','1 verzonden','Antwoord ter beoordeling','Verzendbewijs geregistreerd'] as $label) {
     if (!str_contains($overview,$label)) throw new RuntimeException('RFI overview or audit label missing: '.$label);
 }
+
+$approvedRfi = [['id'=>30,'project_id'=>7,'building_id'=>2,'status'=>'answered']];
+$approvedQuestion = [30=>[['discipline'=>'glas','question'=>'Detail','source_ref'=>'plan:A','status'=>'answer_approved']]];
+$closeReady=OfficeEngineeringDashboardView::render($approvedRfi,$approvedQuestion,[],$reviewContext);
+if (!str_contains($closeReady,'name="engineering_action" value="close_rfi"')) throw new RuntimeException('Approved RFI closure button missing');
+$pendingQuestion=[30=>[['discipline'=>'glas','question'=>'Detail','source_ref'=>'plan:A','status'=>'answered_pending_review']]];
+if (str_contains(OfficeEngineeringDashboardView::render($approvedRfi,$pendingQuestion,[],$reviewContext),'close_rfi')) throw new RuntimeException('Pending answer can close RFI');
+if (str_contains(OfficeEngineeringDashboardView::render($approvedRfi,[],[],$reviewContext),'close_rfi')) throw new RuntimeException('Empty RFI can close');
+if (str_contains(OfficeEngineeringDashboardView::render($approvedRfi,$approvedQuestion),'close_rfi')) throw new RuntimeException('Read-only RFI can close');
