@@ -47,7 +47,7 @@ final class OfficeDealBuildingRecipeContext
     /** Classification is conservative: ambiguous descriptions require review. */
     private static function classifyElement(string $description): string
     {
-        $value = mb_strtolower($description, 'UTF-8');
+        $value = strtolower($description);
         if (str_contains($value, 'kozijn')) return 'kozijn';
         if (str_contains($value, 'glas') || str_contains($value, 'beglazing')) return 'glas';
         return 'unclassified';
