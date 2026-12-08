@@ -1,0 +1,43 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../src/Engineering/OfficeEngineeringReview.php';
+require_once __DIR__.'/../src/Engineering/OfficeEngineeringMemoRepository.php';
+
+use Brebo\Office\Engineering\OfficeEngineeringReview;
+use Brebo\Office\Engineering\OfficeEngineeringMemoRepository;
+
+if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+    throw new RuntimeException('pdo_sqlite is required for engineering repository contract test');
+}
+$db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$db->exec('CREATE TABLE office_engineering_memos (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, deal_id INTEGER, project_id INTEGER, building_id INTEGER NOT NULL,
+ revision INTEGER, status TEXT, created_by TEXT, recipient TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT DEFAULT CURRENT_TIMESTAMP)');
+$db->exec('CREATE TABLE office_engineering_questions (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, discipline TEXT, building_part_ref TEXT,
+ question TEXT, source_ref TEXT, status TEXT)');
+$db->exec('CREATE TABLE office_engineering_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, event_type TEXT,
+ actor_operator_id TEXT, payload_json TEXT)');
+$repo = new OfficeEngineeringMemoRepository($db);
+$memo = OfficeEngineeringReview::draft(['deal_id'=>10,'building_id'=>8], [
+ ['discipline'=>'glas','question'=>'Welke glasopbouw?','source_ref'=>'plan:A','building_part_id'=>'K1'],
+]);
+$id=$repo->createDraft($memo,'operator-1');
+if ($id<1) throw new RuntimeException('No engineering memo created');
+if (count($repo->listForBuilding(8))!==1 || count($repo->listForBuilding(9))!==0) {
+ throw new RuntimeException('Building history isolation failed');
+}
+if (count($repo->listForDealAndBuilding(10,8))!==1
+    || count($repo->listForDealAndBuilding(11,8))!==0) {
+ throw new RuntimeException('Deal and building isolation failed');
+}
+if (count($repo->find($id)['questions'])!==1) throw new RuntimeException('Question not persisted');
+try {
+ $repo->createDraft(['status'=>'draft','building_id'=>null,'questions'=>[['discipline'=>'glas']]],'operator-1');
+ throw new RuntimeException('Missing building accepted');
+} catch (RuntimeException $e) {
+ if ($e->getMessage()!=='Engineeringconcept vereist een bestaand gebouw') throw $e;
+}
+echo "Engineering repository building isolation PASS\n";
