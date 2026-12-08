@@ -117,6 +117,36 @@ try {
         $submitted=$_POST['csrf']??null;
         if (!is_string($submitted)||!hash_equals($csrf,$submitted)) $deny(403,'CSRF_MISMATCH');
         $action=(string)($_POST['action']??'save_line');
+        if ($action==='ai_propose') {
+            if (!$collaborationEnabled || getenv('OFFICE_TEST_AI_CALCULATION_ENABLED')!=='enabled') $deny(404,'AI_DISABLED');
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcCrmDraftAccess.php';
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcAiAssistant.php';
+            foreach(['OfficeAiKnowledgeStore','OfficeAiKnowledgeContext','OfficeAiProposalClient'] as $class)
+                require_once dirname(__DIR__).'/src/Documents/'.$class.'.php';
+            $store=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,static fn()=>false);
+            $client=new \Brebo\Office\Documents\OfficeAiProposalClient(new \Brebo\Office\Documents\OfficeAiKnowledgeContext($store));
+            $snapshot=static function(int $user,int $id) use($collaboration,$repo,$rights):array {
+                $workspace=$collaboration->read($id,$user,$rights,$repo);
+                return [
+                    'revision'=>$workspace['version_no'],
+                    'revision_token'=>$workspace['token'],
+                    'lines'=>$workspace['lines']
+                ];
+            };
+            $assistant=new \Brebo\Office\Calculation\OfficeCalcAiAssistant(new \Brebo\Office\Calculation\OfficeCalcCrmDraftAccess($db),$rights,$snapshot,
+                static fn(int $user,int $id,string $task)=>$client->proposeCalculation((string)$user,(string)$id,$task));
+            try {
+                $proposal=$assistant->suggest($actor,$draft,(string)($_POST['ai_mode']??''),(string)($_POST['ai_question']??''));
+                $message=$proposal['text'];
+            } catch (Throwable) {
+                http_response_code(409);
+                $message='AI-voorstel niet beschikbaar. Controleer de calculatie en configuratie.';
+            }
+            header('Content-Type: text/html; charset=utf-8');
+            header("Content-Security-Policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+            echo '<!doctype html><html lang="nl"><meta charset="utf-8"><title>AI-conceptadvies</title><h1>AI-conceptadvies</h1><p>Menselijke beoordeling verplicht. Er is niets gewijzigd.</p><pre style="white-space:pre-wrap">'.htmlspecialchars($message,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</pre><a href="'.$workbenchUrl.'?draft_id='.$draft.'">Terug naar calculatie</a></html>';
+            exit;
+        }
         if ($action==='review_deal_revision') {
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDealRevisionGuard.php';
             (new \Brebo\Office\Calculation\OfficeCalcDealRevisionGuard($db))->review($draft,$actor,(int)($_POST['deal_revision']??0),$rights);
@@ -433,6 +463,13 @@ dl{display:grid;grid-template-columns:1fr auto;gap:8px;margin:0}dd{margin:0;font
 @media(max-width:680px){.workbench{display:block}.element-tree{min-height:0;max-height:180px;margin-bottom:8px}header{display:block}.calc-fields{grid-template-columns:1fr}.table-scroll{max-height:65vh}}
 .calc-topbar{position:sticky;top:0;z-index:30;display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fff;border:1px solid #cbd4df;padding:8px 12px;margin-bottom:7px;box-shadow:0 2px 7px #142a4314}.calc-topbar a{font-weight:650;text-decoration:none}.calc-topbar-right{display:flex;align-items:center;gap:8px}.calc-account-menu{position:relative}.calc-account-menu summary{cursor:pointer;list-style:none;border:1px solid #cbd4df;border-radius:4px;padding:7px 10px;font-weight:650}.calc-account-menu summary::-webkit-details-marker{display:none}.calc-account-menu[open] .calc-account-dropdown{position:absolute;right:0;top:calc(100% + 5px);z-index:40;min-width:210px;background:#fff;border:1px solid #cbd4df;box-shadow:0 6px 16px #142a4326;padding:8px;display:grid;gap:6px}.calc-account-dropdown a,.calc-account-dropdown span{display:block;padding:8px}.calc-account-dropdown .unavailable{color:#718198}.calc-account-dropdown form{margin:0;padding:0;background:transparent}.calc-account-dropdown button{width:100%;text-align:left}.calc-topbar-settings{border:1px solid #cbd4df;border-radius:4px;padding:7px 10px;color:#718198;cursor:default}
 .calc-grid-action{margin-left:8px;padding:5px 8px;background:#e7eef9;color:#234c88;border:1px solid #bacbe3}.calc-grid-hint{color:#60758b;margin-left:8px}.calc-line-toggle{background:transparent;color:#234c88;padding:2px 5px;border:1px solid #c8d4e4}.calc-line-costs{display:flex;flex-wrap:wrap;gap:10px;padding:10px 6px}.calc-line-cost{display:flex;flex-direction:column;gap:4px;min-width:115px;background:#f0f5fb;border:1px solid #d5e0ed;border-radius:4px;padding:9px}.calc-line-cost span{color:#586f87}.calc-line-detail[hidden],.element-tree .calc-building-element[hidden],.calc-building-element[hidden]+.calc-montage-recipe{display:none}.calc-collapsible-line.calc-line-collapsed td:nth-child(17){display:table-cell;font-weight:700;background:#eef5ff}.calc-collapsible-line.calc-line-collapsed td:last-child{position:sticky;right:0;background:#fff}.calc-collapsible-line.calc-line-collapsed td:nth-child(2){font-weight:650}.element-tree li{padding:2px 0;border:0}.element-tree li:before{content:none}.element-tree a.calc-element-select{display:block;padding:4px 6px;background:transparent!important;color:#244c89!important;border:0!important;box-shadow:none!important;text-align:left;font-weight:500;line-height:1.4;text-decoration:none;border-radius:3px}.element-tree a.calc-element-select:hover{text-decoration:underline;background:#f0f4f9!important}.element-tree a.calc-element-select[aria-current="true"]{background:#e4edf8!important;font-weight:700}.element-tree a.calc-element-select:focus-visible{outline:2px solid #244c89;outline-offset:1px}.element-tree details summary{cursor:pointer;padding:4px 2px;color:#244c89;font-weight:500}.element-tree details>a,.element-tree details>small{margin-left:12px}.element-tree .calc-building-element small{display:block;color:#64748b}</style></head><body><main><header><div><small>BREBO OFFICE / CRM / CALCULATIE</small><h1>Calculatieconcept #'.$draft.'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
+if ($collaborationEnabled && getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')==='enabled') {
+    echo '<details class="panel"><summary><strong>BREBO AI · Calculatie-assistent</strong></summary><p>Conceptadvies voor recepten, hoeveelheden, arbeidsnormen en calculatiecontrole. AI wijzigt geen calculatieregels.</p></details>';
+    if (getenv('OFFICE_TEST_AI_CALCULATION_ENABLED')==='enabled') {
+        echo '<section class="panel"><form method="post" action="'.$workbenchUrl.'"><input type="hidden" name="action" value="ai_propose"><input type="hidden" name="draft_id" value="'.(int)$draft.'"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf,ENT_QUOTES,'UTF-8').'"><label>AI-functie <select name="ai_mode"><option value="recipe">Recepten</option><option value="quantity">Hoeveelheden</option><option value="labor_norm">Arbeidsnormen</option><option value="review">Calculatiecontrole</option></select></label><label>Vraag <textarea name="ai_question" maxlength="1000" required></textarea></label><button type="submit">Vraag conceptadvies</button></form></section>';
+    }
+
+}
 if(isset($dealRevisionState)&&is_array($dealRevisionState)&&(int)$dealRevisionState['crm_revision']!==(int)$dealRevisionState['revision']){
     if (!empty($reviewSchemaMissing)) {
         echo '<section class="panel" role="alert">Deal gewijzigd. De registratie van revisiecontroles is nog niet beschikbaar. Acceptatie blijft geblokkeerd.</section>';

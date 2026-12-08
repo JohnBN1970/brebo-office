@@ -77,6 +77,17 @@ jobs:
           done
           echo "REPORT_TEST_FILES=$COUNT"
           echo "REPORT_STUDIO_REGRESSIONS_PASS"
+      - name: Verify calculation AI assistant safety
+        run: php office-independent/tests/OfficeCalcAiAssistantTest.php
+      - name: Verify AI knowledge lifecycle in isolated MariaDB
+        env:
+          OFFICE_AI_KNOWLEDGE_TEST_DB: brebo_ai_knowledge_ci_actions
+          OFFICE_AI_KNOWLEDGE_TEST_USER: report_ci
+          OFFICE_AI_KNOWLEDGE_TEST_PASSWORD: report_ci_password
+        run: |
+          set -euo pipefail
+          docker exec "${{ job.services.report-db.id }}" mariadb -uroot -preport_ci_root -e "CREATE DATABASE IF NOT EXISTS brebo_ai_knowledge_ci_actions; GRANT ALL ON brebo_ai_knowledge_ci_actions.* TO 'report_ci'@'%';"
+          php office-independent/tests/OfficeAiKnowledgeIntegrationTest.php
       - name: Verify canonical Calc building truth reader
         run: php office-independent/tests/OfficeCalcBuildingTruthReaderTest.php
       - name: Verify canonical native building columns
@@ -142,6 +153,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify AI engine TypeScript and knowledge regressions
+        working-directory: integration-api
+        run: |
+          npm ci
+          npm run typecheck
+          npm test -- --config vitest.agent.config.ts
       - name: Verify Finance editor and debtor interactions
         run: |
           set -euo pipefail
