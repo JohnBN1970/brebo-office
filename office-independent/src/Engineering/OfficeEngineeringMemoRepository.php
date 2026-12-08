@@ -1,0 +1,117 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Engineering;
+
+use PDO;
+use RuntimeException;
+
+/**
+ * Database-backed engineering memo drafts.
+ * The caller must enforce authenticated Office permissions and CSRF protection.
+ * Does not approve, send mail or modify technical release status.
+ */
+final class OfficeEngineeringMemoRepository
+{
+    public function __construct(private readonly PDO $db) {}
+
+    public function createDraft(array $memo, string $operatorId): int
+    {
+        if (trim($operatorId) === '' || ($memo['status'] ?? '') !== 'draft'
+            || empty($memo['questions']) || !is_array($memo['questions'])) {
+            throw new RuntimeException('Ongeldig engineeringconcept of Office-operator');
+        }
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare('INSERT INTO office_engineering_memos
+                (deal_id, project_id, building_id, revision, status, created_by)
+                VALUES (:deal_id, :project_id, :building_id, :revision, :status, :created_by)');
+            $stmt->execute([
+                ':deal_id' => $memo['deal_id'] ?? null,
+                ':project_id' => $memo['project_id'] ?? null,
+                ':building_id' => $memo['building_id'] ?? null,
+                ':revision' => (int) ($memo['revision'] ?? 1),
+                ':status' => 'draft',
+                ':created_by' => $operatorId,
+            ]);
+            $memoId = (int) $this->db->lastInsertId();
+            $questionStmt = $this->db->prepare('INSERT INTO office_engineering_questions
+                (memo_id, discipline, building_part_ref, question, source_ref, status)
+                VALUES (:memo_id, :discipline, :building_part_ref, :question, :source_ref, :status)');
+            foreach ($memo['questions'] as $question) {
+                if (!is_array($question)
+                    || !in_array($question['discipline'] ?? null, OfficeEngineeringReview::DISCIPLINES, true)
+                    || trim((string) ($question['question'] ?? '')) === ''
+                    || trim((string) ($question['source_ref'] ?? '')) === '') {
+                    throw new RuntimeException('Ongeldige technische vraag');
+                }
+                $questionStmt->execute([
+                    ':memo_id' => $memoId,
+                    ':discipline' => $question['discipline'],
+                    ':building_part_ref' => $question['building_part_id'] ?? null,
+                    ':question' => $question['question'],
+                    ':source_ref' => $question['source_ref'],
+                    ':status' => 'open',
+                ]);
+            }
+            $this->recordEvent($memoId, 'draft_created', $operatorId, [
+                'question_count' => count($memo['questions']),
+            ]);
+            $this->db->commit();
+            return $memoId;
+        } catch (\Throwable $error) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $error;
+        }
+    }
+
+    /** @return array<string,mixed>|null */
+    public function find(int $memoId): ?array
+    {
+        if ($memoId < 1) {
+            throw new RuntimeException('Ongeldig memonummer');
+        }
+        $stmt = $this->db->prepare('SELECT * FROM office_engineering_memos WHERE id = :id');
+        $stmt->execute([':id' => $memoId]);
+        $memo = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($memo)) {
+            return null;
+        }
+        $questions = $this->db->prepare('SELECT * FROM office_engineering_questions
+            WHERE memo_id = :memo_id ORDER BY id ASC');
+        $questions->execute([':memo_id' => $memoId]);
+        $memo['questions'] = $questions->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        return $memo;
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function listForProject(int $projectId, int $limit = 50): array
+    {
+        if ($projectId < 1) {
+            throw new RuntimeException('Ongeldig project');
+        }
+        $limit = max(1, min(200, $limit));
+        $stmt = $this->db->prepare('SELECT id, deal_id, project_id, building_id,
+            revision, status, recipient, created_at, updated_at
+            FROM office_engineering_memos WHERE project_id = :project_id
+            ORDER BY updated_at DESC, id DESC LIMIT '.$limit);
+        $stmt->execute([':project_id' => $projectId]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
+    private function recordEvent(int $memoId, string $event, string $operatorId, array $payload): void
+    {
+        $json = json_encode($payload, JSON_THROW_ON_ERROR);
+        $stmt = $this->db->prepare('INSERT INTO office_engineering_events
+            (memo_id, event_type, actor_operator_id, payload_json)
+            VALUES (:memo_id, :event_type, :actor_operator_id, :payload_json)');
+        $stmt->execute([
+            ':memo_id' => $memoId,
+            ':event_type' => $event,
+            ':actor_operator_id' => $operatorId,
+            ':payload_json' => $json,
+        ]);
+    }
+}
