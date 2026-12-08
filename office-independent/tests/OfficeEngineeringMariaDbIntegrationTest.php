@@ -32,13 +32,20 @@ try {
     if ($expected->getCode() === '00000') throw $expected;
 }
 try {
-    $repo->createDraft(OfficeEngineeringReview::draft(['deal_id'=>10,'building_id'=>8], [
-        ['discipline'=>'glas','question'=>'Rollback check','source_ref'=>'plan:B'],
-        ['discipline'=>'invalid','question'=>'Must fail','source_ref'=>'plan:C'],
-    ]), 'engineering-ci');
+    $repo->createDraft([
+        'deal_id'=>10, 'building_id'=>8, 'revision'=>1, 'status'=>'draft',
+        'questions'=>[
+            ['discipline'=>'glas','question'=>'Rollback check','source_ref'=>'plan:B'],
+            ['discipline'=>'invalid','question'=>'Must fail','source_ref'=>'plan:C'],
+        ],
+    ], 'engineering-ci');
     throw new RuntimeException('Invalid discipline accepted');
-} catch (InvalidArgumentException $expected) {
-    // Pure validation rejects before persistence.
+} catch (RuntimeException $expected) {
+    if ($expected->getMessage() !== 'Ongeldige technische vraag') throw $expected;
+}
+if ((int)$db->query('SELECT COUNT(*) FROM office_engineering_questions')->fetchColumn() !== 1
+    || (int)$db->query('SELECT COUNT(*) FROM office_engineering_events')->fetchColumn() !== 1) {
+    throw new RuntimeException('Transaction rollback left orphaned questions or events');
 }
 $count=(int)$db->query('SELECT COUNT(*) FROM office_engineering_memos')->fetchColumn();
 if ($count !== 1) throw new RuntimeException('Unexpected additional engineering memo');
