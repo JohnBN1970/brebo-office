@@ -47,6 +47,8 @@ final class OfficeEngineeringDashboardView
             $reviewAction = '';
             if ($status === 'draft' && $reviewForm !== null
                 && (int)($memo['project_id'] ?? 0) === (int)($reviewForm['project_id'] ?? -1)
+                && (string)($memo['created_by'] ?? '') !== ''
+                && hash_equals((string)($memo['created_by'] ?? ''), (string)($reviewForm['operator_id'] ?? ''))
                 && ($reviewForm['enabled'] ?? false) === true
                 && preg_match('/^[a-f0-9]{64}$/D', (string) ($reviewForm['csrf'] ?? ''))) {
                 $action = $esc($reviewForm['action'] ?? '');
