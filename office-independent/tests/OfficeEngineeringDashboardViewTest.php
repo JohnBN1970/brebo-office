@@ -6,7 +6,7 @@ $html=OfficeEngineeringDashboardView::render([
  ['id'=>11,'project_id'=>7,'building_id'=>2,'revision'=>1,
   'status'=>'<script>alert(1)</script>','updated_at'=>'2026-12-08'],
 ]);
-if (!str_contains($html,'Engineeringcontrole')
+if (!str_contains($html,'RFI-register') || !str_contains($html,'RFI-0011')
  || str_contains($html,'<script>')
  || !str_contains($html,'&lt;script&gt;')) {
  throw new RuntimeException('Dashboard escaping regression');
@@ -30,7 +30,7 @@ $readOnlyHtml=OfficeEngineeringDashboardView::render([['id'=>11,'building_id'=>2
 if (str_contains($readOnlyHtml,'submit_review')) throw new RuntimeException('Read-only review form leak');
 $sentHtml=OfficeEngineeringDashboardView::render([['id'=>11,'building_id'=>2,'status'=>'sent']], [], [], $reviewContext);
 if (str_contains($sentHtml,'submit_review')) throw new RuntimeException('Sent memo review form leak');
-if (!str_contains(OfficeEngineeringDashboardView::render([]),'Geen engineeringmemo')) {
+if (!str_contains(OfficeEngineeringDashboardView::render([]),'Geen RFI')) {
  throw new RuntimeException('Empty dashboard regression');
 }
 echo "Engineering dashboard rendering PASS\n";
