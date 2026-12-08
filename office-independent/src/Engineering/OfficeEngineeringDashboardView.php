@@ -75,13 +75,33 @@ final class OfficeEngineeringDashboardView
                     .'<input type="hidden" name="engineering_building_id" value="'.(int)($memo['building_id'] ?? 0).'">'
                     .'<button type="submit">Indienen voor interne controle</button></form>';
             }
+            $closeAction = '';
+            $questions = $questionsByMemo[$id] ?? [];
+            $allApproved = $questions !== [];
+            foreach ($questions as $question) {
+                if (($question['status'] ?? '') !== 'answer_approved') {
+                    $allApproved = false;
+                    break;
+                }
+            }
+            if ($status === 'answered' && $allApproved && $reviewForm !== null
+                && ($reviewForm['enabled'] ?? false) === true
+                && (int)($memo['project_id'] ?? 0) === (int)($reviewForm['project_id'] ?? -1)
+                && preg_match('/^[a-f0-9]{64}$/D', (string)($reviewForm['csrf'] ?? ''))) {
+                $closeAction = '<form method="post" action="'.$esc($reviewForm['action'] ?? '').'">'
+                    .'<input type="hidden" name="engineering_action" value="close_rfi">'
+                    .'<input type="hidden" name="csrf" value="'.$esc($reviewForm['csrf']).'">'
+                    .'<input type="hidden" name="engineering_memo_id" value="'.$id.'">'
+                    .'<input type="hidden" name="engineering_building_id" value="'.(int)($memo['building_id'] ?? 0).'">'
+                    .'<button type="submit">RFI afsluiten</button></form>';
+            }
             $details = $questionRows !== ''
                 ? '<details><summary>Technische vragen bekijken</summary><ul>'.$questionRows.'</ul></details>'
                 : '<span>Geen vragen beschikbaar</span>';
             $rows .= '<tr><td>'.$esc('RFI-'.str_pad((string)$id, 4, '0', STR_PAD_LEFT)).'</td><td>'.$esc($memo['project_id'] ?? '-')
                 .'</td><td>'.$esc($memo['building_id'] ?? '-').'</td><td>'
                 .$esc($memo['revision'] ?? 1).'</td><td>'.$esc($statusLabels[$status] ?? $status)
-                .'</td><td>'.$esc($memo['updated_at'] ?? '').'</td><td>'.$details.$history.$reviewAction.'</td></tr>';
+                .'</td><td>'.$esc($memo['updated_at'] ?? '').'</td><td>' .$details.$history.$reviewAction.$closeAction.'</td></tr>';
         }
         if ($rows === '') {
             $rows = '<tr><td colspan="7">Geen RFI\'s voor dit project.</td></tr>';
