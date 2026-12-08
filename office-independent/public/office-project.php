@@ -70,6 +70,48 @@ try {
     exit('Project niet gevonden.');
   }
   $canManage = (new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canManage((int) $operator->operatorId, $projectId);
+  // Engineering drafts are test-only, project-scoped and require native project management rights.
+  if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['engineering_action'])) {
+    if (!\Brebo\Office\Intake\OfficeMount::isTest()
+        || getenv('OFFICE_TEST_ENGINEERING_ENABLED') !== 'enabled'
+        || !$canManage || $_POST['engineering_action'] !== 'create_draft') {
+      http_response_code(403); exit('Engineeringactie niet toegestaan.');
+    }
+    $csrf = $_POST['csrf'] ?? null;
+    $cookie = $_COOKIE['office_project_csrf'] ?? null;
+    if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
+        || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
+      http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    $discipline = (string) ($_POST['engineering_discipline'] ?? '');
+    $question = trim((string) ($_POST['engineering_question'] ?? ''));
+    $sourceRef = trim((string) ($_POST['engineering_source_ref'] ?? ''));
+    $partRef = trim((string) ($_POST['engineering_building_part_ref'] ?? ''));
+    $postedProject = filter_var($_POST['engineering_project_id'] ?? null, FILTER_VALIDATE_INT);
+    if ($postedProject !== $projectId || mb_strlen($question) > 4000
+        || mb_strlen($sourceRef) > 512 || mb_strlen($partRef) > 190) {
+      http_response_code(422); exit('Ongeldige engineeringvraag.');
+    }
+    try {
+      require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringReview.php';
+      require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
+      $memo = \Brebo\Office\Engineering\OfficeEngineeringReview::draft(
+        ['project_id' => $projectId],
+        [['discipline' => $discipline, 'question' => $question,
+          'source_ref' => $sourceRef, 'building_part_id' => $partRef ?: null]]
+      );
+      (new \Brebo\Office\Engineering\OfficeEngineeringMemoRepository($db))
+        ->createDraft($memo, (string) $operator->operatorId);
+    } catch (\InvalidArgumentException $error) {
+      http_response_code(422); exit('Controleer discipline, vraag en bronverwijzing.');
+    } catch (\Throwable $error) {
+      error_log('office_engineering_draft_failed: '.$error::class);
+      http_response_code(503); exit('Engineeringconcept kon niet worden opgeslagen.');
+    }
+    header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
+      .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_saved=1', true, 303);
+    exit;
+  }
   // Office-test draft creation: project and actor are server-derived.
   if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['handover_action'])) {
     if (!\Brebo\Office\Intake\OfficeMount::isTest() || !$canManage || $_POST['handover_action'] !== 'create') {
