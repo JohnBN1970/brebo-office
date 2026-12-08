@@ -25,6 +25,7 @@ final class OfficeDealBuildingRecipeContext
             || getenv('OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED') !== 'enabled') {
             throw new RuntimeException('Building element schema not verified');
         }
+        require_once dirname(__DIR__).'/Project/OfficeBuildingElementRepository.php';
         $reader = new OfficeBuildingElementRepository($this->db);
         return $this->propose($dealId, $services, static function (int $buildingId) use ($reader): array {
             $parts = [];
