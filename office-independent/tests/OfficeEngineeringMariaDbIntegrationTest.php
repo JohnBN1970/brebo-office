@@ -76,8 +76,8 @@ $db->exec("CREATE TABLE office_operator_accounts (id INT PRIMARY KEY, active TIN
 $db->exec("CREATE TABLE office_project_memberships (project_id INT NOT NULL, operator_id INT NOT NULL, permission VARCHAR(16) NOT NULL)");
 $db->exec("CREATE TABLE office_project_buildings (project_id INT NOT NULL, building_id INT NOT NULL)");
 $db->exec("INSERT INTO office_projects VALUES (77)");
-$db->exec("INSERT INTO office_operator_accounts VALUES (101,1),(202,1),(303,1)");
-$db->exec("INSERT INTO office_project_memberships VALUES (77,101,'manage'),(77,202,'manage'),(77,303,'read')");
+$db->exec("INSERT INTO office_operator_accounts VALUES (101,1),(202,1),(303,1),(404,0)");
+$db->exec("INSERT INTO office_project_memberships VALUES (77,101,'manage'),(77,202,'manage'),(77,303,'read'),(77,404,'manage')");
 $db->exec("INSERT INTO office_project_buildings VALUES (77,8)");
 $db->prepare('UPDATE office_engineering_memos SET project_id=77 WHERE id=?')->execute([$id]);
 $access = new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
@@ -86,7 +86,7 @@ $approveAs = static function (int $operatorId, int $buildingId = 8) use ($db,$ac
         $db,$access,$operatorId,77,$id,$questionId,$buildingId
     );
 };
-foreach ([101,303] as $deniedOperator) {
+foreach ([101,303,404] as $deniedOperator) {
     try {
         $approveAs($deniedOperator);
         throw new LogicException('Office session permission/self approval accepted');
@@ -97,6 +97,14 @@ foreach ([101,303] as $deniedOperator) {
 try {
     $approveAs(202,9);
     throw new LogicException('Cross-building Office approval accepted');
+} catch (RuntimeException $expected) {
+    if ($expected instanceof LogicException) throw $expected;
+}
+try {
+    \Brebo\Office\Engineering\OfficeEngineeringAnswerApprovalController::approve(
+        $db,$access,202,78,$id,$questionId,8
+    );
+    throw new LogicException('Wrong-project Office approval accepted');
 } catch (RuntimeException $expected) {
     if ($expected instanceof LogicException) throw $expected;
 }
