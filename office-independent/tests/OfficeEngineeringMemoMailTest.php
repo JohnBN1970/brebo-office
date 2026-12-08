@@ -48,3 +48,19 @@ if ($firstDispatch['idempotency_key'] === $secondDispatch['idempotency_key']) {
 if ($firstDispatch['idempotency_key'] !== OfficeEngineeringMemoMail::prepare($firstRfi,$body,'RFI')['idempotency_key']) {
  throw new RuntimeException('Repeated RFI preparation is not idempotent');
 }
+
+$invalidRecipient=$memo;
+$invalidRecipient['recipient']="test@example.test\r\nBcc: other@example.test";
+try {
+ OfficeEngineeringMemoMail::prepare($invalidRecipient,$body,'RFI');
+ throw new RuntimeException('Header injection recipient accepted');
+} catch (RuntimeException $e) {
+ if ($e->getMessage() !== 'Ongeldig ontvangstadres.') throw $e;
+}
+$invalidSubject="RFI\nBcc: other@example.test";
+try {
+ OfficeEngineeringMemoMail::prepare($memo,$body,$invalidSubject);
+ throw new RuntimeException('Header injection subject accepted');
+} catch (RuntimeException $e) {
+ if ($e->getMessage() !== 'Ongeldig onderwerp.') throw $e;
+}
