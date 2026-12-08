@@ -258,6 +258,14 @@ function init(root) {
     box.append(handle);
     if(block.type==='text'){
      const input=node('textarea');input.value=block.data.text||'';input.setAttribute('aria-label','Rapporttekst');input.style.width='100%';input.placeholder='Schrijf hier je rapporttekst…';input.rows=Math.max(4,input.value.split('\n').length+1);
+     const formatting=node('div');formatting.className='report-text-formatting';
+     const style=node('select');style.setAttribute('aria-label','Tekststijl');
+     for(const [value,label] of Object.entries({normal:'Normale tekst',heading:'Tussenkop'})){const option=node('option',label);option.value=value;style.append(option);}
+     style.value=block.data.style||'normal';
+     const apply=()=>{input.style.fontWeight=block.data.style==='heading'||block.data.bold===true?'700':'400';input.style.fontStyle=block.data.italic===true?'italic':'normal';input.style.textDecoration=block.data.underline===true?'underline':'none';input.style.fontSize=block.data.style==='heading'?'20px':'inherit';};
+     style.addEventListener('change',()=>{block.data.style=style.value;apply();changed();});formatting.append(style);
+     for(const [key,label] of Object.entries({bold:'Vet',italic:'Cursief',underline:'Onderstrepen'})){const toggle=button(label,()=>{block.data[key]=block.data[key]!==true;toggle.setAttribute('aria-pressed',String(block.data[key]));apply();changed();});toggle.setAttribute('aria-pressed',String(block.data[key]===true));formatting.append(toggle);}
+     box.append(formatting);apply();
      const fit=()=>{input.style.height='auto';input.style.height=Math.max(100,input.scrollHeight+2)+'px';};
      input.addEventListener('input',()=>{block.data.text=input.value;fit();changed();});box.append(input);requestAnimationFrame(fit);
     }else if(block.type==='page_break'){box.append(node('hr'));}
