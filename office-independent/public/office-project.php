@@ -107,15 +107,15 @@ try {
           http_response_code(403); exit('Engineeringmemo behoort niet tot dit project.');
         }
         require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
-        (new \\Brebo\\Office\\Engineering\\OfficeEngineeringMemoRepository($db))
+        (new \Brebo\Office\Engineering\OfficeEngineeringMemoRepository($db))
           ->recordQuestionAnswer($memoId, $questionId, $buildingId, $answer, $sourceRef, (string) $operator->operatorId);
-      } catch (\\RuntimeException $error) {
+      } catch (\RuntimeException $error) {
         http_response_code(403); exit('Technisch antwoord registreren geweigerd.');
-      } catch (\\Throwable $error) {
+      } catch (\Throwable $error) {
         error_log('office_engineering_answer_recording_failed: '.$error::class);
         http_response_code(503); exit('Technisch antwoord kon niet worden geregistreerd.');
       }
-      header('Location: '.\\Brebo\\Office\\Intake\\OfficeMount::basePath()
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
         .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_answer_saved=1', true, 303);
       exit;
     }
@@ -1642,7 +1642,7 @@ if (is_array($financeContracts) && $financeContracts !== []) {
   $totalContractCents = 0;
   foreach ($financeContracts as $financeEntry) {
     $currentValue = (string) ($financeEntry['value']['current'] ?? '');
-    if (!preg_match('/^(0|[1-9][0-9]{0,12})(?:\\.[0-9]{1,2})?$/D', $currentValue)) {
+    if (!preg_match('/^(0|[1-9][0-9]{0,12})(?:\.[0-9]{1,2})?$/D', $currentValue)) {
       $totalContractCents = -1;
       break;
     }
