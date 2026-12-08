@@ -31,7 +31,7 @@ $memo=$repo->createDraft(OfficeEngineeringReview::draft(['project_id'=>77,'build
 ]),'ci');
 $question=(int)$db->query('SELECT id FROM office_engineering_questions LIMIT 1')->fetchColumn();
 $db->prepare("UPDATE office_engineering_memos SET status='sent' WHERE id=?")->execute([$memo]);
-$repo->recordQuestionAnswer($memo,$question,8,'Volgens leveranciersblad','reply:ci','101');
+// The answer must enter through the authenticated HTTP route, never directly via the repository.
 
 $router=tempnam(sys_get_temp_dir(),'engineering-router-');
 file_put_contents($router, "<?php \$_SERVER['HTTPS']='on'; require ".var_export(realpath(__DIR__.'/../public/office-project.php'),true).";");
@@ -66,6 +66,21 @@ $assert=static function (int $expected, ?int $actor, array $changes=[], bool $se
 };
 try {
     usleep(500000);
+    // Record the answer through the real HTTP route and an authenticated author session.
+    $record=['engineering_action'=>'record_answer','engineering_answer'=>'Volgens leveranciersblad',
+      'engineering_answer_source_ref'=>'reply:ci'];
+    $assert(302,null,$record);
+    $assert(403,303,$record);
+    $assert(302,404,$record);
+    $assert(403,101,$record,false);
+    $assert(422,101,array_merge($record,['engineering_answer'=>'']));
+    $assert(403,101,array_merge($record,['engineering_building_id'=>9]));
+    $assert(403,101,array_merge($record,['engineering_memo_id'=>$memo+999]));
+    $assert(303,101,$record);
+    $assert(403,101,$record);
+    $recorded=$repo->find($memo);
+    $answerEvents=(int)$db->query("SELECT COUNT(*) FROM office_engineering_events WHERE event_type='answer_recorded' AND actor_operator_id='101'")->fetchColumn();
+    if ($recorded['questions'][0]['status']!=='answered_pending_review' || $answerEvents!==1) throw new RuntimeException('HTTP answer recording/audit verification failed');
     $assert(302,null);
     $assert(403,101);
     $assert(403,303);
