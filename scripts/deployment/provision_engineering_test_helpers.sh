@@ -5,10 +5,24 @@ set -euo pipefail
 [[ "${EUID}" -eq 0 ]] || { echo 'PROVISION=ROOT_REQUIRED'; exit 1; }
 [[ "$(hostname -f)" != "" ]] || exit 1
 test -d /srv/brebo/office-test
+command -v visudo >/dev/null
+command -v php >/dev/null
 release="$(readlink -f /srv/brebo/office-test/current)"
 [[ "$release" =~ ^/srv/brebo/office-test/releases/[a-f0-9]{40}$ ]] || exit 1
 test "$(cat "$release/.office-source-sha")" = "${release##*/}" || exit 1
 test -f "$release/deployment/vps/engineering-migrate.php" || exit 1
+# The root-run migration source and release ancestry must not be writable by deploy users.
+for directory in /srv /srv/brebo /srv/brebo/office-test /srv/brebo/office-test/releases "$release" "$release/deployment" "$release/deployment/vps"; do
+  test ! -L "$directory"
+  test "$(stat -c '%u' "$directory")" = 0
+  mode="$(stat -c '%a' "$directory")"
+  (( (8#$mode & 8#022) == 0 ))
+done
+migration="$release/deployment/vps/engineering-migrate.php"
+test ! -L "$migration"
+test "$(stat -c '%u' "$migration")" = 0
+mode="$(stat -c '%a' "$migration")"
+(( (8#$mode & 8#022) == 0 ))
 id brebo-deploy >/dev/null
 for directory in /usr /usr/local /usr/local/sbin /etc /etc/sudoers.d; do
   test ! -L "$directory"
@@ -16,6 +30,15 @@ for directory in /usr /usr/local /usr/local/sbin /etc /etc/sudoers.d; do
   mode="$(stat -c '%a' "$directory")"
   (( (8#$mode & 8#022) == 0 ))
 done
+# Validate sudoers before modifying any privileged helper.
+sudoers_tmp="$(mktemp /etc/sudoers.d/.brebo-engineering.XXXXXXXX)"
+trap 'rm -f "$sudoers_tmp"' EXIT
+chmod 0440 "$sudoers_tmp"
+cat > "$sudoers_tmp" <<'SUDOERS'
+brebo-deploy ALL=(root) NOPASSWD: /usr/local/sbin/brebo-engineering-test-backup-verify "", /usr/local/sbin/brebo-engineering-test-plan "", /usr/local/sbin/brebo-engineering-test-apply ""
+SUDOERS
+visudo -cf "$sudoers_tmp" >/dev/null
+visudo -cf /etc/sudoers >/dev/null
 install -o root -g root -m 0755 /dev/null /usr/local/sbin/brebo-engineering-test-backup-verify
 cat > /usr/local/sbin/brebo-engineering-test-backup-verify <<'HELPER'
 #!/usr/bin/env bash
@@ -49,13 +72,6 @@ chmod 0755 /usr/local/sbin/brebo-engineering-test-{backup-verify,plan,apply}
 for helper in backup-verify plan apply; do
   bash -n "/usr/local/sbin/brebo-engineering-test-$helper"
 done
-sudoers_tmp="$(mktemp /etc/sudoers.d/.brebo-engineering.XXXXXXXX)"
-trap 'rm -f "$sudoers_tmp"' EXIT
-chmod 0440 "$sudoers_tmp"
-cat > "$sudoers_tmp" <<'SUDOERS'
-brebo-deploy ALL=(root) NOPASSWD: /usr/local/sbin/brebo-engineering-test-backup-verify "", /usr/local/sbin/brebo-engineering-test-plan "", /usr/local/sbin/brebo-engineering-test-apply ""
-SUDOERS
-visudo -cf "$sudoers_tmp" >/dev/null
 install -o root -g root -m 0440 "$sudoers_tmp" /etc/sudoers.d/brebo-engineering-test
 visudo -cf /etc/sudoers >/dev/null
 echo 'ENGINEERING_HELPERS=INSTALLED_AUDIT_READY'
