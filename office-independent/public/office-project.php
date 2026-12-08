@@ -74,7 +74,7 @@ try {
   if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['engineering_action'])) {
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
         || getenv('OFFICE_TEST_ENGINEERING_ENABLED') !== 'enabled'
-        || !$canManage || !in_array($_POST['engineering_action'], ['create_draft', 'record_answer', 'approve_answer'], true)) {
+        || !$canManage || !in_array($_POST['engineering_action'], ['create_draft', 'submit_review', 'record_answer', 'approve_answer'], true)) {
       http_response_code(403); exit('Engineeringactie niet toegestaan.');
     }
     $csrf = $_POST['csrf'] ?? null;
@@ -82,6 +82,35 @@ try {
     if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
         || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
       http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    if ($_POST['engineering_action'] === 'submit_review') {
+      $memoId = filter_var($_POST['engineering_memo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $buildingId = filter_var($_POST['engineering_building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      if (!is_int($memoId) || !is_int($buildingId)) {
+        http_response_code(422); exit('Ongeldige engineeringselectie.');
+      }
+      try {
+        $scope = $db->prepare('SELECT 1 FROM office_engineering_memos m
+          INNER JOIN office_project_buildings pb ON pb.building_id = m.building_id
+          WHERE m.id = :memo_id AND m.project_id = :project_id
+          AND m.building_id = :building_id AND pb.project_id = :scope_project LIMIT 1');
+        $scope->execute([':memo_id'=>$memoId, ':project_id'=>$projectId,
+          ':building_id'=>$buildingId, ':scope_project'=>$projectId]);
+        if (!$scope->fetchColumn()) {
+          http_response_code(403); exit('Engineeringmemo behoort niet tot dit project.');
+        }
+        require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
+        (new \\Brebo\\Office\\Engineering\\OfficeEngineeringMemoRepository($db))
+          ->submitForReview($memoId, $buildingId, (string) $operator->operatorId);
+      } catch (\\RuntimeException $error) {
+        http_response_code(403); exit('Indienen voor controle geweigerd.');
+      } catch (\\Throwable $error) {
+        error_log('office_engineering_submit_review_failed: '.$error::class);
+        http_response_code(503); exit('Engineeringmemo kon niet worden ingediend.');
+      }
+      header('Location: '.\\Brebo\\Office\\Intake\\OfficeMount::basePath()
+        .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_review_submitted=1', true, 303);
+      exit;
     }
     if ($_POST['engineering_action'] === 'record_answer') {
       $memoId = filter_var($_POST['engineering_memo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
