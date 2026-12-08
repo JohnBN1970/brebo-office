@@ -73,14 +73,18 @@ final class OfficeEngineeringReview
         return $memo;
     }
 
-    public static function authorizeSending(array $memo, int $reviewerId, string $recipient, string $documentHash): array
+    public static function authorizeSending(array $memo, int $reviewerId, string $recipient, string $documentHash, ?string $authorOperatorId = null): array
     {
         self::requireStatus($memo, 'review');
         if ($reviewerId < 1 || !filter_var($recipient, FILTER_VALIDATE_EMAIL)
             || !preg_match('/^[a-f0-9]{64}$/D', $documentHash)) {
             throw new InvalidArgumentException('Beoordelaar, ontvanger en SHA256-documenthash vereist');
         }
-        // Caller must verify reviewer authorization and separation of duties.
+        // Caller must also enforce the authenticated review permission.
+        if ($authorOperatorId !== null && trim($authorOperatorId) !== ''
+            && hash_equals($authorOperatorId, (string) $reviewerId)) {
+            throw new RuntimeException('Vierogencontrole: opsteller mag eigen memo niet autoriseren');
+        }
         $memo['status'] = 'authorized';
         $memo['send_authorized'] = true;
         $memo['reviewer_id'] = $reviewerId;
