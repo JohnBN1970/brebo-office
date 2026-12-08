@@ -44,6 +44,10 @@ final class OfficeBuildingRecipeProposal
                 $questions[] = 'Hoeveelheid controleren voor bouwdeel '.(string)$part['id'];
                 $quantity = null;
             }
+            if (($part['housing_type_id'] ?? null) !== null) {
+                $questions[] = 'Bouwdeel '.(string)$part['id'].' is per woningtype; bepaal eerst de totale gebouwhoeveelheid';
+                $quantity = null;
+            }
             if ($type === 'unclassified') {
                 $questions[] = 'Bouwdeel '.(string)$part['id'].' vereist classificatiecontrole';
             }
