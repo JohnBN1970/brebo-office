@@ -1,6 +1,6 @@
 # Office-test Engineering approval — acceptance runbook (prepared, not executed)
 
-**Scope:** PR #2276, branch `feature/office-glass-agent-proposals-20261208`; CI commit `aab37527eb9bc38d2cd2b1a85b26ab606920dbd8`. Isolated GitHub Actions run 47992543713 succeeded (engineering-contracts and engineering-mariadb, including authenticated HTTP approval).
+**Scope:** PR #2276, branch `feature/office-glass-agent-proposals-20261208`; validated commit `cef2b1386a01bb8437af6b4f9d4295432235b8a1`. All 25 GitHub Actions workflows succeeded for this commit. VPS isolated `engineering_ci` MariaDB integration and authenticated HTTP approval tests also returned PASS.
 
 **Hard boundaries:** No merge, no production, no VPS deployment, no modification to active Office-test or production databases during preparation. This runbook is not an authorization to run migrations, enable feature flags, create accounts, or mutate live records.
 
@@ -32,6 +32,10 @@ Capture response status, UI result, persisted state and audit count for each cas
 **FAIL:** any security, isolation, audit, or state assertion fails; stop and create a fix on the branch.
 **BLOCKED:** PR code not deployed, required schema/flags unavailable, or test identities/fixture not authorized. Do not silently activate anything.
 
-## Current evidence
-- CI: `https://github.com/JohnBN1970/brebo-office/actions/runs/47992543713` — success.
-- Real Office-test deployment, schema, feature flags and end-user acceptance: **not verified / not executed**.
+## Current evidence (2026-12-08)
+- CI: all 25 workflows passed at `cef2b1386a01bb8437af6b4f9d4295432235b8a1`.
+- Isolated VPS preview: PHP lint PASS, SQLite building isolation PASS, MariaDB persistence PASS, authenticated HTTP approval PASS.
+- Isolated `engineering_ci` tests are destructive and may leave fixtures; they are **not** Office-test acceptance.
+- Active Office-test release remained `023961716dfe0a946f20c6abb91ec08fbabba3f7` at last user-verified check. PR #2276 is not deployed there.
+- Office-test schema migration, feature flags, real Office-test sessions and end-user acceptance: **not executed**.
+- Official Office-test deployment pipeline accepts `origin/develop`; do not force-deploy the PR branch or run the guarded migration until the release path is reviewed and separately authorized.
