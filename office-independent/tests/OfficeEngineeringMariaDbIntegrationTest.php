@@ -49,4 +49,23 @@ if ((int)$db->query('SELECT COUNT(*) FROM office_engineering_questions')->fetchC
 }
 $count=(int)$db->query('SELECT COUNT(*) FROM office_engineering_memos')->fetchColumn();
 if ($count !== 1) throw new RuntimeException('Unexpected additional engineering memo');
+$repo->submitForReview($id,8,'engineering-ci');
+$hash=hash('sha256','immutable memo content');
+$repo->authorizeReview($id,8,'engineering-reviewer','engineer@example.test',$hash,true);
+$repo->recordDispatchReceipt($id,8,$hash,'office-mail:ci-1','engineering-reviewer');
+$questionId=(int)$db->query('SELECT id FROM office_engineering_questions LIMIT 1')->fetchColumn();
+$repo->recordQuestionAnswer($id,$questionId,8,'Glasopbouw volgens leverancier','reply:ci-1','engineering-ci');
+if ($repo->find($id)['status']!=='answered'
+    || $repo->find($id)['questions'][0]['status']!=='answered_pending_review') {
+    throw new RuntimeException('Sourced engineering answer not persisted');
+}
+try {
+    $repo->recordQuestionAnswer($id,$questionId,8,'Duplicate','reply:ci-2','engineering-ci');
+    throw new LogicException('Duplicate engineering answer accepted');
+} catch (RuntimeException $expected) {
+    if ($expected instanceof LogicException) throw $expected;
+}
+if ((int)$db->query("SELECT COUNT(*) FROM office_engineering_events WHERE event_type='answer_recorded'")->fetchColumn()!==1) {
+    throw new RuntimeException('Engineering answer audit event missing or duplicated');
+}
 echo "Engineering isolated MariaDB persistence PASS\n";
