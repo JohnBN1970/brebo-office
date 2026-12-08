@@ -23,7 +23,7 @@ final class OfficeEngineeringDashboardView
                 $questionRows .= '<li><strong>'.$esc($question['discipline'] ?? '')
                     .'</strong> — '.$esc($question['question'] ?? '')
                     .'<div>Bron: '.$esc($question['source_ref'] ?? '')
-                    .' · Bouwdeel: '.$esc($question['building_part_ref'] ?: 'Niet opgegeven')
+                    .' · Bouwdeel: '.$esc(($question['building_part_ref'] ?? '') ?: 'Niet opgegeven')
                     .' · Status: '.$esc($question['status'] ?? '').'</div></li>';
             }
             $details = $questionRows !== ''
