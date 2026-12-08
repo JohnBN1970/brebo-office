@@ -36,4 +36,5 @@ foreach (['engineering_review_submitted=1', 'engineering_answer_saved=1', 'engin
 if (!str_contains($source, "['rfi' => 'RFI']") || !str_contains($source, "$activeTab === 'rfi'")) {
     throw new RuntimeException('Dedicated RFI project tab missing');
 }
+require __DIR__.'/OfficeEngineeringClosureContractTest.php';
 echo "Engineering review route contract PASS\n";
