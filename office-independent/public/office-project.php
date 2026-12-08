@@ -74,7 +74,7 @@ try {
   if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['engineering_action'])) {
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
         || getenv('OFFICE_TEST_ENGINEERING_ENABLED') !== 'enabled'
-        || !$canManage || $_POST['engineering_action'] !== 'create_draft') {
+        || !$canManage || !in_array($_POST['engineering_action'], ['create_draft', 'approve_answer'], true)) {
       http_response_code(403); exit('Engineeringactie niet toegestaan.');
     }
     $csrf = $_POST['csrf'] ?? null;
@@ -82,6 +82,30 @@ try {
     if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
         || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
       http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    if ($_POST['engineering_action'] === 'approve_answer') {
+      $memoId = filter_var($_POST['engineering_memo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $questionId = filter_var($_POST['engineering_question_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $buildingId = filter_var($_POST['engineering_building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      if (!is_int($memoId) || !is_int($questionId) || !is_int($buildingId)) {
+        http_response_code(422); exit('Ongeldige engineeringselectie.');
+      }
+      try {
+        require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
+        require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringAnswerApprovalController.php';
+        \\Brebo\\Office\\Engineering\\OfficeEngineeringAnswerApprovalController::approve(
+          $db, new \\Brebo\\Office\\Project\\OfficeNativeProjectAccess($db),
+          (int) $operator->operatorId, $projectId, $memoId, $questionId, $buildingId
+        );
+      } catch (\\RuntimeException $error) {
+        http_response_code(403); exit('Technische antwoordgoedkeuring geweigerd.');
+      } catch (\\Throwable $error) {
+        error_log('office_engineering_answer_approval_failed: '.$error::class);
+        http_response_code(503); exit('Technisch antwoord kon niet worden goedgekeurd.');
+      }
+      header('Location: '.\\Brebo\\Office\\Intake\\OfficeMount::basePath()
+        .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_approved=1', true, 303);
+      exit;
     }
     $engineeringBuildingId = filter_var($_POST['engineering_building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     if (!is_int($engineeringBuildingId)) {
