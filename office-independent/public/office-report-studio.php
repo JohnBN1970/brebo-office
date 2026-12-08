@@ -343,6 +343,31 @@ try {
         exit;
     }
 
+    if (in_array($_GET['view']??null,['photo-list','photo-upload'],true)) {
+        header('Content-Type: application/json');
+        if ($type!=='project' || !is_string($reportStorageRoot) || $reportStorageRoot==='') {
+            http_response_code(503);exit;
+        }
+        foreach (['OfficePrivateFileStorage','OfficeDocumentRegistry','OfficeProjectDocumentService'] as $class) require_once $src.'Documents/'.$class.'.php';
+        $documents=new \Brebo\Office\Documents\OfficeProjectDocumentService(
+            $db,new \Brebo\Office\Documents\OfficePrivateFileStorage($reportStorageRoot),
+            new \Brebo\Office\Documents\OfficeDocumentRegistry($db),new OfficeNativeProjectAccess($db)
+        );
+        if ($_GET['view']==='photo-list' && $method==='GET') {
+            echo json_encode(['photos'=>$documents->listPhotos((int)$actor,$id)],JSON_THROW_ON_ERROR);exit;
+        }
+        if ($_GET['view']!=='photo-upload' || $method!=='POST') {http_response_code(405);exit;}
+        $cookie=$_COOKIE['office_report_csrf']??'';
+        $token=$_SERVER['HTTP_X_CSRF_TOKEN']??'';
+        if (!$canEdit || !is_string($cookie) || $cookie==='' || !hash_equals($cookie,$token)) {http_response_code(403);exit;}
+        $file=$_FILES['photo']??null;
+        if (!is_array($file) || ($file['error']??null)!==UPLOAD_ERR_OK || !is_string($file['tmp_name']??null) || !is_string($file['name']??null) || !is_uploaded_file($file['tmp_name'])) {http_response_code(400);exit;}
+        $info=@getimagesize($file['tmp_name']);
+        if (!$info || !in_array($info['mime'],['image/jpeg','image/png'],true) || $info[0]*$info[1]>12000000) {http_response_code(400);exit;}
+        $documentId=$documents->upload((int)$actor,$id,$file['tmp_name'],$file['name'],$file['name']);
+        echo json_encode(['document_id'=>(string)$documentId],JSON_THROW_ON_ERROR);exit;
+    }
+
     if ($report==='') {
         require_once $src.'Documents/OfficeReportTemplates.php';
         require_once $src.'Documents/OfficeReportFactory.php';
