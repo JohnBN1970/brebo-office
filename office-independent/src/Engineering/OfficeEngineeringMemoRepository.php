@@ -257,6 +257,73 @@ final class OfficeEngineeringMemoRepository
         }
     }
 
+    /**
+     * Independently approve a recorded technical answer.
+     * The controller must derive actor, permission and building access from
+     * the authenticated Office session; never accept them from POST fields.
+     * The original answer actor is read from the persisted audit event.
+     */
+    public function approveQuestionAnswer(
+        int $memoId,
+        int $questionId,
+        int $buildingId,
+        string $authenticatedReviewerId,
+        bool $canApproveEngineering
+    ): void {
+        if ($memoId < 1 || $questionId < 1 || $buildingId < 1
+            || trim($authenticatedReviewerId) === '' || !$canApproveEngineering) {
+            throw new RuntimeException('Technische antwoordgoedkeuring geweigerd');
+        }
+        $this->db->beginTransaction();
+        try {
+            $lock = $this->db->prepare("SELECT q.id, q.status
+                FROM office_engineering_questions q
+                INNER JOIN office_engineering_memos m ON m.id = q.memo_id
+                WHERE q.id = :question_id AND q.memo_id = :memo_id
+                  AND m.building_id = :building_id AND m.status = 'answered'
+                FOR UPDATE");
+            $lock->execute([
+                ':question_id' => $questionId, ':memo_id' => $memoId,
+                ':building_id' => $buildingId,
+            ]);
+            $question = $lock->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($question) || $question['status'] !== 'answered_pending_review') {
+                throw new RuntimeException('Technisch antwoord is niet beoordeelbaar');
+            }
+            $origin = $this->db->prepare("SELECT actor_operator_id
+                FROM office_engineering_events
+                WHERE memo_id = :memo_id AND question_id = :question_id
+                  AND event_type = 'answer_recorded'
+                ORDER BY id DESC LIMIT 1");
+            $origin->execute([':memo_id' => $memoId, ':question_id' => $questionId]);
+            $author = trim((string) $origin->fetchColumn());
+            if ($author === '' || hash_equals($author, trim($authenticatedReviewerId))) {
+                throw new RuntimeException('Vierogencontrole: beantwoorder mag eigen antwoord niet goedkeuren');
+            }
+            $update = $this->db->prepare("UPDATE office_engineering_questions
+                SET status = 'answer_approved'
+                WHERE id = :question_id AND memo_id = :memo_id
+                  AND status = 'answered_pending_review'");
+            $update->execute([':question_id' => $questionId, ':memo_id' => $memoId]);
+            if ($update->rowCount() !== 1) {
+                throw new RuntimeException('Technisch antwoord is al beoordeeld');
+            }
+            $payload = json_encode(['building_id' => $buildingId, 'answer_actor' => $author],
+                JSON_THROW_ON_ERROR);
+            $event = $this->db->prepare("INSERT INTO office_engineering_events
+                (memo_id, question_id, event_type, actor_operator_id, payload_json)
+                VALUES (:memo_id, :question_id, 'answer_approved', :actor, :payload)");
+            $event->execute([
+                ':memo_id' => $memoId, ':question_id' => $questionId,
+                ':actor' => trim($authenticatedReviewerId), ':payload' => $payload,
+            ]);
+            $this->db->commit();
+        } catch (\\Throwable $error) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
     /** @return array<string,mixed>|null */
     public function find(int $memoId): ?array
     {
