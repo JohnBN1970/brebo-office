@@ -15,6 +15,10 @@ $detailsHtml=OfficeEngineeringDashboardView::render([['id'=>11,'project_id'=>7,'
 if (!str_contains($detailsHtml,'<details>') || !str_contains($detailsHtml,'&lt;script&gt;test&lt;/script&gt;') || str_contains($detailsHtml,'<script>') || !str_contains($detailsHtml,'Niet opgegeven')) {
  throw new RuntimeException('Engineering memo detail rendering regression');
 }
+$historyHtml=OfficeEngineeringDashboardView::render([['id'=>11]], [], [11=>[['event_type'=>'<script>audit</script>','actor_operator_id'=>'202','source_ref'=>'test:2','created_at'=>'2026-12-08']]]);
+if (!str_contains($historyHtml,'Wijzigingshistorie bekijken') || !str_contains($historyHtml,'&lt;script&gt;audit&lt;/script&gt;') || str_contains($historyHtml,'<script>')) {
+ throw new RuntimeException('Engineering audit history escaping regression');
+}
 if (!str_contains(OfficeEngineeringDashboardView::render([]),'Geen engineeringmemo')) {
  throw new RuntimeException('Empty dashboard regression');
 }
