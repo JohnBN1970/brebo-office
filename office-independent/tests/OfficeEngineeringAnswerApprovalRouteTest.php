@@ -58,8 +58,8 @@ if ($approvalBranch === false || $csrfGate === false || $permissionGate === fals
     throw new RuntimeException('Approval route bypasses feature flag, permission or CSRF');
 }
 foreach (['engineering_memo_id', 'engineering_question_id', 'engineering_building_id'] as $field) {
-    if (!str_contains($project, "filter_var(" . '
- . "_POST['" . $field . "'] ?? null, FILTER_VALIDATE_INT")) {
+    $needle = 'filter_var($_POST[' . "'" . $field . "'" . '] ?? null, FILTER_VALIDATE_INT';
+    if (!str_contains($project, $needle)) {
         throw new RuntimeException('Approval route does not validate input: '.$field);
     }
 }
