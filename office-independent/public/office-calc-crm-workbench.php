@@ -799,7 +799,7 @@ echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-lab
   document.querySelectorAll(".calc-recipe-prefill").forEach(link=>link.addEventListener("click",event=>{
     event.preventDefault();
     const form=document.getElementById("calc-inline-new");
-    const field=name=>document.querySelector('[form="calc-inline-new"][name="'+name+'"]');
+    const field=name=>document.querySelector("[form=calc-inline-new][name="+name+"]");
     const description=field("description"),quantity=field("quantity"),unit=field("unit");
     if(!form||!description||!quantity||!unit)return;
     const code=link.dataset.recipeCode||"";
@@ -813,7 +813,7 @@ echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-lab
     quantity.value=amount;
     unit.value=link.dataset.recipeUnit||"st";
     for(const name of ["building_element_id","building_element_revision","source_building_id"]){
-      const source=form.querySelector('[name="'+name+'"]');
+      const source=form.querySelector("[name="+name+"]");
       if(source)source.value="";
     }
     const price=field("unit_price_eur");
