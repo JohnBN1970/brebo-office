@@ -22,8 +22,8 @@ final class OfficeAiProposalClient {
   }
 
   private function send(array $payload): array {
-    if (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || !function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
-    if (getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled' || getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled') throw new \RuntimeException('AI disabled.');
+    if (!function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
+    if (getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled' || (isset($payload['projectId']) && (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled'))) throw new \RuntimeException('AI disabled.');
     $secret=getenv('OFFICE_INTEGRATION_SHARED_SECRET');
     if (!is_string($secret) || strlen($secret)<24) throw new \RuntimeException('AI-koppeling ontbreekt.');
     $path='/v1/agent/propose'; $body=json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
