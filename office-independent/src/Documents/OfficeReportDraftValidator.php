@@ -1,0 +1,69 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Documents;
+
+final class OfficeReportDraftValidator
+{
+    public static function validate(array $draft): void
+    {
+        if (($draft['schema_version']??null)!==1
+            || ($draft['status']??null)!=='draft'
+            || !is_array($draft['chapters']??null)) {
+            throw new \InvalidArgumentException('invalid_report_draft');
+        }
+
+        if (array_key_exists('title',$draft)) {
+            if (!is_string($draft['title'])
+                || trim($draft['title'])===''
+                || strlen($draft['title'])>200) {
+                throw new \InvalidArgumentException('invalid_report_title');
+            }
+        }
+
+        if (array_key_exists('report_type',$draft)) {
+            if (!is_string($draft['report_type'])) {
+                throw new \InvalidArgumentException('invalid_report_type');
+            }
+            OfficeReportTemplates::get($draft['report_type']);
+        }
+
+        $ids=[];
+        $types=[
+            'text','photo','annotation','table',
+            'chart','risk_matrix','cost_estimate','page_break'
+        ];
+
+        foreach ($draft['chapters'] as $chapter) {
+            if (!is_array($chapter)
+                || !is_string($chapter['id']??null)
+                || $chapter['id']===''
+                || !is_string($chapter['title']??null)
+                || !is_array($chapter['blocks']??null)) {
+                throw new \InvalidArgumentException('invalid_report_chapter');
+            }
+
+            if (isset($ids[$chapter['id']])) {
+                throw new \InvalidArgumentException('duplicate_report_id');
+            }
+
+            $ids[$chapter['id']]=true;
+
+            foreach ($chapter['blocks'] as $block) {
+                if (!is_array($block)
+                    || !is_string($block['id']??null)
+                    || $block['id']===''
+                    || !in_array($block['type']??null,$types,true)
+                    || !is_array($block['data']??null)) {
+                    throw new \InvalidArgumentException('invalid_report_block');
+                }
+
+                if (isset($ids[$block['id']])) {
+                    throw new \InvalidArgumentException('duplicate_report_id');
+                }
+
+                $ids[$block['id']]=true;
+            }
+        }
+    }
+}

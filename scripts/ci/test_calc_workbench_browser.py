@@ -74,6 +74,13 @@ with tempfile.TemporaryDirectory() as tmp:
     command = [browser, "--headless", "--disable-gpu", "--dump-dom", "--user-data-dir=" + tmp + "/profile", page.as_uri()]
     if os.getuid() == 0:
         command.insert(1, "--no-sandbox")
-    result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=True)
+    # A fresh CI browser can take longer than 30 seconds to start.
+    # Keep the functional assertion mandatory and report browser diagnostics.
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=90, check=True)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Chromium fixture timed out after 90 seconds: {exc.stderr!r}") from exc
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"Chromium fixture failed: {exc.stderr}") from exc
     assert "<output>PASS</output>" in result.stdout, "Workbench controls or script policy regression"
 print("CALC_WORKBENCH_BROWSER=PASS")

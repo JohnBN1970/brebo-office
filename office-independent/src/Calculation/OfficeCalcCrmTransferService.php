@@ -134,6 +134,20 @@ final class OfficeCalcCrmTransferService
                 require_once dirname(__DIR__).'/Buildings/OfficeDealProjectBuildingTransfer.php';
                 (new \Brebo\Office\Buildings\OfficeDealProjectBuildingTransfer($this->db))->transfer((int)$acceptance['crm_opportunity_id'],$projectId);
             }
+            if (
+                getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED') === 'enabled'
+                && getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED') === 'enabled'
+            ) {
+                require_once dirname(__DIR__)
+                    .'/Documents/OfficeReportProjectTransfer.php';
+
+                (new \Brebo\Office\Documents\OfficeReportProjectTransfer(
+                    $this->db
+                ))->transfer(
+                    (int)$acceptance['crm_opportunity_id'],
+                    $projectId
+                );
+            }
             $insert = $this->db->prepare(
                 'INSERT INTO office_calc_crm_acceptance_transfers ' .
                 '(crm_opportunity_id, acceptance_key, calculation_id, accepted_revision, office_project_id) ' .

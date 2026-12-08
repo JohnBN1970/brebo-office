@@ -14,12 +14,27 @@ jobs:
   validate:
     name: Office-test source gate
     runs-on: ubuntu-latest
+    services:
+      report-db:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: report_ci_root
+          MARIADB_DATABASE: brebo_report_studio_ci_actions
+          MARIADB_USER: report_ci
+          MARIADB_PASSWORD: report_ci_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, bcmath, curl, zip, simplexml
+          extensions: pdo_mysql, pdo_sqlite, mbstring, bcmath, curl, zip, simplexml, gd
           coverage: none
       - run: python -m pip install PyYAML==6.0.2
       - name: Verify Hostinger deployment shell syntax
@@ -44,6 +59,24 @@ jobs:
           php office-independent/tests/test_cl204_building_route_contract.php
       - name: Verify Deal to Calc actions in Kanban, list and calendar
         run: php office-independent/tests/OfficeCrmDealCalcVisibilityTest.php
+
+      - name: Verify complete report studio regression
+        env:
+          OFFICE_REPORT_TEST_DB_HOST: 127.0.0.1
+          OFFICE_REPORT_TEST_DB_NAME: brebo_report_studio_ci_actions
+          OFFICE_REPORT_TEST_DB_USER: report_ci
+          OFFICE_REPORT_TEST_DB_PASSWORD: report_ci_password
+        run: |
+          set -euo pipefail
+          php office-independent/tests/OfficeReportTestBootstrap.php
+          php office-independent/tests/report-draft-regression.php
+          COUNT=0
+          for test in office-independent/tests/OfficeReport*Test.php; do
+            php "$test"
+            COUNT=$((COUNT+1))
+          done
+          echo "REPORT_TEST_FILES=$COUNT"
+          echo "REPORT_STUDIO_REGRESSIONS_PASS"
       - name: Verify canonical Calc building truth reader
         run: php office-independent/tests/OfficeCalcBuildingTruthReaderTest.php
       - name: Verify canonical native building columns
