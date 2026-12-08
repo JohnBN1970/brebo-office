@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/../src/Engineering/OfficeEngineeringReview.php';
 require_once __DIR__.'/../src/Engineering/OfficeEngineeringMemoRepository.php';
+require_once __DIR__.'/../src/Project/OfficeNativeProjectAccess.php';
+require_once __DIR__.'/../src/Engineering/OfficeEngineeringAnswerApprovalController.php';
 
 use Brebo\Office\Engineering\OfficeEngineeringReview;
 use Brebo\Office\Engineering\OfficeEngineeringMemoRepository;
@@ -54,7 +56,7 @@ $hash=hash('sha256','immutable memo content');
 $repo->authorizeReview($id,8,'engineering-reviewer','engineer@example.test',$hash,true);
 $repo->recordDispatchReceipt($id,8,$hash,'office-mail:ci-1','engineering-reviewer');
 $questionId=(int)$db->query('SELECT id FROM office_engineering_questions LIMIT 1')->fetchColumn();
-$repo->recordQuestionAnswer($id,$questionId,8,'Glasopbouw volgens leverancier','reply:ci-1','engineering-ci');
+$repo->recordQuestionAnswer($id,$questionId,8,'Glasopbouw volgens leverancier','reply:ci-1','101');
 if ($repo->find($id)['status']!=='answered'
     || $repo->find($id)['questions'][0]['status']!=='answered_pending_review') {
     throw new RuntimeException('Sourced engineering answer not persisted');
@@ -67,6 +69,39 @@ try {
 }
 if ((int)$db->query("SELECT COUNT(*) FROM office_engineering_events WHERE event_type='answer_recorded'")->fetchColumn()!==1) {
     throw new RuntimeException('Engineering answer audit event missing or duplicated');
+}
+// Simulate three authenticated Office identities against native project rights.
+$db->exec("CREATE TABLE office_projects (id INT PRIMARY KEY)");
+$db->exec("CREATE TABLE office_operator_accounts (id INT PRIMARY KEY, active TINYINT NOT NULL)");
+$db->exec("CREATE TABLE office_project_memberships (project_id INT NOT NULL, operator_id INT NOT NULL, permission VARCHAR(16) NOT NULL)");
+$db->exec("CREATE TABLE office_project_buildings (project_id INT NOT NULL, building_id INT NOT NULL)");
+$db->exec("INSERT INTO office_projects VALUES (77)");
+$db->exec("INSERT INTO office_operator_accounts VALUES (101,1),(202,1),(303,1)");
+$db->exec("INSERT INTO office_project_memberships VALUES (77,101,'manage'),(77,202,'manage'),(77,303,'read')");
+$db->exec("INSERT INTO office_project_buildings VALUES (77,8)");
+$db->prepare('UPDATE office_engineering_memos SET project_id=77 WHERE id=?')->execute([$id]);
+$access = new \\Brebo\\Office\\Project\\OfficeNativeProjectAccess($db);
+$approveAs = static function (int $operatorId, int $buildingId = 8) use ($db,$access,$id,$questionId): void {
+    \\Brebo\\Office\\Engineering\\OfficeEngineeringAnswerApprovalController::approve(
+        $db,$access,$operatorId,77,$id,$questionId,$buildingId
+    );
+};
+foreach ([101,303] as $deniedOperator) {
+    try {
+        $approveAs($deniedOperator);
+        throw new LogicException('Office session permission/self approval accepted');
+    } catch (RuntimeException $expected) {
+        if ($expected instanceof LogicException) throw $expected;
+    }
+}
+try {
+    $approveAs(202,9);
+    throw new LogicException('Cross-building Office approval accepted');
+} catch (RuntimeException $expected) {
+    if ($expected instanceof LogicException) throw $expected;
+}
+if ($repo->find($id)['questions'][0]['status'] !== 'answered_pending_review') {
+    throw new RuntimeException('Denied Office sessions changed answer status');
 }
 // Two distinct Office actors: the answer author must never approve their own answer.
 try {
@@ -90,7 +125,7 @@ try {
 if ($repo->find($id)['questions'][0]['status'] !== 'answered_pending_review') {
     throw new RuntimeException('Denied approval modified the question');
 }
-$repo->approveQuestionAnswer($id, $questionId, 8, 'engineering-reviewer', true);
+$approveAs(202);
 if ($repo->find($id)['questions'][0]['status'] !== 'answer_approved') {
     throw new RuntimeException('Independent reviewer approval not persisted');
 }
@@ -105,7 +140,7 @@ $approvalEvents = $db->query("SELECT actor_operator_id, question_id, payload_jso
 if (count($approvalEvents) !== 1
     || $approvalEvents[0]['actor_operator_id'] !== 'engineering-reviewer'
     || (int)$approvalEvents[0]['question_id'] !== $questionId
-    || (json_decode($approvalEvents[0]['payload_json'], true)['answer_actor'] ?? null) !== 'engineering-ci') {
+    || (json_decode($approvalEvents[0]['payload_json'], true)['answer_actor'] ?? null) !== '101') {
     throw new RuntimeException('Independent approval audit event missing or incorrect');
 }
 echo "Engineering isolated MariaDB persistence PASS\n";
