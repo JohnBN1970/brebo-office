@@ -32,6 +32,7 @@ final class OfficeDealBuildingRecipeContext
                 $parts[] = [
                     'id' => (string)$element['id'],
                     'code' => (string)$element['element_code'],
+                    'revision' => (int)($element['revision'] ?? 0),
                     'classification_code' => (string)$element['classification_code'],
                     'type' => self::classifyElement((string)$element['description']),
                     'quantity' => (string)$element['quantity'],
