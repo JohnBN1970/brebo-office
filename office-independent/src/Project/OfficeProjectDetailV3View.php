@@ -68,6 +68,13 @@ final class OfficeProjectDetailV3View
                 . '<article><small>Voortgang</small><strong>—</strong><p>Uitvoeringsbron nog niet gekoppeld</p></article>'
                 . '</div></section>';
         }
+        // Engineering is project-scoped and read-only here. Only the authorized
+        // project controller may supply trusted HTML from OfficeEngineeringDashboardView.
+        // No unverified route, schema or permission is assumed by this renderer.
+        if ($tab === 'overzicht' && isset($sections['engineering'])
+            && is_string($sections['engineering'])) {
+            $html .= $sections['engineering'];
+        }
         // An authorized controller may supply a pre-rendered, read-only budget KPI panel.
         // Never query finance or procurement here: this class remains presentation-only.
         if ($tab === 'financieel' && isset($sections['inkoopbudget_kpis'])
