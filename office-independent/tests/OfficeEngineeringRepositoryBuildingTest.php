@@ -12,7 +12,7 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
 $db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $db->exec('CREATE TABLE office_engineering_memos (
  id INTEGER PRIMARY KEY AUTOINCREMENT, deal_id INTEGER, project_id INTEGER, building_id INTEGER NOT NULL,
- revision INTEGER, status TEXT, created_by TEXT, recipient TEXT, reviewer_operator_id TEXT, document_sha256 TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+ revision INTEGER, status TEXT, created_by TEXT, recipient TEXT, reviewer_operator_id TEXT, document_sha256 TEXT, delivery_reference TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
  updated_at TEXT DEFAULT CURRENT_TIMESTAMP)');
 $db->exec('CREATE TABLE office_engineering_questions (
  id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, discipline TEXT, building_part_ref TEXT,
@@ -77,6 +77,26 @@ try {
 if ((int)$db->query("SELECT COUNT(*) FROM office_engineering_events")->fetchColumn()!==3) {
  throw new RuntimeException('Authorization event count mismatch');
 }
+try {
+ $repo->recordDispatchReceipt($id,8,hash('sha256','tampered'),'office-mail:1','operator-2');
+ throw new LogicException('Wrong document hash accepted');
+} catch (RuntimeException $expected) {
+ if ($expected instanceof LogicException) throw $expected;
+}
+$repo->recordDispatchReceipt($id,8,$hash,'office-mail:1','operator-2');
+if ($repo->find($id)['status']!=='sent' || $repo->find($id)['delivery_reference']!=='office-mail:1') {
+ throw new RuntimeException('Dispatch receipt not persisted');
+}
+try {
+ $repo->recordDispatchReceipt($id,8,$hash,'office-mail:2','operator-2');
+ throw new LogicException('Duplicate dispatch receipt accepted');
+} catch (RuntimeException $expected) {
+ if ($expected instanceof LogicException) throw $expected;
+}
+if ((int)$db->query("SELECT COUNT(*) FROM office_engineering_events")->fetchColumn()!==4) {
+ throw new RuntimeException('Dispatch event count mismatch');
+}
+
 
 try {
  $repo->createDraft(['status'=>'draft','building_id'=>null,'questions'=>[['discipline'=>'glas']]],'operator-1');
