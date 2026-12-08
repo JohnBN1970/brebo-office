@@ -794,6 +794,34 @@ echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-lab
     qty.addEventListener("input",sync);
     form.addEventListener("submit",sync);
   }
+  // Proposal selection is a prefill only. Never submit automatically or
+  // associate derived work with the source element without explicit review.
+  document.querySelectorAll(".calc-recipe-prefill").forEach(link=>link.addEventListener("click",event=>{
+    event.preventDefault();
+    const form=document.getElementById("calc-inline-new");
+    const field=name=>document.querySelector('[form="calc-inline-new"][name="'+name+'"]');
+    const description=field("description"),quantity=field("quantity"),unit=field("unit");
+    if(!form||!description||!quantity||!unit)return;
+    const code=link.dataset.recipeCode||"";
+    const amount=link.dataset.recipeQuantity||"";
+    if(!/^[a-z_]+$/.test(code)||!/^[0-9]{1,14}(\.[0-9]{1,4})?$/.test(amount))return;
+    if(description.value.trim()!==""&&!window.confirm("Huidige invoer vervangen door dit receptvoorstel?"))return;
+    const costType=field("cost_type");
+    const types={window_supply:"material",glass_supply:"material",seal:"material",install:"labor",glass_install:"labor",equipment:"equipment",transport:"other"};
+    if(costType)costType.value=types[code]||"other";
+    description.value="Receptvoorstel "+code+" (normen en prijzen controleren)";
+    quantity.value=amount;
+    unit.value=link.dataset.recipeUnit||"st";
+    for(const name of ["building_element_id","building_element_revision","source_building_id"]){
+      const source=form.querySelector('[name="'+name+'"]');
+      if(source)source.value="";
+    }
+    const price=field("unit_price_eur");
+    if(price)price.value="";
+    quantity.dispatchEvent(new Event("input",{bubbles:true}));
+    document.querySelector("[data-calc-tab=data]")?.click();
+    description.focus();
+  }));
   // Reference codes are not building quantities: only prefill a new draft line.
   document.querySelectorAll(".calc-element-select").forEach(button=>button.addEventListener("click",event=>{
     event.preventDefault();
