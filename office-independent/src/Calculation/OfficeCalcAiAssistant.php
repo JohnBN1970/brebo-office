@@ -48,11 +48,41 @@ final class OfficeCalcAiAssistant
             throw new DomainException('Invalid calculation AI proposal');
         }
         $this->access->assertCanManage($actor, $draft, $this->canManageOpportunity);
+        require_once __DIR__.'/OfficeCalcAiProposal.php';
+
+        $proposals = $result['calculationProposals'] ?? [];
+
+        if (!is_array($proposals) || !array_is_list($proposals)
+            || count($proposals) > 20) {
+            throw new DomainException('Invalid structured proposals');
+        }
+
+        $validated = [];
+        $seen = [];
+
+        foreach ($proposals as $proposal) {
+            if (!is_array($proposal)) {
+                throw new DomainException('Invalid structured proposal');
+            }
+
+            $checked = OfficeCalcAiProposal::validate($proposal);
+            $key = $checked['line_id'].':'.$checked['field'];
+
+            if (isset($seen[$key])) {
+                throw new DomainException('Duplicate structured proposal');
+            }
+
+            $seen[$key] = true;
+            $validated[] = $checked;
+        }
+
         $current = ($this->readSnapshot)($actor, $draft);
         if ($current !== $snapshot) {
             throw new DomainException('Calculation changed during AI request');
         }
         return ['draft_id'=>$draft, 'revision'=>$snapshot['revision'],
-            'mode'=>$mode, 'text'=>$result['text'], 'humanReviewRequired'=>true];
+            'mode'=>$mode, 'text'=>$result['text'],
+            'calculationProposals'=>$validated,
+            'humanReviewRequired'=>true];
     }
 }
