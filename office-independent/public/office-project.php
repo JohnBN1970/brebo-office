@@ -145,7 +145,7 @@ try {
         http_response_code(503); exit('Technisch antwoord kon niet worden geregistreerd.');
       }
       header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
-        .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_answer_saved=1', true, 303);
+        .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_answer_saved=1', true, 303);
       exit;
     }
     if ($_POST['engineering_action'] === 'approve_answer') {
@@ -169,7 +169,7 @@ try {
         http_response_code(503); exit('Technisch antwoord kon niet worden goedgekeurd.');
       }
       header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
-        .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_approved=1', true, 303);
+        .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_approved=1', true, 303);
       exit;
     }
     $engineeringBuildingId = filter_var($_POST['engineering_building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -207,7 +207,7 @@ try {
       http_response_code(503); exit('Engineeringconcept kon niet worden opgeslagen.');
     }
     header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
-      .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_saved=1', true, 303);
+      .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_saved=1', true, 303);
     exit;
   }
   // Office-test draft creation: project and actor are server-derived.
