@@ -82,7 +82,30 @@ try {
     $history=$store->history('7','project','12',$id);
     check(count($history)===2 && $history[0]['withdrawal_reason']==='Norm vervallen','history and withdrawal reason');
     check($store->catalogue('7','project','12',$domain)[0]['status']==='withdrawn','catalogue latest status');
+    // More than 100 approved sources: selected knowledge must bypass catalogue pagination.
+    $prefix = bin2hex(random_bytes(6));
+    $fixture = $db->prepare("INSERT INTO office_ai_knowledge_revisions
+        (knowledge_id,revision,scope_type,scope_id,domain_code,title,content,
+         source_reference,content_sha256,authored_by,status,approved_by,approved_at)
+        VALUES (?,1,'project','12','calculation','Fixture norm',?,
+                'Regression fixture',?,'7','approved','8',CURRENT_TIMESTAMP(6))");
+    for ($i=0; $i<101; $i++) {
+        $contents = 'Fixture '.(string)$i;
+        $fixture->execute([$prefix.sprintf('%020x',$i),$contents,hash('sha256',$contents)]);
+    }
+    $last = $prefix.sprintf('%020x',100);
+    $first = $prefix.sprintf('%020x',0);
+    $selected = $context->select('7','12','calculation',[$last,$first]);
+    check(count($selected)===2 && $selected[0]['id']===$last
+        && $selected[1]['id']===$first,'selected source after first 100 and caller order');
+    denied(fn()=> $context->select('7','12','calculation',[$last,$last]),'knowledge_invalid_input');
+    denied(fn()=> $context->select('7','12','construction',[$last]),'knowledge_selection_unavailable');
+    denied(fn()=> $context->select('7','12','calculation',[str_repeat('f',32)]),'knowledge_selection_unavailable');
+
 } finally {
+    if (isset($prefix)) {
+        $db->prepare("DELETE FROM office_ai_knowledge_revisions WHERE knowledge_id LIKE ?")->execute([$prefix.'%']);
+    }
     $db->prepare('DELETE FROM office_ai_knowledge_withdrawals WHERE knowledge_id=?')->execute([$id]);
     $db->prepare('DELETE FROM office_ai_knowledge_revisions WHERE knowledge_id=?')->execute([$id]);
 }
