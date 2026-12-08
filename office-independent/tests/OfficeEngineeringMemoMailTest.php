@@ -5,7 +5,7 @@ require_once __DIR__.'/../src/Engineering/OfficeEngineeringMemoMail.php';
 use Brebo\Office\Engineering\OfficeEngineeringReview;
 use Brebo\Office\Engineering\OfficeEngineeringMemoMail;
 
-$memo = OfficeEngineeringReview::draft(['project_id'=>7], [
+$memo = OfficeEngineeringReview::draft(['project_id'=>7,'building_id'=>8], [
  ['discipline'=>'bouwkundig','question'=>'Welke detaillering?','source_ref'=>'drawing:12'],
 ]);
 $memo = OfficeEngineeringReview::submitForReview($memo);
