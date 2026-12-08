@@ -10,7 +10,7 @@ namespace Brebo\Office\Engineering;
 final class OfficeEngineeringDashboardView
 {
     /** @param list<array<string,mixed>> $memos */
-    public static function render(array $memos, array $questionsByMemo = [], array $eventsByMemo = []): string
+    public static function render(array $memos, array $questionsByMemo = [], array $eventsByMemo = [], ?array $reviewForm = null): string
     {
         $esc = static fn(mixed $value): string =>
             htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -36,13 +36,25 @@ final class OfficeEngineeringDashboardView
             $history = $eventRows !== ''
                 ? '<details><summary>Wijzigingshistorie bekijken</summary><ul>'.$eventRows.'</ul></details>'
                 : '';
+            $reviewAction = '';
+            if ($status === 'draft' && $reviewForm !== null
+                && ($reviewForm['enabled'] ?? false) === true
+                && preg_match('/^[a-f0-9]{64}$/D', (string) ($reviewForm['csrf'] ?? ''))) {
+                $action = $esc($reviewForm['action'] ?? '');
+                $reviewAction = '<form method="post" action="'.$action.'">'
+                    .'<input type="hidden" name="engineering_action" value="submit_review">'
+                    .'<input type="hidden" name="csrf" value="'.$esc($reviewForm['csrf']).'">'
+                    .'<input type="hidden" name="engineering_memo_id" value="'.$id.'">'
+                    .'<input type="hidden" name="engineering_building_id" value="'.(int)($memo['building_id'] ?? 0).'">'
+                    .'<button type="submit">Indienen voor interne controle</button></form>';
+            }
             $details = $questionRows !== ''
                 ? '<details><summary>Technische vragen bekijken</summary><ul>'.$questionRows.'</ul></details>'
                 : '<span>Geen vragen beschikbaar</span>';
             $rows .= '<tr><td>'.$esc($id).'</td><td>'.$esc($memo['project_id'] ?? '-')
                 .'</td><td>'.$esc($memo['building_id'] ?? '-').'</td><td>'
                 .$esc($memo['revision'] ?? 1).'</td><td>'.$esc($status)
-                .'</td><td>'.$esc($memo['updated_at'] ?? '').'</td><td>'.$details.$history.'</td></tr>';
+                .'</td><td>'.$esc($memo['updated_at'] ?? '').'</td><td>'.$details.$history.$reviewAction.'</td></tr>';
         }
         if ($rows === '') {
             $rows = '<tr><td colspan="7">Geen engineeringmemo\'s voor dit project.</td></tr>';
