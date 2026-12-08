@@ -804,11 +804,15 @@ echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-lab
     if(!form||!description||!quantity||!unit)return;
     const code=link.dataset.recipeCode||"";
     const amount=link.dataset.recipeQuantity||"";
-    if(!/^[a-z_]+$/.test(code)||!/^[0-9]{1,14}(\.[0-9]{1,4})?$/.test(amount))return;
+    if(!/^[a-z_]+$/.test(code)||!/^[0-9]{1,6}(\.[0-9]{1,4})?$/.test(amount))return;
     if(description.value.trim()!==""&&!window.confirm("Huidige invoer vervangen door dit receptvoorstel?"))return;
     const costType=field("cost_type");
     const types={window_supply:"material",glass_supply:"material",seal:"material",install:"labor",glass_install:"labor",equipment:"equipment",transport:"other"};
-    if(costType)costType.value=types[code]||"other";
+    if(costType){costType.value=types[code]||"other";costType.dispatchEvent(new Event("change",{bubbles:true}));}
+     for(const name of ["labor_norm","labor_hours","labor_hourly_rate","labor_rate_code","material_loss_percent","extra_labor_hours"]){
+       const input=field(name);if(input)input.value="";
+     }
+     const driver=form.querySelector("[name=labor_driver]");if(driver)driver.value="norm";
     description.value="Receptvoorstel "+code+" (normen en prijzen controleren)";
     quantity.value=amount;
     unit.value=link.dataset.recipeUnit||"st";
