@@ -74,7 +74,7 @@ try {
   if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['engineering_action'])) {
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
         || getenv('OFFICE_TEST_ENGINEERING_ENABLED') !== 'enabled'
-        || !$canManage || !in_array($_POST['engineering_action'], ['create_draft', 'approve_answer'], true)) {
+        || !$canManage || !in_array($_POST['engineering_action'], ['create_draft', 'record_answer', 'approve_answer'], true)) {
       http_response_code(403); exit('Engineeringactie niet toegestaan.');
     }
     $csrf = $_POST['csrf'] ?? null;
@@ -82,6 +82,42 @@ try {
     if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
         || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
       http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    if ($_POST['engineering_action'] === 'record_answer') {
+      $memoId = filter_var($_POST['engineering_memo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $questionId = filter_var($_POST['engineering_question_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $buildingId = filter_var($_POST['engineering_building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $answer = $_POST['engineering_answer'] ?? null;
+      $sourceRef = $_POST['engineering_answer_source_ref'] ?? null;
+      if (!is_int($memoId) || !is_int($questionId) || !is_int($buildingId)
+          || !is_string($answer) || !is_string($sourceRef)
+          || trim($answer) === '' || trim($sourceRef) === ''
+          || mb_strlen($answer) > 10000 || mb_strlen($sourceRef) > 512) {
+        http_response_code(422); exit('Ongeldig technisch antwoord of bronverwijzing.');
+      }
+      try {
+        $buildingQuery = $db->prepare('SELECT 1 FROM office_project_buildings WHERE project_id = :project_id AND building_id = :building_id LIMIT 1');
+        $buildingQuery->execute([':project_id' => $projectId, ':building_id' => $buildingId]);
+        if (!$buildingQuery->fetchColumn()) {
+          http_response_code(403); exit('Gebouw behoort niet tot dit project.');
+        }
+        $memoQuery = $db->prepare('SELECT 1 FROM office_engineering_memos WHERE id = :memo_id AND project_id = :project_id AND building_id = :building_id LIMIT 1');
+        $memoQuery->execute([':memo_id' => $memoId, ':project_id' => $projectId, ':building_id' => $buildingId]);
+        if (!$memoQuery->fetchColumn()) {
+          http_response_code(403); exit('Engineeringmemo behoort niet tot dit project.');
+        }
+        require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
+        (new \\Brebo\\Office\\Engineering\\OfficeEngineeringMemoRepository($db))
+          ->recordQuestionAnswer($memoId, $questionId, $buildingId, $answer, $sourceRef, (string) $operator->operatorId);
+      } catch (\\RuntimeException $error) {
+        http_response_code(403); exit('Technisch antwoord registreren geweigerd.');
+      } catch (\\Throwable $error) {
+        error_log('office_engineering_answer_recording_failed: '.$error::class);
+        http_response_code(503); exit('Technisch antwoord kon niet worden geregistreerd.');
+      }
+      header('Location: '.\\Brebo\\Office\\Intake\\OfficeMount::basePath()
+        .'/projecten/detail?id='.$projectId.'&tab=overzicht&engineering_answer_saved=1', true, 303);
+      exit;
     }
     if ($_POST['engineering_action'] === 'approve_answer') {
       $memoId = filter_var($_POST['engineering_memo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
