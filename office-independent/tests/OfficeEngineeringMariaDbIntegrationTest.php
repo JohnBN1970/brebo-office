@@ -80,9 +80,9 @@ $db->exec("INSERT INTO office_operator_accounts VALUES (101,1),(202,1),(303,1)")
 $db->exec("INSERT INTO office_project_memberships VALUES (77,101,'manage'),(77,202,'manage'),(77,303,'read')");
 $db->exec("INSERT INTO office_project_buildings VALUES (77,8)");
 $db->prepare('UPDATE office_engineering_memos SET project_id=77 WHERE id=?')->execute([$id]);
-$access = new \Brebo\Office\Project\\OfficeNativeProjectAccess($db);
+$access = new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
 $approveAs = static function (int $operatorId, int $buildingId = 8) use ($db,$access,$id,$questionId): void {
-    \Brebo\Office\Engineering\\OfficeEngineeringAnswerApprovalController::approve(
+    \Brebo\Office\Engineering\OfficeEngineeringAnswerApprovalController::approve(
         $db,$access,$operatorId,77,$id,$questionId,$buildingId
     );
 };
