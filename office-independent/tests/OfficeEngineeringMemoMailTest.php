@@ -11,7 +11,10 @@ $memo = OfficeEngineeringReview::draft(['project_id'=>7,'building_id'=>8], [
 $memo = OfficeEngineeringReview::submitForReview($memo);
 $body = 'Memo versie 1: Welke detaillering?';
 $memo = OfficeEngineeringReview::authorizeSending($memo, 9, 'consultant@example.test', hash('sha256',$body));
-$prepared = OfficeEngineeringMemoMail::prepare($memo,$body,'Engineeringmemo');
+$memo['reviewer_operator_id'] = $memo['reviewer_id'];
+$memo['document_sha256'] = $memo['issued_document_hash'];
+unset($memo['reviewer_id'], $memo['issued_document_hash']);
+$prepared = OfficeEngineeringMemoMail::prepare($memo,$body,'RFI');
 if ($prepared['status'] !== 'requires_office_mail_dispatch' || $prepared['document_hash'] !== hash('sha256',$body)) {
  throw new RuntimeException('Memo dispatch contract invalid');
 }
