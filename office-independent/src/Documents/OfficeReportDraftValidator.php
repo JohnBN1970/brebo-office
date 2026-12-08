@@ -62,6 +62,13 @@ final class OfficeReportDraftValidator
                     throw new \InvalidArgumentException('duplicate_report_id');
                 }
 
+                if ($block['type']==='text') {
+                    $data=$block['data'];
+                    if (isset($data['style']) && !in_array($data['style'],['normal','heading'],true)) throw new \InvalidArgumentException('invalid_text_style');
+                    foreach (['bold','italic','underline'] as $flag) {
+                        if (array_key_exists($flag,$data) && !is_bool($data[$flag])) throw new \InvalidArgumentException('invalid_text_format');
+                    }
+                }
                 $ids[$block['id']]=true;
             }
         }
