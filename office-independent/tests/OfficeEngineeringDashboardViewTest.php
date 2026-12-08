@@ -19,6 +19,17 @@ $historyHtml=OfficeEngineeringDashboardView::render([['id'=>11]], [], [11=>[['ev
 if (!str_contains($historyHtml,'Wijzigingshistorie bekijken') || !str_contains($historyHtml,'&lt;script&gt;audit&lt;/script&gt;') || str_contains($historyHtml,'<script>')) {
  throw new RuntimeException('Engineering audit history escaping regression');
 }
+$reviewContext=['enabled'=>true,'csrf'=>str_repeat('a',64),'action'=>'/office-test/projecten/detail?id=7'];
+$reviewHtml=OfficeEngineeringDashboardView::render([['id'=>11,'building_id'=>2,'status'=>'draft']], [], [], $reviewContext);
+if (!str_contains($reviewHtml,'name="engineering_action" value="submit_review"')
+    || !str_contains($reviewHtml,'name="engineering_memo_id" value="11"')
+    || !str_contains($reviewHtml,'name="engineering_building_id" value="2"')) {
+ throw new RuntimeException('Engineering review form regression');
+}
+$readOnlyHtml=OfficeEngineeringDashboardView::render([['id'=>11,'building_id'=>2,'status'=>'draft']]);
+if (str_contains($readOnlyHtml,'submit_review')) throw new RuntimeException('Read-only review form leak');
+$sentHtml=OfficeEngineeringDashboardView::render([['id'=>11,'building_id'=>2,'status'=>'sent']], [], [], $reviewContext);
+if (str_contains($sentHtml,'submit_review')) throw new RuntimeException('Sent memo review form leak');
 if (!str_contains(OfficeEngineeringDashboardView::render([]),'Geen engineeringmemo')) {
  throw new RuntimeException('Empty dashboard regression');
 }
