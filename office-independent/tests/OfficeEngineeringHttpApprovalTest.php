@@ -25,6 +25,8 @@ foreach ([101,202,303,404] as $actor) {
     $stmt=$db->prepare('INSERT INTO office_operator_sessions VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), NULL)');
     $stmt->execute([hash('sha256',$tokens[$actor]),$actor]);
 }
+$db->exec('CREATE TABLE office_buildings (id BIGINT UNSIGNED PRIMARY KEY)');
+$db->exec('INSERT INTO office_buildings (id) VALUES (8)');
 $repo=new OfficeEngineeringMemoRepository($db);
 $memo=$repo->createDraft(OfficeEngineeringReview::draft(['project_id'=>77,'building_id'=>8],[
     ['discipline'=>'glas','question'=>'Welke glasopbouw?','source_ref'=>'plan:A']
