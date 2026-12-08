@@ -12,7 +12,7 @@ use RuntimeException;
  */
 final class OfficeEngineeringProjectPanel
 {
-    public static function forAuthorizedProject(PDO $db, int $projectId, bool $canRead): string
+    public static function forAuthorizedProject(PDO $db, int $projectId, bool $canRead, ?array $reviewForm = null): string
     {
         if (!$canRead || $projectId < 1) {
             throw new RuntimeException('Geen toegang tot engineeringgegevens');
@@ -63,6 +63,6 @@ final class OfficeEngineeringProjectPanel
                 $eventsByMemo[(int) $event['memo_id']][] = $event;
             }
         }
-        return OfficeEngineeringDashboardView::render($memos, $questionsByMemo, $eventsByMemo);
+        return OfficeEngineeringDashboardView::render($memos, $questionsByMemo, $eventsByMemo, $reviewForm);
     }
 }
