@@ -173,6 +173,50 @@ final class OfficeAiKnowledgeStore
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
+
+    /**
+     * Resolve precisely the explicitly requested approved sources.
+     * Never paginate the AI input set: an approved item beyond the catalogue's
+     * first 100 rows must not silently disappear from the proposal context.
+     */
+    public function approvedSelected(string $actor, string $type, string $scope, string $domain, array $ids): array
+    {
+        $this->access($actor, $type, $scope, 'read');
+        if (!preg_match('/^[a-z0-9_-]{1,64}$/D', $domain) || count($ids) > 20) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        foreach ($ids as $id) {
+            if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/D', $id)) {
+                throw new RuntimeException('knowledge_invalid_input');
+            }
+        }
+        if (count(array_unique($ids)) !== count($ids)) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
+        if ($ids === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $q = $this->db->prepare("SELECT k.* FROM office_ai_knowledge_revisions k
+            WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=? AND k.status='approved'
+            AND k.knowledge_id IN (".$placeholders.")
+            AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
+                WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)");
+        $q->execute(array_merge([$type, $scope, $domain], $ids));
+        $rows = array_values(array_filter($q->fetchAll(PDO::FETCH_ASSOC),
+            static fn(array $r): bool => !empty($r['approved_by']) && !empty($r['approved_at'])
+                && $r['approved_by'] !== $r['authored_by']
+                && hash_equals($r['content_sha256'], hash('sha256', $r['content']))));
+        if (count($rows) !== count($ids)) {
+            throw new RuntimeException('knowledge_selection_unavailable');
+        }
+        $byId = [];
+        foreach ($rows as $row) {
+            $byId[$row['knowledge_id']] = $row;
+        }
+        return array_map(static fn(string $id): array => $byId[$id], $ids);
+    }
+
     public function approved(string $actor, string $type, string $scope, string $domain): array
     {
         $this->access($actor, $type, $scope, 'read');
