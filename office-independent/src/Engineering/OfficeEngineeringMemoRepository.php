@@ -105,6 +105,22 @@ final class OfficeEngineeringMemoRepository
         return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
 
+    /** Deal view of building-owned history. Caller must authorize the Deal and building. */
+    public function listForDealAndBuilding(int $dealId, int $buildingId, int $limit = 50): array
+    {
+        if ($dealId < 1 || $buildingId < 1) {
+            throw new RuntimeException('Deal en gebouw vereist');
+        }
+        $limit = max(1, min(200, $limit));
+        $stmt = $this->db->prepare('SELECT id, deal_id, project_id, building_id,
+            revision, status, recipient, created_at, updated_at
+            FROM office_engineering_memos
+            WHERE deal_id = :deal_id AND building_id = :building_id
+            ORDER BY updated_at DESC, id DESC LIMIT '.$limit);
+        $stmt->execute([':deal_id' => $dealId, ':building_id' => $buildingId]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
     /** Building-owned history across Deals and projects. Caller verifies building access. */
     public function listForBuilding(int $buildingId, int $limit = 100): array
     {
