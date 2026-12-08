@@ -228,6 +228,8 @@ function init(root) {
   for(const chapter of chapters){
    const link=button(chapter.title,()=>{selected=chapter.id;render();});
    link.setAttribute('aria-pressed',String(selected===chapter.id));nav.append(link);
+   link.addEventListener('dragover',e=>{if(dragged||toolDrag)e.preventDefault();});
+   link.addEventListener('drop',e=>{e.preventDefault();selected=chapter.id;if(toolDrag){const type=toolDrag;toolDrag=null;addBlock(chapter,type);}else if(dragged){const d=dragged;dragged=null;move(d.chapter,d.id,chapter,chapter.blocks.length);}});
    if(chapter.id!==selected)continue;
    const pager=node('div');pager.className='report-pager';
    const ci=chapters.indexOf(chapter);
@@ -235,7 +237,14 @@ function init(root) {
    const next=button('Volgende →',()=>{selected=chapters[ci+1].id;render();});next.disabled=ci===chapters.length-1;
    pager.append(prev,node('span','Hoofdstuk '+(ci+1)+' van '+chapters.length),next);pages.append(pager);
    const page=node('article');page.style.cssText='background:white;color:#24354a;max-width:210mm;min-height:297mm;padding:8%;box-sizing:border-box;margin-bottom:1rem;border:1px solid #ddd';
-   page.append(node('h2',chapter.title));
+   const heading=node('input');heading.className='report-chapter-heading';heading.value=chapter.title;heading.maxLength=200;heading.setAttribute('aria-label','Hoofdstuktitel');
+   heading.addEventListener('change',()=>{const value=heading.value.trim();if(!value){heading.value=chapter.title;return;}chapter.title=value;changed();render();});
+   const chapterActions=node('div');chapterActions.className='report-chapter-actions';
+   const shift=delta=>{chapters.splice(ci,1);chapters.splice(ci+delta,0,chapter);changed();render();};
+   const earlier=button('Hoofdstuk omhoog',()=>shift(-1));earlier.disabled=ci===0;
+   const later=button('Hoofdstuk omlaag',()=>shift(1));later.disabled=ci===chapters.length-1;
+   const remove=button('Hoofdstuk verwijderen',()=>{if(chapters.length>1&&confirm('Hoofdstuk inclusief inhoud verwijderen?')){chapters.splice(ci,1);selected=chapters[Math.min(ci,chapters.length-1)].id;changed();render();}});remove.disabled=chapters.length<=1;
+   chapterActions.append(earlier,later,remove);pager.after(chapterActions);page.append(heading);
    if(!chapter.blocks.length){const empty=button('+ Begin met schrijven',()=>addBlock(chapter,'text'));empty.className='report-empty-action';page.append(empty);}
    page.addEventListener('dragover',e=>{if(dragged||toolDrag)e.preventDefault();});
    page.addEventListener('drop',e=>{if(toolDrag){e.preventDefault();const type=toolDrag;toolDrag=null;addBlock(chapter,type);return;}if(!dragged)return;e.preventDefault();const d=dragged;dragged=null;move(d.chapter,d.id,chapter,chapter.blocks.length);});
@@ -266,7 +275,10 @@ function init(root) {
     box.append(instrumentPreview(block));
     const up=button('Omhoog',()=>move(chapter,block.id,chapter,index-1));up.disabled=index===0;
     const down=button('Omlaag',()=>move(chapter,block.id,chapter,index+1));down.disabled=index===chapter.blocks.length-1;
-    box.append(up,down,button('Verwijderen',()=>{if(confirm('Blok verwijderen?')){chapter.blocks.splice(index,1);changed();render();}}));
+    const destination=node('select');destination.setAttribute('aria-label','Verplaats naar hoofdstuk');const placeholder=node('option','Naar hoofdstuk…');placeholder.value='';destination.append(placeholder);
+    for(const target of chapters.filter(c=>c!==chapter)){const option=node('option',target.title);option.value=target.id;destination.append(option);}
+    destination.disabled=chapters.length<2;destination.addEventListener('change',()=>{const target=chapters.find(c=>c.id===destination.value);if(target){selected=target.id;move(chapter,block.id,target,target.blocks.length);}});
+    box.append(up,down,destination,button('Verwijderen',()=>{if(confirm('Blok verwijderen?')){chapter.blocks.splice(index,1);changed();render();}}));
     page.append(box);
    });pages.append(page);
   }
