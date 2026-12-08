@@ -105,6 +105,21 @@ final class OfficeEngineeringMemoRepository
         return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
 
+    /** Building-owned history across Deals and projects. Caller verifies building access. */
+    public function listForBuilding(int $buildingId, int $limit = 100): array
+    {
+        if ($buildingId < 1) {
+            throw new RuntimeException('Ongeldig gebouw');
+        }
+        $limit = max(1, min(200, $limit));
+        $stmt = $this->db->prepare('SELECT id, deal_id, project_id, building_id,
+            revision, status, recipient, created_at, updated_at
+            FROM office_engineering_memos WHERE building_id = :building_id
+            ORDER BY updated_at DESC, id DESC LIMIT '.$limit);
+        $stmt->execute([':building_id' => $buildingId]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
     private function recordEvent(int $memoId, string $event, string $operatorId, array $payload): void
     {
         $json = json_encode($payload, JSON_THROW_ON_ERROR);
