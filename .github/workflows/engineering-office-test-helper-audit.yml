@@ -25,6 +25,18 @@ jobs:
           test "$AUDIT_WORKFLOW" = 'Engineering Office-test privileged helper audit (read only)'
           ! grep -Eq 'sudo[[:space:]]+-n[[:space:]]+(php|mysql|bash|sh)([[:space:]]|$)' .github/workflows/engineering-office-test-*.yml
           grep -Fq 'sudo -n /usr/local/sbin/brebo-engineering-test-plan' .github/workflows/engineering-office-test-live-preflight.yml
+          # Ensure privileged workflows remain manual-only, test-scoped, and gated.
+          for file in .github/workflows/engineering-office-test-{helper-audit,live-preflight,guarded-migration}.yml; do
+            test -f "$file"
+            grep -Fq 'workflow_dispatch:' "$file"
+            ! grep -Eq '^[[:space:]]{0,2}(push|schedule):' "$file"
+            grep -Fq 'refs/heads/develop' "$file"
+            grep -Fq 'office-test-vps-release' "$file"
+          done
+          grep -Fq 'environment: office-test-vps-engineering-migration' .github/workflows/engineering-office-test-guarded-migration.yml
+          grep -Fq "inputs.confirmation == 'MIGRATE-ENGINEERING-OFFICE-TEST'" .github/workflows/engineering-office-test-guarded-migration.yml
+          grep -Fq 'sudo -n /usr/local/sbin/brebo-engineering-test-backup-verify' .github/workflows/engineering-office-test-guarded-migration.yml
+          grep -Fq 'sudo -n /usr/local/sbin/brebo-engineering-test-apply' .github/workflows/engineering-office-test-guarded-migration.yml
           echo 'ENGINEERING_AUDIT_PR=STATIC_SECURITY_CHECK_NO_VPS_NO_DB'
   audit:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
