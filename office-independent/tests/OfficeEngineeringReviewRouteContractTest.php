@@ -28,4 +28,12 @@ if (str_contains($handler, chr(92).chr(92).'Brebo')) {
 if (!str_contains($source, "'submit_review'")) {
     throw new RuntimeException('Review action not allowlisted');
 }
+foreach (['engineering_review_submitted=1', 'engineering_answer_saved=1', 'engineering_approved=1', 'engineering_saved=1'] as $redirect) {
+    if (!str_contains($source, '&tab=rfi&'.$redirect)) {
+        throw new RuntimeException('RFI action does not return to RFI tab: '.$redirect);
+    }
+}
+if (!str_contains($source, "['rfi' => 'RFI']") || !str_contains($source, "$activeTab === 'rfi'")) {
+    throw new RuntimeException('Dedicated RFI project tab missing');
+}
 echo "Engineering review route contract PASS\n";
