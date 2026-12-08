@@ -45,7 +45,7 @@ final class OfficeReportPdfRenderer
 
         $write=static function(
             string $text,
-            float $size=11
+            float $size=11, bool $bold=false, bool $italic=false, bool $underline=false
         ) use ($pdf,&$y,$label):void {
             foreach (explode("\n",$text) as $paragraph) {
                 $lines=explode("\n",wordwrap($paragraph,80,"\n",true));
@@ -57,8 +57,8 @@ final class OfficeReportPdfRenderer
                         $y=165;
                     }
 
-                    $pdf->text(42,$y,$line,$size);
-                    $y+=17;
+                    $pdf->text(42,$y,$line,$size,$bold,$italic,$underline);
+                    $y+=max(17,$size+6);
                 }
             }
 
@@ -95,7 +95,7 @@ final class OfficeReportPdfRenderer
 
                 switch ($block['type']) {
                     case 'text':
-                        $write($value('text'));
+                        $write($value('text'),($data['style']??'')==='heading'?16:11,($data['style']??'')==='heading'||($data['bold']??false)===true,($data['italic']??false)===true,($data['underline']??false)===true);
                         break;
 
                     case 'table':
