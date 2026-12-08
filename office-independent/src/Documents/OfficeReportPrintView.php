@@ -45,7 +45,12 @@ final class OfficeReportPrintView
 
                 switch ($block['type']) {
                     case 'text':
-                        $html.='<p>'.nl2br($e($value('text'))).'</p>';
+                        $tag=($data['style']??'')==='heading'?'h3':'p';
+                        $content=nl2br($e($value('text')));
+                        foreach (['bold'=>'strong','italic'=>'em','underline'=>'u'] as $flag=>$element) {
+                            if (($data[$flag]??false)===true) $content='<'.$element.'>'.$content.'</'.$element.'>';
+                        }
+                        $html.='<'.$tag.'>'.$content.'</'.$tag.'>';
                         break;
 
                     case 'table':
