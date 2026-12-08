@@ -1,0 +1,24 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../src/Engineering/OfficeEngineeringReview.php';
+require_once __DIR__.'/../src/Engineering/OfficeEngineeringMemoMail.php';
+use Brebo\Office\Engineering\OfficeEngineeringReview;
+use Brebo\Office\Engineering\OfficeEngineeringMemoMail;
+
+$memo = OfficeEngineeringReview::draft(['project_id'=>7], [
+ ['discipline'=>'bouwkundig','question'=>'Welke detaillering?','source_ref'=>'drawing:12'],
+]);
+$memo = OfficeEngineeringReview::submitForReview($memo);
+$body = 'Memo versie 1: Welke detaillering?';
+$memo = OfficeEngineeringReview::authorizeSending($memo, 9, 'consultant@example.test', hash('sha256',$body));
+$prepared = OfficeEngineeringMemoMail::prepare($memo,$body,'Engineeringmemo');
+if ($prepared['status'] !== 'requires_office_mail_dispatch' || $prepared['document_hash'] !== hash('sha256',$body)) {
+ throw new RuntimeException('Memo dispatch contract invalid');
+}
+try {
+ OfficeEngineeringMemoMail::prepare($memo,$body.' modified','Engineeringmemo');
+ throw new RuntimeException('Modified memo was accepted');
+} catch (RuntimeException $e) {
+ if ($e->getMessage() !== 'Engineeringmemo is gewijzigd na autorisatie') throw $e;
+}
+echo "Engineering memo mail contract PASS\n";
