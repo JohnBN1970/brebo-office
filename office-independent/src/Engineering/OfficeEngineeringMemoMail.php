@@ -12,6 +12,38 @@ use RuntimeException;
  */
 final class OfficeEngineeringMemoMail
 {
+    /**
+     * Read-only Office-mail preflight. This never dispatches, queues or
+     * registers a delivery receipt. Mailbox identity is resolved from the
+     * authenticated operator by the native Office-mail ACL.
+     */
+    public static function preflight(
+        \PDO $db,
+        string $authenticatedOperatorId,
+        int $mailboxId,
+        array $memo,
+        string $renderedDocument,
+        string $subject
+    ): array {
+        $prepared = self::prepare($memo, $renderedDocument, $subject);
+        require_once __DIR__.'/../Mail/OfficeMailOutgoingPolicy.php';
+        require_once __DIR__.'/../Mail/OfficeMailSendPreflight.php';
+        $result = \Brebo\Office\Mail\OfficeMailSendPreflight::check(
+            $db, $authenticatedOperatorId, $mailboxId,
+            (string)$prepared['recipient'], (string)$prepared['subject'],
+            (string)$prepared['body']
+        );
+        return [
+            'sender_mailbox_id' => $result['sender_mailbox_id'],
+            'from' => $result['from'],
+            'to' => $result['to'],
+            'subject' => $result['subject'],
+            'document_hash' => $prepared['document_hash'],
+            'idempotency_key' => $prepared['idempotency_key'],
+            'delivery_status' => 'not_sent',
+        ];
+    }
+
     public static function prepare(array $memo, string $renderedDocument, string $subject): array
     {
         $persistedAuthorization = !empty($memo['reviewer_operator_id'])
