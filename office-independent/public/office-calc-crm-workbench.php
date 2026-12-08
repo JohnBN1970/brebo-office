@@ -469,6 +469,50 @@ if(getenv('OFFICE_CALC_BUILDING_CONTEXT_ENABLED')==='enabled'){
     }
     echo '</section>';
 }
+// Read-only recipe preview: explicit operator-selected service, never persisted as Deal scope.
+if($method==='GET' && $calcDealBuildings!==[] && $collaborationEnabled
+    && getenv('OFFICE_CALC_RECIPE_PREVIEW_ENABLED')==='enabled'
+    && getenv('OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED')==='enabled'
+    && getenv('OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED')==='enabled'){
+    $serviceOptions=[
+        'montage'=>'Montage','kozijnen_leveren'=>'Kozijnen leveren',
+        'kozijnen_leveren_plaatsen'=>'Kozijnen leveren en plaatsen',
+        'glas_leveren'=>'Glas leveren','glas_plaatsen'=>'Glas plaatsen',
+        'glas_leveren_plaatsen'=>'Glas leveren en plaatsen',
+        'bouw'=>'Bouw','mjop'=>'MJOP','bouwadvies'=>'Bouwadvies',
+        'bouwbegeleiding'=>'Bouwbegeleiding',
+    ];
+    $selectedService=(string)($_GET['recipe_service']??'');
+    echo '<section class="panel" aria-label="Receptvoorstellen"><h2>Receptvoorstellen per gebouw</h2>';
+    echo '<p class="muted">Voorvertoning op basis van een gekozen dienst. Controleer eerst of deze dienst daadwerkelijk in de Deal is opgedragen. Er worden geen calculatieregels opgeslagen.</p>';
+    echo '<form method="get" action="'.$workbenchUrl.'"><input type="hidden" name="draft_id" value="'.(int)$draft.'">';
+    echo '<label for="recipe-service">Dienst</label> <select id="recipe-service" name="recipe_service"><option value="">Kies een dienst</option>';
+    foreach($serviceOptions as $key=>$label)echo '<option value="'.$h($key).'"'.($selectedService===$key?' selected':'').'>'.$h($label).'</option>';
+    echo '</select> <button type="submit">Toon voorstellen</button></form>';
+    if($selectedService!=='' && isset($serviceOptions[$selectedService])){
+        try{
+            require_once dirname(__DIR__).'/src/Crm/OfficeCrmDealBuildingLink.php';
+            require_once dirname(__DIR__).'/src/Building/OfficeBuildingServiceRouter.php';
+            require_once dirname(__DIR__).'/src/Building/OfficeBuildingRecipeProposal.php';
+            require_once dirname(__DIR__).'/src/Building/OfficeDealBuildingRecipeContext.php';
+            $preview=(new \Brebo\Office\Building\OfficeDealBuildingRecipeContext($db))
+                ->proposeFromOfficeElements((int)$dealId,[$selectedService]);
+            foreach($preview['buildings'] as $candidate){
+                echo '<h3>'.$h((string)$candidate['building_name']).'</h3>';
+                echo '<table><thead><tr><th>Bouwdeel</th><th>Recept</th><th>Hoeveelheid</th><th>Controle</th></tr></thead><tbody>';
+                foreach($candidate['lines'] as $candidateLine){
+                    echo '<tr><td>'.$h((string)$candidateLine['building_part_id']).'</td><td>'.$h((string)$candidateLine['recipe_code']).'</td><td>'.$h((string)($candidateLine['quantity']??'Onbekend')).' '.$h((string)$candidateLine['unit']).'</td><td>Te controleren</td></tr>';
+                }
+                if($candidate['lines']===[])echo '<tr><td colspan="4">Geen automatisch passende bouwdelen; controleer de scope.</td></tr>';
+                echo '</tbody></table>';
+                foreach($candidate['questions'] as $question)echo '<p class="muted">'.$h((string)$question).'</p>';
+            }
+        }catch(Throwable){
+            echo '<p role="alert">Receptvoorstellen niet beschikbaar; controleer de gebouw- en bouwdelenkoppeling.</p>';
+        }
+    }
+    echo '</section>';
+}
 echo '<div class="calc-view-controls"><button type="button" id="calc-toggle-elements" aria-expanded="true" aria-controls="calc-elements">Elementen inklappen</button> <button type="button" id="calc-pin-elements" aria-pressed="true">📌 Vastgezet</button> <button type="button" id="calc-popout-elements">Elementen in nieuw venster</button></div><div class="workbench" id="calc-workbench"><aside id="calc-elements" class="element-tree" aria-label="Elementenboom"><h2>Elementen · Bouwkosten</h2><label for="calc-element-search">Zoek groep of bouwdeel</label><input id="calc-element-search" type="search" placeholder="Code of omschrijving" autocomplete="off" aria-controls="calc-element-list"><p id="calc-element-search-status" role="status" aria-live="polite"></p><ul id="calc-element-list">';
 foreach(['00 Bouwdeel algemeen','10 Sloopwerkzaamheden','16 Funderingen','21 Buitenwanden','22 Binnenwanden','23 Vloeren','24 Trappen en hellingen','27 Daken','31 Buitenwandopeningen','32 Binnenwandopeningen','33 Vloeropeningen','34 Balustrades en leuningen','37 Dakopeningen','41 Buitenwandafwerkingen','42 Binnenwandafwerkingen','43 Vloerafwerkingen','45 Plafondafwerkingen','47 Dakafwerkingen','50 Energieopwekking','51 Warmteopwekking','52 Afvoeren','53 Water','54 Gassen','56 Warmtedistributie','57 Luchtbehandeling','61 Elektrotechnische voorzieningen','62 Krachtstroom','63 Verlichting','65 Beveiliging','73 Vaste keukenvoorzieningen','74 Vaste sanitaire voorzieningen','90 Terrein','98 Stelposten'] as $element){$group=substr($element,0,2);$children=$buildingElements[$group]??[];
 echo '<li><details><summary>'.$h($element).'</summary><a href="#calc-inline-new" class="calc-element-select" data-element="'.$h($element).'">Nieuwe regel in deze groep</a>';
