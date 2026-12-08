@@ -1,0 +1,46 @@
+name: Engineering Office-test live preflight (read only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: office-test-vps-release
+  cancel-in-progress: false
+jobs:
+  engineering-live-plan:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    environment: office-test-vps
+    timeout-minutes: 8
+    steps:
+      - name: Verify Engineering release and database migration plan
+        env:
+          HOST: ${{ secrets.VPS_OFFICE_TEST_HOST }}
+          PORT: ${{ secrets.VPS_OFFICE_TEST_PORT }}
+          USER: ${{ secrets.VPS_OFFICE_TEST_USER }}
+          KEY: ${{ secrets.VPS_OFFICE_TEST_SSH_KEY }}
+          HOST_KEY: ${{ secrets.VPS_OFFICE_TEST_HOST_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in HOST PORT USER KEY HOST_KEY; do test -n "${!key}"; done
+          test "$USER" = brebo-deploy
+          [[ "$PORT" =~ ^[0-9]+$ ]]
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/engineering_key
+          chmod 600 ~/.ssh/engineering_key
+          trap 'rm -f ~/.ssh/engineering_key' EXIT
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/engineering_key -p "$PORT" "$USER@$HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          release=$(readlink -f /srv/brebo/office-test/current)
+          [[ "$release" =~ ^/srv/brebo/office-test/releases/[a-f0-9]{40}$ ]]
+          test "$(cat "$release/.office-source-sha")" = "${release##*/}"
+          test -f "$release/deployment/vps/engineering-migrate.php"
+          echo "ENGINEERING_RELEASE=VERIFIED"
+          if ! sudo -n php "$release/deployment/vps/engineering-migrate.php" --plan; then
+            echo "::error::Engineering plan unavailable; configure exact sudoers allowlist for root-owned migration helper, not unrestricted sudo."
+            exit 1
+          fi
+          REMOTE
