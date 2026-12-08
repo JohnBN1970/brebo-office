@@ -22,8 +22,8 @@ final class OfficeEngineeringProjectPanel
             WHERE table_schema = DATABASE() AND table_name IN
             ('office_engineering_memos','office_engineering_questions','office_engineering_events')");
         if ((int) $stmt->fetchColumn() !== 3) {
-            return '<section aria-label="Engineeringcontrole"><h2>Engineeringcontrole</h2>'
-                .'<p>Engineeringgegevens zijn nog niet geïnstalleerd.</p></section>';
+            return '<section aria-label="RFI-register"><h2>RFI-register</h2>'
+                .'<p>RFI-gegevens zijn nog niet geïnstalleerd.</p></section>';
         }
         require_once __DIR__.'/OfficeEngineeringMemoRepository.php';
         require_once __DIR__.'/OfficeEngineeringDashboardView.php';
