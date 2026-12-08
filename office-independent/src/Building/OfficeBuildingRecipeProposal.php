@@ -56,11 +56,17 @@ final class OfficeBuildingRecipeProposal
                     || !in_array($type, self::APPLICABLE_TYPES[$recipe], true)) {
                     continue;
                 }
+                // Seal length and equipment use cannot be inferred from window/glass count.
+                // Keep those quantities explicitly open for the calculator.
+                $lineQuantity = in_array($recipe, ['seal', 'equipment'], true) ? null : $quantity;
+                if ($lineQuantity === null && in_array($recipe, ['seal', 'equipment'], true)) {
+                    $questions[] = 'Werkpakket '.$recipe.' bij bouwdeel '.(string)$part['id'].' vereist eigen hoeveelheid en eenheid';
+                }
                 $lines[] = [
                     'building_part_id' => (string)$part['id'],
                     'recipe_code' => $recipe,
-                    'quantity' => $quantity,
-                    'unit' => is_string($part['unit'] ?? null) ? $part['unit'] : 'st',
+                    'quantity' => $lineQuantity,
+                    'unit' => in_array($recipe, ['seal', 'equipment'], true) ? null : (is_string($part['unit'] ?? null) ? $part['unit'] : 'st'),
                     'labor_norm' => null,
                     'material_unit_cost_cents' => null,
                     'equipment_unit_cost_cents' => null,
