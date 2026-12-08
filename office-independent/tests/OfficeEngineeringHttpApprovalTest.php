@@ -47,7 +47,7 @@ $env=array_merge(getenv(),[
     'OFFICE_INTAKE_DB_PASSWORD'=>getenv('ENGINEERING_TEST_PASSWORD') ?: ''
 ]);
 $serverLog=sys_get_temp_dir().'/engineering-http-server-'.bin2hex(random_bytes(6)).'.log';
-$proc=proc_open(['php','-S','127.0.0.1:'.$port,$router],[0=>['pipe','r'],1=>['file',$serverLog,'a'],2=>['file',sys_get_temp_dir().'/engineering-http-server.log','a']],$pipes,null,$env);
+$proc=proc_open(['php','-S','127.0.0.1:'.$port,$router],[0=>['pipe','r'],1=>['file',$serverLog,'a'],2=>['file',$serverLog,'a']],$pipes,null,$env);
 if (!is_resource($proc)) throw new RuntimeException('Could not start isolated HTTP server');
 $csrf=bin2hex(random_bytes(32));
 $request=static function (?int $actor, array $changes=[], bool $sendCsrf=true) use ($port,$tokens,$csrf,$memo,$question): array {
