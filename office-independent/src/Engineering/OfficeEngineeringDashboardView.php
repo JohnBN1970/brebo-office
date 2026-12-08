@@ -10,7 +10,7 @@ namespace Brebo\Office\Engineering;
 final class OfficeEngineeringDashboardView
 {
     /** @param list<array<string,mixed>> $memos */
-    public static function render(array $memos, array $questionsByMemo = []): string
+    public static function render(array $memos, array $questionsByMemo = [], array $eventsByMemo = []): string
     {
         $esc = static fn(mixed $value): string =>
             htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -26,13 +26,23 @@ final class OfficeEngineeringDashboardView
                     .' · Bouwdeel: '.$esc(($question['building_part_ref'] ?? '') ?: 'Niet opgegeven')
                     .' · Status: '.$esc($question['status'] ?? '').'</div></li>';
             }
+            $eventRows = '';
+            foreach ($eventsByMemo[$id] ?? [] as $event) {
+                $eventRows .= '<li>'.$esc($event['created_at'] ?? '')
+                    .' — '.$esc($event['event_type'] ?? '')
+                    .' · Medewerker: '.$esc($event['actor_operator_id'] ?? '')
+                    .' · Bron: '.$esc($event['source_ref'] ?? '').'</li>';
+            }
+            $history = $eventRows !== ''
+                ? '<details><summary>Wijzigingshistorie bekijken</summary><ul>'.$eventRows.'</ul></details>'
+                : '';
             $details = $questionRows !== ''
                 ? '<details><summary>Technische vragen bekijken</summary><ul>'.$questionRows.'</ul></details>'
                 : '<span>Geen vragen beschikbaar</span>';
             $rows .= '<tr><td>'.$esc($id).'</td><td>'.$esc($memo['project_id'] ?? '-')
                 .'</td><td>'.$esc($memo['building_id'] ?? '-').'</td><td>'
                 .$esc($memo['revision'] ?? 1).'</td><td>'.$esc($status)
-                .'</td><td>'.$esc($memo['updated_at'] ?? '').'</td><td>'.$details.'</td></tr>';
+                .'</td><td>'.$esc($memo['updated_at'] ?? '').'</td><td>'.$details.$history.'</td></tr>';
         }
         if ($rows === '') {
             $rows = '<tr><td colspan="7">Geen engineeringmemo\'s voor dit project.</td></tr>';
