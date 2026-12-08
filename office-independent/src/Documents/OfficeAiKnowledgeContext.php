@@ -34,6 +34,10 @@ final class OfficeAiKnowledgeContext
                 'approvedAt'=>$row['approved_at'],
             ];
         }
+        // Every selected source must still be approved within this dossier and domain.
+        if (count($result) !== count($ids)) {
+            throw new \RuntimeException('knowledge_selection_unavailable');
+        }
         return $result;
     }
 }
