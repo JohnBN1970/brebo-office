@@ -39,6 +39,7 @@ jobs:
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringDealPanelTest.php
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringRepositoryBuildingTest.php
           php office-independent/tests/OfficeEngineeringSchemaOwnershipTest.php
+          php office-independent/tests/OfficeEngineeringAuthorizationGuardTest.php
 
   engineering-mariadb:
     runs-on: ubuntu-latest
