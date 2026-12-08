@@ -57,7 +57,7 @@ final class OfficeEngineeringDashboardView
                 .'</td><td>'.$esc($memo['updated_at'] ?? '').'</td><td>'.$details.$history.$reviewAction.'</td></tr>';
         }
         if ($rows === '') {
-            $rows = '<tr><td colspan="7">Geen RFI's voor dit project.</td></tr>';
+            $rows = '<tr><td colspan="7">Geen RFI\'s voor dit project.</td></tr>';
         }
         return '<section class="office-engineering-dashboard" aria-labelledby="engineering-title">'
             .'<h2 id="engineering-title">RFI-register</h2>'
