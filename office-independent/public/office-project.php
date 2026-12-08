@@ -74,7 +74,7 @@ try {
   if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['engineering_action'])) {
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
         || getenv('OFFICE_TEST_ENGINEERING_ENABLED') !== 'enabled'
-        || !$canManage || !in_array($_POST['engineering_action'], ['create_draft', 'submit_review', 'record_answer', 'approve_answer'], true)) {
+        || !$canManage || !in_array($_POST['engineering_action'], ['create_draft', 'submit_review', 'record_answer', 'approve_answer', 'close_rfi'], true)) {
       http_response_code(403); exit('Engineeringactie niet toegestaan.');
     }
     $csrf = $_POST['csrf'] ?? null;
@@ -110,6 +110,35 @@ try {
       }
       header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
         .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_review_submitted=1', true, 303);
+      exit;
+    }
+    if ($_POST['engineering_action'] === 'close_rfi') {
+      $memoId = filter_var($_POST['engineering_memo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      $buildingId = filter_var($_POST['engineering_building_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      if (!is_int($memoId) || !is_int($buildingId)) {
+        http_response_code(422); exit('Ongeldige RFI-selectie.');
+      }
+      try {
+        $scope = $db->prepare('SELECT 1 FROM office_engineering_memos m
+          INNER JOIN office_project_buildings pb ON pb.building_id = m.building_id
+          WHERE m.id = :memo_id AND m.project_id = :project_id
+          AND m.building_id = :building_id AND pb.project_id = :scope_project LIMIT 1');
+        $scope->execute([':memo_id'=>$memoId, ':project_id'=>$projectId,
+          ':building_id'=>$buildingId, ':scope_project'=>$projectId]);
+        if (!$scope->fetchColumn()) {
+          http_response_code(403); exit('RFI behoort niet tot dit project.');
+        }
+        require_once dirname(__DIR__) . '/src/Engineering/OfficeEngineeringMemoRepository.php';
+        (new \Brebo\Office\Engineering\OfficeEngineeringMemoRepository($db))
+          ->closeAfterApprovedAnswers($memoId, $buildingId, (string)$operator->operatorId);
+      } catch (\RuntimeException $error) {
+        http_response_code(403); exit('RFI-afsluiting geweigerd: controleer alle goedgekeurde antwoorden.');
+      } catch (\Throwable $error) {
+        error_log('office_rfi_closure_failed: '.$error::class);
+        http_response_code(503); exit('RFI kon niet worden afgesloten.');
+      }
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath()
+        .'/projecten/detail?id='.$projectId.'&tab=rfi&engineering_closed=1', true, 303);
       exit;
     }
     if ($_POST['engineering_action'] === 'record_answer') {
