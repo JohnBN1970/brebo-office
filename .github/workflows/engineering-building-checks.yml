@@ -1,0 +1,36 @@
+name: Engineering building ownership checks
+
+on:
+  pull_request:
+    paths:
+      - 'office-independent/src/Engineering/**'
+      - 'office-independent/tests/OfficeEngineering*Test.php'
+      - '.github/workflows/engineering-building-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engineering-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: PHP syntax checks
+        run: |
+          set -eu
+          find office-independent/src/Engineering -name '*.php' -print0 | xargs -0 -n1 php -l
+          find office-independent/tests -maxdepth 1 -name 'OfficeEngineering*Test.php' -print0 | xargs -0 -n1 php -l
+      - name: Engineering contracts without database
+        run: |
+          set -eu
+          php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringReviewTest.php
+          php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringMemoMailTest.php
+          php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringMemoRendererTest.php
+          php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringDashboardViewTest.php
+          php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringChainGateTest.php
+          php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeEngineeringBuildingOwnershipTest.php
