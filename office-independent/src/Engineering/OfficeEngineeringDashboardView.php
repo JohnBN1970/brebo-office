@@ -14,6 +14,14 @@ final class OfficeEngineeringDashboardView
     {
         $esc = static fn(mixed $value): string =>
             htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $statusLabels = [
+            'draft' => 'Concept',
+            'review' => 'Interne controle',
+            'authorized' => 'Goedgekeurd voor verzending',
+            'sent' => 'Verzonden',
+            'answered' => 'Beantwoord',
+            'closed' => 'Afgesloten',
+        ];
         $rows = '';
         foreach ($memos as $memo) {
             $id = (int) ($memo['id'] ?? 0);
@@ -54,7 +62,7 @@ final class OfficeEngineeringDashboardView
                 : '<span>Geen vragen beschikbaar</span>';
             $rows .= '<tr><td>'.$esc('RFI-'.str_pad((string)$id, 4, '0', STR_PAD_LEFT)).'</td><td>'.$esc($memo['project_id'] ?? '-')
                 .'</td><td>'.$esc($memo['building_id'] ?? '-').'</td><td>'
-                .$esc($memo['revision'] ?? 1).'</td><td>'.$esc($status)
+                .$esc($memo['revision'] ?? 1).'</td><td>'.$esc($statusLabels[$status] ?? $status)
                 .'</td><td>'.$esc($memo['updated_at'] ?? '').'</td><td>'.$details.$history.$reviewAction.'</td></tr>';
         }
         if ($rows === '') {
