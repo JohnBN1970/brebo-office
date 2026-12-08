@@ -105,7 +105,7 @@ if ($repo->find($id)['questions'][0]['status'] !== 'answered_pending_review') {
 }
 // Two distinct Office actors: the answer author must never approve their own answer.
 try {
-    $repo->approveQuestionAnswer($id, $questionId, 8, 'engineering-ci', true);
+    $repo->approveQuestionAnswer($id, $questionId, 8, '101', true);
     throw new LogicException('Self-approval accepted');
 } catch (RuntimeException $expected) {
     if ($expected instanceof LogicException) throw $expected;
