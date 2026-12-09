@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if (!in_array($method, ['GET','POST'], true)) { header('Allow: GET, POST'); http_response_code(405); exit; }
 if (getenv('OFFICE_TEST_CRM_ENABLED') !== 'enabled'
@@ -167,22 +167,23 @@ if ($method === 'POST') {
     }
 }
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nieuwe lead · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:760px;margin:32px auto;padding:20px}section{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:24px}label{display:block;margin:16px 0}input,select,textarea{display:block;width:100%;box-sizing:border-box;padding:10px}button{padding:12px 20px;background:#175a91;color:white;border:0;border-radius:6px}a{color:#175a91}</style></head><body><main><p><a href="/office-test/crm/aanvragen">Terug naar aanvragen</a></p><h1>Nieuwe lead</h1><section>';
-if ($error !== '') echo '<p role="alert">'.$h($error).'</p>';
-echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_lead_csrf']).'"><label>Herkomstbron *<select name="source_id" required><option value="">Kies een bron</option>';
-foreach ($sources as $source) echo '<option value="'.(int)$source['id'].'"'.((string)$source['id'] === $values['source_id'] ? ' selected' : '').'>'.$h($source['label']).'</option>';
-echo '</select></label>';
-foreach (['title'=>'Aanvraag *','source_detail'=>'Specificatie bron','campaign'=>'Campagne','contact_name'=>'Contactpersoon','contact_email'=>'E-mailadres'] as $key=>$label) {
-    $type = $key === 'contact_email' ? 'email' : 'text';
-    echo '<label>'.$h($label).'<input type="'.$type.'" name="'.$h($key).'" maxlength="'.($key === 'contact_email' ? '254' : '255').'" value="'.$h($values[$key]).'"'.($key === 'title' ? ' required' : '').'></label>';
-}
-echo '<label>Omschrijving<textarea name="description" rows="5" maxlength="10000">'.$h($values['description']).'</textarea></label>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nieuwe lead · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-forms.css"></head><body class="office-form-page"><main><p><a href="/office-test/crm/aanvragen">← Terug naar leads</a></p><h1>Nieuwe lead</h1><p class="office-form-intro">Beschrijf de aanvraag, leg de contactpersoon vast en koppel het gebouw zodra dit bekend is. Velden met * zijn verplicht.</p>';
+if ($error !== '') echo '<div class="office-form-errors" role="alert">'.$h($error).'</div>';
+echo '<section class="office-record-card"><form class="office-dossier-form office-record-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_lead_csrf']).'"><fieldset><legend>Aanvraag</legend><div class="office-form-grid"><label class="office-form-wide">Onderwerp van de aanvraag *<input name="title" maxlength="255" required value="'.$h($values['title']).'"></label><label class="office-form-wide">Omschrijving<textarea name="description" rows="5" maxlength="10000">'.$h($values['description']).'</textarea></label></div></fieldset>';
+echo '<fieldset><legend>Contactpersoon</legend><div class="office-form-grid"><label>Naam contactpersoon<input name="contact_name" autocomplete="name" maxlength="255" value="'.$h($values['contact_name']).'"></label><label>E-mailadres<input type="email" name="contact_email" autocomplete="email" maxlength="254" value="'.$h($values['contact_email']).'"></label></div></fieldset>';
 if ($buildingReady) {
-    echo '<label>Gebouwen<select name="building_ids[]" multiple size="6">';
-    foreach ($buildings as $b) echo '<option value="'.(int)$b['id'].'"'.(in_array((int)$b['id'],$buildingIds,true)?' selected':'').'>'.$h($b['building_name']).'</option>';
-    echo '</select></label>';
-    if ($canCreateBuilding) echo \Brebo\Office\Buildings\OfficeBuildingCreateForm::render($newBuilding);
+    echo '<fieldset><legend>Gebouwen</legend><p class="office-form-hint">Koppel bestaande gebouwen aan de aanvraag. Deze koppeling wordt bij het omzetten naar een Deal overgenomen.</p>';
+    if ($buildings) {
+        echo '<label>Bestaande gebouwen<select name="building_ids[]" multiple size="5" aria-describedby="lead-building-help">';
+        foreach ($buildings as $b) echo '<option value="'.(int)$b['id'].'"'.(in_array((int)$b['id'],$buildingIds,true)?' selected':'').'>'.$h($b['building_name']).'</option>';
+        echo '</select></label><p class="office-form-hint" id="lead-building-help">Meerdere gebouwen selecteren: houd Ctrl (Windows) of Cmd (Mac) ingedrukt.</p>';
+    } else echo '<p class="office-form-hint">Er zijn nog geen toegankelijke gebouwen om te kiezen.</p>';
+    if ($canCreateBuilding) echo '<details class="office-form-optional"'.($newBuilding!==[]?' open':'').'><summary>Nieuw gebouw toevoegen</summary>'.\Brebo\Office\Buildings\OfficeBuildingCreateForm::render($newBuilding).'</details>';
+    echo '</fieldset>';
 }
+echo '<fieldset><legend>Herkomst</legend><div class="office-form-grid"><label>Herkomstbron *<select name="source_id" required><option value="">Kies een bron</option>';
+foreach ($sources as $source) echo '<option value="'.(int)$source['id'].'"'.((string)$source['id'] === $values['source_id'] ? ' selected' : '').'>'.$h($source['label']).'</option>';
+echo '</select></label><label>Specificatie bron<input name="source_detail" maxlength="255" value="'.$h($values['source_detail']).'"></label><label>Campagne (optioneel)<input name="campaign" maxlength="255" value="'.$h($values['campaign']).'"></label></div></fieldset><div class="office-form-actions">';
 if (getenv('OFFICE_CRM_LEADS_WRITE_ENABLED') === 'enabled') echo '<button type="submit">Lead registreren</button>';
 else echo '<p>Registratie is nog niet vrijgegeven.</p>';
-echo '</form></section></main></body></html>';
+echo '<a href="/office-test/crm/aanvragen">Annuleren</a></div></form></section></main></body></html>';

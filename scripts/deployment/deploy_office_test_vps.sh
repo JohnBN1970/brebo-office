@@ -80,7 +80,7 @@ status="$(curl -ksS --max-time 12 --resolve office-test.brebobv.nl:443:127.0.0.1
 case "$status" in 200|302|303|503) ;; *) echo "Unexpected HTTP $status"; false;; esac
 # Verify actual stylesheet responses before accepting an enabled release.
 if [[ "$status" != 503 ]]; then
-  for asset in office-navigation.css office-theme.css office-dashboard.css office-finance-dashboard.css office-finance.css office-finance-center.css office-buildings.css office-sales.css office-crm-shared-board.css report-studio.css; do
+  for asset in office-navigation.css office-theme.css office-dashboard.css office-finance-dashboard.css office-finance.css office-finance-center.css office-buildings.css office-home.css office-forms.css office-project.css office-documents.css office-sales.css office-crm-shared-board.css report-studio.css; do
     body="$(mktemp)"
     response="$(curl -ksS --max-time 12 --resolve office-test.brebobv.nl:443:127.0.0.1 -o "$body" -w '%{http_code} %{content_type}' "https://office-test.brebobv.nl/office-test/assets/$asset")"
     if [[ "$response" != "200 text/css"* ]] || [[ ! -s "$body" ]]; then

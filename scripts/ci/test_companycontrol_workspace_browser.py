@@ -1,0 +1,278 @@
+"""Check real CompanyControl dashboard HTTP output in Chromium, using fictitious data.
+
+The PHP route regression creates and removes isolated SQLite accounts/sessions.
+Only its rendered HTML is captured. This test inlines the repository's exact
+assets in a test copy; it does not invent application HTML or replace readers.
+The existing PHP route test checks response CSP separately.
+
+Run from the repository root:
+  python3 scripts/ci/test_companycontrol_workspace_browser.py
+Optional screenshot/report directory: OFFICE_WORKSPACE_BROWSER_ARTIFACTS.
+No browser or Python package installation is performed here.
+"""
+from __future__ import annotations
+
+from html import escape
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ("projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero")
+ASSETS = {
+    "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
+    for name in (
+        "office-dashboard.css", "office-finance-dashboard.css", "office-navigation.css",
+        "office-theme.css", "office-theme.js", "office-forms.css",
+    )
+}
+RESULT_ID = "office-workspace-browser-result"
+
+
+class ResultParser(HTMLParser):
+    """Read only the browser-produced result, never console text or app markup."""
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.in_result = False
+        self.result = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "pre" and dict(attrs).get("id") == RESULT_ID:
+            self.in_result = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "pre":
+            self.in_result = False
+
+    def handle_data(self, data: str) -> None:
+        if self.in_result:
+            self.result += data
+
+
+def inline_assets(source: str) -> str:
+    def stylesheet(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        href = re.search(r'\bhref=["\']([^"\']+)["\']', tag)
+        if href is None or href[1] not in ASSETS or not href[1].endswith(".css"):
+            raise AssertionError(f"Unknown fixture stylesheet: {tag}")
+        path = ASSETS[href[1]]
+        return f'<style data-fixture-asset="{escape(path.name)}">{path.read_text()}</style>'
+
+    def script(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        src = re.search(r'\bsrc=["\']([^"\']+)["\']', tag)
+        if src is None or src[1] not in ASSETS or not src[1].endswith(".js"):
+            raise AssertionError(f"Unknown fixture script: {tag}")
+        path = ASSETS[src[1]]
+        return f'<script data-fixture-asset="{escape(path.name)}">{path.read_text()}</script>'
+
+    source = re.sub(r'<link\b(?=[^>]*\brel=["\']stylesheet["\'])[^>]*>', stylesheet, source, flags=re.I)
+    source = re.sub(r'<script\b(?=[^>]*\bsrc=)[^>]*>\s*</script>', script, source, flags=re.I)
+    return source
+
+
+BOOTSTRAP = """
+window.__workspaceRuntimeErrors = [];
+window.addEventListener('error', event => { if (event.message) window.__workspaceRuntimeErrors.push(event.message); });
+window.addEventListener('unhandledrejection', event => window.__workspaceRuntimeErrors.push(String(event.reason)));
+localStorage.setItem('brebo-office-theme', __THEME__);
+"""
+
+CHECKS = r"""
+window.addEventListener('load', () => setTimeout(() => {
+  const config = __CONFIG__;
+  const failures = [];
+  const check = (condition, message) => { if (!condition) failures.push(message); };
+  const visible = node => !!node && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden';
+  const name = node => node.id || node.getAttribute('name') || node.className || node.tagName;
+  const main = document.querySelector('main.office-dashboard-page');
+  check(!!main && visible(main), 'Main dashboard missing or hidden');
+  check(!!document.querySelector('.office-shell .office-sidebar'), 'Shared workspace shell missing');
+  check(!!document.querySelector('h1')?.textContent.trim(), 'Dashboard heading is empty');
+  check(innerWidth === config.width, 'Wrong viewport: ' + innerWidth + ', expected ' + config.width);
+  check(document.documentElement.dataset.officeTheme === config.theme, 'Requested theme was not applied by the real theme script');
+  check(document.querySelector('[data-office-mode="' + config.theme + '"]')?.getAttribute('aria-pressed') === 'true', 'Theme controls disagree with active theme');
+  const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
+  check(documentWidth <= innerWidth + 2, 'Document overflows by ' + (documentWidth - innerWidth) + 'px');
+  const cards = [...document.querySelectorAll('.office-dash-card,.fd-kpi,.fd-work-item')].filter(visible);
+  check(cards.length > 0, 'No visible dashboard cards');
+  for (const card of cards) {
+    check(card.scrollWidth <= card.clientWidth + 2, 'Card content overflows: ' + card.textContent.trim().slice(0, 100));
+    check(card.getBoundingClientRect().width > 100, 'Collapsed card: ' + name(card));
+  }
+  for (const grid of document.querySelectorAll('.office-dash-grid')) {
+    if (!grid.children.length) continue;
+    check(getComputedStyle(grid).display === 'grid', 'Dashboard grid stylesheet missing');
+  }
+  const controls = [...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(visible);
+  for (const control of controls) {
+    const labels = [...(control.labels || [])].filter(visible);
+    check(labels.some(label => label.textContent.trim().length > 0), 'Visible control has no visible label: ' + name(control));
+    check(control.scrollWidth <= control.clientWidth + 2 || control.matches('select,input[type=checkbox],input[type=radio]'), 'Control content is clipped: ' + name(control));
+  }
+  if (config.fixture.startsWith('builder')) {
+    check(controls.some(control => control.name === 'name'), 'Dashboard name field missing');
+    check(controls.some(control => control.name === 'columns'), 'Dashboard columns field missing');
+    check(document.querySelector('input[name=name]')?.value === 'Mijn privé-indeling', 'Stored dashboard name lost');
+  }
+  if (config.fixture.endsWith('-zero')) {
+    check(!!document.querySelector('[data-data-state=zero]'), 'Known zero state missing');
+    check(main?.textContent.includes('Nul voor deze selectie'), 'Known zero lacks its label');
+  }
+  if (config.fixture === 'builder') check(!!document.querySelector('[data-data-state=unavailable]'), 'Missing source state lost');
+  if (config.fixture === 'finance') {
+    check(document.querySelectorAll('.fd').length === 1, 'Duplicate financial overview');
+    check(visible(document.querySelector('svg.fd-donut')), 'Native invoice data did not render a debtor chart');
+    check(main?.textContent.includes('€ 1.234.567,89'), 'Native long currency amount lost');
+  }
+  check(!/\b(?:undefined|NaN|Fatal error|Uncaught|Warning:)\b/.test(main?.innerText || ''), 'Undefined or runtime diagnostic text displayed');
+  check(window.__workspaceRuntimeErrors.length === 0, 'JavaScript errors: ' + window.__workspaceRuntimeErrors.join('; '));
+
+  // Contrast of the real computed colors on opaque card surfaces. Financial
+  // figures are large text; labels and source notes must meet normal text contrast.
+  const rgb = color => (color.match(/[\d.]+/g) || []).map(Number);
+  const luminance = color => rgb(color).slice(0, 3).map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const background = node => {
+    for (let current = node; current; current = current.parentElement) {
+      const color = getComputedStyle(current).backgroundColor;
+      const parts = rgb(color);
+      if (parts.length === 3 || (parts.length === 4 && parts[3] >= 0.999)) return color;
+    }
+    return 'rgb(255,255,255)';
+  };
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page]')].filter(visible);
+  for (const target of contrastTargets) {
+    const style = getComputedStyle(target);
+    const a = luminance(style.color), b = luminance(background(target));
+    const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    const fontSize = parseFloat(style.fontSize);
+    const large = fontSize >= 24 || (fontSize >= 18.66 && parseFloat(style.fontWeight) >= 700);
+    const minimum = large ? 3 : 4.5;
+    check(contrast + 0.01 >= minimum, 'Text contrast ' + contrast.toFixed(2) + ':1 < ' + minimum + ':1: ' + target.textContent.trim().slice(0, 90));
+  }
+  const report = {
+    fixture: config.fixture, theme: config.theme, viewport: innerWidth,
+    documentWidth, cardCount: cards.length, labelledControls: controls.length,
+    height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+    mainTop: main ? Math.max(0, main.getBoundingClientRect().top + scrollY) : 0,
+    failures
+  };
+  // Keep the frame viewport fixed. Scroll the actual page after assertions so
+  // mobile screenshots show its working surface instead of the navigation.
+  const screenshotTarget = config.fixture === 'finance' ? document.querySelector('.fd')
+    : (config.width < 700 && config.fixture.startsWith('builder') ? document.querySelector('.office-dash-builder') : main);
+  if (screenshotTarget) window.scrollTo(0, screenshotTarget.getBoundingClientRect().top + scrollY);
+  setTimeout(() => parent.postMessage({kind: 'companycontrol-workspace-fixture', report}, '*'), 50);
+}, 180));
+"""
+
+
+def page_for(source: str, fixture: str, width: int, theme: str) -> str:
+    config = json.dumps({"fixture": fixture, "width": width, "theme": theme}, ensure_ascii=False)
+    bootstrap = BOOTSTRAP.replace("__THEME__", json.dumps(theme))
+    page = inline_assets(source)
+    page = page.replace("<head>", "<head><script>" + bootstrap + "</script>", 1)
+    return page.replace("</body>", "<script>" + CHECKS.replace("__CONFIG__", config) + "</script></body>", 1)
+
+
+def wrapper_for(page: Path, width: int, theme: str) -> str:
+    # The frame provides an exact CSS viewport even on Chromium builds whose
+    # outer headless window cannot be narrower than 500px. App HTML is unmodified
+    # apart from asset inlining and non-mutating assertions in the test copy.
+    background = "#0c1018" if theme == "night" else "#f3f6fa"
+    return f'''<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{{margin:0;padding:0;background:{background};width:{width}px}}
+iframe{{display:block;width:{width}px;height:1200px;border:0}}
+</style></head><body><iframe title="Isolated CompanyControl test viewport" src="{escape(page.as_uri(), quote=True)}"></iframe>
+<pre id="{RESULT_ID}" hidden></pre><script>
+const frame = document.querySelector('iframe');
+window.addEventListener('message', event => {{
+  if (event.source !== frame.contentWindow || event.data?.kind !== 'companycontrol-workspace-fixture') return;
+  const report = event.data.report;
+  document.getElementById('{RESULT_ID}').textContent = JSON.stringify(report);
+}});
+</script></body></html>'''
+
+
+def main() -> None:
+    browser = os.environ.get("OFFICE_WORKSPACE_BROWSER") or shutil.which("google-chrome") or shutil.which("chromium")
+    if not browser:
+        raise RuntimeError("Chromium is required for the CompanyControl workspace browser gate")
+    php = shutil.which("php")
+    if not php:
+        raise RuntimeError("PHP is required to generate the authenticated HTTP fixtures")
+    output = os.environ.get("OFFICE_WORKSPACE_BROWSER_ARTIFACTS")
+    artifacts = Path(output).resolve() if output else None
+    if artifacts:
+        artifacts.mkdir(parents=True, exist_ok=True)
+    reports = []
+    failures = []
+    with tempfile.TemporaryDirectory(prefix="companycontrol-browser-") as temporary:
+        work = Path(temporary)
+        fixtures = work / "http-fixtures"
+        result = subprocess.run(
+            [php, str(ROOT / "office-independent/tests/OfficePersonalDashboardRouteTest.php"), "--fixtures", str(fixtures)],
+            cwd=ROOT, capture_output=True, text=True, timeout=60,
+        )
+        if result.returncode:
+            raise RuntimeError(f"Authenticated fixture generation failed:\n{result.stdout}\n{result.stderr}")
+        print(result.stdout.strip())
+        for fixture in FIXTURES:
+            source = (fixtures / f"{fixture}.html").read_text()
+            if "COMPANYCONTROL TEST FIXTURE" not in source or "office-shell" not in source:
+                raise AssertionError(f"Unannotated or undecorated HTTP fixture: {fixture}")
+            for width in (1440, 390):
+                for theme in ("day", "night"):
+                    case = f"{fixture}-{width}-{theme}"
+                    page = work / f"{case}.html"
+                    page.write_text(page_for(source, fixture, width, theme))
+                    wrapper = work / f"{case}-viewport.html"
+                    wrapper.write_text(wrapper_for(page, width, theme))
+                    command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+                               "--force-device-scale-factor=1", f"--window-size={max(500, width)},1200",
+                               "--virtual-time-budget=1500", "--dump-dom", "--user-data-dir=" + str(work / f"profile-{case}")]
+                    if os.getuid() == 0:
+                        command.append("--no-sandbox")
+                    if artifacts:
+                        command.append("--screenshot=" + str(artifacts / f"{case}.png"))
+                    command.append(wrapper.as_uri())
+                    try:
+                        rendered = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
+                    except subprocess.TimeoutExpired as error:
+                        failures.append(f"{case}: Chromium timed out after 60s")
+                        if artifacts:
+                            (artifacts / f"{case}.log").write_text(str(error.stderr or ""))
+                        continue
+                    parser = ResultParser()
+                    parser.feed(rendered.stdout)
+                    try:
+                        report = json.loads(parser.result)
+                    except (ValueError, TypeError):
+                        failures.append(f"{case}: browser returned no valid layout result (exit {rendered.returncode})")
+                        if artifacts:
+                            (artifacts / f"{case}.log").write_text(rendered.stderr)
+                            (artifacts / f"{case}-failed-dom.html").write_text(rendered.stdout)
+                        continue
+                    if rendered.returncode:
+                        report["failures"].append(f"Chromium exited with {rendered.returncode}")
+                    reports.append(report)
+                    failures.extend(f"{case}: {failure}" for failure in report["failures"])
+                    print(f"WORKSPACE_BROWSER {case}: {'FAIL' if report['failures'] else 'PASS'}; "
+                          f"viewport={report['viewport']} document={report['documentWidth']} cards={report['cardCount']}")
+        if artifacts:
+            (artifacts / "workspace-browser-report.json").write_text(json.dumps({
+                "source": "Actual isolated PHP HTTP handlers and shared navigation; fictitious data only",
+                "reports": reports, "failures": failures,
+            }, ensure_ascii=False, indent=2))
+    if failures:
+        raise AssertionError("CompanyControl workspace browser regression:\n" + "\n".join(failures))
+    print("COMPANYCONTROL_WORKSPACE_BROWSER=PASS")
+
+
+if __name__ == "__main__":
+    main()

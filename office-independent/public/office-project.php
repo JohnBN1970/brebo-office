@@ -7,7 +7,7 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: no-referrer');
-header("Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 if (!in_array(($_SERVER['REQUEST_METHOD'] ?? ''), ['GET', 'POST'], true)) {
   header('Allow: GET, POST');
   http_response_code(405);
@@ -915,34 +915,61 @@ $activeTab = (string) ($_GET['tab'] ?? 'overzicht');
 if ($activeTab === 'financieel') $activeTab = 'werkbegroting';
 if (!array_key_exists($activeTab, $tabs)) $activeTab = 'overzicht';
 $projectUrl = \Brebo\Office\Intake\OfficeMount::basePath() . '/projecten/detail?id=' . (int) $projectId;
+require_once dirname(__DIR__) . '/src/Intake/OfficeNavigation.php';
 $dossierNav = '<nav class="office-dossier-nav" aria-label="Projectdossier onderdelen">';
 foreach ($tabs as $key => $label) {
   $dossierNav .= '<a ' . ($activeTab === $key ? 'aria-current="page" ' : '') . 'href="' . $escape($projectUrl . '&tab=' . $key) . '">' . $escape($label) . '</a>';
 }
-$dossierNav .= '<a href="'.$escape(\Brebo\Office\Intake\OfficeMount::route('documenten',['project_id'=>$projectId])).'">Documenten</a>';
-
-if (getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED')==='enabled'
-    && getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED')==='enabled') {
-    $dossierNav .= '<a href="'.$escape(
-        '/office-test/rapportagestudio?context=project&id='.$projectId.''
-    ).'">Rapportagestudio</a>';
-}
 if (\Brebo\Office\Intake\OfficeMount::isTest()
-  && getenv('OFFICE_TEST_PROCESS_FORMS_CATALOG_ENABLED') === 'enabled') {
-  $dossierNav .= '<a href="'.$escape(\Brebo\Office\Intake\OfficeMount::basePath().'/procesformulieren?project_id='.(int)$projectId).'">Procesformulieren</a>';
-}
-if (getenv('OFFICE_TEST_GOVERNANCE_ENABLED')==='enabled' && getenv('OFFICE_TEST_GOVERNANCE_SCHEMA_VERIFIED')==='enabled') {
-  foreach (['kwaliteit'=>'Kwaliteit','risicos'=>'Risico’s','inkoop'=>'Inkoop'] as $route=>$label) $dossierNav.='<a href="/office-test/'.$route.'?project_id='.(int)$projectId.'">'.$label.'</a>';
+    && getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
+    && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled'
+    && getenv('OFFICE_TEST_PROJECTMANAGER_ENABLED')==='enabled'
+    && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/projecten/projectmanager')) {
+  $dossierNav .= '<a href="/office-test/projecten/projectmanager?id='.(int)$projectId.'">Projectmanager</a>';
 }
 $dossierNav .= '</nav>';
-$inspectionActions = '';
-if (getenv('OFFICE_TEST_INSPECTION_UI_ENABLED') === 'enabled'
-    && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED') === 'enabled') {
-  $inspectionActions = '<div class="project-related-actions"><a href="/office-test/inspecties?project_id=' . (int) $projectId . '">Inspecties</a>';
-  if ($canManage) {
-    $inspectionActions .= '<a href="/office-test/inspectie?project_id=' . (int) $projectId . '">Nieuwe inspectie</a>';
+$dossierToolLinks = '';
+if (\Brebo\Office\Intake\OfficeMount::isTest() && \Brebo\Office\Intake\OfficeNavigation::reportStudioVisible()) {
+  $dossierToolLinks .= '<a href="'.$escape('/office-test/rapportagestudio?context=project&id='.$projectId).'">Rapportagestudio</a>';
+}
+if (\Brebo\Office\Intake\OfficeMount::isTest()
+    && getenv('OFFICE_TEST_PROCESS_FORMS_CATALOG_ENABLED') === 'enabled'
+    && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/procesformulieren')) {
+  $dossierToolLinks .= '<a href="'.$escape(\Brebo\Office\Intake\OfficeMount::basePath().'/procesformulieren?project_id='.(int)$projectId).'">Procesformulieren</a>';
+}
+if (\Brebo\Office\Intake\OfficeMount::isTest()
+    && getenv('OFFICE_TEST_GOVERNANCE_ENABLED')==='enabled'
+    && getenv('OFFICE_TEST_GOVERNANCE_SCHEMA_VERIFIED')==='enabled') {
+  foreach (['kwaliteit'=>'Kwaliteit','risicos'=>'Risico’s','inkoop'=>'Inkoop'] as $route=>$label) {
+    if (\Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/'.$route)) $dossierToolLinks.='<a href="/office-test/'.$route.'?project_id='.(int)$projectId.'">'.$label.'</a>';
   }
-  $inspectionActions .= '</div>';
+}
+$dossierTools = $dossierToolLinks==='' ? '' : '<details class="project-dossier-tools"><summary>Meer onderdelen</summary><nav class="project-tool-links" aria-label="Aanvullende projectonderdelen">'.$dossierToolLinks.'</nav></details>';
+$inspectionActions = '';
+if (\Brebo\Office\Intake\OfficeMount::isTest()
+    && getenv('OFFICE_TEST_INSPECTION_UI_ENABLED') === 'enabled'
+    && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED') === 'enabled') {
+  $inspectionLinks='';
+  if (\Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/inspecties')) $inspectionLinks.='<a href="/office-test/inspecties?project_id='.(int)$projectId.'">Inspecties</a>';
+  if ($canManage && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/inspectie')) $inspectionLinks.='<a href="/office-test/inspectie?project_id='.(int)$projectId.'">Nieuwe inspectie</a>';
+  if ($inspectionLinks!=='') $inspectionActions='<div class="project-related-actions">'.$inspectionLinks.'</div>';
+}
+$projectBuildingContext = '';
+if (\Brebo\Office\Intake\OfficeMount::isTest()) {
+  // Reuse only the buildings from the authorized project query; no global register lookup.
+  $projectBuildingContext = '<div class="project-building-context" aria-label="Gebouwen bij dit project"><strong>'.(count($buildings)===1?'Gebouw':'Gebouwen ('.count($buildings).')').'</strong>';
+  if ($buildings===[]) {
+    $projectBuildingContext.='<span>Nog geen gebouw gekoppeld.</span>';
+  } else {
+    foreach (array_slice($buildings,0,2) as $contextBuilding) {
+      $buildingName=$escape((string)$contextBuilding['name']);
+      $buildingLink=\Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/gebouwen')
+        ? '<a href="/office-test/gebouwen?id='.(int)$contextBuilding['id'].'">'.$buildingName.'</a>' : $buildingName;
+      $address=trim(implode(' ',array_filter([$contextBuilding['address_line']??'',$contextBuilding['postal_code']??'',$contextBuilding['city']??''],static fn($part):bool=>is_string($part)&&$part!=='')));
+      $projectBuildingContext.='<span>'.$buildingLink.($address!==''?' <small>'.$escape($address).'</small>':'').'</span>';
+    }
+  }
+  $projectBuildingContext.='<a class="project-building-context-action" href="'.$escape($projectUrl.'&tab=gebouwen').'">'.($buildings===[]&&$canManage?'Gebouw koppelen':'Alle gebouwen bekijken').'</a></div>';
 }
 // Read-only quantity preview: existing canonical housing scopes, never Calc price writes.
 $housingQuantityHtml = '';
@@ -1245,12 +1272,12 @@ if ($activeTab === 'oplevering') {
             foreach (['before'=>'Vóór herstel','after'=>'Na herstel','review'=>'Hercontrole'] as $role=>$label) {
               $group=array_filter($photos,static fn(array $photo):bool=>$photo['photo_role']===$role);
               if (!$group) continue;
-              $reportHtml.='<h6>'.$escape($label).'</h6><div style="display:flex;flex-wrap:wrap;gap:12px">';
+              $reportHtml.='<h6>'.$escape($label).'</h6><div class="project-report-photos">';
               foreach ($group as $photo) {
                 try { $reportDocuments->authorizedDownload((int)$operator->operatorId,(int)$projectId,(int)$photo['document_id']); }
                 catch (\RuntimeException $denied) { continue; }
                 $src=$link.'&photo='.(int)$photo['document_id'];
-                $reportHtml.='<a href="'.$escape($src).'" style="position:relative;display:inline-block;max-width:100%"><img loading="lazy" style="display:block;max-width:240px;max-height:200px;width:auto;height:auto" src="'.$escape($src).'" alt="'.$escape($label).'">';
+                $reportHtml.='<a href="'.$escape($src).'" class="project-report-image"><img loading="lazy" class="project-report-photo" src="'.$escape($src).'" alt="'.$escape($label).'">';
                 if (getenv('OFFICE_TEST_RESTPOINT_MARKERS_SCHEMA_VERIFIED')==='enabled') {
                   $mq=$db->prepare("SELECT m.x_millionths,m.y_millionths FROM office_restpoint_document_markers m JOIN office_documents d ON d.id=m.document_id AND d.original_id=m.original_id WHERE m.restpoint_id=? AND m.document_id=? AND m.page_number=1 AND m.active=1 AND d.lifecycle_status='active'");
                   $mq->execute([$p['id'],$photo['document_id']]);
@@ -1274,7 +1301,7 @@ if ($activeTab === 'oplevering') {
               try { $reportDocuments->authorizedDownload((int)$operator->operatorId,(int)$projectId,(int)$first['document_id']); }
               catch (\RuntimeException $denied) { continue; }
               $viewer=$link.'&drawing='.(int)$first['document_id'].'&page='.(int)$first['page_number'];
-              $reportHtml.='<figure><figcaption>'.$escape((string)$first['title']).' — pagina '.(int)$first['page_number'].'</figcaption><a href="'.$escape($viewer).'" style="position:relative;display:inline-block;max-width:100%"><img loading="lazy" style="display:block;max-width:100%;width:640px;height:auto" src="'.$escape($viewer.'&render=1').'" alt="Tekeningpagina">';
+              $reportHtml.='<figure><figcaption>'.$escape((string)$first['title']).' — pagina '.(int)$first['page_number'].'</figcaption><a href="'.$escape($viewer).'" class="project-report-image"><img loading="lazy" class="project-report-drawing" src="'.$escape($viewer.'&render=1').'" alt="Tekeningpagina">';
               $color=match($p['status']){'accepted'=>'#18743d','recheck'=>'#a45a00',default=>'#b42318'};
               foreach ($markers as $m) {
                 $reportHtml.='<span style="position:absolute;left:'.((int)$m['x_millionths']/10000).'%;top:'.((int)$m['y_millionths']/10000).'%;transform:translate(-50%,-50%);border-radius:50%;padding:4px;background:'.$color.';color:white">'.(int)$p['id'].'</span>';
@@ -1366,7 +1393,7 @@ if ($activeTab !== 'arbeid-inzet') {
     if ($weekShifts === []) {
       $projectWeekHtml .= '<p class="project-muted">Geen geplande diensten in deze week.</p>';
     } else {
-      $projectWeekHtml .= '<div style="overflow-x:auto"><table><thead><tr><th>Medewerker</th><th>Begin</th><th>Einde</th><th>Uren</th><th>Status</th></tr></thead><tbody>';
+      $projectWeekHtml .= '<div class="project-table-scroll"><table><thead><tr><th>Medewerker</th><th>Begin</th><th>Einde</th><th>Uren</th><th>Status</th></tr></thead><tbody>';
       $tz = new \DateTimeZone('Europe/Brussels');
       foreach ($weekShifts as $shift) {
         $begin = (new \DateTimeImmutable((string)$shift['starts_at'], new \DateTimeZone('UTC')))->setTimezone($tz);
@@ -1942,7 +1969,6 @@ $overviewMetrics = '<div class="project-metrics">'
   . $metric('Gebouwen', (string) count($buildings), 'Gekoppeld aan dit project')
   . $metric('Woningen projectdoel', $dwellingTarget === null ? '—' : (string) $dwellingTarget, 'Vastgelegd projectdoel')
   . $metric('Woningen ingedeeld', $allocatedDwellings === null ? '—' : (string) $allocatedDwellings, 'Toegewezen aan woningtypen')
-  . $metric('Planning', $overviewPlanLabel, 'Vastgelegde projectplanning')
   . '</div>';
 $workBudgetControlHtml = '';
 if (isset($workBudgetView) && is_array($workBudgetView) && is_array($financeContracts)) {
@@ -1976,7 +2002,7 @@ if (is_array($financeContracts)) {
 $progressGraph = '';
 if ($dwellingTarget !== null && $dwellingTarget > 0 && $allocatedDwellings !== null) {
   $pct = min(100, max(0, 100 * $allocatedDwellings / $dwellingTarget));
-  $progressGraph = '<div class="project-progress"><div class="project-progress-fill" style="width:' . round($pct, 1) . '%"></div></div>'
+  $progressGraph = '<progress class="project-progress" value="' . round($pct, 1) . '" max="100" aria-label="Woningen aan woningtypen toegewezen">' . round($pct, 1) . '%</progress>'
     . '<p class="project-muted">' . number_format($pct, 1, ',', '.') . '% van de woningen is aan woningtypen toegewezen. Dit is geen uitvoeringsvoortgang.</p>';
 }
 $attention = [];
@@ -2018,7 +2044,7 @@ if ($is232Demo) {
           . $escape($planRow['planned_start']) . ' t/m ' . $escape($planRow['planned_end'])
           . ' · ' . $escape($planRow['status']);
         if (trim((string)($planRow['critical_note'] ?? '')) !== '') {
-          $demoPlanHtml .= '<p style="color:#b4232d">' . $escape($planRow['critical_note']) . '</p>';
+          $demoPlanHtml .= '<p class="project-critical-note">' . $escape($planRow['critical_note']) . '</p>';
         }
         $demoPlanHtml .= '</li>';
       }
@@ -2040,10 +2066,10 @@ if ($isDashboardDemo) {
   foreach ($demoCards as $card) $demoDashboardHtml .= $metric($card[0], $card[1], $card[2]);
   $demoDashboardHtml .= '</div><div class="project-dashboard-grid">'
     . '<article class="project-panel"><h3>Planning versus realisatie</h3><p class="project-muted">Fictieve projectvoortgang: gepland 70%, gerealiseerd 62%.</p>'
-    . '<div class="project-demo-bar"><span style="width:70%;background:#aab8c8"></span></div><div class="project-demo-bar"><span style="width:62%;background:#175a91"></span></div>'
+    . '<div class="project-demo-bar"><span class="project-demo-planned"></span></div><div class="project-demo-bar"><span class="project-demo-realized"></span></div>'
     . '<p class="project-muted">Grijs: planning · Blauw: realisatie</p></article>'
     . '<article class="project-panel"><h3>Personeelsuren</h3><p class="project-muted">Fictief: 8.400 uur gepland, 8.950 uur werkelijk.</p>'
-    . '<div class="project-demo-bar"><span style="width:84%;background:#aab8c8"></span></div><div class="project-demo-bar"><span style="width:89.5%;background:#175a91"></span></div>'
+    . '<div class="project-demo-bar"><span class="project-demo-hours-planned"></span></div><div class="project-demo-bar"><span class="project-demo-hours-actual"></span></div>'
     . '<p class="project-muted">Afwijking: +550 uur</p></article>'
     . '<article class="project-panel"><h3>Opdrachtgever & contacten</h3><p>Demo Woningcorporatie B.V.</p><p class="project-muted">Contact: M. de Vries · Projectcoördinator</p></article>'
     . '<article class="project-panel"><h3>Projectscope</h3><p>Renovatie van 232 woningen, inclusief kozijnen, glas en aansluitende bouwkundige werkzaamheden.</p><p class="project-muted">Fictieve CRM-omschrijving</p></article>'
@@ -2079,8 +2105,12 @@ try {
     error_log('Office project order number lookup unavailable');
 }
 
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Project - BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#1b2634;margin:0}main{max-width:1000px;margin:40px auto;padding:24px}section{background:white;padding:28px;border:1px solid #dbe1e8;border-radius:12px}dt{font-weight:700;margin-top:16px}dd{margin:4px 0}.modules{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}.module{border:1px solid #dbe1e8;border-radius:10px;padding:18px;background:#f8fafc}.module strong,.module small{display:block}.module small{color:#58697c;margin-top:8px}form{display:grid;gap:12px;max-width:460px}label{display:grid;gap:5px}input,select,button{padding:10px;font:inherit}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;border-bottom:1px solid #dbe1e8}.office-shell{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}.office-sidebar{background:#162639;color:#fff;padding:24px 14px}.office-brand{font-size:20px;font-weight:750;margin:0 10px 25px}.office-side-item{display:block;padding:12px 14px;border-radius:8px;color:#e7edf5;text-decoration:none;margin:3px 0}.office-side-item[aria-current]{background:#30516d;color:white}.office-shell main{max-width:none;margin:0;min-width:0;padding:28px clamp(18px,4vw,55px)}.project-buildings-panel{padding:20px;margin:0 0 18px;background:#fff;border:1px solid #dbe1e8;border-radius:12px}.project-buildings-panel h2{margin:0 0 16px;font-size:20px}.project-building-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.project-building-item{border:1px solid #dbe1e8;border-radius:10px;padding:16px;background:#f8fafc;line-height:1.7}.project-building-item strong{display:block}.project-buildings-panel table{display:table}.project-buildings-panel table th{background:#f8fafc}.project-identity{display:flex;flex-wrap:wrap;gap:12px 26px;align-items:center;padding:14px 18px;background:#f8fafc;border:1px solid #dbe1e8;border-radius:10px;margin:16px 0 22px}.project-identity div{display:grid;gap:3px}.project-identity small{font-size:12px;color:#63748a}.project-identity strong{font-size:15px}.project-related-actions{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 20px}.project-related-actions a{color:#175a91;font-weight:650}.project-demo-banner{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:15px 18px;border:1px solid #cba74b;border-radius:12px;background:#fff8e6;margin:16px 0}.project-demo-banner span{flex:1}.project-demo-banner a,.project-demo-link{color:#175a91;font-weight:700}.project-demo-bar{height:15px;background:#edf2f7;border-radius:10px;margin:12px 0;overflow:hidden}.project-demo-bar span{display:block;height:100%;border-radius:10px}.project-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0 28px}.project-metric,.project-panel{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:22px;min-width:0}.project-metric span,.project-metric small{display:block;color:#64748b;font-size:13px}.project-metric strong{display:block;font-size:clamp(23px,2vw,32px);margin:8px 0;color:#162639}.project-dashboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.project-panel h3{margin-top:0}.project-muted{color:#63748a;line-height:1.6}.project-progress{height:13px;border-radius:30px;background:#e8eef4;overflow:hidden;margin:18px 0}.project-progress-fill{height:100%;background:#175a91;border-radius:30px}.office-dossier-nav a[aria-current]{background:#30516d;color:white}.office-shell>main>section{max-width:none}.project-dashboard h2{margin:18px 0}@media(max-width:1000px){.project-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.project-metrics,.project-dashboard-grid{grid-template-columns:1fr}}.office-dossier-nav{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:24px;padding-bottom:14px;border-bottom:1px solid #dbe1e8}.office-dossier-nav a{padding:9px 12px;background:#edf3f8;border-radius:8px;text-decoration:none;color:#234a68;font-weight:650}.office-dossier-nav a:focus-visible{outline:3px solid #e9a72c}.office-tabs{display:flex;gap:20px;border-bottom:1px solid #dbe1e8;margin-bottom:20px}.office-tab{padding:12px 2px;text-decoration:none;color:#34465a}.office-tab[aria-current]{border-bottom:3px solid #2e688e;font-weight:700}@media(max-width:700px){.office-shell{grid-template-columns:1fr}.office-sidebar{padding:12px}.office-brand{margin:0 0 10px}.office-sidebar nav{display:flex;gap:6px}.office-shell main{padding:18px}}
-#project-werkbank > .office-kickstart-panel{background:var(--office-surface, var(--surface, #172234));color:var(--office-text, var(--text, #eef4fc));border:1px solid var(--office-border, #40516a);border-radius:12px;padding:24px;margin-top:20px}#project-werkbank > .office-kickstart-panel h3,#project-werkbank > .office-kickstart-panel p{color:inherit}#project-werkbank > .office-kickstart-panel [role=status]{border-left:3px solid #7caef2;padding-left:12px;line-height:1.5}</style></head><body><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($homeUrl) . '">Overzicht</a><a class="office-side-item" aria-current="page" href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten') . '">Projecten</a><a class="office-side-item" href="' . $escape($projectUrl . '&tab=arbeid-inzet') . '">Arbeid &amp; Inzet</a></nav></aside><main><p><a href="' . $escape($homeUrl) . '">← Mijn werkplek</a></p><section>' . $dossierNav . '<div id="project-gegevens"><h1>' . $escape((string) ($project['title'] ?? 'Project ' . $projectId)) . '</h1>' . $contractPriceHtml . '<div class="project-identity">'.($awardNumber ? '<div><small>Gunningsnummer</small><strong>'.$escape($awardNumber).'</strong></div>' : '').'<div><small>Projectnummer</small><strong>' . (int) $project['id'] . '</strong></div><div><small>Code</small><strong>' . $escape((string) ($project['code'] ?? '')) . '</strong></div><div><small>Status</small><strong>' . $escape((string) ($statusLabel ?? 'Onbekend')) . '</strong></div></div></div>' . $inspectionActions . '<div class="project-related-actions"><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten', ['project_id' => (int)$projectId])) . '">Projectdocumenten</a> <a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten/nieuw', ['project_id' => (int)$projectId])) . '">Nieuw document</a></div>' . ($activeTab === 'overzicht' ? $demoNotice . ($isDashboardDemo ? $demoDashboardHtml : $dashboardHtml) : '') . ($activeTab === 'gebouwen' ? '<div id="project-gebouwen">' . $buildingHtml . $housingHtml . $totalsHtml . $formHtml . '</div>' : '') . ($activeTab === 'werkvoorbereiding' ? $workbenchHtml : '') . ($activeTab === 'uitvoering' ? $executionHtml . $breakdownHtml : '') . ($activeTab === 'oplevering' ? $handoverHtml : '') . ($activeTab === 'arbeid-inzet' ? $arbeidInzetHtml : '') . ($activeTab === 'werkbegroting' ? $workBudgetTabHtml . $financialSectionHtml : '') . ($activeTab === 'wbs-rbs' ? $breakdownHtml : '') . ($activeTab === 'planning' ? $planningHtml : '')
+// Keep the existing inline delivery outside Office-test until its asset route is released.
+$projectStyles = \Brebo\Office\Intake\OfficeMount::isTest()
+  ? '<link rel="stylesheet" href="/office-test/assets/office-project.css">'
+  : '<style>' . (string)file_get_contents(dirname(__DIR__).'/resources/office-project.css') . '</style>';
+
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Project - BREBO Office</title>' . $projectStyles . '</head><body class="office-project-page"><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($homeUrl) . '">Overzicht</a><a class="office-side-item" aria-current="page" href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten') . '">Projecten</a><a class="office-side-item" href="' . $escape($projectUrl . '&tab=arbeid-inzet') . '">Arbeid &amp; Inzet</a></nav></aside><main><p><a href="' . $escape($homeUrl) . '">← Mijn werkplek</a></p><section><div id="project-gegevens"><h1>' . $escape((string) ($project['title'] ?? 'Project ' . $projectId)) . '</h1>' . $contractPriceHtml . '<div class="project-identity">'.($awardNumber ? '<div><small>Gunningsnummer</small><strong>'.$escape($awardNumber).'</strong></div>' : '').'<div><small>Projectnummer</small><strong>' . (int) $project['id'] . '</strong></div><div><small>Code</small><strong>' . $escape((string) ($project['code'] ?? '')) . '</strong></div><div><small>Status</small><strong>' . $escape((string) ($statusLabel ?? 'Onbekend')) . '</strong></div></div></div>' . $projectBuildingContext . $dossierNav . $inspectionActions . '<div class="project-related-actions"><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten', ['project_id' => (int)$projectId])) . '">Projectdocumenten</a> <a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten/nieuw', ['project_id' => (int)$projectId])) . '">Nieuw document</a></div>' . $dossierTools . ($activeTab === 'overzicht' ? $demoNotice . ($isDashboardDemo ? $demoDashboardHtml : $dashboardHtml) : '') . ($activeTab === 'gebouwen' ? '<div id="project-gebouwen">' . $buildingHtml . $housingHtml . $totalsHtml . $formHtml . '</div>' : '') . ($activeTab === 'werkvoorbereiding' ? $workbenchHtml : '') . ($activeTab === 'uitvoering' ? $executionHtml . $breakdownHtml : '') . ($activeTab === 'oplevering' ? $handoverHtml : '') . ($activeTab === 'arbeid-inzet' ? $arbeidInzetHtml : '') . ($activeTab === 'werkbegroting' ? $workBudgetTabHtml . $financialSectionHtml : '') . ($activeTab === 'wbs-rbs' ? $breakdownHtml : '') . ($activeTab === 'planning' ? $planningHtml : '')
   . ($activeTab === 'overzicht' && \Brebo\Office\Intake\OfficeMount::isTest()
       && getenv('OFFICE_TEST_ENGINEERING_ENABLED') === 'enabled'
       ? (static function () use ($db, $projectId, $canManage, $buildings, $csrfToken): string {

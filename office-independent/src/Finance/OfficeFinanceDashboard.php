@@ -56,7 +56,7 @@ final class OfficeFinanceDashboard {
     $h.=self::metric('Openstaande verkoopfacturen',$v('outstanding_gross_cents'),isset($s['overdue_gross_cents'])?'Waarvan vervallen: '.self::money((int)$s['overdue_gross_cents']).' · incl. btw':'Verzonden facturen minus ontvangsten · incl. btw','amber',$sale,'◷');
     $h.=self::metric('Te factureren',$v('unbilled_net_cents'),'Resterende vrijgegeven aanneemsom · excl. btw','purple',$sale.'?terms=1','▤');
     if($bankAllowed){[$total,$note]=self::bankTotal($data);$h.=self::metric('Totaal banksaldo',$total,$note,$total===null?'neutral':($total<0?'red':'teal'),$url('finance/betaalcentrum'),'◉');}
-    else $h.=self::metric('Conceptfacturen',$v('draft_gross_cents'),(int)($s['draft_count']??0).' concepten · nog geen omzet · incl. btw','purple',$sale,'▤');
+    else $h.=self::metric('Conceptfacturen',$v('draft_gross_cents'),($available&&isset($s['draft_count'])?(int)$s['draft_count'].' concepten · nog geen omzet · incl. btw':'Concepten nog niet beschikbaar'),'purple',$sale,'▤');
     $h.='</div><div class="fd-chart-grid"><section class="fd-panel"><div class="fd-panel-head"><div><span class="fd-eyebrow">ONTWIKKELING</span><h3>Omzet & geboekte kosten</h3></div><span class="fd-tag">Excl. btw</span></div>'.self::monthly($c,$today).'<p class="fd-note">Laatste maximaal zes maanden van dit jaar. Geboekte kosten bevatten directe kosten, gewaardeerde uren en overhead; concepten tellen niet mee.</p></section>';
     $open=$v('outstanding_gross_cents');$late=$v('overdue_gross_cents');$h.='<section class="fd-panel"><div class="fd-panel-head"><div><span class="fd-eyebrow">DEBITEUREN</span><h3>Wat staat er nog open?</h3></div><span class="fd-tag">Incl. btw</span></div>';
     if($open!==null&&$late!==null){$notDue=max(0,$open-$late);$pct=$open>0?min(100,100*$late/$open):0;$h.='<div class="fd-donut-layout"><svg class="fd-donut" viewBox="0 0 140 140" role="img" aria-label="'.$e('Vervallen '.self::money($late).'; nog niet vervallen '.self::money($notDue)).'"><circle cx="70" cy="70" r="59" fill="none" stroke="'.($open===0?'#edf1f6':'#2876db').'" stroke-width="16"/><circle cx="70" cy="70" r="59" fill="none" stroke="#c14e56" stroke-width="16" stroke-dasharray="'.number_format(370.708*$pct/100,3,'.','').' 370.708" transform="rotate(-90 70 70)"/><text class="fd-donut-number" x="70" y="72" text-anchor="middle">'.($open===0?'0':number_format($pct,0,',','.').'%').'</text><text x="70" y="91" text-anchor="middle">vervallen</text></svg><div class="fd-donut-values"><p><i class="fd-legend-blue"></i>Nog niet vervallen<strong>'.self::money($notDue).'</strong></p><p><i class="fd-legend-red"></i>Vervallen verkoopfacturen<strong>'.self::money($late).'</strong></p></div></div>';
@@ -71,9 +71,46 @@ final class OfficeFinanceDashboard {
     $h.='<section class="fd-panel"><div class="fd-panel-head"><div><span class="fd-eyebrow">RESULTAATOPBOUW</span><h3>Van omzet naar resultaat</h3></div><span class="fd-tag">Excl. btw</span></div>';
     if($c){$rows=[['Omzet',(int)$c['revenue_cents'],'blue'],['Directe kosten',(int)$c['direct_cents'],'amber'],['Arbeidskosten',(int)$c['labor_cents'],'purple'],['Overhead',(int)$c['overhead_cents'],'neutral']];if($result!==null)$rows[]=['Bedrijfsresultaat',$result,$result<0?'red':'green'];$h.=self::bars($rows,'Opbouw resultaat: omzet directe kosten arbeid en overhead');if($result===null)$h.='<div class="fd-callout"><strong>Kostengrondslag aanvullen</strong><p>Marge en resultaat verschijnen na bevestiging van de volledige kosten en uren. Ontbrekende kosten worden niet als nul aangenomen.</p></div>';}else $h.='<div class="fd-empty">Bevestig de kostengrondslag in de financiële administratie.</div>';
     $h.='<a class="fd-link" href="'.$admin.'?tab=review">Naar administratiecontrole ↗</a></section></div>';
-    $h.='<section class="fd-panel"><div class="fd-panel-head"><div><span class="fd-eyebrow">ACTIES</span><h3>Werkvoorraad</h3></div><a class="fd-link" href="'.$e($url('finance/betaalcentrum')).'">Betaalcentrum ↗</a></div><div class="fd-work">';
-    foreach(['to_code'=>['Te coderen','blue'],'blocked'=>['Geblokkeerd','red'],'to_approve'=>['Ter goedkeuring','amber'],'ready_to_pay'=>['Goedgekeurde vrijgave','green']] as $key=>[$label,$tone]){$h.='<a class="fd-work-item fd-'.$tone.'" href="'.$e($url('finance/betaalcentrum',['queue'=>$key])).'"><span>'.$label.'</span><strong>'.(!empty($data['finance_unlinked_project'])?'—':(int)($data['counts'][$key]??0)).'</strong><small>'.(!empty($data['finance_unlinked_project'])?'Inkoopbron niet gekoppeld':self::e(self::decimalMoney($data['amounts_inc_vat'][$key]??'0')).' incl. btw').'</small></a>';}
-    $h.='</div><p class="fd-note">Geen bewijs van bankbetaling. Betalingen worden afzonderlijk geregistreerd.</p><div class="fd-actions"><a href="'.$sale.'">Naar verkoopfacturen</a><a href="'.$admin.'">Financiële administratie openen</a><a href="'.$e($url('finance/nieuw')).'">Nieuwe inkoopfactuur</a></div></section></div>';return $h;
+    if(!empty($data['finance_unlinked_project'])&&getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'){
+      $h.=self::nativeWork($c,$admin);
+    }else{
+      $h.='<section class="fd-panel"><div class="fd-panel-head"><div><span class="fd-eyebrow">ACTIES</span><h3>Inkoopfacturen verwerken</h3></div><a class="fd-link" href="'.$e($url('finance/betaalcentrum')).'">Inkoopfacturen ↗</a></div><div class="fd-work">';
+      foreach(['to_code'=>['Te coderen','blue'],'blocked'=>['Geblokkeerd','red'],'to_approve'=>['Ter goedkeuring','amber'],'ready_to_pay'=>['Goedgekeurde vrijgave','green']] as $key=>[$label,$tone]){$h.='<a class="fd-work-item fd-'.$tone.'" href="'.$e($url('finance/betaalcentrum',['queue'=>$key])).'"><span>'.$label.'</span><strong>'.(!empty($data['finance_unlinked_project'])?'—':(int)($data['counts'][$key]??0)).'</strong><small>'.(!empty($data['finance_unlinked_project'])?'Inkoopbron niet gekoppeld':self::e(self::decimalMoney($data['amounts_inc_vat'][$key]??'0')).' incl. btw').'</small></a>';}
+      $h.='</div><p class="fd-note">Geen bewijs van bankbetaling. Betalingen worden afzonderlijk geregistreerd.</p></section>';
+    }
+    $h.='<div class="fd-actions"><a href="'.$sale.'">Naar verkoopfacturen</a><a href="'.$admin.'">Financiële administratie openen</a><a href="'.$e($url('finance/nieuw')).'">Nieuwe inkoopfactuur</a></div></div>';return $h;
   }
+  /** Work items from the already authorized Office ledger, with no legacy queue guesses. */
+  private static function nativeWork(array $center,string $admin):string {
+    $h='<section class="fd-panel"><div class="fd-panel-head"><div><span class="fd-eyebrow">ACTIES</span><h3>Inkoop en kosten verwerken</h3></div><a class="fd-link" href="'.$admin.'?tab=purchases">Inkoopfacturen ↗</a></div>';
+    if(!isset($center['pending_purchase_count'],$center['unpriced_hours_count'],$center['postings'],$center['as_of'])){
+      return $h.'<p class="fd-empty">De financiële werkvoorraad is nog niet beschikbaar.</p></section>';
+    }
+    $openCount=0;$openCents=0;$lateCount=0;$lateCents=0;$complete=true;
+    foreach($center['postings'] as $posting){
+      if(!isset($posting['status'],$posting['cash_due'],$posting['gross_cents'],$posting['paid_cents'])){
+        $complete=false;break;
+      }
+      if($posting['status']!=='booked'||(int)$posting['cash_due']!==1)continue;
+      $outstanding=max(0,(int)$posting['gross_cents']-(int)$posting['paid_cents']);
+      if($outstanding===0)continue;
+      ++$openCount;$openCents+=$outstanding;
+      if(!empty($posting['due_date'])&&$posting['due_date']<$center['as_of']){
+        ++$lateCount;$lateCents+=$outstanding;
+      }
+    }
+    $cards=[
+      ['Inkoopconcepten',(string)(int)$center['pending_purchase_count'],'Te controleren en boeken · dit jaar',$admin.'?tab=purchases','blue'],
+      ['Openstaande kosten',$complete?(string)$openCount:'—',$complete?self::money($openCents).' incl. btw':'Stand niet beschikbaar',$admin.'?tab=purchases','amber'],
+      ['Vervallen kosten',$complete?(string)$lateCount:'—',$complete?self::money($lateCents).' incl. btw · met vervaldatum':'Stand niet beschikbaar',$admin.'?tab=purchases',$lateCount>0?'red':'neutral'],
+      ['Uren nog te waarderen',(string)(int)$center['unpriced_hours_count'],'Goedgekeurde registraties · dit jaar',$admin.'?tab=hours','purple'],
+    ];
+    $h.='<div class="fd-work">';
+    foreach($cards as [$title,$count,$note,$href,$tone]){
+      $h.='<a class="fd-work-item fd-'.$tone.'" href="'.self::e($href).'"><span>'.self::e($title).'</span><strong>'.self::e($count).'</strong><small>'.self::e($note).'</small></a>';
+    }
+    return $h.'</div><p class="fd-note">Openstaande kosten zijn geboekte inkoop en overige kosten die nog betaald moeten worden. Registreer een bankbetaling bij de betreffende boeking.</p></section>';
+  }
+
   private static function decimalMoney(mixed $v):string{return '€ '.number_format((float)$v,2,',','.');}
 }

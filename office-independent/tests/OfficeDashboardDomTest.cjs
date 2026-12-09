@@ -23,8 +23,29 @@ const blocked=new JSDOM('',{url:'https://office.test',runScripts:'outside-only'}
 (async()=>{
 const monitor=new JSDOM('<section data-wallboard data-boards="main,second"><button data-present></button><div class="office-dash-grid">Old data</div><span role="status"></span></section>',{url:'https://office.test/office-test/mijn-dashboard?view=wallboard',runScripts:'outside-only',pretendToBeVisual:true});
 let refresh;monitor.window.setInterval=fn=>{refresh=fn;};monitor.window.AbortSignal.timeout=()=>undefined;
-monitor.window.fetch=async()=>({ok:true,json:async()=>({widgets:[{label:'Projecten',value:'2',tone:'neutral',note:'Test'}],columns:2,updated:'Updated'})});
-monitor.window.eval(dashboard);await refresh();assert.equal(monitor.window.document.querySelector('strong').textContent,'2');
+const project={label:'Projecten',value:'5',tone:'neutral',state:'available',note:'Test',visual:{kind:'project-status',parts:[{label:'Overig',count:2,tone:'other'},{label:'In wacht',count:1,tone:'waiting'},{label:'Kritiek',count:2,tone:'critical'}]}};
+monitor.window.fetch=async()=>({ok:true,json:async()=>({widgets:[project],columns:2,updated:'Updated'})});
+monitor.window.eval(dashboard);await refresh();assert.equal(monitor.window.document.querySelector('strong').textContent,'5');
+assert.equal(monitor.window.document.querySelector('.office-dash-card').dataset.dataState,'available');
+const segments=[...monitor.window.document.querySelectorAll('svg rect')];
+assert.equal(segments.length,3);assert.equal(segments.reduce((total,rect)=>total+Number(rect.getAttribute('width')),0),100);
+assert.equal(segments[0].dataset.status,'other');assert.equal(monitor.window.document.querySelector('[style]'),null);
+monitor.window.fetch=async()=>({ok:true,json:async()=>({widgets:[{label:'Projecten',value:'0',tone:'neutral',state:'zero',note:'Geen projecten'},{label:'Kritieke projecten',value:'Niet beschikbaar',tone:'neutral',state:'unavailable',note:'Bron ontbreekt'}],columns:2,updated:'Updated'})});
+await refresh();
+assert.equal(monitor.window.document.querySelector('[data-data-state="zero"] .office-dash-data-label').textContent,'Nul voor deze selectie');
+assert.equal(monitor.window.document.querySelector('[data-data-state="unavailable"] .office-dash-data-label').textContent,'Bron niet beschikbaar');
+// A hidden tab must stay empty even when an already running request completes.
+let resolveResponse;
+monitor.window.fetch=()=>new Promise(resolve=>{resolveResponse=resolve;});
+const pending=refresh();
+Object.defineProperty(monitor.window.document,'hidden',{value:true,configurable:true});
+monitor.window.document.dispatchEvent(new monitor.window.Event('visibilitychange'));
+resolveResponse({ok:true,json:async()=>({widgets:[project],columns:2,updated:'Updated'})});
+await pending;assert.equal(monitor.window.document.querySelector('.office-dash-grid').childElementCount,0);
+Object.defineProperty(monitor.window.document,'hidden',{value:false,configurable:true});
+// Invalid responses must not leave the cards rendered before the malformed row.
+monitor.window.fetch=async()=>({ok:true,json:async()=>({widgets:[project,{state:'invalid'}],columns:2,updated:'Updated'})});
+await refresh();assert.equal(monitor.window.document.querySelector('.office-dash-grid').childElementCount,0);
 monitor.window.fetch=async()=>({ok:false});await refresh();assert.equal(monitor.window.document.querySelector('.office-dash-grid').childElementCount,0);assert.match(monitor.window.document.querySelector('[role=status]').textContent,/Niet beschikbaar/);
 monitor.window.close();dom.window.close();blocked.window.close();console.log('OFFICE_DASHBOARD_DOM_PASS');
 })().catch(e=>{console.error(e);process.exit(1);});

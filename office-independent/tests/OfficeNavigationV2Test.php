@@ -2,37 +2,67 @@
 declare(strict_types=1);
 require_once dirname(__DIR__) . '/src/Intake/OfficeNavigation.php';
 use Brebo\Office\Intake\OfficeNavigation;
+foreach(['OFFICE_TEST_CRM_ENABLED','OFFICE_TEST_MARKETING_ENABLED','OFFICE_FINANCE_ENABLED',
+  'OFFICE_TEST_REPORT_STUDIO_ENABLED','OFFICE_TEST_INSPECTION_UI_ENABLED',
+  'OFFICE_TEST_GOVERNANCE_ENABLED']as$flag)putenv($flag.'=disabled');
 putenv('OFFICE_NATIVE_PROJECTS_ENABLED=enabled');
 putenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED=enabled');
 $nav=OfficeNavigation::mainV2('/office-test/projecten');
-foreach(['Mijn werkplek','Marketing','Sales','Relaties','Gebouwen','Projecten','Resources','Finance','Documenten &amp; communicatie'] as $name) {
+foreach(['Mijn werkplek','Gebouwen','Projecten','Resources','Documenten &amp; communicatie'] as $name) {
   if(!str_contains($nav,$name)){fwrite(STDERR,"Missing group: ".$name.PHP_EOL);exit(1);}
 }
-if(substr_count($nav,'<details ')!==11){fwrite(STDERR,"Expected eleven collapsible groups".PHP_EOL);exit(1);}
-if(substr_count($nav,'class="office-nav-icon"')!==11){throw new RuntimeException('Each group must have a decorative icon');}
+if(substr_count($nav,'<details ')!==5){fwrite(STDERR,"Expected only the five available navigation groups".PHP_EOL);exit(1);}
+if(substr_count($nav,'class="office-nav-icon"')!==5){throw new RuntimeException('Each available group must have a decorative icon');}
+if(str_contains($nav,'office-nav-unavailable')||str_contains($nav,'Nog niet aangesloten'))throw new RuntimeException('Empty groups clutter the navigation');
+preg_match_all('~<details class="office-nav-group".*?</details>~s',$nav,$availableGroups);
+foreach($availableGroups[0]as$group)if(!str_contains($group,'<a'))throw new RuntimeException('Navigation group has no available destination');
 if(substr_count($nav,' open')!==1){fwrite(STDERR,"Expected one open group".PHP_EOL);exit(1);}
 if(!str_contains($nav,'/office-test/projecten?view=inzet')){fwrite(STDERR,"Missing Inzet link".PHP_EOL);exit(1);}
 if(!str_contains($nav,'href="/office-test/gebouwen"')){fwrite(STDERR,"Buildings overview link missing".PHP_EOL);exit(1);}
 if(!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Gebouwen</summary>~sU',OfficeNavigation::mainV2('/office-test/gebouwen'))){fwrite(STDERR,"Buildings navigation not selected".PHP_EOL);exit(1);}
 if (!str_contains($nav, 'Personeel') || !str_contains($nav, 'Inzet en planning')) { fwrite(STDERR, "Personnel links missing\n"); exit(1); }
 foreach (['/office-test/personeel/medewerkers','tab=planning','tab=onsite','tab=controle'] as $tab) { if (!str_contains($nav, $tab)) { fwrite(STDERR, "Missing personnel tab: $tab\n"); exit(1); } }
+// A feature flag alone must not advertise a handler absent from the active release.
 putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=enabled');
 putenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED=enabled');
-$inspectionNav=OfficeNavigation::mainV2('/office-test/inspectie');
 foreach (['/office-test/inspecties','/office-test/inspectie'] as $url) {
-  if (!str_contains($inspectionNav,'href="'.$url.'"')) { fwrite(STDERR,"Missing inspection link: $url\n"); exit(1); }
+  if (!OfficeNavigation::routeAvailable($url) && str_contains(OfficeNavigation::mainV2('/office-test/gebouwen'),'href="'.$url.'"')) {
+    throw new RuntimeException('Navigation advertises a missing inspection handler');
+  }
 }
-if (!preg_match('~<summary aria-current="page">[^<]*(?:<svg[^>]*>.*?</svg> )?Gebouwen</summary>~s',$inspectionNav)) {
-  fwrite(STDERR,"Inspection must select Buildings navigation\n"); exit(1);
-}
-putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=disabled');
-if (str_contains(OfficeNavigation::mainV2('/office-test/gebouwen'),'href="/office-test/inspectie')) {
-  fwrite(STDERR,"Inspection links exposed with UI disabled\n"); exit(1);
-}
-putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=enabled');
-putenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED=disabled');
-if (str_contains(OfficeNavigation::mainV2('/office-test/gebouwen'),'href="/office-test/inspectie')) {
-  fwrite(STDERR,"Inspection links exposed with schema disabled\n"); exit(1);
+// Preserve verified legacy runtime routes as well as native VPS routes.
+$originalPrivateRoot=getenv('OFFICE_PRIVATE_ROOT');
+$runtimeFixture=sys_get_temp_dir().'/office-navigation-'.bin2hex(random_bytes(6));
+$privateFixture=$runtimeFixture.'/office_calc_test/release-fixture/private';
+mkdir($privateFixture.'/public',0700,true);
+mkdir($runtimeFixture.'/public_html/office-test',0700,true);
+file_put_contents($runtimeFixture.'/public_html/office-test/index.php', "<?php \$routes=['/office-test/inspectie'=>'inspection-form.php','/office-test/inspecties'=>'inspection-list.php'];");
+file_put_contents($privateFixture.'/public/inspection-form.php', '<?php // navigation fixture');
+file_put_contents($privateFixture.'/public/inspection-list.php', '<?php // navigation fixture');
+try {
+  putenv('OFFICE_PRIVATE_ROOT='.$privateFixture);
+  $inspectionNav=OfficeNavigation::mainV2('/office-test/inspectie');
+  foreach (['/office-test/inspecties','/office-test/inspectie'] as $url) {
+    if (!str_contains($inspectionNav,'href="'.$url.'"')) throw new RuntimeException('Available inspection handler lost');
+  }
+  unlink($privateFixture.'/public/inspection-form.php');
+  if(OfficeNavigation::routeAvailable('/office-test/inspectie'))throw new RuntimeException('Router source cache must not cache target-file availability');
+  file_put_contents($privateFixture.'/public/inspection-form.php','<?php // navigation fixture');
+  if (!preg_match('~<summary aria-current="page">[^<]*(?:<svg[^>]*>.*?</svg> )?Gebouwen</summary>~s',$inspectionNav)) {
+    throw new RuntimeException('Inspection must select Buildings navigation');
+  }
+  putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=disabled');
+  if (str_contains(OfficeNavigation::mainV2('/office-test/gebouwen'),'href="/office-test/inspectie')) throw new RuntimeException('Inspection UI gate lost');
+  putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=enabled');
+  putenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED=disabled');
+  if (str_contains(OfficeNavigation::mainV2('/office-test/gebouwen'),'href="/office-test/inspectie')) throw new RuntimeException('Inspection schema gate lost');
+} finally {
+  putenv($originalPrivateRoot===false?'OFFICE_PRIVATE_ROOT':'OFFICE_PRIVATE_ROOT='.$originalPrivateRoot);
+  unlink($runtimeFixture.'/public_html/office-test/index.php');
+  unlink($privateFixture.'/public/inspection-form.php');
+  unlink($privateFixture.'/public/inspection-list.php');
+  rmdir($privateFixture.'/public');rmdir($privateFixture);rmdir(dirname($privateFixture));rmdir(dirname($privateFixture,2));
+  rmdir($runtimeFixture.'/public_html/office-test');rmdir($runtimeFixture.'/public_html');rmdir($runtimeFixture);
 }
 putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=disabled');
 putenv('OFFICE_NATIVE_PROJECTS_ENABLED=disabled');
@@ -193,4 +223,37 @@ if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Resources</su
 if (str_contains($projectNav,'<summary>Personeel</summary>')
   || str_contains($projectNav,'<summary>Gebouwen</summary>')
   || str_contains($projectNav,'<summary>Bedrijfsvoering</summary>')) throw new RuntimeException('Legacy menu headings still present');
+// Validation pages retain the same navigation and form payload; denied/API responses stay untouched.
+putenv('OFFICE_TEST_NAV_V2_ENABLED=enabled');
+foreach ([200,400,409,422] as $status) {
+  $validation=OfficeNavigation::decorate($html,'/office-test/crm/relaties/nieuw',[],$status,'text/html; charset=utf-8');
+  if (!str_contains($validation,'data-office-theme="brebo-2026"') || !str_contains($validation,'name="csrf_token" value="preserved"') || substr_count($validation,'aria-label="Hoofdnavigatie"')!==1) {
+    throw new RuntimeException('Validation form lost shell or field payload: '.$status);
+  }
+  if (OfficeNavigation::decorate($validation,'/office-test/crm/relaties/nieuw',[],$status,'text/html')!==$validation) throw new RuntimeException('Validation shell duplicated');
+}
+foreach ([302,403,404,500,503] as $status) if (OfficeNavigation::decorate($html,'/office-test/projecten',[],$status,'text/html')!==$html) throw new RuntimeException('Protected status decorated');
+if (OfficeNavigation::decorate($html,'/office-test/projecten',[],422,'application/json')!==$html) throw new RuntimeException('JSON response decorated');
+if (OfficeNavigation::decorate($html,'/office-test/api/example',[],200,'text/html')!==$html) throw new RuntimeException('API response decorated');
+
+// Active module selection and contextual links follow actual destinations.
+putenv('OFFICE_BASE_PATH=/office-test');
+putenv('OFFICE_TEST_GOVERNANCE_ENABLED=enabled');
+putenv('OFFICE_TEST_GOVERNANCE_SCHEMA_VERIFIED=enabled');
+if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Kennis &amp; kwaliteit</summary>~sU',OfficeNavigation::mainV2('/office-test/kwaliteit'))) throw new RuntimeException('Quality opens wrong group');
+putenv('OFFICE_TEST_REPORT_STUDIO_ENABLED=enabled');
+putenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED=enabled');
+$_GET=['view'=>'reports'];
+$reportNav=OfficeNavigation::mainV2('/office-test/documenten');
+if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Rapporten</summary>~sU',$reportNav)) throw new RuntimeException('Reports opens wrong group');
+if (str_contains($reportNav,'href="/office-test/rapportagestudio"')) throw new RuntimeException('Context-bound report endpoint advertised without context');
+if (OfficeNavigation::reportStudioVisible() && !str_contains(OfficeNavigation::scope(17,'rapporten'),'/office-test/rapportagestudio?context=project&amp;id=17')) throw new RuntimeException('Report project context lost');
+if (OfficeNavigation::projectId('/office-test/rapportagestudio',['context'=>'deal','id'=>'17'])!==null) throw new RuntimeException('Deal confused with project scope');
+if (OfficeNavigation::projectId('/office-test/documenten',['project_id'=>'17'])!==17) throw new RuntimeException('Document project context lost');
+$_GET=[];
+foreach (['/office-test/crm/bedrijven','/office-test/calculatie-offertes','/office-test/informatie','/office-test/not-a-route','https://invalid.example/path','https://invalid.example/office-test/finance','/office-test/../../etc/passwd'] as $missing) {
+  if (OfficeNavigation::routeAvailable($missing)) throw new RuntimeException('Guessed navigation destination accepted');
+}
+preg_match_all('~href="([^"]+)"~',OfficeNavigation::mainV2('/office-test/'),$navigationUrls);
+foreach ($navigationUrls[1] as $url) if (!OfficeNavigation::routeAvailable(html_entity_decode($url,ENT_QUOTES,'UTF-8'))) throw new RuntimeException('Menu points to undeclared route');
 echo "OfficeNavigationV2Test OK".PHP_EOL;

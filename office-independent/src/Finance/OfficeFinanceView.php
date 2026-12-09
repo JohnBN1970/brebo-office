@@ -45,6 +45,13 @@ final class OfficeFinanceView {
     if ($view === 'payments' && OfficeMount::isTest() && ($data['bank_read_allowed'] ?? false) === true) {
       $html .= OfficeFinanceBankPanel::render($data['bank_snapshot'] ?? null);
     }
+    if ($view === 'payments' && $centerEnabled && !empty($data['finance_unlinked_project'])) {
+      if (($data['bank_read_allowed'] ?? false) !== true) {
+        $html .= '<p role="status">Bankgegevens zijn voor jouw account niet beschikbaar.</p>';
+      }
+      $html .= '<section><h2>Facturen verwerken</h2><p>Inkoopfacturen controleren, boeken en betalingen registreren doe je bij de betreffende factuur.</p><p><a href="/office-test/finance/administratie?tab=purchases">Inkoopfacturen openen</a> · <a href="/office-test/finance/verkoop">Verkoopfacturen openen</a></p></section>';
+      return $html . '</main></div></body></html>';
+    }
     if ($view === 'dossier') {
       $dossier = $data['registered_dossier'] ?? null;
       if (!is_array($dossier)) {

@@ -1,0 +1,90 @@
+/* Shared presentation for record forms; routes keep their own authorization and writes. */
+body.office-form-page {
+  margin: 0;
+  background: var(--office-ground, #f3f6fa);
+  color: var(--office-ink, #14243c);
+  font: 16px/1.55 system-ui, sans-serif;
+}
+.office-form-page *, .office-form-page *::before, .office-form-page *::after { box-sizing: border-box; }
+.office-form-page > main { max-width: 1040px; margin: 24px auto; padding: 24px; }
+.office-form-page main .office-record-card {
+  max-width: 1100px;
+  min-width: 0;
+  padding: clamp(16px, 2.5vw, 28px);
+  margin: 20px 0;
+  border: 1px solid var(--office-line, #dbe1e8);
+  border-radius: 12px;
+  background: var(--office-surface, #fff);
+}
+.office-form-page main .office-form-intro { max-width: 78ch; color: var(--office-muted, #526378); }
+.office-form-page main form.office-record-form { width: 100%; max-width: none; }
+.office-form-page main form.office-dossier-form.office-record-form { display: block; }
+.office-form-page main .office-record-form fieldset {
+  min-width: 0;
+  margin: 0 0 24px;
+  padding: 20px;
+  border: 1px solid var(--office-line, #dbe1e8);
+  border-radius: 10px;
+}
+.office-form-page main .office-record-form legend { padding: 0 8px; font-size: 17px; font-weight: 700; }
+.office-form-page main .office-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
+.office-form-page main .office-form-wide { grid-column: 1 / -1; }
+.office-form-page main .office-record-form label { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; font-weight: 600; }
+.office-form-page main .office-record-form :is(input:not([type=hidden]), select, textarea) {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--office-line, #b8c5d3);
+  border-radius: 6px;
+  background: var(--office-surface, #fff);
+  color: var(--office-ink, #14243c);
+  font: inherit;
+  font-weight: 400;
+}
+.office-form-page main .office-record-form textarea { resize: vertical; }
+.office-form-page main .office-record-form label:has(input:is([type=checkbox],[type=radio])) { flex-direction: row; align-items: flex-start; gap: 10px; }
+.office-form-page main .office-record-form input:is([type=checkbox],[type=radio]) { flex: 0 0 auto; width: 19px; min-height: 19px; height: 19px; margin: 3px 0 0; accent-color: #175a91; }
+.office-form-page main .office-form-hint { display: block; color: var(--office-muted, #526378); font-size: 14px; font-weight: 400; margin: 0 0 16px; }
+.office-form-page main label .office-form-hint { margin: 0; }
+.office-form-page main .office-form-optional { margin: 20px 0 0; }
+.office-form-page main .office-form-optional summary { cursor: pointer; font-weight: 650; color: var(--office-blue, #175a91); padding: 8px 0; }
+.office-form-page main .office-form-optional fieldset { margin: 16px 0 0; }
+.office-form-page main .office-form-optional fieldset > p { margin: 0 0 16px; }
+.office-form-page main .office-form-optional fieldset > label { margin-bottom: 12px; }
+.office-form-page main .office-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 24px 0 0; }
+.office-form-page main .office-record-form button {
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid #175a91;
+  border-radius: 7px;
+  background: #175a91;
+  color: #fff;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.office-form-page main .office-record-form button.danger { background: #a21d22; border-color: #a21d22; }
+.office-form-page main a { color: var(--office-blue, #175a91); }
+.office-form-page main .office-form-errors {
+  max-width: 1100px;
+  padding: 14px 18px;
+  margin: 16px 0;
+  border: 1px solid #d99393;
+  border-left: 4px solid #b4232d;
+  border-radius: 8px;
+  color: #a21d22;
+  background: var(--office-surface, #fff);
+}
+.office-form-page main .office-form-errors p { margin: 0; }
+.office-form-page main .office-form-errors ul { margin: 8px 0 0; padding-left: 22px; }
+.office-form-page main .office-record-form :is(input, select, textarea, button, summary, a):focus-visible { outline: 3px solid var(--office-blue, #175a91); outline-offset: 3px; }
+html[data-office-theme=night] .office-form-page main .office-form-errors { color: #ffb6b6; }
+@media (max-width: 640px) {
+  .office-form-page > main { margin: 0; padding: 16px; }
+  .office-form-page main .office-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .office-form-page main .office-record-form fieldset { padding: 14px; }
+  .office-form-page main .office-form-actions { align-items: stretch; }
+}

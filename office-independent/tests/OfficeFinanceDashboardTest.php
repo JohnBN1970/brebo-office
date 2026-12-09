@@ -20,5 +20,36 @@ $scope=$data;$scope['project']=['office_project_id'=>10,'title'=>'<script>PROJEC
 $incomplete=$data;$incomplete['sales_overview']['center']['operating_result_cents']=null;$incomplete['sales_overview']['center']['gross_margin_cents']=null;dashboardCheck(str_contains(V::render($incomplete,'dashboard'),'Kostengrondslag nog te bevestigen'),'Missing results stay unavailable');
 $unlinked=$data;$unlinked['finance_unlinked_project']=true;dashboardCheck(str_contains(V::render($unlinked,'dashboard'),'Inkoopbron niet gekoppeld'),'Unlinked purchasing source does not appear as zero work');
 putenv('OFFICE_FINANCE_PRESENTATION_MODE=enabled');$masked=V::render($data,'dashboard');foreach(['€ 900,00','€ 10.000,00','€ 1.210,00','fd-month-title','conic-gradient('] as $secret)dashboardCheck(!str_contains($masked,$secret),'Presentation hides money and graphs');putenv('OFFICE_FINANCE_PRESENTATION_MODE=disabled');
+// Native work items use the authorized ledger and exact remaining amounts,
+// never the unavailable historical approval queue or unknown-as-zero values.
+putenv('OFFICE_FINANCE_CENTER_ENABLED=enabled');
+$native=$data;$native['finance_unlinked_project']=true;
+$basePosting=['booking_date'=>'2026-11-01','status'=>'booked','net_cents'=>10000,'cash_due'=>1,'gross_cents'=>10000,'paid_cents'=>1000,'due_date'=>'2026-11-07'];
+$native['sales_overview']['center']['as_of']='2026-11-08';
+$native['sales_overview']['center']['pending_purchase_count']=3;
+$native['sales_overview']['center']['unpriced_hours_count']=2;
+$native['sales_overview']['center']['postings']=[
+  $basePosting,
+  array_replace($basePosting,['gross_cents'=>20000,'paid_cents'=>0,'due_date'=>'2026-12-01']),
+  array_replace($basePosting,['gross_cents'=>5000,'paid_cents'=>0,'due_date'=>null]),
+  array_replace($basePosting,['status'=>'reversed','gross_cents'=>999000]),
+  array_replace($basePosting,['cash_due'=>0,'gross_cents'=>888000]),
+  array_replace($basePosting,['paid_cents'=>10000]),
+];
+$nativeHtml=V::render($native,'dashboard');
+foreach(['Inkoopconcepten','Openstaande kosten','Vervallen kosten','Uren nog te waarderen','€ 340,00 incl. btw','€ 90,00 incl. btw · met vervaldatum'] as $expected){
+  dashboardCheck(str_contains($nativeHtml,$expected),'Native work evidence missing: '.$expected);
+}
+foreach(['Betaalcentrum','queue=to_approve','Inkoopbron niet gekoppeld'] as $absent){
+  dashboardCheck(!str_contains($nativeHtml,$absent),'Native work exposes obsolete processing path: '.$absent);
+}
+$missing=$native;unset($missing['sales_overview']['center']['pending_purchase_count']);
+dashboardCheck(str_contains(V::render($missing,'dashboard'),'financiële werkvoorraad is nog niet beschikbaar'),'Missing ledger does not become an empty work queue');
+$bank=V::render($native,'payments');
+dashboardCheck(str_contains($bank,'PRIVATE_TRANSACTION')&&str_contains($bank,'Inkoopfacturen openen'),'Native Bank retains bank detail and purchase entrypoint');
+dashboardCheck(!str_contains($bank,'Goedgekeurde vrijgave')&&!str_contains($bank,'getoonde nulbedragen'),'Bank must not append unavailable legacy work queues');
+$noBank=$native;$noBank['bank_read_allowed']=false;
+dashboardCheck(!str_contains(V::render($noBank,'payments'),'PRIVATE_TRANSACTION'),'Native Bank does not weaken bank permission');
+putenv('OFFICE_FINANCE_CENTER_ENABLED=disabled');
 putenv('OFFICE_BASE_PATH=/office');dashboardCheck(!str_contains(V::render($data,'dashboard'),'fd-kpis'),'New dashboard never activates in production');
 echo "OFFICE_FINANCE_DASHBOARD_OK\n";

@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if (!in_array($method,['GET','POST'],true)) { header('Allow: GET, POST'); http_response_code(405); exit; }
 if (getenv('OFFICE_BASE_PATH')!=='/office-test' || getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled'
@@ -93,19 +93,13 @@ if ($method==='POST') {
  $lead['owner_operator_id']=$ownerId;
 }
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Lead bewerken</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a}main{max-width:760px;margin:32px auto;padding:24px;background:white;border-radius:12px}label{display:block;margin:14px 0}input,textarea{display:block;width:100%;box-sizing:border-box;padding:10px}button{background:#175a91;color:white;border:0;border-radius:6px;padding:12px 20px}</style></head><body><main><p><a href="/office-test/crm/aanvragen/detail?id='.$id.'">Terug naar lead</a></p><h1>Lead bewerken</h1>';
-if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
-echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_lead_edit_csrf']).'"><input type="hidden" name="expected_updated_at" value="'.$h($lead['updated_at']).'">';
-foreach ($fields as $key=>$max) {
- echo '<label>'.$labels[$key];
- if ($key==='description') echo '<textarea name="'.$key.'" rows="5" maxlength="'.$max.'">'.$h($lead[$key]).'</textarea>';
- else echo '<input name="'.$key.'" value="'.$h($lead[$key]).'" maxlength="'.$max.'"'.($key==='contact_email'?' type="email"':'').($key==='title'?' required':'').'>';
- echo '</label>';
-}
-echo '<label>Gekoppelde relatie<select name="relation_id"><option value="">Geen relatie</option>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lead bewerken · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-forms.css"></head><body class="office-form-page"><main><p><a href="/office-test/crm/aanvragen/detail?id='.$id.'">← Terug naar leaddossier</a></p><h1>Lead bewerken</h1><p class="office-form-intro">Werk de aanvraag en opvolging bij. Geef bij het opslaan aan wat er is gewijzigd. Velden met * zijn verplicht.</p>';
+if ($error!=='') echo '<div class="office-form-errors" role="alert">'.$h($error).'</div>';
+echo '<section class="office-record-card"><form class="office-dossier-form office-record-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_lead_edit_csrf']).'"><input type="hidden" name="expected_updated_at" value="'.$h($lead['updated_at']).'"><fieldset><legend>Aanvraag</legend><div class="office-form-grid"><label class="office-form-wide">Onderwerp van de aanvraag *<input name="title" maxlength="255" required value="'.$h($lead['title']).'"></label><label class="office-form-wide">Omschrijving<textarea name="description" rows="5" maxlength="10000">'.$h($lead['description']).'</textarea></label></div></fieldset>';
+echo '<fieldset><legend>Contactpersoon</legend><div class="office-form-grid"><label>Naam contactpersoon<input name="contact_name" autocomplete="name" maxlength="255" value="'.$h($lead['contact_name']).'"></label><label>E-mailadres<input type="email" name="contact_email" autocomplete="email" maxlength="254" value="'.$h($lead['contact_email']).'"></label></div></fieldset>';
+echo '<fieldset><legend>Relatie en opvolging</legend><div class="office-form-grid"><label>Gekoppelde relatie<select name="relation_id"><option value="">Nog geen relatie gekoppeld</option>';
 foreach ($relations as $relation) echo '<option value="'.(int)$relation['id'].'"'.((int)($lead['relation_id']??0)===(int)$relation['id']?' selected':'').'>'.$h($relation['display_name']).'</option>';
-echo '</select></label>';
-echo '<label>Leadverantwoordelijke<select name="owner_operator_id"><option value="">Niet toegewezen</option>';
+echo '</select></label><label>Verantwoordelijke voor opvolging<select name="owner_operator_id"><option value="">Niet toegewezen</option>';
 foreach ($owners as $owner) echo '<option value="'.(int)$owner['id'].'"'.((string)($lead['owner_operator_id']??'')===(string)$owner['id']?' selected':'').'>'.$h($owner['username']).'</option>';
-echo '</select></label>';
-echo '<label>Reden van wijziging *<input name="reason" maxlength="500" required></label><button type="submit">Wijzigingen opslaan</button></form></main></body></html>';
+echo '</select></label></div></fieldset><fieldset><legend>Herkomst</legend><div class="office-form-grid"><label>Specificatie bron<input name="source_detail" maxlength="255" value="'.$h($lead['source_detail']).'"></label><label>Campagne (optioneel)<input name="campaign" maxlength="255" value="'.$h($lead['campaign']).'"></label></div></fieldset>';
+echo '<fieldset><legend>Wijziging vastleggen</legend><label>Reden van wijziging *<input name="reason" maxlength="500" required value="'.$h($reason??'').'"><small class="office-form-hint">Deze toelichting wordt samen met de wijziging in de historie bewaard.</small></label></fieldset><div class="office-form-actions"><button type="submit">Wijzigingen opslaan</button><a href="/office-test/crm/aanvragen/detail?id='.$id.'">Annuleren</a></div></form></section></main></body></html>';

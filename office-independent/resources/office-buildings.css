@@ -1,11 +1,14 @@
-.office-buildings{font:16px system-ui,sans-serif;background:var(--office-bg,#f4f6f9);color:var(--office-text,#1b2634);margin:0}
+.office-buildings{font:16px system-ui,sans-serif;background:var(--office-ground,#f4f6f9);color:var(--office-ink,#1b2634);margin:0}
 .office-buildings main{width:100%;max-width:1300px;margin:0 auto;padding:24px;min-width:0}
-.office-buildings main section{background:var(--office-surface,#fff);border:1px solid var(--office-border,#dbe1e8);border-radius:8px;padding:20px;margin:16px 0;scroll-margin-top:80px}
+.office-buildings main section{background:var(--office-surface,#fff);border:1px solid var(--office-line,#dbe1e8);border-radius:8px;padding:20px;margin:16px 0;scroll-margin-top:80px}
 .office-buildings main table{width:100%;border-collapse:collapse}
-.office-buildings main th,.office-buildings main td{text-align:left;padding:10px;border-bottom:1px solid var(--office-border,#dbe1e8)}
-.office-buildings main a{color:var(--office-accent,#175a91)}
+.office-buildings main th,.office-buildings main td{text-align:left;padding:10px;border-bottom:1px solid var(--office-line,#dbe1e8)}
+.office-buildings main a{color:var(--office-blue,#175a91)}
 .office-buildings main dl{display:grid;grid-template-columns:minmax(120px,1fr) 3fr;gap:8px 16px}.office-buildings main dd{margin:0;overflow-wrap:anywhere}.office-buildings main dt{font-weight:600}
 .office-buildings main details{margin:12px 0}.office-buildings main summary{cursor:pointer;font-weight:600}.office-buildings main input:not([type=hidden]),.office-buildings main select,.office-buildings main button{font:inherit;padding:9px;max-width:100%}
 .office-building-address-input{width:min(500px,80%)}.office-building-map{margin:20px 0 0}.office-building-map img{max-width:100%;height:auto;border-radius:8px}
-.office-dossier-nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.office-dossier-nav a{border:1px solid var(--office-border,#dbe1e8);border-radius:6px;padding:8px 12px;text-decoration:none}
+.office-dossier-nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.office-dossier-nav a{border:1px solid var(--office-line,#dbe1e8);border-radius:6px;padding:8px 12px;text-decoration:none}
 @media(max-width:650px){.office-buildings main{padding:16px}.office-buildings main section{overflow-x:auto}.office-buildings main dl{grid-template-columns:1fr}.office-buildings main dd{margin-bottom:8px}}
+
+.office-buildings *{box-sizing:border-box}
+.office-building-projects{max-width:100%;overflow-x:auto}.office-building-projects table{min-width:460px}

@@ -1,0 +1,54 @@
+# CompanyControl — samenhang van de werkplek
+
+## Inrichting van 9 december 2026
+
+CompanyControl gebruikt de bestaande Office-router, gegevensmodellen en toegangscontrole. De werkplek verbindt bestaande dossiers. Een menu of documentingang verleent geen aanvullende rechten.
+
+| Onderdeel | Ingang en samenhang |
+| --- | --- |
+| Mijn werkplek | Startpagina voor dagelijkse ingangen; Mijn dashboard voor cijfers; Dashboardbouwer en Wallboard voor de bestaande persoonlijke indeling. |
+| Sales | Lead → Deal → bestaande calculatie/offerteketen → project. Een nieuwe Deal vraagt eerst de naam en relatie, daarna de bestaande of nieuwe gebouwen. |
+| Relaties | Eén register voor relaties en contactpersonen; klant- en leveranciersselecties gebruiken hetzelfde register. |
+| Gebouwen | Eén gebouwendossier met zones, bouwdelen en gekoppelde, toegankelijke projecten. Vanuit het project blijft het gebouw op iedere tab zichtbaar. |
+| Projecten | Projectidentiteit, gebouwen en primaire dossiertabs blijven bij elkaar. Aanvullende rapportages, procesformulieren en controles staan onder Meer onderdelen. Projectmanager opent met het bestaande project-ID. |
+| Inzet | Projectplanning, OnSite en urencontrole gebruiken de bestaande project-/Inzet-routes. |
+| Finance | Overzicht voor financiële sturing; verkoopfacturen en inkoopfacturen voor verwerking. Betaalregistratie blijft bij de inkoopfactuur. Bank toont de bestaande bankfunctie volgens de afzonderlijke bankrechten. |
+| Documenten en rapporten | De centrale ingang selecteert een toegankelijk project. Projectdocumenten verwijst vervolgens met dat project-ID naar Rapportagestudio en Projectmanager. |
+| Kennis en kwaliteit | De bestaande kwaliteit-, risico- en inkooproutes blijven afhankelijk van hun bestaande activatie en toegang. |
+
+## Dossiercontext en navigatie
+
+- Het gedeelde menu bevat alleen bestaande routerbestemmingen met een aanwezige handler. Bestaande modulevlaggen blijven gelden. Routebeschikbaarheid vervangt geen autorisatie.
+- Documenten en Rapporten openen eerst een projectkeuze. Rapportagestudio krijgt altijd de vereiste context en het bijbehorende ID.
+- Gebouw → project → gebouwen/documenten/rapportage is in beide richtingen verbonden. Toegang tot een gebouw via het register verleent geen projecttoegang.
+- De projectkop toont maximaal twee gekoppelde gebouwen en een ingang naar het volledige gebouwenoverzicht. Namen komen uit de reeds geautoriseerde projectgegevens.
+- De gedeelde navigatie blijft aanwezig bij HTML-formulierfouten 400, 409 en 422. Redirects, JSON, downloads, printweergaven en toegangsfouten blijven zelfstandig.
+
+## Formulieren
+
+Relatieaanmaak, relatiebeheer, leadaanmaak, leadbewerking en Dealaanmaak gebruiken vaste veldgroepen, een duidelijke opslaanzone en passende invoertypen. De bestaande veldnamen, CSRF-tokens, revisies, opslag en validatieregels blijven leidend. Invoer die een validatiefout overleeft blijft zichtbaar, inclusief relatietype en wijzigingsreden. Nieuwe gebouwgegevens zijn een aanvullend onderdeel binnen de Deal en openen bij reeds ingevulde gegevens.
+
+De statische vormgeving van deze formulieren, startpagina, documenten en projectdossier staat in gedeelde CSS-bestanden. De twee bestaande dynamische fotomarkercoördinaten in het projectdossier blijven intact. De bestaande productiefallback voor projectvormgeving blijft behouden.
+
+## Dashboards
+
+- Overzicht, inzet en werkbegroting krijgen afzonderlijke groepen. Finance gebruikt één bestaande financiële KPI-weergave in plaats van dubbele kaarten en grafieken.
+- Een bevestigde nulwaarde is onderscheiden van een ontbrekende bron. Ontbrekende gegevens worden niet omgezet in een nulbedrag of een gunstige status.
+- Financiële werklijsten gebruiken de bestaande native administratie voor inkoopconcepten, openstaande geboekte kosten, vervallen geboekte kosten en nog te waarderen uren. Omgekeerde boekingen, niet-kasposten en volledig betaalde kosten tellen niet mee bij openstaande kosten. De bronperiode en status blijven zichtbaar.
+- De Wallboard-verversing bewaart bron- en statusinformatie en verwerkt geen onvolledig antwoord als een geldige nieuwe meting.
+- Themavariabelen verzorgen tekstcontrast in dag- en nachtweergave. Smalle schermen krijgen gestapelde panelen; brede tabellen houden hun eigen scrolgebied.
+
+## Verificatie en vrijgave
+
+De bestaande centrale workflow `office-test-all-modules-auto.yml` blijft de enige ontwikkelstraat. De gewijzigde HTTP-regressies draaien echte handlers met fictieve databases en sessies. Ze toetsen project- en gebouwrechten, ingetrokken toegang, ongeldige invoer, dashboardinstellingen, CSRF, revisies en de context van documentlinks. Bestaande CRM-, Finance-, project- en Rapportagestudio-regressies blijven onderdeel van de controle.
+
+De Chromium-controle gebruikt echte gerenderde HTTP-fixtures en de werkelijke stylesheets. Dit is bewijs van de bronweergave, niet van de ingelogde Office-test-runtime. Na merge moeten de centrale VPS-release, de CSS-responsen en de ingelogde gebruikersketen afzonderlijk worden bevestigd. Zie de actuele uitvoeringsstatus in `OFFICE_DEVELOPMENT_STATUS.md` en de gekoppelde PR/Actions-run.
+
+## Expliciet open functionele punten
+
+1. De actuele zelfstandige bronrouter bevat geen volledige native inspectie- en losse Offertestudio-handler. Ontbrekende menuverwijzingen worden niet meer als werkende ingang aangeboden. De bestaande Deal-/calculatie-offerteketen blijft behouden. Functioneel herstel is een afzonderlijke taak.
+2. Een algemeen document aanmaken bij een relatie of personeelsdossier is nog niet aangesloten. De documentenpagina meldt dit en slaat niets op; projectrapportages gebruiken de bestaande Rapportagestudio.
+3. Beschikbare routerbestanden bewijzen niet dat alle databaseschema's of runtimevlaggen aanwezig zijn. Onder meer de eerder gelogde governance-schemafout vereist beoordeling op de actuele runtime; deze batch voert geen migraties uit.
+4. Ingeloogde praktijktests op Office-test vereisen een geautoriseerde sessie. Een geslaagde bronpoort, schermafbeelding of release-SHA sluit dat punt niet af.
+
+Geen wijzigingen aan website, productie, databaseopbouw, bedrijfsregels of externe verzend-/betaaltransporten. Repositorysanering blijft een afzonderlijke werkstroom.

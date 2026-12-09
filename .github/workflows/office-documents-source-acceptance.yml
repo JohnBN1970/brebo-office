@@ -8,6 +8,9 @@ on:
       - office-independent/public/office-documents.php
       - office-independent/src/Documents/OfficeNewDocumentMenu.php
       - office-independent/src/Documents/OfficeDocumentTypes.php
+      - office-independent/src/Project/OfficeNativeProjectAccess.php
+      - office-independent/tests/OfficeProjectDocumentAccessContractTest.php
+      - office-independent/tests/OfficeWorkspaceLinksHttpTest.php
   pull_request:
     branches: [develop]
     paths:
@@ -15,6 +18,9 @@ on:
       - office-independent/public/office-documents.php
       - office-independent/src/Documents/OfficeNewDocumentMenu.php
       - office-independent/src/Documents/OfficeDocumentTypes.php
+      - office-independent/src/Project/OfficeNativeProjectAccess.php
+      - office-independent/tests/OfficeProjectDocumentAccessContractTest.php
+      - office-independent/tests/OfficeWorkspaceLinksHttpTest.php
 
 permissions:
   contents: read
@@ -26,18 +32,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite
+          coverage: none
       - name: Lint actual Documents page and menu dependencies
         run: |
           set -eu
           php -l office-independent/public/office-documents.php
           php -l office-independent/src/Documents/OfficeNewDocumentMenu.php
           php -l office-independent/src/Documents/OfficeDocumentTypes.php
-      - name: Verify project isolation and new-document menu contract
+      - name: Verify native session ACL wiring and legacy document menu contract
         run: |
           set -eu
           php -r '
             $page = file_get_contents("office-independent/public/office-documents.php");
-            foreach (["FILTER_VALIDATE_INT", "!is_int(\$operatorId)", "OfficeNativeProjectAccess", "canRead(\$operatorId, \$projectId)"] as $marker) {
+            // The native ACL accepts the trusted session operator ID as int|string.
+            // Keep the wiring guard and prove actual isolation over HTTP below.
+            foreach (["FILTER_VALIDATE_INT", "currentOperator()", "new OfficeNativeProjectAccess(\$db)", "!\$access->canRead(\$operator->operatorId, \$projectId)"] as $marker) {
               if (strpos($page, $marker) === false) {
                 fwrite(STDERR, "Missing project access protection\n"); exit(1);
               }
@@ -53,3 +66,8 @@ jobs:
             }
             echo "DOCUMENTS_SOURCE_ACCEPTANCE_OK\n";
           '
+      - name: Prove document project isolation through native ACL and authenticated HTTP
+        run: |
+          set -eu
+          php office-independent/tests/OfficeProjectDocumentAccessContractTest.php
+          php office-independent/tests/OfficeWorkspaceLinksHttpTest.php
