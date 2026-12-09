@@ -292,6 +292,13 @@ jobs:
           python3 -c 'from pathlib import Path; print(Path("office-independent/src/Project/Projectmanager/integrated-v27.html").read_text().split("<script>", 1)[1].split("</script>", 1)[0])' | node --check
       - name: Validate native project detail repository
         run: php office-independent/tests/OfficeNativeProjectRepositoryTest.php
+      - name: Verify maintenance registration, scenario finance and authenticated HTTP
+        run: |
+          set -euo pipefail
+          for test in office-independent/tests/OfficeMaintenance*Test.php; do
+            php "$test"
+          done
+          python3 scripts/ci/test_office_maintenance_http.py
       - name: Validate independent material price and legacy adapter contracts
         run: |
           php office-independent/tests/MaterialImportCurrentPriceTest.php

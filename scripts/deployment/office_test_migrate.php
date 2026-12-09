@@ -383,6 +383,13 @@ $register = $db->prepare('INSERT IGNORE INTO office_development_migrations (migr
 $register->execute([$projectmanagerId, $projectmanagerHash]);
 echo "OFFICE_TEST_PROJECTMANAGER_SCHEMA_PASS\n";
 
+// Building maintenance: only the reviewed, additive dossier/revision/report
+// storage. This runner retains its existing shared-hosting isolation above;
+// the VPS does not gain a new credential or privileged migration path here.
+require_once $candidate.'/src/Maintenance/OfficeMaintenanceSchema.php';
+\Brebo\Office\Maintenance\OfficeMaintenanceSchema::migrate($db);
+echo "OFFICE_TEST_MAINTENANCE_SCHEMA_PASS\n";
+
 // Additive Marketing revisions use this installer and the same checksum ledger.
 // The VPS deployer does not call this runner: its privileged schema gate remains.
 require_once __DIR__.'/office_test_marketing_content_migration.php';

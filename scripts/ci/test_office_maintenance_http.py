@@ -1,0 +1,617 @@
+"""Exercise the real maintenance endpoint with disposable, authenticated fixtures.
+
+No live database, production credential, email transport or browser auth bypass is
+used. The standard Office session provider validates random fixture session tokens.
+"""
+from datetime import datetime, timedelta, timezone
+from base64 import b64decode
+from hashlib import sha256
+from html.parser import HTMLParser
+from http.client import HTTPConnection
+import csv
+import io
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+from urllib.parse import urlencode
+
+
+ROOT = Path(__file__).resolve().parents[2]
+PUBLIC = ROOT / "office-independent/public"
+PHP = os.environ.get("PHP_BINARY", "php")
+
+
+class FormInputs(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.values = {}
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "input" and attrs.get("name") in {"csrf_token", "revision"}:
+            self.values.setdefault(attrs["name"], attrs.get("value", ""))
+
+
+class YearMatrices(HTMLParser):
+    """Read the continuous screen matrix, excluding its paginated print copies."""
+    def __init__(self):
+        super().__init__()
+        self.matrices = []
+        self.div_depth = 0
+        self.screen_depth = None
+        self.table = None
+        self.row = None
+        self.cell = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = attrs.get("class", "").split()
+        if tag == "div":
+            self.div_depth += 1
+            if "mjop-matrix-screen" in classes:
+                self.screen_depth = self.div_depth
+        if tag == "table" and self.screen_depth is not None and "mjop-year-matrix" in classes:
+            self.table = {"years": [], "rows": []}
+        if self.table is None:
+            return
+        if tag == "tr":
+            self.row = {"attrs": attrs, "cells": []}
+            self.table["rows"].append(self.row)
+        if tag in ("td", "th") and self.row is not None:
+            self.cell = {"attrs": attrs, "text": ""}
+            self.row["cells"].append(self.cell)
+            if tag == "th" and "data-year" in attrs:
+                self.table["years"].append(int(attrs["data-year"]))
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell["text"] += data
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th"):
+            self.cell = None
+        if tag == "tr":
+            self.row = None
+        if tag == "table" and self.table is not None:
+            self.matrices.append(self.table)
+            self.table = None
+            self.row = None
+            self.cell = None
+        if tag == "div":
+            if self.screen_depth == self.div_depth:
+                self.screen_depth = None
+            self.div_depth -= 1
+
+
+def form_fields(values, prefix=""):
+    output = []
+    for key, value in values.items() if isinstance(values, dict) else enumerate(values):
+        name = f"{prefix}[{key}]" if prefix else str(key)
+        if isinstance(value, (dict, list)):
+            output.extend(form_fields(value, name))
+        elif value is not None:
+            output.append((name, "1" if value is True else "0" if value is False else str(value)))
+    return output
+
+
+def demand(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def assert_year_matrix(html, measure_id, expected_cents, label, start=2027, end=2036, display_amount=None):
+    parser = YearMatrices()
+    parser.feed(html.decode())
+    demand(len(parser.matrices) == 1, f"{label}: continuous horizontal year matrix is missing or duplicated")
+    matrix = parser.matrices[0]
+    years = list(range(start, end + 1))
+    demand(matrix["years"] == years, f"{label}: matrix does not show every year horizontally, including zero-cost years")
+    rows = [row for row in matrix["rows"] if row["attrs"].get("data-measure-id") == measure_id]
+    demand(len(rows) == 1, f"{label}: maintenance activity is not a single horizontal row")
+    row = rows[0]
+    demand(any("Fictief gevelherstel" in cell["text"] for cell in row["cells"]), f"{label}: activity label is missing")
+    cells = [cell for cell in row["cells"] if "data-year" in cell["attrs"]]
+    demand([int(cell["attrs"]["data-year"]) for cell in cells] == years,
+           f"{label}: activity cells do not follow the complete year header")
+    demand([int(cell["attrs"]["data-cents"]) for cell in cells] == [expected_cents if year == 2027 else 0 for year in years],
+           f"{label}: activity costs or empty years changed in the matrix")
+    if display_amount is not None:
+        demand(next(cell["text"] for cell in cells if cell["attrs"]["data-year"] == "2027") == display_amount,
+               f"{label}: estimate display does not follow its selected whole-euro rounding step")
+
+
+with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary:
+    temp = Path(temporary)
+    photo_bytes = (ROOT / "office-independent/tests/fixtures/office-maintenance-photo.jpg").read_bytes()
+    photo_sha = sha256(photo_bytes).hexdigest()
+    photo_key = "originals/" + photo_sha[:2] + "/" + photo_sha
+    photo_root = temp / "private-documents"
+    photo_path = photo_root / photo_key
+    photo_path.parent.mkdir(parents=True)
+    photo_path.write_bytes(photo_bytes)
+    database = temp / "fixture.sqlite"
+    db = sqlite3.connect(database)
+    db.executescript("""
+        CREATE TABLE office_operator_accounts (id INTEGER PRIMARY KEY,active INTEGER,can_edit_crm INTEGER);
+        CREATE TABLE office_operator_sessions (token_hash TEXT PRIMARY KEY,operator_id INTEGER,expires_at TEXT,revoked_at TEXT);
+        CREATE TABLE office_projects (id INTEGER PRIMARY KEY,code TEXT,title TEXT,status TEXT);
+        CREATE TABLE office_project_memberships (project_id INTEGER,operator_id INTEGER,permission TEXT);
+        CREATE TABLE office_buildings (id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER);
+        CREATE TABLE office_project_buildings (project_id INTEGER,building_id INTEGER);
+        CREATE TABLE office_building_register_grants (building_id INTEGER,operator_id INTEGER);
+        CREATE TABLE office_building_elements (id INTEGER PRIMARY KEY,building_id INTEGER,element_code TEXT,description TEXT,classification_code TEXT,quantity REAL,unit TEXT);
+        CREATE TABLE office_building_zones (id INTEGER PRIMARY KEY,building_id INTEGER,zone_name TEXT,active INTEGER);
+        CREATE TABLE office_documents (id INTEGER PRIMARY KEY,mime_type TEXT,lifecycle_status TEXT,original_id INTEGER);
+        CREATE TABLE office_document_originals (id INTEGER PRIMARY KEY,sha256 TEXT,storage_provider TEXT,storage_key TEXT,byte_size INTEGER);
+        CREATE TABLE office_document_contexts (document_id INTEGER,context_type TEXT,context_id TEXT);
+        INSERT INTO office_operator_accounts VALUES (1,1,0),(2,1,0),(3,1,1),(4,0,1),(5,1,1),(6,1,0);
+        INSERT INTO office_projects VALUES (1,'MJOP-CI-1','Fictief onderhoudsproject','active'),(2,'MJOP-CI-2','Afgeschermd project','active');
+        INSERT INTO office_project_memberships VALUES (1,1,'manage'),(1,2,'read'),(2,3,'manage'),(1,4,'manage');
+        INSERT INTO office_buildings VALUES (10,'Fictief gebouw MJOP','Voorbeeldstraat 10','1234 AB','Teststad',1),(20,'Ander gebouw','Andere straat 20','2345 BC','Teststad',1),(30,'Fictief registergebouw','Registerstraat 30','3456 CD','Teststad',1);
+        INSERT INTO office_project_buildings VALUES (1,10),(2,20);
+        INSERT INTO office_building_register_grants VALUES (30,5),(30,6);
+        INSERT INTO office_building_elements VALUES (101,10,'GEVEL','Gevel','21',100,'m2'),(201,20,'DAK','Dak','47',80,'m2');
+        INSERT INTO office_building_zones VALUES (1001,10,'Voorgevel',1),(2001,20,'Ander dak',1);
+        INSERT INTO office_documents VALUES (100,'image/jpeg','active',1),(200,'image/jpeg','active',1);
+        INSERT INTO office_document_contexts VALUES (100,'building','10'),(200,'building','20');
+    """)
+    db.execute("INSERT INTO office_document_originals VALUES (1,?,'office_private',?,?)", (photo_sha, photo_key, len(photo_bytes)))
+    tokens = {actor: secrets.token_hex(32) for actor in range(1, 7)}
+    expires = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
+    db.executemany("INSERT INTO office_operator_sessions VALUES (?,?,?,NULL)",
+                   [(sha256(token.encode()).hexdigest(), actor, expires) for actor, token in tokens.items()])
+    db.commit()
+    fixture_env = dict(os.environ, OFFICE_MAINTENANCE_FIXTURE_DSN=f"sqlite:{database}")
+    schema_file = ROOT / "office-independent/src/Maintenance/OfficeMaintenanceSchema.php"
+    subprocess.run([PHP, "-r", "require " + json.dumps(str(schema_file)) + ";"
+                    "$db=new PDO(getenv('OFFICE_MAINTENANCE_FIXTURE_DSN'));"
+                    "$db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);"
+                    "\\Brebo\\Office\\Maintenance\\OfficeMaintenanceSchema::migrate($db);"
+                    "\\Brebo\\Office\\Maintenance\\OfficeMaintenanceSchema::migrate($db);"],
+                   env=fixture_env, check=True, capture_output=True)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    host = f"127.0.0.1:{port}"
+    env = dict(os.environ, OFFICE_BASE_PATH="/office-test", OFFICE_PUBLIC_HOST=host,
+               OFFICE_NATIVE_PROJECTS_ENABLED="enabled", OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED="enabled",
+               OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED="enabled",
+               OFFICE_CRM_AUTH_MODE="session_only", OFFICE_CRM_SESSION_MODE="enabled",
+               OFFICE_LOGIN_ENABLED="enabled", OFFICE_CL204_CSRF_SECRET=secrets.token_hex(32),
+               OFFICE_DOCUMENT_STORAGE_ROOT=str(photo_root),
+               OFFICE_INTAKE_PDO_DSN=f"sqlite:{database}", OFFICE_INTAKE_DB_USER="", OFFICE_INTAKE_DB_PASSWORD="",
+               OFFICE_MAIL_OUTBOUND_ENABLED="disabled", OFFICE_MAIL_TRANSPORT_ENABLED="disabled")
+    router = temp / "router.php"
+    # TLS terminates outside PHP in production; emulate only that transport fact.
+    # All account, cookie, CSRF, building and write checks execute unchanged.
+    router.write_text("<?php $_SERVER['HTTPS']='on'; require " + json.dumps(str(PUBLIC / "office-maintenance.php")) + ";")
+    with (temp / "server.log").open("w+") as log:
+        process = subprocess.Popen([PHP, "-S", host, str(router)], env=env, stdout=log, stderr=log)
+        try:
+            for attempt in range(60):
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=.2):
+                        break
+                except OSError:
+                    time.sleep(.05)
+            else:
+                raise RuntimeError("Maintenance HTTP fixture did not start")
+
+            def request(actor=1, building=10, query=None, data=None, accept="application/json", method=None, host_header=None, complete=True):
+                headers = {"Accept": accept, "Host": host_header or host}
+                if actor is not None:
+                    headers["Cookie"] = "office_test_session=" + tokens[actor]
+                body = None
+                if data is not None:
+                    headers["Content-Type"] = "application/x-www-form-urlencoded"
+                    if complete and str(data.get("action", "")).startswith("save_"):
+                        data = {**data, "form_complete": "1"}
+                    body = urlencode(form_fields(data))
+                params = {**({"building_id": building} if building is not None else {}), **(query or {})}
+                connection = HTTPConnection("127.0.0.1", port, timeout=10)
+                connection.request(method or ("POST" if data is not None else "GET"),
+                                   "/office-test/onderhoud?" + urlencode(params), body, headers)
+                response = connection.getresponse()
+                result = response.status, dict(response.getheaders()), response.read()
+                connection.close()
+                return result
+
+            def data_state(actor=1, building=10):
+                status, _, body = request(actor, building, {"view": "data"})
+                demand(status == 200, f"Data read failed: {status} {body[:500]!r}")
+                return json.loads(body)
+
+            def controls(actor=1, building=10):
+                status, _, body = request(actor, building, accept="text/html")
+                demand(status == 200, f"HTML page failed: {status} {body[:500]!r}")
+                parser = FormInputs()
+                parser.feed(body.decode())
+                demand(len(parser.values.get("csrf_token", "")) >= 32, "Write form has no CSRF token")
+                demand("revision" in parser.values, "Write form has no revision")
+                return parser.values
+
+            def save(action, entity, actor=1, building=10):
+                fields = controls(actor, building)
+                if action == "save_scenario":
+                    fields["expected_override_count"] = str(len(data_state(actor, building)["dossier"]["measures"]))
+                status, _, body = request(actor, building, data={**fields, "action": action, "entity": entity})
+                demand(status in (200, 201, 303), f"{action} failed: {status} {body[:800]!r}")
+                return data_state(actor, building)
+
+            # Authentication, authorization and transport checks on the real controller.
+            for actor in (None, 4):
+                status, headers, _ = request(actor, accept="text/html")
+                demand(status == 302 and headers.get("Location", "").endswith("/inloggen"), "Anonymous/inactive session accepted")
+            demand(request(3)[0] in (403, 404), "Other project's operator can read the building")
+            demand(request(1, 20)[0] in (403, 404), "Writer can read a different building")
+            demand(request(1, host_header="wrong.example.invalid")[0] == 403, "Unexpected host accepted")
+            demand(request(1, method="DELETE")[0] == 405, "Unsupported method accepted")
+            demand(request(2, query={"view": "data"})[0] == 200, "Project reader cannot read")
+            demand(request(5, 30, {"view": "data"})[0] == 200, "Building register grant cannot read")
+            demand(request(6, 30, data={"action": "save_settings", "revision": 0})[0] == 403, "Read-only register grant can write")
+            fields = controls()
+            demand(request(1, data={"action": "save_settings", "revision": 0, "csrf_token": "wrong"})[0] == 403, "Invalid CSRF accepted")
+            demand(request(2, data={**fields, "action": "save_settings"})[0] == 403, "Reader can write with another session's token")
+            demand(request(data={**fields, "action": "save_settings", "entity": {"title": "Afgebroken formulier"}}, complete=False)[0] == 422,
+                   "Truncated form without its final completion marker was accepted")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0, "Rejected writes created a dossier")
+
+            # Fill the actual maintenance workbench through its POST forms.
+            save("save_settings", {"title": "Fictieve MJOP HTTP-proef", "start_year": 2027, "price_year": 2027,
+                                  "horizon": 10, "opening_balance_cents": 0, "annual_contribution_cents": 0,
+                                  "area_m2": 100, "unit_count": 2, "include_vat": True})
+            stale = fields
+            demand(request(data={**stale, "action": "save_settings", "entity": {"title": "Verouderde wijziging"}})[0] == 409,
+                   "Stale revision overwrote an already saved dossier")
+
+            save("save_element", {"code": "GEVEL-01", "name": "Fictieve gevel", "source_element_id": 101,
+                                 "zone_id": 1001, "zone": "Voorgevel", "discipline": "Bouwkundig",
+                                 "quantity": 100, "unit": "m2", "inspection_coverage": "inspected",
+                                 "condition_score": 4, "condition_verified": True, "inspection_date": "2026-12-09",
+                                 "inspector": "Fictieve inspecteur", "norm_reference": "Eigen inspectiebeoordeling; normbron geregistreerd"})
+
+            def persisted():
+                return json.loads(db.execute("SELECT payload FROM office_maintenance_dossiers WHERE building_id=10").fetchone()[0])
+
+            element = persisted()["elements"][0]["id"]
+            fields = controls()
+            before_revision = int(fields["revision"])
+            status, _, _ = request(data={**fields, "action": "save_element", "entity": {
+                "code": "CROSS-BUILDING", "name": "Verkeerd gekoppeld", "source_element_id": 201}})
+            demand(status in (400, 403, 422), "Foreign building's source element accepted")
+            demand(int(controls()["revision"]) == before_revision, "Rejected reference incremented revision")
+            save("save_defect", {"element_id": element, "description": "Fictieve scheurvorming", "severity": "serieus",
+                                "intensity": "gevorderd", "extent_percent": 12, "observed_quantity": 12,
+                                "reference_quantity": 100, "risk": "high", "latest_year": 2027, "photo_document_id": 100,
+                                "photo_caption": "Fictieve foto voor de technische controle"})
+            defect = persisted()["defects"][0]["id"]
+            save("save_allocation", {"name": "Fictieve verdeelsleutel", "members": [
+                {"id": "woning-a", "name": "Woning A", "weight": 60},
+                {"id": "woning-b", "name": "Woning B", "weight": 40}]})
+            allocation = persisted()["allocation_keys"][0]["id"]
+            save("save_measure", {"element_id": element, "defect_id": defect, "description": "Fictief gevelherstel",
+                                 "kind": "herstel", "quantity": 1, "unit": "post", "unit_cost_euros": "1000,00",
+                                 "vat_percent": "21,00", "first_year": 2027, "latest_year": 2027, "mandatory": True,
+                                 "allocation_key_id": allocation, "source": "Fictieve prijs, uitsluitend test"})
+            measure = persisted()["measures"][0]["id"]
+            save("save_scenario", {"name": "Fictieve spreidingsproef", "mode": "balanced", "year_shift": 1,
+                                  "annual_budget_euros": "500,00", "description": "Urgente maatregel mag niet worden uitgesteld",
+                                  "measure_overrides": [{"measure_id": measure, "enabled": True, "cost_factor_percent": "100,00"}]})
+            fields = controls()
+            demand(request(data={**fields, "action": "save_scenario", "expected_override_count": 1,
+                                 "entity": {"name": "Ontbrekende scenarioregel", "mode": "custom"}})[0] == 422,
+                   "A scenario with a missing submitted measure row was accepted")
+            demand(controls()["revision"] == fields["revision"], "Rejected truncated scenario changed the dossier")
+            calculated = data_state()["plan"]
+            demand(calculated["summary"]["total_cents"] == 121000, "HTTP plan lost the exact VAT-inclusive cost")
+            demand(calculated["summary"]["average_annual_cents"] == 12100, "Average annual costs are incorrect")
+            demand(calculated["summary"]["required_annual_contribution_cents"] == 121000,
+                   "Capitalization mistakes average costs for the first-year funding requirement")
+            demand(sorted(row["cents"] for row in calculated["allocations"]) == [48400, 72600],
+                   "60/40 allocation does not reconcile to the planned costs")
+            for tab in ("overview", "inspection", "defects", "measures", "planning", "scenarios", "factors", "allocation", "capitalisation", "reports"):
+                status, _, page = request(query={"tab": tab}, accept="text/html")
+                demand(status == 200 and b"<h1" in page, f"Workbench tab does not render: {tab}")
+                if tab == "planning":
+                    assert_year_matrix(page, measure, 121000, "Planning tab")
+            # Choosing visible years never edits the stored horizon or scenario timing.
+            period = {"scope[year_from]": "2027", "scope[year_to]": "2031"}
+            range_revision = controls()["revision"]
+            status, _, body = request(2, query={"view": "data", **period})
+            selected = json.loads(body)["plan"]
+            demand(status == 200 and selected["period"] == {"from": 2027, "to": 2031, "years": 5,
+                   "filtered": True, "label": "2027–2031"}, "Selected reporting period is not retained")
+            demand([row["year"] for row in selected["years"]] == list(range(2027, 2032))
+                   and selected["summary"]["total_cents"] == 121000
+                   and selected["summary"]["average_annual_cents"] == 24200,
+                   "Period totals/average do not include all five selected years")
+            demand(selected["settings"]["horizon"] == 10 and selected["fund_scope"] == "partial_costs_only"
+                   and selected["summary"]["required_annual_contribution_cents"] is None,
+                   "A display period changes the saved horizon or claims whole-building reserves")
+            status, _, selected_html = request(2, query={"tab": "planning", **period}, accept="text/html")
+            demand(status == 200 and b'data-mjop-period' in selected_html, "Workbench period selector is absent")
+            assert_year_matrix(selected_html, measure, 121000, "Five-year planning", 2027, 2031)
+            for invalid in (
+                {"scope[year_from]": "2027"},
+                {"scope[year_from]": "2031", "scope[year_to]": "2027"},
+                {"scope[year_from]": "2026", "scope[year_to]": "2031"},
+                {"scope[year_from]": "2027", "scope[year_to]": "2037"},
+                {"scope[year]": "2027", **period},
+            ):
+                demand(request(2, query={"view": "data", **invalid})[0] == 422, "Invalid period silently accepted")
+            demand(controls()["revision"] == range_revision and persisted()["settings"]["horizon"] == 10,
+                   "Reading/reporting a period changes the saved dossier")
+            status, _, body = request(building=None, query={"view": "data"})
+            portfolio = json.loads(body)
+            demand(status == 200 and [int(row["building"]["id"]) for row in portfolio["rows"]] == [10]
+                   and portfolio["total_cents"] == 121000, "Portfolio leaks inaccessible buildings or miscounts their costs")
+            demand(request(building=None, query={"buildings[]": "20"})[0] in (403, 404), "Portfolio selection bypasses building rights")
+            status, _, portfolio_html = request(2, building=None, query={"view": "report"}, accept="text/html")
+            demand(status == 200, "Reader cannot open the portfolio HTML report")
+            assert_year_matrix(portfolio_html, measure, 121000, "Portfolio report")
+            status, _, body = request(2, building=None, query={"view": "data", **period})
+            selected_portfolio = json.loads(body)
+            demand(status == 200 and selected_portfolio["total_cents"] == 121000
+                   and [row["year"] for row in selected_portfolio["years"]] == list(range(2027, 2032))
+                   and len(selected_portfolio["rows"][0]["plan"]["years"]) == 10,
+                   "Portfolio period selection replans buildings or loses selected totals")
+            status, _, html = request(2, building=None, query={"view": "report", **period}, accept="text/html")
+            demand(status == 200, "Selected portfolio report failed")
+            assert_year_matrix(html, measure, 121000, "Five-year portfolio", 2027, 2031)
+            status, headers, pdf = request(2, building=None, query={"view": "report", "format": "pdf"}, accept="application/pdf")
+            demand(status == 200 and pdf.startswith(b"%PDF-") and "application/pdf" in headers.get("Content-Type", ""),
+                   "Reader cannot download the portfolio report as a real PDF")
+            status, _, body = request(query={"view": "data", "scope[zone]": "Voorgevel"})
+            partial = json.loads(body)["plan"]
+            demand(status == 200 and partial["fund_scope"] == "partial_costs_only"
+                   and partial["summary"]["required_annual_contribution_cents"] is None,
+                   "A zone report presents the whole building's reserve as its own funding")
+            # A selected allocation key keeps its costs; a member selection shows
+            # only that member's exact allocated share, with no building reserve.
+            status, _, body = request(2, query={"view": "data", "scope[allocation_key_id]": allocation})
+            key_plan = json.loads(body)["plan"]
+            demand(status == 200 and key_plan["summary"]["total_cents"] == 121000
+                   and sorted(row["cents"] for row in key_plan["allocations"]) == [48400, 72600],
+                   "Allocation-key report does not reconcile with the complete cost split")
+            for member, expected, label, estimate in (("woning-a", 72600, "Woning A", 700), ("woning-b", 48400, "Woning B", 500)):
+                selection = {"scope[allocation_key_id]": allocation, "scope[member_id]": member}
+                status, _, body = request(2, query={"view": "data", **selection})
+                demand(status == 200, f"Member scope failed: {member} {status} {body[:500]!r}")
+                member_plan = json.loads(body)["plan"]
+                demand(member_plan["summary"]["total_cents"] == expected
+                       and sum(row["total_cents"] for row in member_plan["years"]) == expected
+                       and [(row["member_id"], row["cents"]) for row in member_plan["allocations"]] == [(member, expected)],
+                       f"Member report has an incorrect cost share or another member's cost: {member}")
+                demand(member_plan["scope_labels"]["member_id"] == label, "Member report lost its human-readable scope")
+                demand(member_plan["fund_scope"] == "partial_costs_only"
+                       and all(member_plan["summary"][field] is None for field in (
+                           "required_annual_contribution_cents", "closing_balance_cents", "minimum_balance_cents", "funding_gap_cents"))
+                       and all(all(year.get(field) is None for field in (
+                           "opening_balance_cents", "contribution_cents", "interest_cents", "closing_balance_cents"))
+                               for year in member_plan["years"]),
+                       "Member cost report wrongly includes the building's capitalization")
+                status, _, html = request(2, query={"view": "report", "format": "html", **selection}, accept="text/html")
+                expected_euros = f"€ {estimate}".encode()
+                demand(status == 200 and label.encode() in html and expected_euros in html
+                       and b"<th>Beginreserve</th>" not in html and b"<th>Eindreserve</th>" not in html,
+                       "Member HTML report loses the selected share or renders a building-reserve table")
+                assert_year_matrix(html, measure, expected, f"Member report {member}")
+                status, headers, pdf = request(2, query={"view": "report", "format": "pdf", **selection}, accept="application/pdf")
+                demand(status == 200 and pdf.startswith(b"%PDF-") and "application/pdf" in headers.get("Content-Type", ""),
+                       f"Member report PDF failed after horizontal matrix rendering: {member}")
+            for invalid in (
+                {"scope[allocation_key_id]": "unknown-key"},
+                {"scope[allocation_key_id]": allocation, "scope[member_id]": "unknown-member"},
+                {"scope[member_id]": "woning-a"},
+            ):
+                demand(request(2, query={"view": "data", **invalid})[0] == 422,
+                       "Invalid allocation-key/member scope was silently accepted")
+
+            # A report must preserve the exact saved revision, even after later edits.
+            fields = controls()
+            issued_revision = int(fields["revision"])
+            status, _, body = request(data={**fields, "action": "issue_report", "scenario_id": "basis"})
+            demand(status in (200, 201, 303), f"Report issue failed: {status} {body[:700]!r}")
+            row = db.execute("SELECT report_id,dossier_revision,snapshot,sha256 FROM office_maintenance_reports WHERE building_id=10").fetchone()
+            demand(row is not None and row[1] == issued_revision, "Report is not linked to the saved revision")
+            report_id, _, snapshot, digest = row
+            demand(sha256(snapshot.encode()).hexdigest() == digest, "Report snapshot integrity mismatch")
+            saved_snapshot = json.loads(snapshot)
+            demand(saved_snapshot["dossier"]["measures"][0]["unit_cost_cents"] == 100000, "Report lost exact input costs")
+            captured = saved_snapshot["photos"][0]
+            demand(captured["status"] == "ready" and captured["document_id"] == 100
+                   and captured["caption"] == "Fictieve foto voor de technische controle"
+                   and b64decode(captured["data_base64"], validate=True) == photo_bytes
+                   and captured["sha256"] == photo_sha, "Report does not freeze its authorized photograph and caption")
+            status, _, html = request(2, query={"report": report_id, "format": "html"}, accept="text/html")
+            demand(status == 200 and b"Fictieve MJOP HTTP-proef" in html and b"NEN 2767" in html, "Reader cannot open the fixed NEN report")
+            demand(b"<svg" in html, "Professional report has no vector charts")
+            demand(b"data:image/jpeg;base64," in html and captured["caption"].encode() in html,
+                   "HTML report omits its real frozen photograph or caption")
+            assert_year_matrix(html, measure, 121000, "Issued building report")
+            status, headers, pdf = request(2, query={"report": report_id, "format": "pdf"}, accept="application/pdf")
+            demand(status == 200 and pdf.startswith(b"%PDF-") and "application/pdf" in headers.get("Content-Type", ""), "Fixed report PDF download failed")
+            demand(b"/Subtype /Image" in pdf and b"/DCTDecode" in pdf, "PDF report contains no actual embedded photograph")
+            demand(request(3, query={"report": report_id, "format": "html"})[0] in (403, 404), "Report leaks to another project's operator")
+            demand(request(1, building=20, query={"report": report_id, "format": "pdf"})[0] in (403, 404), "Report ID bypasses building access")
+            fields = controls()
+            status, _, body = request(data={**fields, "action": "issue_report", "scenario_id": "basis",
+                                           "scope": {"year_from": 2027, "year_to": 2031}})
+            demand(status == 200, "Issuing a selected period failed")
+            period_report_id = json.loads(body)["report_id"]
+            period_snapshot = json.loads(db.execute("SELECT snapshot FROM office_maintenance_reports WHERE report_id=?",
+                                                    (period_report_id,)).fetchone()[0])
+            demand(period_snapshot["scope"] == {"year_from": 2027, "year_to": 2031}
+                   and period_snapshot["plan"]["summary"]["average_annual_cents"] == 24200,
+                   "Issued report loses the chosen period or average")
+            status, _, html = request(2, query={"report": period_report_id, "format": "html",
+                                               "scope[year_from]": "2027", "scope[year_to]": "2036"}, accept="text/html")
+            demand(status == 200, "Selected fixed report cannot be read")
+            assert_year_matrix(html, measure, 121000, "Immutable selected period", 2027, 2031)
+
+            # Named cost factors are saved by the real form boundary and applied
+            # before VAT. Display rounding must never enter this arithmetic.
+            factored = save("save_factor", {"name": "Bereikbaarheid HTTP", "target_ref": "plan",
+                                           "adjustment_percent": "15,00", "enabled": True,
+                                           "notes": "Fictieve onderbouwing toegangskosten"})
+            plan_factor = factored["dossier"]["cost_factors"][0]["id"]
+            demand(factored["dossier"]["cost_factors"][0]["factor_bps"] == 11500
+                   and factored["dossier"]["measures"][0]["unit_cost_cents"] == 100000
+                   and factored["plan"]["summary"]["total_cents"] == 139150,
+                   "Plan factor does not preserve the source price or apply +15% before VAT")
+            factored = save("save_factor", {"name": "Werkvoorbereiding HTTP", "target_ref": "measure:" + measure,
+                                           "adjustment_percent": "10", "enabled": True,
+                                           "notes": "Eenmaal voor deze maatregel"})
+            measure_factor = factored["dossier"]["cost_factors"][1]["id"]
+            occurrence = factored["plan"]["occurrences"][0]
+            demand(occurrence["base_before_factors_cents"] == 100000
+                   and occurrence["base_ex_vat_cents"] == 126500
+                   and occurrence["total_cents"] == 153065
+                   and [factor["id"] for factor in occurrence["applied_cost_factors"]] == [plan_factor, measure_factor],
+                   "Plan and measure factors do not multiply once each before a single VAT application")
+            for member, expected, basis in (("woning-a", 91839, 60000), ("woning-b", 61226, 40000)):
+                status, _, body = request(2, query={"view": "data", "scope[allocation_key_id]": allocation,
+                                                   "scope[member_id]": member})
+                member_occurrence = json.loads(body)["plan"]["occurrences"][0]
+                demand(status == 200 and member_occurrence["total_cents"] == expected
+                       and member_occurrence["base_before_factors_cents"] == basis
+                       and member_occurrence["whole_measure_base_before_factors_cents"] == 100000,
+                       "Factored owner cost or its explanatory basis leaks the whole-building amount")
+            fields = controls()
+            for invalid_factor in ({"target_ref": "measure:unknown", "adjustment_percent": "10"},
+                                   {"target_ref": "plan", "adjustment_percent": "900,01"}):
+                demand(request(data={**fields, "action": "save_factor", "entity": {
+                    "name": "Ongeldige factor", "enabled": True, **invalid_factor}})[0] == 422,
+                       "Unknown target or excessive factor was accepted by the HTTP form")
+            demand(request(2, data={**fields, "action": "save_factor", "entity": {
+                "name": "Niet bevoegd", "target_ref": "plan", "adjustment_percent": "10", "enabled": True}})[0] == 403,
+                   "A reader can change maintenance factors")
+            demand(controls()["revision"] == fields["revision"], "Rejected factor forms changed the saved revision")
+            rounded = save("save_settings", {"estimate_rounding_euros": 1, "include_vat": True})
+            demand(rounded["dossier"]["settings"]["estimate_rounding_euros"] == 1
+                   and rounded["plan"]["summary"]["total_cents"] == 153065,
+                   "Choosing whole-euro display changes stored factor arithmetic")
+            status, _, html = request(2, query={"view": "report", "format": "html"}, accept="text/html")
+            demand(status == 200 and "€ 1.531".encode() in html and "1.530,65".encode() not in html,
+                   "Whole-euro report still displays cost estimates with cents")
+            assert_year_matrix(html, measure, 153065, "Factored whole-euro report", display_amount="1.531")
+            rounded = save("save_settings", {"estimate_rounding_euros": 100, "include_vat": True})
+            fields = controls()
+            demand(request(data={**fields, "action": "save_settings", "entity": {
+                "estimate_rounding_euros": 10, "include_vat": True}})[0] == 422,
+                   "Unsupported estimate rounding was silently accepted")
+            demand(controls()["revision"] == fields["revision"], "Invalid display rounding changed the saved revision")
+            status, _, body = request(data={**fields, "action": "issue_report", "scenario_id": "basis"})
+            demand(status == 200, "Factored report could not be issued")
+            factor_report_id = json.loads(body)["report_id"]
+            factor_snapshot, factor_digest = db.execute("SELECT snapshot,sha256 FROM office_maintenance_reports WHERE report_id=?",
+                                                        (factor_report_id,)).fetchone()
+            frozen_factors = json.loads(factor_snapshot)
+            demand(sha256(factor_snapshot.encode()).hexdigest() == factor_digest
+                   and frozen_factors["dossier"]["settings"]["estimate_rounding_euros"] == 100
+                   and frozen_factors["plan"]["summary"]["total_cents"] == 153065
+                   and [factor["factor_bps"] for factor in frozen_factors["dossier"]["cost_factors"]] == [11500, 11000],
+                   "Issued report does not freeze its exact factors, result and display step together")
+            status, _, html = request(2, query={"report": factor_report_id, "format": "html"}, accept="text/html")
+            demand(status == 200 and "€ 1.500".encode() in html
+                   and b"Bereikbaarheid HTTP" in html and b"Fictieve onderbouwing toegangskosten" in html,
+                   "Issued factor report loses the rounded estimate or its factor explanation")
+            assert_year_matrix(html, measure, 153065, "Issued factored report", display_amount="1.500")
+            status, headers, csv_bytes = request(2, query={"report": factor_report_id, "format": "csv"}, accept="text/csv")
+            csv_rows = list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8-sig")), delimiter=";"))
+            demand(status == 200 and "text/csv" in headers.get("Content-Type", "") and len(csv_rows) == 1,
+                   "Factored report cannot be downloaded as a single-row CSV plan")
+            exported = csv_rows[0]
+            demand(exported["Geïndexeerde raming EUR"] == "1500" and exported["Basis vóór factoren EUR"] == "1000"
+                   and exported["Afronding EUR"] == "100" and exported["Gecombineerde factor"] == "1,2650"
+                   and "Bereikbaarheid HTTP" in exported["Toegepaste factoren"]
+                   and exported["Ramingsbron"] == "Fictieve prijs, uitsluitend test" and exported["Btw inbegrepen"] == "Ja"
+                   and exported["Na factoren excl. btw EUR"] == "1300",
+                   "CSV loses whole-euro estimates, factor basis or source traceability")
+            changed = save("save_factor", {"id": plan_factor, "target_ref": "plan",
+                                           "adjustment_percent": "20", "enabled": True})
+            demand(changed["plan"]["summary"]["total_cents"] == 159720,
+                   "Editing a factor does not recompute the current plan")
+            changed = save("save_factor", {"id": measure_factor, "target_ref": "measure:" + measure,
+                                           "adjustment_percent": "10", "enabled": False})
+            demand(changed["plan"]["summary"]["total_cents"] == 145200
+                   and [factor["id"] for factor in changed["plan"]["occurrences"][0]["applied_cost_factors"]] == [plan_factor],
+                   "Disabling a recorded factor still affects current maintenance costs")
+            changed = save("save_settings", {"estimate_rounding_euros": 1000, "include_vat": True})
+            demand(changed["plan"]["summary"]["total_cents"] == 145200
+                   and changed["dossier"]["settings"]["estimate_rounding_euros"] == 1000
+                   and db.execute("SELECT snapshot,sha256 FROM office_maintenance_reports WHERE report_id=?",
+                                  (factor_report_id,)).fetchone() == (factor_snapshot, factor_digest),
+                   "Later factor or display changes rewrite an already issued snapshot")
+            status, _, current_html = request(2, query={"view": "report", "format": "html"}, accept="text/html")
+            demand(status == 200, "Current report cannot display the new thousand-euro estimate step")
+            assert_year_matrix(current_html, measure, 145200, "Current thousand-euro report", display_amount="1.000")
+            status, _, html = request(2, query={"report": factor_report_id, "format": "html"}, accept="text/html")
+            demand(status == 200, "Earlier factor report is no longer readable")
+            assert_year_matrix(html, measure, 153065, "Immutable factor amounts and display", display_amount="1.500")
+            status, headers, pdf = request(2, query={"report": factor_report_id, "format": "pdf"}, accept="application/pdf")
+            demand(status == 200 and pdf.startswith(b"%PDF-") and "application/pdf" in headers.get("Content-Type", "")
+                   and b"1,2650" in pdf, "Issued factored PDF lost its fixed combined factor after later edits")
+            status, _, body = request(2, building=None, query={"view": "data"})
+            demand(status == 200 and json.loads(body)["total_cents"] == 145200,
+                   "Portfolio does not use the exact current factored costs")
+            demand(db.execute("SELECT snapshot,sha256 FROM office_maintenance_reports WHERE report_id=?",
+                              (report_id,)).fetchone() == (snapshot, digest),
+                   "Factor changes also rewrote the original report without factors")
+            # The source may later disappear; an issued image is immutable. New
+            # issuance must fail explicitly instead of publishing a missing image.
+            photo_path.unlink()
+            status, _, html = request(2, query={"report": report_id, "format": "html"}, accept="text/html")
+            demand(status == 200 and captured["data_base64"].encode() in html,
+                   "Deleting a source photo changes an already issued report")
+            count_before = db.execute("SELECT COUNT(*) FROM office_maintenance_reports").fetchone()[0]
+            demand(request(data={**controls(), "action": "issue_report", "scenario_id": "basis"})[0] == 422,
+                   "A report with an unreadable linked photo is issued silently")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_reports").fetchone()[0] == count_before,
+                   "Failed photograph capture leaves a partial issued report")
+            photo_path.write_bytes(photo_bytes)
+            save("save_settings", {"title": "Gewijzigd dossier na rapportuitgifte"})
+            demand(db.execute("SELECT snapshot FROM office_maintenance_reports WHERE report_id=?", (report_id,)).fetchone()[0] == snapshot,
+                   "Editing the dossier rewrote the issued report")
+            demand(b"Fictieve MJOP HTTP-proef" in request(2, query={"report": report_id, "format": "html"}, accept="text/html")[2],
+                   "Issued report renders the current dossier instead of its snapshot")
+            revision = db.execute("SELECT revision FROM office_maintenance_dossiers WHERE building_id=10").fetchone()[0]
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_revisions WHERE building_id=10").fetchone()[0] == revision,
+                   "Audit trail does not cover every accepted change")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers WHERE building_id=20").fetchone()[0] == 0,
+                   "Another building was changed")
+            # Missing runtime storage must produce a controlled response, never DDL.
+            db.execute("ALTER TABLE office_maintenance_reports RENAME TO fixture_unavailable_reports")
+            db.commit()
+            demand(request(1)[0] == 503, "Missing maintenance schema is not reported as unavailable")
+            demand(db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='office_maintenance_reports'").fetchone()[0] == 0,
+                   "An HTTP request attempted to install its own storage")
+            print("MAINTENANCE_AUTHENTICATED_HTTP=PASS")
+            print("MAINTENANCE_REVISION_CSRF_BUILDING_ACL=PASS")
+            print("MAINTENANCE_SCENARIO_REPORT_PDF_SNAPSHOT=PASS")
+            print("MAINTENANCE_ALLOCATION_SCOPE_PORTFOLIO_PDF=PASS")
+            print("MAINTENANCE_HORIZONTAL_YEAR_MATRIX_HTTP=PASS")
+            print("MAINTENANCE_SELECTABLE_PERIOD_HTTP=PASS")
+            print("MAINTENANCE_EMBEDDED_IMMUTABLE_PHOTO_HTTP=PASS")
+            print("MAINTENANCE_FACTORS_ROUNDING_IMMUTABLE_REPORT_HTTP=PASS")
+            print("MAINTENANCE_FACTORS_ESTIMATE_CSV_HTTP=PASS")
+            print("MAINTENANCE_TEST_SCOPE=DISPOSABLE_LOOPBACK_FIXTURE_NOT_LIVE_VPS_ACCEPTANCE")
+        except Exception:
+            log.flush()
+            log.seek(0)
+            print(log.read()[-6000:])
+            raise
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+            db.close()

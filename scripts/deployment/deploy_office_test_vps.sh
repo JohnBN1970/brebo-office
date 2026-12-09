@@ -63,6 +63,14 @@ done
 for file in "${gateway_files[@]}"; do
   test -r "$RELEASE/packages/brebo-mail-gateway/src/$file"
 done
+# This unprivileged source deploy does not install database schemas. Keep the
+# maintenance storage on the existing, separately authorized migration path.
+for file in public/office-maintenance.php src/Maintenance/OfficeMaintenanceSchema.php; do
+  test -r "$RELEASE/$file"
+  php -l "$RELEASE/$file" > /dev/null
+done
+echo 'VPS_MAINTENANCE_RELEASE_FILES=PASS'
+echo 'VPS_MAINTENANCE_SCHEMA_AND_AUTHENTICATED_ACCEPTANCE=NOT_VERIFIED_BY_DEPLOY'
 PREVIOUS="$(readlink -f "$BASE/current")"
 case "$PREVIOUS" in "$BASE"/releases/*) ;; *) echo 'Unsafe active release'; exit 1;; esac
 test -d "$PREVIOUS"
@@ -80,7 +88,7 @@ status="$(curl -ksS --max-time 12 --resolve office-test.brebobv.nl:443:127.0.0.1
 case "$status" in 200|302|303|503) ;; *) echo "Unexpected HTTP $status"; false;; esac
 # Verify actual stylesheet responses before accepting an enabled release.
 if [[ "$status" != 503 ]]; then
-  for asset in office-navigation.css office-theme.css office-dashboard.css office-finance-dashboard.css office-finance.css office-finance-center.css office-buildings.css office-home.css office-forms.css office-project.css office-documents.css office-marketing.css office-sales.css office-crm-shared-board.css office-calculation.css report-studio.css; do
+  for asset in office-navigation.css office-theme.css office-dashboard.css office-finance-dashboard.css office-finance.css office-finance-center.css office-buildings.css office-home.css office-forms.css office-project.css office-documents.css office-marketing.css office-sales.css office-crm-shared-board.css office-calculation.css report-studio.css office-maintenance.css; do
     body="$(mktemp)"
     response="$(curl -ksS --max-time 12 --resolve office-test.brebobv.nl:443:127.0.0.1 -o "$body" -w '%{http_code} %{content_type}' "https://office-test.brebobv.nl/office-test/assets/$asset")"
     if [[ "$response" != "200 text/css"* ]] || [[ ! -s "$body" ]]; then
