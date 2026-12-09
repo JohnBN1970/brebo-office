@@ -2,6 +2,14 @@
 
 **Bijgewerkt 9 december 2026.** GitHub en de actieve Office-test-release blijven leidend. Deze overdracht scheidt aangetoond bron-/uitrolbewijs van nog niet uitgevoerde gebruikersacceptatie.
 
+## Ingelogde saneringsacceptatie — 9 december 2026
+
+- De gebruiker heeft in de overgedragen Office-test-browser aangemeld. De sessie toont de echte werkplek en bestaande projectrechten. De eerdere aanmeldblokkade is daarmee opgeheven.
+- Ingelogd gelezen: werkplek en projectdashboard; projectenlijst, zoeken, Gantt en Kanban; testproject en werkbegroting; gebouwenlijst, gebouwendossier en projectkoppeling; Inzet-planning, OnSite-apparatenoverzicht en urencontrole; Finance-overzicht, inkoopregister en nieuw-inkoopformulier. Projectzoeken is daadwerkelijk toegepast; projectdetails in de urencontrole zijn uitgeklapt. Er zijn geen gegevens, rechten, activaties, boekingen of betalingen gewijzigd.
+- Twee gerichte fouten gevonden: de projecturen-caller cast de stringidentiteit ten onrechte naar int; de projectkaart geeft diezelfde string juist aan een int-parameter. Beide komen vóór de databasequery in de bestaande foutafhandeling terecht. Review vindt dezelfde typefout bij de native beheerrechtencontrole vóór zoneopslag. De betrokken code stond ongewijzigd in de saneringsbasis en bleef ook na #2324 aanwezig. Herstel via [PR #2326](https://github.com/JohnBN1970/brebo-office/pull/2326) op `fix/office-test-inzet-identity-types-20261209`: de stringidentiteit blijft intact voor de urenlezer; de twee native int-grenzen valideren een canoniek positief geheel getal zonder rechtenverruiming. Vrijgave vereist de bijbehorende PR-controles, uitrol en nieuwe ingelogde proef. De definitieve PR-status en het uitrolbewijs blijven leidend.
+- Kwaliteit blijft geblokkeerd. Browserincident `cae4994e41629709` op `/office-test/kwaliteit?project_id=1` is door [VPS-job 148702629341](https://github.com/JohnBN1970/brebo-office/actions/runs/48415265585/job/148702629341) bevestigd als `PDOException`, SQLSTATE `42S02`, in `PdoOfficeGovernanceStore.php:19`. Dit wijst op een ontbrekende tabel; de specifieke tabel is zonder bevoegde schema-inspectie niet vastgesteld. De bestaande deployidentiteit heeft daarvoor geen beschikbare beperkte VPS-diagnostiek. Geen schema of autorisaties aangepast; foto-/markeracceptatie is hierdoor niet uitgevoerd.
+- Lege weeklijsten en ontbrekende begrotings-/kostenbronnen zijn zichtbaar als leeg of niet beschikbaar. Deze leesproef bewijst geen volledige OnSite-registratie/goedkeuring, kostenreconciliatie of negatieve rechtenproef met een tweede identiteit. De concrete acceptatieresultaten en opvolging staan bij [sanerings-PR #2323](https://github.com/JohnBN1970/brebo-office/pull/2323).
+
 ## CompanyControl-werkplek — 9 december 2026
 
 - De gebouw-/Finance-batch [PR #2319](https://github.com/JohnBN1970/brebo-office/pull/2319) is gemerged als `d58e0eef58d805e390d1d8063ae794021b3d479c`. Alle 23 PR-workflows slaagden. Centrale [push-run 48410438749](https://github.com/JohnBN1970/brebo-office/actions/runs/48410438749) bevestigt een geslaagde bronpoort en VPS-release van die exacte SHA, inclusief CSS-responscontroles. De loginredirect is bereikbaar; ingelogde gebruikersacceptatie is niet uitgevoerd.
@@ -14,11 +22,11 @@
 
 | Onderdeel | Aangetoond bij deze actualisatie |
 | --- | --- |
-| Ontwikkelbasis | `develop 919749098258f4018daaaed020c95ca084453515`, inclusief gebouw-/Finance-PR #2319 en sanerings-PR #2323; geïntegreerd in de werkplekbatch #2324 |
-| Laatste gecontroleerde centrale uitrol | [Run 48410438749](https://github.com/JohnBN1970/brebo-office/actions/runs/48410438749): bronpoort en VPS-job geslaagd; `VPS_RELEASE_DEPLOYED` en `VPS_ACTIVE_RELEASE_SHA_MATCH=PASS` voor `d58e0eef58d805e390d1d8063ae794021b3d479c` |
-| HTTP en assets | Login HTTP 200; anonieme dashboard-/hoofdroute HTTP 302; tien CSS-assets HTTP 200 met CSS-contenttype in hetzelfde releaselog |
+| Ontwikkelbasis | `develop 077a589d0a523f97e657785da8d799bfa6b1fb71`, inclusief gebouw-/Finance-PR #2319, sanerings-PR #2323 en werkplek-PR #2324; gecontroleerde basis voor de gerichte Inzet-herstelbatch |
+| Laatste gecontroleerde centrale uitrol | [Run 48415265585](https://github.com/JohnBN1970/brebo-office/actions/runs/48415265585): bronpoort en VPS-job geslaagd; `VPS_RELEASE_DEPLOYED` en `VPS_ACTIVE_RELEASE_SHA_MATCH=PASS` voor `077a589d0a523f97e657785da8d799bfa6b1fb71`, actief gemeten 9 december om 23:01 CET |
+| HTTP en assets | Login HTTP 200; anonieme dashboard-/hoofdroute HTTP 302; veertien CSS-assets PASS in hetzelfde releaselog |
 | Sanering in deze wijziging | [PR #2323](https://github.com/JohnBN1970/brebo-office/pull/2323) bundelt batches 11–13. Verwijderbesluiten en behouden afhankelijkheden staan in [de repositoryaudit](OFFICE_REPOSITORY_SANITATION.md). Lees de actuele PR- en Actions-status voor de uiteindelijke merge en release; bovenstaande SHA is het gecontroleerde vertrekpunt. |
-| Ingelogde acceptatie | In deze saneringsrun niet aangetoond. De beschikbare browser toont het aanmeldformulier. De overgeslagen shared-hostingacceptatie is geen bewijs van een ingelogde VPS-proef. |
+| Ingelogde acceptatie | Aangemelde leesproef uitgevoerd; projecturen, projectkaart en Kwaliteit nog niet vrijgegeven. Zie de concrete resultaten en beperkingen bovenaan. |
 | Productie en website | Buiten scope; geen productie-uitrol of website-/integratie-API-bronwijzigingen in deze sanering |
 
 ## Verplicht voor iedere ontwikkelchat
