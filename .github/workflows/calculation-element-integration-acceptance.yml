@@ -10,6 +10,7 @@ on:
       - 'office-independent/tests/OfficeCalc*PreviewTest.php'
       - 'office-independent/tests/OfficeCalcWindowMaterialTakeoffTest.php'
       - 'office-independent/tests/OfficeCalcRoleLaborPricingTest.php'
+      - 'office-independent/tests/OfficeCalcPurchaseQuantityPriceTest.php'
       - '.github/workflows/calculation-element-integration-acceptance.yml'
   workflow_dispatch:
 jobs:
@@ -24,6 +25,8 @@ jobs:
       - name: Syntax check
         run: |
           for f in office-independent/src/Calculation/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}.php office-independent/tests/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}Test.php; do php -l "$f"; done
+      - name: Purchase quantity regression
+        run: php office-independent/tests/OfficeCalcPurchaseQuantityPriceTest.php
       - name: Isolated acceptance tests
         run: |
           set -e
