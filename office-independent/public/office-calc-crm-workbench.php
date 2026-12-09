@@ -17,7 +17,7 @@ if (getenv('OFFICE_BASE_PATH')!=='/office-test'
     || getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled'
     || getenv('OFFICE_CRM_AUTH_MODE')!=='session_only'
     || (!$collaborationEnabled&&(getenv('OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED')!=='enabled'||getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')!=='enabled'))) $deny(404);
-$conflict='';$actionError='';$materialSource=null;$catalog=null;$materialRows=[];$materialQuery='';$materialWarning='';
+$conflict='';$actionError='';$writeAuthorized=false;$recipeGroups=[];$commercial=null;$materialSource=null;$catalog=null;$materialRows=[];$materialQuery='';$materialWarning='';
 $method=$_SERVER['REQUEST_METHOD']??'';
 if (!in_array($method,['GET','POST'],true)) $deny(405);
 $host=$_SERVER['HTTP_HOST']??'';
@@ -40,7 +40,7 @@ if ($method==='POST') {
         // Privacy browsers can omit all origin signals; CSRF still verified below.
         $deny(403,'ORIGIN_NO_CSRF');
     }
-    if ((int)($_SERVER['CONTENT_LENGTH']??0)>4096) $deny(413,'BODY_SIZE');
+    if ((int)($_SERVER['CONTENT_LENGTH']??0)>65536) $deny(413,'BODY_SIZE');
 }
 $draft=filter_var(($method==='POST'?($_POST['draft_id']??null):($_GET['draft_id']??null)),FILTER_VALIDATE_INT);
 $showList=$collaborationEnabled&&$method==='GET'&&!array_key_exists('draft_id',$_GET);
@@ -64,11 +64,8 @@ try {
     if($showList){
         $q=$db->prepare("SELECT d.id,d.opportunity_id,d.created_at,a.username FROM office_calc_crm_drafts d JOIN office_crm_opportunities o ON o.id=d.opportunity_id JOIN office_operator_accounts a ON a.id=d.created_by WHERE d.project_id IS NULL AND o.status='open' AND o.stage IN ('prospect','opportunity','proposal','negotiation') AND (d.created_by=? OR EXISTS(SELECT 1 FROM office_calc_crm_draft_collaborators c WHERE c.draft_id=d.id AND c.operator_id=?)) ORDER BY d.id DESC LIMIT 200");$q->execute([$actor,$actor]);$drafts=$q->fetchAll(PDO::FETCH_ASSOC);
         $escape=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-        header('Content-Type: text/html; charset=utf-8');header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
-        echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gezamenlijke calculaties · BREBO Office</title><style>body{font:15px system-ui;margin:32px;background:#f3f6fa;color:#19324a}main{max-width:1100px;margin:auto;background:white;padding:24px;border-radius:10px}table{width:100%;border-collapse:collapse}td,th{padding:14px;text-align:left;border-bottom:1px solid #dce3ea}a{color:#165b8d}.calc-inline-material-picker{background:#fff;border:1px solid #cbd4df;border-radius:4px;margin:7px 0;padding:8px 10px}.calc-inline-material-picker>summary{cursor:pointer;color:#205a98;font-weight:700}.calc-inline-material-picker>.panel{margin:9px 0 0}.calc-inline-material-picker form{background:#f4f6f9}
-.calc-topbar{position:relative;top:auto}.calc-inline-material-picker{margin-bottom:7px}.calc-data-secondary{margin-top:7px}.calc-data-secondary>summary{cursor:pointer;padding:9px 12px;background:#f4f7fb;border:1px solid #cbd4df;font-weight:700}.calc-data-secondary>.panel{margin:0;border-top:0}.table-scroll th:nth-child(2),.table-scroll td:nth-child(2){position:sticky;left:30px;z-index:2;background:#fff;box-shadow:2px 0 3px #142a4314}.table-scroll th:first-child,.table-scroll td:first-child{position:sticky;left:0;z-index:3;background:#edf1f7;min-width:30px}.table-scroll thead th:nth-child(-n+2){z-index:5}.table-scroll .calc-inline-row td:nth-child(2){background:#edf5ff}.table-scroll{scrollbar-gutter:stable}
-.calc-material-row>td{padding:4px 7px;background:#edf5ff!important}.calc-material-row .calc-inline-material-picker{margin:0}.calc-material-row .panel{margin:6px 0}.calc-material-row table{width:100%}.calc-material-row table th,.calc-material-row table td{position:static!important;box-shadow:none!important}.calc-material-row form{white-space:normal}.calc-material-row summary{white-space:normal}
-</style></head><body><main><h1>Gezamenlijke calculaties</h1><p>Je eigen concepten en calculaties waarvoor je expliciet bewerkrecht hebt gekregen.</p><p><a href="/office-test/crm/verkoopkansen">Deals</a> · <a href="/office-test/materialen">Materialenprijslijst</a></p><table><thead><tr><th>Calculatie</th><th>Deal</th><th>Maker</th></tr></thead><tbody>';
+        header('Content-Type: text/html; charset=utf-8');header("Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+        echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gezamenlijke calculaties · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-list-view"><main><h1>Gezamenlijke calculaties</h1><p>Je eigen concepten en calculaties waarvoor je expliciet bewerkrecht hebt gekregen.</p><p><a href="/office-test/crm/verkoopkansen">Deals</a> · <a href="/office-test/materialen">Materialenprijslijst</a></p><table><thead><tr><th>Calculatie</th><th>Deal</th><th>Maker</th></tr></thead><tbody>';
         foreach($drafts as$item)echo '<tr><td><a href="'.$workbenchUrl.'?draft_id='.(int)$item['id'].'">Calculatie #'.(int)$item['id'].'</a></td><td>#'.(int)$item['opportunity_id'].'</td><td>'.$escape($item['username']).'</td></tr>';
         if($drafts===[])echo '<tr><td colspan="3">Geen toegankelijke conceptcalculaties. Een calculatie start vanuit de deal in CRM.</td></tr>';
         echo '</tbody></table></main></body></html>';exit;
@@ -109,6 +106,8 @@ try {
     require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
     $calculationNumber=\Brebo\Office\Crm\OfficeOrderNumbers::calculation($db,$draft);
     $repo=new \Brebo\Office\Calculation\OfficeCalcCrmDraftLineRepository($db);
+    $lines=$repo->list($draft,$actor,$rights);
+    $writeAuthorized=true;
     $csrf=$_COOKIE['office_project_csrf']??null;
     if (!is_string($csrf)||!preg_match('/^[a-f0-9]{64}$/D',$csrf)) {
         if ($method==='POST') $deny(403,'CSRF_COOKIE');
@@ -119,6 +118,36 @@ try {
         $submitted=$_POST['csrf']??null;
         if (!is_string($submitted)||!hash_equals($csrf,$submitted)) $deny(403,'CSRF_MISMATCH');
         $action=(string)($_POST['action']??'save_line');
+        if ($action==='add_heading') {
+            $parentId=$_POST['parent_heading_id']??'';
+            if(!is_string($parentId)||($parentId!==''&&!ctype_digit($parentId)))throw new DomainException('Kies een geldige bovenliggende groep.');
+            $repo->addHeading($draft,$actor,(string)($_POST['code_system']??''),(string)($_POST['heading_code']??''),(string)($_POST['heading_title']??''),$rights,(string)($_POST['expected_revision']??''),$parentId===''?null:(int)$parentId);
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-headings',true,303);exit;
+        }
+        if ($action==='assign_heading') {
+            $headingId=$_POST['heading_id']??'';
+            if(!is_string($headingId)||($headingId!==''&&!ctype_digit($headingId)))throw new DomainException('Kies een geldige hoofdgroep.');
+            $repo->assignHeading($draft,$actor,(string)($_POST['line_id']??''),$headingId===''?null:(int)$headingId,$rights,(string)($_POST['expected_revision']??''));
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-headings',true,303);exit;
+        }
+        if ($action==='save_building_recipe') {
+            $recipeId=$repo->saveBuildingRecipe($draft,$actor,(int)($_POST['element_id']??0),(int)($_POST['element_revision']??0),$_POST,$rights,(string)($_POST['expected_revision']??''),$materialSource);
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&recipe_id='.rawurlencode($recipeId).'#calc-recipes',true,303);exit;
+        }
+        if (in_array($action,['save_commercial_defaults','save_recipe_overrides'],true)) {
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcCommercialRepository.php';
+            $commercialRepository=new \Brebo\Office\Calculation\OfficeCalcCommercialRepository($db);
+            $reason=is_string($_POST['reason']??null)?trim($_POST['reason']):'';
+            $input=[];
+            foreach(['ak','risk','profit','adjustment'] as $name){
+                $raw=$_POST[$name]??'';
+                if(!is_string($raw))throw new DomainException('Vul geldige percentages en een correctie in.');
+                $input[$name]=str_replace(',','.',trim($raw));
+            }
+            if($action==='save_commercial_defaults')$commercialRepository->saveDefaults($draft,$actor,$input,$rights,(string)($_POST['expected_revision']??''),$reason);
+            else $commercialRepository->saveRecipeOverrides($draft,$actor,(string)($_POST['recipe_instance_id']??''),array_intersect_key($input,array_flip(['ak','risk','profit'])),$rights,(string)($_POST['expected_revision']??''),$reason);
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-tail',true,303);exit;
+        }
         if ($action==='review_deal_revision') {
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDealRevisionGuard.php';
             (new \Brebo\Office\Calculation\OfficeCalcDealRevisionGuard($db))->review($draft,$actor,(int)($_POST['deal_revision']??0),$rights);
@@ -148,7 +177,7 @@ try {
             if($collaboration===null||$materialSource===null)throw new DomainException('Geen materiaalrecht.');
             $articleId=filter_var($_POST['supplier_article_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);$priceId=filter_var($_POST['price_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             $materialQuantity=str_replace(',','.',trim((string)($_POST['material_quantity']??'1')));
-            if(!is_int($articleId)||!is_int($priceId)||!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,2})?$/D',$materialQuantity)||bccomp($materialQuantity,'0',4)<=0)$deny(400,'INVALID_MATERIAL');
+            if(!is_int($articleId)||!is_int($priceId)||!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,4})?$/D',$materialQuantity)||bccomp($materialQuantity,'0',4)<=0)$deny(400,'INVALID_MATERIAL');
             $source=$materialSource->choose($operator->operatorId,$articleId,$priceId,(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'));
             $targetLine=trim((string)($_POST['material_line_id']??''));
             if($targetLine!==''&&!preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$targetLine))$deny(400,'INVALID_LINE_ID');
@@ -157,7 +186,14 @@ try {
                 if(count($existing)!==1)$deny(404,'LINE_NOT_FOUND');
                 if((string)$existing[0]['cost_type']!=='material')$deny(400,'NOT_MATERIAL_LINE');
             }
-            $repo->save($draft,$actor,$targetLine!==''?$targetLine:bin2hex(random_bytes(12)),'material',$source['description'],1,0,null,$rights,(string)($_POST['expected_revision']??''),($targetLine!==''?'Materiaal in bestaande regel vervangen: ':'Materiaal in nieuwe regel gekozen: ').$source['source_reference'],$materialQuantity,$source['unit_price'],$source['unit'],$source);
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcRecipeMaterialWriter.php';
+            (new \Brebo\Office\Calculation\OfficeCalcRecipeMaterialWriter($repo,$materialSource))->save(
+                $draft,$actor,$targetLine!==''?$targetLine:bin2hex(random_bytes(12)),
+                (string)($_POST['expected_revision']??''),$rights,
+                $articleId,$priceId,
+                (new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'),
+                $materialQuantity,(string)$source['unit']
+            );
             header('Location: '.$workbenchUrl.'?draft_id='.$draft,true,303);exit;
         }
         if($collaboration!==null&&in_array($action,['grant','remove','checkpoint'],true)){
@@ -241,7 +277,16 @@ try {
             }
         }
         if($laborRateCatalog!==null&&trim((string)($_POST['labor_rate_code']??''))!==''){
-            $selectedRate=$laborRateCatalog->resolve((string)$_POST['labor_rate_code']);
+            $rateCode=(string)$_POST['labor_rate_code'];
+            $storedLabor=null;
+            foreach($lines as $storedLine)if((string)$storedLine['line_id']===$lineId)$storedLabor=$storedLine;
+            if(is_array($storedLabor)&&(string)($storedLabor['labor_rate_code']??'')===$rateCode&&($_POST['refresh_labor_rate']??'')!=='1'){
+                // Editing quantities preserves the already reviewed hourly snapshot.
+                $selectedRate=['code'=>$rateCode,'hourly_rate'=>(string)$storedLabor['labor_hourly_rate']];
+                $submittedHourly=str_replace(',','.',trim((string)($_POST['labor_hourly_rate']??'')));
+                if($submittedHourly!==''&&!preg_match('/^[0-9]{1,6}(?:\\.[0-9]{1,4})?$/D',$submittedHourly))throw new DomainException('Vul een geldig uurtarief in.');
+                if($submittedHourly!==''&&bccomp($submittedHourly,(string)$selectedRate['hourly_rate'],4)!==0)$selectedRate=['code'=>'','hourly_rate'=>$submittedHourly];
+            }else $selectedRate=$laborRateCatalog->resolve($rateCode);
             $_POST['labor_hourly_rate']=(string)$selectedRate['hourly_rate'];
         }
         if(trim((string)($_POST['labor_norm']??''))!==''||trim((string)($_POST['labor_hours']??''))!==''){
@@ -320,12 +365,16 @@ try {
         }
     }
 } catch (\Brebo\Office\Calculation\OfficeCalcDraftConflict $error) {if (($_SERVER['HTTP_X_CALC_GRID']??'')==='1') {http_response_code(409);exit($error->getMessage());}http_response_code(409);$conflict=$error->getMessage();}
-catch (DomainException $error) { if (($_SERVER['HTTP_X_CALC_GRID']??'')==='1') {http_response_code(422);header('Content-Type: text/plain; charset=utf-8');exit($error->getMessage());} $deny(403,'DRAFT_ACCESS'); }
+catch (DomainException $error) {
+    if(!$writeAuthorized)$deny(403,'DRAFT_ACCESS');
+    if (($_SERVER['HTTP_X_CALC_GRID']??'')==='1') {http_response_code(422);header('Content-Type: text/plain; charset=utf-8');exit($error->getMessage());}
+    http_response_code(422);$actionError=$error->getMessage();
+}
 catch (PDOException) { $deny(503,'DATABASE'); }
 catch (Throwable) { $deny(503,'RUNTIME'); }
 $calcDealBuildings=[];
 $calcDealBuildingNotice='Gebouwgegevens nog niet beschikbaar.';
-if($method==='GET' && getenv('OFFICE_CALC_BUILDING_CONTEXT_ENABLED')==='enabled'){
+if(getenv('OFFICE_CALC_BUILDING_CONTEXT_ENABLED')==='enabled'){
     try{
         $dealQuery=$db->prepare('SELECT opportunity_id FROM office_calc_crm_drafts WHERE id=?');
         $dealQuery->execute([$draft]);
@@ -373,7 +422,7 @@ if(getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'){
         if($headingVersion!==false)$calcHeadings=(new \Brebo\Office\Calculation\OfficeCalcHeadingRepository($db))->list((int)$headingVersion);
     }catch(Throwable){$calcHeadingWarning='Hoofdgroepen zijn tijdelijk niet beschikbaar.';}
 }
-$expectedRevision='';$history=[];$members=[];$eligible=[];$auditDetail=null;$canManageCollaborators=false;
+$expectedRevision='';$history=[];$members=[];$eligible=[];$auditDetail=null;$canManageCollaborators=false;$comparison=null;$comparisonError='';
 if($collaboration!==null){
     try{
         $workspace=$collaboration->read($draft,$actor,$rights,$repo);$lines=$workspace['lines'];$expectedRevision=$workspace['token'];
@@ -384,11 +433,24 @@ if($collaboration!==null){
             $auditDetail=$collaboration->detail($draft,$actor,$changeId,$rights);if($auditDetail===null)$deny(404,'CHANGE_NOT_FOUND');
         }
     }catch(DomainException){$deny(403,'DRAFT_ACCESS');}catch(Throwable){$deny(503,'HISTORY_UNAVAILABLE');}
+    try{
+        require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDraftComparison.php';
+        $comparison=(new \Brebo\Office\Calculation\OfficeCalcDraftComparison($db))->read($draft,$actor,$rights,is_string($_GET['compare_from']??null)?$_GET['compare_from']:null,is_string($_GET['compare_to']??null)?$_GET['compare_to']:null,max(1,(int)($_GET['compare_page']??1)));
+    }catch(DomainException $error){$comparisonError=$error->getMessage();}catch(Throwable){$comparisonError='De vergelijking is tijdelijk niet beschikbaar.';}
 }
 if($materialSource!==null){
     $query=$_GET['material_q']??$_POST['material_q']??'';$materialQuery=is_string($query)?mb_substr(trim($query),0,120):'';
     try{if($materialQuery!=='')$materialRows=$catalog->search($materialQuery,null,(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'),0,null,true);}catch(Throwable){$materialWarning='De prijslijst is tijdelijk niet beschikbaar. Probeer de materiaalkeuze later opnieuw.';}
     $materialRows=array_slice($materialRows,0,50);
+}
+if($collaboration!==null && $repo::linkedRecipesAvailable()){
+    try{$recipeGroups=$repo->recipeGroups($draft,$actor,$rights);}catch(DomainException $error){$actionError=$error->getMessage();}catch(Throwable){$actionError='Recepten zijn tijdelijk niet beschikbaar.';}
+}
+if($collaboration!==null && getenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED')==='enabled'){
+    try{
+        require_once dirname(__DIR__).'/src/Calculation/OfficeCalcCommercialRepository.php';
+        $commercial=(new \Brebo\Office\Calculation\OfficeCalcCommercialRepository($db))->read($draft,$actor,$rights);
+    }catch(DomainException $error){$actionError=$error->getMessage();}catch(Throwable){$actionError='De commerciële opbouw is tijdelijk niet beschikbaar.';}
 }
 $editId=filter_input(INPUT_GET,'edit_line_id',FILTER_UNSAFE_RAW);
 $edit=null;
@@ -400,13 +462,13 @@ if (is_string($editId) && preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$editId)) {
         }
     }
 }
-if($conflict!==''&&($_POST['action']??'save_line')==='save_line'){
+if(($conflict!==''||$actionError!=='')&&($_POST['action']??'save_line')==='save_line'){
     $edit=['line_id'=>$lineId??(string)($_POST['line_id']??''),'description'=>(string)($_POST['description']??''),'cost_type'=>(string)($_POST['cost_type']??'material'),'quantity'=>$quantity??1,'unit_cost_cents'=>$cost??0,'quantity_decimal'=>$exactQuantity??'1','unit_cost_decimal'=>(string)($_POST['unit_price_eur']??'0'),'unit'=>(string)($_POST['unit']??'')];
 }
 $h=static fn(string $v):string=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
 $scriptNonce = base64_encode(random_bytes(18));
-header("Content-Security-Policy: default-src 'none'; script-src 'nonce-{$scriptNonce}'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-{$scriptNonce}'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $typeLabels=['labor'=>'Arbeid','material'=>'Materiaal','equipment'=>'Materieel','subcontract'=>'Onderaanneming','other'=>'Overig'];
 $categoryTotals=array_fill_keys(array_keys($typeLabels),$collaborationEnabled?'0':0);
 $lineAmount=static function(array $line)use($collaborationEnabled):string|int{
@@ -434,26 +496,9 @@ foreach($lines as $line){
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcProjectLaborTotal.php';
 $projectLabor=\Brebo\Office\Calculation\OfficeCalcProjectLaborTotal::summarize($lines);
 $canonicalTotal=$collaborationEnabled?(string)($workspace['direct_cost']??'0'):(string)(array_sum($categoryTotals)/100);
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | BREBO Office</title><style>
-:root{color-scheme:light}*{box-sizing:border-box}body{font:13px system-ui,sans-serif;background:#edf1f7;color:#24374a;margin:0}
-main{display:block;width:100%;max-width:none;margin:0;padding:8px;min-width:0}.office-shell>main{width:100%!important;max-width:none!important;margin:0!important;padding:12px!important}.workspace,.gridlayout,.panel{min-width:0}a{color:#205a98}header,.panel{background:#fff;border:1px solid #cbd4df;border-radius:3px;padding:10px;margin-bottom:7px}
-header{display:flex;justify-content:space-between;gap:12px;align-items:center}header small{color:#53677f;letter-spacing:.03em}
-h1{font-size:18px;margin:3px 0}h2{font-size:14px;margin:0 0 8px}.muted{color:#62748b;margin:3px 0}
-.metrics{display:flex;flex-wrap:wrap;gap:12px;margin:5px 0 8px;padding:5px 10px;background:#f8fafc;border:1px solid #d8e0ea}.metric{display:flex;align-items:center;gap:8px}
-.metric span{color:#64758b}.metric strong{font-size:14px}
-.gridlayout{display:block}.line-editor{display:none;margin-top:8px}.line-editor:target,.line-editor.is-editing,.line-editor.has-conflict{display:block}.grid-toolbar{padding:7px 9px;background:#f3f6fa;border:1px solid #d6dfea;border-bottom:0}.guided-questions{display:flex;flex-wrap:wrap;gap:8px}.guided-choice{padding:9px 12px;border:1px solid #bdcbe0;border-radius:4px;text-decoration:none;color:#244c89;background:#f5f8fd}.grid-toolbar a{display:inline-block;background:#304a95;color:#fff;text-decoration:none;padding:7px 11px;border-radius:3px;font-weight:700}
-table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{padding:5px 7px;border:1px solid #e1e5ec;text-align:left}th{font-size:11px;color:#334b66;background:#e8eef6;position:sticky;top:0;z-index:1}
-tbody tr:nth-child(even){background:#f5f9fc}tbody tr:hover{background:#d6f1ec}td:first-child{font-variant-numeric:tabular-nums;color:#62748b;background:#f0f3f8}
-td.numeric,th.numeric{text-align:right;font-variant-numeric:tabular-nums}.table-scroll{overflow:auto;max-height:calc(100vh - 195px);min-height:120px}.calc-inline-input{box-sizing:border-box;width:100%;min-width:65px;padding:5px;border:1px solid #b8c7d8;border-radius:2px;background:#fff}.calc-inline-description{min-width:190px}.calc-inline-row td{background:#edf5ff!important}.calc-inline-row button{white-space:nowrap}.calc-inline-row .calc-inline-factor{min-width:85px}.amount{font-size:15px;font-weight:700;text-align:right;margin:8px}
-form{background:#f4f6f9;padding:10px;border-radius:3px}.calc-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
-.calc-fields label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:12px}.calc-fields input,.calc-fields select{width:100%;font:inherit;padding:7px;border:1px solid #b6c3d4;border-radius:3px;background:#fff}
-button{background:#304a95;border:0;border-radius:3px;color:#fff;padding:8px 11px;font:inherit;font-weight:700;cursor:pointer}.empty{padding:20px;text-align:center;color:#718198}
-dl{display:grid;grid-template-columns:1fr auto;gap:8px;margin:0}dd{margin:0;font-variant-numeric:tabular-nums;font-weight:650}
-.workbench{display:grid;grid-template-columns:225px minmax(0,1fr);gap:8px}.element-tree{background:#fff;border:1px solid #cbd4df;padding:8px;min-height:500px;max-height:calc(100vh - 115px);overflow:auto}.element-tree h2{border-bottom:1px solid #d8e0ea;padding-bottom:7px}.element-tree ul{list-style:none;margin:0;padding:0}.element-tree li{padding:5px 3px;border-bottom:1px solid #edf0f4;font-size:12px}.element-tree li:before{content:"▸ ";color:#8c9aad}.sheet-label{background:#d8e5f2;border:1px solid #bfcfe1;padding:6px 9px;font-weight:700}.sheet-tabs{display:flex;gap:6px;padding:8px;background:#f4f6fa;border:1px solid #cbd4df}.sheet-tabs button{background:white;color:#244c89;border:1px solid #cbd4df}.sheet-tabs button[aria-selected="true"]{background:#304a95;color:white}.calc-tab-panel[hidden],.element-tree[hidden]{display:none!important}.calc-view-controls{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.element-tree.calc-unpinned{position:static}.element-tree.calc-pinned{position:sticky;top:8px;align-self:start}
-@media(max-width:1050px){.workbench{grid-template-columns:165px minmax(0,1fr)}.gridlayout{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:680px){.workbench{display:block}.element-tree{min-height:0;max-height:180px;margin-bottom:8px}header{display:block}.calc-fields{grid-template-columns:1fr}.table-scroll{max-height:65vh}}
-.calc-topbar{position:sticky;top:0;z-index:30;display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fff;border:1px solid #cbd4df;padding:8px 12px;margin-bottom:7px;box-shadow:0 2px 7px #142a4314}.calc-topbar a{font-weight:650;text-decoration:none}.calc-topbar-right{display:flex;align-items:center;gap:8px}.calc-account-menu{position:relative}.calc-account-menu summary{cursor:pointer;list-style:none;border:1px solid #cbd4df;border-radius:4px;padding:7px 10px;font-weight:650}.calc-account-menu summary::-webkit-details-marker{display:none}.calc-account-menu[open] .calc-account-dropdown{position:absolute;right:0;top:calc(100% + 5px);z-index:40;min-width:210px;background:#fff;border:1px solid #cbd4df;box-shadow:0 6px 16px #142a4326;padding:8px;display:grid;gap:6px}.calc-account-dropdown a,.calc-account-dropdown span{display:block;padding:8px}.calc-account-dropdown .unavailable{color:#718198}.calc-account-dropdown form{margin:0;padding:0;background:transparent}.calc-account-dropdown button{width:100%;text-align:left}.calc-topbar-settings{border:1px solid #cbd4df;border-radius:4px;padding:7px 10px;color:#718198;cursor:default}
-.calc-collapsible-line[aria-current="true"]>td{background:#dcecff!important}.calc-grid-action{margin-left:8px;padding:5px 8px;background:#e7eef9;color:#234c88;border:1px solid #bacbe3}.calc-grid-hint{color:#60758b;margin-left:8px}.calc-line-toggle{background:transparent;color:#234c88;padding:2px 5px;border:1px solid #c8d4e4}.calc-line-costs{display:flex;flex-wrap:wrap;gap:10px;padding:10px 6px}.calc-line-cost{display:flex;flex-direction:column;gap:4px;min-width:115px;background:#f0f5fb;border:1px solid #d5e0ed;border-radius:4px;padding:9px}.calc-line-cost span{color:#586f87}.calc-line-detail[hidden],.element-tree .calc-building-element[hidden],.calc-building-element[hidden]+.calc-montage-recipe{display:none}.calc-collapsible-line.calc-line-collapsed td:nth-child(17){display:table-cell;font-weight:700;background:#eef5ff}.calc-collapsible-line.calc-line-collapsed td:last-child{position:sticky;right:0;background:#fff}.calc-collapsible-line.calc-line-collapsed td:nth-child(2){font-weight:650}.element-tree li{padding:2px 0;border:0}.element-tree li:before{content:none}.element-tree a.calc-element-select{display:block;padding:4px 6px;background:transparent!important;color:#244c89!important;border:0!important;box-shadow:none!important;text-align:left;font-weight:500;line-height:1.4;text-decoration:none;border-radius:3px}.element-tree a.calc-element-select:hover{text-decoration:underline;background:#f0f4f9!important}.element-tree a.calc-element-select[aria-current="true"]{background:#e4edf8!important;font-weight:700}.element-tree a.calc-element-select:focus-visible{outline:2px solid #244c89;outline-offset:1px}.element-tree details summary{cursor:pointer;padding:4px 2px;color:#244c89;font-weight:500}.element-tree details>a,.element-tree details>small{margin-left:12px}.element-tree .calc-building-element small{display:block;color:#64748b}</style></head><body><main><header><div><small>BREBO OFFICE / CRM / CALCULATIE</small><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body><main><header><div><small>BREBO OFFICE / CRM / CALCULATIE</small><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
+if($actionError!=='')echo '<p class="calc-alert" role="alert">'.$h($actionError).'</p>';
+echo '<p id="calc-grid-status" role="status" class="calc-alert" hidden></p>';
 // Read-only navigation to the Deal quotation tab. No quotation is issued here.
 if (isset($dealRevisionState) && is_array($dealRevisionState)) {
     $quotationDealQuery=$db->prepare('SELECT opportunity_id FROM office_calc_crm_drafts WHERE id=?');
@@ -475,29 +520,24 @@ if(isset($dealRevisionState)&&is_array($dealRevisionState)&&(int)$dealRevisionSt
     }
 }
 if(getenv('OFFICE_CALC_BUILDING_CONTEXT_ENABLED')==='enabled'){
-    echo '<section class="panel" aria-label="Gebouwen bij deal"><h2>Gebouwen bij deal</h2>';
-    if($calcDealBuildings===[]){echo '<p>'.$h($calcDealBuildingNotice).'</p>';}
+    echo '<section class="panel calc-building-context" aria-label="Gebouwen bij deal"><h2>Gebouwen bij deal</h2><div class="calc-context-links">';
+    if($calcDealBuildings===[])echo '<span>'.$h($calcDealBuildingNotice).'</span>';
     else foreach($calcDealBuildings as $calcDealBuilding){
-        echo '<p><strong>'.$h((string)$calcDealBuilding['name']).'</strong> · Gebouw #'.(int)$calcDealBuilding['building_id'].'</p>';
+        $buildingLabel=$h((string)$calcDealBuilding['name']);
+        $canOpenBuilding=false;
         if(isset($dealId)&&getenv('OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED')==='enabled'){
             try{
                 require_once dirname(__DIR__).'/src/Project/OfficeBuildingElementAccess.php';
-                if((new \Brebo\Office\Project\OfficeBuildingElementAccess($db))->canManageBeforeProject($actor,(int)$calcDealBuilding['building_id'],(int)$dealId)){
-                    echo '<p><a href="/office-test/gebouwen?id='.(int)$calcDealBuilding['building_id'].'&amp;deal_id='.(int)$dealId.'">Bouwdelen beheren</a></p>';
-                }
-            }catch(Throwable){ /* Optional register access must not interrupt calculation. */ }
+                $canOpenBuilding=(new \Brebo\Office\Project\OfficeBuildingElementAccess($db))->canManageBeforeProject($actor,(int)$calcDealBuilding['building_id'],(int)$dealId);
+            }catch(Throwable){}
         }
-        if($calcDealBuilding['housing_types']===[])echo '<p>Geen woningtypen geregistreerd.</p>';
-        else{
-            echo '<ul>';
-            foreach($calcDealBuilding['housing_types'] as $housingType){
-                echo '<li>'.$h((string)$housingType['code']).' · '.$h((string)$housingType['name']).'</li>';
-            }
-            echo '</ul>';
-        }
-        echo '<p class="muted">Woningtypen uit Gebouwen. Hoeveelheden worden hier nog niet automatisch berekend.</p>';
+        echo '<span class="calc-building-link">';
+        if($canOpenBuilding)echo '<a href="/office-test/gebouwen?id='.(int)$calcDealBuilding['building_id'].'&amp;deal_id='.(int)$dealId.'">'.$buildingLabel.'</a>';
+        else echo '<strong>'.$buildingLabel.'</strong>';
+        if($calcDealBuilding['housing_types']!==[])echo ' · '.count($calcDealBuilding['housing_types']).' woningtypen';
+        echo '</span>';
     }
-    echo '</section>';
+    echo '</div></section>';
 }
 // Read-only recipe preview: explicit operator-selected service, never persisted as Deal scope.
 if($method==='GET' && $calcDealBuildings!==[] && $collaborationEnabled
@@ -549,12 +589,14 @@ if($method==='GET' && $calcDealBuildings!==[] && $collaborationEnabled
 }
 // Prepared proposals are intentionally not saved. The calculator must enter a
 // verified cost type and unit price through the existing canonical save form.
-echo '<div class="calc-view-controls"><button type="button" id="calc-toggle-elements" aria-expanded="true" aria-controls="calc-elements">Elementen inklappen</button> <button type="button" id="calc-pin-elements" aria-pressed="true">📌 Vastgezet</button> <button type="button" id="calc-popout-elements">Elementen in nieuw venster</button></div><div class="workbench" id="calc-workbench"><aside id="calc-elements" class="element-tree" aria-label="Elementenboom"><h2>Elementen · Bouwkosten</h2><label for="calc-element-search">Zoek groep of bouwdeel</label><input id="calc-element-search" type="search" placeholder="Code of omschrijving" autocomplete="off" aria-controls="calc-element-list"><p id="calc-element-search-status" role="status" aria-live="polite"></p><ul id="calc-element-list">';
+echo '<div class="calc-view-controls"><button type="button" id="calc-toggle-elements" aria-expanded="true" aria-controls="calc-elements">Elementen inklappen</button> <button type="button" id="calc-pin-elements" aria-pressed="true">Elementen vastgezet</button> <button type="button" id="calc-popout-elements">Elementen in nieuw venster</button></div><div class="workbench" id="calc-workbench"><aside id="calc-elements" class="element-tree" aria-label="Elementenboom"><h2>Elementen · Bouwkosten</h2><label for="calc-element-search">Zoek groep of bouwdeel</label><input id="calc-element-search" type="search" placeholder="Code of omschrijving" autocomplete="off" aria-controls="calc-element-list"><p id="calc-element-search-status" role="status" aria-live="polite"></p><ul id="calc-element-list">';
 foreach(['00 Bouwdeel algemeen','10 Sloopwerkzaamheden','16 Funderingen','21 Buitenwanden','22 Binnenwanden','23 Vloeren','24 Trappen en hellingen','27 Daken','31 Buitenwandopeningen','32 Binnenwandopeningen','33 Vloeropeningen','34 Balustrades en leuningen','37 Dakopeningen','41 Buitenwandafwerkingen','42 Binnenwandafwerkingen','43 Vloerafwerkingen','45 Plafondafwerkingen','47 Dakafwerkingen','50 Energieopwekking','51 Warmteopwekking','52 Afvoeren','53 Water','54 Gassen','56 Warmtedistributie','57 Luchtbehandeling','61 Elektrotechnische voorzieningen','62 Krachtstroom','63 Verlichting','65 Beveiliging','73 Vaste keukenvoorzieningen','74 Vaste sanitaire voorzieningen','90 Terrein','98 Stelposten'] as $element){$group=substr($element,0,2);$children=$buildingElements[$group]??[];
 echo '<li><details><summary>'.$h($element).'</summary><a href="#calc-inline-new" class="calc-element-select" data-element="'.$h($element).'">Nieuwe regel in deze groep</a>';
 foreach($children as $entry){
     echo '<a href="#calc-inline-new" class="calc-element-select calc-building-element" data-element="'.$h((string)$entry['description']).'" data-unit="'.$h((string)$entry['unit']).'" data-quantity="'.$h((string)$entry['quantity']).'" data-building-revision="'.(int)$entry['revision'].'" data-building-id="'.(int)$entry['id'].'" data-source-building-id="'.(int)$entry['source_building_id'].'" data-building-total="'.($entry['housing_type_id']===null&&getenv('OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED')==='enabled'&&$collaborationEnabled&&getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED')==='enabled'?'true':'false').'">'.$h((string)$entry['element_code']).' · '.$h((string)$entry['description']).' ('.$h((string)$entry['source_building_name']).') <small>'.$h((string)$entry['quantity']).' '.$h((string)$entry['unit']).'</small></a>';
-    if ($group==='31' && $entry['housing_type_id']===null && $repo::recipeAvailable()) {
+    if ($entry['housing_type_id']===null && $repo::linkedRecipesAvailable()) {
+        echo '<a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id=new&amp;recipe_element='.(int)$entry['id'].'#calc-recipes">Gekoppeld recept maken</a>';
+    } elseif ($group==='31' && $entry['housing_type_id']===null && $repo::recipeAvailable()) {
         $sourceUnit=$h((string)$entry['unit']);
         echo '<details class="calc-montage-recipe"><summary>Recept montage en afdichting</summary><form method="post" action="'.$workbenchUrl.'">';
         echo '<p>'.$h((string)$entry['description']).' · '.$h((string)$entry['quantity']).' '.$sourceUnit.'</p>';
@@ -571,6 +613,7 @@ echo '</details></li>';}
 echo '</ul><p class="muted">'.$h($buildingElementsNotice).' Selectie vult omschrijving voor. Gebouwtotalen vullen ook eenheid en hoeveelheid voor; woningtypehoeveelheden worden niet automatisch vermenigvuldigd. Bij vrijgegeven bronopslag wordt het bouwdeel met revisie vastgelegd; controleer de invoer.</p></aside><div class="workspace"><div class="metrics">';
 echo '<div class="metric"><span>Directe kosten</span><strong>€ '.number_format((float)$canonicalTotal,2,',','.').'</strong></div>';
 echo '<div class="metric"><span>Begrote arbeid</span><strong>'.($projectLabor['complete']?$h($projectLabor['hours']).' uur':'Onvolledig · '.$h($projectLabor['hours']).' uur bekend').'</strong></div>';
+if($commercial!==null)echo '<div class="metric"><span>Verkoop excl. btw</span><strong>€ '.number_format((int)$commercial['totals']['sale_cents']/100,2,',','.').'</strong></div>';
 echo '<div class="metric"><span>Regels</span><strong>'.count($lines).'</strong></div>';
 echo '<div class="metric"><span>Status</span><strong>Concept</strong></div>';
 echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Data</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
@@ -589,19 +632,8 @@ if($laborRateCatalog!==null){
 }
 
 echo '</div><div id="panel-data" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-data"><div id="calc-data" class="sheet-label">Data · Calculatieregels</div>';
-if(getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'){
-    echo '<section class="panel" aria-label="Calculatiehoofdgroepen"><h3>Hoofdgroepen</h3>';
-    if($calcHeadingWarning!=='')echo '<p role="status">'.$h($calcHeadingWarning).'</p>';
-    elseif($calcHeadings===[])echo '<p>Er zijn nog geen hoofdgroepen ingedeeld.</p>';
-    else{
-        foreach($calcHeadings as $heading){
-            $systemLabels=['nlsfb'=>'NL-SfB','stabu'=>'STABU','free'=>'Vrije code'];
-            $system=(string)$heading['code_system'];
-            echo '<details class="calc-heading"><summary><strong>'.$h($systemLabels[$system]??$system).' · '.$h($heading['heading_code']).'</strong> — '.$h($heading['title']).'</summary><p>Hoofdgroep opgeslagen. Regelindeling volgt in de bewerkfunctie.</p></details>';
-        }
-    }
-    echo '</section>';
-}
+require __DIR__.'/office-calc-crm-heading-panel.php';
+require __DIR__.'/office-calc-crm-recipe-panel.php';
 echo '<div class="gridlayout"><section class="panel"><div class="grid-toolbar"><strong>Calculatieregels</strong> <button type="button" id="calc-lines-expand" class="calc-grid-action">Alle details tonen</button> <button type="button" id="calc-lines-collapse" class="calc-grid-action">Alle details verbergen</button> <span class="calc-grid-hint">Omschrijving en totaal blijven zichtbaar; per regel uitklappen.</span></div><div class="table-scroll"><table><thead><tr><th>Nr.</th><th>Omschrijving</th><th>Type</th><th class="numeric">Hoeveelheid</th><th>Eenheid</th><th class="numeric">Verliesfactor %</th><th class="numeric">Norm</th><th class="numeric">Uren</th><th title="Discipline">Disc.</th><th class="numeric">Tarief</th><th class="numeric">Loon</th><th class="numeric">Materiaal</th><th class="numeric">Materieel</th><th class="numeric">Overig</th><th class="numeric">Ond.aann.</th><th class="numeric">Kosten/eh</th><th class="numeric">Subtotaal</th><th>Prijsbron</th><th>Actie</th></tr></thead><tbody>';
 
 $total=0;
@@ -611,7 +643,7 @@ $displayQuantity=static function($value):string {
     $raw=str_replace(',','.',trim((string)$value));
     if(!preg_match('/^[0-9]+(?:\\.[0-9]+)?$/D',$raw))return (string)$value;
     if(preg_match('/^[0-9]+\\.[0-9]+$/D',$raw))$raw=rtrim(rtrim($raw,'0'),'.');
-    return number_format((float)$raw,2,',','.');
+    return rtrim(rtrim(number_format((float)$raw,4,',','.'),'0'),',');
 };
 foreach($lines as $line) {
     ++$rowNumber;
@@ -672,7 +704,16 @@ foreach($lines as $line) {
             $componentDisplay=number_format((float)$component,2,',','.');
             echo '<div class="calc-line-cost"><span>'.$h($typeLabels[$kind]??$kind).' / eenheid</span><strong>€ '.$componentDisplay.'</strong></div>';
         }
-        echo '<div class="calc-line-cost"><span>Regeltotaal</span><strong>€ '.$rowTotal.'</strong></div></div><p class="muted">Bedragen per eenheid. Het regeltotaal bevat alle kostencomponenten.</p></td></tr>';
+        echo '<div class="calc-line-cost"><span>Regeltotaal</span><strong>€ '.$rowTotal.'</strong></div></div><p class="muted">Bedragen per eenheid. Het regeltotaal bevat alle kostencomponenten.</p>';
+        if($collaborationEnabled&&getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'&&$calcHeadingWarning===''){
+            echo '<form method="post" action="'.$workbenchUrl.'" class="calc-heading-assignment"><input type="hidden" name="action" value="assign_heading"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="line_id" value="'.$h((string)$line['line_id']).'"><label>Hoofdgroep <select name="heading_id"><option value="">Nog niet ingedeeld</option>';
+            foreach($calcHeadings as $heading){
+                if(getenv('OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED')==='enabled'&&(($heading['depth']??0)===0||!($heading['is_leaf']??false)))continue;
+                echo '<option value="'.(int)$heading['id'].'"'.((int)($line['heading_id']??0)===(int)$heading['id']?' selected':'').'>'.$h(str_repeat('› ',(int)($heading['depth']??0)).$heading['heading_code'].' · '.$heading['title']).'</option>';
+            }
+            echo '</select></label><button type="submit">Indeling opslaan</button></form>';
+        }
+        echo '</td></tr>';
     }
 }
 $guidedOptions=['crane'=>['Kraan nodig?','Kraanhuur','equipment','dag'],'scaffold'=>['Steiger nodig?','Steigerhuur','equipment','week'],'toilet'=>['Bouwtoilet nodig?','Bouwtoilet','other','week'],'labor'=>['Extra arbeidsuren nodig?','Extra montageuren','labor','uur'],'transport'=>['Extra transport nodig?','Extra transportkosten','other','rit'],'waste'=>['Materiaalverlies voorzien?','Extra materiaal wegens snijverlies','material','m2'],'protection'=>['Bescherming werkgebied nodig?','Beschermingsmateriaal werkgebied','material','m2']];
@@ -712,7 +753,7 @@ echo '</tbody></table></div><p class="amount">Totaal: € '.number_format($colla
 if($edit!==null){
  echo '<form id="calc-inline-edit" method="post" action="'.$workbenchUrl.'"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="line_id" value="'.$h((string)$edit['line_id']).'">';
  if($collaborationEnabled)echo '<input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="reason" value="Calculatieregel direct in tabel gewijzigd">';
- echo '<input type="hidden" name="extra_labor_hours" value="'.$h((string)($edit['extra_labor_hours']??'')).'">';
+ echo '<input type="hidden" name="extra_labor_hours" value="'.$h((string)($edit['extra_labor_hours']??'')).'"><input type="hidden" name="refresh_labor_rate" value="">';
  if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled')echo '<input type="hidden" name="labor_driver" value="'.$h((string)($edit['labor_driver']??'norm')).'">';
  echo '</form>';
 }
@@ -727,7 +768,7 @@ if($guidedPreset!==null||$conflict!==''){echo '<section id="calc-line-editor" cl
 if($edit!==null&&(($edit['material_loss_percent']??null)!==null||($edit['extra_labor_hours']??null)!==null)){
     echo '<p role="alert">Deze regel heeft een opgeslagen calculatiecorrectie. Nettohoeveelheid: '.$h((string)$edit['net_quantity_decimal']).'; materiaalverlies: '.$h((string)($edit['material_loss_percent']??'-')).'%; extra arbeidsuren: '.$h((string)($edit['extra_labor_hours']??'-')).'. Controleer de nettohoeveelheid en correctie voordat je opslaat.</p>';
 }
-if($conflict!=='')echo '<p role="alert" style="padding:16px;background:#fff0bf">'.$h($conflict).'</p>';
+if($conflict!=='')echo '<p role="alert" class="calc-alert">'.$h($conflict).'</p>';
 echo '<form method="post" action="'.$workbenchUrl.'">';
 echo '<input type="hidden" name="draft_id" value="'.$draft.'">';
 echo '<input type="hidden" name="csrf" value="'.$h($csrf).'">';
@@ -749,234 +790,20 @@ echo ' <a href="'.$workbenchUrl.'?draft_id='.$draft.'">Sluiten</a>';
 echo '</form></section>';}
 echo '</div><details class="calc-data-secondary"><summary>Kostenverdeling · details tonen</summary><section class="panel"><h2>Kostenverdeling</h2><dl>';
 foreach($typeLabels as $key=>$label) echo '<dt>'.$h($label).'</dt><dd>€ '.number_format($collaborationEnabled?(float)$categoryTotals[$key]:$categoryTotals[$key]/100,2,',','.').'</dd>';
-echo '</dl><p class="muted">Opslagen, verkoopprijs, hoofdstukken en versiebeheer volgen in de volgende fase. De huidige bedragen zijn directe kosten.</p></section></details>';
+echo '</dl><p class="muted">Deze verdeling bevat directe kosten. De commerciële opbouw en verkoopprijs staan op het tabblad Staart.</p></section></details>';
 echo '<details class="calc-data-secondary"><summary>Vraaggestuurd calculeren · voorstellen tonen</summary><section class="panel"><h2>Vraaggestuurd calculeren</h2><p class="muted">Kies een voorziening. Controleer de hoeveelheid en prijs voordat je de voorgestelde regel opslaat.</p><div class="guided-questions">';
 foreach($guidedOptions as $key=>$option)echo '<a class="guided-choice" href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;guided='.rawurlencode($key).'#calc-line-editor">'.$h($option[0]).' · + Voorstel</a>';
 if($laborRateCatalog!==null)echo '<p><a href="#calc-hours" id="calc-check-hourly-rate">Is het uurtarief nog actueel? Controleer de actieve tarieven in het tabblad Uren voordat je arbeidsregels goedkeurt.</a></p>';
 echo '</div><p class="muted">Geen automatische boeking. Bij materiaalverlies wordt alleen een aanvullende materiaalpost voorgesteld; een procentuele berekening op de nettohoeveelheid uit Gebouwen is nog niet gekoppeld. Gebouwhoeveelheden en tarieven zijn nog niet gekoppeld aan deze vragen.</p></section></details>';
 if($materialWarning!=='')echo '<section class="panel"><p role="status">'.$h($materialWarning).'</p></section>';
-echo '<details class="calc-support-panel"><summary>Revisies, samenwerking en wijzigingen</summary>';
+echo '<details class="calc-support-panel"'.(isset($_GET['compare_from'])||isset($_GET['compare_to'])||isset($_GET['compare_page'])||isset($_GET['change_id'])?' open':'').'><summary>Revisies, samenwerking en wijzigingen</summary>';
 require __DIR__.'/office-calc-crm-collaboration-panels.php';
+require __DIR__.'/office-calc-crm-comparison-panel.php';
 echo '</details>';
-echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-tail" hidden><section id="calc-tail" class="panel"><h2>Staart · kostenoverzicht</h2><p>Directe kostprijs: <strong>€ '.number_format((float)$canonicalTotal,2,',','.').'</strong></p><p class="muted">Staartopslagen en MAMO-verdeling worden hier gekoppeld. Er worden nog geen opslagen berekend.</p></section></div></div></div><script nonce="'.$scriptNonce.'">
-function bindCalcWorkbench(){
-  "use strict";
-  const wb=document.getElementById("calc-workbench"),panel=document.getElementById("calc-elements");
-  const toggle=document.getElementById("calc-toggle-elements"),pin=document.getElementById("calc-pin-elements"),popout=document.getElementById("calc-popout-elements");
-  const tabs=Array.from(document.querySelectorAll("[data-calc-tab]"));
-  const selectTab=name=>{for(const tab of tabs){const active=tab.dataset.calcTab===name;tab.setAttribute("aria-selected",String(active));const target=document.getElementById("panel-"+tab.dataset.calcTab);if(target)target.hidden=!active;}try{sessionStorage.setItem("brebo_calc_active_tab",name);}catch(e){}};
-  tabs.forEach(tab=>tab.addEventListener("click",()=>selectTab(tab.dataset.calcTab)));
-  document.getElementById("calc-check-hourly-rate")?.addEventListener("click",()=>selectTab("hours"));
-  let initial="data";try{initial=sessionStorage.getItem("brebo_calc_active_tab")||"data";}catch(e){}selectTab(tabs.some(t=>t.dataset.calcTab===initial)?initial:"data");
-  const safeRead=(key)=>{try{return localStorage.getItem(key);}catch(e){return null;}};
-  const safeWrite=(key,value)=>{try{localStorage.setItem(key,value);}catch(e){/* Storage may be blocked; controls remain usable. */}};
-  let pinned=safeRead("brebo_calc_elements_pinned")!=="false";
-  let visible=safeRead("brebo_calc_elements_visible")!=="false";
-  const render=()=>{if(!wb||!panel)return;panel.hidden=!visible;panel.classList.toggle("calc-pinned",pinned);panel.classList.toggle("calc-unpinned",!pinned);wb.style.gridTemplateColumns=visible?"225px minmax(0,1fr)":"minmax(0,1fr)";toggle.textContent=visible?"Elementen inklappen":"Elementen tonen";toggle.setAttribute("aria-expanded",String(visible));pin.textContent=pinned?"📌 Vastgezet":"📍 Niet vastgezet";pin.setAttribute("aria-pressed",String(pinned));};
-  toggle?.addEventListener("click",()=>{visible=!visible;safeWrite("brebo_calc_elements_visible",String(visible));render();});
-  pin?.addEventListener("click",()=>{pinned=!pinned;safeWrite("brebo_calc_elements_pinned",String(pinned));render();});
-  popout?.addEventListener("click",()=>{const w=window.open("","calc-elements","width=460,height=760");if(!w){alert("Sta pop-ups toe om de elementenlijst los te openen.");return;}const title=w.document.createElement("h2");title.textContent="Elementen · Bouwkosten";const list=panel.querySelector("ul");w.document.title="BREBO · Elementen";w.document.body.append(title,w.document.importNode(list,true));});
-  render();
-  // Prevent adjustment fields from a different cost type being submitted.
-  for(const formId of ["calc-inline-new","calc-inline-edit"]){
-    const form=document.getElementById(formId);
-    if(!form)continue;
-    const field=name=>document.querySelector(`[form="${formId}"][name="${name}"]`)||form.querySelector(`[name="${name}"]`);
-    const type=field("cost_type"),loss=field("material_loss_percent"),extra=field("extra_labor_hours");
-    if(!type)continue;
-    const update=()=>{
-      if(loss){
-        const allowed=type.value==="material";
-        if(!allowed)loss.value="";
-        loss.disabled=!allowed;
-      }
-      if(extra){
-        const allowed=type.value==="labor";
-        if(!allowed)extra.value="";
-        extra.disabled=!allowed;
-      }
-    };
-    type.addEventListener("change",update);
-    form.addEventListener("submit",update);
-    update();
-  }
-  // When reclassifying a single-component line, move its value to the new
-  // component. Never overwrite an existing destination or mixed breakdown.
-  {
-    const formId="calc-inline-edit",form=document.getElementById(formId);
-    if(form){
-      const field=name=>document.querySelector(`[form="${formId}"][name="${name}"]`)||form.querySelector(`[name="${name}"]`);
-      const type=field("cost_type");
-      const kinds=["labor","material","equipment","subcontract","other"];
-      if(type){
-        let previousType=type.value;
-        type.addEventListener("change",()=>{
-          const nextType=type.value,source=field("component_"+previousType),target=field("component_"+nextType);
-          const read=el=>el?Number(String(el.value).replace(",",".")):NaN;
-          const nonzero=kinds.filter(kind=>{const amount=read(field("component_"+kind));return Number.isFinite(amount)&&amount!==0;});
-          if(source&&target&&nextType!==previousType&&nonzero.length===1&&nonzero[0]===previousType&&read(source)>0&&read(target)===0){
-            target.value=source.value;
-            source.value="0";
-          }
-          previousType=nextType;
-        });
-      }
-    }
-  }
-  // Never silently remove mixed cost components. Require explicit review
-  // when a changed line carries amounts outside its selected cost type.
-  {
-    const form=document.getElementById("calc-inline-edit");
-    if(form){
-      const field=name=>document.querySelector(`[form="calc-inline-edit"][name="${name}"]`)||form.querySelector(`[name="${name}"]`);
-      form.addEventListener("submit",event=>{
-        const type=field("cost_type");
-        if(!type)return;
-        const kinds=["labor","material","equipment","subcontract","other"];
-        const other=kinds.filter(kind=>kind!==type.value&&Number(String(field("component_"+kind)?.value??"0").replace(",","."))>0);
-        if(other.length&& !window.confirm("Deze regel bevat ook kosten in andere kostensoorten ("+other.join(", ")+"). Controleer of dit geen dubbele kosten zijn. Toch opslaan?")){
-          event.preventDefault();
-        }
-      });
-    }
-  }
-  // Last edited labor cell determines the calculation; no separate selector.
-  for(const formId of ["calc-inline-new","calc-inline-edit"]){
-    const form=document.getElementById(formId);
-    if(!form)continue;
-    const field=name=>document.querySelector(`[form="${formId}"][name="${name}"]`)||form.querySelector(`[name="${name}"]`);
-    const discipline=field("labor_rate_code"),hourly=field("labor_hourly_rate");
-    if(discipline&&hourly){
-      discipline.addEventListener("change",()=>{
-        const option=discipline.options[discipline.selectedIndex];
-        const rate=option?option.getAttribute("data-hourly-rate"):null;
-        if(rate!==null)hourly.value=rate;
-      });
-    }
-    const norm=field("labor_norm"),hours=field("labor_hours"),qty=field("quantity"),driver=field("labor_driver");
-    if(!norm||!hours||!qty||!driver)continue;
-    const format=n=>Number.isFinite(n)?String(Math.round((n+Number.EPSILON)*100)/100):"";
-    const read=el=>Number(String(el.value).replace(",","."));
-    const sync=()=>{
-      const quantity=read(qty);
-      if(!(quantity>0))return;
-      if(driver.value==="hours"){
-        if(hours.value.trim()!=="")norm.value=format(read(hours)/quantity);
-      }else if(norm.value.trim()!==""){
-        hours.value=format(read(norm)*quantity);
-      }
-    };
-    norm.addEventListener("input",()=>{driver.value="norm";sync();});
-    hours.addEventListener("input",()=>{driver.value="hours";sync();});
-    qty.addEventListener("input",sync);
-    form.addEventListener("submit",sync);
-  }
-  // Proposal selection is a prefill only. Never submit automatically or
-  // associate derived work with the source element without explicit review.
-  document.querySelectorAll(".calc-recipe-prefill").forEach(link=>link.addEventListener("click",event=>{
-    event.preventDefault();
-    const form=document.getElementById("calc-inline-new");
-    const field=name=>document.querySelector("[form=calc-inline-new][name="+name+"]");
-    const description=field("description"),quantity=field("quantity"),unit=field("unit");
-    if(!form||!description||!quantity||!unit)return;
-    const code=link.dataset.recipeCode||"";
-    const amount=link.dataset.recipeQuantity||"";
-    if(!/^[a-z_]+$/.test(code)||!/^[0-9]{1,6}(\.[0-9]{1,4})?$/.test(amount))return;
-    if(description.value.trim()!==""&&!window.confirm("Huidige invoer vervangen door dit receptvoorstel?"))return;
-    const costType=field("cost_type");
-    const types={window_supply:"material",glass_supply:"material",seal:"material",install:"labor",glass_install:"labor",equipment:"equipment",transport:"other"};
-    if(costType){costType.value=types[code]||"other";costType.dispatchEvent(new Event("change",{bubbles:true}));}
-     for(const name of ["labor_norm","labor_hours","labor_hourly_rate","labor_rate_code","material_loss_percent","extra_labor_hours"]){
-       const input=field(name);if(input)input.value="";
-     }
-     const driver=form.querySelector("[name=labor_driver]");if(driver)driver.value="norm";
-    description.value="Receptvoorstel "+code+" (normen en prijzen controleren)";
-    quantity.value=amount;
-    unit.value=link.dataset.recipeUnit||"st";
-    for(const name of ["building_element_id","building_element_revision","source_building_id"]){
-      const source=form.querySelector("[name="+name+"]");
-      if(source)source.value="";
-    }
-    const price=field("unit_price_eur");
-    if(price)price.value="";
-    quantity.dispatchEvent(new Event("input",{bubbles:true}));
-    document.querySelector("[data-calc-tab=data]")?.click();
-    description.focus();
-  }));
-  // Reference codes are not building quantities: only prefill a new draft line.
-  document.querySelectorAll(".calc-element-select").forEach(button=>button.addEventListener("click",event=>{
-    event.preventDefault();
-    const description=document.querySelector("input[form=calc-inline-new][name=description]");
-    if(!description){return;}
-    const selected=button.dataset.element||"";
-    if(!selected){return;}
-    if(description.value.trim()!==""&&!window.confirm("Bestaande omschrijving vervangen door de gekozen referentiecode?"))return;
-    description.value=selected;
-    const source=document.querySelector("#calc-inline-new [name=building_element_id]");
-    const revision=document.querySelector("#calc-inline-new [name=building_element_revision]");
-    const sourceBuilding=document.querySelector("#calc-inline-new [name=source_building_id]");
-    if(source)source.value="";
-    if(revision)revision.value="";
-    if(sourceBuilding)sourceBuilding.value="";
-    const unit=document.querySelector("input[form=calc-inline-new][name=unit]");
-    const quantity=document.querySelector("input[form=calc-inline-new][name=quantity]");
-    if(unit&&quantity&&button.dataset.buildingTotal==="true"&&Number(button.dataset.quantity)>0&&Number(button.dataset.quantity)<1000000){
-      if(source)source.value=button.dataset.buildingId||"";
-      if(sourceBuilding)sourceBuilding.value=button.dataset.sourceBuildingId||"";
-      if(revision)revision.value=button.dataset.buildingRevision||"";
-      unit.value=button.dataset.unit;
-      quantity.value=button.dataset.quantity;
-      quantity.dispatchEvent(new Event("input",{bubbles:true}));
-    }
-    document.querySelectorAll(".calc-element-select").forEach(link=>link.removeAttribute("aria-current"));
-    button.setAttribute("aria-current","true");
-    document.querySelector("[data-calc-tab=data]")?.click();
-    description.focus();
-  }));
-  const search=document.getElementById("calc-element-search");
-  const list=document.getElementById("calc-element-list");
-  const status=document.getElementById("calc-element-search-status");
-  if(!search||!list||!status)return;
-  const items=Array.from(list.querySelectorAll("li"));
-  const normalize=value=>value.toLocaleLowerCase("nl").normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").trim();
-  let openBeforeSearch=null;
-  const filter=()=>{
-    const query=normalize(search.value);
-    if(query && openBeforeSearch===null){
-      openBeforeSearch=new Set(list.querySelectorAll("details[open]"));
-    }
-    let groupCount=0, elementCount=0;
-    for(const item of items){
-      const group=item.querySelector("details");
-      const groupMatch=normalize(group.querySelector("summary").textContent).includes(query);
-      let visibleElements=0;
-      for(const element of group.querySelectorAll(".calc-building-element")){
-        const match=groupMatch || normalize(element.textContent).includes(query);
-        element.hidden=!match;
-        if(match)visibleElements++;
-      }
-      item.hidden=!groupMatch && visibleElements===0;
-      if(item.hidden===false){
-        groupCount++;
-        elementCount+=visibleElements;
-      }
-      if(query)group.open=!item.hidden;
-      else if(openBeforeSearch!==null)group.open=openBeforeSearch.has(group);
-    }
-    if(!query)openBeforeSearch=null;
-    status.textContent=query?(groupCount+" groepen · "+elementCount+" bouwdelen"):"";
-  };
-  search.addEventListener("input",filter);
-  search.addEventListener("keydown",event=>{if(event.key==="Escape"){search.value="";filter();}});
-}
-bindCalcWorkbench();
-</script><script nonce="'.$scriptNonce.'">
-function bindCalcDetails(){const rows=()=>Array.from(document.querySelectorAll(".calc-collapsible-line"));const apply=(row,collapsed)=>{const button=row.querySelector(".calc-line-toggle");const detail=button?document.getElementById(button.getAttribute("aria-controls")):null;if(detail)detail.hidden=collapsed;if(button){button.textContent=collapsed?"▸":"▾";button.setAttribute("aria-expanded",String(!collapsed));button.setAttribute("aria-label",collapsed?"Kostenopbouw tonen":"Kostenopbouw verbergen");}};document.getElementById("calc-lines-expand")?.addEventListener("click",()=>rows().forEach(row=>apply(row,false)));document.getElementById("calc-lines-collapse")?.addEventListener("click",()=>rows().forEach(row=>apply(row,true)));rows().forEach(row=>row.querySelector(".calc-line-toggle")?.addEventListener("click",()=>apply(row,row.querySelector(".calc-line-toggle")?.getAttribute("aria-expanded")==="true")));}
-bindCalcDetails();
-</script>';
+echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-tail" hidden>';
+require __DIR__.'/office-calc-crm-commercial-panel.php';
+echo '</div></div></div><script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-workbench.js" defer></script>';
 if ($collaborationEnabled) {
-    echo '<script nonce="'.$scriptNonce.'">';
-    readfile(__DIR__.'/office-calc-grid.js');
-    echo '</script>';
+    echo '<script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-grid.js" defer></script>';
 }
 echo '</main></body></html>';

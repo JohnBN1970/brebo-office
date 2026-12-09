@@ -6,6 +6,8 @@ if (($argv[1]??'') !== 'OFFICE-TEST') throw new RuntimeException('EXPLICIT_TEST_
 $candidate=realpath($argv[2]??'');
 if (!$candidate || !str_starts_with($candidate,$base.'/release-ci-') || !str_ends_with($candidate,'/private')) throw new RuntimeException('INVALID_CANDIDATE');
 $db=officeTestDatabase($config);
+// Calculatie uses the same registered additive installer as the other modules.
+// Execute after the shared migration ledger is available below.
 // Only reviewed additive DDL; production and seed data are separate paths.
 $schema=$candidate.'/schema/office-project-kickstart.sql';
 $sql=file_get_contents($schema);
@@ -15,6 +17,10 @@ foreach ($statements as $statement) {
     if (!preg_match('/^CREATE TABLE IF NOT EXISTS (office_project_start_(?:dossiers|approvals|events|questions))\s*\(/D',$statement)) throw new RuntimeException('UNREVIEWED_MIGRATION');
 }
 $db->exec('CREATE TABLE IF NOT EXISTS office_development_migrations (migration_id VARCHAR(190) PRIMARY KEY, checksum CHAR(64) NOT NULL, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
+require_once __DIR__.'/office_test_calc_commercial_migration.php';
+officeTestMigrateCalcCommercial($db,$candidate);
+require_once __DIR__.'/office_test_calc_structure_migration.php';
+officeTestMigrateCalcStructure($db,$candidate);
 $id='project-kickstart-v1';$hash=hash_file('sha256',$schema);
 $q=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');$q->execute([$id]);$existing=$q->fetchColumn();
 if ($existing!==false && !hash_equals($existing,$hash)) throw new RuntimeException('MIGRATION_CHECKSUM_CHANGED');

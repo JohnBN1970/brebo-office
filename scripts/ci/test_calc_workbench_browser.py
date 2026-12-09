@@ -1,25 +1,29 @@
 """Exercise the workbench scripts under their declared CSP in a Chromium fixture."""
 import html
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+from threading import Thread
 
 source = Path("office-independent/public/office-calc-crm-workbench.php").read_text()
 policy = re.search(r'header\("Content-Security-Policy: ([^"]*script-src[^"]*)"\)', source)[1]
 nonce = "fixtureNonce0123456789"
 policy = policy.replace("{$scriptNonce}", nonce)
-scripts = re.findall(r'<script[^>]*>.*?</script>', source, re.S)
-assert len(scripts) == 3
-assert "readfile(__DIR__.'/office-calc-grid.js')" in scripts[2]
-scripts[2] = f'<script nonce="{nonce}">' + Path("office-independent/public/office-calc-grid.js").read_text() + '</script>'
-scripts = [s.replace("""'.$scriptNonce.'""", nonce).replace("\\\\", "\\") for s in scripts]
+script_names = ['office-calc-workbench.js', 'office-calc-grid.js']
+assert all(f'src="/office-test/assets/{name}"' in source for name in script_names)
+assert '<style>' not in source and '<script>' not in source
+scripts = [f'<script nonce="{nonce}" src="{name}" defer></script>' for name in script_names]
 rate_options = [line for line in source.splitlines() if "foreach($laborRates as $rate)" in line and "$rateOptions" in line]
 assert len(rate_options) == 2 and all("data-hourly-rate" in line for line in rate_options)
 
 fixture = """
+<button id="calc-toggle-elements"></button><button id="calc-pin-elements"></button>
+<div id="calc-workbench" class="workbench"><aside id="calc-elements" class="element-tree"></aside><div>Werkblad</div></div>
 <button data-calc-tab="data"></button><button data-calc-tab="hours"></button>
 <div id="panel-data"></div><div id="panel-hours" hidden></div>
 <div class="calc-collapsible-line"><button class="calc-line-toggle" aria-controls="detail" aria-expanded="false"></button></div><div id="detail" hidden></div>
@@ -33,6 +37,11 @@ fixture = """
 """
 checks = """
 const find = selector => document.querySelector(selector);
+find('#calc-toggle-elements').click();
+const collapsed = find('#calc-elements').hidden && find('#calc-workbench').classList.contains('calc-elements-hidden')
+    && getComputedStyle(find('#calc-workbench')).gridTemplateColumns.split(' ').length === 1;
+find('#calc-toggle-elements').click();
+const expanded = !find('#calc-elements').hidden && !find('#calc-workbench').classList.contains('calc-elements-hidden');
 find('[data-calc-tab="hours"]').click();
 find('.calc-line-toggle').click();
 const rate = find('select');
@@ -63,17 +72,31 @@ const prefillSafe = find('[name=description]').value.includes('Receptvoorstel in
     && find('[name=labor_driver]').value === 'norm' && find('[name=building_element_id]').value === ''
     && find('[name=building_element_revision]').value === '' && find('[name=source_building_id]').value === ''
     && find('[name=unit_price_eur]').value === '';
-if (childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
+if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
     && !find('#detail').hidden) {
     find('output').textContent = 'PASS';
+} else {
+    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe});
 }
 """
 browser = shutil.which("google-chrome") or shutil.which("chromium")
+if browser is None:
+    raise RuntimeError('Chromium is required for workbench browser acceptance')
 with tempfile.TemporaryDirectory() as tmp:
     page = Path(tmp) / "workbench.html"
-    page.write_text('<meta http-equiv="Content-Security-Policy" content="' + html.escape(policy) + '">' +
-                    fixture + "".join(scripts) + f'<script nonce="{nonce}">{checks}</script>')
-    command = [browser, "--headless", "--disable-gpu", "--dump-dom", "--user-data-dir=" + tmp + "/profile", page.as_uri()]
+    for name in script_names:
+        (Path(tmp) / name).write_text(Path('office-independent/public', name).read_text())
+    (Path(tmp) / 'office-calculation.css').write_text(Path('office-independent/resources/office-calculation.css').read_text())
+    page.write_text('<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + html.escape(policy) + '">' +
+                    '<link rel="stylesheet" href="office-calculation.css">' + fixture + "".join(scripts) +
+                    f'<script nonce="{nonce}">window.addEventListener("load",()=>{{{checks}}});</script>')
+    class QuietHandler(SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+    server = ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=tmp))
+    Thread(target=server.serve_forever, daemon=True).start()
+    command = [browser, "--headless", "--disable-gpu", "--dump-dom", "--user-data-dir=" + tmp + "/profile",
+               f'http://127.0.0.1:{server.server_port}/workbench.html']
     if os.getuid() == 0:
         command.insert(1, "--no-sandbox")
     # A fresh CI browser can take longer than 30 seconds to start.
@@ -84,5 +107,8 @@ with tempfile.TemporaryDirectory() as tmp:
         raise RuntimeError(f"Chromium fixture timed out after 90 seconds: {exc.stderr!r}") from exc
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f"Chromium fixture failed: {exc.stderr}") from exc
-    assert "<output>PASS</output>" in result.stdout, "Workbench controls or script policy regression"
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert "<output>PASS</output>" in result.stdout, "Workbench controls or script policy regression: " + str(re.findall(r'<output>(.*?)</output>', result.stdout))
 print("CALC_WORKBENCH_BROWSER=PASS")

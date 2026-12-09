@@ -851,20 +851,22 @@ if ($tab==='offertes') {
                 $selected=$detailQuery->fetch(PDO::FETCH_ASSOC);
                 if (!$selected) echo '<p role="alert">De geselecteerde calculatierevisie behoort niet tot deze Deal.</p>';
                 else {
-                    $linesQuery=$db->prepare('SELECT description,quantity,labour_unit_cost,material_unit_cost,equipment_unit_cost,subcontracting_unit_cost,other_unit_cost FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
+                    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcLineRules.php';
+                    $linesQuery=$db->prepare("SELECT * FROM calculation_lines WHERE version_id=? AND line_type='item' ORDER BY sort_order,id");
                     $linesQuery->execute([(int)$selected['version_id']]);
                     $selectedLines=$linesQuery->fetchAll(PDO::FETCH_ASSOC);
-                    $sum='0.0000';
+                    $sum='0.00000000';
                     echo '<h3>Broncontrole · concept #'.$selectedDraft.' · revisie '.$selectedVersion.'</h3><table><thead><tr><th>Omschrijving</th><th>Hoeveelheid</th><th>Kostprijs excl. btw</th></tr></thead><tbody>';
                     foreach ($selectedLines as $line) {
-                        $unitCost='0.0000';
-                        foreach (['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $field) $unitCost=bcadd($unitCost,(string)$line[$field],4);
-                        $lineCost=bcmul((string)$line['quantity'],$unitCost,8);
+                        $projection=\Brebo\Office\Calculation\OfficeCalcLineRules::project($line);
+                        $lineCost=$projection['direct_total'];
                         $sum=bcadd($sum,$lineCost,8);
-                        echo '<tr><td>'.$h($line['description']).'</td><td>'.$h($line['quantity']).'</td><td>€ '.$h(number_format((float)$lineCost,2,',','.')).'</td></tr>';
+                        $label=$projection['rule_type']==='normal'?'':' · '.$projection['rule_label'];
+                        $amount=$projection['rule_type']==='option'?$projection['option_total']:$lineCost;
+                        echo '<tr><td>'.$h($line['description'].$label).'</td><td>'.$h($projection['rule_type']==='note'?'—':$projection['effective_quantity']).'</td><td>€ '.$h(number_format((float)$amount,2,',','.')).($projection['rule_type']==='option'?' · buiten basis':'').'</td></tr>';
                     }
                     echo '</tbody></table>';
-                    $match=bccomp($sum,(string)$selected['direct_cost'],4)===0;
+                    $match=bccomp($sum,(string)$selected['direct_cost'],8)===0;
                     echo '<p>'.($match && $selectedLines!==[]?'Kostprijscontrole geslaagd.':'Kostprijscontrole niet geslaagd; offerteoverdracht geblokkeerd.').'</p>';
                 }
             }

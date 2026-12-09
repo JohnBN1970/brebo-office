@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 $source=file_get_contents(dirname(__DIR__).'/public/office-calc-crm-workbench.php');
+$styles=file_get_contents(dirname(__DIR__).'/resources/office-calculation.css');
+$scripts=file_get_contents(dirname(__DIR__).'/public/office-calc-workbench.js');
 if(!is_string($source))throw new RuntimeException('Workbench source missing');
 foreach([
  'Gezamenlijke calculaties',
@@ -42,12 +44,12 @@ foreach([
 ] as $contract){
  if(!str_contains($source,$contract))throw new RuntimeException('Calc grid regression: '.$contract);
 }
-if(!str_contains($source,'grid-template-columns:minmax(0,1fr) 300px') && !str_contains($source,'.gridlayout{display:block}'))throw new RuntimeException('Grid layout missing');
+if(!str_contains($styles,'grid-template-columns:minmax(0,1fr) 300px') && !str_contains($styles,'.gridlayout{display:block}'))throw new RuntimeException('Grid layout missing');
 if(substr_count($source,"echo '<!doctype")!==2)throw new RuntimeException('List and draft views must both exist');
 if(!str_contains($source,'colspan="19"'))throw new RuntimeException('Empty grid column count mismatch');
 foreach(['calc-inline-new','calc-inline-row','Verliesfactor %','name="material_loss_percent"'] as $inline)if(!str_contains($source,$inline))throw new RuntimeException('Inline entry missing: '.$inline);
 foreach(['calc-inline-material-picker','class="calc-element-select"','href="#calc-inline-new"','aria-current'] as $uiContract){
- if(!str_contains($source,$uiContract))throw new RuntimeException('Calculator UI regression: '.$uiContract);
+ if(!str_contains($source.$scripts,$uiContract))throw new RuntimeException('Calculator UI regression: '.$uiContract);
 }
 if(str_contains($source,'<nav class="calc-topbar"'))throw new RuntimeException('Duplicate calculator toolbar must not return');
 if(str_contains($source,'<button type="button" class="calc-element-select"'))throw new RuntimeException('Classification must use text links');

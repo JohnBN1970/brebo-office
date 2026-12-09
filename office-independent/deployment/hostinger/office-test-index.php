@@ -70,6 +70,20 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test'
   putenv('OFFICE_TEST_WORKSPACE_V2_ENABLED=disabled');
 }
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+$calculationAssets = [
+  '/office-test/assets/office-calculation.css' => ['resources/office-calculation.css','text/css'],
+  '/office-test/assets/office-calc-workbench.js' => ['public/office-calc-workbench.js','application/javascript'],
+  '/office-test/assets/office-calc-grid.js' => ['public/office-calc-grid.js','application/javascript'],
+];
+if (isset($calculationAssets[$path]) && in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true)) {
+  [$relativeAsset,$assetType] = $calculationAssets[$path];
+  $assetFile = $private . '/' . $relativeAsset;
+  if (!is_file($assetFile) || !is_readable($assetFile)) { http_response_code(404); exit; }
+  header('Content-Type: '.$assetType.'; charset=utf-8');
+  if ($_SERVER['REQUEST_METHOD'] === 'GET') readfile($assetFile);
+  exit;
+}
+
 $routes = [
   '/office-test/materialen' => 'office-materials.php',
   '/office-test/calculatie' => 'office-calc-crm-workbench.php',

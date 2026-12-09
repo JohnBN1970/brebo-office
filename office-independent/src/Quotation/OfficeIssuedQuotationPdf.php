@@ -8,6 +8,7 @@ use DomainException;
 use PDO;
 
 require_once __DIR__.'/OfficeQuotationTermSchedule.php';
+require_once __DIR__.'/../Calculation/OfficeCalcLineRules.php';
 
 require_once dirname(__DIR__).'/Documents/OfficePdfWriter.php';
 require_once dirname(__DIR__).'/Documents/OfficePrivateFileStorage.php';
@@ -67,7 +68,7 @@ final class OfficeIssuedQuotationPdf
         $calculationSource=array_key_exists('source',$snapshot);
         $allowed=$calculationSource
             ? ['source','title','currency','direct_cost_ex_vat','commercial_sale_price_ex_vat',
-                'status','lines','amount_ex_vat_cents','term_schedule']
+                'status','lines','amount_ex_vat_cents','term_schedule','commercial_breakdown']
             : ['title','sections','amount_ex_vat_cents','currency'];
         if (array_diff(array_keys($snapshot),$allowed)) {
             throw new DomainException('Offertemodel bevat niet-ondersteunde onderdelen.');
@@ -84,11 +85,33 @@ final class OfficeIssuedQuotationPdf
                 throw new DomainException('Onvolledige calculatie-offerteversie.');
             }
             foreach ($snapshot['lines'] as $entry) {
-                if (!is_array($entry) || array_diff(array_keys($entry),['description','quantity'])
+                if (!is_array($entry) || array_diff(array_keys($entry),['description','quantity','contract_quantity','rule_type','vat_percent'])
                     || !is_string($entry['description']??null) || trim($entry['description'])===''
                     || !is_string($entry['quantity']??null)
                     || !preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\\.[0-9]{1,4})?$/D',$entry['quantity'])) {
                     throw new DomainException('Ongeldige offertecalculatieregel.');
+                }
+                if (isset($entry['rule_type']) && (!in_array($entry['rule_type'],\Brebo\Office\Calculation\OfficeCalcLineRules::TYPES,true)
+                    || !is_string($entry['contract_quantity']??null)
+                    || !preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\\.[0-9]{1,4})?$/D',$entry['contract_quantity'])
+                    || !is_string($entry['vat_percent']??null)
+                    || !preg_match('/^(?:0|[1-9][0-9]{0,2})(?:\\.[0-9]{1,2})?$/D',$entry['vat_percent'])
+                    || bccomp($entry['vat_percent'],'100',2)>0)) {
+                    throw new DomainException('Ongeldige vastgelegde regeleigenschappen in de offerte.');
+                }
+            }
+            // Version-bound internal price evidence is explicitly recognized;
+            // customer PDFs show its agreed sale total, never internal margins.
+            if (isset($snapshot['commercial_breakdown'])) {
+                $commercial = $snapshot['commercial_breakdown'];
+                if (!is_array($commercial) || ($commercial['method']??null)!=='recipe_tail_costs'
+                    || ($commercial['calculation_version']??null)!==(int)$data['calculation_version']
+                    || !is_int($commercial['amount_ex_vat_cents']??null)
+                    || $commercial['amount_ex_vat_cents']!==(int)$cents
+                    || ($commercial['sales_price_ex_vat']??null)!==$snapshot['commercial_sale_price_ex_vat']
+                    || !is_string($commercial['source_hash']??null)
+                    || !preg_match('/^[a-f0-9]{64}$/D',$commercial['source_hash'])) {
+                    throw new DomainException('Commerciële berekening wijkt af van de vastgelegde offerte.');
                 }
             }
         } elseif (!is_array($snapshot['sections']??null) || !$snapshot['sections']) {
@@ -112,7 +135,20 @@ final class OfficeIssuedQuotationPdf
         if ($calculationSource) {
             $line('');$line('Werkzaamheden');
             foreach ($snapshot['lines'] as $entry) {
-                $line($entry['quantity'].' x '.$entry['description']);
+                $type=$entry['rule_type']??'normal';
+                if ($type==='note') {$line('Toelichting: '.$entry['description']);continue;}
+                $prefix=match($type) {
+                    'option'=>'Optie (niet inbegrepen): ',
+                    'allowance'=>'Stelpost: ',
+                    'distributed'=>'Verdisconteerd: ',
+                    'adjustable'=>'Verrekenbaar: ',
+                    default=>'',
+                };
+                $text=$prefix.$entry['quantity'].' x '.$entry['description'];
+                if ($type==='adjustable' && bccomp($entry['quantity'],$entry['contract_quantity'],4)!==0)
+                    $text.=' (contracthoeveelheid '.$entry['contract_quantity'].')';
+                if (isset($entry['vat_percent'])) $text.=' · btw '.str_replace('.',',',$entry['vat_percent']).'%';
+                $line($text);
             }
         } else {
             foreach ($snapshot['sections'] as $label=>$body) {

@@ -1,0 +1,233 @@
+<?php
+declare(strict_types=1);
+
+/** Real login and workbench requests against an empty, disposable MariaDB fixture. */
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit(1); }
+$root = dirname(__DIR__, 2);
+$office = $root.'/office-independent';
+$dsn = getenv('OFFICE_CALC_CI_DSN') ?: 'mysql:host=127.0.0.1;port=3306;dbname=calc_workbench_ci;charset=utf8mb4';
+if (!preg_match('/^mysql:host=127\.0\.0\.1;port=[0-9]{1,5};dbname=calc_workbench_ci;charset=utf8mb4$/D', $dsn)) {
+    throw new RuntimeException('An explicit disposable loopback database is required.');
+}
+$user = getenv('OFFICE_CALC_CI_DB_USER') ?: 'root';
+$password = getenv('OFFICE_CALC_CI_DB_PASSWORD') ?: '';
+$options = [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES=>false];
+$admin = new PDO(str_replace(';dbname=calc_workbench_ci', '', $dsn), $user, $password, $options);
+$admin->exec('CREATE DATABASE IF NOT EXISTS calc_workbench_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+$db = new PDO($dsn, $user, $password, $options);
+function calcCheck(bool $ok, string $name): void {
+    if (!$ok) throw new RuntimeException('CALC_HTTP_FAILED='.$name);
+    echo 'CALC_HTTP_PASS='.$name."\n";
+}
+calcCheck($db->query('SELECT DATABASE()')->fetchColumn()==='calc_workbench_ci', 'isolated_database');
+calcCheck((int)$db->query('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')->fetchColumn()===0, 'empty_fixture');
+
+foreach ([
+    'office_operator_accounts(id BIGINT UNSIGNED PRIMARY KEY,username VARCHAR(128) UNIQUE,password_hash VARCHAR(255),active TINYINT,can_edit_crm TINYINT)',
+    'office_operator_sessions(token_hash CHAR(64) PRIMARY KEY,operator_id BIGINT UNSIGNED,expires_at DATETIME,revoked_at DATETIME NULL)',
+    'office_login_attempts(identity_hash CHAR(64) PRIMARY KEY,failures INT,window_started_at DATETIME)',
+    'office_module_permissions(operator_id BIGINT UNSIGNED,module VARCHAR(32),permission VARCHAR(32))',
+    'office_crm_opportunities(id BIGINT UNSIGNED PRIMARY KEY,revision BIGINT,stage VARCHAR(24),status VARCHAR(24))',
+    'office_calc_calculations(id BIGINT UNSIGNED PRIMARY KEY,project_id BIGINT UNSIGNED NULL)',
+    'office_calc_crm_drafts(id BIGINT UNSIGNED PRIMARY KEY,opportunity_id BIGINT UNSIGNED,crm_revision BIGINT,project_id BIGINT UNSIGNED NULL,created_by BIGINT UNSIGNED,calculation_id BIGINT UNSIGNED UNIQUE,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
+    'calculations(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,office_project_id BIGINT UNSIGNED NULL,office_calculation_id BIGINT UNSIGNED UNIQUE,code VARCHAR(128) UNIQUE,title VARCHAR(255),status VARCHAR(24))',
+    'calculation_versions(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,calculation_id BIGINT UNSIGNED,version_no INT,status VARCHAR(24),direct_cost DECIMAL(22,8) DEFAULT 0)',
+    'calculation_lines(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,version_id BIGINT UNSIGNED,parent_id BIGINT UNSIGNED NULL,sort_order INT,line_type VARCHAR(32),code VARCHAR(128),description VARCHAR(500),unit VARCHAR(32),quantity DECIMAL(18,4),labour_unit_cost DECIMAL(18,4) DEFAULT 0,material_unit_cost DECIMAL(18,4) DEFAULT 0,equipment_unit_cost DECIMAL(18,4) DEFAULT 0,subcontracting_unit_cost DECIMAL(18,4) DEFAULT 0,other_unit_cost DECIMAL(18,4) DEFAULT 0,calc_labor_norm DECIMAL(18,4) NULL,calc_labor_hours DECIMAL(18,4) NULL,calc_labor_hourly_rate DECIMAL(18,4) NULL,calc_labor_driver VARCHAR(16) NULL,calc_labor_rate_code VARCHAR(32) NULL)',
+    'office_calc_deal_revision_reviews(draft_id BIGINT UNSIGNED,deal_revision BIGINT,reviewed_by BIGINT,reviewed_at DATETIME,UNIQUE(draft_id,deal_revision))',
+    'office_buildings(id BIGINT UNSIGNED PRIMARY KEY,building_name VARCHAR(255))',
+    'office_housing_types(id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,code VARCHAR(32),name VARCHAR(128))',
+    'office_building_elements(id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,revision BIGINT,quantity DECIMAL(18,4),unit VARCHAR(32),description VARCHAR(255),classification_code VARCHAR(32),housing_type_id BIGINT UNSIGNED NULL,element_code VARCHAR(32),source_kind VARCHAR(32),source_reference VARCHAR(255))',
+    'office_crm_leads(id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,converted_opportunity_id BIGINT UNSIGNED)',
+    'office_crm_deal_buildings(opportunity_id BIGINT UNSIGNED,building_id BIGINT UNSIGNED)',
+    'office_calc_line_building_sources(calculation_line_id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,building_element_id BIGINT UNSIGNED,building_element_revision BIGINT UNSIGNED)',
+] as $table) $db->exec('CREATE TABLE '.$table.' ENGINE=InnoDB');
+foreach (['Calculation/OfficeCalcDraftPriceSourceSchema', 'Crm/OfficeOrderNumbers'] as $class) require_once $office.'/src/'.$class.'.php';
+foreach (\Brebo\Office\Calculation\OfficeCalcDraftPriceSourceSchema::columns() as $name=>$definition) {
+    $db->exec('ALTER TABLE calculation_lines ADD COLUMN '.$name.' '.$definition);
+}
+$db->exec(\Brebo\Office\Crm\OfficeOrderNumbers::SCHEMA);
+$db->exec('CREATE TABLE office_development_migrations(migration_id VARCHAR(190) PRIMARY KEY,checksum CHAR(64) NOT NULL) ENGINE=InnoDB');
+require_once $root.'/scripts/deployment/office_test_calc_commercial_migration.php';
+officeTestMigrateCalcCommercial($db,$office);
+officeTestMigrateCalcCommercial($db,$office);
+calcCheck((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===1,'commercial_migration_idempotent');
+require_once $root.'/scripts/deployment/office_test_calc_structure_migration.php';
+officeTestMigrateCalcStructure($db,$office);
+officeTestMigrateCalcStructure($db,$office);
+calcCheck((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===2,'structure_migration_idempotent');
+$sql = preg_replace('/^--[^\n]*$/m', '', file_get_contents($office.'/deployment/vps/sql/office-calc-collaboration-REVIEW.sql'));
+foreach (explode(';', $sql) as $statement) if (trim($statement)!=='') $db->exec($statement);
+$credentials = [];
+$insert = $db->prepare('INSERT INTO office_operator_accounts VALUES(?,?,?,1,?)');
+foreach (['owner'=>7,'editor'=>8,'outsider'=>9,'reader'=>10] as $role=>$id) {
+    $credentials[$role] = ['id'=>$id,'username'=>'calc-ci-'.$role,'password'=>bin2hex(random_bytes(24))];
+    $insert->execute([$id,$credentials[$role]['username'],password_hash($credentials[$role]['password'],PASSWORD_DEFAULT),$role==='reader'?0:1]);
+}
+$db->exec("INSERT INTO office_crm_opportunities VALUES(11,1,'proposal','open');
+    INSERT INTO office_calc_calculations VALUES(101,NULL);
+    INSERT INTO office_calc_crm_drafts(id,opportunity_id,crm_revision,created_by,calculation_id) VALUES(1,11,1,7,101);
+    INSERT INTO office_calc_crm_draft_collaborators VALUES(1,8,7);
+    INSERT INTO office_order_number_series(calculation_id) VALUES(101);
+    INSERT INTO office_buildings VALUES(4,'FICTIEF gebouw');
+    INSERT INTO office_crm_deal_buildings VALUES(11,4);
+    INSERT INTO office_building_elements VALUES(19,4,2,16,'st','FICTIEVE kozijnen','31',NULL,'K01','drawing','FICTIEVE kozijnstaat revisie 2')");
+
+$listener = stream_socket_server('tcp://127.0.0.1:0');
+calcCheck(is_resource($listener), 'loopback_listener');
+$address = stream_socket_get_name($listener, false);
+fclose($listener);
+$temp = sys_get_temp_dir().'/brebo-calc-http-'.bin2hex(random_bytes(6));
+calcCheck(mkdir($temp,0700), 'private_fixture_directory');
+$router = $temp.'/router.php';
+file_put_contents($router, '<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH); '
+    .'$routes=["/office-test/inloggen"=>"office-login.php","/office-test/calculatie"=>"office-calc-crm-workbench.php","/office-test/calculatie/samenwerken"=>"office-calc-crm-workbench.php"]; '
+    .'if(!isset($routes[$path])){http_response_code(404);exit;} require '.var_export($office.'/public/',true).'.$routes[$path];');
+$env = array_merge(getenv(), [
+    'OFFICE_BASE_PATH'=>'/office-test','OFFICE_PUBLIC_HOST'=>$address,
+    'OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>$user,'OFFICE_INTAKE_DB_PASSWORD'=>$password,
+    'OFFICE_LOGIN_ENABLED'=>'enabled','OFFICE_CRM_SESSION_MODE'=>'enabled',
+    'OFFICE_TEST_CRM_ENABLED'=>'enabled','OFFICE_CRM_AUTH_MODE'=>'session_only',
+    'OFFICE_CALC_DRAFT_COLLABORATION_ENABLED'=>'enabled','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_CALC_LABOR_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED'=>'enabled','OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_CALC_DRAFT_MATERIALS_ENABLED'=>'enabled',
+    'OFFICE_CALC_BUILDING_CONTEXT_ENABLED'=>'enabled',
+    'OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_MAIL_OUTBOUND_ENABLED'=>'disabled','OFFICE_SALES_SEND_ENABLED'=>'disabled',
+    'OFFICE_PAYMENT_ENABLED'=>'disabled','OFFICE_BANK_API_ENABLED'=>'disabled','OFFICE_WEBHOOK_ENABLED'=>'disabled',
+]);
+$php = [PHP_BINARY];
+if (is_string(php_ini_loaded_file())) array_push($php,'-c',php_ini_loaded_file());
+$process = proc_open(array_merge($php,['-S',$address,$router]),[0=>['file','/dev/null','r'],1=>['file',$temp.'/http.log','w'],2=>['file',$temp.'/http.log','a']],$pipes,null,$env);
+calcCheck(is_resource($process), 'http_server_started');
+$cookies = [];
+$send = static function(string $role,string $path,?array $form=null,array $extraHeaders=[]) use ($address,&$cookies): array {
+    $header = ['Content-Type: application/x-www-form-urlencoded','Origin: https://'.$address];
+    if (!empty($cookies[$role])) $header[]='Cookie: '.implode('; ',array_map(static fn($key,$value)=>$key.'='.$value,array_keys($cookies[$role]),array_values($cookies[$role])));
+    $context = stream_context_create(['http'=>['method'=>$form===null?'GET':'POST','follow_location'=>0,'ignore_errors'=>true,'timeout'=>10,
+        'header'=>implode("\r\n",array_merge($header,$extraHeaders))."\r\n",'content'=>$form===null?'':http_build_query($form)]]);
+    $response = file_get_contents('http://'.$address.$path,false,$context);
+    if (!is_string($response)) throw new RuntimeException('CALC_HTTP_TRANSPORT');
+    foreach ($http_response_header as $line) if (preg_match('/^Set-Cookie:\s*([^=]+)=([^;]*)/i',$line,$m)) $cookies[$role][$m[1]]=$m[2];
+    preg_match('/^HTTP\/\S+ ([0-9]{3})/',$http_response_header[0],$status);
+    return [(int)$status[1],$response,implode("\n",$http_response_header)];
+};
+$field = static function(string $html,string $name): string {
+    if (!preg_match('/name="'.preg_quote($name,'/').'"\s+value="([^"]*)"/',$html,$m)) throw new RuntimeException('CALC_FORM_FIELD_MISSING='.$name);
+    return html_entity_decode($m[1],ENT_QUOTES,'UTF-8');
+};
+$workbench = '/office-test/calculatie?draft_id=1';
+$form = static function(string $role) use ($send,$field,$workbench): array {
+    [$status,$html] = $send($role,$workbench);
+    calcCheck($status===200,'read_'.$role);
+    return ['draft_id'=>'1','csrf'=>$field($html,'csrf'),'expected_revision'=>$field($html,'expected_revision')];
+};
+try {
+    for ($i=0;$i<80;$i++) { $socket=@stream_socket_client('tcp://'.$address,$errno,$error,0.1); if ($socket!==false) {fclose($socket);break;} usleep(25000); }
+    calcCheck($socket!==false,'http_server_ready');
+    [$status] = $send('anonymous',$workbench); calcCheck($status===302,'anonymous_denied');
+    foreach ($credentials as $role=>$account) {
+        [$status,$page] = $send($role,'/office-test/inloggen'); calcCheck($status===200,'login_form_'.$role);
+        [$status] = $send($role,'/office-test/inloggen',['csrf_token'=>$field($page,'csrf_token'),'username'=>$account['username'],'password'=>$account['password']]);
+        calcCheck($status===303,'real_login_'.$role);
+    }
+    foreach (['outsider','reader'] as $role) {[$status]=$send($role,$workbench);calcCheck($status===403,'draft_acl_'.$role);}
+    $original = $form('owner');
+    $editorOriginal = $form('editor');
+    $mixed = ['action'=>'save_line','line_id'=>'precise','cost_type'=>'material','description'=>'FICTIEF exact gemengd','quantity'=>'1.2345','unit'=>'st','unit_price_eur'=>'0.4050','reason'=>'FICTIEVE precisiecontrole',
+        'component_labor'=>'4.3212','component_material'=>'0.4050','component_equipment'=>'1.1001','component_subcontract'=>'2.2002','component_other'=>'3.3003'];
+    [$status]=$send('owner',$workbench,array_replace($original+$mixed,['csrf'=>str_repeat('0',64)]));calcCheck($status===403,'csrf_rejected');
+    [$status]=$send('owner',$workbench,$original+$mixed);calcCheck($status===303,'mixed_line_saved');
+    $line=$db->query("SELECT * FROM calculation_lines WHERE code='M:precise'")->fetch(PDO::FETCH_ASSOC);
+    calcCheck($line['quantity']==='1.2345' && $line['material_unit_cost']==='0.4050' && $line['labour_unit_cost']==='4.3212','exact_decimals_persisted');
+    calcCheck(bccomp((string)$db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn(),bcmul('1.2345','11.3268',8),8)===0,'five_component_canonical_total');
+    [$status]=$send('editor',$workbench,$editorOriginal+array_replace($mixed,['description'=>'Stale overwrite']),['X-Calc-Grid: 1']);
+    calcCheck($status===409 && $db->query("SELECT description FROM calculation_lines WHERE code='M:precise'")->fetchColumn()===$mixed['description'],'stale_edit_rejected');
+    $labor=['action'=>'save_line','line_id'=>'norm16','cost_type'=>'labor','description'=>'FICTIEF normwerk','quantity'=>'16','unit'=>'st','unit_price_eur'=>'0','labor_norm'=>'1.25','labor_driver'=>'norm','labor_hourly_rate'=>'52','reason'=>'FICTIEVE normcontrole'];
+    [$status]=$send('owner',$workbench,$form('owner')+$labor);calcCheck($status===303,'norm_16_saved');
+    $getLabor=static fn()=>$db->query("SELECT quantity,calc_labor_hours,calc_labor_norm,labour_unit_cost FROM calculation_lines WHERE code='L:norm16'")->fetch(PDO::FETCH_ASSOC);
+    calcCheck($getLabor()['calc_labor_hours']==='20.0000','sixteen_units_twenty_hours');
+    $norm16Revision=(int)$db->query('SELECT MAX(id) FROM office_calc_crm_draft_changes')->fetchColumn();
+    [$status]=$send('editor',$workbench,$form('editor')+array_replace($labor,['quantity'=>'17']));calcCheck($status===303,'norm_17_saved');
+    $current=$getLabor();calcCheck($current['quantity']==='17.0000' && $current['calc_labor_hours']==='21.2500' && $current['labour_unit_cost']==='65.0000','seventeen_units_recalculate_hours_and_cost');
+    $norm17Revision=(int)$db->query('SELECT MAX(id) FROM office_calc_crm_draft_changes')->fetchColumn();
+    $financialBeforeHeadings=$db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn();
+    [$status]=$send('owner',$workbench,$form('owner')+['action'=>'add_heading','code_system'=>'nlsfb','heading_code'=>'31','heading_title'=>'FICTIEVE buitenwandopeningen']);
+    calcCheck($status===303,'root_heading_saved');
+    $rootHeading=(int)$db->query("SELECT id FROM office_calc_version_headings WHERE heading_code='31'")->fetchColumn();
+    [$status]=$send('editor',$workbench,$form('editor')+['action'=>'add_heading','code_system'=>'free','heading_code'=>'K','heading_title'=>'FICTIEVE kozijnparagraaf','parent_heading_id'=>(string)$rootHeading]);
+    calcCheck($status===303,'child_paragraph_saved');
+    $paragraph=(int)$db->query("SELECT id FROM office_calc_version_headings WHERE heading_code='K'")->fetchColumn();
+    $beforeAssignment=$form('owner');
+    [$status]=$send('owner',$workbench,$beforeAssignment+['action'=>'assign_heading','heading_id'=>(string)$paragraph,'line_id'=>'norm16']);
+    calcCheck($status===303 && (int)$db->query("SELECT h.heading_id FROM office_calc_heading_line_links h JOIN calculation_lines l ON l.id=h.calculation_line_id WHERE l.code='L:norm16'")->fetchColumn()===$paragraph,'canonical_line_assigned_to_leaf');
+    [$status]=$send('owner',$workbench,$beforeAssignment+['action'=>'assign_heading','heading_id'=>'','line_id'=>'norm16'],['X-Calc-Grid: 1']);
+    calcCheck($status===409,'stale_heading_assignment_rejected');
+    [$status]=$send('owner',$workbench,$form('owner')+['action'=>'assign_heading','heading_id'=>(string)$rootHeading,'line_id'=>'norm16']);
+    calcCheck($status===422,'nonterminal_heading_assignment_rejected');
+    calcCheck($db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn()===$financialBeforeHeadings,'headings_preserve_financial_total');
+    $beforeDelete=$form('owner');
+    [$status]=$send('owner',$workbench,$beforeDelete+['action'=>'delete_line','line_id'=>'precise','confirmed'=>'1','reason'=>'FICTIEF vervallen']);calcCheck($status===303,'line_deleted');
+    $audit=$db->query("SELECT before_json,after_json,content_hash FROM office_calc_crm_draft_changes WHERE event_kind='line_deleted' ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+    calcCheck($audit && str_contains($audit['before_json'],'1.2345') && !str_contains($audit['after_json'],'FICTIEF exact gemengd') && hash('sha256',$audit['after_json'])===$audit['content_hash'],'immutable_delete_history');
+    [$status]=$send('editor',$workbench,array_replace($beforeDelete,['csrf'=>$editorOriginal['csrf']])+['action'=>'checkpoint','reason'=>'stale'],['X-Calc-Grid: 1']);calcCheck($status===409,'stale_checkpoint_rejected');
+    [$status,$recipePage]=$send('owner',$workbench.'&recipe_id=new');
+    calcCheck($status===200 && str_contains($recipePage,'id="calc-recipe-form"') && str_contains($recipePage,'FICTIEF gebouw'),'recipe_form_uses_building_context');
+    $recipe=['action'=>'save_building_recipe','element_id'=>'19','element_revision'=>'2','recipe_instance_id'=>'http-windows','recipe_name'=>'FICTIEF kozijnrecept','recipe_quantity'=>'',
+        'width_m'=>'1.2','height_m'=>'1.5','lines'=>[
+            ['key'=>'install','description'=>'FICTIEVE montage','cost_type'=>'labor','unit'=>'uur','basis'=>'item','factor'=>'1.5','unit_cost'=>'45','norm_source'=>'Voorlopige aanname revisie 1'],
+            ['key'=>'screws','description'=>'FICTIEVE schroeven','cost_type'=>'material','unit'=>'st','basis'=>'item','factor'=>'8','unit_cost'=>'15','package_size'=>'100','price_basis'=>'package'],
+        ]];
+    $recipeBefore=$form('owner');
+    [$status]=$send('owner',$workbench,$recipeBefore+$recipe);calcCheck($status===303,'linked_recipe_16_saved');
+    $recipeHours=static fn()=>$db->query("SELECT calc_labor_hours FROM calculation_lines WHERE code='L:rcp-http-windows-install'")->fetchColumn();
+    calcCheck($recipeHours()==='24.0000','linked_recipe_16_hours');
+    [$status]=$send('owner',$workbench,$form('owner')+array_replace($recipe,['recipe_quantity'=>'17']));calcCheck($status===303,'linked_recipe_17_saved');
+    calcCheck($recipeHours()==='25.5000' && $db->query('SELECT quantity FROM office_building_elements WHERE id=19')->fetchColumn()==='16.0000','recipe_recalculates_without_rewriting_building');
+    calcCheck((int)$db->query("SELECT COUNT(*) FROM calculation_lines WHERE code LIKE '%:rcp-http-windows-%'")->fetchColumn()===2,'recipe_regeneration_has_no_duplicates');
+    [$status]=$send('owner',$workbench,$recipeBefore+$recipe,['X-Calc-Grid: 1']);calcCheck($status===409,'recipe_stale_revision_rejected');
+    [$status,$page]=$send('owner',$workbench.'&recipe_id=http-windows');
+    calcCheck($status===200 && str_contains($page,'Voorlopige aanname revisie 1') && str_contains($page,'save_recipe_overrides'),'recipe_and_commercial_forms_render');
+    $defaults=['action'=>'save_commercial_defaults','ak'=>'10','risk'=>'5','profit'=>'20','adjustment'=>'0','reason'=>'FICTIEVE commerciële opbouw'];
+    $commercialBefore=$form('owner');
+    [$status]=$send('owner',$workbench,$commercialBefore+$defaults);calcCheck($status===303,'commercial_defaults_saved');
+    $amounts=$db->query('SELECT direct_cost,sales_price FROM calculation_versions')->fetch(PDO::FETCH_ASSOC);
+    calcCheck(bccomp($amounts['direct_cost'],'2282.5',8)===0 && bccomp($amounts['sales_price'],'3163.55',8)===0,'commercial_amounts_persist_exactly');
+    [$status]=$send('owner',$workbench,$commercialBefore+$defaults,['X-Calc-Grid: 1']);calcCheck($status===409,'commercial_stale_revision_rejected');
+    $override=['action'=>'save_recipe_overrides','recipe_instance_id'=>'http-windows','ak'=>'','risk'=>'','profit'=>'0','reason'=>'FICTIEVE afwijking'];
+    [$status]=$send('editor',$workbench,$form('editor')+$override);calcCheck($status===303,'recipe_commercial_override_saved');
+    calcCheck(bccomp((string)$db->query('SELECT sales_price FROM calculation_versions')->fetchColumn(),'2891.55',8)===0,'recipe_override_changes_only_its_margin');
+    [$status]=$send('editor',$workbench,$form('editor')+array_replace($override,['profit'=>'']));calcCheck($status===303,'recipe_margin_inheritance_restored');
+    calcCheck(bccomp((string)$db->query('SELECT sales_price FROM calculation_versions')->fetchColumn(),'3163.55',8)===0,'restored_inheritance_exact_price');
+    $beforeComparison=$db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    [$status,$comparisonPage]=$send('editor',$workbench.'&compare_from=revision:'.$norm16Revision.'&compare_to=revision:'.$norm17Revision);
+    calcCheck($status===200 && str_contains($comparisonPage,'id="calc-comparison-form"') && str_contains($comparisonPage,'<th scope="row">Arbeidsuren</th><td>20</td><td>21,25</td>'),'authenticated_audited_revision_comparison');
+    calcCheck($db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)===$beforeComparison,'comparison_keeps_audit_immutable');
+    [$status]=$send('outsider',$workbench.'&compare_from=revision:'.$norm16Revision.'&compare_to=current');
+    calcCheck($status===403,'revision_comparison_obeys_draft_acl');
+    if (getenv('OFFICE_CALC_CI_REVIEW_DIR')) {
+        $review=(string)getenv('OFFICE_CALC_CI_REVIEW_DIR');
+        if (!is_dir($review)) throw new RuntimeException('Review directory must already exist');
+        [$status,$page]=$send('owner',$workbench.'&recipe_id=http-windows');
+        calcCheck($status===200,'review_render');
+        file_put_contents($review.'/workbench.html',str_replace('/office-test/assets/','assets/',$page));
+        if (!is_dir($review.'/assets')) mkdir($review.'/assets');
+        foreach (['office-calc-workbench.js','office-calc-grid.js'] as $name) copy($office.'/public/'.$name,$review.'/assets/'.$name);
+        copy($office.'/resources/office-calculation.css',$review.'/assets/office-calculation.css');
+    }
+    $db->exec("UPDATE office_crm_opportunities SET revision=2 WHERE id=11");
+    [$status,$page]=$send('owner',$workbench);calcCheck($status===200 && str_contains($page,'Deal gewijzigd'),'changed_deal_keeps_workbench_access');
+    [$status]=$send('owner',$workbench,$form('owner')+['action'=>'review_deal_revision','deal_revision'=>'2']);calcCheck($status===303,'deal_revision_reviewed');
+    calcCheck((int)$db->query('SELECT reviewed_by FROM office_calc_deal_revision_reviews WHERE draft_id=1 AND deal_revision=2')->fetchColumn()===7,'review_actor_persisted');
+    $db->exec("UPDATE calculation_versions SET status='accepted'");
+    [$status]=$send('owner',$workbench);calcCheck($status===403,'accepted_version_locked');
+    echo "CALC_WORKBENCH_REAL_LOGIN_HTTP=PASS\n";
+} finally {
+    $db->exec('UPDATE office_operator_accounts SET active=0');
+    $db->exec('UPDATE office_operator_sessions SET revoked_at=UTC_TIMESTAMP() WHERE revoked_at IS NULL');
+    proc_terminate($process);proc_close($process);
+    foreach (glob($temp.'/*') as $file) unlink($file);
+    rmdir($temp);
+}

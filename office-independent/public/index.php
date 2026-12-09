@@ -35,6 +35,9 @@ $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 // Explicit Office CSS allowlist; never resolve arbitrary request paths.
 $cssAssets = [
   'office-theme.js' => 'resources/office-theme.js',
+  'office-calculation.css' => 'resources/office-calculation.css',
+  'office-calc-workbench.js' => 'public/office-calc-workbench.js',
+  'office-calc-grid.js' => 'public/office-calc-grid.js',
   'office-navigation.css' => 'resources/office-navigation.css',
   'office-theme.css' => 'resources/office-theme.css',
   'office-dashboard.css' => 'resources/office-dashboard.css',
@@ -55,7 +58,7 @@ if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true) && is_strin
   if (!isset($cssAssets[$asset])) { http_response_code(404); exit; }
   $file = $private . '/' . $cssAssets[$asset];
   if (!is_file($file) || !is_readable($file) || filesize($file) === 0) { http_response_code(404); exit; }
-  header('Content-Type: '.($asset === 'office-theme.js' ? 'application/javascript' : 'text/css').'; charset=utf-8');
+  header('Content-Type: '.(str_ends_with($asset, '.js') ? 'application/javascript' : 'text/css').'; charset=utf-8');
   if ($_SERVER['REQUEST_METHOD'] === 'GET') readfile($file);
   exit;
 }

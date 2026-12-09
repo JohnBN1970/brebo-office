@@ -22,7 +22,10 @@
                 body
             });
             const html = await response.text();
-            if (!response.ok) throw new Error(html.includes("<") ? "De server kon de regel niet verwerken." : html);
+            if (!response.ok) {
+                if(response.status===409)throw new Error("De calculatie is intussen gewijzigd. Je invoer is behouden. Open de actuele calculatie en controleer de wijzigingen voordat je opnieuw opslaat.");
+                throw new Error(html.includes("<") ? "De server kon de regel niet verwerken. Controleer je rechten en invoer." : html);
+            }
             const next = new DOMParser().parseFromString(html, "text/html").querySelector("#calc-workbench")?.closest("main");
             if (!next) throw new Error("Open de calculatie opnieuw om de actuele status te controleren.");
             next.querySelectorAll("script").forEach(script => script.remove());
@@ -30,10 +33,13 @@
             selected = null;
             bindCalcWorkbench();
             bindCalcDetails();
+            bindCalcRecipes();
             main.inert = false;
             main.querySelector("[form='calc-inline-edit'][name='description']")?.focus();
         } catch (error) {
-            window.alert(error.message);
+            const status=main.querySelector("#calc-grid-status");
+            if(status){status.hidden=false;status.textContent=error.message;status.setAttribute("role","alert");status.scrollIntoView({block:"nearest"});}
+            else window.alert(error.message);
         } finally {
             main.inert = false;
             pending = false;

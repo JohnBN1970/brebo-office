@@ -146,6 +146,45 @@ final class OfficeCalcCrmDraftLineRepository
             $q=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? AND code IN ('.$holders.') LIMIT 1');
             $q->execute(array_merge([$version],$codes));
             $existingRow=$q->fetch(PDO::FETCH_ASSOC);$existing=$existingRow===false?false:$existingRow['id'];
+            if ($existing === false && str_starts_with($lineId, 'rcp-')) throw new DomainException('Gebruik de receptbediening om een receptregel toe te voegen.');
+            $existingRecipe = is_array($existingRow) ? self::recipeMetadata($existingRow) : null;
+            if ($existingRecipe !== null && ((string)$existingRow['code'] !== self::TYPES[$costType].':'.$lineId
+                || ($unit !== null && $unit !== (string)$existingRow['unit'])))
+                throw new DomainException('Wijzig de kostensoort of eenheid via Recept bewerken en herberekenen.');
+            if ($existingRecipe !== null && $adjustmentEnabled && $quantityAdjustment === null
+                && ($existingRow['calc_material_loss_percent'] ?? null) === null
+                && ($existingRow['calc_extra_labor_hours'] ?? null) === null) {
+                $quantityAdjustment = ['net_quantity' => $exactQuantity ?? (string)$quantity,
+                    'material_loss_percent' => null, 'extra_labor_hours' => null];
+            }
+            if ($labor === null && $costType === 'labor' && is_array($existingRow) && isset($existingRow['calc_labor_driver'])) {
+                if (bccomp((string)$existingRow['quantity'], $exactQuantity ?? (string)$quantity, 4) !== 0
+                    || bccomp((string)$existingRow['labour_unit_cost'], $exactUnitCost ?? number_format($unitCostCents/100,4,'.',''), 4) !== 0)
+                    throw new DomainException('Bewerk de arbeidsnorm of uren samen met de hoeveelheid en het tarief.');
+                $labor = ['norm' => $existingRow['calc_labor_norm'], 'hours' => $existingRow['calc_labor_hours'],
+                    'hourly_rate' => $existingRow['calc_labor_hourly_rate'], 'driver' => $existingRow['calc_labor_driver'],
+                    'rate_code' => (string)($existingRow['calc_labor_rate_code'] ?? '')];
+            }
+            if ($existingRecipe !== null && $costType === 'labor' && $labor !== null) {
+                // Recipe labor is stored in hours at its reviewed hourly rate. The
+                // grid's bidirectional norm control may supply a different total;
+                // normalize it before writing rather than changing the price per hour.
+                $exactQuantity = (string)$labor['hours'];
+                $exactUnitCost = (string)$labor['hourly_rate'];
+                if (bccomp($exactQuantity, '0', 4) <= 0 || bccomp($exactQuantity, '1000000', 4) >= 0)
+                    throw new DomainException('Gebruik het receptformulier om een arbeidsregel zonder uren te verwijderen.');
+                $labor['norm'] = '1.0000';
+                $labor['driver'] = 'hours';
+                if ($costComponents !== null) $costComponents['labor'] = $exactUnitCost;
+                if ($quantityAdjustment !== null) $quantityAdjustment['net_quantity'] = $exactQuantity;
+            }
+            if ($existingRecipe !== null && bccomp((string)$existingRow['quantity'], $exactQuantity ?? (string)$quantity, 4) !== 0) {
+                $recipeLineKey=substr((string)$existingRow['code'],strlen('X:rcp-'.$existingRecipe['instance_id'].'-'));
+                foreach($existingRecipe['input']['lines'] as $dependent) {
+                    if(($dependent['basis']??'')==='line' && ($dependent['parent_line_key']??'')===$recipeLineKey)
+                        throw new DomainException('Deze hoeveelheid stuurt andere receptregels aan. Wijzig haar via Recept bewerken en herberekenen.');
+                }
+            }
             $elementSource=null;
             if($buildingElementId!==null){
                 if($existing!==false||$exactQuantity===null||getenv('OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED')!=='enabled'||getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED')!=='enabled')throw new DomainException('Bouwdeelbron niet beschikbaar.');
@@ -255,6 +294,11 @@ final class OfficeCalcCrmDraftLineRepository
                     $q->execute([$source['price_source_type'],$source['office_source_id'],$source['source_reference'],$source['source_supplier'],$source['source_unit_price'],$source['source_price_date'],$source['source_document_id'],$source['source_details'],$lineRowId,$version]);
                 }
             }
+            if (is_array($existingRow) && self::recipeMetadata($existingRow) !== null) {
+                $this->preserveRecipeOverride($version, $existingRow, $savedLineRowId, $costType, trim($description),
+                    (string)$storedQuantity, $unit ?? (string)$existingRow['unit'], (string)$value, $priceSource, $costs, $actorId);
+            }
+            if (is_array($existingRow)) $this->preserveLineProperties($version, $savedLineRowId, $existingRow, true);
             $this->refreshDirectCost($version);
             if($collaboration!==null)$collaboration->record($draftId,$actorId,$existing===false?'line_created':'line_saved',$reason,$before,$collaboration->state($draftId));
             $this->db->commit();
@@ -285,15 +329,39 @@ final class OfficeCalcCrmDraftLineRepository
             $audit->expect($expected,$before);
             $version=$this->version($draft,false);
             $codes=array_map(static fn(string $prefix):string=>$prefix.':'.$lineId,self::TYPES);
+            $selected=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? AND code IN (?,?,?,?,?)');
+            $selected->execute([$version,...array_values($codes)]);
+            $removedRows=$selected->fetchAll(PDO::FETCH_ASSOC);
+            if(count($removedRows)===1 && ($recipeMetadata=self::recipeMetadata($removedRows[0]))!==null){
+                $recipeLineKey=substr((string)$removedRows[0]['code'],strlen('X:rcp-'.$recipeMetadata['instance_id'].'-'));
+                foreach($recipeMetadata['input']['lines'] as $dependent){
+                    if(($dependent['basis']??'')==='line' && ($dependent['parent_line_key']??'')===$recipeLineKey)
+                        throw new DomainException('Andere receptregels gebruiken deze bronregel. Pas eerst de afhankelijkheden aan via Recept bewerken.');
+                }
+            }
+            if (getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled') {
+                foreach ($removedRows as $removed) $this->db->prepare('DELETE FROM office_calc_heading_line_links WHERE calculation_line_id=?')->execute([$removed['id']]);
+            }
             if (getenv('OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED')==='enabled') {
                 $sources=$this->db->prepare('SELECT s.* FROM office_calc_line_building_sources s
                     JOIN calculation_lines l ON l.id=s.calculation_line_id WHERE l.version_id=? AND l.code IN (?,?,?,?,?)');
                 $sources->execute([$version,...array_values($codes)]);
                 $before['removed_building_sources']=$sources->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($removedRows as $removed) $this->db->prepare('DELETE FROM office_calc_line_building_sources WHERE calculation_line_id=?')->execute([$removed['id']]);
             }
             $q=$this->db->prepare("DELETE FROM calculation_lines WHERE version_id=? AND line_type='item' AND code IN (?,?,?,?,?)");
             $q->execute([$version,...array_values($codes)]);
             if ($q->rowCount()!==1) throw new DomainException('De gekozen calculatieregel is niet uniek of ontbreekt.');
+            $metadata=count($removedRows)===1?self::recipeMetadata($removedRows[0]):null;
+            if ($metadata!==null) {
+                $instance=$metadata['instance_id'];
+                $key=substr((string)$removedRows[0]['code'],strlen('X:rcp-'.$instance.'-'));
+                $metadata['input']['lines']=array_values(array_filter($metadata['input']['lines'],static fn(array $line):bool=>($line['key']??'')!==$key));
+                unset($metadata['price_snapshots'][$key],$metadata['rate_snapshots'][$key],$metadata['snapshot_hash']);
+                $metadata['reviewed_by']=$actor;$metadata['reviewed_at']=gmdate('c');
+                $metadata['snapshot_hash']=hash('sha256',json_encode($metadata,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+                $this->writeRecipeMetadata($version,$instance,$metadata);
+            }
             $this->refreshDirectCost($version);
             $audit->record($draft,$actor,'line_deleted',$reason,$before,$audit->state($draft));
             $this->db->commit();
@@ -305,11 +373,16 @@ final class OfficeCalcCrmDraftLineRepository
 
     private function refreshDirectCost(int $version): void
     {
-        $q=$this->db->prepare('SELECT COALESCE(SUM(quantity*(labour_unit_cost+material_unit_cost+equipment_unit_cost+subcontracting_unit_cost+other_unit_cost)),0) FROM calculation_lines WHERE version_id=?');
+        require_once __DIR__.'/OfficeCalcLineRules.php';
+        $q=$this->db->prepare("SELECT * FROM calculation_lines WHERE version_id=? AND line_type='item' ORDER BY sort_order,id");
         $q->execute([$version]);
-        $total=$q->fetchColumn();
+        $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        $total=OfficeCalcLineRules::summarize($rows)['direct_total'];
+        $this->validateDistributions($version,$rows);
         $q=$this->db->prepare('UPDATE calculation_versions SET direct_cost=? WHERE id=? AND status=?');
         $q->execute([(string)$total,$version,'draft']);
+        require_once __DIR__.'/OfficeCalcCommercialRepository.php';
+        if (OfficeCalcCommercialRepository::available()) (new OfficeCalcCommercialRepository($this->db))->refreshVersion($version);
     }
 
     public static function recipeAvailable(): bool
@@ -390,15 +463,445 @@ final class OfficeCalcCrmDraftLineRepository
         }
     }
 
+    public static function linkedRecipesAvailable(): bool
+    {
+        if (!self::recipeAvailable()) return false;
+        foreach (['OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED','OFFICE_CALC_DRAFT_MATERIALS_ENABLED'] as $flag)
+            if (getenv($flag) !== 'enabled') return false;
+        return true;
+    }
+
+    /** One transaction owns recipe expansion, immutable price snapshots, canonical rows and audit. */
+    public function saveBuildingRecipe(int $draft, int $actor, int $element, int $revision, array $input,
+        callable $rights, ?string $expected, ?OfficeCalcDraftMaterialSource $materials = null): string
+    {
+        require_once __DIR__.'/OfficeCalcBuildingRecipe.php';
+        require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
+        require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+        if (!self::linkedRecipesAvailable() || $draft < 1 || $actor < 1 || $element < 1 || $revision < 1 || $this->db->inTransaction())
+            throw new DomainException('Gekoppelde recepten zijn niet beschikbaar.');
+        $instance = $input['recipe_instance_id'] ?? '';
+        if (!is_string($instance) || !preg_match('/^[A-Za-z0-9_-]{1,32}$/D', $instance)) throw new DomainException('Ongeldig receptnummer.');
+        $lock = $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE id=?'.$lock);
+            $q->execute([$draft]);
+            if (!$q->fetchColumn()) throw new DomainException('Calculatie ontbreekt.');
+            (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actor, $draft, $rights);
+            $audit = new OfficeCalcDraftCollaboration($this->db);
+            $before = $audit->state($draft);
+            $audit->expect($expected, $before);
+            $version = $this->version($draft, true);
+            $q = $this->db->prepare('SELECT e.* FROM office_building_elements e
+                JOIN office_crm_deal_buildings b ON b.building_id=e.building_id
+                JOIN office_calc_crm_drafts d ON d.opportunity_id=b.opportunity_id
+                LEFT JOIN office_housing_types h ON h.id=e.housing_type_id AND h.building_id=e.building_id
+                WHERE d.id=? AND e.id=? AND (e.housing_type_id IS NULL OR h.id IS NOT NULL)'.$lock);
+            $q->execute([$draft, $element]);
+            $source = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$source || (int)$source['revision'] !== $revision)
+                throw new DomainException('Het bouwdeel is gewijzigd of hoort niet bij deze Deal. Open de calculatie opnieuw.');
+            $source = ['id' => (int)$source['id'], 'building_id' => (int)$source['building_id'], 'revision' => (int)$source['revision'],
+                'housing_type_id' => $source['housing_type_id'] === null ? null : (int)$source['housing_type_id'],
+                'quantity' => (string)$source['quantity'], 'unit' => (string)$source['unit'], 'description' => (string)$source['description'],
+                'source_kind' => (string)($source['source_kind'] ?? ''), 'source_reference' => (string)($source['source_reference'] ?? '')];
+            $rows = $this->recipeRows($version, $instance);
+            $previous = $rows === [] ? null : self::recipeMetadata($rows[0]);
+            if ($rows !== [] && ($previous === null || (int)($previous['source']['id'] ?? 0) !== $element
+                || (int)($previous['source']['building_id'] ?? 0) !== $source['building_id']))
+                throw new DomainException('Dit receptnummer hoort bij een ander bouwdeel.');
+            $prices = [];
+            $priceSnapshots = [];
+            $rateSnapshots = [];
+            $refreshPrices = ($input['refresh_prices'] ?? '') === '1';
+            $date = (new \DateTimeImmutable('now', new \DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
+            if (!is_array($input['lines'] ?? null)) throw new DomainException('Receptregels ontbreken.');
+            foreach ($input['lines'] as &$line) {
+                if (!is_array($line)) throw new DomainException('Ongeldige receptregel.');
+                $key = $line['key'] ?? '';
+                if (!is_string($key) || !preg_match('/^[A-Za-z0-9_-]{1,24}$/D', $key)) throw new DomainException('Ongeldige receptregelcode.');
+                $article = trim((string)($line['supplier_article_id'] ?? ''));
+                $price = trim((string)($line['price_id'] ?? ''));
+                if ($article !== '' || $price !== '') {
+                    if (($line['cost_type'] ?? '') !== 'material' || !ctype_digit($article) || (int)$article < 1 || !ctype_digit($price) || (int)$price < 1)
+                        throw new DomainException('Kies artikel en prijsversie samen voor een materiaalregel.');
+                    $saved = $previous['price_snapshots'][$key] ?? null;
+                    if (!$refreshPrices && is_array($saved) && (int)($saved['supplier_article_id'] ?? 0) === (int)$article
+                        && (int)($saved['price_id'] ?? 0) === (int)$price) {
+                        $selected = $saved['source'];
+                    } else {
+                        if ($materials === null) throw new DomainException('Geen leesrecht op de materialenprijslijst.');
+                        $selected = $materials->choose((string)$actor, (int)$article, (int)$price, $date);
+                    }
+                    $prices[$key] = $selected;
+                    $priceSnapshots[$key] = ['supplier_article_id' => (int)$article, 'price_id' => (int)$price, 'source' => $selected];
+                }
+                $rateCode = trim((string)($line['rate_code'] ?? ''));
+                if ($rateCode !== '') {
+                    if (($line['cost_type'] ?? '') !== 'labor' || getenv('OFFICE_CALC_LABOR_RATES_SCHEMA_VERIFIED') !== 'enabled')
+                        throw new DomainException('Arbeidstarieven zijn niet beschikbaar.');
+                    $saved = $previous['rate_snapshots'][$key] ?? null;
+                    if (!$refreshPrices && is_array($saved) && ($saved['code'] ?? '') === $rateCode) $rate = $saved;
+                    else {
+                        require_once __DIR__.'/OfficeCalcLaborRateCatalog.php';
+                        $rate = (new OfficeCalcLaborRateCatalog($this->db))->resolve($rateCode);
+                    }
+                    $line['unit_cost'] = (string)$rate['hourly_rate'];
+                    $rateSnapshots[$key] = $rate;
+                }
+            }
+            unset($line);
+            $projection = OfficeCalcBuildingRecipe::calculate($input, $source, $prices, $previous['input'] ?? []);
+            $metadata = ['instance_id' => $instance, 'name' => $projection['name'], 'source' => $source,
+                'input' => $projection['input'], 'price_snapshots' => $priceSnapshots, 'rate_snapshots' => $rateSnapshots,
+                'reviewed_by' => $actor, 'reviewed_at' => gmdate('c')];
+            $metadata['snapshot_hash'] = hash('sha256', json_encode($metadata, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+            $existing = [];
+            foreach ($rows as $row) $existing[substr((string)$row['code'], strlen('X:rcp-'.$instance.'-'))] = $row;
+            $q = $this->db->prepare('SELECT COALESCE(MAX(sort_order),0) FROM calculation_lines WHERE version_id=?');
+            $q->execute([$version]);
+            $sort = (int)$q->fetchColumn();
+            $kept = [];
+            foreach ($projection['lines'] as $line) {
+                if (bccomp($line['canonical_quantity'], '0', 4) <= 0) continue;
+                $costs = $line['cost_components'];
+                $code = self::TYPES[$line['cost_type']].':rcp-'.$instance.'-'.$line['key'];
+                $stored = $existing[$line['key']] ?? null;
+                if ($stored !== null) {
+                    $id = (int)$stored['id'];
+                    $q = $this->db->prepare('UPDATE calculation_lines SET code=?,description=?,unit=?,quantity=?,labour_unit_cost=?,material_unit_cost=?,equipment_unit_cost=?,subcontracting_unit_cost=?,other_unit_cost=? WHERE id=? AND version_id=?');
+                    $q->execute([$code, $line['description'], $line['canonical_unit'], $line['canonical_quantity'], ...array_values($costs), $id, $version]);
+                } else {
+                    $q = $this->db->prepare("INSERT INTO calculation_lines(version_id,parent_id,sort_order,line_type,code,description,unit,quantity,labour_unit_cost,material_unit_cost,equipment_unit_cost,subcontracting_unit_cost,other_unit_cost) VALUES(?,NULL,?,'item',?,?,?,?,?,?,?,?,?)");
+                    $q->execute([$version, ++$sort, $code, $line['description'], $line['canonical_unit'], $line['canonical_quantity'], ...array_values($costs)]);
+                    $id = (int)$this->db->lastInsertId();
+                }
+                $kept[$id] = true;
+                $this->db->prepare('DELETE FROM office_calc_line_building_sources WHERE calculation_line_id=?')->execute([$id]);
+                $this->db->prepare('INSERT INTO office_calc_line_building_sources(calculation_line_id,building_id,building_element_id,building_element_revision) VALUES(?,?,?,?)')->execute([$id,$source['building_id'],$element,$revision]);
+                $priceSource = $line['price_source'];
+                $details = $priceSource === null ? [] : json_decode((string)$priceSource['source_details'], true, 512, JSON_THROW_ON_ERROR);
+                $details[OfficeCalcBuildingRecipe::METADATA_KEY] = $metadata;
+                $details = json_encode($details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                if (strlen($details) > 65000) throw new DomainException('Recept is te groot; verdeel het over meerdere recepten.');
+                $q = $this->db->prepare('UPDATE calculation_lines SET price_source_type=?,office_source_id=?,source_reference=?,source_supplier=?,source_unit_price=?,source_price_date=?,source_document_id=?,source_details=? WHERE id=? AND version_id=?');
+                $q->execute([$priceSource['price_source_type'] ?? 'recipe', $priceSource['office_source_id'] ?? $instance,
+                    $priceSource['source_reference'] ?? ('recipe:'.$instance.':'.$line['key']), $priceSource['source_supplier'] ?? null,
+                    $line['unit_cost'], $priceSource['source_price_date'] ?? $date, $priceSource['source_document_id'] ?? null, $details, $id, $version]);
+                if ($stored !== null) $this->preserveLineProperties($version, $id, $stored, true);
+                if (getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED') === 'enabled') {
+                    $isLabor = $line['cost_type'] === 'labor';
+                    $q = $this->db->prepare('UPDATE calculation_lines SET calc_labor_norm=?,calc_labor_hours=?,calc_labor_hourly_rate=?,calc_labor_driver=? WHERE id=?');
+                    $q->execute([$isLabor ? '1.0000' : null, $isLabor ? $line['canonical_quantity'] : null, $isLabor ? $line['unit_cost'] : null, $isLabor ? 'hours' : null, $id]);
+                }
+                if (getenv('OFFICE_CALC_LABOR_RATE_CODE_SCHEMA_VERIFIED') === 'enabled') {
+                    $q = $this->db->prepare('UPDATE calculation_lines SET calc_labor_rate_code=? WHERE id=?');
+                    $q->execute([$rateSnapshots[$line['key']]['code'] ?? null, $id]);
+                }
+                if (getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED') === 'enabled') {
+                    $q = $this->db->prepare('UPDATE calculation_lines SET calc_net_quantity=?,calc_material_loss_percent=NULL,calc_extra_labor_hours=NULL,calc_quantity_source_ref=? WHERE id=?');
+                    $q->execute([$line['canonical_quantity'], 'building_element:'.$element.':'.$revision, $id]);
+                }
+            }
+            foreach ($rows as $row) if (!isset($kept[(int)$row['id']])) {
+                if (getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled')
+                    $this->db->prepare('DELETE FROM office_calc_heading_line_links WHERE calculation_line_id=?')->execute([$row['id']]);
+                $this->db->prepare('DELETE FROM office_calc_line_building_sources WHERE calculation_line_id=?')->execute([$row['id']]);
+                $this->db->prepare('DELETE FROM calculation_lines WHERE id=? AND version_id=?')->execute([$row['id'], $version]);
+            }
+            $this->refreshDirectCost($version);
+            $audit->record($draft, $actor, 'line_saved', 'Bouwdeelrecept '.$projection['name'].' · '.count($kept).' regels · bronrevisie '.$revision, $before, $audit->state($draft));
+            $this->db->commit();
+            return $instance;
+        } catch (Throwable $error) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
+    /** Current financial values come from canonical rows, not from the recipe input snapshot. */
+    public function recipeGroups(int $draft, int $actor, callable $rights): array
+    {
+        if (!self::linkedRecipesAvailable()) return [];
+        require_once __DIR__.'/OfficeCalcBuildingRecipe.php';
+        $lines = $this->list($draft, $actor, $rights);
+        $groups = [];
+        foreach ($lines as $line) {
+            $metadata = self::recipeMetadata($line);
+            if ($metadata === null) continue;
+            $id = $metadata['instance_id'];
+            if (!isset($groups[$id])) {
+                $prices = [];
+                foreach (($metadata['price_snapshots'] ?? []) as $key => $snapshot) $prices[$key] = $snapshot['source'];
+                $group = OfficeCalcBuildingRecipe::calculate($metadata['input'], $metadata['source'], $prices);
+                $group['snapshot_hash'] = (string)($metadata['snapshot_hash'] ?? '');
+                $group['canonical_lines'] = [];
+                $group['direct_cost'] = '0.00000000';
+                $group['labor_hours'] = '0.0000';
+                $group['cost_components'] = array_fill_keys(array_keys(self::TYPES), '0.00000000');
+                $groups[$id] = $group;
+            }
+            $groups[$id]['canonical_lines'][] = $line;
+            foreach ($line['effective_component_totals'] as $type => $amount) {
+                $groups[$id]['cost_components'][$type] = bcadd($groups[$id]['cost_components'][$type], $amount, 8);
+                $groups[$id]['direct_cost'] = bcadd($groups[$id]['direct_cost'], $amount, 8);
+            }
+            if ($line['cost_type'] === 'labor' && $line['included']) $groups[$id]['labor_hours'] = bcadd($groups[$id]['labor_hours'], $line['effective_quantity'], 4);
+        }
+        return array_values($groups);
+    }
+
+    private function recipeRows(int $version, string $instance): array
+    {
+        $prefix = 'rcp-'.$instance.'-';
+        $q = $this->db->prepare("SELECT * FROM calculation_lines WHERE version_id=? AND line_type='item' AND SUBSTR(code,3,?)=? ORDER BY sort_order,id");
+        $q->execute([$version, strlen($prefix), $prefix]);
+        return array_values(array_filter($q->fetchAll(PDO::FETCH_ASSOC), static function(array $row) use ($instance): bool {
+            $metadata = self::recipeMetadata($row);
+            return $metadata === null || $metadata['instance_id'] === $instance;
+        }));
+    }
+
+    private static function recipeMetadata(array $line): ?array
+    {
+        $details = json_decode((string)($line['source_details'] ?? ''), true);
+        $metadata = is_array($details) ? ($details['_office_recipe_v1'] ?? null) : null;
+        if (!is_array($metadata) || !is_string($metadata['instance_id'] ?? null)
+            || !preg_match('/^[A-Za-z0-9_-]{1,32}$/D', $metadata['instance_id'])
+            || !is_array($metadata['source'] ?? null) || !is_array($metadata['input'] ?? null)) return null;
+        return $metadata;
+    }
+
+    /** A deliberate edit of a generated line becomes an explicit, durable recipe override. */
+    private function preserveRecipeOverride(int $version, array $original, int $lineId, string $type,
+        string $description, string $quantity, string $unit, string $cost, ?array $priceSource, array $costs, int $actor): void
+    {
+        $metadata = self::recipeMetadata($original);
+        if ($metadata === null) return;
+        $instance = $metadata['instance_id'];
+        $key = substr((string)$original['code'], strlen('X:rcp-'.$instance.'-'));
+        foreach ($metadata['input']['lines'] as &$inputLine) {
+            if (($inputLine['key'] ?? '') !== $key) continue;
+            if ($type !== $inputLine['cost_type']) {
+                $inputLine['loss_pct'] = '0.0000';
+                $inputLine['package_size'] = '0.0000';
+                $inputLine['price_basis'] = 'consumption_unit';
+                $inputLine['rate_code'] = '';
+                unset($metadata['rate_snapshots'][$key]);
+            }
+            $inputLine['description'] = $description;
+            $inputLine['cost_type'] = $type;
+            $inputLine['manual_quantity'] = ($inputLine['price_basis'] ?? '') === 'package'
+                ? bcmul($quantity, (string)$inputLine['package_size'], 4) : $quantity;
+            if (($inputLine['price_basis'] ?? '') !== 'package') $inputLine['unit'] = $unit;
+            $inputLine['unit_cost'] = $cost;
+            $inputLine['cost_components'] = [];
+            foreach (self::COST_COLUMNS as $kind => $column) $inputLine['cost_components'][$kind] = $costs[$column];
+            $samePrice = ($original['code'][0] ?? '') === self::TYPES[$type]
+                && bccomp((string)$original[self::COST_COLUMNS[$type]], $cost, 4) === 0
+                && (string)$original['unit'] === $unit;
+            if (!$samePrice) {
+                $inputLine['rate_code'] = '';
+                unset($metadata['rate_snapshots'][$key]);
+            }
+            if ($priceSource !== null) {
+                $details = json_decode((string)$priceSource['source_details'], true, 512, JSON_THROW_ON_ERROR);
+                $metadata['price_snapshots'][$key] = ['supplier_article_id' => (int)$details['supplier_article_id'],
+                    'price_id' => (int)$details['price_id'], 'source' => $priceSource];
+                $inputLine['supplier_article_id'] = (string)$details['supplier_article_id'];
+                $inputLine['price_id'] = (string)$details['price_id'];
+            } elseif (!$samePrice) {
+                unset($metadata['price_snapshots'][$key]);
+                $inputLine['supplier_article_id'] = '';
+                $inputLine['price_id'] = '';
+            }
+        }
+        unset($inputLine);
+        unset($metadata['snapshot_hash']);
+        $metadata['reviewed_by']=$actor;$metadata['reviewed_at']=gmdate('c');
+        $metadata['snapshot_hash'] = hash('sha256', json_encode($metadata, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        $this->writeRecipeMetadata($version, $instance, $metadata);
+    }
+
+    private function writeRecipeMetadata(int $version, string $instance, array $metadata): void
+    {
+        foreach ($this->recipeRows($version, $instance) as $row) {
+            $details = json_decode((string)($row['source_details'] ?? ''), true) ?: [];
+            $details['_office_recipe_v1'] = $metadata;
+            $encoded = json_encode($details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            if (strlen($encoded) > 65000) throw new DomainException('Recept is te groot voor de werkbank.');
+            $q = $this->db->prepare('UPDATE calculation_lines SET source_details=? WHERE id=? AND version_id=?');
+            $q->execute([$encoded, $row['id'], $version]);
+        }
+    }
+
+    public static function linePropertiesAvailable(): bool
+    {
+        foreach (['OFFICE_CALC_DRAFT_MATERIALS_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'] as $flag)
+            if (getenv($flag) !== 'enabled') return false;
+        return true;
+    }
+
+    public function saveLineProperties(int $draft, int $actor, string $lineId, array $input,
+        callable $rights, ?string $expected): void
+    {
+        require_once __DIR__.'/OfficeCalcLineRules.php';
+        require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
+        require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+        if (!self::linePropertiesAvailable() || $draft < 1 || $actor < 1 || !preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$lineId) || $this->db->inTransaction())
+            throw new DomainException('Regeleigenschappen zijn niet beschikbaar.');
+        $properties=OfficeCalcLineRules::normalize($input);
+        $this->db->beginTransaction();
+        try {
+            $q=$this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE id=?'.($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+            $q->execute([$draft]);if(!$q->fetchColumn())throw new DomainException('Calculatie ontbreekt.');
+            (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actor,$draft,$rights);
+            $audit=new OfficeCalcDraftCollaboration($this->db);$before=$audit->state($draft);$audit->expect($expected,$before);
+            $version=$this->version($draft,false);if($version===null)throw new DomainException('Voeg eerst een calculatieregel toe.');
+            $codes=array_map(static fn(string $prefix):string=>$prefix.':'.$lineId,array_values(self::TYPES));
+            $q=$this->db->prepare("SELECT * FROM calculation_lines WHERE version_id=? AND line_type='item' AND code IN (?,?,?,?,?)");
+            $q->execute([$version,...$codes]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            if(count($rows)!==1)throw new DomainException('De calculatieregel ontbreekt of is niet uniek.');
+            $row=$rows[0];$details=json_decode((string)($row['source_details']??''),true)?:[];
+            $recipe=self::recipeMetadata($row);
+            if($properties['actual_quantity']!==null&&$recipe!==null){
+                $key=substr((string)$row['code'],strlen('X:rcp-'.$recipe['instance_id'].'-'));
+                foreach($recipe['input']['lines'] as $dependent)if(($dependent['basis']??'')==='line'&&($dependent['parent_line_key']??'')===$key)
+                    throw new DomainException('Deze hoeveelheid stuurt andere receptregels aan. Wijzig haar via Recept bewerken en herberekenen.');
+            }
+            $properties['reviewed_by']=$properties['reviewed']?$actor:null;
+            $properties['reviewed_at']=$properties['reviewed']?gmdate('c'):null;
+            $details[OfficeCalcLineRules::KEY]=$properties;
+            $encoded=json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+            if(strlen($encoded)>65000)throw new DomainException('De regel bevat te veel brongegevens.');
+            $q=$this->db->prepare('UPDATE calculation_lines SET source_details=? WHERE id=? AND version_id=?');
+            $q->execute([$encoded,$row['id'],$version]);
+            $this->refreshDirectCost($version);
+            $audit->record($draft,$actor,'line_saved','Regeleigenschappen: '.OfficeCalcLineRules::LABELS[$properties['type']].' · btw '.$properties['vat_percent'].'%'.($properties['reviewed']?' · gecontroleerd':''),$before,$audit->state($draft));
+            $this->db->commit();
+        } catch(Throwable $error) {if($this->db->inTransaction())$this->db->rollBack();throw $error;}
+    }
+
+    public function ruleSummary(int $draft, int $actor, callable $rights): array
+    {
+        require_once __DIR__.'/OfficeCalcLineRules.php';
+        require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+        (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actor,$draft,$rights);
+        $version=$this->version($draft,false);$rows=[];
+        if($version!==null){$q=$this->db->prepare("SELECT * FROM calculation_lines WHERE version_id=? AND line_type='item' ORDER BY sort_order,id");$q->execute([$version]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);}
+        $result=OfficeCalcLineRules::summarize($rows);
+        $result['distributions']=$version===null?[]:$this->validateDistributions($version,$rows);
+        return $result;
+    }
+
+    private function validateDistributions(int $version, array $rows): array
+    {
+        require_once __DIR__.'/OfficeCalcLineRules.php';
+        $hasDistribution=false;
+        foreach($rows as $row)if(OfficeCalcLineRules::metadata($row)['type']==='distributed'){$hasDistribution=true;break;}
+        if(!$hasDistribution)return [];
+        if(getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')!=='enabled')throw new DomainException('Activeer eerst de bestaande calculatiehoofdgroepen voor een verdeling.');
+        $q=$this->db->prepare('SELECT * FROM office_calc_version_headings WHERE version_id=? ORDER BY sort_order,id');$q->execute([$version]);$headings=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q=$this->db->prepare('SELECT links.* FROM office_calc_heading_line_links links JOIN calculation_lines l ON l.id=links.calculation_line_id WHERE l.version_id=?');$q->execute([$version]);
+        return OfficeCalcLineRules::allocations($rows,$headings,$q->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    private function preserveLineProperties(int $version, int $lineId, array $original, bool $invalidateReview): void
+    {
+        $details=json_decode((string)($original['source_details']??''),true);
+        if(!is_array($details)||!is_array($details['_office_rule_v1']??null))return;
+        $properties=$details['_office_rule_v1'];
+        if($invalidateReview){$properties['reviewed']=false;$properties['reviewed_by']=null;$properties['reviewed_at']=null;}
+        $q=$this->db->prepare('SELECT source_details FROM calculation_lines WHERE id=? AND version_id=?');$q->execute([$lineId,$version]);
+        $current=json_decode((string)$q->fetchColumn(),true)?:[];$current['_office_rule_v1']=$properties;
+        $encoded=json_encode($current,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        if(strlen($encoded)>65000)throw new DomainException('De regel bevat te veel brongegevens.');
+        $this->db->prepare('UPDATE calculation_lines SET source_details=? WHERE id=? AND version_id=?')->execute([$encoded,$lineId,$version]);
+    }
+
+    public function addHeading(int $draft, int $actor, string $system, string $code, string $title,
+        callable $rights, ?string $expected, ?int $parentId = null): int
+    {
+        require_once __DIR__.'/OfficeCalcHeadingRepository.php';
+        require_once __DIR__.'/OfficeCalcHeadingCode.php';
+        $heading = OfficeCalcHeadingCode::normalize($system, $code, $title);
+        return $this->mutateHeadings($draft, $actor, $rights, $expected, function(int $version) use ($heading, $parentId): int {
+            $q = $this->db->prepare('SELECT 1 FROM office_calc_version_headings WHERE version_id=? AND code_system=? AND heading_code=?');
+            $q->execute([$version, $heading['system'], $heading['code']]);
+            if ($q->fetchColumn()) throw new DomainException('Deze hoofdgroepcode bestaat al in de calculatie.');
+            $q = $this->db->prepare('SELECT COALESCE(MAX(sort_order),0)+1 FROM office_calc_version_headings WHERE version_id=?');
+            $q->execute([$version]);
+            return (new OfficeCalcHeadingRepository($this->db))->add($version, $heading['system'], $heading['code'], $heading['title'], (int)$q->fetchColumn(), $parentId);
+        }, 'Hoofdgroep toegevoegd: '.$heading['code'].' '.$heading['title']);
+    }
+
+    public function assignHeading(int $draft, int $actor, string $lineId, ?int $headingId,
+        callable $rights, ?string $expected): void
+    {
+        require_once __DIR__.'/OfficeCalcHeadingRepository.php';
+        if (!preg_match('/^[a-zA-Z0-9_-]{1,60}$/D', $lineId) || ($headingId !== null && $headingId < 1))
+            throw new DomainException('Kies een geldige calculatieregel en hoofdgroep.');
+        $this->mutateHeadings($draft, $actor, $rights, $expected, function(int $version) use ($lineId, $headingId): void {
+            $codes = array_map(static fn(string $prefix): string => $prefix.':'.$lineId, array_values(self::TYPES));
+            $q = $this->db->prepare("SELECT id FROM calculation_lines WHERE version_id=? AND line_type='item' AND code IN (?,?,?,?,?)");
+            $q->execute([$version, ...$codes]);
+            $ids = $q->fetchAll(PDO::FETCH_COLUMN);
+            if (count($ids) !== 1) throw new DomainException('De calculatieregel ontbreekt of is niet uniek.');
+            if ($headingId === null) $this->db->prepare('DELETE FROM office_calc_heading_line_links WHERE calculation_line_id=?')->execute([$ids[0]]);
+            else (new OfficeCalcHeadingRepository($this->db))->assign($version, $headingId, (int)$ids[0]);
+        }, 'Regel '.$lineId.($headingId === null ? ' uit hoofdgroep gehaald' : ' aan hoofdgroep #'.$headingId.' toegewezen'));
+    }
+
+    private function mutateHeadings(int $draft, int $actor, callable $rights, ?string $expected,
+        callable $operation, string $reason): mixed
+    {
+        foreach (['OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'] as $flag)
+            if (getenv($flag) !== 'enabled') throw new DomainException('Hoofdgroepen zijn nog niet beschikbaar.');
+        if ($draft < 1 || $actor < 1 || $this->db->inTransaction()) throw new DomainException('Ongeldige hoofdgroepwijziging.');
+        require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+        require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE id=?'.($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+            $q->execute([$draft]);
+            if (!$q->fetchColumn()) throw new DomainException('Calculatie ontbreekt.');
+            (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actor, $draft, $rights);
+            $audit = new OfficeCalcDraftCollaboration($this->db);
+            $before = $audit->state($draft);
+            $audit->expect($expected, $before);
+            $version = $this->version($draft, true);
+            $result = $operation($version);
+            // A reclassification can alter a distribution's target weights or
+            // turn a previous target into a parent. Validate in the same commit.
+            $q = $this->db->prepare("SELECT * FROM calculation_lines WHERE version_id=? AND line_type='item' ORDER BY sort_order,id");
+            $q->execute([$version]);
+            $this->validateDistributions($version, $q->fetchAll(PDO::FETCH_ASSOC));
+            $audit->record($draft, $actor, 'line_saved', $reason, $before, $audit->state($draft));
+            $this->db->commit();
+            return $result;
+        } catch (Throwable $error) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
     public function list(int $draftId,int $actorId,callable $canManageOpportunity): array
     {
         require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+        require_once __DIR__.'/OfficeCalcLineRules.php';
         (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actorId,$draftId,$canManageOpportunity);
         $version=$this->version($draftId,false);
         if ($version===null) return [];
         $q=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? AND line_type=? ORDER BY sort_order,id');
         $q->execute([$version,'item']);
         $results=[];
+        $headingLinks=[];
+        if(getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'){
+            $headings=$this->db->prepare('SELECT links.calculation_line_id,h.id,h.code_system,h.heading_code,h.title FROM office_calc_heading_line_links links JOIN office_calc_version_headings h ON h.id=links.heading_id WHERE h.version_id=?');
+            $headings->execute([$version]);
+            foreach($headings->fetchAll(PDO::FETCH_ASSOC) as $heading)$headingLinks[(int)$heading['calculation_line_id']]=$heading;
+        }
         $sourceLookup=null;
         if(getenv('OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED')==='enabled'){
             $sourceLookup=$this->db->prepare('SELECT building_id,building_element_id,building_element_revision FROM office_calc_line_building_sources WHERE calculation_line_id=?');
@@ -414,12 +917,29 @@ final class OfficeCalcCrmDraftLineRepository
             $prefix=substr($code,0,1);
             $type=array_search($prefix,self::TYPES,true);
             if ($type===false || substr($code,1,1)!==':') continue;
+            $ruleProjection=OfficeCalcLineRules::project($row);
             $results[]=[
                 'line_id'=>substr($code,2),
+                'heading_id'=>isset($headingLinks[(int)$row['id']])?(int)$headingLinks[(int)$row['id']]['id']:null,
+                'heading_code'=>(string)($headingLinks[(int)$row['id']]['heading_code']??''),
+                'heading_title'=>(string)($headingLinks[(int)$row['id']]['title']??''),
+                'heading_system'=>(string)($headingLinks[(int)$row['id']]['code_system']??''),
                 'source_building_id'=>$buildingSource!==null?(int)$buildingSource['building_id']:null,
                 'building_element_id'=>$buildingSource!==null?(int)$buildingSource['building_element_id']:null,
                 'building_element_revision'=>$buildingSource!==null?(int)$buildingSource['building_element_revision']:null,
                 'cost_type'=>$type,
+                'rule_type'=>$ruleProjection['rule_type'],
+                'rule_label'=>$ruleProjection['rule_label'],
+                'included'=>$ruleProjection['included'],
+                'actual_quantity'=>$ruleProjection['actual_quantity'],
+                'effective_quantity'=>$ruleProjection['effective_quantity'],
+                'direct_total'=>$ruleProjection['direct_total'],
+                'option_total'=>$ruleProjection['option_total'],
+                'effective_component_totals'=>$ruleProjection['component_totals'],
+                'vat_percent'=>$ruleProjection['vat_percent'],
+                'vat_total'=>$ruleProjection['vat_total'],
+                'reviewed'=>$ruleProjection['reviewed'],
+                'distribution'=>$ruleProjection['distribution'],
                 'description'=>$row['description'],
                 'quantity'=>(int)$row['quantity'],
                 'quantity_decimal'=>(string)$row['quantity'],

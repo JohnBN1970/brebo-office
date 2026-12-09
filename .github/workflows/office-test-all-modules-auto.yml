@@ -105,6 +105,30 @@ jobs:
         run: php office-independent/tests/OfficeCalcHousingQuantityReaderTest.php
       - name: Exercise Calc workbench controls in Chromium
         run: python3 scripts/ci/test_calc_workbench_browser.py
+      - name: Exercise Calc login, exact costs, collaboration and locked revisions over HTTP
+        env:
+          OFFICE_CALC_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=calc_workbench_ci;charset=utf8mb4
+          OFFICE_CALC_CI_DB_USER: root
+          OFFICE_CALC_CI_DB_PASSWORD: report_ci_root
+        run: php scripts/ci/test_calc_workbench_http.php
+      - name: Verify Calc commercial quotation, fixed price and PDF in MariaDB
+        env:
+          OFFICE_CALC_COMMERCIAL_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=commercial_chain_ci;charset=utf8mb4
+          OFFICE_CALC_COMMERCIAL_TEST_USER: root
+          OFFICE_CALC_COMMERCIAL_TEST_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_CALC_COMMERCIAL_TEST_USER"), getenv("OFFICE_CALC_COMMERCIAL_TEST_PASSWORD")); $db->exec("CREATE DATABASE commercial_chain_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeCalcCommercialQuotationTest.php
+      - name: Verify connected building recipes and commercial totals
+        run: |
+          set -euo pipefail
+          for test in OfficeCalcRoleLaborPricingTest OfficeCalcWindowMaterialTakeoffTest OfficeCalcMaterialPricePreviewTest OfficeCalcElementCostPreviewTest OfficeCalcPurchaseQuantityPriceTest OfficeCalcRecipeCatalogPriceBridgeTest OfficeCalcRecipeMaterialWriterTest OfficeCalcRecipeMaterialSqliteIntegrationTest OfficeCalcRecipeWorkbenchWiringTest OfficeCalcWindowFullCostAcceptanceTest OfficeCalcBuildingRecipeIntegrationTest OfficeCalcBuildingRecipeDependenciesTest OfficeCalcHeadingDraftIntegrationTest OfficeCalcStructureRepositoryTest OfficeCalcDraftComparisonTest OfficeCalcCommercialRepositoryTest OfficeCalcCommercialCalculatorTest; do
+            php "office-independent/tests/$test.php"
+          done
+          php web/modules/custom/brebo_calculation/tests/linked_recipe_16_frames.php
+          php web/modules/custom/brebo_calculation/tests/recipe_tail_cost_preview.php
+          php web/modules/custom/brebo_calculation/tests/recipe_workbench_preview.php
       - name: Verify Deal revision approval, audit history and collaborator access
         run: |
           php office-independent/tests/office-calc-deal-revision-guard.php

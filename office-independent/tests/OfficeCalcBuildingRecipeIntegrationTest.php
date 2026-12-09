@@ -1,0 +1,173 @@
+<?php
+declare(strict_types=1);
+foreach (['OfficeCalcCrmDraftLineRepository','OfficeCalcDraftCollaboration','OfficeCalcDraftPriceSourceSchema','OfficeCalcDraftMaterialSource','OfficeCalcBuildingRecipe'] as $class)
+    require_once __DIR__.'/../src/Calculation/'.$class.'.php';
+foreach (['MaterialCatalogReadModel','OfficeMaterialAccess'] as $class) require_once __DIR__.'/../src/Materials/'.$class.'.php';
+
+use Brebo\Office\Calculation\{OfficeCalcCrmDraftLineRepository,OfficeCalcDraftCollaboration,OfficeCalcDraftPriceSourceSchema,OfficeCalcDraftMaterialSource,OfficeCalcBuildingRecipe};
+use Brebo\Office\Materials\{MaterialCatalogReadModel,OfficeMaterialAccess};
+
+$db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+foreach ([
+    'CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,username TEXT,active INTEGER,can_edit_crm INTEGER)',
+    'CREATE TABLE office_module_permissions(operator_id TEXT,module TEXT,permission TEXT)',
+    'CREATE TABLE office_crm_opportunities(id INTEGER PRIMARY KEY,revision INTEGER,stage TEXT,status TEXT)',
+    'CREATE TABLE office_calc_calculations(id INTEGER PRIMARY KEY,project_id INTEGER)',
+    'CREATE TABLE office_calc_crm_drafts(id INTEGER PRIMARY KEY,opportunity_id INTEGER,crm_revision INTEGER,project_id INTEGER,created_by INTEGER,calculation_id INTEGER UNIQUE)',
+    'CREATE TABLE calculations(id INTEGER PRIMARY KEY AUTOINCREMENT,office_project_id INTEGER,office_calculation_id INTEGER UNIQUE,code TEXT UNIQUE,title TEXT,status TEXT)',
+    'CREATE TABLE calculation_versions(id INTEGER PRIMARY KEY AUTOINCREMENT,calculation_id INTEGER,version_no INTEGER,status TEXT,direct_cost NUMERIC DEFAULT 0)',
+    'CREATE TABLE calculation_lines(id INTEGER PRIMARY KEY AUTOINCREMENT,version_id INTEGER,parent_id INTEGER,sort_order INTEGER,line_type TEXT,code TEXT,description TEXT,unit TEXT,quantity NUMERIC,labour_unit_cost NUMERIC DEFAULT 0,material_unit_cost NUMERIC DEFAULT 0,equipment_unit_cost NUMERIC DEFAULT 0,subcontracting_unit_cost NUMERIC DEFAULT 0,other_unit_cost NUMERIC DEFAULT 0,calc_labor_norm TEXT,calc_labor_hours TEXT,calc_labor_hourly_rate TEXT,calc_labor_driver TEXT,calc_labor_rate_code TEXT,calc_net_quantity TEXT,calc_material_loss_percent TEXT,calc_extra_labor_hours TEXT,calc_quantity_source TEXT,calc_quantity_source_ref TEXT)',
+    'CREATE TABLE office_calc_crm_draft_collaborators(draft_id INTEGER,operator_id INTEGER,granted_by INTEGER,PRIMARY KEY(draft_id,operator_id))',
+    'CREATE TABLE office_calc_crm_draft_changes(id INTEGER PRIMARY KEY AUTOINCREMENT,draft_id INTEGER,actor_id INTEGER,event_kind TEXT,reason TEXT,before_json TEXT,after_json TEXT,content_hash TEXT,created_at TEXT)',
+    'CREATE TABLE office_building_elements(id INTEGER PRIMARY KEY,building_id INTEGER,revision INTEGER,quantity TEXT,unit TEXT,description TEXT,classification_code TEXT,housing_type_id INTEGER)',
+    'CREATE TABLE office_housing_types(id INTEGER PRIMARY KEY,building_id INTEGER)',
+    'CREATE TABLE office_crm_deal_buildings(opportunity_id INTEGER,building_id INTEGER)',
+    'CREATE TABLE office_calc_line_building_sources(calculation_line_id INTEGER PRIMARY KEY,building_id INTEGER,building_element_id INTEGER,building_element_revision INTEGER)',
+    'CREATE TABLE office_calc_labor_rates(code TEXT PRIMARY KEY,description TEXT,hourly_rate TEXT,active INTEGER)',
+    'CREATE TABLE brebo_supplier(id INTEGER PRIMARY KEY,name TEXT,active INTEGER)',
+    'CREATE TABLE brebo_article(id INTEGER PRIMARY KEY,description TEXT,base_unit TEXT,active INTEGER)',
+    'CREATE TABLE brebo_supplier_article(id INTEGER PRIMARY KEY,supplier_id INTEGER,article_id INTEGER,supplier_article_no TEXT,use_unit TEXT,active INTEGER)',
+    'CREATE TABLE brebo_catalog_import(id INTEGER PRIMARY KEY,status TEXT)',
+    'CREATE TABLE brebo_article_price(id INTEGER PRIMARY KEY,supplier_article_id INTEGER,catalog_import_id INTEGER,currency TEXT,quantity_from NUMERIC,valid_from TEXT,valid_until TEXT,net_price TEXT)',
+    'CREATE TABLE brebo_material_import_reviews(catalog_import_id INTEGER PRIMARY KEY,actor_id TEXT,reviewed_at INTEGER)',
+] as $sql) $db->exec($sql);
+foreach (OfficeCalcDraftPriceSourceSchema::columns() as $name => $definition)
+    $db->exec('ALTER TABLE calculation_lines ADD COLUMN '.$name.($name === 'price_source_type' ? " TEXT NOT NULL DEFAULT 'manual'" : ' TEXT NULL'));
+$db->exec("INSERT INTO office_operator_accounts VALUES(7,'Calculator',1,1),(8,'No rights',1,1);
+    INSERT INTO office_module_permissions VALUES('7','materials','read');
+    INSERT INTO office_crm_opportunities VALUES(11,4,'proposal','open');
+    INSERT INTO office_calc_calculations VALUES(101,NULL);
+    INSERT INTO office_calc_crm_drafts VALUES(1,11,4,NULL,7,101);
+    INSERT INTO office_crm_deal_buildings VALUES(11,4);
+    INSERT INTO office_building_elements VALUES(19,4,2,'16.0000','st','Kozijnen','31',NULL),(20,5,2,'16.0000','st','Ander gebouw','31',NULL);
+    INSERT INTO office_calc_labor_rates VALUES('MONTEUR','Montage','45.0000',1);
+    INSERT INTO brebo_supplier VALUES(1,'Fictieve leverancier',1);
+    INSERT INTO brebo_article VALUES(1,'Kozijn','st',1);
+    INSERT INTO brebo_supplier_article VALUES(1,1,1,'FRAME','st',1);
+    INSERT INTO brebo_catalog_import VALUES(1,'actief');
+    INSERT INTO brebo_article_price VALUES(1,1,1,'EUR',1,'2020-01-01',NULL,'80.0000');
+    INSERT INTO brebo_material_import_reviews VALUES(1,'7',1700000000)");
+foreach (['OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED','OFFICE_CALC_DRAFT_MATERIALS_ENABLED',
+    'OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED','OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED','OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED',
+    'OFFICE_CALC_LABOR_SCHEMA_VERIFIED','OFFICE_CALC_LABOR_RATE_CODE_SCHEMA_VERIFIED','OFFICE_CALC_LABOR_RATES_SCHEMA_VERIFIED',
+    'OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED'] as $flag) putenv($flag.'=enabled');
+putenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED=');
+$repo = new OfficeCalcCrmDraftLineRepository($db);
+$audit = new OfficeCalcDraftCollaboration($db);
+$materials = new OfficeCalcDraftMaterialSource(new MaterialCatalogReadModel($db), new OfficeMaterialAccess($db));
+$rights = static fn(PDO $db, int $actor, int $opportunity): bool => $actor === 7 && $opportunity === 11;
+$token = static fn(): string => $audit->token($audit->state(1));
+$expect = static function(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
+$reject = static function(callable $action, string $message): void {
+    try { $action(); } catch (DomainException) { return; }
+    throw new RuntimeException($message);
+};
+$input = ['recipe_instance_id' => 'windows', 'recipe_name' => 'Kozijnen plaatsen', 'recipe_quantity' => '', 'width_m' => '1.2', 'height_m' => '1.5', 'lines' => [
+    ['key' => 'frame', 'description' => 'Kozijnen', 'cost_type' => 'material', 'unit' => 'st', 'basis' => 'item', 'factor' => '1', 'unit_cost' => '999', 'supplier_article_id' => '1', 'price_id' => '1'],
+    ['key' => 'band', 'description' => 'Compriband', 'cost_type' => 'material', 'unit' => 'm', 'basis' => 'perimeter_m', 'factor' => '1', 'unit_cost' => '2.5', 'loss_pct' => '10', 'package_size' => '10'],
+    ['key' => 'screws', 'description' => 'Schroeven', 'cost_type' => 'material', 'unit' => 'st', 'basis' => 'item', 'factor' => '8', 'unit_cost' => '15', 'package_size' => '100', 'price_basis' => 'package'],
+    ['key' => 'labor', 'description' => 'Montage', 'cost_type' => 'labor', 'unit' => 'uur', 'basis' => 'item', 'factor' => '1.5', 'unit_cost' => '999', 'rate_code' => 'MONTEUR', 'norm_source' => 'Fictieve norm revisie 1'],
+]];
+$initial = $token();
+$reject(fn() => $repo->saveBuildingRecipe(1,8,19,2,$input,$rights,$initial,$materials), 'Unauthorized recipe mutation');
+$reject(fn() => $repo->saveBuildingRecipe(1,7,20,2,$input,$rights,$initial,$materials), 'Cross-building recipe accepted');
+$reject(fn() => $repo->saveBuildingRecipe(1,7,19,1,$input,$rights,$initial,$materials), 'Stale building revision accepted');
+$expect($token() === $initial, 'Rejected recipe changed draft');
+$repo->saveBuildingRecipe(1,7,19,2,$input,$rights,$initial,$materials);
+$group = $repo->recipeGroups(1,7,$rights)[0];
+$expect($group['quantity'] === '16.0000' && $group['labor_hours'] === '24.0000' && $group['direct_cost'] === '2640.00000000', '16 element persisted total');
+$expect($group['lines'][1]['required_quantity'] === '95.0400' && $group['lines'][1]['purchase_quantity'] === '100.0000', 'Consumption and packaging distinct');
+$expect($group['canonical_lines'][0]['unit_cost_decimal'] === '80', 'Browser price ignored for selected catalogue source');
+$expect((int)$db->query('SELECT COUNT(*) FROM office_calc_line_building_sources')->fetchColumn() === 4, 'Every line linked to building source');
+$oldRevision = $token();
+$oldAudit = $audit->detail(1,7,(int)$audit->history(1,7,$rights)[0]['id'],$rights);
+$db->exec("UPDATE brebo_article_price SET net_price='90.0000' WHERE id=1; UPDATE office_calc_labor_rates SET hourly_rate='60.0000' WHERE code='MONTEUR'");
+$input['recipe_quantity'] = '17';
+$repo->saveBuildingRecipe(1,7,19,2,$input,$rights,$oldRevision,$materials);
+$group = $repo->recipeGroups(1,7,$rights)[0];
+$expect($group['quantity'] === '17.0000' && $group['labor_hours'] === '25.5000' && $group['direct_cost'] === '2812.50000000', '17 elements reprice only quantities and preserve rate snapshots');
+$expect($group['source_quantity'] === '16.0000' && $db->query('SELECT quantity FROM office_building_elements WHERE id=19')->fetchColumn() === '16.0000', 'Calculation override must not rewrite building');
+$expect(count($group['canonical_lines']) === 4 && (int)$db->query('SELECT COUNT(*) FROM calculation_lines')->fetchColumn() === 4, 'Regeneration does not duplicate lines');
+$expect($audit->detail(1,7,(int)$oldAudit['id'],$rights)['content_hash'] === $oldAudit['content_hash'], 'Earlier calculation snapshot immutable');
+$reject(fn() => $repo->saveBuildingRecipe(1,7,19,2,$input,$rights,$oldRevision,$materials), 'Stale calculation revision accepted');
+
+// Updating a generated line is an explicit override and survives a later recipe quantity change.
+$repo->save(1,7,'rcp-windows-band','material','Afwijkende bandhoeveelheid',1,250,null,$rights,$token(),'Gecontroleerde afwijking','190','2.5','m');
+$input['recipe_quantity'] = '18';
+$repo->saveBuildingRecipe(1,7,19,2,$input,$rights,$token(),$materials);
+$group = $repo->recipeGroups(1,7,$rights)[0];
+$expect($group['lines'][1]['manual_quantity'] === '190.0000' && $group['lines'][1]['purchase_quantity'] === '190.0000', 'Manual quantity override retained');
+$input['lines'][1]['manual_quantity'] = '';
+$repo->saveBuildingRecipe(1,7,19,2,$input,$rights,$token(),$materials);
+$group = $repo->recipeGroups(1,7,$rights)[0];
+$expect($group['lines'][1]['manual_quantity'] === null && $group['lines'][1]['purchase_quantity'] === '110.0000', 'Explicit reset restores recipe factor');
+
+// Same-name prefix cannot overwrite a distinct instance.
+$second = $input;
+$second['recipe_instance_id'] = 'windows-other';
+$second['recipe_name'] = 'Afzonderlijk recept';
+$repo->saveBuildingRecipe(1,7,19,2,$second,$rights,$token(),$materials);
+$input['recipe_quantity'] = '17';
+$repo->saveBuildingRecipe(1,7,19,2,$input,$rights,$token(),$materials);
+$expect(count($repo->recipeGroups(1,7,$rights)) === 2 && (int)$db->query('SELECT COUNT(*) FROM calculation_lines')->fetchColumn() === 8, 'Recipe identifiers remain isolated');
+
+// A row deletion edits the recipe definition too: recalculation must not resurrect it.
+$repo->remove(1,7,'rcp-windows-screws',$token(),'Geen schroeven in deze scope',$rights);
+$groups = $repo->recipeGroups(1,7,$rights);
+$current = array_values(array_filter($groups, static fn(array $g): bool => $g['instance_id'] === 'windows'))[0]['input'];
+$expect(count($current['lines']) === 3, 'Recipe definition follows explicit deletion');
+$repo->saveBuildingRecipe(1,7,19,2,$current,$rights,$token(),$materials);
+$expect((int)$db->query("SELECT COUNT(*) FROM calculation_lines WHERE code='M:rcp-windows-screws'")->fetchColumn() === 0, 'Removed recipe line resurrected');
+
+// Audit failure leaves every existing financial line and source relation unchanged.
+$beforeFailure = $token();
+$db->exec("CREATE TRIGGER reject_recipe_audit BEFORE INSERT ON office_calc_crm_draft_changes BEGIN SELECT RAISE(ABORT,'audit failure'); END");
+$failed = false;
+try { $current['recipe_quantity'] = '22'; $repo->saveBuildingRecipe(1,7,19,2,$current,$rights,$beforeFailure,$materials); }
+catch (PDOException) { $failed = true; }
+$expect($failed && $token() === $beforeFailure, 'Recipe and audit must commit atomically');
+$db->exec('DROP TRIGGER reject_recipe_audit');
+
+// Replacing a reviewed material preserves net quantity, loss and all other canonical components.
+require_once __DIR__.'/../src/Calculation/OfficeCalcRecipeMaterialWriter.php';
+$writer = new \Brebo\Office\Calculation\OfficeCalcRecipeMaterialWriter($repo, $materials);
+$repo->save(1,7,'adjusted','material','Materiaal met verlies',1,200,null,$rights,$token(),'Verlies vastgesteld','11','2','st',null,
+    ['net_quantity'=>'10','material_loss_percent'=>'10','extra_labor_hours'=>null],null,
+    ['labor'=>'1','material'=>'2','equipment'=>'0','subcontract'=>'0','other'=>'0']);
+$writer->save(1,7,'adjusted',$token(),$rights,1,1,'2026-12-09','11','st');
+$adjusted = array_values(array_filter($repo->list(1,7,$rights), static fn(array $line): bool => $line['line_id'] === 'adjusted'))[0];
+$expect($adjusted['net_quantity_decimal'] === '10' && $adjusted['material_loss_percent'] === '10'
+    && $adjusted['quantity_decimal'] === '11' && $adjusted['cost_components']['labor'] === '1', 'Material replacement retained correction and mixed cost components');
+$repo->save(1,7,'wrongunit','material','Band per meter',1,100,null,$rights,$token(),'Eenheid meter','1','1','m');
+$beforeUnitMismatch = $token();
+$reject(fn() => $writer->save(1,7,'wrongunit',$beforeUnitMismatch,$rights,1,1,'2026-12-09','1','st'), 'Article unit mismatch silently converted quantities');
+$expect($token() === $beforeUnitMismatch, 'Rejected unit change mutated financial lines');
+
+// Ordinary grid component edits must remain effective after recipe recalculation.
+$parts = ['labor'=>'0.25','material'=>'2.5','equipment'=>'0.1','subcontract'=>'0','other'=>'0'];
+$repo->save(1,7,'rcp-windows-band','material','Band inclusief hulpmiddelen',1,250,null,$rights,$token(),'Gemengde receptafwijking','110','2.5','m',null,null,null,$parts);
+$mixedGroup = array_values(array_filter($repo->recipeGroups(1,7,$rights), static fn(array $group): bool => $group['instance_id'] === 'windows'))[0];
+$repo->saveBuildingRecipe(1,7,19,2,$mixedGroup['input'],$rights,$token(),$materials);
+$mixedLine = array_values(array_filter($repo->list(1,7,$rights), static fn(array $line): bool => $line['line_id'] === 'rcp-windows-band'))[0];
+$expect($mixedLine['cost_components']['labor'] === '0.25' && $mixedLine['cost_components']['equipment'] === '0.1', 'Regeneration erased manually reviewed components');
+
+$repo->save(1,7,'rcp-windows-labor','labor','Montage afwijkende uren',1,5294,null,$rights,$token(),'Uren gecontroleerd',
+    '25.5','52.9411','uur',null,null,['driver'=>'hours','input'=>'30','hourly_rate'=>'45','rate_code'=>'MONTEUR']);
+$editedLabor = array_values(array_filter($repo->list(1,7,$rights), static fn(array $line): bool => $line['line_id'] === 'rcp-windows-labor'))[0];
+$expect($editedLabor['quantity_decimal'] === '30' && $editedLabor['unit_cost_decimal'] === '45' && $editedLabor['labor_hours'] === '30.0000', 'Recipe labor grid edit must store actual hours and original hourly price');
+$editedGroup = array_values(array_filter($repo->recipeGroups(1,7,$rights), static fn(array $group): bool => $group['instance_id'] === 'windows'))[0];
+$repo->saveBuildingRecipe(1,7,19,2,$editedGroup['input'],$rights,$token(),$materials);
+$editedGroup = array_values(array_filter($repo->recipeGroups(1,7,$rights), static fn(array $group): bool => $group['instance_id'] === 'windows'))[0];
+$expect($editedGroup['labor_hours'] === '30.0000', 'Manual hours override must survive recipe recalculation');
+$refresh = $editedGroup['input'];
+$refresh['refresh_prices'] = '1';
+$repo->saveBuildingRecipe(1,7,19,2,$refresh,$rights,$token(),$materials);
+$refreshed = array_values(array_filter($repo->recipeGroups(1,7,$rights), static fn(array $group): bool => $group['instance_id'] === 'windows'))[0];
+$refreshedPrices = array_column($refreshed['lines'], 'unit_cost', 'key');
+$expect($refreshedPrices['frame'] === '90.0000' && $refreshedPrices['labor'] === '60.0000', 'Explicit price refresh must reread the selected catalogue and labor rates');
+
+// Locked accepted versions cannot be regenerated, and incomplete labor edits cannot erase norms.
+$reject(fn() => $repo->save(1,7,'rcp-windows-labor','labor','Montage',1,4500,null,$rights,$token(),'Ontbrekende uren','99','45','uur'), 'Labor metadata silently discarded');
+$db->exec("UPDATE calculation_versions SET status='accepted'");
+$reject(fn() => $repo->saveBuildingRecipe(1,7,19,2,$current,$rights,$token(),$materials), 'Accepted calculation altered');
+echo "OFFICE_CALC_BUILDING_RECIPE_INTEGRATION=PASS\n";
