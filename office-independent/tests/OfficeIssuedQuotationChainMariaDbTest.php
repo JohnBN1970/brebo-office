@@ -37,7 +37,7 @@ function reject(callable $action, string $reason): void
 }
 
 /** Use the real Deal controller with database-backed fixture sessions on loopback. */
-function dealHttp(string $office, PDO $db, int $deal): Closure
+function dealHttp(string $office, PDO $db, int $deal, string $dsn): Closure
 {
     $tokens = [];
     $insert = $db->prepare('INSERT INTO office_operator_sessions VALUES (?, ?, ?, NULL)');
@@ -51,6 +51,8 @@ function dealHttp(string $office, PDO $db, int $deal): Closure
     fclose($listener);
     $router = tempnam(sys_get_temp_dir(), 'brebo-deal-http-');
     check(is_string($router), 'HTTP fixture router');
+    $sessionPath=sys_get_temp_dir().'/brebo-quotation-http-sessions-'.bin2hex(random_bytes(8));
+    check(mkdir($sessionPath,0700),'Private HTTP fixture session directory');
     file_put_contents($router, '<?php $_SERVER["HTTPS"]="on"; require '.var_export($office.'/public/office-crm-opportunity-transition.php', true).';');
     $env = array_merge(getenv(), [
         'OFFICE_BASE_PATH'=>'/office-test', 'OFFICE_PUBLIC_HOST'=>$address,
@@ -58,15 +60,21 @@ function dealHttp(string $office, PDO $db, int $deal): Closure
         'OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED'=>'enabled', 'OFFICE_CRM_OPPORTUNITIES_WRITE_ENABLED'=>'enabled',
         'OFFICE_CALC_CRM_SCHEMA_VERIFIED'=>'enabled', 'OFFICE_CALC_QUOTATION_DRAFT_ENABLED'=>'enabled',
         'OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED'=>'enabled',
-        'OFFICE_INTAKE_PDO_DSN'=>'mysql:host=127.0.0.1;dbname=quotation_chain_ci;charset=utf8mb4',
+        'OFFICE_INTAKE_PDO_DSN'=>$dsn,
         'OFFICE_INTAKE_DB_USER'=>'quotation_chain_ci', 'OFFICE_INTAKE_DB_PASSWORD'=>(string)getenv('OFFICE_QUOTATION_CI_DB_PASSWORD'),
     ]);
-    $process = proc_open([PHP_BINARY, '-S', $address, $router], [0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file','php://stderr','w']], $pipes, null, $env);
+    $command=[PHP_BINARY];
+    if (is_string(php_ini_loaded_file())) array_push($command,'-c',php_ini_loaded_file());
+    array_push($command,'-d','session.save_path='.$sessionPath);
+    array_push($command,'-S',$address,$router);
+    $process = proc_open($command, [0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file','php://stderr','w']], $pipes, null, $env);
     check(is_resource($process), 'Start Deal HTTP fixture');
-    register_shutdown_function(static function () use ($process, $router): void {
+    register_shutdown_function(static function () use ($process, $router, $sessionPath): void {
         proc_terminate($process);
         proc_close($process);
         unlink($router);
+        foreach (glob($sessionPath.'/sess_*')?:[] as $sessionFile) unlink($sessionFile);
+        rmdir($sessionPath);
     });
     for ($attempt=0; $attempt<40; $attempt++) {
         $socket = @stream_socket_client('tcp://'.$address, $errno, $error, 0.1);
@@ -89,7 +97,8 @@ function dealHttp(string $office, PDO $db, int $deal): Closure
         [$page, $headers] = $send(null, '');
         check(str_contains($headers[0], ' 200 '), 'Authenticated Deal form');
         if ($form===null) return $page;
-        check(preg_match('/name="csrf" value="([a-f0-9]{64})"/', $page, $csrf)===1, 'Deal CSRF field');
+        check(preg_match('/name="csrf" value="([a-f0-9]{64})"/', $page, $csrf)===1,
+            'Deal CSRF field: '.mb_substr(trim(strip_tags($page)),0,1600));
         check(preg_match('/^Set-Cookie: (BREBO_CRM_OPPORTUNITY_FORM=[^;\r\n]+)/mi', implode("\n", $headers), $cookie)===1, 'Deal form session cookie');
         [$result, $headers] = $send($form + ['csrf'=>$csrf[1]], '; '.$cookie[1]);
         check(str_contains($headers[0], ' '.$expected.' ') && str_contains($result.implode("\n", $headers), $marker),
@@ -98,7 +107,9 @@ function dealHttp(string $office, PDO $db, int $deal): Closure
     };
 }
 
-$db = new PDO('mysql:host=127.0.0.1;dbname=quotation_chain_ci;charset=utf8mb4', 'quotation_chain_ci',
+$dsn=getenv('OFFICE_QUOTATION_CI_DSN')?:'mysql:host=127.0.0.1;dbname=quotation_chain_ci;charset=utf8mb4';
+if (!preg_match('/^mysql:host=127\.0\.0\.1;(?:port=[0-9]{1,5};)?dbname=quotation_chain_ci;charset=utf8mb4$/D',$dsn)) throw new RuntimeException('Only the disposable loopback quotation database is supported.');
+$db = new PDO($dsn, 'quotation_chain_ci',
     (string)getenv('OFFICE_QUOTATION_CI_DB_PASSWORD'), [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
 check($db->query('SELECT DATABASE()')->fetchColumn()==='quotation_chain_ci', 'Unexpected database');
 check((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()")->fetchColumn()===0, 'Disposable database must be empty');
@@ -112,7 +123,9 @@ foreach ([
     'office_calc_deal_revision_reviews(draft_id BIGINT UNSIGNED,deal_revision BIGINT,reviewed_by BIGINT,UNIQUE(draft_id,deal_revision))',
     'calculations(id BIGINT UNSIGNED PRIMARY KEY,office_calculation_id BIGINT UNSIGNED,office_project_id BIGINT UNSIGNED NULL)',
     'calculation_versions(id BIGINT UNSIGNED PRIMARY KEY,calculation_id BIGINT UNSIGNED,version_no INT,direct_cost DECIMAL(22,8) DEFAULT 0)',
-    "calculation_lines(id BIGINT UNSIGNED PRIMARY KEY,version_id BIGINT UNSIGNED,line_type VARCHAR(24) NOT NULL DEFAULT 'item',quantity DECIMAL(18,4),labour_unit_cost DECIMAL(18,4),description VARCHAR(255),sort_order INT DEFAULT 0,material_unit_cost DECIMAL(18,4) DEFAULT 0,equipment_unit_cost DECIMAL(18,4) DEFAULT 0,subcontracting_unit_cost DECIMAL(18,4) DEFAULT 0,other_unit_cost DECIMAL(18,4) DEFAULT 0)",
+    "calculation_lines(id BIGINT UNSIGNED PRIMARY KEY,version_id BIGINT UNSIGNED,line_type VARCHAR(24) NOT NULL DEFAULT 'item',quantity DECIMAL(18,4),labour_unit_cost DECIMAL(18,4),description VARCHAR(255),sort_order INT DEFAULT 0,material_unit_cost DECIMAL(18,4) DEFAULT 0,equipment_unit_cost DECIMAL(18,4) DEFAULT 0,subcontracting_unit_cost DECIMAL(18,4) DEFAULT 0,other_unit_cost DECIMAL(18,4) DEFAULT 0,
+        code VARCHAR(191),unit VARCHAR(32),calc_net_quantity DECIMAL(18,4),calc_labor_norm DECIMAL(18,4),calc_labor_hours DECIMAL(18,4),calc_labor_hourly_rate DECIMAL(18,4),calc_labor_driver VARCHAR(16),calc_labor_rate_code VARCHAR(32),
+        price_source_type VARCHAR(32),source_details TEXT,source_reference VARCHAR(255),source_supplier VARCHAR(255),source_unit_price DECIMAL(18,4),source_price_date DATE)",
     'office_documents(id BIGINT UNSIGNED PRIMARY KEY,original_id BIGINT UNSIGNED,lifecycle_status VARCHAR(16))',
     'office_document_originals(id BIGINT UNSIGNED PRIMARY KEY,byte_size INT,sha256 CHAR(64))',
     'office_document_contexts(document_id BIGINT UNSIGNED,context_type VARCHAR(32),context_id VARCHAR(32),relation_role VARCHAR(32))',
@@ -174,10 +187,15 @@ $db->exec('INSERT INTO calculations(id,office_calculation_id) VALUES(55,456)');
 $db->exec('INSERT INTO calculation_versions(id,calculation_id,version_no) VALUES(21,55,1),(22,55,2)');
 $db->exec("INSERT INTO calculation_lines (id,version_id,description,quantity,labour_unit_cost,material_unit_cost)
     VALUES(61,21,'Eerdere regel',1.2500,42.7500,0),(62,22,'Gemengde regel',1.2345,4.3212,2.3876)");
+$article=['contract'=>'office-material-price-v1','supplier_article_id'=>77,'price_id'=>88,'import_id'=>99,
+    'article_code'=>'CI-ARTICLE','supplier'=>'CI supplier','unit'=>'m','net_price'=>'2.3876','currency'=>'EUR'];
+$db->prepare("UPDATE calculation_lines SET code='M:mixed',unit='m',calc_net_quantity='1.2000',calc_labor_norm='0.5000',calc_labor_hours='0.6172',calc_labor_hourly_rate='8.6424',calc_labor_driver='norm',calc_labor_rate_code='MONTAGE',
+    price_source_type='article',source_details=?,source_reference='sales:price:88',source_supplier='CI supplier',source_unit_price='2.3876',source_price_date='2026-12-10' WHERE id=62")
+    ->execute([json_encode($article,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
 $db->exec('UPDATE calculation_versions SET direct_cost=(SELECT quantity*(labour_unit_cost+material_unit_cost)
     FROM calculation_lines WHERE id=62) WHERE id=22');
 $original = $db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
-$http = dealHttp($office, $db, $deal);
+$http = dealHttp($office, $db, $deal, $dsn);
 $draftForm = ['action'=>'create_quotation_draft','source_draft'=>12,'source_version'=>2];
 check(!str_contains($http(9, null, 200), 'Offerteconcept maken · calculatie #12'), 'Unassigned CRM actor cannot see private calculation source');
 $http(7, $draftForm + ['csrf'=>'invalid'], 403, 'formulierbeveiliging');
@@ -190,6 +208,11 @@ $binding=$db->prepare('SELECT cost_json,cost_sha256 FROM office_quotation_budget
 $binding->execute([$quotation,1]);
 $bound=$binding->fetch(PDO::FETCH_ASSOC);
 $parts=json_decode($bound['cost_json'],true,512,JSON_THROW_ON_ERROR)['lines'];
+$execution=json_decode($bound['cost_json'],true,512,JSON_THROW_ON_ERROR)['execution_snapshot'];
+check(count($execution['rows'])===1 && $execution['rows'][0]['physical_quantity']==='1.2345'
+    && $execution['rows'][0]['unit']==='m' && $execution['rows'][0]['labor']['norm']==='0.5000'
+    && $execution['labor_summary']['hours']==='0.6172' && $execution['rows'][0]['price_source']['price_id']==='88',
+    'One unique physical source with exact norm/hours/article price for both cost components');
 check(hash('sha256',$bound['cost_json'])===$bound['cost_sha256'] &&
     array_column($parts,'cost_type')===['labor','material'] &&
     array_column($parts,'quantity_decimal')===['1.2345','1.2345'] &&
@@ -318,6 +341,17 @@ try {
     } finally {
         $db->exec('ALTER TABLE office_project_contracts CHANGE contract_amount_unavailable contract_amount DECIMAL(15,2) NOT NULL');
     }
+    // Corruption after the trusted source verifier, inside the actual native writer,
+    // must roll back project, acceptance, baseline and original quote bytes together.
+    $db->exec("CREATE TRIGGER execution_source_rollback AFTER INSERT ON office_calc_work_budget_baselines FOR EACH ROW
+        UPDATE office_quotation_budget_bindings SET cost_sha256=REPEAT('a',64) WHERE quotation_id=$quotation AND quotation_version=2");
+    try {
+        reject(fn()=>$acceptance->accept(7,$deal,$quotation,2,50),'uitvoeringsbronhash');
+        foreach (['office_projects','office_project_memberships','office_commercial_acceptances','office_calc_crm_acceptance_transfers','office_calc_work_budget_baselines','office_calc_work_budget_lines'] as $table)
+            check((int)$db->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Execution verification rollback: '.$table);
+        $binding->execute([$quotation,2]);
+        check($binding->fetch(PDO::FETCH_ASSOC)===$bound,'Execution rollback retains exact original cost/execution bytes');
+    } finally { $db->exec('DROP TRIGGER execution_source_rollback'); }
     $http(7, ['action'=>'accept_issued_quotation','quotation_id'=>$quotation,'quotation_version'=>2,'evidence_document_id'=>50], 303, 'projecten/detail');
     $projectId = (int)$db->query('SELECT id FROM office_projects')->fetchColumn();
     $contract=$db->query('SELECT office_project_id,contract_amount,currency,status FROM office_project_contracts')->fetch(PDO::FETCH_ASSOC);
@@ -359,6 +393,13 @@ try {
         && array_column($stored,'unit_cost_decimal')===['4.3212','2.3876']
         && array_column($stored,'budget_decimal')===['5.3345','2.9474'] && !empty($stored[0]['locked_at']),'Locked original costs');
     check((int)$db->query('SELECT evidence_document_id FROM office_commercial_acceptances')->fetchColumn()===50,'Exact acceptance document');
+    foreach (['LockedBaselineLines','WorkingBudgetKpiProjection','ProjectBudgetReadModel','ProjectBudgetPanel'] as $class) require_once $office.'/src/WorkingBudget/'.$class.'.php';
+    $budgetView=(new \Brebo\Office\WorkingBudget\ProjectBudgetReadModel($db))->forAuthorizedProject($projectId);
+    check($budgetView['execution_snapshot']===$execution && count($budgetView['execution_snapshot']['rows'])===1
+        && count($budgetView['cost_lines'])===2,'Exact immutable execution survives native acceptance transaction without component double count');
+    $budgetHtml=\Brebo\Office\WorkingBudget\ProjectBudgetPanel::render($budgetView);
+    check(str_contains($budgetHtml,'1,2345')&&str_contains($budgetHtml,'0,6172')&&str_contains($budgetHtml,'CI-ARTICLE'),
+        'Actual project budget panel renders preserved physical quantity, hours and price identity');
     check($db->query('SELECT IF(COUNT(*)=1,MAX(status),NULL) FROM office_projects')->fetchColumn()==='preparation'
         && (int)$db->query('SELECT project_id FROM office_calc_crm_drafts WHERE id=12')->fetchColumn()===$projectId
         && $db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)===$original,'Single project and original calculation intact');

@@ -46,9 +46,11 @@ final class ProjectBudgetPanel
             $html .= '<div class="office-work-budget__kpi"><strong>'.self::e($label).'</strong><span>'.self::e($value).'</span></div>';
         }
         $html .= '</div><h3>Bronstatus</h3><dl>';
+        $sourceLabels=['baseline'=>'Werkbegroting','execution'=>'Hoeveelheden en uren','procurement'=>'Inkoop','finance'=>'Financiën','labor'=>'Urenregistratie','labor_costs'=>'Arbeidskosten','remaining_work'=>'Resterend werk'];
+        $stateLabels=['locked'=>'Vastgesteld','missing'=>'Nog niet vastgelegd','not_connected'=>'Nog niet gekoppeld','provided'=>'Gekoppeld','not_reconciled'=>'Nog niet afgestemd','incomplete'=>'Onvolledig','reconciled'=>'Gecontroleerd en afgestemd','not_available'=>'Nog niet beschikbaar','posted_partial'=>'Geboekte kosten; brondekking nog onvolledig','unavailable'=>'Niet beschikbaar','provisional'=>'Voorlopige registratie','exceptions_present'=>'Registratie met afwijkingen'];
         foreach ($status as $source=>$state) {
             if (!is_scalar($source) || !is_scalar($state)) throw new InvalidArgumentException('Invalid source state.');
-            $html .= '<dt>'.self::e((string)$source).'</dt><dd>'.self::e((string)$state).'</dd>';
+            $html .= '<dt>'.self::e($sourceLabels[(string)$source]??(string)$source).'</dt><dd>'.self::e($stateLabels[(string)$state]??(string)$state).'</dd>';
         }
         $html .= '</dl>';
         if (($status['finance'] ?? null) !== 'reconciled') $html .= '<p>FinanceCenter: facturen en inkoopopdrachten zijn nog niet gereconcilieerd. '
@@ -150,6 +152,8 @@ final class ProjectBudgetPanel
                 .'</td></tr></tbody></table></div>';
 
         }
+        require_once __DIR__.'/ProjectBudgetExecutionPanel.php';
+        $html .= ProjectBudgetExecutionPanel::render($view['execution_snapshot']??null);
         $html .= '<p>Prognoses en afwijkingen worden pas getoond wanneer alle benodigde bronnen zijn gecontroleerd.</p></section>';
         return $html;
     }
