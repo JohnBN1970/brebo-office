@@ -8,7 +8,7 @@
 .office-dash-tabs a{display:flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid transparent;border-radius:8px;color:var(--office-ink,#17283a);text-decoration:none;font-weight:600}
 .office-dash-tabs a:hover{background:var(--office-surface,#fff)}
 .office-dash-tabs a[aria-current=page]{background:#305ca7;color:#fff}
-.office-ui .office-dash-tabs a[aria-current=page]{color:#fff}
+.office-ui .office-dashboard-page .office-dash-tabs a[aria-current=page]{color:#fff}
 .office-dashboard-page :is(a,button,input,select):focus-visible{outline:3px solid #6f9fdc;outline-offset:3px}
 .office-dash-section-heading{font-size:18px;margin:28px 0 12px;line-height:1.3}
 .office-dash-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:stretch}
