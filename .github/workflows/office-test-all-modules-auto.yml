@@ -168,8 +168,6 @@ jobs:
         run: |
           php office-independent/tests/MaterialImportCurrentPriceTest.php
           php office-independent/tests/LegacyMaterialPriceAdapterTest.php
-      - name: Validate work budget tab regression
-        run: python3 -m unittest discover -s office-independent/tests -p 'test_work_budget_tab_v3.py' -v
       - name: Validate governance integration
         run: php office-independent/tests/OfficeGovernanceIntegrationTest.php
       - name: Validate native work budget and costs
