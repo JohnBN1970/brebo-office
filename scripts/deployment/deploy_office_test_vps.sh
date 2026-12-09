@@ -14,7 +14,19 @@ test "$(id -un)" = brebo-deploy
 test -d "$REPO/.git"
 git -C "$REPO" fetch --no-tags origin develop
 git -C "$REPO" cat-file -e "$SHA^{commit}"
-test "$(git -C "$REPO" rev-parse origin/develop)" = "$SHA"
+# BEGIN VPS_REF_GUARD
+# Preserve the immutable release SHA, but do not fail an older queued run when
+# develop advanced. The newer develop push owns the next VPS deployment.
+CURRENT_DEVELOP="$(git -C "$REPO" rev-parse origin/develop)"
+if [[ "$CURRENT_DEVELOP" != "$SHA" ]]; then
+  if git -C "$REPO" merge-base --is-ancestor "$SHA" "$CURRENT_DEVELOP"; then
+    echo "VPS_RELEASE_SUPERSEDED=$SHA CURRENT_DEVELOP=$CURRENT_DEVELOP"
+    exit 0
+  fi
+  echo "VPS_RELEASE_REF_DIVERGED" >&2
+  exit 1
+fi
+# END VPS_REF_GUARD
 if [ ! -d "$RELEASE" ]; then
   STAGING="$(mktemp -d "$BASE/releases/.staging-XXXXXXXX")"
   trap 'rm -rf -- "$STAGING"' EXIT
