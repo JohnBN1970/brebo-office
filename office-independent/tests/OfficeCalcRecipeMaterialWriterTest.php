@@ -35,8 +35,29 @@ namespace {
         || ($args[18] ?? null)!==88 || ($args[19] ?? null)!==3 || ($args[20] ?? null)!==7) {
         throw new \RuntimeException('Canonical save arguments mismatch');
     }
-    try { $writer->save(12,5,'recipe_band_2','rev-17',$rights,31,77,'2026-12-09','1','st'); throw new \RuntimeException('Unit mismatch accepted'); }
-    catch (\DomainException $expected) {}
-    if (count($lines->saved)!==1) throw new \RuntimeException('Invalid unit was written');
+    // Explicitly fail when the expected exception is NOT thrown. The previous
+    // catch also caught the test's own DomainException, causing false greens.
+    $assertRejected = static function (callable $attempt, string $message): void {
+        $rejected = false;
+        try { $attempt(); } catch (\DomainException $expected) { $rejected = true; }
+        if (!$rejected) throw new \RuntimeException($message);
+    };
+    $assertRejected(
+        static fn() => $writer->save(12,5,'recipe_band_2','rev-17',$rights,31,77,'2026-12-09','1','st'),
+        'Unit mismatch accepted'
+    );
+    $assertRejected(
+        static fn() => $writer->save(12,5,'recipe_band_3','rev-17',$rights,31,77,'2026-12-09','0','m'),
+        'Zero purchase quantity accepted'
+    );
+    $assertRejected(
+        static fn() => $writer->save(12,5,'recipe_band_4',' ',$rights,31,77,'2026-12-09','1','m'),
+        'Empty revision accepted'
+    );
+    $assertRejected(
+        static fn() => $writer->save(12,5,'invalid line id','rev-17',$rights,31,77,'2026-12-09','1','m'),
+        'Invalid line identifier accepted'
+    );
+    if (count($lines->saved)!==1) throw new \RuntimeException('Rejected material line was written');
     echo "Recipe material writer adapter: OK\n";
 }
