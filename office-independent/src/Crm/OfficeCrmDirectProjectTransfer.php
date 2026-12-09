@@ -13,7 +13,7 @@ final class OfficeCrmDirectProjectTransfer
 {
     public function __construct(private readonly PDO $db) {}
 
-    public function transfer(int $opportunityId, callable $createProject): int
+    public function transfer(int $opportunityId, callable $createProject, ?callable $recordAcceptance=null): int
     {
         if ($opportunityId < 1 || $this->db->inTransaction()) {
             throw new DomainException('Invalid direct transfer transaction');
@@ -51,6 +51,35 @@ final class OfficeCrmDirectProjectTransfer
                 $this->db->commit();
                 return (int)$projectId;
             }
+            $draft=$this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE opportunity_id=? LIMIT 1'.$lock);
+            $draft->execute([$opportunityId]);
+            $offer=$this->db->prepare("SELECT id FROM office_quotations WHERE opportunity_id=? AND status IN ('sent','accepted') LIMIT 1".$lock);
+            $offer->execute([$opportunityId]);
+            if ($draft->fetchColumn()!==false || $offer->fetchColumn()!==false) {
+                throw new DomainException('Gebruik de overdracht van de geaccepteerde offerte.');
+            }
+            if ($recordAcceptance!==null) {
+                $recordAcceptance($opportunity);
+            }
+            $acceptance=$this->db->prepare(
+                "SELECT a.evidence_document_id,o.sha256
+                 FROM office_commercial_acceptances a
+                 JOIN office_documents d ON d.id=a.evidence_document_id AND d.lifecycle_status='active'
+                 JOIN office_document_originals o ON o.id=d.original_id AND o.byte_size>0
+                 WHERE a.opportunity_id=? AND a.acceptance_kind='direct_order' AND a.quotation_id IS NULL
+                   AND a.accepted_by_operator_id>0 AND a.accepted_at IS NOT NULL
+                   AND a.contract_amount_ex_vat_cents>=0
+                   AND EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=d.id
+                     AND c.context_type='organization' AND c.context_id=? AND c.relation_role IN ('contractual','correspondence'))
+                   AND NOT EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=d.id
+                     AND (c.context_type<>'organization' OR c.context_id<>?))".$lock
+            );
+            $relation=(string)$opportunity['relation_id'];
+            $acceptance->execute([$opportunityId,$relation,$relation]);
+            $proof=$acceptance->fetch(PDO::FETCH_ASSOC);
+            if (!$proof || !preg_match('/^[a-f0-9]{64}$/D',(string)$proof['sha256'])) {
+                throw new DomainException('Geregistreerd opdrachtbewijs ontbreekt.');
+            }
             // Adapter must persist a native Office project using this same PDO transaction.
             $projectId=$createProject($this->db,$opportunity);
             if (!is_int($projectId) || $projectId<1 || !$this->db->inTransaction()) {
@@ -78,6 +107,8 @@ final class OfficeCrmDirectProjectTransfer
             }
             $save=$this->db->prepare('INSERT INTO office_crm_direct_project_transfers (opportunity_id,project_id,relation_id) VALUES (?,?,?)');
             $save->execute([$opportunityId,$projectId,(int)$opportunity['relation_id']]);
+            require_once __DIR__.'/OfficeOrderNumbers.php';
+            OfficeOrderNumbers::reserve($this->db,'direct_project_id',$projectId);
             $this->db->commit();
             return $projectId;
         } catch (\Throwable $e) {

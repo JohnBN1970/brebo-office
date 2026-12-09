@@ -11,7 +11,7 @@ namespace Brebo\Office\Intake;
 final class OfficeCanonicalIntakeAdapter
 {
     /**
-     * @return array{source:string,request:array,relation_id:?int}
+     * @return array{source:string,request:array,relation_id:?int,marketing_attribution:array}
      */
     public static function map(array $envelope): array
     {
@@ -42,6 +42,8 @@ final class OfficeCanonicalIntakeAdapter
             'building_id' => $buildingId,
             'disciplines' => $disciplines,
         ]);
+        require_once dirname(__DIR__) . '/Marketing/OfficeCampaignAttribution.php';
+        $attribution = \Brebo\Office\Marketing\OfficeCampaignAttribution::fromEnvelope($envelope);
         return [
             'source' => $source,
             'request' => [
@@ -53,6 +55,7 @@ final class OfficeCanonicalIntakeAdapter
                 ),
             ],
             'relation_id' => $relationId,
+            'marketing_attribution' => $attribution,
         ];
     }
 
@@ -68,7 +71,8 @@ final class OfficeCanonicalIntakeAdapter
         return $repository->register(
             $mapped['source'],
             $mapped['request'],
-            $mapped['relation_id']
+            $mapped['relation_id'],
+            $mapped['marketing_attribution']
         );
     }
 }

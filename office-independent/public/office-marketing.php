@@ -36,7 +36,7 @@ try {
     if (!$active->fetchColumn()) { http_response_code(403); exit('Geen toegang.'); }
 } catch (Throwable $e) { http_response_code(503); exit('Marketing tijdelijk niet beschikbaar.'); }
 $h = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-$base = \Brebo\Office\Intake\OfficeMount::route('crm');
+$base = \Brebo\Office\Intake\OfficeMount::route('crm/aanvragen');
 ?><!doctype html>
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Marketing | BREBO Office</title>

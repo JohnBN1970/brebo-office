@@ -1,0 +1,81 @@
+name: Deal regression
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [feature/office-autosave-history-revision]
+permissions:
+  contents: read
+jobs:
+  deal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP syntax and policies
+        run: |
+          php -l office-independent/public/office-crm-opportunity-transition.php
+          php -l office-independent/src/Crm/OfficeCrmOpportunityRepository.php
+          php office-independent/tests/OfficeDealEvaluationPolicyTest.php
+          php office-independent/tests/OfficeFormalRevisionPolicyTest.php
+      - name: Multi-calculation acceptance regression
+        run: |
+          php -l office-independent/public/office-calc-crm-start.php
+          php -l office-independent/src/Calculation/OfficeCalcCrmTransferService.php
+          php office-independent/tests/OfficeAcceptedQuotationCalculationGuardTest.php
+          php -l office-independent/src/Crm/OfficeOrderNumbers.php
+          php -l scripts/deployment/office_test_migrate.php
+          php office-independent/tests/OfficeOrderNumbersSharedSeriesTest.php
+          php -l office-independent/src/Quotation/OfficeIssuedQuotationReader.php
+          php office-independent/tests/OfficeIssuedQuotationReaderTest.php
+          php -l office-independent/src/Quotation/OfficeDealQuotationAcceptanceContext.php
+          php -l office-independent/tests/OfficeIssuedQuotationAcceptanceContextTest.php
+          php office-independent/tests/OfficeIssuedQuotationAcceptanceContextTest.php
+          php -l office-independent/tests/OfficeTestIssuedQuotationMigrationRunnerContractTest.php
+          php office-independent/tests/OfficeTestIssuedQuotationMigrationRunnerContractTest.php
+          php -l office-independent/src/Quotation/OfficeIssuedQuotationOutputSource.php
+          php office-independent/tests/OfficeIssuedQuotationOutputSourceTest.php
+          php -l office-independent/tests/OfficeIssuedQuotationPdfDispatchGuardTest.php
+          php office-independent/tests/OfficeIssuedQuotationPdfDispatchGuardTest.php
+          php -l office-independent/src/Quotation/OfficeIssuedQuotationDocumentRegister.php
+          php office-independent/tests/OfficeIssuedQuotationDocumentRegisterTest.php
+          php -l office-independent/src/Quotation/OfficeIssuedQuotationDeliveryRegister.php
+          php office-independent/tests/OfficeIssuedQuotationDeliveryRegisterTest.php
+          php -l office-independent/src/Quotation/OfficeIssuedQuotationMailReceiptBridge.php
+          php office-independent/tests/OfficeIssuedQuotationMailReceiptBridgeTest.php
+          php -l office-independent/src/Quotation/OfficeIssuedQuotationStoredAttachmentVerifier.php
+          php office-independent/tests/OfficeIssuedQuotationStoredAttachmentVerifierTest.php
+          php -l packages/brebo-mail-gateway/src/Infrastructure/PostfixSendmailTransport.php
+          php -l packages/brebo-mail-gateway/src/Infrastructure/QuotationPdfMimeMessage.php
+          php packages/brebo-mail-gateway/tests/quotation_pdf_mime_smoke.php
+          php -l office-independent/src/Mail/OfficeMailQuotationAttachmentEvidence.php
+          php -l office-independent/src/Mail/OfficeMailOutboundDispatchService.php
+          php -l office-independent/src/Mail/OfficeMailPostfixTransportAdapter.php
+          php office-independent/tests/OfficeMailQuotationPdfAdapterTest.php
+      - name: Browser script syntax
+        run: |
+          node --check office-independent/public/office-deal-ajax.js
+          node --check office-independent/public/office-crm-shared-board.js
+  quotation-chain:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: mariadb:10.11
+        env:
+          MARIADB_RANDOM_ROOT_PASSWORD: '1'
+          MARIADB_DATABASE: quotation_chain_ci
+          MARIADB_USER: quotation_chain_ci
+          MARIADB_PASSWORD: disposable-ci-fixture
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, bcmath, mbstring
+          coverage: none
+      - name: Run Deal HTTP and issued quotation chain with captured mail
+        env:
+          OFFICE_QUOTATION_CI_DB_PASSWORD: disposable-ci-fixture
+        run: php office-independent/tests/OfficeIssuedQuotationChainMariaDbTest.php

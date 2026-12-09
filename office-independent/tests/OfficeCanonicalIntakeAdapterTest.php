@@ -26,12 +26,27 @@ if ($mapped['source'] !== 'website'
     || $mapped['relation_id'] !== 7) {
     throw new RuntimeException('trusted_handoff_mapping_failed');
 }
+$attributed = OfficeCanonicalIntakeAdapter::map([
+    'source' => 'website',
+    'request_id' => 'campaign-1',
+    'disciplines' => ['bouw'],
+    'campaign_id' => 12,
+    'campaign_source_code' => 'winter_2026',
+    'first_touch_channel' => 'email',
+]);
+if ($attributed['marketing_attribution'] !== [
+    'campaign_id' => 12,
+    'campaign_source_code' => 'winter_2026',
+    'first_touch_channel' => 'email',
+]) {
+    throw new RuntimeException('campaign_attribution_mapping_failed');
+}
 $unresolved = OfficeCanonicalIntakeAdapter::map([
     'source' => 'email',
     'request_id' => 'mail-2026-1',
     'disciplines' => ['advies'],
 ]);
-if ($unresolved['request']['building_id'] !== null || $unresolved['relation_id'] !== null) {
+if ($unresolved['request']['building_id'] !== null || $unresolved['relation_id'] !== null || $unresolved['marketing_attribution']['campaign_id'] !== null) {
     throw new RuntimeException('unverified_identity_was_inferred');
 }
 foreach ([
@@ -40,6 +55,7 @@ foreach ([
     ['source' => 'website', 'request_id' => 'good-1', 'disciplines' => ['bouw'], 'building_id' => 42],
     ['source' => 'website', 'request_id' => 'good-1', 'disciplines' => ['bouw'], 'relation_id' => '7'],
     ['source' => 'web site', 'request_id' => 'good-1', 'disciplines' => ['bouw']],
+    ['source' => 'website', 'request_id' => 'good-1', 'disciplines' => ['bouw'], 'campaign_id' => -1],
 ] as $bad) {
     try {
         OfficeCanonicalIntakeAdapter::map($bad);
