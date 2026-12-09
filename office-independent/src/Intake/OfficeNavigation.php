@@ -226,10 +226,10 @@ final class OfficeNavigation {
     $count=0;$html=preg_replace_callback('~<nav\b[^>]*\baria-label="Hoofdnavigatie"[^>]*>.*?</nav>~si',static fn()=>$nav,$html,1,$count)??$html;
     if($count===0)$html=self::wrapStandalonePage($html,$nav);
     // Keep page-owned Module tabs. Removing them hides Projecten/Inzet navigation.
-    $css='<link rel="stylesheet" href="/office-test/assets/office-navigation.css" data-office-nav-style="external">';
+    $css='<style data-office-nav-style="central">'.file_get_contents(__DIR__.'/../../resources/office-navigation.css').'</style>';
 
     require_once __DIR__.'/OfficeTheme.php';
-    $css.='<link rel="stylesheet" href="/office-test/assets/office-theme.css" data-office-theme="brebo-2026">'.'<script>'.OfficeTheme::script().'</script>';
+    $css.=OfficeTheme::styles().'<script>'.OfficeTheme::script().'</script>';
     $html=preg_replace_callback('~<body\\b([^>]*)>~i',static function($m):string {
       $attrs=$m[1];
       if (preg_match('/\\bclass="([^"]*)"/i',$attrs)) $attrs=preg_replace('/\\bclass="([^"]*)"/i','class="$1 office-ui"',$attrs,1);
