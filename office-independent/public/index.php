@@ -33,8 +33,8 @@ if (getenv('OFFICE_TEST_CRM_ENABLED')==='enabled'
 $private = $release; // Existing isolated module handlers use this root.
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 // Serve only the explicitly registered static Office-test navigation asset.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && $path === '/office-test/assets/office-navigation.css') {
-  $file = $private . '/resources/office-navigation.css';
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && in_array($path, ['/office-test/assets/office-navigation.css', '/office-test/assets/office-theme.css'], true)) {
+  $file = $private . '/resources/' . basename($path);
   if (!is_file($file)) { http_response_code(404); exit; }
   header('Content-Type: text/css; charset=utf-8');
   readfile($file);
