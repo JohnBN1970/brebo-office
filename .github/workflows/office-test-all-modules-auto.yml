@@ -54,13 +54,15 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: integration-api/package-lock.json
-      - name: Verify bounded Marketing AI proposals without provider calls
+      - name: Verify Calc and Marketing AI proposal and Integration API contracts
         working-directory: integration-api
         run: |
           set -euo pipefail
           npm ci
           npm run typecheck
+          npm run test
           npx vitest run --config vitest.marketing.config.ts
+          npm run deploy:dry-run
       - name: Verify Hostinger deployment shell syntax
         run: bash -n scripts/deployment/deploy_office_test.sh
       - name: Verify VPS deployment shell syntax
@@ -171,6 +173,28 @@ jobs:
           php office-independent/tests/OfficeHousingCalculationScopeWriterTest.php
       - name: Exercise Calc workbench controls in Chromium
         run: python3 scripts/ci/test_calc_workbench_browser.py
+      - name: Verify registered Calc migrations and VPS read-only schema plans
+        env:
+          OFFICE_CALC_SCHEMA_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=calc_workbench_ci;charset=utf8mb4
+          OFFICE_CALC_SCHEMA_TEST_USER: root
+          OFFICE_CALC_SCHEMA_TEST_PASSWORD: report_ci_root
+          OFFICE_CALC_AI_SCHEMA_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=calc_workbench_ci;charset=utf8mb4
+          OFFICE_CALC_AI_SCHEMA_TEST_USER: root
+          OFFICE_CALC_AI_SCHEMA_TEST_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_CALC_SCHEMA_TEST_USER"), getenv("OFFICE_CALC_SCHEMA_TEST_PASSWORD")); $db->exec("CREATE DATABASE calc_workbench_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeCalcWorkbenchSchemaPlanTest.php
+          php office-independent/tests/OfficeCalcAiProposalsMigrationTest.php
+      - name: Reject stale project knowledge under MariaDB repeatable read
+        env:
+          OFFICE_AI_KNOWLEDGE_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=calc_ai_knowledge_ci;charset=utf8mb4
+          OFFICE_AI_KNOWLEDGE_CI_USER: root
+          OFFICE_AI_KNOWLEDGE_CI_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_AI_KNOWLEDGE_CI_USER"), getenv("OFFICE_AI_KNOWLEDGE_CI_PASSWORD")); $db->exec("CREATE DATABASE calc_ai_knowledge_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeCalcAiKnowledgeConcurrencyMariaDbTest.php
       - name: Exercise Calc login, exact costs, collaboration and locked revisions over HTTP
         env:
           OFFICE_CALC_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=calc_workbench_ci;charset=utf8mb4
@@ -201,6 +225,11 @@ jobs:
           php office-independent/tests/OfficeCalcDeZalmenQuantityRegressionTest.php
           php office-independent/tests/OfficeCalcQuantityControlPanelTest.php
           php office-independent/tests/OfficeCalcApprovedReferenceReaderTest.php
+          php office-independent/tests/OfficeCalcDwellingApplicationTest.php
+          php office-independent/tests/OfficeCalcDwellingApplicationIntegrationTest.php
+          php office-independent/tests/OfficeCalcDwellingPanelTest.php
+          php office-independent/tests/OfficeBuildingDocumentTakeoffTest.php
+          php office-independent/tests/OfficeCalcAiAssistantTest.php
           php web/modules/custom/brebo_calculation/tests/linked_recipe_16_frames.php
           php web/modules/custom/brebo_calculation/tests/recipe_tail_cost_preview.php
           php web/modules/custom/brebo_calculation/tests/recipe_workbench_preview.php
@@ -285,9 +314,6 @@ jobs:
           for test in OfficeFinanceBankViewTest OfficeFinanceCenterTest OfficeFinanceCostReadinessTest OfficeFinanceDashboardTest OfficeFinanceOverviewTest OfficeFinanceSalesOverviewTest OfficeSalesBillingTest OfficeSalesPdfTest OfficeSalesServiceTest OfficeNavigationV2Test OfficeFinanceNavigationAccessTest OfficeProjectContractServiceTest OfficeProjectFinanceControlsTest; do
             php "office-independent/tests/$test.php"
           done
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - name: Verify Finance editor and debtor interactions
         run: |
           set -euo pipefail

@@ -122,6 +122,8 @@ final class OfficeCalcQuantityControl
         $issues = [];
         $conflicts = [];
         $instances = [];
+        $basisKinds = [];
+        $dwellingQuantities = [];
         foreach ($recipeGroups as $group) {
             $instance = (string)($group['instance_id'] ?? '');
             if ($instance === '' || isset($instances[$instance])) throw new DomainException('Dubbel of ongeldig recept in hoeveelhedencontrole.');
@@ -142,8 +144,26 @@ final class OfficeCalcQuantityControl
                 continue;
             }
             $quantity = self::quantity($group['quantity'] ?? null);
-            if (isset($measurements[$id]) && $measurements[$id]['quantity'] !== $quantity)
+            $application = $group['dwelling_application'] ?? ($group['input']['dwelling_application'] ?? null);
+            $kind = is_array($application) ? 'dwellings' : 'scope_total';
+            if (isset($basisKinds[$id]) && $basisKinds[$id] !== $kind)
+                $conflicts[$key] = 'Concrete woningselecties en losse scope-totalen kunnen niet zonder expliciete aansluiting bij elkaar worden opgeteld.';
+            $basisKinds[$id] = $kind;
+            if ($kind === 'dwellings') {
+                $base = self::quantity($application['quantity_per_dwelling'] ?? null);
+                foreach (($application['objects'] ?? []) as $dwelling) {
+                    $dwellingId = $dwelling['dwelling_id'] ?? null;
+                    if (!is_int($dwellingId) || $dwellingId < 1) throw new DomainException('Ongeldige native woningbron in hoeveelhedencontrole.');
+                    $value = self::quantity($dwelling['quantity'] ?? $base);
+                    if (isset($dwellingQuantities[$id][$dwellingId]) && $dwellingQuantities[$id][$dwellingId] !== $value)
+                        $conflicts[$key] = 'Recepten gebruiken verschillende fysieke hoeveelheden voor dezelfde concrete woning en hetzelfde bouwdeel.';
+                    $dwellingQuantities[$id][$dwellingId] = $value;
+                }
+                $quantity = '0.0000';
+                foreach (($dwellingQuantities[$id] ?? []) as $value) $quantity = bcadd($quantity, $value, 4);
+            } elseif (isset($measurements[$id]) && $measurements[$id]['quantity'] !== $quantity) {
                 $conflicts[$key] = 'Meerdere recepten gebruiken verschillende hoeveelheden voor hetzelfde bouwdeel.';
+            }
             $row['quantity'] = $quantity;
             $row['source_ref'] = 'recipe-source:'.$id;
             $measurements[$id] = $row;

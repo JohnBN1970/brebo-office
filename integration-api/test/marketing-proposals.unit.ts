@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hmacSha256Hex, sha256Hex } from "../src/crypto";
 import { marketingProposals, type MarketingProposalEnv } from "../src/marketing-proposals";
 import { createAgentProvider, ProviderTimeoutError } from "../src/openai";
+import { agentProposalSchema } from "../src/agent-calculation-proposals";
 
 const provider = vi.hoisted(() => ({ propose: vi.fn() }));
 vi.mock("../src/openai", async (original) => ({
@@ -50,7 +51,8 @@ async function signed(input: unknown, options: { id?: string; timestamp?: number
 beforeEach(() => {
   vi.clearAllMocks();
   provider.propose.mockReset();
-  provider.propose.mockResolvedValue({ text: "Fictief voorstel voor menselijke beoordeling.", suggestedTools: [] });
+  provider.propose.mockResolvedValue({ text: "Fictief voorstel voor menselijke beoordeling.", suggestedTools: [],
+    calculationProposals: [], recipeProposals: [] });
   vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No network allowed in Marketing unit fixtures"));
 });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -194,10 +196,29 @@ describe("Marketing proposal boundary", () => {
     { text: "bad\u0000text", suggestedTools: [] }, { text: "€".repeat(6667), suggestedTools: [] },
     { text: "Draft", suggestedTools: ["publish"] }, { text: "Draft", suggestedTools: null },
   ])("rejects unusable provider proposals without returning their contents", async (result) => {
-    provider.propose.mockResolvedValue(result);
+    provider.propose.mockResolvedValue({ calculationProposals: [], recipeProposals: [], ...result });
     const response = await marketingProposals(await signed(payload()), fixture().env);
     expect(response.status).toBe(502);
     expect(await response.json()).toMatchObject({ error: { code: "invalid_proposal" } });
+  });
+
+  it("rejects calculation and recipe output even when valid under the shared provider contract", async () => {
+    const calculation = { line_id: "fictional_line", field: "quantity", proposed_value: "1",
+      reason: "Fictieve calculatiewaarde", source_refs: [] };
+    const recipe = { name: "Fictief recept", reason: "Fictieve onderbouwing", source_refs: [], lines: [{
+      key: "labor", description: "Fictief werk", cost_type: "labor", unit: "uur", basis: "item",
+      parent_line_key: null, factor: "1", unit_cost: null, norm_source: null,
+    }] };
+    for (const extra of [{ calculationProposals: [calculation], recipeProposals: [] },
+      { calculationProposals: [], recipeProposals: [recipe] }]) {
+      const validSharedProposal = agentProposalSchema.parse({ text: "Fictief voorstel met ongewenste Calc-uitvoer.", suggestedTools: [], ...extra });
+      provider.propose.mockResolvedValueOnce(validSharedProposal);
+      const response = await marketingProposals(await signed(payload()), fixture().env);
+      expect(response.status).toBe(502);
+      const result = await response.json();
+      expect(result).toMatchObject({ error: { code: "invalid_proposal" } });
+      expect(result).not.toHaveProperty("proposal");
+    }
   });
 
   it("maps provider timeouts and failures without echoing selected context or errors", async () => {
@@ -219,10 +240,12 @@ describe("Marketing proposal boundary", () => {
       expect(body.store).toBe(false);
       expect(body.tools).toBeUndefined();
       expect(JSON.parse(body.input[1].content[0].text)).toEqual({ task: "Fictief Marketingconcept", tools: [] });
-      return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify({ text: "Fictief voorstel.", suggestedTools: [] }) }] }] });
+      return Response.json({ output: [{ content: [{ type: "output_text", text: JSON.stringify({
+        text: "Fictief voorstel.", suggestedTools: [], calculationProposals: [], recipeProposals: [],
+      }) }] }] });
     });
     const result = await real.createAgentProvider(fixture().env).propose({ task: "Fictief Marketingconcept", tools: [] });
-    expect(result).toEqual({ text: "Fictief voorstel.", suggestedTools: [] });
+    expect(result).toEqual({ text: "Fictief voorstel.", suggestedTools: [], calculationProposals: [], recipeProposals: [] });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

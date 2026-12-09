@@ -11,6 +11,21 @@ final class OfficeAiProposalClient {
     return $this->send($payload);
   }
 
+  /** Knowledge is selected through its existing project policy, never inherited from draft access. */
+  public function proposeCalculation(string $actor,string $draft,string $task,array $selection=[]): array {
+    if (getenv('OFFICE_BASE_PATH')!=='/office-test' || getenv('OFFICE_TEST_AI_CALCULATION_ENABLED')!=='enabled'
+        || !preg_match('/^[1-9][0-9]{0,18}$/D',$actor) || !preg_match('/^[1-9][0-9]{0,18}$/D',$draft)
+        || trim($task)==='' || strlen($task)>12000) throw new \RuntimeException('AI calculation request denied.');
+    $payload=['actorId'=>$actor,'calculationDraftId'=>$draft,'task'=>$task,'knowledge'=>[]];
+    if ($selection!==[]) {
+      $project=(string)($selection['project_id']??'');
+      if (!preg_match('/^[1-9][0-9]{0,18}$/D',$project) || !is_array($selection['ids']??null)) throw new \RuntimeException('knowledge_invalid_input');
+      $payload['knowledgeProjectId']=$project;
+      $payload['knowledge']=$this->knowledge->select($actor,$project,(string)($selection['domain']??''),$selection['ids']);
+    }
+    return $this->send($payload);
+  }
+
   private function send(array $payload): array {
     if (!function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
     if (getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled' || (isset($payload['projectId']) && (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled'))) throw new \RuntimeException('AI disabled.');

@@ -108,6 +108,8 @@ try {
     $repo=new \Brebo\Office\Calculation\OfficeCalcCrmDraftLineRepository($db);
     $lines=$repo->list($draft,$actor,$rights);
     $writeAuthorized=true;
+    require __DIR__.'/office-calc-document-bootstrap.php';
+    require __DIR__.'/office-calc-ai-bootstrap.php';
     $csrf=$_COOKIE['office_project_csrf']??null;
     if (!is_string($csrf)||!preg_match('/^[a-f0-9]{64}$/D',$csrf)) {
         if ($method==='POST') $deny(403,'CSRF_COOKIE');
@@ -118,7 +120,9 @@ try {
         $submitted=$_POST['csrf']??null;
         if (!is_string($submitted)||!hash_equals($csrf,$submitted)) $deny(403,'CSRF_MISMATCH');
         $action=(string)($_POST['action']??'save_line');
-        if($action!=='quantity_control'){
+        require __DIR__.'/office-calc-document-actions.php';
+        require __DIR__.'/office-calc-ai-actions.php';
+        if(!in_array($action,['quantity_control','review_recipe_dwellings','review_recipe_geometry'],true)){
         if($action==='move_calc_block'){
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcBlockOrderService.php';
             $headingId=$_POST['heading_id']??'';$blockKey=$_POST['block_key']??'';$beforeKey=$_POST['before_block_key']??'';
@@ -661,6 +665,8 @@ if($laborRateCatalog!==null){
 echo '</div><div id="panel-data" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-data"><div id="calc-data" class="sheet-label">Data · Calculatieregels</div>';
 require __DIR__.'/office-calc-crm-heading-panel.php';
 require __DIR__.'/office-calc-block-order-panel.php';
+require __DIR__.'/office-calc-document-panel.php';
+require __DIR__.'/office-calc-ai-panel.php';
 require __DIR__.'/office-calc-crm-recipe-panel.php';
 require __DIR__.'/office-calc-quantity-control-panel.php';
 echo '<div class="gridlayout"><section class="panel"><div class="grid-toolbar"><strong>Calculatieregels</strong> <button type="button" id="calc-lines-expand" class="calc-grid-action">Alle details tonen</button> <button type="button" id="calc-lines-collapse" class="calc-grid-action">Alle details verbergen</button> <span class="calc-grid-hint">Omschrijving en totaal blijven zichtbaar; per regel uitklappen.</span></div><div class="table-scroll"><table><thead><tr><th>Nr.</th><th>Omschrijving</th><th>Kostensoort</th><th class="numeric">Hoeveelheid</th><th>Eenheid</th><th class="numeric">Verliesfactor %</th><th class="numeric">Norm</th><th class="numeric">Uren</th><th title="Discipline">Disc.</th><th class="numeric">Tarief</th><th class="numeric">Loon</th><th class="numeric">Materiaal</th><th class="numeric">Materieel</th><th class="numeric">Overig</th><th class="numeric">Ond.aann.</th><th class="numeric">Kosten/eh</th><th class="numeric">Subtotaal</th><th>Prijsbron</th><th>Btw</th><th>Controle</th><th>Actie</th></tr></thead><tbody>';

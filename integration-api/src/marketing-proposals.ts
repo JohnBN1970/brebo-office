@@ -89,7 +89,11 @@ export async function marketingProposals(request: Request, env: MarketingProposa
     if (!proposed || typeof proposed.text !== "string" || !proposed.text.isWellFormed() || proposed.text.trim() === ""
         || encoder.encode(proposed.text).byteLength > MAX_PROPOSAL_BYTES
         || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(proposed.text)
-        || !Array.isArray(proposed.suggestedTools) || proposed.suggestedTools.length !== 0) {
+        || !Array.isArray(proposed.suggestedTools) || proposed.suggestedTools.length !== 0
+        // The shared provider also serves Calc. Marketing must reject that output,
+        // not silently discard calculations/recipes while accepting its accompanying text.
+        || !Array.isArray(proposed.calculationProposals) || proposed.calculationProposals.length !== 0
+        || !Array.isArray(proposed.recipeProposals) || proposed.recipeProposals.length !== 0) {
       return errorResponse(502, "invalid_proposal", "AI provider did not return a usable editorial proposal.", requestId);
     }
     return json({

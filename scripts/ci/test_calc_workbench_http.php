@@ -34,9 +34,11 @@ foreach ([
     'calculation_versions(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,calculation_id BIGINT UNSIGNED,version_no INT,status VARCHAR(24),direct_cost DECIMAL(22,8) DEFAULT 0)',
     'calculation_lines(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,version_id BIGINT UNSIGNED,parent_id BIGINT UNSIGNED NULL,sort_order INT,line_type VARCHAR(32),code VARCHAR(128),description VARCHAR(500),unit VARCHAR(32),quantity DECIMAL(18,4),labour_unit_cost DECIMAL(18,4) DEFAULT 0,material_unit_cost DECIMAL(18,4) DEFAULT 0,equipment_unit_cost DECIMAL(18,4) DEFAULT 0,subcontracting_unit_cost DECIMAL(18,4) DEFAULT 0,other_unit_cost DECIMAL(18,4) DEFAULT 0,calc_labor_norm DECIMAL(18,4) NULL,calc_labor_hours DECIMAL(18,4) NULL,calc_labor_hourly_rate DECIMAL(18,4) NULL,calc_labor_driver VARCHAR(16) NULL,calc_labor_rate_code VARCHAR(32) NULL)',
     'office_calc_deal_revision_reviews(draft_id BIGINT UNSIGNED,deal_revision BIGINT,reviewed_by BIGINT,reviewed_at DATETIME,UNIQUE(draft_id,deal_revision))',
-    'office_buildings(id BIGINT UNSIGNED PRIMARY KEY,building_name VARCHAR(255))',
+    'office_buildings(id BIGINT UNSIGNED PRIMARY KEY,building_name VARCHAR(255),active TINYINT NOT NULL DEFAULT 1)',
     'office_housing_types(id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,code VARCHAR(32),name VARCHAR(128))',
-    'office_building_elements(id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,revision BIGINT,quantity DECIMAL(18,4),unit VARCHAR(32),description VARCHAR(255),classification_code VARCHAR(32),housing_type_id BIGINT UNSIGNED NULL,element_code VARCHAR(32),source_kind VARCHAR(32),source_reference VARCHAR(255))',
+    'office_projects(id BIGINT UNSIGNED PRIMARY KEY)',
+    'office_project_memberships(project_id BIGINT UNSIGNED,operator_id BIGINT UNSIGNED,permission VARCHAR(16),PRIMARY KEY(project_id,operator_id))',
+    'office_project_buildings(project_id BIGINT UNSIGNED,building_id BIGINT UNSIGNED,PRIMARY KEY(project_id,building_id))',
     'office_crm_leads(id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,converted_opportunity_id BIGINT UNSIGNED)',
     'office_crm_deal_buildings(opportunity_id BIGINT UNSIGNED,building_id BIGINT UNSIGNED)',
     'office_calc_line_building_sources(calculation_line_id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,building_element_id BIGINT UNSIGNED,building_element_revision BIGINT UNSIGNED)',
@@ -44,6 +46,16 @@ foreach ([
     'office_quotation_versions(quotation_id BIGINT UNSIGNED,version INT,snapshot_json LONGTEXT,snapshot_sha256 CHAR(64),created_by BIGINT UNSIGNED,PRIMARY KEY(quotation_id,version))',
     'office_quotation_budget_bindings(quotation_id BIGINT UNSIGNED,quotation_version INT,opportunity_id BIGINT UNSIGNED,draft_id BIGINT UNSIGNED,calculation_version INT,cost_json LONGTEXT,cost_sha256 CHAR(64),PRIMARY KEY(quotation_id,quotation_version))',
 ] as $table) $db->exec('CREATE TABLE '.$table.' ENGINE=InnoDB');
+// Reuse the native reviewed tables, including the actual document FKs and JSON audit columns.
+foreach (['deployment/vps/sql/office-building-elements-REVIEW.sql','deployment/vps/sql/office-building-element-grants-REVIEW.sql',
+    'deployment/vps/sql/office-building-register-grants-REVIEW.sql','deployment/vps/sql/office-building-audit-REVIEW.sql',
+    'deployment/hostinger/sql/office-test-building-dwellings-schema-review.sql'] as $schemaFile) {
+    $schema=preg_replace('/^--[^\n]*$/m','',file_get_contents($office.'/'.$schemaFile));
+    foreach (explode(';',$schema) as $statement) if(trim($statement)!=='')$db->exec($statement);
+}
+require_once $office.'/src/Documents/OfficeDocumentRegistry.php';
+require_once $office.'/src/Documents/OfficePrivateFileStorage.php';
+foreach (\Brebo\Office\Documents\OfficeDocumentRegistry::schema() as $statement)$db->exec($statement);
 foreach (['Calculation/OfficeCalcDraftPriceSourceSchema', 'Crm/OfficeOrderNumbers'] as $class) require_once $office.'/src/'.$class.'.php';
 foreach (\Brebo\Office\Calculation\OfficeCalcDraftPriceSourceSchema::columns() as $name=>$definition) {
     $db->exec('ALTER TABLE calculation_lines ADD COLUMN '.$name.' '.$definition);
@@ -72,9 +84,10 @@ $db->exec("INSERT INTO office_crm_opportunities VALUES(11,1,'proposal','open',1,
     INSERT INTO office_calc_crm_drafts(id,opportunity_id,crm_revision,created_by,calculation_id) VALUES(1,11,1,7,101);
     INSERT INTO office_calc_crm_draft_collaborators VALUES(1,8,7);
     INSERT INTO office_order_number_series(calculation_id) VALUES(101);
-    INSERT INTO office_buildings VALUES(4,'FICTIEF gebouw');
+    INSERT INTO office_buildings(id,building_name) VALUES(4,'FICTIEF gebouw');
     INSERT INTO office_crm_deal_buildings VALUES(11,4);
-    INSERT INTO office_building_elements VALUES(19,4,2,16,'st','FICTIEVE kozijnen','31',NULL,'K01','drawing','FICTIEVE kozijnstaat revisie 2')");
+    INSERT INTO office_building_elements(id,building_id,revision,quantity,unit,description,classification_code,housing_type_id,element_code,source_kind,source_reference)
+    VALUES(19,4,2,16,'st','FICTIEVE kozijnen','31',NULL,'K01','drawing','FICTIEVE kozijnstaat revisie 2')");
 
 $listener = stream_socket_server('tcp://127.0.0.1:0');
 calcCheck(is_resource($listener), 'loopback_listener');
@@ -82,6 +95,15 @@ $address = stream_socket_get_name($listener, false);
 fclose($listener);
 $temp = sys_get_temp_dir().'/brebo-calc-http-'.bin2hex(random_bytes(6));
 calcCheck(mkdir($temp,0700), 'private_fixture_directory');
+mkdir($temp.'/documents',0700);mkdir($temp.'/sessions',0700);
+$storage=new \Brebo\Office\Documents\OfficePrivateFileStorage($temp.'/documents');
+$registry=new \Brebo\Office\Documents\OfficeDocumentRegistry($db);
+$documentBytes="Merk;Omschrijving;Aantal;Breedte (mm);Hoogte (mm);Pagina\nDOC-K01;SOURCE_ONLY_FICTITIOUS_16;16;1200;1500;3";
+file_put_contents($temp.'/document.csv',$documentBytes);
+$storedDocument=$storage->put($temp.'/document.csv');
+$documentId=$registry->register($storedDocument,'FICTIEVE gecontroleerde kozijnstaat','FICTIEVE-bron.csv','text/csv','calc_http_fixture');
+file_put_contents($temp.'/hidden.csv',"Merk;Aantal\nHIDDEN_SOURCE_FICTITIOUS;999");
+$hiddenDocumentId=$registry->register($storage->put($temp.'/hidden.csv'),'FICTIEVE afgeschermde documenttitel','FICTIEF-afgeschermd.csv','text/csv','calc_http_fixture');
 $router = $temp.'/router.php';
 file_put_contents($router, '<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH); '
     .'$routes=["/office-test/inloggen"=>"office-login.php","/office-test/calculatie"=>"office-calc-crm-workbench.php","/office-test/calculatie/samenwerken"=>"office-calc-crm-workbench.php"]; '
@@ -100,14 +122,18 @@ $env = array_merge(getenv(), [
     'OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_QUOTATIONS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED'=>'enabled',
-    'OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'disabled',
-    'OFFICE_TEST_BUILDING_DWELLINGS_SCHEMA_VERIFIED'=>'disabled','OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED'=>'disabled',
+    'OFFICE_NATIVE_PROJECTS_ENABLED'=>'enabled','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_CALC_CRM_SCHEMA_VERIFIED'=>'disabled',
+    'OFFICE_TEST_BUILDING_DWELLINGS_SCHEMA_VERIFIED'=>'enabled','OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_BUILDING_ELEMENT_GRANTS_SCHEMA_VERIFIED'=>'enabled','OFFICE_BUILDING_AUDIT_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_DOCUMENT_STORAGE_ROOT'=>$temp.'/documents',
+    'BREBO_DOCUMENT_EXTRACTION_ENDPOINT'=>'','DOCUMENT_EXTRACTION_TOKEN'=>'',
     'OFFICE_MAIL_OUTBOUND_ENABLED'=>'disabled','OFFICE_SALES_SEND_ENABLED'=>'disabled',
     'OFFICE_PAYMENT_ENABLED'=>'disabled','OFFICE_BANK_API_ENABLED'=>'disabled','OFFICE_WEBHOOK_ENABLED'=>'disabled',
 ]);
 $php = [PHP_BINARY];
 if (is_string(php_ini_loaded_file())) array_push($php,'-c',php_ini_loaded_file());
-$process = proc_open(array_merge($php,['-S',$address,$router]),[0=>['file','/dev/null','r'],1=>['file',$temp.'/http.log','w'],2=>['file',$temp.'/http.log','a']],$pipes,null,$env);
+$process = proc_open(array_merge($php,['-d','session.save_path='.$temp.'/sessions','-S',$address,$router]),[0=>['file','/dev/null','r'],1=>['file',$temp.'/http.log','w'],2=>['file',$temp.'/http.log','a']],$pipes,null,$env);
 calcCheck(is_resource($process), 'http_server_started');
 $cookies = [];
 $send = static function(string $role,string $path,?array $form=null,array $extraHeaders=[]) use ($address,&$cookies): array {
@@ -124,6 +150,10 @@ $send = static function(string $role,string $path,?array $form=null,array $extra
 $field = static function(string $html,string $name): string {
     if (!preg_match('/name="'.preg_quote($name,'/').'"\s+value="([^"]*)"/',$html,$m)) throw new RuntimeException('CALC_FORM_FIELD_MISSING='.$name);
     return html_entity_decode($m[1],ENT_QUOTES,'UTF-8');
+};
+$location=static function(string $headers):string{
+    if(!preg_match('~^Location: (/office-test/calculatie[^\r\n]*)~mi',$headers,$match))throw new RuntimeException('CALC_REDIRECT_MISSING');
+    return $match[1];
 };
 $workbench = '/office-test/calculatie?draft_id=1';
 $form = static function(string $role) use ($send,$field,$workbench): array {
@@ -265,7 +295,7 @@ try {
     [$status]=$send('owner',$workbench,$form('owner')+['action'=>'delete_line','line_id'=>'type-control','confirmed'=>'1','reason'=>'FICTIEVE regeltypecontrole afgerond']);
     calcCheck($status===303 && bccomp($direct(),'2282.5',8)===0 && bccomp((string)$db->query('SELECT sales_price FROM calculation_versions')->fetchColumn(),'3163.55',8)===0,'rule_control_cleanup_restores_commercial_total');
     [$status,$quantityPage]=$send('owner',$workbench);
-    calcCheck($status===200 && str_contains($quantityPage,'id="calc-quantity-control"') && str_contains($quantityPage,'Register nog niet beschikbaar'),'quantity_control_renders_unknown_dwelling_count');
+    calcCheck($status===200 && str_contains($quantityPage,'id="calc-quantity-control"') && str_contains($quantityPage,'Register niet toegankelijk'),'quantity_control_keeps_ungranted_dwelling_count_unknown');
     if (!preg_match('/name="quantity_request\[([^\]]+)\]"/',$quantityPage,$quantityInput)) throw new RuntimeException('Quantity request input missing');
     $control=['draft_id'=>'1','csrf'=>$field($quantityPage,'csrf'),'action'=>'quantity_control','quantity_source_hash'=>$field($quantityPage,'quantity_source_hash'),'quantity_request_reference'=>'FICTIEVE aanvraag B','quantity_request'=>[$quantityInput[1]=>'15']];
     $beforeQuantityControl=$db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
@@ -352,6 +382,164 @@ try {
     [$status,$revokedReference]=$send('owner',$referenceUrl);
     calcCheck($status===200 && str_contains($revokedReference,'Deze goedgekeurde referentie is niet beschikbaar binnen je toegangsrechten.') && !str_contains($revokedReference,'FICTIEF historisch normwerk'),'source_access_rechecked_independently_on_http_selection');
     $db->exec('INSERT INTO office_calc_crm_draft_collaborators VALUES(2,7,9)');
+
+    // Existing native documents, private originals and explicit building grants.
+    // Recognition stays in a server-side session until this actor confirms it.
+    $db->exec("INSERT INTO office_projects VALUES(10),(99);
+        INSERT INTO office_project_buildings VALUES(10,4);
+        INSERT INTO office_project_memberships VALUES(10,7,'read');
+        INSERT INTO office_building_register_grants(building_id,operator_id) VALUES(4,7);
+        INSERT INTO office_building_element_grants(operator_id,building_id,opportunity_id) VALUES(7,4,11)");
+    $registry->attachContext($documentId,'building','4');$registry->attachContext($documentId,'project','10');
+    $registry->attachContext($hiddenDocumentId,'building','4');$registry->attachContext($hiddenDocumentId,'project','99');
+    $financialState=static fn():array=>[
+        $db->query('SELECT * FROM calculations ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),
+        $db->query('SELECT * FROM calculation_versions ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),
+        $db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),
+        $db->query('SELECT * FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),
+    ];
+    $documentFinancial=$financialState();
+    $buildingState=static fn():array=>$db->query('SELECT * FROM office_building_elements ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $beforeDocument=$buildingState();
+    [$status,$documentChoices]=$send('owner',$workbench.'&takeoff_building_id=4');
+    calcCheck($status===200&&str_contains($documentChoices,'FICTIEVE gecontroleerde kozijnstaat')
+        &&!str_contains($documentChoices,'FICTIEVE afgeschermde documenttitel'),'document_choices_require_every_context');
+    [$status,$originalBytes]=$send('owner',$workbench.'&takeoff_building_id=4&document_preview_id='.$documentId);
+    calcCheck($status===200&&hash('sha256',$originalBytes)===$storedDocument['sha256'],'authenticated_original_preview_matches_exact_sha');
+    [$status]=$send('editor',$workbench.'&takeoff_building_id=4&document_preview_id='.$documentId);
+    calcCheck($status===403,'document_preview_requires_separate_building_grant');
+    [$status]=$send('owner',$workbench.'&takeoff_building_id=4&document_preview_id='.$hiddenDocumentId);
+    calcCheck($status===403,'document_preview_denies_extra_unauthorized_context');
+    $proposeDocument=static fn():array=>$send('owner',$workbench,$form('owner')+[
+        'action'=>'propose_document_takeoff','takeoff_building_id'=>'4','document_ids'=>[(string)$documentId]]);
+    [$status,,$headers]=$proposeDocument();
+    calcCheck($status===303&&$buildingState()===$beforeDocument&&$financialState()===$documentFinancial
+        &&(int)$db->query('SELECT COUNT(*) FROM office_building_audit_events')->fetchColumn()===0,'document_proposal_has_no_canonical_writes');
+    [$status,$documentReview]=$send('owner',$location($headers));
+    calcCheck($status===200&&str_contains($documentReview,'SOURCE_ONLY_FICTITIOUS_16')
+        &&str_contains($documentReview,'name="document_rows[0][quantity]"')&&isset($cookies['owner']['brebo_calc_document_review']),'document_review_uses_authenticated_server_session');
+    $reviewToken=$field($documentReview,'document_review');
+    $documentRow=['reviewed'=>'1','position'=>'DOC-K01','description'=>'FICTIEF gecontroleerd documentkozijn','quantity'=>'17',
+        'width_m'=>'1.2','height_m'=>'1.5','classification'=>'31','target'=>''];
+    $publishDocument=['draft_id'=>'1','csrf'=>$field($documentReview,'csrf'),'action'=>'publish_document_takeoff','document_review'=>$reviewToken,
+        'takeoff_building_id'=>'4','document_rows'=>[0=>$documentRow],'document_review_reason'=>'FICTIEF aantal op bron gecontroleerd','document_review_complete'=>'1'];
+    [$status]=$send('owner',$workbench,array_replace($publishDocument,['csrf'=>str_repeat('0',64)]));
+    calcCheck($status===403&&$buildingState()===$beforeDocument,'document_confirmation_checks_csrf');
+    $truncatedDocument=$publishDocument;unset($truncatedDocument['document_review_complete']);
+    [$status]=$send('owner',$workbench,$truncatedDocument);
+    calcCheck($status===422&&$buildingState()===$beforeDocument
+        &&(int)$db->query('SELECT COUNT(*) FROM office_building_audit_events')->fetchColumn()===0,'document_truncated_form_cannot_partially_publish');
+    [$status,,$headers]=$send('owner',$workbench,$publishDocument);
+    $documentElement=$db->query("SELECT * FROM office_building_elements WHERE element_code='DOC-K01'")->fetch(PDO::FETCH_ASSOC);
+    $documentEvidence=json_decode((string)$db->query('SELECT after_json FROM office_building_audit_events ORDER BY id DESC LIMIT 1')->fetchColumn(),true,64,JSON_THROW_ON_ERROR);
+    calcCheck($status===303&&$documentElement['quantity']==='17.0000'&&(int)$documentElement['revision']===1
+        &&$documentEvidence['elements'][0]['source']['quantity']==='16.0000'
+        &&$documentEvidence['elements'][0]['source']['source_hash']===$storedDocument['sha256']
+        &&$documentEvidence['elements'][0]['area_m2']==='30.60000000','document_confirmation_stores_reviewed_17_and_immutable_detected_16');
+    [$status,$documentReceipt]=$send('owner',$location($headers));
+    calcCheck($status===200&&str_contains($documentReceipt,'Documentreview verwerkt')
+        &&str_contains($documentReceipt,'recipe_element='.(int)$documentElement['id']),'document_receipt_links_exact_source_to_recipe');
+    [$status,$geometryPage]=$send('owner',$workbench.'&recipe_id=new&recipe_element='.(int)$documentElement['id']);
+    calcCheck($status===200&&$field($geometryPage,'width_m')==='1.2'&&$field($geometryPage,'height_m')==='1.5'
+        &&str_contains($geometryPage,'Maatvoering uit een gecontroleerde documentreview'),'new_recipe_loads_exact_current_reviewed_geometry');
+    [$status]=$send('owner',$workbench,$publishDocument);
+    calcCheck($status===422&&(int)$db->query('SELECT COUNT(*) FROM office_building_audit_events')->fetchColumn()===1,'consumed_document_session_cannot_replay');
+    [$status,,$headers]=$proposeDocument();calcCheck($status===303,'second_document_review_created');
+    [$status,$updatedReview]=$send('owner',$location($headers));
+    $updatedDocument=array_replace($publishDocument,['document_review'=>$field($updatedReview,'document_review'),
+        'document_rows'=>[0=>array_replace($documentRow,['quantity'=>'18','target'=>$documentElement['id'].':1'])]]);
+    [$status]=$send('owner',$workbench,$updatedDocument);
+    $documentElement=$db->query("SELECT * FROM office_building_elements WHERE element_code='DOC-K01'")->fetch(PDO::FETCH_ASSOC);
+    calcCheck($status===303&&$documentElement['quantity']==='18.0000'&&(int)$documentElement['revision']===2
+        &&$financialState()===$documentFinancial,'document_source_revision_changes_without_financial_side_effects');
+    [$status,,$headers]=$proposeDocument();calcCheck($status===303,'pending_document_access_review');
+    $pendingDocumentUrl=$location($headers);
+    [$status,$pendingDocumentReview]=$send('owner',$pendingDocumentUrl);
+    $pendingDocumentToken=$field($pendingDocumentReview,'document_review');
+    $registry->attachContext($documentId,'project','99');
+    [$status,$withdrawnReview]=$send('owner',$pendingDocumentUrl);
+    calcCheck($status===200&&!str_contains($withdrawnReview,'SOURCE_ONLY_FICTITIOUS_16')
+        &&!str_contains($withdrawnReview,'name="document_rows[0][quantity]"'),'revoked_document_context_cannot_disclose_cached_review');
+    [$status]=$send('owner',$workbench,array_replace($publishDocument,['document_review'=>$pendingDocumentToken]));
+    calcCheck($status===422&&(int)$db->query('SELECT COUNT(*) FROM office_building_audit_events')->fetchColumn()===2,'revoked_pending_document_cannot_publish');
+    $db->prepare("DELETE FROM office_document_contexts WHERE document_id=? AND context_type='project' AND context_id='99'")->execute([$documentId]);
+    $originalPath=$storage->authorizedPath($storedDocument['storage_key']);file_put_contents($originalPath,'FICTIEF beschadigd origineel');
+    [$status]=$send('owner',$workbench.'&takeoff_building_id=4&document_preview_id='.$documentId);
+    calcCheck($status===403&&$financialState()===$documentFinancial,'document_preview_fails_closed_on_original_byte_drift');
+    file_put_contents($originalPath,$documentBytes);
+
+    // Two actual connections reproduce a source commit after the transaction's
+    // first RR snapshot, before it obtains the building lock. A stale snapshot
+    // must not allow publication of a second element with the same mark.
+    require_once $office.'/src/Documents/OfficeBuildingDocumentTakeoff.php';
+    foreach(['OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED',
+        'OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED','OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED','OFFICE_BUILDING_ELEMENT_GRANTS_SCHEMA_VERIFIED',
+        'OFFICE_BUILDING_AUDIT_SCHEMA_VERIFIED','OFFICE_NATIVE_PROJECTS_ENABLED','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED',
+        'OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED'] as $flag)putenv($flag.'=enabled');
+    putenv('OFFICE_BASE_PATH=/office-test');
+    $raceDb=new PDO($dsn,$user,$password,$options);$injectSource=false;$raceElementId=0;
+    $raceRights=static function(PDO $connection,int $actorId,int $dealId)use($raceDb,&$injectSource,&$raceElementId):bool{
+        if($injectSource){
+            $injectSource=false;
+            $raceDb->exec("INSERT INTO office_building_elements(building_id,classification_code,element_code,description,unit,quantity,source_kind)
+                VALUES(4,'31','DOC-RACE','FICTIEVE gelijktijdige bron','st',9,'manual')");
+            $raceElementId=(int)$raceDb->lastInsertId();
+        }
+        return $actorId===7&&$dealId===11;
+    };
+    $raceService=new \Brebo\Office\Documents\OfficeBuildingDocumentTakeoff($db,$raceRights,$storage);
+    $raceAudit=new \Brebo\Office\Calculation\OfficeCalcDraftCollaboration($db);
+    $raceProposal=$raceService->propose(7,1,4,[$documentId],$raceAudit->token($raceAudit->state(1)));
+    $sourcesBeforeRace=$buildingState();$injectSource=true;$raceRejected=false;
+    try{
+        try{$raceService->publish(7,1,$raceProposal,[0=>array_replace($documentRow,['position'=>'DOC-RACE'])],'FICTIEVE gelijktijdigheid');}
+        catch(DomainException $error){if(!str_contains($error->getMessage(),'bouwdelenregister is gewijzigd'))throw $error;$raceRejected=true;}
+        catch(PDOException $error){if((int)($error->errorInfo[1]??0)!==1020)throw $error;$raceRejected=true;}
+        calcCheck($raceRejected&&$raceElementId>0&&(int)$db->query("SELECT COUNT(*) FROM office_building_elements WHERE element_code='DOC-RACE'")->fetchColumn()===1
+            &&(int)$db->query('SELECT COUNT(*) FROM office_building_audit_events')->fetchColumn()===2&&$financialState()===$documentFinancial,
+            'document_current_lock_rejects_source_committed_after_rr_snapshot');
+    }finally{if($raceElementId>0)$raceDb->prepare('DELETE FROM office_building_elements WHERE id=?')->execute([$raceElementId]);}
+    calcCheck($buildingState()===$sourcesBeforeRace,'document_race_keeps_existing_sources_byte_identical');
+
+    // The existing recipe form loads explicit native dwelling identities without saving.
+    $db->exec("INSERT INTO office_housing_types VALUES(701,4,'HTTP-A','FICTIEF woningtype A'),(702,4,'HTTP-B','FICTIEF woningtype B');
+        INSERT INTO office_building_elements(id,building_id,housing_type_id,classification_code,element_code,description,unit,quantity,source_kind,source_reference)
+            VALUES(190,4,701,'31','TYPE01','FICTIEVE typekozijnen','st',16,'manual','FICTIEVE woningtypebron');
+        INSERT INTO office_building_dwellings(id,building_id,housing_type_id,dwelling_code,house_number,floor_label,active)
+            VALUES(7001,4,701,'HTTP-A01','1','0',1),(7002,4,701,'HTTP-A02','2','0',1),(7003,4,702,'HTTP-B01','3','1',1)");
+    $dwellingRecipe=array_replace($recipe,['action'=>'review_recipe_dwellings','element_id'=>'190','element_revision'=>'1',
+        'recipe_instance_id'=>'http-dwellings','recipe_name'=>'FICTIEF woningrecept','recipe_quantity'=>'',
+        'dwelling_application'=>['mode'=>'selection','form_contract'=>'1','form_complete'=>'1','quantity_per_dwelling'=>'2']]);
+    $dwellingBefore=$financialState();
+    [$status,$dwellingReview]=$send('owner',$workbench,$form('owner')+$dwellingRecipe);
+    calcCheck($status===200&&str_contains($dwellingReview,'name="dwelling_application[objects][7001][selected]"')
+        &&str_contains($dwellingReview,'name="dwelling_application[objects][7002][selected]"')
+        &&!str_contains($dwellingReview,'name="dwelling_application[objects][7003][selected]"')
+        &&$financialState()===$dwellingBefore,'dwelling_review_loads_only_matching_native_type_without_writes');
+    $dwellingRecipe['action']='save_building_recipe';
+    $dwellingRecipe['dwelling_application']['source_hash']=$field($dwellingReview,'dwelling_application[source_hash]');
+    $dwellingRecipe['dwelling_application']['objects']=[7001=>['selected'=>'1','quantity'=>'','reason'=>'FICTIEF type erven'],
+        7002=>['selected'=>'1','quantity'=>'3','reason'=>'FICTIEF montage elders','line_quantities'=>['install'=>'0']]];
+    $wrongDwelling=$dwellingRecipe;$wrongDwelling['dwelling_application']['objects'][7003]=['selected'=>'1'];
+    [$status]=$send('owner',$workbench,$form('owner')+$wrongDwelling);
+    calcCheck($status===422&&$financialState()===$dwellingBefore,'foreign_type_dwelling_rejected_atomically_over_http');
+    [$status]=$send('owner',$workbench,$form('owner')+$dwellingRecipe);
+    $dwellingLabor=$db->query("SELECT * FROM calculation_lines WHERE code='L:rcp-http-dwellings-install'")->fetch(PDO::FETCH_ASSOC);
+    $dwellingMaterial=$db->query("SELECT * FROM calculation_lines WHERE code='M:rcp-http-dwellings-screws'")->fetch(PDO::FETCH_ASSOC);
+    $dwellingMetadata=json_decode($dwellingLabor['source_details']??'{}',true,64,JSON_THROW_ON_ERROR)['_office_recipe_v1']['input']['dwelling_application']??null;
+    calcCheck($status===303&&$dwellingLabor['quantity']==='3.0000'&&$dwellingLabor['calc_labor_hours']==='3.0000'
+        &&$dwellingMaterial['quantity']==='1.0000'&&$dwellingMetadata['quantity_per_dwelling']==='2.0000'
+        &&$dwellingMetadata['objects'][7002]['line_quantities']['install']==='0.0000'
+        &&$db->query('SELECT quantity FROM office_building_elements WHERE id=190')->fetchColumn()==='16.0000','dwelling_selection_applies_overrides_without_changing_type_source');
+    [$status,$dwellingPage]=$send('owner',$workbench.'&recipe_id=http-dwellings');
+    calcCheck($status===200&&str_contains($dwellingPage,'2 concrete woningen')&&str_contains($dwellingPage,'FICTIEF montage elders'),'saved_dwelling_selection_renders_review_evidence');
+    $beforeDwellingWithdrawal=$financialState();$db->exec('UPDATE office_building_dwellings SET active=0 WHERE id=7002');
+    [$status,$staleDwellingPage]=$send('owner',$workbench.'&recipe_id=http-dwellings');
+    calcCheck($status===200&&str_contains($staleDwellingPage,'De woningbron is gewijzigd sinds deze selectie')
+        &&str_contains($staleDwellingPage,'Niet meer actief in dit woningtype')&&$financialState()===$beforeDwellingWithdrawal,'withdrawn_dwelling_retains_snapshot_and_requires_review');
+    [$status]=$send('owner',$workbench,$form('owner')+$dwellingRecipe);
+    calcCheck($status===422&&$financialState()===$beforeDwellingWithdrawal,'stale_dwelling_source_cannot_silently_reapply');
+    $db->exec('UPDATE office_building_dwellings SET active=1 WHERE id=7002');
     if (getenv('OFFICE_CALC_CI_REVIEW_DIR')) {
         $review=(string)getenv('OFFICE_CALC_CI_REVIEW_DIR');
         if (!is_dir($review)) throw new RuntimeException('Review directory must already exist');
@@ -361,6 +549,9 @@ try {
         file_put_contents($review.'/comparison.html',str_replace('/office-test/assets/','assets/',$comparisonPage));
         file_put_contents($review.'/approved-reference.html',str_replace('/office-test/assets/','assets/',$referencePage));
         file_put_contents($review.'/quantity-control.html',str_replace('/office-test/assets/','assets/',$quantityResult));
+        foreach(['document-review.html'=>$documentReview,'document-receipt.html'=>$documentReceipt,'document-geometry.html'=>$geometryPage,
+            'dwelling-review.html'=>$dwellingReview,'dwelling-selection.html'=>$dwellingPage,'dwelling-stale.html'=>$staleDwellingPage] as $name=>$html)
+            file_put_contents($review.'/'.$name,str_replace('/office-test/assets/','assets/',$html));
         if (!is_dir($review.'/assets')) mkdir($review.'/assets');
         foreach (['office-calc-workbench.js','office-calc-grid.js'] as $name) copy($office.'/public/'.$name,$review.'/assets/'.$name);
         copy($office.'/resources/office-calculation.css',$review.'/assets/office-calculation.css');
@@ -376,6 +567,7 @@ try {
     $db->exec('UPDATE office_operator_accounts SET active=0');
     $db->exec('UPDATE office_operator_sessions SET revoked_at=UTC_TIMESTAMP() WHERE revoked_at IS NULL');
     proc_terminate($process);proc_close($process);
-    foreach (glob($temp.'/*') as $file) unlink($file);
+    $cleanup=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($temp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+    foreach($cleanup as $file){if($file->isDir())rmdir($file->getPathname());else unlink($file->getPathname());}
     rmdir($temp);
 }

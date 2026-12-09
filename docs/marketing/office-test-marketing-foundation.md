@@ -131,3 +131,9 @@ PR [#2033](https://github.com/JohnBN1970/brebo-office/pull/2033) bevat een ouder
 PR [#425](https://github.com/JohnBN1970/brebo-office/pull/425) bevat een oudere Drupal-publicatiebasis. Die wordt niet in native Office teruggebracht. In de oorspronkelijke batch #2327 waren campagneplanning, budgetbeheer, materiaalpublicatie, website/social-publicatie en campagne-CRUD geen onderdeel van de lees- en ketenaansluiting. De native vervolgbatch hierboven voegt redactionele concepten toe; externe publicatie blijft afzonderlijk open.
 
 Geen tweede CRM, documentenopslag of factuuradministratie. Productie en de publieke website blijven buiten deze uitrol.
+
+### Integratie met de gedeelde AI-motor en installatiebron
+
+Integratie met calculatiebatch #2334 behoudt één provider en één centrale Integration API-proef. Marketing eist lege calculatie- en receptvoorstelarrays in het gedeelde providerantwoord; een schema-geldig antwoord met zulke voorstellen wordt geweigerd voordat een Marketingvoorstel teruggaat. De bestaande Marketingrespons blijft tekst met verplichte menselijke beoordeling.
+
+De nieuwe Marketing- en Calc-AI-schemafiles staan beide in de bestaande `schema/`-reconciliatie. De verpakkingsproef controleert exacte bytes in candidate en ontwikkelbron; migratie-ID en SQL-checksum blijven ongewijzigd. Dit herstelt het installatiepakket en verleent geen VPS-databaserechten of runtimevrijgave.

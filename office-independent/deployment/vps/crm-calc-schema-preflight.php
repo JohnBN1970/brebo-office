@@ -6,8 +6,9 @@ declare(strict_types=1);
  * Only on isolated Office-test VPS with root-owned test DB configuration.
  * Never installs/migrates tables, changes flags, reads business rows or prints secrets.
  */
-if (PHP_SAPI !== 'cli' || ($argv[1] ?? '') !== '--check') {
-    fwrite(STDERR, "USAGE: php crm-calc-schema-preflight.php --check\n");
+$mode=$argv[1]??'';
+if (PHP_SAPI !== 'cli' || !in_array($mode,['--check','--plan-workbench','--check-workbench','--plan-ai-proposals','--check-ai-proposals'],true) || count($argv)!==2) {
+    fwrite(STDERR, "USAGE: php crm-calc-schema-preflight.php --check|--plan-workbench|--check-workbench|--plan-ai-proposals|--check-ai-proposals\n");
     exit(2);
 }
 if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
@@ -47,7 +48,8 @@ if ($releaseOk) {
     }
 }
 $pool = $readRootFile('/etc/php/8.3/fpm/pool.d/brebo-office-test.conf');
-$check('ISOLATED_FPM_POOL', $pool !== null && preg_match('/^\[brebo-office-test\]\s*$/m', $pool) === 1);
+$check('ISOLATED_FPM_POOL', $pool !== null && preg_match('/^\[brebo-office-test\]\s*$/m', $pool) === 1
+    && preg_match_all('/^\[[^\]]+\]/m',$pool)===1);
 
 $raw = $readRootFile('/etc/brebo/office-test-db.env');
 $check('ROOT_PRIVATE_TEST_DB_CONFIG', $raw !== null);
@@ -75,6 +77,8 @@ if (!$identity || !isset($env['OFFICE_TEST_DB_PASSWORD'])) {
     exit(1);
 }
 try {
+    require_once __DIR__.'/OfficeCalcWorkbenchSchemaPlan.php';
+    $flags=OfficeCalcWorkbenchSchemaPlan::flags($pool);
     $pdo = new PDO(
         'mysql:host='.$env['OFFICE_TEST_DB_HOST'].';dbname=brebo_office_test;charset=utf8mb4',
         $env['OFFICE_TEST_DB_USER'],
@@ -109,10 +113,11 @@ try {
             $check('COLUMN_'.$table.'_'.$field, isset($columns[$table][$field]));
         }
     }
-    // A Deal must never create two project-free drafts under concurrent requests.
-    // Only an exact, non-nullable, single-column UNIQUE opportunity_id index suffices.
+    // The original launch contract has one draft per Deal. The explicitly activated
+    // multi-calculation contract replaces that unique index with its reviewed lookup.
+    // Both require the unique canonical calculation identity; no index is changed here.
     $indexes = $pdo->query(
-        "SELECT INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME
+        "SELECT INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME,SUB_PART
            FROM information_schema.STATISTICS
           WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_calc_crm_drafts'
           ORDER BY INDEX_NAME,SEQ_IN_INDEX"
@@ -120,16 +125,13 @@ try {
     $byName = [];
     foreach ($indexes as $index) {
         $byName[(string)$index['INDEX_NAME']]['unique'] = (int)$index['NON_UNIQUE'] === 0;
-        $byName[(string)$index['INDEX_NAME']]['columns'][] = (string)$index['COLUMN_NAME'];
+        $byName[(string)$index['INDEX_NAME']]['columns'][] = $index['SUB_PART']===null?(string)$index['COLUMN_NAME']:'PREFIX_NOT_ALLOWED';
     }
-    $uniqueOpportunity = false;
-    foreach ($byName as $index) {
-        if ($index['unique'] && $index['columns'] === ['opportunity_id']) {
-            $uniqueOpportunity = true;
-            break;
-        }
-    }
-    $check('CRM_DRAFT_UNIQUE_OPPORTUNITY', $uniqueOpportunity);
+    $multi=$flags['OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED']==='enabled';
+    $indexChecks=OfficeCalcWorkbenchSchemaPlan::draftIndexes($byName,$multi);
+    echo 'CRM_CALC_DRAFT_CARDINALITY='.($multi?'DECLARED_MULTIPLE':'SINGLE')."\n";
+    $check('CRM_DRAFT_UNIQUE_OPPORTUNITY', $indexChecks['CRM_DRAFT_UNIQUE_OPPORTUNITY']);
+    if($multi)$check('CRM_DRAFT_MULTI_LOOKUP',$indexChecks['CRM_DRAFT_MULTI_LOOKUP']);
     $check('CRM_DRAFT_OPPORTUNITY_REQUIRED',
         isset($columns['office_calc_crm_drafts']['opportunity_id'])
         && $columns['office_calc_crm_drafts']['opportunity_id']['IS_NULLABLE'] === 'NO');
@@ -140,10 +142,7 @@ try {
     $check('CRM_DRAFT_CALC_ID_REQUIRED',
         isset($columns['office_calc_crm_drafts']['calculation_id'])
         && $columns['office_calc_crm_drafts']['calculation_id']['IS_NULLABLE'] === 'NO');
-    $check('CRM_DRAFT_UNIQUE_CALC_ID',
-        isset($byName['uq_calc_draft_calculation'])
-        && $byName['uq_calc_draft_calculation']['unique']
-        && $byName['uq_calc_draft_calculation']['columns'] === ['calculation_id']);
+    $check('CRM_DRAFT_UNIQUE_CALC_ID', $indexChecks['CRM_DRAFT_UNIQUE_CALC_ID']);
     $foreignKeys = $pdo->query(
         "SELECT TABLE_NAME,COLUMN_NAME,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME
            FROM information_schema.KEY_COLUMN_USAGE
@@ -166,6 +165,28 @@ try {
     $check('CALC_PROJECT_OPTIONAL',
         isset($columns['calculations']['office_project_id'])
         && $columns['calculations']['office_project_id']['IS_NULLABLE'] === 'YES');
+    if($mode!=='--check'){
+        $aiOnly=str_ends_with($mode,'-ai-proposals');
+        $report=$aiOnly?'CALC_AI_PROPOSALS':'CALC_WORKBENCH';
+        $plan=OfficeCalcWorkbenchSchemaPlan::plan($pdo,$release,$aiOnly?['ai_proposals']:['commercial','structure']);
+        $pending=false;
+        foreach($plan as $feature=>$state){
+            echo $report.'_MIGRATION_'.$feature.'='.$state['migration_id'].':'.$state['status']."\n";
+            echo $report.'_CHECKSUM_'.$feature.'='.$state['checksum']."\n";
+            foreach($state['actions'] as $action)echo $report.'_PLAN_ACTION='.$action."\n";
+            foreach($state['errors'] as $error)$check($report.'_'.$error,false);
+            $pending=$pending||in_array($state['status'],['PENDING','REGISTER_EXISTING'],true);
+            $featureFlags=$aiOnly?['OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED']:($feature==='commercial'?['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED']:['OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED']);
+            foreach($featureFlags as $flag){
+                echo $flag.'='.$flags[$flag]."\n";
+                if($flags[$flag]==='enabled'&&!in_array($state['status'],['READY','REGISTER_EXISTING'],true))$check($report.'_ENABLED_WITHOUT_VERIFIED_SCHEMA_'.$flag,false);
+            }
+        }
+        echo $report."_SCHEMA_FLAGS=UNCHANGED\n";
+        echo $report."_PLAN_ONLY_NO_WRITES=YES\n";
+        echo $report.'_PLAN='.($blocked?'BLOCKED':($pending?'REGISTERED_MIGRATION_REQUIRED':'SCHEMA_READY_FOR_ACTIVATION'))."\n";
+        if(str_starts_with($mode,'--check-')&&$pending)$check($report.'_REGISTERED_MIGRATIONS_REQUIRED',false);
+    }
     echo "CRM_CALC_PROJECTLESS_BROWSER_E2E=NOT_VERIFIED\n";
     echo "CRM_CALC_ROUTES_AND_PERMISSIONS_E2E=NOT_VERIFIED\n";
     echo "CRM_CALC_SCHEMA_PREFLIGHT=".($blocked ? 'BLOCKED' : 'SCHEMA_ONLY_PASS')."\n";

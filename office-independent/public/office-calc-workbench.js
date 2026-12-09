@@ -234,10 +234,41 @@ function bindCalcRecipes(){
   const body=document.getElementById("calc-recipe-lines");
   const template=document.getElementById("calc-recipe-line-template");
   const source=form.querySelector("[data-recipe-element]");
+  const dwellingMode=form.querySelector("[data-dwelling-mode]");
+  const dwellingFields=form.querySelector("[data-dwelling-fields]");
+  const dwellingPanel=form.querySelector("[data-dwelling-panel]");
+  const dwellingWarning=form.querySelector("[data-dwelling-reload-warning]");
+  const syncDwellings=()=>{
+    if(!dwellingMode||!dwellingFields)return;
+    const active=dwellingMode.value==="selection";
+    dwellingFields.hidden=!active;
+    dwellingFields.querySelectorAll("input,select,textarea").forEach(field=>{field.disabled=!active;});
+    if(dwellingWarning)dwellingWarning.hidden=!active||!dwellingPanel?.dataset.dwellingElement||dwellingPanel.dataset.dwellingElement==="0"||dwellingPanel.dataset.dwellingElement===source.value;
+  };
+  dwellingMode?.addEventListener("change",syncDwellings);
+  syncDwellings();
   source.addEventListener("change",()=>{
     const option=source.options[source.selectedIndex];
     form.elements.element_revision.value=option.dataset.revision||"";
     document.getElementById("calc-recipe-source").textContent="Bronhoeveelheid: "+(option.dataset.quantity||"")+" "+(option.dataset.unit||"")+". Een ingevulde hoeveelheid geldt alleen in deze calculatie.";
+    // Dimensions belong to a specific source. Never carry them to another element.
+    ["width_m","height_m"].forEach(name=>{if(form.elements[name])form.elements[name].value="";});
+    const geometry=form.querySelector("[data-recipe-geometry-source]");
+    if(geometry)geometry.textContent="Bouwdeel gewijzigd. Laad de gecontroleerde documentmaten of vul de maatvoering opnieuw in.";
+    syncDwellings();
+  });
+  form.addEventListener("submit",event=>{
+    syncDwellings();
+    const readOnly=["review_recipe_dwellings","review_recipe_geometry"].includes(event.submitter?.value);
+    if(!readOnly&&dwellingMode?.value==="selection"&&dwellingWarning&&!dwellingWarning.hidden){
+      event.preventDefault();dwellingPanel.open=true;dwellingWarning.scrollIntoView({block:"center"});
+      return;
+    }
+    const limit=Number(form.dataset.maxInputVars||0);
+    if(limit>0&&Array.from(new FormData(form).keys()).length+1>limit){
+      event.preventDefault();
+      window.alert("Dit formulier bevat te veel woningen of regels voor één opslag. Verklein de selectie of verdeel het werk over meerdere recepten. Er is niets opgeslagen.");
+    }
   });
   let nextIndex=body.querySelectorAll(".calc-recipe-line").length;
   const refreshParents=()=>{
@@ -253,6 +284,15 @@ function bindCalcRecipes(){
       }
       if(selected&&!Array.from(picker.options).some(option=>option.value===selected))picker.add(new Option("Bronregel verwijderd — kies opnieuw",selected,false,true));
     }
+    form.querySelectorAll("[data-dwelling-add-line]").forEach(picker=>{
+      const selected=picker.value;picker.replaceChildren(new Option("Kies een receptregel",""));
+      for(const row of rows){
+        const key=row.querySelector('[name$="[key]"]').value;
+        const label=row.querySelector('[name$="[description]"]').value||"Naamloze regel";
+        picker.add(new Option(label,key,false,selected===key));
+      }
+      if(selected&&!Array.from(picker.options).some(option=>option.value===selected))picker.add(new Option("Regel verwijderd — kies opnieuw",selected,false,true));
+    });
   };
   let draggedRow=null;
   const bindLine=row=>{

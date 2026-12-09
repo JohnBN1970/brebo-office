@@ -1,4 +1,8 @@
 import { analyzeRequestSchema } from "./contracts";
+import { z } from "zod";
+import { AgentEngine, type AgentContext } from "./agent-engine";
+import { KnowledgeEngine } from "./agent-knowledge";
+import { createAgentProvider } from "./openai";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
 import { checkMoneybirdConnection, createAndSendSalesInvoice, getBusinessHealth, listPurchaseInvoices, listSalesInvoices, MoneybirdResponseError, SalesInvoiceDispatch } from "./moneybird";
 import { analyzeWithOpenAI, ProviderResponseError, ProviderTimeoutError } from "./openai";
@@ -29,6 +33,8 @@ export default {
         response = await accountingBusinessHealth(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/communications/analyze" && request.method === "POST") {
         response = await analyze(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/agent/propose" && request.method === "POST") {
+        response = await agentProposal(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/sales-invoices" && request.method === "POST") {
         response = await dispatchSalesInvoice(request, env, url.pathname, requestId);
       } else {
@@ -196,6 +202,53 @@ async function analyze(request: Request, env: Env, path: string, requestId: stri
   } catch (error) {
     if (error instanceof ProviderTimeoutError) return errorResponse(504, "provider_timeout", "AI provider timed out.", requestId);
     if (error instanceof ProviderResponseError) return errorResponse(502, "provider_error", "AI provider could not complete the analysis.", requestId);
+    throw error;
+  }
+}
+
+export const agentRequestSchema = z.object({
+  actorId: z.string().regex(/^[1-9][0-9]{0,18}$/),
+  projectId: z.string().regex(/^[1-9][0-9]{0,18}$/).optional(),
+  calculationDraftId: z.string().regex(/^[1-9][0-9]{0,18}$/).optional(),
+  knowledgeProjectId: z.string().regex(/^[1-9][0-9]{0,18}$/).optional(),
+  task: z.string().trim().min(1).max(12000),
+  knowledge: z.array(z.object({
+    id: z.string().regex(/^[a-f0-9]{32}$/), revision: z.number().int().positive(),
+    title: z.string().min(1).max(255), content: z.string().min(1).max(40000),
+    source: z.string().min(1).max(1000), status: z.literal("approved"),
+    approvedBy: z.string().min(1).max(191), approvedAt: z.string().refine(v => Number.isFinite(Date.parse(v))),
+  }).strict()).max(20),
+}).strict().refine(v => Boolean(v.projectId) !== Boolean(v.calculationDraftId)
+  && (!v.knowledgeProjectId || Boolean(v.calculationDraftId))
+  && (!v.calculationDraftId || v.knowledge.length === 0 || Boolean(v.knowledgeProjectId)));
+
+/** Signed Office server is the sole authority for draft and independent knowledge-project ACL. */
+async function agentProposal(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags = env as Env & { OFFICE_AGENT_PROPOSALS_ENABLED?: string; OFFICE_AGENT_CALCULATION_ENABLED?: string };
+  if (flags.OFFICE_AGENT_PROPOSALS_ENABLED !== "enabled") return errorResponse(404, "not_found", "Endpoint not found.", requestId);
+  const body = await authenticatedJsonBody(request, env, path, requestId);
+  if (body instanceof Response) return body;
+  let raw: unknown;
+  try { raw = JSON.parse(body); } catch { return errorResponse(400, "invalid_request", "Invalid JSON.", requestId); }
+  const parsed = agentRequestSchema.safeParse(raw);
+  if (!parsed.success) return errorResponse(400, "invalid_request", "Invalid agent request.", requestId);
+  const data = parsed.data;
+  if (data.calculationDraftId && flags.OFFICE_AGENT_CALCULATION_ENABLED !== "enabled") return errorResponse(404, "not_found", "Endpoint not found.", requestId);
+  if (new Set(data.knowledge.map(k => k.id)).size !== data.knowledge.length) return errorResponse(400, "invalid_request", "Duplicate knowledge.", requestId);
+  const now = Math.floor(Date.now() / 1000), requestHash = await sha256Hex(requestId);
+  if (!(await env.REPLAY_GUARD.getByName(requestHash.slice(0, 2)).useOnce(requestHash, now + numberSetting(env.REPLAY_TTL_SECONDS, 600), now))) return errorResponse(409, "replayed_request", "Request identifier was already used.", requestId);
+  const decision = await env.USAGE_GUARD.getByName("brebo-office").reserve(now, numberSetting(env.RATE_WINDOW_SECONDS, 60), numberSetting(env.MAX_ANALYSES_PER_WINDOW, 30), new Date(now * 1000).toISOString().slice(0, 7), Math.ceil(body.length / 4) + numberSetting(env.OPENAI_MAX_OUTPUT_TOKENS, 2000), numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000));
+  if (decision === "rate_limited" || decision === "budget_exhausted") return errorResponse(429, decision, "AI usage limit reached.", requestId);
+  const context: AgentContext = { actorId: data.actorId, scope: data.calculationDraftId ? { kind: "calculation_draft", id: data.calculationDraftId } : { kind: "project", id: data.projectId! } };
+  const matches = (c: AgentContext) => c.actorId === context.actorId && c.scope.kind === context.scope.kind && c.scope.id === context.scope.id;
+  const knowledge = new KnowledgeEngine({ current: async c => matches(c) ? data.knowledge : [] }, { canRead: async c => matches(c) });
+  const engine = new AgentEngine(createAgentProvider(env), { canAccess: async c => matches(c), canUse: async () => false }, [], knowledge);
+  try {
+    const proposal = await engine.propose(context, data.task, data.knowledge.map(k => k.id));
+    return Response.json({ status: "ok", request_id: requestId, proposal }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    if (error instanceof ProviderTimeoutError) return errorResponse(504, "provider_timeout", "AI provider timed out.", requestId);
+    if (error instanceof ProviderResponseError) return errorResponse(502, "provider_error", "AI provider failed.", requestId);
     throw error;
   }
 }

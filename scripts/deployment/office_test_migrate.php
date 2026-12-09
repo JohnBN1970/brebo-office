@@ -21,6 +21,8 @@ require_once __DIR__.'/office_test_calc_commercial_migration.php';
 officeTestMigrateCalcCommercial($db,$candidate);
 require_once __DIR__.'/office_test_calc_structure_migration.php';
 officeTestMigrateCalcStructure($db,$candidate);
+require_once __DIR__.'/office_test_calc_ai_proposals_migration.php';
+officeTestMigrateCalcAiProposals($db,$candidate);
 $id='project-kickstart-v1';$hash=hash_file('sha256',$schema);
 $q=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');$q->execute([$id]);$existing=$q->fetchColumn();
 if ($existing!==false && !hash_equals($existing,$hash)) throw new RuntimeException('MIGRATION_CHECKSUM_CHANGED');
