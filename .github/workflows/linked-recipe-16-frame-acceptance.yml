@@ -1,0 +1,20 @@
+name: Linked recipe 16-frame acceptance
+on:
+  push:
+    branches:
+      - feature/calculation-linked-recipe-engine-20261209
+  workflow_dispatch:
+jobs:
+  linked-recipe-acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - name: PHP syntax
+        run: |
+          php -l web/modules/custom/brebo_calculation/src/Service/LinkedRecipeCalculator.php
+          php -l web/modules/custom/brebo_calculation/tests/linked_recipe_16_frames.php
+      - name: Execute 16-frame acceptance test
+        run: php web/modules/custom/brebo_calculation/tests/linked_recipe_16_frames.php
