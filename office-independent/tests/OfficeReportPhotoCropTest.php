@@ -36,6 +36,19 @@ imagedestroy($image);
 if ($pixel['blue']<150 || $pixel['red']>100) {
     throw new RuntimeException('Wrong half of photo cropped');
 }
+$annotated=imagecreatefromstring($rendered['bytes']);
+$center=imagecolorsforindex($annotated,imagecolorat($annotated,50,50));
+imagedestroy($annotated);
+if ($center['red']<100 || $center['green']>120 || $center['blue']>120) {
+    throw new RuntimeException('Annotation was not repositioned into cropped image');
+}
+$outside=OfficeReportPhotoInstrument::render($photo,[['x'=>25,'y'=>50]],$crop);
+$outsideImage=imagecreatefromstring($outside['bytes']);
+$outsideCenter=imagecolorsforindex($outsideImage,imagecolorat($outsideImage,50,50));
+imagedestroy($outsideImage);
+if ($outsideCenter['blue']<150 || $outsideCenter['red']>100) {
+    throw new RuntimeException('Annotation outside crop leaked into output');
+}
 $html=OfficeReportPhotoHtml::render($photo,[],'Foto','','medium',$crop);
 if (!str_contains($html,'max-width:75%') || !str_contains($html,'data:image/jpeg;base64,')) {
     throw new RuntimeException('Print photo crop missing');
