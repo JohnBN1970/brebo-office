@@ -72,12 +72,24 @@ html[data-office-theme=night] .office-ui .fd-panel svg text{fill:var(--office-mu
   }
   /** Add only the exact shared script hash; preserve all other CSP directives. */
   public static function policy(string $policy): string {
+    // Allow same-origin assets on decorated Office pages without adding unsafe-inline.
+    // Preserve explicit restrictions on all unrelated resource types.
+    foreach (['style-src','style-src-elem','script-src','script-src-elem'] as $directive) {
+      $pattern='/(?:^|;\s*)'.preg_quote($directive,'/').'\s+([^;]*)/';
+      if (preg_match($pattern,$policy)) {
+        $policy=preg_replace_callback($pattern,static function($m) {
+          if (str_contains($m[1],"'self'")) return $m[0];
+          return str_replace("'none'",'', $m[0])." 'self'";
+        },$policy);
+      } elseif (in_array($directive,['style-src','script-src'],true)) {
+        $policy.='; '.$directive." 'self'";
+      }
+    }
+    // Retain the exact shared-script hash for existing inline consumers.
     $hash="'sha256-".base64_encode(hash('sha256',self::script(),true))."'";
     foreach (['script-src','script-src-elem'] as $directive) {
       $pattern='/(?:^|;\s*)'.preg_quote($directive,'/').'\s+([^;]*)/';
-      if (preg_match($pattern,$policy)) {
-        $policy=preg_replace_callback($pattern,static fn($m)=>str_replace("'none'",'', $m[0]).' '.$hash,$policy);
-      } elseif ($directive==='script-src') $policy.='; script-src '.$hash;
+      $policy=preg_replace_callback($pattern,static fn($m)=>str_contains($m[1],$hash)?$m[0]:$m[0].' '.$hash,$policy);
     }
     return $policy;
   }
