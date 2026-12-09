@@ -1,0 +1,38 @@
+<?php
+declare(strict_types=1);
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcElementCostPreview.php';
+use Brebo\Office\Calculation\OfficeCalcElementCostPreview;
+$type=['code'=>'T','discipline'=>'kozijnen','width_m'=>'1.2','height_m'=>'1.5'];
+$recipe=[
+ ['code'=>'BAND','basis'=>'perimeter_m','unit'=>'m','per_basis'=>'1','loss_pct'=>'10','package_size'=>'10'],
+ ['code'=>'SCREW','basis'=>'item','unit'=>'st','per_basis'=>'8','loss_pct'=>'0','package_size'=>'100'],
+];
+$prices=[
+ 'BAND'=>['approved'=>true,'basis'=>'package','currency'=>'EUR','unit_price'=>'25.00','source_reference'=>'sales:price:101'],
+ 'SCREW'=>['approved'=>true,'basis'=>'package','currency'=>'EUR','unit_price'=>'15.00','source_reference'=>'sales:price:102'],
+];
+$expect=static function(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);};
+$calculate=static function(int $windows,string $hours)use($type,$recipe,$prices):array{
+ return OfficeCalcElementCostPreview::calculate($type,[['housing_type_id'=>1,'homes'=>$windows,'items_per_home'=>1]],$recipe,$prices,[
+  ['role_code'=>'MONTEUR','hours'=>$hours,'purchase_hourly_rate'=>'45','surcharge_pct'=>'20','quantity_source'=>'approved_element_takeoff','element_quantity'=>(string)$windows]
+ ]);
+};
+$base=$calculate(16,'24');
+$changed=$calculate(17,'25.5');
+foreach([
+ [$base,16,10,2,28000,108000,21600,136000,157600],
+ [$changed,17,11,2,30500,114750,22950,145250,168200],
+]as[$result,$count,$bandPacks,$screwPacks,$material,$labor,$surcharge,$purchase,$total]){
+ $expect((int)$result['building_element']['items_total']===$count,'Window count');
+ $expect($result['material_takeoff'][0]['package_count']===$bandPacks,'Band packaging');
+ $expect($result['material_takeoff'][1]['package_count']===$screwPacks,'Screw packaging');
+ $expect($result['material_prices']['purchase_cost_cents']===$material,'Approved material snapshot cost');
+ $expect($result['labor']['purchase_cost_cents']===$labor,'Labor hours and purchase rate');
+ $expect($result['labor_surcharge_cents']===$surcharge,'Labor surcharge');
+ $expect($result['direct_purchase_cost_cents']===$purchase,'Combined direct purchase cost');
+ $expect($result['before_tail_costs_cents']===$total,'Combined total before tail costs');
+ $expect($result['tail_costs_included']===false&&$result['status']==='preview_only','Preview is not final sales price');
+}
+$expect($changed['before_tail_costs_cents']-$base['before_tail_costs_cents']===10600,'16 to 17 delta');
+try{$calculate(17,'24');}catch(DomainException $e){throw new RuntimeException('Labor hours need independent norm validation, not a fixed count check');}
+echo "OFFICE_CALC_WINDOW_FULL_COST=PASS\n";
