@@ -11,7 +11,7 @@ $gateAssignment = '$planningTakeoffReleased = (new \\Brebo\\Office\\Project\\Off
 if (!str_contains($projectPage, $gateAssignment)) {
     throw new RuntimeException('Authoritative Take-off gate missing in project screen');
 }
-$pattern = '/OfficeProjectPlanningReadiness::assess\\(\\s*\\$planningActivities,\\s*\\$planningTakeoffReleased,\\s*\\$planningPersonnelAssigned,\\s*\\$planningWorkBudgetLocked\\b/s';
+$pattern = '/OfficeProjectPlanningReadiness::assess\\(\\s*\\$planningActivities,\\s*\\$planningTakeoffReleased,\\s*(?:\/\/[^\\r\\n]*\\R\\s*)?\\$planningPersonnelAssigned,\\s*\\$planningWorkBudgetLocked\\b/s';
 if (preg_match($pattern, $projectPage) !== 1) {
     throw new RuntimeException('Planning readiness must consume the authoritative Take-off result');
 }
