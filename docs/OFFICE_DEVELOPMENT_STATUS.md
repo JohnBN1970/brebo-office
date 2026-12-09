@@ -35,7 +35,7 @@ Een status geldt voor de genoemde deelfunctie of batch. `In bouw` betekent dat i
 | 9 december 2026, controle rond 23:25 CET | Calculatie #2325 bereikt 28/28 geslaagde PR-workflows; nog geen live vrijgave | [Centrale proef](https://github.com/JohnBN1970/brebo-office/actions/runs/48419515200/job/148716636512) |
 | 9 december 2026, controle rond 23:26 CET | Marketing #2327 gemerged na 27 geslaagde PR-workflows; uitrol-/praktijkbewijs nog te volgen | [PR #2327](https://github.com/JohnBN1970/brebo-office/pull/2327) |
 | 9 december 2026, 23:27 CET | Marketingrelease `4cea997d` daadwerkelijk uitgerold, actieve SHA-match en 15 CSS-assets PASS | [VPS-job 148719899256](https://github.com/JohnBN1970/brebo-office/actions/runs/48420058112/job/148719899256) |
-| 9 december 2026, 23:38 CET | Logo #2328 geïntegreerd met Calculatie #2325 en de gedeelde status #2329; browsertest rapporteert opnieuw via virtuele timer met behoud van decode-/layoutcontroles | [PR #2328](https://github.com/JohnBN1970/brebo-office/pull/2328); definitieve uitrol- en ingelogde acceptatie worden na merge in ditzelfde PR-dossier vastgelegd |
+| 9 december 2026, 23:38 CET | Logo #2328 geïntegreerd met Calculatie #2325 en de gedeelde status #2329; browsertest behoudt de bewezen synchrone laad-/layoutcontroles; de extra decode-/framewacht is teruggenomen wegens incompatibiliteit met virtuele tijd | [PR #2328](https://github.com/JohnBN1970/brebo-office/pull/2328); definitieve uitrol- en ingelogde acceptatie worden na merge in ditzelfde PR-dossier vastgelegd |
 
 ### Bijwerken zodra een onderdeel af is
 
