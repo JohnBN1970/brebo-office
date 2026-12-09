@@ -177,7 +177,7 @@ final class OfficeReportWordRenderer
                                 .' Target="media/'.$name.'"/>';
 
                             $scale=min(
-                                5500000/$rendered['width'],
+                                (match($data['size']??'large'){'small'=>2750000,'medium'=>4125000,default=>5500000})/$rendered['width'],
                                 4200000/$rendered['height']
                             );
 
