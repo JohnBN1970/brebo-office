@@ -5,3 +5,5 @@
 .office-role-preview{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:inherit}.office-role-preview select{max-width:220px;min-width:120px;border:1px solid #7890a8;border-radius:7px;padding:7px;background:var(--office-surface,#172234);color:var(--office-text,#fff)}#office-role-preview-status{font-size:11px;color:inherit;opacity:.85}@media(max-width:700px){.office-role-preview select{max-width:145px}}
 
 .office-global-nav-v2 .office-nav-icon{display:inline-block;vertical-align:-3px;margin-inline-end:7px;flex-shrink:0;color:inherit}
+
+.office-global-nav-v2 .office-nav-icon{width:18px;height:18px;vertical-align:-3px;flex-shrink:0}

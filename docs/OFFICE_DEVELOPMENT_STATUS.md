@@ -78,3 +78,9 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 
 - Verwijder drie uitsluitend handmatig gestarte Hostinger-deployworkflows voor de oude release van 30 oktober 2026: project-Kanban, projectstoplichten en Gantt-interface. De huidige `office-projects.php` gebruikt alle drie de zelfstandige implementaties; hun PHP-bronnen en regressies blijven behouden. De centrale installer blijft leidend.
 - Batch 5 is een vervolg op #2315; pas na bevestigde samenvoeging van batch 4 ter review aanbieden. Geen runtime- of databasewijzigingen; tests en vrijgave staan open.
+
+## Functionele batch gebouwendossier en Finance — 9 december 2026
+
+- Bron `41574970ddc67c479dc8f312984beadebfc4b77b` bevat de merges #2314 en #2316. Werkbranch `fix/office-building-finance-workspace`.
+- Gebouwdossier: navigatie binnen bestaande dossieronderdelen, externe CSS, geen wijzigingen aan queries of schrijfacties. Finance: uitgaande bankregistratie vanuit de bestaande boeking bij Inkoopfacturen, ontvangsten afzonderlijk bereikbaar, oude betaalroute behouden voor bankcontrole; bestaande Ledger, CSRF, revisie en ACL blijven leidend. Geen migratie, website- of productieaanpassing.
+- CI, merge en ingelogde Office-test-acceptatie zijn nog niet bevestigd.

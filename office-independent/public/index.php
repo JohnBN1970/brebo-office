@@ -40,6 +40,8 @@ $cssAssets = [
   'office-dashboard.css' => 'resources/office-dashboard.css',
   'office-finance-dashboard.css' => 'resources/office-finance-dashboard.css',
   'office-finance.css' => 'resources/office-finance.css',
+  'office-buildings.css' => 'resources/office-buildings.css',
+  'office-finance-center.css' => 'resources/office-finance-center.css',
   'office-crm-shared-board.css' => 'public/office-crm-shared-board.css',
   'report-studio.css' => 'public/report-studio.css',
 ];

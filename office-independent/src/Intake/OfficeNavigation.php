@@ -119,9 +119,9 @@ final class OfficeNavigation {
       ['Finance','bedrijfsvoering',array_merge(self::financeVisible()?[
         ['Finance overzicht','/office-test/finance'],
         ...(getenv('OFFICE_SALES_ENABLED')==='enabled'?[['Verkoopfacturen','/office-test/finance/verkoop']]:[]),
-        ...(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'?[['Financiële administratie','/office-test/finance/administratie']]:[]),
+        ...(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'?[['Inkoopfacturen','/office-test/finance/administratie?tab=purchases'],['Financiële administratie','/office-test/finance/administratie']]:[]),
         ['Bank','/office-test/finance/betaalcentrum'],
-        ['Nieuwe inkoopfactuur','/office-test/finance/nieuw'],
+        ...(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'?[]:[['Nieuwe inkoopfactuur','/office-test/finance/nieuw']]),
       ]:[],self::governanceVisible()?[['Inkoop','/office-test/inkoop']]:[])],
       ['Documenten & communicatie','informatie',$informationLinks],
       ['Rapporten','rapporten',getenv('OFFICE_TEST_INSPECTION_UI_ENABLED')==='enabled' && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED')==='enabled' ? [['Inspectierapporten','/office-test/inspecties']] : []],
@@ -146,7 +146,8 @@ final class OfficeNavigation {
       foreach($links as [$name,$url]) {
         $linkPath=parse_url($url,PHP_URL_PATH);$linkQuery=[];parse_str((string)parse_url($url,PHP_URL_QUERY),$linkQuery);
         $active=$path===$linkPath && array_diff_assoc($linkQuery,$_GET)===[]
-          && (isset($linkQuery['view']) || !isset($_GET['view']));
+          && (isset($linkQuery['view']) || !isset($_GET['view']))
+          && (isset($linkQuery['tab']) || !isset($_GET['tab']) || isset($linkQuery['view']));
         $html.='<a'.($active?' aria-current="page"':'').' href="'.self::h($url).'">'.self::h($name).'</a>';
       }
       $html.='</div></details>';
