@@ -8,6 +8,7 @@ on:
       - 'office-independent/src/Calculation/OfficeCalcWindowMaterialTakeoff.php'
       - 'office-independent/src/Calculation/OfficeCalcRoleLaborPricing.php'
       - 'office-independent/src/Calculation/OfficeCalcRecipeCatalogPriceBridge.php'
+      - 'office-independent/src/Calculation/OfficeCalcRecipeMaterialWriter.php'
       - 'office-independent/tests/OfficeCalc*PreviewTest.php'
       - 'office-independent/tests/OfficeCalcWindowMaterialTakeoffTest.php'
       - 'office-independent/tests/OfficeCalcRoleLaborPricingTest.php'
@@ -31,6 +32,7 @@ jobs:
       - name: Catalog bridge and canonical repository syntax
         run: |
           php -l office-independent/src/Calculation/OfficeCalcRecipeCatalogPriceBridge.php
+          php -l office-independent/src/Calculation/OfficeCalcRecipeMaterialWriter.php
           php -l office-independent/src/Calculation/OfficeCalcCrmDraftLineRepository.php
           php -l office-independent/src/Calculation/OfficeCalcDraftMaterialSource.php
       - name: Isolated acceptance tests
