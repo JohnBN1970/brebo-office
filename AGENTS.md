@@ -11,3 +11,23 @@ De complete actuele uitvoeringsroute en uitzonderingen staan in [docs/OFFICE_TES
 ## Samenwerking tussen meerdere ChatGPT-ontwikkelkanalen
 
 Lees bij **iedere** nieuwe ontwikkelrun eerst [docs/OFFICE_DEVELOPMENT_STATUS.md](docs/OFFICE_DEVELOPMENT_STATUS.md) als overdracht, maar controleer daarna altijd live de actuele `develop`-HEAD, open PR's, overlappende branches en GitHub Actions. Het overdrachtsbestand is een gedateerde momentopname en vervangt de actuele repository- en Office-test-status niet. Voorkom dubbel werk, respecteer branchbeveiliging en rapporteer alleen bewezen tests, merges en VPS-/gebruikersacceptatie. Werk de overdracht bij bij wezenlijke voortgang; behoud de productiegrens.
+
+
+## Vaste ontwikkelmethodiek: functionele batches
+
+Werk in grote, samenhangende batches, in deze voorkeursvolgorde (pas uitsluitend aan bij aantoonbare afhankelijkheden of urgente regressies):
+
+1. Inzet, OnSite, urenregistratie en goedkeuring.
+2. CRM, Leads, Deals, Calculatie en Offertes.
+3. Projecten, Take-off, werkbegroting en planning.
+4. Finance, inkoop, verkoop en facturatie.
+5. Projectmanager, Engineering en Rapportagestudio.
+6. AI-engine, kennismodel en calculatierecepten.
+
+Per batch: controleer actuele develop, overdracht, open PR's en overlap; implementeer de afgesproken functionaliteit met behoud van architectuur, autorisaties, databasestructuur en bedrijfslogica; vereenvoudig werklijsten, plaats management-KPI's op dashboards en centraliseer statische CSS. Behoud operationele controles en relevante context in werklijsten.
+
+Maak samenhangende commits en PR's. Voer de bestaande regressie- en integratiecontroles uit, herstel fouten zelfstandig en merge naar develop zodra alle verplichte controles slagen en branchbeveiliging dit toestaat. Gebruik uitsluitend de bestaande centrale Office-test-uitrolroute. Controleer de VPS-release en voer ingelogde praktijktests uit met fictieve gegevens. Werk de centrale ontwikkelstatus bij met bewijslinks, commit, testresultaten en resterende blokkades.
+
+Bereid tijdens lopende CI waar mogelijk de volgende onafhankelijke batch voor; voorkom overlappende wijzigingen en parallelle deploymentpipelines. Controleer afhankelijkheden en integreer de actuele develop opnieuw voor vrijgave. Wacht niet passief op CI wanneer ander nuttig werk mogelijk is. Vraag niet telkens om een nieuwe opdracht; ga binnen de beschikbare uitvoeringsrun zelfstandig verder. Stop bij een echte blokkade of wanneer de beschikbare uitvoering eindigt; rapporteer dan exact wat is uitgevoerd en wat nog openstaat. Claim geen achtergrondwerk.
+
+Een batch is pas volledig gereed als functionaliteit, behoud van bestaande werking, schermopschoning, regressietests, merge, Office-test-uitrol, ingelogde praktijkacceptatie en bijgewerkte continuiteit aantoonbaar zijn afgerond. Een groene CI of VPS-release alleen is geen bewijs van gebruikersacceptatie. Geen ongecontroleerde migraties, geen productie-uitrol zonder afzonderlijke goedkeuring en geen nieuwe architectuur of tweede pipeline.
