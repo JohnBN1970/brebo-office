@@ -144,6 +144,24 @@ class ReconciliationTest(unittest.TestCase):
             self.assertEqual((root / 'candidate' / runtime).read_text(), 'existing migration')
             self.assertFalse((root / 'active' / migration).exists())
 
+    def test_candidate_includes_registered_marketing_schema(self):
+        repository = Path(__file__).resolve().parents[2]
+        relative = Path('schema/20261209_marketing_content_revisions.sql')
+        source = (repository / 'office-independent' / relative).read_bytes()
+        helper = (repository / 'scripts/deployment/office_test_marketing_content_migration.php').read_text()
+        self.assertIn("$candidate.'/" + relative.as_posix() + "'", helper)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('active', 'incoming', 'baseline'):
+                (root / name / 'schema').mkdir(parents=True)
+            (root / 'incoming' / relative).write_bytes(source)
+
+            module.reconcile(root / 'active', root / 'candidate', root / 'incoming', root / 'baseline')
+
+            self.assertEqual((root / 'candidate' / relative).read_bytes(), source)
+            self.assertEqual((root / 'candidate' / '.development-source' / relative).read_bytes(), source)
+            self.assertFalse((root / 'active' / relative).exists())
+
     def test_mail_gateway_update_keeps_runtime_backup(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

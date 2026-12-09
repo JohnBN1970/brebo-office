@@ -8,7 +8,7 @@ function officeTestMigrateMarketingContent(PDO $db, string $candidate): void
         || !in_array((string)$db->query('SELECT DATABASE()')->fetchColumn(), ['u213420663_office_test','office_marketing_content_ci'], true)) {
         throw new RuntimeException('MARKETING_MIGRATION_ENVIRONMENT_DENIED');
     }
-    $file = $candidate.'/sql/20261209_marketing_content_revisions.sql';
+    $file = $candidate.'/schema/20261209_marketing_content_revisions.sql';
     if (!is_file($file) || is_link($file)) throw new RuntimeException('MARKETING_MIGRATION_SOURCE_MISSING');
     $sql = file_get_contents($file);
     if (!is_string($sql) || !str_starts_with($sql, 'CREATE TABLE IF NOT EXISTS office_marketing_content_revisions (')
