@@ -72,7 +72,8 @@ if ($method==='POST') {
                 \Brebo\Office\Quotation\OfficeCalculationQuotationDraft::approve($db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId);
                 $_SESSION['quotation_number_notice']='Offerteversie '.$quotationVersion.' goedgekeurd.';
             } else {
-                $version=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::setSalePrice($db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId,trim($salePrice));
+                $version=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::setSalePrice($db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId,trim($salePrice),
+                    isset($_POST['term_schedule']) ? (is_string($_POST['term_schedule']) ? $_POST['term_schedule'] : throw new DomainException('Ongeldig termijnschema.')) : null);
                 $_SESSION['quotation_number_notice']='Verkoopprijs opgeslagen in nieuwe offerteversie '.$version.'.';
             }
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);exit;
@@ -965,7 +966,11 @@ if ($tab==='offertes') {
                     $fields='<input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">'
                         .'<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'">'
                         .'<input type="hidden" name="quotation_version" value="'.$version.'">';
-                    echo '<form method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required placeholder="25000.00"></label><button type="submit">Verkoopprijs vastleggen als nieuwe offerteversie</button></form>';
+                    $termLines = [];
+                    foreach (($priceSnapshot['term_schedule'] ?? []) as $term) {
+                        $termLines[] = number_format($term['basis_points'] / 100, 2, ',', '').'% '.$term['description'];
+                    }
+                    echo '<form method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required value="'.$h($priceSnapshot['commercial_sale_price_ex_vat']??'').'" placeholder="25000.00"></label><label>Termijnschema (optioneel, samen 100%)<textarea name="term_schedule" placeholder="20% Bij opdracht" maxlength="16000">'.$h(implode("\n",$termLines)).'</textarea></label><button type="submit">Verkoopprijs en termijnen vastleggen als nieuwe offerteversie</button></form>';
                     if ($validCents && (int)$priceCents>0 && in_array($item['stage'],['proposal','negotiation'],true)
                         && !in_array((int)$operator->operatorId,[(int)$offer['quotation_creator'],(int)$offer['version_creator']],true)) {
                         echo '<form method="post">'.$fields.'<button name="action" value="approve_quotation">Offerteversie goedkeuren</button></form>';

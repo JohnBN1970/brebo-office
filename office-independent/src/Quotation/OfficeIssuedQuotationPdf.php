@@ -7,6 +7,8 @@ use Brebo\Office\Documents\OfficePrivateFileStorage;
 use DomainException;
 use PDO;
 
+require_once __DIR__.'/OfficeQuotationTermSchedule.php';
+
 require_once dirname(__DIR__).'/Documents/OfficePdfWriter.php';
 require_once dirname(__DIR__).'/Documents/OfficePrivateFileStorage.php';
 require_once __DIR__.'/OfficeIssuedQuotationDocumentRegister.php';
@@ -65,7 +67,7 @@ final class OfficeIssuedQuotationPdf
         $calculationSource=array_key_exists('source',$snapshot);
         $allowed=$calculationSource
             ? ['source','title','currency','direct_cost_ex_vat','commercial_sale_price_ex_vat',
-                'status','lines','amount_ex_vat_cents']
+                'status','lines','amount_ex_vat_cents','term_schedule']
             : ['title','sections','amount_ex_vat_cents','currency'];
         if (array_diff(array_keys($snapshot),$allowed)) {
             throw new DomainException('Offertemodel bevat niet-ondersteunde onderdelen.');
@@ -120,6 +122,12 @@ final class OfficeIssuedQuotationPdf
         }
         $line('');
         $line('Totaal exclusief btw: '.$currency.' '.number_format(intdiv((int)$cents,100),0,',','.').','.sprintf('%02d',(int)$cents%100));
+        $schedule = $snapshot['term_schedule'] ?? [];
+        $amounts = OfficeQuotationTermSchedule::amounts($schedule, (int)$cents);
+        if ($schedule) $line('Termijnschema exclusief btw');
+        foreach ($schedule as $index => $term) {
+            $line(($index + 1).'. '.$term['description'].' - '.OfficeQuotationTermSchedule::percentage($term['basis_points']).'% - '.$currency.' '.$amounts[$index]);
+        }
         return $pdf->render();
     }
 }

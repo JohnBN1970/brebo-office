@@ -5,6 +5,8 @@ namespace Brebo\Office\Quotation;
 use DomainException;
 use PDO;
 
+require_once __DIR__.'/OfficeQuotationTermSchedule.php';
+
 /**
  * Creates one quotation draft for an exact native calculation revision.
  * No approval, O-number, dispatch, or project transfer is performed here.
@@ -95,7 +97,7 @@ final class OfficeCalculationQuotationDraft
         }
     }
     /** Each commercial change creates a new quotation version; cost snapshot stays byte-identical. */
-    public static function setSalePrice(PDO $db,int $dealId,int $quotationId,int $version,int $actor,string $price): int
+    public static function setSalePrice(PDO $db,int $dealId,int $quotationId,int $version,int $actor,string $price,?string $termInput=null): int
     {
         if (min($dealId,$quotationId,$version,$actor)<1 || $db->inTransaction()
             || !preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price)) {
@@ -110,6 +112,11 @@ final class OfficeCalculationQuotationDraft
             $snapshot['commercial_sale_price_ex_vat']=bcadd($price,'0',2);
             // Acceptance and project transfer read this exact integer-cents field from the issued snapshot.
             $snapshot['amount_ex_vat_cents']=$cents;
+            if ($termInput !== null) {
+                $schedule = OfficeQuotationTermSchedule::parse($termInput);
+                if ($schedule) $snapshot['term_schedule'] = $schedule;
+                else unset($snapshot['term_schedule']);
+            }
             $next=$version+1;
             $json=json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
             $v=$db->prepare('INSERT INTO office_quotation_versions (quotation_id,version,snapshot_json,snapshot_sha256,created_by) VALUES (?,?,?,?,?)');

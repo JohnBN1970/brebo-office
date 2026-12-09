@@ -55,3 +55,5 @@ PR #2267 bevat op de werkbranch de AJAX-regelbediening en de controle op gelijkt
 Tijdelijke branch `feature/office-integratiebatch-01-20261209`. De integratie combineert develop `76bce7c1` met #2271 `1157b054`. De tip van #2267 `77e4a8b1` is een voorouder van #2271. De 225 commits op develop zijn meegenomen. De conflicten betroffen de databasefixtures van de bronpoort, de Deal-tabs en het projectdetail. Beide databases hebben een eigen hostpoort.
 
 Vrijgave staat open. Controleer de regressies op de geïntegreerde versie en de ingelogde keten inclusief Deal-termijnschema, offerteacceptatie en projectoverdracht op Office-test. Een projecttermijnschema alleen bewijst de overdracht vanaf de Deal niet.
+
+Vervolg op PR #2289. Develop `7f6718d5` is opgenomen. In de Deal, tab Offertes, wordt het termijnschema bij de verkoopprijs in een nieuwe offerteversie opgeslagen. De klant-PDF en de projecttermijnen gebruiken die versie. De MariaDB-ketentest controleert drie termijnbedragen en afwijzing van een onvolledig schema. De bestaande financiële projecttabellen verzorgen de opslag. CI en ingelogde Office-test-acceptatie moeten voor deze wijziging nog worden bevestigd.

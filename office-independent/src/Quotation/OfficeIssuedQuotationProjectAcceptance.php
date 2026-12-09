@@ -6,6 +6,8 @@ use Brebo\Office\Crm\OfficeCrmNativeProjectAdapter;
 use DomainException;
 use PDO;
 
+require_once __DIR__.'/OfficeQuotationTermSchedule.php';
+
 final class OfficeIssuedQuotationProjectAcceptance
 {
     public function __construct(private PDO $db) {}
@@ -84,6 +86,11 @@ final class OfficeIssuedQuotationProjectAcceptance
                 throw new DomainException('Exact verzonden offerte-PDF of documenthash ontbreekt.');
             }
             $snapshot=$issued['snapshot'];
+            $schedule = $snapshot['term_schedule'] ?? [];
+            OfficeQuotationTermSchedule::validate($schedule);
+            if ($schedule && (getenv('OFFICE_PROJECT_FINANCE_SCHEMA_VERIFIED') !== 'enabled' || ($snapshot['currency'] ?? '') !== 'EUR')) {
+                throw new DomainException('Termijnschema vereist een geverifieerd financieel projectcontract in EUR.');
+            }
             $amount=$snapshot['amount_ex_vat_cents']??null;
             if ((!is_int($amount) && !is_string($amount)) || !preg_match('/^(0|[1-9][0-9]{0,13})$/D',(string)$amount)) throw new DomainException('Vastgesteld offertebedrag ontbreekt.');
             $q=$this->db->prepare("SELECT b.cost_sha256,d.id AS draft_id
@@ -138,8 +145,16 @@ final class OfficeIssuedQuotationProjectAcceptance
                 if (!preg_match('/^(0|[1-9][0-9]{0,12})\\.[0-9]{2}$/D',$decimalAmount)) {
                     throw new DomainException('Contractbedrag buiten financieel bereik.');
                 }
-                $contractRepo->create((int)$result['project_id'],
+                $contractId = $contractRepo->create((int)$result['project_id'],
                     null,null,$decimalAmount);
+                if ($schedule) {
+                    require_once dirname(__DIR__).'/Project/OfficeProjectTermRepository.php';
+                    $terms = new \Brebo\Office\Project\OfficeProjectTermRepository($this->db);
+                    $amounts = OfficeQuotationTermSchedule::amounts($schedule, (int)$amount);
+                    foreach ($schedule as $index => $term) {
+                        $terms->create($contractId, $index + 1, $term['description'], $amounts[$index], OfficeQuotationTermSchedule::percentage($term['basis_points']));
+                    }
+                }
             }
             $this->db->commit();
             return $result;

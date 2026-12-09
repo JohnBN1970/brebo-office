@@ -50,6 +50,11 @@ if (!str_starts_with($rendered,'%PDF-')
     || !str_contains($rendered,'HR++ beglazing')) {
     throw new RuntimeException('Native Calc quotation did not render as issued customer PDF');
 }
+$native['snapshot']['term_schedule']=\Brebo\Office\Quotation\OfficeQuotationTermSchedule::parse("20% Bij opdracht\n80% Na oplevering");
+$scheduled=$render->invoke(null,$native);
+if (!str_contains($scheduled,'Bij opdracht') || !str_contains($scheduled,'25.00') || !str_contains($scheduled,'Na oplevering')) {
+    throw new RuntimeException('Termijnschema ontbreekt in klant-PDF.');
+}
 $incomplete=$native;
 unset($incomplete['snapshot']['amount_ex_vat_cents']);
 rejects(fn()=>$render->invoke(null,$incomplete));

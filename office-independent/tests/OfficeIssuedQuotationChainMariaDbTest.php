@@ -194,10 +194,12 @@ check(hash('sha256',$bound['cost_json'])===$bound['cost_sha256'] &&
     array_column($parts,'cost_type')===['labor','material'] &&
     array_column($parts,'quantity_decimal')===['1.2345','1.2345'] &&
     array_column($parts,'unit_cost_decimal')===['4.3212','2.3876'],'Exact mixed-cost quotation handoff');
-$priceForm = ['action'=>'set_quotation_sale_price','quotation_id'=>$quotation,'quotation_version'=>1,'sale_price'=>'125.67'];
+$priceForm = ['action'=>'set_quotation_sale_price','quotation_id'=>$quotation,'quotation_version'=>1,'sale_price'=>'125.67',
+    'term_schedule'=>"20% Bij opdracht\n12,5% Na opname\n67,5% Bij overdracht"];
 $approvalForm = ['action'=>'approve_quotation','quotation_id'=>$quotation,'quotation_version'=>2];
 $issueForm = ['action'=>'issue_quotation_number','quotation_id'=>$quotation,'quotation_version'=>2];
 $http(8, ['action'=>'approve_quotation','quotation_id'=>$quotation,'quotation_version'=>1], 409, 'verkoopprijs');
+$http(7, array_replace($priceForm, ['term_schedule'=>'80% Onvolledig']), 409, '100%');
 $http(7, $priceForm, 303, 'tab=offertes');
 $http(7, $priceForm, 409, 'Actuele conceptofferte');
 $http(7, $approvalForm, 409, 'andere bevoegde medewerker');
@@ -324,6 +326,11 @@ try {
         && $contract['status']==='draft','Accepted quotation creates exact draft Finance contract');
     check((int)$db->query('SELECT COUNT(*) FROM office_project_contracts')->fetchColumn()===1,
         'Exactly one Finance contract created');
+
+    $terms = $db->query('SELECT t.description,t.percentage,t.amount FROM office_project_terms t JOIN office_project_contracts c ON c.id=t.contract_id ORDER BY t.term_number')->fetchAll(PDO::FETCH_ASSOC);
+    check(array_column($terms, 'description') === ['Bij opdracht','Na opname','Bij overdracht']
+        && array_column($terms, 'percentage') === ['20.0000','12.5000','67.5000']
+        && array_column($terms, 'amount') === ['25.13','15.71','84.83'], 'Issued schedule transferred with exact rounded contract amounts');
 
     // Repeated acceptance must not duplicate Finance contracts or change their amount.
     check((int)$db->query('SELECT COUNT(*) FROM office_project_contracts')->fetchColumn()===1,
