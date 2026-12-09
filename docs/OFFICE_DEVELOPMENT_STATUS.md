@@ -57,3 +57,10 @@ Tijdelijke branch `feature/office-integratiebatch-01-20261209`. De integratie co
 Vrijgave staat open. Controleer de regressies op de geïntegreerde versie en de ingelogde keten inclusief Deal-termijnschema, offerteacceptatie en projectoverdracht op Office-test. Een projecttermijnschema alleen bewijst de overdracht vanaf de Deal niet.
 
 Vervolg op PR #2289. Develop `7f6718d5` is opgenomen. In de Deal, tab Offertes, wordt het termijnschema bij de verkoopprijs in een nieuwe offerteversie opgeslagen. De klant-PDF en de projecttermijnen gebruiken die versie. De MariaDB-ketentest controleert drie termijnbedragen en afwijzing van een onvolledig schema. De bestaande financiële projecttabellen verzorgen de opslag. CI en ingelogde Office-test-acceptatie moeten voor deze wijziging nog worden bevestigd.
+
+## Repositorysanering — 9 december 2026
+
+- #2306: 46 historische workflows en twee tijdelijke bestanden verwijderd; merge `a804683a985a622c875527ba242c5a947ed58e60`. Centrale run 48394721906: bronpoort en VPS-release geslaagd; ingelogde acceptatie niet uitgevoerd.
+- #2308: zelfstandige materiaalprijsregressie gescheiden van de behouden legacy-adaptertest; beide opgenomen in de centrale bronpoort. Zeven PR-workflows geslaagd. Merge `196d079079c07b42b412463c9d77ca7db4513fb1`; push-run 48396188161: bronpoort en VPS-release geslaagd, acceptatie overgeslagen.
+- #2310: twee historische dashboardpatches v22/v23 verwijderd op werkbranch; merge nog niet vrijgegeven. Centrale workflow bevat geen verwijzingen naar deze scripts. Runtime-only afhankelijkheden op VPS moeten nog expliciet worden gereconcilieerd.
+- Scope: uitsluitend Office-sanering. Website, website-integratie, actieve database en productie blijven buiten scope. Drupal-modules niet integraal verwijderen zonder aantoonbare onafhankelijkheid van website en Office-runtime.
