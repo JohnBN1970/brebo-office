@@ -82,4 +82,9 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 ### Saneringsbatch 6 — 9 december 2026
 
 - Verwijder de verouderde handmatige Gantt compact-update, Gantt shared-hosting-preflight en portfolio-V3 deployworkflow. De huidige projectlijst gebruikt de zelfstandige Gantt- en V3-renderers. De bestaande Gantt- en portfolioregressies worden opgenomen in de centrale bronpoort; de V3-integratiepatch en bijbehorende test blijven behouden. Werk de legacy-workflowinventaris bij.
-- Geen website-, API-, database- of productiewijzigingen. CI en VPS-release nog te bevestigen.
+- Geen website-, API-, database- of productiewijzigingen. #2317 gemerged als `36dc150854d7f921115958761a42691c8fccdf80`; zeven PR-workflows geslaagd. VPS-release nog te bevestigen.
+
+### Saneringsbatch 7 — 9 december 2026
+
+- Verwijder vier handmatige preflightworkflows voor de oude Hostinger shared-hostingomgeving: CRM, verkoopkansen, inspectie en governance. De CRM-preflight gebruikt een vastgezette historische broncommit; de overige workflows controleren uitsluitend de oude shared-hostingpaden. De onderliggende audit-PHP-bestanden en functionele regressies blijven beschikbaar. Geen geplande workflows verwijderd.
+- Voor later functioneel herstel: OnSite legacy-tokenuitgifte en presence-policy behouden. Historische CRM- en governance-schema-audits niet als bewijs van actuele VPS-schema's behandelen; eventuele runtime-afhankelijkheden afzonderlijk inventariseren. Geen wijzigingen aan website, API, database of productie. CI en VPS-release nog te bevestigen.
