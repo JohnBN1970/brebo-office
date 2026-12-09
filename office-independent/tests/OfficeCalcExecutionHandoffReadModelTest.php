@@ -1,5 +1,12 @@
 <?php
 declare(strict_types=1);
+$fixtureDirectory=null;
+if($argc>1){
+    if($argc!==3||$argv[1]!=='--fixtures')throw new InvalidArgumentException('Usage: php OfficeCalcExecutionHandoffReadModelTest.php [--fixtures DIRECTORY]');
+    if(!is_dir($argv[2])&&!mkdir($argv[2],0700,true))throw new RuntimeException('Cannot create execution browser fixture directory');
+    $fixtureDirectory=realpath($argv[2]);
+    if($fixtureDirectory===false||!is_writable($fixtureDirectory))throw new RuntimeException('Execution browser fixture directory is not writable');
+}
 foreach (['Quotation/OfficeCalculationQuotationDraft','Quotation/OfficeIssuedQuotationCosts','WorkingBudget/LockedBaselineLines',
     'WorkingBudget/WorkingBudgetKpiProjection','WorkingBudget/ProjectBudgetReadModel','WorkingBudget/ProjectBudgetPanel'] as $class) require_once __DIR__.'/../src/'.$class.'.php';
 use Brebo\Office\Quotation\{OfficeCalculationQuotationDraft,OfficeIssuedQuotationCosts};
@@ -58,6 +65,17 @@ $view=(new ProjectBudgetReadModel($db))->forAuthorizedProject(701);
 $html=ProjectBudgetPanel::render($view);
 $expect(str_contains($html,'1,2345')&&str_contains($html,'Fysiek &lt;materiaal&gt;')&&!str_contains($html,'Fysiek <materiaal>'),'Real budget panel shows exact escaped physical evidence');
 $expect($view['execution_snapshot']['labor_summary']['hours']==='10.0000','Real project view receives frozen hours');
+if($fixtureDirectory!==null){
+    // Export this exact native read-model render, before the tampering checks.
+    // The test shell mirrors the project's nested budget context; it is not an
+    // authenticated HTTP fixture and does not replace project ACL acceptance.
+    require_once __DIR__.'/../src/Intake/OfficeNavigation.php';
+    putenv('OFFICE_BASE_PATH=/office-test');
+    $fixture='<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fictieve werkbegroting</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page"><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"></nav></aside><main><section><h1>Fictief project · werkbegroting</h1>'.$html.'</section></main></div></body></html>';
+    $fixture=\Brebo\Office\Intake\OfficeNavigation::decorate($fixture,'/office-test/projecten',['tab'=>'werkbegroting'],200,'text/html');
+    $annotation="<!-- COMPANYCONTROL TEST FIXTURE: native project budget render; fictitious data; no live account or credentials. -->\n";
+    if(file_put_contents($fixtureDirectory.'/project-execution.html',$annotation.$fixture)===false)throw new RuntimeException('Cannot save execution browser fixture');
+}
 $db->exec("UPDATE office_quotations SET version=99,status='draft';DELETE FROM calculation_lines");
 $expect($reader->forProject(701)===$baseline,'Current quotation header or deleted current source rows do not replace history');
 $db->prepare('UPDATE office_calc_crm_acceptance_transfers SET accepted_revision=?')->execute(['quotation-'.$quotation.'-v2-'.str_repeat('a',64)]);

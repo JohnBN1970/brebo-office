@@ -83,7 +83,7 @@ De normale leveranciersofferte-/materiaalimport blijft via het bestaande materia
 
 ## Vierde functionele bronbatch: exacte uitvoeringsoverdracht
 
-Branch `feature/calculation-execution-handoff-20261210` vanaf develop `629ecd37356fba2eb76882a2d14bd4d0a3827361`. Status **in controle**: implementatie, onafhankelijke review en gerichte regressies geslaagd; definitieve GitHub-checks, uitrol en echte Office-test-keten blijven afzonderlijke stappen.
+[PR #2335](https://github.com/JohnBN1970/brebo-office/pull/2335), branch `feature/calculation-execution-handoff-20261210`, gestart op `629ecd37356fba2eb76882a2d14bd4d0a3827361` en geïntegreerd met actuele develop `296b318d0c650840e091b75105f550bca1e3a34f` inclusief Marketing #2333. Status **in controle**: implementatie, onafhankelijke review en gerichte regressies geslaagd; definitieve GitHub-checks, uitrol en echte Office-test-keten blijven afzonderlijke stappen.
 
 De geaccepteerde offerteversie is de onveranderlijke bron voor de werkbegroting. Een nieuwe `execution_snapshot` staat naast de bestaande financiële `lines` in het bestaande `cost_json`. De offerte bewaart uitsluitend een schemamarker voor deze binding; interne uitvoeringsmetadata komt niet in de klant-PDF. Er zijn geen nieuwe tabellen, budgetkolommen of alternatieve financiële regels.
 
@@ -106,6 +106,10 @@ De bestaande materiaalprojectie voor bestellingen/ontvangsten gebruikte soms het
 De uitgebreide bestaande `OfficeIssuedQuotationChainMariaDbTest.php` doorloopt echte login/CSRF, concept, prijsversie, O-nummer, PDF, één lokale mailcapture, klantacceptatie, native project/baseline en echte `ProjectBudgetPanel::render`. Eén fysieke bron van **1,2345 m en 0,6172 uur** met artikel 77/prijs 88 behoudt twee financiële componentregels zonder dubbeltelling. Een trigger corrumpeert de kostenhash midden in de echte acceptatie. Project, memberships, acceptatie, transfer, baseline en regels rollen terug en de oorspronkelijke bronbytes blijven intact. Daarna slaagt de normale keten. Alle data is fictief; geen externe mail.
 
 De vier nieuwe proeven `OfficeCalcExecutionSnapshotTest`, `OfficeCalcExecutionHandoffReadModelTest`, `OfficeCalcMaterialQuantityPrecisionTest` en `ProjectBudgetExecutionPanelTest` staan in de bestaande centrale bronpoort. De bestaande offertecontext- en volledige MariaDB-keten blijven in `office-deal-regression`. De bestaande rapport→calculatie→budgetterugrol is eveneens op echte MariaDB geslaagd. Definitieve release- en acceptatiegegevens worden na merge in dezelfde functionele PR vastgelegd.
+
+De daadwerkelijke schermreview vond nog witte geneste secties met lichte nachttekst in het budgetpaneel. Ook veroorzaakten twee bestaande financiële tabellen 96 px paginaoverflow op een viewport van 390 px. Deze zijn binnen dezelfde batch hersteld met de bestaande themakleuren en eigen focusbare tabelscrollregio's. De gerichte hertest van de echte renderer en gedeelde navigatie op 1600 en 390 px slaagt in dag en nacht: documentbreedte gelijk aan viewport, laagste gemeten contrast 4,76:1 in dag en 7,80:1 in nacht, werkende bronuitklappers en geen JavaScriptfouten. De bestaande werkplek-browserpoort bevat nu ook deze native budgetfixture. Alle 40 gevallen op 1440/390 px in dag en nacht slagen lokaal. Deze rendererproef is visueel bewijs; de afzonderlijke echte MariaDB/HTTP-acceptatie bewijst de rechten en financiële keten.
+
+Na integratie met develop `296b318d` zijn alle vijf aanvullende Marketing-scenario's en de volledige uitvoeringstoets behouden. De samengevoegde bestaande browsergate slaagt lokaal voor **60/60 gevallen**: 15 scenario's op 1440/390 px in dag en nacht. De centrale bronpoort bewaart beide moduleketens. Definitieve GitHub-checks worden op deze geïntegreerde head opnieuw uitgevoerd.
 
 ## Ingelogde controle en gerichte vervolgbatch
 

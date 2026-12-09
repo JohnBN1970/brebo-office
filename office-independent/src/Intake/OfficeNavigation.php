@@ -123,7 +123,11 @@ final class OfficeNavigation {
     }
     $groups=[
       ['Mijn werkplek','werkplek',array_merge([['Startpagina','/office-test/']], (getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED')==='enabled' && getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED')==='enabled') ? [['Mijn dashboard','/office-test/mijn-dashboard'],['Dashboardbouwer','/office-test/mijn-dashboard?view=builder'],['KPI Wallboard','/office-test/mijn-dashboard?view=wallboard']] : [])],
-      ['Marketing','marketing',self::marketingVisible() ? [['Marketingoverzicht','/office-test/marketing']] : []],
+      ['Marketing','marketing',self::marketingVisible() ? [
+        ['Resultaten','/office-test/marketing'],['Content & SEO','/office-test/marketing/content'],
+        ['Campagnes & social','/office-test/marketing/campagnes'],['Websiteprojecten','/office-test/marketing/websiteprojecten'],
+        ['12Build','/office-test/marketing/12build'],['Websitecontrole','/office-test/marketing/monitoring']
+      ] : []],
       ['Sales','sales',array_merge(
         $crmAvailable && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled' ? [['Leads','/office-test/crm/aanvragen'],['Nieuwe lead','/office-test/crm/aanvragen/nieuw']] : [],
         $crmAvailable && getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED')==='enabled' ? [['Deals','/office-test/crm/verkoopkansen']] : [],

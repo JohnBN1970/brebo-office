@@ -97,7 +97,7 @@ final class ProjectBudgetPanel
             $types = ['labor'=>'Arbeid', 'material'=>'Materiaal', 'equipment'=>'Materieel',
                 'subcontract'=>'Onderaanneming', 'other'=>'Overige kosten'];
             $totals = array_fill_keys(array_keys($types), 0);
-            $html .= '<table><thead><tr><th scope="col">Regel</th><th scope="col">Kostensoort</th>'
+            $html .= '<div class="office-work-budget__table" tabindex="0" role="region" aria-label="Begrotingsregels"><table><thead><tr><th scope="col">Regel</th><th scope="col">Kostensoort</th>'
                 . '<th scope="col">Activiteit</th><th scope="col">Begroot excl. btw</th></tr></thead><tbody>';
             foreach ($lines as $line) {
                 if (!is_array($line) || !is_string($line['code'] ?? null)
@@ -115,9 +115,9 @@ final class ProjectBudgetPanel
                     . self::e($types[$line['cost_type']]).'</td><td>'.self::e($activity)
                     . '</td><td>'.self::e($money($line['baseline_cents'])).'</td></tr>';
             }
-            $html .= '</tbody></table><h3>Kostenverdeling en bewaking per kostensoort</h3>'
+            $html .= '</tbody></table></div><h3>Kostenverdeling en bewaking per kostensoort</h3>'
                 . '<p>Begroot is afkomstig uit de vergrendelde werkbegroting. Verplicht, werkelijk en prognose worden pas per kostensoort getoond na gecontroleerde bronkoppeling.</p>'
-                . '<div class="office-work-budget__cost-table"><table><thead><tr>'
+                . '<div class="office-work-budget__cost-table" tabindex="0" role="region" aria-label="Kostenverdeling"><table><thead><tr>'
                 . '<th scope="col">Kostensoort</th><th scope="col">Begroot</th>'
                 . '<th scope="col">Verplicht</th><th scope="col">Werkelijk</th><th scope="col">Prognose</th>'
                 . '</tr></thead><tbody>';
