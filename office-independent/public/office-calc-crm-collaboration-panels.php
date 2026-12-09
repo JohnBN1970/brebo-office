@@ -17,9 +17,16 @@ if($auditDetail!==null){
  $before=json_decode((string)$auditDetail['before_json'],true,64,JSON_THROW_ON_ERROR);$after=json_decode((string)$auditDetail['after_json'],true,64,JSON_THROW_ON_ERROR);
  $old=[];$new=[];foreach($before['lines']??[]as$line)$old[(string)($line['id']??$line['code'])]=$line;foreach($after['lines']??[]as$line)$new[(string)($line['id']??$line['code'])]=$line;
  echo '<section class="panel" id="wijzigingsdetail"><h2>Vastgelegde registratie #'.(int)$auditDetail['id'].'</h2><p>'.$h((string)$auditDetail['reason']).'</p><p class="muted">Controlecode '.$h((string)$auditDetail['content_hash']).'</p>';
+ if(is_array($after['commercial_change']??null)){
+  $commercialChange=$after['commercial_change'];$labels=['ak'=>'Algemene kosten (%)','risk'=>'Risico (%)','profit'=>'Winst (%)','adjustment'=>'Commerciële correctie (€)'];
+  echo '<div class="calc-scroll"><table><thead><tr><th>Onderdeel</th><th>Veld</th><th>Was</th><th>Wordt</th></tr></thead><tbody>';
+  foreach($commercialChange['fields']??[] as $change)echo '<tr><td>'.$h($change['recipe_instance_id']===null?'Centrale calculatie':'Recept '.$change['recipe_instance_id']).'</td><td>'.$h($labels[$change['field']]??(string)$change['field']).'</td><td>'.$h($change['old']===null?'Centraal percentage':(string)$change['old']).'</td><td>'.$h($change['new']===null?'Centraal percentage':(string)$change['new']).'</td></tr>';
+  echo '</tbody></table></div>';
+  if(isset($commercialChange['comment']))echo '<p>Toelichting: '.$h((string)$commercialChange['comment']).'</p>';
+ }
  if($old!==[]||$new!==[]){
   $cost=static function(?array $line):string{if($line===null)return '—';$total=0.0;foreach(['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost']as$column)$total+=(float)($line[$column]??0);return '€ '.number_format($total,4,',','.');};
-  echo '<div style="overflow:auto"><table><thead><tr><th>Omschrijving was</th><th>Omschrijving wordt</th><th>Aantal was</th><th>Aantal wordt</th><th>Eenheidskosten was</th><th>Eenheidskosten wordt</th></tr></thead><tbody>';
+  echo '<div class="calc-scroll"><table><thead><tr><th>Omschrijving was</th><th>Omschrijving wordt</th><th>Aantal was</th><th>Aantal wordt</th><th>Eenheidskosten was</th><th>Eenheidskosten wordt</th></tr></thead><tbody>';
   foreach(array_unique(array_merge(array_keys($old),array_keys($new)))as$key){$a=$old[$key]??null;$b=$new[$key]??null;if($auditDetail['event_kind']!=='revision_saved'&&$a===$b)continue;echo '<tr><td>'.$h((string)($a['description']??'—')).'</td><td>'.$h((string)($b['description']??'—')).'</td><td>'.$h((string)($a['quantity']??'—').' '.(string)($a['unit']??'')).'</td><td>'.$h((string)($b['quantity']??'—').' '.(string)($b['unit']??'')).'</td><td>'.$h($cost($a)).'</td><td>'.$h($cost($b)).'</td></tr>';}
   echo '</tbody></table></div>';
  }else echo '<p>'.$h(json_encode($after,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)).'</p>';

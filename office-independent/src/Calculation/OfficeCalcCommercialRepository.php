@@ -1,0 +1,346 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Calculation;
+
+use DomainException;
+use PDO;
+
+require_once __DIR__.'/OfficeCalcCommercialCalculator.php';
+require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
+require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+require_once __DIR__.'/OfficeCalcLineRules.php';
+
+/** Version-bound commercial metadata over the existing canonical cost rows. */
+final class OfficeCalcCommercialRepository
+{
+    private const FIELDS = ['ak'=>'general_cost_pct','risk'=>'risk_pct','profit'=>'profit_pct'];
+    private const COSTS = ['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'];
+
+    public function __construct(private readonly PDO $db) {}
+
+    public static function available(): bool
+    {
+        return getenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED') === 'enabled'
+            && getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED') === 'enabled'
+            && getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED') === 'enabled';
+    }
+
+    private static function percentage(mixed $value): string
+    {
+        if (!is_string($value) && !is_int($value)) throw new DomainException('Vul een percentage van 0 tot en met 100 in.');
+        $text = str_replace(',', '.', trim((string)$value));
+        // Existing DECIMAL(10,4) storage may append zeroes; never silently round a rate.
+        if (str_contains($text, '.')) $text = rtrim(rtrim($text, '0'), '.');
+        if (!preg_match('/^(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,2})?$/D', $text)
+            || bccomp($text, '100', 2) > 0) {
+            throw new DomainException('Vul een percentage van 0 tot en met 100 in met maximaal twee decimalen.');
+        }
+        return bcadd($text, '0', 2);
+    }
+
+    private static function adjustment(mixed $value): string
+    {
+        if (!is_string($value) && !is_int($value)) throw new DomainException('Ongeldige commerciële correctie.');
+        $text = str_replace(',', '.', trim((string)$value));
+        if (str_contains($text, '.')) $text = rtrim(rtrim($text, '0'), '.');
+        if (!preg_match('/^-?(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,2})?$/D', $text)) {
+            throw new DomainException('Vul de commerciële correctie in euro in met maximaal twee decimalen.');
+        }
+        return bcadd($text, '0', 2);
+    }
+
+    private static function cents(string $amount): int
+    {
+        $negative = str_starts_with($amount, '-');
+        $absolute = $negative ? substr($amount, 1) : $amount;
+        if (!preg_match('/^[0-9]+(?:\.[0-9]{1,8})?$/D', $absolute)) throw new DomainException('Ongeldige kostengrondslag.');
+        $rounded = bcmul(bcadd($absolute, '0.005', 8), '100', 0);
+        if (bccomp($rounded, '999999999999', 0) > 0) throw new DomainException('Het calculatiebedrag valt buiten het ondersteunde bereik.');
+        return ($negative ? -1 : 1) * (int)$rounded;
+    }
+
+    public static function money(int $cents): string { return bcdiv((string)$cents, '100', 2); }
+
+    private static function reason(string $reason): string
+    {
+        $reason = trim($reason);
+        if (mb_strlen($reason) > 1000) throw new DomainException('De toelichting mag maximaal 1000 tekens bevatten.');
+        return $reason;
+    }
+
+    private function locked(int $draft, int $actor, callable $rights, callable $operation): array
+    {
+        if (!self::available() || min($draft, $actor) < 1 || $this->db->inTransaction()) {
+            throw new DomainException('Commerciële instellingen zijn niet beschikbaar.');
+        }
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE id=?'.($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+            $q->execute([$draft]);
+            if ($q->fetchColumn() === false) throw new DomainException('Calculatie ontbreekt.');
+            (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actor, $draft, $rights);
+            $result = $operation();
+            $this->db->commit();
+            return $result;
+        } catch (\Throwable $error) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
+    public function read(int $draft, int $actor, callable $rights): array
+    {
+        return $this->locked($draft, $actor, $rights, fn():array => $this->readLocked($draft));
+    }
+
+    private function readLocked(int $draft): array
+    {
+        $audit = new OfficeCalcDraftCollaboration($this->db);
+        $state = $audit->state($draft);
+        if ($state['version'] === null) {
+            $model = ['version_id'=>null,'version_no'=>1,'defaults'=>['ak'=>'0.00','risk'=>'0.00','profit'=>'0.00'],
+                'adjustment'=>'0.00','recipes'=>[],'non_recipe_lines'=>[],
+                'totals'=>(new OfficeCalcCommercialCalculator())->calculate(['ak'=>0,'risk'=>0,'profit'=>0],[])['totals'],
+                'direct_decimal'=>'0.00000000','sales_price'=>'0.00','persisted_sales_price'=>null];
+        } else {
+            $model = $this->model((int)$state['version']['id']);
+        }
+        $model['token'] = $audit->token($state);
+        return $model;
+    }
+
+    /** Caller holds the canonical draft lock. Creates only the existing identity/version rows. */
+    private function ensureVersion(int $draft, array $state): int
+    {
+        if ($state['calculation'] !== null && $state['calculation']['status'] !== 'draft') throw new DomainException('De calculatie is vergrendeld.');
+        if ($state['version'] !== null) {
+            $this->assertMutable($state['version']);
+            return (int)$state['version']['id'];
+        }
+        $calculation = $state['calculation'];
+        if ($calculation === null) {
+            $q = $this->db->prepare('SELECT calculation_id FROM office_calc_crm_drafts WHERE id=? AND project_id IS NULL');
+            $q->execute([$draft]);
+            $identity = (int)$q->fetchColumn();
+            if ($identity < 1) throw new DomainException('De Office-calculatie-identiteit ontbreekt.');
+            $q = $this->db->prepare("INSERT INTO calculations(office_project_id,office_calculation_id,code,title,status) VALUES(NULL,?,?,?,'draft')");
+            $q->execute([$identity,'CRM-DRAFT-'.$draft,'CRM calculatie #'.$draft]);
+            $calculation = ['id'=>(int)$this->db->lastInsertId()];
+        }
+        $q = $this->db->prepare("INSERT INTO calculation_versions(calculation_id,version_no,status) VALUES(?,1,'draft')");
+        $q->execute([$calculation['id']]);
+        return (int)$this->db->lastInsertId();
+    }
+
+    private function assertMutable(array $version): void
+    {
+        if (($version['status'] ?? null) !== 'draft' || !empty($version['locked_at'])
+            || (isset($version['calculation_status']) && $version['calculation_status'] !== 'draft')) {
+            throw new DomainException('Een vastgestelde of vergrendelde calculatie kan niet worden gewijzigd.');
+        }
+        if (isset($version['commercial_method']) && $version['commercial_method'] !== 'tail_costs') {
+            throw new DomainException('Deze versie gebruikt een andere bestaande commerciële berekeningswijze.');
+        }
+    }
+
+    public function saveDefaults(int $draft, int $actor, array $input, callable $rights, string $expected, string $reason = ''): array
+    {
+        if (array_diff(array_keys($input), ['ak','risk','profit','adjustment']) !== []
+            || count(array_intersect(array_keys($input), ['ak','risk','profit'])) !== 3) throw new DomainException('Vul AK, risico en winst in.');
+        $values = [];
+        foreach (self::FIELDS as $field => $_) $values[$field] = self::percentage($input[$field]);
+        $adjustment = array_key_exists('adjustment', $input) ? self::adjustment($input['adjustment']) : null;
+        $reason = self::reason($reason);
+        return $this->locked($draft, $actor, $rights, function() use ($draft,$actor,$expected,$values,$adjustment,$reason):array {
+            $audit = new OfficeCalcDraftCollaboration($this->db);
+            $before = $audit->state($draft);
+            $audit->expect($expected, $before);
+            $version = $this->ensureVersion($draft, $before);
+            $previous = $this->model($version);
+            $nextAdjustment = $adjustment ?? $previous['adjustment'];
+            $changes = [];
+            foreach ($values as $field => $value) {
+                if ($previous['defaults'][$field] !== $value) $changes[] = ['recipe_instance_id'=>null,'field'=>$field,'old'=>$previous['defaults'][$field],'new'=>$value];
+            }
+            if ($previous['adjustment'] !== $nextAdjustment) $changes[] = ['recipe_instance_id'=>null,'field'=>'adjustment','old'=>$previous['adjustment'],'new'=>$nextAdjustment];
+            $q = $this->db->prepare("UPDATE calculation_versions SET general_cost_pct=?,risk_pct=?,profit_pct=?,commercial_adjustment=? WHERE id=? AND status='draft'");
+            $q->execute([$values['ak'],$values['risk'],$values['profit'],$nextAdjustment,$version]);
+            $this->refreshVersion($version);
+            $this->record($audit, $draft, $actor, $version, $changes, $reason, $before);
+            return $this->readLocked($draft);
+        });
+    }
+
+    /** A null or empty percentage resets that field to its central default. */
+    public function saveRecipeOverrides(int $draft, int $actor, string $instance, array $input, callable $rights, string $expected, string $reason = ''): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,32}$/D', $instance) || $input === []
+            || array_diff(array_keys($input), ['ak','risk','profit']) !== []) throw new DomainException('Ongeldige receptinstelling.');
+        $values = [];
+        foreach ($input as $key => $value) $values[$key] = $value === null || (is_string($value) && trim($value) === '') ? null : self::percentage($value);
+        $reason = self::reason($reason);
+        return $this->locked($draft, $actor, $rights, function() use ($draft,$actor,$instance,$values,$expected,$reason):array {
+            $audit = new OfficeCalcDraftCollaboration($this->db);
+            $before = $audit->state($draft);
+            $audit->expect($expected, $before);
+            if ($before['version'] === null) throw new DomainException('Het recept ontbreekt in deze calculatie.');
+            $version = $this->ensureVersion($draft, $before);
+            $previous = $this->model($version);
+            if (!isset($previous['recipes'][$instance])) throw new DomainException('Het recept hoort niet bij deze calculatieversie.');
+            $overrides = $previous['recipes'][$instance]['override_percentages'];
+            $changes = [];
+            foreach ($values as $key => $value) {
+                if ($overrides[$key] !== $value) $changes[] = ['recipe_instance_id'=>$instance,'field'=>$key,'old'=>$overrides[$key],'new'=>$value];
+                $overrides[$key] = $value;
+            }
+            $q = $this->db->prepare('DELETE FROM office_calc_recipe_commercial_overrides WHERE version_id=? AND recipe_instance_id=?');
+            $q->execute([$version,$instance]);
+            if (array_filter($overrides, static fn($value):bool => $value !== null) !== []) {
+                $q = $this->db->prepare('INSERT INTO office_calc_recipe_commercial_overrides(version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct,updated_by,updated_at) VALUES(?,?,?,?,?,?,?)');
+                $q->execute([$version,$instance,$overrides['ak'],$overrides['risk'],$overrides['profit'],$actor,gmdate('Y-m-d H:i:s')]);
+            }
+            $this->refreshVersion($version);
+            $this->record($audit, $draft, $actor, $version, $changes, $reason, $before);
+            return $this->readLocked($draft);
+        });
+    }
+
+    private function record(OfficeCalcDraftCollaboration $audit, int $draft, int $actor, int $version, array $changes, string $reason, array $before): void
+    {
+        $after = $audit->state($draft);
+        $after['commercial_change'] = ['version_id'=>$version,'version_no'=>(int)$after['version']['version_no'], 'fields'=>$changes];
+        if ($reason !== '') $after['commercial_change']['comment'] = $reason;
+        // Existing history records own actor/time/hash and advance the shared revision token.
+        $audit->record($draft, $actor, 'revision_saved', 'Commerciële instellingen gewijzigd', $before, $after);
+    }
+
+    /** Internal hook: call after direct-cost refresh, inside its authorized draft transaction. */
+    public function refreshVersion(int $version): array
+    {
+        if (!self::available() || !$this->db->inTransaction()) throw new DomainException('Commerciële herberekening vereist de beveiligde calculatietransactie.');
+        $model = $this->model($version);
+        $q = $this->db->prepare('SELECT v.*,c.status AS calculation_status FROM calculation_versions v JOIN calculations c ON c.id=v.calculation_id WHERE v.id=?');
+        $q->execute([$version]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$row) throw new DomainException('Calculatieversie ontbreekt.');
+        $this->assertMutable($row);
+        $q = $this->db->prepare("UPDATE calculation_versions SET sales_price=? WHERE id=? AND status='draft'");
+        $q->execute([$model['sales_price'],$version]);
+        return $model;
+    }
+
+    /** Authenticated quotation callers already own the source row lock/transaction. */
+    public function snapshotForVersion(int $version): array
+    {
+        if (!self::available() || !$this->db->inTransaction()) throw new DomainException('Offerteoverdracht vereist de beveiligde brontransactie.');
+        $model = $this->model($version);
+        if ($model['persisted_sales_price'] !== null
+            && bccomp($model['persisted_sales_price'], $model['sales_price'], 2) !== 0) {
+            throw new DomainException('De opgeslagen verkoopprijs wijkt af van de actuele calculatie. Bereken de calculatie opnieuw.');
+        }
+        return ['calculation_version_id'=>$version,'calculation_version'=>$model['version_no'],
+            'method'=>'recipe_tail_costs','basis'=>'AK op directe kosten; risico op direct + AK; winst op direct + AK + risico; afronding per stap op centen',
+            'defaults'=>$model['defaults'],'recipes'=>$model['recipes'],'non_recipe_lines'=>$model['non_recipe_lines'],
+            'totals'=>$model['totals'],'sales_price_ex_vat'=>$model['sales_price'],
+            'amount_ex_vat_cents'=>$model['totals']['sale_cents'],'direct_cost_ex_vat'=>$model['direct_decimal'],
+            'source_hash'=>$model['source_hash']];
+    }
+
+    private function model(int $versionId): array
+    {
+        $q = $this->db->prepare('SELECT * FROM calculation_versions WHERE id=?');
+        $q->execute([$versionId]);
+        $version = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$version) throw new DomainException('Calculatieversie ontbreekt.');
+        if (isset($version['commercial_method']) && $version['commercial_method'] !== 'tail_costs') throw new DomainException('Deze versie gebruikt een andere bestaande commerciële berekeningswijze.');
+        $defaults = [];
+        $basisPoints = [];
+        foreach (self::FIELDS as $key => $field) {
+            $defaults[$key] = self::percentage((string)($version[$field] ?? '0'));
+            $basisPoints[$key] = (int)bcmul($defaults[$key], '100', 0);
+        }
+        $adjustment = self::adjustment((string)($version['commercial_adjustment'] ?? '0'));
+        $q = $this->db->prepare('SELECT recipe_instance_id,ak_pct,risk_pct,profit_pct FROM office_calc_recipe_commercial_overrides WHERE version_id=? ORDER BY recipe_instance_id');
+        $q->execute([$versionId]);
+        $storedOverrides = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $override) $storedOverrides[(string)$override['recipe_instance_id']] = $override;
+        $q = $this->db->prepare("SELECT * FROM calculation_lines WHERE version_id=? AND line_type='item' ORDER BY sort_order,id");
+        $q->execute([$versionId]);
+        $groups = [];
+        $exactTotal = '0.00000000';
+        $sourceRows = $q->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($sourceRows as $line) {
+            $projection = OfficeCalcLineRules::project($line);
+            // Options and notes retain their canonical source, but never attract
+            // markups or become part of the current priced scope.
+            if (!$projection['included']) continue;
+            $cost = $projection['direct_total'];
+            $exactTotal = bcadd($exactTotal, $cost, 8);
+            $meta = null;
+            if (is_string($line['source_details'] ?? null) && $line['source_details'] !== '') {
+                $details = json_decode($line['source_details'], true);
+                if (is_array($details) && is_array($details['_office_recipe_v1'] ?? null)) $meta = $details['_office_recipe_v1'];
+            }
+            $instance = is_string($meta['instance_id'] ?? null) ? $meta['instance_id'] : null;
+            if ($instance !== null && !preg_match('/^[A-Za-z0-9_-]{1,32}$/D', $instance)) throw new DomainException('Ongeldige receptidentiteit in de calculatie.');
+            $key = $instance === null ? 'line:'.$line['id'] : 'recipe:'.$instance;
+            if (!isset($groups[$key])) $groups[$key] = ['id'=>$instance ?? (string)$line['id'], 'recipe_instance_id'=>$instance,
+                'name'=>$instance === null ? (string)$line['description'] : (string)($meta['name'] ?? $line['description']),
+                'direct_decimal'=>'0.00000000','line_ids'=>[]];
+            $groups[$key]['direct_decimal'] = bcadd($groups[$key]['direct_decimal'], $cost, 8);
+            $groups[$key]['line_ids'][] = (int)$line['id'];
+        }
+        if (bccomp($exactTotal, (string)$version['direct_cost'], 8) !== 0) throw new DomainException('De directe kosten wijken af van de opgeslagen calculatieregels.');
+        // Allocate fractions of a cent deterministically so the group sum equals
+        // the rounded canonical direct cost, without changing any source quantity/price.
+        $directCents = self::cents($exactTotal);
+        $floorSum = 0;
+        $remainders = [];
+        foreach ($groups as $key => &$group) {
+            $scaled = bcmul($group['direct_decimal'], '100', 8);
+            $group['direct_cents'] = (int)bcadd($scaled, '0', 0);
+            $floorSum += $group['direct_cents'];
+            $remainders[$key] = bcsub($scaled, (string)$group['direct_cents'], 8);
+        }
+        unset($group);
+        uksort($remainders, static function(string $a, string $b) use ($remainders):int {
+            $compare = bccomp($remainders[$b], $remainders[$a], 8);
+            return $compare !== 0 ? $compare : strcmp($a, $b);
+        });
+        $remainder = $directCents - $floorSum;
+        foreach ($remainders as $key => $_) { if ($remainder-- <= 0) break; $groups[$key]['direct_cents']++; }
+        $inputs = [];
+        foreach ($groups as $key => &$group) {
+            $percentages = ['ak'=>null,'risk'=>null,'profit'=>null];
+            $overrides = [];
+            $stored = $group['recipe_instance_id'] === null ? [] : ($storedOverrides[$group['recipe_instance_id']] ?? []);
+            foreach (self::FIELDS as $rate => $_) {
+                if (isset($stored[$rate.'_pct'])) {
+                    $percentages[$rate] = self::percentage((string)$stored[$rate.'_pct']);
+                    $overrides[$rate] = (int)bcmul($percentages[$rate], '100', 0);
+                }
+            }
+            $group['override_percentages'] = $percentages;
+            $group['inherited'] = array_map(static fn($value):bool => $value === null, $percentages);
+            $inputs[] = ['id'=>$key,'direct_cents'=>$group['direct_cents'],'overrides'=>$overrides];
+        }
+        unset($group);
+        try { $result = (new OfficeCalcCommercialCalculator())->calculate($basisPoints, $inputs, self::cents($adjustment)); }
+        catch (\InvalidArgumentException $error) { throw new DomainException('De commerciële berekening valt buiten het ondersteunde bereik.', 0, $error); }
+        if ($result['totals']['sale_cents'] < 0 || $result['totals']['sale_cents'] > 999999999999) throw new DomainException('De commerciële correctie geeft een ongeldige verkoopprijs.');
+        $recipes = [];
+        $other = [];
+        foreach ($groups as $key => $group) {
+            $row = array_merge($group, $result['recipes'][$key]);
+            if ($group['recipe_instance_id'] === null) $other[$group['id']] = $row;
+            else $recipes[$group['recipe_instance_id']] = $row;
+        }
+        return ['version_id'=>$versionId,'version_no'=>(int)$version['version_no'],'defaults'=>$defaults,
+            'adjustment'=>$adjustment,'recipes'=>$recipes,'non_recipe_lines'=>$other,'totals'=>$result['totals'],
+            'direct_decimal'=>$exactTotal,'sales_price'=>self::money($result['totals']['sale_cents']),
+            'persisted_sales_price'=>isset($version['sales_price']) ? (string)$version['sales_price'] : null,
+            'source_hash'=>hash('sha256', json_encode(['version'=>$versionId,'defaults'=>$defaults,'adjustment'=>$adjustment,
+                'lines'=>$sourceRows,'overrides'=>$storedOverrides], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE))];
+    }
+}
