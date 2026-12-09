@@ -68,12 +68,15 @@ final class OfficeIssuedQuotationPdf
         $calculationSource=array_key_exists('source',$snapshot);
         $allowed=$calculationSource
             ? ['source','title','currency','direct_cost_ex_vat','commercial_sale_price_ex_vat',
-                'status','lines','amount_ex_vat_cents','term_schedule','commercial_breakdown']
+                'status','lines','amount_ex_vat_cents','term_schedule','commercial_breakdown','execution_snapshot_schema']
             : ['title','sections','amount_ex_vat_cents','currency'];
         if (array_diff(array_keys($snapshot),$allowed)) {
             throw new DomainException('Offertemodel bevat niet-ondersteunde onderdelen.');
         }
         if ($calculationSource) {
+            // Version marker only. Private physical/price evidence stays in the internal cost binding.
+            if (array_key_exists('execution_snapshot_schema',$snapshot) && $snapshot['execution_snapshot_schema']!==1)
+                throw new DomainException('Onbekende uitvoeringsgrondslag van de calculatie-offerte.');
             $source=$snapshot['source'];
             if (!is_array($source) || (int)($source['deal_id']??0)!==(int)$data['deal_id']
                 || (int)($source['calculation_version']??0)!==(int)$data['calculation_version']

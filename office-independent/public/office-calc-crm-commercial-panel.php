@@ -42,4 +42,4 @@ if($commercialRows===[])echo '<tr><td colspan="7">Voeg calculatieregels toe om d
 $totals=$commercial['totals'];
 echo '<tr><td>Commerciële correctie</td><td colspan="4"></td><td class="numeric">'.$commercialMoney((int)$totals['commercial_adjustment_cents']).'</td><td>Eenmalig op totaal</td></tr><tr class="calc-commercial-total"><td>Totaal</td>';
 foreach(['direct_cents','ak_cents','risk_cents','profit_cents','sale_cents'] as $key)echo '<td class="numeric">'.$commercialMoney((int)$totals[$key]).'</td>';
-echo '<td>Exclusief btw</td></tr></tbody></table></div><p class="muted">De offerte neemt deze verkoopprijs en opbouw als vaste versie over. De werkbegroting gebruikt de directe kosten en arbeidsuren.</p></section>';
+echo '<td>Exclusief btw</td></tr></tbody></table></div><p class="muted">Een nieuwe offerte-uitgifte bewaart deze verkoopprijs, directe kosten en vastgelegde uitvoeringsgegevens. De werkbegroting gebruikt na acceptatie precies die uitgifte. Niet vastgelegde uren of artikelbronnen blijven onbekend.</p></section>';

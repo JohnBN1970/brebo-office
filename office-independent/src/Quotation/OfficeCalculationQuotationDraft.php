@@ -9,6 +9,7 @@ use Brebo\Office\Calculation\OfficeCalcLineRules;
 require_once __DIR__.'/OfficeQuotationTermSchedule.php';
 require_once __DIR__.'/../Calculation/OfficeCalcCommercialRepository.php';
 require_once __DIR__.'/../Calculation/OfficeCalcLineRules.php';
+require_once __DIR__.'/../Calculation/OfficeCalcExecutionSnapshot.php';
 
 /**
  * Creates one quotation draft for an exact native calculation revision.
@@ -91,8 +92,11 @@ final class OfficeCalculationQuotationDraft
             if (bccomp($sum,(string)$source['direct_cost'],8)!==0) {
                 throw new DomainException('Kostprijscontrole mislukt.');
             }
+            $execution=\Brebo\Office\Calculation\OfficeCalcExecutionSnapshot::build($rows,$sourceHash);
+            \Brebo\Office\Calculation\OfficeCalcExecutionSnapshot::validate($execution,$costLines,$sourceHash);
             $costJson=json_encode(['native_calculation_id'=>(int)$source['native_id'],'native_version_id'=>(int)$source['version_id'],
-                'source_hash'=>$sourceHash,'line_properties'=>$ruleLines,'lines'=>$costLines],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+                'source_hash'=>$sourceHash,'line_properties'=>$ruleLines,'lines'=>$costLines,
+                'execution_snapshot'=>$execution],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
             $snapshot=[
                 'source'=>['deal_id'=>$dealId,'draft_id'=>$draftId,'calculation_version'=>$versionNo],
                 'title'=>(string)$source['title'],
@@ -100,6 +104,7 @@ final class OfficeCalculationQuotationDraft
                 'direct_cost_ex_vat'=>(string)$source['direct_cost'],
                 'commercial_sale_price_ex_vat'=>null,
                 'status'=>'draft',
+                'execution_snapshot_schema'=>1,
                 'lines'=>$customerLines
             ];
             if ($commercialEnabled && !$manualExisting) {

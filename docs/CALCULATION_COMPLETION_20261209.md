@@ -59,7 +59,7 @@ De actuele VPS-deployer is `scripts/deployment/deploy_office_test_vps.sh`, als `
 
 ## Derde functionele bronbatch: AI, documentreview en woningen
 
-De branch `feature/calculation-finalization-20261210` vertrekt van develop `465f540ddb4862bdf2d7a331b38e5ca6edcaf5ff`, na de geslaagde referentie-/scope-/nachtbatch #2331 en logoacceptatie #2332. De status van deze derde batch is **in controle**: bron en gerichte ketentests zijn aangesloten; PR-controles, bestaande VPS-uitrol en liveacceptatie blijven afzonderlijke stappen.
+De derde batch is via [#2334](https://github.com/JohnBN1970/brebo-office/pull/2334) gemerged als `629ecd37356fba2eb76882a2d14bd4d0a3827361`, na 13 geslaagde workflows. [Centrale run 48430300385](https://github.com/JohnBN1970/brebo-office/actions/runs/48430300385) en [VPS-job 148756468914](https://github.com/JohnBN1970/brebo-office/actions/runs/48430300385/job/148756468914) bevestigen de exacte actieve release en assets op 10 december om 00:29 CET. Ingelogd rond 00:31 CET: drie bestaande regels voor € 1.200,00 en de revisievergelijking intact, nieuwe document- en AI-panelen zichtbaar. De specialist en commerciële opslag melden niet vrijgegeven; documentopname/bouwdelenregister meldt voor dit account geen toegang. Geen gegevens of rechten gewijzigd. **Bron uitgerold; volledige functionele Office-test-vrijgave blijft geblokkeerd.** Het definitieve bewijs staat in dezelfde PR.
 
 | Onderdeel | Aangesloten gedrag | Bewijs en begrenzing |
 | --- | --- | --- |
@@ -79,7 +79,37 @@ De bestaande VPS-preflight heeft afzonderlijke alleen-lezen `--plan-workbench` /
 
 De sessie heeft geen callable Hostinger/VPS-beheerverbinding met de bestaande root-beheerde configuratie. De concreet voorbereide migraties moeten daarom via die bestaande bevoegde route worden geïnstalleerd en geverifieerd voordat volledige Office-test-vrijgave mogelijk is. Ook de nieuwe agentroute vereist een afzonderlijke release via het bestaande Integration API-contract; in deze batch wordt geen productie-Worker gedeployd. Een ontbrekend providersecret is niet vastgesteld en wordt niet verondersteld.
 
-De normale leveranciersofferte-/materiaalimport blijft via het bestaande materiaalregister en de gecontroleerde cataloguskeuze werken. Documentmeetstaten zijn geen vervanging van die prijsimport. De exacte fysieke materiaal- en arbeidsurenmetadata in de uitgifte → werkbegroting-overdracht wordt afzonderlijk gecontroleerd: een exact financieel budgetbedrag bewijst geen complete bestellijst, deelleveringen of inkoopketen.
+De normale leveranciersofferte-/materiaalimport blijft via het bestaande materiaalregister en de gecontroleerde cataloguskeuze werken. Documentmeetstaten zijn geen vervanging van die prijsimport. De vierde batch hieronder sluit de exacte fysieke materiaal- en arbeidsurenmetadata in de uitgifte → werkbegroting-overdracht aan. Dit bewijst geen complete bestellijst, deelleveringen of inkoopketen.
+
+## Vierde functionele bronbatch: exacte uitvoeringsoverdracht
+
+[PR #2335](https://github.com/JohnBN1970/brebo-office/pull/2335), branch `feature/calculation-execution-handoff-20261210`, gestart op `629ecd37356fba2eb76882a2d14bd4d0a3827361` en geïntegreerd met actuele develop `296b318d0c650840e091b75105f550bca1e3a34f` inclusief Marketing #2333. Status **in controle**: implementatie, onafhankelijke review en gerichte regressies geslaagd; definitieve GitHub-checks, uitrol en echte Office-test-keten blijven afzonderlijke stappen.
+
+De geaccepteerde offerteversie is de onveranderlijke bron voor de werkbegroting. Een nieuwe `execution_snapshot` staat naast de bestaande financiële `lines` in het bestaande `cost_json`. De offerte bewaart uitsluitend een schemamarker voor deze binding; interne uitvoeringsmetadata komt niet in de klant-PDF. Er zijn geen nieuwe tabellen, budgetkolommen of alternatieve financiële regels.
+
+| Onderdeel | Vastgelegd gedrag |
+| --- | --- |
+| Fysieke bron | Eén unieke bronregel met contract- en effectieve hoeveelheid, eenheid, oorspronkelijke netto-invoer, regeltype en basisdeelname. Meerdere financiële componentregels tellen de fysieke bron eenmaal. Nulprijsregels en uitgesloten opties blijven behouden. |
+| Arbeid | Exacte bronuren, contracturen, norm, normdriver, tariefcode en normbron. Echte receptarbeid toont factor plus meetbasis; een materiaalfactor wordt niet als arbeidsnorm gebruikt. Ontbrekende uren blijven onbekend en het totaallabel noemt een gedeeltelijk budget. |
+| Materiaal | Canonieke leverancierartikel-/prijsversie en opgeslagen prijsbron. Totalisatie uitsluitend per artikelidentiteit en eenheid; geen matching op vrije omschrijving. Behoefte, aankoophoeveelheid, verpakkingsgrootte en aantal verpakkingen blijven afzonderlijk. |
+| Precisie | De fysieke uitvoeringssnapshot gebruikt vier decimalen. Een afleiding als 1,2345 verpakking × 0,3333 kg = 0,41145885 kg wordt niet naar vier decimalen afgerond: fysieke hoeveelheid onbekend met verklaring, canoniek verpakkingsaantal intact. |
+| Historie | Lezen via exacte acceptatierevisie, uitgegeven offertehash, kostenhash, calculatie-identiteiten en vastgestelde financiële baseline. Geen actuele calculatie- of cataloguswaarden achteraf invullen. Oude uitgiften zonder snapshot blijven financieel bruikbaar en tonen uitvoering onbekend. |
+| Acceptatie | De native transfer valideert de binding opnieuw binnen de bestaande project-/acceptatietransactie. Een nieuwe schemamarker zonder verplichte metadata, hashafwijking of gewijzigde baseline blokkeert. |
+| Werkbegrotingsscherm | Geautoriseerd overzicht van vastgelegde hoeveelheden, normuren en materiaalbronnen; opties buiten de basis; contract/werkelijk/netto expliciet. Gedeelde externe CSS, geen nieuwe schrijfacties of bestelknoppen. |
+
+De bestaande materiaalprojectie voor bestellingen/ontvangsten gebruikte soms het oude integerplaatsvulveld terwijl een exacte decimale hoeveelheid beschikbaar was. Zij gebruikt nu die decimale hoeveelheid, maar blijft een model in duizendsten: 1,2340 wordt exact 1234 duizendsten; 1,2345 krijgt een expliciete niet-match en wordt niet afgerond. Het uitvoeringspaneel ondersteunt die vierde decimaal wel. De afzonderlijke bestel- en ontvangstmodule is hiermee niet volledig op vier decimalen vrijgegeven.
+
+### Gerichte bewijzen
+
+23 gerichte regressies en lint van de 14 gewijzigde/nieuwe domein-PHPbestanden slagen. De onafhankelijke review bevestigt bronbinding, oude uitgiften, late prijswijzigingen, ontbrekende metadata, unieke fysieke regels, opties, nulwaarden, HTML-escaping, artikelidentiteiten, normbetekenis en decimale exactheid.
+
+De uitgebreide bestaande `OfficeIssuedQuotationChainMariaDbTest.php` doorloopt echte login/CSRF, concept, prijsversie, O-nummer, PDF, één lokale mailcapture, klantacceptatie, native project/baseline en echte `ProjectBudgetPanel::render`. Eén fysieke bron van **1,2345 m en 0,6172 uur** met artikel 77/prijs 88 behoudt twee financiële componentregels zonder dubbeltelling. Een trigger corrumpeert de kostenhash midden in de echte acceptatie. Project, memberships, acceptatie, transfer, baseline en regels rollen terug en de oorspronkelijke bronbytes blijven intact. Daarna slaagt de normale keten. Alle data is fictief; geen externe mail.
+
+De vier nieuwe proeven `OfficeCalcExecutionSnapshotTest`, `OfficeCalcExecutionHandoffReadModelTest`, `OfficeCalcMaterialQuantityPrecisionTest` en `ProjectBudgetExecutionPanelTest` staan in de bestaande centrale bronpoort. De bestaande offertecontext- en volledige MariaDB-keten blijven in `office-deal-regression`. De bestaande rapport→calculatie→budgetterugrol is eveneens op echte MariaDB geslaagd. Definitieve release- en acceptatiegegevens worden na merge in dezelfde functionele PR vastgelegd.
+
+De daadwerkelijke schermreview vond nog witte geneste secties met lichte nachttekst in het budgetpaneel. Ook veroorzaakten twee bestaande financiële tabellen 96 px paginaoverflow op een viewport van 390 px. Deze zijn binnen dezelfde batch hersteld met de bestaande themakleuren en eigen focusbare tabelscrollregio's. De gerichte hertest van de echte renderer en gedeelde navigatie op 1600 en 390 px slaagt in dag en nacht: documentbreedte gelijk aan viewport, laagste gemeten contrast 4,76:1 in dag en 7,80:1 in nacht, werkende bronuitklappers en geen JavaScriptfouten. De bestaande werkplek-browserpoort bevat nu ook deze native budgetfixture. Alle 40 gevallen op 1440/390 px in dag en nacht slagen lokaal. Deze rendererproef is visueel bewijs; de afzonderlijke echte MariaDB/HTTP-acceptatie bewijst de rechten en financiële keten.
+
+Na integratie met develop `296b318d` zijn alle vijf aanvullende Marketing-scenario's en de volledige uitvoeringstoets behouden. De samengevoegde bestaande browsergate slaagt lokaal voor **60/60 gevallen**: 15 scenario's op 1440/390 px in dag en nacht. De centrale bronpoort bewaart beide moduleketens. Definitieve GitHub-checks worden op deze geïntegreerde head opnieuw uitgevoerd.
 
 ## Ingelogde controle en gerichte vervolgbatch
 

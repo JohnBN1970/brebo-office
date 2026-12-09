@@ -66,3 +66,17 @@ progress.project-progress::-moz-progress-bar { background: #175a91; border-radiu
 .office-project-page :is(.project-building-item, .module) { background: var(--office-raised, #f8fafc); color: var(--office-ink, #1b2634); border-color: var(--office-line, #dbe1e8); }
 .office-project-page :is(.project-identity small, .module small, .project-metric span, .project-metric small, .project-muted) { color: var(--office-muted, #63748a); }
 .office-project-page .project-buildings-panel table th { background: var(--office-raised, #f8fafc); }
+.office-project-page :is(.office-work-budget, .office-budget-execution) { min-width: 0; max-width: 100%; background: var(--office-surface, #fff); color: var(--office-ink, #1b2634); border-color: var(--office-line, #dbe1e8); }
+.office-project-page .office-work-budget { padding: clamp(14px, 2vw, 24px); }
+.office-project-page .office-work-budget .office-work-budget__kpi strong { color: var(--office-muted, #637990); }
+.office-project-page .office-work-budget .office-work-budget__kpi span { color: var(--office-ink, #153b60); }
+.office-work-budget__table, .office-work-budget__cost-table { min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+.office-budget-execution { margin-top: 24px; padding: 16px 0 0; border-width: 1px 0 0; border-style: solid; border-radius: 0; }
+.office-budget-execution__scroll { overflow-x: auto; max-width: 100%; }
+.office-budget-execution table { min-width: 680px; }
+.office-budget-execution td { min-width: 100px; color: var(--office-ink, #1b2634); }
+.office-budget-execution td:first-child { min-width: 200px; }
+.office-budget-execution small { display: block; margin-top: 5px; color: var(--office-muted, #63748a); }
+.office-budget-execution details { min-width: 140px; }
+.office-budget-execution summary { cursor: pointer; color: var(--office-blue, #1769a6); }
+.office-budget-execution details p { margin: 6px 0; overflow-wrap: anywhere; }
