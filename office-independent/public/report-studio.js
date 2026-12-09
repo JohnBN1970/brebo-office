@@ -94,6 +94,7 @@ function init(root) {
 
     const frame=node('div');
     frame.className='report-photo-frame';
+    frame.style.maxWidth=({small:'50%',medium:'75%',large:'100%'})[data.size]||'100%';
 
     const image=node('img');
     image.alt='Projectfoto '+documentId;
@@ -301,6 +302,11 @@ function init(root) {
       input.addEventListener('input',()=>{block.data[key]=input.value;changed();const preview=box.querySelector('.report-instrument-preview');if(preview)preview.replaceWith(instrumentPreview(block));});
       label.append(input);box.append(label,node('br'));
      }
+    }
+    if(['photo','annotation'].includes(block.type)){
+     const size=node('select');size.setAttribute('aria-label','Fotoformaat');
+     for(const [value,label] of Object.entries({small:'Klein',medium:'Middel',large:'Groot'})){const option=node('option',label);option.value=value;size.append(option);}
+     size.value=block.data.size||'large';size.addEventListener('change',()=>{block.data.size=size.value;changed();const preview=box.querySelector('.report-instrument-preview');if(preview)preview.replaceWith(instrumentPreview(block));});box.append(size);
     }
     box.append(instrumentPreview(block));
     const up=button('Omhoog',()=>move(chapter,block.id,chapter,index-1));up.disabled=index===0;
