@@ -246,11 +246,10 @@ window.addEventListener('load', () => setTimeout(async () => {
     : (config.fixture === 'finance' ? document.querySelector('.fd')
     : (config.width < 700 && config.fixture.startsWith('builder') ? document.querySelector('.office-dash-builder') : main));
   if (screenshotTarget) window.scrollTo(0, screenshotTarget.getBoundingClientRect().top + scrollY);
-  // Virtual timers do not prove that the compositor has presented the scrolled
-  // page. Give layout and paint their own frames before publishing the result.
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    parent.postMessage({kind: 'companycontrol-workspace-fixture', report}, '*');
-  }));
+  // Headless virtual-time mode can exhaust its budget before animation-frame
+  // callbacks run. Image decoding is awaited above; the compositor command-line
+  // flag coordinates painting separately from this result-message timer.
+  setTimeout(() => parent.postMessage({kind: 'companycontrol-workspace-fixture', report}, '*'), 50);
 }, 180));
 """
 
