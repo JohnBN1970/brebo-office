@@ -16,6 +16,7 @@ function init(root) {
 
  function syncApproval(){
   const disabled=Boolean(pending||saving||blocked||revision<1);
+  root.dataset.aiSaved=disabled?'0':'1';
 
   for(const form of submitForms){
    const field=form.querySelector('input[name="revision"]');

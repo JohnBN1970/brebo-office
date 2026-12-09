@@ -343,6 +343,31 @@ try {
         exit;
     }
 
+    if (in_array($_GET['view']??null,['photo-list','photo-upload'],true)) {
+        header('Content-Type: application/json');
+        if ($type!=='project' || !is_string($reportStorageRoot) || $reportStorageRoot==='') {
+            http_response_code(503);exit;
+        }
+        foreach (['OfficePrivateFileStorage','OfficeDocumentRegistry','OfficeProjectDocumentService'] as $class) require_once $src.'Documents/'.$class.'.php';
+        $documents=new \Brebo\Office\Documents\OfficeProjectDocumentService(
+            $db,new \Brebo\Office\Documents\OfficePrivateFileStorage($reportStorageRoot),
+            new \Brebo\Office\Documents\OfficeDocumentRegistry($db),new OfficeNativeProjectAccess($db)
+        );
+        if ($_GET['view']==='photo-list' && $method==='GET') {
+            echo json_encode(['photos'=>$documents->listPhotos((int)$actor,$id)],JSON_THROW_ON_ERROR);exit;
+        }
+        if ($_GET['view']!=='photo-upload' || $method!=='POST') {http_response_code(405);exit;}
+        $cookie=$_COOKIE['office_report_csrf']??'';
+        $token=$_SERVER['HTTP_X_CSRF_TOKEN']??'';
+        if (!$canEdit || !is_string($cookie) || $cookie==='' || !hash_equals($cookie,$token)) {http_response_code(403);exit;}
+        $file=$_FILES['photo']??null;
+        if (!is_array($file) || ($file['error']??null)!==UPLOAD_ERR_OK || !is_string($file['tmp_name']??null) || !is_string($file['name']??null) || !is_uploaded_file($file['tmp_name'])) {http_response_code(400);exit;}
+        $info=@getimagesize($file['tmp_name']);
+        if (!$info || !in_array($info['mime'],['image/jpeg','image/png'],true) || $info[0]*$info[1]>12000000) {http_response_code(400);exit;}
+        $documentId=$documents->upload((int)$actor,$id,$file['tmp_name'],$file['name'],$file['name']);
+        echo json_encode(['document_id'=>(string)$documentId],JSON_THROW_ON_ERROR);exit;
+    }
+
     if ($report==='') {
         require_once $src.'Documents/OfficeReportTemplates.php';
         require_once $src.'Documents/OfficeReportFactory.php';
@@ -425,6 +450,43 @@ try {
     }
 
     $csrf=$_COOKIE['office_report_csrf']??'';
+    $aiEnabled=$type==='project' && $canEdit
+        && getenv('OFFICE_TEST_REPORT_AI_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')==='enabled'
+        && is_file($src.'Documents/OfficeAiProposalClient.php');
+    if ($method==='POST' && ($_GET['view']??'')==='ai-proposal') {
+        header('Content-Type: application/json');
+        if (!$aiEnabled) {http_response_code(404);exit;}
+        if (!is_string($csrf)||strlen($csrf)!==64||!ctype_xdigit($csrf)
+            || !hash_equals($csrf,(string)($_SERVER['HTTP_X_CSRF_TOKEN']??''))) {http_response_code(403);exit;}
+        try {
+            $input=json_decode(file_get_contents('php://input',false,null,0,16385),true,16,JSON_THROW_ON_ERROR);
+            if (!is_array($input)||!is_int($input['revision']??null)||!is_string($input['chapterId']??null)
+                ||!is_string($input['action']??null)||!is_string($input['instruction']??null)) throw new InvalidArgumentException();
+            $savedAi=$service->read($actor,$type,(string)$id,$report);
+            if (!$savedAi||$savedAi['revision']!==$input['revision']) {http_response_code(409);exit;}
+            foreach (['OfficeAiKnowledgeAccess','OfficeAiKnowledgeStore','OfficeAiKnowledgeView','OfficeAiKnowledgeContext','OfficeAiProposalClient','OfficeReportAiAssistant'] as $class) require_once $src.'Documents/'.$class.'.php';
+            $access=new \Brebo\Office\Documents\OfficeAiKnowledgeAccess($db);
+            if (!$access($actor,'project',(string)$id,'read')) {http_response_code(403);exit;}
+            $store=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
+            $client=new \Brebo\Office\Documents\OfficeAiProposalClient(new \Brebo\Office\Documents\OfficeAiKnowledgeContext($store));
+            $assistant=new \Brebo\Office\Documents\OfficeReportAiAssistant(Closure::fromCallable([$client,'propose']));
+            $knowledgeIds=[];
+            $knowledgeBytes=0;
+            foreach ($store->approved($actor,'project',(string)$id,'inspection') as $source) {
+                $size=strlen($source['content'])+strlen($source['title'])+strlen($source['source_reference']);
+                if (count($knowledgeIds)>=20 || $knowledgeBytes+$size>12000) break;
+                $knowledgeIds[]=$source['knowledge_id'];
+                $knowledgeBytes+=$size;
+            }
+            $proposal=$assistant->propose($actor,(string)$id,$savedAi['draft'],$input['chapterId'],$input['action'],$input['instruction'],$knowledgeIds);
+            echo json_encode($proposal,JSON_THROW_ON_ERROR);
+        } catch (InvalidArgumentException|JsonException $error) {http_response_code(400);}
+          catch (Throwable $error) {http_response_code(503);}
+        exit;
+    }
     if ($method==='POST') {
         $handler=new OfficeReportSaveHandler($service,static fn($a,$token):bool=>is_string($csrf)&&strlen($csrf)===64&&ctype_xdigit($csrf)&&hash_equals($csrf,$token));
         [$code,$body]=$handler->handle($actor,$type,(string)$id,$report,(string)($_SERVER['HTTP_X_CSRF_TOKEN']??''),file_get_contents('php://input',false,null,0,2000001));
@@ -753,7 +815,8 @@ try {
     }
     $toolbar.='</nav>';
     $view=OfficeReportStudioView::render($draft,'/office-test/rapportagestudio/editor.js');
-    $view=str_replace('data-report-studio aria-label=', 'data-report-studio data-save-url="'.$e($url).'" data-csrf="'.$e($csrf).'" data-revision="'.$e($saved['revision']??0).'" aria-label=', $view);
+    if ($aiEnabled) $view=str_replace('data-report-studio aria-label=', 'data-report-studio data-ai-enabled="1" aria-label=', $view);
+    $view=str_replace('data-report-studio '.($aiEnabled?'data-ai-enabled="1" ':'').'aria-label=', 'data-report-studio '.($aiEnabled?'data-ai-enabled="1" ':'').'data-save-url="'.$e($url).'" data-csrf="'.$e($csrf).'" data-revision="'.$e($saved['revision']??0).'" aria-label=', $view);
     header('Content-Type: text/html; charset=UTF-8');
     echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio</title>'.$toolbar.$approvalHtml.$view.'<script defer src="/office-test/rapportagestudio/autosave.js"></script></html>';
 } catch (Throwable $error) {

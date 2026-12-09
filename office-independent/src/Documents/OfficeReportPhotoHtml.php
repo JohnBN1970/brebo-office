@@ -9,10 +9,10 @@ final class OfficeReportPhotoHtml
         array $photo,
         array $markers=[],
         string $caption='',
-        string $description=''
+        string $description='', string $size='large', array $crop=[]
     ): string {
         $rendered=OfficeReportPhotoInstrument::render(
-            $photo,$markers
+            $photo,$markers,$crop
         );
 
         $escape=static fn(string $value):string =>
@@ -22,7 +22,8 @@ final class OfficeReportPhotoHtml
                 'UTF-8'
             );
 
-        return '<figure class="report-print-photo">'
+        $width=match($size){'small'=>'50%','medium'=>'75%',default=>'100%'};
+        return '<figure class="report-print-photo" style="max-width:'.$width.'">'
             .'<img alt="'.$escape($caption).'"'
             .' src="data:image/jpeg;base64,'
             .base64_encode($rendered['bytes']).'">'
