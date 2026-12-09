@@ -34,3 +34,9 @@
 .crm-board-toolbar{justify-content:flex-start;gap:8px;margin:8px 0}
 .crm-board-toolbar input,.crm-board-toolbar select,.crm-board-toolbar button{font:inherit;padding:5px 8px}
 .crm-board-columns article,.lead-kanban-card,.crm-kanban article{box-shadow:none;padding:8px!important}
+
+.crm-worklist-content{overflow-x:auto;min-width:0}
+.crm-worklist-page .office-record-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:8px 0}
+.crm-worklist-page .office-record-action{font-weight:600;text-underline-offset:3px}
+.crm-worklist-page .office-record-action-delete{color:#b42328}
+.crm-worklist-page .office-record-action:focus-visible{outline:2px solid currentColor;outline-offset:3px}

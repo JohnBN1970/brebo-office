@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') { header('Allow: GET'); http_response_code(405); exit; }
 if (getenv('OFFICE_TEST_CRM_ENABLED') !== 'enabled'
     || getenv('OFFICE_CRM_AUTH_MODE') !== 'session_only'
@@ -58,7 +58,7 @@ try {
 } catch (Throwable $e) { http_response_code(503); exit('Relatiebeheer tijdelijk niet beschikbaar.'); }
 $h=static fn(mixed $v):string=>htmlspecialchars((string)$v, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relaties · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:1200px;margin:32px auto;padding:20px}section{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:22px;overflow:auto}table{width:100%;border-collapse:collapse}td,th{padding:12px;border-bottom:1px solid #dbe1e8;text-align:left}form{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px}input,select,button{padding:9px;border:1px solid #b8c5d3;border-radius:6px}a{color:#175a91}</style></head><body><main><h1>Relaties</h1><p>Klanten, geïnteresseerden, leveranciers en vertegenwoordiging door vastgoedbeheerders.</p><section><form method="get"><label>Zoeken <input name="q" value="'.$h($search).'"></label><label>Classificatie <select name="role">';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relaties · BREBO Office</title><link rel="stylesheet" href="/office-test/crm/board.css"></head><body class="crm-worklist-page"><main><h1>Relaties</h1><p>Klanten, geïnteresseerden, leveranciers en vertegenwoordiging door vastgoedbeheerders.</p><section class="crm-worklist-content"><form method="get" class="crm-board-toolbar"><label>Zoeken <input name="q" value="'.$h($search).'"></label><label>Classificatie <select name="role">';
 foreach ([''=>'Alle relaties','customer'=>'Klanten','prospect'=>'Geïnteresseerden','supplier'=>'Leveranciers'] as $key=>$label)
     echo '<option value="'.$h($key).'"'.($role===$key?' selected':'').'>'.$h($label).'</option>';
 echo '</select></label><label>Status <select name="status">';
@@ -66,8 +66,6 @@ foreach (['active'=>'Actief','inactive'=>'Inactief','archived'=>'Archief','all'=
 echo '</select></label><button type="submit">Filter</button></form>';
 if (getenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED')==='enabled') {
     require_once dirname(__DIR__).'/src/Intake/OfficeRecordActions.php';
-
-    echo \Brebo\Office\Intake\OfficeRecordActions::styles();
 
     echo \Brebo\Office\Intake\OfficeRecordActions::render(
         [
