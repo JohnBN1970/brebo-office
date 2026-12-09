@@ -34,6 +34,29 @@ foreach([
  $expect($result['tail_costs_included']===false&&$result['status']==='preview_only','Preview is not final sales price');
 }
 $expect($changed['before_tail_costs_cents']-$base['before_tail_costs_cents']===10600,'16 to 17 delta');
+// Norm-based labor is recomputed from approved building quantity, not copied from the old draft.
+$normPreview=static function(int $windows)use($type,$recipe,$prices):array{
+ return OfficeCalcElementCostPreview::calculate($type,[['housing_type_id'=>1,'homes'=>$windows,'items_per_home'=>1]],$recipe,$prices,[
+  ['role_code'=>'MONTEUR','hours_per_element'=>'1.5','purchase_hourly_rate'=>'45',
+   'surcharge_pct'=>'20','quantity_source'=>'approved_element_takeoff','element_quantity'=>(string)$windows]
+ ]);
+};
+$norm16=$normPreview(16);
+$norm17=$normPreview(17);
+$expect($norm16['labor']['lines'][0]['hours']==='24.0000','16 windows norm hours');
+$expect($norm17['labor']['lines'][0]['hours']==='25.5000','17 windows norm hours');
+$expect($norm16['before_tail_costs_cents']===157600&&$norm17['before_tail_costs_cents']===168200,
+ 'Norm-driven material and labor totals');
+$rejectNorm=static function(callable $run):void{
+ try{$run();}catch(DomainException){return;}
+ throw new RuntimeException('Mixed fixed hours and labor norm accepted');
+};
+$rejectNorm(static fn()=>OfficeCalcElementCostPreview::calculate(
+ $type,[['housing_type_id'=>1,'homes'=>17,'items_per_home'=>1]],$recipe,$prices,
+ [['role_code'=>'MONTEUR','hours'=>'24','hours_per_element'=>'1.5',
+   'purchase_hourly_rate'=>'45','surcharge_pct'=>'20',
+   'quantity_source'=>'approved_element_takeoff','element_quantity'=>'17']]
+));
 // Reject stale building quantities, unapproved catalog prices and mismatched units.
 $reject=static function(callable $run,string $label):void{
  try{$run();}catch(DomainException){return;}
