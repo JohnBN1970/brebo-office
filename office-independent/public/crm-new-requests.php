@@ -435,70 +435,18 @@ if (isset($item)) {
         }
     }
 } else {
-    echo '<h1>Aanvragen · Leads</h1><p>Alleen actieve, nog niet omgezette leads. Bestaande klanten horen bij Deals.</p><p><a href="'.$h($base).'/crm/aanvragen/nieuw">+ Nieuwe lead</a></p><div class="leads-dashboard">';
+    echo '<h1>Aanvragen · Leads</h1><p>Alleen actieve, nog niet omgezette leads. Bestaande klanten horen bij Deals.</p><p><a href="'.$h($base).'/crm/aanvragen/nieuw">+ Nieuwe lead</a></p><div class="lead-worklist">';
     $stages = ['new'=>'Nieuw','contacted'=>'In behandeling','onhold'=>'Onhold','qualified'=>'Gekwalificeerd','rejected'=>'Afgewezen','junk'=>'Junk','accepted'=>'Geaccepteerd (historisch)'];
     foreach (array_keys($counts) as $stageCode) {
         if (!isset($stages[$stageCode])) $stages[$stageCode] = ucfirst(str_replace('_',' ',(string)$stageCode));
     }
-    echo '<section aria-label="Leads trechter"><h2>Leadtrechter</h2><p>Fasen van breed naar smal; klik op een segment om leads in die fase te tonen.</p><div class="lead-funnel">';
-    $funnelStages = array_intersect_key($stages, array_flip(['new','contacted','qualified']));
-    $funnelWidths = [100, 86, 72, 58, 44];
-    $previousCount = null;
-    $stageIndex = 0;
-    foreach ($funnelStages as $stageCode => $stageLabel) {
-        $amount = (int)($counts[$stageCode] ?? 0);
-        $topWidth = $funnelWidths[$stageIndex];
-        $bottomWidth = $funnelWidths[$stageIndex + 1];
-        $retention = 'Actuele fasevoorraad';
-        $url = $base.'/crm/aanvragen?fase='.rawurlencode((string)$stageCode);
-        $clip = 'polygon('.((100-$topWidth)/2).'% 0, '.((100+$topWidth)/2).'% 0, '.((100+$bottomWidth)/2).'% 100%, '.((100-$bottomWidth)/2).'% 100%)';
-        echo '<a class="lead-funnel__step" href="'.$h($url).'"'.($stageFilter===$stageCode?' aria-current="true"':'').'><span><strong>'.$h($stageLabel).' · '.$amount.'</strong><small>'.$h($retention).'</small></span></a>';
-        $previousCount = $amount;
-        ++$stageIndex;
-    }
-    $convertedClip = 'polygon(28% 0,72% 0,65% 100%,35% 100%)';
-    echo '<div class="lead-funnel__step lead-funnel__step--converted"><span><strong>Omgezet naar deal · '.$convertedCount.'</strong><small>Afgeronde conversies</small></span></div></div><p><a href="'.$h($base).'/crm/aanvragen">Alle open leads</a></p></section>';
-    echo '<section aria-label="Leadconversie"><h2>Conversie · '.$conversionYear.'</h2><p>Ontvangen leads: '.$conversion['leads'].' · Omgezet: '.$conversion['converted'].' · Afgewezen: '.$conversion['rejected'].' · Conversie: '.($conversion['conversion_percent']===null?'—':number_format($conversion['conversion_percent'],2,',','.').'%').'</p><p>Ontvangstjaar, inclusief historische leads, exclusief Junk.</p></section>';
-    $sourceTotal = array_sum(array_map(static fn(array $row): int => (int)$row['total'], $sourceStats));
-    echo '<section aria-label="Leads per bron"><h2>KPI · Herkomstbronnen</h2><p>Totaal '.$sourceTotal.' geregistreerde leads, inclusief reeds omgezette en afgewezen leads, exclusief Junk. De grafiek toont het aandeel per bron; klik op een bron in de legenda om open leads te filteren.</p>';
-    $sourceColors = ['#5b8def','#21b6a8','#f2b84b','#a78bfa','#f17e75','#57c5e5','#92bb64','#df86bf','#ed9955','#8395ab'];
-    $pieStops = [];
-    $pieOffset = 0.0;
-    foreach ($sourceStats as $sourceIndex => $source) {
-        $total = (int)$source['total'];
-        if ($total < 1 || $sourceTotal < 1) continue;
-        $nextOffset = $pieOffset + (100.0 * $total / $sourceTotal);
-        $color = $sourceColors[$sourceIndex % count($sourceColors)];
-        $pieStops[] = $color.' '.number_format($pieOffset, 4, '.', '').'% '.number_format($nextOffset, 4, '.', '').'%';
-        $pieOffset = $nextOffset;
-    }
-    $pieBackground = $pieStops === [] ? '#47617c' : 'conic-gradient('.implode(', ', $pieStops).')';
-    echo '<div class="lead-source-summary"><div class="lead-source-pie" role="img" aria-label="Verdeling van '.$sourceTotal.' leads over de herkomstbronnen" style="background:'.$h($pieBackground).'"><div class="lead-source-pie__center"><strong>'.$sourceTotal.'</strong><small>Leads totaal</small></div></div><div class="lead-source-legend">';
-    foreach ($sourceStats as $sourceIndex => $source) {
-        $total = (int)$source['total'];
-        $converted = (int)$source['converted'];
-        $share = $sourceTotal > 0 ? round(100 * $total / $sourceTotal, 1) : 0;
-        $rate = $total > 0 ? round(100 * $converted / $total, 1) : 0;
-        $url = $base.'/crm/aanvragen?bron='.rawurlencode((string)$source['code']);
-        $color = $sourceColors[$sourceIndex % count($sourceColors)];
-        echo '<a href="'.$h($url).'" class="lead-source-legend__item"'.($sourceFilter===$source['code']?' aria-current="true"':'').'><span class="lead-source-legend__swatch" style="background:'.$h($color).'"></span><span class="lead-source-legend__name">'.$h($source['label']).'</span><strong>'.$total.'</strong><small>'.$share.'% · '.$rate.'% conversie</small></a>';
-    }
-    echo '</div></div><p><a href="'.$h($base).'/crm/aanvragen">Alle bronnen tonen</a></p></section>';
     $filters = [];
     if ($stageFilter !== '') $filters['fase'] = $stageFilter;
     if ($sourceFilter !== '') $filters['bron'] = $sourceFilter;
     if ($ownerFilterActive) $filters['eigenaar'] = $ownerFilter;
-    echo '<section aria-label="Leads per eigenaar"><h2>KPI · Leadverantwoordelijke</h2><div class="lead-owner-grid">';
-    foreach ($ownerStats as $ownerRow) {
-        $ownerId = (string)$ownerRow['owner'];
-        $ownerName = $ownerId === '' ? 'Niet toegewezen' : ($operatorNames[$ownerId] ?? 'Gebruiker #'.$ownerId);
-        $ownerUrl = $base.'/crm/aanvragen?'.http_build_query(array_merge($filters,['eigenaar'=>$ownerId,'weergave'=>$view]));
-        echo '<a class="lead-owner-link" href="'.$h($ownerUrl).'">'.$h($ownerName).' · '.(int)$ownerRow['total'].'</a>';
-    }
-    echo '</div></section>';
     $listUrl = $base.'/crm/aanvragen?'.http_build_query(array_merge($filters,['weergave'=>'lijst']));
     $boardUrl = $base.'/crm/aanvragen?'.http_build_query(array_merge($filters,['weergave'=>'kanban']));
-    echo '<form method="get" class="crm-board-toolbar" aria-label="Leadfilters"><label>Fase <select name="fase"><option value="">Alle fasen</option>'; foreach ($stages as $code=>$label) echo '<option value="'.$h($code).'"'.($stageFilter===$code?' selected':'').'>'.$h($label).'</option>'; echo '</select></label><label>Bron <select name="bron"><option value="">Alle bronnen</option>'; foreach ($sourceStats as $source) echo '<option value="'.$h($source['code']).'"'.($sourceFilter===$source['code']?' selected':'').'>'.$h($source['label']).'</option>'; echo '</select></label><label>Eigenaar <select name="eigenaar"><option value="">Alle eigenaren</option>'; foreach ($ownerStats as $owner) { $oid=(string)$owner['owner']; echo '<option value="'.$h($oid).'"'.($ownerFilterActive&&$ownerFilter===$oid?' selected':'').'>'.$h($oid===''?'Niet toegewezen':$oid).'</option>'; } echo '</select></label><input type="hidden" name="weergave" value="'.$h($view).'"><button type="submit">Filter toepassen</button><a href="'.$h($base).'/crm/aanvragen?weergave='.$h($view).'">Wis filters</a></form>';
+    echo '<form method="get" class="crm-board-toolbar" aria-label="Leadfilters"><label>Fase <select name="fase"><option value="">Alle fasen</option>'; foreach ($stages as $code=>$label) echo '<option value="'.$h($code).'"'.($stageFilter===$code?' selected':'').'>'.$h($label).'</option>'; echo '</select></label><label>Bron <select name="bron"><option value="">Alle bronnen</option>'; foreach ($sourceStats as $source) echo '<option value="'.$h($source['code']).'"'.($sourceFilter===$source['code']?' selected':'').'>'.$h($source['label']).'</option>'; echo '</select></label><label>Eigenaar <select name="eigenaar"><option value="">Alle eigenaren</option>'; foreach ($ownerStats as $owner) { $oid=(string)$owner['owner']; echo '<option value="'.$h($oid).'"'.($ownerFilterActive&&$ownerFilter===$oid?' selected':'').'>'.$h($oid===''?'Niet toegewezen':($operatorNames[$oid]??$oid)).'</option>'; } echo '</select></label><input type="hidden" name="weergave" value="'.$h($view).'"><button type="submit">Filter toepassen</button><a href="'.$h($base).'/crm/aanvragen?weergave='.$h($view).'">Wis filters</a></form>';
     echo '<nav aria-label="Weergave"><a href="'.$h($listUrl).'"'.($view==='lijst'?' aria-current="page"':'').'>Lijst</a> · <a href="'.$h($boardUrl).'"'.($view==='kanban'?' aria-current="page"':'').'>Kanban</a></nav>';
     if ($items === []) {
         echo '<p>Geen actieve leads gevonden.</p>';
@@ -516,7 +464,7 @@ if (isset($item)) {
     } else {
         echo '<table><thead><tr><th>Aanvraag</th><th>Relatie</th><th>Bron</th><th>Campagne</th><th>Eigenaar</th><th>Fase</th><th>Ontvangen</th></tr></thead><tbody>';
         foreach ($items as $row) {
-            echo '<tr><td><a href="'.$h($base).'/crm/aanvragen/detail?id='.(int)$row['id'].'">'.$h($row['title']).'</a></td><td>'.$h($row['relation_name']).'</td><td>'.$h($row['source_name']).' '.$h($row['source_detail']).'</td><td>'.$h($row['campaign']).'</td><td>'.($row['owner_operator_id'] ? $h($row['owner_operator_id']) : 'Niet toegewezen').'</td><td>'.$h($row['stage']).'</td><td>'.$h($row['received_at']).'</td></tr>';
+            echo '<tr><td><a href="'.$h($base).'/crm/aanvragen/detail?id='.(int)$row['id'].'">'.$h($row['title']).'</a></td><td>'.$h($row['relation_name']).'</td><td>'.$h($row['source_name']).' '.$h($row['source_detail']).'</td><td>'.$h($row['campaign']).'</td><td>'.($row['owner_operator_id'] ? $h($row['owner_operator_id']) : 'Niet toegewezen').'</td><td>'.$h($stages[$row['stage']]??$row['stage']).'</td><td>'.$h($row['received_at']).'</td></tr>';
         }
         echo '</tbody></table>';
     }

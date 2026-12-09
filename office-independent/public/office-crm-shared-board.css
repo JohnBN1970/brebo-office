@@ -7,11 +7,6 @@
 .crm-board-toolbar a{padding:8px 12px;border-radius:8px;border:1px solid #aebdd0}
 .crm-board-columns,.lead-kanban,.crm-kanban{display:flex!important;gap:12px;overflow-x:auto;align-items:stretch;padding-bottom:16px}
 .crm-board-columns>section,.lead-kanban>section,.crm-kanban>section{flex:0 0 240px!important;min-width:240px!important;max-width:300px;box-sizing:border-box;padding:12px!important;border-radius:12px!important;border:1px solid #b9c8da!important;background:var(--crm-lane,#eef3fa)!important}
-.crm-board-columns>section:nth-child(5n+1),.lead-kanban>section:nth-child(5n+1),.crm-kanban>section:nth-child(5n+1){border-top:5px solid #4c7de5!important}
-.crm-board-columns>section:nth-child(5n+2),.lead-kanban>section:nth-child(5n+2),.crm-kanban>section:nth-child(5n+2){border-top:5px solid #16a3a5!important}
-.crm-board-columns>section:nth-child(5n+3),.lead-kanban>section:nth-child(5n+3),.crm-kanban>section:nth-child(5n+3){border-top:5px solid #d49a31!important}
-.crm-board-columns>section:nth-child(5n+4),.lead-kanban>section:nth-child(5n+4),.crm-kanban>section:nth-child(5n+4){border-top:5px solid #8d6ac7!important}
-.crm-board-columns>section:nth-child(5n+5),.lead-kanban>section:nth-child(5n+5),.crm-kanban>section:nth-child(5n+5){border-top:5px solid #37956a!important}
 .crm-board-columns article,.lead-kanban-card,.crm-kanban article{background:var(--crm-surface,#fff)!important;color:var(--crm-text,#182b40)!important;border:1px solid #d5deeb;border-radius:9px;padding:12px!important;margin:8px 0!important;box-shadow:0 2px 7px #162a4512}
 .crm-board-drop-target{outline:3px dashed #168457!important;outline-offset:-3px}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--crm-surface:#1e2b3c;--crm-lane:#142031;--crm-text:#f0f5fc}}
@@ -28,3 +23,14 @@
 #crm-kanban-drag [data-crm-id][draggable="false"]{cursor:default}
 #lead-board .lead-move-button:disabled{cursor:wait;opacity:.6}
 @media (pointer:coarse){#lead-board [data-lead-id],#crm-kanban-drag [data-crm-id]{user-select:text}}
+
+/* Compact shared worklist layout */
+.crm-worklist-page{font:14px system-ui,sans-serif;background:var(--crm-lane,#f4f6f9);color:var(--crm-text,#19293a);margin:0}
+.crm-worklist-page main{max-width:none;margin:0;padding:16px}
+.crm-worklist-page a{color:inherit}
+.crm-worklist-page table,.lead-worklist table{width:100%;border-collapse:collapse;background:var(--crm-surface,#fff)}
+.crm-worklist-page td,.crm-worklist-page th,.lead-worklist td,.lead-worklist th{padding:7px 10px;text-align:left;border-bottom:1px solid #b9c8da}
+.crm-view-switch,.lead-worklist nav{display:flex;gap:12px;margin:8px 0}
+.crm-board-toolbar{justify-content:flex-start;gap:8px;margin:8px 0}
+.crm-board-toolbar input,.crm-board-toolbar select,.crm-board-toolbar button{font:inherit;padding:5px 8px}
+.crm-board-columns article,.lead-kanban-card,.crm-kanban article{box-shadow:none;padding:8px!important}
