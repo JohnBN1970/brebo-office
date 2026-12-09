@@ -1,0 +1,62 @@
+<?php
+declare(strict_types=1);
+require_once dirname(__DIR__,2).'/scripts/deployment/office_test_calc_ai_proposals_migration.php';
+$expect=static function(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);};
+$reject=static function(callable $fn,string $why)use($expect):void{$failed=false;try{$fn();}catch(RuntimeException){$failed=true;}$expect($failed,$why);};
+$root=dirname(__DIR__);$source=OfficeCalcWorkbenchSchemaPlan::source($root,'ai_proposals');
+$expect($source['id']==='calc-ai-proposals-20261210-v1'&&count($source['statements'])===2,'Only the reviewed two-table proposal store is registered');
+$expect($source['checksum']===hash_file('sha256',$root.'/sql/20261210_calc_ai_proposals.sql'),'Existing source bytes are the migration evidence');
+foreach($source['statements'] as $statement)$expect(str_starts_with($statement,'CREATE TABLE IF NOT EXISTS office_calc_ai_proposal')&&!str_contains($statement,'ALTER TABLE'),'Experimental proposal/event history receives no guessed schema conversion');
+$flags=OfficeCalcWorkbenchSchemaPlan::flags("env[OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED] = disabled\n");
+$expect($flags['OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED']==='disabled','The existing disabled gate remains visible to preflight');
+echo "OFFICE_CALC_AI_PROPOSALS_MIGRATION_CONTRACT=PASS\n";
+$dsn=getenv('OFFICE_CALC_AI_SCHEMA_TEST_DSN');
+if(!is_string($dsn)||$dsn===''){echo "OFFICE_CALC_AI_PROPOSALS_MIGRATION_MARIADB=NOT_RUN\n";exit;}
+if(!preg_match('/^mysql:host=127\.0\.0\.1;port=[0-9]{1,5};dbname=calc_workbench_ci;charset=utf8mb4$/D',$dsn))throw new RuntimeException('Disposable loopback fixture required');
+$user=getenv('OFFICE_CALC_AI_SCHEMA_TEST_USER')?:'root';$password=getenv('OFFICE_CALC_AI_SCHEMA_TEST_PASSWORD')?:'';
+$options=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false];
+$admin=new PDO(str_replace(';dbname=calc_workbench_ci','',$dsn),$user,$password,$options);$admin->exec('CREATE DATABASE IF NOT EXISTS calc_workbench_ci CHARACTER SET utf8mb4');
+$db=new PDO($dsn,$user,$password,$options);
+$expect((int)$db->query('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')->fetchColumn()===0,'AI migration fixture must start empty');
+putenv('OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED=disabled');
+try{
+    $db->exec('CREATE TABLE office_development_migrations(migration_id VARCHAR(190) PRIMARY KEY,checksum CHAR(64) NOT NULL) ENGINE=InnoDB');
+    $plan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['ai_proposals']);
+    $expect(array_keys($plan)===['ai_proposals']&&$plan['ai_proposals']['status']==='PENDING','AI plan is separate from unrelated financial schema prerequisites');
+    $expect((int)$db->query('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')->fetchColumn()===1,'AI planning creates no tables');
+    officeTestMigrateCalcAiProposals($db,$root);
+    $proposal=str_repeat('a',32);$batch=str_repeat('b',32);$revision=str_repeat('c',64);$json='{"fictitious":true}';$hash=hash('sha256',$json);
+    $q=$db->prepare("INSERT INTO office_calc_ai_proposals(id,batch_id,draft_id,revision_token,proposal_kind,payload_json,payload_sha256,context_json,context_sha256,advice_text,requested_by,created_at,status)VALUES(?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP(6),'pending')");
+    $q->execute([$proposal,$batch,1,$revision,'advice',$json,$hash,$json,$hash,'FICTIEF advies',7]);
+    $db->prepare("INSERT INTO office_calc_ai_proposal_events(proposal_id,event_type,actor_id,event_at,details)VALUES(?,'created',7,CURRENT_TIMESTAMP(6),?)")->execute([$proposal,$json]);
+    $read=static fn()=>[$db->query('SELECT * FROM office_calc_ai_proposals ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),$db->query('SELECT * FROM office_calc_ai_proposal_events ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)];
+    $before=$read();officeTestMigrateCalcAiProposals($db,$root);
+    $expect($read()===$before&&getenv('OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED')==='disabled','Second migration preserves all review evidence and never activates the schema flag');
+    $expect(OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['ai_proposals'])['ai_proposals']['status']==='READY','Full verified schema has its matching registry evidence');
+    $db->exec('ALTER TABLE office_calc_ai_proposal_events DROP FOREIGN KEY fk_calc_ai_event_proposal');
+    $db->exec('ALTER TABLE office_calc_ai_proposal_events ADD CONSTRAINT fk_calc_ai_event_proposal FOREIGN KEY(proposal_id) REFERENCES office_calc_ai_proposals(id) ON DELETE CASCADE');
+    $reject(fn()=>officeTestVerifyCalcAiProposalsSchema($db),'A cascade that could delete review history cannot pass verification');
+    $reject(fn()=>officeTestMigrateCalcAiProposals($db,$root),'Incompatible existing history constraint cannot be silently rewritten');
+    $expect($read()===$before,'Failed verification preserves proposal and event bytes');
+    $db->exec('ALTER TABLE office_calc_ai_proposal_events DROP FOREIGN KEY fk_calc_ai_event_proposal');
+    $db->exec('ALTER TABLE office_calc_ai_proposal_events ADD CONSTRAINT fk_calc_ai_event_proposal FOREIGN KEY(proposal_id) REFERENCES office_calc_ai_proposals(id) ON DELETE RESTRICT');
+    $db->prepare('UPDATE office_development_migrations SET checksum=? WHERE migration_id=?')->execute([str_repeat('0',64),$source['id']]);
+    $reject(fn()=>officeTestMigrateCalcAiProposals($db,$root),'AI migration checksum drift fails closed');
+    $db->prepare('UPDATE office_development_migrations SET checksum=? WHERE migration_id=?')->execute([$source['checksum'],$source['id']]);
+    $db->beginTransaction();$reject(fn()=>officeTestMigrateCalcAiProposals($db,$root),'AI DDL cannot implicitly commit a caller transaction');$expect($db->inTransaction(),'Failed AI migration leaves caller transaction open');$db->rollBack();
+    $db->exec('DROP TABLE office_calc_ai_proposal_events');$db->exec('DELETE FROM office_development_migrations');
+    $reject(fn()=>officeTestMigrateCalcAiProposals($db,$root),'Partial proposal/history store requires reconciliation before creating the missing table');
+    $expect($db->query('SELECT * FROM office_calc_ai_proposals ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)===$before[0],'Partial-schema rejection keeps proposals intact');
+    $expect((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_calc_ai_proposal_events'")->fetchColumn()===0,'Blocked partial store is not automatically completed');
+    $db->exec('DROP TABLE office_calc_ai_proposals');
+    $db->exec('CREATE TABLE office_calc_ai_proposals(id VARCHAR(32) PRIMARY KEY,payload_json TEXT) ENGINE=InnoDB');
+    $db->exec('CREATE TABLE office_calc_ai_proposal_events(id BIGINT UNSIGNED PRIMARY KEY,legacy_event TEXT) ENGINE=InnoDB');
+    $db->prepare('INSERT INTO office_calc_ai_proposals VALUES(?,?)')->execute([$proposal,'FICTIEVE oorspronkelijke proef']);
+    $db->exec("INSERT INTO office_calc_ai_proposal_events VALUES(1,'FICTIEVE oorspronkelijke historie')");
+    $legacy=$read();$reject(fn()=>officeTestMigrateCalcAiProposals($db,$root),'Old experimental same-name tables are never overwritten or converted');
+    $expect($read()===$legacy&&(int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===0,'Legacy history and empty registry remain unchanged after rejection');
+    echo "OFFICE_CALC_AI_PROPOSALS_MIGRATION_MARIADB=PASS\n";
+}finally{
+    if($db->inTransaction())$db->rollBack();
+    foreach(['office_calc_ai_proposal_events','office_calc_ai_proposals','office_development_migrations'] as $table)$db->exec('DROP TABLE IF EXISTS '.$table);
+}

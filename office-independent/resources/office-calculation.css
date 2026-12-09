@@ -86,6 +86,26 @@ dl{display:grid;grid-template-columns:1fr auto;gap:8px;margin:0}dd{margin:0;font
 .calc-block-end{padding:10px;margin-top:8px;border:1px dashed var(--office-line,#9cb1c8);color:var(--office-muted,#526b84);border-radius:4px}
 .calc-block-target{outline:2px solid var(--office-blue,#315fab);outline-offset:1px;background:var(--office-raised,#eef5ff)}
 
+.calc-dwelling-panel,.calc-ai-proposal{margin:12px 0;padding:10px;border:1px solid var(--office-line,#cbd4df);border-radius:4px;background:var(--office-surface,#fff)}
+.calc-dwelling-panel>summary,.calc-ai-proposal>summary,.calc-dwelling-overrides>summary{cursor:pointer;font-weight:650;white-space:normal}
+.calc-dwelling-table td,.calc-document-review td,.calc-ai-panel td{vertical-align:top;white-space:normal;min-width:120px}
+.calc-dwelling-table td:first-child,.calc-document-review td:nth-child(2){min-width:220px}
+.calc-dwelling-table label,.calc-document-review label,.calc-ai-panel label{display:block;margin:6px 0}
+.calc-dwelling-table input,.calc-dwelling-table select,.calc-dwelling-panel>label select,.calc-dwelling-panel [data-dwelling-fields]>label input,.calc-document-review input,.calc-document-review select,.calc-ai-panel input,.calc-ai-panel select,.calc-ai-panel textarea,#calc-documents textarea{font:inherit;width:100%;min-width:0;padding:7px;border:1px solid var(--office-line,#b6c3d4);border-radius:3px;color:var(--office-ink,#24374a);background:var(--office-surface,#fff)}
+.calc-dwelling-panel input[type=checkbox],.calc-document-review input[type=checkbox],.calc-document-choice input,.calc-ai-panel input[type=checkbox]{width:auto;margin-right:6px;vertical-align:middle}
+.calc-dwelling-panel [data-dwelling-fields]>label{display:block;max-width:420px;margin:10px 0}
+.calc-dwelling-overrides{min-width:220px}
+.calc-dwelling-warning{display:block;white-space:normal}
+.calc-document-choice{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;padding:8px;background:var(--office-raised,#f3f6fa);border-radius:4px}
+.calc-document-choice small{color:var(--office-muted,#62748b);overflow-wrap:anywhere}
+.calc-document-choice a{margin-left:auto}
+.calc-document-review blockquote{margin:8px 0;padding:8px;border-left:3px solid var(--office-line,#cbd4df);overflow-wrap:anywhere;white-space:pre-wrap;max-width:420px}
+.calc-document-review input[inputmode=decimal]{min-width:95px}
+.calc-ai-panel form{margin:12px 0}
+.calc-ai-panel select[multiple]{min-height:130px}
+.calc-ai-proposal .calc-ai-advice{white-space:normal;overflow-wrap:anywhere}
+.calc-ai-proposal small{display:block;color:var(--office-muted,#62748b);margin-top:4px}
+
 /* Shared Office colour tokens resolve after the theme stylesheet is applied. */
 html[data-office-theme=night] body.office-ui {
   --calc-hover:#203846;

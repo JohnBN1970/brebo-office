@@ -1,4 +1,4 @@
-# CompanyControl — calculatie-afbouw 9 december 2026
+# CompanyControl — calculatie-afbouw 9–10 december 2026
 
 ## Status en bron
 
@@ -57,25 +57,29 @@ De actuele VPS-deployer is `scripts/deployment/deploy_office_test_vps.sh`, als `
 
 **Eerstvolgende noodzakelijke stap:** met de bestaande bevoegde VPS-beheerroute het actuele testconfiguratie-/migratiecontract verifiëren, de geregistreerde uitbreidingen installeren en de flags controleren. Geen geheime configuratie naar logs kopiëren en geen nieuwe privileges of tweede deploymentroute aanmaken. Daarna met een aangemelde Office-gebruiker de gehele keten op de actieve release doorlopen. Een bereikbare login en een SHA-match gelden niet als deze acceptatie.
 
-## Overige afgesproken functies die open blijven
+## Derde functionele bronbatch: AI, documentreview en woningen
 
-| Afspraak | Concrete resterende aansluiting |
-| --- | --- |
-| Calculatiespecialist/AI | De goedgekeurde kennis moet via de bestaande AI-engine leiden tot samenhangende, menselijk beoordeelde receptvoorstellen. Statische vraagkeuzes en een bronadapter bewijzen deze verbinding niet. |
-| Tekeningen en documenten | Inlezen, bronpositie/merk/hoeveelheid als voorstel, menselijke controle en herleidbare verwerking in de zelfstandige calculatie zijn nog geen gesloten native flow. |
-| Concrete woningtoepassingen | Het voorbereiden en koppelen van bestaande project-woningtypescopes is hersteld. Die scopes kennen `quantity_per_dwelling` en een projectaantal; Deal-bouwdelen kennen scope-totalen. De keuze van afzonderlijke woningen en uitzonderingen ontbreekt nog: de legacy application-objectidentiteit is niet dezelfde native regel-/versieautoriteit. Geen onbewezen identiteitsbrug of stilzwijgende vermenigvuldiging. |
+De branch `feature/calculation-finalization-20261210` vertrekt van develop `465f540ddb4862bdf2d7a331b38e5ca6edcaf5ff`, na de geslaagde referentie-/scope-/nachtbatch #2331 en logoacceptatie #2332. De status van deze derde batch is **in controle**: bron en gerichte ketentests zijn aangesloten; PR-controles, bestaande VPS-uitrol en liveacceptatie blijven afzonderlijke stappen.
 
-Deze restpunten komen uit de bestaande architectuur-, continuïteits- en receptafspraken. Zij zijn geen nieuw ontworpen scope en blijven zichtbaar totdat implementatie én acceptatie zijn aangetoond.
+| Onderdeel | Aangesloten gedrag | Bewijs en begrenzing |
+| --- | --- | --- |
+| AI-route | Bestaande `/v1/agent/propose` met bestaande HMAC, replay-, gebruiks- en budgetbewaking. De engine krijgt alleen geselecteerde calculatieregels, een bouwdeel en expliciet toegankelijke goedgekeurde projectkennis. | 57 bestaande en nieuwe Integration API-tests; typecheck en pakketproef zonder deployment. Geen algemene Deal-/bedrijfskennisrechten toegekend. |
+| AI-beoordeling | Regel-, norm- of receptvoorstel blijft apart opgeslagen totdat een mens toepast, aanpast of afwijst. Onbekende norm/prijs blijft null. Toepassing loopt door dezelfde canonieke repository, bron-/revisiecontrole, kostenkern en audittransactie. | SQLite-integratie met echte repository en kernel, rechtintrekking, stale/provider-race, idempotency en auditrollback. Twee echte MariaDB-verbindingen bewijzen dat een oude kennis-snapshot geen intrekking of nieuwe kennisrevisie omzeilt. |
+| Documentmeetstaat | Bestaand documentregister en onveranderlijk origineel → herkenning → expliciete review → bestaand gebouwbreed bouwdeel → receptmaten. Alle documentcontexten moeten toegankelijk blijven. | Echte MariaDB/login/HTTP-proef: herkennen 16, bewust corrigeren naar 17, oorspronkelijke 16 en bronregel/pagina behouden, revisie-update, SHA-byteafwijking en ingetrokken toegang afwijzen. Financiële calculatie blijft tijdens bronpublicatie onveranderd. |
+| Tekeningenbegrenzing | Parser verwerkt gestructureerde tabellen met merk/positie, aantal en expliciete maateenheden; PDF/afbeelding gebruikt de bestaande beheerde tekstherkenning. | Geen claim van autonome CAD-/plattegrondinterpretatie. Ontbrekende of dubbelzinnige eenheden blijven onbekend. Bouwdelen met woningtypehoeveelheden worden niet met gebouwtotalen overschreven. |
+| Broncontrole | Reviewgegevens blijven tijdelijk server-side; aanvaarde herkenning en correctie staan in het bestaande gebouwauditlog. Herbeoordeling wordt geweigerd bij gewijzigde documenthash/context of bronrevisie. | Geen nieuwe documenttabellen of `nid`-conversies. Volledige-formuliermarker en daadwerkelijke twee-PDO-raceproef blokkeren gedeeltelijke publicatie en dubbele merken. |
+| Concrete woningen | Bestaande native woning-ID's, expliciete typehoeveelheid, geselecteerde woningen en afwijkende aantallen/uren per receptregel. Leeg erft; nul is nul. | Pure/SQLite/MariaDB en echte HTTP-proeven. Woningtypefilter, apart gebouwrecht, gewijzigde bron/intrekking, behouden snapshots en rollback. Verlies/verpakkingen eenmaal over het totaal. |
+| Schermbediening | Bron opnieuw controleren zonder opslag, gecontroleerde documentmaten laden, expliciet kiezen/herzien, invoer behouden, overgrote formulieren blokkeren. | Chromium onder bestaande CSP; wijzigen van bouwdeel wist oude maatvoering; woningmodus verzendt geen verborgen inactieve velden. Veertien tekst-/achtergrondcombinaties in dag en nacht. Native review- en woningformulieren ook visueel gecontroleerd. |
 
-## Afgebakende afhankelijkheid AI en tekeningen
+## Schema, migratie en uitrolgrens van deze batch
 
-De native `OfficeAiProposalClient` verwijst naar `/v1/agent/propose`, maar de huidige router van de bestaande `integration-api` biedt die route nog niet. De huidige `AgentEngine` sluit de `KnowledgeEngine` evenmin aan. De bestaande kennisautorisatie accepteert alleen projectcontext; een CRM-calculatie vóór projectstart krijgt daarmee niet automatisch toegang tot Deal- of bedrijfskennis.
+De bestaande installer bevat nu ook `calc-ai-proposals-20261210-v1` met exact gereviewde SQLbytes. De bestaande tabelidentiteiten `office_calc_ai_proposals` en `office_calc_ai_proposal_events` blijven behouden; afwijkende oude/partiële experimentele schema's blokkeren vóór DDL. De migratie- en preflightproeven controleren typen, defaults, indexes, foreign keys, historiebehoud, herhaling en callertransacties op MariaDB. De AI-opslagflag wordt uitsluitend na verificatie gezet en activeert geen provider.
 
-De concept-PR #2274 bevat een deel van de route en voorstelopslag, maar verbiedt kennis in een request met `calculationDraftId`, toont advies alleen als tekst en sluit de menselijke review niet aan op `save()` of `saveBuildingRecipe()`. De voorstelopslag heeft geen gecontroleerde apply-stap. Deze PR blind overnemen zou de afgesproken kennisgestuurde calculatiespecialist dus niet opleveren. De noodzakelijke batch moet de bestaande route, kennisrechten, actuele revisiecontrole en menselijke toepassing gezamenlijk aansluiten.
+De bestaande VPS-preflight heeft afzonderlijke alleen-lezen `--plan-workbench` / `--check-workbench` en `--plan-ai-proposals` / `--check-ai-proposals`. De plannen tonen uitsluitend geregistreerde migraties, checksums en schema-acties. Zij wijzigen geen gegevens, configuratie, privileges of PHP-FPM. De huidige VPS-brondeployer voert deze migraties nog steeds niet uit. De bestaande shared-hostingomgevinggrens is niet verbreed.
 
-Voor tekeningen bestaan het native documentregister met onveranderlijke originals, contextrechten en de bestaande bouwelementbron. De tussenliggende herkenningsfeiten, bronposities, revisies, reviewbesluiten en publicatie naar die bron vormen nog geen native keten. De oudere documentset-/factservices en PR #1025 gebruiken Drupal-identiteiten; native document- of gebouw-ID's mogen niet rechtstreeks in hun `*_nid`-velden worden geplaatst. Geen ongebruikte helper of tweede financiële bron toegevoegd om deze afhankelijkheid te maskeren.
+De sessie heeft geen callable Hostinger/VPS-beheerverbinding met de bestaande root-beheerde configuratie. De concreet voorbereide migraties moeten daarom via die bestaande bevoegde route worden geïnstalleerd en geverifieerd voordat volledige Office-test-vrijgave mogelijk is. Ook de nieuwe agentroute vereist een afzonderlijke release via het bestaande Integration API-contract; in deze batch wordt geen productie-Worker gedeployd. Een ontbrekend providersecret is niet vastgesteld en wordt niet verondersteld.
 
-Dit zijn vastgestelde code-/integratieafhankelijkheden. Een ontbrekend providersecret of ontbrekende providerrechten zijn hiermee niet aangetoond. De bestaande integratieservice en de gecontroleerde reviewopslag moeten binnen hun eigen bestaande uitrolcontract bereikbaar zijn voordat volledige AI-/tekeningenacceptatie mogelijk is.
+De normale leveranciersofferte-/materiaalimport blijft via het bestaande materiaalregister en de gecontroleerde cataloguskeuze werken. Documentmeetstaten zijn geen vervanging van die prijsimport. De exacte fysieke materiaal- en arbeidsurenmetadata in de uitgifte → werkbegroting-overdracht wordt afzonderlijk gecontroleerd: een exact financieel budgetbedrag bewijst geen complete bestellijst, deelleveringen of inkoopketen.
 
 ## Ingelogde controle en gerichte vervolgbatch
 
@@ -90,3 +94,7 @@ Tussen verschillende calculaties worden alleen unieke canonieke leverancierartik
 `OfficeHousingCalculationScopeWriterTest.php` en `OfficeHousingCalculationScopeHttpTest.php` bewijzen dat Office-calculatie 9001 niet wordt verwisseld met lokaal Calc-ID 41, dat een projectgrant zonder exact calculatiegrant onvoldoende is, en dat bulk-/auditfouten terugrollen. De bestaande hoeveelhedenlezer rekent 1,1250 per woning × 8 woningen = 9,0000; financiële en bronregels blijven gelijk. De HTTP-fixture vereist een lege loopback-CI-database, ruimt uitsluitend eigen tabellen op en draait vóór de bestaande Rapportagestudio-bootstrap.
 
 De vervolgcode en zijn tests horen bij `feature/calculation-reference-completion-20261209`. De bijbehorende PR, checks en definitieve centrale uitrol bepalen zijn vrijgave; bovenstaand livebewijs geldt voor de eerste gemergede release, niet automatisch voor de vervolgbatch.
+
+## Definitieve vrijgave van referentie-/scope-/nachtbatch #2331
+
+[PR #2331](https://github.com/JohnBN1970/brebo-office/pull/2331) is gemerged als `867dc1645e5d135e8220164c60237af00feada4e` na 23 geslaagde headcontroles en vier correct overgeslagen omgevingsjobs. [Centrale run 48424925951](https://github.com/JohnBN1970/brebo-office/actions/runs/48424925951) en [VPS-job 148737107036](https://github.com/JohnBN1970/brebo-office/actions/runs/48424925951/job/148737107036) bevestigen op 9 december om 23:55 CET de exacte actieve SHA en calculatiestylesheet. De ingelogde hercontrole bevestigt ongewijzigde bestaande regels, werkende revisievergelijking/zoeking en leesbare nachtmodus. Er waren voor deze gebruiker geen toegankelijke goedgekeurde referenties; de positieve vergelijking met een andere goedgekeurde versie is daarom uitsluitend in MariaDB bewezen. Commerciële opslag bleef zichtbaar niet vrijgegeven. De definitieve bewijsgegevens zijn op 10 december om 00:00 CET in dezelfde PR vastgelegd.

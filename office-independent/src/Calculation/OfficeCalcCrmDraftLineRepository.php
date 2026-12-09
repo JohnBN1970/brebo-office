@@ -58,7 +58,7 @@ final class OfficeCalcCrmDraftLineRepository
 
     public function save(int $draftId,int $actorId,string $lineId,string $costType,
         string $description,int $quantity,int $unitCostCents,?string $activityRef,
-        callable $canManageOpportunity,?string $expectedRevision=null,string $reason='Calculatieregel gewijzigd',?string $exactQuantity=null,?string $exactUnitCost=null,?string $unit=null,?array $priceSource=null,?array $quantityAdjustment=null,?array $labor=null,?array $costComponents=null,?int $buildingElementId=null,?int $buildingElementRevision=null,?int $sourceBuildingId=null): void
+        callable $canManageOpportunity,?string $expectedRevision=null,string $reason='Calculatieregel gewijzigd',?string $exactQuantity=null,?string $exactUnitCost=null,?string $unit=null,?array $priceSource=null,?array $quantityAdjustment=null,?array $labor=null,?array $costComponents=null,?int $buildingElementId=null,?int $buildingElementRevision=null,?int $sourceBuildingId=null,?\Closure $afterSave=null): void
     {
         if ($draftId<1 || $actorId<1 || !preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$lineId)
             || !isset(self::TYPES[$costType]) || trim($description)==='' || mb_strlen($description)>500
@@ -148,6 +148,8 @@ final class OfficeCalcCrmDraftLineRepository
             $existingRow=$q->fetch(PDO::FETCH_ASSOC);$existing=$existingRow===false?false:$existingRow['id'];
             if ($existing === false && str_starts_with($lineId, 'rcp-')) throw new DomainException('Gebruik de receptbediening om een receptregel toe te voegen.');
             $existingRecipe = is_array($existingRow) ? self::recipeMetadata($existingRow) : null;
+            if (is_array($existingRecipe['input']['dwelling_application'] ?? null))
+                throw new DomainException('Deze regel hoort bij concrete woningen. Bewerk aantallen, prijzen en afwijkingen via het woningrecept.');
             if ($existingRecipe !== null && ((string)$existingRow['code'] !== self::TYPES[$costType].':'.$lineId
                 || ($unit !== null && $unit !== (string)$existingRow['unit'])))
                 throw new DomainException('Wijzig de kostensoort of eenheid via Recept bewerken en herberekenen.');
@@ -301,6 +303,9 @@ final class OfficeCalcCrmDraftLineRepository
             if (is_array($existingRow)) $this->preserveLineProperties($version, $savedLineRowId, $existingRow, true);
             $this->refreshDirectCost($version);
             if($collaboration!==null)$collaboration->record($draftId,$actorId,$existing===false?'line_created':'line_saved',$reason,$before,$collaboration->state($draftId));
+            // Trusted application callback only; shares this PDO transaction.
+            // Any review/audit failure must roll back the canonical edit too.
+            if ($afterSave !== null) $afterSave($this->db, $savedLineRowId, $version);
             $this->db->commit();
         } catch (Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
@@ -333,6 +338,8 @@ final class OfficeCalcCrmDraftLineRepository
             $selected->execute([$version,...array_values($codes)]);
             $removedRows=$selected->fetchAll(PDO::FETCH_ASSOC);
             if(count($removedRows)===1 && ($recipeMetadata=self::recipeMetadata($removedRows[0]))!==null){
+                if(is_array($recipeMetadata['input']['dwelling_application']??null))
+                    throw new DomainException('Verwijder een woningreceptregel via Recept bewerken en controleer de woningafwijkingen.');
                 $recipeLineKey=substr((string)$removedRows[0]['code'],strlen('X:rcp-'.$recipeMetadata['instance_id'].'-'));
                 foreach($recipeMetadata['input']['lines'] as $dependent){
                     if(($dependent['basis']??'')==='line' && ($dependent['parent_line_key']??'')===$recipeLineKey)
@@ -473,7 +480,7 @@ final class OfficeCalcCrmDraftLineRepository
 
     /** One transaction owns recipe expansion, immutable price snapshots, canonical rows and audit. */
     public function saveBuildingRecipe(int $draft, int $actor, int $element, int $revision, array $input,
-        callable $rights, ?string $expected, ?OfficeCalcDraftMaterialSource $materials = null): string
+        callable $rights, ?string $expected, ?OfficeCalcDraftMaterialSource $materials = null, ?\Closure $afterSave = null): string
     {
         require_once __DIR__.'/OfficeCalcBuildingRecipe.php';
         require_once __DIR__.'/OfficeCalcLineRules.php';
@@ -512,6 +519,21 @@ final class OfficeCalcCrmDraftLineRepository
             if ($rows !== [] && ($previous === null || (int)($previous['source']['id'] ?? 0) !== $element
                 || (int)($previous['source']['building_id'] ?? 0) !== $source['building_id']))
                 throw new DomainException('Dit receptnummer hoort bij een ander bouwdeel.');
+            $dwellingRequest = array_key_exists('dwelling_application', $input) ? $input['dwelling_application']
+                : ($previous['input']['dwelling_application'] ?? null);
+            if ($dwellingRequest === null && is_array($previous['input']['dwelling_application'] ?? null))
+                throw new DomainException('Kies expliciet Gebouwbron om de woningtoepassing te wissen.');
+            if ($dwellingRequest !== null) {
+                if (!is_array($dwellingRequest)) throw new DomainException('Ongeldige woningtoepassing.');
+                require_once __DIR__.'/OfficeCalcDwellingSource.php';
+                $dwellingSnapshot = (new OfficeCalcDwellingSource($this->db))->bind($draft, $actor, $element, $dwellingRequest, $rights);
+                if ($dwellingSnapshot === null) unset($input['dwelling_application']);
+                else {
+                    foreach ($rows as $storedRow) if (OfficeCalcLineRules::metadata($storedRow)['actual_quantity'] !== null)
+                        throw new DomainException('Wis eerst het losse werkelijke aantal en leg de afwijking vast bij de concrete woning.');
+                    $input['dwelling_application'] = $dwellingSnapshot;
+                }
+            } else unset($input['dwelling_application']);
             $prices = [];
             $priceSnapshots = [];
             $rateSnapshots = [];
@@ -618,6 +640,7 @@ final class OfficeCalcCrmDraftLineRepository
             }
             $this->refreshDirectCost($version);
             $audit->record($draft, $actor, 'line_saved', 'Bouwdeelrecept '.$projection['name'].' · '.count($kept).' regels · bronrevisie '.$revision, $before, $audit->state($draft));
+            if ($afterSave !== null) $afterSave($this->db, $instance, $version);
             $this->db->commit();
             return $instance;
         } catch (Throwable $error) {
@@ -820,6 +843,8 @@ final class OfficeCalcCrmDraftLineRepository
             unset($priorFinancial['reviewed'],$nextFinancial['reviewed']);
             if(!array_key_exists('reviewed',$input)&&$priorFinancial!==$nextFinancial)$properties['reviewed']=false;
             $recipe=self::recipeMetadata($row);
+            if($properties['actual_quantity']!==null&&is_array($recipe['input']['dwelling_application']??null))
+                throw new DomainException('Leg het afwijkende aantal vast bij de concrete woning in het recept.');
             if($properties['actual_quantity']!==null&&$recipe!==null){
                 $key=substr((string)$row['code'],strlen('X:rcp-'.$recipe['instance_id'].'-'));
                 foreach($recipe['input']['lines'] as $dependent)if(($dependent['basis']??'')==='line'&&($dependent['parent_line_key']??'')===$key)

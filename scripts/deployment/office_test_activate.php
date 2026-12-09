@@ -13,6 +13,10 @@ require_once __DIR__.'/office_test_calc_structure_migration.php';
 officeTestVerifyCalcStructureSchema(officeTestDatabase($config));
 $config['OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED']='enabled';
 $config['OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED']='enabled';
+require_once __DIR__.'/office_test_calc_ai_proposals_migration.php';
+officeTestVerifyCalcAiProposalsSchema(officeTestDatabase($config));
+// Storage readiness does not enable AI requests or configure an external provider.
+$config['OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED']='enabled';
 $config['OFFICE_PERSONAL_DASHBOARD_ENABLED']='enabled';
 $config['OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED']='enabled';
 if(strlen((string)($config['OFFICE_DASHBOARD_CSRF_SECRET']??''))<32)$config['OFFICE_DASHBOARD_CSRF_SECRET']=bin2hex(random_bytes(32));

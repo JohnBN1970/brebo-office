@@ -7,6 +7,7 @@ use DomainException;
 require_once __DIR__.'/OfficeCalcWindowMaterialTakeoff.php';
 require_once __DIR__.'/OfficeCalcMaterialPricePreview.php';
 require_once __DIR__.'/OfficeCalcRoleLaborPricing.php';
+require_once __DIR__.'/OfficeCalcDwellingApplication.php';
 
 /** Exact recipe projection over an existing building element. It never writes building data. */
 final class OfficeCalcBuildingRecipe
@@ -33,7 +34,13 @@ final class OfficeCalcBuildingRecipe
             || $name === '' || mb_strlen($name) > 160) throw new DomainException('Geef het recept een geldige naam.');
         $sourceQuantity = self::number((string)($source['quantity'] ?? ''), 'bouwdeelhoeveelheid', true);
         $override = trim((string)($input['recipe_quantity'] ?? ''));
-        $quantity = $override === '' ? $sourceQuantity : self::number($override, 'recepthoeveelheid', true);
+        $application = null;
+        if (array_key_exists('dwelling_application', $input) && $input['dwelling_application'] !== null) {
+            if (!is_array($input['dwelling_application'])) throw new DomainException('Ongeldige woningtoepassing.');
+            $application = OfficeCalcDwellingApplication::prepare($input['dwelling_application'], $source, $input);
+        }
+        $quantity = $application !== null ? $application['quantity']
+            : ($override === '' ? $sourceQuantity : self::number($override, 'recepthoeveelheid', true));
         if (bccomp($quantity, '1000000', 4) >= 0) throw new DomainException('Recepthoeveelheid buiten bereik.');
         $unit = trim((string)($source['unit'] ?? ''));
         if ($unit === '' || mb_strlen($unit) > 32) throw new DomainException('Bouwdeeleenheid ontbreekt.');
@@ -50,7 +57,8 @@ final class OfficeCalcBuildingRecipe
             $height = self::number($height, 'hoogte', true);
             $geometry = OfficeCalcWindowMaterialTakeoff::preview(
                 ['code' => 'recept', 'discipline' => 'kozijnen', 'width_m' => $width, 'height_m' => $height],
-                [['housing_type_id' => max(1, (int)($source['housing_type_id'] ?? 0)), 'homes' => (int)$quantity, 'items_per_home' => 1]],
+                [['housing_type_id' => max(1, (int)($source['housing_type_id'] ?? 0)),
+                    'homes' => max(1, (int)$quantity), 'items_per_home' => bccomp($quantity,'0',4)===0 ? 0 : 1]],
                 []
             )['geometry'];
             $basisValues['perimeter_m'] = $geometry['perimeter_total_m'];
@@ -104,11 +112,14 @@ final class OfficeCalcBuildingRecipe
             $components[$type] = $cost;
             $manualRaw = array_key_exists('manual_quantity', $raw) ? $raw['manual_quantity'] : ($oldLines[$key]['manual_quantity'] ?? '');
             $manual = trim((string)$manualRaw) === '' ? null : self::number($manualRaw, 'handmatige hoeveelheid');
+            if ($application !== null && $manual !== null)
+                throw new DomainException('Gebruik voor een woninggestuurd recept de netto regelafwijking per woning; wis de losse handmatige regelhoeveelheid.');
             $parentKey = $raw['parent_line_key'];
             // The linked-recipe contract follows required consumption after a
             // parent's explicit override/loss, never rounded purchase packs.
             $sourceValue = $basis === 'line' ? $calculated[$parentKey]['required_quantity'] : $basisValues[$basis];
             $base = bcmul($sourceValue, $factor, 4);
+            if ($application !== null) $base = OfficeCalcDwellingApplication::lineBase($application, $key, $basis, $parentKey, $factor);
             $required = $manual ?? bcmul($base, bcadd('1', bcdiv($loss, '100', 8), 8), 4);
             $purchase = $required;
             $packs = null;
@@ -120,6 +131,7 @@ final class OfficeCalcBuildingRecipe
             if ($priceBasis === 'package' && $packs === null) throw new DomainException('Verpakkingsprijs vereist een verpakkingsgrootte.');
             $canonicalQuantity = $priceBasis === 'package' ? bcadd((string)$packs, '0', 4) : $purchase;
             if (bccomp($canonicalQuantity, '1000000', 4) >= 0) throw new DomainException('Berekende regelhoeveelheid buiten bereik.');
+            if ($application !== null) OfficeCalcDwellingApplication::allocateRequired($application, $key, $required);
             $amount = '0.00000000';
             foreach ($components as $componentCost) $amount = bcadd($amount, bcmul($canonicalQuantity, $componentCost, 8), 8);
             $cents = (int)bcadd(bcmul($canonicalQuantity, bcmul($cost, '100', 4), 8), '0.5', 0);
@@ -164,12 +176,16 @@ final class OfficeCalcBuildingRecipe
         foreach ($totals as $amount) $total = bcadd($total, $amount, 8);
         $normalized = array_map(static fn(string $key): array => $normalized[$key], $displayOrder);
         $calculated = array_map(static fn(string $key): array => $calculated[$key], $displayOrder);
+        $normalizedInput = ['recipe_instance_id' => $instance, 'recipe_name' => $name, 'recipe_quantity' => $override === '' ? '' : $quantity,
+            'width_m' => $width, 'height_m' => $height, 'lines' => $normalized];
+        if ($application !== null) $normalizedInput['dwelling_application'] = $application['snapshot'];
         return [
             'instance_id' => $instance, 'name' => $name, 'source' => $source,
             'source_quantity' => $sourceQuantity, 'quantity' => $quantity,
             'quantity_override' => $override === '' ? null : $quantity, 'geometry' => $geometry,
-            'input' => ['recipe_instance_id' => $instance, 'recipe_name' => $name, 'recipe_quantity' => $override === '' ? '' : $quantity,
-                'width_m' => $width, 'height_m' => $height, 'lines' => $normalized],
+            'input' => $normalizedInput,
+            'dwelling_application' => $application['snapshot'] ?? null,
+            'dwelling_breakdown' => $application === null ? null : ['base_quantities'=>$application['line_bases'],'required_quantities'=>$application['line_required']],
             'lines' => $calculated, 'dependency_order' => $dependencyOrder,
             'cost_components' => $totals, 'direct_cost' => $total, 'labor_hours' => $hours,
         ];

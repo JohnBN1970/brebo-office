@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [
     cloudflareTest({
+        // All provider responses in this suite are fictitious outboundService fixtures.
+        remoteBindings: false,
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
           bindings: {
@@ -20,8 +22,11 @@ export default defineConfig({
             if (!isPrivacySafeProviderRequest(payload)) {
               return Response.json({ error: "unsafe provider request" }, { status: 400 });
             }
+            const agent = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_agent_proposal";
             const output = userText.includes("Providerfout")
               ? {}
+              : agent ? { text: "Controleer dit fictieve voorstel.", suggestedTools: [],
+                  calculationProposals: [{ line_id: "frame", field: "quantity", proposed_value: "17.0000", reason: "Fictieve broncontrole", source_refs: ["calculation-line:frame"] }], recipeProposals: [] }
               : {
                   classification: "test",
                   summary: "Fictieve testanalyse.",
