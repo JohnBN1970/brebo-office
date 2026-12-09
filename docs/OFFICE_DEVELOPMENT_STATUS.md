@@ -100,3 +100,9 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 - Verwijder vier historische handmatige shared-hostingworkflows: inspectie-503-diagnose, inspectie-aanmaakdiagnose, inspectie-runtime-deploy en Finance-batchrechten-deploy. De eerste twee gebruiken de oude Hostinger-configuratie. De twee deployworkflows vereisen bronnen die niet meer op develop aanwezig zijn (office-inspection-create.php, office-finance-batch-permissions.php, modules/finance-rights/routes.php); ook de drie bijbehorende Finance-batchrechtentests ontbreken.
 - Registreer deze ontbrekende bronnen en tests als functionele herstelpunten, niet als geaccepteerde functionaliteit. Bewaar runtime-only bestanden, back-up-, schema- en activatievoorzieningen totdat hun afhankelijkheden afzonderlijk zijn vastgesteld. Geen actieve broncode verwijderd en geen website-, API-, database- of productiewijzigingen.
 - Pas na merge van #2320 ter review aanbieden; bestaande centrale pipeline blijft leidend.
+
+### Saneringsbatch 10 — voorbereid op batch 9
+
+- Verwijder drie uitsluitend handmatige shared-hosting-deployworkflows voor Calc-grid, regelcorrecties en navigatie. De oude grid- en adjustment-installers ontbreken op develop; ook OfficeCalcCrmWorkbenchRouteTest.php ontbreekt. Registreer dit laatste als herstelpunt voor routeacceptatie, niet als geaccepteerde functionaliteit.
+- De centrale bronpoort bevat OfficeCalcGridLayoutContractTest, OfficeCalcQuantityAdjustmentsTest, OfficeNavigationV2Test en de Chromium-proef van de Calc-werkbank. Deze blijven behouden. Geen functionele broncode, schema, activatievoorzieningen of runtime-only bestanden verwijderd. Geen website-, API-, database- of productiewijzigingen.
+- Batch 10 pas na merge van batch 9 ter review aanbieden via de bestaande centrale pipeline.
