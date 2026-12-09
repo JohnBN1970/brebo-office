@@ -102,6 +102,7 @@ try {
     http_response_code(503); exit('Marketinggegevens zijn tijdelijk niet beschikbaar.');
 }
 $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+header('Content-Type: text/html; charset=utf-8');
 ?><!doctype html>
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Marketing | CompanyControl</title>

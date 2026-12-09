@@ -4,6 +4,8 @@ The PHP route regression creates and removes isolated SQLite accounts/sessions.
 Only its rendered HTML is captured. This test inlines the repository's exact
 assets in a test copy; it does not invent application HTML or replace readers.
 The existing PHP route test checks response CSP separately.
+Marketing uses the native router's buffer registration and the controller's real
+Content-Type; its fixture must never decorate a response with an invented type.
 
 Run from the repository root:
   python3 scripts/ci/test_companycontrol_workspace_browser.py
@@ -115,7 +117,14 @@ window.addEventListener('load', () => setTimeout(() => {
   const isMarketing = config.fixture.startsWith('marketing');
   const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : 'main.office-dashboard-page');
   check(!!main && visible(main), 'Main workspace missing or hidden');
-  check(!!document.querySelector('.office-shell .office-sidebar'), 'Shared workspace shell missing');
+  check(document.body.classList.contains('office-ui'), 'Shared workspace body theme missing');
+  check(document.querySelectorAll('.office-shell .office-sidebar').length === 1, 'Shared workspace shell missing or duplicated');
+  check(document.querySelectorAll('.office-sidebar nav[aria-label="Hoofdnavigatie"]').length === 1, 'Shared main navigation missing or duplicated');
+  for (const asset of ['office-navigation.css', 'office-theme.css']) {
+    check(document.querySelectorAll('style[data-fixture-asset="' + asset + '"]').length === 1, 'Real shared stylesheet missing or duplicated: ' + asset);
+  }
+  check(document.querySelectorAll('script[data-fixture-asset="office-theme.js"]').length === 1, 'Real shared theme script missing or duplicated');
+  check(getComputedStyle(document.body).getPropertyValue('--office-surface').trim() !== '', 'Shared theme CSS did not initialize its surface colors');
   const sidebar = document.querySelector('.office-shell .office-sidebar');
   const brands = [...document.querySelectorAll('.office-sidebar .office-companycontrol-brand')];
   const brand = brands[0];
