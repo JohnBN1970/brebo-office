@@ -12,6 +12,17 @@ De complete actuele uitvoeringsroute en uitzonderingen staan in [docs/OFFICE_TES
 
 Lees bij **iedere** nieuwe ontwikkelrun eerst [docs/OFFICE_DEVELOPMENT_STATUS.md](docs/OFFICE_DEVELOPMENT_STATUS.md) als overdracht, maar controleer daarna altijd live de actuele `develop`-HEAD, open PR's, overlappende branches en GitHub Actions. Het overdrachtsbestand is een gedateerde momentopname en vervangt de actuele repository- en Office-test-status niet. Voorkom dubbel werk, respecteer branchbeveiliging en rapporteer alleen bewezen tests, merges en VPS-/gebruikersacceptatie. Werk de overdracht bij bij wezenlijke voortgang; behoud de productiegrens.
 
+### Bouwstatus CompanyControl bijhouden
+
+De opdrachtgever heeft gevraagd de bouwstatus doorlopend bij te houden en bij te werken zodra weer een onderdeel af is. Gebruik hiervoor uitsluitend de bestaande centrale [ontwikkelstatus](docs/OFFICE_DEVELOPMENT_STATUS.md); maak geen tweede voortgangsbestand of parallelle pipeline.
+
+- Werk de betrokken onderdelen en het wijzigingsoverzicht bij bij iedere afgeronde functionele batch, geslaagde praktijkacceptatie en nieuwe of opgeloste blokkade, voordat de uitvoeringsrun wordt afgesloten.
+- Onderscheid `in bouw`, `in controle`, `uitgerold`, `gereed`, `geblokkeerd` en `nog niet vastgesteld`. Beschrijf steeds de exacte deelfunctie; een geslaagde leesproef maakt niet de hele module gereed.
+- Leg per wijziging vast: datum/tijd in Europe/Amsterdam, wat aantoonbaar werkt, PR en commit, relevante test- en uitrolreferenties, ingelogde acceptatie, resterende beperking en eerstvolgende stap. Gebruik geen geschatte voltooiingspercentages.
+- Markeer een functie pas `gereed` na de afgesproken echte Office-test-keten. Een open PR, groene CI of merge zonder die acceptatie blijft als tussenstap herkenbaar.
+- Lees vlak vóór een statuswijziging de actuele centrale status en neem bijdragen van andere ontwikkelkanalen over. Bundel statuswijzigingen waar mogelijk met de bijbehorende functionele PR; respecteer ook voor een afzonderlijke status-PR de bestaande controles en branchregels.
+- Houd na merge het definitieve uitrol- en acceptatiebewijs in de beschrijving van diezelfde PR bij. Maak geen nieuwe statuscommit uitsluitend om de SHA van een statuscommit zelf bij te schrijven. Een automatische statuscontrole mag geen lus van eigen status-PR's veroorzaken en meldt alleen betekenisvolle wijzigingen.
+
 
 ## Vaste ontwikkelmethodiek: functionele batches
 
