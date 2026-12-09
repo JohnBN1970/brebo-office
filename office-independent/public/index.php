@@ -36,8 +36,10 @@ if (getenv('OFFICE_TEST_CRM_ENABLED')==='enabled'
 }
 $private = $release; // Existing isolated module handlers use this root.
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
-// Explicit Office CSS allowlist; never resolve arbitrary request paths.
+// Explicit Office asset allowlist; never resolve arbitrary request paths.
 $cssAssets = [
+  'companycontrol-logo.png' => 'resources/companycontrol-logo.png',
+  'companycontrol-mark.svg' => 'resources/companycontrol-mark.svg',
   'office-theme.js' => 'resources/office-theme.js',
   'office-navigation.css' => 'resources/office-navigation.css',
   'office-theme.css' => 'resources/office-theme.css',
@@ -60,7 +62,16 @@ if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true) && is_strin
   if (!isset($cssAssets[$asset])) { http_response_code(404); exit; }
   $file = $private . '/' . $cssAssets[$asset];
   if (!is_file($file) || !is_readable($file) || filesize($file) === 0) { http_response_code(404); exit; }
-  header('Content-Type: '.($asset === 'office-theme.js' ? 'application/javascript' : 'text/css').'; charset=utf-8');
+  $contentType=match($asset) {
+    'companycontrol-logo.png' => 'image/png',
+    'companycontrol-mark.svg' => 'image/svg+xml',
+    'office-theme.js' => 'application/javascript; charset=utf-8',
+    default => 'text/css; charset=utf-8',
+  };
+  header('Content-Type: '.$contentType);
+  if (in_array($asset,['companycontrol-logo.png','companycontrol-mark.svg'],true)) {
+    header('Cache-Control: public, max-age=86400');
+  }
   if ($_SERVER['REQUEST_METHOD'] === 'GET') readfile($file);
   exit;
 }

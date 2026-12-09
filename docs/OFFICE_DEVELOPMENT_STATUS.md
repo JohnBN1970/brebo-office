@@ -2,6 +2,13 @@
 
 **Bijgewerkt 9 december 2026.** GitHub en de actieve Office-test-release blijven leidend. Deze overdracht scheidt aangetoond bron-/uitrolbewijs van nog niet uitgevoerde gebruikersacceptatie.
 
+## Goedgekeurd CompanyControl-logo — 9 december 2026
+
+- De door de opdrachtgever gekozen afbeelding is ongewijzigd opgenomen in `office-independent/resources/companycontrol-logo.png` (SHA-256 `1d6b214f7fb39f165c6cd06a5a880a8b27d38232f4571a6c8040a4a99a581b8f`). Company staat boven Control met de inspringing bij de p; het bestaande CC-teken blijft behouden. Het browsertabblad gebruikt een zelfstandig SVG-zichtvenster op exact dezelfde bronpixels.
+- Eén gedeelde `OfficeBrand`-weergave plaatst het logo in de Office-test-zijbalk en op het aanmeldscherm. Uitsnede, afmetingen, focus en donkere weergave staan in de bestaande centrale CSS. Het logo linkt in de werkplek terug naar de startpagina. De vaste asset-allowlist levert PNG/SVG met het juiste MIME-type; uitsluitend deze openbare merkbestanden krijgen browsercache. De bestaande CSP staat daarvoor alleen dezelfde bron toe.
+- Bestaande sessies, rechten, CSRF, routes en modulefuncties blijven behouden. De BREBO-logo's op facturen en bedrijfsdocumenten, de website en productie zijn niet aangepast. De productie-login houdt zijn bestaande uitvoer.
+- Bronbatch: `feature/companycontrol-approved-logo-20261209`, vanaf `develop 8ee640380542350338016d4c83f97c12c0956223`, geïntegreerd met Marketing-PR #2327 op `4cea997db28d771c8fe7c7c3a9344b8caf12d884`. Lokale PHP 8.4-controles voor navigatie, login, dashboards en beide ingelogde HTTP-fixtures slagen; de gewijzigde PHP-bronnen zijn gelint. De bestaande browseracceptatie controleert nu ook laden, leesbare afmetingen, de werkpleklink en plaatsing van het logo in dag-/nachtmodus op desktop en mobiel. De definitieve PR-controles, merge en centrale VPS-release blijven leidend; ingelogde logoacceptatie wordt na uitrol afzonderlijk bevestigd.
+
 ## Marketing aansluiten — 9 december 2026
 
 - De aansluiting wordt uitgevoerd vanaf `develop 077a589d0a523f97e657785da8d799bfa6b1fb71`, na de gemergede werkplekbatch #2324. De bestaande Marketing-route bevatte nog placeholders. Een echte fout in `OfficeCanonicalIntakeBuildingHandoff` liet de al gevalideerde campagne-attributie weg bij opslag; dat argument wordt nu doorgegeven en de bestaande MySQL-handoff- en HMAC-receiverproeven controleren behoud, retries en conflicten.

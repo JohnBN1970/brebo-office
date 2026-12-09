@@ -12,6 +12,7 @@ No browser or Python package installation is performed here.
 """
 from __future__ import annotations
 
+import base64
 from html import escape
 from html.parser import HTMLParser
 import json
@@ -33,6 +34,10 @@ ASSETS = {
         "office-dashboard.css", "office-finance-dashboard.css", "office-navigation.css",
         "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css",
     )
+}
+IMAGE_ASSETS = {
+    "/office-test/assets/companycontrol-logo.png": (ROOT / "office-independent/resources/companycontrol-logo.png", "image/png"),
+    "/office-test/assets/companycontrol-mark.svg": (ROOT / "office-independent/resources/companycontrol-mark.svg", "image/svg+xml"),
 }
 RESULT_ID = "office-workspace-browser-result"
 
@@ -74,8 +79,22 @@ def inline_assets(source: str) -> str:
         path = ASSETS[src[1]]
         return f'<script data-fixture-asset="{escape(path.name)}">{path.read_text()}</script>'
 
+    def image(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        attribute = "src" if re.match(r"<img\b", tag, re.I) else "href"
+        source = re.search(r"\b" + attribute + r'=["\']([^"\']+)["\']', tag)
+        if source is None or source[1] not in IMAGE_ASSETS:
+            raise AssertionError(f"Unknown fixture image: {tag}")
+        path, mime = IMAGE_ASSETS[source[1]]
+        data = path.read_bytes()
+        if not data:
+            raise AssertionError(f"Empty fixture image: {path.name}")
+        encoded = base64.b64encode(data).decode("ascii")
+        return tag[:source.start(1)] + f"data:{mime};base64,{encoded}" + tag[source.end(1):]
+
     source = re.sub(r'<link\b(?=[^>]*\brel=["\']stylesheet["\'])[^>]*>', stylesheet, source, flags=re.I)
     source = re.sub(r'<script\b(?=[^>]*\bsrc=)[^>]*>\s*</script>', script, source, flags=re.I)
+    source = re.sub(r'<img\b[^>]*>|<link\b(?=[^>]*\brel=["\']icon["\'])[^>]*>', image, source, flags=re.I)
     return source
 
 
@@ -97,6 +116,28 @@ window.addEventListener('load', () => setTimeout(() => {
   const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : 'main.office-dashboard-page');
   check(!!main && visible(main), 'Main workspace missing or hidden');
   check(!!document.querySelector('.office-shell .office-sidebar'), 'Shared workspace shell missing');
+  const sidebar = document.querySelector('.office-shell .office-sidebar');
+  const brands = [...document.querySelectorAll('.office-sidebar .office-companycontrol-brand')];
+  const brand = brands[0];
+  const logo = brand?.querySelector('.office-companycontrol-logo');
+  const logoImage = logo?.querySelector('img');
+  const brandLoaded = !!logoImage && logoImage.complete && logoImage.naturalWidth > 0 && logoImage.naturalHeight > 0;
+  check(brands.length === 1 && visible(brand) && visible(logo), 'Shared CompanyControl branding missing or duplicated');
+  check(brand?.getAttribute('href') === '/office-test/', 'Brand lost its workspace home link');
+  check(logoImage?.getAttribute('alt') === 'CompanyControl', 'Logo lost its accessible brand name');
+  check(brandLoaded, 'CompanyControl logo did not load from the repository asset');
+  check(!!document.querySelector('link[rel=icon][type="image/svg+xml"]'), 'CompanyControl browser icon missing');
+  const brandRect = logo?.getBoundingClientRect();
+  if (brandRect && sidebar) {
+    const sidebarRect = sidebar.getBoundingClientRect();
+    const navigationRect = sidebar.querySelector('nav')?.getBoundingClientRect();
+    check(brandRect.width >= 100 && brandRect.height >= 25, 'Brand is collapsed or too small to read');
+    // The full image can intentionally extend beyond its cropping wrapper;
+    // inspect the visible logo boundary instead of the source image rectangle.
+    check(brandRect.left >= sidebarRect.left - 1 && brandRect.right <= sidebarRect.right + 1, 'Brand overflows the sidebar');
+    check(brandRect.top >= sidebarRect.top - 1, 'Brand is clipped above the sidebar');
+    if (navigationRect) check(brandRect.bottom <= navigationRect.top + 1, 'Brand overlaps the navigation');
+  }
   check(!!document.querySelector('h1')?.textContent.trim(), 'Dashboard heading is empty');
   check(innerWidth === config.width, 'Wrong viewport: ' + innerWidth + ', expected ' + config.width);
   check(document.documentElement.dataset.officeTheme === config.theme, 'Requested theme was not applied by the real theme script');
@@ -185,14 +226,18 @@ window.addEventListener('load', () => setTimeout(() => {
   const report = {
     fixture: config.fixture, theme: config.theme, viewport: innerWidth,
     documentWidth, cardCount: cards.length, labelledControls: controls.length,
+    brandLoaded, brandWidth: brandRect?.width || 0, brandHeight: brandRect?.height || 0,
     height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
     mainTop: main ? Math.max(0, main.getBoundingClientRect().top + scrollY) : 0,
     failures
   };
   // Keep the frame viewport fixed. Scroll the actual page after assertions so
   // mobile screenshots show its working surface instead of the navigation.
-  const screenshotTarget = config.fixture === 'finance' ? document.querySelector('.fd')
-    : (config.width < 700 && config.fixture.startsWith('builder') ? document.querySelector('.office-dash-builder') : main);
+  // The projects cases retain branding in view on both desktop and mobile;
+  // the other cases continue to show their working surfaces.
+  const screenshotTarget = config.fixture === 'projects' ? brand
+    : (config.fixture === 'finance' ? document.querySelector('.fd')
+    : (config.width < 700 && config.fixture.startsWith('builder') ? document.querySelector('.office-dash-builder') : main));
   if (screenshotTarget) window.scrollTo(0, screenshotTarget.getBoundingClientRect().top + scrollY);
   setTimeout(() => parent.postMessage({kind: 'companycontrol-workspace-fixture', report}, '*'), 50);
 }, 180));
