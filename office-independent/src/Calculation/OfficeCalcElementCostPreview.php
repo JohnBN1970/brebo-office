@@ -6,6 +6,7 @@ use DomainException;
 require_once __DIR__.'/OfficeCalcWindowMaterialTakeoff.php';
 require_once __DIR__.'/OfficeCalcMaterialPricePreview.php';
 require_once __DIR__.'/OfficeCalcRoleLaborPricing.php';
+require_once __DIR__.'/OfficeCalcLaborNorm.php';
 
 /**
  * Read-only building-element cost preview. No catalog, project or calc writes.
@@ -18,8 +19,8 @@ final class OfficeCalcElementCostPreview
     {
         $takeoff = OfficeCalcWindowMaterialTakeoff::preview($type, $housingTypes, $materialRecipe);
         $materials = OfficeCalcMaterialPricePreview::calculate($takeoff['lines'], $approvedPrices);
-        $labor = OfficeCalcRoleLaborPricing::calculate($laborLines);
         $expected = (string) $takeoff['geometry']['items_total'];
+        $resolvedLaborLines = [];
         foreach ($laborLines as $line) {
             if (!isset($line['quantity_source']) || $line['quantity_source'] !== 'approved_element_takeoff') {
                 throw new DomainException('Arbeidsuren missen een gecontroleerde bouwdeelbron.');
@@ -28,7 +29,16 @@ final class OfficeCalcElementCostPreview
                 || !extension_loaded('bcmath') || bccomp($line['element_quantity'], $expected, 4) !== 0) {
                 throw new DomainException('Arbeidsuren horen bij een andere bouwdeelhoeveelheid.');
             }
+            if (array_key_exists('hours_per_element', $line)) {
+                if (!is_string($line['hours_per_element']) || array_key_exists('hours', $line)) {
+                    throw new DomainException('Gebruik arbeidsnorm of vaste uren, niet beide.');
+                }
+                $norm = OfficeCalcLaborNorm::calculate($expected, 'norm', $line['hours_per_element'], (string)($line['purchase_hourly_rate'] ?? ''));
+                $line['hours'] = $norm['hours'];
+            }
+            $resolvedLaborLines[] = $line;
         }
+        $labor = OfficeCalcRoleLaborPricing::calculate($resolvedLaborLines);
         $purchase = $materials['purchase_cost_cents'] + $labor['purchase_cost_cents'];
         return [
             'building_element' => $takeoff['geometry'],
