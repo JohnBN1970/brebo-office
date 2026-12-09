@@ -18,7 +18,8 @@ De referentiecontrole gebruikt de volledige uitgecheckte bron, bestandsnamen, wo
 | Uitsluitend bijbehorende patchtests | 3 | Testen synthetische oude pagina’s en patchgedrag; actuele module- en autorisatietests blijven |
 | Zoneprototypes | 2 | Losse fictieve ontwerpen zonder opslag of route; actuele geauthenticeerde kaart en zonehandelingen blijven |
 | Oude pilotseeders | 2 | Ongebruikte hardcoded proef-/pilotsets; bestanden verwijderen zonder scripts uit te voeren of gegevens te wissen |
-| **Totaal** | **53** | Samenhangende verwijdering met referentiecorrecties |
+| Ongebruikte bron-doublures | 3 | Geen consumenten; actuele issuequery, native project-ACL en governancefotoweergave zijn behouden |
+| **Totaal** | **56** | Samenhangende verwijdering met referentiecorrecties |
 
 ### Exacte verwijderpaden
 
@@ -84,6 +85,14 @@ De referentiecontrole gebruikt de volledige uitgecheckte bron, bestandsnamen, wo
 - `scripts/seed-calculation-proof.php`
 - `scripts/seed-loevesteinlaan.php`
 
+#### Ongebruikte doublures in broncode
+
+- `office-independent/src/Inzet/OfficeInzetIssueContextReader.php`: dezelfde issue-/worksheet-/bronregelquery wordt in het gebruikte `OfficeInzetImportReviewReadRepository::summary()` uitgevoerd.
+- `office-independent/src/Inzet/OfficeInzetProjectAccess.php`: ongebruikte delegatie naar de behouden `OfficeNativeProjectAccess`; actuele routes gebruiken de native rechtencontrole rechtstreeks.
+- `office-independent/src/Governance/OfficeRestpointPhotoView.php`: niet geladen oude weergave; de actuele governancecontroller verwerkt upload, documentcontext, foto-/tekeningmarkeringen, revisies en rechten al rechtstreeks.
+
+Alle drie hebben geen inkomende bestands- of exacte symboolverwijzing in de volledige tracked bron, configuratie, router, tests of expliciete laadlijsten. Geen aanroepers, schema’s, gegevens of actuele autorisatieregels hoeven aangepast te worden.
+
 ## Behouden functionele controles
 
 - Geen automatische workflow of geplande bedrijfsoperatie verwijderd. De drie bestaande schedules blijven byte-identiek.
@@ -122,7 +131,24 @@ De workflows worden bewust gepensioneerd. Ze zijn niet als defect aangemerkt all
 
 ### Bedrijfsclasses zonder statische naamverwijzing
 
-Deze 38 bestanden worden behouden voor gerichte functionele/runtimecontrole. Nul gevonden naamverwijzingen bewijst geen veilige verwijdering van voorbereide koppelingen, schema- of bedrijfscomponenten.
+De aanvankelijke 38 bestandsnamen zijn aangevuld met `OperationalInzet.php`, dat door een substringovereenkomst eerst buiten de lijst viel. Exacte symboolcontrole beoordeelt dus 39 klassen: drie bewezen ongebruikte doublures zijn verwijderd en **36 componenten worden bewust behouden**. Niet iedere behouden component is gekoppeld of live geaccepteerd.
+
+| Groep | Aantal | Concrete behoudreden |
+| --- | ---: | --- |
+| CRM-revisieschrijvers | 3 | Vastgelegd contract voor commerciële wijzigingshistorie en snapshots; rijrevisies/offerteversies zijn geen volledige vervanging |
+| Dossierarchief | 5 | Afgesproken sleutelbeheer, beleid, persistente lifecycle en herstel; compressie alleen dekt dit niet |
+| Finance-schema | 1 | Schema voor bestaande grants en native projectmapping, gekoppeld aan actieve autorisatie |
+| Teamleesmodel | 1 | Eigen leesrechten, rolweergave en historie; beheerselecties en weekfilters zijn niet gelijkwaardig |
+| Oude klokevents | 4 | `OfficeInzetHoursOverview` leest de bijbehorende eventtabel nog als fallback; geen bewezen migratie |
+| Leveranciersimport en beoordeling | 7 | Eigen bronhash, Excel-normalisatie en beoordeling; de bijbehorende tabellen worden door het projectregister gelezen |
+| Onderaannemers-/factuurcontrole | 4 | Eigen goedkeurings-, periode-, tarief- en centenvergelijking; urenboeking vervangt dat niet |
+| Planningidentiteit en overdracht | 3 | Expliciete medewerker-/project-/zonekoppeling en revisiecontrole bij overdracht tussen bronnen |
+| Zoneacties/autorisatie | 2 | Afzonderlijk idempotentie-/requesttokencontract; geen bewezen volledige vervanging |
+| Presence-projectie | 1 | Andere identiteit, status en uitzonderingsafhandeling dan de huidige intervalprojector |
+| OperationalInzet SQLite-variant | 3 | Statisch geïsoleerd, maar eigen registratie-/auditopslag en statusovergangen; geen bewezen gegevens-/contractmigratie |
+| Commerciële mailbeoordeling | 2 | Eigen bronidentiteit, commerciële bedoeling en menselijke beslissing; bestaande classificatie-/pushcode dekt dit niet volledig |
+
+Exacte behouden bestanden:
 
 - `office-independent/src/Crm/OfficeDealEvaluationChangeWriter.php`
 - `office-independent/src/Crm/OfficeDealReleaseSnapshotWriter.php`
@@ -133,9 +159,6 @@ Deze 38 bestanden worden behouden voor gerichte functionele/runtimecontrole. Nul
 - `office-independent/src/Documents/OfficeDossierArchiveSchema.php`
 - `office-independent/src/Documents/OfficeDossierArchiveService.php`
 - `office-independent/src/Finance/OfficeFinanceSchema.php`
-- `office-independent/src/Governance/OfficeRestpointPhotoView.php`
-- `office-independent/src/Inzet/OfficeInzetIssueContextReader.php`
-- `office-independent/src/Inzet/OfficeInzetProjectAccess.php`
 - `office-independent/src/Inzet/OfficeInzetReadRepository.php`
 - `office-independent/src/Inzet/OnSiteClockEventAuthorization.php`
 - `office-independent/src/Inzet/OnSiteClockEventSchema.php`
@@ -158,6 +181,7 @@ Deze 38 bestanden worden behouden voor gerichte functionele/runtimecontrole. Nul
 - `office-independent/src/Inzet/OnSiteSupplierWeekReviewService.php`
 - `office-independent/src/Inzet/OnSiteSupplierWeekWorkbench.php`
 - `office-independent/src/Inzet/OnSiteZoneAuthorization.php`
+- `office-independent/src/Inzet/OperationalInzet.php`
 - `office-independent/src/Inzet/OperationalInzetDashboard.php`
 - `office-independent/src/Inzet/OperationalInzetStore.php`
 - `office-independent/src/Mail/OfficeMailInboxRepository.php`
