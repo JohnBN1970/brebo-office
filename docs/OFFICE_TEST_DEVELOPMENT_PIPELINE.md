@@ -13,6 +13,12 @@ De opdrachtgever geeft een functionele opdracht, beoordeelt het resultaat op Off
 7. Bewaar de vorige configuratie en release. Activeer de nieuwe private root atomair, voer echte HTTP-acceptatie uit en zet bij mislukking de vorige configuratie/release terug. Additieve tabellen blijven aanwezig; destructieve downmigraties zijn niet toegestaan.
 8. Controleer het daadwerkelijke jobresultaat. De shared-hostingroute publiceert `office-test-inventory.txt` en `office-test-acceptance.txt`. De VPS-route meldt release-SHA, HTTP en CSS-controles in het releaselog; een overgeslagen shared-hostingacceptatie is geen VPS-gebruikersacceptatie. Een groene bronpoort of SHA-match betekent geen functionele acceptatie.
 
+### Marketing in dezelfde ontwikkelstraat
+
+De Marketing-leesprojectie gebruikt de bestaande CRM-tabellen. De VPS-index activeert uitsluitend deze presentatie wanneer de exacte testrelease/host/TLS/routergrens, sessie-/loginconfiguratie en CRM-leadschemagate al voldoen en `OFFICE_TEST_MARKETING_ENABLED` nog niet is ingesteld. Een expliciete `disabled` blijft leidend. De gedeelde policy bepaalt dezelfde zichtbaarheid voor navigatie, startpagina en controller. Dit verandert geen FPM-bestanden, schema's, schrijfrechten, intake-ontvangers of externe transports en rolt met de release terug.
+
+De bestaande bronpoort controleert Marketing-HTTP, autorisatie, cohort-/attributietellingen en de weergave; de bestaande MySQL-service krijgt daarvoor een uitsluitend tijdelijke `office_marketing_ci`-fixture. De bestaande Chromium-werkplekproef bevat Marketing met gegevens, zonder gegevens en met een ontbrekende bron. VPS-readiness controleert de exacte bronbestanden, stylesheet en anonieme routerespons. `VPS_MARKETING_RUNTIME=LOGIN_REQUIRED` bewijst alleen dat de beveiligde ingang beschikbaar is; een ingelogde gegevens- en doorklikproef blijft noodzakelijk.
+
 ## Eerste acceptatiescenario
 
 De fictieve CI-projecten hebben code `BREBO-CI-<commitprefix>` en een herkenbare titel. Vier afgebakende testaccounts gebruiken per run nieuwe willekeurige wachtwoorden. Het scenario controleert echte login, anonieme toegang, projectrechten, leesrechten, onbevoegde toegang, CSRF, dossiercreatie, opslaan/teruglezen, verouderde revisies, vragen en besluiten, afwijzen, twee verschillende goedkeurders en server-side uitvoeringsstart. Materiële wijzigingen trekken de vrijgave en actieve uitvoeringsstatus in. Accounts en sessies worden na afloop uitgeschakeld.

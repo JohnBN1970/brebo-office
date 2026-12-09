@@ -50,7 +50,7 @@ try {
         require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingCreateService.php';
         require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingCreateForm.php';
     }
-    $sources = $db->query('SELECT id,label FROM office_crm_lead_sources WHERE active=1 ORDER BY label')
+    $sources = $db->query('SELECT id,code,label FROM office_crm_lead_sources WHERE active=1 ORDER BY label')
         ->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) { http_response_code(503); exit('CRM tijdelijk niet beschikbaar.'); }
 if (session_status() !== PHP_SESSION_ACTIVE) {
@@ -62,6 +62,23 @@ if (!isset($_SESSION['crm_lead_csrf'])) $_SESSION['crm_lead_csrf'] = bin2hex(ran
 $h = static fn(mixed $v): string => htmlspecialchars((string)($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $error = ''; $buildingIds=[]; $newBuilding=[];
 $values = ['source_id'=>'','title'=>'','source_detail'=>'','campaign'=>'','contact_name'=>'','contact_email'=>'','description'=>''];
+if ($method === 'GET') {
+    $campaignPrefill = $_GET['campagne'] ?? '';
+    $sourcePrefill = $_GET['bron'] ?? '';
+    if (!is_string($campaignPrefill) || !mb_check_encoding($campaignPrefill,'UTF-8')
+        || mb_strlen($campaignPrefill,'UTF-8') > 255 || preg_match('/[\x00-\x1F\x7F]/',$campaignPrefill)
+        || !is_string($sourcePrefill) || strlen($sourcePrefill) > 64
+        || ($sourcePrefill !== '' && !preg_match('/^[a-z0-9_-]+$/D',$sourcePrefill))) {
+        http_response_code(400); exit('Ongeldige campagne of bron.');
+    }
+    $values['campaign'] = $campaignPrefill;
+    if ($sourcePrefill !== '') {
+        foreach ($sources as $source) {
+            if ($source['code'] === $sourcePrefill) $values['source_id'] = (string)$source['id'];
+        }
+        if ($values['source_id'] === '') { http_response_code(400); exit('Kies een actieve herkomstbron.'); }
+    }
+}
 if ($method === 'POST') {
     if (getenv('OFFICE_CRM_LEADS_WRITE_ENABLED') !== 'enabled') {
         http_response_code(403); exit('Leadregistratie schrijven niet ingeschakeld.');
@@ -69,7 +86,7 @@ if ($method === 'POST') {
     if (!is_string($_POST['csrf'] ?? null) || !hash_equals($_SESSION['crm_lead_csrf'], $_POST['csrf'])) {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
-    foreach ($values as $key => $_) $values[$key] = is_string($_POST[$key] ?? null) ? trim($_POST[$key]) : '';
+    foreach ($values as $key => $_) $values[$key] = is_string($_POST[$key] ?? null) ? ($key === 'campaign' ? $_POST[$key] : trim($_POST[$key])) : '';
     $sourceId = filter_var($values['source_id'], FILTER_VALIDATE_INT) ?: 0;
     $validSource = false;
     foreach ($sources as $source) if ((int)$source['id'] === $sourceId) $validSource = true;
@@ -109,7 +126,8 @@ if ($method === 'POST') {
     } elseif (!$validBuildings) {$error='Kies geldige gebouwen.';}
     elseif (!$validSource || $values['title'] === '' || mb_strlen($values['title'],'UTF-8') > 255
         || mb_strlen($values['source_detail'],'UTF-8') > 255
-        || mb_strlen($values['campaign'],'UTF-8') > 255
+        || !mb_check_encoding($values['campaign'],'UTF-8') || mb_strlen($values['campaign'],'UTF-8') > 255
+        || preg_match('/[\x00-\x1F\x7F]/',$values['campaign'])
         || mb_strlen($values['contact_name'],'UTF-8') > 255
         || mb_strlen($values['description'],'UTF-8') > 10000
         || ($values['contact_email'] !== '' && (!filter_var($values['contact_email'],FILTER_VALIDATE_EMAIL)
@@ -139,7 +157,7 @@ if ($method === 'POST') {
                 (source_id,title,source_detail,campaign,contact_name,contact_email,description,stage,status)
                 VALUES (?,?,?,?,?,?,?,'new','active')");
             $insert->execute([$sourceId,$values['title'],$values['source_detail'] ?: null,
-                $values['campaign'] ?: null,$values['contact_name'] ?: null,
+                $values['campaign'] === '' ? null : $values['campaign'],$values['contact_name'] ?: null,
                 $values['contact_email'] ?: null,$values['description'] ?: null]);
             $leadId = (int)$db->lastInsertId();
             if ($buildingIds!==[]) {

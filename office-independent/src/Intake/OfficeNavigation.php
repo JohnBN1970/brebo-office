@@ -97,6 +97,11 @@ final class OfficeNavigation {
       && getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED')==='enabled'
       && self::routeAvailable('/office-test/rapportagestudio');
   }
+  public static function marketingVisible():bool {
+    require_once dirname(__DIR__).'/Marketing/OfficeMarketingAvailability.php';
+    return \Brebo\Office\Marketing\OfficeMarketingAvailability::enabled()
+      && self::routeAvailable('/office-test/marketing');
+  }
   public static function mainV2(string $path):string {
     // Only advertise modules whose existing test-environment gates are enabled.
     // This is presentation logic, never a substitute for per-request ACL checks.
@@ -118,7 +123,7 @@ final class OfficeNavigation {
     }
     $groups=[
       ['Mijn werkplek','werkplek',array_merge([['Startpagina','/office-test/']], (getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED')==='enabled' && getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED')==='enabled') ? [['Mijn dashboard','/office-test/mijn-dashboard'],['Dashboardbouwer','/office-test/mijn-dashboard?view=builder'],['KPI Wallboard','/office-test/mijn-dashboard?view=wallboard']] : [])],
-      ['Marketing','marketing',getenv('OFFICE_TEST_MARKETING_ENABLED')==='enabled' ? [['Marketingoverzicht','/office-test/marketing']] : []],
+      ['Marketing','marketing',self::marketingVisible() ? [['Marketingoverzicht','/office-test/marketing']] : []],
       ['Sales','sales',array_merge(
         $crmAvailable && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled' ? [['Leads','/office-test/crm/aanvragen'],['Nieuwe lead','/office-test/crm/aanvragen/nieuw']] : [],
         $crmAvailable && getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED')==='enabled' ? [['Deals','/office-test/crm/verkoopkansen']] : [],

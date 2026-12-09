@@ -22,6 +22,10 @@ if (getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
 putenv('OFFICE_PUBLIC_HOST='.$expectedHost);
 putenv('OFFICE_BASE_PATH=/office-test');
 putenv('OFFICE_PRIVATE_ROOT='.$release);
+// Connect the read-only Marketing workspace to the already verified CRM.
+// The exact VPS test boundary above and an explicit disabled switch remain authoritative.
+require_once $release.'/src/Marketing/OfficeMarketingAvailability.php';
+\Brebo\Office\Marketing\OfficeMarketingAvailability::activateForVpsTestRouter();
 // The VPS deployment archives office-independent only; the shared-host
 // activation script does not run here. Enable CRM writes for the isolated
 // test router only after the existing CRM and schema gates are verified.
@@ -45,6 +49,7 @@ $cssAssets = [
   'office-forms.css' => 'resources/office-forms.css',
   'office-project.css' => 'resources/office-project.css',
   'office-documents.css' => 'resources/office-documents.css',
+  'office-marketing.css' => 'resources/office-marketing.css',
   'office-finance-center.css' => 'resources/office-finance-center.css',
   'office-sales.css' => 'resources/office-sales.css',
   'office-crm-shared-board.css' => 'public/office-crm-shared-board.css',
