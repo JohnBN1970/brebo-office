@@ -7,7 +7,8 @@ final class OfficeReportPhotoInstrument
 {
     public static function render(
         array $photo,
-        array $markers=[]
+        array $markers=[],
+        array $crop=[]
     ): array {
         $bytes=$photo['bytes']??null;
 
@@ -40,9 +41,27 @@ final class OfficeReportPhotoInstrument
             throw new \RuntimeException('photo_decode_failed');
         }
 
-        $scale=min(1,1600/max($info[0],$info[1]));
-        $width=max(1,(int)round($info[0]*$scale));
-        $height=max(1,(int)round($info[1]*$scale));
+        $left=0;$top=0;$right=$info[0];$bottom=$info[1];
+        if ($crop!==[]) {
+            foreach (['left','top','right','bottom'] as $key) {
+                if (!isset($crop[$key]) || !is_int($crop[$key]) || $crop[$key]<0 || $crop[$key]>100) {
+                    imagedestroy($original);
+                    throw new \InvalidArgumentException('invalid_photo_crop');
+                }
+            }
+            $left=(int)floor($info[0]*$crop['left']/100);
+            $top=(int)floor($info[1]*$crop['top']/100);
+            $right=(int)ceil($info[0]*$crop['right']/100);
+            $bottom=(int)ceil($info[1]*$crop['bottom']/100);
+            if ($right<=$left || $bottom<=$top) {
+                imagedestroy($original);
+                throw new \InvalidArgumentException('invalid_photo_crop');
+            }
+        }
+        $sourceWidth=$right-$left;$sourceHeight=$bottom-$top;
+        $scale=min(1,1600/max($sourceWidth,$sourceHeight));
+        $width=max(1,(int)round($sourceWidth*$scale));
+        $height=max(1,(int)round($sourceHeight*$scale));
 
         $canvas=imagecreatetruecolor($width,$height);
 
@@ -54,20 +73,22 @@ final class OfficeReportPhotoInstrument
 
             imagecopyresampled(
                 $canvas,$original,
-                0,0,0,0,
-                $width,$height,$info[0],$info[1]
+                0,0,$left,$top,
+                $width,$height,$sourceWidth,$sourceHeight
             );
 
             $radius=max(12,(int)round(min($width,$height)*0.025));
 
             foreach ($positions as $position) {
                 $x=(int)round(
-                    ($width-1)*$position['x_millionths']/1000000
+                    (($info[0]-1)*$position['x_millionths']/1000000-$left)*$width/$sourceWidth
                 );
 
                 $y=(int)round(
-                    ($height-1)*$position['y_millionths']/1000000
+                    (($info[1]-1)*$position['y_millionths']/1000000-$top)*$height/$sourceHeight
                 );
+
+                if ($x<0 || $y<0 || $x>=$width || $y>=$height) continue;
 
                 imagefilledellipse(
                     $canvas,$x,$y,
