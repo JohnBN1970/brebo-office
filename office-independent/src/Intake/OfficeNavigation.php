@@ -103,6 +103,11 @@ final class OfficeNavigation {
       ['Relaties','relaties',$crmAvailable && getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED')==='enabled' ? [
         ['Klanten','/office-test/crm/relaties'],['Contactpersonen','/office-test/crm/relaties'],['Leveranciers','/office-test/crm/relaties']
       ] : []],
+      ['Gebouwen','gebouwen',$projectsAvailable?array_merge([
+        ['Gebouwenoverzicht','/office-test/gebouwen']
+      ],(getenv('OFFICE_TEST_INSPECTION_UI_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED')==='enabled')
+        ? [['Inspecties','/office-test/inspecties'],['Nieuwe inspectie','/office-test/inspectie']] : []):[]],
       ['Projecten','projecten',$projectsAvailable?[
         ['Projectoverzicht','/office-test/projecten'],['Projectplanning · Gantt','/office-test/projecten?view=gantt'],
         ['Acties · Kanban','/office-test/projecten?view=kanban'],
@@ -110,11 +115,7 @@ final class OfficeNavigation {
         ['OnSite','/office-test/projecten?view=inzet&tab=onsite'],
         ['Urencontrole','/office-test/projecten?view=inzet&tab=controle']
       ]:[]],
-      ['Resources','resources',$projectsAvailable?array_merge([
-        ['Personeel','/office-test/personeel/medewerkers'],['Gebouwen','/office-test/gebouwen']
-      ],(getenv('OFFICE_TEST_INSPECTION_UI_ENABLED')==='enabled'
-        && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED')==='enabled')
-        ? [['Inspecties','/office-test/inspecties'],['Nieuwe inspectie','/office-test/inspectie']] : []):[]],
+      ['Resources','resources',$projectsAvailable?[['Personeel','/office-test/personeel/medewerkers']]:[]],
       ['Finance','bedrijfsvoering',array_merge(self::financeVisible()?[
         ['Finance overzicht','/office-test/finance'],
         ...(getenv('OFFICE_SALES_ENABLED')==='enabled'?[['Verkoopfacturen','/office-test/finance/verkoop']]:[]),
@@ -132,14 +133,15 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/documenten')||str_starts_with($path,'/office-test/email')||str_starts_with($path,'/office-test/mail')||str_starts_with($path,'/office-test/communicatie'))$selected='informatie';
     elseif(str_starts_with($path,'/office-test/marketing'))$selected='marketing';
     elseif(str_starts_with($path,'/office-test/inzet/')||str_starts_with($path,'/office-test/projecten'))$selected='projecten';
-    elseif(str_starts_with($path,'/office-test/personeel')||str_starts_with($path,'/office-test/gebouwen')||str_starts_with($path,'/office-test/inspectie'))$selected='resources';
+    elseif(str_starts_with($path,'/office-test/gebouwen')||str_starts_with($path,'/office-test/inspectie'))$selected='gebouwen';
+    elseif(str_starts_with($path,'/office-test/personeel'))$selected='resources';
     elseif(str_starts_with($path,'/office-test/inkoop')||str_starts_with($path,'/office-test/finance'))$selected='bedrijfsvoering';
     elseif(str_starts_with($path,'/office-test/rapporten'))$selected='rapporten';
     elseif(str_starts_with($path,'/office-test/informatie'))$selected='informatie';
     $html='<nav class="office-global-nav office-global-nav-v2" aria-label="Hoofdnavigatie">';
     foreach($groups as [$label,$key,$links]){
       $open=$selected===$key;
-      $html.='<details class="office-nav-group"'.($open?' open':'').'><summary'.($open?' aria-current="page"':'').'>'.self::h($label).'</summary><div class="office-nav-children">';
+      $html.='<details class="office-nav-group"'.($open?' open':'').'><summary'.($open?' aria-current="page"':'').'>'.'<svg class="office-nav-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'. (['werkplek'=>'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','marketing'=>'M3 10v4h4l12 5V5L7 10z M7 14l2 7','sales'=>'M3 17l6-6 4 4 8-10 M15 5h6v6','relaties'=>'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4','gebouwen'=>'M3 21h18 M5 21V3h10v18 M15 9h4v12 M8 7h4 M8 11h4 M8 15h4','projecten'=>'M3 7h7l2 2h9v12H3z M3 7V4h7l2 3','resources'=>'M3 16h18 M5 16v-3a7 7 0 0 1 14 0v3 M12 6v6 M3 19h18','bedrijfsvoering'=>'M3 6h18v14H3z M3 6l14-3v3 M16 12h5v4h-5z','informatie'=>'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5','rapporten'=>'M4 20V4 M4 20h16 M8 16v-5 M12 16V7 M16 16v-8','kennis'=>'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-6'][$key]??'M4 4h16v16H4z') .'"></path></svg> '.self::h($label).'</summary><div class="office-nav-children">';
       if($links===[])$html.='<span class="office-nav-unavailable">Nog niet aangesloten</span>';
       foreach($links as [$name,$url]) {
         $linkPath=parse_url($url,PHP_URL_PATH);$linkQuery=[];parse_str((string)parse_url($url,PHP_URL_QUERY),$linkQuery);

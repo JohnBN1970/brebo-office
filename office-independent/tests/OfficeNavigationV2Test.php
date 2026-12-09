@@ -5,14 +5,15 @@ use Brebo\Office\Intake\OfficeNavigation;
 putenv('OFFICE_NATIVE_PROJECTS_ENABLED=enabled');
 putenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED=enabled');
 $nav=OfficeNavigation::mainV2('/office-test/projecten');
-foreach(['Mijn werkplek','Marketing','Sales','Relaties','Projecten','Resources','Finance','Documenten &amp; communicatie'] as $name) {
+foreach(['Mijn werkplek','Marketing','Sales','Relaties','Gebouwen','Projecten','Resources','Finance','Documenten &amp; communicatie'] as $name) {
   if(!str_contains($nav,$name)){fwrite(STDERR,"Missing group: ".$name.PHP_EOL);exit(1);}
 }
-if(substr_count($nav,'<details ')!==10){fwrite(STDERR,"Expected ten collapsible groups".PHP_EOL);exit(1);}
+if(substr_count($nav,'<details ')!==11){fwrite(STDERR,"Expected eleven collapsible groups".PHP_EOL);exit(1);}
+if(substr_count($nav,'class="office-nav-icon"')!==11){throw new RuntimeException('Each group must have a decorative icon');}
 if(substr_count($nav,' open')!==1){fwrite(STDERR,"Expected one open group".PHP_EOL);exit(1);}
 if(!str_contains($nav,'/office-test/projecten?view=inzet')){fwrite(STDERR,"Missing Inzet link".PHP_EOL);exit(1);}
 if(!str_contains($nav,'href="/office-test/gebouwen"')){fwrite(STDERR,"Buildings overview link missing".PHP_EOL);exit(1);}
-if(!str_contains(OfficeNavigation::mainV2('/office-test/gebouwen'),'aria-current="page"')){fwrite(STDERR,"Buildings navigation not selected".PHP_EOL);exit(1);}
+if(!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Gebouwen</summary>~sU',OfficeNavigation::mainV2('/office-test/gebouwen'))){fwrite(STDERR,"Buildings navigation not selected".PHP_EOL);exit(1);}
 if (!str_contains($nav, 'Personeel') || !str_contains($nav, 'Inzet en planning')) { fwrite(STDERR, "Personnel links missing\n"); exit(1); }
 foreach (['/office-test/personeel/medewerkers','tab=planning','tab=onsite','tab=controle'] as $tab) { if (!str_contains($nav, $tab)) { fwrite(STDERR, "Missing personnel tab: $tab\n"); exit(1); } }
 putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=enabled');
@@ -21,7 +22,7 @@ $inspectionNav=OfficeNavigation::mainV2('/office-test/inspectie');
 foreach (['/office-test/inspecties','/office-test/inspectie'] as $url) {
   if (!str_contains($inspectionNav,'href="'.$url.'"')) { fwrite(STDERR,"Missing inspection link: $url\n"); exit(1); }
 }
-if (!str_contains($inspectionNav,'<summary aria-current="page">Resources</summary>')) {
+if (!preg_match('~<summary aria-current="page">[^<]*(?:<svg[^>]*>.*?</svg> )?Gebouwen</summary>~s',$inspectionNav)) {
   fwrite(STDERR,"Inspection must select Buildings navigation\n"); exit(1);
 }
 putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=disabled');
@@ -41,14 +42,14 @@ putenv('OFFICE_TEST_CRM_ENABLED=enabled');
 putenv('OFFICE_CRM_AUTH_MODE=session_only');
 putenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED=enabled');
 $leadsNav=OfficeNavigation::mainV2('/office-test/crm/aanvragen');
-if (!str_contains($leadsNav, 'href="/office-test/crm/aanvragen"') || !str_contains($leadsNav, 'Leads') || !str_contains($leadsNav, '<summary aria-current="page">Sales</summary>')) { fwrite(STDERR, "CRM Leads link missing with schema enabled\\n"); exit(1); }
+if (!str_contains($leadsNav, 'href="/office-test/crm/aanvragen"') || !str_contains($leadsNav, 'Leads') || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Sales</summary>~sU',$leadsNav)) { fwrite(STDERR, "CRM Leads link missing with schema enabled\\n"); exit(1); }
 putenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED=disabled');
 if (str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen'), 'href="/office-test/crm/aanvragen"')) { fwrite(STDERR, "CRM Leads link exposed with schema disabled\\n"); exit(1); }
 putenv('OFFICE_TEST_CRM_ENABLED=disabled');
 if(str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen'),'href="/office-test/crm/aanvragen"')){fwrite(STDERR,"Disabled CRM must not be linked".PHP_EOL);exit(1);}
 putenv('OFFICE_TEST_MARKETING_ENABLED=enabled');
 $marketingNav=OfficeNavigation::mainV2('/office-test/marketing');
-if (!str_contains($marketingNav, 'href="/office-test/marketing"') || !str_contains($marketingNav, '<summary aria-current="page">Marketing</summary>')) {
+if (!str_contains($marketingNav, 'href="/office-test/marketing"') || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Marketing</summary>~sU',$marketingNav)) {
   fwrite(STDERR, "Marketing navigation missing or not selected".PHP_EOL); exit(1);
 }
 putenv('OFFICE_TEST_MARKETING_ENABLED=disabled');
@@ -176,17 +177,17 @@ putenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED=enabled');
 putenv('OFFICE_TEST_CRM_ENABLED=enabled');
 putenv('OFFICE_CRM_AUTH_MODE=session_only');
 $dealNav=OfficeNavigation::mainV2('/office-test/crm/verkoopkansen');
-if (!str_contains($dealNav,'<summary aria-current="page">Sales</summary>')
+if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Sales</summary>~sU',$dealNav)
   || !str_contains($dealNav,'href="/office-test/crm/verkoopkansen"')) throw new RuntimeException('Deals must belong to Sales');
 $relationNav=OfficeNavigation::mainV2('/office-test/crm/relaties');
-if (!str_contains($relationNav,'<summary aria-current="page">Relaties</summary>')
+if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Relaties</summary>~sU',$relationNav)
   || !str_contains($relationNav,'Klanten')
   || !str_contains($relationNav,'Leveranciers')) throw new RuntimeException('Relations must have dedicated group');
 $projectNav=OfficeNavigation::mainV2('/office-test/projecten');
 if (!str_contains($projectNav,'Inzet en planning')
-  || !str_contains($projectNav,'<summary aria-current="page">Projecten</summary>')) throw new RuntimeException('Inzet must belong to Projecten');
+  || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Projecten</summary>~sU',$projectNav)) throw new RuntimeException('Inzet must belong to Projecten');
 $resourceNav=OfficeNavigation::mainV2('/office-test/personeel/medewerkers');
-if (!str_contains($resourceNav,'<summary aria-current="page">Resources</summary>')) throw new RuntimeException('Personnel must belong to Resources');
+if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Resources</summary>~sU',$resourceNav)) throw new RuntimeException('Personnel must belong to Resources');
 if (str_contains($projectNav,'<summary>Personeel</summary>')
   || str_contains($projectNav,'<summary>Gebouwen</summary>')
   || str_contains($projectNav,'<summary>Bedrijfsvoering</summary>')) throw new RuntimeException('Legacy menu headings still present');
