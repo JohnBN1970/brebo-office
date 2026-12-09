@@ -11,6 +11,8 @@ on:
       - 'office-independent/tests/OfficeCalcWindowFullCostAcceptanceTest.php'
       - 'office-independent/tests/OfficeCalcRecipeCatalogPriceBridgeTest.php'
       - 'office-independent/src/Calculation/OfficeCalcMaterialPricePreview.php'
+      - 'office-independent/src/Calculation/OfficeCalcElementCostPreview.php'
+      - 'office-independent/src/Calculation/OfficeCalcLaborNorm.php'
       - '.github/workflows/office-calc-project-labor-total.yml'
   workflow_dispatch:
 jobs:
