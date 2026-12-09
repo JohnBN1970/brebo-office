@@ -45,8 +45,10 @@ if ($method==='POST') {
  if (!is_string($_POST['csrf']??null)||!hash_equals((string)$_SESSION['crm_lead_edit_csrf'],$_POST['csrf'])) { http_response_code(403); exit('Ongeldige formulierbeveiliging.'); }
  $values=[];
  foreach ($fields as $key=>$max) {
-  if (!is_string($_POST[$key]??null)||mb_strlen(trim($_POST[$key]),'UTF-8')>$max) { $error='Ongeldige invoer.';break; }
-  $values[$key]=trim($_POST[$key]);
+  if (!is_string($_POST[$key]??null)) { $error='Ongeldige invoer.';break; }
+  $value=$key==='campaign'?$_POST[$key]:trim($_POST[$key]);
+  if (mb_strlen($value,'UTF-8')>$max || ($key==='campaign' && (!mb_check_encoding($value,'UTF-8') || preg_match('/[\x00-\x1F\x7F]/',$value)))) { $error='Ongeldige invoer.';break; }
+  $values[$key]=$value;
  }
  if (!$error && ($values['title']===''||($values['contact_email']!==''&&!filter_var($values['contact_email'],FILTER_VALIDATE_EMAIL)))) $error='Controleer titel en e-mailadres.';
  $reason=trim(is_string($_POST['reason']??null)?$_POST['reason']:'');

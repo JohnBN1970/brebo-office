@@ -176,8 +176,8 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()) {
       ['Risico’s', '/office-test/risicos', \Brebo\Office\Intake\OfficeNavigation::governanceVisible()],
       ['Inkoop', '/office-test/inkoop', \Brebo\Office\Intake\OfficeNavigation::governanceVisible()],
     ]],
-    ['Marketing', 'Campagnes en opvolging', [
-      ['Marketing', '/office-test/marketing', getenv('OFFICE_TEST_MARKETING_ENABLED') === 'enabled'],
+    ['Marketing', 'Bronnen, campagnes en opvolging', [
+      ['Marketingoverzicht', '/office-test/marketing', \Brebo\Office\Intake\OfficeNavigation::marketingVisible()],
     ]],
   ];
 } else {

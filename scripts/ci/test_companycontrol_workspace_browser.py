@@ -23,12 +23,15 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ("projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero")
+FIXTURES = (
+    "projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero",
+    "marketing", "marketing-empty", "marketing-unavailable",
+)
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
     for name in (
         "office-dashboard.css", "office-finance-dashboard.css", "office-navigation.css",
-        "office-theme.css", "office-theme.js", "office-forms.css",
+        "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css",
     )
 }
 RESULT_ID = "office-workspace-browser-result"
@@ -90,8 +93,9 @@ window.addEventListener('load', () => setTimeout(() => {
   const check = (condition, message) => { if (!condition) failures.push(message); };
   const visible = node => !!node && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden';
   const name = node => node.id || node.getAttribute('name') || node.className || node.tagName;
-  const main = document.querySelector('main.office-dashboard-page');
-  check(!!main && visible(main), 'Main dashboard missing or hidden');
+  const isMarketing = config.fixture.startsWith('marketing');
+  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : 'main.office-dashboard-page');
+  check(!!main && visible(main), 'Main workspace missing or hidden');
   check(!!document.querySelector('.office-shell .office-sidebar'), 'Shared workspace shell missing');
   check(!!document.querySelector('h1')?.textContent.trim(), 'Dashboard heading is empty');
   check(innerWidth === config.width, 'Wrong viewport: ' + innerWidth + ', expected ' + config.width);
@@ -99,13 +103,13 @@ window.addEventListener('load', () => setTimeout(() => {
   check(document.querySelector('[data-office-mode="' + config.theme + '"]')?.getAttribute('aria-pressed') === 'true', 'Theme controls disagree with active theme');
   const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
   check(documentWidth <= innerWidth + 2, 'Document overflows by ' + (documentWidth - innerWidth) + 'px');
-  const cards = [...document.querySelectorAll('.office-dash-card,.fd-kpi,.fd-work-item')].filter(visible);
+  const cards = [...document.querySelectorAll('.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi')].filter(visible);
   check(cards.length > 0, 'No visible dashboard cards');
   for (const card of cards) {
     check(card.scrollWidth <= card.clientWidth + 2, 'Card content overflows: ' + card.textContent.trim().slice(0, 100));
     check(card.getBoundingClientRect().width > 100, 'Collapsed card: ' + name(card));
   }
-  for (const grid of document.querySelectorAll('.office-dash-grid')) {
+  for (const grid of document.querySelectorAll('.office-dash-grid,.mk-kpis')) {
     if (!grid.children.length) continue;
     check(getComputedStyle(grid).display === 'grid', 'Dashboard grid stylesheet missing');
   }
@@ -130,6 +134,29 @@ window.addEventListener('load', () => setTimeout(() => {
     check(visible(document.querySelector('svg.fd-donut')), 'Native invoice data did not render a debtor chart');
     check(main?.textContent.includes('€ 1.234.567,89'), 'Native long currency amount lost');
   }
+  if (isMarketing) {
+    check(document.querySelectorAll('.mk-kpi').length === 4, 'Marketing summary cards missing');
+    for (const field of ['jaar', 'bron', 'campagne']) {
+      check(controls.some(control => control.name === field), 'Marketing filter missing: ' + field);
+    }
+    check(document.querySelector('.mk-filters')?.getAttribute('method') === 'get', 'Marketing filters changed from read-only GET');
+    check(!!document.querySelector('#mk-intake-title'), 'Separate verified website attribution section missing');
+    if (config.fixture === 'marketing') {
+      check(main?.textContent.includes('Fictief project:'), 'Real lead rows missing from Marketing');
+      check(document.querySelectorAll('.mk-breakdown-row').length > 0, 'Source and campaign groups missing');
+      check(document.querySelectorAll('.mk-lead-row').length > 0, 'Lead follow-up list missing');
+      check(/van .+ geldige leads/.test(document.querySelector('[data-metric=conversion] .mk-kpi-note')?.textContent || ''), 'Conversion denominator is not visible');
+    }
+    if (config.fixture === 'marketing-empty') {
+      check(document.querySelector('[data-metric=leads]')?.dataset.dataState === 'zero', 'Empty Marketing cohort is not a known zero');
+      check(document.querySelector('[data-metric=conversion]')?.dataset.dataState === 'empty', 'Empty Marketing cohort implies a conversion percentage');
+      check(main?.textContent.includes('Geen leads in deze selectie'), 'Empty Marketing selection is not explained');
+    }
+    if (config.fixture === 'marketing-unavailable') {
+      check([...document.querySelectorAll('.mk-kpi')].every(card => card.dataset.dataState === 'unavailable'), 'Unavailable Marketing source presented as a count');
+      check(!document.querySelector('.mk-lead-row'), 'Unavailable Marketing source retained stale leads');
+    }
+  }
   check(!/\b(?:undefined|NaN|Fatal error|Uncaught|Warning:)\b/.test(main?.innerText || ''), 'Undefined or runtime diagnostic text displayed');
   check(window.__workspaceRuntimeErrors.length === 0, 'JavaScript errors: ' + window.__workspaceRuntimeErrors.join('; '));
 
@@ -145,7 +172,7 @@ window.addEventListener('load', () => setTimeout(() => {
     }
     return 'rgb(255,255,255)';
   };
-  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page]')].filter(visible);
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p')].filter(visible);
   for (const target of contrastTargets) {
     const style = getComputedStyle(target);
     const a = luminance(style.color), b = luminance(background(target));
@@ -215,13 +242,14 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="companycontrol-browser-") as temporary:
         work = Path(temporary)
         fixtures = work / "http-fixtures"
-        result = subprocess.run(
-            [php, str(ROOT / "office-independent/tests/OfficePersonalDashboardRouteTest.php"), "--fixtures", str(fixtures)],
-            cwd=ROOT, capture_output=True, text=True, timeout=60,
-        )
-        if result.returncode:
-            raise RuntimeError(f"Authenticated fixture generation failed:\n{result.stdout}\n{result.stderr}")
-        print(result.stdout.strip())
+        for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php"):
+            result = subprocess.run(
+                [php, str(ROOT / "office-independent/tests" / route_test), "--fixtures", str(fixtures)],
+                cwd=ROOT, capture_output=True, text=True, timeout=60,
+            )
+            if result.returncode:
+                raise RuntimeError(f"Authenticated fixture generation failed ({route_test}):\n{result.stdout}\n{result.stderr}")
+            print(result.stdout.strip())
         for fixture in FIXTURES:
             source = (fixtures / f"{fixture}.html").read_text()
             if "COMPANYCONTROL TEST FIXTURE" not in source or "office-shell" not in source:

@@ -56,6 +56,7 @@ final class OfficeMount {
       'documenten/nieuw' => '/documenten/nieuw',
       'projecten/detail' => '/projecten/detail',
       'materialen' => '/materialen',
+      'marketing' => '/marketing',
       'finance' => '/finance',
       'kwaliteit' => '/kwaliteit',
       'risicos' => '/risicos',

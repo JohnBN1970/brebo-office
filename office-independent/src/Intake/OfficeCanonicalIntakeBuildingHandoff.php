@@ -41,7 +41,8 @@ final class OfficeCanonicalIntakeBuildingHandoff
         $id = $this->requests->register(
             $mapped['source'],
             $mapped['request'],
-            $mapped['relation_id']
+            $mapped['relation_id'],
+            $mapped['marketing_attribution']
         );
         return [
             'request_id' => $id,

@@ -78,6 +78,12 @@ if (str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen'), 'href="
 putenv('OFFICE_TEST_CRM_ENABLED=disabled');
 if(str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen'),'href="/office-test/crm/aanvragen"')){fwrite(STDERR,"Disabled CRM must not be linked".PHP_EOL);exit(1);}
 putenv('OFFICE_TEST_MARKETING_ENABLED=enabled');
+// Marketing is a CRM projection and requires the same session/schema readiness.
+putenv('OFFICE_BASE_PATH=/office-test');
+putenv('OFFICE_TEST_CRM_ENABLED=enabled');
+putenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED=enabled');
+putenv('OFFICE_CRM_SESSION_MODE=enabled');
+putenv('OFFICE_LOGIN_ENABLED=enabled');
 $marketingNav=OfficeNavigation::mainV2('/office-test/marketing');
 if (!str_contains($marketingNav, 'href="/office-test/marketing"') || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Marketing</summary>~sU',$marketingNav)) {
   fwrite(STDERR, "Marketing navigation missing or not selected".PHP_EOL); exit(1);
