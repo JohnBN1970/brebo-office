@@ -873,7 +873,7 @@ if (!\Brebo\Office\Intake\OfficeMount::isTest()) {
   try {
     require_once dirname(__DIR__) . '/src/Inzet/OnSitePresenceProjector.php';
     require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetHoursOverview.php';
-    $inzetOverview = (new \Brebo\Office\Inzet\OfficeInzetHoursOverview($db))->forProject((int) $operator->operatorId, $projectId);
+    $inzetOverview = (new \Brebo\Office\Inzet\OfficeInzetHoursOverview($db))->forProject($operator->operatorId, $projectId);
     if (!$inzetOverview['available']) {
       $inzetHtml .= '<p>OnSite-registraties zijn nog niet aangesloten. De testdatabase bevat nog geen klokregistratietabel.</p>';
     } else {

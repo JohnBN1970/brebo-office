@@ -28,12 +28,17 @@ try {
     new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time());
   $operator=$provider->currentOperator();
   if ($operator===null) {header('Location: /office-test/inloggen',true,302);exit;}
+  // The native map repository requires an integer ID; never coerce another account identity.
+  $nativeOperatorId=filter_var($operator->operatorId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if (!is_int($nativeOperatorId) || (string)$nativeOperatorId!==$operator->operatorId) {
+    throw new RuntimeException('office_project_map_access_denied');
+  }
   $requestedBuilding=filter_var($_GET['building_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   $mapRepo=new \Brebo\Office\Inzet\OnSiteOfficeProjectMapRepository($db);
-  $seed=$mapRepo->forManager($operator->operatorId,$id);
+  $seed=$mapRepo->forManager($nativeOperatorId,$id);
   if (is_int($requestedBuilding)) {
     try {
-      $seed=$mapRepo->forManager($operator->operatorId,$id,$requestedBuilding);
+      $seed=$mapRepo->forManager($nativeOperatorId,$id,$requestedBuilding);
     } catch (InvalidArgumentException | RuntimeException $e) {
       http_response_code(422);
       exit('Geen geldige locatie voor dit gebouw. Selecteer een gekoppeld gebouw met geldige coördinaten.');

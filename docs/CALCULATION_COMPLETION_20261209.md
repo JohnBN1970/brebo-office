@@ -4,7 +4,7 @@
 
 Uitvoeringsopdracht: de calculatiemodule afronden conform de gemaakte afspraken, met behoud van bestaande architectuur, gegevens, rechten en de centrale Office-test-pipeline.
 
-[PR #2325](https://github.com/JohnBN1970/brebo-office/pull/2325) integreert de eerdere voorbereiding uit #2288 op develop, inclusief #2323 en #2324. Lees de huidige headcontroles in de PR voordat deze batch wordt gemerged. Dit dossier maakt onderscheid tussen geïmplementeerde bron, geïsoleerde ketentests en daadwerkelijke Office-test-vrijgave. **De gehele module is nog niet functioneel vrijgegeven.**
+[PR #2325](https://github.com/JohnBN1970/brebo-office/pull/2325) integreert de eerdere voorbereiding uit #2288 op develop, inclusief #2323, #2324 en #2326. Lees de huidige headcontroles in de PR voordat deze batch wordt gemerged. Dit dossier maakt onderscheid tussen geïmplementeerde bron, geïsoleerde ketentests en daadwerkelijke Office-test-vrijgave. **De gehele module is nog niet functioneel vrijgegeven.**
 
 ## Functioneel aangesloten
 
