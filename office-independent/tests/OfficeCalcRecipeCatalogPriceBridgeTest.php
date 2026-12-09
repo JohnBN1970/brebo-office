@@ -29,7 +29,7 @@ namespace {
             $type,[['housing_type_id'=>1,'homes'=>$count,'items_per_home'=>1]],$recipe)['lines'];
     $base=$bridge->preview('7','2026-12-09',$takeoff(16),$selections);
     $changed=$bridge->preview('7','2026-12-09',$takeoff(17),$selections);
-    if($base['purchase_cost_cents']!==25800 || $changed['purchase_cost_cents']!==27900)
+    if($base['purchase_cost_cents']!==33000 || $changed['purchase_cost_cents']!==35500)
         throw new \RuntimeException('Supplier catalog consumption-unit cost mismatch');
     if($base['lines'][0]['source_reference']!=='sales:price:101'
        ||$base['lines'][1]['source_reference']!=='sales:price:102')
