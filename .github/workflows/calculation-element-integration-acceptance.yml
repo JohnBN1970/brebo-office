@@ -1,0 +1,30 @@
+name: Calculation element integration acceptance
+on:
+  push:
+    branches:
+      - feature/calculation-end-to-end-integration-20261209
+    paths:
+      - 'office-independent/src/Calculation/OfficeCalc*Preview.php'
+      - 'office-independent/src/Calculation/OfficeCalcWindowMaterialTakeoff.php'
+      - 'office-independent/src/Calculation/OfficeCalcRoleLaborPricing.php'
+      - 'office-independent/tests/OfficeCalc*PreviewTest.php'
+      - 'office-independent/tests/OfficeCalcWindowMaterialTakeoffTest.php'
+      - 'office-independent/tests/OfficeCalcRoleLaborPricingTest.php'
+      - '.github/workflows/calculation-element-integration-acceptance.yml'
+  workflow_dispatch:
+jobs:
+  preview-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP runtime
+        run: |
+          php -v
+          php -m | grep -i '^bcmath$'
+      - name: Syntax check
+        run: |
+          for f in office-independent/src/Calculation/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}.php office-independent/tests/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}Test.php; do php -l "$f"; done
+      - name: Isolated acceptance tests
+        run: |
+          set -e
+          for f in office-independent/tests/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}Test.php; do php "$f"; done
