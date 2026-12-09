@@ -13,7 +13,6 @@
   "integration-api-deploy.yml",
   "project-v3-safe-restore-deploy.yml",
   "sboffice-cache-rebuild-diagnostics.yml",
-  "project-portfolio-v3-deploy.yml",
   "project-production-preflight.yml",
   "office-demo-quantity-seed.yml",
   "office-governance-functional-acceptance.yml",

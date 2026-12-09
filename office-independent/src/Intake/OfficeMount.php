@@ -61,6 +61,7 @@ final class OfficeMount {
       'risicos' => '/risicos',
       'inkoop' => '/inkoop',
       'finance/betaalcentrum' => '/finance/betaalcentrum',
+      'finance/administratie' => '/finance/administratie',
       'finance/factuur' => '/finance/factuur',
       'finance/dossier' => '/finance/dossier',
       'finance/nieuw' => '/finance/nieuw',

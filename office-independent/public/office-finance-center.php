@@ -17,6 +17,7 @@ try{
     if(!$write||!is_string($_POST['csrf']??null)||!hash_equals($csrf,$_POST['csrf'])||($_POST['confirmed']??'')!=='yes'){http_response_code(403);exit('Actie niet bevestigd.');}
     try{
       $v=static fn(string $key):string=>is_string($_POST[$key]??null)?$_POST[$key]:'';$id=static fn(string $key='id'):int=>\Brebo\Office\Finance\Center\Amounts::id($_POST[$key]??null);$action=$v('action');
+      if($action==='payment'&&$v('entity_type')==='expense')$tab='purchases';
       switch($action){
         case 'book_purchase':$ledger->bookPurchase($id(),$v('source_hash'),$today,$v('g_amount'));$tab='purchases';break;
         case 'manual':if(!hash_equals((string)$_SESSION['center_command'],$v('command_key')))throw new DomainException('Deze kostenopdracht is al verwerkt of verlopen.');$ledger->manual($_POST,$today);$_SESSION['center_command']=bin2hex(random_bytes(16));$tab='purchases';break;

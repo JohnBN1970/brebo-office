@@ -35,22 +35,10 @@ final class OfficeFinanceView {
     $dashboard = $e($url('finance'));
     $payments = $e($url('finance/betaalcentrum'));
     $newInvoice = $e($url('finance/nieuw'));
-    $html = '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Finance · BREBO Office</title><style data-office-finance-style="central">*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#17283a;font:16px system-ui,sans-serif}a{color:#155c87}a:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid #e9a72c;outline-offset:3px}.shell{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}aside{background:#162639;color:white;padding:26px 18px}aside strong{display:block;font-size:21px;margin-bottom:24px}aside a{display:block;color:white;padding:12px}main{padding:28px clamp(16px,4vw,52px);min-width:0}nav{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:24px}nav a{padding:10px 0}h1{margin:0 0 8px}h2{font-size:20px}.muted,small{color:#536479}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:24px 0}.card,section{background:white;border:1px solid #dce4ed;border-radius:10px;padding:20px}.card strong{display:block;font-size:26px;margin:8px 0}.table{overflow:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #dce4ed}td.amount{text-align:right;white-space:nowrap}form{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}input,button{padding:9px;border:1px solid #bfcbd7;border-radius:6px;background:white}.notice{padding:12px;background:#fff0b3;color:#473500}.queues a{display:inline-block;padding:10px 14px;background:#e6edf5;border-radius:6px;text-decoration:none}.queues [aria-current]{background:#162639;color:white}@media(max-width:760px){.shell{display:block}aside{padding:14px}aside strong{margin-bottom:10px}aside a{display:inline-block}main{padding:20px 14px}}
-
-.finance-dossier-layout{display:grid;grid-template-columns:minmax(0,55fr) minmax(0,45fr);gap:16px;align-items:start}
-        .finance-dossier-layout>div{min-width:0}
-        .finance-dossier-pdf{position:sticky;top:16px}
-        .finance-dossier-pdf iframe{display:block;width:100%;height:calc(100vh - 120px);min-height:600px;border:1px solid #dce2ea;border-radius:8px;background:white}
-        .finance-dossier-details section{margin-bottom:12px}
-        .finance-dossier-details .table{overflow-x:auto}
-        @media(max-width:1000px){
-          .finance-dossier-layout{grid-template-columns:1fr}
-          .finance-dossier-pdf{position:static}
-          .finance-dossier-pdf iframe{height:65vh;min-height:400px}
-        }
-</style></head><body>';
+    $centerEnabled = OfficeMount::isTest() && getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled';
+    $html = '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Finance · BREBO Office</title>'.(OfficeMount::isTest()?'<link rel="stylesheet" href="/office-test/assets/office-finance.css" data-office-finance-style="central">':'<style data-office-finance-style="central">'.file_get_contents(__DIR__.'/../../resources/office-finance.css').'</style>').'</head><body>';
     if (OfficeMount::isTest()) $html .= '<div class="notice" role="status">TESTOMGEVING — ' . (getenv('OFFICE_FINANCE_SOURCE_KIND') === 'live_read_only' ? 'echte Finance-bron, uitsluitend lezen' : 'geen productiegegevens') . '</div>';
-    $html .= '<div class="shell"><aside><strong>BREBO Office</strong><nav aria-label="Hoofdnavigatie"><a href="'.$home.'">Mijn werkplek</a><a href="'.$dashboard.'" aria-current="page">Finance</a></nav></aside><main><nav aria-label="Finance"><a href="'.$dashboard.'">Overzicht</a><a href="'.$payments.'">Betaalcentrum</a><a href="'.$newInvoice.'">Nieuwe inkoopfactuur</a>'.(getenv('OFFICE_SALES_ENABLED')==='enabled'?'<a href="/office-test/finance/verkoop">Verkoopfacturen</a>':'').(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'?'<a href="/office-test/finance/administratie">Administratie</a>':'').'</nav><h1>'.($view === 'new' ? 'Nieuwe inkoopfactuur' : ($view === 'invoice' ? 'Factuurcontrole' : ($view === 'payments' ? 'Betaalcentrum' : 'Finance'))).'</h1>';
+    $html .= '<div class="shell"><aside><strong>BREBO Office</strong><nav aria-label="Hoofdnavigatie"><a href="'.$home.'">Mijn werkplek</a><a href="'.$dashboard.'" aria-current="page">Finance</a></nav></aside><main><nav aria-label="Finance"><a href="'.$dashboard.'">Overzicht</a><a href="'.$payments.'">'.($centerEnabled?'Bank':'Betaalcentrum').'</a>'.($centerEnabled?'<a href="/office-test/finance/administratie?tab=purchases">Inkoopfacturen</a>':'<a href="'.$newInvoice.'">Nieuwe inkoopfactuur</a>').''.(getenv('OFFICE_SALES_ENABLED')==='enabled'?'<a href="/office-test/finance/verkoop">Verkoopfacturen</a>':'').(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'?'<a href="/office-test/finance/administratie">Administratie</a>':'').'</nav><h1>'.($view === 'new' ? 'Nieuwe inkoopfactuur' : ($view === 'invoice' ? 'Factuurcontrole' : ($view === 'payments' ? ($centerEnabled?'Bank':'Betaalcentrum') : 'Finance'))).'</h1>';
     $html .= '<p class="muted">' . ($project === null ? 'Facturen en betaalcontrole voor jouw toegankelijke projecten.' : 'Project: ' . $e($project['title'])) . '</p>';
     if ($view === 'dashboard' && OfficeMount::isTest()) $html .= self::overview($data, $url);
     if ($view === 'dashboard' && OfficeMount::isTest()) return $html . '</main></div></body></html>';
@@ -555,8 +543,8 @@ JS;
     $src = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id'], 'document'=>'1']));
     $html = '<section><h2>Conceptfactuur '.$id.'</h2><p>Aangemaakt: '.self::e($draft['created_at']).' · '.$mime.'</p><p>Status: '.self::e($draft['status']).' — nog niet uitgelezen of gecontroleerd.</p>';
     $html .= '<p><a href="'.$src.'" target="_blank" rel="noopener noreferrer">Document openen</a></p>';
-    if ($draft['mime'] === 'application/pdf') $html .= '<iframe title="Factuurdocument" src="'.$src.'" style="width:100%;height:680px;border:1px solid #ccd5df"></iframe>';
-    else $html .= '<img src="'.$src.'" alt="Geüpload factuurdocument" style="max-width:100%;height:auto">';
+    if ($draft['mime'] === 'application/pdf') $html .= '<iframe title="Factuurdocument" src="'.$src.'" class="finance-document-frame"></iframe>';
+    else $html .= '<img src="'.$src.'" alt="Geüpload factuurdocument" class="finance-document-image">';
     $extraction = $draft['extraction'] ?? null;
     $action = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
     $csrf = self::e($data['upload_csrf'] ?? '');
@@ -564,7 +552,7 @@ JS;
     $html .= '<form method="post" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" name="action" value="extract"><button type="submit">Factuur automatisch uitlezen</button></form>';
     if (($_GET['extracted'] ?? '') === '1') $html .= '<p role="status">Extractie opgeslagen. Controleer de brontekst met de PDF.</p>';
     if (is_array($extraction)) {
-      $html .= '<details><summary>Uitgelezen brontekst · '.self::e($extraction['status'] ?? '').'</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'.self::e($extraction['text'] ?? '').'</pre></details>';
+      $html .= '<details><summary>Uitgelezen brontekst · '.self::e($extraction['status'] ?? '').'</summary><pre class="finance-extracted-text">'.self::e($extraction['text'] ?? '').'</pre></details>';
     }
     $proposals = $draft['proposals'] ?? [];
     if ($proposals !== []) {
@@ -625,7 +613,7 @@ JS;
     $csrf = self::e($data['upload_csrf'] ?? '');
     if (($_GET['saved'] ?? '') === '1') $html .= '<p role="status">Controlegegevens opgeslagen. Nog niet goedgekeurd.</p>';
     $html .= '<h3>Factuurgegevens controleren</h3><p>Herkenningsvoorstellen zijn alvast ingevuld waar nog geen opgeslagen waarde bestaat. Vergelijk alles met de originele factuur voordat je opslaat.</p>';
-    $html .= '<form method="post" action="'.$action.'" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px"><input type="hidden" name="csrf" value="'.$csrf.'">';
+    $html .= '<form method="post" action="'.$action.'" class="finance-edit-grid"><input type="hidden" name="csrf" value="'.$csrf.'">';
     $fields = ['supplier_name'=>'Leverancier','invoice_number'=>'Factuurnummer','invoice_date'=>'Factuurdatum (DD-MM-JJJJ)','due_date'=>'Vervaldatum (DD-MM-JJJJ)','reference'=>'Referentie / project','amount_inc_vat'=>'Totaal inclusief btw','vat_amount'=>'Btw-bedrag'];
     foreach ($fields as $name=>$label) {
       $saved = trim((string)($review[$name] ?? ''));
@@ -636,16 +624,16 @@ JS;
         $displayValue = substr($displayValue, 8, 2) . '-' . substr($displayValue, 5, 2) . '-' . substr($displayValue, 0, 4);
       }
       $value = self::e($displayValue);
-      $html .= '<label>'.self::e($label).'<input style="display:block;width:100%" name="'.$name.'" value="'.$value.'" maxlength="160"></label>';
+      $html .= '<label>'.self::e($label).'<input class="finance-full-input" name="'.$name.'" value="'.$value.'" maxlength="160"></label>';
     }
     $choices = $draft['project_choices'] ?? [];
     $selected = (int)($draft['office_project_id'] ?? 0);
-    $html .= '<label style="grid-column:1/-1">BREBO Office-project (gecontroleerde koppeling)<select name="office_project_id" style="display:block;width:100%"><option value="">Nog niet gekoppeld</option>';
+    $html .= '<label class="finance-grid-full">BREBO Office-project (gecontroleerde koppeling)<select name="office_project_id" class="finance-full-input"><option value="">Nog niet gekoppeld</option>';
     foreach ($choices as $projectId=>$projectTitle) {
       $html .= '<option value="'.(int)$projectId.'"'.($selected === (int)$projectId ? ' selected' : '').'>'.self::e($projectTitle).' (#'.(int)$projectId.')</option>';
     }
     $html .= '</select></label>';
-    if ($choices === []) $html .= '<p style="grid-column:1/-1">Geen geverifieerde projecten beschikbaar binnen je huidige toegangsrechten.</p>';
+    if ($choices === []) $html .= '<p class="finance-grid-full">Geen geverifieerde projecten beschikbaar binnen je huidige toegangsrechten.</p>';
     $lines = is_array($draft['review_lines'] ?? null) && $draft['review_lines'] !== [] ? $draft['review_lines'] : ($draft['line_proposals'] ?? []);
     $lines = array_slice($lines, 0, 30);
     // Financial check uses saved lines only; extraction proposals are never approved implicitly.
@@ -683,9 +671,9 @@ JS;
     if ($gross === '') $missing[] = 'Factuurtotaal inclusief btw ontbreekt';
     if ($invoiceVat === '') $missing[] = 'Btw-bedrag op factuur ontbreekt';
     $balanced = $complete && abs($difference) <= 1 && abs($vatDifference) <= 1;
-    $html .= '<div style="grid-column:1/-1"><h3>Factuurtotalisatie (opgeslagen regels)</h3>';
-    $html .= '<table style="max-width:560px;width:100%"><tbody>';
-    $html .= '<tr><th style="text-align:left">Subtotaal exclusief btw</th><td style="text-align:right">€ '.number_format($netCents / 100, 2, ',', '.').'</td></tr>';
+    $html .= '<div class="finance-grid-full"><h3>Factuurtotalisatie (opgeslagen regels)</h3>';
+    $html .= '<table class="finance-total-table"><tbody>';
+    $html .= '<tr><th class="finance-align-left">Subtotaal exclusief btw</th><td class="finance-align-right">€ '.number_format($netCents / 100, 2, ',', '.').'</td></tr>';
     $vatByRate = [];
     foreach ($savedLines as $line) {
       $rateText = trim((string)($line['vat_rate'] ?? ''));
@@ -698,27 +686,27 @@ JS;
     }
     ksort($vatByRate, SORT_NUMERIC);
     foreach ($vatByRate as $rate=>$cents) {
-      $html .= '<tr><th style="text-align:left">Btw '.self::e(rtrim(rtrim(number_format((float)$rate, 2, ',', ''), '0'), ',')).'%</th><td style="text-align:right">€ '.number_format($cents / 100, 2, ',', '.').'</td></tr>';
+      $html .= '<tr><th class="finance-align-left">Btw '.self::e(rtrim(rtrim(number_format((float)$rate, 2, ',', ''), '0'), ',')).'%</th><td class="finance-align-right">€ '.number_format($cents / 100, 2, ',', '.').'</td></tr>';
     }
-    $html .= '<tr><th style="text-align:left"><strong>Totaal inclusief btw</strong></th><td style="text-align:right"><strong>€ '.number_format(($netCents + $vatCents) / 100, 2, ',', '.').'</strong></td></tr>';
+    $html .= '<tr><th class="finance-align-left"><strong>Totaal inclusief btw</strong></th><td class="finance-align-right"><strong>€ '.number_format(($netCents + $vatCents) / 100, 2, ',', '.').'</strong></td></tr>';
     $html .= '</tbody></table>';
     $html .= '<p>Verschil met factuurtotaal: € '.number_format($difference / 100, 2, ',', '.').' · Verschil btw: € '.number_format($vatDifference / 100, 2, ',', '.').'</p>';
     if ($missing !== []) $html .= '<p role="alert"><strong>Ontbrekende gegevens:</strong> '.self::e(implode('; ', $missing)).'.</p>';
-    $html .= $balanced ? '<p style="color:#146c2e"><strong>Bedragen sluiten aan.</strong> Nog niet goedgekeurd of geboekt.</p>' : '<p role="alert" style="color:#a32020"><strong>Controle niet sluitend.</strong> Vul alle regelvelden en factuurbedragen in en controleer de verschillen. Nog niet goedgekeurd of geboekt.</p>';
+    $html .= $balanced ? '<p class="finance-positive"><strong>Bedragen sluiten aan.</strong> Nog niet goedgekeurd of geboekt.</p>' : '<p role="alert" class="finance-negative"><strong>Controle niet sluitend.</strong> Vul alle regelvelden en factuurbedragen in en controleer de verschillen. Nog niet goedgekeurd of geboekt.</p>';
     $html .= '</div>';
     $lineCount = min(30, max(5, count($lines) + 2));
-    $html .= '<div style="grid-column:1/-1"><h3>Factuurregels controleren en opslaan</h3><p>Lege regels worden overgeslagen. Verwijder een regel door alle velden leeg te maken. Btw is een percentage per regel; geen boeking of goedkeuring.</p><input type="hidden" name="line_count" value="'.$lineCount.'"><div class="table"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Eenheidsprijs excl. btw</th><th>Btw %</th><th>Regeltotaal excl. btw</th></tr></thead><tbody>';
+    $html .= '<div class="finance-grid-full"><h3>Factuurregels controleren en opslaan</h3><p>Lege regels worden overgeslagen. Verwijder een regel door alle velden leeg te maken. Btw is een percentage per regel; geen boeking of goedkeuring.</p><input type="hidden" name="line_count" value="'.$lineCount.'"><div class="table"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Eenheidsprijs excl. btw</th><th>Btw %</th><th>Regeltotaal excl. btw</th></tr></thead><tbody>';
     for ($i = 0; $i < $lineCount; $i++) {
       $line = $lines[$i] ?? [];
       $html .= '<tr>';
       foreach (['description'=>180,'quantity'=>20,'unit'=>20,'unit_price'=>20,'vat_rate'=>20,'line_total'=>20] as $field=>$limit) {
-        $html .= '<td><input aria-label="'.self::e($field.' regel '.($i+1)).'" name="line_'.$field.'['.$i.']" maxlength="'.$limit.'" style="width:100%;min-width:90px" value="'.self::e($line[$field] ?? '').'"></td>';
+        $html .= '<td><input aria-label="'.self::e($field.' regel '.($i+1)).'" name="line_'.$field.'['.$i.']" maxlength="'.$limit.'" class="finance-line-input" value="'.self::e($line[$field] ?? '').'"></td>';
       }
       $html .= '</tr>';
     }
     $html .= '</tbody></table></div></div>';
-    $html .= '<div id="finance-live-check" role="status" aria-live="polite" style="grid-column:1/-1"><strong>Live berekening:</strong> vul aantal, prijs en btw per regel in.</div>';
-    $html .= '<div style="grid-column:1/-1"><button type="submit">Controle opslaan</button></div></form>';
+    $html .= '<div id="finance-live-check" role="status" aria-live="polite" class="finance-grid-full"><strong>Live berekening:</strong> vul aantal, prijs en btw per regel in.</div>';
+    $html .= '<div class="finance-grid-full"><button type="submit">Controle opslaan</button></div></form>';
     $nonce = self::e($draft['script_nonce'] ?? '');
     if ($nonce !== '') $html .= '<script nonce="'.$nonce.'">(function(){
       const panel=document.getElementById("finance-live-check");
@@ -758,7 +746,7 @@ JS;
         const balanced=any&&!missing&&gross!==null&&declaredVat!==null&&Math.abs(net+vat-Math.round(gross*100))<=1&&Math.abs(vat-Math.round(declaredVat*100))<=1;
         const breakdown=Array.from(vatRates).sort((a,b)=>a[0]-b[0]).map(([rate,cents])=>"Btw "+rate+"%: "+money(cents)).join(" · ");
         panel.textContent="Live: subtotaal excl. btw "+money(net)+" · "+breakdown+" · Totaal incl. btw "+money(net+vat)+" — "+(balanced?"Bedragen sluiten aan (nog niet goedgekeurd).":"Nog niet sluitend of onvolledig. Sla op voor servercontrole.");
-        panel.style.color=balanced?"#146c2e":"#a32020";
+        panel.classList.toggle("finance-positive",balanced);panel.classList.toggle("finance-negative",!balanced);
       }
       for(const row of rows){
         const inputs=Array.from(row.querySelectorAll("input"));
