@@ -1,8 +1,10 @@
-"""Check real CompanyControl dashboard HTTP output in Chromium, using fictitious data.
+"""Check native CompanyControl views in Chromium, using fictitious data.
 
-The PHP route regression creates and removes isolated SQLite accounts/sessions.
-Only its rendered HTML is captured. This test inlines the repository's exact
-assets in a test copy; it does not invent application HTML or replace readers.
+The PHP route regressions create and remove isolated SQLite accounts/sessions.
+The project execution case exports the existing native read-model/panel test
+through the shared decorator; that case is visual evidence, not an HTTP ACL test.
+This test inlines the repository's exact assets in a copy of the captured HTML;
+it does not replace readers, quantities or financial markup.
 The existing PHP route test checks response CSP separately.
 Marketing uses the native router's buffer registration and the controller's real
 Content-Type; its fixture must never decorate a response with an invented type.
@@ -31,12 +33,13 @@ FIXTURES = (
     "projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero",
     "marketing", "marketing-empty", "marketing-unavailable",
     "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
+    "project-execution",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
     for name in (
         "office-dashboard.css", "office-finance-dashboard.css", "office-navigation.css",
-        "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css", "office-marketing-editor.js",
+        "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css", "office-marketing-editor.js", "office-project.css",
     )
 }
 VERSIONED_ASSETS = {
@@ -134,8 +137,9 @@ window.addEventListener('load', () => setTimeout(() => {
   const visible = node => !!node && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden';
   const name = node => node.id || node.getAttribute('name') || node.className || node.tagName;
   const isMarketing = config.fixture.startsWith('marketing');
+  const isExecution = config.fixture === 'project-execution';
   const isMarketingResults = ['marketing','marketing-empty','marketing-unavailable'].includes(config.fixture);
-  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : 'main.office-dashboard-page');
+  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isExecution ? '.office-project-page main' : 'main.office-dashboard-page'));
   check(!!main && visible(main), 'Main workspace missing or hidden');
   if (isMarketing) check(document.querySelectorAll('main.office-marketing-page').length === 1, 'Marketing main duplicated');
   check(document.body.classList.contains('office-ui'), 'Shared workspace body theme missing');
@@ -174,7 +178,7 @@ window.addEventListener('load', () => setTimeout(() => {
   check(document.querySelector('[data-office-mode="' + config.theme + '"]')?.getAttribute('aria-pressed') === 'true', 'Theme controls disagree with active theme');
   const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
   check(documentWidth <= innerWidth + 2, 'Document overflows by ' + (documentWidth - innerWidth) + 'px');
-  const cards = [...document.querySelectorAll(isMarketing && !isMarketingResults ? '.mk-panel,.mk-kpi' : '.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi')].filter(visible);
+  const cards = [...document.querySelectorAll(isMarketing && !isMarketingResults ? '.mk-panel,.mk-kpi' : '.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi,.office-work-budget__kpi')].filter(visible);
   check(cards.length > 0, 'No visible dashboard cards');
   for (const card of cards) {
     check(card.scrollWidth <= card.clientWidth + 2, 'Card content overflows: ' + card.textContent.trim().slice(0, 100));
@@ -210,6 +214,27 @@ window.addEventListener('load', () => setTimeout(() => {
     check(document.querySelectorAll('.fd').length === 1, 'Duplicate financial overview');
     check(visible(document.querySelector('svg.fd-donut')), 'Native invoice data did not render a debtor chart');
     check(main?.textContent.includes('€ 1.234.567,89'), 'Native long currency amount lost');
+  }
+  if (isExecution) {
+    const execution = document.querySelector('.office-budget-execution');
+    check(document.querySelectorAll('.office-work-budget').length === 1 && visible(execution), 'Native accepted execution panel missing or duplicated');
+    check(execution?.textContent.includes('10 begrote arbeidsuren') && execution?.textContent.includes('1,2345 m'), 'Exact accepted hours or physical quantity missing');
+    check(execution?.textContent.includes('Fysiek <materiaal>'), 'Escaped accepted source description missing');
+    for (const selector of ['.office-work-budget__table', '.office-work-budget__cost-table']) {
+      const region = document.querySelector(selector);
+      check(visible(region) && region?.tabIndex === 0 && !!region?.getAttribute('aria-label'), 'Budget table lacks a named keyboard scroll region: ' + selector);
+    }
+    for (const region of document.querySelectorAll('.office-work-budget__table,.office-work-budget__cost-table,.office-budget-execution__scroll')) {
+      check(getComputedStyle(region).overflowX === 'auto', 'Wide budget table is not contained in its scroll region');
+      if (region.scrollWidth > region.clientWidth + 2) {
+        region.scrollLeft = region.scrollWidth;
+        check(region.scrollLeft > 0, 'Wide budget table columns are clipped instead of reachable');
+        region.scrollLeft = 0;
+      }
+    }
+    const details = execution?.querySelector('details');
+    details?.querySelector('summary')?.click();
+    check(details?.open && details.textContent.includes('sales:price:88'), 'Accepted price provenance does not open');
   }
   if (isMarketing) {
     check(document.querySelectorAll('nav[aria-label="Marketingonderdelen"]').length === 1, 'Marketing subnavigation missing or duplicated');
@@ -285,7 +310,7 @@ window.addEventListener('load', () => setTimeout(() => {
     }
     return 'rgb(255,255,255)';
   };
-  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label')].filter(visible);
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary')].filter(visible);
   for (const target of contrastTargets) {
     const style = getComputedStyle(target);
     const a = luminance(style.color), b = luminance(background(target));
@@ -307,9 +332,9 @@ window.addEventListener('load', () => setTimeout(() => {
   // mobile screenshots show its working surface instead of the navigation.
   // The projects cases retain branding in view on both desktop and mobile;
   // the other cases continue to show their working surfaces.
-  const screenshotTarget = config.fixture === 'projects' ? brand
+  const screenshotTarget = isExecution ? document.querySelector('.office-budget-execution') : (config.fixture === 'projects' ? brand
     : (config.fixture === 'finance' ? document.querySelector('.fd')
-    : (config.width < 700 && config.fixture.startsWith('builder') ? document.querySelector('.office-dash-builder') : main));
+    : (config.width < 700 && config.fixture.startsWith('builder') ? document.querySelector('.office-dash-builder') : main)));
   if (screenshotTarget) window.scrollTo(0, screenshotTarget.getBoundingClientRect().top + scrollY);
   setTimeout(() => parent.postMessage({kind: 'companycontrol-workspace-fixture', report}, '*'), 50);
 }, 180));
@@ -349,7 +374,7 @@ def main() -> None:
         raise RuntimeError("Chromium is required for the CompanyControl workspace browser gate")
     php = shutil.which("php")
     if not php:
-        raise RuntimeError("PHP is required to generate the authenticated HTTP fixtures")
+        raise RuntimeError("PHP is required to generate the native view fixtures")
     output = os.environ.get("OFFICE_WORKSPACE_BROWSER_ARTIFACTS")
     artifacts = Path(output).resolve() if output else None
     if artifacts:
@@ -359,18 +384,18 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="companycontrol-browser-") as temporary:
         work = Path(temporary)
         fixtures = work / "http-fixtures"
-        for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php", "OfficeMarketingEditorialHttpTest.php"):
+        for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php", "OfficeMarketingEditorialHttpTest.php", "OfficeCalcExecutionHandoffReadModelTest.php"):
             result = subprocess.run(
                 [php, str(ROOT / "office-independent/tests" / route_test), "--fixtures", str(fixtures)],
                 cwd=ROOT, capture_output=True, text=True, timeout=60,
             )
             if result.returncode:
-                raise RuntimeError(f"Authenticated fixture generation failed ({route_test}):\n{result.stdout}\n{result.stderr}")
+                raise RuntimeError(f"Native view fixture generation failed ({route_test}):\n{result.stdout}\n{result.stderr}")
             print(result.stdout.strip())
         for fixture in FIXTURES:
             source = (fixtures / f"{fixture}.html").read_text()
             if "COMPANYCONTROL TEST FIXTURE" not in source or "office-shell" not in source:
-                raise AssertionError(f"Unannotated or undecorated HTTP fixture: {fixture}")
+                raise AssertionError(f"Unannotated or undecorated native view fixture: {fixture}")
             for width in (1440, 390):
                 for theme in ("day", "night"):
                     case = f"{fixture}-{width}-{theme}"
@@ -411,7 +436,7 @@ def main() -> None:
                           f"viewport={report['viewport']} document={report['documentWidth']} cards={report['cardCount']}")
         if artifacts:
             (artifacts / "workspace-browser-report.json").write_text(json.dumps({
-                "source": "Actual isolated PHP HTTP handlers and shared navigation; fictitious data only",
+                "source": "Isolated PHP HTTP handlers, native project budget read-model render and shared navigation; fictitious data only",
                 "reports": reports, "failures": failures,
             }, ensure_ascii=False, indent=2))
     if failures:

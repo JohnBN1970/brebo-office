@@ -308,6 +308,10 @@ jobs:
       - name: Validate native work budget and costs
         run: |
           set -euo pipefail
+          php office-independent/tests/OfficeCalcExecutionSnapshotTest.php
+          php office-independent/tests/OfficeCalcExecutionHandoffReadModelTest.php
+          php office-independent/tests/OfficeCalcMaterialQuantityPrecisionTest.php
+          php office-independent/tests/ProjectBudgetExecutionPanelTest.php
           for test in LockedBaselineLinesTest LockedBaselineDecimalLinesTest ProjectBudgetReadModelTest ProjectBudgetPanelTest WorkingBudgetKpiProjectionTest OfficeProcurementBudgetAdapterTest OfficeWorkBudgetCommitmentComparisonTest OfficeCalcWorkBudgetHandoffTest OfficeOnSiteWeekBoundaryTest OfficeOnSiteRejectionContractTest OfficeApprovedLabourCostPolicyTest OfficeApprovedLabourValuationTest OfficeApprovedLabourRatePolicyTest OfficeApprovedLabourCostPostingContractTest OfficeActualLabourCostProjectReaderContractTest OfficeOnSiteRolloutReadinessTest; do
             php "office-independent/tests/$test.php"
           done
