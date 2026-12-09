@@ -57,6 +57,19 @@ $rejectNorm(static fn()=>OfficeCalcElementCostPreview::calculate(
    'purchase_hourly_rate'=>'45','surcharge_pct'=>'20',
    'quantity_source'=>'approved_element_takeoff','element_quantity'=>'17']]
 ));
+// Norms must be non-negative, numeric and tied to the current takeoff.
+foreach (['-1','abc','1,5','1.12345'] as $badNorm) {
+ $rejectNorm(static fn()=>OfficeCalcElementCostPreview::calculate(
+  $type,[['housing_type_id'=>1,'homes'=>17,'items_per_home'=>1]],$recipe,$prices,
+  [['role_code'=>'MONTEUR','hours_per_element'=>$badNorm,'purchase_hourly_rate'=>'45',
+    'surcharge_pct'=>'20','quantity_source'=>'approved_element_takeoff','element_quantity'=>'17']]
+ ));
+}
+$rejectNorm(static fn()=>OfficeCalcElementCostPreview::calculate(
+ $type,[['housing_type_id'=>1,'homes'=>17,'items_per_home'=>1]],$recipe,$prices,
+ [['role_code'=>'MONTEUR','hours_per_element'=>'1.5','purchase_hourly_rate'=>'45',
+   'surcharge_pct'=>'20','quantity_source'=>'approved_element_takeoff','element_quantity'=>'16']]
+));
 // Reject stale building quantities, unapproved catalog prices and mismatched units.
 $reject=static function(callable $run,string $label):void{
  try{$run();}catch(DomainException){return;}
