@@ -7,6 +7,7 @@ on:
       - 'office-independent/src/Calculation/OfficeCalc*Preview.php'
       - 'office-independent/src/Calculation/OfficeCalcWindowMaterialTakeoff.php'
       - 'office-independent/src/Calculation/OfficeCalcRoleLaborPricing.php'
+      - 'office-independent/src/Calculation/OfficeCalcRecipeCatalogPriceBridge.php'
       - 'office-independent/tests/OfficeCalc*PreviewTest.php'
       - 'office-independent/tests/OfficeCalcWindowMaterialTakeoffTest.php'
       - 'office-independent/tests/OfficeCalcRoleLaborPricingTest.php'
@@ -27,6 +28,11 @@ jobs:
           for f in office-independent/src/Calculation/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}.php office-independent/tests/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}Test.php; do php -l "$f"; done
       - name: Purchase quantity regression
         run: php office-independent/tests/OfficeCalcPurchaseQuantityPriceTest.php
+      - name: Catalog bridge and canonical repository syntax
+        run: |
+          php -l office-independent/src/Calculation/OfficeCalcRecipeCatalogPriceBridge.php
+          php -l office-independent/src/Calculation/OfficeCalcCrmDraftLineRepository.php
+          php -l office-independent/src/Calculation/OfficeCalcDraftMaterialSource.php
       - name: Isolated acceptance tests
         run: |
           set -e
