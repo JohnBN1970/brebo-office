@@ -35,6 +35,17 @@ fixture = """
 <input form="calc-inline-new" name="labor_hourly_rate"><input form="calc-inline-new" name="labor_norm"><input form="calc-inline-new" name="labor_hours"><input form="calc-inline-new" name="quantity" value="3">
 <form class="calc-line-properties"><div class="calc-fields"><select name="rule_type"><option value="normal">Normaal</option><option value="adjustable">Verrekenbaar</option><option value="distributed">Verdisconterend</option></select><label data-rule-actual hidden>Werkelijke hoeveelheid<input name="actual_quantity"></label><fieldset data-rule-distribution hidden>Verdeling</fieldset></div></form>
 <div class="calc-recipe-line"><label data-recipe-parent-label hidden>Afhankelijke bronregel</label></div>
+<section id="calc-theme-samples">
+<aside class="element-tree"><h2 id="theme-tree-title">Elementen</h2><a id="theme-tree-link" class="calc-element-select">Buitenwandopeningen</a></aside>
+<form class="calc-comparison-form"><label id="theme-form-label">Van<select id="theme-form-select"><option>Vastgelegde revisie</option></select></label></form>
+<table><tbody><tr><td>Arbeid</td><td>720,00</td></tr><tr><td>Materiaal</td><td id="theme-even-cell">350,00</td></tr></tbody></table>
+<div class="table-scroll"><table><tbody><tr><td id="theme-first-cell">1</td><td id="theme-sticky-cell">Montage</td><td>720,00</td></tr>
+<tr class="calc-collapsible-line calc-line-reviewed"><td>2</td><td id="theme-reviewed">Gecontroleerd</td></tr>
+<tr class="calc-collapsible-line calc-line-excluded"><td>3</td><td id="theme-excluded">Optie</td></tr></tbody></table></div>
+<button id="theme-secondary-button" class="calc-secondary-button">Herstellen</button>
+<p id="theme-alert" class="calc-alert">Historische percentages ontbreken.</p>
+<div class="calc-order-block"><strong id="theme-block-title">Compleet receptblok</strong></div>
+</section>
 <script>window.unapprovedScriptRan=true</script><output></output>
 """
 checks = """
@@ -81,11 +92,33 @@ const actualFieldVisible = getComputedStyle(actual).display !== 'none' && getCom
 rule.value = 'distributed'; rule.dispatchEvent(new Event('change'));
 const distributionFieldVisible = getComputedStyle(actual).display === 'none' && getComputedStyle(distribution).display !== 'none';
 const parentFieldHidden = getComputedStyle(find('[data-recipe-parent-label]')).display === 'none';
-if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
+// Reproduce the actual shared Office theme, including striped cells and sticky columns.
+// The live regression was light text on hardcoded white calculation surfaces.
+const rgb = value => (value.match(/[0-9.]+/g) || []).map(Number);
+const luminance = colour => colour.slice(0,3).map(v => {v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;}).reduce((n,v,i) => n + v * [.2126,.7152,.0722][i],0);
+const background = element => {
+    for (let node=element; node; node=node.parentElement) {
+        const colour=rgb(getComputedStyle(node).backgroundColor);
+        if (colour.length===3 || colour[3]===1) return colour;
+    }
+    return [255,255,255];
+};
+const themeSamples=['theme-tree-title','theme-tree-link','theme-form-label','theme-form-select','theme-even-cell','theme-first-cell','theme-sticky-cell','theme-reviewed','theme-excluded','theme-secondary-button','theme-alert','theme-block-title'];
+const themeFailures=[];
+for (const theme of ['day','night']) {
+    document.documentElement.dataset.officeTheme=theme;
+    for (const id of themeSamples) {
+        const element=document.getElementById(id), foreground=luminance(rgb(getComputedStyle(element).color)), surface=luminance(background(element));
+        const contrast=(Math.max(foreground,surface)+.05)/(Math.min(foreground,surface)+.05);
+        if (contrast<4.5) themeFailures.push({theme,id,contrast});
+    }
+}
+const themeReadable=themeFailures.length===0;
+if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
     && !find('#detail').hidden) {
     find('output').textContent = 'PASS';
 } else {
-    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden});
+    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,themeFailures});
 }
 """
 browser = shutil.which("google-chrome") or shutil.which("chromium")
@@ -95,9 +128,10 @@ with tempfile.TemporaryDirectory() as tmp:
     page = Path(tmp) / "workbench.html"
     for name in script_names:
         (Path(tmp) / name).write_text(Path('office-independent/public', name).read_text())
-    (Path(tmp) / 'office-calculation.css').write_text(Path('office-independent/resources/office-calculation.css').read_text())
+    for stylesheet in ['office-calculation.css','office-navigation.css','office-theme.css']:
+        (Path(tmp) / stylesheet).write_text(Path('office-independent/resources', stylesheet).read_text())
     page.write_text('<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + html.escape(policy) + '">' +
-                    '<link rel="stylesheet" href="office-calculation.css">' + fixture + "".join(scripts) +
+                    '<link rel="stylesheet" href="office-calculation.css"><link rel="stylesheet" href="office-navigation.css"><link rel="stylesheet" href="office-theme.css"><body class="office-ui"><main>' + fixture + '</main>' + "".join(scripts) +
                     f'<script nonce="{nonce}">window.addEventListener("load",()=>{{{checks}}});</script>')
     class QuietHandler(SimpleHTTPRequestHandler):
         def log_message(self, *_):
@@ -121,3 +155,4 @@ with tempfile.TemporaryDirectory() as tmp:
         server.server_close()
     assert "<output>PASS</output>" in result.stdout, "Workbench controls or script policy regression: " + str(re.findall(r'<output>(.*?)</output>', result.stdout))
 print("CALC_WORKBENCH_BROWSER=PASS")
+print("CALC_WORKBENCH_DAY_NIGHT_CONTRAST=PASS")

@@ -441,70 +441,67 @@ try {
       http_response_code(403);
       exit('Handmatige hoeveelhedeninvoer is uitgeschakeld.');
     }
-    if ($action === 'link_housing_calculation') {
-      if (!\Brebo\Office\Intake\OfficeMount::isTest()
-        || getenv('OFFICE_CALC_HOUSING_LINK_ENABLED') !== 'enabled') {
+    if (in_array($action, ['link_housing_calculation', 'bulk_create_housing_scopes', 'create_housing_scope'], true)) {
+      require_once dirname(__DIR__) . '/src/Project/OfficeHousingCalculationScopeWriter.php';
+      if (!\Brebo\Office\Project\OfficeHousingCalculationScopeWriter::available()) {
         http_response_code(403);
-        exit('Calculatiekoppeling niet beschikbaar.');
+        exit('Deelcalculaties voorbereiden en koppelen is nog niet beschikbaar.');
       }
-      $housingId = filter_var($_POST['housing_type_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-      $calcId = filter_var($_POST['calculation_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-      if (!is_int($housingId) || !is_int($calcId)) {
-        http_response_code(400);
-        exit('Ongeldige koppeling.');
-      }
-      $schema = $db->query(
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()
-         AND table_name IN ('office_calc_calculations', 'office_calc_project_access', 'office_operator_accounts')"
-      );
-      if ((int) $schema->fetchColumn() !== 3) {
-        http_response_code(503);
-        exit('Calc-koppeling nog niet ingericht.');
-      }
-      require_once dirname(__DIR__) . '/src/Calculation/OfficeCalcProjectScopeRepository.php';
-      $grant = new \Brebo\Office\Calculation\OfficeCalcProjectScopeRepository($db);
-      if (!$grant->canLaunch((int) $operator->operatorId, $projectId, $calcId)) {
+      $scopeActorId = filter_var($operator->operatorId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+      if (!is_int($scopeActorId) || (string)$scopeActorId !== $operator->operatorId) {
         http_response_code(403);
-        exit('Geen toegang tot deze calculatie.');
+        exit('Geen geldige projectbeheerder.');
       }
-      require_once dirname(__DIR__) . '/src/Project/OfficeHousingCalculationLink.php';
-      (new \Brebo\Office\Project\OfficeHousingCalculationLink($db))->link($projectId, $housingId, $calcId);
-      header('Location: ' . \Brebo\Office\Intake\OfficeMount::basePath() . '/projecten/detail?id=' . $projectId . '&tab=gebouwen', true, 303);
-      exit;
-    }
-    if ($action === 'bulk_create_housing_scopes') {
-      if (!\Brebo\Office\Intake\OfficeMount::isTest()) {
-        http_response_code(403);
-        exit('Alleen beschikbaar in de testomgeving.');
+      $scopeRevision = $_POST['scope_revision'] ?? null;
+      if (!is_string($scopeRevision) || !preg_match('/^[a-f0-9]{64}$/D', $scopeRevision)) {
+        http_response_code(409);
+        exit('Open de actuele projectpagina en controleer de woningtypen opnieuw.');
       }
-      $ids = $_POST['housing_type_ids'] ?? null;
-      if (!is_array($ids) || count($ids) < 1 || count($ids) > 100) {
-        http_response_code(400);
-        exit('Selecteer maximaal 100 woningtypen.');
-      }
-      $unique = [];
-      foreach ($ids as $rawId) {
-        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        if (!is_int($id)) {
-          http_response_code(400);
-          exit('Ongeldig woningtype.');
+      try {
+        $writer = new \Brebo\Office\Project\OfficeHousingCalculationScopeWriter($db);
+        if ($action === 'link_housing_calculation') {
+          if (getenv('OFFICE_CALC_HOUSING_LINK_ENABLED') !== 'enabled') {
+            http_response_code(403);
+            exit('Calculatiekoppeling niet beschikbaar.');
+          }
+          $housingId = filter_var($_POST['housing_type_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+          $calcId = filter_var($_POST['calculation_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+          if (!is_int($housingId) || !is_int($calcId)) throw new \DomainException('Ongeldige koppeling.');
+          $schema = $db->query(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()
+             AND table_name IN ('office_calc_calculations', 'office_calc_project_access', 'office_operator_accounts')"
+          );
+          if ((int) $schema->fetchColumn() !== 3) {
+            http_response_code(503);
+            exit('Calc-koppeling nog niet ingericht.');
+          }
+          require_once dirname(__DIR__) . '/src/Project/OfficeHousingCalculationLink.php';
+          (new \Brebo\Office\Project\OfficeHousingCalculationLink($db))->link($projectId, $housingId, $calcId, $scopeActorId, $scopeRevision);
+        } elseif ($action === 'bulk_create_housing_scopes') {
+          $ids = $_POST['housing_type_ids'] ?? null;
+          if (!is_array($ids) || count($ids) < 1 || count($ids) > 100) throw new \DomainException('Selecteer maximaal 100 woningtypen.');
+          $unique = [];
+          foreach ($ids as $rawId) {
+            $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if (!is_int($id)) throw new \DomainException('Ongeldig woningtype.');
+            $unique[$id] = $id;
+          }
+          $writer->createMany($projectId, array_values($unique), $scopeActorId, $scopeRevision);
+        } else {
+          $housingTypeId = filter_var($_POST['housing_type_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+          if (!is_int($housingTypeId)) throw new \DomainException('Ongeldig woningtype.');
+          $writer->create($projectId, $housingTypeId, $scopeActorId, $scopeRevision);
         }
-        $unique[$id] = $id;
+      } catch (\Brebo\Office\Project\OfficeHousingScopeAccessDenied $error) {
+        http_response_code(403);
+        exit('Geen beheerrecht op dit project of deze calculatie.');
+      } catch (\Brebo\Office\Project\OfficeHousingScopeConflict $error) {
+        http_response_code(409);
+        exit(htmlspecialchars($error->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+      } catch (\DomainException|\InvalidArgumentException $error) {
+        http_response_code(422);
+        exit('Deelcalculatie niet gewijzigd: ' . htmlspecialchars($error->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
       }
-      require_once dirname(__DIR__) . '/src/Project/OfficeHousingCalculationScopeWriter.php';
-      $writer = new \Brebo\Office\Project\OfficeHousingCalculationScopeWriter($db);
-      foreach ($unique as $id) $writer->create($projectId, $id);
-      header('Location: ' . \Brebo\Office\Intake\OfficeMount::basePath() . '/projecten/detail?id=' . $projectId . '&tab=gebouwen', true, 303);
-      exit;
-    }
-    if ($action === 'create_housing_scope') {
-      $housingTypeId = filter_var($_POST['housing_type_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-      if (!is_int($housingTypeId)) {
-        http_response_code(400);
-        exit('Ongeldig woningtype.');
-      }
-      require_once dirname(__DIR__) . '/src/Project/OfficeHousingCalculationScopeWriter.php';
-      (new \Brebo\Office\Project\OfficeHousingCalculationScopeWriter($db))->create($projectId, $housingTypeId);
       header('Location: ' . \Brebo\Office\Intake\OfficeMount::basePath() . '/projecten/detail?id=' . $projectId . '&tab=gebouwen', true, 303);
       exit;
     }
@@ -546,7 +543,7 @@ try {
   $schemaCheck = $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('office_housing_types', 'office_project_housing_types')");
   if ((int) $schemaCheck->fetchColumn() === 2) {
     $housingQuery = $db->prepare(
-      'SELECT b.id AS building_id, b.building_name, ht.id AS housing_type_id, ht.code, ht.name, pht.dwelling_count
+      'SELECT b.id AS building_id, b.building_name, b.active AS building_active, ht.id AS housing_type_id, ht.code, ht.name, pht.dwelling_count
        FROM office_project_housing_types pht
        INNER JOIN office_housing_types ht ON ht.id = pht.housing_type_id AND ht.building_id = pht.building_id
        INNER JOIN office_project_buildings pb ON pb.project_id = pht.project_id AND pb.building_id = pht.building_id
@@ -683,9 +680,24 @@ if ($canManage && \Brebo\Office\Intake\OfficeMount::isTest()
     . '<button type="submit">Woningtype opslaan</button></form></section>';
 }
 $housingHtml = '<section class="project-buildings-panel"><h2>Woningtypen en deelcalculaties</h2>';
-$canPrepareScopes = $canManage && $housingTypes !== null && $calculationScopes !== null
+$scopeRevision = null;
+$scopeActorId = filter_var($operator->operatorId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$scopeActionsRequested = $canManage && $housingTypes !== null && $calculationScopes !== null
+  && is_int($scopeActorId) && (string)$scopeActorId === $operator->operatorId
   && getenv('OFFICE_HOUSING_TYPE_WRITE_ENABLED') === 'enabled'
   && \Brebo\Office\Intake\OfficeMount::isTest();
+if ($scopeActionsRequested) {
+  require_once dirname(__DIR__) . '/src/Project/OfficeHousingCalculationScopeWriter.php';
+  if (\Brebo\Office\Project\OfficeHousingCalculationScopeWriter::available()) {
+    try {
+      $scopeRevision = (new \Brebo\Office\Project\OfficeHousingCalculationScopeWriter($db))->revision($projectId, $scopeActorId);
+    } catch (\Throwable $error) {
+      error_log('Office project housing scope actions unavailable: ' . get_class($error));
+    }
+  }
+  if ($scopeRevision === null) $housingHtml .= '<p>Deelcalculaties voorbereiden en koppelen is tijdelijk niet beschikbaar.</p>';
+}
+$canPrepareScopes = $scopeRevision !== null;
 $scopeHousingIds = [];
 if ($calculationScopes !== null) {
   $scopeIdsQuery = $db->prepare(
@@ -704,7 +716,8 @@ if ($housingTypes === null) {
 } else {
   if ($canPrepareScopes) {
     $housingHtml .= '<form method="post"><input type="hidden" name="csrf" value="' . $escape($csrfToken ?? '') . '">'
-      . '<input type="hidden" name="action" value="bulk_create_housing_scopes">';
+      . '<input type="hidden" name="action" value="bulk_create_housing_scopes">'
+      . '<input type="hidden" name="scope_revision" value="' . $escape($scopeRevision) . '">';
   }
   $housingHtml .= '<table><thead><tr>';
   if ($canPrepareScopes) $housingHtml .= '<th>Selecteer</th>';
@@ -715,12 +728,12 @@ if ($housingTypes === null) {
     $linked = $exists && $scopeHousingIds[$id] !== null;
     $housingHtml .= '<tr>';
     if ($canPrepareScopes) {
-      $housingHtml .= '<td><input type="checkbox" name="housing_type_ids[]" value="' . $id . '"' . ($exists ? ' disabled' : '') . '></td>';
+      $housingHtml .= '<td><input type="checkbox" name="housing_type_ids[]" value="' . $id . '"' . ($exists || (int)$type['building_active'] !== 1 ? ' disabled' : '') . '></td>';
     }
     $housingHtml .= '<td>' . $escape((string) $type['building_name']) . '</td>'
       . '<td>' . $escape((string) $type['name']) . ' (' . $escape((string) $type['code']) . ')</td>'
       . '<td>' . (int) $type['dwelling_count'] . '</td>'
-      . '<td>' . ($linked ? 'Gekoppeld; openen nog niet beschikbaar' : ($exists ? 'Voorbereid' : 'Nog voorbereiden')) . '</td></tr>';
+      . '<td>' . ((int)$type['building_active'] !== 1 ? 'Gebouw inactief' : ($linked ? 'Gekoppeld; openen nog niet beschikbaar' : ($exists ? 'Voorbereid' : 'Nog voorbereiden'))) . '</td></tr>';
   }
   $housingHtml .= '</tbody></table>';
   if ($canPrepareScopes) {
@@ -771,7 +784,7 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
   );
   $calcLinkSchemaReady = (int) $requiredCalcTables->fetchColumn() === 3;
 }
-if ($calcLinkSchemaReady && $canManage && \Brebo\Office\Intake\OfficeMount::isTest()
+if ($calcLinkSchemaReady && $canPrepareScopes && \Brebo\Office\Intake\OfficeMount::isTest()
   && getenv('OFFICE_CALC_HOUSING_LINK_ENABLED') === 'enabled'
   && $housingTypes !== null && $calculationScopes !== null) {
   $authorizedCalcQuery = $db->prepare(
@@ -781,7 +794,7 @@ if ($calcLinkSchemaReady && $canManage && \Brebo\Office\Intake\OfficeMount::isTe
      INNER JOIN office_operator_accounts a ON a.id = g.operator_id
      WHERE c.project_id = :project AND g.operator_id = :operator AND g.permission = :calc_permission AND a.active = 1
        AND NOT EXISTS (SELECT 1 FROM office_project_calculation_scopes s
-         WHERE s.project_id = c.project_id AND s.calc_calculation_id = c.id)
+         WHERE s.calc_calculation_id = c.id)
      ORDER BY c.id LIMIT 200'
   );
   $authorizedCalcQuery->execute([':project' => $projectId, ':operator' => $operator->operatorId, ':calc_permission' => 'manage']);
@@ -790,11 +803,12 @@ if ($calcLinkSchemaReady && $canManage && \Brebo\Office\Intake\OfficeMount::isTe
     . '<p>De woningaantallen blijven afkomstig uit Gebouwwaarheid.</p>'
     . '<form method="post"><input type="hidden" name="csrf" value="' . $escape($csrfToken) . '">'
     . '<input type="hidden" name="action" value="link_housing_calculation">'
+    . '<input type="hidden" name="scope_revision" value="' . $escape($scopeRevision) . '">'
     . '<label>Woningtype <select name="housing_type_id" required>';
   $linkable = 0;
   foreach ($housingTypes as $type) {
     $housingId = (int) $type['housing_type_id'];
-    if (!array_key_exists($housingId, $scopeHousingIds) || $scopeHousingIds[$housingId] !== null) continue;
+    if ((int)$type['building_active'] !== 1 || !array_key_exists($housingId, $scopeHousingIds) || $scopeHousingIds[$housingId] !== null) continue;
     $linkable++;
     $calcLinkHtml .= '<option value="' . $housingId . '">' . $escape((string) $type['name']) . '</option>';
   }

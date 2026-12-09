@@ -117,6 +117,7 @@ jobs:
           OFFICE_REPORT_TEST_DB_PASSWORD: report_ci_password
         run: |
           set -euo pipefail
+          php office-independent/tests/OfficeHousingCalculationScopeHttpTest.php
           php office-independent/tests/OfficeInzetIdentityHttpTest.php
           php office-independent/tests/OfficeReportTestBootstrap.php
           php office-independent/tests/report-draft-regression.php
@@ -134,7 +135,9 @@ jobs:
       - name: Verify existing project-to-building linking
         run: php office-independent/tests/OfficeProjectExistingBuildingLinkContractTest.php
       - name: Verify Calc housing quantity read contract
-        run: php office-independent/tests/OfficeCalcHousingQuantityReaderTest.php
+        run: |
+          php office-independent/tests/OfficeCalcHousingQuantityReaderTest.php
+          php office-independent/tests/OfficeHousingCalculationScopeWriterTest.php
       - name: Exercise Calc workbench controls in Chromium
         run: python3 scripts/ci/test_calc_workbench_browser.py
       - name: Exercise Calc login, exact costs, collaboration and locked revisions over HTTP
@@ -166,6 +169,7 @@ jobs:
           php office-independent/tests/OfficeCalcTypedQuantitySourceTest.php
           php office-independent/tests/OfficeCalcDeZalmenQuantityRegressionTest.php
           php office-independent/tests/OfficeCalcQuantityControlPanelTest.php
+          php office-independent/tests/OfficeCalcApprovedReferenceReaderTest.php
           php web/modules/custom/brebo_calculation/tests/linked_recipe_16_frames.php
           php web/modules/custom/brebo_calculation/tests/recipe_tail_cost_preview.php
           php web/modules/custom/brebo_calculation/tests/recipe_workbench_preview.php
