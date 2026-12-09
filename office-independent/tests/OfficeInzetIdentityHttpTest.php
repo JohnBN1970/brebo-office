@@ -48,7 +48,7 @@ try {
         (12,'Tweede testgebouw','Teststraat 12','1234 AB','Testplaats',52.25,5.25),
         (13,'Ander gebouw','Teststraat 13','1234 AB','Testplaats',53.5,6.5)");
     $db->exec('INSERT INTO office_project_buildings VALUES (101,11),(101,12),(102,13)');
-    $insertEvent = $db->prepare('INSERT INTO office_onsite_event_inbox VALUES (?,?,?,?,?,?,?)');
+    $insertEvent = $db->prepare('INSERT INTO office_onsite_event_inbox VALUES (?,?,?,?,?,?)');
     foreach ([
         ['visible-in',301,'101','zone-11','in','2026-11-16T08:00:00Z'],
         ['visible-out',301,'101','zone-11','out','2026-11-16T10:00:00Z'],
