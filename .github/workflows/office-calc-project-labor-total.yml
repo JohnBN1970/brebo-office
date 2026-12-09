@@ -9,6 +9,8 @@ on:
       - 'office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php'
       - 'office-independent/tests/OfficeCalcWindowMaterialTakeoffTest.php'
       - 'office-independent/tests/OfficeCalcWindowFullCostAcceptanceTest.php'
+      - 'office-independent/tests/OfficeCalcRecipeCatalogPriceBridgeTest.php'
+      - 'office-independent/src/Calculation/OfficeCalcMaterialPricePreview.php'
       - '.github/workflows/office-calc-project-labor-total.yml'
   workflow_dispatch:
 jobs:
@@ -32,3 +34,7 @@ jobs:
         run: php office-independent/tests/OfficeCalcWindowMaterialTakeoffTest.php
       - name: Combined window materials labor and cost acceptance
         run: php office-independent/tests/OfficeCalcWindowFullCostAcceptanceTest.php
+      - name: Catalog source bridge and rejected prices
+        run: |
+          php -l office-independent/tests/OfficeCalcRecipeCatalogPriceBridgeTest.php
+          php office-independent/tests/OfficeCalcRecipeCatalogPriceBridgeTest.php
