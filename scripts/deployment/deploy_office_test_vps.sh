@@ -66,6 +66,20 @@ trap rollback ERR
 # 503 is permitted while the fail-closed router is intentionally disabled.
 status="$(curl -ksS --max-time 12 --resolve office-test.brebobv.nl:443:127.0.0.1 -o /dev/null -w '%{http_code}' https://office-test.brebobv.nl/)"
 case "$status" in 200|302|303|503) ;; *) echo "Unexpected HTTP $status"; false;; esac
+# Verify actual stylesheet responses before accepting an enabled release.
+if [[ "$status" != 503 ]]; then
+  for asset in office-navigation.css office-theme.css office-dashboard.css office-finance-dashboard.css office-finance.css office-crm-shared-board.css report-studio.css; do
+    body="$(mktemp)"
+    response="$(curl -ksS --max-time 12 --resolve office-test.brebobv.nl:443:127.0.0.1 -o "$body" -w '%{http_code} %{content_type}' "https://office-test.brebobv.nl/office-test/assets/$asset")"
+    if [[ "$response" != "200 text/css"* ]] || [[ ! -s "$body" ]]; then
+      rm -f "$body"
+      echo "CSS_ASSET_FAILED=$asset HTTP=$response" >&2
+      false
+    fi
+    rm -f "$body"
+    echo "CSS_ASSET_PASS=$asset"
+  done
+fi
 test "$(readlink -f "$BASE/current")" = "$RELEASE"
 trap - ERR
 printf 'VPS_RELEASE_DEPLOYED=%s HTTP=%s\n' "$SHA" "$status"
