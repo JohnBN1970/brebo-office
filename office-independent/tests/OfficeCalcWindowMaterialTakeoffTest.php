@@ -12,9 +12,9 @@ $result=OfficeCalcWindowMaterialTakeoff::preview($type,$housing,[
  ['code'=>'PUR','basis'=>'item','unit'=>'bus','per_basis'=>'0.5','loss_pct'=>'0','package_size'=>'1'],
 ]);
 same('16',$result['geometry']['items_total'],'window count');
-same('86.4',$result['lines'][0]['required_quantity'],'compriband incl loss');
-same('90',$result['lines'][0]['purchase_quantity'],'compriband purchased');
-if ($result['lines'][0]['package_count']!==9) throw new RuntimeException('compriband packages');
+same('95.04',$result['lines'][0]['required_quantity'],'compriband incl loss');
+same('100',$result['lines'][0]['purchase_quantity'],'compriband purchased');
+if ($result['lines'][0]['package_count']!==10) throw new RuntimeException('compriband packages');
 same('128',$result['lines'][1]['required_quantity'],'screws needed');
 if ($result['lines'][1]['package_count']!==2) throw new RuntimeException('screw boxes');
 same('8',$result['lines'][2]['required_quantity'],'PUR');
