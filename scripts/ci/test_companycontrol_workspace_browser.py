@@ -106,7 +106,7 @@ localStorage.setItem('brebo-office-theme', __THEME__);
 """
 
 CHECKS = r"""
-window.addEventListener('load', () => setTimeout(() => {
+window.addEventListener('load', () => setTimeout(async () => {
   const config = __CONFIG__;
   const failures = [];
   const check = (condition, message) => { if (!condition) failures.push(message); };
@@ -121,11 +121,18 @@ window.addEventListener('load', () => setTimeout(() => {
   const brand = brands[0];
   const logo = brand?.querySelector('.office-companycontrol-logo');
   const logoImage = logo?.querySelector('img');
+  // A loaded async image can have intrinsic dimensions before its pixels are
+  // ready for painting. Wait for decoding before accepting the branding.
+  let brandDecoded = false;
+  if (logoImage) {
+    try { await logoImage.decode(); brandDecoded = true; } catch (_) { /* Report below. */ }
+  }
   const brandLoaded = !!logoImage && logoImage.complete && logoImage.naturalWidth > 0 && logoImage.naturalHeight > 0;
   check(brands.length === 1 && visible(brand) && visible(logo), 'Shared CompanyControl branding missing or duplicated');
   check(brand?.getAttribute('href') === '/office-test/', 'Brand lost its workspace home link');
   check(logoImage?.getAttribute('alt') === 'CompanyControl', 'Logo lost its accessible brand name');
   check(brandLoaded, 'CompanyControl logo did not load from the repository asset');
+  check(brandDecoded, 'CompanyControl logo pixels did not finish decoding');
   check(!!document.querySelector('link[rel=icon][type="image/svg+xml"]'), 'CompanyControl browser icon missing');
   const brandRect = logo?.getBoundingClientRect();
   if (brandRect && sidebar) {
@@ -226,7 +233,7 @@ window.addEventListener('load', () => setTimeout(() => {
   const report = {
     fixture: config.fixture, theme: config.theme, viewport: innerWidth,
     documentWidth, cardCount: cards.length, labelledControls: controls.length,
-    brandLoaded, brandWidth: brandRect?.width || 0, brandHeight: brandRect?.height || 0,
+    brandLoaded, brandDecoded, brandWidth: brandRect?.width || 0, brandHeight: brandRect?.height || 0,
     height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
     mainTop: main ? Math.max(0, main.getBoundingClientRect().top + scrollY) : 0,
     failures
@@ -239,7 +246,11 @@ window.addEventListener('load', () => setTimeout(() => {
     : (config.fixture === 'finance' ? document.querySelector('.fd')
     : (config.width < 700 && config.fixture.startsWith('builder') ? document.querySelector('.office-dash-builder') : main));
   if (screenshotTarget) window.scrollTo(0, screenshotTarget.getBoundingClientRect().top + scrollY);
-  setTimeout(() => parent.postMessage({kind: 'companycontrol-workspace-fixture', report}, '*'), 50);
+  // Virtual timers do not prove that the compositor has presented the scrolled
+  // page. Give layout and paint their own frames before publishing the result.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    parent.postMessage({kind: 'companycontrol-workspace-fixture', report}, '*');
+  }));
 }, 180));
 """
 
@@ -307,6 +318,7 @@ def main() -> None:
                     wrapper = work / f"{case}-viewport.html"
                     wrapper.write_text(wrapper_for(page, width, theme))
                     command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+                               "--run-all-compositor-stages-before-draw",
                                "--force-device-scale-factor=1", f"--window-size={max(500, width)},1200",
                                "--virtual-time-budget=1500", "--dump-dom", "--user-data-dir=" + str(work / f"profile-{case}")]
                     if os.getuid() == 0:

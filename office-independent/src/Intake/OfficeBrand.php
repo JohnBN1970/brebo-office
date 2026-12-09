@@ -8,7 +8,7 @@ final class OfficeBrand
 {
     public static function image(): string
     {
-        return '<span class="office-companycontrol-logo"><img src="/office-test/assets/companycontrol-logo.png" alt="CompanyControl" width="2172" height="724" decoding="async"></span>';
+        return '<span class="office-companycontrol-logo"><img src="/office-test/assets/companycontrol-logo.png" alt="CompanyControl" width="2172" height="724" decoding="sync"></span>';
     }
 
     public static function homeLink(): string

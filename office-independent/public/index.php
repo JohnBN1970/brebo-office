@@ -41,6 +41,9 @@ $cssAssets = [
   'companycontrol-logo.png' => 'resources/companycontrol-logo.png',
   'companycontrol-mark.svg' => 'resources/companycontrol-mark.svg',
   'office-theme.js' => 'resources/office-theme.js',
+  'office-calculation.css' => 'resources/office-calculation.css',
+  'office-calc-workbench.js' => 'public/office-calc-workbench.js',
+  'office-calc-grid.js' => 'public/office-calc-grid.js',
   'office-navigation.css' => 'resources/office-navigation.css',
   'office-theme.css' => 'resources/office-theme.css',
   'office-dashboard.css' => 'resources/office-dashboard.css',
@@ -62,10 +65,10 @@ if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true) && is_strin
   if (!isset($cssAssets[$asset])) { http_response_code(404); exit; }
   $file = $private . '/' . $cssAssets[$asset];
   if (!is_file($file) || !is_readable($file) || filesize($file) === 0) { http_response_code(404); exit; }
-  $contentType=match($asset) {
-    'companycontrol-logo.png' => 'image/png',
-    'companycontrol-mark.svg' => 'image/svg+xml',
-    'office-theme.js' => 'application/javascript; charset=utf-8',
+  $contentType=match(pathinfo($asset, PATHINFO_EXTENSION)) {
+    'png' => 'image/png',
+    'svg' => 'image/svg+xml',
+    'js' => 'application/javascript; charset=utf-8',
     default => 'text/css; charset=utf-8',
   };
   header('Content-Type: '.$contentType);

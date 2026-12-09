@@ -28,7 +28,18 @@ final class OfficeCalcDraftCollaboration
         if($version!==null){$q=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');$q->execute([$version['id']]);$lines=$q->fetchAll(PDO::FETCH_ASSOC);}
         if(count($lines)>10000)throw new DomainException('Deze calculatie vraagt de volledige werkbank voor revisiebeheer.');
         $q=$this->db->prepare('SELECT COALESCE(MAX(id),0) FROM office_calc_crm_draft_changes WHERE draft_id=?');$q->execute([$draft]);$sequence=(int)$q->fetchColumn();
-        return ['calculation'=>$calculation,'version'=>$version,'lines'=>$lines,'sequence'=>$sequence];
+        $state=['calculation'=>$calculation,'version'=>$version,'lines'=>$lines,'sequence'=>$sequence];
+        if ($version!==null && getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled') {
+            $q=$this->db->prepare('SELECT * FROM office_calc_version_headings WHERE version_id=? ORDER BY sort_order,id');
+            $q->execute([$version['id']]);$state['headings']=$q->fetchAll(PDO::FETCH_ASSOC);
+            $q=$this->db->prepare('SELECT h.heading_id,h.calculation_line_id FROM office_calc_heading_line_links h JOIN calculation_lines l ON l.id=h.calculation_line_id WHERE l.version_id=? ORDER BY h.calculation_line_id');
+            $q->execute([$version['id']]);$state['heading_links']=$q->fetchAll(PDO::FETCH_ASSOC);
+        }
+        if ($version!==null && getenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED')==='enabled') {
+            $q=$this->db->prepare('SELECT version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct FROM office_calc_recipe_commercial_overrides WHERE version_id=? ORDER BY recipe_instance_id');
+            $q->execute([$version['id']]);$state['commercial_overrides']=$q->fetchAll(PDO::FETCH_ASSOC);
+        }
+        return $state;
     }
     public function token(array $state):string{return hash('sha256',json_encode($state,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));}
     public function expect(?string $expected,array $state):void
