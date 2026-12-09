@@ -234,3 +234,144 @@ $dealReviewRecord->execute([$dealReviewMigrationId,$dealReviewChecksum]);
 echo "OFFICE_TEST_DEAL_REVIEW_SCHEMA_PASS\n";
 
 
+
+$acceptanceSql=require $candidate.'/src/Crm/OfficeCommercialAcceptanceSchema.php';
+$acceptanceId='crm-commercial-acceptance-v1';
+$acceptanceHash=hash('sha256',$acceptanceSql);
+$lookup=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+$lookup->execute([$acceptanceId]);
+$previous=$lookup->fetchColumn();
+if ($previous!==false && !hash_equals((string)$previous,$acceptanceHash)) {
+    throw new RuntimeException('COMMERCIAL_ACCEPTANCE_SCHEMA_CHECKSUM_CHANGED');
+}
+$db->exec($acceptanceSql);
+$db->query('SELECT opportunity_id,quotation_id,acceptance_kind,evidence_document_id,accepted_by_operator_id,accepted_at,contract_amount_ex_vat_cents,idempotency_key FROM office_commercial_acceptances LIMIT 0');
+$dealReviewRecord->execute([$acceptanceId,$acceptanceHash]);
+
+require_once $candidate.'/src/Crm/OfficeOrderNumbers.php';
+$seriesSql=\Brebo\Office\Crm\OfficeOrderNumbers::SCHEMA;
+$seriesId='crm-order-number-series-v1';
+$seriesHash=hash('sha256',$seriesSql);
+$lookup->execute([$seriesId]);
+$previous=$lookup->fetchColumn();
+if ($previous!==false && !hash_equals((string)$previous,$seriesHash)) throw new RuntimeException('ORDER_SERIES_CHECKSUM_CHANGED');
+$db->exec($seriesSql);
+$knownTable=$db->prepare('SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
+foreach (['office_calc_crm_drafts'=>'calculation_id','office_crm_direct_project_transfers'=>'project_id'] as $table=>$column) {
+    $knownTable->execute([$table]);
+    if (!$knownTable->fetchColumn()) continue;
+    $key=$column==='project_id' ? 'direct_project_id' : 'calculation_id';
+    $db->exec("INSERT INTO office_order_number_series ($key)
+        SELECT DISTINCT t.$column FROM $table t LEFT JOIN office_order_number_series s ON s.$key=t.$column
+        WHERE s.id IS NULL AND t.$column>0 ORDER BY t.$column ON DUPLICATE KEY UPDATE id=office_order_number_series.id");
+}
+$dealReviewRecord->execute([$seriesId,$seriesHash]);
+
+require_once __DIR__.'/office_test_order_number_migration.php';
+officeTestMigrateOrderNumberSeries($db);
+
+// Add only the quotation-number register. The C/G series and the other
+// financial/operational migrations remain untouched.
+$quotationRegisterId='crm-order-quotation-register-v1';
+$quotationRegisterSql=\Brebo\Office\Crm\OfficeOrderNumbers::QUOTATION_SCHEMA;
+$quotationRegisterHash=hash('sha256',$quotationRegisterSql);
+$lookup->execute([$quotationRegisterId]);
+$existingQuotationRegisterHash=$lookup->fetchColumn();
+if ($existingQuotationRegisterHash!==false
+    && !hash_equals((string)$existingQuotationRegisterHash,$quotationRegisterHash)) {
+    throw new RuntimeException('ORDER_QUOTATION_REGISTER_CHECKSUM_CHANGED');
+}
+$db->exec($quotationRegisterSql);
+$db->query('SELECT quotation_id,quotation_version,series_id,offer_revision,calculation_version FROM office_order_quotation_numbers LIMIT 0');
+$dealReviewRecord->execute([$quotationRegisterId,$quotationRegisterHash]);
+echo "OFFICE_TEST_ORDER_QUOTATION_REGISTER_PASS\\n";
+
+echo "OFFICE_TEST_ORDER_SERIES_QUOTATION_V2_PASS\\n";
+
+// Issued quotation evidence schema: additive only, checksummed, and fail-closed.
+// This runner is explicitly restricted to the isolated Office-test config above.
+// Parent tables are checked before any DDL; this does not enable feature flags.
+$quotationEvidenceMigrations = [
+    '20261201_deal_accepted_quotation_basis.sql' => [
+        'office_deal_accepted_quotation_basis',
+        'office_calc_crm_acceptance_transfers',
+    ],
+    '20261202_issued_quotation_documents.sql' => [
+        'office_issued_quotation_documents',
+        'office_order_quotation_numbers',
+    ],
+    '20261202_issued_quotation_deliveries.sql' => [
+        'office_issued_quotation_deliveries',
+        'office_issued_quotation_documents',
+    ],
+    '20261202_mail_quotation_attachment_evidence.sql' => [
+        'office_mail_quotation_attachment_evidence',
+        'office_mail_outbound_deliveries',
+    ],
+];
+$tableExists = $db->prepare('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
+foreach ($quotationEvidenceMigrations as $file => [$targetTable, $parentTable]) {
+    $migrationPath = $candidate.'/migrations/'.$file;
+    if (!is_file($migrationPath) || is_link($migrationPath)) {
+        throw new RuntimeException('QUOTATION_MIGRATION_SOURCE_MISSING='.$file);
+    }
+    $tableExists->execute([$parentTable]);
+    if ((int)$tableExists->fetchColumn() !== 1) {
+        throw new RuntimeException('QUOTATION_MIGRATION_PARENT_MISSING='.$parentTable);
+    }
+    $sql = file_get_contents($migrationPath);
+    if (!is_string($sql)) throw new RuntimeException('QUOTATION_MIGRATION_READ_FAILED='.$file);
+    $sql = preg_replace('/^--[^\\n]*\\n/m', '', $sql);
+    $sql = trim($sql);
+    if (!preg_match('/^CREATE TABLE IF NOT EXISTS '.preg_quote($targetTable,'/').' \\(/D', $sql)
+        || !str_ends_with($sql, 'ENGINE=InnoDB;') && !str_ends_with($sql, 'ENGINE=InnoDB')) {
+        throw new RuntimeException('QUOTATION_MIGRATION_SCOPE_INVALID='.$file);
+    }
+    $migrationId = 'issued-quotation-'.$file;
+    $migrationHash = hash('sha256', $sql);
+    $lookup->execute([$migrationId]);
+    $previousHash = $lookup->fetchColumn();
+    if ($previousHash !== false && !hash_equals((string)$previousHash, $migrationHash)) {
+        throw new RuntimeException('QUOTATION_MIGRATION_CHECKSUM_CHANGED='.$file);
+    }
+    $db->exec($sql);
+    $db->query('SELECT 1 FROM `'.$targetTable.'` LIMIT 0');
+    $dealReviewRecord->execute([$migrationId, $migrationHash]);
+    echo 'OFFICE_TEST_QUOTATION_SCHEMA_PASS='.$targetTable."\\n";
+}
+echo "OFFICE_TEST_ISSUED_QUOTATION_EVIDENCE_SCHEMA_PASS\\n";
+
+// Projectmanager: register only the reviewed, additive tables.
+$projectmanagerPath = $candidate.'/schema/20261206_projectmanager.sql';
+$projectmanagerSql = file_get_contents($projectmanagerPath);
+if ($projectmanagerSql === false) throw new RuntimeException('PROJECTMANAGER_SCHEMA_SOURCE_MISSING');
+$projectmanagerTables = [
+    'office_projectmanager_records',
+    'office_projectmanager_history',
+    'office_projectmanager_document_links',
+];
+$projectmanagerStatements = array_values(array_filter(array_map('trim', explode(';', $projectmanagerSql))));
+if (count($projectmanagerStatements) !== count($projectmanagerTables)) {
+    throw new RuntimeException('UNREVIEWED_PROJECTMANAGER_MIGRATION');
+}
+foreach ($projectmanagerTables as $index => $table) {
+    if (!preg_match('/^CREATE TABLE IF NOT EXISTS '.preg_quote($table, '/').'\s*\(/D', $projectmanagerStatements[$index])) {
+        throw new RuntimeException('UNREVIEWED_PROJECTMANAGER_MIGRATION');
+    }
+}
+$projectmanagerId = 'projectmanager-v1';
+$projectmanagerHash = hash('sha256', $projectmanagerSql);
+$lookup = $db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+$lookup->execute([$projectmanagerId]);
+$previous = $lookup->fetchColumn();
+if ($previous !== false && !hash_equals((string)$previous, $projectmanagerHash)) {
+    throw new RuntimeException('PROJECTMANAGER_MIGRATION_CHECKSUM_CHANGED');
+}
+foreach ($projectmanagerStatements as $statement) $db->exec($statement);
+$db->query('SELECT project_id, record_type, record_key, title, payload, revision, archived_at, created_by_operator_id, updated_by_operator_id, updated_at FROM office_projectmanager_records LIMIT 0');
+$db->query('SELECT record_id, project_id, revision, action, payload, operator_id FROM office_projectmanager_history LIMIT 0');
+$db->query('SELECT record_id, project_id, document_id, created_by_operator_id FROM office_projectmanager_document_links LIMIT 0');
+$register = $db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id, checksum) VALUES (?, ?)');
+$register->execute([$projectmanagerId, $projectmanagerHash]);
+echo "OFFICE_TEST_PROJECTMANAGER_SCHEMA_PASS\n";
+

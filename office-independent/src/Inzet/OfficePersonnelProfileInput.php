@@ -58,7 +58,8 @@ final class OfficePersonnelProfileInput {
         throw new \InvalidArgumentException('Invalid skill');
       }
       $value = trim($skill);
-      $clean[mb_strtolower($value)] = $value;
+      $key = mb_strtolower($value);
+      if (!array_key_exists($key, $clean)) $clean[$key] = $value;
     }
     if (count($clean) > 100) throw new \InvalidArgumentException('Too many skills');
     return array_values($clean);

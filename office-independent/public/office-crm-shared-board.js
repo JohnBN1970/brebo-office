@@ -30,17 +30,49 @@ Object.entries(configs).forEach(([type,cfg])=>{
  const notify=message=>{if(feedback)feedback.textContent=message;};
  const clear=()=>zones.forEach(z=>{z.classList.remove('crm-board-drop-target');z.removeAttribute('data-drop-active');});
  const allowed=(card,target)=>!!card&&(cfg.next[stage(card)]||[]).includes(target);
+ const lossReasons={price:'Prijs',technical:'Technisch',internal:'Interne fout',planning:'Planning of capaciteit',commercial:'Commercieel',competition:'Concurrentie',contract:'Contractvoorwaarden',customer_cancelled:'Project geannuleerd',own_decision:'Eigen beslissing',unknown:'Onbekend'};
+ function askLoss(){
+  return new Promise(resolve=>{
+   const dialog=document.createElement('dialog');dialog.setAttribute('aria-label','Niet-gunning bevestigen');
+   const form=document.createElement('form');form.method='dialog';
+   const title=document.createElement('h2');title.textContent='Niet-gunning bevestigen';form.append(title);
+   const select=(name,label,required)=>{
+    const wrapper=document.createElement('label');wrapper.textContent=label;
+    const field=document.createElement('select');field.name=name;field.required=required;
+    field.add(new Option(required?'Selecteer hoofdreden':'Geen aanvullende reden',''));
+    Object.entries(lossReasons).forEach(([code,text])=>{if(required||code!=='unknown')field.add(new Option(text,code));});
+    wrapper.append(field);form.append(wrapper);return field;
+   };
+   const primary=select('loss_primary','Hoofdreden (verplicht)',true);
+   const secondary=select('loss_secondary','Aanvullende reden (optioneel)',false);
+   primary.addEventListener('change',()=>{secondary.disabled=primary.value==='unknown';if(secondary.disabled)secondary.value='';});
+   const label=document.createElement('label');label.textContent='Toelichting (optioneel)';
+   const note=document.createElement('textarea');note.name='loss_explanation';note.maxLength=15000;label.append(note);form.append(label);
+   const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Annuleren';cancel.onclick=()=>dialog.close();
+   const confirm=document.createElement('button');confirm.type='submit';confirm.textContent='Bevestigen';form.append(cancel,confirm);
+   let result=null;
+   form.addEventListener('submit',e=>{e.preventDefault();result=new URLSearchParams(new FormData(form));dialog.close();});
+   dialog.addEventListener('close',()=>{dialog.remove();resolve(result);},{once:true});
+   dialog.append(form);document.body.append(dialog);dialog.showModal();
+  });
+ }
  async function save(card,target){
   if(busy)return;
   if(!allowed(card,target)){notify('Kies een toegestane volgende fase.');return;}
   busy=true;
   cards.forEach(item=>{const button=item.querySelector('.lead-move-button');if(button)button.disabled=true;});
-  notify('Fasewijziging opslaan...');
+  notify('Fasewijziging voorbereiden...');
   const params=new URLSearchParams({csrf:root.dataset.csrf,stage:target});
   let url=cfg.endpoint;
   if(type==='lead')params.set('lead_id',id(card));
   else url+='?id='+encodeURIComponent(id(card));
   try{
+   if(type==='deal'&&target==='lost'){
+    const loss=await askLoss();
+    if(!loss){notify('Fasewijziging geannuleerd.');return;}
+    loss.forEach((value,key)=>params.set(key,value));
+   }
+   notify('Fasewijziging opslaan...');
    const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:params,redirect:'follow'});
    if(type==='lead'){
     const data=await response.json().catch(()=>({}));

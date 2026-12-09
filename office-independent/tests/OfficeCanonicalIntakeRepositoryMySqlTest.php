@@ -11,6 +11,15 @@ require_once dirname(__DIR__) . '/src/Intake/OfficeIntakeProcessPlan.php';
 require_once dirname(__DIR__) . '/src/Intake/OfficeCanonicalIntakeSchema.php';
 require_once dirname(__DIR__) . '/src/Intake/OfficeCanonicalIntakeRepository.php';
 
+require_once dirname(__DIR__) . '/src/Crm/OfficeIntakeLeadLinkSchema.php';
+require_once dirname(__DIR__) . '/src/Crm/OfficeVerifiedIntakeLeadLink.php';
+require_once dirname(__DIR__) . '/src/Crm/OfficeAuthorizedIntakeLeadLink.php';
+require_once dirname(__DIR__) . '/src/Intake/WebsiteCrmOperatorContext.php';
+
+use Brebo\Office\Crm\OfficeIntakeLeadLinkSchema;
+use Brebo\Office\Crm\OfficeVerifiedIntakeLeadLink;
+use Brebo\Office\Crm\OfficeAuthorizedIntakeLeadLink;
+use Brebo\Office\Intake\WebsiteCrmOperatorContext;
 use Brebo\Office\Intake\OfficeCanonicalIntakeRepository;
 use Brebo\Office\Intake\OfficeCanonicalIntakeSchema;
 
@@ -100,4 +109,121 @@ if (!is_array($unresolvedRow) || $unresolvedRow['building_id'] !== null
 $assertCount('office_intake_requests', 2);
 $assertCount('office_intake_request_disciplines', 3);
 $assertCount('office_intake_events', 2);
+
+// Attribution is stored only for trusted, explicitly attributed intake.
+$campaign = ['campaign_id' => 12, 'campaign_source_code' => 'winter_2026', 'first_touch_channel' => 'email'];
+$campaignPayload = ['request_id' => 'CAMPAIGN-2026-001', 'disciplines' => ['bouw']];
+$campaignId = $repo->register('website', $campaignPayload, null, $campaign);
+$retryId = $repo->register('website', $campaignPayload, null, $campaign);
+if ($retryId !== $campaignId) {
+    throw new RuntimeException('attribution_retry_created_duplicate');
+}
+$read = $db->prepare('SELECT campaign_id, campaign_source_code, first_touch_channel FROM office_intake_attribution WHERE request_id = ?');
+$read->execute([$campaignId]);
+$saved = $read->fetch(PDO::FETCH_ASSOC);
+if (!is_array($saved) || (int) $saved['campaign_id'] !== 12
+    || $saved['campaign_source_code'] !== 'winter_2026'
+    || $saved['first_touch_channel'] !== 'email') {
+    throw new RuntimeException('attribution_not_persisted');
+}
+$assertCount('office_intake_attribution', 1);
+try {
+    $repo->register('website', $campaignPayload, null, [
+        'campaign_id' => 13, 'campaign_source_code' => 'winter_2026', 'first_touch_channel' => 'email',
+    ]);
+    throw new RuntimeException('attribution_conflict_accepted');
+} catch (DomainException $expected) {
+    if ($expected->getMessage() !== 'intake_retry_attribution_conflict') {
+        throw $expected;
+    }
+}
+$assertCount('office_intake_attribution', 1);
+$assertCount('office_intake_events', 3);
+$repo->register('website', ['request_id' => 'NO-CAMPAIGN-2026-001', 'disciplines' => ['advies']]);
+$assertCount('office_intake_attribution', 1);
+
+
+// Dedicated CI-only CRM fixture: no Office-test or production tables are touched.
+$db->exec("CREATE TABLE office_crm_leads (
+    id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    relation_id BIGINT UNSIGNED NULL,
+    status VARCHAR(24) NOT NULL
+) ENGINE=InnoDB");
+foreach (OfficeIntakeLeadLinkSchema::statements() as $sql) {
+    $db->exec($sql);
+}
+$db->exec("INSERT INTO office_crm_leads (id, relation_id, status) VALUES
+    (101, 7, 'active'), (102, 7, 'active'), (103, NULL, 'inactive')");
+$linker = new OfficeVerifiedIntakeLeadLink($db);
+if ($linker->link($id, 101, 'ci-reviewer', true) !== 101
+    || $linker->link($id, 101, 'ci-reviewer', true) !== 101) {
+    throw new RuntimeException('verified_link_retry_failed');
+}
+$assertCount('office_intake_lead_links', 1);
+foreach ([
+    [$id, 102, 'ci-reviewer', true, 'intake_already_linked_to_different_lead'],
+    [$id, 103, 'ci-reviewer', true, 'active_lead_not_found'],
+    [9999, 101, 'ci-reviewer', true, 'intake_not_found'],
+] as [$intakeToLink, $leadToLink, $actor, $verified, $message]) {
+    try {
+        $linker->link($intakeToLink, $leadToLink, $actor, $verified);
+        throw new RuntimeException('unsafe_intake_link_accepted');
+    } catch (DomainException $expected) {
+        if ($expected->getMessage() !== $message) {
+            throw $expected;
+        }
+    }
+}
+try {
+    $linker->link($id, 101, 'ci-reviewer', false);
+    throw new RuntimeException('unverified_intake_link_accepted');
+} catch (InvalidArgumentException $expected) {
+}
+$assertCount('office_intake_lead_links', 1);
+
+
+/** Verify current CRM edit rights, inactive accounts, and authenticated actor attribution. */
+$db->exec("CREATE TABLE office_operator_accounts (
+    id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    active TINYINT NOT NULL,
+    can_edit_crm TINYINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB");
+$db->exec("CREATE TABLE office_module_permissions (
+    operator_id VARCHAR(128) NOT NULL, module VARCHAR(32) NOT NULL,
+    permission VARCHAR(32) NOT NULL,
+    PRIMARY KEY (operator_id,module,permission)
+) ENGINE=InnoDB");
+$db->exec("INSERT INTO office_operator_accounts (id,active,can_edit_crm) VALUES
+    (201,1,1),(202,1,0),(203,0,1)");
+$db->exec("INSERT INTO office_module_permissions (operator_id,module,permission) VALUES
+    ('201','finance','read'),('202','finance','read'),('203','projects','create')");
+$authorized = new OfficeAuthorizedIntakeLeadLink($db);
+$operator = new WebsiteCrmOperatorContext('201','ci-session',true);
+if ($authorized->link($operator,$campaignId,101,true) !== 101) {
+    throw new RuntimeException('authorized_link_failed');
+}
+
+$checkActor=$db->prepare('SELECT verified_by FROM office_intake_lead_links WHERE intake_id=?');
+$checkActor->execute([$campaignId]);
+if ($checkActor->fetchColumn() !== '201') throw new RuntimeException('link_actor_not_from_session');
+foreach ([
+    [new WebsiteCrmOperatorContext('202','ci-session',true), 'intake_lead_link_permission_denied'],
+    [new WebsiteCrmOperatorContext('203','ci-session',true), 'intake_lead_link_permission_denied'],
+    [new WebsiteCrmOperatorContext('201','ci-session',false), 'CRM edit permission required.'],
+] as [$candidate,$message]) {
+    try {
+        $authorized->link($candidate,$unresolved,101,true);
+        throw new RuntimeException('unauthorized_link_accepted');
+    } catch (DomainException $expected) {
+        if ($expected->getMessage() !== $message) throw $expected;
+    }
+}
+try {
+    $authorized->link($operator,$unresolved,101,false);
+    throw new RuntimeException('identity_not_verified_accepted');
+} catch (DomainException $expected) {
+    if ($expected->getMessage() !== 'intake_lead_link_authorization_required') throw $expected;
+}
+$assertCount('office_intake_lead_links',2);
+
 echo "OfficeCanonicalIntakeRepositoryMySqlTest OK\n";

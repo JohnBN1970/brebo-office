@@ -2,6 +2,14 @@
 
 **Momentopname 20 november 2026.** Dit bestand is een overdrachtshulp, geen realtime-feed. GitHub en Office-test zijn leidend.
 
+## Office-test-verificatie 7 december 2026
+
+- De ketenregressie maakt een offerte aan via de Deal-route, legt de verkoopprijs in versie 2 vast en laat een tweede bevoegde CRM-medewerker goedkeuren. Nieuwe concepten gebruiken het Office-calculatie-ID. Bij goedkeuring wordt een bestaand concept met het eerdere interne ID aan de hand van de vastgelegde bron gecontroleerd en gekoppeld. De proef gebruikt acteurs 7, 8 en 9, fictieve calculatieregels en `buyer@example.invalid`. De bestaande mailadapter levert de MIME-boodschap af bij een lokaal opvangcommando.
+- Voer de ketenproef uit met `php office-independent/tests/OfficeIssuedQuotationChainMariaDbTest.php` en een verse MariaDB 10.11-fixture volgens de bestaande job `quotation-chain` in `.github/workflows/office-deal-regression.yml`. De test controleert offerteversie, O-nummer, PDF-hash, één aflevering, exacte kostprijsregels en vergrendelde werkbegroting. Bereik van de proef is de geïsoleerde database en HTTP op loopback.
+- `develop` staat op `f2bc6198654ffec663212811db974f7d9518380c`. De actieve VPS-release `1ebb5d6a6d22ca16ab841aaa61263df15b9ca4db` is een voorouder van de werkbranch van [PR #2267](https://github.com/JohnBN1970/brebo-office/pull/2267). Houd deze bronbasis aan bij de vergelijking met de werkelijke runtimebestanden. Zie de [VPS-integriteitscontrole](https://github.com/JohnBN1970/brebo-office/actions/runs/47763067252).
+- De migratie van de gedeelde serienummers is gecontroleerd op een tijdelijke MariaDB 10.11-database. De regressie doorloopt twee installaties en controleert het behoud van bestaande C- en G-nummers, de unieke offertebron en de commerciële keten met fictieve gegevens.
+- [PR #2270](https://github.com/JohnBN1970/brebo-office/pull/2270) registreert Projectmanager V27 in de centrale installer. De gezamenlijke ingelogde Office-test-acceptatie en de terugzetproef staan open.
+
 ## Verplicht voor iedere ontwikkelchat
 
 1. Lees `AGENTS.md` en `docs/OFFICE_TEST_DEVELOPMENT_PIPELINE.md`.
@@ -10,6 +18,10 @@
 4. Volg de bestaande centrale Office-test-pipeline; maak geen parallelle deployworkflow. Controleer na merge de VPS-release-SHA en de echte ingelogde gebruikersketen. Groene CI of SHA-match is geen functionele acceptatie.
 5. Rapporteer `werkt / getest / blokkeert`, inclusief PR, merge-SHA, run, VPS-acceptatie en open punten. Werk deze overdracht bij bij wezenlijke wijzigingen, steeds met actuele GitHub-verificatie.
 6. Alleen fictieve testdata op Office-test; productie uitsluitend na afzonderlijke goedgekeurde release.
+
+## Calculatiewerkbank · 5 december 2026
+
+PR #2267 bevat op de werkbranch de AJAX-regelbediening en de controle op gelijktijdige wijzigingen. In een lokale browserproef bleef hoeveelheid 1,2345 exact bij openen en opslaan. Een tweede browserpagina met een verouderde revisie kreeg HTTP 409. De verwijderproef behield de eerdere regel in de historie. De gezamenlijke werkbank gebruikt hiervoor de bestaande samenwerkings- en schemavlaggen. Gebruikersacceptatie op Office-test staat open.
 
 ## GitHub-momentopname
 
@@ -37,3 +49,11 @@
 | Restpunten | Concrete blokkade en eerstvolgende actie |
 
 **Belangrijk:** dit document werkt zichzelf niet bij. Iedere chat moet live GitHub opnieuw controleren.
+
+## Integratiebatch 01 — 9 december 2026
+
+Tijdelijke branch `feature/office-integratiebatch-01-20261209`. De integratie combineert develop `76bce7c1` met #2271 `1157b054`. De tip van #2267 `77e4a8b1` is een voorouder van #2271. De 225 commits op develop zijn meegenomen. De conflicten betroffen de databasefixtures van de bronpoort, de Deal-tabs en het projectdetail. Beide databases hebben een eigen hostpoort.
+
+Vrijgave staat open. Controleer de regressies op de geïntegreerde versie en de ingelogde keten inclusief Deal-termijnschema, offerteacceptatie en projectoverdracht op Office-test. Een projecttermijnschema alleen bewijst de overdracht vanaf de Deal niet.
+
+Vervolg op PR #2289. Develop `7f6718d5` is opgenomen. In de Deal, tab Offertes, wordt het termijnschema bij de verkoopprijs in een nieuwe offerteversie opgeslagen. De klant-PDF en de projecttermijnen gebruiken die versie. De MariaDB-ketentest controleert drie termijnbedragen en afwijzing van een onvolledig schema. De bestaande financiële projecttabellen verzorgen de opslag. CI en ingelogde Office-test-acceptatie moeten voor deze wijziging nog worden bevestigd.

@@ -9,7 +9,8 @@ final class OfficeCalcLaborNorm
 {
     private static function number(string $value,bool $positive=false): string
     {
-        if(!preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,4})?$/D',$value)
+        if(preg_match('/^[0-9]+\.[0-9]+$/D',$value))$value=rtrim(rtrim($value,'0'),'.');
+        if(!preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,2})?$/D',$value)
             || ($positive&&bccomp($value,'0',4)<=0))throw new DomainException('Ongeldige arbeidswaarde.');
         return $value;
     }

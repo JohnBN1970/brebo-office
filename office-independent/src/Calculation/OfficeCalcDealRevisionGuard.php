@@ -9,7 +9,7 @@ final class OfficeCalcDealRevisionGuard
 {
     public function __construct(private readonly PDO $db) {}
 
-    public function review(int $draftId, int $actorId, int $expectedRevision, callable $rights): void
+    public function review(int $draftId, int $actorId, int $expectedRevision, callable $rights, bool $awarded = false): void
     {
         if ($this->db->inTransaction() || $expectedRevision < 1) {
             throw new DomainException('Invalid Deal review transaction');
@@ -18,10 +18,19 @@ final class OfficeCalcDealRevisionGuard
         $this->db->beginTransaction();
         try {
             $lock = $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
-            $q = $this->db->prepare('SELECT o.revision FROM office_calc_crm_drafts d JOIN office_crm_opportunities o ON o.id=d.opportunity_id WHERE d.id=?'.$lock);
+            $q = $this->db->prepare('SELECT o.revision,d.opportunity_id FROM office_calc_crm_drafts d
+                JOIN office_crm_opportunities o ON o.id=d.opportunity_id WHERE d.id=?'
+                .($awarded ? " AND d.project_id IS NULL AND o.stage='won' AND o.status IN ('closed','won')" : '').$lock);
             $q->execute([$draftId]);
-            $revision = $q->fetchColumn();
-            (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actorId,$draftId,$rights);
+            $deal = $q->fetch(PDO::FETCH_ASSOC);
+            $revision = $deal['revision'] ?? null;
+            if ($awarded) {
+                if (!$deal || $rights($this->db,$actorId,(int)$deal['opportunity_id'])!==true) {
+                    throw new DomainException('Geen bevoegdheid om de gegunde Deal-revisie te controleren.');
+                }
+            } else {
+                (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actorId,$draftId,$rights);
+            }
             if ($revision === false || $revision === null || (int)$revision !== $expectedRevision) {
                 throw new DomainException('Deal opnieuw gewijzigd; heropen de calculatie en controleer de actuele revisie.');
             }

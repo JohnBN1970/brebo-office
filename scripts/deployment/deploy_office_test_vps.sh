@@ -6,6 +6,9 @@ SHA="${1:?Expected 40-character commit SHA}"
 BASE=/srv/brebo/office-test
 REPO="$BASE/shared/source-cache/repo"
 RELEASE="$BASE/releases/$SHA"
+gateway_files=(Contract/SmtpTransportInterface.php Contract/StdinCommandRunnerInterface.php
+  Infrastructure/NativeStdinCommandRunner.php Infrastructure/PostfixSendmailTransport.php
+  Infrastructure/QuotationPdfMimeMessage.php)
 cd /tmp
 test "$(id -un)" = brebo-deploy
 test -d "$REPO/.git"
@@ -24,6 +27,12 @@ if [ ! -d "$RELEASE" ]; then
   for file in Contract/GatewayHttpClientInterface.php Contract/MailGatewayInterface.php Domain/GatewayRequestSignature.php Infrastructure/HttpMailGateway.php; do
     php -l "$STAGING/packages/brebo-mail-core/src/$file"
   done
+  gateway="$STAGING/packages/brebo-mail-gateway/src"
+  mkdir -p "$gateway"
+  git -C "$REPO" archive "$SHA:packages/brebo-mail-gateway/src" "${gateway_files[@]}" | tar -x -C "$gateway"
+  for file in "${gateway_files[@]}"; do
+    php -l "$gateway/$file"
+  done
   test -f "$STAGING/public/index.php"
   test -f "$STAGING/public/office-login.php"
   php -l "$STAGING/public/index.php"
@@ -38,6 +47,9 @@ test "$(cat "$RELEASE/.office-source-sha")" = "$SHA"
 test -r "$RELEASE/public/index.php"
 for file in Contract/GatewayHttpClientInterface.php Contract/MailGatewayInterface.php Domain/GatewayRequestSignature.php Infrastructure/HttpMailGateway.php; do
   test -r "$RELEASE/packages/brebo-mail-core/src/$file"
+done
+for file in "${gateway_files[@]}"; do
+  test -r "$RELEASE/packages/brebo-mail-gateway/src/$file"
 done
 PREVIOUS="$(readlink -f "$BASE/current")"
 case "$PREVIOUS" in "$BASE"/releases/*) ;; *) echo 'Unsafe active release'; exit 1;; esac

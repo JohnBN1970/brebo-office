@@ -14,7 +14,7 @@ use RuntimeException;
  */
 final class OfficeCrmNativeProjectAdapter
 {
-    public function __construct(private readonly int $operatorId) {}
+    public function __construct(private readonly int $operatorId, private readonly bool $fromQuotation = false) {}
 
     /** @param array<string,mixed> $opportunity */
     public function __invoke(PDO $db, array $opportunity): int
@@ -52,14 +52,14 @@ final class OfficeCrmNativeProjectAdapter
 
         $values = ['title'=>$title,'status'=>'preparation'];
         if (isset($columns['code'])) {
-            $code = 'CRM-DIRECT-'.$opportunityId;
+            $code = ($this->fromQuotation ? 'CRM-QUOTE-' : 'CRM-DIRECT-').$opportunityId;
             if (($columns['code']['max'] ?? 255) < strlen($code)) {
                 throw new RuntimeException('Project code column too short');
             }
             $values['code'] = $code;
         }
         if (isset($columns['description'])) {
-            $values['description'] = 'Directe CRM-opdracht; projectvoorbereiding en vierogen-vrijgave vereist.';
+            $values['description'] = ($this->fromQuotation ? 'Geaccepteerde CRM-offerte' : 'Directe CRM-opdracht').'; projectvoorbereiding en vierogen-vrijgave vereist.';
         }
         $sql = 'INSERT INTO office_projects ('.implode(',',array_keys($values)).') VALUES ('.
             implode(',',array_fill(0,count($values),'?')).')';

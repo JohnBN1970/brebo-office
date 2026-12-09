@@ -14,6 +14,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Validate issued quotation migration runner contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l scripts/deployment/office_test_migrate.php
+          php -l office-independent/tests/OfficeTestIssuedQuotationMigrationRunnerContractTest.php
+          php office-independent/tests/OfficeTestIssuedQuotationMigrationRunnerContractTest.php
+
       - name: Validate Office-test approval source
         shell: bash
         run: |
@@ -28,6 +36,48 @@ jobs:
           test -s office-independent/schema/office-test-site-administrators.sql
           test -s office-independent/schema/office-test-blueprint-approval-modes.sql
           echo "Source checks passed; no deployment or activation performed."
+
+      - name: Validate Marketing attribution contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Marketing/OfficeCampaignAttribution.php
+          php -l office-independent/tests/OfficeCampaignAttributionTest.php
+          php office-independent/tests/OfficeCampaignAttributionTest.php
+
+      - name: Validate intake attribution persistence source contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Intake/OfficeCanonicalIntakeAdapter.php
+          php -l office-independent/src/Intake/OfficeCanonicalIntakeRepository.php
+          php -l office-independent/src/Intake/OfficeCanonicalIntakeSchema.php
+          php -l office-independent/tests/OfficeCanonicalIntakeAttributionContractTest.php
+          php office-independent/tests/OfficeCanonicalIntakeAttributionContractTest.php
+
+      - name: Validate CRM intake attribution read contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Crm/OfficeIntakeLeadAttribution.php
+          php -l office-independent/tests/OfficeIntakeLeadAttributionContractTest.php
+          php office-independent/tests/OfficeIntakeLeadAttributionContractTest.php
+
+      - name: Validate verified intake lead link schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Crm/OfficeIntakeLeadLinkSchema.php
+          php -l office-independent/tests/OfficeIntakeLeadLinkSchemaTest.php
+          php office-independent/tests/OfficeIntakeLeadLinkSchemaTest.php
+
+      - name: Validate verified intake lead linking service
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Crm/OfficeVerifiedIntakeLeadLink.php
+          php -l office-independent/tests/OfficeVerifiedIntakeLeadLinkContractTest.php
+          php office-independent/tests/OfficeVerifiedIntakeLeadLinkContractTest.php
 
       - name: Validate module diagnostics contract
         shell: bash

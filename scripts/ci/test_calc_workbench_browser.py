@@ -12,7 +12,9 @@ policy = re.search(r'header\("Content-Security-Policy: ([^"]*script-src[^"]*)"\)
 nonce = "fixtureNonce0123456789"
 policy = policy.replace("{$scriptNonce}", nonce)
 scripts = re.findall(r'<script[^>]*>.*?</script>', source, re.S)
-assert len(scripts) == 2
+assert len(scripts) == 3
+assert "readfile(__DIR__.'/office-calc-grid.js')" in scripts[2]
+scripts[2] = f'<script nonce="{nonce}">' + Path("office-independent/public/office-calc-grid.js").read_text() + '</script>'
 scripts = [s.replace("""'.$scriptNonce.'""", nonce).replace("\\\\", "\\") for s in scripts]
 rate_options = [line for line in source.splitlines() if "foreach($laborRates as $rate)" in line and "$rateOptions" in line]
 assert len(rate_options) == 2 and all("data-hourly-rate" in line for line in rate_options)
