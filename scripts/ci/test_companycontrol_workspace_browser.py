@@ -145,7 +145,7 @@ window.addEventListener('load', () => setTimeout(() => {
     }
     return 'rgb(255,255,255)';
   };
-  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p')].filter(visible);
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page]')].filter(visible);
   for (const target of contrastTargets) {
     const style = getComputedStyle(target);
     const a = luminance(style.color), b = luminance(background(target));
@@ -162,7 +162,12 @@ window.addEventListener('load', () => setTimeout(() => {
     mainTop: main ? Math.max(0, main.getBoundingClientRect().top + scrollY) : 0,
     failures
   };
-  parent.postMessage({kind: 'companycontrol-workspace-fixture', report}, '*');
+  // Keep the frame viewport fixed. Scroll the actual page after assertions so
+  // mobile screenshots show its working surface instead of the navigation.
+  const screenshotTarget = config.fixture === 'finance' ? document.querySelector('.fd')
+    : (config.width < 700 && config.fixture.startsWith('builder') ? document.querySelector('.office-dash-builder') : main);
+  if (screenshotTarget) window.scrollTo(0, screenshotTarget.getBoundingClientRect().top + scrollY);
+  setTimeout(() => parent.postMessage({kind: 'companycontrol-workspace-fixture', report}, '*'), 50);
 }, 180));
 """
 
@@ -190,11 +195,6 @@ window.addEventListener('message', event => {{
   if (event.source !== frame.contentWindow || event.data?.kind !== 'companycontrol-workspace-fixture') return;
   const report = event.data.report;
   document.getElementById('{RESULT_ID}').textContent = JSON.stringify(report);
-  frame.height = String(report.height);
-  frame.style.height = report.height + 'px';
-  // Capture the working surface on mobile; the real shell above it was included
-  // in all document/layout assertions and remains in the generated fixture.
-  window.scrollTo(0, report.mainTop);
 }});
 </script></body></html>'''
 

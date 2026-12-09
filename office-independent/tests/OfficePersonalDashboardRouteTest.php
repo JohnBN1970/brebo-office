@@ -126,12 +126,17 @@ try{
   [$status,$html]=$request('view=finance',$token);
   $must($status===200&&str_contains($html,'</html>'),'Authorized Finance dashboard did not render');
   $must(str_contains($html,'href="/office-test/assets/office-finance-dashboard.css"'),'Embedded Finance dashboard lost its external styles');
-  $must(str_contains($html,'Inkoop en conceptfacturen')&&substr_count($html,'aria-label="Financiële stuurinformatie"')===1,'Finance overview duplicated or lost');
+  $must(str_contains($html,'Financieel overzicht')&&substr_count($html,'aria-label="Financiële stuurinformatie"')===1,'Primary Finance overview duplicated or lost');
+  $must(!str_contains($html,'Inkoop en conceptfacturen')&&!str_contains($html,'class="office-dash-card"'),'Supplementary cards pushed down or duplicated the primary Finance overview');
+  $must(substr_count($html,'<span>Conceptfacturen</span>')===1,'Draft invoice figure appears more than once');
+  $tabsEnd=strpos($html,'</nav>',strpos($html,'aria-label="Dashboards"'))+strlen('</nav>');
+  $financeStart=strpos($html,'<div class="fd" aria-label="Financiële stuurinformatie">');
+  $must($financeStart!==false&&trim(substr($html,$tabsEnd,$financeStart-$tabsEnd))==='','Primary financial overview must follow the dashboard tabs directly');
   $must(!str_contains($html,'office-dash-status-track'),'Finance dashboard repeats its debtor chart');
   $must(str_contains($html,'€ 1.234.567,89')&&str_contains($html,'class="fd-donut"'),'Native invoice fixture did not produce its real amount and debtor chart');
   $saveFixture('finance',$html);
   [$status,$html]=$request('view=finance&presentation_fixture=1',$token);
-  $must($status===200&&str_contains($html,'Financiële bedragen en grafieken zijn afgeschermd.')&&!str_contains($html,'class="office-dash-card"'),'Presentation mode leaked supplementary Finance cards');
+  $must($status===200&&str_contains($html,'Financiële bedragen en grafieken zijn afgeschermd.')&&!str_contains($html,'class="office-dash-card"')&&!str_contains($html,'class="fd-kpis"'),'Presentation mode leaked Finance cards');
 
   $post=['csrf'=>$csrf[1],'revision'=>hash('sha256',$preferences),'name'=>'Fictieve test','columns'=>'2','widgets'=>['projects']];
   [$status]=$request('view=builder',$token,array_replace($post,['csrf'=>'invalid']));
@@ -145,6 +150,7 @@ try{
   [$status,$html]=$request('view=builder',$token);
   $must($status===200&&str_contains($html,'data-data-state="zero"')&&str_contains($html,'Nul voor deze selectie'),'Measured zero was not distinguished from a missing source');
   $must(!str_contains($html,'Geen waarde geregistreerd'),'Measured zero was described as missing registration');
+  $must(str_contains($html,'name="widgets[]" value="creditors"')&&str_contains($html,'name="widgets[]" value="drafts"'),'Supplementary Finance widgets disappeared from the dashboard builder');
   $saveFixture('builder-zero',$html);
   [$status,$html]=$request('view=projects',$token);
   $must($status===200&&str_contains($html,'geen projecten binnen jouw huidige toegang'),'Empty project scope was described as unavailable data');

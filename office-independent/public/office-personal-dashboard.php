@@ -106,13 +106,18 @@ if($view==='finance')echo '<link rel="stylesheet" href="/office-test/assets/offi
 echo '</head><body><main class="office-dashboard-page"><div class="office-dash-heading"><div><h1>'.$titles[$view].'</h1><p>'.$e($descriptions[$view]).'</p></div></div><nav class="office-dash-tabs" aria-label="Dashboards">';
 foreach($titles as $key=>$title){if($key==='finance'&&!$suite['finance'])continue;echo '<a href="/office-test/mijn-dashboard?view='.$key.'"'.($view===$key?' aria-current="page"':'').'>'.$e($title).'</a>';}
 echo '</nav>';
+if($view==='finance'){
+  // The existing financial dashboard owns the figures, draft counts and work
+  // queue. The same widgets remain available in the personal dashboard builder.
+  require_once __DIR__.'/../src/Finance/OfficeFinanceDashboard.php';
+  echo \Brebo\Office\Finance\OfficeFinanceDashboard::render($suite['finance_data'],static fn(string $path,array $query=[]):string=>'/office-test/'.$path.($query?'?'.http_build_query($query):''));
+}
 if($monitor){
   echo '<section class="office-dash-monitor" data-wallboard data-boards="'.$e(implode(',',array_keys($boardState['boards']))).'"><h2>Kantooroverzicht</h2><p>Alleen vrijgegeven tellingen van projecten, kwaliteit en risico’s.</p><div class="office-dash-toolbar"><button type="button" data-fullscreen>Volledig scherm</button><button type="button" data-present aria-pressed="false">Presentatiemodus</button><span>Verversing elke minuut</span></div>';
 }
 $groups=$view==='projects'
   ? ['Projectoverzicht'=>['projects','critical','waiting'],'Inzet en uren'=>['planned','approved'],'Werkbegroting en opdracht'=>['budget','contract']]
-  : ($view==='finance'?['Inkoop en conceptfacturen'=>['creditors','drafts']]:[''=>array_column($display,'id')]);
-if($view==='finance'&&getenv('OFFICE_FINANCE_PRESENTATION_MODE')==='enabled')$groups=[];
+  : ($view==='finance'?[]:[''=>array_column($display,'id')]);
 foreach($groups as $heading=>$ids){
 $cards=array_values(array_filter($display,static fn($w)=>in_array($w['id'],$ids,true)));
 if(!$cards&&$heading!=='')continue;
@@ -176,11 +181,6 @@ if($view==='projects'){
   }
   require_once __DIR__.'/../src/Project/OfficeProjectPortfolioGantt.php';
   echo '<section class="office-dash-panel"><h2>Planning & projectrisico’s</h2>'.\Brebo\Office\Project\OfficeProjectPortfolioGantt::render($suite['projects'],'/office-test').'</section><p><a href="/office-test/projecten">Open projectbewaking en werkbegrotingen ↗</a></p>';
-}
-if($view==='finance'){
-  // One financial overview owns revenue, debtors and result charts; the cards above add purchase and draft counts.
-  require_once __DIR__.'/../src/Finance/OfficeFinanceDashboard.php';
-  echo \Brebo\Office\Finance\OfficeFinanceDashboard::render($suite['finance_data'],static fn(string $path,array $query=[]):string=>'/office-test/'.$path.($query?'?'.http_build_query($query):''));
 }
 if($view==='quality'){
   // These are independent, authorized counts: they are deliberately not
