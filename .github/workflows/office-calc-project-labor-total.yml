@@ -8,6 +8,7 @@ on:
       - 'office-independent/src/Calculation/OfficeCalcRecipeMaterialWriter.php'
       - 'office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php'
       - 'office-independent/tests/OfficeCalcWindowMaterialTakeoffTest.php'
+      - 'office-independent/tests/OfficeCalcWindowFullCostAcceptanceTest.php'
       - '.github/workflows/office-calc-project-labor-total.yml'
   workflow_dispatch:
 jobs:
@@ -29,3 +30,5 @@ jobs:
           php office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
       - name: Window takeoff 16 to 17 regression
         run: php office-independent/tests/OfficeCalcWindowMaterialTakeoffTest.php
+      - name: Combined window materials labor and cost acceptance
+        run: php office-independent/tests/OfficeCalcWindowFullCostAcceptanceTest.php
