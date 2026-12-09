@@ -15,6 +15,7 @@ on:
       - 'office-independent/tests/OfficeCalcRoleLaborPricingTest.php'
       - 'office-independent/tests/OfficeCalcPurchaseQuantityPriceTest.php'
       - 'office-independent/tests/OfficeCalcRecipeMaterialWriterTest.php'
+      - 'office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php'
       - 'office-independent/tests/OfficeCalcRecipeWorkbenchWiringTest.php'
       - '.github/workflows/calculation-element-integration-acceptance.yml'
   workflow_dispatch:
@@ -39,12 +40,15 @@ jobs:
           php -l office-independent/src/Calculation/OfficeCalcCrmDraftLineRepository.php
           php -l office-independent/src/Calculation/OfficeCalcDraftMaterialSource.php
           php -l office-independent/tests/OfficeCalcRecipeMaterialWriterTest.php
+          php -l office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
           php -l office-independent/tests/OfficeCalcRecipeWorkbenchWiringTest.php
           php -l office-independent/public/office-calc-crm-workbench.php
       - name: Recipe material writer contract regression
         run: php office-independent/tests/OfficeCalcRecipeMaterialWriterTest.php
       - name: Material workbench wiring contract
         run: php office-independent/tests/OfficeCalcRecipeWorkbenchWiringTest.php
+      - name: Isolated material writer SQLite integration
+        run: php office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
       - name: Isolated acceptance tests
         run: |
           set -e
