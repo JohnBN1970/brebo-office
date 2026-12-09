@@ -209,6 +209,11 @@ jobs:
           php office-independent/tests/OfficeTestProjectRoleSchemaMigrationContractTest.php
           php office-independent/tests/OfficeCrmDirectVpsPreflightContractTest.php
           php -l office-independent/src/Crm/OfficeCrmDirectProjectAcceptance.php
+      - name: Verify native planning Take-off release wiring
+        run: |
+          php office-independent/tests/test_project_planning_takeoff_gate.php
+          php office-independent/tests/test_project_planning_readiness.php
+          php office-independent/tests/test_project_planning_takeoff_wiring.php
       - name: Validate existing core contracts
         run: |
           set -euo pipefail
