@@ -86,6 +86,7 @@ jobs:
           OFFICE_REPORT_TEST_DB_PASSWORD: report_ci_password
         run: |
           set -euo pipefail
+          php office-independent/tests/OfficeInzetIdentityHttpTest.php
           php office-independent/tests/OfficeReportTestBootstrap.php
           php office-independent/tests/report-draft-regression.php
           COUNT=0
