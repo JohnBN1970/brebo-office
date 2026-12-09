@@ -935,7 +935,7 @@ if (\Brebo\Office\Intake\OfficeMount::isTest() && \Brebo\Office\Intake\OfficeNav
 if (\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_PROCESS_FORMS_CATALOG_ENABLED') === 'enabled'
     && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/procesformulieren')) {
-  $dossierToolLinks .= '<a href="'.$escape('/office-test/procesformulieren?project_id='.(int)$projectId).'">Procesformulieren</a>';
+  $dossierToolLinks .= '<a href="'.$escape(\Brebo\Office\Intake\OfficeMount::basePath().'/procesformulieren?project_id='.(int)$projectId).'">Procesformulieren</a>';
 }
 if (\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_GOVERNANCE_ENABLED')==='enabled'

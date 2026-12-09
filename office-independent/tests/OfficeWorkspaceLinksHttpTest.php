@@ -106,10 +106,10 @@ try{
   $must($status===200&&str_contains($documents,'geen projecten gekoppeld die je kunt openen')&&!str_contains($documents,'Verborgen projectnaam'),'Building grant leaked document/project access');
   [$status,$documents]=$request('/office-test/documenten?q=Verborgen',$token);
   $must($status===200&&str_contains($documents,'Geen toegankelijke projecten gevonden')&&!str_contains($documents,'Verborgen projectnaam'),'Document search bypasses project access');
-  foreach(['/office-test/documenten?project_id=102','/office-test/documenten?building_id=12','/office-test/documenten?project_id=101&building_id=13']as$path){
+  foreach(['/office-test/documenten?project_id=102','/office-test/documenten?project_id=102&operator_id=18','/office-test/documenten?building_id=12','/office-test/documenten?project_id=101&building_id=13']as$path){
     [$status,$body]=$request($path,$token);$must($status===404&&!str_contains($body,'Verborgen'),'Documents accepted forbidden or unrelated context');
   }
-  foreach(['/office-test/documenten?project_id=-1','/office-test/documenten?building_id[]=11','/office-test/documenten?q[]=x']as$path){
+  foreach(['/office-test/documenten?project_id=-1','/office-test/documenten?project_id[]=101','/office-test/documenten?building_id[]=11','/office-test/documenten?q[]=x']as$path){
     [$status]=$request($path,$token);$must($status===400,'Documents accepted malformed context');
   }
   [$status]=$request('/office-test/documenten',$token,'invalid.example');
@@ -121,6 +121,9 @@ try{
   $db->exec('ALTER TABLE unavailable_projects RENAME TO office_projects');
 
   $db->exec('DELETE FROM office_project_memberships WHERE operator_id=17');
+  foreach(['/office-test/documenten?project_id=101','/office-test/documenten/nieuw?project_id=101']as$path){
+    [$status]=$request($path,$token);$must($status===404,'Revoked membership still grants document access');
+  }
   [$status]=$request('/office-test/gebouwen?id=11',$token);
   $must($status===404,'Revoked project membership still grants building access');
   [$status]=$request('/office-test/gebouwen?id=13',$token);
@@ -131,6 +134,8 @@ try{
   $db->exec('UPDATE office_operator_accounts SET active=0 WHERE id=17');
   [$status]=$request('/office-test/gebouwen?id=13',$token);
   $must($status===302,'Inactive account retained register access');
+  [$status]=$request('/office-test/documenten',$token);
+  $must($status===302,'Inactive account retained document access');
   echo "Office workspace HTTP links, scope isolation and source availability OK\n";
 }finally{
   proc_terminate($process);proc_close($process);
