@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if (!in_array($method,['GET','POST'],true)) { header('Allow: GET, POST'); http_response_code(405); exit; }
 if (getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled' || getenv('OFFICE_CRM_AUTH_MODE')!=='session_only' || getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED')!=='enabled') { http_response_code(503); exit('Relatiebeheer niet beschikbaar.'); }
@@ -82,23 +82,30 @@ if ($method==='POST') {
         }
     }
 }
+// Preserve the selected classification when another field fails validation.
+if ($method==='POST' && is_string($_POST['relation_type']??null)) $typeCode=$_POST['relation_type'];
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nieuwe relatie · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:900px;margin:32px auto;padding:20px}section{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:24px}label{display:block;margin:12px 0}input,select{padding:9px;border:1px solid #b8c5d3;border-radius:6px;max-width:100%;width:100%;box-sizing:border-box}input[type=checkbox]{width:auto}button{padding:10px 18px;border:0;border-radius:6px;background:#175a91;color:white;cursor:pointer}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 18px}.error{color:#a21d22}a{color:#175a91}</style></head><body><main><p><a href="/office-test/crm/relaties">← Terug naar relaties</a></p><h1>Nieuwe relatie</h1><section>';
-foreach ($errors as $error) echo '<p class="error">'.$h($error).'</p>';
-echo '<form method="post" action="/office-test/crm/relaties/nieuw"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_create_csrf']).'"><div class="grid">';
-$fields=['display_name'=>'Relatienaam *','legal_name'=>'Statutaire naam','chamber_of_commerce'=>'KvK-nummer','vat_number'=>'Btw-nummer','email'=>'E-mail','phone'=>'Telefoon','street'=>'Straat en huisnummer','postal_code'=>'Postcode','city'=>'Plaats','country_code'=>'Landcode'];
-echo '<label>Registratievorm<select name="relation_kind">';
-foreach (['company'=>'Bedrijf / organisatie','person'=>'Persoon'] as $key=>$label) echo '<option value="'.$key.'"'.($values['relation_kind']===$key?' selected':'').'>'.$label.'</option>';
-echo '</select></label>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nieuwe relatie · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-forms.css"></head><body class="office-form-page"><main><p><a href="/office-test/crm/relaties">← Terug naar relaties</a></p><h1>Nieuwe relatie</h1><p class="office-form-intro">Leg vast met wie het werk wordt uitgevoerd. Vul eerst de naam en contactgegevens in; bedrijfsgegevens en een contactpersoon kunnen later worden aangevuld. Velden met * zijn verplicht.</p>';
+if ($errors) {
+    echo '<div class="office-form-errors" role="alert"><p>Controleer de volgende gegevens:</p><ul>';
+    foreach ($errors as $error) echo '<li>'.$h($error).'</li>';
+    echo '</ul></div>';
+}
+$input=static function(string $key,string $label,int $max,string $type='text',string $autocomplete='') use ($h,$values): string {
+    $required=in_array($key,['display_name','country_code'],true);
+    return '<label>'.$h($label).($required?' *':'').'<input type="'.$type.'" name="'.$key.'" maxlength="'.$max.'" value="'.$h($values[$key]).'"'.($autocomplete!==''?' autocomplete="'.$autocomplete.'"':'').($required?' required':'').'>'.($key==='country_code'?'<small class="office-form-hint">Twee hoofdletters, bijvoorbeeld NL of BE.</small>':'').'</label>';
+};
+echo '<section class="office-record-card"><form class="office-dossier-form office-record-form" method="post" action="/office-test/crm/relaties/nieuw"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_create_csrf']).'"><fieldset><legend>Relatie</legend><div class="office-form-grid"><label>Registratievorm<select name="relation_kind">';
+foreach (['company'=>'Bedrijf / organisatie','person'=>'Particulier'] as $key=>$label) echo '<option value="'.$key.'"'.($values['relation_kind']===$key?' selected':'').'>'.$label.'</option>';
+echo '</select></label>'.$input('display_name','Relatienaam',255,'text','section-relation organization');
 if ($typeService!==null) {
     echo '<label>Relatietype<select name="relation_type"><option value="">Niet ingevuld</option>';
     foreach ($typeOptions as $code=>$label) echo '<option value="'.$h($code).'"'.($code===$typeCode?' selected':'').'>'.$h($label).'</option>';
     echo '</select></label>';
 }
-
-foreach ($fields as $key=>$label) echo '<label>'.$label.'<input name="'.$key.'" maxlength="'.($key==='country_code'?2:255).'" value="'.$h($values[$key]).'"'.($key==='display_name'?' required':'').'></label>';
-echo '</div><h2>Rollen</h2>';
-foreach (['supplier'=>'Leverancier'] as $key=>$label) echo '<label><input type="checkbox" name="roles[]" value="'.$key.'"'.(in_array($key,$selected,true)?' checked':'').'> '.$label.'</label>';
-echo '<h2>Primaire contactpersoon (optioneel)</h2><div class="grid">';
-foreach (['given_name'=>'Voornaam','family_name'=>'Achternaam','contact_email'=>'E-mail contactpersoon','contact_phone'=>'Telefoon contactpersoon','job_title'=>'Functie'] as $key=>$label) echo '<label>'.$label.'<input name="'.$key.'" value="'.$h($values[$key]).'"></label>';
-echo '</div><button type="submit">Relatie opslaan</button></form></section></main></body></html>';
+echo '</div></fieldset><fieldset><legend>Contactgegevens</legend><div class="office-form-grid">'.$input('email','Algemeen e-mailadres',254,'email','section-relation email').$input('phone','Telefoon',48,'tel','section-relation tel').'</div></fieldset>';
+echo '<fieldset><legend>Adres</legend><div class="office-form-grid">'.$input('street','Straat en huisnummer',255,'text','section-relation street-address').$input('postal_code','Postcode',32,'text','section-relation postal-code').$input('city','Plaats',128,'text','section-relation address-level2').$input('country_code','Landcode',2,'text','section-relation country').'</div></fieldset>';
+echo '<fieldset><legend>Bedrijfsgegevens</legend><p class="office-form-hint">Aanvullende gegevens voor een bedrijf of organisatie, indien van toepassing.</p><div class="office-form-grid">'.$input('legal_name','Statutaire naam',255).$input('chamber_of_commerce','KvK-nummer',32).$input('vat_number','Btw-nummer',48).'</div></fieldset>';
+echo '<fieldset><legend>Primaire contactpersoon (optioneel)</legend><p class="office-form-hint">Laat dit onderdeel leeg als er nog geen contactpersoon bekend is. Vul bij een contactpersoon zowel de voornaam als de achternaam in.</p><div class="office-form-grid">'.$input('given_name','Voornaam',128,'text','section-contact given-name').$input('family_name','Achternaam',128,'text','section-contact family-name').$input('job_title','Functie',128,'text','section-contact organization-title').$input('contact_email','E-mailadres contactpersoon',254,'email','section-contact email').$input('contact_phone','Telefoon contactpersoon',48,'tel','section-contact tel').'</div></fieldset>';
+echo '<fieldset><legend>Leveranciersrol</legend><p class="office-form-hint">Een relatie kan naast klant of geïnteresseerde ook leverancier zijn.</p><label><input type="checkbox" name="roles[]" value="supplier"'.(in_array('supplier',$selected,true)?' checked':'').'> Deze relatie is leverancier</label></fieldset>';
+echo '<div class="office-form-actions"><button type="submit">Relatie opslaan</button><a href="/office-test/crm/relaties">Annuleren</a></div></form></section></main></body></html>';

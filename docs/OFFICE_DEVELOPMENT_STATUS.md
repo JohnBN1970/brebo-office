@@ -2,6 +2,14 @@
 
 **Momentopname 20 november 2026.** Dit bestand is een overdrachtshulp, geen realtime-feed. GitHub en Office-test zijn leidend.
 
+## CompanyControl-werkplek — 9 december 2026
+
+- De gebouw-/Finance-batch [PR #2319](https://github.com/JohnBN1970/brebo-office/pull/2319) is gemerged als `d58e0eef58d805e390d1d8063ae794021b3d479c`. Alle 23 PR-workflows slaagden. Centrale [push-run 48410438749](https://github.com/JohnBN1970/brebo-office/actions/runs/48410438749) bevestigt een geslaagde bronpoort en VPS-release van die exacte SHA, inclusief CSS-responscontroles. De loginredirect is bereikbaar; ingelogde gebruikersacceptatie is niet uitgevoerd.
+- Vervolgbatch op `fix/companycontrol-coherent-workspace-20261209`: gedeelde navigatie, leesbare dashboards, logische CRM-formulieren, gebouwcontext op iedere projecttab en geautoriseerde projectdocument-/rapportage-ingangen. Zie [de werkplekstructuur](COMPANYCONTROL_WORKSPACE_STRUCTURE.md) voor de samenhang en de begrenzing.
+- De batch herstelt tevens een variabeleoverschrijving die Dashboardbouwer/Wallboard kon laten vastlopen, behoudt formulierinvoer bij validatiefouten en scheidt onbekende financiële gegevens van bevestigde nulwaarden. De bestaande autorisaties, CSRF, revisies, financiële opslag en offerteketen blijven leidend.
+- Lokaal zijn de gewijzigde HTTP-, navigatie-, dashboard-, CRM-, Finance-, project- en rapportweergaveregressies uitgevoerd met PHP 8.4. De database-afhankelijke Rapportagestudio-suite wordt door de bestaande MariaDB-bronpoort onder PHP 8.3 uitgevoerd. Lokale Chromium-start is door de uitvoeromgeving geblokkeerd; visuele broncontrole loopt daarom in dezelfde centrale workflow. CI-, PR- en uitrolresultaat van deze vervolgbatch moeten nog worden teruggelezen.
+- Open: ingelogde Office-test-acceptatie; ontbrekende native inspectie-/losse Offertestudio-handler; niet-aangesloten algemene documentcreatie buiten projecten. Een in het eerdere VPS-log aanwezige governance-fout `42S02` is geen bewijs van een werkende kwaliteitsmodule. Geen migratie, website- of productie-uitrol binnen deze batch.
+
 ## Office-test-verificatie 7 december 2026
 
 - De ketenregressie maakt een offerte aan via de Deal-route, legt de verkoopprijs in versie 2 vast en laat een tweede bevoegde CRM-medewerker goedkeuren. Nieuwe concepten gebruiken het Office-calculatie-ID. Bij goedkeuring wordt een bestaand concept met het eerdere interne ID aan de hand van de vastgelegde bron gecontroleerd en gekoppeld. De proef gebruikt acteurs 7, 8 en 9, fictieve calculatieregels en `buyer@example.invalid`. De bestaande mailadapter levert de MIME-boodschap af bij een lokaal opvangcommando.

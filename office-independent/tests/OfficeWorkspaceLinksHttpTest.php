@@ -1,0 +1,139 @@
+<?php
+declare(strict_types=1);
+
+/** Real home/building handlers with isolated sessions; no production or external services. */
+$dir=sys_get_temp_dir().'/office-workspace-http-'.bin2hex(random_bytes(8));
+mkdir($dir,0700);
+$db=new PDO('sqlite:'.$dir.'/fixture.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$db->exec("CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER,can_edit_crm INTEGER);
+  CREATE TABLE office_operator_sessions(token_hash TEXT PRIMARY KEY,operator_id TEXT,expires_at TEXT,revoked_at TEXT);
+  CREATE TABLE office_projects(id INTEGER PRIMARY KEY,code TEXT,title TEXT,status TEXT);
+  CREATE TABLE office_project_memberships(operator_id INTEGER,project_id INTEGER,permission TEXT);
+  CREATE TABLE office_buildings(id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER);
+  CREATE TABLE office_project_buildings(project_id INTEGER,building_id INTEGER);
+  CREATE TABLE office_building_register_grants(building_id INTEGER,operator_id INTEGER);
+  INSERT INTO office_operator_accounts VALUES(17,1,1),(18,1,1);
+  INSERT INTO office_projects VALUES(101,'FICT-101','Toegestaan <project>','active'),(102,'FICT-102','Verborgen projectnaam','active');
+  INSERT INTO office_project_memberships VALUES(17,101,'read'),(18,102,'manage');
+  INSERT INTO office_buildings VALUES(11,'Gedeeld <gebouw>','Teststraat 11','1234 AB','Testplaats',1),(12,'Verborgen gebouw','Teststraat 12','1234 AB','Testplaats',1),(13,'Registergebouw','Teststraat 13','1234 AB','Testplaats',1);
+  INSERT INTO office_project_buildings VALUES(101,11),(102,11),(102,12),(102,13);
+  INSERT INTO office_building_register_grants VALUES(13,17);");
+$token=bin2hex(random_bytes(32));
+$q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
+$q->execute([hash('sha256',$token),'17',gmdate('Y-m-d H:i:s',time()+3600)]);
+$root=realpath(__DIR__.'/..');
+$router='<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH); '
+  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php"]; '
+  .'if(!isset($routes[$path])){http_response_code(404);exit;} '
+  .'require '.var_export($root.'/src/Intake/OfficeNavigation.php',true).'; '
+  .'\\Brebo\\Office\\Intake\\OfficeNavigation::register(); '
+  .'require '.var_export($root.'/public/',true).'.$routes[$path];';
+file_put_contents($dir.'/router.php',$router);
+$socket=stream_socket_server('tcp://127.0.0.1:0');
+$address=stream_socket_get_name($socket,false);
+fclose($socket);
+$env=array_merge(getenv(),[
+  'OFFICE_BASE_PATH'=>'/office-test','OFFICE_PUBLIC_HOST'=>$address,'OFFICE_PRIVATE_ROOT'=>$root,
+  'OFFICE_CRM_SESSION_MODE'=>'enabled','OFFICE_INTAKE_PDO_DSN'=>'sqlite:'.$dir.'/fixture.sqlite',
+  'OFFICE_INTAKE_DB_USER'=>'','OFFICE_INTAKE_DB_PASSWORD'=>'',
+  'OFFICE_TEST_NAV_V2_ENABLED'=>'enabled','OFFICE_TEST_CRM_ENABLED'=>'enabled','OFFICE_CRM_AUTH_MODE'=>'session_only',
+  'OFFICE_CRM_LEADS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED'=>'enabled','OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED'=>'enabled',
+  'OFFICE_CALC_DRAFT_COLLABORATION_ENABLED'=>'enabled','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'=>'enabled',
+  'OFFICE_NATIVE_PROJECTS_ENABLED'=>'enabled','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'enabled',
+  'OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED'=>'enabled','OFFICE_BUILDING_CREATE_ENABLED'=>'disabled',
+  'OFFICE_BUILDING_BAG_SCHEMA_VERIFIED'=>'disabled','OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED'=>'disabled',
+  'OFFICE_TEST_CL204_OPNAMES_READ_ENABLED'=>'disabled','OFFICE_TEST_CL204_OPNAMES_WRITE_ENABLED'=>'disabled',
+  'OFFICE_TEST_REPORT_STUDIO_ENABLED'=>'enabled','OFFICE_TEST_REPORT_SCHEMA_VERIFIED'=>'enabled',
+  'OFFICE_TEST_PROJECTMANAGER_ENABLED'=>'enabled',
+  'OFFICE_LOGIN_ENABLED'=>'disabled','OFFICE_FINANCE_ENABLED'=>'disabled','OFFICE_RECENT_WORK_ENABLED'=>'disabled',
+  'OFFICE_INZET_IMPORT_REVIEW_ENABLED'=>'disabled','OFFICE_PERSONAL_DASHBOARD_ENABLED'=>'disabled',
+]);
+$process=proc_open([PHP_BINARY,'-S',$address,$dir.'/router.php'],[0=>['pipe','r'],1=>['file',$dir.'/server.log','a'],2=>['file',$dir.'/server.log','a']],$pipes,$root,$env);
+if(!is_resource($process))throw new RuntimeException('Cannot start workspace fixture server');
+$must=static function(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);};
+try{
+  fclose($pipes[0]);
+  for($i=0;$i<100;$i++){
+    $connection=@stream_socket_client('tcp://'.$address,$errno,$errstr,0.1);
+    if($connection){fclose($connection);break;}
+    usleep(50000);
+  }
+  $request=static function(string $path,?string $cookie,string $hostOverride='')use($address):array{
+    $context=stream_context_create(['http'=>['ignore_errors'=>true,'follow_location'=>0,'timeout'=>5,
+      'header'=>implode("\r\n",array_filter([$cookie===null?'':'Cookie: office_test_session='.$cookie,$hostOverride===''?'':'Host: '.$hostOverride]))]]);
+    $body=file_get_contents('http://'.$address.$path,false,$context);
+    preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$match);
+    return [(int)($match[1]??0),(string)$body,$http_response_header??[]];
+  };
+  [$status,$home,$headers]=$request('/office-test/',$token);
+  $must($status===200&&str_contains($home,'</html>'),'Authenticated home did not render completely');
+  $must(str_contains($home,'Welkom in CompanyControl')&&str_contains($home,'href="/office-test/assets/office-home.css"'),'Home branding or external styling missing');
+  $must(str_contains(implode(' ',$headers),"style-src 'self'")&&!str_contains($home,'<style>'),'Home CSP or inline styling regressed');
+  $must(substr_count($home,'<h2>Mijn projecten</h2>')===1,'Home repeats the project KPI');
+  $must(str_contains($home,'Toegestaan &lt;project&gt;')&&!str_contains($home,'Verborgen projectnaam'),'Home project visibility or escaping failed');
+  foreach(['/office-test/gebouwen','/office-test/calculatie','/office-test/crm/relaties']as$url)$must(str_contains($home,'href="'.$url.'"'),'Home lost existing entrypoint '.$url);
+  foreach(['/office-test/crm/bedrijven','/office-test/calculatie-offertes','/office-test/informatie']as$url)$must(!str_contains($home,'href="'.$url.'"'),'Home advertises an unavailable destination');
+
+  [$status,$building]=$request('/office-test/gebouwen?id=11',$token);
+  $must($status===200&&str_contains($building,'</html>'),'Authorized building did not render completely');
+  $must(str_contains($building,'Gedeeld &lt;gebouw&gt;')&&str_contains($building,'Toegestaan &lt;project&gt;'),'Building/project labels must be escaped');
+  $must(str_contains($building,'href="/office-test/projecten/detail?id=101"')&&str_contains($building,'id=101&amp;tab=gebouwen'),'Building lost project return links');
+  $must(!str_contains($building,'Verborgen projectnaam')&&!str_contains($building,'id=102'),'Shared building exposed another project');
+  $must(str_contains($building,'<dt>Actieve zones</dt><dd>Niet beschikbaar</dd>'),'Missing zone source displayed as zero');
+  $db->exec('CREATE TABLE office_building_zones(id INTEGER PRIMARY KEY,building_id INTEGER,active INTEGER)');
+  [$status,$building]=$request('/office-test/gebouwen?id=11',$token);
+  $must($status===200&&str_contains($building,'<dt>Actieve zones</dt><dd>0</dd>'),'Confirmed empty zone register lost its real zero');
+
+  [$status,$building]=$request('/office-test/gebouwen?id=13',$token);
+  $must($status===200&&str_contains($building,'Registergebouw'),'Standalone register grant lost');
+  $must(str_contains($building,'geen gekoppelde projecten waarvoor je toegang hebt')&&!str_contains($building,'Verborgen projectnaam'),'Building grant incorrectly granted project access');
+  [$status,$body]=$request('/office-test/gebouwen?id=12',$token);
+  $must($status===404&&!str_contains($body,'Verborgen gebouw'),'Unauthorized building leaked');
+
+  [$status,$documents]=$request('/office-test/documenten?view=reports',$token);
+  $must($status===200&&str_contains($documents,'<h1>Rapportages</h1>'),'Reports landing must offer a usable project picker');
+  $must(str_contains($documents,'Toegestaan &lt;project&gt;')&&!str_contains($documents,'Verborgen projectnaam'),'Documents picker leaked a project');
+  $must(str_contains($documents,'/office-test/rapportagestudio?context=project&amp;id=101')&&!str_contains($documents,'href="/office-test/rapportagestudio"'),'Report links lost their required context');
+  [$status,$documents]=$request('/office-test/documenten?project_id=101',$token);
+  $must($status===200&&str_contains($documents,'Gedeeld &lt;gebouw&gt;')&&str_contains($documents,'href="/office-test/gebouwen?id=11"'),'Project documents lost building context');
+  $must(str_contains($documents,'/office-test/projecten/projectmanager?id=101'),'Projectmanager connection missing');
+  $must(str_contains($documents,'/office-test/assets/office-documents.css')&&!str_contains($documents,'<style>'),'Document page styling not external');
+  [$status,$documents]=$request('/office-test/documenten/nieuw?project_id=101',$token);
+  $must($status===200&&str_contains($documents,'Rapportage maken of openen'),'New-document entrypoint remains unusable');
+  [$status,$documents]=$request('/office-test/documenten?building_id=11',$token);
+  $must($status===200&&str_contains($documents,'Toegestaan &lt;project&gt;')&&!str_contains($documents,'Verborgen projectnaam'),'Building document scope leaked a project');
+  [$status,$documents]=$request('/office-test/documenten?building_id=13',$token);
+  $must($status===200&&str_contains($documents,'geen projecten gekoppeld die je kunt openen')&&!str_contains($documents,'Verborgen projectnaam'),'Building grant leaked document/project access');
+  [$status,$documents]=$request('/office-test/documenten?q=Verborgen',$token);
+  $must($status===200&&str_contains($documents,'Geen toegankelijke projecten gevonden')&&!str_contains($documents,'Verborgen projectnaam'),'Document search bypasses project access');
+  foreach(['/office-test/documenten?project_id=102','/office-test/documenten?building_id=12','/office-test/documenten?project_id=101&building_id=13']as$path){
+    [$status,$body]=$request($path,$token);$must($status===404&&!str_contains($body,'Verborgen'),'Documents accepted forbidden or unrelated context');
+  }
+  foreach(['/office-test/documenten?project_id=-1','/office-test/documenten?building_id[]=11','/office-test/documenten?q[]=x']as$path){
+    [$status]=$request($path,$token);$must($status===400,'Documents accepted malformed context');
+  }
+  [$status]=$request('/office-test/documenten',$token,'invalid.example');
+  $must($status===403,'Documents accepted another host');
+
+  $db->exec('ALTER TABLE office_projects RENAME TO unavailable_projects');
+  [$status,$building]=$request('/office-test/gebouwen?id=11',$token);
+  $must($status===200&&str_contains($building,'Gekoppelde projecten zijn tijdelijk niet beschikbaar.'),'Project source failure broke building or fabricated an empty relation');
+  $db->exec('ALTER TABLE unavailable_projects RENAME TO office_projects');
+
+  $db->exec('DELETE FROM office_project_memberships WHERE operator_id=17');
+  [$status]=$request('/office-test/gebouwen?id=11',$token);
+  $must($status===404,'Revoked project membership still grants building access');
+  [$status]=$request('/office-test/gebouwen?id=13',$token);
+  $must($status===200,'Revoking project access wrongly removes independent register access');
+  foreach(['/office-test/','/office-test/gebouwen?id=11','/office-test/documenten']as$path){
+    [$status]=$request($path,null);$must($status===302,'Anonymous workspace was not redirected');
+  }
+  $db->exec('UPDATE office_operator_accounts SET active=0 WHERE id=17');
+  [$status]=$request('/office-test/gebouwen?id=13',$token);
+  $must($status===302,'Inactive account retained register access');
+  echo "Office workspace HTTP links, scope isolation and source availability OK\n";
+}finally{
+  proc_terminate($process);proc_close($process);
+  foreach(glob($dir.'/*')?:[]as$file)unlink($file);
+  rmdir($dir);
+}

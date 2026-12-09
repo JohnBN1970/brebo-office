@@ -10,7 +10,7 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
 $script=(string)file_get_contents(__DIR__.'/../resources/office-dashboard.js');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-".base64_encode(hash('sha256',$script,true))."'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'sha256-".base64_encode(hash('sha256',$script,true))."'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method=$_SERVER['REQUEST_METHOD']??'';
 if(!in_array($method,['GET','POST'],true)){header('Allow: GET, POST');http_response_code(405);exit;}
 if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED')!=='enabled'||getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED')!=='enabled'||getenv('OFFICE_CRM_SESSION_MODE')!=='enabled'){http_response_code(503);exit('Dashboard niet beschikbaar.');}
@@ -33,10 +33,10 @@ try {
   if($view==='finance'&&!$suite['finance']){http_response_code(403);exit('Geen Finance-toegang.');}
   $widgets=Catalog::visible($suite['widgets'],$monitor);
   $preferences=new OfficeDashboardPreferences($db);
-  $state=$preferences->boards($operator->operatorId,array_keys($suite['widgets']));
+  $boardState=$preferences->boards($operator->operatorId,array_keys($suite['widgets']));
   $boardId=$_GET['board']??'main';
   if(!is_string($boardId)||!preg_match('/^[a-z0-9_-]{1,32}$/D',$boardId))throw new InvalidArgumentException();
-  $board=$state['boards'][$boardId]??['name'=>'Nieuw dashboard','columns'=>3,'widgets'=>array_slice(array_keys($widgets),0,6)];
+  $board=$boardState['boards'][$boardId]??['name'=>'Nieuw dashboard','columns'=>3,'widgets'=>array_slice(array_keys($widgets),0,6)];
   $secret=getenv('OFFICE_DASHBOARD_CSRF_SECRET');
   $csrf=is_string($secret)&&strlen($secret)>=32?hash_hmac('sha256','office-dashboard-preferences:v1:'.$operator->sessionId,$secret):null;
   if($method==='POST'){
@@ -53,16 +53,16 @@ catch(InvalidArgumentException){http_response_code(400);exit('Ongeldige dashboar
 catch(Throwable){http_response_code(503);exit('Dashboard tijdelijk niet beschikbaar.');}
 $catalog=Catalog::all();
 $selected=in_array($view,['builder','wallboard'],true)?array_values(array_intersect($board['widgets'],array_keys($widgets))):array_keys(array_filter($widgets,static fn($id)=>$catalog[$id][1]===$view,ARRAY_FILTER_USE_KEY));
-$updated='Dashboard geopend '.(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('d-m-Y H:i:s').' · brongegevens kunnen een andere peildatum hebben';
+$updated='Gelezen op '.(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('d-m-Y H:i:s').' · de peildatum staat bij de brongegevens';
 $display=[];
-foreach($selected as $id){$w=$widgets[$id];$value=$w['value'];$state=$value===null?'unavailable':($value===0?'zero':'available');$note=$value===null?'Brongegevens niet beschikbaar · '.$w['note']:($value===0?'Waarde is nul voor deze selectie · '.$w['note']:$w['note']);$display[]=['id'=>$id,'label'=>$catalog[$id][0],'value'=>Catalog::format($id,$value),'note'=>$note,'tone'=>$w['tone'],'state'=>$state];}
+foreach($selected as $id){$w=$widgets[$id];$value=$w['value'];$widgetState=$value===null?'unavailable':($value===0?'zero':'available');$note=$value===null?'Brongegevens niet beschikbaar · '.$w['note']:($value===0?'Waarde is nul voor deze selectie · '.$w['note']:$w['note']);$display[]=['id'=>$id,'label'=>$catalog[$id][0],'value'=>Catalog::format($id,$value),'note'=>$note,'tone'=>$w['tone'],'state'=>$widgetState];}
 $projectVisual=null;
 $totalProjects=$widgets['projects']['value']??null;
 $criticalProjects=$widgets['critical']['value']??null;
 $waitingProjects=$widgets['waiting']['value']??null;
 if(is_int($totalProjects)&&$totalProjects>0&&is_int($criticalProjects)&&is_int($waitingProjects)&&$criticalProjects>=0&&$waitingProjects>=0&&$criticalProjects+$waitingProjects<=$totalProjects){
   $projectVisual=['kind'=>'project-status','parts'=>[
-    ['label'=>'Overig','count'=>$totalProjects-$criticalProjects-$waitingProjects,'tone'=>'ontrack'],
+    ['label'=>'Overig','count'=>$totalProjects-$criticalProjects-$waitingProjects,'tone'=>'other'],
     ['label'=>'In wacht','count'=>$waitingProjects,'tone'=>'waiting'],
     ['label'=>'Kritiek','count'=>$criticalProjects,'tone'=>'critical']
   ]];
@@ -86,40 +86,63 @@ if($qualityComplete&&count($qualityParts)===3){
 }
 if($json){header('Content-Type: application/json; charset=utf-8');echo json_encode(['widgets'=>$display,'columns'=>$board['columns'],'updated'=>$updated],JSON_THROW_ON_ERROR);exit;}
 $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+$track=static function(array $parts,string $class,string $label,int $height=32)use($e):string{
+  $sum=array_sum(array_column($parts,'count'));
+  $html='<svg class="'.$e($class).'" viewBox="0 0 100 '.$height.'" preserveAspectRatio="none" role="img" aria-label="'.$e($label).'">';
+  $offset=0;
+  foreach($parts as $part){
+    if($sum<=0||$part['count']<=0)continue;
+    $width=$part['count']/$sum*100;
+    $html.='<rect class="office-dash-status-segment" data-status="'.$e($part['tone']).'" x="'.number_format($offset,4,'.','').'" y="0" width="'.number_format($width,4,'.','').'" height="'.$height.'" />';
+    $offset+=$width;
+  }
+  return $html.'</svg>';
+};
 $titles=['projects'=>'Projectcockpit','finance'=>'Financecockpit','quality'=>'Kennis & Kwaliteit','builder'=>'Dashboardbouwer','wallboard'=>'KPI Wallboard'];
+$descriptions=['projects'=>'Voortgang, planning en uren van jouw toegankelijke projecten.','finance'=>'Facturen, betalingen en financiële aandachtspunten.','quality'=>'Kwaliteitsacties, risico’s en documenten uit jouw dossiers.','builder'=>'Kies de cijfers die je nodig hebt en bepaal hun volgorde.','wallboard'=>'Project- en kwaliteitscijfers voor het kantooroverzicht.'];
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.$titles[$view].' · BREBO Office</title><style>'.file_get_contents(__DIR__.'/../resources/office-dashboard.css').'</style></head><body><main><div class="office-dash-heading"><div><h1>'.$titles[$view].'</h1><p>Actuele Office-gegevens · jouw toegankelijke dossiers</p></div></div><nav class="office-dash-tabs" aria-label="Dashboards">';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.$titles[$view].' · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-dashboard.css">';
+if($view==='finance')echo '<link rel="stylesheet" href="/office-test/assets/office-finance-dashboard.css">';
+echo '</head><body><main class="office-dashboard-page"><div class="office-dash-heading"><div><h1>'.$titles[$view].'</h1><p>'.$e($descriptions[$view]).'</p></div></div><nav class="office-dash-tabs" aria-label="Dashboards">';
 foreach($titles as $key=>$title){if($key==='finance'&&!$suite['finance'])continue;echo '<a href="/office-test/mijn-dashboard?view='.$key.'"'.($view===$key?' aria-current="page"':'').'>'.$e($title).'</a>';}
-echo '</nav><div class="office-dash-legend"><span>Groen: gecontroleerd / in de pas</span><span>Geel: aandacht / wacht</span><span>Rood: afwijking / kritiek</span></div>';
+echo '</nav>';
 if($monitor){
-  echo '<section class="office-dash-monitor" data-wallboard data-boards="'.$e(implode(',',array_keys($state['boards']))).'"><h2>Kantooroverzicht</h2><p>Alleen vrijgegeven soorten tellingen. Geen namen, bedragen of individuele uren.</p><div class="office-dash-toolbar"><button type="button" data-fullscreen>Volledig scherm</button><button type="button" data-present aria-pressed="false">Presentatiemodus</button><span>Verversing elke minuut</span></div>';
+  echo '<section class="office-dash-monitor" data-wallboard data-boards="'.$e(implode(',',array_keys($boardState['boards']))).'"><h2>Kantooroverzicht</h2><p>Alleen vrijgegeven tellingen van projecten, kwaliteit en risico’s.</p><div class="office-dash-toolbar"><button type="button" data-fullscreen>Volledig scherm</button><button type="button" data-present aria-pressed="false">Presentatiemodus</button><span>Verversing elke minuut</span></div>';
 }
-echo '<div class="office-dash-grid" data-columns="'.(in_array($view,['builder','wallboard'],true)?(int)$board['columns']:3).'">';
-foreach($display as $w){echo '<article class="office-dash-card" data-tone="'.$e($w['tone']).'" data-data-state="'.$e($w['state']).'"><span>'.$e($w['label']).'</span><strong>'.$e($w['value']).'</strong><small>'.$e($w['note']).'</small>';if($w['state']==='unavailable')echo '<span class="office-dash-data-label">Bron niet beschikbaar</span>';elseif($w['state']==='zero')echo '<span class="office-dash-data-label">Geen waarde geregistreerd</span>';if(isset($w['visual'])&&$w['visual']['kind']==='project-status'){
-  $parts=$w['visual']['parts'];$sum=array_sum(array_column($parts,'count'));
-  echo '<div class="office-dash-mini-chart" role="img" aria-label="'.$e(implode(', ',array_map(static fn($p)=>$p['label'].': '.$p['count'],$parts))).'">';
-  foreach($parts as $part){if($part['count']>0)echo '<span data-status="'.$e($part['tone']).'" style="width:'.number_format($part['count']/$sum*100,4,'.','').'%"></span>';}
-  echo '</div>';
+$groups=$view==='projects'
+  ? ['Projectoverzicht'=>['projects','critical','waiting'],'Inzet en uren'=>['planned','approved'],'Werkbegroting en opdracht'=>['budget','contract']]
+  : ($view==='finance'?['Inkoop en conceptfacturen'=>['creditors','drafts']]:[''=>array_column($display,'id')]);
+if($view==='finance'&&getenv('OFFICE_FINANCE_PRESENTATION_MODE')==='enabled')$groups=[];
+foreach($groups as $heading=>$ids){
+$cards=array_values(array_filter($display,static fn($w)=>in_array($w['id'],$ids,true)));
+if(!$cards&&$heading!=='')continue;
+if($heading!=='')echo '<h2 class="office-dash-section-heading">'.$e($heading).'</h2>';
+echo '<div class="office-dash-grid" data-columns="'.(in_array($view,['builder','wallboard'],true)?(int)$board['columns']:min(3,count($cards))).'">';
+foreach($cards as $w){echo '<article class="office-dash-card" data-tone="'.$e($w['tone']).'" data-data-state="'.$e($w['state']).'"><span>'.$e($w['label']).'</span><strong>'.$e($w['value']).'</strong><small>'.$e($w['note']).'</small>';if($w['state']==='unavailable')echo '<span class="office-dash-data-label">Bron niet beschikbaar</span>';elseif($w['state']==='zero')echo '<span class="office-dash-data-label">Nul voor deze selectie</span>';if(isset($w['visual'])&&$w['visual']['kind']==='project-status'){
+  $parts=$w['visual']['parts'];
+  echo $track($parts,'office-dash-mini-chart',implode(', ',array_map(static fn($p)=>$p['label'].': '.$p['count'],$parts)),14);
 }
 if(isset($w['visual'])&&$w['visual']['kind']==='quality-counts'){
   echo '<div class="office-dash-mini-quality" aria-label="Kwaliteitsstatus">';
   foreach($w['visual']['parts'] as $part)echo '<div><span class="office-dash-status-dot" data-status="'.$e($part['tone']).'"></span><span>'.$e($part['label']).'</span><strong>'.$e($part['count']).'</strong></div>';
   echo '</div>';
 }
-if(!$monitor){$destination='/office-test'.$catalog[$w['id']][4];$action=$w['state']==='unavailable'?'Controleer brongegevens':($w['state']==='zero'?'Open module':'Bekijk details');echo '<a href="'.$e($destination).'" aria-label="'.$e($action.' voor '.$w['label']).'">'.$e($action).' ↗</a>';}echo '</article>';}
-echo '</div><p class="office-dash-status" role="status">'.$e($updated).'</p>';
+if(!$monitor){$destination='/office-test'.$catalog[$w['id']][4];$action=$w['state']==='unavailable'?'Open bijbehorend overzicht':($w['state']==='zero'?'Open module':'Bekijk details');echo '<a href="'.$e($destination).'" aria-label="'.$e($action.' voor '.$w['label']).'">'.$e($action).' ↗</a>';}echo '</article>';}
+echo '</div>';
+}
+echo '<p class="office-dash-status" role="status">'.$e($updated).'</p>';
 if(!$display)echo '<p class="office-dash-empty">Geen toegankelijke widgets voor deze weergave. Kies geschikte widgets in de dashboardbouwer.</p>';
 if($monitor)echo '</section>';
 if($view==='builder'){
   echo '<section class="office-dash-panel office-dash-builder"><h2>Indeling aanpassen</h2><nav class="office-dash-tabs" aria-label="Opgeslagen dashboards">';
-  foreach($state['boards'] as $id=>$saved)echo '<a href="?view=builder&amp;board='.$e($id).'">'.$e($saved['name']).'</a>';
-  if(count($state['boards'])<10)echo '<a href="?view=builder&amp;board=new-'.bin2hex(random_bytes(4)).'">＋ Nieuw dashboard</a>';
+  foreach($boardState['boards'] as $id=>$saved)echo '<a href="?view=builder&amp;board='.$e($id).'"'.($boardId===$id?' aria-current="page"':'').'>'.$e($saved['name']).'</a>';
+  if(count($boardState['boards'])<10)echo '<a href="?view=builder&amp;board=new-'.bin2hex(random_bytes(4)).'">＋ Nieuw dashboard</a>';
   echo '</nav>';
   if(($_GET['saved']??'')==='1')echo '<p role="status">Dashboard opgeslagen.</p>';
   if($csrf!==null){
-    echo '<form method="post" action="?view=builder&amp;board='.$e($boardId).'"><input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="revision" value="'.$e($state['revision']).'"><label>Naam <input name="name" value="'.$e($board['name']).'" maxlength="60" required></label><label>Kolommen <select name="columns">';
+    echo '<form method="post" action="?view=builder&amp;board='.$e($boardId).'"><input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="revision" value="'.$e($boardState['revision']).'"><div class="office-dash-settings"><label>Naam <input name="name" value="'.$e($board['name']).'" maxlength="60" required></label><label>Kolommen <select name="columns">';
     foreach([1,2,3] as $n)echo '<option'.($board['columns']===$n?' selected':'').'>'.$n.'</option>';
-    echo '</select></label><p>Kies maximaal zes widgets. Sleep om te sorteren of gebruik de pijlen.</p><ol data-widget-order>';
+    echo '</select></label></div><p>Kies maximaal zes widgets. Sleep om te sorteren of gebruik de pijlen.</p><ol data-widget-order>';
     foreach(array_unique(array_merge($board['widgets'],array_keys($widgets))) as $id){if(!isset($widgets[$id]))continue;echo '<li draggable="true"><span aria-hidden="true">⠿</span><label><input type="checkbox" name="widgets[]" value="'.$e($id).'"'.(in_array($id,$board['widgets'],true)?' checked':'').'> '.$e($catalog[$id][0]).($catalog[$id][3]?' · monitor geschikt':' · privé').'</label><button type="button" data-move="up" aria-label="'.$e($catalog[$id][0]).' omhoog">↑</button><button type="button" data-move="down" aria-label="'.$e($catalog[$id][0]).' omlaag">↓</button></li>';}
     echo '</ol><button>Dashboard opslaan</button></form><p><a href="?view=wallboard&amp;board='.$e($boardId).'">Open dit wallboard ↗</a></p>';
   }else echo '<p>Opslaan niet beschikbaar: sessiebeveiliging ontbreekt.</p>';
@@ -132,50 +155,30 @@ if($view==='projects'){
   $critical=$widgets['critical']['value']??null;
   $waiting=$widgets['waiting']['value']??null;
   if(is_int($total)&&is_int($critical)&&is_int($waiting)&&$total>0&&$critical>=0&&$waiting>=0&&$critical+$waiting<=$total){
-    $onTrack=$total-$critical-$waiting;
-    echo '<section class="office-dash-panel office-dash-visual"><div class="office-dash-visual-heading"><div><h2>Projectstatus</h2><p>Verdeling van toegankelijke projecten op basis van de actuele Office-statussen.</p></div><a href="/office-test/projecten?view=gantt">Bekijk projectplanning ↗</a></div>';
-    echo '<div class="office-dash-status-track" role="img" aria-label="'.$e($onTrack).' overige projecten, '.$e($waiting).' in wacht en '.$e($critical).' kritiek">';
-    foreach([['ontrack',$onTrack],['waiting',$waiting],['critical',$critical]] as [$kind,$count]){
-      if($count===0)continue;
-      echo '<span class="office-dash-status-segment" data-status="'.$kind.'" style="width:'.number_format($count/$total*100,4,'.','').'%"></span>';
-    }
-    echo '</div><div class="office-dash-status-keys">';
-    foreach([['ontrack','Overige projecten',$onTrack],['waiting','In wacht',$waiting],['critical','Kritiek',$critical]] as [$kind,$label,$count]){
+    $otherProjects=$total-$critical-$waiting;
+    echo '<section class="office-dash-panel office-dash-visual"><div class="office-dash-visual-heading"><div><h2>Projectstatus</h2><p>Projecten in wacht en kritieke projecten volgens de projectbewaking. De overige projecten kunnen ook een onvolledige status hebben.</p></div><a href="/office-test/projecten?view=gantt">Bekijk projectplanning ↗</a></div>';
+    echo $track([['tone'=>'other','count'=>$otherProjects],['tone'=>'waiting','count'=>$waiting],['tone'=>'critical','count'=>$critical]],'office-dash-status-track',$otherProjects.' overige projecten, '.$waiting.' in wacht en '.$critical.' kritiek');
+    echo '<div class="office-dash-status-keys">';
+    foreach([['other','Overige projecten',$otherProjects],['waiting','In wacht',$waiting],['critical','Kritiek',$critical]] as [$kind,$label,$count]){
       echo '<div class="office-dash-status-key"><span class="office-dash-status-dot" data-status="'.$kind.'"></span><span>'.$e($label).'</span><strong>'.$e($count).'</strong></div>';
     }
     echo '</div></section>';
+  }elseif($total===0){
+    echo '<section class="office-dash-panel"><h2>Projectstatus</h2><p>Er zijn geen projecten binnen jouw huidige toegang.</p></section>';
   }else{
     echo '<section class="office-dash-panel"><h2>Projectstatus</h2><p>Verdeling niet beschikbaar: de actuele projectstatussen zijn niet volledig beschikbaar.</p></section>';
   }
   if($suite['finance']){
-    echo '<section class="office-dash-panel"><h2>Werkbegroting versus realisatie</h2><table><thead><tr><th>Project</th><th>Vergrendelde begroting</th><th>Gereconcilieerde realisatie</th></tr></thead><tbody>';
-    foreach($suite['budget_rows'] as $row)echo '<tr><td><a href="/office-test/projecten/detail?id='.(int)$row['id'].'&amp;tab=werkbegroting">'.$e($row['title']).'</a></td><td>'.$e(Catalog::format('budget',$row['data']['kpis']['baseline_cents']??null)).'</td><td>'.$e(Catalog::format('budget',$row['data']['kpis']['actual_cents']??null)).'</td></tr>';
-    echo '</tbody></table><p>Realisatie blijft niet beschikbaar zolang de bestaande werkbegrotingsbron niet is gereconcilieerd. Aanwezigheid geldt niet als geboekte kosten.</p></section>';
+    echo '<section class="office-dash-panel"><h2>Werkbegroting versus realisatie</h2><div class="office-dash-table"><table><thead><tr><th scope="col">Project</th><th scope="col" class="office-dash-amount">Vastgestelde begroting</th><th scope="col" class="office-dash-amount">Geboekte kosten</th></tr></thead><tbody>';
+    foreach($suite['budget_rows'] as $row)echo '<tr><td><a href="/office-test/projecten/detail?id='.(int)$row['id'].'&amp;tab=werkbegroting">'.$e($row['title']).'</a></td><td class="office-dash-amount">'.$e(Catalog::format('budget',$row['data']['kpis']['baseline_cents']??null)).'</td><td class="office-dash-amount">'.$e(Catalog::format('budget',$row['data']['kpis']['actual_cents']??null)).'</td></tr>';
+    if(!$suite['budget_rows'])echo '<tr><td colspan="3">Geen toegankelijke projecten met een werkbegroting.</td></tr>';
+    echo '</tbody></table></div><p>Geboekte kosten worden pas getoond zodra de werkbegroting en kostenadministratie aansluiten.</p></section>';
   }
   require_once __DIR__.'/../src/Project/OfficeProjectPortfolioGantt.php';
   echo '<section class="office-dash-panel"><h2>Planning & projectrisico’s</h2>'.\Brebo\Office\Project\OfficeProjectPortfolioGantt::render($suite['projects'],'/office-test').'</section><p><a href="/office-test/projecten">Open projectbewaking en werkbegrotingen ↗</a></p>';
 }
 if($view==='finance'){
-  // The financial composition is meaningful only when both amounts are sourced
-  // from the authorized Finance reader; never synthesize a trend or cash balance.
-  $debtors=$widgets['debtors']['value']??null;
-  $overdue=$widgets['overdue']['value']??null;
-  if(is_int($debtors)&&is_int($overdue)&&$debtors>0&&$overdue>=0&&$overdue<=$debtors){
-    $current=$debtors-$overdue;
-    echo '<section class="office-dash-panel office-dash-visual"><div class="office-dash-visual-heading"><div><h2>Openstaande verkoopfacturen</h2><p>Verdeling van het openstaande bedrag in niet-vervallen en vervallen posten.</p></div><a href="/office-test/finance/verkoop">Bekijk facturen ↗</a></div>';
-    echo '<div class="office-dash-status-track" role="img" aria-label="'.$e(Catalog::format('debtors',$current)).' niet vervallen en '.$e(Catalog::format('overdue',$overdue)).' vervallen">';
-    foreach([['ontrack',$current],['critical',$overdue]] as [$kind,$amount]){
-      if($amount===0)continue;
-      echo '<span class="office-dash-status-segment" data-status="'.$kind.'" style="width:'.number_format($amount/$debtors*100,4,'.','').'%"></span>';
-    }
-    echo '</div><div class="office-dash-status-keys">';
-    foreach([['ontrack','Niet vervallen',$current],['critical','Vervallen',$overdue]] as [$kind,$label,$amount]){
-      echo '<div class="office-dash-status-key"><span class="office-dash-status-dot" data-status="'.$kind.'"></span><span>'.$e($label).'</span><strong>'.$e(Catalog::format('debtors',$amount)).'</strong></div>';
-    }
-    echo '</div></section>';
-  }else{
-    echo '<section class="office-dash-panel"><h2>Openstaande verkoopfacturen</h2><p>Verdeling niet beschikbaar: openstaande en vervallen bedragen zijn niet volledig vergelijkbaar of er zijn geen openstaande posten.</p></section>';
-  }
+  // One financial overview owns revenue, debtors and result charts; the cards above add purchase and draft counts.
   require_once __DIR__.'/../src/Finance/OfficeFinanceDashboard.php';
   echo \Brebo\Office\Finance\OfficeFinanceDashboard::render($suite['finance_data'],static fn(string $path,array $query=[]):string=>'/office-test/'.$path.($query?'?'.http_build_query($query):''));
 }
@@ -189,9 +192,9 @@ if($view==='quality'){
   }
   if($qualityCounts){
     $maximum=max(1,...array_column($qualityCounts,1));
-    echo '<section class="office-dash-panel office-dash-visual"><div class="office-dash-visual-heading"><div><h2>Kwaliteit & risico’s</h2><p>Actuele aantallen uit toegankelijke Office-dossiers. Geen onderlinge percentages of fictieve historie.</p></div></div><div class="office-dash-bars">';
+    echo '<section class="office-dash-panel office-dash-visual"><div class="office-dash-visual-heading"><div><h2>Kwaliteit & risico’s</h2><p>Actuele aantallen uit toegankelijke dossiers. Iedere balk toont een afzonderlijke telling.</p></div></div><div class="office-dash-bars">';
     foreach($qualityCounts as [$label,$value,$kind]){
-      echo '<div class="office-dash-bar-row"><div class="office-dash-bar-label"><span>'.$e($label).'</span><strong>'.$e($value).'</strong></div><div class="office-dash-bar-track" role="img" aria-label="'.$e($label).': '.$e($value).'"><span data-status="'.$kind.'" style="width:'.number_format($value/$maximum*100,4,'.','').'%"></span></div></div>';
+      echo '<div class="office-dash-bar-row"><div class="office-dash-bar-label"><span>'.$e($label).'</span><strong>'.$e($value).'</strong></div><svg class="office-dash-bar-track" viewBox="0 0 100 18" preserveAspectRatio="none" role="img" aria-label="'.$e($label).': '.$e($value).'"><rect data-status="'.$kind.'" width="'.number_format($value/$maximum*100,4,'.','').'" height="18" /></svg></div>';
     }
     echo '</div></section>';
   }else echo '<section class="office-dash-panel"><h2>Kwaliteit & risico’s</h2><p>Grafische aantallen niet beschikbaar: de geautoriseerde bronnen leveren geen betrouwbare tellingen.</p></section>';

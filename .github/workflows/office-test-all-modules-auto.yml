@@ -211,7 +211,20 @@ jobs:
           php office-independent/tests/OfficeVpsDashboardActivationTest.php
           php office-independent/tests/OfficePersonalDashboardIntegrationTest.php
           php office-independent/tests/OfficePersonalDashboardRouteTest.php
+          php office-independent/tests/OfficeWorkspaceLinksHttpTest.php
           SALES_JSDOM_MODULE="$RUNNER_TEMP/sales-dom/node_modules/jsdom" node office-independent/tests/OfficeDashboardDomTest.cjs
+      - name: Verify CompanyControl workspace readability in Chromium
+        env:
+          OFFICE_WORKSPACE_BROWSER_ARTIFACTS: ${{ runner.temp }}/companycontrol-workspace-browser
+        run: python3 scripts/ci/test_companycontrol_workspace_browser.py
+      - name: Preserve CompanyControl browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: companycontrol-workspace-browser
+          path: ${{ runner.temp }}/companycontrol-workspace-browser
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Validate CRM project handoff against both persisted mapping paths
         run: php office-independent/tests/OfficeCrmProjectHandoffTest.php
       - name: Validate native CRM direct project adapter

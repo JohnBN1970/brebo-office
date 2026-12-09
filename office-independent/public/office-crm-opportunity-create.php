@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if (!in_array($method,['GET','POST'],true)) { header('Allow: GET, POST'); http_response_code(405); exit; }
 if (getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled' || getenv('OFFICE_CRM_AUTH_MODE')!=='session_only'
@@ -157,15 +157,21 @@ if ($method==='POST') {
     }
 }
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nieuwe deal · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:750px;margin:32px auto;padding:20px}section{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:24px}label{display:block;margin:18px 0}select,input{padding:10px;width:100%;box-sizing:border-box}button{padding:12px 20px;background:#175a91;color:white;border:0;border-radius:6px}a{color:#175a91}</style></head><body><main><p><a href="/office-test/crm/verkoopkansen">Terug naar deals</a></p><h1>Nieuwe deal</h1><section>';
-if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
-echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$leadId.'"><label>Relatie<select name="relation_id" required><option value="">Kies een relatie</option>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nieuwe Deal · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-forms.css"></head><body class="office-form-page"><main><p><a href="/office-test/crm/verkoopkansen">← Terug naar Deals</a></p><h1>Nieuwe Deal</h1><p class="office-form-intro">Begin met de opdrachtnaam en relatie. Koppel daarna het gebouw waarop het werk betrekking heeft. Velden met * zijn verplicht.</p>';
+if ($error!=='') echo '<div class="office-form-errors" role="alert">'.$h($error).'</div>';
+if ($leadId>0) echo '<p class="office-form-intro">Deze Deal komt voort uit <a href="/office-test/crm/aanvragen/detail?id='.(int)$leadId.'">lead #'.(int)$leadId.'</a>. Gekoppelde gebouwen van de lead worden bij aanmaken overgenomen.</p>';
+echo '<section class="office-record-card"><form class="office-dossier-form office-record-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$leadId.'"><fieldset><legend>Deal</legend><div class="office-form-grid"><label>Naam Deal *<input name="title" maxlength="255" required value="'.$h($title).'"></label><label>Relatie *<select name="relation_id" required><option value="">Kies een relatie</option>';
 foreach ($relations as $relation) echo '<option value="'.(int)$relation['id'].'"'.((int)$relation['id']===$relationId?' selected':'').'>'.$h($relation['display_name']).'</option>';
-echo '</select></label>';
+echo '</select></label></div><p class="office-form-hint">Ontbreekt de relatie? <a href="/office-test/crm/relaties/nieuw">Registreer eerst de relatie</a>.</p></fieldset>';
 if ($buildings!==[] || $canCreateBuilding) {
-    echo $multiBuilding ? '<label>Gebouwen<select name="building_ids[]" multiple size="8">' : '<label>Gebouw<select name="building_id"><option value="0">Nog geen gebouw gekoppeld</option>';
-    foreach ($buildings as $building) echo '<option value="'.(int)$building['id'].'"'.(in_array((int)$building['id'],$buildingIds,true)?' selected':'').'>'.$h($building['building_name']).'</option>';
-    echo '</select></label>';
+    echo '<fieldset><legend>Gebouwen</legend><p class="office-form-hint">Gebruik het bestaande gebouwendossier zodat opname, calculatie en project op hetzelfde gebouw blijven aansluiten.</p>';
+    if ($buildings!==[]) {
+        echo $multiBuilding ? '<label>Bestaande gebouwen<select name="building_ids[]" multiple size="5" aria-describedby="deal-building-help">' : '<label>Bestaand gebouw<select name="building_id"><option value="0">Nog geen gebouw gekoppeld</option>';
+        foreach ($buildings as $building) echo '<option value="'.(int)$building['id'].'"'.(in_array((int)$building['id'],$buildingIds,true)?' selected':'').'>'.$h($building['building_name']).'</option>';
+        echo '</select></label>';
+        if ($multiBuilding) echo '<p class="office-form-hint" id="deal-building-help">Meerdere gebouwen selecteren: houd Ctrl (Windows) of Cmd (Mac) ingedrukt.</p>';
+    } else echo '<p class="office-form-hint">Er zijn nog geen toegankelijke gebouwen om te kiezen.</p>';
+    if ($canCreateBuilding) echo '<details class="office-form-optional"'.($newBuilding!==[]?' open':'').'><summary>Nieuw gebouw toevoegen</summary>'.\Brebo\Office\Buildings\OfficeBuildingCreateForm::render($newBuilding).'</details>';
+    echo '</fieldset>';
 }
-if ($canCreateBuilding) echo \Brebo\Office\Buildings\OfficeBuildingCreateForm::render($newBuilding);
-echo '<label>Naam deal<input name="title" maxlength="255" required value="'.$h($title).'"></label><button type="submit">Deal aanmaken</button></form></section></main></body></html>';
+echo '<div class="office-form-actions"><button type="submit">Deal aanmaken</button><a href="/office-test/crm/verkoopkansen">Annuleren</a></div></form></section></main></body></html>';

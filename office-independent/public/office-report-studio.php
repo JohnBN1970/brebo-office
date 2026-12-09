@@ -442,10 +442,10 @@ try {
         $reports=$library->listReports($actor,$type,(string)$id);
 
         header('Content-Type: text/html; charset=UTF-8');
-        echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagebibliotheek</title>'
+        echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagebibliotheek · CompanyControl</title></head><body class="office-report-page">'
             .OfficeReportLibraryView::render(
                 $reports,$type,(string)$id,$canEdit,$canEdit?$csrf:''
-            ).'</html>';
+            ).'</body></html>';
         exit;
     }
 
@@ -797,10 +797,11 @@ try {
     if (!$canEdit) {
         require_once $src.'Documents/OfficeReportReadOnlyView.php';
         header('Content-Type: text/html; charset=UTF-8');
-        echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio</title>'
-            .'<nav class="report-toolbar"><a href="/office-test/rapportagestudio?context='.$e($type).'&amp;id='.$e($id).'">Rapportagebibliotheek</a> <a href="'.$e($url.'&view=print').'">Afdrukvoorbeeld</a></nav>'
-            .$approvalHtml.OfficeReportReadOnlyView::render($draft,(int)($saved['revision']??0))
-            .'</html>';
+        $readonlyToolbar='<nav class="report-toolbar"><a href="/office-test/rapportagestudio?context='.$e($type).'&amp;id='.$e($id).'">Rapportagebibliotheek</a> <a href="'.$e($url.'&view=print').'">Afdrukvoorbeeld</a></nav>';
+        $readonlyView=OfficeReportReadOnlyView::render($draft,(int)($saved['revision']??0));
+        $readonlyView=str_replace('<main class="office-report-readonly">','<main class="office-report-readonly">'.$readonlyToolbar.$approvalHtml,$readonlyView);
+        echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio · CompanyControl</title></head><body class="office-report-page">'
+            .$readonlyView.'</body></html>';
         exit;
     }
     $libraryUrl='/office-test/rapportagestudio?context='.$type.'&id='.$id;
@@ -818,7 +819,7 @@ try {
     if ($aiEnabled) $view=str_replace('data-report-studio aria-label=', 'data-report-studio data-ai-enabled="1" aria-label=', $view);
     $view=str_replace('data-report-studio '.($aiEnabled?'data-ai-enabled="1" ':'').'aria-label=', 'data-report-studio '.($aiEnabled?'data-ai-enabled="1" ':'').'data-save-url="'.$e($url).'" data-csrf="'.$e($csrf).'" data-revision="'.$e($saved['revision']??0).'" aria-label=', $view);
     header('Content-Type: text/html; charset=UTF-8');
-    echo '<!doctype html><html lang="nl"><meta charset="utf-8"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio</title>'.$toolbar.$approvalHtml.$view.'<script defer src="/office-test/rapportagestudio/autosave.js"></script></html>';
+    echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/office-test/rapportagestudio/style.css"><title>Rapportagestudio · CompanyControl</title></head><body class="office-report-page"><main>'.$toolbar.$approvalHtml.$view.'<script defer src="/office-test/rapportagestudio/autosave.js"></script></main></body></html>';
 } catch (Throwable $error) {
     error_log('Office report studio: '.get_class($error));
     http_response_code(503);exit('Rapportagestudio tijdelijk niet beschikbaar.');

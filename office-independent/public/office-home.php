@@ -7,7 +7,7 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
   header('Allow: GET');
   http_response_code(405);
@@ -78,12 +78,13 @@ $calcEnabled = getenv('OFFICE_CALC_ENABLED') === 'enabled'
   && getenv('OFFICE_CALC_BROWSER_HANDOFF_ENABLED') === 'enabled'
   && getenv('OFFICE_CALC_SAME_ORIGIN_PROXY_VERIFIED') === 'enabled';
 $queryRouter = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) === '/index.php';
-$crmUrl = \Brebo\Office\Intake\OfficeMount::isTest() ? \Brebo\Office\Intake\OfficeMount::basePath() . '/crm/bedrijven' : ($queryRouter ? '/index.php?office_route=crm/aanvragen' : '/office/crm/aanvragen');
-$calcUrl = \Brebo\Office\Intake\OfficeMount::isTest() ? '/office-test/projecten' : ($queryRouter ? '/index.php?office_route=calc-werkbank' : '/office/calc-werkbank');
+$crmUrl = \Brebo\Office\Intake\OfficeMount::isTest() ? \Brebo\Office\Intake\OfficeMount::basePath() . '/crm/relaties' : ($queryRouter ? '/index.php?office_route=crm/aanvragen' : '/office/crm/aanvragen');
+$calcUrl = \Brebo\Office\Intake\OfficeMount::isTest() ? '/office-test/calculatie' : ($queryRouter ? '/index.php?office_route=calc-werkbank' : '/office/calc-werkbank');
 $projectsEnabled = \Brebo\Office\Intake\OfficeMount::isTest()
   && getenv('OFFICE_NATIVE_PROJECTS_ENABLED') === 'enabled'
   && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED') === 'enabled';
 $projectsUrl = $projectsEnabled ? \Brebo\Office\Intake\OfficeMount::basePath() . '/projecten' : null;
+$nativeProjectsAvailable = $projectsEnabled;
 $myProjectCount = null;
 $myRecentProjects = [];
 $recentProjectsUnavailable = false;
@@ -138,6 +139,48 @@ $crmEnabled = !\Brebo\Office\Intake\OfficeMount::isTest()
 require_once dirname(__DIR__) . '/src/Intake/OfficeNavigation.php';
 $financeVisible = \Brebo\Office\Intake\OfficeNavigation::financeVisible();
 
+// Module entrypoints mirror the shared menu; each destination retains its own authorization.
+if (\Brebo\Office\Intake\OfficeMount::isTest()) {
+  $calcEnabled = \Brebo\Office\Intake\OfficeNavigation::calculationVisible();
+  $reportsEnabled = \Brebo\Office\Intake\OfficeNavigation::reportStudioVisible();
+  $modules = [
+    ['Sales', 'Lead, Deal, calculatie en offerte', [
+      ['Leads', '/office-test/crm/aanvragen', $crmEnabled && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED') === 'enabled'],
+      ['Deals', '/office-test/crm/verkoopkansen', $crmEnabled && getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED') === 'enabled'],
+      ['Calculaties', $calcUrl, $calcEnabled],
+    ]],
+    ['Relaties', 'Klanten, leveranciers en hun contactpersonen', [
+      ['Relatieoverzicht', $crmUrl, $crmEnabled && getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED') === 'enabled'],
+    ]],
+    ['Gebouwen', 'Gebouwdossier, woningen, bouwdelen en opnames', [
+      ['Gebouwen', '/office-test/gebouwen', $nativeProjectsAvailable],
+    ]],
+    ['Projecten & inzet', 'Voorbereiding, planning, uitvoering en uren', [
+      ['Projecten', $projectsUrl, $projectsEnabled],
+      ['Inzet en planning', '/office-test/projecten?view=inzet&tab=planning', $projectsEnabled],
+      ['Urencontrole', '/office-test/projecten?view=inzet&tab=controle', $projectsEnabled],
+      ['Personeel', '/office-test/personeel/medewerkers', $nativeProjectsAvailable],
+    ]],
+    ['Finance', 'Overzicht, facturen en bank', [
+      ['Finance overzicht', '/office-test/finance', $financeVisible],
+      ['Inkoopfacturen', '/office-test/finance/administratie?tab=purchases', $financeVisible && getenv('OFFICE_FINANCE_CENTER_ENABLED') === 'enabled'],
+      ['Verkoopfacturen', '/office-test/finance/verkoop', $financeVisible && getenv('OFFICE_SALES_ENABLED') === 'enabled'],
+    ]],
+    ['Documenten & rapporten', 'Documenten, rapportages en communicatie', [
+      ['Documenten', '/office-test/documenten', true],
+      ['Rapportages', '/office-test/documenten?view=reports', $reportsEnabled],
+      ['E-mail', '/office-test/email', true],
+    ]],
+    ['Kwaliteit & inkoop', 'Controles, risico’s en inkoopverplichtingen', [
+      ['Kwaliteit', '/office-test/kwaliteit', \Brebo\Office\Intake\OfficeNavigation::governanceVisible()],
+      ['Risico’s', '/office-test/risicos', \Brebo\Office\Intake\OfficeNavigation::governanceVisible()],
+      ['Inkoop', '/office-test/inkoop', \Brebo\Office\Intake\OfficeNavigation::governanceVisible()],
+    ]],
+    ['Marketing', 'Campagnes en opvolging', [
+      ['Marketing', '/office-test/marketing', getenv('OFFICE_TEST_MARKETING_ENABLED') === 'enabled'],
+    ]],
+  ];
+} else {
 $modules = [
   ['Relaties & CRM', 'Aanvragen, klanten en kansen', [['CRM', $crmUrl, $crmEnabled]]],
   ['Projecten', 'Van voorbereiding tot uitvoering', [
@@ -155,6 +198,7 @@ $modules = [
   ['Organisatie', 'Medewerkers en bedrijfsvoering', [['Organisatie', null, false]]],
   ['Communicatie', 'Berichten en correspondentie', [['Mail', null, false]]],
 ];
+}
 // Only the explicitly authorized test reviewer may see source-import KPIs.
 $importReviewEnabled = \Brebo\Office\Intake\OfficeMount::isTest()
   && getenv('OFFICE_TEST_INZET_IMPORT_REVIEW_ENABLED') === 'enabled'
@@ -181,24 +225,20 @@ if ($importReviewEnabled) {
 }
 header('Content-Type: text/html; charset=utf-8');
 $isTestEnvironment = \Brebo\Office\Intake\OfficeMount::isTest();
-$environmentBanner = $isTestEnvironment
-  ? '<div role="status" style="background:#fff0b3;color:#473500;padding:14px 24px;text-align:center;font-weight:800;border-bottom:3px solid #b8860b">TESTOMGEVING — geen productiegegevens</div>'
-  : '';
 $logoutUrl = \Brebo\Office\Intake\OfficeMount::isTest() ? \Brebo\Office\Intake\OfficeMount::route('uitloggen') : ($queryRouter ? '/index.php?office_route=uitloggen' : '/office/uitloggen');
 $navItems = [];
 foreach ($modules as [$groupName, $description, $entries]) {
   $links = [];
   foreach ($entries as [$name, $url, $active]) {
-    if ($active && is_string($url) && $url !== '') {
+    if ($active && is_string($url) && $url !== ''
+      && (!$isTestEnvironment || \Brebo\Office\Intake\OfficeNavigation::routeAvailable($url))) {
       $links[] = [$name, $url];
     }
   }
   $navItems[] = [$groupName, $description, $links];
 }
 $e = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mijn werkplek · BREBO Office</title><style>
-:root{font-family:system-ui,sans-serif;color:#17283a;background:#f3f6fa}*{box-sizing:border-box}body{margin:0}a{color:#155c87}a:focus-visible,button:focus-visible{outline:3px solid #e9a72c;outline-offset:3px}.shell{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:100vh}.sidebar{background:#14263b;color:#eaf0f7;padding:28px 18px}.brand{font-size:22px;font-weight:800;letter-spacing:.02em;margin:0 0 32px 10px}.sidebar h2{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:#a9bed3;margin:25px 10px 8px}.sidebar a{display:block;color:#f2f6fa;text-decoration:none;padding:10px 12px;border-radius:8px}.sidebar a:hover,.sidebar a:focus-visible,.sidebar a.current{background:#29445f}.sidebar .muted{display:block;padding:7px 12px;color:#96aabe;font-size:13px}.workspace{min-width:0}.topbar{background:#fff;border-bottom:1px solid #dce4ed;padding:18px 32px;display:flex;align-items:center;justify-content:space-between;gap:16px}.topbar button{background:#f2f5f9;border:1px solid #bfcbd7;border-radius:7px;padding:8px 12px;cursor:pointer}.content{max-width:1180px;margin:auto;padding:32px}h1{font-size:30px;margin:0 0 6px}.intro{color:#617185;margin:0 0 26px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.panel{background:#fff;border:1px solid #dce4ed;border-radius:12px;padding:22px;margin-bottom:18px}.panel h2{font-size:19px;margin:0 0 12px}.panel li{margin:8px 0}.quicklinks{display:flex;gap:10px;flex-wrap:wrap}.quicklinks a{padding:12px 16px;border:1px solid #dce4ed;border-radius:9px;background:#fff;font-weight:650;text-decoration:none}.quicklinks a:hover{border-color:#155c87}.number{font-size:36px;font-weight:800}.muted-text{color:#617185}.testbanner{background:#fff0b3;color:#473500;padding:10px 32px;font-weight:750;border-bottom:2px solid #b8860b}.mobile-menu{display:none}@media(max-width:760px){.shell{display:block}.sidebar{padding:12px 16px}.brand{margin:4px 0 10px}.mobile-menu{display:block;width:100%;background:#29445f;color:white;border:0;padding:10px;text-align:left;border-radius:6px}.sidebar nav{display:block}.topbar{padding:14px 18px}.content{padding:22px 16px}h1{font-size:25px}}
-.office-home-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 20px;padding:0 0 12px;border-bottom:1px solid #dce3eb}.office-home-tab{display:inline-block;padding:9px 14px;border-radius:8px;text-decoration:none;color:#26374b;background:#edf1f6;font-weight:600}.office-home-tab[aria-current=page]{background:#162639;color:#fff}</style></head><body><div class="shell"><aside class="sidebar"><div class="brand">BREBO Office</div><nav id="office-navigation" aria-label="Hoofdnavigatie"><a class="current" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath()) . '">Mijn werkplek</a>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mijn werkplek · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-home.css"></head><body class="office-home"><div class="shell"><aside class="sidebar"><div class="brand">CompanyControl</div><nav id="office-navigation" aria-label="Hoofdnavigatie"><a class="current" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath()) . '">Mijn werkplek</a>';
 foreach ($navItems as [$groupName, $description, $links]) {
   echo '<h2>' . $e($groupName) . '</h2>';
   if ($links === []) {
@@ -217,22 +257,13 @@ echo '</nav></aside><div class="workspace">';
 if ($isTestEnvironment) {
   echo '<div class="testbanner" role="status">TESTOMGEVING — geen productiegegevens</div>';
 }
-// Office 2.0 workspace overview uses only existing operator-scoped data.
-$workspaceSummary = '<section class="panel" aria-label="Werkplekoverzicht"><h2>Mijn werkplek</h2><p class="muted-text">Persoonlijk overzicht op basis van je bestaande toegangsrechten.</p><div class="cards">';
-if ($projectsEnabled && $myProjectCount !== null) {
-  $workspaceSummary .= '<div><strong>Mijn projecten</strong><p class="number">' . (int)$myProjectCount . '</p></div>';
-}
-if ($importReviewEnabled) {
-  $workspaceSummary .= '<div><strong>Importcontrole</strong><p class="number">' . ($importIssueCount === null ? 'Niet beschikbaar' : (string)(int)$importIssueCount) . '</p></div>';
-}
-$workspaceSummary .= '</div></section>';
 if (\Brebo\Office\Intake\OfficeMount::isTest()
   && getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED') === 'enabled'
   && getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED') === 'enabled') {
   $navItems[] = ['Mijn dashboard', 'Persoonlijke KPI-indeling',
     [['Mijn dashboard', \Brebo\Office\Intake\OfficeMount::basePath() . '/mijn-dashboard']]];
 }
-echo '<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="' . $e($logoutUrl) . '"><button type="submit">Uitloggen</button></form></header><main class="content"><nav class="office-home-tabs" aria-label="Werkplek tabbladen"><a class="office-home-tab" aria-current="page" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath() . '/') . '">Overzicht</a></nav><h1>Goedemorgen, welkom in Office</h1><p class="intro">Jouw projecten, aandachtspunten en beschikbare werkzaamheden.</p><div class="cards">';
+echo '<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="' . $e($logoutUrl) . '"><button type="submit">Uitloggen</button></form></header><main class="content"><nav class="office-home-tabs" aria-label="Werkplek tabbladen"><a class="office-home-tab" aria-current="page" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath() . '/') . '">Overzicht</a></nav><h1>Welkom in CompanyControl</h1><p class="intro">Jouw projecten, aandachtspunten en beschikbare werkzaamheden.</p><div class="cards">';
 if ($projectsEnabled && $myProjectCount !== null) {
   echo '<section class="panel"><h2>Mijn projecten</h2><div class="number">' . $myProjectCount . '</div><p class="muted-text">Projecten waartoe je toegang hebt</p><a href="' . $e((string)$projectsUrl) . '">Open projecten →</a></section>';
 }
@@ -240,11 +271,10 @@ if ($importReviewEnabled) {
   echo '<section class="panel"><h2>Urenverantwoording</h2><div class="number">' . ($importIssueCount === null ? '—' : (string)$importIssueCount) . '</div><p class="muted-text">Afwijkingen ter controle</p><a href="' . $e(\Brebo\Office\Intake\OfficeMount::route('inzet/importcontrole')) . '#afwijkingen">Bekijk afwijkingen →</a></section>';
 }
 echo '</div>';
-if ($isTestEnvironment && getenv('OFFICE_TEST_WORKSPACE_V2_ENABLED') === 'enabled') { echo $workspaceSummary; }
 if ($recentProjectsUnavailable) {
   echo '<section class="panel"><h2>Mijn recente projecten</h2><p>Het overzicht is tijdelijk niet beschikbaar.</p></section>';
 } elseif ($myRecentProjects !== []) {
-  echo '<section class="panel"><h2>Mijn recente projecten</h2><ul>';
+  echo '<section class="panel"><h2>Mijn recente projecten</h2><ul class="office-home-projects">';
   foreach ($myRecentProjects as $project) {
     $id = filter_var($project['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     if (!is_int($id)) { continue; }
@@ -260,14 +290,16 @@ if ($recentWork !== []) {
   }
   echo '</ul></section>';
 }
-echo '<section class="panel"><h2>Snel naar</h2><div class="quicklinks">';
+echo '<section class="panel office-home-modules" aria-label="Onderdelen"><h2>Snel naar</h2><div class="office-home-module-grid">';
 $quickCount = 0;
 foreach ($navItems as [$groupName, $description, $links]) {
+  if ($links === []) continue;
+  echo '<article class="office-home-module"><h3>' . $e($groupName) . '</h3><p class="muted-text">' . $e($description) . '</p><nav class="quicklinks" aria-label="' . $e($groupName) . '">';
   foreach ($links as [$name, $url]) {
-    if ($quickCount >= 6) { break 2; }
     echo '<a href="' . $e($url) . '">' . $e($name) . ' →</a>';
     $quickCount++;
   }
+  echo '</nav></article>';
 }
 if ($quickCount === 0) { echo '<p>Er zijn nog geen onderdelen beschikbaar voor jouw account.</p>'; }
-echo '</div></section><p class="muted-text">Onderdelen worden alleen getoond wanneer de bestaande toegangscontroles ze beschikbaar stellen.</p></main></div></div></body></html>';
+echo '</div></section><p class="muted-text">Open een project voor de gekoppelde gebouwen, werkvoorbereiding, uitvoering en documenten.</p></main></div></div></body></html>';

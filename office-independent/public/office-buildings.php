@@ -6,7 +6,7 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; img-src https://service.pdok.nl data:; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; img-src https://service.pdok.nl data:; base-uri 'none'; frame-ancestors 'none'");
 if (!in_array(($_SERVER['REQUEST_METHOD'] ?? ''), ['GET', 'POST'], true)) {
   header('Allow: GET, POST');
   http_response_code(405);
@@ -84,7 +84,7 @@ try {
   $statement = $db->prepare(
     "SELECT b.id, b.building_name, b.street_address, b.postal_code, b.city,
             COUNT(DISTINCT pb.project_id) AS project_count,
-            0 AS active_zone_count
+            NULL AS active_zone_count
        FROM office_buildings b
        INNER JOIN office_project_buildings pb ON pb.building_id = b.id
        INNER JOIN office_project_memberships m ON m.project_id = pb.project_id
@@ -97,7 +97,7 @@ try {
   $statement->execute([$operator->operatorId]);
   $buildings = $statement->fetchAll(PDO::FETCH_ASSOC);
   if ($registerReady) {
-    $q=$db->prepare('SELECT b.id,b.building_name,b.street_address,b.postal_code,b.city,0 AS project_count,0 AS active_zone_count FROM office_buildings b JOIN office_building_register_grants g ON g.building_id=b.id JOIN office_operator_accounts a ON a.id=g.operator_id AND a.active=1 WHERE g.operator_id=? AND b.active=1 ORDER BY b.building_name,b.id LIMIT 200');
+    $q=$db->prepare('SELECT b.id,b.building_name,b.street_address,b.postal_code,b.city,0 AS project_count,NULL AS active_zone_count FROM office_buildings b JOIN office_building_register_grants g ON g.building_id=b.id JOIN office_operator_accounts a ON a.id=g.operator_id AND a.active=1 WHERE g.operator_id=? AND b.active=1 ORDER BY b.building_name,b.id LIMIT 200');
     $q->execute([$operator->operatorId]);
     $known=array_column($buildings,'id');
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) if (!in_array($row['id'],$known,false)) $buildings[]=$row;
@@ -397,7 +397,35 @@ $h = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUO
 header('Content-Type: text/html; charset=utf-8');
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gebouwen · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-buildings.css"></head><body class="office-buildings"><main><h1>' . ($detail ? $h($selectedBuilding['building_name']) : 'Gebouwen') . '</h1><p>' . ($detail ? '<a href="/office-test/gebouwen">← Terug naar gebouwen</a>' : 'Gebouwen waarvoor je toegangsrechten hebt.') . '</p>';
 if ($detail) {
-  $dossierSections = ['gebouwgegevens'=>'Gebouwgegevens'];
+  // The building is already authorized above. Every linked project still needs its own ACL.
+  $linkedProjects = null;
+  try {
+    require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingProjectCandidates.php';
+    require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
+    $projectAccess = new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
+    $candidates = (new \Brebo\Office\Buildings\OfficeBuildingProjectCandidates($db))->forBuilding(
+      (string)$buildingId,
+      static fn(string $id): bool => $selectedBuilding !== null && (string)$selectedBuilding['id'] === $id,
+      static fn(string $id): bool => $projectAccess->canRead($operator->operatorId, (int)$id),
+      100
+    );
+    $linkedProjects = [];
+    if ($candidates !== []) {
+      $projectIds = array_column($candidates, 'project_id');
+      $placeholders = implode(',', array_fill(0, count($projectIds), '?'));
+      $projectQuery = $db->prepare("SELECT DISTINCT p.id,p.code,p.title,p.status FROM office_projects p
+        INNER JOIN office_project_memberships m ON m.project_id=p.id
+        INNER JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
+        WHERE m.operator_id=? AND m.permission IN ('read','manage') AND p.id IN ($placeholders)
+        ORDER BY p.code,p.title,p.id");
+      $projectQuery->execute([$operator->operatorId, ...$projectIds]);
+      $linkedProjects = $projectQuery->fetchAll(PDO::FETCH_ASSOC);
+    }
+  } catch (Throwable $projectError) {
+    error_log('Office building linked projects unavailable: '.get_class($projectError));
+    $linkedProjects = null;
+  }
+  $dossierSections = ['gebouwgegevens'=>'Gebouwgegevens','projecten'=>'Projecten'];
   if ($dwellingEnabled) $dossierSections['woningen']='Woningen en ruimten';
   if ($elementsEnabled) $dossierSections['building-elements']='Bouwdelen';
   if (getenv('OFFICE_TEST_CL204_OPNAMES_READ_ENABLED') === 'enabled') $dossierSections['opnames']='Opnames';
@@ -406,7 +434,24 @@ if ($detail) {
   echo '<nav class="office-dossier-nav" aria-label="Gebouwendossier">';
   foreach ($dossierSections as $anchor=>$label) echo '<a href="#'.$h($anchor).'">'.$h($label).'</a>';
   echo '</nav>';
-  echo '<section id="gebouwgegevens"><h2>Gebouwgegevens</h2><dl><dt>Gebouw</dt><dd>' . $h($selectedBuilding['building_name']) . '</dd><dt>Adres</dt><dd>' . $h(trim(implode(' ', array_filter([$selectedBuilding['street_address'] ?? '', $selectedBuilding['postal_code'] ?? '', $selectedBuilding['city'] ?? ''])))) . '</dd><dt>Gekoppelde projecten</dt><dd>' . (int)$selectedBuilding['project_count'] . '</dd><dt>Actieve zones</dt><dd>' . (int)$selectedBuilding['active_zone_count'] . '</dd></dl></section>';
+  echo '<section id="gebouwgegevens"><h2>Gebouwgegevens</h2><dl><dt>Gebouw</dt><dd>' . $h($selectedBuilding['building_name']) . '</dd><dt>Adres</dt><dd>' . $h(trim(implode(' ', array_filter([$selectedBuilding['street_address'] ?? '', $selectedBuilding['postal_code'] ?? '', $selectedBuilding['city'] ?? ''])))) . '</dd><dt>Gekoppelde projecten</dt><dd><a href="#projecten">' . (int)$selectedBuilding['project_count'] . ' toegankelijk</a></dd><dt>Actieve zones</dt><dd>' . ($selectedBuilding['active_zone_count'] === null ? 'Niet beschikbaar' : (int)$selectedBuilding['active_zone_count']) . '</dd></dl></section>';
+  echo '<section id="projecten"><h2>Projecten bij dit gebouw</h2>';
+  if ($linkedProjects === null) {
+    echo '<p role="status">Gekoppelde projecten zijn tijdelijk niet beschikbaar.</p>';
+  } elseif ($linkedProjects === []) {
+    echo '<p>Er zijn geen gekoppelde projecten waarvoor je toegang hebt.</p>';
+  } else {
+    echo '<p>Open het project voor de opdracht, werkvoorbereiding, planning en uitvoering.</p><div class="office-building-projects"><table><thead><tr><th scope="col">Project</th><th scope="col">Status</th><th scope="col">Gebouw in project</th></tr></thead><tbody>';
+    require_once dirname(__DIR__).'/src/Project/OfficeProjectPageStructure.php';
+    foreach ($linkedProjects as $linkedProject) {
+      $projectUrl = '/office-test/projecten/detail?id='.(int)$linkedProject['id'];
+      $projectName = trim((string)$linkedProject['code'].' · '.(string)$linkedProject['title'], ' ·');
+      $projectStatus = (string)($linkedProject['status'] ?? '');
+      echo '<tr><td><a href="'.$h($projectUrl).'">'.$h($projectName !== '' ? $projectName : 'Project '.(int)$linkedProject['id']).'</a></td><td>'.$h(\Brebo\Office\Project\OfficeProjectPageStructure::statusLabel($projectStatus)).'</td><td><a href="'.$h($projectUrl.'&tab=gebouwen').'">Gebouwen openen</a></td></tr>';
+    }
+    echo '</tbody></table></div>';
+  }
+  echo '</section>';
    if ($editToken!=='') {
      require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingUpdateService.php';
      echo '<section class="office-building-edit"><details><summary>Gebouwgegevens wijzigen</summary><form method="post"><input type="hidden" name="building_action" value="update"><input type="hidden" name="csrf_token" value="'.$h($editToken).'"><input type="hidden" name="revision" value="'.$h(\Brebo\Office\Buildings\OfficeBuildingUpdateService::revision($selectedBuilding)).'">';
@@ -643,7 +688,7 @@ if ($buildings === []) {
       $building['street_address'] ?? '', $building['postal_code'] ?? '', $building['city'] ?? ''
     ], static fn($part) => is_string($part) && trim($part) !== '')));
     echo '<tr><td><a href="/office-test/gebouwen?id=' . (int)$building['id'] . '">' . $h($building['building_name']) . '</a></td><td>' . $h($address) .
-      '</td><td>' . $h($building['project_count']) . '</td><td>' . $h($building['active_zone_count']) . '</td></tr>';
+      '</td><td>' . $h($building['project_count']) . '</td><td>' . ($building['active_zone_count'] === null ? 'Niet beschikbaar' : $h($building['active_zone_count'])) . '</td></tr>';
   }
   echo '</tbody></table>';
 }

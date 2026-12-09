@@ -41,6 +41,10 @@ $cssAssets = [
   'office-finance-dashboard.css' => 'resources/office-finance-dashboard.css',
   'office-finance.css' => 'resources/office-finance.css',
   'office-buildings.css' => 'resources/office-buildings.css',
+  'office-home.css' => 'resources/office-home.css',
+  'office-forms.css' => 'resources/office-forms.css',
+  'office-project.css' => 'resources/office-project.css',
+  'office-documents.css' => 'resources/office-documents.css',
   'office-finance-center.css' => 'resources/office-finance-center.css',
   'office-sales.css' => 'resources/office-sales.css',
   'office-crm-shared-board.css' => 'public/office-crm-shared-board.css',
@@ -82,6 +86,8 @@ $routes = [
   '/office-test/uitloggen' => 'office-logout.php',
   '/office-test/mijn-account' => 'office-account.php',
   '/office-test/mijn-dashboard' => 'office-personal-dashboard.php',
+  '/office-test/documenten' => 'office-documents.php',
+  '/office-test/documenten/nieuw' => 'office-documents.php',
   '/office-test/instellingen/organisatie/relatietypen' => 'office-crm-relation-type-settings.php',
   '/office-test/crm/relaties' => 'office-crm-relations.php',
   '/office-test/crm/relaties/nieuw' => 'office-crm-relation-create.php',
@@ -142,6 +148,11 @@ if (in_array($path, ['/office-test/rapportagestudio', '/office-test/rapportagest
     http_response_code(404); exit;
   }
   if ($path === '/office-test/rapportagestudio') {
+    // The studio keeps its own context authorization; decorate HTML only.
+    if (($_GET['view'] ?? '') !== 'print') {
+      require_once $private . '/src/Intake/OfficeNavigation.php';
+      \Brebo\Office\Intake\OfficeNavigation::register();
+    }
     require $private . '/public/office-report-studio.php';
     exit;
   }
@@ -212,7 +223,7 @@ if (!is_string($path) || !isset($routes[$path])) {
   exit('Testpagina niet gevonden.');
 }
 // Decorate HTML pages with the shared Office navigation while preserving page-owned module tabs.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen', '/office-test/crm/aanvragen/stijl.css'], true)) {
+if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true) && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen', '/office-test/crm/aanvragen/stijl.css'], true)) {
   require_once $private . '/src/Intake/OfficeNavigation.php';
   \Brebo\Office\Intake\OfficeNavigation::register();
 }
