@@ -93,9 +93,9 @@ final class OfficeProjectPortfolioView
             . '.office-project-portfolio .office-portfolio-table-wrap tbody tr:hover{background:#30425a!important}'
             . '.office-project-portfolio .office-portfolio-list-header input{background:#23354b;color:#fff;border-color:#47617c}'
             . '.office-project-portfolio a{color:#a5ceff!important}'
-            . 'html[data-theme="light"] .office-project-portfolio,body[data-theme="light"] .office-project-portfolio{background:#fff!important;color:#182b40!important;border-color:#dbe1e8!important}'
-            . 'html[data-theme="light"] .office-project-portfolio h2,body[data-theme="light"] .office-project-portfolio h2{color:#182b40!important}'
-            . 'html[data-theme="light"] .office-project-portfolio .office-portfolio-attention,body[data-theme="light"] .office-project-portfolio .office-portfolio-attention{background:#f6f8fb!important;color:#182b40!important}'
+            . 'html[data-office-theme="day"] .office-project-portfolio,body[data-office-theme="day"] .office-project-portfolio{background:#fff!important;color:#182b40!important;border-color:#dbe1e8!important}'
+            . 'html[data-office-theme="day"] .office-project-portfolio h2,body[data-office-theme="day"] .office-project-portfolio h2{color:#182b40!important}'
+            . 'html[data-office-theme="day"] .office-project-portfolio .office-portfolio-attention,body[data-office-theme="day"] .office-project-portfolio .office-portfolio-attention{background:#f6f8fb!important;color:#182b40!important}'
             . '@media(max-width:700px){.office-portfolio-kpis{grid-template-columns:1fr 1fr}.office-portfolio-list-header input{width:100%}}';
     }
 }
