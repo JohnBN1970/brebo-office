@@ -39,11 +39,25 @@ final class RecipeWorkbenchPreview {
           throw new \InvalidArgumentException('Invalid recipe line values.');
         }
         $type = (string) ($line['line_type'] ?? 'material');
-        // Waste applies to material only. Monetary rounding is per line.
+        $basis = (string) ($line['price_basis'] ?? 'consumption_unit');
+        $packSize = $line['pack_size'] ?? 0;
+        if (!is_numeric($packSize) || !is_finite((float) $packSize) || (float) $packSize < 0
+          || !in_array($basis, ['consumption_unit', 'package'], TRUE)
+          || ($basis === 'package' && ($type !== 'material' || (float) $packSize <= 0))
+          || ($type !== 'material' && (float) $packSize > 0)
+          || !is_finite((float) $quantity) || !is_finite((float) $waste) || !is_finite((float) $unitCost)) {
+          throw new \\InvalidArgumentException('Invalid price basis or package size.');
+        }
+        // Material loss affects consumption. Packaging rounds purchase only.
         $required = (float) $quantity * ($type === 'material' ? (1 + (float) $waste / 100) : 1);
-        $cents = (int) round($required * (float) $unitCost * 100, 0, PHP_ROUND_HALF_UP);
+        $packs = (float) $packSize > 0 ? ceil($required / (float) $packSize) : 0;
+        $purchase = (float) $packSize > 0 ? $packs * (float) $packSize : $required;
+        // Price per package charges whole packs; per consumption unit
+        // charges actual required consumption, not unused stock.
+        $chargeQuantity = $basis === 'package' ? $packs : $required;
+        $cents = (int) round($chargeQuantity * (float) $unitCost * 100, 0, PHP_ROUND_HALF_UP);
         $directCents += $cents;
-        $lines[] = ['type' => $type, 'required_quantity' => $required, 'direct_cents' => $cents];
+        $lines[] = ['type' => $type, 'required_quantity' => $required, 'purchase_quantity' => $purchase, 'package_count' => $packs, 'price_basis' => $basis, 'direct_cents' => $cents];
       }
       $details[$id] = ['lines' => $lines, 'direct_cents' => $directCents];
       $recipes[] = ['id' => $id, 'direct_cents' => $directCents, 'overrides' => $instance['overrides'] ?? []];
