@@ -543,7 +543,7 @@ try {
   $schemaCheck = $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('office_housing_types', 'office_project_housing_types')");
   if ((int) $schemaCheck->fetchColumn() === 2) {
     $housingQuery = $db->prepare(
-      'SELECT b.id AS building_id, b.building_name, b.active AS building_active, ht.id AS housing_type_id, ht.code, ht.name, pht.dwelling_count
+      'SELECT b.id AS building_id, b.building_name, ht.id AS housing_type_id, ht.code, ht.name, pht.dwelling_count, b.active AS building_active
        FROM office_project_housing_types pht
        INNER JOIN office_housing_types ht ON ht.id = pht.housing_type_id AND ht.building_id = pht.building_id
        INNER JOIN office_project_buildings pb ON pb.project_id = pht.project_id AND pb.building_id = pht.building_id
