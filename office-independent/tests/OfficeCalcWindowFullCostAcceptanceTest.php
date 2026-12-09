@@ -34,5 +34,30 @@ foreach([
  $expect($result['tail_costs_included']===false&&$result['status']==='preview_only','Preview is not final sales price');
 }
 $expect($changed['before_tail_costs_cents']-$base['before_tail_costs_cents']===10600,'16 to 17 delta');
-try{$calculate(17,'24');}catch(DomainException $e){throw new RuntimeException('Labor hours need independent norm validation, not a fixed count check');}
+// Reject stale building quantities, unapproved catalog prices and mismatched units.
+$reject=static function(callable $run,string $label):void{
+ try{$run();}catch(DomainException){return;}
+ throw new RuntimeException('Expected rejection: '.$label);
+};
+$reject(static fn()=>OfficeCalcElementCostPreview::calculate(
+ $type,[['housing_type_id'=>1,'homes'=>17,'items_per_home'=>1]],$recipe,$prices,
+ [['role_code'=>'MONTEUR','hours'=>'25.5','purchase_hourly_rate'=>'45','surcharge_pct'=>'20','quantity_source'=>'approved_element_takeoff','element_quantity'=>'16']]
+),'stale 16-window labor quantity for 17-window takeoff');
+$unapproved=$prices;
+$unapproved['BAND']['approved']=false;
+$reject(static fn()=>OfficeCalcElementCostPreview::calculate(
+ $type,[['housing_type_id'=>1,'homes'=>16,'items_per_home'=>1]],$recipe,$unapproved,
+ [['role_code'=>'MONTEUR','hours'=>'24','purchase_hourly_rate'=>'45','surcharge_pct'=>'20','quantity_source'=>'approved_element_takeoff','element_quantity'=>'16']]
+),'unapproved supplier price');
+$untraceable=$prices;
+$untraceable['SCREW']['source_reference']='';
+$reject(static fn()=>OfficeCalcElementCostPreview::calculate(
+ $type,[['housing_type_id'=>1,'homes'=>16,'items_per_home'=>1]],$recipe,$untraceable,
+ [['role_code'=>'MONTEUR','hours'=>'24','purchase_hourly_rate'=>'45','surcharge_pct'=>'20','quantity_source'=>'approved_element_takeoff','element_quantity'=>'16']]
+),'missing price provenance');
+$reject(static fn()=>OfficeCalcElementCostPreview::calculate(
+ $type,[['housing_type_id'=>1,'homes'=>16,'items_per_home'=>1]],$recipe,$prices,
+ [['role_code'=>'MONTEUR','hours'=>'24','purchase_hourly_rate'=>'45','surcharge_pct'=>'20','quantity_source'=>'manual','element_quantity'=>'16']]
+),'unverified labor source');
+
 echo "OFFICE_CALC_WINDOW_FULL_COST=PASS\n";
