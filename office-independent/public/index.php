@@ -50,6 +50,8 @@ $cssAssets = [
   'office-finance-dashboard.css' => 'resources/office-finance-dashboard.css',
   'office-finance.css' => 'resources/office-finance.css',
   'office-buildings.css' => 'resources/office-buildings.css',
+  'office-maintenance.css' => 'resources/office-maintenance.css',
+  'office-maintenance.js' => 'resources/office-maintenance.js',
   'office-home.css' => 'resources/office-home.css',
   'office-forms.css' => 'resources/office-forms.css',
   'office-project.css' => 'resources/office-project.css',
@@ -141,6 +143,7 @@ $routes = [
   '/office-test/projecten' => 'office-projects.php',
   '/office-test/projecten/projectmanager' => 'office-projectmanager.php',
   '/office-test/gebouwen' => 'office-buildings.php',
+  '/office-test/onderhoud' => 'office-maintenance.php',
   '/office-test/kwaliteit' => 'office-governance.php',
   '/office-test/risicos' => 'office-governance.php',
   '/office-test/inkoop' => 'office-governance.php',
@@ -250,7 +253,8 @@ if (!is_string($path) || !isset($routes[$path])) {
   exit('Testpagina niet gevonden.');
 }
 // Decorate HTML pages with the shared Office navigation while preserving page-owned module tabs.
-if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true) && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen', '/office-test/crm/aanvragen/stijl.css'], true)) {
+if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true) && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen', '/office-test/crm/aanvragen/stijl.css'], true)
+    && !($path === '/office-test/onderhoud' && (isset($_GET['report']) || ($_GET['view'] ?? '') === 'report'))) {
   require_once $private . '/src/Intake/OfficeNavigation.php';
   \Brebo\Office\Intake\OfficeNavigation::register();
 }

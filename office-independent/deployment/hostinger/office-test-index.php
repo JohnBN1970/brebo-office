@@ -70,6 +70,19 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test'
   putenv('OFFICE_TEST_WORKSPACE_V2_ENABLED=disabled');
 }
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+$maintenanceAssets = [
+  '/office-test/assets/office-maintenance.css' => ['office-maintenance.css','text/css'],
+  '/office-test/assets/office-maintenance.js' => ['office-maintenance.js','application/javascript'],
+];
+if (is_string($path) && isset($maintenanceAssets[$path])) {
+  if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true)) {http_response_code(405);exit;}
+  [$asset,$type] = $maintenanceAssets[$path];
+  $file = $private.'/resources/'.$asset;
+  if (!is_file($file)) {http_response_code(404);exit;}
+  header('Content-Type: '.$type.'; charset=utf-8');
+  if ($_SERVER['REQUEST_METHOD'] === 'GET') readfile($file);
+  exit;
+}
 $calculationAssets = [
   '/office-test/assets/office-calculation.css' => ['resources/office-calculation.css','text/css'],
   '/office-test/assets/office-calc-workbench.js' => ['public/office-calc-workbench.js','application/javascript'],
@@ -86,6 +99,7 @@ if (isset($calculationAssets[$path]) && in_array($_SERVER['REQUEST_METHOD'] ?? '
 
 $routes = [
   '/office-test/materialen' => 'office-materials.php',
+  '/office-test/onderhoud' => 'office-maintenance.php',
   '/office-test/calculatie' => 'office-calc-crm-workbench.php',
   '/office-test/calculatie/samenwerken' => 'office-calc-crm-workbench.php',
   '/office-test/calculatie/start' => 'office-calc-crm-start.php',
@@ -205,7 +219,8 @@ if (!is_string($path) || !isset($routes[$path])) {
   exit('Testpagina niet gevonden.');
 }
 // Decorate HTML pages with the shared Office navigation while preserving page-owned module tabs.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen'], true)) {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen'], true)
+    && !($path === '/office-test/onderhoud' && (isset($_GET['report']) || ($_GET['view'] ?? '') === 'report'))) {
   require_once $private . '/src/Intake/OfficeNavigation.php';
   \Brebo\Office\Intake\OfficeNavigation::register();
 }

@@ -1,0 +1,219 @@
+<?php
+declare(strict_types=1);
+
+use Brebo\Office\Intake\OfficeMount;
+use Brebo\Office\Maintenance\OfficeMaintenanceAccess;
+use Brebo\Office\Maintenance\OfficeMaintenanceActions;
+use Brebo\Office\Maintenance\OfficeMaintenancePlan;
+use Brebo\Office\Maintenance\OfficeMaintenancePortfolio;
+use Brebo\Office\Maintenance\OfficeMaintenanceReport;
+use Brebo\Office\Maintenance\OfficeMaintenanceRepository;
+use Brebo\Office\Maintenance\OfficeMaintenanceSchema;
+use Brebo\Office\Maintenance\OfficeMaintenanceView;
+
+header('Cache-Control: no-store, private');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: same-origin');
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+$method = $_SERVER['REQUEST_METHOD'] ?? '';
+if (!in_array($method, ['GET','POST'], true)) { header('Allow: GET, POST'); http_response_code(405); exit; }
+if (getenv('OFFICE_BASE_PATH') !== '/office-test'
+    || getenv('OFFICE_NATIVE_PROJECTS_ENABLED') !== 'enabled'
+    || getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED') !== 'enabled') {
+    http_response_code(404); exit('Onderhoudsregistratie niet beschikbaar.');
+}
+$allowedHost = getenv('OFFICE_PUBLIC_HOST');
+if (!is_string($allowedHost) || $allowedHost === '' || !is_string($_SERVER['HTTP_HOST'] ?? null)
+    || !hash_equals($allowedHost, $_SERVER['HTTP_HOST']) || empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off') {
+    http_response_code(403); exit;
+}
+$jsonRequested = str_contains(strtolower((string)($_SERVER['HTTP_ACCEPT'] ?? '')), 'application/json');
+$respondError = static function (int $status, string $message) use ($jsonRequested): never {
+    http_response_code($status);
+    if ($jsonRequested) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error'=>$message], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    } else {
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Onderhoudsregistratie</title><link rel="stylesheet" href="/office-test/assets/office-maintenance.css"></head><body class="mjop-body"><main class="mjop-workbench"><h1>Meerjarenonderhoud</h1><p role="alert">'
+            .htmlspecialchars($message, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8').'</p><p><a href="/office-test/gebouwen">Terug naar gebouwen</a></p></main></body></html>';
+    }
+    exit;
+};
+try {
+    $src = dirname(__DIR__) . '/src/';
+    foreach (['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider'] as $name) require_once $src . 'Intake/' . $name . '.php';
+    foreach (['OfficeMaintenanceSchema','OfficeMaintenanceAccess','OfficeMaintenanceRepository','OfficeMaintenanceActions'] as $name) require_once $src . 'Maintenance/' . $name . '.php';
+    $db = new PDO((string)getenv('OFFICE_INTAKE_PDO_DSN'), getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES=>false]);
+    $provider = new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db), $_COOKIE, time());
+    $operator = $provider->currentOperator();
+    if ($operator === null) { header('Location: ' . OfficeMount::route('inloggen'), true, 302); exit; }
+    $actor = (int)$operator->operatorId;
+    $access = new OfficeMaintenanceAccess($db);
+    if (!isset($_GET['building_id'])) {
+        if ($method !== 'GET') $respondError(400, 'Kies eerst een gebouw.');
+        if (!OfficeMaintenanceSchema::ready($db)) $respondError(503, 'De onderhoudsregistratie wordt ingericht en is nog niet geactiveerd.');
+        require_once $src . 'Maintenance/OfficeMaintenancePortfolio.php';
+        $context = OfficeMaintenancePortfolio::context($access->buildings($actor), new OfficeMaintenanceRepository($db), $actor, $_GET);
+        if (($_GET['view'] ?? '') === 'report' && ($_GET['format'] ?? '') === 'pdf') {
+            require_once $src . 'Maintenance/OfficeMaintenanceReport.php';
+            $bytes = OfficeMaintenanceReport::portfolioPdf($context);
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="CompanyControl-onderhoud-portefeuille.pdf"');
+            header('Content-Length: ' . strlen($bytes));
+            echo $bytes;
+        } elseif ($jsonRequested) {
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode($context, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        } else {
+            header('Content-Type: text/html; charset=utf-8');
+            echo OfficeMaintenancePortfolio::html($context, ($_GET['view'] ?? '') === 'report');
+        }
+        exit;
+    }
+    $buildingId = filter_var($_GET['building_id'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+    if (!is_int($buildingId)) $respondError(400, 'Ongeldig gebouw.');
+    $building = $access->building($actor, $buildingId);
+    if ($building === null) $respondError(404, 'Gebouw niet gevonden of niet toegankelijk.');
+    if (!OfficeMaintenanceSchema::ready($db)) $respondError(503, 'De onderhoudsregistratie wordt ingericht en is nog niet geactiveerd.');
+    $repository = new OfficeMaintenanceRepository($db);
+    $canManage = $access->building($actor, $buildingId, true) !== null;
+    $secret = getenv('OFFICE_CL204_CSRF_SECRET');
+    $csrf = is_string($secret) && strlen($secret) >= 32 && strlen($operator->sessionId) === 64
+        ? hash_hmac('sha256', 'maintenance:' . $buildingId, $operator->sessionId . $secret) : '';
+    $tab = $_GET['tab'] ?? 'overview';
+    if (!is_string($tab) || !in_array($tab, ['overview','inspection','defects','measures','planning','scenarios','factors','allocation','capitalisation','reports'], true)) $respondError(400, 'Onbekend onderdeel.');
+    $scenarioId = $method === 'POST' ? ($_POST['scenario_id'] ?? $_GET['scenario_id'] ?? 'basis') : ($_GET['scenario_id'] ?? 'basis');
+    if (!is_string($scenarioId) || !preg_match('/^[a-zA-Z0-9_-]{1,64}$/D', $scenarioId)) $respondError(400, 'Ongeldig scenario.');
+    $scope = OfficeMaintenanceActions::scope($method === 'POST' ? ($_POST['scope'] ?? $_GET['scope'] ?? null) : ($_GET['scope'] ?? null));
+    $error = '';
+    $notice = ($_GET['saved'] ?? '') === '1' ? 'Wijzigingen opgeslagen.' : '';
+    if ($method === 'POST') {
+        if (!$canManage || $csrf === '' || !is_string($_POST['csrf_token'] ?? null) || !hash_equals($csrf, $_POST['csrf_token'])) $respondError(403, 'Opslaan niet toegestaan. Herlaad het formulier en controleer de toegangsrechten.');
+        if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 2100000) $respondError(413, 'Het formulier is te groot.');
+        $revision = filter_var($_POST['revision'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0]]);
+        if (!is_int($revision)) $respondError(422, 'Ongeldige dossierrevisie.');
+        $action = $_POST['action'] ?? '';
+        if (!is_string($action)) $respondError(422, 'Ongeldige bewerking.');
+        try {
+            if (str_starts_with($action, 'save_') && ($_POST['form_complete'] ?? '') !== '1') {
+                throw new InvalidArgumentException('Het formulier is onvolledig ontvangen. Er is niets opgeslagen. Neem contact op met de beheerder als dit na herladen terugkomt.');
+            }
+            if ($action === 'issue_report') {
+                $report = $repository->issue($actor, $buildingId, $revision, $scenarioId, $scope);
+                if ($jsonRequested) {
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode(['report_id'=>$report,'revision'=>$revision], JSON_THROW_ON_ERROR); exit;
+                }
+                header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>'reports','report'=>$report,'format'=>'html']), true, 303); exit;
+            }
+            if ($action === 'restore_revision') {
+                $restore = filter_var($_POST['source_revision'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+                if (!is_int($restore)) throw new InvalidArgumentException('Kies een historische revisie.');
+                $revision = $repository->restore($actor, $buildingId, $restore, $revision);
+            } else {
+                $state = $repository->load($actor, $buildingId);
+                if ($state['revision'] !== $revision) throw new DomainException('Revisieconflict: het dossier is inmiddels gewijzigd. Herlaad voordat wijzigingen worden opgeslagen.');
+                if ($action === 'save_scenario') {
+                    $expected = filter_var($_POST['expected_override_count'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0]]);
+                    if ($expected !== count($state['dossier']['measures']) || !is_array($_POST['entity']['measure_overrides'] ?? [])
+                        || count($_POST['entity']['measure_overrides'] ?? []) !== $expected) {
+                        throw new InvalidArgumentException('De scenarioregels zijn onvolledig ontvangen. Herlaad het formulier.');
+                    }
+                }
+                $dossier = OfficeMaintenanceActions::apply($state['dossier'], $_POST);
+                $revision = $repository->save($actor, $buildingId, $dossier, $revision, $action);
+            }
+            if ($jsonRequested) {
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode(['saved'=>true,'revision'=>$revision], JSON_THROW_ON_ERROR); exit;
+            }
+            header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1']), true, 303); exit;
+        } catch (InvalidArgumentException|DomainException $e) {
+            $status = str_starts_with($e->getMessage(), 'Revisieconflict') ? 409 : 422;
+            if ($jsonRequested) $respondError($status, $e->getMessage());
+            http_response_code($status);
+            $error = $e->getMessage();
+        }
+    }
+    $state = $repository->load($actor, $buildingId);
+    if (isset($_GET['report']) || ($_GET['view'] ?? '') === 'report') {
+        if ($method !== 'GET') $respondError(405, 'Open het rapport opnieuw.');
+        require_once $src . 'Maintenance/OfficeMaintenanceReport.php';
+        if (isset($_GET['report']) && !is_string($_GET['report'])) $respondError(400, 'Ongeldig rapport.');
+        $snapshot = isset($_GET['report']) ? $repository->report($actor, $buildingId, $_GET['report']) : $repository->preview($actor, $buildingId, $scenarioId, $scope);
+        $format = $_GET['format'] ?? 'html';
+        if ($format === 'pdf') {
+            $bytes = OfficeMaintenanceReport::pdf($snapshot);
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="' . ($snapshot['report_id'] ?: 'MJOP-concept-gebouw-' . $buildingId) . '.pdf"');
+            header('Content-Length: ' . strlen($bytes));
+            echo $bytes;
+        } elseif ($format === 'csv') {
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="MJOP-planning-' . $buildingId . '.csv"');
+            $stream = fopen('php://output', 'wb');
+            fwrite($stream, "\xEF\xBB\xBF");
+            fputcsv($stream, ['Jaar','Maatregel','Bouwdeel','Raming prijspeil EUR','Geïndexeerde raming EUR','Scenario','Revisie','Afronding EUR','Basis vóór factoren EUR','Gecombineerde factor','Toegepaste factoren','Ramingsbron','Prijspeiljaar','Btw inbegrepen','Na factoren excl. btw EUR'], ';', '"', '');
+            $rounding=(int)($snapshot['dossier']['settings']['estimate_rounding_euros']??100);
+            $estimate=static fn(int $amount):string=>number_format(round($amount/(100*$rounding),0,PHP_ROUND_HALF_UP)*$rounding,0,',','');
+            $measures=array_column($snapshot['dossier']['measures'],null,'id');
+            foreach ($snapshot['plan']['occurrences'] as $row) {
+                $safe = static fn(mixed $v): string => preg_match('/^[\s]*[=+@\-]/u', (string)$v) ? "'" . (string)$v : (string)$v;
+                fputcsv($stream, array_map($safe, [$row['year'],$row['description'],$row['element_id'],$estimate($row['base_cents']),$estimate($row['total_cents']),$snapshot['plan']['scenario']['name'],$snapshot['revision'],$rounding,isset($row['base_before_factors_cents'])?$estimate($row['base_before_factors_cents']):'Niet vastgelegd',number_format((float)($row['combined_cost_factor']??($row['cost_factor_bps']??10000)/10000),4,',',''),implode(' · ',array_column($row['applied_cost_factors']??[],'name')),$measures[$row['measure_id']]['source']??'',$snapshot['dossier']['settings']['price_year'],($snapshot['dossier']['settings']['include_vat']?'Ja':'Nee'),$estimate($row['base_ex_vat_cents'])]), ';', '"', '');
+            }
+            fclose($stream);
+        } elseif ($format === 'html') {
+            header('Content-Type: text/html; charset=utf-8');
+            echo OfficeMaintenanceReport::html($snapshot);
+        } else $respondError(400, 'Onbekend rapportformaat.');
+        exit;
+    }
+    $context = [
+        'building'=>$building,'dossier'=>$state['dossier'],'revision'=>$state['revision'],
+        'can_manage'=>$canManage && $csrf !== '', 'csrf'=>$csrf, 'tab'=>$tab, 'scenario_id'=>$scenarioId, 'scope'=>$scope,
+        'plan'=>OfficeMaintenancePlan::build($state['dossier'], $scenarioId, $scope),
+        'comparison'=>OfficeMaintenancePlan::compare($state['dossier'], $scope),
+        'source_elements'=>[], 'zones'=>[], 'photos'=>[], 'reports'=>$repository->reports($actor,$buildingId),
+        'history'=>$repository->history($actor,$buildingId), 'error'=>$error, 'notice'=>$notice,
+        'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
+        'submitted'=>$method === 'POST' && $error !== '' ? $_POST : [],
+    ];
+    foreach (['source_elements'=>['office_building_elements','id,element_code,description,classification_code,quantity,unit'], 'zones'=>['office_building_zones','id,zone_name']] as $key=>[$table,$columns]) {
+        try {
+            $q = $db->prepare('SELECT ' . $columns . ' FROM ' . $table . ' WHERE building_id=? ORDER BY id');
+            $q->execute([$buildingId]);
+            $context[$key] = $q->fetchAll(PDO::FETCH_ASSOC);
+        } catch (PDOException $e) {
+            if (!in_array((string)$e->getCode(), ['42S02','HY000'], true)) throw $e;
+        }
+    }
+    try {
+        $q = $db->prepare("SELECT DISTINCT d.id,d.title,d.original_filename AS filename FROM office_documents d
+            JOIN office_document_contexts c ON c.document_id=d.id
+            WHERE c.context_type='building' AND c.context_id=? AND d.lifecycle_status='active'
+            AND d.mime_type IN ('image/jpeg','image/png')
+            AND NOT EXISTS (SELECT 1 FROM office_document_contexts other WHERE other.document_id=d.id
+                AND NOT (other.context_type='building' AND other.context_id=?)) ORDER BY d.id DESC LIMIT 500");
+        $q->execute([(string)$buildingId,(string)$buildingId]);
+        $context['photos'] = $q->fetchAll(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) {
+        if (!in_array((string)$e->getCode(), ['42S02','42S22','HY000'], true)) throw $e;
+    }
+    if ($jsonRequested || ($_GET['view'] ?? '') === 'data') {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode($context, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    } else {
+        require_once $src . 'Maintenance/OfficeMaintenanceView.php';
+        header('Content-Type: text/html; charset=utf-8');
+        echo OfficeMaintenanceView::render($context);
+    }
+} catch (InvalidArgumentException $e) {
+    $respondError(422, $e->getMessage());
+} catch (DomainException $e) {
+    $respondError(404, $e->getMessage());
+} catch (Throwable $e) {
+    error_log('Office maintenance: ' . get_class($e) . ' ' . $e->getCode());
+    $respondError(503, 'Onderhoudsregistratie is tijdelijk niet beschikbaar. Gegevens zijn niet overschreven.');
+}

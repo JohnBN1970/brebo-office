@@ -32,12 +32,13 @@ Een status geldt voor de genoemde deelfunctie of batch. `In bouw` betekent dat i
 | Engineering | In bouw; afzonderlijke drafts | [#2287](https://github.com/JohnBN1970/brebo-office/pull/2287) en [#2278](https://github.com/JohnBN1970/brebo-office/pull/2278) staan als draft open | Bron-/schema-/backupcontracten en Office-test-acceptatie nog niet opnieuw vastgesteld |
 | Projectmanager | Actuele eindvrijgave nog niet vastgesteld | [#2270](https://github.com/JohnBN1970/brebo-office/pull/2270) staat open; een open PR bewijst niet dat alle onderdelen elders ontbreken | Bestaande integratie reconciliëren; mobiele foto's/import, PDF en rapportagetaak controleren |
 | Rapportagestudio en AI-/kennismodel | Actuele eindvrijgave nog niet vastgesteld | De bestaande centrale bronpoort bewaakt 42 Rapportagestudio-testbestanden; dit is CI-bewijs | Huidige moduleketens, autorisatie en liveacceptatie afzonderlijk vaststellen |
-| MJOP / meerjarenonderhoudregistratie | Actuele repo-/livevrijgave nog niet vastgesteld | Geen volledige MJOP-vrijgave bewezen in deze recente PR-inventarisatie | Bronbatch, jaarlijnen, scenario's, rapportages en praktijkacceptatie koppelen zodra concreet bewijs beschikbaar is |
+| MJOP / meerjarenonderhoudregistratie | In controle: nieuwe bronbatch in GitHub-integratie | Onderhoudswerkbank met NEN-registratie, jaarlijnen, inspecties, scenario's, factoren, foto's en PDF-rapportage in functionele bronbatch; nog geen live acceptatie | PR-bronpoort, bestaande bevoegde schema-activering en ingelogde Office-test-praktijktest volgen. Gelicentieerde NEN-scoretabellen en AI-herkenning ontbreken nog. |
 
 ### Laatste aantoonbare voortgang
 
 | Datum / tijd (Europe/Amsterdam) | Wijziging | Bewijs |
 | --- | --- | --- |
+| 10 december 2026 (bronintegratie) | MJOP-bronbatch toegevoegd vanuit het aangeleverde pakket; bestaande Office-routes worden met behoud van nieuwere wijzigingen geïntegreerd. Geen schema- of productiewijzigingen. | Branch `feature/companycontrol-mjop-integration-20261210`; CI en ingelogde acceptatie volgen |
 | 9 december 2026, 22:49 CET | Saneringsrelease #2323 daadwerkelijk uitgerold | [Run 48413111960](https://github.com/JohnBN1970/brebo-office/actions/runs/48413111960) |
 | 9 december 2026, 23:01 CET | Werkplekbatch #2324 uitgerold | [Run 48415265585](https://github.com/JohnBN1970/brebo-office/actions/runs/48415265585) |
 | 9 december 2026, 23:15 CET | Inzet-herstel #2326 uitgerold; aansluitende ingelogde projecturenproef geslaagd | [Run 48417805345](https://github.com/JohnBN1970/brebo-office/actions/runs/48417805345) en [acceptatiedossier](https://github.com/JohnBN1970/brebo-office/pull/2326) |

@@ -1,0 +1,2 @@
+# Keep the photographic test fixture binary in diffs and patches.
+office-maintenance-photo.jpg -text -diff -merge
