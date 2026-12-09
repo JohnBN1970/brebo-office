@@ -48,3 +48,9 @@ html[data-office-theme=night] .office-ui .fd-panel svg text{fill:var(--office-mu
 html[data-office-theme=night] .office-ui main :is(input[type=search],.office-portfolio-list-header input){background:var(--office-ground)!important;color:var(--office-ink)!important;border-color:var(--office-line)!important}
 html[data-office-theme=night] .office-ui main input[type=search]::placeholder{color:var(--office-muted);opacity:1}
 html[data-office-theme=night] .office-ui main :is(.office-tabs,.office-view-switch,.office-dossier-nav,.project-v3-tabs) :is(a,button)[aria-current]:not([aria-current=false]),html[data-office-theme=night] .office-ui main :is(.office-tabs,.office-view-switch,.office-dossier-nav,.project-v3-tabs) [aria-selected=true]{background:#23466f!important;color:#fff!important;border-color:#80b6ff!important}
+
+/* Shared form control contrast, including legacy dossier forms. */
+html[data-office-theme=night] body.office-ui main :is(input:not([type]),input[type=text],input[type=search],input[type=email],input[type=tel],input[type=url],input[type=number],input[type=date],input[type=datetime-local],input[type=time],input[type=password],select,textarea){background-color:var(--office-ground)!important;color:var(--office-ink)!important;border-color:var(--office-line)!important}
+html[data-office-theme=night] body.office-ui main :is(input,textarea)::placeholder{color:var(--office-muted);opacity:1}
+html[data-office-theme=night] body.office-ui main fieldset{border-color:var(--office-line);color:var(--office-ink)}
+html[data-office-theme=night] body.office-ui main :is(input,select,textarea):focus-visible{outline:2px solid var(--office-blue);outline-offset:2px}
