@@ -9,10 +9,10 @@ final class OfficeReportPhotoHtml
         array $photo,
         array $markers=[],
         string $caption='',
-        string $description='', string $size='large'
+        string $description='', string $size='large', array $crop=[]
     ): string {
         $rendered=OfficeReportPhotoInstrument::render(
-            $photo,$markers
+            $photo,$markers,$crop
         );
 
         $escape=static fn(string $value):string =>
