@@ -15,7 +15,8 @@ No browser or Python package installation is performed here.
 from __future__ import annotations
 
 import base64
-from html import escape
+import hashlib
+from html import escape, unescape
 from html.parser import HTMLParser
 import json
 import os
@@ -29,13 +30,18 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = (
     "projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero",
     "marketing", "marketing-empty", "marketing-unavailable",
+    "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
     for name in (
         "office-dashboard.css", "office-finance-dashboard.css", "office-navigation.css",
-        "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css",
+        "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css", "office-marketing-editor.js",
     )
+}
+VERSIONED_ASSETS = {
+    "/office-test/assets/office-marketing.css",
+    "/office-test/assets/office-marketing-editor.js",
 }
 IMAGE_ASSETS = {
     "/office-test/assets/companycontrol-logo.png": (ROOT / "office-independent/resources/companycontrol-logo.png", "image/png"),
@@ -65,20 +71,33 @@ class ResultParser(HTMLParser):
 
 
 def inline_assets(source: str) -> str:
+    def asset(reference: str, suffix: str) -> Path:
+        name, separator, query = unescape(reference).partition("?")
+        if name not in ASSETS or not name.endswith(suffix):
+            raise AssertionError(f"Unknown fixture asset: {reference}")
+        path = ASSETS[name]
+        if name in VERSIONED_ASSETS:
+            expected = "v=" + hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+            if not separator or query != expected:
+                raise AssertionError(f"Missing or outdated fixture asset version: {reference}")
+        elif separator:
+            raise AssertionError(f"Unexpected fixture asset query: {reference}")
+        return path
+
     def stylesheet(match: re.Match[str]) -> str:
         tag = match.group(0)
         href = re.search(r'\bhref=["\']([^"\']+)["\']', tag)
-        if href is None or href[1] not in ASSETS or not href[1].endswith(".css"):
+        if href is None:
             raise AssertionError(f"Unknown fixture stylesheet: {tag}")
-        path = ASSETS[href[1]]
+        path = asset(href[1], ".css")
         return f'<style data-fixture-asset="{escape(path.name)}">{path.read_text()}</style>'
 
     def script(match: re.Match[str]) -> str:
         tag = match.group(0)
         src = re.search(r'\bsrc=["\']([^"\']+)["\']', tag)
-        if src is None or src[1] not in ASSETS or not src[1].endswith(".js"):
+        if src is None:
             raise AssertionError(f"Unknown fixture script: {tag}")
-        path = ASSETS[src[1]]
+        path = asset(src[1], ".js")
         return f'<script data-fixture-asset="{escape(path.name)}">{path.read_text()}</script>'
 
     def image(match: re.Match[str]) -> str:
@@ -115,8 +134,10 @@ window.addEventListener('load', () => setTimeout(() => {
   const visible = node => !!node && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden';
   const name = node => node.id || node.getAttribute('name') || node.className || node.tagName;
   const isMarketing = config.fixture.startsWith('marketing');
+  const isMarketingResults = ['marketing','marketing-empty','marketing-unavailable'].includes(config.fixture);
   const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : 'main.office-dashboard-page');
   check(!!main && visible(main), 'Main workspace missing or hidden');
+  if (isMarketing) check(document.querySelectorAll('main.office-marketing-page').length === 1, 'Marketing main duplicated');
   check(document.body.classList.contains('office-ui'), 'Shared workspace body theme missing');
   check(document.querySelectorAll('.office-shell .office-sidebar').length === 1, 'Shared workspace shell missing or duplicated');
   check(document.querySelectorAll('.office-sidebar nav[aria-label="Hoofdnavigatie"]').length === 1, 'Shared main navigation missing or duplicated');
@@ -153,7 +174,7 @@ window.addEventListener('load', () => setTimeout(() => {
   check(document.querySelector('[data-office-mode="' + config.theme + '"]')?.getAttribute('aria-pressed') === 'true', 'Theme controls disagree with active theme');
   const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
   check(documentWidth <= innerWidth + 2, 'Document overflows by ' + (documentWidth - innerWidth) + 'px');
-  const cards = [...document.querySelectorAll('.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi')].filter(visible);
+  const cards = [...document.querySelectorAll(isMarketing && !isMarketingResults ? '.mk-panel,.mk-kpi' : '.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi')].filter(visible);
   check(cards.length > 0, 'No visible dashboard cards');
   for (const card of cards) {
     check(card.scrollWidth <= card.clientWidth + 2, 'Card content overflows: ' + card.textContent.trim().slice(0, 100));
@@ -167,7 +188,13 @@ window.addEventListener('load', () => setTimeout(() => {
   for (const control of controls) {
     const labels = [...(control.labels || [])].filter(visible);
     check(labels.some(label => label.textContent.trim().length > 0), 'Visible control has no visible label: ' + name(control));
-    check(control.scrollWidth <= control.clientWidth + 2 || control.matches('select,input[type=checkbox],input[type=radio]'), 'Control content is clipped: ' + name(control));
+    const bounds = control.getBoundingClientRect();
+    check(bounds.left >= -1 && bounds.right <= innerWidth + 1, 'Control extends outside viewport: ' + name(control));
+    // A native single-line input scrolls long values internally. Its own box and
+    // line height must still fit; wrapped textarea content must not overflow.
+    const singleLine = control.matches('input:not([type=checkbox]):not([type=radio])');
+    check(control.scrollWidth <= control.clientWidth + 2 || singleLine || control.matches('select,input[type=checkbox],input[type=radio]'), 'Control content is clipped horizontally: ' + name(control));
+    if (singleLine) check(control.scrollHeight <= control.clientHeight + 2, 'Control content is clipped vertically: ' + name(control));
   }
   if (config.fixture.startsWith('builder')) {
     check(controls.some(control => control.name === 'name'), 'Dashboard name field missing');
@@ -185,6 +212,10 @@ window.addEventListener('load', () => setTimeout(() => {
     check(main?.textContent.includes('€ 1.234.567,89'), 'Native long currency amount lost');
   }
   if (isMarketing) {
+    check(document.querySelectorAll('nav[aria-label="Marketingonderdelen"]').length === 1, 'Marketing subnavigation missing or duplicated');
+    check(document.querySelectorAll('nav[aria-label="Marketingonderdelen"] a[aria-current=page]').length === 1, 'Marketing active section is ambiguous');
+  }
+  if (isMarketingResults) {
     check(document.querySelectorAll('.mk-kpi').length === 4, 'Marketing summary cards missing');
     for (const field of ['jaar', 'bron', 'campagne']) {
       check(controls.some(control => control.name === field), 'Marketing filter missing: ' + field);
@@ -207,6 +238,38 @@ window.addEventListener('load', () => setTimeout(() => {
       check(!document.querySelector('.mk-lead-row'), 'Unavailable Marketing source retained stale leads');
     }
   }
+  if (config.fixture === 'marketing-editor') {
+    const form = document.querySelector('[data-marketing-editor]');
+    check(!!form && form.method === 'post', 'Editorial form missing or not POST');
+    check(!!form?.querySelector('input[name=csrf][value]'), 'Editorial CSRF token missing');
+    const type = form?.elements.namedItem('content_type');
+    check(!!type && type.options.length === 4, 'Website/Ads/social types missing');
+    if (type) {
+      const original = type.value;
+      for (const channel of ['website','website_project','google_ads','social']) {
+        type.value = channel;
+        type.dispatchEvent(new Event('change', {bubbles:true}));
+        for (const section of form.querySelectorAll('[data-content-section]')) {
+          check(visible(section) === section.dataset.contentSection.split(' ').includes(channel), 'Incorrect channel fields for ' + channel);
+        }
+      }
+      type.value = original;
+      type.dispatchEvent(new Event('change', {bubbles:true}));
+    }
+    check(!!form?.querySelector('button[value=export]'), 'Concept download missing');
+    check(!!document.querySelector('.mk-content-preview'), 'Editorial preview missing');
+    check(!document.querySelector('.mk-content-preview img,.mk-content-preview script'), 'Private preview loads external content');
+  }
+  if (config.fixture === 'marketing-12build') {
+    check(!!document.querySelector('[data-integration-state=unverified]'), '12Build connection incorrectly claimed verified');
+    check(document.querySelectorAll('.mk-kpi').length === 4, '12Build stored intake summary missing');
+  }
+  if (config.fixture === 'marketing-monitoring') {
+    check(!!document.querySelector('button[name=action][value=check]'), 'Explicit website-check action missing');
+    check(main?.textContent.includes('Fictieve websitecontrole'), 'Stored fictitious website observation missing');
+    check(document.querySelector('[data-metric=website-http] .mk-kpi-value')?.textContent === '200', 'Observed HTTP status changed');
+    check(main?.textContent.includes('09-12-2026 15:00:00 CET'), 'Website observation lost its actual checked-at time');
+  }
   check(!/\b(?:undefined|NaN|Fatal error|Uncaught|Warning:)\b/.test(main?.innerText || ''), 'Undefined or runtime diagnostic text displayed');
   check(window.__workspaceRuntimeErrors.length === 0, 'JavaScript errors: ' + window.__workspaceRuntimeErrors.join('; '));
 
@@ -222,7 +285,7 @@ window.addEventListener('load', () => setTimeout(() => {
     }
     return 'rgb(255,255,255)';
   };
-  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p')].filter(visible);
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label')].filter(visible);
   for (const target of contrastTargets) {
     const style = getComputedStyle(target);
     const a = luminance(style.color), b = luminance(background(target));
@@ -296,7 +359,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="companycontrol-browser-") as temporary:
         work = Path(temporary)
         fixtures = work / "http-fixtures"
-        for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php"):
+        for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php", "OfficeMarketingEditorialHttpTest.php"):
             result = subprocess.run(
                 [php, str(ROOT / "office-independent/tests" / route_test), "--fixtures", str(fixtures)],
                 cwd=ROOT, capture_output=True, text=True, timeout=60,

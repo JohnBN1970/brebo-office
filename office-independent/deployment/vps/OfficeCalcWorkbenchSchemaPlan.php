@@ -12,7 +12,7 @@ final class OfficeCalcWorkbenchSchemaPlan
             'deployment/hostinger/sql/office-calc-version-headings.sql'=>'0884b2666941ae766bc396acebea5ec16940f1a030d73bf931b0f1da21bf8592',
             'deployment/vps/sql/office-calc-structure-20261209.sql'=>'50a74170f4afac9c47d31957ad2cc1be61db622ff2ce1259a3336c514477354e']],
         'ai_proposals'=>['id'=>'calc-ai-proposals-20261210-v1','files'=>[
-            'sql/20261210_calc_ai_proposals.sql'=>'f843b78e2c3b28eccb2cda492aab878aeeac8252acc6b60fdea0101fe0171f6d']],
+            'schema/20261210_calc_ai_proposals.sql'=>'f843b78e2c3b28eccb2cda492aab878aeeac8252acc6b60fdea0101fe0171f6d']],
     ];
     private const TABLES = ['calculation_versions','calculation_lines','office_operator_accounts','office_development_migrations',
         'office_calc_recipe_commercial_overrides','office_calc_version_headings','office_calc_heading_line_links',

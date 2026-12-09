@@ -5,7 +5,7 @@ $expect=static function(bool $ok,string $why):void{if(!$ok)throw new RuntimeExce
 $reject=static function(callable $fn,string $why)use($expect):void{$failed=false;try{$fn();}catch(RuntimeException){$failed=true;}$expect($failed,$why);};
 $root=dirname(__DIR__);$source=OfficeCalcWorkbenchSchemaPlan::source($root,'ai_proposals');
 $expect($source['id']==='calc-ai-proposals-20261210-v1'&&count($source['statements'])===2,'Only the reviewed two-table proposal store is registered');
-$expect($source['checksum']===hash_file('sha256',$root.'/sql/20261210_calc_ai_proposals.sql'),'Existing source bytes are the migration evidence');
+$expect($source['checksum']===hash_file('sha256',$root.'/schema/20261210_calc_ai_proposals.sql'),'Existing source bytes are the migration evidence');
 foreach($source['statements'] as $statement)$expect(str_starts_with($statement,'CREATE TABLE IF NOT EXISTS office_calc_ai_proposal')&&!str_contains($statement,'ALTER TABLE'),'Experimental proposal/event history receives no guessed schema conversion');
 $flags=OfficeCalcWorkbenchSchemaPlan::flags("env[OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED] = disabled\n");
 $expect($flags['OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED']==='disabled','The existing disabled gate remains visible to preflight');
