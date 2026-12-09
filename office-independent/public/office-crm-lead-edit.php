@@ -95,7 +95,7 @@ if ($method==='POST') {
 header('Content-Type: text/html; charset=utf-8');
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Lead bewerken</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a}main{max-width:760px;margin:32px auto;padding:24px;background:white;border-radius:12px}label{display:block;margin:14px 0}input,textarea{display:block;width:100%;box-sizing:border-box;padding:10px}button{background:#175a91;color:white;border:0;border-radius:6px;padding:12px 20px}</style></head><body><main><p><a href="/office-test/crm/aanvragen/detail?id='.$id.'">Terug naar lead</a></p><h1>Lead bewerken</h1>';
 if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
-echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_lead_edit_csrf']).'"><input type="hidden" name="expected_updated_at" value="'.$h($lead['updated_at']).'">';
+echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_lead_edit_csrf']).'"><input type="hidden" name="expected_updated_at" value="'.$h($lead['updated_at']).'">';
 foreach ($fields as $key=>$max) {
  echo '<label>'.$labels[$key];
  if ($key==='description') echo '<textarea name="'.$key.'" rows="5" maxlength="'.$max.'">'.$h($lead[$key]).'</textarea>';

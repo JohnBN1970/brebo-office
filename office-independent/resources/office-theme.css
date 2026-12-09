@@ -48,3 +48,19 @@ html[data-office-theme=night] .office-ui .fd-panel svg text{fill:var(--office-mu
 html[data-office-theme=night] .office-ui main :is(input[type=search],.office-portfolio-list-header input){background:var(--office-ground)!important;color:var(--office-ink)!important;border-color:var(--office-line)!important}
 html[data-office-theme=night] .office-ui main input[type=search]::placeholder{color:var(--office-muted);opacity:1}
 html[data-office-theme=night] .office-ui main :is(.office-tabs,.office-view-switch,.office-dossier-nav,.project-v3-tabs) :is(a,button)[aria-current]:not([aria-current=false]),html[data-office-theme=night] .office-ui main :is(.office-tabs,.office-view-switch,.office-dossier-nav,.project-v3-tabs) [aria-selected=true]{background:#23466f!important;color:#fff!important;border-color:#80b6ff!important}
+
+/* Shared form control contrast, including legacy dossier forms. */
+html[data-office-theme=night] body.office-ui main :is(input:not([type]),input[type=text],input[type=search],input[type=email],input[type=tel],input[type=url],input[type=number],input[type=date],input[type=datetime-local],input[type=time],input[type=password],select,textarea){background-color:var(--office-ground)!important;color:var(--office-ink)!important;border-color:var(--office-line)!important}
+html[data-office-theme=night] body.office-ui main :is(input,textarea)::placeholder{color:var(--office-muted);opacity:1}
+html[data-office-theme=night] body.office-ui main fieldset{border-color:var(--office-line);color:var(--office-ink)}
+html[data-office-theme=night] body.office-ui main :is(input,select,textarea):focus-visible{outline:2px solid var(--office-blue);outline-offset:2px}
+
+/* Shared dossier surfaces and form layout; keep compact filter forms separate. */
+html[data-office-theme=night] body.office-ui main :is(.deal-head,.kpi,.project-v3-header,.project-v3-tabs,.project-v3-placeholder,.project-v3-kpis article){background:var(--office-surface)!important;color:var(--office-ink)!important;border-color:var(--office-line)!important}
+html[data-office-theme=night] body.office-ui main :is(.tabs,.crm-view-switch) a{background:var(--office-raised);color:var(--office-ink);border-color:var(--office-line)}
+html[data-office-theme=night] body.office-ui main :is(.tabs,.crm-view-switch) :is(a.active,a[aria-current=page]){background:#23466f;color:#fff;border-color:#80b6ff}
+.office-ui main form.office-dossier-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px 18px;align-items:start}
+.office-ui main form.office-dossier-form>label{display:flex;flex-direction:column;gap:6px;margin:0;min-width:0}
+.office-ui main form.office-dossier-form>label:has(input[type=checkbox]){flex-direction:row;align-items:center}
+.office-ui main form.office-dossier-form>:is(fieldset,p,h3){grid-column:1/-1;min-width:0}
+.office-ui main form.office-dossier-form>button{justify-self:start;align-self:end}

@@ -38,7 +38,7 @@ final class OfficeProjectKickstartFormView
             .'<input type="hidden" name="expected_revision" value="'.$revision.'">';
         $form = '<section aria-label="Startdossier bewerken"><h3>Startdossier invullen</h3>';
         if ($canEdit) {
-            $form .= '<form method="post" action="'.$e($trustedActionUrl).'">'.$hidden
+            $form .= '<form class="office-dossier-form" method="post" action="'.$e($trustedActionUrl).'">'.$hidden
                 .'<input type="hidden" name="kickstart_action" value="save_checklist"><fieldset><legend>Controlepunten</legend>';
             foreach (self::ITEMS as $key => $label) {
                 $checked = ($items[$key] ?? false) === true ? ' checked' : '';
@@ -46,7 +46,7 @@ final class OfficeProjectKickstartFormView
             }
             $form .= '</fieldset><label>Kritieke open punten <input type="number" name="critical_open_points" min="0" step="1" value="'.max(0,(int)($dossier['critical_open_points'] ?? 0)).'" required></label>'
                 .'<button type="submit">Dossier opslaan</button></form>';
-            $form .= '<h3>Kickstartvraag of besluit toevoegen</h3><form method="post" action="'.$e($trustedActionUrl).'">'.$hidden
+            $form .= '<h3>Kickstartvraag of besluit toevoegen</h3><form class="office-dossier-form" method="post" action="'.$e($trustedActionUrl).'">'.$hidden
                 .'<input type="hidden" name="kickstart_action" value="add_question">'
                 .'<label>Vraag <textarea name="question" required maxlength="2000"></textarea></label>'
                 .'<label>Antwoord <textarea name="answer" maxlength="10000"></textarea></label>'
@@ -57,18 +57,18 @@ final class OfficeProjectKickstartFormView
                 .'<button type="submit">Vastleggen</button></form>';
         }
         if ($canSubmit && in_array($status, ['draft','changes_requested'], true)) {
-            $form .= '<form method="post" action="'.$e($trustedActionUrl).'">'.$hidden
+            $form .= '<form class="office-dossier-form" method="post" action="'.$e($trustedActionUrl).'">'.$hidden
                 .'<input type="hidden" name="kickstart_action" value="submit_for_approval">'
                 .'<button type="submit">Ter goedkeuring aanbieden</button></form>';
         }
         if ($canApprove && in_array($status, ['awaiting_first_approval','awaiting_second_approval'], true)) {
-            $form .= '<form method="post" action="'.$e($trustedActionUrl).'">'.$hidden
+            $form .= '<form class="office-dossier-form" method="post" action="'.$e($trustedActionUrl).'">'.$hidden
                 .'<label>Toelichting <textarea name="note" maxlength="2000"></textarea></label>'
                 .'<button type="submit" name="kickstart_action" value="approve">Goedkeuren</button>'
                 .'<button type="submit" name="kickstart_action" value="reject">Afwijzen</button></form>';
         }
         if ($canEdit && $status === 'released') {
-            $form .= '<form method="post" action="'.$e($trustedActionUrl).'">'.$hidden
+            $form .= '<form class="office-dossier-form" method="post" action="'.$e($trustedActionUrl).'">'.$hidden
                 .'<input type="hidden" name="kickstart_action" value="start_execution">'
                 .'<button type="submit">Uitvoering starten</button></form>';
         }
