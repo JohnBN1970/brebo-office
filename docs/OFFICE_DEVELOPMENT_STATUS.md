@@ -95,6 +95,12 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 - Bewaar oude activatie-, schema- en herstelvoorzieningen waar runtime-afhankelijkheden niet zijn uitgesloten. De eventuele runtime-only inspectie- en Finance-bestanden vallen onder latere inventarisatie; dit is geen bewijs dat deze modules functioneel zijn hersteld.
 - Batch 8 pas ter review aanbieden na merge van #2318. Geen productie-, database-, website- of API-wijzigingen; CI en VPS-verificatie staan open.
 
+### Saneringsbatch 9 — voorbereid op batch 8
+
+- Verwijder vier historische handmatige shared-hostingworkflows: inspectie-503-diagnose, inspectie-aanmaakdiagnose, inspectie-runtime-deploy en Finance-batchrechten-deploy. De eerste twee gebruiken de oude Hostinger-configuratie. De twee deployworkflows vereisen bronnen die niet meer op develop aanwezig zijn (office-inspection-create.php, office-finance-batch-permissions.php, modules/finance-rights/routes.php); ook de drie bijbehorende Finance-batchrechtentests ontbreken.
+- Registreer deze ontbrekende bronnen en tests als functionele herstelpunten, niet als geaccepteerde functionaliteit. Bewaar runtime-only bestanden, back-up-, schema- en activatievoorzieningen totdat hun afhankelijkheden afzonderlijk zijn vastgesteld. Geen actieve broncode verwijderd en geen website-, API-, database- of productiewijzigingen.
+- Pas na merge van #2320 ter review aanbieden; bestaande centrale pipeline blijft leidend.
+
 ## Functionele batch gebouwendossier en Finance — 9 december 2026
 
 - Bron `41574970ddc67c479dc8f312984beadebfc4b77b` bevat de merges #2314 en #2316. Werkbranch `fix/office-building-finance-workspace`.
@@ -104,3 +110,5 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 - PR #2319: integreert saneringsbatches #2317 en #2318 (develop `0dcc4c10`). Finance-formulierstijlen gecentraliseerd; bestaande Bank-route behouden en de ontbrekende administratie-route in OfficeMount geregistreerd. Nieuwe bronpoort en acceptatie nog open.
 
 - Saneringsbatch #2320 eveneens geïntegreerd (`ebe49012`). Eerste CI-run 48407894478 geslaagd op de oorspronkelijke commit; geïntegreerde versie vereist een nieuwe bronpoort.
+
+- #2319: alle 23 PR-workflows geslaagd op `f65d4891`; mergeconflict in overdracht door parallel gemergede saneringsbatch #2321. Deze is inhoudelijk behouden en geïntegreerd. Verkoopfacturen en Finance-dashboard gebruiken externe CSS, grafiekwaarden blijven data-attributen/SVG-geometrie, klant- en leverancierslinks gebruiken bestaande rolfilters. Centrale VPS-installer controleert nu de drie nieuwe CSS-assets. Nieuwe bronpoort en ingelogde acceptatie vereist.

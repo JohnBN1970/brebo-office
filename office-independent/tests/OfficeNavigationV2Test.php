@@ -182,7 +182,9 @@ if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Sales</summar
 $relationNav=OfficeNavigation::mainV2('/office-test/crm/relaties');
 if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Relaties</summary>~sU',$relationNav)
   || !str_contains($relationNav,'Klanten')
-  || !str_contains($relationNav,'Leveranciers')) throw new RuntimeException('Relations must have dedicated group');
+  || !str_contains($relationNav,'Leveranciers')
+  || !str_contains($relationNav,'/office-test/crm/relaties?role=customer')
+  || !str_contains($relationNav,'/office-test/crm/relaties?role=supplier')) throw new RuntimeException('Relations must have dedicated group');
 $projectNav=OfficeNavigation::mainV2('/office-test/projecten');
 if (!str_contains($projectNav,'Inzet en planning')
   || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Projecten</summary>~sU',$projectNav)) throw new RuntimeException('Inzet must belong to Projecten');

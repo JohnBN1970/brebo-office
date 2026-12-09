@@ -101,7 +101,7 @@ final class OfficeNavigation {
         getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED')==='enabled' ? [['Calculaties','/office-test/calculatie']] : [],
         $quoteLinks)],
       ['Relaties','relaties',$crmAvailable && getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED')==='enabled' ? [
-        ['Klanten','/office-test/crm/relaties'],['Contactpersonen','/office-test/crm/relaties'],['Leveranciers','/office-test/crm/relaties']
+        ['Klanten','/office-test/crm/relaties?role=customer'],['Contactpersonen','/office-test/crm/relaties'],['Leveranciers','/office-test/crm/relaties?role=supplier']
       ] : []],
       ['Gebouwen','gebouwen',$projectsAvailable?array_merge([
         ['Gebouwenoverzicht','/office-test/gebouwen']
@@ -147,7 +147,8 @@ final class OfficeNavigation {
         $linkPath=parse_url($url,PHP_URL_PATH);$linkQuery=[];parse_str((string)parse_url($url,PHP_URL_QUERY),$linkQuery);
         $active=$path===$linkPath && array_diff_assoc($linkQuery,$_GET)===[]
           && (isset($linkQuery['view']) || !isset($_GET['view']))
-          && (isset($linkQuery['tab']) || !isset($_GET['tab']) || isset($linkQuery['view']));
+          && (isset($linkQuery['tab']) || !isset($_GET['tab']) || isset($linkQuery['view']))
+          && (isset($linkQuery['role']) || empty($_GET['role']));
         $html.='<a'.($active?' aria-current="page"':'').' href="'.self::h($url).'">'.self::h($name).'</a>';
       }
       $html.='</div></details>';
