@@ -85,6 +85,12 @@ html[data-office-theme=night] .office-ui .fd-panel svg text{fill:var(--office-mu
         $policy.='; '.$directive." 'self'";
       }
     }
+    // Retain the exact shared-script hash for existing inline consumers.
+    $hash="'sha256-".base64_encode(hash('sha256',self::script(),true))."'";
+    foreach (['script-src','script-src-elem'] as $directive) {
+      $pattern='/(?:^|;\s*)'.preg_quote($directive,'/').'\s+([^;]*)/';
+      $policy=preg_replace_callback($pattern,static fn($m)=>str_contains($m[1],$hash)?$m[0]:$m[0].' '.$hash,$policy);
+    }
     return $policy;
   }
 }
