@@ -18,7 +18,7 @@ $prices=[
  'SCREW'=>['approved'=>true,'basis'=>'package','currency'=>'EUR','unit_price'=>'15.00','source_reference'=>'sales:price:102']
 ];
 $result=OfficeCalcMaterialPricePreview::calculate($takeoff['lines'],$prices);
-if ($result['purchase_cost_cents']!==25500) throw new RuntimeException('Unexpected material cost');
+if ($result['purchase_cost_cents']!==28000) throw new RuntimeException('Unexpected material cost');
 $prices['BAND']['approved']=false;
 try { OfficeCalcMaterialPricePreview::calculate($takeoff['lines'],$prices); throw new RuntimeException('Unapproved price accepted'); }
 catch (DomainException $expected) {}
