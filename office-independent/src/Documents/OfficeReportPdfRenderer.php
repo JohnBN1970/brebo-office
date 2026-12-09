@@ -161,7 +161,7 @@ final class OfficeReportPdfRenderer
                             );
 
                             $width=min(
-                                500,
+                                match($data['size']??'large'){'small'=>250,'medium'=>375,default=>500},
                                 340*$rendered['width']/$rendered['height']
                             );
 
