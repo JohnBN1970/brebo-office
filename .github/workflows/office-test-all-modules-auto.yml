@@ -49,6 +49,18 @@ jobs:
           extensions: pdo_mysql, pdo_sqlite, mbstring, bcmath, curl, zip, simplexml, gd
           coverage: none
       - run: python -m pip install PyYAML==6.0.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: integration-api/package-lock.json
+      - name: Verify bounded Marketing AI proposals without provider calls
+        working-directory: integration-api
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run typecheck
+          npx vitest run --config vitest.marketing.config.ts
       - name: Verify Hostinger deployment shell syntax
         run: bash -n scripts/deployment/deploy_office_test.sh
       - name: Verify VPS deployment shell syntax
@@ -76,6 +88,16 @@ jobs:
           php office-independent/tests/OfficeMarketingWorkspaceViewTest.php
           php office-independent/tests/OfficeMarketingAuthenticatedHttpTest.php
           php office-independent/tests/OfficeMarketingCrmHttpTest.php
+          php office-independent/tests/OfficeMarketingContentDraftTest.php
+          php office-independent/tests/OfficeMarketingContentPromptTest.php
+          php office-independent/tests/OfficeMarketingContentPreviewTest.php
+          php office-independent/tests/OfficeMarketingContentStoreTest.php
+          php office-independent/tests/OfficeMarketingEditorialHttpTest.php
+          php office-independent/tests/OfficeMarketingTwelveBuildReadModelTest.php
+          php office-independent/tests/OfficeMarketingTwelveBuildViewTest.php
+          php office-independent/tests/OfficeTwelveBuildIntakeDraftTest.php
+          php office-independent/tests/OfficeMarketingWebsiteMonitorTest.php
+          php office-independent/tests/OfficeMarketingAiClientTest.php
           php office-independent/tests/OfficeIntakeReceiverEnvironmentTest.php
           php office-independent/tests/OfficeIntakeHttpRouteContractTest.php
       - name: Prepare disposable Marketing cohort database
@@ -85,16 +107,25 @@ jobs:
           $db = new PDO('mysql:host=127.0.0.1;port=3307;charset=utf8mb4', 'root', 'fixture-root-only', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
           $db->exec('CREATE DATABASE office_marketing_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
           $db->exec('CREATE DATABASE office_marketing_crm_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+          $db->exec('CREATE DATABASE office_marketing_content_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
           $db->exec("CREATE USER 'marketing_ci'@'%' IDENTIFIED BY 'marketing_ci'");
           $db->exec("GRANT ALL ON office_marketing_ci.* TO 'marketing_ci'@'%'");
           $db->exec("GRANT ALL ON office_marketing_crm_ci.* TO 'marketing_ci'@'%'");
+          $db->exec("GRANT ALL ON office_marketing_content_ci.* TO 'marketing_ci'@'%'");
           PHP
       - name: Reconcile Marketing cohorts against MySQL records
         env:
           OFFICE_MARKETING_TEST_DSN: mysql:host=127.0.0.1;port=3307;dbname=office_marketing_ci;charset=utf8mb4
           OFFICE_MARKETING_TEST_DB_USER: marketing_ci
           OFFICE_MARKETING_TEST_DB_PASSWORD: marketing_ci
-        run: php office-independent/tests/OfficeMarketingWorkspaceReadModelTest.php
+        run: |
+          set -euo pipefail
+          php office-independent/tests/OfficeMarketingWorkspaceReadModelTest.php
+          php office-independent/tests/OfficeMarketingTwelveBuildReadModelTest.php
+      - name: Verify Marketing content migration, revisions and independent review in MySQL
+        env:
+          OFFICE_MARKETING_CONTENT_TEST_DSN: mysql:host=127.0.0.1;port=3307;dbname=office_marketing_content_ci;charset=utf8mb4
+        run: php office-independent/tests/OfficeMarketingContentStoreTest.php
       - name: Verify Marketing to CRM saves and record guards in MySQL
         env:
           OFFICE_MARKETING_CRM_HTTP_DSN: mysql:host=127.0.0.1;port=3307;dbname=office_marketing_crm_ci;charset=utf8mb4

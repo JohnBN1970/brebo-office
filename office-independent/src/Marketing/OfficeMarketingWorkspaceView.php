@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Brebo\Office\Marketing;
 
+require_once __DIR__.'/OfficeMarketingLayout.php';
+
 /** Read-only presentation of an already authorized Marketing snapshot. */
 final class OfficeMarketingWorkspaceView
 {
@@ -78,12 +80,13 @@ final class OfficeMarketingWorkspaceView
 
         $html = '<main class="office-marketing-page"><header class="mk-heading"><div>'
             .'<p class="mk-eyebrow">CompanyControl · Marketing</p><h1>Marketing</h1>'
-            .'<p class="mk-intro">Van acquisitie naar opvolging. Bekijk welke bronnen en campagnes leads opleveren en volg hun voortgang in CRM.</p>'
+            .'<p class="mk-intro">Content, campagnes, websiteprojecten en acquisitie op één plek. Bekijk welke bronnen leads opleveren en volg de opvolging in CRM.</p>'
             .'</div><div class="mk-actions"><a href="'.self::h($url('crm/aanvragen', $leadQuery)).'">Bekijk leads en resultaten</a>';
         if (($options['can_create_lead'] ?? false) === true) {
             $html .= '<a class="mk-link-button" href="'.self::h($url('crm/aanvragen/nieuw', $newLeadQuery)).'">Nieuwe lead</a>';
         }
-        $html .= '</div></header>';
+        $html .= '</div></header>'.OfficeMarketingLayout::navigation('results', $url)
+            .OfficeMarketingLayout::ownership($url);
 
         $html .= '<form class="mk-filters" method="get" action="'.self::h($url('marketing')).'" aria-label="Marketingfilters">'
             .'<label for="mk-year">Jaar ontvangen<input id="mk-year" name="jaar" type="number" min="1900" max="9998" step="1" inputmode="numeric" required value="'.$year.'"></label>'

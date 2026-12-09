@@ -1,0 +1,53 @@
+<?php
+declare(strict_types=1);
+namespace Brebo\Office\Marketing;
+
+final class OfficeMarketingLayout
+{
+    public const SECTIONS = [
+        'results' => ['Resultaten', 'marketing'],
+        'content' => ['Content & SEO', 'marketing/content'],
+        'campaigns' => ['Campagnes & social', 'marketing/campagnes'],
+        'projects' => ['Websiteprojecten', 'marketing/websiteprojecten'],
+        'twelvebuild' => ['12Build', 'marketing/12build'],
+        'monitoring' => ['Websitecontrole', 'marketing/monitoring'],
+    ];
+
+    public static function navigation(string $active, callable $url): string
+    {
+        $html = '<nav class="mk-section-nav" aria-label="Marketingonderdelen">';
+        foreach (self::SECTIONS as $key => [$label, $path]) {
+            $html .= '<a href="'.self::h($url($path)).'"'.($key === $active ? ' aria-current="page"' : '').'>'.self::h($label).'</a>';
+        }
+        return $html.'</nav>';
+    }
+
+    public static function page(string $section, string $title, string $intro, string $content, callable $url): string
+    {
+        if (!isset(self::SECTIONS[$section])) throw new \InvalidArgumentException('marketing_section');
+        return '<main class="office-marketing-page office-marketing-'.self::h($section).'">'
+            .'<header class="mk-heading"><div><p class="mk-eyebrow">CompanyControl · Marketing</p>'
+            .'<h1>'.self::h($title).'</h1><p class="mk-intro">'.self::h($intro).'</p></div></header>'
+            .self::navigation($section, $url).$content.'</main>';
+    }
+
+    public static function ownership(callable $url): string
+    {
+        $cards = [
+            ['Content, SEO en advertenties', 'Bewerk webteksten, maak campagneconcepten en bereid socialmediaberichten voor.', 'marketing/content/nieuw', 'Open de redactie'],
+            ['Projecten op de website', 'Maak een publicatieconcept bij een bestaand Office-project. Beoordeel tekst en beeld vóór vrijgave.', 'marketing/websiteprojecten', 'Bekijk websiteprojecten'],
+            ['Kanalen en website', 'Volg aanvragen uit 12Build en controleer de publieke website vanuit Marketing.', 'marketing/12build', 'Open 12Build'],
+        ];
+        $html = '<section class="mk-panel" aria-labelledby="mk-work-title"><h2 id="mk-work-title">Werken aan marketing</h2><div class="mk-work-grid">';
+        foreach ($cards as [$title, $intro, $path, $label]) {
+            $html .= '<article class="mk-work-card"><h3>'.self::h($title).'</h3><p>'.self::h($intro).'</p>'
+                .'<a href="'.self::h($url($path)).'">'.self::h($label).'</a></article>';
+        }
+        return $html.'</div></section>';
+    }
+
+    public static function h(mixed $value): string
+    {
+        return htmlspecialchars((string)($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+}

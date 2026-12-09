@@ -91,7 +91,7 @@ for var in OFFICE_VPS_TEST_ROUTER_ENABLED OFFICE_NATIVE_PROJECTS_ENABLED OFFICE_
   # is controlled by the pool, not a misleading SSH environment value.
   echo "VPS_PHP_FPM_GATE_REQUIRES_PRIVILEGED_VERIFICATION=$var"
 done
-for path in / /office-test/ /office-test/inloggen /office-test/mijn-dashboard /office-test/marketing; do
+for path in / /office-test/ /office-test/inloggen /office-test/mijn-dashboard /office-test/marketing /office-test/marketing/content/nieuw /office-test/marketing/12build /office-test/marketing/monitoring; do
   status="$(curl -ksS --max-time 12 --resolve office-test.brebobv.nl:443:127.0.0.1 -o /dev/null -w '%{http_code}' "https://office-test.brebobv.nl$path")"
   echo "VPS_HTTP path=$path status=$status"
   if [ "$path" = /office-test/marketing ]; then
@@ -102,7 +102,7 @@ for path in / /office-test/ /office-test/inloggen /office-test/mijn-dashboard /o
     esac
   fi
 done
-for file in src/Marketing/OfficeMarketingAvailability.php src/Marketing/OfficeMarketingWorkspaceReadModel.php src/Marketing/OfficeMarketingWorkspaceView.php public/office-marketing.php resources/office-marketing.css; do
+for file in src/Marketing/OfficeMarketingAvailability.php src/Marketing/OfficeMarketingWorkspaceReadModel.php src/Marketing/OfficeMarketingWorkspaceView.php src/Marketing/OfficeMarketingContentStore.php src/Marketing/OfficeMarketingLayout.php src/Marketing/OfficeMarketingWebsiteMonitor.php public/office-marketing.php public/office-marketing-workspace.php resources/office-marketing.css resources/office-marketing-editor.js; do
   test -s "$release/$file" || { echo "::error::VPS_MARKETING_RELEASE_FILE_MISSING=$file"; exit 1; }
 done
 echo "VPS_MARKETING_RELEASE_FILES=PASS"

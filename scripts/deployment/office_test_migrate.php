@@ -381,3 +381,8 @@ $register = $db->prepare('INSERT IGNORE INTO office_development_migrations (migr
 $register->execute([$projectmanagerId, $projectmanagerHash]);
 echo "OFFICE_TEST_PROJECTMANAGER_SCHEMA_PASS\n";
 
+// Additive Marketing revisions use this installer and the same checksum ledger.
+// The VPS deployer does not call this runner: its privileged schema gate remains.
+require_once __DIR__.'/office_test_marketing_content_migration.php';
+officeTestMigrateMarketingContent($db, $candidate);
+
