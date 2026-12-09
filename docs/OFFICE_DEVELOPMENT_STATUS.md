@@ -73,3 +73,8 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 - Verwijder de historische 232-woningen Hostinger-demopatch samen met de uitsluitend handmatige deployworkflow voor de release van 30 oktober 2026. De zelfstandige projectpagina bevat de demoplanning al.
 - Verwijder de tijdelijke Calc-proxy-capability-probe voor de oude shared-hostingroute. De centrale bronpoort en release-installers verwijzen niet naar deze scripts. Codezoekresultaten en de wijzigingen sinds de geïndexeerde bron zijn gecontroleerd; runtime-only bestanden worden niet op de VPS verwijderd.
 - Behoud de actieve diagnostiektimer, centrale installer, OnSite legacy-afhankelijkheden, website en integratie-API. Geen schemawijzigingen of productie-uitrol. CI en Office-test-release nog te verifiëren.
+
+### Saneringsbatch 5 — voorbereid
+
+- Verwijder drie uitsluitend handmatig gestarte Hostinger-deployworkflows voor de oude release van 30 oktober 2026: project-Kanban, projectstoplichten en Gantt-interface. De huidige `office-projects.php` gebruikt alle drie de zelfstandige implementaties; hun PHP-bronnen en regressies blijven behouden. De centrale installer blijft leidend.
+- Batch 5 is een vervolg op #2315; pas na bevestigde samenvoeging van batch 4 ter review aanbieden. Geen runtime- of databasewijzigingen; tests en vrijgave staan open.
