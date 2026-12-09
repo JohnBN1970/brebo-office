@@ -100,7 +100,20 @@ function init(root) {
     image.alt='Projectfoto '+documentId;
     image.draggable=false;
     const crop=data.crop||{left:0,top:0,right:100,bottom:100};
-    image.style.clipPath=`inset(${crop.top}% ${100-crop.right}% ${100-crop.bottom}% ${crop.left}%)`;
+    frame.style.overflow='hidden';
+    frame.style.position='relative';
+    image.addEventListener('load',()=>{
+     const naturalWidth=image.naturalWidth, naturalHeight=image.naturalHeight;
+     if(!naturalWidth||!naturalHeight)return;
+     const fractionX=(crop.right-crop.left)/100, fractionY=(crop.bottom-crop.top)/100;
+     frame.style.aspectRatio=String(naturalWidth*fractionX)+' / '+String(naturalHeight*fractionY);
+     image.style.position='absolute';
+     image.style.maxWidth='none';
+     image.style.width=(100/fractionX)+'%';
+     image.style.height=(100/fractionY)+'%';
+     image.style.left=(-crop.left/(crop.right-crop.left)*100)+'%';
+     image.style.top=(-crop.top/(crop.bottom-crop.top)*100)+'%';
+    });
     image.referrerPolicy='no-referrer';
 
     const marker=node('span');
@@ -118,8 +131,8 @@ function init(root) {
      marker.hidden=!valid;
 
      if(valid){
-      marker.style.left=x+'%';
-      marker.style.top=y+'%';
+      marker.style.left=((x-crop.left)/(crop.right-crop.left)*100)+'%';
+      marker.style.top=((y-crop.top)/(crop.bottom-crop.top)*100)+'%';
       marker.hidden=x<crop.left||x>crop.right||y<crop.top||y>crop.bottom;
      }
     };
@@ -135,19 +148,19 @@ function init(root) {
     if(block.type==='annotation'){
      image.style.cursor='crosshair';
 
-     image.addEventListener('click',event=>{
-      const rect=image.getBoundingClientRect();
+     frame.addEventListener('click',event=>{
+      const rect=frame.getBoundingClientRect();
 
       if(rect.width<=0||rect.height<=0)return;
 
       const clamp=v=>Math.max(0,Math.min(100,v));
 
       data.x=String(Math.round(
-       clamp((event.clientX-rect.left)/rect.width*100)*100
+       clamp(crop.left+(event.clientX-rect.left)/rect.width*(crop.right-crop.left))*100
       )/100);
 
       data.y=String(Math.round(
-       clamp((event.clientY-rect.top)/rect.height*100)*100
+       clamp(crop.top+(event.clientY-rect.top)/rect.height*(crop.bottom-crop.top))*100
       )/100);
 
       changed();
