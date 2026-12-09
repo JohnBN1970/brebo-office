@@ -49,4 +49,21 @@ $expect((int)$db->query("SELECT COUNT(*) FROM calculation_lines WHERE code='M:re
 $expect((float)$db->query("SELECT quantity FROM calculation_lines WHERE code='M:recipe_band_1'")->fetchColumn()===17.0,'Quantity update missing');
 $reject(fn()=>$writer->save(1,8,'recipe_band_2',$collab->read(1,7,$rights,$repo)['token'],$rights,1,1,'2026-11-14','1','st'),'Unauthorized actor accepted');
 $expect((int)$db->query('SELECT COUNT(*) FROM calculation_lines')->fetchColumn()===1,'Rejected write created line');
+// Exercise the real material catalog read model through the recipe bridge,
+// not the fake source adapter used by the standalone bridge contract test.
+require_once __DIR__.'/../src/Calculation/OfficeCalcRecipeCatalogPriceBridge.php';
+require_once __DIR__.'/../src/Calculation/OfficeCalcWindowMaterialTakeoff.php';
+$bridge=new \\Brebo\\Office\\Calculation\\OfficeCalcRecipeCatalogPriceBridge($sourceAdapter);
+$recipe=[['code'=>'SCREW','basis'=>'item','unit'=>'st','per_basis'=>'8',
+    'loss_pct'=>'0','package_size'=>'100']];
+$type=['code'=>'T','discipline'=>'kozijnen','width_m'=>'1.2','height_m'=>'1.5'];
+$selections=['SCREW'=>['supplier_article_id'=>1,'price_id'=>1]];
+foreach([16,17] as $count){
+    $takeoff=\\Brebo\\Office\\Calculation\\OfficeCalcWindowMaterialTakeoff::preview(
+        $type,[['housing_type_id'=>1,'homes'=>$count,'items_per_home'=>1]],$recipe);
+    $priced=$bridge->preview('7','2026-11-14',$takeoff['lines'],$selections);
+    $expect($takeoff['lines'][0]['package_count']===2,'Supplier packaging rounding');
+    $expect($priced['purchase_cost_cents']===8100,'Actual SQLite catalog price not applied');
+    $expect($priced['lines'][0]['source_reference']==='sales:price:1','Supplier source not retained');
+}
 echo "OFFICE_CALC_RECIPE_MATERIAL_SQLITE=PASS\n";
