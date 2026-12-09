@@ -32,12 +32,23 @@ if (getenv('OFFICE_TEST_CRM_ENABLED')==='enabled'
 }
 $private = $release; // Existing isolated module handlers use this root.
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
-// Serve only the explicitly registered static Office-test navigation asset.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && in_array($path, ['/office-test/assets/office-navigation.css', '/office-test/assets/office-theme.css', '/office-test/assets/office-finance.css'], true)) {
-  $file = $private . '/resources/' . basename($path);
-  if (!is_file($file)) { http_response_code(404); exit; }
+// Explicit Office CSS allowlist; never resolve arbitrary request paths.
+$cssAssets = [
+  'office-navigation.css' => 'resources/office-navigation.css',
+  'office-theme.css' => 'resources/office-theme.css',
+  'office-dashboard.css' => 'resources/office-dashboard.css',
+  'office-finance-dashboard.css' => 'resources/office-finance-dashboard.css',
+  'office-finance.css' => 'resources/office-finance.css',
+  'office-crm-shared-board.css' => 'public/office-crm-shared-board.css',
+  'report-studio.css' => 'public/report-studio.css',
+];
+if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true) && is_string($path) && str_starts_with($path, '/office-test/assets/')) {
+  $asset = substr($path, strlen('/office-test/assets/'));
+  if (!isset($cssAssets[$asset])) { http_response_code(404); exit; }
+  $file = $private . '/' . $cssAssets[$asset];
+  if (!is_file($file) || !is_readable($file) || filesize($file) === 0) { http_response_code(404); exit; }
   header('Content-Type: text/css; charset=utf-8');
-  readfile($file);
+  if ($_SERVER['REQUEST_METHOD'] === 'GET') readfile($file);
   exit;
 }
 // Preserve the existing /office-test URL and cookie namespace on the new subdomain.
