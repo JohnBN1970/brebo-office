@@ -35,7 +35,6 @@
   "finance-source-hash-unique-constraint.yml",
   "project-scope-building-guard.yml",
   "intake-document-runtime-preflight.yml",
-  "office-test-calc-labor-schema.yml",
   "finance-intake-source-hash-preflight.yml",
   "calc-office-test-verified-isolated-restore.yml",
   "office-gantt-test-seed.yml",

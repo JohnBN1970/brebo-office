@@ -106,3 +106,9 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 - Verwijder drie uitsluitend handmatige shared-hosting-deployworkflows voor Calc-grid, regelcorrecties en navigatie. De oude grid- en adjustment-installers ontbreken op develop; ook OfficeCalcCrmWorkbenchRouteTest.php ontbreekt. Registreer dit laatste als herstelpunt voor routeacceptatie, niet als geaccepteerde functionaliteit.
 - De centrale bronpoort bevat OfficeCalcGridLayoutContractTest, OfficeCalcQuantityAdjustmentsTest, OfficeNavigationV2Test en de Chromium-proef van de Calc-werkbank. Deze blijven behouden. Geen functionele broncode, schema, activatievoorzieningen of runtime-only bestanden verwijderd. Geen website-, API-, database- of productiewijzigingen.
 - Batch 10 pas na merge van batch 9 ter review aanbieden via de bestaande centrale pipeline.
+
+### Saneringsbatch 11 — voorbereid op batch 10
+
+- Verwijder zeven handmatige historische Calc-activatie- en schemaworkflows voor shared hosting. De acht vereiste PHP-bronnen (activate-calc-adjustments, activate-calc-labor-rates, activate-calc-labor, activate-calc-labor-rate-code, apply-calc-labor-rates-schema, apply-calc-labor-rate-code-schema, inspect-calc-labor-schema en apply-calc-labor-schema) ontbreken op develop. De workflows kunnen daardoor niet vanuit de actuele bron worden uitgevoerd. Werk de legacy-inventaris bij.
+- Registreer de ontbrekende activatie- en schemacontroles voor de latere functionele herstelronde; geen claim dat de betreffende schema's actief of compleet zijn. Geen actuele migratiebron, functionele code, runtimebestand of database gewijzigd. Website, API en productie blijven buiten scope.
+- Batch 9 (#2321) gemerged als `82dc35cd4dfcb4b4597b0607b619ddbe4a1f8c6c`; zeven PR-workflows geslaagd. Batch 10 (#2322) staat open; batch 11 pas daarna ter review aanbieden. Bestaande centrale pipeline blijft leidend.
