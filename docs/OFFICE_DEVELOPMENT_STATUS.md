@@ -72,9 +72,14 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 
 - Verwijder de historische 232-woningen Hostinger-demopatch samen met de uitsluitend handmatige deployworkflow voor de release van 30 oktober 2026. De zelfstandige projectpagina bevat de demoplanning al.
 - Verwijder de tijdelijke Calc-proxy-capability-probe voor de oude shared-hostingroute. De centrale bronpoort en release-installers verwijzen niet naar deze scripts. Codezoekresultaten en de wijzigingen sinds de geïndexeerde bron zijn gecontroleerd; runtime-only bestanden worden niet op de VPS verwijderd.
-- Behoud de actieve diagnostiektimer, centrale installer, OnSite legacy-afhankelijkheden, website en integratie-API. Geen schemawijzigingen of productie-uitrol. CI en Office-test-release nog te verifiëren.
+- Behoud de actieve diagnostiektimer, centrale installer, OnSite legacy-afhankelijkheden, website en integratie-API. Geen schemawijzigingen of productie-uitrol. #2315 gemerged als `a0269c7a3a134b5fde84cd2e9accb16e608d2468`; zeven PR-workflows geslaagd. Centrale push-run 48406843065: bronpoort en VPS-release geslaagd; ingelogde acceptatie overgeslagen.
 
-### Saneringsbatch 5 — voorbereid
+### Saneringsbatch 5 — gemerged
 
 - Verwijder drie uitsluitend handmatig gestarte Hostinger-deployworkflows voor de oude release van 30 oktober 2026: project-Kanban, projectstoplichten en Gantt-interface. De huidige `office-projects.php` gebruikt alle drie de zelfstandige implementaties; hun PHP-bronnen en regressies blijven behouden. De centrale installer blijft leidend.
-- Batch 5 is een vervolg op #2315; pas na bevestigde samenvoeging van batch 4 ter review aanbieden. Geen runtime- of databasewijzigingen; tests en vrijgave staan open.
+- #2316 gemerged als `41574970ddc67c479dc8f312984beadebfc4b77b`; zeven PR-workflows geslaagd. VPS-release en ingelogde acceptatie nog niet bevestigd.
+
+### Saneringsbatch 6 — 9 december 2026
+
+- Verwijder de verouderde handmatige Gantt compact-update, Gantt shared-hosting-preflight en portfolio-V3 deployworkflow. De huidige projectlijst gebruikt de zelfstandige Gantt- en V3-renderers. De bestaande Gantt- en portfolioregressies worden opgenomen in de centrale bronpoort; de V3-integratiepatch en bijbehorende test blijven behouden. Werk de legacy-workflowinventaris bij.
+- Geen website-, API-, database- of productiewijzigingen. CI en VPS-release nog te bevestigen.
