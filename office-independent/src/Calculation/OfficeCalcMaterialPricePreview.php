@@ -6,7 +6,7 @@ use DomainException;
 
 /**
  * Prices reviewed material take-off lines using explicit immutable price snapshots.
- * No catalog writes. Prices are EUR excluding VAT, in purchase or consumption units.
+ * No catalog writes. Prices are EUR excluding VAT. Consumption-unit prices apply to purchase quantity, including full packages.
  */
 final class OfficeCalcMaterialPricePreview
 {
@@ -35,7 +35,7 @@ final class OfficeCalcMaterialPricePreview
                 throw new DomainException('Verpakkingsprijs zonder verpakking.');
             }
             $quantity = $basis === 'package'
-                ? (string) $line['package_count'] : (string) ($line['required_quantity'] ?? '');
+                ? (string) $line['package_count'] : (string) ($line['purchase_quantity'] ?? '');
             if (!preg_match('/^(?:0|[1-9][0-9]{0,10})(?:\.[0-9]{1,4})?$/D', $quantity)) {
                 throw new DomainException('Ongeldige materiaalhoeveelheid.');
             }
