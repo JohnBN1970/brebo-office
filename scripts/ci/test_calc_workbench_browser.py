@@ -45,6 +45,10 @@ fixture = """
 <button id="theme-secondary-button" class="calc-secondary-button">Herstellen</button>
 <p id="theme-alert" class="calc-alert">Historische percentages ontbreken.</p>
 <div class="calc-order-block"><strong id="theme-block-title">Compleet receptblok</strong></div>
+<form id="calc-recipe-form" data-max-input-vars="1000"><select data-recipe-element name="element_id"><option value="19" data-revision="2" data-quantity="16" data-unit="st">Bron A</option><option value="20" data-revision="3" data-quantity="8" data-unit="st">Bron B</option></select><input name="element_revision" value="2"><input name="width_m" value="1.2"><input name="height_m" value="1.5"><p id="calc-recipe-source">Bron A</p><span data-recipe-geometry-source>Gecontroleerde maten</span>
+<details class="calc-dwelling-panel" data-dwelling-panel data-dwelling-element="19"><summary>Woningen</summary><select name="dwelling_application[mode]" data-dwelling-mode><option value="source">Bron</option><option value="selection">Woningen</option></select><p class="calc-dwelling-warning calc-alert" data-dwelling-reload-warning hidden>Laad het nieuwe bouwdeel</p><div data-dwelling-fields hidden><input name="dwelling_application[quantity_per_dwelling]" value="2"><input name="dwelling_application[objects][1][quantity]" value="0"><input name="dwelling_application[objects][2][quantity]" value=""></div></details><table><tbody id="calc-recipe-lines"></tbody></table><template id="calc-recipe-line-template"></template><button id="calc-recipe-add" type="button">Regel</button><button id="dwelling-save" type="submit">Opslaan</button><button id="dwelling-load" name="action" value="review_recipe_dwellings" type="submit" formnovalidate>Laden</button></form>
+<table class="calc-document-review"><tbody><tr><td><input id="theme-document-input" value="16"></td></tr></tbody></table>
+<section class="calc-ai-panel"><label id="theme-ai-label">Beoordeling<textarea>Bron gecontroleerd</textarea></label></section>
 </section>
 <script>window.unapprovedScriptRan=true</script><output></output>
 """
@@ -92,6 +96,21 @@ const actualFieldVisible = getComputedStyle(actual).display !== 'none' && getCom
 rule.value = 'distributed'; rule.dispatchEvent(new Event('change'));
 const distributionFieldVisible = getComputedStyle(actual).display === 'none' && getComputedStyle(distribution).display !== 'none';
 const parentFieldHidden = getComputedStyle(find('[data-recipe-parent-label]')).display === 'none';
+const recipeForm=find('#calc-recipe-form'), dwellingMode=find('[data-dwelling-mode]'), dwellingFields=find('[data-dwelling-fields]');
+const inactiveDwellingsExcluded=dwellingFields.hidden&&!new FormData(recipeForm).has('dwelling_application[quantity_per_dwelling]');
+dwellingMode.value='selection';dwellingMode.dispatchEvent(new Event('change'));
+const dwellingValues=new FormData(recipeForm);
+const dwellingZeroPreserved=!dwellingFields.hidden&&dwellingValues.get('dwelling_application[objects][1][quantity]')==='0'&&dwellingValues.get('dwelling_application[objects][2][quantity]')==='';
+const recipeSource=find('[data-recipe-element]');recipeSource.value='20';recipeSource.dispatchEvent(new Event('change'));
+const staleGeometryCleared=recipeForm.elements.width_m.value===''&&recipeForm.elements.height_m.value===''&&recipeForm.elements.element_revision.value==='3';
+const sourceWarningVisible=!find('[data-dwelling-reload-warning]').hidden;
+const submitAllowed=button=>recipeForm.dispatchEvent(new SubmitEvent('submit',{submitter:button,cancelable:true}));
+const changedDwellingSourceBlocked=!submitAllowed(find('#dwelling-save'))&&submitAllowed(find('#dwelling-load'));
+dwellingMode.value='source';dwellingMode.dispatchEvent(new Event('change'));
+const normalSourceRestored=find('[data-dwelling-reload-warning]').hidden&&submitAllowed(find('#dwelling-save'))&&!new FormData(recipeForm).has('dwelling_application[objects][1][quantity]');
+const originalAlert=window.alert;let formLimitMessage='';window.alert=message=>{formLimitMessage=message;};recipeForm.dataset.maxInputVars='2';
+const oversizedFormBlocked=!submitAllowed(find('#dwelling-save'))&&formLimitMessage.includes('niets opgeslagen');
+window.alert=originalAlert;recipeForm.dataset.maxInputVars='1000';
 // Reproduce the actual shared Office theme, including striped cells and sticky columns.
 // The live regression was light text on hardcoded white calculation surfaces.
 const rgb = value => (value.match(/[0-9.]+/g) || []).map(Number);
@@ -103,7 +122,7 @@ const background = element => {
     }
     return [255,255,255];
 };
-const themeSamples=['theme-tree-title','theme-tree-link','theme-form-label','theme-form-select','theme-even-cell','theme-first-cell','theme-sticky-cell','theme-reviewed','theme-excluded','theme-secondary-button','theme-alert','theme-block-title'];
+const themeSamples=['theme-tree-title','theme-tree-link','theme-form-label','theme-form-select','theme-even-cell','theme-first-cell','theme-sticky-cell','theme-reviewed','theme-excluded','theme-secondary-button','theme-alert','theme-block-title','theme-document-input','theme-ai-label'];
 const themeFailures=[];
 for (const theme of ['day','night']) {
     document.documentElement.dataset.officeTheme=theme;
@@ -114,11 +133,11 @@ for (const theme of ['day','night']) {
     }
 }
 const themeReadable=themeFailures.length===0;
-if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
+if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && inactiveDwellingsExcluded && dwellingZeroPreserved && staleGeometryCleared && sourceWarningVisible && changedDwellingSourceBlocked && normalSourceRestored && oversizedFormBlocked && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
     && !find('#detail').hidden) {
     find('output').textContent = 'PASS';
 } else {
-    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,themeFailures});
+    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,inactiveDwellingsExcluded,dwellingZeroPreserved,staleGeometryCleared,sourceWarningVisible,changedDwellingSourceBlocked,normalSourceRestored,oversizedFormBlocked,themeFailures});
 }
 """
 browser = shutil.which("google-chrome") or shutil.which("chromium")
@@ -156,3 +175,4 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "<output>PASS</output>" in result.stdout, "Workbench controls or script policy regression: " + str(re.findall(r'<output>(.*?)</output>', result.stdout))
 print("CALC_WORKBENCH_BROWSER=PASS")
 print("CALC_WORKBENCH_DAY_NIGHT_CONTRAST=PASS")
+print("CALC_WORKBENCH_DWELLING_AND_DOCUMENT_CONTROLS=PASS")

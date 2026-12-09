@@ -179,7 +179,7 @@ final class OfficeAiKnowledgeStore
      * Never paginate the AI input set: an approved item beyond the catalogue's
      * first 100 rows must not silently disappear from the proposal context.
      */
-    public function approvedSelected(string $actor, string $type, string $scope, string $domain, array $ids): array
+    public function approvedSelected(string $actor, string $type, string $scope, string $domain, array $ids, bool $lockCurrent = false): array
     {
         $this->access($actor, $type, $scope, 'read');
         if (!preg_match('/^[a-z0-9_-]{1,64}$/D', $domain) || count($ids) > 20) {
@@ -196,14 +196,36 @@ final class OfficeAiKnowledgeStore
         if ($ids === []) {
             return [];
         }
-        $placeholders = implode(',', array_fill(0, count($ids), '?'));
-        $q = $this->db->prepare("SELECT k.* FROM office_ai_knowledge_revisions k
-            WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=? AND k.status='approved'
-            AND k.knowledge_id IN (".$placeholders.")
-            AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
-                WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)");
-        $q->execute(array_merge([$type, $scope, $domain], $ids));
-        $rows = array_values(array_filter($q->fetchAll(PDO::FETCH_ASSOC),
+        $selected=[];
+        if ($lockCurrent) {
+            if (!$this->db->inTransaction()) throw new RuntimeException('knowledge_transaction_required');
+            $ordered=$ids;sort($ordered,SORT_STRING);
+            foreach ($ordered as $id) {
+                // Use the returned locking read itself. A subsequent plain SELECT
+                // could still see an older REPEATABLE READ transaction snapshot.
+                $q=$this->db->prepare('SELECT k.* FROM office_ai_knowledge_revisions k
+                    WHERE k.knowledge_id=? AND k.scope_type=? AND k.scope_id=? ORDER BY k.revision DESC LIMIT 1'.
+                    ($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+                try { $q->execute([$id,$type,$scope]);$row=$q->fetch(PDO::FETCH_ASSOC); }
+                catch (\PDOException $error) {
+                    // MariaDB may abort the locking read after an intervening
+                    // revision instead of returning the changed row. Never fall
+                    // back to the old consistent-read snapshot in that case.
+                    if (in_array((int)($error->errorInfo[1]??0),[1020,1213],true)) throw new RuntimeException('knowledge_revision_conflict',0,$error);
+                    throw $error;
+                }
+                if ($row && $row['domain_code']===$domain && $row['status']==='approved') $selected[]=$row;
+            }
+        } else {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $q = $this->db->prepare("SELECT k.* FROM office_ai_knowledge_revisions k
+                WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=? AND k.status='approved'
+                AND k.knowledge_id IN (".$placeholders.")
+                AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
+                    WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)");
+            $q->execute(array_merge([$type, $scope, $domain], $ids));$selected=$q->fetchAll(PDO::FETCH_ASSOC);
+        }
+        $rows = array_values(array_filter($selected,
             static fn(array $r): bool => !empty($r['approved_by']) && !empty($r['approved_at'])
                 && $r['approved_by'] !== $r['authored_by']
                 && hash_equals($r['content_sha256'], hash('sha256', $r['content']))));
