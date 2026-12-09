@@ -157,7 +157,7 @@ final class OfficeReportPdfRenderer
                                 ?[$data]:[];
 
                             $rendered=OfficeReportPhotoInstrument::render(
-                                $photo,$markers
+                                $photo,$markers,$data['crop']??[]
                             );
 
                             $width=min(
