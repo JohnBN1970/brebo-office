@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-header('Cache-Control: no-store, private');header('X-Content-Type-Options: nosniff');header('X-Frame-Options: DENY');header('Referrer-Policy: same-origin');header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header('Cache-Control: no-store, private');header('X-Content-Type-Options: nosniff');header('X-Frame-Options: DENY');header('Referrer-Policy: same-origin');header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method=$_SERVER['REQUEST_METHOD']??'';if(!in_array($method,['GET','POST'],true)){header('Allow: GET, POST');http_response_code(405);exit;}
 if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_FINANCE_CENTER_ENABLED')!=='enabled'||getenv('OFFICE_FINANCE_ENABLED')!=='enabled'||getenv('OFFICE_CRM_SESSION_MODE')!=='enabled'){http_response_code(503);exit('De financiële administratie is nog niet geactiveerd.');}
 $host=getenv('OFFICE_PUBLIC_HOST');if(!is_string($host)||$host===''||!hash_equals($host,(string)($_SERVER['HTTP_HOST']??''))||empty($_SERVER['HTTPS'])||$_SERVER['HTTPS']==='off'){http_response_code(403);exit;}
@@ -17,13 +17,14 @@ try{
     if(!$write||!is_string($_POST['csrf']??null)||!hash_equals($csrf,$_POST['csrf'])||($_POST['confirmed']??'')!=='yes'){http_response_code(403);exit('Actie niet bevestigd.');}
     try{
       $v=static fn(string $key):string=>is_string($_POST[$key]??null)?$_POST[$key]:'';$id=static fn(string $key='id'):int=>\Brebo\Office\Finance\Center\Amounts::id($_POST[$key]??null);$action=$v('action');
+      if($action==='payment'&&$v('entity_type')==='expense')$tab='purchases';
       switch($action){
         case 'book_purchase':$ledger->bookPurchase($id(),$v('source_hash'),$today,$v('g_amount'));$tab='purchases';break;
         case 'manual':if(!hash_equals((string)$_SESSION['center_command'],$v('command_key')))throw new DomainException('Deze kostenopdracht is al verwerkt of verlopen.');$ledger->manual($_POST,$today);$_SESSION['center_command']=bin2hex(random_bytes(16));$tab='purchases';break;
         case 'reverse':$ledger->reverse($id(),$id('revision'),$v('reason'));$tab='purchases';break;
         case 'rate':$ledger->rate($id('person_id'),$v('effective_from'),$v('rate'),$v('reference'),$today);$tab='hours';break;
         case 'value_hours':$ledger->valueHours($id(),$id('revision'),$today);$tab='hours';break;
-        case 'payment':$ledger->payment($v('entity_type'),$id(),$id('revision'),$v('amount'),$v('date'),$v('reference'),$v('bucket'),$today);$tab='payments';break;
+        case 'payment':$ledger->payment($v('entity_type'),$id(),$id('revision'),$v('amount'),$v('date'),$v('reference'),$v('bucket'),$today);$tab=$v('entity_type')==='expense'?'purchases':'payments';break;
         case 'plan':$planning->add($_POST,$today);$tab='planning';break;
         case 'cancel_plan':$planning->cancel($id(),$v('reason'));$tab='planning';break;
         case 'settle_plan':$planning->settle($id(),$v('amount'),$v('date'),$v('reference'),$today);$tab='planning';break;
@@ -32,7 +33,7 @@ try{
         case 'review':$report->confirm($_POST,$today);$tab='overview';break;
         default:throw new InvalidArgumentException('Onbekende actie.');
       }
-      header('Location: /office-test/finance/administratie?tab='.rawurlencode($tab),true,303);exit;
+      header('Location: /office-test/finance/administratie?tab='.rawurlencode($tab).($action==='payment'&&$v('entity_type')==='expense'?'&posting='.$id():''),true,303);exit;
     }catch(InvalidArgumentException|DomainException $e){$error=$e->getMessage();$posted=$_POST;}catch(PDOException $e){$error='De registratie is niet opgeslagen. Controleer of de bron, bankreferentie of kostprijs al is verwerkt; laad de actuele stand opnieuw.';$posted=$_POST;}
   }
   $data=$report->read($today);$data['bank_access']=$ledger->bankAccess();
