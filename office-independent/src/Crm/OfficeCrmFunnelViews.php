@@ -20,9 +20,9 @@ final class OfficeCrmFunnelViews {
                 $stage = (string)($item['stage'] ?? '');
                 if (isset($groups[$stage])) $groups[$stage][] = $item;
             }
-            $out .= '<div class="crm-kanban" style="display:flex;gap:12px;overflow-x:auto">';
+            $out .= '<div class="crm-kanban">';
             foreach ($groups as $stage=>$rows) {
-                $out .= '<section data-crm-stage="'.self::h($stage).'" style="min-width:210px;flex:1;border:1px solid #ddd;padding:12px;border-radius:8px"><h2>'.self::h(OfficeCrmFunnel::label($stage)).' ('.count($rows).')</h2>';
+                $out .= '<section data-crm-stage="'.self::h($stage).'"><h2>'.self::h(OfficeCrmFunnel::label($stage)).' ('.count($rows).')</h2>';
                 foreach ($rows as $item) $out .= self::card($item, $calcEnabled);
                 $out .= '</section>';
             }
@@ -75,6 +75,6 @@ final class OfficeCrmFunnelViews {
         return $dealLink;
     }
     private static function card(array $item, bool $calcEnabled): string {
-        return '<article draggable="true" data-crm-id="'.(int)($item['id']??0).'" data-crm-stage="'.self::h($item['stage']??'').'" style="padding:10px;margin:8px 0;background:#f4f6f9;border-radius:6px;cursor:grab"><strong>'.self::h($item['name']??'').'</strong>'.self::action($item, $calcEnabled).'<p>'.self::h($item['next_action']??'').'</p><small>'.self::h($item['due_date']??'').'</small></article>';
+        return '<article draggable="true" data-crm-id="'.(int)($item['id']??0).'" data-crm-stage="'.self::h($item['stage']??'').'"><strong>'.self::h($item['name']??'').'</strong>'.self::action($item, $calcEnabled).'<p>'.self::h($item['next_action']??'').'</p><small>'.self::h($item['due_date']??'').'</small></article>';
     }
 }
