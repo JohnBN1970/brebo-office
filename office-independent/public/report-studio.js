@@ -4,8 +4,8 @@ const labels = {text:'Tekst',photo:'Foto',annotation:'Annotatie',table:'Tabel',c
 function init(root) {
  const draft = JSON.parse(root.dataset.draft);
  const chapters = draft.chapters;
- let selected = chapters[0]?.id, dragged = null, toolDrag = null;
- const addBlock = (chapter,type,position=chapter.blocks.length) => {const block={id:id(),type,data:{}};chapter.blocks.splice(position,0,block);changed();render();root.querySelector('[data-block-id="'+block.id+'"] textarea, [data-block-id="'+block.id+'"] input')?.focus();};
+ let selected = chapters[0]?.id, dragged = null, toolDrag = null, photoDrag = null;
+ const addBlock = (chapter,type,position=chapter.blocks.length,data={}) => {const block={id:id(),type,data};chapter.blocks.splice(position,0,block);changed();render();root.querySelector('[data-block-id="'+block.id+'"] textarea, [data-block-id="'+block.id+'"] input')?.focus();};
  const q = s => root.querySelector(s);
  const node = (tag, text) => {const e=document.createElement(tag); if(text!==undefined)e.textContent=text; return e;};
  const button = (label, action) => {const b=node('button',label);b.type='button';b.addEventListener('click',action);return b;};
@@ -175,7 +175,7 @@ function init(root) {
   let photos=[];
   const insert=(photo,type)=>{const chapter=chapters.find(c=>c.id===selected);if(!chapter)return;chapter.blocks.push({id:id(),type,data:{document_id:String(photo.id)}});changed();render();};
   const show=()=>{grid.replaceChildren();for(const photo of photos.filter(p=>String(p.original_filename).toLowerCase().includes(search.value.toLowerCase()))){
-   const tile=node('div');tile.className='report-photo-tile';
+   const tile=node('div');tile.className='report-photo-tile';tile.draggable=true;tile.addEventListener('dragstart',e=>{photoDrag=photo;e.dataTransfer.setData('text/plain',String(photo.id));e.dataTransfer.effectAllowed='copy';});tile.addEventListener('dragend',()=>{photoDrag=null;});
    const image=node('img');image.loading='lazy';image.alt=String(photo.original_filename);
    const url=new URL(base);url.searchParams.set('view','photo');url.searchParams.set('document',String(photo.id));image.src=url.toString();
    tile.append(image,node('p',String(photo.original_filename)),button('Toevoegen',()=>insert(photo,'photo')),button('Markeren',()=>insert(photo,'annotation')));grid.append(tile);
@@ -250,8 +250,8 @@ function init(root) {
   for(const chapter of chapters){
    const link=button(chapter.title,()=>{selected=chapter.id;render();});
    link.setAttribute('aria-pressed',String(selected===chapter.id));nav.append(link);
-   link.addEventListener('dragover',e=>{if(dragged||toolDrag)e.preventDefault();});
-   link.addEventListener('drop',e=>{e.preventDefault();selected=chapter.id;if(toolDrag){const type=toolDrag;toolDrag=null;addBlock(chapter,type);}else if(dragged){const d=dragged;dragged=null;move(d.chapter,d.id,chapter,chapter.blocks.length);}});
+   link.addEventListener('dragover',e=>{if(dragged||toolDrag||photoDrag)e.preventDefault();});
+   link.addEventListener('drop',e=>{e.preventDefault();selected=chapter.id;if(photoDrag){const photo=photoDrag;photoDrag=null;addBlock(chapter,'photo',chapter.blocks.length,{document_id:String(photo.id)});return;}if(toolDrag){const type=toolDrag;toolDrag=null;addBlock(chapter,type);}else if(dragged){const d=dragged;dragged=null;move(d.chapter,d.id,chapter,chapter.blocks.length);}});
    if(chapter.id!==selected)continue;
    const pager=node('div');pager.className='report-pager';
    const ci=chapters.indexOf(chapter);
@@ -268,15 +268,15 @@ function init(root) {
    const remove=button('Hoofdstuk verwijderen',()=>{if(chapters.length>1&&confirm('Hoofdstuk inclusief inhoud verwijderen?')){chapters.splice(ci,1);selected=chapters[Math.min(ci,chapters.length-1)].id;changed();render();}});remove.disabled=chapters.length<=1;
    chapterActions.append(earlier,later,remove);pager.after(chapterActions);page.append(heading);
    if(!chapter.blocks.length){const empty=button('+ Begin met schrijven',()=>addBlock(chapter,'text'));empty.className='report-empty-action';page.append(empty);}
-   page.addEventListener('dragover',e=>{if(dragged||toolDrag)e.preventDefault();});
-   page.addEventListener('drop',e=>{if(toolDrag){e.preventDefault();const type=toolDrag;toolDrag=null;addBlock(chapter,type);return;}if(!dragged)return;e.preventDefault();const d=dragged;dragged=null;move(d.chapter,d.id,chapter,chapter.blocks.length);});
+   page.addEventListener('dragover',e=>{if(dragged||toolDrag||photoDrag)e.preventDefault();});
+   page.addEventListener('drop',e=>{if(photoDrag){e.preventDefault();const photo=photoDrag;photoDrag=null;addBlock(chapter,'photo',chapter.blocks.length,{document_id:String(photo.id)});return;}if(toolDrag){e.preventDefault();const type=toolDrag;toolDrag=null;addBlock(chapter,type);return;}if(!dragged)return;e.preventDefault();const d=dragged;dragged=null;move(d.chapter,d.id,chapter,chapter.blocks.length);});
    chapter.blocks.forEach((block,index)=>{
     const box=node('section');box.dataset.blockId=block.id;box.append(node('h3',labels[block.type]||block.type));
     const handle=button('Verplaatsen',()=>{});handle.draggable=true;handle.setAttribute('aria-label','Sleep blok naar gewenste positie');
     handle.addEventListener('dragstart',e=>{dragged={chapter,id:block.id};e.dataTransfer.setData('text/plain',block.id);e.dataTransfer.effectAllowed='move';});
     handle.addEventListener('dragend',()=>{dragged=null;});
-    box.addEventListener('dragover',e=>{if(dragged||toolDrag)e.preventDefault();});
-    box.addEventListener('drop',e=>{if(toolDrag){e.preventDefault();e.stopPropagation();const type=toolDrag;toolDrag=null;addBlock(chapter,type,index);return;}if(!dragged)return;e.preventDefault();e.stopPropagation();const d=dragged;dragged=null;const offset=d.chapter===chapter&&chapter.blocks.findIndex(b=>b.id===d.id)<index?1:0;move(d.chapter,d.id,chapter,index-offset);});
+    box.addEventListener('dragover',e=>{if(dragged||toolDrag||photoDrag)e.preventDefault();});
+    box.addEventListener('drop',e=>{if(photoDrag){e.preventDefault();e.stopPropagation();const photo=photoDrag;photoDrag=null;addBlock(chapter,'photo',index,{document_id:String(photo.id)});return;}if(toolDrag){e.preventDefault();e.stopPropagation();const type=toolDrag;toolDrag=null;addBlock(chapter,type,index);return;}if(!dragged)return;e.preventDefault();e.stopPropagation();const d=dragged;dragged=null;const offset=d.chapter===chapter&&chapter.blocks.findIndex(b=>b.id===d.id)<index?1:0;move(d.chapter,d.id,chapter,index-offset);});
     box.append(handle);
     if(block.type==='text'){
      const input=node('textarea');input.value=block.data.text||'';input.setAttribute('aria-label','Rapporttekst');input.style.width='100%';input.placeholder='Schrijf hier je rapporttekst…';input.rows=Math.max(4,input.value.split('\n').length+1);
