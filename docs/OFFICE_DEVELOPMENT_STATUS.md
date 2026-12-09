@@ -64,3 +64,6 @@ Vervolg op PR #2289. Develop `7f6718d5` is opgenomen. In de Deal, tab Offertes, 
 - #2308: zelfstandige materiaalprijsregressie gescheiden van de behouden legacy-adaptertest; beide opgenomen in de centrale bronpoort. Zeven PR-workflows geslaagd. Merge `196d079079c07b42b412463c9d77ca7db4513fb1`; push-run 48396188161: bronpoort en VPS-release geslaagd, acceptatie overgeslagen.
 - #2310: twee historische dashboardpatches v22/v23 verwijderd op werkbranch; merge nog niet vrijgegeven. Centrale workflow bevat geen verwijzingen naar deze scripts. Runtime-only afhankelijkheden op VPS moeten nog expliciet worden gereconcilieerd.
 - Scope: uitsluitend Office-sanering. Website, website-integratie, actieve database en productie blijven buiten scope. Drupal-modules niet integraal verwijderen zonder aantoonbare onafhankelijkheid van website en Office-runtime.
+
+### Uitvoeringsvolgorde sanering
+Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte Office-code verwijderen; actieve of onzekere afhankelijkheden behouden en registreren voor herstel. OnSite: legacy tokenuitgifte en presence-policy blijven behouden totdat de zelfstandige keten is bewezen (OfficeOnSiteInvitationContractTest.php). Dit blokkeert geen onafhankelijke saneringsbatches. Website en API-grens behouden.
