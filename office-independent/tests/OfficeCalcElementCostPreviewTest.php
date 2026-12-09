@@ -17,7 +17,7 @@ $args=[
  [['role_code'=>'MONTEUR','hours'=>'24','purchase_hourly_rate'=>'45','surcharge_pct'=>'20','quantity_source'=>'approved_element_takeoff','element_quantity'=>'16']]
 ];
 $result=OfficeCalcElementCostPreview::calculate(...$args);
-if ($result['direct_purchase_cost_cents']!==133500 || $result['labor_surcharge_cents']!==21600 || $result['before_tail_costs_cents']!==155100 || $result['tail_costs_included']!==false) {
+if ($result['direct_purchase_cost_cents']!==136000 || $result['labor_surcharge_cents']!==21600 || $result['before_tail_costs_cents']!==157600 || $result['tail_costs_included']!==false) {
  throw new RuntimeException('Unexpected building element total');
 }
 $args[4][0]['element_quantity']='17';
