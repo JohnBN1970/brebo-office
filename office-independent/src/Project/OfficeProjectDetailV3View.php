@@ -56,7 +56,7 @@ final class OfficeProjectDetailV3View
             && $basePath === '/office-test') {
             $isDemo = (string) ($_GET['demo'] ?? '') === '1';
             $demoLink = $base . '&tab=overzicht' . ($isDemo ? '' : '&demo=1');
-            $html .= '<div class="project-v3-demo-entry" role="note" style="margin:0 0 16px;padding:16px 20px;border:1px solid #c7d6ea;border-radius:12px;background:#fff">'
+            $html .= '<div class="project-v3-demo-entry" role="note" style="margin:0 0 16px;padding:16px 20px;border:1px solid #c7d6ea;border-radius:12px;background:var(--office-surface,#fff)">'
                 . '<strong>Renovatie 232 woningen · demonstratie</strong><p>'
                 . ($isDemo
                     ? 'Demonstratiemodus actief. Getoonde projectgegevens blijven afkomstig uit de bestaande Office-bronnen.'
@@ -111,14 +111,14 @@ final class OfficeProjectDetailV3View
     {
         return '.office-project-detail-v3{min-width:0;max-width:100%}'
             . '.project-v3-breadcrumb{margin-bottom:16px;color:#617389}'
-            . '.project-v3-header{background:#fff;border:1px solid #dbe1e8;border-radius:14px;padding:24px;margin-bottom:16px}'
+            . '.project-v3-header{background:var(--office-surface,#fff);border:1px solid var(--office-line,#dbe1e8);border-radius:14px;padding:24px;margin-bottom:16px}'
             . '.project-v3-header h1{margin:6px 0;font-size:clamp(24px,2.3vw,36px)}'
             . '.project-v3-eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#60738a}'
-            . '.project-v3-tabs{display:flex;gap:8px;flex-wrap:wrap;background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:10px;margin-bottom:18px}'
+            . '.project-v3-tabs{display:flex;gap:8px;flex-wrap:wrap;background:var(--office-surface,#fff);border:1px solid var(--office-line,#dbe1e8);border-radius:12px;padding:10px;margin-bottom:18px}'
             . '.project-v3-tabs a{padding:10px 13px;border-radius:8px;text-decoration:none;color:#30516d;font-weight:600}'
             . '.project-v3-tabs a[aria-current]{background:#30516d;color:#fff}'
             . '.project-v3-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}'
-            . '.project-v3-kpis article,.project-v3-placeholder{border:1px solid #dbe1e8;border-radius:12px;background:#fff;padding:20px;min-width:0}'
+            . '.project-v3-kpis article,.project-v3-placeholder{border:1px solid var(--office-line,#dbe1e8);border-radius:12px;background:var(--office-surface,#fff);padding:20px;min-width:0}'
             . '.project-v3-kpis small{display:block;color:#64748b}'
             . '.project-v3-kpis strong{display:block;font-size:clamp(20px,2vw,30px);margin:8px 0}'
             . '@media(max-width:950px){.project-v3-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}'
