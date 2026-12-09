@@ -101,14 +101,8 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 - Registreer deze ontbrekende bronnen en tests als functionele herstelpunten, niet als geaccepteerde functionaliteit. Bewaar runtime-only bestanden, back-up-, schema- en activatievoorzieningen totdat hun afhankelijkheden afzonderlijk zijn vastgesteld. Geen actieve broncode verwijderd en geen website-, API-, database- of productiewijzigingen.
 - Pas na merge van #2320 ter review aanbieden; bestaande centrale pipeline blijft leidend.
 
-## Functionele batch gebouwendossier en Finance — 9 december 2026
+### Saneringsbatch 10 — voorbereid op batch 9
 
-- Bron `41574970ddc67c479dc8f312984beadebfc4b77b` bevat de merges #2314 en #2316. Werkbranch `fix/office-building-finance-workspace`.
-- Gebouwdossier: navigatie binnen bestaande dossieronderdelen, externe CSS, geen wijzigingen aan queries of schrijfacties. Finance: uitgaande bankregistratie vanuit de bestaande boeking bij Inkoopfacturen, ontvangsten afzonderlijk bereikbaar, oude betaalroute behouden voor bankcontrole; bestaande Ledger, CSRF, revisie en ACL blijven leidend. Geen migratie, website- of productieaanpassing.
-- CI, merge en ingelogde Office-test-acceptatie zijn nog niet bevestigd.
-
-- PR #2319: integreert saneringsbatches #2317 en #2318 (develop `0dcc4c10`). Finance-formulierstijlen gecentraliseerd; bestaande Bank-route behouden en de ontbrekende administratie-route in OfficeMount geregistreerd. Nieuwe bronpoort en acceptatie nog open.
-
-- Saneringsbatch #2320 eveneens geïntegreerd (`ebe49012`). Eerste CI-run 48407894478 geslaagd op de oorspronkelijke commit; geïntegreerde versie vereist een nieuwe bronpoort.
-
-- #2319: alle 23 PR-workflows geslaagd op `f65d4891`; mergeconflict in overdracht door parallel gemergede saneringsbatch #2321. Deze is inhoudelijk behouden en geïntegreerd. Verkoopfacturen en Finance-dashboard gebruiken externe CSS, grafiekwaarden blijven data-attributen/SVG-geometrie, klant- en leverancierslinks gebruiken bestaande rolfilters. Centrale VPS-installer controleert nu de drie nieuwe CSS-assets. Nieuwe bronpoort en ingelogde acceptatie vereist.
+- Verwijder drie uitsluitend handmatige shared-hosting-deployworkflows voor Calc-grid, regelcorrecties en navigatie. De oude grid- en adjustment-installers ontbreken op develop; ook OfficeCalcCrmWorkbenchRouteTest.php ontbreekt. Registreer dit laatste als herstelpunt voor routeacceptatie, niet als geaccepteerde functionaliteit.
+- De centrale bronpoort bevat OfficeCalcGridLayoutContractTest, OfficeCalcQuantityAdjustmentsTest, OfficeNavigationV2Test en de Chromium-proef van de Calc-werkbank. Deze blijven behouden. Geen functionele broncode, schema, activatievoorzieningen of runtime-only bestanden verwijderd. Geen website-, API-, database- of productiewijzigingen.
+- Batch 10 pas na merge van batch 9 ter review aanbieden via de bestaande centrale pipeline.
