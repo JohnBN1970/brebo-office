@@ -24,8 +24,7 @@ jobs:
           php office-independent/tests/OfficeCalcProjectLaborTotalTest.php
       - name: Isolated material writer SQLite integration
         run: |
-          php -m | grep -i '^pdo_sqlite
-
+          php -m | grep -i pdo_sqlite
           php -l office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
           php office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
       - name: Window takeoff 16 to 17 regression
