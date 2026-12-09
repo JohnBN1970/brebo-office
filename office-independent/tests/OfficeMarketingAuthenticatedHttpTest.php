@@ -38,6 +38,9 @@ $unavailable->exec('DROP TABLE office_crm_leads');
 $unavailable = null;
 $public = realpath(__DIR__.'/../public');
 $src = realpath(__DIR__.'/../src');
+// Match the native router's buffer registration. In particular, do not call
+// decorate() with a fabricated text/html type: the controller must emit the
+// Content-Type that OfficeNavigation::register() reads from the real response.
 $router = '<?php $_SERVER["HTTPS"]="on"; require_once '.var_export($src.'/Intake/OfficeNavigation.php',true).';'
     .'$case=is_string($_GET["_case"]??null)?$_GET["_case"]:"";'
     .'if($case==="disabled")putenv("OFFICE_TEST_MARKETING_ENABLED=disabled");'
@@ -48,7 +51,7 @@ $router = '<?php $_SERVER["HTTPS"]="on"; require_once '.var_export($src.'/Intake
     .'if($case==="intake-off")putenv("OFFICE_INTAKE_LEAD_LINK_SCHEMA_VERIFIED=disabled");'
     .'if($case==="http")$_SERVER["HTTPS"]="off";'
     .'if($case==="unavailable")putenv('.var_export('OFFICE_INTAKE_PDO_DSN=sqlite:'.$dir.'/unavailable.sqlite',true).');'
-    .'ob_start(static fn($html)=>\Brebo\Office\Intake\OfficeNavigation::decorate($html,"/office-test/marketing",[],http_response_code()?:200,"text/html"));'
+    .'\Brebo\Office\Intake\OfficeNavigation::register();'
     .'require '.var_export($public.'/office-marketing.php',true).';';
 file_put_contents($dir.'/router.php', $router);
 $socket = stream_socket_server('tcp://127.0.0.1:0');
@@ -70,6 +73,32 @@ $process = proc_open([PHP_BINARY,'-S',$address,$dir.'/router.php'],
  [0=>['pipe','r'],1=>['file',$dir.'/server.log','a'],2=>['file',$dir.'/server.log','a']],$pipes,$public,$env);
 if (!is_resource($process)) throw new RuntimeException('Cannot start fixture server');
 $expect = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
+$expectWorkspaceShell = static function (string $html) use ($expect): void {
+ $dom = new DOMDocument();
+ $previous = libxml_use_internal_errors(true);
+ $dom->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+ libxml_clear_errors();
+ libxml_use_internal_errors($previous);
+ $xpath = new DOMXPath($dom);
+ $expect($xpath->query('//body[contains(concat(" ",normalize-space(@class)," ")," office-ui ")]')->length===1,
+     'Shared CompanyControl body theme missing from real controller response');
+ $expect($xpath->query('//div[@class="office-shell"]/main[@class="office-marketing-page"]')->length===1,
+     'Marketing main is not inside the shared workspace shell');
+ $expect($xpath->query('//nav[@aria-label="Hoofdnavigatie"]')->length===1,
+     'Shared main navigation missing or duplicated');
+ $expect($xpath->query('//header[@class="office-app-bar"]')->length===1,
+     'Shared workspace controls missing or duplicated');
+ foreach (['office-navigation.css','office-theme.css'] as $asset) {
+  $expect($xpath->query('//link[@rel="stylesheet" and @href="/office-test/assets/'.$asset.'"]')->length===1,
+      'Shared workspace stylesheet missing or duplicated: '.$asset);
+ }
+ $expect($xpath->query('//script[@src="/office-test/assets/office-theme.js"]')->length===1,
+     'Real theme script missing or duplicated');
+ foreach (['day','night','system'] as $theme) {
+  $expect($xpath->query('//button[@data-office-mode="'.$theme.'"]')->length===1,
+      'Shared theme control missing: '.$theme);
+ }
+};
 try {
  fclose($pipes[0]);
  for ($i=0;$i<100;$i++) {
@@ -89,6 +118,7 @@ try {
  [$status,$body,$headers]=$request($token);
  $expect($status===200 && str_contains($body,'office-marketing-page') && str_contains($body,'CompanyControl'),
      'Authenticated Marketing failed: '.$status.' '.substr($body,0,200));
+ $expectWorkspaceShell($body);
  $expect(str_contains($body,'Fictief project:') && str_contains($body,'/office-test/crm/aanvragen/detail?id=11'),
      'Existing lead data or lead drilldown missing');
  $expect(str_contains($body,'/office-test/crm/verkoopkansen/fase?id=31'), 'Existing deal drilldown missing');
@@ -126,9 +156,11 @@ try {
  $expect($status===200 && !str_contains($intakeOff,'CI-IN-101'), 'Unverified intake data exposed');
  [$status,$empty]=$request($token,'jaar=2027');
  $expect($status===200 && !str_contains($empty,'Fictief project:'), 'Empty cohort contains previous-year data');
+ $expectWorkspaceShell($empty);
  [$status,$missing]=$request($token,'_case=unavailable');
  $expect($status===200 && !str_contains($missing,'Fictief project:')
      && str_contains($missing,'unavailable'), 'Missing source was not shown as unavailable');
+ $expectWorkspaceShell($missing);
  if (($argv[1]??'')==='--fixtures') {
   $target=$argv[2]??'';
   if ($target==='' || (!is_dir($target) && !mkdir($target,0700,true))) throw new RuntimeException('Fixture directory unavailable');
