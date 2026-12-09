@@ -60,6 +60,8 @@ $body = json_encode([
  'source' => 'website', 'request_id' => 'WEB-SIGNED-001',
  'disciplines' => ['bouw'], 'address' => 'Marktstraat 10',
  'postal_code' => '1234ab', 'city' => 'Rotterdam',
+ 'campaign_id' => 12, 'campaign_source_code' => 'winter_2026',
+ 'first_touch_channel' => 'website',
 ], JSON_THROW_ON_ERROR);
 $sign = static fn (string $raw, string $nonce): string => 'sha256=' . hash_hmac('sha256', "website\n" . $timestamp . "\n" . $nonce . "\n" . $raw, $key);
 $nonce = hash('sha256', 'delivery-1');
@@ -96,11 +98,30 @@ $retry = $receiver->receive('website', $body, $timestamp, $sign($body, hash('sha
 if ($retry !== $first) {
     throw new RuntimeException('fresh_nonce_retry_failed');
 }
+$attribution = $db->prepare('SELECT campaign_id,campaign_source_code,first_touch_channel FROM office_intake_attribution WHERE request_id=?');
+$attribution->execute([$first['request_id']]);
+$saved = $attribution->fetch(PDO::FETCH_ASSOC);
+if (!is_array($saved) || (int)$saved['campaign_id'] !== 12
+ || $saved['campaign_source_code'] !== 'winter_2026'
+ || $saved['first_touch_channel'] !== 'website') {
+    throw new RuntimeException('signed_intake_lost_campaign_attribution');
+}
+$conflictingBody = json_encode(array_replace(json_decode($body, true, 32, JSON_THROW_ON_ERROR), ['campaign_id' => 13]), JSON_THROW_ON_ERROR);
+$conflictingNonce = hash('sha256', 'delivery-conflicting-attribution');
+$expectRejected(
+ static fn () => $receiver->receive('website', $conflictingBody, $timestamp, $sign($conflictingBody, $conflictingNonce), $conflictingNonce, $now),
+ 'signed_attribution_conflict_accepted'
+);
+$attribution->execute([$first['request_id']]);
+if ($attribution->fetch(PDO::FETCH_ASSOC) !== $saved) {
+    throw new RuntimeException('signed_conflict_overwrote_attribution');
+}
 foreach ([
  'office_intake_requests' => 1,
  'office_intake_events' => 1,
  'office_intake_request_disciplines' => 1,
- 'office_intake_signed_nonces' => 2,
+ 'office_intake_attribution' => 1,
+ 'office_intake_signed_nonces' => 3,
 ] as $table => $expected) {
     if ((int) $db->query('SELECT COUNT(*) FROM ' . $table)->fetchColumn() !== $expected) {
         throw new RuntimeException('count_mismatch_' . $table);

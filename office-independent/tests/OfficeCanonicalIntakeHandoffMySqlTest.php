@@ -60,6 +60,9 @@ $website = [
     'postal_code' => '1234ab',
     'city' => 'ROTTERDAM',
     'relation_id' => 7,
+    'campaign_id' => 12,
+    'campaign_source_code' => 'winter_2026',
+    'first_touch_channel' => 'website',
 ];
 $first = $handoff->register($website);
 if ($first['request_id'] < 1 || $first['building_id'] !== '42'
@@ -69,6 +72,24 @@ if ($first['request_id'] < 1 || $first['building_id'] !== '42'
 $retry = $handoff->register($website);
 if ($retry !== $first) {
     throw new RuntimeException('website_retry_not_idempotent');
+}
+$readAttribution = $db->prepare('SELECT campaign_id,campaign_source_code,first_touch_channel FROM office_intake_attribution WHERE request_id=?');
+$readAttribution->execute([$first['request_id']]);
+$attribution = $readAttribution->fetch(PDO::FETCH_ASSOC);
+if (!is_array($attribution) || (int)$attribution['campaign_id'] !== 12
+    || $attribution['campaign_source_code'] !== 'winter_2026'
+    || $attribution['first_touch_channel'] !== 'website') {
+    throw new RuntimeException('handoff_lost_campaign_attribution');
+}
+try {
+    $handoff->register(array_replace($website, ['campaign_id' => 13]));
+    throw new RuntimeException('handoff_attribution_conflict_accepted');
+} catch (DomainException $expected) {
+    if ($expected->getMessage() !== 'intake_retry_attribution_conflict') throw $expected;
+}
+$readAttribution->execute([$first['request_id']]);
+if ($readAttribution->fetch(PDO::FETCH_ASSOC) !== $attribution) {
+    throw new RuntimeException('handoff_conflict_overwrote_attribution');
 }
 $email = $handoff->register([
     'source' => 'email',
@@ -97,6 +118,7 @@ $counts = [
     'office_intake_requests' => 3,
     'office_intake_request_disciplines' => 4,
     'office_intake_events' => 3,
+    'office_intake_attribution' => 1,
     'office_buildings' => 3,
 ];
 foreach ($counts as $table => $expected) {
