@@ -76,5 +76,4 @@ final class OfficeFinanceDashboard {
     $h.='</div><p class="fd-note">Geen bewijs van bankbetaling. Betalingen worden afzonderlijk geregistreerd.</p><div class="fd-actions"><a href="'.$sale.'">Naar verkoopfacturen</a><a href="'.$admin.'">Financiële administratie openen</a><a href="'.$e($url('finance/nieuw')).'">Nieuwe inkoopfactuur</a></div></section></div>';return $h;
   }
   private static function decimalMoney(mixed $v):string{return '€ '.number_format((float)$v,2,',','.');}
-  }
 }
