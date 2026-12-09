@@ -46,6 +46,26 @@ final class OfficeProjectPortfolioView
         return $html . '</tbody></table></div></section>';
     }
 
+    public static function renderFinancialSummary(array $projects, array $totals = []): string
+    {
+        $escape = static fn(mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $summary = OfficeProjectPageStructure::portfolioSummary($projects);
+        $html = '<div class="office-portfolio-kpis">';
+        foreach ([
+            'Projecten' => (string)(int)$summary['projects'],
+            'In uitvoering' => (string)(int)$summary['active'],
+            'In voorbereiding' => (string)(int)$summary['preparation'],
+            'Totale opdrachtwaarde' => isset($totals['contract_value_cents']) && is_int($totals['contract_value_cents']) ? '€ ' . number_format($totals['contract_value_cents'] / 100, 2, ',', '.') : 'Niet beschikbaar',
+            'Vastgestelde inkoopbegroting' => isset($totals['procurement_budget_cents']) && is_int($totals['procurement_budget_cents']) ? '€ ' . number_format($totals['procurement_budget_cents'] / 100, 2, ',', '.') : 'Niet beschikbaar',
+            'Arbeidsuren · cumulatief goedgekeurd' => isset($totals['approved_cumulative_seconds']) && is_int($totals['approved_cumulative_seconds']) && $totals['approved_cumulative_seconds'] >= 0 ? number_format($totals['approved_cumulative_seconds'] / 3600, 2, ',', '.') . ' uur' : 'Niet beschikbaar',
+        ] as $label => $value) {
+            $html .= '<article class="office-portfolio-kpi"><small>' . $escape($label)
+                . '</small><strong>' . $escape($value) . '</strong></article>';
+        }
+        $html .= '</div>';
+        return $html;
+    }
+
     public static function styles(): string
     {
         return '.office-project-portfolio{padding:0 4px 20px}.office-portfolio-header h2{font-size:21px;margin:4px 0 6px}.office-portfolio-header p{color:#526278;margin:0 0 16px}'
