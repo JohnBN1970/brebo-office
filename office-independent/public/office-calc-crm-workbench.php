@@ -156,7 +156,7 @@ try {
                 if((string)$existing[0]['cost_type']!=='material')$deny(400,'NOT_MATERIAL_LINE');
             }
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcRecipeMaterialWriter.php';
-            (new \\Brebo\\Office\\Calculation\\OfficeCalcRecipeMaterialWriter($repo,$materialSource))->save(
+            (new \Brebo\Office\Calculation\OfficeCalcRecipeMaterialWriter($repo,$materialSource))->save(
                 $draft,$actor,$targetLine!==''?$targetLine:bin2hex(random_bytes(12)),
                 (string)($_POST['expected_revision']??''),$rights,
                 $articleId,$priceId,
