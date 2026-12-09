@@ -122,7 +122,8 @@ final class OfficeReportPrintView
                                 $block['type']==='annotation'?[$data]:[],
                                 $value('caption'),
                                 $value('description'),
-                                $value('size')
+                                $value('size'),
+                                 $data['crop']??[]
                             );
 
                             break;
