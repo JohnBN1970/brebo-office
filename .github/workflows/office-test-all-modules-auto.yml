@@ -187,6 +187,8 @@ jobs:
           export SALES_JSDOM_MODULE="$RUNNER_TEMP/sales-dom/node_modules/jsdom"
           node office-independent/tests/OfficeSalesEditorDomTest.cjs "$RUNNER_TEMP/sales-layout.html" "$RUNNER_TEMP/term-layout.html"
           node office-independent/tests/OfficeFinancePartyDomTest.cjs "$RUNNER_TEMP/finance-party.html"
+      - name: Validate OnSite zone database isolation
+        run: php office-independent/tests/OnSiteZoneTestDatabaseTest.php
       - name: Validate OnSite approval and weekly deductions
         run: php office-independent/tests/OfficeLabourAtomicApprovalContractTest.php
       - name: Validate dashboard calculations, privacy and preferences

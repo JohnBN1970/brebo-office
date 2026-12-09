@@ -41,11 +41,13 @@ try {
   $secret=getenv('OFFICE_TEST_ZONE_CSRF_SECRET')?:'';
   if (strlen($secret)<32) throw new RuntimeException('zone_secret_unavailable');
   $dsn=getenv('OFFICE_INTAKE_PDO_DSN')?:'';
-  if (!preg_match('/^mysql:host=(?:localhost|127\.0\.0\.1);dbname=u213420663_office_test;charset=utf8mb4$/D',$dsn)
-    || getenv('OFFICE_INTAKE_DB_USER')!=='u213420663_office_test')
+  require_once dirname(__DIR__).'/src/Inzet/OnSiteZoneTestDatabase.php';
+  if (!\Brebo\Office\Inzet\OnSiteZoneTestDatabase::allows($dsn,getenv('OFFICE_INTAKE_DB_USER')?:''))
     throw new RuntimeException('zone_database_unavailable');
   $db=new PDO($dsn,getenv('OFFICE_INTAKE_DB_USER'),getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',
     [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+  if ($db->query('SELECT DATABASE()')->fetchColumn()!==getenv('OFFICE_INTAKE_DB_USER'))
+    throw new RuntimeException('zone_database_unavailable');
   $provider=new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(
     new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time());
   $actor=$provider->currentOperator();
