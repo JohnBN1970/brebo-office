@@ -453,7 +453,7 @@ if($collaboration!==null){
     }catch(DomainException){$deny(403,'DRAFT_ACCESS');}catch(Throwable){$deny(503,'HISTORY_UNAVAILABLE');}
     try{
         require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDraftComparison.php';
-        $comparison=(new \Brebo\Office\Calculation\OfficeCalcDraftComparison($db))->read($draft,$actor,$rights,is_string($_GET['compare_from']??null)?$_GET['compare_from']:null,is_string($_GET['compare_to']??null)?$_GET['compare_to']:null,max(1,(int)($_GET['compare_page']??1)));
+        $comparison=(new \Brebo\Office\Calculation\OfficeCalcDraftComparison($db))->read($draft,$actor,$rights,is_string($_GET['compare_from']??null)?$_GET['compare_from']:null,is_string($_GET['compare_to']??null)?$_GET['compare_to']:null,max(1,(int)($_GET['compare_page']??1)),max(1,(int)($_GET['compare_reference_page']??1)),is_string($_GET['compare_reference_search']??null)?$_GET['compare_reference_search']:'');
     }catch(DomainException $error){$comparisonError=$error->getMessage();}catch(Throwable){$comparisonError='De vergelijking is tijdelijk niet beschikbaar.';}
 }
 if($materialSource!==null){

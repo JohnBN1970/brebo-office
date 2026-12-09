@@ -27,7 +27,7 @@ foreach ([
     'office_operator_sessions(token_hash CHAR(64) PRIMARY KEY,operator_id BIGINT UNSIGNED,expires_at DATETIME,revoked_at DATETIME NULL)',
     'office_login_attempts(identity_hash CHAR(64) PRIMARY KEY,failures INT,window_started_at DATETIME)',
     'office_module_permissions(operator_id BIGINT UNSIGNED,module VARCHAR(32),permission VARCHAR(32))',
-    'office_crm_opportunities(id BIGINT UNSIGNED PRIMARY KEY,revision BIGINT,stage VARCHAR(24),status VARCHAR(24))',
+    'office_crm_opportunities(id BIGINT UNSIGNED PRIMARY KEY,revision BIGINT,stage VARCHAR(24),status VARCHAR(24),relation_id BIGINT UNSIGNED,contact_id BIGINT UNSIGNED,title VARCHAR(255),currency CHAR(3))',
     'office_calc_calculations(id BIGINT UNSIGNED PRIMARY KEY,project_id BIGINT UNSIGNED NULL)',
     'office_calc_crm_drafts(id BIGINT UNSIGNED PRIMARY KEY,opportunity_id BIGINT UNSIGNED,crm_revision BIGINT,project_id BIGINT UNSIGNED NULL,created_by BIGINT UNSIGNED,calculation_id BIGINT UNSIGNED UNIQUE,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
     'calculations(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,office_project_id BIGINT UNSIGNED NULL,office_calculation_id BIGINT UNSIGNED UNIQUE,code VARCHAR(128) UNIQUE,title VARCHAR(255),status VARCHAR(24))',
@@ -40,12 +40,16 @@ foreach ([
     'office_crm_leads(id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,converted_opportunity_id BIGINT UNSIGNED)',
     'office_crm_deal_buildings(opportunity_id BIGINT UNSIGNED,building_id BIGINT UNSIGNED)',
     'office_calc_line_building_sources(calculation_line_id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,building_element_id BIGINT UNSIGNED,building_element_revision BIGINT UNSIGNED)',
+    'office_quotations(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,relation_id BIGINT UNSIGNED,opportunity_id BIGINT UNSIGNED,contact_id BIGINT UNSIGNED,calculation_id BIGINT UNSIGNED,calculation_version INT,quotation_type VARCHAR(32),title VARCHAR(255),status VARCHAR(24),currency CHAR(3),version INT,created_by BIGINT UNSIGNED,amount_ex_vat_cents BIGINT DEFAULT 0,updated_at DATETIME,approved_by BIGINT UNSIGNED,approved_at DATETIME)',
+    'office_quotation_versions(quotation_id BIGINT UNSIGNED,version INT,snapshot_json LONGTEXT,snapshot_sha256 CHAR(64),created_by BIGINT UNSIGNED,PRIMARY KEY(quotation_id,version))',
+    'office_quotation_budget_bindings(quotation_id BIGINT UNSIGNED,quotation_version INT,opportunity_id BIGINT UNSIGNED,draft_id BIGINT UNSIGNED,calculation_version INT,cost_json LONGTEXT,cost_sha256 CHAR(64),PRIMARY KEY(quotation_id,quotation_version))',
 ] as $table) $db->exec('CREATE TABLE '.$table.' ENGINE=InnoDB');
 foreach (['Calculation/OfficeCalcDraftPriceSourceSchema', 'Crm/OfficeOrderNumbers'] as $class) require_once $office.'/src/'.$class.'.php';
 foreach (\Brebo\Office\Calculation\OfficeCalcDraftPriceSourceSchema::columns() as $name=>$definition) {
     $db->exec('ALTER TABLE calculation_lines ADD COLUMN '.$name.' '.$definition);
 }
 $db->exec(\Brebo\Office\Crm\OfficeOrderNumbers::SCHEMA);
+$db->exec(\Brebo\Office\Crm\OfficeOrderNumbers::QUOTATION_SCHEMA);
 $db->exec('CREATE TABLE office_development_migrations(migration_id VARCHAR(190) PRIMARY KEY,checksum CHAR(64) NOT NULL) ENGINE=InnoDB');
 require_once $root.'/scripts/deployment/office_test_calc_commercial_migration.php';
 officeTestMigrateCalcCommercial($db,$office);
@@ -63,7 +67,7 @@ foreach (['owner'=>7,'editor'=>8,'outsider'=>9,'reader'=>10] as $role=>$id) {
     $credentials[$role] = ['id'=>$id,'username'=>'calc-ci-'.$role,'password'=>bin2hex(random_bytes(24))];
     $insert->execute([$id,$credentials[$role]['username'],password_hash($credentials[$role]['password'],PASSWORD_DEFAULT),$role==='reader'?0:1]);
 }
-$db->exec("INSERT INTO office_crm_opportunities VALUES(11,1,'proposal','open');
+$db->exec("INSERT INTO office_crm_opportunities VALUES(11,1,'proposal','open',1,NULL,'FICTIEF actueel dossier','EUR');
     INSERT INTO office_calc_calculations VALUES(101,NULL);
     INSERT INTO office_calc_crm_drafts(id,opportunity_id,crm_revision,created_by,calculation_id) VALUES(1,11,1,7,101);
     INSERT INTO office_calc_crm_draft_collaborators VALUES(1,8,7);
@@ -95,6 +99,8 @@ $env = array_merge(getenv(), [
     'OFFICE_CALC_BUILDING_CONTEXT_ENABLED'=>'enabled',
     'OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_QUOTATIONS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'disabled',
     'OFFICE_TEST_BUILDING_DWELLINGS_SCHEMA_VERIFIED'=>'disabled','OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED'=>'disabled',
     'OFFICE_MAIL_OUTBOUND_ENABLED'=>'disabled','OFFICE_SALES_SEND_ENABLED'=>'disabled',
     'OFFICE_PAYMENT_ENABLED'=>'disabled','OFFICE_BANK_API_ENABLED'=>'disabled','OFFICE_WEBHOOK_ENABLED'=>'disabled',
@@ -302,6 +308,50 @@ try {
     [$status]=$send('owner',$workbench,$form('owner')+array_replace($moveBlock,['heading_id'=>'999999','before_block_key'=>'']));
     calcCheck($status===422,'foreign_block_target_heading_rejected');
     calcCheck($db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)===$beforeInvalidMove && $unchangedBlockRows()===$beforeBlockRows,'invalid_block_move_keeps_audit_and_source_unchanged');
+
+    // A real, separately authorized quotation from another draft remains comparable after its source changes.
+    require_once $office.'/src/Quotation/OfficeCalculationQuotationDraft.php';
+    require_once $office.'/src/Calculation/OfficeCalcDraftCollaboration.php';
+    foreach (['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED','OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'] as $flag) putenv($flag.'=enabled');
+    $db->exec("INSERT INTO office_crm_opportunities VALUES(12,1,'proposal','open',1,NULL,'FICTIEVE goedgekeurde referentie','EUR');
+        INSERT INTO office_calc_calculations VALUES(102,NULL);
+        INSERT INTO office_calc_crm_drafts(id,opportunity_id,crm_revision,created_by,calculation_id) VALUES(2,12,1,9,102);
+        INSERT INTO office_calc_crm_draft_collaborators VALUES(2,7,9),(2,8,9);
+        INSERT INTO office_order_number_series(calculation_id) VALUES(102);
+        INSERT INTO calculations(id,office_calculation_id,code,title,status) VALUES(9001,102,'FICTIEVE-REF','FICTIEVE referentie','draft');
+        INSERT INTO calculation_versions(id,calculation_id,version_no,status,direct_cost) VALUES(9001,9001,1,'draft',1264);
+        INSERT INTO calculation_lines(id,version_id,sort_order,line_type,code,description,unit,quantity,labour_unit_cost,material_unit_cost,equipment_unit_cost,subcontracting_unit_cost,other_unit_cost,calc_labor_norm,calc_labor_hours,calc_labor_hourly_rate,source_details)
+            VALUES(9001,9001,1,'item','L:norm16','FICTIEF historisch normwerk','st',16,65,2,3,4,5,1.25,20,52,'{}')");
+    $referenceQuotation=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::create($db,12,2,1,9);
+    $referenceAudit=new \Brebo\Office\Calculation\OfficeCalcDraftCollaboration($db);
+    $referenceState=$referenceAudit->state(2);
+    $db->beginTransaction();$referenceAudit->record(2,9,'revision_saved','FICTIEVE offertebron',$referenceState,$referenceState);
+    $referenceEvent=(int)$db->lastInsertId();$db->commit();
+    \Brebo\Office\Quotation\OfficeCalculationQuotationDraft::approve($db,12,$referenceQuotation,1,8);
+    $db->beginTransaction();\Brebo\Office\Crm\OfficeOrderNumbers::reserveQuotation($db,$referenceQuotation,1,12);$db->commit();
+    $db->exec("UPDATE calculation_lines SET quantity=18,calc_labor_hours=22.5 WHERE id=9001;
+        UPDATE calculation_versions SET direct_cost=1422 WHERE id=9001;
+        UPDATE office_quotations SET status='draft',approved_by=NULL,approved_at=NULL WHERE id=$referenceQuotation");
+    \Brebo\Office\Quotation\OfficeCalculationQuotationDraft::create($db,12,2,1,9);
+    $referenceEvidence=$db->query('SELECT * FROM office_quotation_versions ORDER BY quotation_id,version')->fetchAll(PDO::FETCH_ASSOC);
+    $referenceChanges=$db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $referenceUrl=$workbench.'&compare_from=approved:'.$referenceQuotation.':1&compare_to=current';
+    [$status,$referencePage]=$send('owner',$referenceUrl);
+    if (getenv('OFFICE_CALC_CI_REVIEW_DIR') && is_dir((string)getenv('OFFICE_CALC_CI_REVIEW_DIR'))) file_put_contents(getenv('OFFICE_CALC_CI_REVIEW_DIR').'/approved-reference.html',str_replace('/office-test/assets/','assets/',$referencePage));
+    calcCheck($status===200,'authenticated_reference_route');
+    calcCheck($referenceEvent>0 && str_contains($referencePage,'Vastgelegde calculatieregistratie #'.$referenceEvent.' komt exact overeen'),'approved_reference_reads_verified_audit');
+    calcCheck(str_contains($referencePage,'Regelhoeveelheden per eenheid')
+        && str_contains($referencePage,'<th scope="row">Som effectieve regelhoeveelheden</th><td class="numeric">16</td>')
+        && str_contains($referencePage,'Eerder goedgekeurd; exacte offerteversie uitgegeven'),'authenticated_other_approved_calculation_uses_exact_historical_source');
+    calcCheck($db->query('SELECT * FROM office_quotation_versions ORDER BY quotation_id,version')->fetchAll(PDO::FETCH_ASSOC)===$referenceEvidence
+        && $db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)===$referenceChanges
+        && $db->query('SELECT quantity FROM calculation_lines WHERE id=9001')->fetchColumn()==='18.0000','reference_comparison_never_mutates_current_or_approved_source');
+    [$status,$unapprovedPage]=$send('owner',$workbench.'&compare_from=approved:'.$referenceQuotation.':2&compare_to=current');
+    calcCheck($status===200 && str_contains($unapprovedPage,'Deze goedgekeurde referentie is niet beschikbaar binnen je toegangsrechten.'),'newer_unapproved_reference_is_rejected');
+    $db->exec('DELETE FROM office_calc_crm_draft_collaborators WHERE draft_id=2 AND operator_id=7');
+    [$status,$revokedReference]=$send('owner',$referenceUrl);
+    calcCheck($status===200 && str_contains($revokedReference,'Deze goedgekeurde referentie is niet beschikbaar binnen je toegangsrechten.') && !str_contains($revokedReference,'FICTIEF historisch normwerk'),'source_access_rechecked_independently_on_http_selection');
+    $db->exec('INSERT INTO office_calc_crm_draft_collaborators VALUES(2,7,9)');
     if (getenv('OFFICE_CALC_CI_REVIEW_DIR')) {
         $review=(string)getenv('OFFICE_CALC_CI_REVIEW_DIR');
         if (!is_dir($review)) throw new RuntimeException('Review directory must already exist');
@@ -309,6 +359,7 @@ try {
         calcCheck($status===200,'review_render');
         file_put_contents($review.'/workbench.html',str_replace('/office-test/assets/','assets/',$page));
         file_put_contents($review.'/comparison.html',str_replace('/office-test/assets/','assets/',$comparisonPage));
+        file_put_contents($review.'/approved-reference.html',str_replace('/office-test/assets/','assets/',$referencePage));
         file_put_contents($review.'/quantity-control.html',str_replace('/office-test/assets/','assets/',$quantityResult));
         if (!is_dir($review.'/assets')) mkdir($review.'/assets');
         foreach (['office-calc-workbench.js','office-calc-grid.js'] as $name) copy($office.'/public/'.$name,$review.'/assets/'.$name);

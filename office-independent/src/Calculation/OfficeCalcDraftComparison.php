@@ -9,6 +9,7 @@ use Throwable;
 require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
 require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
 require_once __DIR__.'/OfficeCalcLineRules.php';
+require_once __DIR__.'/OfficeCalcApprovedReferenceReader.php';
 
 /** Read-only comparison of the existing canonical draft and its verified audit snapshots. */
 final class OfficeCalcDraftComparison
@@ -19,8 +20,8 @@ final class OfficeCalcDraftComparison
 
     public function __construct(private readonly PDO $db) {}
 
-    /** Selectors are draft-scoped audit IDs, never another calculation's identifier. */
-    public function read(int $draft, int $actor, callable $rights, ?string $from = null, ?string $to = null, int $page = 1): array
+    /** Own audit IDs or independently authorized, exact approved quotation versions. */
+    public function read(int $draft, int $actor, callable $rights, ?string $from = null, ?string $to = null, int $page = 1, int $referencePage = 1, string $referenceSearch = ''): array
     {
         if (getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED') !== 'enabled'
             || getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED') !== 'enabled'
@@ -38,6 +39,17 @@ final class OfficeCalcDraftComparison
             if (!$audit->canEdit($actor, $draft)) throw new DomainException('Geen toegang tot deze calculatierevisies.');
             $current = $audit->state($draft);
             $calculationId = $current['calculation']['id'] ?? null;
+            $references=['options'=>[],'page'=>1,'pages'=>1,'count'=>0,'search'=>$referenceSearch];
+            $referenceNotice='Goedgekeurde referenties zijn beschikbaar zodra het bestaande offerte- en uitgifteschema is geverifieerd.';
+            if (OfficeCalcApprovedReferenceReader::available()) {
+                try {
+                    $references=(new OfficeCalcApprovedReferenceReader($this->db))->options($draft,$actor,$rights,$referencePage,$referenceSearch);
+                    $referenceNotice='Referenties tonen andere calculaties waarvoor je afzonderlijk toegang hebt. Alleen de exact goedgekeurde actuele offerteversie of een eerder uitgegeven versie is selecteerbaar. Oudere versies zonder bronhash kunnen niet volledig worden vergeleken.';
+                } catch (\PDOException) {
+                    // A missing optional quotation dependency must not disable existing own-draft comparisons.
+                    $referenceNotice='De offertebron voor goedgekeurde referenties is tijdelijk niet beschikbaar.';
+                }
+            }
             $q = $this->db->prepare('SELECT COUNT(*) FROM office_calc_crm_draft_changes WHERE draft_id=? AND event_kind IN ('.self::EVENTS.')');
             $q->execute([$draft]);
             $count = (int)$q->fetchColumn();
@@ -48,16 +60,19 @@ final class OfficeCalcDraftComparison
             $history = $q->fetchAll(PDO::FETCH_ASSOC);
             $from ??= $history !== [] ? 'revision:'.$history[0]['id'] : 'current';
             $to ??= 'current';
-            $old = $this->resolve($draft, $from, $current, $calculationId);
-            $new = $from === $to ? $old : $this->resolve($draft, $to, $current, $calculationId);
+            $old = $this->resolve($draft, $actor, $rights, $from, $current, $calculationId);
+            $new = $from === $to ? $old : $this->resolve($draft, $actor, $rights, $to, $current, $calculationId);
             $options = ['current'=>['selector'=>'current','label'=>'Actuele calculatie','event'=>null]];
             foreach ($history as $event) $options['revision:'.$event['id']] = self::option($event);
+            foreach ($references['options'] as $option) $options[$option['selector']]=$option;
             foreach ([$old,$new] as $selected) {
                 if ($selected['event'] !== null) $options[$selected['selector']] = self::option($selected['event']);
+                elseif (isset($selected['reference'])) $options[$selected['selector']]=['selector'=>$selected['selector'],'label'=>$selected['label'],'event'=>null,'kind'=>'reference'];
             }
             $comparison = self::compareStates($old['state'], $new['state']);
-            $comparison += ['from'=>$old, 'to'=>$new, 'options'=>array_values($options), 'page'=>$page, 'pages'=>$pages, 'history_count'=>$count];
-            $comparison['scope_notice'] = 'Je vergelijkt de actuele calculatie en controleerbare revisiemomenten van ditzelfde concept. Een eerdere goedgekeurde calculatie uit een ander concept is hier niet beschikbaar: daarvoor ontbreekt een afzonderlijk gecontroleerde bronkoppeling met toegangsrechten. Een revisiemoment is geen goedkeuring.';
+            $comparison += ['from'=>$old, 'to'=>$new, 'options'=>array_values($options), 'page'=>$page, 'pages'=>$pages, 'history_count'=>$count,
+                'references'=>$references,'reference_notice'=>$referenceNotice,'references_available'=>OfficeCalcApprovedReferenceReader::available()];
+            $comparison['scope_notice'] = 'Eigen revisiemomenten zijn geen goedkeuring. Een goedgekeurde referentie gebruikt uitsluitend de exacte offertebron, na controle van je rechten op dat andere dossier. Hoofdgroepen en andere instellingen die daarin niet zijn vastgelegd blijven onbekend.';
             $this->db->commit();
             return $comparison;
         } catch (Throwable $error) {
@@ -66,8 +81,9 @@ final class OfficeCalcDraftComparison
         }
     }
 
-    private function resolve(int $draft, string $selector, array $current, mixed $calculationId): array
+    private function resolve(int $draft, int $actor, callable $rights, string $selector, array $current, mixed $calculationId): array
     {
+        if (str_starts_with($selector,'approved:')) return (new OfficeCalcApprovedReferenceReader($this->db))->read($draft,$actor,$rights,$selector);
         if ($selector === 'current') {
             return ['selector'=>'current','label'=>'Actuele calculatie','state'=>$current,'event'=>null,'verified'=>false];
         }
@@ -108,9 +124,11 @@ final class OfficeCalcDraftComparison
     /** Pure projection: uses the captured quantities and prices, never current catalog data. */
     public static function compareStates(array $before, array $after): array
     {
-        $sameVersion = (string)($before['version']['id']??'') === (string)($after['version']['id']??'');
-        $old = self::lines($before, $sameVersion, 'before');
-        $new = self::lines($after, $sameVersion, 'after');
+        $crossCalculation=isset($before['calculation']['id'],$after['calculation']['id'])
+            && (string)$before['calculation']['id']!==(string)$after['calculation']['id'];
+        $sameVersion = !$crossCalculation && (string)($before['version']['id']??'') === (string)($after['version']['id']??'');
+        $old = self::lines($before, $sameVersion, 'before', $crossCalculation);
+        $new = self::lines($after, $sameVersion, 'after', $crossCalculation);
         $rows = [];
         $counts = ['added'=>0,'removed'=>0,'changed'=>0,'unchanged'=>0];
         foreach (array_unique([...array_keys($new), ...array_keys($old)]) as $key) {
@@ -139,7 +157,9 @@ final class OfficeCalcDraftComparison
             $commercial[]=['label'=>$label,'before'=>$a,'after'=>$b,'difference'=>$a!==null&&$b!==null?bcsub($b,$a,8):null];
         }
         $warnings = [];
-        if (!$sameVersion) {
+        if ($crossCalculation) {
+            $warnings[]='Tussen verschillende calculaties worden alleen unieke regels met hetzelfde vastgelegde leverancierartikel en dezelfde eenheid gekoppeld. Andere regels staan afzonderlijk bij Van of Naar; gelijke omschrijvingen of regelcodes bewijzen geen gezamenlijke bron.';
+        } elseif (!$sameVersion) {
             foreach ([$before,$after] as $point) {
                 $codes=array_map(self::logicalCode(...),$point['lines']??[]);
                 if (in_array('',$codes,true)||count($codes)!==count(array_unique($codes))) {
@@ -151,19 +171,26 @@ final class OfficeCalcDraftComparison
         $overrides = self::overrides($before, $after);
         if (!$overrides['complete']) $warnings[]='Een of beide revisies bevatten geen volledige momentopname van de receptpercentages. Ontbrekende percentages zijn onbekend; ze worden niet als nul of als centrale percentages weergegeven.';
         if (!array_key_exists('headings',$before) || !array_key_exists('headings',$after)) $warnings[]='De hoofdgroepindeling is niet in beide momentopnamen vastgelegd. Alleen vastgelegde toewijzingen kunnen worden vergeleken.';
-        return ['rows'=>$rows,'counts'=>$counts,'totals'=>$totals,'commercial'=>$commercial,'overrides'=>$overrides['rows'],'warnings'=>$warnings];
+        $units=[];
+        if ($crossCalculation) {
+            $a=self::unitSummary($before,'before');$b=self::unitSummary($after,'after');
+            foreach(array_unique([...array_keys($a),...array_keys($b)]) as $unit) $units[]=['unit'=>$a[$unit]['unit']??$b[$unit]['unit'],'before'=>$a[$unit]??null,'after'=>$b[$unit]??null];
+        }
+        return ['rows'=>$rows,'counts'=>$counts,'totals'=>$totals,'commercial'=>$commercial,'overrides'=>$overrides['rows'],'warnings'=>$warnings,
+            'cross_calculation'=>$crossCalculation,'unit_summary'=>$units];
     }
 
-    private static function lines(array $state, bool $sameVersion, string $side): array
+    private static function lines(array $state, bool $sameVersion, string $side, bool $crossCalculation=false): array
     {
         $counts=[];
-        foreach ($state['lines']??[] as $line) { $code=self::logicalCode($line); $counts[$code]=($counts[$code]??0)+1; }
+        foreach ($state['lines']??[] as $line) { $code=$crossCalculation?self::articleIdentity($line):self::logicalCode($line); $counts[$code]=($counts[$code]??0)+1; }
         $headings=self::headingPaths($state['headings']??[]); $links=[];
         foreach ($state['heading_links']??[] as $link) $links[(string)$link['calculation_line_id']]=$headings[(string)$link['heading_id']]??null;
         $result=[];
         foreach ($state['lines']??[] as $row) {
             $code=self::logicalCode($row);
-            $key=$sameVersion?'id:'.$row['id']:($code!==''&&$counts[$code]===1?'code:'.$code:$side.':'.$row['id']);
+            $identity=$crossCalculation?self::articleIdentity($row):$code;
+            $key=$sameVersion?'id:'.$row['id']:($identity!==''&&$counts[$identity]===1?($crossCalculation?'article:':'code:').$identity:$side.':'.$row['id']);
             $financial=($row['line_type']??'item')==='item';
             $projection=$financial?OfficeCalcLineRules::project($row):OfficeCalcLineRules::project(['quantity'=>'0']);
             if (!$financial) { $projection['included']=false; $projection['rule_type']='structure'; $projection['rule_label']='Structuurregel'; }
@@ -213,6 +240,46 @@ final class OfficeCalcDraftComparison
                 'source_hash'=>hash('sha256',self::canonicalJson($metadata))];
         }
         return $result;
+    }
+
+    /** A catalog article is a canonical business identity; a description or local row code is not. */
+    private static function articleIdentity(array $row): string
+    {
+        $meta=json_decode((string)($row['source_details']??''),true);
+        $unit=(string)($row['unit']??'');
+        if (!is_array($meta) || ($meta['contract']??null)!=='office-material-price-v1'
+            || !is_int($meta['supplier_article_id']??null) || $meta['supplier_article_id']<1 || $unit==='') return '';
+        return $meta['supplier_article_id'].':'.$unit;
+    }
+
+    /** Sums of included rule quantities, explicitly not a physical building-element count. */
+    private static function unitSummary(array $state, string $side): array
+    {
+        $groups=[];
+        foreach ($state['lines']??[] as $row) {
+            if (($row['line_type']??'item')!=='item') continue;
+            $projection=OfficeCalcLineRules::project($row);
+            if (!$projection['included']) continue;
+            $unit=(string)($row['unit']??'');$key=$unit===''?'unknown:'.$side:'unit:'.$unit;
+            if (!isset($groups[$key])) $groups[$key]=['unit'=>$unit,'line_count'=>0,'quantity'=>'0.00000000','contract_quantity'=>'0.00000000',
+                'hours'=>'0.00000000','missing_hours'=>0,'total'=>'0.00000000','components'=>array_fill_keys(array_keys(self::COMPONENTS),'0.00000000')];
+            $group=&$groups[$key];++$group['line_count'];
+            $group['quantity']=bcadd($group['quantity'],$projection['effective_quantity'],8);
+            $group['contract_quantity']=bcadd($group['contract_quantity'],$projection['contract_quantity'],8);
+            $hours=self::decimal($row['calc_labor_hours']??null);
+            if ($hours!==null) $group['hours']=bcadd($group['hours'],$hours,8);
+            elseif (bccomp($projection['unit_costs']['labor'],'0',4)!==0) ++$group['missing_hours'];
+            $group['total']=bcadd($group['total'],$projection['direct_total'],8);
+            foreach(self::COMPONENTS as $type=>$_) $group['components'][$type]=bcadd($group['components'][$type],$projection['component_totals'][$type],8);
+            unset($group);
+        }
+        foreach ($groups as &$group) {
+            $group['average']=$group['unit']!==''&&bccomp($group['quantity'],'0',8)!==0?bcdiv($group['total'],$group['quantity'],8):null;
+            $group['component_average']=[];
+            foreach(self::COMPONENTS as $type=>$_) $group['component_average'][$type]=$group['average']===null?null:bcdiv($group['components'][$type],$group['quantity'],8);
+        }
+        unset($group);
+        return $groups;
     }
 
     private static function logicalCode(array $line): string
