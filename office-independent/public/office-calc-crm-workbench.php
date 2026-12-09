@@ -155,7 +155,14 @@ try {
                 if(count($existing)!==1)$deny(404,'LINE_NOT_FOUND');
                 if((string)$existing[0]['cost_type']!=='material')$deny(400,'NOT_MATERIAL_LINE');
             }
-            $repo->save($draft,$actor,$targetLine!==''?$targetLine:bin2hex(random_bytes(12)),'material',$source['description'],1,0,null,$rights,(string)($_POST['expected_revision']??''),($targetLine!==''?'Materiaal in bestaande regel vervangen: ':'Materiaal in nieuwe regel gekozen: ').$source['source_reference'],$materialQuantity,$source['unit_price'],$source['unit'],$source);
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcRecipeMaterialWriter.php';
+            (new \Brebo\Office\Calculation\OfficeCalcRecipeMaterialWriter($repo,$materialSource))->save(
+                $draft,$actor,$targetLine!==''?$targetLine:bin2hex(random_bytes(12)),
+                (string)($_POST['expected_revision']??''),$rights,
+                $articleId,$priceId,
+                (new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'),
+                $materialQuantity,(string)$source['unit']
+            );
             header('Location: '.$workbenchUrl.'?draft_id='.$draft,true,303);exit;
         }
         if($collaboration!==null&&in_array($action,['grant','remove','checkpoint'],true)){
