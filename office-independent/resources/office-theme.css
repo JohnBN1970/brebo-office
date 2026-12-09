@@ -41,3 +41,5 @@ html[data-office-theme=night] .office-ui .fd-panel svg text{fill:var(--office-mu
 .office-ui .office-project-portfolio .office-portfolio-table-wrap thead{background:var(--office-surface,#fff)!important}
 .office-ui .office-project-portfolio .office-portfolio-table-wrap tbody tr:hover{background:var(--office-bg,#f4f6f9)!important}
 .office-ui .office-project-portfolio a{color:var(--office-ink,#18334c)!important}
+
+.office-ui .office-view-switch{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.office-ui .office-view-switch a{display:inline-flex;align-items:center;padding:8px 14px;border:1px solid var(--office-line,#dbe1e8);border-radius:8px;background:var(--office-surface,#fff);color:var(--office-ink,#18334c);font-weight:600;text-decoration:none}.office-ui .office-view-switch a:hover,.office-ui .office-view-switch a:focus-visible{border-color:var(--office-blue,#1769a6);text-decoration:underline}
