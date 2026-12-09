@@ -89,6 +89,12 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 - Verwijder vier handmatige preflightworkflows voor de oude Hostinger shared-hostingomgeving: CRM, verkoopkansen, inspectie en governance. De CRM-preflight gebruikt een vastgezette historische broncommit; de overige workflows controleren uitsluitend de oude shared-hostingpaden. De onderliggende audit-PHP-bestanden en functionele regressies blijven beschikbaar. Geen geplande workflows verwijderd.
 - Voor later functioneel herstel: OnSite legacy-tokenuitgifte en presence-policy behouden. Historische CRM- en governance-schema-audits niet als bewijs van actuele VPS-schema's behandelen; eventuele runtime-afhankelijkheden afzonderlijk inventariseren. Geen wijzigingen aan website, API, database of productie. CI en VPS-release nog te bevestigen.
 
+### Saneringsbatch 8 — voorbereid op batch 7
+
+- Verwijder zes uitsluitend handmatige shared-hostingworkflows: inspectiemenu, inspectieformulier, inspectie-rewrite-audit, Offertestudio Apache-rewrite, Finance-presentatie staging en installatie. De huidige centrale bronpoort bewaart de navigatieregressie; Nginx gebruikt de centrale indexrouter. De oude inspectieformulierbron en Finance-presentatieweergave ontbreken op develop, waardoor de betreffende historische workflows geen actuele broninstallatie kunnen uitvoeren. Geen functionele bronbestanden verwijderd.
+- Bewaar oude activatie-, schema- en herstelvoorzieningen waar runtime-afhankelijkheden niet zijn uitgesloten. De eventuele runtime-only inspectie- en Finance-bestanden vallen onder latere inventarisatie; dit is geen bewijs dat deze modules functioneel zijn hersteld.
+- Batch 8 pas ter review aanbieden na merge van #2318. Geen productie-, database-, website- of API-wijzigingen; CI en VPS-verificatie staan open.
+
 ## Functionele batch gebouwendossier en Finance — 9 december 2026
 
 - Bron `41574970ddc67c479dc8f312984beadebfc4b77b` bevat de merges #2314 en #2316. Werkbranch `fix/office-building-finance-workspace`.
@@ -96,3 +102,5 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 - CI, merge en ingelogde Office-test-acceptatie zijn nog niet bevestigd.
 
 - PR #2319: integreert saneringsbatches #2317 en #2318 (develop `0dcc4c10`). Finance-formulierstijlen gecentraliseerd; bestaande Bank-route behouden en de ontbrekende administratie-route in OfficeMount geregistreerd. Nieuwe bronpoort en acceptatie nog open.
+
+- Saneringsbatch #2320 eveneens geïntegreerd (`ebe49012`). Eerste CI-run 48407894478 geslaagd op de oorspronkelijke commit; geïntegreerde versie vereist een nieuwe bronpoort.

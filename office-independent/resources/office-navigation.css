@@ -7,3 +7,5 @@
 .office-global-nav-v2 .office-nav-icon{display:inline-block;vertical-align:-3px;margin-inline-end:7px;flex-shrink:0;color:inherit}
 
 .office-global-nav-v2 .office-nav-icon{width:18px;height:18px;vertical-align:-3px;flex-shrink:0}
+
+.office-ui .office-nav-group summary{justify-content:flex-start}.office-ui .office-nav-group summary::after{margin-inline-start:auto}.office-ui .office-nav-group summary .office-nav-icon{margin-inline-end:0}
