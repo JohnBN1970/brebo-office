@@ -253,5 +253,5 @@ try {
 header('Content-Type: text/html; charset=utf-8');
 $h = OfficeMarketingLayout::h(...);
 ?><!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title><?= $h($title) ?> | CompanyControl</title><link rel="stylesheet" href="<?= $h(OfficeMount::basePath().'/assets/office-marketing.css') ?>">
-<script src="<?= $h(OfficeMount::basePath().'/assets/office-marketing-editor.js') ?>" defer></script></head><body><?= OfficeMarketingLayout::page($section, $title, $intro, $content, $url) ?></body></html>
+<title><?= $h($title) ?> | CompanyControl</title><link rel="stylesheet" href="<?= $h(OfficeMount::basePath().OfficeMarketingLayout::assetPath('office-marketing.css')) ?>">
+<script src="<?= $h(OfficeMount::basePath().OfficeMarketingLayout::assetPath('office-marketing-editor.js')) ?>" defer></script></head><body><?= OfficeMarketingLayout::page($section, $title, $intro, $content, $url) ?></body></html>

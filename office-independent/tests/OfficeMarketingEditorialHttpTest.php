@@ -98,8 +98,13 @@ $shell=static function(string $html) use($expect,$dom):void {
     $expect($x->query('//nav[@aria-label="Hoofdnavigatie"]')->length===1,'Main navigation missing or duplicated');
     $expect($x->query('//nav[@aria-label="Marketingonderdelen"]')->length===1,'Marketing sections missing or duplicated');
     $expect($x->query('//header[@class="office-app-bar"]')->length===1,'Workspace controls missing or duplicated');
-    foreach(['office-navigation.css','office-theme.css','office-marketing.css'] as $asset) {
+    foreach(['office-navigation.css','office-theme.css'] as $asset) {
         $expect($x->query('//link[@rel="stylesheet" and @href="/office-test/assets/'.$asset.'"]')->length===1,'Missing/duplicate stylesheet: '.$asset);
+    }
+    foreach(['office-marketing.css'=>'link[@rel="stylesheet"]/@href','office-marketing-editor.js'=>'script/@src'] as $asset=>$selector) {
+        $expected='/office-test/assets/'.$asset.'?v='.substr(hash_file('sha256',__DIR__.'/../resources/'.$asset),0,12);
+        $links=$x->query('//'.$selector.'[starts-with(.,"/office-test/assets/'.$asset.'")]');
+        $expect($links->length===1 && $links->item(0)?->nodeValue===$expected,'Editorial asset is missing, duplicated or has an outdated content hash: '.$asset);
     }
     $expect($x->query('//script[@src="/office-test/assets/office-theme.js"]')->length===1,'Theme script missing or duplicated');
     $expect($x->query('//style|//*[@style]')->length===0,'Editorial layout bypassed external stylesheets');

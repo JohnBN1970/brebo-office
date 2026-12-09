@@ -4,6 +4,7 @@ declare(strict_types=1);
 use Brebo\Office\Intake\OfficeMount;
 use Brebo\Office\Intake\OfficeNavigation;
 use Brebo\Office\Marketing\OfficeMarketingAvailability;
+use Brebo\Office\Marketing\OfficeMarketingLayout;
 use Brebo\Office\Marketing\OfficeMarketingWorkspaceReadModel;
 use Brebo\Office\Marketing\OfficeMarketingWorkspaceView;
 
@@ -31,7 +32,7 @@ try {
         'WebsiteOfficeCrmCookieSessionProvider.php'] as $file) {
         require_once dirname(__DIR__).'/src/Intake/'.$file;
     }
-    foreach (['OfficeMarketingWorkspaceReadModel.php', 'OfficeMarketingWorkspaceView.php'] as $file) {
+    foreach (['OfficeMarketingWorkspaceReadModel.php', 'OfficeMarketingWorkspaceView.php', 'OfficeMarketingLayout.php'] as $file) {
         require_once dirname(__DIR__).'/src/Marketing/'.$file;
     }
     $db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '', getenv('OFFICE_INTAKE_DB_USER') ?: '',
@@ -106,5 +107,5 @@ header('Content-Type: text/html; charset=utf-8');
 ?><!doctype html>
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Marketing | CompanyControl</title>
-<link rel="stylesheet" href="<?= $h(OfficeMount::basePath().'/assets/office-marketing.css') ?>">
+<link rel="stylesheet" href="<?= $h(OfficeMount::basePath().OfficeMarketingLayout::assetPath('office-marketing.css')) ?>">
 </head><body><?= OfficeMarketingWorkspaceView::render($data, $options) ?></body></html>

@@ -92,6 +92,10 @@ $expectWorkspaceShell = static function (string $html) use ($expect): void {
   $expect($xpath->query('//link[@rel="stylesheet" and @href="/office-test/assets/'.$asset.'"]')->length===1,
       'Shared workspace stylesheet missing or duplicated: '.$asset);
  }
+ $marketingCss='/office-test/assets/office-marketing.css?v='.substr(hash_file('sha256',__DIR__.'/../resources/office-marketing.css'),0,12);
+ $expect($xpath->query('//link[@rel="stylesheet" and @href="'.$marketingCss.'"]')->length===1
+     && $xpath->query('//link[@rel="stylesheet" and starts-with(@href,"/office-test/assets/office-marketing.css")]')->length===1,
+     'Marketing stylesheet URL is missing, duplicated or does not carry its current content hash');
  $expect($xpath->query('//script[@src="/office-test/assets/office-theme.js"]')->length===1,
      'Real theme script missing or duplicated');
  foreach (['day','night','system'] as $theme) {

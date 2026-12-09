@@ -15,7 +15,8 @@ No browser or Python package installation is performed here.
 from __future__ import annotations
 
 import base64
-from html import escape
+import hashlib
+from html import escape, unescape
 from html.parser import HTMLParser
 import json
 import os
@@ -37,6 +38,10 @@ ASSETS = {
         "office-dashboard.css", "office-finance-dashboard.css", "office-navigation.css",
         "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css", "office-marketing-editor.js",
     )
+}
+VERSIONED_ASSETS = {
+    "/office-test/assets/office-marketing.css",
+    "/office-test/assets/office-marketing-editor.js",
 }
 IMAGE_ASSETS = {
     "/office-test/assets/companycontrol-logo.png": (ROOT / "office-independent/resources/companycontrol-logo.png", "image/png"),
@@ -66,20 +71,33 @@ class ResultParser(HTMLParser):
 
 
 def inline_assets(source: str) -> str:
+    def asset(reference: str, suffix: str) -> Path:
+        name, separator, query = unescape(reference).partition("?")
+        if name not in ASSETS or not name.endswith(suffix):
+            raise AssertionError(f"Unknown fixture asset: {reference}")
+        path = ASSETS[name]
+        if name in VERSIONED_ASSETS:
+            expected = "v=" + hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+            if not separator or query != expected:
+                raise AssertionError(f"Missing or outdated fixture asset version: {reference}")
+        elif separator:
+            raise AssertionError(f"Unexpected fixture asset query: {reference}")
+        return path
+
     def stylesheet(match: re.Match[str]) -> str:
         tag = match.group(0)
         href = re.search(r'\bhref=["\']([^"\']+)["\']', tag)
-        if href is None or href[1] not in ASSETS or not href[1].endswith(".css"):
+        if href is None:
             raise AssertionError(f"Unknown fixture stylesheet: {tag}")
-        path = ASSETS[href[1]]
+        path = asset(href[1], ".css")
         return f'<style data-fixture-asset="{escape(path.name)}">{path.read_text()}</style>'
 
     def script(match: re.Match[str]) -> str:
         tag = match.group(0)
         src = re.search(r'\bsrc=["\']([^"\']+)["\']', tag)
-        if src is None or src[1] not in ASSETS or not src[1].endswith(".js"):
+        if src is None:
             raise AssertionError(f"Unknown fixture script: {tag}")
-        path = ASSETS[src[1]]
+        path = asset(src[1], ".js")
         return f'<script data-fixture-asset="{escape(path.name)}">{path.read_text()}</script>'
 
     def image(match: re.Match[str]) -> str:
@@ -170,7 +188,13 @@ window.addEventListener('load', () => setTimeout(() => {
   for (const control of controls) {
     const labels = [...(control.labels || [])].filter(visible);
     check(labels.some(label => label.textContent.trim().length > 0), 'Visible control has no visible label: ' + name(control));
-    check(control.scrollWidth <= control.clientWidth + 2 || control.matches('select,input[type=checkbox],input[type=radio]'), 'Control content is clipped: ' + name(control));
+    const bounds = control.getBoundingClientRect();
+    check(bounds.left >= -1 && bounds.right <= innerWidth + 1, 'Control extends outside viewport: ' + name(control));
+    // A native single-line input scrolls long values internally. Its own box and
+    // line height must still fit; wrapped textarea content must not overflow.
+    const singleLine = control.matches('input:not([type=checkbox]):not([type=radio])');
+    check(control.scrollWidth <= control.clientWidth + 2 || singleLine || control.matches('select,input[type=checkbox],input[type=radio]'), 'Control content is clipped horizontally: ' + name(control));
+    if (singleLine) check(control.scrollHeight <= control.clientHeight + 2, 'Control content is clipped vertically: ' + name(control));
   }
   if (config.fixture.startsWith('builder')) {
     check(controls.some(control => control.name === 'name'), 'Dashboard name field missing');

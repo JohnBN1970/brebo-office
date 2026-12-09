@@ -13,6 +13,17 @@ final class OfficeMarketingLayout
         'monitoring' => ['Websitecontrole', 'marketing/monitoring'],
     ];
 
+    /** Version only these release-owned assets so cached CSS/JS follows the deployed content. */
+    public static function assetPath(string $asset): string
+    {
+        if (!in_array($asset, ['office-marketing.css', 'office-marketing-editor.js'], true)) {
+            throw new \InvalidArgumentException('marketing_asset');
+        }
+        $hash = @hash_file('sha256', dirname(__DIR__, 2).'/resources/'.$asset);
+        if (!is_string($hash)) throw new \RuntimeException('marketing_asset_unavailable');
+        return '/assets/'.$asset.'?v='.substr($hash, 0, 12);
+    }
+
     public static function navigation(string $active, callable $url): string
     {
         $html = '<nav class="mk-section-nav" aria-label="Marketingonderdelen">';

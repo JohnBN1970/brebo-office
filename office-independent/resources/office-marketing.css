@@ -91,7 +91,7 @@
 .mk-editor-form fieldset:disabled{opacity:.85}.mk-editor-actions{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px}
 .office-marketing-page button{min-height:42px;border-radius:8px;padding:9px 14px;cursor:pointer}.office-marketing-page button:disabled{cursor:not-allowed;opacity:.65}
 .office-marketing-page :is(a,button,input,select,textarea):focus-visible{outline:3px solid var(--office-blue,#1769a6);outline-offset:3px}
-.mk-ai-control{display:flex;align-items:flex-start;flex-direction:column;gap:12px;margin:0 0 26px;padding:20px;border:1px solid var(--office-line,#e2e8f0);border-radius:12px}.mk-ai-control label{display:flex;gap:10px;align-items:flex-start;font-size:13px}.mk-ai-control input{margin-top:4px}
+.mk-ai-control{display:flex;align-items:flex-start;flex-direction:column;gap:12px;margin:0 0 26px;padding:20px;border:1px solid var(--office-line,#e2e8f0);border-radius:12px;background:var(--office-surface,#fff)}.mk-ai-control label{display:flex;gap:10px;align-items:flex-start;font-size:13px}.mk-ai-control input{margin-top:4px}
 .mk-editorial-list{padding:0;margin:20px 0 0;list-style:none}.mk-editorial-list>li{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:18px 0;border-top:1px solid var(--office-line,#e2e8f0)}.mk-editorial-list>li>div{min-width:0}
 .mk-review-form{display:grid;gap:14px;margin-top:18px}.mk-review-form textarea{max-width:800px}.mk-history{padding-left:22px;margin-top:18px}.mk-history li{margin-bottom:10px;font-size:13px}
 .mk-prompt{width:100%;min-height:220px;resize:vertical;padding:14px;background:var(--office-raised,#f7f9fc);color:var(--office-ink,#14243c);border:1px solid var(--office-line,#e2e8f0);border-radius:8px;font-size:13px;line-height:1.6}
