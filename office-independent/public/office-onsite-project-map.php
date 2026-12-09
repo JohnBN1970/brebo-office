@@ -88,7 +88,11 @@ $zoneList.='</ul>';
 $createdNotice=$createdZone!==null ? '<p role="status">Zone '.$escape($createdZone['zone_name']).' opgeslagen en teruggelezen uit Office-testdatabase (zone '.$escape($createdZone['id']).', revisie '.$escape($createdZone['revision']).').</p>' : '';
 $buildingOptions='<label for="building-select">Gebouw <select id="building-select" onchange="location.href=\'/office-test/inzet/projectkaart?id='.$id.'&building_id=\'+encodeURIComponent(this.value)"><option value="">Selecteer een gebouw</option>';
 foreach ($buildings as $building) {
-  $buildingOptions.='<option value="'.$escape($building['id']).'"'.($selectedBuilding!==null && (string)$selectedBuilding['id']===(string)$building['id']?' selected':'').'>'.$escape($building['building_name']).'</option>';
+  $validLocation=is_numeric($building['latitude']) && is_numeric($building['longitude'])
+    && abs((float)$building['latitude'])<=90 && abs((float)$building['longitude'])<=180
+    && ((float)$building['latitude']!==0.0 || (float)$building['longitude']!==0.0)
+    && (int)($building['active']??0)===1;
+  $buildingOptions.='<option value="'.$escape($building['id']).'"'.($validLocation?'':' disabled').($selectedBuilding!==null && (string)$selectedBuilding['id']===(string)$building['id']?' selected':'').'>'.$escape($building['building_name']).($validLocation?'':' (locatie ontbreekt of ongeldig)').'</option>';
 }
 $buildingOptions.='</select></label>';
 $saveForm=$zoneWriteEnabled && $selectedBuilding!==null ? '<form id="zone-save" method="post" action="/office-test/inzet/zone/aanmaken"><input type="hidden" name="csrf" value="'.$escape($zoneCsrf).'"><input type="hidden" name="project_id" value="'.$id.'"><input type="hidden" name="building_id" value="'.$escape($selectedBuilding['id']).'"><input type="hidden" name="zone_name" id="save-name"><input type="hidden" name="latitude" id="save-lat"><input type="hidden" name="longitude" id="save-lon"><input type="hidden" name="radius_metres" id="save-radius"><button id="save-zone" type="submit" disabled>Zone opslaan in testdatabase</button></form>' : '';
