@@ -94,3 +94,9 @@ Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte 
 - Verwijder zes uitsluitend handmatige shared-hostingworkflows: inspectiemenu, inspectieformulier, inspectie-rewrite-audit, Offertestudio Apache-rewrite, Finance-presentatie staging en installatie. De huidige centrale bronpoort bewaart de navigatieregressie; Nginx gebruikt de centrale indexrouter. De oude inspectieformulierbron en Finance-presentatieweergave ontbreken op develop, waardoor de betreffende historische workflows geen actuele broninstallatie kunnen uitvoeren. Geen functionele bronbestanden verwijderd.
 - Bewaar oude activatie-, schema- en herstelvoorzieningen waar runtime-afhankelijkheden niet zijn uitgesloten. De eventuele runtime-only inspectie- en Finance-bestanden vallen onder latere inventarisatie; dit is geen bewijs dat deze modules functioneel zijn hersteld.
 - Batch 8 pas ter review aanbieden na merge van #2318. Geen productie-, database-, website- of API-wijzigingen; CI en VPS-verificatie staan open.
+
+### Saneringsbatch 9 — voorbereid op batch 8
+
+- Verwijder vier historische handmatige shared-hostingworkflows: inspectie-503-diagnose, inspectie-aanmaakdiagnose, inspectie-runtime-deploy en Finance-batchrechten-deploy. De eerste twee gebruiken de oude Hostinger-configuratie. De twee deployworkflows vereisen bronnen die niet meer op develop aanwezig zijn (office-inspection-create.php, office-finance-batch-permissions.php, modules/finance-rights/routes.php); ook de drie bijbehorende Finance-batchrechtentests ontbreken.
+- Registreer deze ontbrekende bronnen en tests als functionele herstelpunten, niet als geaccepteerde functionaliteit. Bewaar runtime-only bestanden, back-up-, schema- en activatievoorzieningen totdat hun afhankelijkheden afzonderlijk zijn vastgesteld. Geen actieve broncode verwijderd en geen website-, API-, database- of productiewijzigingen.
+- Pas na merge van #2320 ter review aanbieden; bestaande centrale pipeline blijft leidend.
