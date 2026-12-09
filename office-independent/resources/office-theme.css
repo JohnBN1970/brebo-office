@@ -43,3 +43,8 @@ html[data-office-theme=night] .office-ui .fd-panel svg text{fill:var(--office-mu
 .office-ui .office-project-portfolio a{color:var(--office-ink,#18334c)!important}
 
 .office-ui .office-view-switch{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.office-ui .office-view-switch a{display:inline-flex;align-items:center;padding:8px 14px;border:1px solid var(--office-line,#dbe1e8);border-radius:8px;background:var(--office-surface,#fff);color:var(--office-ink,#18334c);font-weight:600;text-decoration:none}.office-ui .office-view-switch a:hover,.office-ui .office-view-switch a:focus-visible{border-color:var(--office-blue,#1769a6);text-decoration:underline}
+
+/* Night-mode controls must retain contrast over legacy module styles. */
+html[data-office-theme=night] .office-ui main :is(input[type=search],.office-portfolio-list-header input){background:var(--office-ground)!important;color:var(--office-ink)!important;border-color:var(--office-line)!important}
+html[data-office-theme=night] .office-ui main input[type=search]::placeholder{color:var(--office-muted);opacity:1}
+html[data-office-theme=night] .office-ui main :is(.office-tabs,.office-view-switch,.office-dossier-nav,.project-v3-tabs) :is(a,button)[aria-current]:not([aria-current=false]),html[data-office-theme=night] .office-ui main :is(.office-tabs,.office-view-switch,.office-dossier-nav,.project-v3-tabs) [aria-selected=true]{background:#23466f!important;color:#fff!important;border-color:#80b6ff!important}
