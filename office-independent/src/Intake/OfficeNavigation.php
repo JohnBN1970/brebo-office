@@ -103,6 +103,11 @@ final class OfficeNavigation {
       ['Relaties','relaties',$crmAvailable && getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED')==='enabled' ? [
         ['Klanten','/office-test/crm/relaties'],['Contactpersonen','/office-test/crm/relaties'],['Leveranciers','/office-test/crm/relaties']
       ] : []],
+      ['Gebouwen','gebouwen',$projectsAvailable?array_merge([
+        ['Gebouwenoverzicht','/office-test/gebouwen']
+      ],(getenv('OFFICE_TEST_INSPECTION_UI_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED')==='enabled')
+        ? [['Inspecties','/office-test/inspecties'],['Nieuwe inspectie','/office-test/inspectie']] : []):[]],
       ['Projecten','projecten',$projectsAvailable?[
         ['Projectoverzicht','/office-test/projecten'],['Projectplanning · Gantt','/office-test/projecten?view=gantt'],
         ['Acties · Kanban','/office-test/projecten?view=kanban'],
@@ -110,11 +115,7 @@ final class OfficeNavigation {
         ['OnSite','/office-test/projecten?view=inzet&tab=onsite'],
         ['Urencontrole','/office-test/projecten?view=inzet&tab=controle']
       ]:[]],
-      ['Resources','resources',$projectsAvailable?array_merge([
-        ['Personeel','/office-test/personeel/medewerkers'],['Gebouwen','/office-test/gebouwen']
-      ],(getenv('OFFICE_TEST_INSPECTION_UI_ENABLED')==='enabled'
-        && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED')==='enabled')
-        ? [['Inspecties','/office-test/inspecties'],['Nieuwe inspectie','/office-test/inspectie']] : []):[]],
+      ['Resources','resources',$projectsAvailable?[['Personeel','/office-test/personeel/medewerkers']]:[]],
       ['Finance','bedrijfsvoering',array_merge(self::financeVisible()?[
         ['Finance overzicht','/office-test/finance'],
         ...(getenv('OFFICE_SALES_ENABLED')==='enabled'?[['Verkoopfacturen','/office-test/finance/verkoop']]:[]),
@@ -132,7 +133,8 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/documenten')||str_starts_with($path,'/office-test/email')||str_starts_with($path,'/office-test/mail')||str_starts_with($path,'/office-test/communicatie'))$selected='informatie';
     elseif(str_starts_with($path,'/office-test/marketing'))$selected='marketing';
     elseif(str_starts_with($path,'/office-test/inzet/')||str_starts_with($path,'/office-test/projecten'))$selected='projecten';
-    elseif(str_starts_with($path,'/office-test/personeel')||str_starts_with($path,'/office-test/gebouwen')||str_starts_with($path,'/office-test/inspectie'))$selected='resources';
+    elseif(str_starts_with($path,'/office-test/gebouwen')||str_starts_with($path,'/office-test/inspectie'))$selected='gebouwen';
+    elseif(str_starts_with($path,'/office-test/personeel'))$selected='resources';
     elseif(str_starts_with($path,'/office-test/inkoop')||str_starts_with($path,'/office-test/finance'))$selected='bedrijfsvoering';
     elseif(str_starts_with($path,'/office-test/rapporten'))$selected='rapporten';
     elseif(str_starts_with($path,'/office-test/informatie'))$selected='informatie';
