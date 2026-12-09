@@ -46,7 +46,7 @@ foreach([
 }
 if(!str_contains($styles,'grid-template-columns:minmax(0,1fr) 300px') && !str_contains($styles,'.gridlayout{display:block}'))throw new RuntimeException('Grid layout missing');
 if(substr_count($source,"echo '<!doctype")!==2)throw new RuntimeException('List and draft views must both exist');
-if(!str_contains($source,'colspan="19"'))throw new RuntimeException('Empty grid column count mismatch');
+if(!str_contains($source,'colspan="21"')||!str_contains($source,'<th>Btw</th><th>Controle</th>'))throw new RuntimeException('Empty grid column count mismatch');
 foreach(['calc-inline-new','calc-inline-row','Verliesfactor %','name="material_loss_percent"'] as $inline)if(!str_contains($source,$inline))throw new RuntimeException('Inline entry missing: '.$inline);
 foreach(['calc-inline-material-picker','class="calc-element-select"','href="#calc-inline-new"','aria-current'] as $uiContract){
  if(!str_contains($source.$scripts,$uiContract))throw new RuntimeException('Calculator UI regression: '.$uiContract);

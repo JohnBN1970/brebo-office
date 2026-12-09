@@ -166,6 +166,52 @@ $refreshed = array_values(array_filter($repo->recipeGroups(1,7,$rights), static 
 $refreshedPrices = array_column($refreshed['lines'], 'unit_cost', 'key');
 $expect($refreshedPrices['frame'] === '90.0000' && $refreshedPrices['labor'] === '60.0000', 'Explicit price refresh must reread the selected catalogue and labor rates');
 
+// Reapplying a recipe preserves explicit financial classification and VAT,
+// invalidates the manual OK, and reads group totals from the canonical projection.
+$repo->saveLineProperties(1,7,'rcp-windows-band',['rule_type'=>'option','vat_percent'=>'9','reviewed'=>'1'],$rights,$token());
+$reapply=$refreshed['input'];$reapply['recipe_quantity']='18';
+$repo->saveBuildingRecipe(1,7,19,2,$reapply,$rights,$token(),$materials);
+$classified=array_values(array_filter($repo->recipeGroups(1,7,$rights),static fn(array $g):bool=>$g['instance_id']==='windows'))[0];
+$classifiedBand=array_values(array_filter($classified['canonical_lines'],static fn(array $line):bool=>$line['line_id']==='rcp-windows-band'))[0];
+$expect($classifiedBand['rule_type']==='option'&&$classifiedBand['vat_percent']==='9.00'&&!$classifiedBand['reviewed'],'Recipe regeneration lost classification or retained obsolete OK');
+$actualGroup='0.00000000';foreach($classified['canonical_lines'] as $line)$actualGroup=bcadd($actualGroup,$line['direct_total'],8);
+$expect($actualGroup===$classified['direct_cost']&&$classifiedBand['direct_total']==='0.00000000','Recipe group included an excluded option');
+$db->exec("UPDATE calculation_lines SET quantity='17.9999' WHERE code='M:rcp-windows-frame'");
+$drift=array_values(array_filter($repo->recipeGroups(1,7,$rights),static fn(array $g):bool=>$g['instance_id']==='windows'))[0];
+$driftFrame=array_values(array_filter($drift['lines'],static fn(array $line):bool=>$line['key']==='frame'))[0];
+$expect($drift['requires_recalculation']&&$driftFrame['required_quantity']==='17.9999'&&$driftFrame['cost_total']==='1619.99100000','Read model silently substituted a recalculated formula for persisted quantity');
+$expect((string)$db->query("SELECT quantity FROM calculation_lines WHERE code='M:rcp-windows-frame'")->fetchColumn()==='17.9999','Reading recipe rewrote stored source');
+$db->exec("UPDATE calculation_lines SET quantity='18' WHERE code='M:rcp-windows-frame'");
+
+// A dependent line follows its parent's required quantity. Single-row changes
+// cannot leave it behind, while the recipe form updates both atomically.
+$linked=['recipe_instance_id'=>'dependent','recipe_name'=>'Gekoppeld voorbeeld','lines'=>[
+    ['key'=>'parent','description'=>'Bronmateriaal','cost_type'=>'material','unit'=>'st','basis'=>'item','factor'=>'1','unit_cost'=>'1'],
+    ['key'=>'child','description'=>'Arbeid per materiaal','cost_type'=>'labor','unit'=>'uur','basis'=>'line','parent_line_key'=>'parent','factor'=>'0.5','unit_cost'=>'2'],
+]];
+$repo->saveBuildingRecipe(1,7,19,2,$linked,$rights,$token(),$materials);
+$beforeDependent=$token();
+$reject(fn()=>$repo->save(1,7,'rcp-dependent-parent','material','Bronmateriaal',1,100,null,$rights,$token(),'Losse wijziging','17','1','st'),'Parent quantity changed without dependent recalculation');
+$reject(fn()=>$repo->remove(1,7,'rcp-dependent-parent',$token(),'Ouder vervallen',$rights),'Parent deleted while dependency remains');
+$reject(fn()=>$repo->saveLineProperties(1,7,'rcp-dependent-parent',['rule_type'=>'adjustable','actual_quantity'=>'17'],$rights,$token()),'Actual quantity bypassed recipe dependency');
+$expect($token()===$beforeDependent,'Rejected dependent edit partially changed recipe');
+$linked['lines'][0]['manual_quantity']='17';
+$repo->saveBuildingRecipe(1,7,19,2,$linked,$rights,$token(),$materials);
+$linkedGroup=array_values(array_filter($repo->recipeGroups(1,7,$rights),static fn(array $g):bool=>$g['instance_id']==='dependent'))[0];
+$expect($linkedGroup['labor_hours']==='8.5000'&&$linkedGroup['direct_cost']==='34.00000000','Parent override did not recalculate child');
+$linked['lines'][0]['manual_quantity']='0';
+$repo->saveBuildingRecipe(1,7,19,2,$linked,$rights,$token(),$materials);
+$linkedGroup=array_values(array_filter($repo->recipeGroups(1,7,$rights),static fn(array $g):bool=>$g['instance_id']==='dependent'))[0];
+$expect(count($linkedGroup['canonical_lines'])===2&&$linkedGroup['direct_cost']==='0.00000000','Explicit zero erased the re-editable recipe and dependency');
+$leafOnly=$linked;$leafOnly['lines']=[$linked['lines'][0]];
+$repo->saveBuildingRecipe(1,7,19,2,$leafOnly,$rights,$token(),$materials);
+$repo->saveLineProperties(1,7,'rcp-dependent-parent',['rule_type'=>'adjustable','actual_quantity'=>'17'],$rights,$token());
+$beforeDependent=$token();
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,19,2,$linked,$rights,$token(),$materials),'Adding dependency ignored preexisting actual quantity');
+$expect($token()===$beforeDependent,'Dependency insertion failed nonatomically');
+$repo->saveLineProperties(1,7,'rcp-dependent-parent',['actual_quantity'=>''],$rights,$token());
+$repo->saveBuildingRecipe(1,7,19,2,$linked,$rights,$token(),$materials);
+
 // Locked accepted versions cannot be regenerated, and incomplete labor edits cannot erase norms.
 $reject(fn() => $repo->save(1,7,'rcp-windows-labor','labor','Montage',1,4500,null,$rights,$token(),'Ontbrekende uren','99','45','uur'), 'Labor metadata silently discarded');
 $db->exec("UPDATE calculation_versions SET status='accepted'");

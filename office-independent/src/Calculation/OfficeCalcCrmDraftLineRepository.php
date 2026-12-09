@@ -476,6 +476,7 @@ final class OfficeCalcCrmDraftLineRepository
         callable $rights, ?string $expected, ?OfficeCalcDraftMaterialSource $materials = null): string
     {
         require_once __DIR__.'/OfficeCalcBuildingRecipe.php';
+        require_once __DIR__.'/OfficeCalcLineRules.php';
         require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
         require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
         if (!self::linkedRecipesAvailable() || $draft < 1 || $actor < 1 || $element < 1 || $revision < 1 || $this->db->inTransaction())
@@ -559,12 +560,17 @@ final class OfficeCalcCrmDraftLineRepository
             $metadata['snapshot_hash'] = hash('sha256', json_encode($metadata, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
             $existing = [];
             foreach ($rows as $row) $existing[substr((string)$row['code'], strlen('X:rcp-'.$instance.'-'))] = $row;
+            foreach($projection['input']['lines'] as $dependent){
+                $parent=$dependent['parent_line_key']??null;
+                if(($dependent['basis']??'')==='line'&&$parent!==null&&isset($existing[$parent])
+                    &&OfficeCalcLineRules::metadata($existing[$parent])['actual_quantity']!==null)
+                    throw new DomainException('Een gekoppelde bronregel heeft een werkelijk aantal. Wis dat aantal bij Regeleigenschappen en leg de afwijking vast in het recept voordat u afhankelijke regels toevoegt.');
+            }
             $q = $this->db->prepare('SELECT COALESCE(MAX(sort_order),0) FROM calculation_lines WHERE version_id=?');
             $q->execute([$version]);
             $sort = (int)$q->fetchColumn();
             $kept = [];
             foreach ($projection['lines'] as $line) {
-                if (bccomp($line['canonical_quantity'], '0', 4) <= 0) continue;
                 $costs = $line['cost_components'];
                 $code = self::TYPES[$line['cost_type']].':rcp-'.$instance.'-'.$line['key'];
                 $stored = $existing[$line['key']] ?? null;
@@ -649,6 +655,42 @@ final class OfficeCalcCrmDraftLineRepository
             }
             if ($line['cost_type'] === 'labor' && $line['included']) $groups[$id]['labor_hours'] = bcadd($groups[$id]['labor_hours'], $line['effective_quantity'], 4);
         }
+        foreach($groups as $id=>&$group){
+            $stored=[];$group['requires_recalculation']=false;
+            foreach($group['canonical_lines'] as $line)$stored[substr($line['line_id'],strlen('rcp-'.$id.'-'))]=$line;
+            foreach($group['lines'] as &$line){
+                $canonical=$stored[$line['key']]??null;
+                $formulaQuantity=$line['canonical_quantity'];
+                $line['formula_canonical_quantity']=$formulaQuantity;
+                $line['requires_recalculation']=$canonical===null?bccomp($formulaQuantity,'0',4)!==0
+                    :bccomp($formulaQuantity,$canonical['quantity_decimal'],4)!==0;
+                if($line['requires_recalculation'])$group['requires_recalculation']=true;
+                if($canonical===null){$line['cost_total']='0.00000000';$line['cost_cents']=0;continue;}
+                // Formula previews may change after a precision correction. Read
+                // price, financial quantity and costs from the persisted rows.
+                $line['contract_quantity']=bcadd($canonical['quantity_decimal'],'0',4);
+                $line['canonical_quantity']=$canonical['effective_quantity'];
+                $line['unit_cost']=bcadd($canonical['unit_cost_decimal'],'0',4);
+                $line['cost_components']=array_map(static fn(string $amount):string=>bcadd($amount,'0',4),$canonical['cost_components']);
+                $line['cost_total']=$canonical['direct_total'];
+                $line['cost_cents']=(int)bcadd(bcmul($canonical['direct_total'],'100',8),'0.5',0);
+                foreach(['rule_type','rule_label','included','option_total','actual_quantity','vat_percent','reviewed'] as $field)$line[$field]=$canonical[$field];
+                $line['hours']=$canonical['cost_type']==='labor'&&$canonical['included']?$canonical['effective_quantity']:'0.0000';
+                $package=(string)$line['package_size'];
+                if(bccomp($package,'0',4)>0){
+                    $isPackagePrice=$line['canonical_unit']==='verpakking';
+                    $line['purchase_quantity']=$isPackagePrice?bcmul($canonical['effective_quantity'],$package,4):$canonical['effective_quantity'];
+                    $line['package_count']=$isPackagePrice?$canonical['effective_quantity']:bcdiv($canonical['effective_quantity'],$package,4);
+                    // A stored purchase quantity does not prove consumption.
+                    if($line['requires_recalculation']||$canonical['actual_quantity']!==null)$line['required_quantity']=null;
+                }else{
+                    $line['required_quantity']=$canonical['effective_quantity'];
+                    $line['purchase_quantity']=$canonical['effective_quantity'];
+                }
+            }
+            unset($line);
+        }
+        unset($group);
         return array_values($groups);
     }
 
@@ -751,7 +793,6 @@ final class OfficeCalcCrmDraftLineRepository
         require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
         if (!self::linePropertiesAvailable() || $draft < 1 || $actor < 1 || !preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$lineId) || $this->db->inTransaction())
             throw new DomainException('Regeleigenschappen zijn niet beschikbaar.');
-        $properties=OfficeCalcLineRules::normalize($input);
         $this->db->beginTransaction();
         try {
             $q=$this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE id=?'.($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
@@ -764,14 +805,28 @@ final class OfficeCalcCrmDraftLineRepository
             $q->execute([$version,...$codes]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
             if(count($rows)!==1)throw new DomainException('De calculatieregel ontbreekt of is niet uniek.');
             $row=$rows[0];$details=json_decode((string)($row['source_details']??''),true)?:[];
+            // This action is a patch: an unchecked or absent field must never
+            // silently convert an existing option, override or VAT rate.
+            $previous=OfficeCalcLineRules::metadata($row);
+            $merged=array_replace($previous,$input);
+            if(array_key_exists('rule_type',$input))$merged['type']=$input['rule_type'];
+            foreach(['basis','targets','weights'] as $field)if(array_key_exists('distribution_'.$field,$input)){
+                $merged['distribution']??=[];
+                if(!is_array($merged['distribution']))throw new DomainException('Ongeldige verdeelsleutel.');
+                $merged['distribution'][$field]=$input['distribution_'.$field];
+            }
+            $properties=OfficeCalcLineRules::normalize($merged);
+            $priorFinancial=$previous;$nextFinancial=$properties;
+            unset($priorFinancial['reviewed'],$nextFinancial['reviewed']);
+            if(!array_key_exists('reviewed',$input)&&$priorFinancial!==$nextFinancial)$properties['reviewed']=false;
             $recipe=self::recipeMetadata($row);
             if($properties['actual_quantity']!==null&&$recipe!==null){
                 $key=substr((string)$row['code'],strlen('X:rcp-'.$recipe['instance_id'].'-'));
                 foreach($recipe['input']['lines'] as $dependent)if(($dependent['basis']??'')==='line'&&($dependent['parent_line_key']??'')===$key)
                     throw new DomainException('Deze hoeveelheid stuurt andere receptregels aan. Wijzig haar via Recept bewerken en herberekenen.');
             }
-            $properties['reviewed_by']=$properties['reviewed']?$actor:null;
-            $properties['reviewed_at']=$properties['reviewed']?gmdate('c'):null;
+            $properties['reviewed_by']=$properties['reviewed']?(array_key_exists('reviewed',$input)?$actor:($details[OfficeCalcLineRules::KEY]['reviewed_by']??null)):null;
+            $properties['reviewed_at']=$properties['reviewed']?(array_key_exists('reviewed',$input)?gmdate('c'):($details[OfficeCalcLineRules::KEY]['reviewed_at']??null)):null;
             $details[OfficeCalcLineRules::KEY]=$properties;
             $encoded=json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
             if(strlen($encoded)>65000)throw new DomainException('De regel bevat te veel brongegevens.');
@@ -802,7 +857,8 @@ final class OfficeCalcCrmDraftLineRepository
         foreach($rows as $row)if(OfficeCalcLineRules::metadata($row)['type']==='distributed'){$hasDistribution=true;break;}
         if(!$hasDistribution)return [];
         if(getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')!=='enabled')throw new DomainException('Activeer eerst de bestaande calculatiehoofdgroepen voor een verdeling.');
-        $q=$this->db->prepare('SELECT * FROM office_calc_version_headings WHERE version_id=? ORDER BY sort_order,id');$q->execute([$version]);$headings=$q->fetchAll(PDO::FETCH_ASSOC);
+        require_once __DIR__.'/OfficeCalcHeadingRepository.php';
+        $headings=(new OfficeCalcHeadingRepository($this->db))->list($version);
         $q=$this->db->prepare('SELECT links.* FROM office_calc_heading_line_links links JOIN calculation_lines l ON l.id=links.calculation_line_id WHERE l.version_id=?');$q->execute([$version]);
         return OfficeCalcLineRules::allocations($rows,$headings,$q->fetchAll(PDO::FETCH_ASSOC));
     }
@@ -890,6 +946,7 @@ final class OfficeCalcCrmDraftLineRepository
     {
         require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
         require_once __DIR__.'/OfficeCalcLineRules.php';
+        require_once __DIR__.'/OfficeCalcProjectLaborTotal.php';
         (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actorId,$draftId,$canManageOpportunity);
         $version=$this->version($draftId,false);
         if ($version===null) return [];
@@ -968,6 +1025,9 @@ final class OfficeCalcCrmDraftLineRepository
                 'quantity_source_ref'=>(string)($row['calc_quantity_source_ref']??''),
                 'activity_ref'=>null,
             ];
+            $index=array_key_last($results);
+            $laborTotal=OfficeCalcProjectLaborTotal::summarize([$results[$index]]);
+            $results[$index]['effective_labor_hours']=$laborTotal['labor_lines']>0&&$laborTotal['complete']?$laborTotal['hours']:null;
         }
         return $results;
     }

@@ -88,6 +88,9 @@ foreach($version['lines'] as &$row){$row['id']+=100;$row['version_id']=603;}unse
 foreach($version['heading_links'] as &$link)$link['calculation_line_id']+=100;unset($link);
 $across=OfficeCalcDraftComparison::compareStates($audit->state(1),$version);
 $expect($across['counts']['unchanged']===2&&$across['counts']['added']===0,'Different version IDs match unique stable logical line identities');
+$reordered=$audit->state(1);$reordered['lines'][0]['sort_order']=9;
+$orderComparison=OfficeCalcDraftComparison::compareStates($audit->state(1),$reordered);
+$expect($orderComparison['counts']['changed']===1&&$orderComparison['rows'][0]['fields'][0]['field']==='Volgorde','A block position change remains visible even when all financial values stay equal');
 for($i=0;$i<52;$i++)$record('Historisch moment '.$i);
 $page=$service->read(1,7,$rights,'revision:'.$first,'current',2);
 $expect($page['pages']===2&&$page['page']===2&&$page['history_count']===54,'All historical registrations remain accessible through paging');
@@ -99,6 +102,12 @@ $_GET=[];ob_start();require __DIR__.'/../public/office-calc-crm-comparison-panel
 $expect(str_contains($html,'name="compare_from"')&&str_contains($html,'name="compare_to"')&&str_contains($html,'Van en naar omwisselen'),'Two revision selectors and swap action render');
 $expect(str_contains($html,'&lt;script&gt;alert(1)&lt;/script&gt;')&&!str_contains($html,'<script>')&&!str_contains($html,'<style>'),'Historical user content is escaped and obeys external-only CSP');
 $expect(str_contains($html,'Arbeidsnorm')&&str_contains($html,'Eenheidsprijs van')&&str_contains($html,'Receptpercentages'),'Complete calculation evidence renders in the comparison');
+$db->exec("UPDATE calculation_versions SET status='accepted' WHERE id=601");
+$accepted=$record('Vastgestelde versie binnen hetzelfde concept');
+$db->exec("INSERT INTO calculation_versions SELECT 603,calculation_id,2,'draft',direct_cost,general_cost_pct,risk_pct,profit_pct,commercial_adjustment,sales_price FROM calculation_versions WHERE id=601;
+INSERT INTO calculation_lines SELECT id+100,603,sort_order,line_type,code,description,unit,quantity,labour_unit_cost,material_unit_cost,equipment_unit_cost,subcontracting_unit_cost,other_unit_cost,calc_labor_norm,calc_labor_hours,calc_labor_hourly_rate,source_details FROM calculation_lines WHERE version_id=601");
+$acceptedComparison=$service->read(1,7,$rights,'revision:'.$accepted,'current');
+$expect($acceptedComparison['from']['state']['version']['status']==='accepted'&&(int)$acceptedComparison['to']['state']['version']['version_no']===2&&$acceptedComparison['counts']['added']===0&&$acceptedComparison['counts']['removed']===0,'A captured accepted version of the same authorized calculation remains comparable to its next version');
 $db->exec('DELETE FROM office_calc_crm_draft_collaborators WHERE draft_id=1 AND operator_id=8');
 $reject(fn()=>$service->read(1,8,$rights),'Revocation immediately denies all historical revisions');
 $db->exec("UPDATE office_crm_opportunities SET status='closed' WHERE id=11");

@@ -9,10 +9,15 @@ foreach($lines as $headingLine){
     if($headingKey===0){++$unassigned;continue;}
     $unitTotal='0.0000';
     foreach(['labor','material','equipment','subcontract','other'] as $component)$unitTotal=bcadd($unitTotal,(string)($headingLine['cost_components'][$component]??'0'),4);
+    $headingAmount=($headingLine['rule_type']??'normal')==='distributed'?'0.00000000':(string)($headingLine['direct_total']??bcmul((string)$headingLine['quantity_decimal'],$unitTotal,8));
     foreach(array_merge([$headingKey],$headingMap[$headingKey]['ancestor_ids']??[]) as $rollupId){
-        $headingTotals[$rollupId]=bcadd($headingTotals[$rollupId]??'0',bcmul((string)$headingLine['quantity_decimal'],$unitTotal,8),8);
+        $headingTotals[$rollupId]=bcadd($headingTotals[$rollupId]??'0',$headingAmount,8);
         $headingCounts[$rollupId]=($headingCounts[$rollupId]??0)+1;
     }
+}
+foreach($ruleSummary['distributions']??[] as $allocation){
+    $target=(int)$allocation['heading_id'];
+    foreach(array_merge([$target],$headingMap[$target]['ancestor_ids']??[]) as $rollupId)$headingTotals[$rollupId]=bcadd($headingTotals[$rollupId]??'0',(string)$allocation['amount'],8);
 }
 echo '<details id="calc-headings" class="calc-support-panel"'.(($_POST['action']??'')==='add_heading'?' open':'').'><summary>Hoofdgroepen · '.count($calcHeadings).' groepen · '.$unassigned.' regels nog niet ingedeeld</summary><section class="panel" aria-label="Calculatiehoofdgroepen"><h3>Indeling en subtotalen</h3>';
 if($calcHeadingWarning!=='')echo '<p role="status">'.$h($calcHeadingWarning).'</p>';

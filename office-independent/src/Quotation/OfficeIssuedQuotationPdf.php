@@ -91,7 +91,8 @@ final class OfficeIssuedQuotationPdf
                     || !preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\\.[0-9]{1,4})?$/D',$entry['quantity'])) {
                     throw new DomainException('Ongeldige offertecalculatieregel.');
                 }
-                if (isset($entry['rule_type']) && (!in_array($entry['rule_type'],\Brebo\Office\Calculation\OfficeCalcLineRules::TYPES,true)
+                if (array_intersect(['rule_type','vat_percent','contract_quantity'],array_keys($entry))
+                    && (!in_array($entry['rule_type']??null,\Brebo\Office\Calculation\OfficeCalcLineRules::TYPES,true)
                     || !is_string($entry['contract_quantity']??null)
                     || !preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\\.[0-9]{1,4})?$/D',$entry['contract_quantity'])
                     || !is_string($entry['vat_percent']??null)

@@ -1,12 +1,23 @@
 function bindCalcWorkbench(){
   "use strict";
+  bindCalcBlocks();
+  document.querySelectorAll(".calc-review-toggle").forEach(input=>input.addEventListener("change",()=>input.form?.requestSubmit()));
+  document.querySelectorAll(".calc-line-properties").forEach(form=>{
+    const renderRule=()=>{form.querySelector("[data-rule-actual]").hidden=form.elements.rule_type.value!=="adjustable";form.querySelector("[data-rule-distribution]").hidden=form.elements.rule_type.value!=="distributed";};
+    form.elements.rule_type.addEventListener("change",renderRule);renderRule();
+    if(form.hasAttribute("data-properties-error")){
+      const detail=form.closest(".calc-line-detail");detail.hidden=false;
+      detail.previousElementSibling?.querySelector(".calc-line-toggle")?.setAttribute("aria-expanded","true");
+    }
+  });
   const wb=document.getElementById("calc-workbench"),panel=document.getElementById("calc-elements");
   const toggle=document.getElementById("calc-toggle-elements"),pin=document.getElementById("calc-pin-elements"),popout=document.getElementById("calc-popout-elements");
   const tabs=Array.from(document.querySelectorAll("[data-calc-tab]"));
   const selectTab=name=>{for(const tab of tabs){const active=tab.dataset.calcTab===name;tab.setAttribute("aria-selected",String(active));tab.tabIndex=active?0:-1;const target=document.getElementById("panel-"+tab.dataset.calcTab);if(target)target.hidden=!active;}try{sessionStorage.setItem("brebo_calc_active_tab",name);}catch(e){}};
   tabs.forEach(tab=>tab.addEventListener("click",()=>selectTab(tab.dataset.calcTab)));
   document.getElementById("calc-check-hourly-rate")?.addEventListener("click",()=>selectTab("hours"));
-  let initial="data";try{initial=sessionStorage.getItem("brebo_calc_active_tab")||"data";}catch(e){}if(location.hash==="#calc-tail")initial="tail";else if(location.hash==="#calc-recipes")initial="data";selectTab(tabs.some(t=>t.dataset.calcTab===initial)?initial:"data");
+  let initial="data";try{initial=sessionStorage.getItem("brebo_calc_active_tab")||"data";}catch(e){}if(location.hash==="#calc-tail")initial="tail";else if(location.hash==="#calc-hours")initial="hours";else if(location.hash.startsWith("#calc-"))initial="data";selectTab(tabs.some(t=>t.dataset.calcTab===initial)?initial:"data");
+  if(location.hash){try{let target=document.getElementById(decodeURIComponent(location.hash.slice(1)));while(target){if(target.tagName==="DETAILS")target.open=true;target=target.parentElement;}}catch(e){}}
   const safeRead=(key)=>{try{return localStorage.getItem(key);}catch(e){return null;}};
   const safeWrite=(key,value)=>{try{localStorage.setItem(key,value);}catch(e){/* Storage may be blocked; controls remain usable. */}};
   let pinned=safeRead("brebo_calc_elements_pinned")!=="false";
@@ -321,3 +332,36 @@ function bindCalcRecipes(){
   });
 }
 bindCalcRecipes();
+
+function bindCalcBlocks(){
+  const panel=document.getElementById("calc-block-order");if(!panel)return;
+  const filterPositions=form=>{
+    const heading=form.elements.heading_id.value,positions=form.elements.before_block_key;
+    for(const option of positions.options){if(!option.value)continue;option.disabled=option.dataset.headingId!==heading;option.hidden=option.disabled;}
+    if(positions.selectedOptions[0]?.disabled)positions.value="";
+  };
+  panel.querySelectorAll("[data-block-move-form]").forEach(form=>{form.elements.heading_id.addEventListener("change",()=>filterPositions(form));filterPositions(form);});
+  let dragged=null;
+  panel.querySelectorAll("[data-block-key]").forEach(block=>{
+    block.draggable=false;
+    const handle=block.querySelector("[data-block-drag]");if(!handle)return;
+    handle.draggable=true;
+    handle.addEventListener("dragstart",event=>{dragged=block;event.dataTransfer.effectAllowed="move";event.dataTransfer.setData("text/plain",block.dataset.blockKey);block.classList.add("calc-is-dragging");});
+    handle.addEventListener("dragend",()=>{block.classList.remove("calc-is-dragging");panel.querySelectorAll(".calc-block-target").forEach(target=>target.classList.remove("calc-block-target"));dragged=null;});
+  });
+  const targetFor=event=>{
+    const end=event.target.closest("[data-block-end]");if(end&&panel.contains(end))return {node:end,heading:end.dataset.headingId,before:""};
+    const row=event.target.closest("[data-block-key]"),list=row?.closest("[data-block-list]");
+    if(row&&list&&row!==dragged&&panel.contains(list))return {node:row,heading:list.dataset.headingId,before:row.dataset.blockKey};
+    const empty=event.target.closest("[data-block-list]");if(empty&&panel.contains(empty)&&!empty.querySelector("[data-block-key]"))return {node:empty,heading:empty.dataset.headingId,before:""};
+    return null;
+  };
+  panel.addEventListener("dragover",event=>{const target=targetFor(event);if(!dragged||!target)return;event.preventDefault();event.dataTransfer.dropEffect="move";panel.querySelectorAll(".calc-block-target").forEach(node=>node.classList.remove("calc-block-target"));target.node.classList.add("calc-block-target");});
+  panel.addEventListener("drop",event=>{
+    const target=targetFor(event);if(!dragged||!target)return;event.preventDefault();
+    const form=dragged.querySelector("[data-block-move-form]");if(!form)return;
+    form.elements.heading_id.value=target.heading;filterPositions(form);form.elements.before_block_key.value=target.before;
+    panel.querySelector("#calc-block-order-status").textContent="Blok verplaatsen…";
+    form.requestSubmit();
+  });
+}

@@ -126,6 +126,14 @@ jobs:
           for test in OfficeCalcRoleLaborPricingTest OfficeCalcWindowMaterialTakeoffTest OfficeCalcMaterialPricePreviewTest OfficeCalcElementCostPreviewTest OfficeCalcPurchaseQuantityPriceTest OfficeCalcRecipeCatalogPriceBridgeTest OfficeCalcRecipeMaterialWriterTest OfficeCalcRecipeMaterialSqliteIntegrationTest OfficeCalcRecipeWorkbenchWiringTest OfficeCalcWindowFullCostAcceptanceTest OfficeCalcBuildingRecipeIntegrationTest OfficeCalcBuildingRecipeDependenciesTest OfficeCalcHeadingDraftIntegrationTest OfficeCalcStructureRepositoryTest OfficeCalcDraftComparisonTest OfficeCalcCommercialRepositoryTest OfficeCalcCommercialCalculatorTest; do
             php "office-independent/tests/$test.php"
           done
+          php office-independent/tests/OfficeCalcLineRulesTest.php
+          php office-independent/tests/OfficeCalcLineRulesIntegrationTest.php
+          php office-independent/tests/OfficeCalcBlockOrderServiceTest.php
+          php office-independent/tests/OfficeCalcBlockOrderPanelTest.php
+          php office-independent/tests/OfficeCalcQuantityControlTest.php
+          php office-independent/tests/OfficeCalcTypedQuantitySourceTest.php
+          php office-independent/tests/OfficeCalcDeZalmenQuantityRegressionTest.php
+          php office-independent/tests/OfficeCalcQuantityControlPanelTest.php
           php web/modules/custom/brebo_calculation/tests/linked_recipe_16_frames.php
           php web/modules/custom/brebo_calculation/tests/recipe_tail_cost_preview.php
           php web/modules/custom/brebo_calculation/tests/recipe_workbench_preview.php

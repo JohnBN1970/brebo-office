@@ -866,7 +866,7 @@ if ($tab==='offertes') {
                         echo '<tr><td>'.$h($line['description'].$label).'</td><td>'.$h($projection['rule_type']==='note'?'—':$projection['effective_quantity']).'</td><td>€ '.$h(number_format((float)$amount,2,',','.')).($projection['rule_type']==='option'?' · buiten basis':'').'</td></tr>';
                     }
                     echo '</tbody></table>';
-                    $match=bccomp($sum,(string)$selected['direct_cost'],8)===0;
+                    $match=bccomp($sum,(string)$selected['direct_cost'],8)===0&&bccomp($sum,'0',8)>0;
                     echo '<p>'.($match && $selectedLines!==[]?'Kostprijscontrole geslaagd.':'Kostprijscontrole niet geslaagd; offerteoverdracht geblokkeerd.').'</p>';
                 }
             }

@@ -160,8 +160,6 @@ final class OfficeCalcBuildingRecipe
             ];
             foreach ($components as $kind => $componentCost) $totals[$kind] = bcadd($totals[$kind], bcmul($canonicalQuantity, $componentCost, 8), 8);
         }
-        if (!array_filter($calculated, static fn(array $line): bool => bccomp($line['canonical_quantity'], '0', 4) > 0))
-            throw new DomainException('Ten minste één receptregel moet een positieve hoeveelheid hebben.');
         $total = '0.00000000';
         foreach ($totals as $amount) $total = bcadd($total, $amount, 8);
         $normalized = array_map(static fn(string $key): array => $normalized[$key], $displayOrder);

@@ -117,7 +117,11 @@ final class OfficeCalcLineRules
     public static function allocations(array $rows, array $headings, array $links): array
     {
         $headingIds=[];$nonLeaf=[];
-        foreach($headings as $heading){$headingIds[(int)$heading['id']]=true;if(($heading['parent_heading_id']??null)!==null)$nonLeaf[(int)$heading['parent_heading_id']]=true;}
+        foreach($headings as $heading){
+            $headingIds[(int)$heading['id']]=true;
+            if(($heading['parent_heading_id']??null)!==null)$nonLeaf[(int)$heading['parent_heading_id']]=true;
+            if(isset($heading['depth']) && (int)$heading['depth']===0)$nonLeaf[(int)$heading['id']]=true;
+        }
         $lineHeadings=[];
         foreach($links as $link)$lineHeadings[(int)$link['calculation_line_id']]=(int)$link['heading_id'];
         $basisValues=[];

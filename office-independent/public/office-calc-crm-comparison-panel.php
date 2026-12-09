@@ -19,6 +19,10 @@ $comparisonFormat=static function(?string $value, bool $money=false)use($h):stri
     if ($money) $fraction=str_pad($fraction,2,'0');
     return ($money?'€ ':'').$parts[1].$whole.($fraction!==''?','.$fraction:'');
 };
+$comparisonValue=static function(string $field,?string $value)use($comparisonFormat,$h):string{
+    $numeric=['Contracthoeveelheid','Berekende hoeveelheid','Werkelijke hoeveelheid','Btw (%)','Optiebedrag (buiten basis)','Nettohoeveelheid','Materiaalverlies (%)','Extra uren','Arbeidsnorm (uur per eenheid)','Arbeidsuren','Uurtarief','Bronprijs','Bouwdeelbronhoeveelheid','Receptinvoer hoeveelheid','Receptnorm / factor','Handmatige recepthoeveelheid','Receptverlies (%)','Verpakkingsgrootte'];
+    return in_array($field,$numeric,true)?$comparisonFormat($value):$h($value??'Niet vastgelegd');
+};
 $comparisonLink=static function(array $replace=[])use($workbenchUrl,$draft,$comparison):string{
     $query=['draft_id'=>$draft,'compare_from'=>$comparison['from']['selector'],'compare_to'=>$comparison['to']['selector'],'compare_page'=>$comparison['page']];
     if (($_GET['compare_unchanged']??'')==='1') $query['compare_unchanged']='1';
@@ -41,7 +45,8 @@ if ($comparison['pages']>1) {
 echo '<div class="calc-recipe-summary">';
 foreach (['from'=>'Van','to'=>'Naar'] as $side=>$label) {
     $point=$comparison[$side]; $version=$point['state']['version'];
-    echo '<div><strong>'.$label.': '.$h($point['label']).'</strong><p>Calculatieversie '.(int)($version['version_no']??0).' · '.$h((string)($version['status']??'Nog geen versie'));
+    $versionStatus=['draft'=>'Concept','accepted'=>'Vastgesteld','approved'=>'Goedgekeurd','archived'=>'Gearchiveerd'][(string)($version['status']??'')]??(string)($version['status']??'');
+    echo '<div><strong>'.$label.': '.$h($point['label']).'</strong><p>'.($version===null?'Nog geen calculatieversie':'Calculatieversie '.(int)$version['version_no'].' · '.$h($versionStatus));
     if ($point['event']!==null) echo ' · '.$h((string)($point['event']['username']??'Office-gebruiker')).' · <a href="'.$h($workbenchUrl).'?draft_id='.(int)$draft.'&amp;change_id='.(int)$point['event']['id'].'#wijzigingsdetail">Vastgelegde registratie</a> · controle geslaagd';
     else echo ' · actuele stand bij het openen';
     echo '</p></div>';
@@ -84,7 +89,7 @@ foreach ($comparison['rows'] as $row) {
     foreach (array_unique([...array_keys($old['values']??[]),...array_keys($new['values']??[])]) as $field) {
         $a=$old['values'][$field]??null; $b=$new['values'][$field]??null;
         if ($a===null&&$b===null) continue;
-        echo '<tr'.($a!==$b?' class="calc-status-warning"':'').'><th scope="row">'.$h($field).'</th><td>'.($old===null?'—':$comparisonFormat($a)).'</td><td>'.($new===null?'—':$comparisonFormat($b)).'</td></tr>';
+        echo '<tr'.($a!==$b?' class="calc-status-warning"':'').'><th scope="row">'.$h($field).'</th><td>'.($old===null?'—':$comparisonValue($field,$a)).'</td><td>'.($new===null?'—':$comparisonValue($field,$b)).'</td></tr>';
     }
     echo '</tbody></table><table><thead><tr><th>Component</th><th>Eenheidsprijs van</th><th>Eenheidsprijs naar</th><th>Regelbedrag van</th><th>Regelbedrag naar</th><th>Verschil</th></tr></thead><tbody>';
     foreach (\Brebo\Office\Calculation\OfficeCalcDraftComparison::COMPONENTS as $type=>$label) {

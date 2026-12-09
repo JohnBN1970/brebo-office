@@ -87,7 +87,8 @@ final class OfficeCalculationQuotationDraft
                     $sum=bcadd($sum,bcmul($quantity,$unit,8),8);
                 }
             }
-            if ($costLines===[] || bccomp($sum,(string)$source['direct_cost'],8)!==0) {
+            if ($costLines===[]) throw new DomainException('Voeg minstens één financiële basisregel met een positief bedrag toe voordat u een offerteconcept maakt.');
+            if (bccomp($sum,(string)$source['direct_cost'],8)!==0) {
                 throw new DomainException('Kostprijscontrole mislukt.');
             }
             $costJson=json_encode(['native_calculation_id'=>(int)$source['native_id'],'native_version_id'=>(int)$source['version_id'],

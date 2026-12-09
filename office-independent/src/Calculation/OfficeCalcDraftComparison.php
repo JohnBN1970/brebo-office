@@ -84,7 +84,8 @@ final class OfficeCalcDraftComparison
         try { $state = json_decode($json, true, 64, JSON_THROW_ON_ERROR); }
         catch (\JsonException) { throw new DomainException('De vastgelegde revisie is onleesbaar.'); }
         if (!is_array($state) || !array_key_exists('calculation',$state) || !array_key_exists('version',$state)
-            || !is_array($state['lines']??null) || count($state['lines'])>10000) throw new DomainException('Deze registratie bevat geen volledige calculatiemomentopname.');
+            || ($state['calculation']!==null&&!is_array($state['calculation'])) || ($state['version']!==null&&!is_array($state['version']))
+            || !is_array($state['lines']??null) || !array_is_list($state['lines']) || count($state['lines'])>10000) throw new DomainException('Deze registratie bevat geen volledige calculatiemomentopname.');
         if ($state['calculation'] !== null && (string)($state['calculation']['id']??'') !== (string)$calculationId) throw new DomainException('Deze revisie hoort niet bij deze calculatie.');
         if ($state['version'] !== null && ($state['calculation'] === null
             || (string)($state['version']['calculation_id']??'') !== (string)$calculationId)) throw new DomainException('De calculatieversie van deze revisie klopt niet.');
@@ -138,6 +139,15 @@ final class OfficeCalcDraftComparison
             $commercial[]=['label'=>$label,'before'=>$a,'after'=>$b,'difference'=>$a!==null&&$b!==null?bcsub($b,$a,8):null];
         }
         $warnings = [];
+        if (!$sameVersion) {
+            foreach ([$before,$after] as $point) {
+                $codes=array_map(self::logicalCode(...),$point['lines']??[]);
+                if (in_array('',$codes,true)||count($codes)!==count(array_unique($codes))) {
+                    $warnings[]='Over deze versiegrens ontbreken unieke regelcodes voor een deel van de regels. Die regels staan als toegevoegd of verwijderd; hun identiteit wordt niet geraden.';
+                    break;
+                }
+            }
+        }
         $overrides = self::overrides($before, $after);
         if (!$overrides['complete']) $warnings[]='Een of beide revisies bevatten geen volledige momentopname van de receptpercentages. Ontbrekende percentages zijn onbekend; ze worden niet als nul of als centrale percentages weergegeven.';
         if (!array_key_exists('headings',$before) || !array_key_exists('headings',$after)) $warnings[]='De hoofdgroepindeling is niet in beide momentopnamen vastgelegd. Alleen vastgelegde toewijzingen kunnen worden vergeleken.';
@@ -148,8 +158,7 @@ final class OfficeCalcDraftComparison
     {
         $counts=[];
         foreach ($state['lines']??[] as $line) { $code=self::logicalCode($line); $counts[$code]=($counts[$code]??0)+1; }
-        $headings=[]; $links=[];
-        foreach ($state['headings']??[] as $heading) $headings[(string)$heading['id']]=trim(($heading['code_system']??'').' '.($heading['heading_code']??'').' '.($heading['title']??''));
+        $headings=self::headingPaths($state['headings']??[]); $links=[];
         foreach ($state['heading_links']??[] as $link) $links[(string)$link['calculation_line_id']]=$headings[(string)$link['heading_id']]??null;
         $result=[];
         foreach ($state['lines']??[] as $row) {
@@ -158,11 +167,21 @@ final class OfficeCalcDraftComparison
             $financial=($row['line_type']??'item')==='item';
             $projection=$financial?OfficeCalcLineRules::project($row):OfficeCalcLineRules::project(['quantity'=>'0']);
             if (!$financial) { $projection['included']=false; $projection['rule_type']='structure'; $projection['rule_label']='Structuurregel'; }
-            $values=['Omschrijving'=>(string)($row['description']??''),'Code'=>(string)($row['code']??''),'Structuurtype'=>(string)($row['line_type']??''),
+            $values=['Omschrijving'=>(string)($row['description']??''),'Code'=>(string)($row['code']??''),'Volgorde'=>isset($row['sort_order'])?(string)$row['sort_order']:null,'Structuurtype'=>(string)($row['line_type']??''),
                 'Regeltype'=>$projection['rule_label'],'Contracthoeveelheid'=>$financial?self::decimal($projection['contract_quantity']):null,
                 'Berekende hoeveelheid'=>self::decimal($projection['effective_quantity']),'Eenheid'=>(string)($row['unit']??''),
+                'Werkelijke hoeveelheid'=>self::decimal($projection['actual_quantity']),
                 'Telt mee in basis'=>$projection['included']?'Ja':'Nee','Btw (%)'=>self::decimal($projection['vat_percent']),'Gecontroleerd'=>$projection['reviewed']?'Ja':'Nee',
                 'Hoofdgroep'=>array_key_exists('headings',$state)?($links[(string)$row['id']]??'Zonder hoofdgroep'):null];
+            if ($projection['rule_type']==='option') $values['Optiebedrag (buiten basis)']=self::decimal($projection['option_total']);
+            if (is_array($projection['distribution'])) {
+                $distribution=$projection['distribution'];
+                $values['Verdelingsgrondslag']=['direct_cost'=>'Directe kosten','labour'=>'Arbeid','material'=>'Materiaal','quantity'=>'Hoeveelheid','equal'=>'Gelijk','manual'=>'Handmatige gewichten'][$distribution['basis']]??$distribution['basis'];
+                $values['Doelparagrafen']=implode('; ',array_map(static fn($id):string=>$headings[(string)$id]??('Paragraaf #'.$id),$distribution['targets']));
+                $weights=[];
+                foreach($distribution['weights'] as $id=>$weight)$weights[]=($headings[(string)$id]??('Paragraaf #'.$id)).': '.$weight;
+                $values['Verdeelgewichten']=$weights===[]?null:implode('; ',$weights);
+            }
             foreach (['calc_net_quantity'=>'Nettohoeveelheid','calc_material_loss_percent'=>'Materiaalverlies (%)','calc_extra_labor_hours'=>'Extra uren','calc_labor_norm'=>'Arbeidsnorm (uur per eenheid)','calc_labor_hours'=>'Arbeidsuren','calc_labor_hourly_rate'=>'Uurtarief','source_unit_price'=>'Bronprijs'] as $field=>$label) $values[$label]=self::decimal($row[$field]??null);
             foreach (['calc_labor_driver'=>'Leidende arbeidsinvoer','calc_labor_rate_code'=>'Arbeidstariefcode','calc_quantity_source'=>'Hoeveelheidsbron','calc_quantity_source_ref'=>'Hoeveelheidsreferentie','price_source_type'=>'Prijsbron','source_supplier'=>'Leverancier','source_reference'=>'Prijsreferentie','source_price_date'=>'Prijsdatum','source_document_id'=>'Brondocument'] as $field=>$label) $values[$label]=isset($row[$field])?(string)$row[$field]:null;
             $metadata=[];
@@ -170,6 +189,9 @@ final class OfficeCalcDraftComparison
                 try { $decoded=json_decode($row['source_details'],true,64,JSON_THROW_ON_ERROR); if(is_array($decoded))$metadata=$decoded; }
                 catch (\JsonException) { throw new DomainException('De brongegevens van een revisieregel zijn onleesbaar.'); }
             }
+            $ruleEvidence=$metadata['_office_rule_v1']??[];
+            $values['Gecontroleerd door']=isset($ruleEvidence['reviewed_by'])?'Office-gebruiker #'.$ruleEvidence['reviewed_by']:null;
+            $values['Controlemoment']=isset($ruleEvidence['reviewed_at'])?(string)$ruleEvidence['reviewed_at']:null;
             $recipe=$metadata['_office_recipe_v1']??null;
             if (is_array($recipe)) {
                 $values['Recept']=(string)($recipe['name']??'');
@@ -178,7 +200,10 @@ final class OfficeCalcDraftComparison
                 $values['Receptinvoer hoeveelheid']=self::decimal(($recipe['input']['recipe_quantity']??'')===''?null:$recipe['input']['recipe_quantity']);
                 foreach ($recipe['input']['lines']??[] as $input) {
                     if ($code!=='rcp-'.($recipe['instance_id']??'').'-'.($input['key']??'')) continue;
-                    foreach (['basis'=>'Normbasis','factor'=>'Receptnorm / factor','manual_quantity'=>'Handmatige recepthoeveelheid','loss_pct'=>'Receptverlies (%)','package_size'=>'Verpakkingsgrootte','price_basis'=>'Prijsbasis','norm_source'=>'Normbron','rate_code'=>'Recepttariefcode'] as $field=>$label) $values[$label]=isset($input[$field])&&$input[$field]!==''?(string)$input[$field]:null;
+                    foreach (['factor'=>'Receptnorm / factor','manual_quantity'=>'Handmatige recepthoeveelheid','loss_pct'=>'Receptverlies (%)','package_size'=>'Verpakkingsgrootte'] as $field=>$label) $values[$label]=self::decimal(($input[$field]??'')===''?null:$input[$field]);
+                    foreach (['parent_line_key'=>'Afhankelijk van receptregel','norm_source'=>'Normbron','rate_code'=>'Recepttariefcode'] as $field=>$label) $values[$label]=isset($input[$field])&&$input[$field]!==''?(string)$input[$field]:null;
+                    $values['Normbasis']=['source'=>'Bouwdeelbron','item'=>'Aantal bouwdelen','perimeter_m'=>'Omtrek (m)','area_m2'=>'Oppervlakte (m²)','line'=>'Afhankelijke receptregel'][$input['basis']??'']??(string)($input['basis']??'');
+                    $values['Prijsbasis']=['consumption_unit'=>'Verbruikseenheid','package'=>'Verpakking'][$input['price_basis']??'']??(string)($input['price_basis']??'');
                 }
             }
             $costs=[];
@@ -193,6 +218,23 @@ final class OfficeCalcDraftComparison
     private static function logicalCode(array $line): string
     {
         return preg_replace('/^[LMEOS]:/', '', (string)($line['code']??''));
+    }
+
+    private static function headingPaths(array $headings): array
+    {
+        $rows=[]; $paths=[];
+        foreach($headings as $row)$rows[(string)$row['id']]=$row;
+        foreach($rows as $id=>$row){
+            $parts=[];$seen=[];$cursor=(string)$id;
+            while($cursor!==''){
+                if(isset($seen[$cursor])||!isset($rows[$cursor]))throw new DomainException('De hoofdgroephiërarchie van een revisie kan niet worden gecontroleerd.');
+                $seen[$cursor]=true;$heading=$rows[$cursor];
+                array_unshift($parts,trim(($heading['code_system']??'').' '.($heading['heading_code']??'').' '.($heading['title']??'')));
+                $cursor=isset($heading['parent_heading_id'])?(string)$heading['parent_heading_id']:'';
+            }
+            $paths[(string)$id]=implode(' / ',$parts);
+        }
+        return $paths;
     }
 
     private static function decimal(mixed $value): ?string

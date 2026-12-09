@@ -33,6 +33,8 @@ fixture = """
 </details></li><li><details open><summary>27 Daken</summary></details></li></ul>
 <form id="calc-inline-new"><input name="labor_driver" value="hours"><input name="building_element_id" value="99"><input name="building_element_revision" value="2"><input name="source_building_id" value="17"></form>\n<a class="calc-recipe-prefill" href="#calc-inline-new" data-recipe-code="install" data-recipe-quantity="2.1250" data-recipe-unit="st">Voorbereiden</a>\n<input form="calc-inline-new" name="description"><input form="calc-inline-new" name="unit"><select form="calc-inline-new" name="cost_type"><option value="material">Material</option><option value="labor">Labor</option></select><input form="calc-inline-new" name="unit_price_eur" value="12"><input form="calc-inline-new" name="material_loss_percent" value="5"><input form="calc-inline-new" name="extra_labor_hours" value="3">\n<select form="calc-inline-new" name="labor_rate_code"><option></option><option data-hourly-rate="52.50">Glaszetter</option></select>
 <input form="calc-inline-new" name="labor_hourly_rate"><input form="calc-inline-new" name="labor_norm"><input form="calc-inline-new" name="labor_hours"><input form="calc-inline-new" name="quantity" value="3">
+<form class="calc-line-properties"><div class="calc-fields"><select name="rule_type"><option value="normal">Normaal</option><option value="adjustable">Verrekenbaar</option><option value="distributed">Verdisconterend</option></select><label data-rule-actual hidden>Werkelijke hoeveelheid<input name="actual_quantity"></label><fieldset data-rule-distribution hidden>Verdeling</fieldset></div></form>
+<div class="calc-recipe-line"><label data-recipe-parent-label hidden>Afhankelijke bronregel</label></div>
 <script>window.unapprovedScriptRan=true</script><output></output>
 """
 checks = """
@@ -72,11 +74,18 @@ const prefillSafe = find('[name=description]').value.includes('Receptvoorstel in
     && find('[name=labor_driver]').value === 'norm' && find('[name=building_element_id]').value === ''
     && find('[name=building_element_revision]').value === '' && find('[name=source_building_id]').value === ''
     && find('[name=unit_price_eur]').value === '';
-if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
+const rule = find('[name=rule_type]'), actual = find('[data-rule-actual]'), distribution = find('[data-rule-distribution]');
+const normalFieldsHidden = getComputedStyle(actual).display === 'none' && getComputedStyle(distribution).display === 'none';
+rule.value = 'adjustable'; rule.dispatchEvent(new Event('change'));
+const actualFieldVisible = getComputedStyle(actual).display !== 'none' && getComputedStyle(distribution).display === 'none';
+rule.value = 'distributed'; rule.dispatchEvent(new Event('change'));
+const distributionFieldVisible = getComputedStyle(actual).display === 'none' && getComputedStyle(distribution).display !== 'none';
+const parentFieldHidden = getComputedStyle(find('[data-recipe-parent-label]')).display === 'none';
+if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
     && !find('#detail').hidden) {
     find('output').textContent = 'PASS';
 } else {
-    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe});
+    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden});
 }
 """
 browser = shutil.which("google-chrome") or shutil.which("chromium")

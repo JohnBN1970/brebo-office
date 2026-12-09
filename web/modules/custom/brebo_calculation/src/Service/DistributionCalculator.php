@@ -39,7 +39,7 @@ final class DistributionCalculator {
     $sourceAmount = $source->directCost();
     $allocations = [];
     $allocated = 0.0;
-    $lastTarget = end($rule->targetParagraphIds);
+    $lastTarget = $rule->targetParagraphIds[array_key_last($rule->targetParagraphIds)];
 
     foreach ($rule->targetParagraphIds as $targetId) {
       if ($targetId === $lastTarget) {

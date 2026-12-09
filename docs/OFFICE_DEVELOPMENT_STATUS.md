@@ -2,6 +2,15 @@
 
 **Bijgewerkt 9 december 2026.** GitHub en de actieve Office-test-release blijven leidend. Deze overdracht scheidt aangetoond bron-/uitrolbewijs van nog niet uitgevoerde gebruikersacceptatie.
 
+## Calculatie — functionele afbouwbatch #2325
+
+- [PR #2325](https://github.com/JohnBN1970/brebo-office/pull/2325) integreert de voorbereiding uit #2288 op `develop 077a589d0a523f97e657785da8d799bfa6b1fb71`, inclusief de sanering #2323 en werkplek #2324. Branch: `feature/calculation-completion-20261209`. De actuele head, verplichte checks en uiteindelijke merge staan in de PR; een tussentijdse groene bronpoort is geen volledige vrijgave.
+- Gebouwd: gekoppelde bouwdeelrecepten met afhankelijke regels, exacte normen/uren/prijzen en bewaakte snapshots; materiaalkeuze en verpakking/verbruik; centrale en lokale staartkosten; bijzondere regeltypen; btw/controlestatus per regel; hoofdgroepen en drie paragraafniveaus; revisievergelijking; hoeveelhedencontrole per gebouw/type/merk/eenheid; externe CSS/JavaScript. De bestaande canonieke regels, rechten, CSRF, versiebeveiliging, offerte-/werkbegrotingsketen en audit blijven leidend.
+- De nieuwe MariaDB/HTTP-fixture test daadwerkelijke sessies en formulieren, inclusief ongeldige rechten, verouderde revisies, receptafhankelijkheden, paragraaftoewijzing, regeltypen, controlemarkeringen en alleen-lezen hoeveelhedencontrole. De bronpoort draait deze en de nieuwe financiële ketentests in de **bestaande centrale pipeline**. De eerdere dubbele receptworkflows uit #2288 zijn niet overgenomen.
+- **Vrijgaveblokkade:** de actuele VPS-release-route wisselt bronreleases en controleert HTTP/assets, maar voert de bestaande migratie-/activatie-installer niet uit. De nieuwe commerciële en paragraafschema's zijn additief en geregistreerd; hun schemaflags worden uitsluitend na verificatie geactiveerd. De aanwezige installer heeft nog een shared-hostingomgevingcontract. Geen ontbrekende VPS-databaserechten omzeilen, geen nieuwe sudo-/deployroute maken en geen geactiveerde schema's of ingelogde live-acceptatie claimen.
+- Hele receptblokken en losse regels delen nu dezelfde native sorteerstroom onder eindparagrafen. De laatste HTTP- en echte browserdragproef bewijzen de verplaatsing met behoud van alle hoeveelheden, prijzen, brongegevens en totalen, plus afwijzing van verkeerde doelen en verouderde revisies.
+- De volledige module blijft open voor de precies afgebakende afspraken in [het calculatie-afbouwdossier](CALCULATION_COMPLETION_20261209.md): AI/tekeningen, vergelijking met een andere goedgekeurde calculatie, concrete woningtoepassingen/uitzonderingen en ingelogde VPS-vrijgave. De uitvoering in #2325 sluit deze punten niet stilzwijgend af.
+
 ## CompanyControl-werkplek — 9 december 2026
 
 - De gebouw-/Finance-batch [PR #2319](https://github.com/JohnBN1970/brebo-office/pull/2319) is gemerged als `d58e0eef58d805e390d1d8063ae794021b3d479c`. Alle 23 PR-workflows slaagden. Centrale [push-run 48410438749](https://github.com/JohnBN1970/brebo-office/actions/runs/48410438749) bevestigt een geslaagde bronpoort en VPS-release van die exacte SHA, inclusief CSS-responscontroles. De loginredirect is bereikbaar; ingelogde gebruikersacceptatie is niet uitgevoerd.
@@ -14,7 +23,7 @@
 
 | Onderdeel | Aangetoond bij deze actualisatie |
 | --- | --- |
-| Ontwikkelbasis | `develop 919749098258f4018daaaed020c95ca084453515`, inclusief gebouw-/Finance-PR #2319 en sanerings-PR #2323; geïntegreerd in de werkplekbatch #2324 |
+| Ontwikkelbasis | `develop 077a589d0a523f97e657785da8d799bfa6b1fb71`, inclusief gebouw-/Finance-PR #2319, sanering #2323 en werkplek #2324; geïntegreerd in calculatiebatch #2325 |
 | Laatste gecontroleerde centrale uitrol | [Run 48410438749](https://github.com/JohnBN1970/brebo-office/actions/runs/48410438749): bronpoort en VPS-job geslaagd; `VPS_RELEASE_DEPLOYED` en `VPS_ACTIVE_RELEASE_SHA_MATCH=PASS` voor `d58e0eef58d805e390d1d8063ae794021b3d479c` |
 | HTTP en assets | Login HTTP 200; anonieme dashboard-/hoofdroute HTTP 302; tien CSS-assets HTTP 200 met CSS-contenttype in hetzelfde releaselog |
 | Sanering in deze wijziging | [PR #2323](https://github.com/JohnBN1970/brebo-office/pull/2323) bundelt batches 11–13. Verwijderbesluiten en behouden afhankelijkheden staan in [de repositoryaudit](OFFICE_REPOSITORY_SANITATION.md). Lees de actuele PR- en Actions-status voor de uiteindelijke merge en release; bovenstaande SHA is het gecontroleerde vertrekpunt. |
