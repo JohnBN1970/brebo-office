@@ -1732,7 +1732,7 @@ if ($activeTab === 'planning') {
       require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningReadiness.php';
       $planningReadiness = \Brebo\Office\Project\OfficeProjectPlanningReadiness::assess(
         $planningActivities,
-        false, // Await authoritative Take-off release reader.
+        $planningTakeoffReleased, // Authoritative, fail-closed project Take-off release gate.
         $planningPersonnelAssigned,
         $planningWorkBudgetLocked // Canonical locked acceptance baseline.
       );
