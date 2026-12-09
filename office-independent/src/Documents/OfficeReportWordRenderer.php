@@ -158,7 +158,8 @@ final class OfficeReportWordRenderer
 
                             $rendered=OfficeReportPhotoInstrument::render(
                                 $photo,
-                                $block['type']==='annotation'?[$data]:[]
+                                $block['type']==='annotation'?[$data]:[],
+                                 $data['crop']??[]
                             );
 
                             $number=count($media)+1;
