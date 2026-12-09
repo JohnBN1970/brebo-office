@@ -23,7 +23,7 @@ final class OfficeInzetPlanningWorkbench {
     $prev = $mondayNav->modify('-7 days');
     $next = $mondayNav->modify('+7 days');
     $path = '/office-test/projecten?view=inzet';
-    $html .= '<nav aria-label="Weeknavigatie" style="display:flex;gap:16px;flex-wrap:wrap;margin:12px 0">'
+    $html .= '<nav aria-label="Weeknavigatie" class="inzet-layout-1">'
       . '<a href="' . $path . '&amp;year=' . $prev->format('o') . '&amp;week=' . $prev->format('W') . '">← Vorige week</a>'
       . '<a href="' . $path . '">Huidige week</a>'
       . '<a href="' . $path . '&amp;year=' . $next->format('o') . '&amp;week=' . $next->format('W') . '">Volgende week →</a></nav>';
@@ -51,15 +51,15 @@ final class OfficeInzetPlanningWorkbench {
       }
     }
     ksort($people,SORT_NATURAL);
-    $html .= '<div style="overflow-x:auto"><table aria-label="Weekrooster per medewerker" style="min-width:840px;width:100%;border-collapse:collapse"><thead><tr><th scope="col">Medewerker</th>';
+    $html .= '<div class="inzet-layout-2"><table aria-label="Weekrooster per medewerker" class="inzet-layout-3"><thead><tr><th scope="col">Medewerker</th>';
     foreach ($days as $offset => $label) {
       $date = $monday->modify('+' . $offset . ' days');
-      $html .= '<th scope="col">' . $label . '<small style="display:block">' . $date->format('d-m') . '</small></th>';
+      $html .= '<th scope="col">' . $label . '<small class="inzet-layout-4">' . $date->format('d-m') . '</small></th>';
     }
     $html .= '</tr></thead><tbody>';
     foreach ($people as $personKey => $shiftsByDay) {
       $person = $personLabels[$personKey];
-      $html .= '<tr><th scope="row" style="text-align:left;white-space:nowrap">' . $escape($person) . '</th>';
+      $html .= '<tr><th scope="row" class="inzet-layout-5">' . $escape($person) . '</th>';
       $weekMinutes = 0;
       foreach ($days as $offset => $label) {
         $dayStart = $monday->modify('+' . $offset . ' days');
@@ -95,16 +95,16 @@ final class OfficeInzetPlanningWorkbench {
           . '<div class="inzet-day-capacity" aria-label="Gepland ' . $escape($hours) . ' uur, ' . $percent . '% van 8 uur">'
           . '<small>Gepland: ' . $escape($hours) . ' u (' . $percent . '%)</small>'
           . '<small style="display:block;color:' . $barColor . '">' . $escape($statusLabel) . '</small>'
-          . '<div style="height:9px;background:#e5e7eb;border-radius:5px;overflow:hidden" role="img" aria-label="' . $percent . '% van 8 uur; ' . $escape($statusLabel) . '">'
+          . '<div class="inzet-layout-6" role="img" aria-label="' . $percent . '% van 8 uur; ' . $escape($statusLabel) . '">'
           . '<div style="height:100%;width:' . $barWidth . '%;background:' . $barColor . '"></div></div></div>';
         if ($actualMinutes !== null) {
           $difference = $actualMinutes - $dayMinutes;
-          $html .= '<small style="display:block">OnSite goedgekeurd: ' . number_format($actualMinutes / 60, 2, ',', '.')
+          $html .= '<small class="inzet-layout-4">OnSite goedgekeurd: ' . number_format($actualMinutes / 60, 2, ',', '.')
             . ' u · Afwijking: ' . ($difference > 0 ? '+' : '') . number_format($difference / 60, 2, ',', '.') . ' u</small>';
         }
         foreach ($shiftsByDay[$date] ?? [] as $shift) {
-          $html .= '<div style="padding:8px;margin:3px 0;border:1px solid #cddceb;border-radius:8px;background:#f3f7fc">'
-            . '<strong>' . $escape($projectNames[(int)$shift['project_id']] ?? ('Project #' . (int)$shift['project_id'])) . '</strong><small style="display:block">'
+          $html .= '<div class="inzet-layout-7">'
+            . '<strong>' . $escape($projectNames[(int)$shift['project_id']] ?? ('Project #' . (int)$shift['project_id'])) . '</strong><small class="inzet-layout-4">'
             . $escape((new \DateTimeImmutable($shift['starts_at'],new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/Brussels'))->format('H:i'))
             . '–' . $escape((new \DateTimeImmutable($shift['ends_at'],new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/Brussels'))->format('H:i'))
             . '</small><small>' . $escape($shift['status']) . '</small>';
@@ -162,7 +162,7 @@ final class OfficeInzetPlanningWorkbench {
     if ($projects === []) {
       return $html . '<p>Geen projecten beschikbaar binnen jouw rechten.</p></section>';
     }
-    $html .= '<div class="inzet-project-cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:18px 0">';
+    $html .= '<div class="inzet-project-cards inzet-layout-8">';
     foreach ($projects as $project) {
       $id = filter_var($project['id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
       if ($id === false) continue;
@@ -171,10 +171,10 @@ final class OfficeInzetPlanningWorkbench {
       $title = trim((string)($project['title'] ?? ''));
       $status = trim((string)($project['status'] ?? ''));
       $buildings = filter_var($project['building_count'] ?? 0, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0]]);
-      $html .= '<article style="border:1px solid #dbe1e8;border-radius:12px;padding:18px;background:#f8fafc">'
-        . '<small style="display:block;color:#57677b">' . $escape($code) . '</small>'
-        . '<h3 style="margin:8px 0"><a href="' . $escape($url) . '">' . $escape($title !== '' ? $title : 'Project #' . $id) . '</a></h3>'
-        . '<p style="margin:8px 0">Status: ' . $escape($status !== '' ? $status : 'Onbekend') . '</p>'
+      $html .= '<article class="inzet-layout-9">'
+        . '<small class="inzet-layout-10">' . $escape($code) . '</small>'
+        . '<h3 class="inzet-layout-11"><a href="' . $escape($url) . '">' . $escape($title !== '' ? $title : 'Project #' . $id) . '</a></h3>'
+        . '<p class="inzet-layout-11">Status: ' . $escape($status !== '' ? $status : 'Onbekend') . '</p>'
         . '<small>' . (is_int($buildings) ? $buildings : 0) . ' gekoppelde gebouwen</small>'
         . '</article>';
       if (array_key_exists($id, $projectTeams) && is_array($projectTeams[$id])) {

@@ -22,12 +22,12 @@ final class OfficeInzetSourceReviewWorkbench {
       'Projectvermeldingen' => 'project_label_count',
       'Controlepunten' => 'warning_count',
     ];
-    $html .= '<div class="inzet-kpis">';
+    $html .= '<p class="inzet-review-summary">';
+    $summary = [];
     foreach ($stats as $label=>$key) {
-      $html .= '<article class="inzet-kpi"><span>'.$escape($label).'</span><strong>'
-        .(int)($report[$key] ?? 0).'</strong></article>';
+      $summary[] = $escape($label).': '.(int)($report[$key] ?? 0);
     }
-    $html .= '</div>';
+    $html .= implode(' · ', $summary).'</p>';
     foreach (['person_labels'=>'Te koppelen medewerkers','project_labels'=>'Te koppelen projecten'] as $key=>$label) {
       $items = $report[$key] ?? [];
       if (!is_array($items)) $items = [];
