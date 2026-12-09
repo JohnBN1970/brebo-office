@@ -169,7 +169,7 @@ if ($method === 'POST') {
 header('Content-Type: text/html; charset=utf-8');
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nieuwe lead · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:760px;margin:32px auto;padding:20px}section{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:24px}label{display:block;margin:16px 0}input,select,textarea{display:block;width:100%;box-sizing:border-box;padding:10px}button{padding:12px 20px;background:#175a91;color:white;border:0;border-radius:6px}a{color:#175a91}</style></head><body><main><p><a href="/office-test/crm/aanvragen">Terug naar aanvragen</a></p><h1>Nieuwe lead</h1><section>';
 if ($error !== '') echo '<p role="alert">'.$h($error).'</p>';
-echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_lead_csrf']).'"><label>Herkomstbron *<select name="source_id" required><option value="">Kies een bron</option>';
+echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_lead_csrf']).'"><label>Herkomstbron *<select name="source_id" required><option value="">Kies een bron</option>';
 foreach ($sources as $source) echo '<option value="'.(int)$source['id'].'"'.((string)$source['id'] === $values['source_id'] ? ' selected' : '').'>'.$h($source['label']).'</option>';
 echo '</select></label>';
 foreach (['title'=>'Aanvraag *','source_detail'=>'Specificatie bron','campaign'=>'Campagne','contact_name'=>'Contactpersoon','contact_email'=>'E-mailadres'] as $key=>$label) {
