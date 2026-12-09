@@ -99,6 +99,8 @@ function init(root) {
     const image=node('img');
     image.alt='Projectfoto '+documentId;
     image.draggable=false;
+    const crop=data.crop||{left:0,top:0,right:100,bottom:100};
+    image.style.clipPath=`inset(${crop.top}% ${100-crop.right}% ${100-crop.bottom}% ${crop.left}%)`;
     image.referrerPolicy='no-referrer';
 
     const marker=node('span');
@@ -118,6 +120,7 @@ function init(root) {
      if(valid){
       marker.style.left=x+'%';
       marker.style.top=y+'%';
+      marker.hidden=x<crop.left||x>crop.right||y<crop.top||y>crop.bottom;
      }
     };
 
@@ -307,6 +310,14 @@ function init(root) {
      const size=node('select');size.setAttribute('aria-label','Fotoformaat');
      for(const [value,label] of Object.entries({small:'Klein',medium:'Middel',large:'Groot'})){const option=node('option',label);option.value=value;size.append(option);}
      size.value=block.data.size||'large';size.addEventListener('change',()=>{block.data.size=size.value;changed();const preview=box.querySelector('.report-instrument-preview');if(preview)preview.replaceWith(instrumentPreview(block));});box.append(size);
+     const crop=block.data.crop||{left:0,top:0,right:100,bottom:100};
+     const cropControls=node('fieldset');cropControls.append(node('legend','Uitsnede (%)'));
+     for(const [key,label] of Object.entries({left:'Links',top:'Boven',right:'Rechts',bottom:'Onder'})){
+      const field=node('label',label+' ');const input=node('input');input.type='number';input.min='0';input.max='100';input.step='1';input.value=String(crop[key]);
+      input.addEventListener('change',()=>{const next={...crop,[key]:Number(input.value)};if(Object.values(next).some(v=>!Number.isInteger(v)||v<0||v>100)||next.left>=next.right||next.top>=next.bottom){input.value=String(crop[key]);return;}Object.assign(crop,next);block.data.crop={...crop};changed();const preview=box.querySelector('.report-instrument-preview');if(preview)preview.replaceWith(instrumentPreview(block));});
+      field.append(input);cropControls.append(field);
+     }
+     cropControls.append(button('Uitsnede herstellen',()=>{delete block.data.crop;changed();render();}));box.append(cropControls);
     }
     box.append(instrumentPreview(block));
     const up=button('Omhoog',()=>move(chapter,block.id,chapter,index-1));up.disabled=index===0;
