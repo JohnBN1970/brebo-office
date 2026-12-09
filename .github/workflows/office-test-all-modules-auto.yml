@@ -160,6 +160,10 @@ jobs:
           python3 -c 'from pathlib import Path; print(Path("office-independent/src/Project/Projectmanager/integrated-v27.html").read_text().split("<script>", 1)[1].split("</script>", 1)[0])' | node --check
       - name: Validate native project detail repository
         run: php office-independent/tests/OfficeNativeProjectRepositoryTest.php
+      - name: Validate independent material price and legacy adapter contracts
+        run: |
+          php office-independent/tests/MaterialImportCurrentPriceTest.php
+          php office-independent/tests/LegacyMaterialPriceAdapterTest.php
       - name: Validate work budget tab regression
         run: python3 -m unittest discover -s office-independent/tests -p 'test_work_budget_tab_v3.py' -v
       - name: Validate governance integration
