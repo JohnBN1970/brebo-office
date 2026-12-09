@@ -24,10 +24,65 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: PHP runtime
+      - name: Install PHP test dependencies
         run: |
+          sudo apt-get update
+          sudo apt-get install -y php-bcmath php-sqlite3
           php -v
-          php -m | grep -i '^bcmath$'
+          php -m | grep -i '^bcmath
+      - name: Syntax check
+        run: |
+          for f in office-independent/src/Calculation/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}.php office-independent/tests/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}Test.php; do php -l "$f"; done
+      - name: Purchase quantity regression
+        run: php office-independent/tests/OfficeCalcPurchaseQuantityPriceTest.php
+      - name: Catalog bridge and canonical repository syntax
+        run: |
+          php -l office-independent/src/Calculation/OfficeCalcRecipeCatalogPriceBridge.php
+          php -l office-independent/src/Calculation/OfficeCalcRecipeMaterialWriter.php
+          php -l office-independent/src/Calculation/OfficeCalcCrmDraftLineRepository.php
+          php -l office-independent/src/Calculation/OfficeCalcDraftMaterialSource.php
+          php -l office-independent/tests/OfficeCalcRecipeMaterialWriterTest.php
+          php -l office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
+          php -l office-independent/tests/OfficeCalcRecipeWorkbenchWiringTest.php
+          php -l office-independent/public/office-calc-crm-workbench.php
+      - name: Recipe material writer contract regression
+        run: php office-independent/tests/OfficeCalcRecipeMaterialWriterTest.php
+      - name: Material workbench wiring contract
+        run: php office-independent/tests/OfficeCalcRecipeWorkbenchWiringTest.php
+      - name: Isolated material writer SQLite integration
+        run: php office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
+      - name: Isolated acceptance tests
+        run: |
+          set -e
+          for f in office-independent/tests/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}Test.php; do php "$f"; done
+
+          php -m | grep -i '^pdo_sqlite
+      - name: Syntax check
+        run: |
+          for f in office-independent/src/Calculation/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}.php office-independent/tests/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}Test.php; do php -l "$f"; done
+      - name: Purchase quantity regression
+        run: php office-independent/tests/OfficeCalcPurchaseQuantityPriceTest.php
+      - name: Catalog bridge and canonical repository syntax
+        run: |
+          php -l office-independent/src/Calculation/OfficeCalcRecipeCatalogPriceBridge.php
+          php -l office-independent/src/Calculation/OfficeCalcRecipeMaterialWriter.php
+          php -l office-independent/src/Calculation/OfficeCalcCrmDraftLineRepository.php
+          php -l office-independent/src/Calculation/OfficeCalcDraftMaterialSource.php
+          php -l office-independent/tests/OfficeCalcRecipeMaterialWriterTest.php
+          php -l office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
+          php -l office-independent/tests/OfficeCalcRecipeWorkbenchWiringTest.php
+          php -l office-independent/public/office-calc-crm-workbench.php
+      - name: Recipe material writer contract regression
+        run: php office-independent/tests/OfficeCalcRecipeMaterialWriterTest.php
+      - name: Material workbench wiring contract
+        run: php office-independent/tests/OfficeCalcRecipeWorkbenchWiringTest.php
+      - name: Isolated material writer SQLite integration
+        run: php office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
+      - name: Isolated acceptance tests
+        run: |
+          set -e
+          for f in office-independent/tests/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}Test.php; do php "$f"; done
+
       - name: Syntax check
         run: |
           for f in office-independent/src/Calculation/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}.php office-independent/tests/OfficeCalc{RoleLaborPricing,WindowMaterialTakeoff,MaterialPricePreview,ElementCostPreview}Test.php; do php -l "$f"; done
