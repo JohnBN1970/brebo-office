@@ -521,7 +521,7 @@ if ($tab==='wijzigingen') {
     echo '<h2>Externe wijzigingsverzoeken</h2>';
     if (isset($_SESSION['external_change_notice'])) {echo '<p role="status">'.$h($_SESSION['external_change_notice']).'</p>';unset($_SESSION['external_change_notice']);}
     if ($operator->canEditCrm) {
-        echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Externe aanvrager<input name="requester" required maxlength="255"></label><label>Ontvangen op<input type="datetime-local" name="received_at" required></label><label>Aanleiding<textarea name="reason" required maxlength="15000"></textarea></label><label>Bewijsreferentie<input name="evidence" required maxlength="512"></label>';
+        echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Externe aanvrager<input name="requester" required maxlength="255"></label><label>Ontvangen op<input type="datetime-local" name="received_at" required></label><label>Aanleiding<textarea name="reason" required maxlength="15000"></textarea></label><label>Bewijsreferentie<input name="evidence" required maxlength="512"></label>';
         foreach (['scope'=>'Scope','cost'=>'Kosten','planning'=>'Planning'] as $key=>$label) echo '<label>Gevolgen voor '.$h($label).'<textarea name="impact_'.$key.'" required maxlength="4000"></textarea></label>';
         echo '<button name="action" value="register_external_change">Wijzigingsverzoek registreren</button></form>';
     }
@@ -579,7 +579,7 @@ if ($tab==='historie') {
 if ($tab==='overzicht') {
 echo '<div class="workspace-grid"><div class="panel"><h2>Dealgegevens</h2><p>Technische dataversie: '.(int)$item['revision'].'</p>';
 if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
-    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Dealnaam<input name="title" required maxlength="255" value="'.$h($item['title']).'"></label><label>Omschrijving en scope<textarea name="description" rows="6">'.$h($item['description']??'').'</textarea></label><button name="action" value="save_deal_details">Dealgegevens opslaan</button></form>';
+    echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Dealnaam<input name="title" required maxlength="255" value="'.$h($item['title']).'"></label><label>Omschrijving en scope<textarea name="description" rows="6">'.$h($item['description']??'').'</textarea></label><button name="action" value="save_deal_details">Dealgegevens opslaan</button></form>';
 } else {
     echo '<p>'.$h($item['description']??'').'</p>';
 }
@@ -605,7 +605,7 @@ if (getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')==='enabled') {
     $q->execute([$id]);$basis=$q->fetchColumn();
     $labels=['fixed'=>'Aangenomen werk','time_materials'=>'Regiewerk','mixed'=>'Gemengd'];
     if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
-        echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Soort Deal<select name="contract_basis" required><option value="">Selecteer soort Deal</option>';
+        echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Soort Deal<select name="contract_basis" required><option value="">Selecteer soort Deal</option>';
         foreach ($labels as $key=>$label) echo '<option value="'.$h($key).'"'.($basis===$key?' selected':'').'>'.$h($label).'</option>';
         echo '</select></label><button name="action" value="save_contract_basis">Soort Deal opslaan</button></form>';
     } else echo '<p>Soort Deal: '.$h($labels[$basis]??'Niet vastgesteld').'</p>';
@@ -613,7 +613,7 @@ if (getenv('OFFICE_CRM_DEAL_CONTRACT_BASIS_SCHEMA_VERIFIED')==='enabled') {
         $q=$db->prepare('SELECT regie_ceiling FROM office_crm_opportunities WHERE id=?');$q->execute([$id]);$ceiling=$q->fetchColumn();
         if (($_SESSION['deal_ceiling_error']??null)===$id) {unset($_SESSION['deal_ceiling_error']);echo '<p role="alert">Plafond niet opgeslagen. Controleer bedrag en revisie.</p>';}
         if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true)) {
-            echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Regieplafond<select name="ceiling_enabled"><option value="0"'.($ceiling===null?' selected':'').'>Geen plafond</option><option value="1"'.($ceiling!==null?' selected':'').'>Plafond toepassen</option></select></label><label>Plafondbedrag excl. btw ('.$h($item['currency']).')<input name="regie_ceiling" inputmode="decimal" maxlength="15" value="'.$h((string)$ceiling).'"></label><p>Uitsluitend regiegedeelte. Conceptafspraak, geen klantakkoord.</p><button name="action" value="save_regie_ceiling">Regieplafond opslaan</button></form>';
+            echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Regieplafond<select name="ceiling_enabled"><option value="0"'.($ceiling===null?' selected':'').'>Geen plafond</option><option value="1"'.($ceiling!==null?' selected':'').'>Plafond toepassen</option></select></label><label>Plafondbedrag excl. btw ('.$h($item['currency']).')<input name="regie_ceiling" inputmode="decimal" maxlength="15" value="'.$h((string)$ceiling).'"></label><p>Uitsluitend regiegedeelte. Conceptafspraak, geen klantakkoord.</p><button name="action" value="save_regie_ceiling">Regieplafond opslaan</button></form>';
         } else echo '<p>Regieplafond: '.$h($ceiling===null?'Geen plafond':$item['currency'].' '.$ceiling).'</p>';
     }
 } else echo '<p>Soort Deal: nog niet geactiveerd.</p>';
@@ -626,7 +626,7 @@ if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'
         echo '<p role="alert" style="color:#b91c1c">Commerciële gegevens niet opgeslagen. Controleer de invoer en actuele revisie.</p>';
         if ((int)$error['revision']===(int)$item['revision']) $values=array_replace($values,$error['fields']);
     }
-    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
+    echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
     foreach (['expected_value'=>['Verwachte opdrachtwaarde ('.$item['currency'].')','text',' inputmode="decimal" maxlength="15"'],'expected_close_date'=>['Verwachte opdrachtdatum','date',''],'next_action'=>['Volgende actie','text',' maxlength="255"'],'next_action_at'=>['Actiedatum en tijd','datetime-local','']] as $key=>$field) {
         echo '<label>'.$h($field[0]).'<input name="'.$h($key).'" type="'.$field[1].'"'.$field[2].' value="'.$h((string)($values[$key]??'')).'"></label>';
     }
@@ -641,7 +641,7 @@ if (getenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED')==='enabled') {
         $q=$db->prepare('SELECT category_code FROM office_crm_deal_categories WHERE opportunity_id=?');$q->execute([$id]);$categories=$q->fetchAll(PDO::FETCH_COLUMN);
         $editable=$operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'],['won','lost'],true);
         if (($_SESSION['deal_category_error']??null)===$id) {unset($_SESSION['deal_category_error']);echo '<p role="alert">Categorieën niet opgeslagen. Controleer de actuele Deal en probeer opnieuw.</p>';}
-        if ($editable) echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
+        if ($editable) echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
         foreach ($catalog as $code=>$label) {
             if ($editable) echo '<label style="display:flex;align-items:center;gap:8px"><input style="width:auto" type="checkbox" name="categories[]" value="'.$h($code).'"'.(in_array($code,$categories,true)?' checked':'').'>'.$h($label).'</label>';
             elseif (in_array($code,$categories,true)) echo '<p>'.$h($label).'</p>';
@@ -674,7 +674,7 @@ if (getenv('OFFICE_CRM_DEAL_TEAM_SCHEMA_VERIFIED')==='enabled') {
                 }
             }
         }
-        if ($editable) echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
+        if ($editable) echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
         foreach (['responsible'=>'Dealverantwoordelijke','backup'=>'Vervanger','calculator'=>'Calculator','reviewer'=>'Controleur'] as $role=>$label) {
             $current=$team[$role]??null;
             if (!$editable) {echo '<p>'.$h($label).': '.$h($current['display_name']??'Niet toegewezen').'</p>';continue;}
@@ -700,12 +700,12 @@ if ($tab==='gebouwen' && $buildingReady) {
     echo '<h2>Gekoppelde gebouwen</h2>';
     if ($missing!==[]) echo '<p>Niet alle gekoppelde gebouwen zijn toegankelijk. Wijzigen is geblokkeerd.</p>';
     else {
-        echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Gebouwen<select name="building_ids[]" multiple size="6">';
+        echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><label>Gebouwen<select name="building_ids[]" multiple size="6">';
         foreach ($choices as $b) echo '<option value="'.(int)$b['id'].'"'.(in_array((int)$b['id'],$linked,true)?' selected':'').'>'.$h($b['building_name']).'</option>';
         echo '</select></label><button name="action" value="replace_buildings">Gebouwkoppelingen opslaan</button></form>';
         if (getenv('OFFICE_BUILDING_CREATE_ENABLED')==='enabled') {
             require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingCreateForm.php';
-            echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><input type="hidden" name="action" value="create_building">'.\Brebo\Office\Buildings\OfficeBuildingCreateForm::render($pdokForm??[]).'</form>';
+            echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'"><input type="hidden" name="action" value="create_building">'.\Brebo\Office\Buildings\OfficeBuildingCreateForm::render($pdokForm??[]).'</form>';
         }
     }
 }
@@ -794,7 +794,7 @@ if ($tab==='overzicht' && $item['stage']==='won') {
                 } elseif (!$operator->canEditCrm || $permission->fetchColumn()===false) {
                     echo '<p role="status">Projectaanmaak niet toegestaan voor het huidige Office-account. De beheerder moet de bevoegdheid Projecten: aanmaken controleren.</p>';
                 } else {
-                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="create_direct_project"><label>Documentnummer van de opdrachtmail of ondertekende opdracht uit het relatiedossier<input required type="number" min="1" name="evidence_document_id"></label><label>Overeengekomen opdrachtwaarde in euro exclusief btw<input required inputmode="decimal" name="contract_price"></label><button type="submit">Maak project voor directe opdracht</button></form>';
+                    echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="create_direct_project"><label>Documentnummer van de opdrachtmail of ondertekende opdracht uit het relatiedossier<input required type="number" min="1" name="evidence_document_id"></label><label>Overeengekomen opdrachtwaarde in euro exclusief btw<input required inputmode="decimal" name="contract_price"></label><button type="submit">Maak project voor directe opdracht</button></form>';
                 }
             }
         }
@@ -807,7 +807,7 @@ if ($tab==='overzicht') {
 echo '<div class="panel"><h2>Faseovergang</h2>';
 if ($next===[]) echo '<p>Geen volgende fase beschikbaar.</p>';
 else {
-    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Volgende fase<select name="stage">';
+    echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Volgende fase<select name="stage">';
     foreach ($next as $stage) echo '<option value="'.$h($stage).'">'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($stage)).'</option>';
     echo '</select></label>';
     if (in_array('lost',$next,true) && getenv('OFFICE_CRM_DEAL_EVALUATION_SCHEMA_VERIFIED')==='enabled') {
@@ -872,7 +872,7 @@ if ($tab==='offertes') {
                 && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
                 echo '<p>Maak een offerteconcept vanuit een specifieke revisie. Dit geeft nog geen O-nummer uit.</p>';
                 foreach ($sources as $source) {
-                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="create_quotation_draft"><input type="hidden" name="source_draft" value="'.(int)$source['draft_id'].'"><input type="hidden" name="source_version" value="'.(int)$source['version_no'].'"><button type="submit">Offerteconcept maken · calculatie #'.(int)$source['draft_id'].' revisie '.(int)$source['version_no'].'</button></form>';
+                    echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="create_quotation_draft"><input type="hidden" name="source_draft" value="'.(int)$source['draft_id'].'"><input type="hidden" name="source_version" value="'.(int)$source['version_no'].'"><button type="submit">Offerteconcept maken · calculatie #'.(int)$source['draft_id'].' revisie '.(int)$source['version_no'].'</button></form>';
                 }
             }
             echo '<p>Deze bedragen zijn kostprijzen, geen verkoopprijzen. Een offerteconcept en O-nummer ontstaan pas na afzonderlijke vastlegging en goedkeuring.</p>';
@@ -970,10 +970,10 @@ if ($tab==='offertes') {
                     foreach (($priceSnapshot['term_schedule'] ?? []) as $term) {
                         $termLines[] = number_format($term['basis_points'] / 100, 2, ',', '').'% '.$term['description'];
                     }
-                    echo '<form method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required value="'.$h($priceSnapshot['commercial_sale_price_ex_vat']??'').'" placeholder="25000.00"></label><label>Termijnschema (optioneel, samen 100%)<textarea name="term_schedule" placeholder="20% Bij opdracht" maxlength="16000">'.$h(implode("\n",$termLines)).'</textarea></label><button type="submit">Verkoopprijs en termijnen vastleggen als nieuwe offerteversie</button></form>';
+                    echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required value="'.$h($priceSnapshot['commercial_sale_price_ex_vat']??'').'" placeholder="25000.00"></label><label>Termijnschema (optioneel, samen 100%)<textarea name="term_schedule" placeholder="20% Bij opdracht" maxlength="16000">'.$h(implode("\n",$termLines)).'</textarea></label><button type="submit">Verkoopprijs en termijnen vastleggen als nieuwe offerteversie</button></form>';
                     if ($validCents && (int)$priceCents>0 && in_array($item['stage'],['proposal','negotiation'],true)
                         && !in_array((int)$operator->operatorId,[(int)$offer['quotation_creator'],(int)$offer['version_creator']],true)) {
-                        echo '<form method="post">'.$fields.'<button name="action" value="approve_quotation">Offerteversie goedkeuren</button></form>';
+                        echo '<form class="office-dossier-form" method="post">'.$fields.'<button name="action" value="approve_quotation">Offerteversie goedkeuren</button></form>';
                     }
                 }
 
@@ -1037,7 +1037,7 @@ if ($tab==='offertes') {
                     }
                     if ($operator->canEditCrm && $item['stage']==='won' && $version===(int)$offer['current_version']
                         && in_array($offer['status'],['approved','sent'],true) && $deliveryReady) {
-                        echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
+                        echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
                         echo '<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'"><input type="hidden" name="quotation_version" value="'.$version.'">';
                         echo '<input type="hidden" name="deal_revision" value="'.(int)$item['revision'].'">';
                         echo '<p>Controleer de Deal-wijzigingen voor deze calculatie voordat je het akkoord verwerkt.</p>';
@@ -1047,7 +1047,7 @@ if ($tab==='offertes') {
                     }
                 } elseif ($isApproved && $operator->canEditCrm && $item['status']==='open'
                     && in_array($item['stage'],['proposal','negotiation'],true)) {
-                    echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
+                    echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">';
                     echo '<input type="hidden" name="action" value="issue_quotation_number">';
                     echo '<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'">';
                     echo '<input type="hidden" name="quotation_version" value="'.$version.'">';
