@@ -16,5 +16,10 @@ jobs:
         run: |
           php -l web/modules/custom/brebo_calculation/src/Service/LinkedRecipeCalculator.php
           php -l web/modules/custom/brebo_calculation/tests/linked_recipe_16_frames.php
+          php -l web/modules/custom/brebo_calculation/src/Service/RecipeTailCostPreview.php
+          php -l web/modules/custom/brebo_calculation/tests/recipe_tail_cost_preview.php
       - name: Execute 16-frame acceptance test
         run: php web/modules/custom/brebo_calculation/tests/linked_recipe_16_frames.php
+
+      - name: Execute tail-cost acceptance test
+        run: php web/modules/custom/brebo_calculation/tests/recipe_tail_cost_preview.php
