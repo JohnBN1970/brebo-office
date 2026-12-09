@@ -78,6 +78,25 @@ final class OfficeProjectDocumentService
             'filename' => $document['original_filename'], 'mime_type' => $document['mime_type']];
     }
 
+    public function listPhotos(int $operatorId, int $projectId): array
+    {
+        $this->requireProject($operatorId, $projectId, false);
+        $query=$this->db->prepare(
+            "SELECT DISTINCT d.id,d.original_filename,d.mime_type
+             FROM office_documents d
+             JOIN office_document_contexts c ON c.document_id=d.id
+             JOIN office_document_originals o ON o.id=d.original_id
+             WHERE c.context_type='project' AND c.context_id=?
+             AND d.lifecycle_status='active' AND o.storage_provider='office_private'
+             AND d.mime_type IN ('image/jpeg','image/png')
+             AND NOT EXISTS (SELECT 1 FROM office_document_contexts other
+                WHERE other.document_id=d.id AND NOT (other.context_type='project' AND other.context_id=?))
+             ORDER BY d.id DESC LIMIT 200"
+        );
+        $query->execute([(string)$projectId,(string)$projectId]);
+        return $query->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     private function requireProject(int $operatorId, int $projectId, bool $manage): void
     {
         if ($operatorId < 1 || $projectId < 1

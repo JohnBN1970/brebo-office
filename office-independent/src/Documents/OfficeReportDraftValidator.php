@@ -62,6 +62,22 @@ final class OfficeReportDraftValidator
                     throw new \InvalidArgumentException('duplicate_report_id');
                 }
 
+                if (in_array($block['type'],['photo','annotation'],true) && array_key_exists('size',$block['data']) && !in_array($block['data']['size'],['small','medium','large'],true)) throw new \InvalidArgumentException('invalid_photo_size');
+                if (in_array($block['type'],['photo','annotation'],true) && array_key_exists('crop',$block['data'])) {
+                    $crop=$block['data']['crop'];
+                    if (!is_array($crop) || count($crop)!==4) throw new \InvalidArgumentException('invalid_photo_crop');
+                    foreach (['left','top','right','bottom'] as $key) {
+                        if (!array_key_exists($key,$crop) || !is_int($crop[$key]) || $crop[$key]<0 || $crop[$key]>100) throw new \InvalidArgumentException('invalid_photo_crop');
+                    }
+                    if ($crop['left'] >= $crop['right'] || $crop['top'] >= $crop['bottom']) throw new \InvalidArgumentException('invalid_photo_crop');
+                }
+                if ($block['type']==='text') {
+                    $data=$block['data'];
+                    if (isset($data['style']) && !in_array($data['style'],['normal','heading'],true)) throw new \InvalidArgumentException('invalid_text_style');
+                    foreach (['bold','italic','underline'] as $flag) {
+                        if (array_key_exists($flag,$data) && !is_bool($data[$flag])) throw new \InvalidArgumentException('invalid_text_format');
+                    }
+                }
                 $ids[$block['id']]=true;
             }
         }
