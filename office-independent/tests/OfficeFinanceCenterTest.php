@@ -66,6 +66,15 @@ require dirname(__DIR__).'/src/Finance/Center/View.php';require dirname(__DIR__)
 putenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED=enabled');$parties=new \Brebo\Office\Finance\Center\Parties($db,'1');$before=$parties->current(10);$parties->bind(10,4,Amounts::hash($before));rejects(fn()=>(new \Brebo\Office\Finance\Center\Parties($db,'2'))->bind(10,4,Amounts::hash($before)));rejects(fn()=>$parties->bind(10,4,'old'));
 $r['bank_access']=true;$r['customers']=$service->customers();$r['project_parties']=[10=>$parties->current(10)];$r['purchase_preview']=$purchase;$r['posting_preview']=$l->get($pid);
 foreach(['overview','purchases','hours','payments','planning','review','customers'] as $tab){$html=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,$tab,str_repeat('a',32),'Invalid <script>input</script>',['description'=>'<script>value</script>']);ok(!str_contains($html,'<script>input</script>')&&!str_contains($html,'<script>value</script>'),'Escaped UI');ok(str_contains($html,'Financiële administratie'),'All administrative pages render');}
+$purchaseHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'purchases',str_repeat('a',32));
+ok(str_contains($purchaseHtml,'Inkoopfacturen')&&str_contains($purchaseHtml,'Openstaand')&&str_contains($purchaseHtml,'/office-test/assets/office-finance-center.css'),'Purchase register and central CSS');
+$receiptHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'payments',str_repeat('a',32));
+ok(!str_contains($receiptHtml,'name="entity_type" value="expense"')&&str_contains($receiptHtml,'?tab=purchases'),'Outgoing payments belong to purchase register');
+$unpaid=$r['posting_preview'];$unpaid['status']='booked';$unpaid['cash_due']=1;$unpaid['paid_cents']=0;$unpaid['gross_cents']=10000;$r['posting_preview']=$unpaid;
+$purchaseHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'purchases',str_repeat('a',32));
+ok(str_contains($purchaseHtml,'name="entity_type" value="expense"')&&str_contains($purchaseHtml,'name="revision"'),'Expense payment preserves revision and existing action');
+$readHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',false,'purchases',str_repeat('a',32));
+ok(!str_contains($readHtml,'name="entity_type" value="expense"'),'Read-only actor cannot register expense payment');
 if(($n=array_search('--fixture',$argv,true))!==false&&isset($argv[$n+1]))file_put_contents($argv[$n+1],\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'overview',str_repeat('a',32)));
 echo "OFFICE_FINANCE_CENTER_OK\n";
 if(($n=array_search('--sales-fixture',$argv,true))!==false&&isset($argv[$n+1])){

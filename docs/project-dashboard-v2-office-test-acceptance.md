@@ -1,5 +1,7 @@
 # Office-test projectdashboard V2 — veilige acceptatie
 
+> Historisch acceptatiedossier voor de shared-hostingrelease van 30 oktober 2026. De onderstaande bron-, omgeving- en blokkadegegevens beschrijven die proef, niet de actuele VPS-release. Gebruik voor nieuwe uitrol de [centrale ontwikkelstatus](OFFICE_DEVELOPMENT_STATUS.md) en [centrale pipeline](OFFICE_TEST_DEVELOPMENT_PIPELINE.md). De oude losse dashboardpatch is gepensioneerd; bestaande functionele dashboardcontroles blijven actief.
+
 De GitHub-checks zijn groen, maar dat bewijst niet dat de actieve Hostinger-release dezelfde POST-acties bevat. De huidige release is `release-office-test-contractform-20261030/private`. **Kopieer de GitHub-versie van `office-project.php` niet blind over deze release.**
 
 ## Preflight (alleen lezen)
