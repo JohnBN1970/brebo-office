@@ -7,7 +7,7 @@ require_once __DIR__.'/../src/Project/OfficeProjectmanagerRepository.php';
 
 // Dedicated disposable database only; never use the Office runtime DSN.
 $dsn = getenv('PROJECTMANAGER_TEST_DSN');
-if (!is_string($dsn) || !preg_match('/^mysql:host=(?:localhost|127\.0\.0\.1);dbname=brebo_projectmanager_ci(?:;charset=utf8mb4)?$/D', $dsn)) {
+if (!is_string($dsn) || !preg_match('/^mysql:host=(?:localhost|127\.0\.0\.1)(?:;port=3307)?;dbname=brebo_projectmanager_ci(?:;charset=utf8mb4)?$/D', $dsn)) {
     throw new RuntimeException('Dedicated local Projectmanager CI database required.');
 }
 $db = new PDO($dsn, getenv('PROJECTMANAGER_TEST_USER') ?: '', getenv('PROJECTMANAGER_TEST_PASSWORD') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
