@@ -62,8 +62,14 @@ Vervolg op PR #2289. Develop `7f6718d5` is opgenomen. In de Deal, tab Offertes, 
 
 - #2306: 46 historische workflows en twee tijdelijke bestanden verwijderd; merge `a804683a985a622c875527ba242c5a947ed58e60`. Centrale run 48394721906: bronpoort en VPS-release geslaagd; ingelogde acceptatie niet uitgevoerd.
 - #2308: zelfstandige materiaalprijsregressie gescheiden van de behouden legacy-adaptertest; beide opgenomen in de centrale bronpoort. Zeven PR-workflows geslaagd. Merge `196d079079c07b42b412463c9d77ca7db4513fb1`; push-run 48396188161: bronpoort en VPS-release geslaagd, acceptatie overgeslagen.
-- #2310: twee historische dashboardpatches v22/v23 verwijderd op werkbranch; merge nog niet vrijgegeven. Centrale workflow bevat geen verwijzingen naar deze scripts. Runtime-only afhankelijkheden op VPS moeten nog expliciet worden gereconcilieerd.
+- #2310: twee historische dashboardpatches v22/v23 verwijderd op werkbranch; gemerged als `d84d8bd38674af4d219360db4c09bc22a92cdb6f`; VPS-acceptatie niet opnieuw bevestigd. Centrale workflow bevat geen verwijzingen naar deze scripts. Runtime-only afhankelijkheden op VPS moeten nog expliciet worden gereconcilieerd.
 - Scope: uitsluitend Office-sanering. Website, website-integratie, actieve database en productie blijven buiten scope. Drupal-modules niet integraal verwijderen zonder aantoonbare onafhankelijkheid van website en Office-runtime.
 
 ### Uitvoeringsvolgorde sanering
 Sanering en functioneel herstel afzonderlijk uitvoeren. Aantoonbaar ongebruikte Office-code verwijderen; actieve of onzekere afhankelijkheden behouden en registreren voor herstel. OnSite: legacy tokenuitgifte en presence-policy blijven behouden totdat de zelfstandige keten is bewezen (OfficeOnSiteInvitationContractTest.php). Dit blokkeert geen onafhankelijke saneringsbatches. Website en API-grens behouden.
+
+### Saneringsbatch 4 — 9 december 2026
+
+- Verwijder de historische 232-woningen Hostinger-demopatch samen met de uitsluitend handmatige deployworkflow voor de release van 30 oktober 2026. De zelfstandige projectpagina bevat de demoplanning al.
+- Verwijder de tijdelijke Calc-proxy-capability-probe voor de oude shared-hostingroute. De centrale bronpoort en release-installers verwijzen niet naar deze scripts. Codezoekresultaten en de wijzigingen sinds de geïndexeerde bron zijn gecontroleerd; runtime-only bestanden worden niet op de VPS verwijderd.
+- Behoud de actieve diagnostiektimer, centrale installer, OnSite legacy-afhankelijkheden, website en integratie-API. Geen schemawijzigingen of productie-uitrol. CI en Office-test-release nog te verifiëren.
