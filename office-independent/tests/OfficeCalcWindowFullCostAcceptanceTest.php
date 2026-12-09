@@ -60,4 +60,11 @@ $reject(static fn()=>OfficeCalcElementCostPreview::calculate(
  [['role_code'=>'MONTEUR','hours'=>'24','purchase_hourly_rate'=>'45','surcharge_pct'=>'20','quantity_source'=>'manual','element_quantity'=>'16']]
 ),'unverified labor source');
 
+// A duplicated line must never inflate the approved material subtotal.
+$duplicate=$recipe;
+$duplicate[]=$recipe[0];
+$reject(static fn()=>OfficeCalcElementCostPreview::calculate(
+ $type,[['housing_type_id'=>1,'homes'=>16,'items_per_home'=>1]],$duplicate,$prices,
+ [['role_code'=>'MONTEUR','hours'=>'24','purchase_hourly_rate'=>'45','surcharge_pct'=>'20','quantity_source'=>'approved_element_takeoff','element_quantity'=>'16']]
+),'duplicate recipe material line');
 echo "OFFICE_CALC_WINDOW_FULL_COST=PASS\n";
