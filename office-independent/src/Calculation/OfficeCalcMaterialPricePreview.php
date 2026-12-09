@@ -14,11 +14,16 @@ final class OfficeCalcMaterialPricePreview
     {
         $result = [];
         $total = 0;
+        $seen = [];
         foreach ($takeoffLines as $line) {
             $code = $line['code'] ?? null;
             if (!is_string($code) || !array_key_exists($code, $approvedPrices)) {
                 throw new DomainException('Goedgekeurde materiaalprijs ontbreekt.');
             }
+            if (isset($seen[$code])) {
+                throw new DomainException('Dubbele materiaalcode in prijsberekening.');
+            }
+            $seen[$code] = true;
             $price = $approvedPrices[$code];
             if (!is_array($price) || ($price['approved'] ?? false) !== true
                 || !in_array($price['basis'] ?? null, ['consumption_unit', 'package'], true)
