@@ -46,7 +46,7 @@ final class RecipeWorkbenchPreview {
           || ($basis === 'package' && ($type !== 'material' || (float) $packSize <= 0))
           || ($type !== 'material' && (float) $packSize > 0)
           || !is_finite((float) $quantity) || !is_finite((float) $waste) || !is_finite((float) $unitCost)) {
-          throw new \\InvalidArgumentException('Invalid price basis or package size.');
+          throw new \InvalidArgumentException('Invalid price basis or package size.');
         }
         // Material loss affects consumption. Packaging rounds purchase only.
         $required = (float) $quantity * ($type === 'material' ? (1 + (float) $waste / 100) : 1);
