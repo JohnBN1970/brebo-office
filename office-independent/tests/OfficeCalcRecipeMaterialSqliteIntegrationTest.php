@@ -53,13 +53,13 @@ $expect((int)$db->query('SELECT COUNT(*) FROM calculation_lines')->fetchColumn()
 // not the fake source adapter used by the standalone bridge contract test.
 require_once __DIR__.'/../src/Calculation/OfficeCalcRecipeCatalogPriceBridge.php';
 require_once __DIR__.'/../src/Calculation/OfficeCalcWindowMaterialTakeoff.php';
-$bridge=new \\Brebo\\Office\\Calculation\\OfficeCalcRecipeCatalogPriceBridge($sourceAdapter);
+$bridge=new \Brebo\Office\Calculation\OfficeCalcRecipeCatalogPriceBridge($sourceAdapter);
 $recipe=[['code'=>'SCREW','basis'=>'item','unit'=>'st','per_basis'=>'8',
     'loss_pct'=>'0','package_size'=>'100']];
 $type=['code'=>'T','discipline'=>'kozijnen','width_m'=>'1.2','height_m'=>'1.5'];
 $selections=['SCREW'=>['supplier_article_id'=>1,'price_id'=>1]];
 foreach([16,17] as $count){
-    $takeoff=\\Brebo\\Office\\Calculation\\OfficeCalcWindowMaterialTakeoff::preview(
+    $takeoff=\Brebo\Office\Calculation\OfficeCalcWindowMaterialTakeoff::preview(
         $type,[['housing_type_id'=>1,'homes'=>$count,'items_per_home'=>1]],$recipe);
     $priced=$bridge->preview('7','2026-11-14',$takeoff['lines'],$selections);
     $expect($takeoff['lines'][0]['package_count']===2,'Supplier packaging rounding');
