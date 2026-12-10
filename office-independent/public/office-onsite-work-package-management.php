@@ -82,7 +82,7 @@ try {
     }
     $url='/office-test/projecten/werkpakketten?id='.$projectId;
     echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OnSite werkpakketten</title></head><body><main>';
-    echo '<p><a href="/office-test/projecten/detail?id='.$projectId.'&amp;tab=wbs-rbs">Terug naar project / WBS</a></p><h1>OnSite werkpakketten</h1><p>Geef een werkpakket gericht vrij. Alleen geselecteerde actieve projectmedewerkers ontvangen de actuele instructie en documenten.</p>';
+    echo '<p><a href="/office-test/projecten/detail?id='.$projectId.'&amp;tab=wbs-rbs">Terug naar Werkpakketten</a></p><h1>OnSite werkpakketten</h1><p>Geef een werkpakket gericht vrij. Alleen geselecteerde actieve projectmedewerkers ontvangen de actuele instructie en documenten.</p>';
     if (($_GET['saved']??'')==='1') echo '<p role="status">Nieuwe revisie vrijgegeven.</p>';
     echo '<section><h2>Werkpakket kiezen</h2><form method="get" action="/office-test/projecten/werkpakketten"><input type="hidden" name="id" value="'.$projectId.'"><label>WBS-onderdeel <select name="node" required><option value="">Selecteer</option>';
     foreach ($view['nodes'] as $item) echo '<option value="'.$h($item['id']).'"'.((int)$item['id']===$nodeId?' selected':'').'>'.$h($item['code'].' — '.$item['title']).'</option>';

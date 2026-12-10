@@ -434,7 +434,7 @@ try {
       catch (\DomainException $error) {http_response_code(403);exit('Geen toegang tot deze contractactie.');}
       catch (\InvalidArgumentException $error) {http_response_code(400);exit('Controleer de contractgegevens en het bedrag.');}
       catch (\PDOException $error) {http_response_code(409);exit('Registratie niet opgeslagen; controleer nummer en actuele stand.');}
-      header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.$projectId.'&tab=werkbegroting',true,303);exit;
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.$projectId.'&tab='.(\Brebo\Office\Intake\OfficeMount::isTest()?'verkoop':'werkbegroting'),true,303);exit;
     }
     if ($action === 'save_scope_quantity') {
       // Legacy experimental input is disabled: building truth owns counts.
@@ -921,15 +921,24 @@ $inzetHtml .= '</section>';
 // Project dossier orientation only: links target sections already rendered below.
 // One dossier navigation: select a real view, not anchors into a long page.
 $tabs = ['overzicht' => 'Overzicht', 'gebouwen' => 'Gebouwen', 'werkvoorbereiding' => 'Werkvoorbereiding', 'uitvoering' => 'Uitvoering', 'arbeid-inzet' => 'Arbeid & Inzet', 'werkbegroting' => 'Werkbegroting'];
+require_once dirname(__DIR__) . '/src/Project/OfficeProjectWorkspace.php';
+$simpleWorkspace = \Brebo\Office\Intake\OfficeMount::isTest();
 if (\Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_TEST_WBS_RBS_ENABLED') === 'enabled') $tabs['wbs-rbs'] = 'WBS / RBS';
 if (\Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') === 'enabled') $tabs['planning'] = 'Planning';
 if (\Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_TEST_GOVERNANCE_ENABLED') === 'enabled' && getenv('OFFICE_TEST_GOVERNANCE_SCHEMA_VERIFIED') === 'enabled') $tabs['oplevering'] = 'Oplevering';
-$activeTab = (string) ($_GET['tab'] ?? 'overzicht');
+if ($simpleWorkspace) {
+  $tabs += ['wbs-rbs'=>'Werkpakketten','extra-werk'=>'Extra werk','inkoop'=>'Inkoop','verkoop'=>'Verkoop','dossier'=>'Dossier','vgm'=>'VGM'];
+}
+$activeTab = is_string($_GET['tab'] ?? null) ? $_GET['tab'] : 'overzicht';
+if ($simpleWorkspace) $activeTab = \Brebo\Office\Project\OfficeProjectWorkspace::resolve($activeTab);
 // Legacy financial links now resolve to the single Werkbegroting view.
 if ($activeTab === 'financieel') $activeTab = 'werkbegroting';
 if (!array_key_exists($activeTab, $tabs)) $activeTab = 'overzicht';
 $projectUrl = \Brebo\Office\Intake\OfficeMount::basePath() . '/projecten/detail?id=' . (int) $projectId;
 require_once dirname(__DIR__) . '/src/Intake/OfficeNavigation.php';
+$workTools = '';
+$packageReleaseLink = '';
+$onsiteReportsLink = '';
 $dossierNav = '<nav class="office-dossier-nav" aria-label="Projectdossier onderdelen">';
 foreach ($tabs as $key => $label) {
   $dossierNav .= '<a ' . ($activeTab === $key ? 'aria-current="page" ' : '') . 'href="' . $escape($projectUrl . '&tab=' . $key) . '">' . $escape($label) . '</a>';
@@ -939,12 +948,15 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled'
     && getenv('OFFICE_TEST_PROJECTMANAGER_ENABLED')==='enabled'
     && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/projecten/projectmanager')) {
-  $dossierNav .= '<a href="/office-test/projecten/projectmanager?id='.(int)$projectId.'">Projectmanager</a>';
+  $managerLink = '<a href="/office-test/projecten/projectmanager?id='.(int)$projectId.'">Projectmanager</a>';
+  $workTools .= $managerLink;
+  $dossierNav .= $managerLink;
 }
 if ($canManage && \Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_ONSITE_WORKPACKAGES_ENABLED')==='enabled'
     && getenv('OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED')==='enabled'
     && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/projecten/werkpakketten')) {
+  $packageReleaseLink = '<a href="/office-test/projecten/werkpakketten?id='.(int)$projectId.'">Vrijgeven aan OnSite</a>';
   $dossierNav .= '<a href="/office-test/projecten/werkpakketten?id='.(int)$projectId.'">Werkpakketten</a>';
 }
 if ($canManage && \Brebo\Office\Intake\OfficeMount::isTest()
@@ -953,12 +965,22 @@ if ($canManage && \Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED')==='enabled'
     && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled'
     && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/projecten/onsite-meldingen')) {
-  $dossierNav .= '<a href="/office-test/projecten/onsite-meldingen?id='.(int)$projectId.'">OnSite-meldingen</a>';
+  $onsiteReportsLink = '<a href="/office-test/projecten/onsite-meldingen?id='.(int)$projectId.'">OnSite-meldingen</a>';
+  $workTools .= $onsiteReportsLink;
+  $dossierNav .= $onsiteReportsLink;
 }
 $dossierNav .= '</nav>';
+if ($simpleWorkspace) {
+  $dossierNav = \Brebo\Office\Project\OfficeProjectWorkspace::navigation($projectUrl, $activeTab, $tabs);
+  if (\Brebo\Office\Project\OfficeProjectWorkspace::group($activeTab) === 'werk' && $workTools !== '') {
+    $dossierNav .= '<nav class="project-tool-links" aria-label="Werkinstrumenten">'.$workTools.'</nav>';
+  }
+}
 $dossierToolLinks = '';
+$reportLinks = '';
 if (\Brebo\Office\Intake\OfficeMount::isTest() && \Brebo\Office\Intake\OfficeNavigation::reportStudioVisible()) {
-  $dossierToolLinks .= '<a href="'.$escape('/office-test/rapportagestudio?context=project&id='.$projectId).'">Rapportagestudio</a>';
+  $reportLinks = '<a href="'.$escape('/office-test/rapportagestudio?context=project&id='.$projectId).'">Rapportagestudio</a>';
+  if (!$simpleWorkspace) $dossierToolLinks .= $reportLinks;
 }
 if (\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_PROCESS_FORMS_CATALOG_ENABLED') === 'enabled'
@@ -968,7 +990,7 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
 if (\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_GOVERNANCE_ENABLED')==='enabled'
     && getenv('OFFICE_TEST_GOVERNANCE_SCHEMA_VERIFIED')==='enabled') {
-  foreach (['kwaliteit'=>'Kwaliteit','risicos'=>'Risico’s','inkoop'=>'Inkoop'] as $route=>$label) {
+  foreach (($simpleWorkspace ? ['kwaliteit'=>'Kwaliteit'] : ['kwaliteit'=>'Kwaliteit','risicos'=>'Risico’s','inkoop'=>'Inkoop']) as $route=>$label) {
     if (\Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/'.$route)) $dossierToolLinks.='<a href="/office-test/'.$route.'?project_id='.(int)$projectId.'">'.$label.'</a>';
   }
 }
@@ -1036,6 +1058,15 @@ $workbenchHtml = '<div id="project-werkbank"><h2>Werkvoorbereiding</h2>'
   . $calcBuildingTruthHtml . $calcLinkHtml . $housingQuantityHtml . $scopeHtml
   . '</div>'
 ;
+$preparationDetails = '';
+if ($simpleWorkspace && $activeTab === 'werkvoorbereiding') {
+  $preparationDetails = $workbenchHtml;
+  $workbenchHtml = '<section class="project-panel"><h2>Kickstart</h2><p>Maak het project startklaar met de bestaande opdracht, gebouwen, planning, werkbegroting en startvrijgave.</p>';
+  if (getenv('OFFICE_TEST_PROJECT_KICKSTART_ENABLED') !== 'enabled') {
+    $workbenchHtml .= '<p>Startdossier is nog niet geactiveerd.</p>';
+  }
+  $workbenchHtml .= '</section>';
+}
 // The native project controller owns the complete authenticated kickstart flow.
 // Render controls only after project ACL, schema and CSRF validation; no V2 mount.
 if ($activeTab === 'werkvoorbereiding'
@@ -1083,6 +1114,10 @@ if ($activeTab === 'werkvoorbereiding'
   } catch (\Throwable $kickstartError) {
     $workbenchHtml .= '<section class="office-kickstart-panel"><h3>Startdossier &amp; Kickstart</h3><p>Startdossier tijdelijk niet beschikbaar.</p></section>';
   }
+}
+
+if ($preparationDetails !== '') {
+  $workbenchHtml .= '<details class="project-dossier-tools"><summary>Technische werkvoorbereiding</summary>'.$preparationDetails.'</details>';
 }
 
 $executionHtml = '<div id="project-uitvoering"><h2>Uitvoering</h2>'
@@ -1576,6 +1611,7 @@ if (is_array($financeContracts)) {
   $financeHtml.=\Brebo\Office\Project\OfficeProjectFinanceControls::render($db,(string)$operator->operatorId,$projectId,$csrfToken);
 }
 $workBudgetProcurement = null;
+$procurementHtml = '';
 // Read-only Office procurement commitments: independent of invoicing and bank transactions.
 // Show only after Finance ACL succeeded, and only with explicit governance activation.
 if (is_array($financeContracts)
@@ -1588,7 +1624,7 @@ if (is_array($financeContracts)
         $scopeQuery->execute([(int) $projectId]);
         $buildingIds = array_map('intval', $scopeQuery->fetchAll(PDO::FETCH_COLUMN));
         if ($buildingIds === []) {
-            $financeHtml .= '<section class="module"><h3>Inkoopverplichtingen</h3><p>Geen gebouwen gekoppeld; totaal niet beschikbaar.</p></section>';
+            $procurementHtml .= '<section class="module"><h3>Inkoopverplichtingen</h3><p>Geen gebouwen gekoppeld; totaal niet beschikbaar.</p></section>';
         } else {
             $source = new \Brebo\Office\Governance\OfficeProcurementOrderSource(
                 new \Brebo\Office\Governance\OfficeGovernanceService(
@@ -1605,7 +1641,7 @@ if (is_array($financeContracts)
             if ($workBudgetProcurement['awarded_cents'] !== $commitment['commitment_cents']) {
                 throw new \RuntimeException('Procurement totals do not reconcile.');
             }
-            $financeHtml .= '<section class="module"><h3>Verstrekte inkoopverplichtingen</h3><dl>'
+            $procurementHtml .= '<section class="module"><h3>Verstrekte inkoopverplichtingen</h3><dl>'
                 . '<dt>Totaal excl. btw</dt><dd><strong>€ '
                 . number_format($commitment['commitment_cents'] / 100, 2, ',', '.')
                 . '</strong></dd><dt>Aantal opdrachten</dt><dd>' . (int) $commitment['awarded_order_count']
@@ -1624,22 +1660,22 @@ if (is_array($financeContracts)
                     $moneyDefaults = (new \Brebo\Office\Finance\OfficeFinancialDisplaySettings($db))->read();
                     $comparison['currency'] = $moneyDefaults['currency'];
                     $comparison['money_locale'] = $moneyDefaults['locale'];
-                    $financeHtml .= \Brebo\Office\Project\OfficeProjectBudgetKpiView::render($comparison);
+                    $procurementHtml .= \Brebo\Office\Project\OfficeProjectBudgetKpiView::render($comparison);
                 } catch (\Throwable $budgetError) {
                     error_log('Office locked work budget KPI unavailable: ' . get_class($budgetError));
-                    $financeHtml .= '<p>Vergelijking met de vastgestelde werkbegroting tijdelijk niet beschikbaar.</p>';
+                    $procurementHtml .= '<p>Vergelijking met de vastgestelde werkbegroting tijdelijk niet beschikbaar.</p>';
                 }
             }
 
         }
     } catch (\DomainException | \InvalidArgumentException $e) {
-        $financeHtml .= '<p>Inkoopverplichtingen niet beschikbaar: onvoldoende inkooprechten of ongeldige projectscope.</p>';
+        $procurementHtml .= '<p>Inkoopverplichtingen niet beschikbaar: onvoldoende inkooprechten of ongeldige projectscope.</p>';
     } catch (\PDOException $e) {
         error_log('Office procurement commitment read unavailable: ' . $e->getCode());
-        $financeHtml .= '<p>Inkoopverplichtingen tijdelijk niet beschikbaar.</p>';
+        $procurementHtml .= '<p>Inkoopverplichtingen tijdelijk niet beschikbaar.</p>';
     } catch (\Throwable $e) {
         error_log('Office procurement commitment unexpected failure: ' . get_class($e));
-        $financeHtml .= '<p>Inkoopverplichtingen tijdelijk niet beschikbaar.</p>';
+        $procurementHtml .= '<p>Inkoopverplichtingen tijdelijk niet beschikbaar.</p>';
     }
 }
 $workBudgetTabHtml = '<div id="project-werkbegroting"><h2>Werkbegroting</h2><p>Vastgestelde begroting, materialen, inkooporders en leveringen.</p>';
@@ -1736,7 +1772,7 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
         : '<p>Werkbegroting niet beschikbaar: Finance-leesrechten voor dit project vereist.</p>';
 }
  $workBudgetTabHtml .= '</div>';
-$financialSectionHtml .= $financeHtml . '</section>';
+$financialSectionHtml .= $financeHtml . $procurementHtml . '</section>';
 
 $planningHtml = '';
 if ($activeTab === 'planning') {
@@ -1845,10 +1881,15 @@ if ($activeTab === 'planning') {
 }
 $breakdownHtml = '';
 if ($activeTab === 'wbs-rbs' || ($activeTab === 'uitvoering' && \Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_TEST_WBS_RBS_ENABLED') === 'enabled')) {
-  $breakdownHtml = '<section><h2>WBS / RBS</h2>';
+  $breakdownHtml = '<section><h2>'.($simpleWorkspace?'Werkpakketten':'WBS / RBS').'</h2>';
+  if ($simpleWorkspace && $activeTab === 'wbs-rbs') {
+    $breakdownHtml .= '<p>Maak het werkpakket hieronder aan. Selecteer daarna de medewerkers, instructies en documenten die via OnSite worden vrijgegeven.</p>';
+    if ($packageReleaseLink !== '') $breakdownHtml .= '<nav class="project-tool-links" aria-label="OnSite-vrijgave">'.$packageReleaseLink.'</nav>';
+    else $breakdownHtml .= '<p>OnSite-vrijgave nog niet beschikbaar voor dit account of deze omgeving.</p>';
+  }
   if (!\Brebo\Office\Intake\OfficeMount::isTest()
       || getenv('OFFICE_TEST_WBS_RBS_ENABLED') !== 'enabled') {
-    $breakdownHtml .= '<p>WBS/RBS is alleen beschikbaar in Office-test.</p>';
+    $breakdownHtml .= '<p>'.($simpleWorkspace?'Werkpakketten zijn nog niet geactiveerd.':'WBS/RBS is alleen beschikbaar in Office-test.').'</p>';
   } else {
     try {
       $breakdownTables = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('office_project_wbs_nodes','office_project_wbs_links','office_project_rbs_categories','office_project_rbs_risk_links')");
@@ -2124,7 +2165,52 @@ if (\Brebo\Office\Intake\OfficeNavigation::financeVisible()) {
     . '/finance?project_id=' . (int)$projectId
   ) . '">Financiële administratie van dit project openen</a></p>';
 }
-$financialSectionHtml .= '</div>';
+$projectDocumentLinks = '<div class="project-related-actions"><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten', ['project_id' => (int)$projectId])) . '">Projectdocumenten</a> <a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten/nieuw', ['project_id' => (int)$projectId])) . '">Nieuw document</a></div>';
+$projectDossierHtml = '';
+$purchaseSectionHtml = '';
+$salesSectionHtml = '';
+$vgmSectionHtml = '';
+$extraWorkHtml = '';
+if ($simpleWorkspace) {
+  $financeLink = '';
+  if (is_array($financeContracts) && \Brebo\Office\Intake\OfficeNavigation::financeVisible()) {
+    $financeLink = '<p><a href="'.$escape(\Brebo\Office\Intake\OfficeMount::route('finance', ['project_id'=>(int)$projectId])).'">Financiële administratie van dit project openen</a></p>';
+  }
+  $governanceLink = static function(string $route, string $label) use ($projectId, $escape): string {
+    if (getenv('OFFICE_TEST_GOVERNANCE_ENABLED') !== 'enabled'
+        || getenv('OFFICE_TEST_GOVERNANCE_SCHEMA_VERIFIED') !== 'enabled'
+        || !\Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/'.$route)) return '';
+    return '<p><a href="'.$escape(\Brebo\Office\Intake\OfficeMount::route($route, ['project_id'=>(int)$projectId])).'">'.$escape($label).'</a></p>';
+  };
+  $purchaseLink = $governanceLink('inkoop','Inkoopdossier: aanvragen, opdrachten en leveranciers');
+  $riskLink = $governanceLink('risicos','Risicodossier openen');
+  $projectDossierHtml = '<section class="project-panel"><h2>Dossier</h2><p>Projectdocumenten en rapportages vanuit de bestaande documentomgeving.</p>'
+    .$projectDocumentLinks.($reportLinks!==''?'<nav class="project-tool-links" aria-label="Rapportages">'.$reportLinks.'</nav>':'')
+    .'<p class="project-muted">Vergaderingen, werkplannen, informatie, communicatie, e-mails, foto’s en spraakopnamen horen in dit dossier. Een gezamenlijke registratie, zoekfunctie en tijdlijn zijn nog niet als volledige keten beschikbaar.</p></section>';
+  $purchaseSectionHtml = '<section class="project-panel"><h2>Inkoop</h2><p>Inkoopopdrachten, leveringen, verplichtingen en kosten.</p>'
+    .($purchaseLink!==''?$purchaseLink:'<p>Inkoopdossier niet geactiveerd of beschikbaar.</p>')
+    .($procurementHtml!==''?$procurementHtml:'<p>Projectverplichtingen niet beschikbaar vanuit de gecontroleerde financiële bron.</p>')
+    .$financeLink.'<p><a href="'.$escape($projectUrl.'&tab=werkbegroting').'">Materialen en leveringen in de werkbegroting</a></p></section>';
+  $salesSectionHtml = '<section class="project-panel" id="project-verkoop"><h2>Verkoop</h2><p>Contract, termijnen, meer- en minderwerk en projectfacturen.</p>'
+    .$financeHtml.$financeLink.'</section>';
+  $vgmSectionHtml = '<section class="project-panel"><h2>VGM</h2><p>Veiligheid, gezondheid en milieu.</p>'
+    .($riskLink!==''?$riskLink:'<p>Risicodossier niet geactiveerd of beschikbaar.</p>')
+    .'<p class="project-muted">Het specifieke VGM-plan, toolboxen, werkplekinspecties en incidentenregistratie zijn nog niet als volledige VGM-keten aangesloten.</p></section>';
+  $extraWorkHtml = '<section class="project-panel"><h2>Extra werk</h2><p>Signaleer aanvullende werkzaamheden en bepaal of de kosten verrekenbaar zijn.</p>'
+    .($onsiteReportsLink!==''?'<nav class="project-tool-links" aria-label="Uitvoeringsmeldingen">'.$onsiteReportsLink.'</nav>':'')
+    .'<p><a href="'.$escape($projectUrl.'&tab=verkoop').'">Meer- en minderwerk beoordelen bij Verkoop</a></p>'
+    .'<p class="project-muted">Een afzonderlijke registratie van nog niet beoordeeld extra werk is nog niet aangesloten.</p></section>';
+  // Budget keeps the procurement comparison and locked baseline; sales keeps contract forms.
+  $financialSectionHtml = '<section class="project-panel" aria-label="Budgetcontrole">'.$procurementHtml
+    .'<p><a href="'.$escape($projectUrl.'&tab=verkoop').'">Contract, termijnen en meer- en minderwerk</a></p></section>';
+  $workBudgetTabHtml .= '<p><a href="'.$escape($projectUrl.'&tab=inkoop').'">Inkoop openen</a></p>';
+  if (\Brebo\Office\Project\OfficeProjectWorkspace::group($activeTab) !== 'werk') {
+    $dossierTools = '';
+    if ($activeTab !== 'gebouwen') $inspectionActions = '';
+  }
+} else {
+  $financialSectionHtml .= '</div>';
+}
 $awardNumber=null;
 try {
     require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
@@ -2138,7 +2224,7 @@ $projectStyles = \Brebo\Office\Intake\OfficeMount::isTest()
   ? '<link rel="stylesheet" href="/office-test/assets/office-project.css">'
   : '<style>' . (string)file_get_contents(dirname(__DIR__).'/resources/office-project.css') . '</style>';
 
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Project - BREBO Office</title>' . $projectStyles . '</head><body class="office-project-page"><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($homeUrl) . '">Overzicht</a><a class="office-side-item" aria-current="page" href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten') . '">Projecten</a><a class="office-side-item" href="' . $escape($projectUrl . '&tab=arbeid-inzet') . '">Arbeid &amp; Inzet</a></nav></aside><main><p><a href="' . $escape($homeUrl) . '">← Mijn werkplek</a></p><section><div id="project-gegevens"><h1>' . $escape((string) ($project['title'] ?? 'Project ' . $projectId)) . '</h1>' . $contractPriceHtml . '<div class="project-identity">'.($awardNumber ? '<div><small>Gunningsnummer</small><strong>'.$escape($awardNumber).'</strong></div>' : '').'<div><small>Projectnummer</small><strong>' . (int) $project['id'] . '</strong></div><div><small>Code</small><strong>' . $escape((string) ($project['code'] ?? '')) . '</strong></div><div><small>Status</small><strong>' . $escape((string) ($statusLabel ?? 'Onbekend')) . '</strong></div></div></div>' . $projectBuildingContext . $dossierNav . $inspectionActions . '<div class="project-related-actions"><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten', ['project_id' => (int)$projectId])) . '">Projectdocumenten</a> <a href="' . $escape(\Brebo\Office\Intake\OfficeMount::route('documenten/nieuw', ['project_id' => (int)$projectId])) . '">Nieuw document</a></div>' . $dossierTools . ($activeTab === 'overzicht' ? $demoNotice . ($isDashboardDemo ? $demoDashboardHtml : $dashboardHtml) : '') . ($activeTab === 'gebouwen' ? '<div id="project-gebouwen">' . $buildingHtml . $housingHtml . $totalsHtml . $formHtml . '</div>' : '') . ($activeTab === 'werkvoorbereiding' ? $workbenchHtml : '') . ($activeTab === 'uitvoering' ? $executionHtml . $breakdownHtml : '') . ($activeTab === 'oplevering' ? $handoverHtml : '') . ($activeTab === 'arbeid-inzet' ? $arbeidInzetHtml : '') . ($activeTab === 'werkbegroting' ? $workBudgetTabHtml . $financialSectionHtml : '') . ($activeTab === 'wbs-rbs' ? $breakdownHtml : '') . ($activeTab === 'planning' ? $planningHtml : '')
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Project - BREBO Office</title>' . $projectStyles . '</head><body class="office-project-page"><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($homeUrl) . '">Overzicht</a><a class="office-side-item" aria-current="page" href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten') . '">Projecten</a><a class="office-side-item" href="' . $escape($projectUrl . '&tab=arbeid-inzet') . '">Arbeid &amp; Inzet</a></nav></aside><main><p><a href="' . $escape($homeUrl) . '">← Mijn werkplek</a></p><section><div id="project-gegevens"><h1>' . $escape((string) ($project['title'] ?? 'Project ' . $projectId)) . '</h1>' . $contractPriceHtml . '<div class="project-identity">'.($awardNumber ? '<div><small>Gunningsnummer</small><strong>'.$escape($awardNumber).'</strong></div>' : '').'<div><small>Projectnummer</small><strong>' . (int) $project['id'] . '</strong></div><div><small>Code</small><strong>' . $escape((string) ($project['code'] ?? '')) . '</strong></div><div><small>Status</small><strong>' . $escape((string) ($statusLabel ?? 'Onbekend')) . '</strong></div></div></div>' . $projectBuildingContext . $dossierNav . $inspectionActions . ($simpleWorkspace ? '' : $projectDocumentLinks) . $dossierTools . ($activeTab === 'overzicht' ? $demoNotice . ($isDashboardDemo ? $demoDashboardHtml : $dashboardHtml) : '') . ($activeTab === 'gebouwen' ? '<div id="project-gebouwen">' . $buildingHtml . $housingHtml . $totalsHtml . $formHtml . '</div>' : '') . ($activeTab === 'werkvoorbereiding' ? $workbenchHtml : '') . ($activeTab === 'uitvoering' ? $executionHtml . ($simpleWorkspace ? '' : $breakdownHtml) : '') . ($activeTab === 'oplevering' ? $handoverHtml : '') . ($activeTab === 'arbeid-inzet' ? $arbeidInzetHtml : '') . ($activeTab === 'werkbegroting' ? $workBudgetTabHtml . $financialSectionHtml : '') . ($activeTab === 'wbs-rbs' ? $breakdownHtml : '') . ($activeTab === 'planning' ? $planningHtml : '') . ($activeTab === 'inkoop' ? $purchaseSectionHtml : '') . ($activeTab === 'verkoop' ? $salesSectionHtml : '') . ($activeTab === 'dossier' ? $projectDossierHtml : '') . ($activeTab === 'vgm' ? $vgmSectionHtml : '') . ($activeTab === 'extra-werk' ? $extraWorkHtml : '')
   . ($activeTab === 'overzicht' && \Brebo\Office\Intake\OfficeMount::isTest()
       && getenv('OFFICE_TEST_ENGINEERING_ENABLED') === 'enabled'
       ? (static function () use ($db, $projectId, $canManage, $buildings, $csrfToken): string {
