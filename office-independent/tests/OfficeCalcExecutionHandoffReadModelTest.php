@@ -101,6 +101,15 @@ if($fixtureDirectory!==null){
     $dossierPage=$shell($heading.$workspace::navigation($base,'dossier',$available).'<section class="project-panel"><h2>Dossier</h2>'.$register.'</section>');
     $dossierPage=\Brebo\Office\Intake\OfficeNavigation::decorate($dossierPage,'/office-test/projecten',['tab'=>'dossier'],200,'text/html');
     if(file_put_contents($fixtureDirectory.'/project-dossier.html',$annotation.$dossierPage)===false)throw new RuntimeException('Cannot save dossier layout fixture');
+    require_once __DIR__.'/../src/Project/OfficeProjectSalesView.php';
+    $sales=\Brebo\Office\Project\OfficeProjectSalesView::render([[
+      'contract'=>['id'=>1,'contract_number'=>'TEST-2026-002','client_name'=>'Fictieve opdrachtgever','status'=>'draft'],
+      'value'=>['original'=>'25000.00','current'=>'25000.00','approved_more'=>'0.00','approved_less'=>'0.00'],
+      'planned_terms_total'=>'0.00','term_schedule_exceeded'=>false,'terms'=>[],'changes'=>[]
+    ]],[],'',$workspace::salesInvoices([]),'',0);
+    $salesPage=$shell($heading.$workspace::navigation($base,'verkoop',$available).$sales);
+    $salesPage=\Brebo\Office\Intake\OfficeNavigation::decorate($salesPage,'/office-test/projecten',['tab'=>'verkoop'],200,'text/html');
+    if(file_put_contents($fixtureDirectory.'/project-sales.html',$annotation.$salesPage)===false)throw new RuntimeException('Cannot save sales layout fixture');
 }
 $db->exec("UPDATE office_quotations SET version=99,status='draft';DELETE FROM calculation_lines");
 $expect($reader->forProject(701)===$baseline,'Current quotation header or deleted current source rows do not replace history');

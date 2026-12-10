@@ -262,3 +262,40 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
   .office-project-page main .project-kickstart-edit-checklist { grid-template-columns:1fr; }
   .office-project-page .project-dossier-entry-meta { flex-direction:row; flex-wrap:wrap; align-items:center; }
 }
+
+
+/* Compact project sales dashboard: financial facts and actions share one surface. */
+.office-project-page .project-sales-contract { padding:16px 0; border-bottom:1px solid var(--office-line,#dbe1e8); }
+.office-project-page .project-sales-contract h3 { margin:0; }
+.office-project-page .project-sales-metrics { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px; margin:14px 0 0; }
+.office-project-page .project-sales-metric { grid-column:span 2; display:grid; align-content:start; gap:5px; min-width:0; padding:12px 14px; border:1px solid var(--office-line,#dbe1e8); border-radius:10px; background:var(--office-raised,#f7f9fc); }
+.office-project-page .project-sales-metric.is-major { grid-column:span 3; }
+.office-project-page .project-sales-metric small { color:var(--office-muted,#526378); overflow-wrap:anywhere; }
+.office-project-page .project-sales-metric strong { font-size:clamp(16px,1.8vw,22px); line-height:1.2; color:var(--office-ink,#14243c); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.office-project-page .project-sales-metric.is-major strong { font-size:clamp(20px,2.4vw,30px); }
+.office-project-page .project-sales-rows { margin:12px 0; }
+.office-project-page .project-sales-row { border-bottom:1px solid var(--office-line,#dbe1e8); padding:0; }
+.office-project-page .project-sales-row > summary { cursor:pointer; display:grid; grid-template-columns:26px minmax(0,1fr) auto; align-items:center; gap:12px; padding:12px 0; list-style:none; }
+.office-project-page .project-sales-row > summary::-webkit-details-marker { display:none; }
+.office-project-page .project-sales-row-title { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }
+.office-project-page .project-sales-row-title strong { color:var(--office-ink,#14243c); }
+.office-project-page .project-sales-row-title small { color:var(--office-muted,#526378); }
+.office-project-page .project-sales-icon { color:var(--office-blue,#1769a6); }
+.office-project-page .project-sales-row-action { display:inline-flex; gap:8px; align-items:center; padding:8px 12px; border:1px solid var(--office-line,#dbe1e8); border-radius:8px; color:var(--office-ink,#14243c); background:var(--office-raised,#f7f9fc); font-size:13px; font-weight:650; }
+.office-project-page .project-sales-row-action::after { content:'+'; font-size:15px; }
+.office-project-page .project-sales-row[open] .project-sales-row-action::after { content:'−'; }
+.office-project-page .project-sales-row > summary:hover .project-sales-row-action { border-color:var(--office-blue,#1769a6); }
+.office-project-page .project-sales-row > summary:focus-visible { outline:2px solid var(--office-blue,#1769a6); outline-offset:3px; }
+.office-project-page .project-sales-row-body { padding:0 0 14px 38px; min-width:0; }
+.office-project-page .project-sales-row-body > .project-panel { border:0; padding:0; }
+.office-project-page .project-sales-form { margin-top:12px; }
+.office-project-page .project-sales-form h4 { margin:0 0 8px; }
+.office-project-page main .project-sales-form form { max-width:620px; }
+@media(max-width:700px) {
+  .office-project-page .project-sales-metrics { gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .office-project-page .project-sales-metric,.office-project-page .project-sales-metric.is-major { grid-column:auto; padding:10px; }
+  .office-project-page .project-sales-metric:last-child { grid-column:1/-1; }
+  .office-project-page .project-sales-row > summary { grid-template-columns:24px minmax(0,1fr); gap:8px; }
+  .office-project-page .project-sales-row-action { grid-column:2; justify-self:start; }
+  .office-project-page .project-sales-row-body { padding-left:0; }
+}

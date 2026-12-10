@@ -1592,6 +1592,8 @@ $financialSectionHtml = '<section id="project-financieel" aria-label="Contract e
 // Financial dossier: explicit Finance ACL, independent of project read access.
 $financeHtml = '';
 $financeContracts = null;
+$financeReconciliationHtml = '';
+$salesForms = [];
 try {
     foreach ([
         'OfficeProjectContractRepository.php',
@@ -1644,6 +1646,8 @@ try {
         }
     }
 
+    $financeReconciliationHtml = $financeHtml;
+    if ($financeContracts === []) $financeReconciliationHtml = str_replace('<p>Voor dit project zijn nog geen contracten geregistreerd.</p>','',$financeReconciliationHtml);
     foreach ($financeContracts as $entry) {
         $contract = $entry['contract'];
         $value = $entry['value'];
@@ -1706,7 +1710,16 @@ try {
 
 if (is_array($financeContracts)) {
   require_once dirname(__DIR__).'/src/Project/OfficeProjectFinanceControls.php';
-  $financeHtml.=\Brebo\Office\Project\OfficeProjectFinanceControls::render($db,(string)$operator->operatorId,$projectId,$csrfToken);
+  if ($simpleWorkspace && $activeTab==='verkoop') {
+    try {
+      $salesForms=\Brebo\Office\Project\OfficeProjectFinanceControls::formFragments($db,(string)$operator->operatorId,$projectId,$csrfToken);
+    } catch (\PDOException $error) {
+      error_log('Office project sales forms unavailable: '.$error::class);
+      $financeReconciliationHtml.='<p role="status">Contractacties tijdelijk niet beschikbaar.</p>';
+    }
+  } elseif (!$simpleWorkspace) {
+    $financeHtml.=\Brebo\Office\Project\OfficeProjectFinanceControls::render($db,(string)$operator->operatorId,$projectId,$csrfToken);
+  }
 }
 $workBudgetProcurement = null;
 $procurementHtml = '';
@@ -2356,6 +2369,7 @@ if ($simpleWorkspace) {
     .'<p class="project-muted">E-mails en opnamen kunnen ook als bestand worden vastgelegd. Nieuwe koppelingen met bestaande werkmail vereisen een bevestiging. Opname in de browser en transcriptie zijn nog niet aangesloten.</p></section>';
   $projectPurchaseInvoices='';
   $projectSalesInvoices='';
+  $projectSalesInvoiceCount=null;
   if (in_array($activeTab,['inkoop','verkoop'],true) && \Brebo\Office\Intake\OfficeNavigation::financeVisible()) {
     if ($activeTab==='inkoop' && getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'
         && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/finance/administratie')) {
@@ -2374,8 +2388,10 @@ if ($simpleWorkspace) {
       try {
         require_once dirname(__DIR__).'/src/Sales/OfficeSalesService.php';
         $salesService=new \Brebo\Office\Sales\OfficeSalesService($db,(string)$operator->operatorId);
-        $projectSalesInvoices=\Brebo\Office\Project\OfficeProjectWorkspace::salesInvoices($salesService->list((int)$projectId))
+        $salesInvoiceRows=$salesService->list((int)$projectId);
+        $projectSalesInvoices=\Brebo\Office\Project\OfficeProjectWorkspace::salesInvoices($salesInvoiceRows)
           .'<p><a href="/office-test/finance/verkoop?terms=1">Factureren vanuit een termijn</a> · <a href="/office-test/finance/verkoop">Verkoopfacturen beheren</a></p>';
+        $projectSalesInvoiceCount=count($salesInvoiceRows);
       } catch (\Throwable $error) {
         error_log('Office project sales invoices unavailable: '.$error::class);
         $projectSalesInvoices='<p>Verkoopfacturen tijdelijk niet beschikbaar.</p>';
@@ -2386,8 +2402,13 @@ if ($simpleWorkspace) {
     .($purchaseLink!==''?$purchaseLink:'<p>Inkoopdossier niet geactiveerd of beschikbaar.</p>')
     .($procurementHtml!==''?$procurementHtml:'<p>Projectverplichtingen niet beschikbaar vanuit de gecontroleerde financiële bron.</p>')
      .$projectPurchaseInvoices.$financeLink.'<p><a href="'.$escape($projectUrl.'&tab=werkbegroting').'">Materialen en leveringen in de werkbegroting</a></p></section>';
-  $salesSectionHtml = '<section class="project-panel" id="project-verkoop"><h2>Verkoop</h2><p>Contract, termijnen, meer- en minderwerk en projectfacturen.</p>'
-     .$financeHtml.$projectSalesInvoices.$financeLink.'</section>';
+  if ($activeTab==='verkoop' && is_array($financeContracts)) {
+    require_once dirname(__DIR__).'/src/Project/OfficeProjectSalesView.php';
+    $salesSectionHtml=\Brebo\Office\Project\OfficeProjectSalesView::render($financeContracts,$salesForms,$financeReconciliationHtml,$projectSalesInvoices,$financeLink,$projectSalesInvoiceCount);
+  } else {
+    $salesSectionHtml = '<section class="project-panel" id="project-verkoop"><h2>Verkoop</h2><p>Contract, termijnen, meer- en minderwerk en projectfacturen.</p>'
+      .$financeHtml.$projectSalesInvoices.$financeLink.'</section>';
+  }
   $vgmSectionHtml = '<section class="project-panel"><h2>VGM</h2><p>Veiligheid, gezondheid en milieu.</p>'.$dossierCategoryNav
     .($riskLink!==''?$riskLink:'<p>Risicodossier niet geactiveerd of beschikbaar.</p>')
     .$dossierRegister.($onsiteReportsLink!==''?'<p>Veiligheidsmeldingen van medewerkers: '.$onsiteReportsLink.'</p>':'')

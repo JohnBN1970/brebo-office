@@ -39,17 +39,27 @@ final class OfficeProjectFinanceControls {
     }
     throw new \InvalidArgumentException('Onbekende contractactie.');
   }
-  public static function render(PDO $db,string $actor,int $project,string $csrf): string {
-    if (!self::allowed($db,$actor,$project)) return '';
+  /** Reuse exactly the existing authorized write actions in both presentations. */
+  public static function formFragments(PDO $db,string $actor,int $project,string $csrf): array {
+    if (!self::allowed($db,$actor,$project) || $csrf==='') return [];
     $e=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-    $start='<form method="post"><input type="hidden" name="csrf" value="'.$e($csrf).'">';
+    $start='<form method="post" class="office-dossier-form"><input type="hidden" name="csrf" value="'.$e($csrf).'">';
     $money='<label>Bedrag excl. btw (€)<input name="amount" inputmode="decimal" placeholder="0,00" required></label>';
-    $html='<section class="project-panel" aria-label="Contracten en termijnen"><h2>Contracten &amp; termijnen</h2><p class="project-muted">Contractafspraken, termijnschema en concept meer- of minderwerk bij dit project.</p><details><summary>Nieuw contract</summary>'.$start.'<input type="hidden" name="action" value="create_project_contract"><label>Contractnummer<input name="contract_number" maxlength="100" required></label><label>Opdrachtgever<input name="client_name" maxlength="255" required></label>'.$money.'<button>Contractconcept vastleggen</button></form></details>';
+    $forms=['contract'=>$start.'<input type="hidden" name="action" value="create_project_contract"><label>Contractnummer<input name="contract_number" maxlength="100" required></label><label>Opdrachtgever<input name="client_name" maxlength="255" required></label>'.$money.'<button type="submit">Contractconcept vastleggen</button></form>'];
     $contracts=(new OfficeProjectContractRepository($db))->forProject($project);
     if ($contracts!==[]) {
       $select='<label>Contract<select name="contract_id">';foreach ($contracts as $c) $select.='<option value="'.(int)$c['id'].'">'.$e($c['contract_number']?:'#'.$c['id']).'</option>';$select.='</select></label>';
-      $html.='<details><summary>Termijn toevoegen</summary>'.$start.'<input type="hidden" name="action" value="create_project_term">'.$select.'<label>Termijnnummer<input name="term_number" type="number" min="1" required></label><label>Omschrijving<input name="description" maxlength="255" required></label>'.$money.'<button>Termijn vastleggen</button></form></details>';
-      $html.='<details><summary>Meer- of minderwerk</summary>'.$start.'<input type="hidden" name="action" value="create_project_change">'.$select.'<label>Wijzigingsnummer<input name="change_number" maxlength="100" required></label><label>Omschrijving<input name="description" maxlength="255" required></label><label>Soort<select name="change_type"><option value="more">Meerwerk</option><option value="less">Minderwerk</option></select></label>'.$money.'<button>Wijzigingsconcept vastleggen</button></form></details>';
+      $forms['term']=$start.'<input type="hidden" name="action" value="create_project_term">'.$select.'<label>Termijnnummer<input name="term_number" type="number" min="1" required></label><label>Omschrijving<input name="description" maxlength="255" required></label>'.$money.'<button type="submit">Termijn vastleggen</button></form>';
+      $forms['change']=$start.'<input type="hidden" name="action" value="create_project_change">'.$select.'<label>Wijzigingsnummer<input name="change_number" maxlength="100" required></label><label>Omschrijving<input name="description" maxlength="255" required></label><label>Soort<select name="change_type"><option value="more">Meerwerk</option><option value="less">Minderwerk</option></select></label>'.$money.'<button type="submit">Wijzigingsconcept vastleggen</button></form>';
+    }
+    return $forms;
+  }
+  public static function render(PDO $db,string $actor,int $project,string $csrf): string {
+    $forms=self::formFragments($db,$actor,$project,$csrf);
+    if ($forms===[]) return '';
+    $html='<section class="project-panel" aria-label="Contracten en termijnen"><h2>Contracten &amp; termijnen</h2><p class="project-muted">Contractafspraken, termijnschema en concept meer- of minderwerk bij dit project.</p>';
+    foreach(['contract'=>'Nieuw contract','term'=>'Termijn toevoegen','change'=>'Meer- of minderwerk'] as $key=>$label) {
+      if(isset($forms[$key])) $html.='<details><summary>'.$label.'</summary>'.$forms[$key].'</details>';
     }
     return $html.'</section>';
   }
