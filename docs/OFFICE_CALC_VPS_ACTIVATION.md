@@ -27,7 +27,7 @@ Voer pas na de geslaagde merge, source gate en VPS-uitrol uit op de bevoegde VPS
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat "/srv/brebo/office-test/current/.office-source-sha")" = "$CALC_SHA"
     CALC_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-migrate.php"
-    EXPECTED_BLOB="288b60ba31b6c908509f90f99c044373c1f424df"
+    EXPECTED_BLOB="6195b1e720c50d782d766a350e8dad7005461375"
     test "$(git hash-object "$CALC_SOURCE")" = "$EXPECTED_BLOB"
     sudo install -o root -g root -m 0700 "$CALC_SOURCE" /usr/local/sbin/office-test-calc-migrate.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-migrate.php)" = "$EXPECTED_BLOB"
@@ -46,10 +46,8 @@ Een onvoldoende backup, ontbrekende SQL-bevoegdheid, partial schema of gewijzigd
 ### 3. Read-only verificatie
 
     sudo php /usr/local/sbin/office-test-calc-migrate.php --verify "$CALC_SHA"
-    sudo php /srv/brebo/office-test/current/deployment/vps/crm-calc-schema-preflight.php --check-workbench
-    sudo php /srv/brebo/office-test/current/deployment/vps/crm-calc-schema-preflight.php --check-ai-proposals
 
-Verwacht CALC_SCHEMA=VERIFIED, CALC_MIGRATION_*:READY en SCHEMA_READY_FOR_ACTIVATION voor beide preflights. Bewaar alleen niet-geheime statusregels.
+Verwacht CALC_SCHEMA=VERIFIED, drie migraties met status READY en een geldige migratieregistratie. De CLI meldt tevens de vier alleen-lezen CALC_FLAG-statussen. Bewaar alleen niet-geheime statusregels. Root voert geen losse PHP-scripts uit de door de deploygebruiker beschrijfbare releasemap uit.
 
 ## Nog afzonderlijk te activeren
 
