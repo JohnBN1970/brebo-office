@@ -142,6 +142,11 @@ private struct OnSiteWorkPackageDetail: View {
                     }.disabled(busy)
                 }
             }
+            Section("Terugkoppeling") {
+                NavigationLink { OnSiteReportView(projects: [], package: package) } label: {
+                    Label("Melding, foto of materiaal", systemImage: "paperplane")
+                }
+            }
             if busy { ProgressView() }
             if let error { Text(error).foregroundStyle(.secondary) }
         }
@@ -164,6 +169,7 @@ private struct OnSiteWorkPackageDetail: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { active = false; preview = nil; dismiss() }
         }
+        .onAppear { active = true }
         .onDisappear { active = false; preview = nil }
     }
 
