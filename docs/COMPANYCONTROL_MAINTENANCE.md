@@ -126,3 +126,7 @@ Deze controles zijn opgenomen in de bestaande centrale bronpoort. Lokale fixture
 ### Kennisbibliotheek in Inspectie
 
 De inspectiematrix biedt een inklapbare, uitsluitend lezende kenniswerkplek. Kies expliciet een gekoppeld project en het domein Inspectie of Bouwtechniek; alleen actuele onafhankelijk goedgekeurde bronrevisies worden getoond. Zowel gebouw- als project-/kennisrechten zijn vereist. Broninzage controleert ID, revisie en SHA-256 opnieuw; ingetrokken kennis wordt niet vervangen door een oudere versie. De werkplek gebruikt de bestaande kennisflags en opslag, zonder externe AI-aanvraag of dossierwijziging. Inhoudelijke vulling en automatisch maatregel-/planjaaradvies blijven afzonderlijke vervolgstappen.
+
+### Automatisch ingevulde rapportteksten
+
+Bij concept en rapportvastlegging genereert de bestaande MJOP-rapportketen Nederlandstalige inleiding, technische beoordeling, bevindingen en prioriteiten, onderhoudsstrategie, financiële samenvatting en vervolgadvies uit de geselecteerde dossierrevisie en het berekende plan. Onbekende inspectiegegevens, ontbrekende ramingen en beperkte fondsselecties blijven zichtbaar. De tekst wordt als versie 1 in dezelfde onveranderlijke rapportmomentopname opgeslagen en door HTML en PDF identiek gebruikt. Eerdere uitgegeven rapporten zonder tekst blijven ongewijzigd. Geen externe AI, normscore of ongefundeerde conclusie. CSV blijft een planningsexport.

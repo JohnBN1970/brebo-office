@@ -12,6 +12,7 @@ require_once __DIR__ . '/OfficeMaintenanceAccess.php';
 require_once __DIR__ . '/OfficeMaintenanceInput.php';
 require_once __DIR__ . '/OfficeMaintenancePlan.php';
 require_once __DIR__ . '/OfficeMaintenancePhotos.php';
+require_once __DIR__ . '/OfficeMaintenanceReport.php';
 
 /** Revisioned building dossier and immutable report snapshots; no browser storage. */
 final class OfficeMaintenanceRepository
@@ -103,13 +104,15 @@ final class OfficeMaintenanceRepository
     {
         $plan = OfficeMaintenancePlan::build($state['dossier'], $scenarioId, $scope);
         $photos = (new OfficeMaintenancePhotos($this->db))->capture($actor, (int)$building['id'], $state['dossier'], $plan, $requireAllPhotos);
-        return [
+        $snapshot = [
             'building'=>$building, 'dossier'=>$state['dossier'], 'revision'=>$state['revision'],
             'scenario_id'=>$scenarioId, 'scope'=>$scope,
             'plan'=>$plan, 'photos'=>$photos,
             'comparison'=>OfficeMaintenancePlan::compare($state['dossier'], $scope),
             'generated_at'=>gmdate('c'), 'generated_by'=>(string)$actor, 'report_id'=>'', 'status'=>'concept',
         ];
+        $snapshot['narrative']=OfficeMaintenanceReport::narrative($snapshot);
+        return $snapshot;
     }
 
     public function issue(int $actor, int $buildingId, int $expectedRevision, string $scenarioId, array $scope = []): string
