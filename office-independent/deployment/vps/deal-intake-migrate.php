@@ -24,8 +24,16 @@ if (!in_array($mode, ['--plan','--apply','--verify','--enable'], true)
     deny('USAGE_PLAN_APPLY_VERIFY_ENABLE_EXPECTED_RELEASE_SHA');
 }
 
-$release = realpath(dirname(__DIR__, 2));
-$active = realpath('/srv/brebo/office-test/current');
+// A root process must never execute a script from the brebo-deploy-writable
+// release tree. First install the reviewed Git blob as a root-owned 0700 file.
+$trustedScript = '/usr/local/sbin/office-test-deal-intake-migrate.php';
+clearstatcache(true, $trustedScript);
+if (realpath(__FILE__) !== $trustedScript || is_link($trustedScript)
+    || fileowner($trustedScript) !== 0 || (fileperms($trustedScript) & 0077) !== 0) {
+    deny('ROOT_OWNED_REVIEWED_INSTALLER_REQUIRED');
+}
+$release = realpath('/srv/brebo/office-test/current');
+$active = $release;
 if (!is_string($release) || $release !== $active
     || preg_match('~^/srv/brebo/office-test/releases/([a-f0-9]{40})$~D', $release, $match) !== 1
     || $match[1] !== $expectedSha
@@ -126,6 +134,7 @@ try {
         if ($mode === '--verify') exit(0);
     }
     if ($mode === '--apply') {
+        if (realpath('/srv/brebo/office-test/current') !== $release) deny('RELEASE_CHANGED_DURING_OPERATION');
         if ($existing === [] ) {
             // Backup *before* MySQL DDL (which auto-commits). Credentials are in a
             // private temporary defaults file, never in the command line or logs.
@@ -190,6 +199,7 @@ try {
         exit(0);
     }
     // --enable: the same privileged, reversible FPM configuration boundary.
+    if (realpath('/srv/brebo/office-test/current') !== $release) deny('RELEASE_CHANGED_DURING_OPERATION');
     $pool='/etc/php/8.3/fpm/pool.d/brebo-office-test.conf';
     clearstatcache(true,$pool);
     if (!is_file($pool) || is_link($pool) || fileowner($pool)!==0
