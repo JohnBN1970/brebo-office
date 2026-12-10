@@ -88,6 +88,7 @@ try {
     $existing = $db->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
         AND TABLE_NAME IN ('office_crm_deal_intake','office_crm_deal_intake_events')")->fetchAll(PDO::FETCH_COLUMN);
     if (count($existing) === 1) deny('PARTIAL_SCHEMA_MANUAL_REVIEW_REQUIRED');
+    if ($existing === [] && $previous !== false) deny('MISSING_REGISTERED_SCHEMA_MANUAL_REVIEW_REQUIRED');
     if ($existing !== [] && $previous === false) deny('UNREGISTERED_SCHEMA_MANUAL_REVIEW_REQUIRED');
 
     $verify = static function(PDO $db): bool {
