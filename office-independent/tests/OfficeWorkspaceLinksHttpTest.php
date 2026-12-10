@@ -23,8 +23,9 @@ $q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 $q->execute([hash('sha256',$token),'17',gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=realpath(__DIR__.'/..');
 $router='<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH); '
-  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php"]; '
+  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php"]; '
   .'if(!isset($routes[$path])){http_response_code(404);exit;} '
+  .'if($path==="/office-test/calculatie/start"){putenv("OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED=enabled");putenv("OFFICE_CALC_CRM_SCHEMA_VERIFIED=enabled");putenv("OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED=enabled");} '
   .'require '.var_export($root.'/src/Intake/OfficeNavigation.php',true).'; '
   .'\\Brebo\\Office\\Intake\\OfficeNavigation::register(); '
   .'require '.var_export($root.'/public/',true).'.$routes[$path];';
@@ -94,6 +95,20 @@ try{
   $must($status===200&&str_contains($documents,'<h1>Rapportages</h1>'),'Reports landing must offer a usable project picker');
   $must(str_contains($documents,'Toegestaan &lt;project&gt;')&&!str_contains($documents,'Verborgen projectnaam'),'Documents picker leaked a project');
   $must(str_contains($documents,'/office-test/rapportagestudio?context=project&amp;id=101')&&!str_contains($documents,'href="/office-test/rapportagestudio"'),'Report links lost their required context');
+  [$status,$manager]=$request('/office-test/documenten?view=projectmanager',$token);
+  $must($status===200&&str_contains($manager,'<h1>Projectmanager</h1>'),'Projectmanager landing missing');
+  $must(str_contains($manager,'Toegestaan &lt;project&gt;')&&!str_contains($manager,'Verborgen projectnaam'),'Projectmanager picker leaked a project');
+  $must(str_contains($manager,'href="/office-test/projecten/projectmanager?id=101"')&&!str_contains($manager,'id=102'),'Projectmanager lost authorized context');
+  $must(str_contains($manager,'name="view" value="projectmanager"'),'Projectmanager search lost workbench context');
+  $must(str_contains($manager,'aria-current="page" href="/office-test/documenten?view=projectmanager"'),'Projectmanager menu selection lost');
+  [$status,$manager]=$request('/office-test/documenten?view=projectmanager&q=Verborgen',$token);
+  $must($status===200&&str_contains($manager,'Geen toegankelijke projecten gevonden')&&!str_contains($manager,'Verborgen projectnaam'),'Projectmanager search leaked project');
+  [$status,$manager,$headers]=$request('/office-test/documenten?view=projectmanager&project_id=101',$token);
+  $must($status===302&&str_contains(implode(' ',$headers),'Location: /office-test/projecten/projectmanager?id=101'),'Projectmanager selection lost redirect');
+  [$status,$manager]=$request('/office-test/documenten?view=projectmanager&project_id=102',$token);
+  $must($status===404&&!str_contains($manager,'Verborgen'),'Projectmanager picker bypassed ACL');
+  [$status,$manager]=$request('/office-test/documenten?view=projectmanager',null);
+  $must($status===302,'Anonymous Projectmanager picker accessible');
   [$status,$documents]=$request('/office-test/documenten?project_id=101',$token);
   $must($status===200&&str_contains($documents,'Gedeeld &lt;gebouw&gt;')&&str_contains($documents,'href="/office-test/gebouwen?id=11"'),'Project documents lost building context');
   $must(str_contains($documents,'/office-test/projecten/projectmanager?id=101'),'Projectmanager connection missing');
@@ -115,13 +130,52 @@ try{
   [$status]=$request('/office-test/documenten',$token,'invalid.example');
   $must($status===403,'Documents accepted another host');
 
+  // Exercise the real calculation start GET, using the same router decorator and
+  // a disposable dataset with two numbered calculations and an existing offer.
+  // This is a layout/read acceptance; POST business logic is tested elsewhere.
+  $db->exec("CREATE TABLE office_crm_opportunities(id INTEGER PRIMARY KEY,title TEXT,revision INTEGER,stage TEXT,status TEXT);
+    CREATE TABLE office_calc_crm_drafts(id INTEGER PRIMARY KEY,opportunity_id INTEGER,crm_revision INTEGER,created_by INTEGER,project_id INTEGER,calculation_id INTEGER);
+    CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER);
+    CREATE TABLE calculations(id INTEGER PRIMARY KEY,office_calculation_id INTEGER,status TEXT);
+    CREATE TABLE calculation_versions(id INTEGER PRIMARY KEY,calculation_id INTEGER,version_no INTEGER);
+    CREATE TABLE office_quotations(id INTEGER PRIMARY KEY,status TEXT);
+    CREATE TABLE office_quotation_budget_bindings(quotation_id INTEGER,quotation_version INTEGER,draft_id INTEGER);
+    CREATE TABLE office_order_quotation_numbers(quotation_id INTEGER,quotation_version INTEGER,series_id INTEGER,offer_revision INTEGER);
+    INSERT INTO office_crm_opportunities VALUES(201,'FICTIEVE calculatie <Deal>',1,'negotiation','open');
+    INSERT INTO office_calc_crm_drafts VALUES(301,201,1,17,NULL,401),(302,201,1,17,NULL,402);
+    INSERT INTO office_order_number_series VALUES(2,401),(8,402);
+    INSERT INTO calculations VALUES(501,401,'draft'),(502,402,'draft');
+    INSERT INTO calculation_versions VALUES(601,501,1),(602,502,1);
+    INSERT INTO office_quotations VALUES(701,'draft');
+    INSERT INTO office_quotation_budget_bindings VALUES(701,1,302);
+    INSERT INTO office_order_quotation_numbers VALUES(701,1,8,1);");
+  [$status,$start,$headers]=$request('/office-test/calculatie/start?opportunity_id=201',$token);
+  $must($status===200&&str_contains($start,'FICTIEVE calculatie &lt;Deal&gt;'),'Real Deal calculation start did not render');
+  $must(str_contains($start,'<body class="office-ui">')&&str_contains($start,'</main></div></body></html>'),'Deal Calc lost the central body and shell');
+  $must(substr_count($start,'class="office-shell"')===1&&substr_count($start,'class="office-app-bar"')===1,'Deal Calc shell or app bar missing/duplicated');
+  $must(preg_match('~<head>.*office-theme\.css.*</head>~s',$start)===1&&!str_contains($start,'<style>'),'Deal Calc lost external head assets');
+  $csp=implode(' ',$headers);
+  $must(str_contains($csp,"style-src 'self'")&&str_contains($csp,"script-src 'self'")&&str_contains($csp,"img-src 'self'")&&!str_contains($csp,"'unsafe-inline'"),'Deal Calc CSP blocks shared assets or allows unsafe inline');
+  foreach(['C-000002-01','C-000008-01','O-000008-01','/office-test/calculatie?draft_id=301','/office-test/calculatie?draft_id=302','+ Nieuwe calculatie'] as $expected){
+    $must(str_contains($start,$expected),'Deal Calc lost existing list or action: '.$expected);
+  }
+  $must(!str_contains($start,'href="/office-test/crm/aanvragen/nieuw"'),'Old lead action remains in main navigation');
+  [$status]=$request('/office-test/calculatie/start?opportunity_id=201',null);
+  $must($status===403,'Anonymous Deal Calc start unexpectedly accessible');
+  if (($argv[1]??null)==='--fixtures' && isset($argv[2])) {
+    $fixtureDir=$argv[2];
+    if(!is_dir($fixtureDir)&&!mkdir($fixtureDir,0700,true))throw new RuntimeException('Cannot create workspace browser fixture directory');
+    $fixture=str_replace('</head>','<!-- COMPANYCONTROL TEST FIXTURE: isolated SQLite Deal and calculations --></head>',$start);
+    $must(file_put_contents($fixtureDir.'/calc-start.html',$fixture)!==false,'Cannot write calculation start browser fixture');
+  }
+
   $db->exec('ALTER TABLE office_projects RENAME TO unavailable_projects');
   [$status,$building]=$request('/office-test/gebouwen?id=11',$token);
   $must($status===200&&str_contains($building,'Gekoppelde projecten zijn tijdelijk niet beschikbaar.'),'Project source failure broke building or fabricated an empty relation');
   $db->exec('ALTER TABLE unavailable_projects RENAME TO office_projects');
 
   $db->exec('DELETE FROM office_project_memberships WHERE operator_id=17');
-  foreach(['/office-test/documenten?project_id=101','/office-test/documenten/nieuw?project_id=101']as$path){
+  foreach(['/office-test/documenten?project_id=101','/office-test/documenten/nieuw?project_id=101','/office-test/documenten?view=projectmanager&project_id=101']as$path){
     [$status]=$request($path,$token);$must($status===404,'Revoked membership still grants document access');
   }
   [$status]=$request('/office-test/gebouwen?id=11',$token);

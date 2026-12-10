@@ -33,7 +33,7 @@ FIXTURES = (
     "projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero",
     "marketing", "marketing-empty", "marketing-unavailable",
     "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
-    "project-execution",
+    "project-execution", "calc-start",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
@@ -138,8 +138,9 @@ window.addEventListener('load', () => setTimeout(() => {
   const name = node => node.id || node.getAttribute('name') || node.className || node.tagName;
   const isMarketing = config.fixture.startsWith('marketing');
   const isExecution = config.fixture === 'project-execution';
+  const isCalcStart = config.fixture === 'calc-start';
   const isMarketingResults = ['marketing','marketing-empty','marketing-unavailable'].includes(config.fixture);
-  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isExecution ? '.office-project-page main' : 'main.office-dashboard-page'));
+  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isExecution ? '.office-project-page main' : (isCalcStart ? '.office-shell > main' : 'main.office-dashboard-page')));
   check(!!main && visible(main), 'Main workspace missing or hidden');
   if (isMarketing) check(document.querySelectorAll('main.office-marketing-page').length === 1, 'Marketing main duplicated');
   check(document.body.classList.contains('office-ui'), 'Shared workspace body theme missing');
@@ -193,7 +194,24 @@ window.addEventListener('load', () => setTimeout(() => {
   const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
   check(documentWidth <= innerWidth + 2, 'Document overflows by ' + (documentWidth - innerWidth) + 'px');
   const cards = [...document.querySelectorAll(isMarketing && !isMarketingResults ? '.mk-panel,.mk-kpi' : '.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi,.office-work-budget__kpi')].filter(visible);
-  check(cards.length > 0, 'No visible dashboard cards');
+  if (!isCalcStart) check(cards.length > 0, 'No visible dashboard cards');
+  if (isCalcStart) {
+    const bounds = main?.getBoundingClientRect();
+    const sidebarBounds = sidebar?.getBoundingClientRect();
+    const appBar = main?.querySelector('.office-app-bar');
+    const barBounds = appBar?.getBoundingClientRect();
+    check(document.body.getBoundingClientRect().width >= innerWidth - 2, 'Calculation start body is still constrained');
+    check(bounds && bounds.right >= innerWidth - 2 && bounds.left >= -1, 'Calculation start does not fill the workspace');
+    if (config.width > 760) {
+      check(bounds && sidebarBounds && Math.abs(bounds.left - sidebarBounds.right) <= 2 && bounds.width >= innerWidth - sidebarBounds.width - 2, 'Calculation start does not fill the desktop content column');
+    } else {
+      check(bounds && bounds.width >= innerWidth - 2, 'Calculation start does not fill the mobile width');
+    }
+    check(!!barBounds && bounds && barBounds.right <= bounds.right + 1, 'Calculation start header overflows the content column');
+    check(main?.textContent.includes('C-000002-01') && main?.textContent.includes('C-000008-01') && main?.textContent.includes('O-000008-01'), 'Existing calculation and offer references lost');
+    check(main?.querySelectorAll('a[href^="/office-test/calculatie?draft_id="]').length === 2, 'Existing calculation links lost');
+    check(visible(main?.querySelector('form[action="/office-test/calculatie/start"] button[type=submit]')), 'New calculation action missing');
+  }
   for (const card of cards) {
     check(card.scrollWidth <= card.clientWidth + 2, 'Card content overflows: ' + card.textContent.trim().slice(0, 100));
     check(card.getBoundingClientRect().width > 100, 'Collapsed card: ' + name(card));
@@ -398,7 +416,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="companycontrol-browser-") as temporary:
         work = Path(temporary)
         fixtures = work / "http-fixtures"
-        for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php", "OfficeMarketingEditorialHttpTest.php", "OfficeCalcExecutionHandoffReadModelTest.php"):
+        for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php", "OfficeMarketingEditorialHttpTest.php", "OfficeCalcExecutionHandoffReadModelTest.php", "OfficeWorkspaceLinksHttpTest.php"):
             result = subprocess.run(
                 [php, str(ROOT / "office-independent/tests" / route_test), "--fixtures", str(fixtures)],
                 cwd=ROOT, capture_output=True, text=True, timeout=60,

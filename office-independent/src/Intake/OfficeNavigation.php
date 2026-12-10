@@ -97,6 +97,12 @@ final class OfficeNavigation {
       && getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED')==='enabled'
       && self::routeAvailable('/office-test/rapportagestudio');
   }
+  public static function projectManagerVisible():bool {
+    return getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
+      && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled'
+      && getenv('OFFICE_TEST_PROJECTMANAGER_ENABLED')==='enabled'
+      && self::routeAvailable('/office-test/projecten/projectmanager');
+  }
   public static function marketingVisible():bool {
     require_once dirname(__DIR__).'/Marketing/OfficeMarketingAvailability.php';
     return \Brebo\Office\Marketing\OfficeMarketingAvailability::enabled()
@@ -121,10 +127,19 @@ final class OfficeNavigation {
         && self::routeAvailable('/office-test/mail/controle')) {
       $informationLinks[] = ['Mailcontrole', '/office-test/mail/controle'];
     }
-    // Main menu contains workspaces, not create/edit actions or duplicate destinations.
-    // Dashboard configuration and record creation remain in their own module screens.
+    // Dossiers own context; specialist workspaces get one canonical menu entry.
+    // Never link a context-bound editor without its required project or building.
+    $workbenchLinks=array_merge(
+      self::calculationVisible() ? [['Calculatie','/office-test/calculatie']] : [],
+      $quoteLinks,
+      $projectsAvailable ? [['MJOP','/office-test/onderhoud']] : [],
+      getenv('OFFICE_TEST_INSPECTION_UI_ENABLED')==='enabled'
+        && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED')==='enabled' ? [['Inspectie','/office-test/inspecties']] : [],
+      self::projectManagerVisible() ? [['Projectmanager','/office-test/documenten?view=projectmanager']] : [],
+      $projectsAvailable && self::reportStudioVisible() ? [['Rapportagestudio','/office-test/documenten?view=reports']] : []
+    );
     $groups=[
-      ['Mijn werkplek','werkplek',array_merge([['Startpagina','/office-test/']], (getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED')==='enabled' && getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED')==='enabled') ? [['Mijn dashboard','/office-test/mijn-dashboard'],['KPI Wallboard','/office-test/mijn-dashboard?view=wallboard']] : [])],
+      ['Mijn werkplek','werkplek',array_merge([['Startpagina','/office-test/']], (getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED')==='enabled' && getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED')==='enabled') ? [['Mijn dashboard','/office-test/mijn-dashboard']] : [])],
       ['Marketing','marketing',self::marketingVisible() ? [
         ['Resultaten','/office-test/marketing'],['Content & SEO','/office-test/marketing/content'],
         ['Campagnes & social','/office-test/marketing/campagnes'],['Websiteprojecten','/office-test/marketing/websiteprojecten'],
@@ -132,20 +147,14 @@ final class OfficeNavigation {
       ] : []],
       ['Sales','sales',array_merge(
         $crmAvailable && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled' ? [['Leads','/office-test/crm/aanvragen']] : [],
-        $crmAvailable && getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED')==='enabled' ? [['Deals','/office-test/crm/verkoopkansen']] : [],
-        self::calculationVisible() ? [['Calculaties','/office-test/calculatie']] : [],
-        $quoteLinks)],
+        $crmAvailable && getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED')==='enabled' ? [['Deals','/office-test/crm/verkoopkansen']] : [])],
       ['Relaties','relaties',$crmAvailable && getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED')==='enabled' ? [
         ['Relaties en contactpersonen','/office-test/crm/relaties'],['Klanten','/office-test/crm/relaties?role=customer'],['Leveranciers','/office-test/crm/relaties?role=supplier']
       ] : []],
-      ['Gebouwen','gebouwen',$projectsAvailable?array_merge([
-        ['Gebouwenoverzicht','/office-test/gebouwen'],['Meerjarenonderhoud','/office-test/onderhoud']
-      ],(getenv('OFFICE_TEST_INSPECTION_UI_ENABLED')==='enabled'
-        && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED')==='enabled')
-        ? [['Inspecties','/office-test/inspecties']] : []):[]],
+      ['Gebouwen','gebouwen',$projectsAvailable?[['Gebouwenoverzicht','/office-test/gebouwen']]:[]],
       ['Projecten','projecten',$projectsAvailable?[
-        ['Projectoverzicht','/office-test/projecten'],['Projectplanning · Gantt','/office-test/projecten?view=gantt'],
-        ['Acties · Kanban','/office-test/projecten?view=kanban'],
+        ['Projectoverzicht','/office-test/projecten'],
+        // Gantt and Kanban are views of the portfolio, not separate modules.
         // One project-led entry; planning, OnSite and review remain available
         // inside the existing Inzet workbench without duplicate sidebar links.
         ['Arbeid & Inzet','/office-test/projecten?view=inzet&tab=planning']
@@ -156,37 +165,64 @@ final class OfficeNavigation {
         ...(getenv('OFFICE_SALES_ENABLED')==='enabled'?[['Verkoopfacturen','/office-test/finance/verkoop']]:[]),
         ...(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'?[['Inkoopfacturen','/office-test/finance/administratie?tab=purchases'],['Financiële administratie','/office-test/finance/administratie']]:[]),
         ['Bank','/office-test/finance/betaalcentrum'],
+        // Legacy invoice creation remains in the Finance page's own navigation.
       ]:[],self::governanceVisible()?[['Inkoop','/office-test/inkoop']]:[])],
+      ['Werkbanken','werkbanken',$workbenchLinks],
       ['Documenten & communicatie','informatie',$informationLinks],
-      ['Rapporten','rapporten',self::reportStudioVisible() ? [['Rapportages','/office-test/documenten?view=reports']] : []],
       ['Kennis & kwaliteit','kennis',self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[]],
     ];
     $selected='werkplek';
-    if(str_starts_with($path,'/office-test/calculatie')||str_starts_with($path,'/office-test/calc-')||str_starts_with($path,'/office-test/crm/aanvragen')||str_starts_with($path,'/office-test/crm/verkoopkansen')||str_starts_with($path,'/office-test/crm/offertes')||str_starts_with($path,'/office-test/offertes'))$selected='sales';
+    if(str_starts_with($path,'/office-test/calculatie')||str_starts_with($path,'/office-test/calc-')
+      ||str_starts_with($path,'/office-test/crm/offertes')||str_starts_with($path,'/office-test/offertes')
+      ||str_starts_with($path,'/office-test/inspectie')||str_starts_with($path,'/office-test/onderhoud')
+      ||str_starts_with($path,'/office-test/projecten/projectmanager')||str_starts_with($path,'/office-test/rapportagestudio')
+      ||($path==='/office-test/documenten'&&in_array($_GET['view']??null,['reports','projectmanager'],true)))$selected='werkbanken';
+    elseif(str_starts_with($path,'/office-test/crm/aanvragen')||str_starts_with($path,'/office-test/crm/verkoopkansen'))$selected='sales';
     elseif(str_starts_with($path,'/office-test/crm/'))$selected='relaties';
-    elseif(str_starts_with($path,'/office-test/rapportagestudio')||($path==='/office-test/documenten'&&($_GET['view']??'')==='reports'))$selected='rapporten';
     elseif(str_starts_with($path,'/office-test/documenten')||str_starts_with($path,'/office-test/email')||str_starts_with($path,'/office-test/mail')||str_starts_with($path,'/office-test/communicatie'))$selected='informatie';
     elseif(str_starts_with($path,'/office-test/marketing'))$selected='marketing';
     elseif(str_starts_with($path,'/office-test/inzet/')||str_starts_with($path,'/office-test/projecten'))$selected='projecten';
-    elseif(str_starts_with($path,'/office-test/gebouwen')||str_starts_with($path,'/office-test/inspectie')||str_starts_with($path,'/office-test/onderhoud'))$selected='gebouwen';
+    elseif(str_starts_with($path,'/office-test/gebouwen'))$selected='gebouwen';
     elseif(str_starts_with($path,'/office-test/personeel'))$selected='resources';
     elseif(str_starts_with($path,'/office-test/inkoop')||str_starts_with($path,'/office-test/finance'))$selected='bedrijfsvoering';
-    elseif(str_starts_with($path,'/office-test/rapporten'))$selected='rapporten';
     elseif(str_starts_with($path,'/office-test/informatie'))$selected='informatie';
     elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos'))$selected='kennis';
+    // Select the canonical overview while the user is in one of its own tabs or actions.
+    // Normalize only the navigation comparison; do not alter request parameters.
+    $activePath=$path;
+    $navQuery=$_GET;
+    if($path==='/office-test/mijn-dashboard' && in_array($navQuery['view']??null,['projects','finance','quality','builder','wallboard'],true))unset($navQuery['view']);
+    if($path==='/office-test/projecten' && in_array($navQuery['view']??null,['gantt','kanban'],true))unset($navQuery['view']);
+    if(in_array($path,['/office-test/crm/aanvragen/nieuw','/office-test/crm/aanvragen/detail','/office-test/crm/aanvragen/bewerken'],true))$activePath='/office-test/crm/aanvragen';
+    if($path==='/office-test/finance/nieuw')$activePath='/office-test/finance';
+    if($selected==='werkbanken'){
+      if(str_starts_with($path,'/office-test/calculatie')||str_starts_with($path,'/office-test/calc-')){
+        $activePath='/office-test/calculatie';$navQuery=[];
+      }elseif(str_starts_with($path,'/office-test/crm/offertes')||str_starts_with($path,'/office-test/offertes')){
+        $activePath=$quoteLinks[0][1]??$path;$navQuery=[];
+      }elseif(str_starts_with($path,'/office-test/onderhoud')){
+        $activePath='/office-test/onderhoud';$navQuery=[];
+      }elseif(str_starts_with($path,'/office-test/inspectie')){
+        $activePath='/office-test/inspecties';$navQuery=[];
+      }elseif(str_starts_with($path,'/office-test/projecten/projectmanager')){
+        $activePath='/office-test/documenten';$navQuery=['view'=>'projectmanager'];
+      }elseif(str_starts_with($path,'/office-test/rapportagestudio')){
+        $activePath='/office-test/documenten';$navQuery=['view'=>'reports'];
+      }
+    }
+    $requestQuery=array_filter($navQuery,static fn(mixed $value):bool=>is_string($value)||is_int($value));
     $html='<details class="office-menu-disclosure" open><summary class="office-menu-disclosure-toggle">Hoofdmenu <span aria-hidden="true">☰</span></summary><nav class="office-global-nav office-global-nav-v2" aria-label="Hoofdnavigatie">';
     foreach($groups as [$label,$key,$links]){
       $links=array_values(array_filter($links,static fn(array $link):bool=>self::routeAvailable($link[1])));
       if($links===[])continue;
       $open=$selected===$key;
-      $html.='<details class="office-nav-group"'.($open?' open':'').'><summary'.($open?' aria-current="page"':'').'>'.'<svg class="office-nav-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'. (['werkplek'=>'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','marketing'=>'M3 10v4h4l12 5V5L7 10z M7 14l2 7','sales'=>'M3 17l6-6 4 4 8-10 M15 5h6v6','relaties'=>'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4','gebouwen'=>'M3 21h18 M5 21V3h10v18 M15 9h4v12 M8 7h4 M8 11h4 M8 15h4','projecten'=>'M3 7h7l2 2h9v12H3z M3 7V4h7l2 3','resources'=>'M3 16h18 M5 16v-3a7 7 0 0 1 14 0v3 M12 6v6 M3 19h18','bedrijfsvoering'=>'M3 6h18v14H3z M3 6l14-3v3 M16 12h5v4h-5z','informatie'=>'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5','rapporten'=>'M4 20V4 M4 20h16 M8 16v-5 M12 16V7 M16 16v-8','kennis'=>'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-6'][$key]??'M4 4h16v16H4z') .'"></path></svg> '.self::h($label).'</summary><div class="office-nav-children">';
+      $html.='<details class="office-nav-group"'.($open?' open':'').'><summary'.($open?' aria-current="page"':'').'>'.'<svg class="office-nav-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'. (['werkplek'=>'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','marketing'=>'M3 10v4h4l12 5V5L7 10z M7 14l2 7','sales'=>'M3 17l6-6 4 4 8-10 M15 5h6v6','relaties'=>'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4','gebouwen'=>'M3 21h18 M5 21V3h10v18 M15 9h4v12 M8 7h4 M8 11h4 M8 15h4','projecten'=>'M3 7h7l2 2h9v12H3z M3 7V4h7l2 3','resources'=>'M3 16h18 M5 16v-3a7 7 0 0 1 14 0v3 M12 6v6 M3 19h18','bedrijfsvoering'=>'M3 6h18v14H3z M3 6l14-3v3 M16 12h5v4h-5z','informatie'=>'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5','werkbanken'=>'M14 6l4 4 M3 21l6-6 M14 6a5 5 0 0 0-6 6L3 17v4h4l5-5a5 5 0 0 0 6-6l-4 4-4-4z','kennis'=>'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-6'][$key]??'M4 4h16v16H4z') .'"></path></svg> '.self::h($label).'</summary><div class="office-nav-children">';
       foreach($links as [$name,$url]) {
         $linkPath=parse_url($url,PHP_URL_PATH);$linkQuery=[];parse_str((string)parse_url($url,PHP_URL_QUERY),$linkQuery);
-        $requestQuery=array_filter($_GET,static fn(mixed $value):bool=>is_string($value)||is_int($value));
-        $active=rtrim($path,'/')===rtrim((string)$linkPath,'/') && array_diff_assoc($linkQuery,$requestQuery)===[]
-          && (isset($linkQuery['view']) || !isset($_GET['view']))
-          && (isset($linkQuery['tab']) || !isset($_GET['tab']) || isset($linkQuery['view']))
-          && (isset($linkQuery['role']) || empty($_GET['role']));
+        $active=rtrim($activePath,'/')===rtrim((string)$linkPath,'/') && array_diff_assoc($linkQuery,$requestQuery)===[]
+          && (isset($linkQuery['view']) || !isset($navQuery['view']))
+          && (isset($linkQuery['tab']) || !isset($navQuery['tab']) || isset($linkQuery['view']))
+          && (isset($linkQuery['role']) || empty($navQuery['role']));
         $html.='<a'.($active?' aria-current="page"':'').' href="'.self::h($url).'">'.self::h($name).'</a>';
       }
       $html.='</div></details>';
