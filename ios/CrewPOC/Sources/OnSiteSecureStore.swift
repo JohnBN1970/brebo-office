@@ -6,6 +6,7 @@ enum OnSiteSecureStore {
     private static let account = "device-token"
 
     static func saveDeviceToken(_ token: String) throws {
+        if deviceToken() != token { OnSiteReportOutbox.clear() }
         let data = Data(token.utf8)
         let update: [String: Any] = [
             kSecValueData as String: data,
@@ -38,6 +39,7 @@ enum OnSiteSecureStore {
     }
 
     static func clear() {
+        OnSiteReportOutbox.clear()
         SecItemDelete(query as CFDictionary)
     }
 
