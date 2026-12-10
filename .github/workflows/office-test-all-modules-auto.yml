@@ -73,6 +73,8 @@ jobs:
         run: bash -n scripts/deployment/check_office_test_vps_readiness.sh
       - name: Verify Office-test migration statement parameter contracts
         run: python3 scripts/ci/test_office_test_migration_contract.py
+      - name: Verify Deal intake VPS privileged activation guards
+        run: php office-independent/tests/OfficeCrmDealIntakeVpsMigrationContractTest.php
       - run: python scripts/ci/test_release_reconciliation.py
       - name: Verify release reconciliation CLI allowlists
         run: python3 scripts/deployment/test_calc_runtime_reconciliation.py
