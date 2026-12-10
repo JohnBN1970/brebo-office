@@ -104,7 +104,7 @@ final class OfficeMaintenancePlanningBoard
             .'<th scope="col">Conditie</th><th scope="col">Start plan</th>'
             .'<th scope="col">Cyclus</th><th scope="col">Eenheidsraming</th>';
         foreach ($years as $year) {
-            $h .= '<th scope="col" class="mjop-board-year">'.(int)$year.'</th>';
+            $h .= '<th scope="col" class="mjop-board-year" data-year="'.(int)$year.'">'.(int)$year.'</th>';
         }
         $h .= '<th scope="col" class="mjop-board-total">Totaal periode</th></tr></thead><tbody>';
 
@@ -138,7 +138,7 @@ final class OfficeMaintenancePlanningBoard
                 $unit = (string)($row['unit'] ?? '');
                 $quantity = $row['quantity'] ?? null;
                 $keyword = trim($code.' '.$name.' '.$description.' '.$row['zone'].' '.$major);
-                $h .= '<tr class="mjop-board-measure" data-mjop-board-row data-mjop-board-major="'
+                $h .= '<tr class="mjop-board-measure" data-mjop-board-row data-measure-id="'.self::h($measureId).'" data-mjop-board-major="'
                     .self::h($filterMajor).'" data-mjop-board-text="'.self::h(mb_strtolower($keyword)).'">';
                 $h .= '<th scope="row" class="mjop-board-part"><span class="mjop-board-part-code">'
                     .self::h($code !== '' ? $code : 'Geen code').'</span><span>'
@@ -165,7 +165,7 @@ final class OfficeMaintenancePlanningBoard
                     $label = $amount === null ? 'n.o.' :
                         (!$planned && $amount === 0 ? '—' : self::euro((int)$amount, $rounding));
                     $h .= '<td class="mjop-board-cell mjop-board-'.$state.'" data-year="'.(int)$year
-                        .'"'.($planned ? ' title="Uitvoering gepland"': '')
+                        .'"'.($amount !== null ? ' data-cents="'.(int)$amount.'"':'').($planned ? ' title="Uitvoering gepland"': '')
                         .'>'.self::h($label).'</td>';
                     if ($amount !== null) $subtotal[$i] += $amount;
                 }
