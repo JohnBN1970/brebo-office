@@ -1,0 +1,68 @@
+import { z } from "zod";
+
+// ISO/BCP-47 syntax, not a closed list of six languages. Provider support is
+// separately determined; a valid locale is not a promise of translation quality.
+export function canonicalLanguage(value: string): string | null {
+  if (value.length > 64 || !/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(value)) return null;
+  try {
+    const tag = Intl.getCanonicalLocales(value)[0];
+    if (!tag || ["und", "mul", "zxx"].includes(tag.split("-")[0] ?? "")) return null;
+    return tag;
+  } catch { return null; }
+}
+
+const language = z.string().refine(value => canonicalLanguage(value) !== null, "Invalid language tag");
+const safeText = z.string().min(1).max(4000).refine(
+  value => value.isWellFormed() && value.trim().length > 0 &&
+    !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value), "Invalid text"
+);
+
+// Synthetic-only until the employee/device authorization and privacy gate is implemented.
+export const languageRequestSchema = z.object({
+  contract: z.literal("onsite-language-v1"),
+  test_mode: z.literal(true),
+  contains_real_data: z.literal(false),
+  text: safeText,
+  source_language: language.nullable(),
+  target_language: language,
+}).strict();
+
+export const languageResultSchema = z.object({
+  status: z.enum(["translated", "uncertain", "unsupported"]),
+  detected_language: language.nullable(),
+  translated_text: safeText.nullable(),
+  warning: z.string().max(500).nullable(),
+}).strict();
+
+export type LanguageRequest = z.infer<typeof languageRequestSchema>;
+export type LanguageResult = z.infer<typeof languageResultSchema>;
+
+// Guard numerical tokens conservatively. This is a review signal, not a guarantee
+// that dimensions, specifications, technical vocabulary or safety are correct.
+export function numericTokens(text: string): string[] {
+  return (text.match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? []).sort();
+}
+
+export function previewLanguage(input: LanguageRequest, result: LanguageResult) {
+  const source = input.source_language === null ? null : canonicalLanguage(input.source_language);
+  const detected = result.detected_language === null ? null : canonicalLanguage(result.detected_language);
+  const target = canonicalLanguage(input.target_language);
+  const conflict = source !== null && detected !== null && source !== detected;
+  const numbersMatch = result.translated_text !== null &&
+    JSON.stringify(numericTokens(input.text)) === JSON.stringify(numericTokens(result.translated_text));
+  const usable = result.status === "translated" && detected !== null && !conflict &&
+    numbersMatch && result.translated_text !== null;
+  return {
+    contract: "onsite-language-v1",
+    source_text: input.text,
+    source_language: source,
+    detected_language: detected,
+    target_language: target,
+    status: usable ? "translated" : result.status === "unsupported" ? "unsupported" : "uncertain",
+    translated_text: usable ? result.translated_text : null,
+    warning: usable ? result.warning : "Translation requires review; language or technical content could not be verified.",
+    human_review_required: true,
+    stored: false,
+    sent: false,
+  } as const;
+}
