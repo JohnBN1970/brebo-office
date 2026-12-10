@@ -128,6 +128,11 @@ try {
         echo 'CALC_MIGRATION_'.$feature.'='.$state['migration_id'].':'.$state['status'].PHP_EOL;
         echo 'CALC_SOURCE_SHA256_'.$feature.'='.$state['checksum'].PHP_EOL;
     }
+    foreach ($flagMap as $featureFlags) {
+        foreach ($featureFlags as $flag) {
+            echo 'CALC_FLAG_'.$flag.'='.$flags[$flag].PHP_EOL;
+        }
+    }
     echo 'CALC_RELEASE='.$expectedSha.PHP_EOL;
     echo "CALC_DATABASE=brebo_office_test\n";
     if ($mode==='--plan') {
