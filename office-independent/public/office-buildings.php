@@ -299,6 +299,33 @@ if (($_SERVER['REQUEST_METHOD']??'')==='POST' && in_array($_POST['building_actio
     header('Location: /office-test/gebouwen?id='.(int)$buildingId.'&tab=woningen',true,303);exit;
   } catch (Throwable $e) {http_response_code(409);exit('Woning niet opgeslagen. Controleer invoer, woningcode en rechten.');}
 }
+// BAG preview uses only the authorized building's stored location; re-fetch all official rows before writing.
+if (($_SERVER['REQUEST_METHOD']??'')==='POST' && in_array($_POST['building_action']??null,['import_bag_dwellings','classify_dwellings'],true)) {
+  if ($dwellingToken===''||!is_string($_POST['csrf_token']??null)||!hash_equals($dwellingToken,$_POST['csrf_token'])) {http_response_code(403);exit;}
+  try {
+    require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingDwellingRepository.php';
+    $repo=new \Brebo\Office\Buildings\OfficeBuildingDwellingRepository($db);
+    if ($_POST['building_action']==='classify_dwellings') {
+      $count=$repo->classify((int)$operator->operatorId,(int)$buildingId,is_array($_POST['dwelling_selected']??null)?$_POST['dwelling_selected']:[],$_POST);
+      header('Location: /office-test/gebouwen?id='.(int)$buildingId.'&tab=woningen&classified='.$count,true,303);exit;
+    }
+    if (!$repo->bagReady()||getenv('OFFICE_BUILDING_BAG_SCHEMA_VERIFIED')!=='enabled'||!is_numeric($selectedBuilding['latitude']??null)||!is_numeric($selectedBuilding['longitude']??null)) throw new DomainException('BAG-opslag of locatie niet beschikbaar.');
+    require_once dirname(__DIR__).'/src/Buildings/OfficeBagBlockLookup.php';
+    $lookup=new \Brebo\Office\Buildings\OfficeBagBlockLookup();
+    $lat=(float)$selectedBuilding['latitude'];$lon=(float)$selectedBuilding['longitude'];
+    $pands=is_array($_POST['bag_pand']??null)?array_values($_POST['bag_pand']):[];
+    $ids=is_array($_POST['bag_vbo']??null)?array_values($_POST['bag_vbo']):[];
+    if (!$ids||count($ids)>1000) throw new DomainException('Selecteer woningen.');
+    foreach ($ids as $id) if (!\Brebo\Office\Buildings\OfficeBagBlockLookup::identity($id)) throw new DomainException('Ongeldige selectie.');
+    if (count(array_unique($ids))!==count($ids)) throw new DomainException('Dubbele selectie.');
+    $rows=$lookup->dwellings($lat,$lon,$pands,$lookup->buildings($lat,$lon));
+    $chosen=[];
+    foreach ($ids as $id) {if (!isset($rows[$id])) throw new DomainException('BAG-selectie gewijzigd. Zoek opnieuw.');$chosen[]=$rows[$id];}
+    $result=$repo->importBag((int)$operator->operatorId,(int)$buildingId,$chosen);
+    header('Location: /office-test/gebouwen?id='.(int)$buildingId.'&tab=woningen&bag_added='.$result['added'].'&bag_skipped='.$result['skipped'],true,303);exit;
+  } catch (DomainException|InvalidArgumentException $e) {http_response_code(422);exit('Geen wijzigingen opgeslagen. '.htmlspecialchars($e->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));}
+  catch (Throwable $e) {error_log('Office BAG / dwelling classification failed: '.get_class($e));http_response_code(409);exit('Geen wijzigingen opgeslagen. Controleer de selectie of probeer opnieuw.');}
+}
 $roomEnabled=$dwellingEnabled && getenv('OFFICE_TEST_BUILDING_DWELLING_ROOMS_SCHEMA_VERIFIED')==='enabled';
 if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['building_action']??null)==='save_dwelling_room') {
   if (!$roomEnabled || $dwellingToken==='' || !is_string($_POST['csrf_token']??null) || !hash_equals($dwellingToken,$_POST['csrf_token'])) {http_response_code(403);exit;}
@@ -544,15 +571,45 @@ if ($detail) {
     echo '<section id="woningen"><h2>Woningen</h2>';
     try {
       require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingDwellingRepository.php';
-      $dwellings=(new \Brebo\Office\Buildings\OfficeBuildingDwellingRepository($db))->listing((int)$operator->operatorId,(int)$buildingId);
-      echo '<table><thead><tr><th>Woningcode</th><th>Huisnummer</th><th>Verdieping</th><th>Woningtype</th><th>Status</th></tr></thead><tbody>';
-      foreach ($dwellings as $d) echo '<tr><td>'.$h($d['dwelling_code']).'</td><td>'.$h($d['house_number']).'</td><td>'.$h($d['floor_label']).'</td><td>'.$h($d['housing_type_name']).'</td><td>'.($d['active']?'Actief':'Inactief').'</td></tr>';
-      echo '</tbody></table>';
+      $dwellingRepo=new \Brebo\Office\Buildings\OfficeBuildingDwellingRepository($db);
+      $dwellings=$dwellingRepo->listing((int)$operator->operatorId,(int)$buildingId);
+      $dwellingBagReady=$dwellingRepo->bagReady();
+      foreach (['classified'=>'Woningen ingedeeld','bag_added'=>'Woningen geïmporteerd','bag_skipped'=>'Overgeslagen: al geregistreerd of mogelijke dubbele woning'] as $key=>$label) {
+        $n=filter_var($_GET[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>1000]]);
+        if (is_int($n)) echo '<p role="status">'.$h($label).': '.$n.'</p>';
+      }
+      echo '<form method="post" action="/office-test/gebouwen?id='.(int)$buildingId.'&amp;tab=woningen"><input type="hidden" name="building_action" value="classify_dwellings"><input type="hidden" name="csrf_token" value="'.$h($dwellingToken).'"><div class="office-building-projects"><table><thead><tr><th>Selectie</th><th>Woningcode</th><th>Adres</th><th>Verdieping</th><th>Woningtype</th>'.($dwellingBagReady?'<th>Portiek</th><th>Oppervlakte</th>':'').'<th>Status</th></tr></thead><tbody>';
+      foreach ($dwellings as $d) {
+        $address=trim(($d['bag_street']??'').' '.$d['house_number'].' '.($d['bag_postal_code']??'').' '.($d['bag_city']??''));
+        echo '<tr><td>'.($d['active']?'<input type="checkbox" aria-label="Selecteer '.$h($address).'" name="dwelling_selected[]" value="'.(int)$d['id'].':'.$h(\Brebo\Office\Buildings\OfficeBuildingDwellingRepository::classificationRevision($d)).'">':'').'</td><td>'.$h($d['dwelling_code']).'</td><td>'.$h($address).'</td><td>'.$h($d['floor_label']??'Onbekend').'</td><td>'.$h($d['housing_type_name']??'').'</td>'.($dwellingBagReady?'<td>'.$h($d['entrance_label']??'').'</td><td>'.$h($d['bag_area_m2']??'').'</td>':'').'<td>'.($d['active']?'Actief':'Inactief').'</td></tr>';
+      }
+      echo '</tbody></table></div>';
       if (!$dwellings) echo '<p>Geen woningen geregistreerd.</p>';
       $q=$db->prepare('SELECT id,code,name FROM office_housing_types WHERE building_id=? ORDER BY name,id');
       $q->execute([$buildingId]);
       $options='<option value="">Geen woningtype</option>';
       foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $t) $options.='<option value="'.(int)$t['id'].'">'.$h($t['code'].' · '.$t['name']).'</option>';
+      if ($dwellings) echo '<div class="office-dwelling-classify"><label>Verdieping <input name="floor_label" maxlength="80" placeholder="Ongewijzigd"></label>'.($dwellingBagReady?'<label>Portiek <input name="entrance_label" maxlength="80" placeholder="Ongewijzigd"></label>':'').'<label>Woningtype <select name="housing_type_id">'.str_replace('Geen woningtype','Ongewijzigd',$options).'</select></label><button>Indeling toepassen op selectie</button></div>';
+      echo '</form>';
+      if (getenv('OFFICE_BUILDING_BAG_SCHEMA_VERIFIED')==='enabled') {
+        echo '<section class="office-bag-panel"><h3>Woningen uit BAG</h3>';
+        if ($headerLocation===null) echo '<p><a href="'.$h($tabUrl('locatie')).'">Koppel eerst het officiële BAG-adres.</a></p>';
+        else {
+          echo '<p><a href="'.$h($tabUrl('woningen').'&bag_search=1').'">Panden op de kaart zoeken</a></p>';
+          if (isset($_GET['bag_search'])) {
+            try {
+              require_once dirname(__DIR__).'/src/Buildings/OfficeBagBlockLookup.php';
+              require_once dirname(__DIR__).'/src/Buildings/OfficeBagBlockView.php';
+              $lookup=new \Brebo\Office\Buildings\OfficeBagBlockLookup();
+              $pands=$lookup->buildings($headerLocation['lat'],$headerLocation['lon']);
+              $selected=is_array($_GET['bag_pand']??null)?array_values($_GET['bag_pand']):[];
+              $rows=$selected?$lookup->dwellings($headerLocation['lat'],$headerLocation['lon'],$selected,$pands):null;
+              echo \Brebo\Office\Buildings\OfficeBagBlockView::render((int)$buildingId,$headerLocation,$pands,$selected,$rows,$dwellingBagReady,$dwellingToken);
+            } catch (Throwable $e) {error_log('Office BAG block lookup: '.get_class($e));echo '<p role="alert">BAG-selectie niet volledig of tijdelijk niet beschikbaar. Geen woningen geïmporteerd.</p>';}
+          }
+        }
+        echo '</section>';
+      }
       echo '<details><summary>Woning toevoegen</summary><form method="post" action="/office-test/gebouwen?id='.(int)$buildingId.'"><input type="hidden" name="building_action" value="create_dwelling"><input type="hidden" name="csrf_token" value="'.$h($dwellingToken).'"><p><label>Woningcode <input name="dwelling_code" maxlength="100" required></label></p><p><label>Huisnummer <input name="house_number" maxlength="40" required></label></p><p><label>Verdieping <input name="floor_label" maxlength="80"></label></p><p><label>Woningtype <select name="housing_type_id">'.$options.'</select></label></p><button>Opslaan</button></form></details>';
       echo '<details><summary>Woningen importeren (CSV)</summary><p>UTF-8 CSV met puntkomma, maximaal 1000 woningen en 250 kB. Gebruik bestaande woningtypecodes. Bestaande woningcodes worden niet overschreven.</p><pre>woningcode;huisnummer;verdieping;woningtype&#10;W001;12;Begane grond;A&#10;W002;14;1;B</pre><form method="post" enctype="multipart/form-data" action="/office-test/gebouwen?id='.(int)$buildingId.'"><input type="hidden" name="building_action" value="import_dwellings"><input type="hidden" name="csrf_token" value="'.$h($dwellingToken).'"><label>CSV-bestand <input type="file" name="dwelling_csv" accept=".csv,text/csv" required></label><button>Woningen importeren</button></form></details>';
       foreach ($dwellings as $d) {
@@ -560,7 +617,7 @@ if ($detail) {
         $q->execute([$buildingId]);
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $t) $editOptions.='<option value="'.(int)$t['id'].'"'.((int)$d['housing_type_id']===(int)$t['id']?' selected':'').'>'.$h($t['code'].' · '.$t['name']).'</option>';
         echo '<details><summary>Woning '.$h($d['dwelling_code']).' bewerken</summary><form method="post" action="/office-test/gebouwen?id='.(int)$buildingId.'"><input type="hidden" name="building_action" value="update_dwelling"><input type="hidden" name="csrf_token" value="'.$h($dwellingToken).'"><input type="hidden" name="dwelling_id" value="'.(int)$d['id'].'"><input type="hidden" name="revision" value="'.$h(\Brebo\Office\Buildings\OfficeBuildingDwellingRepository::revision($d)).'">';
-        foreach (['dwelling_code'=>'Woningcode','house_number'=>'Huisnummer','floor_label'=>'Verdieping'] as $key=>$label) echo '<p><label>'.$h($label).' <input name="'.$key.'" value="'.$h($d[$key]).'"></label></p>';
+        foreach (['dwelling_code'=>'Woningcode','house_number'=>'Huisnummer','floor_label'=>'Verdieping'] as $key=>$label) echo '<p><label>'.$h($label).' <input name="'.$key.'" value="'.$h($d[$key]).'"'.(($key!=='floor_label'&&(!empty($d['bag_vbo_id'])||preg_match('/^BAG-[0-9]{16}$/D',(string)$d['dwelling_code'])))?' readonly':'').'></label></p>';
         echo '<p><label>Woningtype <select name="housing_type_id">'.$editOptions.'</select></label></p><button>Wijzigingen opslaan</button></form></details>';
       }
       if ($roomEnabled) {

@@ -13,6 +13,14 @@
       return;
     }
   }
+  const bagForm=document.querySelector('[data-bag-pand-form]');
+  if (bagForm) {
+    const boxes=Array.from(bagForm.querySelectorAll('input[name="bag_pand[]"]'));
+    const paths=Array.from(bagForm.querySelectorAll('[data-bag-pand]'));
+    const refresh=()=>paths.forEach(p=>p.classList.toggle('is-selected',boxes.some(b=>b.value===p.dataset.bagPand&&b.checked)));
+    boxes.forEach(b=>b.addEventListener('change',refresh));
+    paths.forEach(p=>p.addEventListener('click',()=>{const b=boxes.find(b=>b.value===p.dataset.bagPand);if(b){b.checked=!b.checked;refresh();}}));
+  }
   const map = document.querySelector('[data-building-map]');
   if (!map) return;
   const section = map.closest('section');

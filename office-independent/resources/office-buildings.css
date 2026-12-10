@@ -58,3 +58,13 @@
 .office-building-dossier-grid.office-building-dossier-single{grid-template-columns:minmax(0,1fr)}
 .office-building-dossier-grid:empty{display:none}
 .office-buildings main .office-building-tabs a[aria-current=page]{color:var(--office-ink,#175a91);background:var(--office-ground,#e5f1fb);border-color:var(--office-blue,#175a91);font-weight:750}
+
+/* BAG block selection and reviewed group classification. */
+.office-bag-pand{fill:#2875b9;fill-opacity:.18;stroke:#175a91;stroke-width:1.5;cursor:pointer;fill-rule:evenodd}
+.office-bag-pand:hover,.office-bag-pand.is-selected{fill:#f4a322;fill-opacity:.45;stroke:#b76500;stroke-width:2}
+.office-bag-pand-list{display:grid;gap:8px;max-height:420px;overflow:auto}
+.office-bag-pand-list label{display:flex;align-items:flex-start;gap:6px;overflow-wrap:anywhere}
+.office-bag-block form>button{margin-top:12px}
+.office-dwelling-classify{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;align-items:end;margin:14px 0}
+.office-dwelling-classify label{display:grid;gap:5px}
+.office-dwelling-classify input,.office-dwelling-classify select{width:100%}
