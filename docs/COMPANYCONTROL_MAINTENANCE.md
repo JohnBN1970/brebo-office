@@ -122,3 +122,7 @@ De formulieren bevatten een eindmarker en scenario’s een verwacht regelaantal,
 - `scripts/ci/test_office_maintenance_http.py`: echte endpoint-/sessieketen met fictieve gegevens in tijdelijke opslag.
 
 Deze controles zijn opgenomen in de bestaande centrale bronpoort. Lokale fixtures, bronpoort, VPS-bronuitrol, schema-activering en ingelogde Office-test-acceptatie zijn afzonderlijke bewijsniveaus. Een geslaagde bronuitrol betekent niet dat het nieuwe schema al op de VPS is geïnstalleerd.
+
+### Kennisbibliotheek in Inspectie
+
+De inspectiematrix biedt een inklapbare, uitsluitend lezende kenniswerkplek. Kies expliciet een gekoppeld project en het domein Inspectie of Bouwtechniek; alleen actuele onafhankelijk goedgekeurde bronrevisies worden getoond. Zowel gebouw- als project-/kennisrechten zijn vereist. Broninzage controleert ID, revisie en SHA-256 opnieuw; ingetrokken kennis wordt niet vervangen door een oudere versie. De werkplek gebruikt de bestaande kennisflags en opslag, zonder externe AI-aanvraag of dossierwijziging. Inhoudelijke vulling en automatisch maatregel-/planjaaradvies blijven afzonderlijke vervolgstappen.

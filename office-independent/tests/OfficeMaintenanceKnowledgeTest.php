@@ -7,7 +7,7 @@ $db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTI
 foreach ([
  'CREATE TABLE office_buildings(id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER)',
  'CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER,can_edit_crm INTEGER)',
- 'CREATE TABLE office_projects(id INTEGER PRIMARY KEY)',
+ 'CREATE TABLE office_projects(id INTEGER PRIMARY KEY,code TEXT,title TEXT)',
  'CREATE TABLE office_project_buildings(project_id INTEGER,building_id INTEGER)',
  'CREATE TABLE office_project_memberships(project_id INTEGER,operator_id INTEGER,permission TEXT)',
  'CREATE TABLE office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT)',
@@ -15,7 +15,7 @@ foreach ([
 ] as $sql) $db->exec($sql);
 $db->exec("INSERT INTO office_buildings VALUES(1,'CI A','','','',1),(2,'CI B','','','',1),(3,'CI inactive','','','',0)");
 $db->exec("INSERT INTO office_operator_accounts VALUES(1,1,1),(2,1,0),(3,0,1)");
-$db->exec("INSERT INTO office_projects VALUES(10),(20),(30)");
+$db->exec("INSERT INTO office_projects VALUES(10,'P10','CI inspectie'),(20,'P20','Ander gebouw'),(30,'P30','Afgeschermd')");
 $db->exec("INSERT INTO office_project_buildings VALUES(10,1),(20,2),(30,1),(10,3)");
 $db->exec("INSERT INTO office_project_memberships VALUES(10,1,'read'),(20,1,'read'),(10,2,'read'),(10,3,'manage')");
 $db->exec("INSERT INTO office_module_permissions VALUES(1,'ai_knowledge','read'),(3,'ai_knowledge','read')");
@@ -38,6 +38,15 @@ $catalogue=$service->catalogue(1,1,10,'inspection');
 $check(count($catalogue)===1 && $catalogue[0]['id']===$id,'Only current independently approved, hash-valid inspection knowledge.');
 $check(!array_key_exists('content',$catalogue[0]),'Catalogue does not return content.');
 $check($service->catalogue(1,1,10,'construction')[0]['id']===$construction,'Construction domain available separately.');
+$projects=$service->projects(1,1);
+$check(array_column($projects,'id')===[10],'Only authorized linked project is listed.');
+$workspace=$service->workspace(1,1,['knowledge_project'=>'10','knowledge_domain'=>'inspection']);
+$check($workspace['project']===10 && count($workspace['catalogue'])===1 && $workspace['selected']===null,'Explicit selection returns catalogue without content.');
+$token=$id.':1:'.$catalogue[0]['sha256'];
+$selected=$service->workspace(1,1,['knowledge_project'=>'10','knowledge_source'=>$token]);
+$check($selected['selected']['id']===$id,'Exact source can be read in workspace.');
+$reject(fn()=>$service->workspace(1,1,['knowledge_project'=>'20']),'Forged unlinked project rejected.');
+$reject(fn()=>$service->workspace(1,1,['knowledge_project'=>['10']]),'Array query rejected.');
 $rows=$service->select(1,1,10,'inspection',$catalogue);
 $check(count($rows)===1 && $rows[0]['id']===$id && $rows[0]['revision']===1 && $rows[0]['sha256']===$catalogue[0]['sha256'],'Exact selected source and revision.');
 $reject(fn()=>$service->catalogue(1,1,20,'inspection'),'Unrelated project even when actor can read it.');
@@ -51,6 +60,8 @@ $reject(fn()=>$service->select(1,1,10,'inspection',[array_replace($catalogue[0],
 $reject(fn()=>$service->select(1,1,10,'inspection',[array_replace($catalogue[0],['id'=>$other])]),'Cross-project source.');
 $make($id,2,'10','inspection');
 $reject(fn()=>$service->select(1,1,10,'inspection',$catalogue),'Old revision cannot silently become new revision.');
+$stale=$service->workspace(1,1,['knowledge_project'=>'10','knowledge_source'=>$token]);
+$check($stale['selected']===null && $stale['error']!=='','Stale source never silently changes revision.');
 $latest=$service->catalogue(1,1,10,'inspection');$check($latest[0]['revision']===2,'New approved revision can be deliberately selected.');
 $db->exec("UPDATE office_ai_knowledge_revisions SET status='withdrawn' WHERE knowledge_id='".$id."' AND revision=2");
 $reject(fn()=>$service->select(1,1,10,'inspection',$latest),'Withdrawn knowledge rejected.');

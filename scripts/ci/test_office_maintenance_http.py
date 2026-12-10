@@ -145,6 +145,9 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         CREATE TABLE office_operator_sessions (token_hash TEXT PRIMARY KEY,operator_id INTEGER,expires_at TEXT,revoked_at TEXT);
         CREATE TABLE office_projects (id INTEGER PRIMARY KEY,code TEXT,title TEXT,status TEXT);
         CREATE TABLE office_project_memberships (project_id INTEGER,operator_id INTEGER,permission TEXT);
+        CREATE TABLE office_module_permissions (operator_id INTEGER,module TEXT,permission TEXT);
+        CREATE TABLE office_ai_knowledge_revisions (knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT,approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision));
+        INSERT INTO office_module_permissions VALUES (1,'ai_knowledge','read');
         CREATE TABLE office_buildings (id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER);
         CREATE TABLE office_project_buildings (project_id INTEGER,building_id INTEGER);
         CREATE TABLE office_building_register_grants (building_id INTEGER,operator_id INTEGER);
@@ -165,6 +168,11 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         INSERT INTO office_document_contexts VALUES (100,'building','10'),(200,'building','20');
     """)
     db.execute("INSERT INTO office_document_originals VALUES (1,?,'office_private',?,?)", (photo_sha, photo_key, len(photo_bytes)))
+    knowledge_id = "a" * 32
+    knowledge_content = "<script>CI onderhoudsbron</script>"
+    knowledge_hash = sha256(knowledge_content.encode()).hexdigest()
+    db.execute("INSERT INTO office_ai_knowledge_revisions VALUES (?,1,'project','1','inspection','CI goedgekeurd',?,'CI referentie',?,'8','approved','9','2026-12-10')",
+               (knowledge_id, knowledge_content, knowledge_hash))
     tokens = {actor: secrets.token_hex(32) for actor in range(1, 7)}
     expires = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
     db.executemany("INSERT INTO office_operator_sessions VALUES (?,?,?,NULL)",
@@ -190,6 +198,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                OFFICE_DOCUMENT_STORAGE_ROOT=str(photo_root),
                OFFICE_INTAKE_PDO_DSN=f"sqlite:{database}", OFFICE_INTAKE_DB_USER="", OFFICE_INTAKE_DB_PASSWORD="",
                OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED="disabled",
+               OFFICE_TEST_AI_KNOWLEDGE_ENABLED="enabled", OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED="enabled",
                OFFICE_MAIL_OUTBOUND_ENABLED="disabled", OFFICE_MAIL_TRANSPORT_ENABLED="disabled")
     router = temp / "router.php"
     # TLS terminates outside PHP in production; emulate only that transport fact.
@@ -265,6 +274,22 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(request(data={**fields, "action": "save_settings", "entity": {"title": "Afgebroken formulier"}}, complete=False)[0] == 422,
                    "Truncated form without its final completion marker was accepted")
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0, "Rejected writes created a dossier")
+
+            # Existing knowledge permissions, explicit project selection and exact source revisions.
+            knowledge_query = {"tab": "inspection", "knowledge_project": "1", "knowledge_domain": "inspection"}
+            status, _, body = request(query=knowledge_query, accept="text/html")
+            demand(status == 200 and b"CI goedgekeurd" in body and b"CI onderhoudsbron" not in body, "Catalogue leaks content or misses approved source")
+            selected_query = {**knowledge_query, "knowledge_source": knowledge_id + ":1:" + knowledge_hash}
+            status, _, body = request(query=selected_query, accept="text/html")
+            demand(status == 200 and b"&lt;script&gt;CI onderhoudsbron&lt;/script&gt;" in body and b"<script>CI onderhoudsbron</script>" not in body, "Source absent or not escaped")
+            demand(request(2, query=selected_query)[0] == 404, "Building reader without knowledge permission can open source")
+            demand(request(query={**selected_query, "knowledge_project": "2"})[0] == 404, "Unlinked knowledge project accepted")
+            db.execute("UPDATE office_ai_knowledge_revisions SET status='withdrawn' WHERE knowledge_id=?", (knowledge_id,))
+            db.commit()
+            status, _, body = request(query=selected_query, accept="text/html")
+            demand(status == 200 and b"CI onderhoudsbron" not in body and b"Kennisbron niet meer beschikbaar" in body, "Withdrawn knowledge still visible")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0, "Knowledge read created dossier")
+            print("MAINTENANCE_KNOWLEDGE_WORKSPACE_HTTP=PASS")
 
             # Photo inspection uses the private document source before any dossier or defect exists.
             photo_query = {"view": "inspection_photo", "photo_id": "100"}
