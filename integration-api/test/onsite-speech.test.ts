@@ -1,0 +1,45 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { decodeSpeechWave, speechPreview, speechRequestSchema } from "../src/onsite-speech";
+
+function wave(length=6400, rate=16000) {
+  const data=new Uint8Array(44+length), view=new DataView(data.buffer);
+  for(const [offset,tag] of [[0,"RIFF"],[8,"WAVE"],[12,"fmt "],[36,"data"]] as const)
+    for(let i=0;i<tag.length;i++) data[offset+i]=tag.charCodeAt(i);
+  view.setUint32(4,data.length-8,true);view.setUint32(16,16,true);
+  view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,rate,true);
+  view.setUint32(28,rate*2,true);view.setUint16(32,2,true);view.setUint16(34,16,true);
+  view.setUint32(40,length,true);
+  let raw=""; for(const byte of data)raw+=String.fromCharCode(byte);
+  return btoa(raw);
+}
+const request=()=>speechRequestSchema.parse({contract:"onsite-speech-v1",test_mode:true,contains_real_data:false,target_language:"pl",audio_base64:wave()});
+const env={OPENAI_API_KEY:"fixture",OPENAI_TIMEOUT_MS:"1000",OPENAI_MODEL:"fixture",OPENAI_MAX_OUTPUT_TOKENS:"2000"} as Env;
+
+afterEach(()=>vi.unstubAllGlobals());
+describe("OnSite bounded speech preview",()=>{
+  it("accepts only canonical bounded PCM wave",()=>{
+    expect(decodeSpeechWave(wave()).byteLength).toBe(6444);
+    for(const input of [wave(6398),wave(6400,44100),wave(6401),wave(960002),"!bad"])
+      expect(()=>decodeSpeechWave(input)).toThrow();
+    expect(()=>speechRequestSchema.parse({...request(),contains_real_data:true})).toThrow();
+  });
+  it("returns original, detected language, reviewed translation and never sends",async()=>{
+    const mock=vi.fn().mockResolvedValueOnce(Response.json({text:"Maat 1200 mm",languages:[{code:"nl"}]}))
+      .mockResolvedValueOnce(Response.json({output:[{content:[{type:"output_text",text:JSON.stringify({
+        status:"translated",detected_language:"nl",translated_text:"Wymiar 1200 mm",warning:null})}]}]}));
+    vi.stubGlobal("fetch",mock);
+    const input=request(), result=await speechPreview(input,decodeSpeechWave(input.audio_base64),env);
+    expect(result).toMatchObject({source_text:"Maat 1200 mm",detected_languages:["nl"],translated_text:"Wymiar 1200 mm",human_review_required:true,stored:false,sent:false});
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(mock.mock.calls[0]?.[1]?.body).toBeInstanceOf(FormData);
+  });
+  it("does not translate when detection is uncertain or multilingual",async()=>{
+    for(const languages of [[],[{code:"nl"},{code:"pl"}]]) {
+      const mock=vi.fn().mockResolvedValueOnce(Response.json({text:"Maat 1200 mm",languages}));
+      vi.stubGlobal("fetch",mock);
+      const input=request(), result=await speechPreview(input,decodeSpeechWave(input.audio_base64),env);
+      expect(result).toMatchObject({status:"uncertain",translated_text:null,human_review_required:true});
+      expect(mock).toHaveBeenCalledTimes(1);
+    }
+  });
+});
