@@ -17,7 +17,7 @@ const safeText = z.string().min(1).max(4000).refine(
     !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value), "Invalid text"
 );
 
-// Synthetic-only until the employee/device authorization and privacy gate is implemented.
+// Synthetic preview and separately gated employee routes share this content contract.
 export const languageContentSchema = z.object({
   text: safeText, source_language: language.nullable(), target_language: language,
 }).strict();

@@ -211,7 +211,8 @@ struct OnSiteAPIClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = payload
-        let result = try JSONDecoder().decode(OnSiteReportResponse.self, from: await reportData(request))
+        let data = try await reportData(request)
+        let result = try JSONDecoder().decode(OnSiteReportResponse.self, from: data)
         guard result.ok, result.contract == OnSiteReportPayload.contract, result.receipt.eventId == event else {
             throw OnSiteAPIError.invalidResponse
         }

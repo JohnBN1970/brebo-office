@@ -23,8 +23,10 @@ export default defineConfig({
               return Response.json({ error: "unsafe provider request" }, { status: 400 });
             }
             const agent = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_agent_proposal";
+            const language = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_onsite_language";
             const output = userText.includes("Providerfout")
               ? {}
+              : language ? {status:"translated",detected_language:"pl",translated_text:"Maat 1200 mm",warning:null}
               : agent ? { text: "Controleer dit fictieve voorstel.", suggestedTools: [],
                   calculationProposals: [{ line_id: "frame", field: "quantity", proposed_value: "17.0000", reason: "Fictieve broncontrole", source_refs: ["calculation-line:frame"] }], recipeProposals: [] }
               : {

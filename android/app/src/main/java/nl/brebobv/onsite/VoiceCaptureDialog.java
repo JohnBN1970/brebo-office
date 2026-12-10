@@ -28,7 +28,7 @@ final class VoiceCaptureDialog {
     private String sourceText,detectedLanguage;
     private volatile boolean recording;
     private boolean processing;
-    private int generation;
+    private volatile int generation;
 
     VoiceCaptureDialog(Activity activity){this(activity,null,null);}
     VoiceCaptureDialog(Activity activity,String project,UseTranscript onUse){this.activity=activity;this.project=project;this.onUse=onUse;}
@@ -86,7 +86,7 @@ final class VoiceCaptureDialog {
         ByteArrayOutputStream pcm=new ByteArrayOutputStream();short[] samples=new short[2048];
         boolean failed=false;
         try{
-            while(recording&&pcm.size()<960000){
+            while(recording&&request==generation&&pcm.size()<960000){
                 int max=Math.min(samples.length,(960000-pcm.size())/2);
                 int n=source.read(samples,0,max);
                 if(n<0){if(recording)failed=true;break;}
