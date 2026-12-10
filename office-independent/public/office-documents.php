@@ -52,6 +52,7 @@ try {
         throw new InvalidArgumentException('Ongeldige zoekopdracht.');
     }
     $reportView = ($_GET['view'] ?? '') === 'reports';
+    $managerView = ($_GET['view'] ?? '') === 'projectmanager';
     $newDocument = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) === '/office-test/documenten/nieuw';
     $unconnectedContext = null;
     foreach (['organization_id', 'contact_id', 'person_id', 'brebo_id'] as $key) {
@@ -133,10 +134,20 @@ try {
 }
 $e = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $reportReady = OfficeNavigation::reportStudioVisible();
-$managerReady = getenv('OFFICE_TEST_PROJECTMANAGER_ENABLED') === 'enabled'
-    && OfficeNavigation::routeAvailable('/office-test/projecten/projectmanager');
-$title = $reportView ? 'Rapportages' : 'Documenten';
-$scope = $reportView ? ['view' => 'reports'] : [];
+$managerReady = OfficeNavigation::projectManagerVisible();
+if ($managerView && (!$nativeReady || !$managerReady)) {
+    http_response_code(404); exit('Projectmanager is nog niet beschikbaar.');
+}
+if ($managerView && $unconnectedContext !== null) {
+    http_response_code(400); exit('Kies een project voor Projectmanager.');
+}
+// Reuse the authorized project picker; the real editor rechecks its own ACL.
+$managerUrl = static fn(int $id): string => '/office-test/projecten/projectmanager?id='.$id;
+if ($managerView && $project !== null) {
+    header('Location: '.$managerUrl($projectId), true, 302); exit;
+}
+$title = $managerView ? 'Projectmanager' : ($reportView ? 'Rapportages' : 'Documenten');
+$scope = $managerView ? ['view' => 'projectmanager'] : ($reportView ? ['view' => 'reports'] : []);
 if ($buildingId !== null) $scope['building_id'] = $buildingId;
 $documentUrl = static fn(int $id): string => OfficeMount::route('documenten', $scope + ['project_id' => $id]);
 $reportUrl = static fn(int $id): string => '/office-test/rapportagestudio?context=project&id='.$id;
@@ -154,7 +165,7 @@ header('Content-Type: text/html; charset=utf-8');
 <span aria-current="page"><?= $e($title) ?></span>
 </nav>
 <header><h1><?= $e($title) ?></h1>
-<p><?= $project !== null ? 'Documenten, rapportages en bijlagen bij dit project.' : 'Open het juiste dossier om documenten en rapportages te bekijken of aan te maken.' ?></p></header>
+<p><?= $managerView ? 'Kies een toegankelijk project om Projectmanager te openen.' : ($project !== null ? 'Documenten, rapportages en bijlagen bij dit project.' : 'Open het juiste dossier om documenten en rapportages te bekijken of aan te maken.') ?></p></header>
 <?php if ($unconnectedContext !== null): ?>
 <section role="status"><h2>Documenten bij dit onderdeel</h2>
 <p>Documenten aanmaken voor <?= $unconnectedContext === 'person_id' ? 'medewerkers' : 'relaties en de organisatie' ?> is nog niet aangesloten. Er is niets opgeslagen.</p>
@@ -179,7 +190,7 @@ header('Content-Type: text/html; charset=utf-8');
 <?php else: ?><p role="status">Rapportagestudio is voor deze omgeving nog niet beschikbaar.</p><?php endif ?>
 </section>
 <section><h2>Projectdossier</h2><p>Werkvoorbereiding, werkbegroting, planning en uitvoering in hetzelfde dossier.</p>
-<a class="document-action" href="<?= $e(OfficeMount::route('projecten/detail', ['id' => $projectId])) ?>">Projectdossier openen</a></section>
+<a class="document-action" href="<?= $e(OfficeMount::route('projecten/detail', ['id' => $projectId, 'tab'=>'dossier'])) ?>">Projectdossier openen</a></section>
 <?php if ($managerReady): ?>
 <section><h2>Projectbegeleiding</h2><p>Vergaderingen, offertechecks, toezicht, oplevering en de bijbehorende bestanden.</p>
 <a class="document-action" href="/office-test/projecten/projectmanager?id=<?= (int)$projectId ?>">Projectmanager openen</a></section>
@@ -199,8 +210,8 @@ header('Content-Type: text/html; charset=utf-8');
 <?php else: ?>
 <div class="document-table"><table><thead><tr><th>Project</th><th>Code</th><th>Openen</th></tr></thead><tbody>
 <?php foreach ($projects as $row): ?>
-<tr><td><a href="<?= $e($documentUrl((int)$row['id'])) ?>"><?= $e($row['title']) ?></a></td><td><?= $e($row['code']) ?></td>
-<td><a href="<?= $e($documentUrl((int)$row['id'])) ?>">Dossierdocumenten</a><?php if ($reportReady): ?> · <a href="<?= $e($reportUrl((int)$row['id'])) ?>">Rapportages</a><?php endif ?></td></tr>
+<tr><td><a href="<?= $e($managerView ? $managerUrl((int)$row['id']) : $documentUrl((int)$row['id'])) ?>"><?= $e($row['title']) ?></a></td><td><?= $e($row['code']) ?></td>
+<td><?php if ($managerView): ?><a href="<?= $e($managerUrl((int)$row['id'])) ?>">Projectmanager openen</a><?php else: ?><a href="<?= $e($documentUrl((int)$row['id'])) ?>">Dossierdocumenten</a><?php if ($reportReady): ?> · <a href="<?= $e($reportUrl((int)$row['id'])) ?>">Rapportages</a><?php endif ?><?php endif ?></td></tr>
 <?php endforeach ?></tbody></table></div>
 <?php if (count($projects) === 100): ?><p class="document-muted">De eerste 100 projecten worden getoond. Verfijn de zoekopdracht om een ander project te vinden.</p><?php endif ?>
 <?php endif ?>

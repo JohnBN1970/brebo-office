@@ -175,7 +175,7 @@ try {
           if ($_POST['action']==='context_link') $links->link($messageId,$module,$entityId,$operatorId,[$access,'canReadMessage'],[$access,'canAccessEntity']);
           else $links->unlink($messageId,$module,$entityId,$operatorId,[$access,'canReadMessage'],[$access,'canAccessEntity']);
         } catch (RuntimeException $e) { http_response_code(403); exit('Geen toegang tot bericht of dossier.'); }
-        header('Location: /office-test/email?message_id='.$messageId.'&context_saved=1',true,303);
+        header('Location: /office-test/email?inspect_mail='.$messageId.'&context_saved=1#mailbord',true,303);
         exit;
       }
       if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'mail_state') {
@@ -448,10 +448,9 @@ try {
         require_once dirname(__DIR__) . '/src/Mail/OfficeMailDuplicateCandidates.php';
         $duplicateCandidates = (new \Brebo\Office\Mail\OfficeMailDuplicateCandidates($db))->forMessage($selectedMailId, $operatorId);
         // CRM recognition is read-only and never runs for personal mail.
-        $selectedCard = null;
-        foreach ($boardCards as $candidateCard) {
-          if ((int)$candidateCard['id'] === $selectedMailId) { $selectedCard = $candidateCard; break; }
-        }
+        // Project links can refer to older messages outside the first inbox page.
+        // Direct selection rechecks the original mailbox ACL before opening.
+        $selectedCard = $board->cardById($selectedMailId,$operatorId);
         if ($selectedCard !== null) {
           // Load the message only after the selected card was verified as visible.
           $openStmt = $db->prepare("SELECT m.sender,m.recipient,m.subject,m.received_at,m.body_text
@@ -622,6 +621,7 @@ h2{margin-top:0}table{width:100%;border-collapse:collapse;background:white}td,th
 </div>
 <?php endif; ?>
 <article class="mail-reading" aria-label="Geopende e-mail">
+<?php if (($_GET['context_saved']??'')==='1'): ?><p role="status">Dossierkoppeling bijgewerkt.</p><?php endif; ?>
 <h2><?= htmlspecialchars((string)$openedMessage['subject'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></h2>
 <p><strong>Van:</strong> <?= htmlspecialchars((string)$openedMessage['sender'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
 <p><strong>Aan:</strong> <?= htmlspecialchars((string)$openedMessage['recipient'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>

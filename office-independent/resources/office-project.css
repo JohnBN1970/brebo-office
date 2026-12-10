@@ -80,3 +80,44 @@ progress.project-progress::-moz-progress-bar { background: #175a91; border-radiu
 .office-budget-execution details { min-width: 140px; }
 .office-budget-execution summary { cursor: pointer; color: var(--office-blue, #1769a6); }
 .office-budget-execution details p { margin: 6px 0; overflow-wrap: anywhere; }
+
+
+/* Compact project workspace and document registers, shared theme tokens only. */
+.office-project-page main > section > .project-work-nav {
+  margin: -6px 0 16px;
+  padding-bottom: 10px;
+}
+.office-project-page .project-work-nav a {
+  background: var(--office-raised, #f8fafc);
+  border: 1px solid var(--office-line, #dbe1e8);
+}
+.office-project-page .project-work-nav a[aria-current] {
+  background: #30516d;
+  color: #fff;
+}
+.office-project-page .project-dossier-filter {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(180px, 2fr) auto;
+  align-items: end;
+  gap: 12px;
+  margin: 16px 0;
+}
+.office-project-page .project-dossier-register table {
+  min-width: 600px;
+}
+.office-project-page .project-dossier-register :is(form, table) {
+  color: var(--office-ink, #1b2634);
+}
+.office-project-page .project-dossier-register textarea { width: 100%; }
+@media (max-width: 700px) {
+  .office-project-page .project-dossier-filter { grid-template-columns: 1fr; }
+}
+
+
+/* Native project mail, within the existing dossier. */
+.office-project-page .project-mail-register { margin: 0 0 20px; }
+.office-project-page .project-mail-register table { min-width: 640px; }
+.office-project-page main form.project-mail-action { margin: 0; padding: 0; border: 0; background: transparent; }
+.office-project-page .project-mail-action button { white-space: nowrap; }
+.office-project-page .project-mail-search { display: grid; grid-template-columns: minmax(180px, 1fr) auto; gap: 12px; align-items: end; }
+@media (max-width: 700px) { .office-project-page .project-mail-search { grid-template-columns: 1fr; } }

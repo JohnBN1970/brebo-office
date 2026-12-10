@@ -4,21 +4,21 @@ require_once dirname(__DIR__) . '/src/Intake/OfficeNavigation.php';
 use Brebo\Office\Intake\OfficeNavigation;
 foreach(['OFFICE_TEST_CRM_ENABLED','OFFICE_TEST_MARKETING_ENABLED','OFFICE_FINANCE_ENABLED',
   'OFFICE_TEST_REPORT_STUDIO_ENABLED','OFFICE_TEST_INSPECTION_UI_ENABLED',
-  'OFFICE_TEST_GOVERNANCE_ENABLED']as$flag)putenv($flag.'=disabled');
+  'OFFICE_TEST_GOVERNANCE_ENABLED','OFFICE_TEST_PROJECTMANAGER_ENABLED']as$flag)putenv($flag.'=disabled');
 putenv('OFFICE_NATIVE_PROJECTS_ENABLED=enabled');
 putenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED=enabled');
 $nav=OfficeNavigation::mainV2('/office-test/projecten');
-foreach(['Mijn werkplek','Gebouwen','Projecten','Resources','Documenten &amp; communicatie'] as $name) {
+foreach(['Mijn werkplek','Gebouwen','Projecten','Resources','Werkbanken','Documenten &amp; communicatie'] as $name) {
   if(!str_contains($nav,$name)){fwrite(STDERR,"Missing group: ".$name.PHP_EOL);exit(1);}
 }
-if(substr_count($nav,'<details class="office-nav-group"')!==5){fwrite(STDERR,"Expected only the five available navigation groups".PHP_EOL);exit(1);}
+if(substr_count($nav,'<details class="office-nav-group"')!==6){fwrite(STDERR,"Expected only the six available navigation groups".PHP_EOL);exit(1);}
 if (substr_count($nav, 'class="office-menu-disclosure" open') !== 1
   || !str_contains($nav, 'class="office-menu-disclosure-toggle"')
   || substr_count($nav, 'aria-label="Hoofdnavigatie"') !== 1
   || !str_contains($nav, '</nav></details>')) {
   throw new RuntimeException('Mobile menu disclosure must wrap exactly one original navigation');
 }
-if(substr_count($nav,'class="office-nav-icon"')!==5){throw new RuntimeException('Each available group must have a decorative icon');}
+if(substr_count($nav,'class="office-nav-icon"')!==6){throw new RuntimeException('Each available group must have a decorative icon');}
 if(str_contains($nav,'office-nav-unavailable')||str_contains($nav,'Nog niet aangesloten'))throw new RuntimeException('Empty groups clutter the navigation');
 preg_match_all('~<details class="office-nav-group".*?</details>~s',$nav,$availableGroups);
 foreach($availableGroups[0]as$group)if(!str_contains($group,'<a'))throw new RuntimeException('Navigation group has no available destination');
@@ -29,6 +29,55 @@ if(!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Gebouwen</summ
 if (!str_contains($nav, 'Personeel') || !str_contains($nav, 'Arbeid &amp; Inzet')) { fwrite(STDERR, "Personnel and project Inzet links missing\n"); exit(1); }
 if (!str_contains($nav, '/office-test/personeel/medewerkers') || !str_contains($nav, 'tab=planning')) { fwrite(STDERR, "Personnel or planning destination missing\n"); exit(1); }
 if (str_contains($nav, 'tab=onsite') || str_contains($nav, 'tab=controle') || substr_count($nav, 'view=inzet') !== 1) { fwrite(STDERR, "Duplicate Inzet navigation entries\n"); exit(1); }
+// MJOP owns one menu destination and stays selected while using its own tabs.
+$_GET=['building_id'=>'17','tab'=>'inspection'];
+$mjopNav=OfficeNavigation::mainV2('/office-test/onderhoud');
+if (substr_count($mjopNav,'href="/office-test/onderhoud"')!==1
+  || !str_contains($mjopNav,'aria-current="page" href="/office-test/onderhoud">MJOP')
+  || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Werkbanken</summary>~sU',$mjopNav)) throw new RuntimeException('MJOP not selected in Werkbanken');
+$_GET=[];
+if (str_contains($nav,'view=projectmanager')) throw new RuntimeException('Disabled Projectmanager advertised');
+putenv('OFFICE_TEST_PROJECTMANAGER_ENABLED=enabled');
+$managerNav=OfficeNavigation::mainV2('/office-test/projecten/projectmanager');
+if (!str_contains($managerNav,'aria-current="page" href="/office-test/documenten?view=projectmanager"')
+  || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Werkbanken</summary>~sU',$managerNav)
+  || str_contains($managerNav,'href="/office-test/projecten/projectmanager"')) throw new RuntimeException('Projectmanager needs an authorized project selector');
+putenv('OFFICE_TEST_PROJECTMANAGER_ENABLED=disabled');
+// Portfolio views remain in their own module and select the canonical menu entry.
+foreach (['gantt','kanban'] as $view) {
+  $_GET=['view'=>$view];
+  $portfolioNav=OfficeNavigation::mainV2('/office-test/projecten');
+  if (str_contains($portfolioNav,'href="/office-test/projecten?view='.$view.'"')
+    || !str_contains($portfolioNav,'aria-current="page" href="/office-test/projecten"')) {
+    throw new RuntimeException('Portfolio views must select the overview without a duplicate sidebar entry');
+  }
+}
+$_GET=[];
+$portfolioSource=file_get_contents(dirname(__DIR__).'/public/office-projects.php');
+foreach (['Projectweergaven','/projecten?view=gantt','/projecten?view=kanban'] as $expected) {
+  if (!is_string($portfolioSource) || !str_contains($portfolioSource,$expected)) throw new RuntimeException('Portfolio view navigation lost');
+}
+putenv('OFFICE_PERSONAL_DASHBOARD_ENABLED=enabled');
+putenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED=enabled');
+foreach (['builder','wallboard'] as $view) {
+  $_GET=['view'=>$view];
+  $dashboardNav=OfficeNavigation::mainV2('/office-test/mijn-dashboard');
+  if (str_contains($dashboardNav,'href="/office-test/mijn-dashboard?view='.$view.'"')
+    || !str_contains($dashboardNav,'aria-current="page" href="/office-test/mijn-dashboard"')) {
+    throw new RuntimeException('Dashboard tabs must select Mijn dashboard without a duplicate sidebar entry');
+  }
+}
+$_GET=[];
+putenv('OFFICE_PERSONAL_DASHBOARD_ENABLED=disabled');
+putenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED=disabled');
+$dashboardSource=file_get_contents(dirname(__DIR__).'/public/office-personal-dashboard.php');
+foreach (['aria-label="Dashboards"',"'builder'=>'Dashboardbouwer'","'wallboard'=>'KPI Wallboard'"] as $expected) {
+  if (!is_string($dashboardSource) || !str_contains($dashboardSource,$expected)) throw new RuntimeException('Dashboard subnavigation lost');
+}
+$financeSource=file_get_contents(dirname(__DIR__).'/src/Finance/OfficeFinanceView.php');
+if (!is_string($financeSource) || !str_contains($financeSource,"finance/nieuw") || !str_contains($financeSource,'Nieuwe inkoopfactuur')) {
+  throw new RuntimeException('Legacy invoice creation must remain in Finance');
+}
 // A feature flag alone must not advertise a handler absent from the active release.
 putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=enabled');
 putenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED=enabled');
@@ -49,20 +98,30 @@ file_put_contents($privateFixture.'/public/inspection-list.php', '<?php // navig
 try {
   putenv('OFFICE_PRIVATE_ROOT='.$privateFixture);
   $inspectionNav=OfficeNavigation::mainV2('/office-test/inspectie');
-  foreach (['/office-test/inspecties','/office-test/inspectie'] as $url) {
-    if (!str_contains($inspectionNav,'href="'.$url.'"')) throw new RuntimeException('Available inspection handler lost');
+  if (substr_count($inspectionNav,'href="/office-test/inspecties"')!==1
+    || str_contains($inspectionNav,'href="/office-test/inspectie"')
+    || str_contains($inspectionNav,'Inspectierapporten')
+    || !OfficeNavigation::routeAvailable('/office-test/inspectie')) {
+    throw new RuntimeException('Inspection list must have one owner; contextual create handler remains available');
   }
+  putenv('OFFICE_NATIVE_PROJECTS_ENABLED=disabled');
+  $inspectionFallback=OfficeNavigation::mainV2('/office-test/inspecties');
+  if (substr_count($inspectionFallback,'href="/office-test/inspecties"')!==1
+    || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Werkbanken</summary>~sU',$inspectionFallback)) {
+    throw new RuntimeException('Runtime inspection workspace lost when Buildings is disabled');
+  }
+  putenv('OFFICE_NATIVE_PROJECTS_ENABLED=enabled');
   unlink($privateFixture.'/public/inspection-form.php');
   if(OfficeNavigation::routeAvailable('/office-test/inspectie'))throw new RuntimeException('Router source cache must not cache target-file availability');
   file_put_contents($privateFixture.'/public/inspection-form.php','<?php // navigation fixture');
-  if (!preg_match('~<summary aria-current="page">[^<]*(?:<svg[^>]*>.*?</svg> )?Gebouwen</summary>~s',$inspectionNav)) {
-    throw new RuntimeException('Inspection must select Buildings navigation');
+  if (!preg_match('~<summary aria-current="page">[^<]*(?:<svg[^>]*>.*?</svg> )?Werkbanken</summary>~s',$inspectionNav)) {
+    throw new RuntimeException('Inspection must select Werkbanken navigation');
   }
   putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=disabled');
-  if (str_contains(OfficeNavigation::mainV2('/office-test/gebouwen'),'href="/office-test/inspectie')) throw new RuntimeException('Inspection UI gate lost');
+  if (str_contains(OfficeNavigation::mainV2('/office-test/gebouwen'),'href="/office-test/inspecties"')) throw new RuntimeException('Inspection UI gate lost');
   putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=enabled');
   putenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED=disabled');
-  if (str_contains(OfficeNavigation::mainV2('/office-test/gebouwen'),'href="/office-test/inspectie')) throw new RuntimeException('Inspection schema gate lost');
+  if (str_contains(OfficeNavigation::mainV2('/office-test/gebouwen'),'href="/office-test/inspecties"')) throw new RuntimeException('Inspection schema gate lost');
 } finally {
   putenv($originalPrivateRoot===false?'OFFICE_PRIVATE_ROOT':'OFFICE_PRIVATE_ROOT='.$originalPrivateRoot);
   unlink($runtimeFixture.'/public_html/office-test/index.php');
@@ -80,6 +139,17 @@ putenv('OFFICE_CRM_AUTH_MODE=session_only');
 putenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED=enabled');
 $leadsNav=OfficeNavigation::mainV2('/office-test/crm/aanvragen');
 if (!str_contains($leadsNav, 'href="/office-test/crm/aanvragen"') || !str_contains($leadsNav, 'Leads') || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Sales</summary>~sU',$leadsNav)) { fwrite(STDERR, "CRM Leads link missing with schema enabled\\n"); exit(1); }
+if (str_contains($leadsNav,'href="/office-test/crm/aanvragen/nieuw"') || str_contains($leadsNav,'Nieuwe lead')
+  || !OfficeNavigation::routeAvailable('/office-test/crm/aanvragen/nieuw')) {
+  throw new RuntimeException('Lead creation is an action inside the Leads overview, not a main navigation destination');
+}
+if (!str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen/nieuw'),'aria-current="page" href="/office-test/crm/aanvragen"')) {
+  throw new RuntimeException('Lead creation must select the Leads overview');
+}
+$leadOverview=file_get_contents(dirname(__DIR__).'/public/crm-new-requests.php');
+if (!is_string($leadOverview) || !str_contains($leadOverview,'/crm/aanvragen/nieuw') || !str_contains($leadOverview,'+ Nieuwe lead')) {
+  throw new RuntimeException('Removing the sidebar action must not remove lead creation from the overview');
+}
 putenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED=disabled');
 if (str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen'), 'href="/office-test/crm/aanvragen"')) { fwrite(STDERR, "CRM Leads link exposed with schema disabled\\n"); exit(1); }
 putenv('OFFICE_TEST_CRM_ENABLED=disabled');
@@ -219,6 +289,16 @@ putenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED=enabled');
 putenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED=enabled');
 putenv('OFFICE_TEST_CRM_ENABLED=enabled');
 putenv('OFFICE_CRM_AUTH_MODE=session_only');
+putenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED=enabled');
+putenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED=enabled');
+$calcNav=OfficeNavigation::mainV2('/office-test/calculatie/start');
+if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Werkbanken</summary>~sU',$calcNav)
+  || substr_count($calcNav,'href="/office-test/calculatie"')!==1
+  || !str_contains($calcNav,'aria-current="page" href="/office-test/calculatie">Calculatie')) throw new RuntimeException('Calculation must belong to Werkbanken');
+putenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED=disabled');
+putenv('OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED=disabled');
+if (str_contains(OfficeNavigation::mainV2('/office-test/'),'href="/office-test/calculatie"')) throw new RuntimeException('Calculation gate lost');
+putenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED=enabled');
 $dealNav=OfficeNavigation::mainV2('/office-test/crm/verkoopkansen');
 if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Sales</summary>~sU',$dealNav)
   || !str_contains($dealNav,'href="/office-test/crm/verkoopkansen"')) throw new RuntimeException('Deals must belong to Sales');
@@ -258,7 +338,9 @@ putenv('OFFICE_TEST_REPORT_STUDIO_ENABLED=enabled');
 putenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED=enabled');
 $_GET=['view'=>'reports'];
 $reportNav=OfficeNavigation::mainV2('/office-test/documenten');
-if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Rapporten</summary>~sU',$reportNav)) throw new RuntimeException('Reports opens wrong group');
+if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Werkbanken</summary>~sU',$reportNav)
+  || substr_count($reportNav,'href="/office-test/documenten?view=reports"')!==1
+  || !str_contains($reportNav,'>Rapportagestudio</a>')) throw new RuntimeException('Report studio opens wrong group');
 if (str_contains($reportNav,'href="/office-test/rapportagestudio"')) throw new RuntimeException('Context-bound report endpoint advertised without context');
 if (OfficeNavigation::reportStudioVisible() && !str_contains(OfficeNavigation::scope(17,'rapporten'),'/office-test/rapportagestudio?context=project&amp;id=17')) throw new RuntimeException('Report project context lost');
 if (OfficeNavigation::projectId('/office-test/rapportagestudio',['context'=>'deal','id'=>'17'])!==null) throw new RuntimeException('Deal confused with project scope');
@@ -269,4 +351,10 @@ foreach (['/office-test/crm/bedrijven','/office-test/calculatie-offertes','/offi
 }
 preg_match_all('~href="([^"]+)"~',OfficeNavigation::mainV2('/office-test/'),$navigationUrls);
 foreach ($navigationUrls[1] as $url) if (!OfficeNavigation::routeAvailable(html_entity_decode($url,ENT_QUOTES,'UTF-8'))) throw new RuntimeException('Menu points to undeclared route');
+if (count($navigationUrls[1])!==count(array_unique($navigationUrls[1]))) throw new RuntimeException('Duplicate main navigation destination');
+foreach ($navigationUrls[1] as $url) {
+  $url=html_entity_decode($url,ENT_QUOTES,'UTF-8');
+  if (preg_match('~/(?:nieuw|bewerken|detail|fase|status)$~',(string)parse_url($url,PHP_URL_PATH))===1
+    || $url==='/office-test/inspectie' || $url==='/office-test/mijn-dashboard?view=builder') throw new RuntimeException('Context action in main menu: '.$url);
+}
 echo "OfficeNavigationV2Test OK".PHP_EOL;
