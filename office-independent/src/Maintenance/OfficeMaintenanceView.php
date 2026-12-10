@@ -198,7 +198,7 @@ final class OfficeMaintenanceView
         if (!is_array($a)) return self::panel('Onderhoudsadvies','<p class="mjop-note">Kies in de kennisbibliotheek een actuele goedgekeurde onderhoudsregel voor dit bouwdeel of gebrek.</p>');
         if (!($a['available']??false)) return self::panel('Onderhoudsadvies','<p class="mjop-note">'.self::h($a['message']??'Geen passend advies.').'</p>');
         $k=$c['knowledge_workspace'];$s=$a['source'];
-        $hidden=['building_id'=>$c['building']['id'],'tab'=>'inspection','scenario_id'=>$c['scenario_id']??'basis','edit'=>$c['edit'],'knowledge_project'=>$k['project'],'knowledge_domain'=>$k['domain'],'knowledge_source'=>$s['id'].':'.$s['revision'].':'.$s['sha256'],'advice_preview'=>'1'];
+        $hidden=['building_id'=>$c['building']['id'],'tab'=>'inspection','scenario_id'=>$c['scenario_id']??'basis','edit'=>$c['edit'],'knowledge_project'=>$k['project'],'knowledge_domain'=>$k['domain'],'knowledge_source'=>$s['id'].':'.$s['revision'].':'.$s['sha256'],'advice_preview'=>'1','advice_revision'=>(int)$c['revision']];
         $f='<form class="mjop-form" method="get" action="/office-test/onderhoud">'.self::hiddenScope($c);
         foreach($hidden as $key=>$val)$f.='<input type="hidden" name="'.self::h($key).'" value="'.self::h($val).'">';
         $f.='<p><strong>'.self::h($a['description']).'</strong> · '.self::h($a['element_name']).' · Materiaal: '.self::h($a['material']).'</p><p class="mjop-note">Bron: '.self::h($s['reference']).' · revisie '.(int)$s['revision'].' · cyclus '.(int)$a['cycle_years'].' jaar (0 = eenmalig).</p><div class="mjop-form-grid"><label class="mjop-field"><span>Referentiejaar betreft</span><select name="advice_basis"><option value="">Onbekend</option>';
