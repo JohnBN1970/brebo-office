@@ -99,7 +99,7 @@ if [[ "$status" != 503 ]]; then
     rm -f "$body"
     echo "CSS_ASSET_PASS=$asset"
   done
-  for asset in office-calc-workbench.js office-calc-grid.js office-marketing-editor.js; do
+  for asset in office-calc-workbench.js office-calc-grid.js office-marketing-editor.js office-building-header-map.js; do
     body="$(mktemp)"
     response="$(curl -ksS --max-time 12 --resolve office-test.brebobv.nl:443:127.0.0.1 -o "$body" -w '%{http_code} %{content_type}' "https://office-test.brebobv.nl/office-test/assets/$asset")"
     if [[ "$response" != "200 application/javascript"* ]] || [[ ! -s "$body" ]]; then

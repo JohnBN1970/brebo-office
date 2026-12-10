@@ -27,3 +27,21 @@
 .office-building-card-pin{position:absolute;top:50%;left:50%;width:14px;height:14px;background:#175a91;border:2px solid #fff;border-radius:50% 50% 50% 0;transform:translate(-50%,-100%) rotate(-45deg);box-shadow:0 1px 5px #0006;pointer-events:none}
 .office-building-card-no-location{position:absolute;top:34%;left:12px;right:12px;text-align:center;font-size:.88rem}
 @media(prefers-reduced-motion:reduce){.office-building-card,.office-building-card-image{transition:none!important}}
+
+/* Dossier header: PDOK imagery and native building zone overlay. */
+.office-building-map-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px;align-items:start}
+.office-building-map-stage{position:relative;aspect-ratio:8/5;width:100%;overflow:hidden;border-radius:10px;background:var(--office-ground,#e5ebf1)}
+.office-building-map-stage img,.office-building-map-stage svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.office-building-map-stage img{object-fit:contain}
+.office-building-map-editable{cursor:crosshair}
+.office-building-map-centre{fill:#fff;stroke:#175a91;stroke-width:3}
+.office-building-map-zone{fill:#2476d3;fill-opacity:.22;stroke:#075ac1;stroke-width:2}
+.office-building-map-draft{fill:#f59e0b;fill-opacity:.2;stroke:#c76a00;stroke-width:2;stroke-dasharray:6 4;pointer-events:none}
+.office-building-map-tools{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:8px}
+.office-building-zone-panel h3{margin:0 0 8px}
+.office-building-zone-panel form{display:grid;gap:10px}
+.office-building-zone-panel form label{display:grid;gap:4px}
+.office-building-zone-panel form input{width:100%}
+.office-building-zone-panel form button{justify-self:start}
+.office-building-zone-list{padding-left:20px;max-height:160px;overflow:auto}
+@media(max-width:850px){.office-building-map-layout{grid-template-columns:1fr}}

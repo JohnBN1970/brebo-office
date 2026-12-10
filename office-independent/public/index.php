@@ -50,6 +50,7 @@ $cssAssets = [
   'office-finance-dashboard.css' => 'resources/office-finance-dashboard.css',
   'office-finance.css' => 'resources/office-finance.css',
   'office-buildings.css' => 'resources/office-buildings.css',
+  'office-building-header-map.js' => 'resources/office-building-header-map.js',
   'office-maintenance.css' => 'resources/office-maintenance.css',
   'office-maintenance.js' => 'resources/office-maintenance.js',
   'office-home.css' => 'resources/office-home.css',

@@ -6,7 +6,7 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; img-src https://service.pdok.nl data:; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src https://service.pdok.nl data:; base-uri 'none'; frame-ancestors 'none'");
 if (!in_array(($_SERVER['REQUEST_METHOD'] ?? ''), ['GET', 'POST'], true)) {
   header('Allow: GET, POST');
   http_response_code(405);
@@ -103,7 +103,7 @@ try {
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) if (!in_array($row['id'],$known,false)) $buildings[]=$row;
   }
   // Map previews are optional: read coordinates only for already authorized buildings.
-  if (!isset($_GET['id']) && $buildings !== []) {
+  if ($buildings !== []) {
     try {
       $ids = array_map(static fn(array $building): int => (int)$building['id'], $buildings);
       $placeholders = implode(',', array_fill(0, count($ids), '?'));
@@ -330,6 +330,60 @@ if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['building_action']??nul
     header('Location: /office-test/gebouwen?id='.(int)$buildingId,true,303);exit;
   } catch (Throwable $e) {http_response_code(409);exit('BAG-koppeling niet opgeslagen. Controleer adres en rechten.');}
 }
+// Header map and zones use the existing building-owned zone repository.
+$headerZones = null;
+$headerZoneToken = '';
+$headerLocation = null;
+if ($detail && $selectedBuilding !== null) {
+  require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingMapCards.php';
+  require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingZoneRepository.php';
+  require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingHeaderMap.php';
+  $headerLocation = \Brebo\Office\Buildings\OfficeBuildingHeaderMap::location(
+    $selectedBuilding['latitude'] ?? null, $selectedBuilding['longitude'] ?? null);
+  $zoneRepo = new \Brebo\Office\Buildings\OfficeBuildingZoneRepository($db);
+  try {
+    $headerZones = $zoneRepo->forBuilding((string)$buildingId,
+      static fn(string $id): bool => $id === (string)$selectedBuilding['id']);
+  } catch (Throwable $e) {
+    error_log('Office building header zones unavailable: '.get_class($e));
+  }
+  // Match the existing Office-test zone creation gates, without enabling any flags.
+  if ($headerLocation !== null && $headerZones !== null && $cl204CanManage
+      && getenv('OFFICE_BASE_PATH') === '/office-test'
+      && getenv('OFFICE_TEST_PROJECT_MAP_COORDINATES_VERIFIED') === 'enabled'
+      && getenv('OFFICE_TEST_ZONE_WRITE_ENABLED') === 'enabled'
+      && is_string($cl204Secret) && strlen($cl204Secret)>=32 && strlen($cl204SessionHash)===64) {
+    $headerZoneToken = hash_hmac('sha256','building-zone-create:'.$buildingId,$cl204SessionHash.$cl204Secret);
+  }
+}
+if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['building_action']??null)==='create_map_zone') {
+  if ($headerZoneToken==='' || !is_string($_POST['csrf_token']??null)
+      || !hash_equals($headerZoneToken,$_POST['csrf_token'])
+      || !hash_equals('https://'.$host,(string)($_SERVER['HTTP_ORIGIN']??''))) {
+    http_response_code(403);exit('Zone aanmaken niet toegestaan.');
+  }
+  try {
+    $zoneRepo->create([
+      'building_id'=>(string)$buildingId, 'zone_name'=>$_POST['zone_name']??null,
+      'latitude'=>$_POST['latitude']??null, 'longitude'=>$_POST['longitude']??null,
+      'radius_metres'=>$_POST['radius_metres']??null,
+    ], static function(string $candidate) use ($db,$operator,$buildingId): bool {
+      if ($candidate !== (string)$buildingId) return false;
+      $q=$db->prepare("SELECT 1 FROM office_buildings b JOIN office_project_buildings pb ON pb.building_id=b.id
+        JOIN office_project_memberships m ON m.project_id=pb.project_id
+        JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
+        WHERE b.id=? AND b.active=1 AND m.operator_id=? AND m.permission='manage' LIMIT 1");
+      $q->execute([$buildingId,$operator->operatorId]);
+      return $q->fetchColumn()!==false;
+    });
+    header('Location: /office-test/gebouwen?id='.(int)$buildingId.'#gebouwkaart',true,303);exit;
+  } catch (InvalidArgumentException $e) {
+    http_response_code(422);exit('Zone niet opgeslagen. Controleer invoer en beheerrechten.');
+  } catch (Throwable $e) {
+    error_log('Office building zone create failed: '.get_class($e));
+    http_response_code(503);exit('Zoneopslag tijdelijk niet beschikbaar.');
+  }
+}
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && !in_array($_POST['building_action']??null,['create','search_pdok'],true)) {
   if (!$detail || !$cl204CsrfReady || !is_string($_POST['csrf_token'] ?? null)
     || !hash_equals($cl204Csrf, $_POST['csrf_token'])) {
@@ -415,7 +469,7 @@ if ($detail && isset($_GET['pdok_q'])) {
 }
 $h = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gebouwen · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-buildings.css"></head><body class="office-buildings"><main><h1>' . ($detail ? $h($selectedBuilding['building_name']) : 'Gebouwen') . '</h1><p>' . ($detail ? '<a href="/office-test/gebouwen">← Terug naar gebouwen</a>' : 'Gebouwen waarvoor je toegangsrechten hebt.') . '</p>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gebouwen · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-buildings.css"><script src="/office-test/assets/office-building-header-map.js" defer></script></head><body class="office-buildings"><main><h1>' . ($detail ? $h($selectedBuilding['building_name']) : 'Gebouwen') . '</h1><p>' . ($detail ? '<a href="/office-test/gebouwen">← Terug naar gebouwen</a>' : 'Gebouwen waarvoor je toegangsrechten hebt.') . '</p>';
 if ($detail) {
   // The building is already authorized above. Every linked project still needs its own ACL.
   $linkedProjects = null;
@@ -445,7 +499,7 @@ if ($detail) {
     error_log('Office building linked projects unavailable: '.get_class($projectError));
     $linkedProjects = null;
   }
-  $dossierSections = ['gebouwgegevens'=>'Gebouwgegevens','projecten'=>'Projecten'];
+  $dossierSections = ['gebouwkaart'=>'Kaart en zones','gebouwgegevens'=>'Gebouwgegevens','projecten'=>'Projecten'];
   if ($dwellingEnabled) $dossierSections['woningen']='Woningen en ruimten';
   if ($elementsEnabled) $dossierSections['building-elements']='Bouwdelen';
   if (getenv('OFFICE_TEST_CL204_OPNAMES_READ_ENABLED') === 'enabled') $dossierSections['opnames']='Opnames';
@@ -455,6 +509,7 @@ if ($detail) {
   foreach ($dossierSections as $anchor=>$label) echo '<a href="#'.$h($anchor).'">'.$h($label).'</a>';
   echo '<a href="/office-test/onderhoud?building_id='.(int)$buildingId.'">Meerjarenonderhoud</a>';
   echo '</nav>';
+  echo \Brebo\Office\Buildings\OfficeBuildingHeaderMap::render((int)$buildingId,$headerLocation,$headerZones,$headerZoneToken);
   echo '<section id="gebouwgegevens"><h2>Gebouwgegevens</h2><dl><dt>Gebouw</dt><dd>' . $h($selectedBuilding['building_name']) . '</dd><dt>Adres</dt><dd>' . $h(trim(implode(' ', array_filter([$selectedBuilding['street_address'] ?? '', $selectedBuilding['postal_code'] ?? '', $selectedBuilding['city'] ?? ''])))) . '</dd><dt>Gekoppelde projecten</dt><dd><a href="#projecten">' . (int)$selectedBuilding['project_count'] . ' toegankelijk</a></dd><dt>Actieve zones</dt><dd>' . ($selectedBuilding['active_zone_count'] === null ? 'Niet beschikbaar' : (int)$selectedBuilding['active_zone_count']) . '</dd></dl></section>';
   echo '<section id="projecten"><h2>Projecten bij dit gebouw</h2>';
   if ($linkedProjects === null) {
