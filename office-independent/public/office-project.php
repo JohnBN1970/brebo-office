@@ -70,6 +70,23 @@ try {
     exit('Project niet gevonden.');
   }
   $canManage = (new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canManage((int) $operator->operatorId, $projectId);
+  // Project mail confirms existing context links, not a second mailbox.
+  if (isset($_POST['project_mail_action'])) {
+    require_once dirname(__DIR__).'/src/Mail/OfficeProjectMailDossier.php';
+    $cookie=$_COOKIE['office_project_csrf']??null; $csrf=$_POST['csrf']??null;
+    if (($_SERVER['REQUEST_METHOD']??'')!=='POST' || !$canManage
+        || !\Brebo\Office\Mail\OfficeProjectMailDossier::enabled()
+        || !is_string($cookie) || !is_string($csrf) || strlen($csrf)!==64 || !ctype_xdigit($csrf)
+        || !hash_equals($cookie,$csrf)) { http_response_code(403); exit('Mailkoppeling niet toegestaan.'); }
+    $message=filter_var($_POST['message_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $action=$_POST['project_mail_action'];
+    if (!is_int($message) || !is_string($action) || !in_array($action,['link','unlink'],true)) { http_response_code(422); exit('Ongeldige mailkoppeling.'); }
+    try {
+      (new \Brebo\Office\Mail\OfficeProjectMailDossier($db))->change((string)$operator->operatorId,(int)$projectId,$message,$action);
+      header('Location: /office-test/projecten/detail?id='.$projectId.'&tab=dossier&category=email&mail_saved=1',true,303); exit;
+    } catch (\DomainException $error) { http_response_code(403); exit('Geen toegang tot bericht of project.'); }
+      catch (\Throwable $error) { error_log('Office project mail link unavailable: '.$error::class); http_response_code(503); exit('Mailkoppeling tijdelijk niet beschikbaar.'); }
+  }
   // Native dossier actions reuse the authorized project and private document registry.
   if (isset($_GET['dossier_document']) || isset($_POST['dossier_action'])) {
     if (!\Brebo\Office\Intake\OfficeMount::isTest()) { http_response_code(403); exit('Dossieractie niet toegestaan.'); }
@@ -2276,10 +2293,31 @@ if ($simpleWorkspace) {
       $dossierRegister='<p role="status">Het bestaande private documentregister of de opslag is tijdelijk niet beschikbaar.</p>';
     }
   }
+  $projectMailHtml='';
+  $mailCategory=is_string($_GET['category']??null)?$_GET['category']:'';
+  if ($activeTab==='dossier' && in_array($mailCategory,['','email','communicatie'],true)) {
+    require_once dirname(__DIR__).'/src/Mail/OfficeProjectMailDossier.php';
+    if (\Brebo\Office\Mail\OfficeProjectMailDossier::enabled()
+        && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/email')) {
+      try {
+        $mailDossier=new \Brebo\Office\Mail\OfficeProjectMailDossier($db);
+        $mailQuery=$canManage && is_string($_GET['mail_q']??null) ? mb_substr(trim($_GET['mail_q']),0,120) : '';
+        $projectMailHtml=(($_GET['mail_saved']??'')==='1'?'<p role="status">Mailkoppeling bijgewerkt.</p>':'')
+          .\Brebo\Office\Mail\OfficeProjectMailDossier::render((int)$projectId,$csrfToken,$canManage,
+            $mailDossier->linked((string)$operator->operatorId,(int)$projectId),
+            $mailQuery!==''?$mailDossier->candidates((string)$operator->operatorId,(int)$projectId,$mailQuery):[],$mailQuery);
+      } catch (\Throwable $mailError) {
+        error_log('Office project mail dossier unavailable: '.$mailError::class);
+        $projectMailHtml='<p role="status">Projectmail tijdelijk niet beschikbaar.</p>';
+      }
+    } else {
+      $projectMailHtml='<p class="project-muted">Projectmail: bestaande mail- en contextkoppelingen nog niet geactiveerd of beschikbaar.</p>';
+    }
+  }
   $projectDossierHtml = '<section class="project-panel"><h2>Dossier</h2><p>Alle projectgebonden documenten, notities en bestanden op één plaats.</p>'
-    .$dossierRegister.($reportLinks!==''?'<nav class="project-tool-links" aria-label="Rapportages">'.$reportLinks.'</nav>':'')
+    .$projectMailHtml.$dossierRegister.($reportLinks!==''?'<nav class="project-tool-links" aria-label="Rapportages">'.$reportLinks.'</nav>':'')
     .(isset($managerLink)?'<p>Vergaderverslagen en projectbegeleiding: '.$managerLink.'</p>':'')
-    .'<p class="project-muted">E-mails en opnamen kunnen als bestand worden vastgelegd. Automatische mailboxkoppeling, opname in de browser en transcriptie worden nog niet door dit scherm uitgevoerd.</p></section>';
+    .'<p class="project-muted">E-mails en opnamen kunnen ook als bestand worden vastgelegd. Nieuwe koppelingen met bestaande werkmail vereisen een bevestiging. Opname in de browser en transcriptie zijn nog niet aangesloten.</p></section>';
   $projectPurchaseInvoices='';
   $projectSalesInvoices='';
   if (in_array($activeTab,['inkoop','verkoop'],true) && \Brebo\Office\Intake\OfficeNavigation::financeVisible()) {
