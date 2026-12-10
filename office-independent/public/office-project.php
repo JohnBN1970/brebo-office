@@ -947,6 +947,14 @@ if ($canManage && \Brebo\Office\Intake\OfficeMount::isTest()
     && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/projecten/werkpakketten')) {
   $dossierNav .= '<a href="/office-test/projecten/werkpakketten?id='.(int)$projectId.'">Werkpakketten</a>';
 }
+if ($canManage && \Brebo\Office\Intake\OfficeMount::isTest()
+    && getenv('OFFICE_TEST_ONSITE_REPORTS_ENABLED')==='enabled'
+    && getenv('OFFICE_TEST_ONSITE_REPORTS_SCHEMA_VERIFIED')==='enabled'
+    && getenv('OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED')==='enabled'
+    && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled'
+    && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/projecten/onsite-meldingen')) {
+  $dossierNav .= '<a href="/office-test/projecten/onsite-meldingen?id='.(int)$projectId.'">OnSite-meldingen</a>';
+}
 $dossierNav .= '</nav>';
 $dossierToolLinks = '';
 if (\Brebo\Office\Intake\OfficeMount::isTest() && \Brebo\Office\Intake\OfficeNavigation::reportStudioVisible()) {
