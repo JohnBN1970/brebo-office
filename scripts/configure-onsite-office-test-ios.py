@@ -13,10 +13,11 @@ def configure(path: Path) -> None:
     if data.get("CFBundleDisplayName") not in ("BREBO OnSite", "OnSite Test"):
         raise ValueError("Unexpected OnSite plist; refusing to alter another app")
     if data.get("OnSiteAPIBaseURL") not in (
-        "https://sboffice.brebobv.nl", "https://brebobv.nl/office-test"
+        "https://sboffice.brebobv.nl", "https://brebobv.nl/office-test",
+        "https://office-test.brebobv.nl/office-test"
     ):
         raise ValueError("Unexpected API base URL; refusing to alter build")
-    data["OnSiteAPIBaseURL"] = "https://brebobv.nl/office-test"
+    data["OnSiteAPIBaseURL"] = "https://office-test.brebobv.nl/office-test"
     data["OnSiteEnvironment"] = "office-test"
     data["CFBundleDisplayName"] = "OnSite Test"
     with path.open("wb") as handle:
