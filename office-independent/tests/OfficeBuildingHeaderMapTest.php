@@ -19,4 +19,7 @@ foreach (['OFFICE_TEST_ZONE_WRITE_ENABLED','OFFICE_TEST_PROJECT_MAP_COORDINATES_
     check(str_contains($source,$s),$s);
 }
 check(strpos($source,"==='create_map_zone'") < strpos($source,"// PDOK persistence readiness"),'POST before render');
+$css=file_get_contents(dirname(__DIR__).'/resources/office-buildings.css');
+check(str_contains($source,'class="office-building-dossier"')&&str_contains($source,'class="office-building-dossier-grid"'),'Dossier layout');
+check(str_contains($css,'main.office-building-dossier{width:100%;max-width:none')&&str_contains($css,'grid-template-columns:repeat(2,minmax(0,1fr))'),'Full width and two columns');
 echo "OFFICE_BUILDING_HEADER_MAP_OK\n";

@@ -469,7 +469,7 @@ if ($detail && isset($_GET['pdok_q'])) {
 }
 $h = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gebouwen · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-buildings.css"><script src="/office-test/assets/office-building-header-map.js" defer></script></head><body class="office-buildings"><main><h1>' . ($detail ? $h($selectedBuilding['building_name']) : 'Gebouwen') . '</h1><p>' . ($detail ? '<a href="/office-test/gebouwen">← Terug naar gebouwen</a>' : 'Gebouwen waarvoor je toegangsrechten hebt.') . '</p>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gebouwen · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-buildings.css"><script src="/office-test/assets/office-building-header-map.js" defer></script></head><body class="office-buildings"><main' . ($detail ? ' class="office-building-dossier"' : '') . '><h1>' . ($detail ? $h($selectedBuilding['building_name']) : 'Gebouwen') . '</h1><p>' . ($detail ? '<a href="/office-test/gebouwen">← Terug naar gebouwen</a>' : 'Gebouwen waarvoor je toegangsrechten hebt.') . '</p>';
 if ($detail) {
   // The building is already authorized above. Every linked project still needs its own ACL.
   $linkedProjects = null;
@@ -510,6 +510,7 @@ if ($detail) {
   echo '<a href="/office-test/onderhoud?building_id='.(int)$buildingId.'">Meerjarenonderhoud</a>';
   echo '</nav>';
   echo \Brebo\Office\Buildings\OfficeBuildingHeaderMap::render((int)$buildingId,$headerLocation,$headerZones,$headerZoneToken);
+  echo '<div class="office-building-dossier-grid">';
   echo '<section id="gebouwgegevens"><h2>Gebouwgegevens</h2><dl><dt>Gebouw</dt><dd>' . $h($selectedBuilding['building_name']) . '</dd><dt>Adres</dt><dd>' . $h(trim(implode(' ', array_filter([$selectedBuilding['street_address'] ?? '', $selectedBuilding['postal_code'] ?? '', $selectedBuilding['city'] ?? ''])))) . '</dd><dt>Gekoppelde projecten</dt><dd><a href="#projecten">' . (int)$selectedBuilding['project_count'] . ' toegankelijk</a></dd><dt>Actieve zones</dt><dd>' . ($selectedBuilding['active_zone_count'] === null ? 'Niet beschikbaar' : (int)$selectedBuilding['active_zone_count']) . '</dd></dl></section>';
   echo '<section id="projecten"><h2>Projecten bij dit gebouw</h2>';
   if ($linkedProjects === null) {
@@ -745,7 +746,7 @@ if ($detail) {
     echo '<figure class="office-building-map"><img src="' . $h($mapUrl) . '" alt="PDOK-luchtfoto rondom het geselecteerde BAG-zoekresultaat"><figcaption>PDOK-luchtfoto bij de weergegeven locatie.</figcaption></figure>';
   }
   echo '</section>';
-  echo '</main></body></html>';
+  echo '</div></main></body></html>';
   exit;
 }
 if ($canCreate) {

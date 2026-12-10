@@ -45,3 +45,12 @@
 .office-building-zone-panel form button{justify-self:start}
 .office-building-zone-list{padding-left:20px;max-height:160px;overflow:auto}
 @media(max-width:850px){.office-building-map-layout{grid-template-columns:1fr}}
+
+/* Full-width building dossier, including the operational sections below the map. */
+.office-buildings main.office-building-dossier{width:100%;max-width:none;min-width:0;margin-inline:0}
+.office-building-dossier-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.office-buildings main .office-building-dossier-grid>section{min-width:0;margin:0;overflow-x:auto}
+.office-building-dossier-grid>#opnames,.office-building-dossier-grid>#locatie{grid-column:1/-1}
+.office-building-dossier-grid>section table{max-width:100%}
+.office-building-dossier-grid>section input,.office-building-dossier-grid>section select,.office-building-dossier-grid>section textarea{max-width:100%}
+@media(max-width:1050px){.office-building-dossier-grid{grid-template-columns:minmax(0,1fr)}}
