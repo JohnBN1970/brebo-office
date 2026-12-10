@@ -33,29 +33,38 @@ De bestaande read-only controles van 8 december 2026 leveren concreet bewijs:
 
 Dit zijn bestaande bewijzen, geen nieuwe live controle van de MJOP-tabellen. De beschikbaarheid van een latere, gericht toegestane migratieroute moet afzonderlijk worden aangetoond. Er worden voor deze module geen credentials, sudo-grants, alternatieve workflows of database-installatie via een webrequest aangemaakt.
 
-## Benodigde activering
+## Benodigde VPS-activering
 
-Een reeds bevoegde beheerder voert de gerichte onderhoudsmigratie uit voor de gecontroleerde Office-test-release. De bijbehorende CLI-bron is `office-independent/deployment/vps/maintenance-migrate.php`. Controleer vóór toepassing:
+De migratie is voorbereid voor de **bestaande bevoegde rootbeheerder**. GitHub publiceert de broncode, maar de automatische deploy draait als `brebo-deploy` zonder root- en databaseschrijfrechten. De normale code-uitrol is dus niet gelijk aan het installeren van de drie tabellen.
 
-1. De doelrelease is de gereviewde commit in `/srv/brebo/office-test/releases/`; de actieve release en bronmarkering stemmen overeen.
-2. De bestaande databaseconfiguratie wijst uitsluitend naar de lokale `brebo_office_test`-database.
-3. Een actuele, gecontroleerde back-up van de testdatabase is beschikbaar.
-4. De migratieplanning vermeldt uitsluitend de drie bovenstaande tabellen en de bestaande migratieregistratie. Een onverwachte tabeldefinitie of afwijkende checksum blokkeert toepassing.
-5. Toepassing gebruikt uitsluitend de bestaande bevoegde toegang. Productie, website, accountrechten en bestaande bedrijfsdata vallen buiten deze activering.
-
-Vul `MJOP_RELEASE_SHA` met de volledige, beoordeelde en actief uitgerolde commit-SHA. Gebruik vervolgens het vaste releasepad voor de planning:
+Gebruik na de geslaagde merge de actuele, op Office-test bevestigde release-SHA. Controleer de door GitHub gereviewde blob en installeer een **root-eigen kopie van het script**. Voer **nooit** PHP uit de door `brebo-deploy` beschrijfbare releasemap rechtstreeks als root uit.
 
 ```bash
-sudo php "/srv/brebo/office-test/releases/${MJOP_RELEASE_SHA}/deployment/vps/maintenance-migrate.php" --plan "$MJOP_RELEASE_SHA"
+export MJOP_RELEASE_SHA="VUL_HIER_DE_VOLLEDIGE_ACTIEVE_40_TEKENS_SHA_IN"
+SOURCE="/srv/brebo/office-test/releases/${MJOP_RELEASE_SHA}/deployment/vps/maintenance-migrate.php"
+EXPECTED_BLOB="8f86ef07874cb471e2cfe7636d38a43dfb93cc9d"
+test "$(git hash-object "$SOURCE")" = "$EXPECTED_BLOB" || exit 1
+sudo install -o root -g root -m 0700 "$SOURCE" /usr/local/sbin/office-test-maintenance-migrate.php
+test "$(sudo git hash-object /usr/local/sbin/office-test-maintenance-migrate.php)" = "$EXPECTED_BLOB" || exit 1
 ```
 
-Na controle van die planning en de bestaande back-up wordt dezelfde bron toegepast:
+Ook `OfficeMaintenanceSchema.php` wordt vanuit de actieve release uitsluitend na controle van de gereviewde Git-blob `c7606a04222b4fc297fedae28672033fc7f04505` als een privé-kopie ingeladen. De root-CLI blokkeert onjuiste databases, scripts, hashes, ontbrekende back-upmogelijkheid en deels bestaande of afwijkende onderhoudstabellen.
+
+Voer daarna achtereenvolgens uit:
 
 ```bash
-sudo php "/srv/brebo/office-test/releases/${MJOP_RELEASE_SHA}/deployment/vps/maintenance-migrate.php" --apply "$MJOP_RELEASE_SHA" CONFIRM-OFFICE-TEST-MAINTENANCE
+sudo php /usr/local/sbin/office-test-maintenance-migrate.php --plan "$MJOP_RELEASE_SHA"
+sudo php /usr/local/sbin/office-test-maintenance-migrate.php --apply "$MJOP_RELEASE_SHA" CONFIRM-OFFICE-TEST-MAINTENANCE
+sudo php /usr/local/sbin/office-test-maintenance-migrate.php --verify "$MJOP_RELEASE_SHA"
 ```
 
-De CLI weigert een andere actieve release dan de opgegeven SHA. Deze commando’s gebruiken de al bestaande beheerderstoegang; zij geven `brebo-deploy` geen nieuwe rechten. Gebruik geen bewegende branchnaam als bewijs van de beoordeelde bron. Een bronuitrol mag bij ontbrekende bevoegdheid wel als bronuitrol worden vastgelegd, maar niet als functionele vrijgave.
+De planning wijzigt niets. Bij de installatie wordt **eerst** een privé-back-up van `brebo_office_test` in `/var/backups/brebo-office-test` aangemaakt en de gzip-integriteit gecontroleerd; herstel is daarmee nog niet beproefd. Alleen daarna mag de bestaande migratiecode exact drie additieve tabellen en zo nodig de migratieledger aanleggen. Controleer na uitvoering expliciet `MJOP_SCHEMA=VERIFIED`, de aanwezige externe sleutels en de checksumregistratie. Na een gedeeltelijke MySQL-DDL-installatie niet blind herhalen: de CLI blokkeert dit voor handmatige inspectie.
+
+De MJOP-controller gebruikt geen extra MJOP-featureflag. Hij vereist wél de bestaande Office-test-sessie, het autorisatiemodel voor gebouwen en de reeds geverifieerde native-projectconfiguratie. **Schakel die projectflags niet automatisch in** om een ontbrekende schema-/rechtegrens te passeren. Zowel broncode als database-installatie blijven uitsluitend op Office-test; productie en website worden niet gewijzigd.
+
+### Huidige bevoegdheidsgrens
+
+Via de GitHub-koppeling kan het gereviewde script worden gemaakt, getest, gemerged en naar de VPS-releasemap uitgerold. De geconfigureerde `brebo-deploy`-identiteit kan echter geen root-only migratie of databaseback-up uitvoeren. Zonder reeds bevoegde serveractie zijn de MJOP-tabellen op `brebo_office_test` **niet aangetoond of geactiveerd**. De ingelogde acceptatie hieronder blijft de voorwaarde om het onderdeel `gereed` te noemen.
 
 ## Ingelogde acceptatie na migratie
 

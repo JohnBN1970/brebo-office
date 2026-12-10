@@ -1,52 +1,259 @@
 <?php
 declare(strict_types=1);
 
-/** Execute as the existing VPS administrator after reviewing --plan. No permission changes. */
+/**
+ * Explicit additive MJOP activation for isolated Office-test.
+ * Install this reviewed Git blob as a root-owned 0700 file before executing:
+ * /usr/local/sbin/office-test-maintenance-migrate.php
+ * --plan and --verify are read-only; --apply backs up first and never changes
+ * runtime flags, access grants, project membership, or production.
+ */
+function mjopBlock(string $reason): never
+{
+    fwrite(STDERR, 'MJOP_VPS=BLOCKED '.$reason.PHP_EOL);
+    exit(2);
+}
 if (PHP_SAPI !== 'cli' || !function_exists('posix_geteuid') || posix_geteuid() !== 0) {
-    fwrite(STDERR, "ROOT_CLI_REQUIRED\n"); exit(10);
+    mjopBlock('ROOT_CLI_REQUIRED');
 }
 $mode = $argv[1] ?? '';
 $expectedSha = $argv[2] ?? '';
-if (!in_array($mode, ['--plan','--apply'], true)
-    || !preg_match('/^[a-f0-9]{40}$/D', $expectedSha)
-    || ($mode === '--apply' && ($argv[3] ?? '') !== 'CONFIRM-OFFICE-TEST-MAINTENANCE')) {
-    fwrite(STDERR, "USAGE: --plan EXPECTED_SHA | --apply EXPECTED_SHA CONFIRM-OFFICE-TEST-MAINTENANCE\n"); exit(11);
+$confirmation = $argv[3] ?? '';
+if (!in_array($mode, ['--plan','--apply','--verify'], true)
+    || preg_match('/^[a-f0-9]{40}$/D', $expectedSha) !== 1
+    || ($mode === '--apply' && $confirmation !== 'CONFIRM-OFFICE-TEST-MAINTENANCE')
+    || ($mode !== '--apply' && $confirmation !== '')) {
+    mjopBlock('USAGE_PLAN_VERIFY_APPLY_SHA');
 }
-$release = realpath(dirname(__DIR__, 2));
-$active = realpath('/srv/brebo/office-test/current');
-if (!is_string($release) || $release !== $active
-    || !preg_match('~^/srv/brebo/office-test/releases/([a-f0-9]{40})$~D', $release, $match)
-    || $match[1] !== $expectedSha || trim((string)@file_get_contents($release . '/.office-source-sha')) !== $expectedSha) {
-    fwrite(STDERR, "ACTIVE_TEST_RELEASE_REQUIRED\n"); exit(12);
+$trustedScript = '/usr/local/sbin/office-test-maintenance-migrate.php';
+clearstatcache(true, $trustedScript);
+if (realpath(__FILE__) !== $trustedScript || is_link($trustedScript)
+    || fileowner($trustedScript) !== 0 || (fileperms($trustedScript) & 0077) !== 0) {
+    mjopBlock('ROOT_OWNED_REVIEWED_INSTALLER_REQUIRED');
 }
-$file = '/etc/brebo/office-test-db.env';
-if (!is_file($file) || is_link($file) || fileowner($file) !== 0 || (fileperms($file) & 0077) !== 0) {
-    fwrite(STDERR, "TEST_DB_ENV_INVALID\n"); exit(13);
+$release = realpath('/srv/brebo/office-test/current');
+if (!is_string($release)
+    || preg_match('~^/srv/brebo/office-test/releases/([a-f0-9]{40})$~D', $release, $match) !== 1
+    || $match[1] !== $expectedSha
+    || trim((string)@file_get_contents($release.'/.office-source-sha')) !== $expectedSha) {
+    mjopBlock('ACTIVE_TEST_RELEASE_REQUIRED');
 }
-$env = [];
-foreach (file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
-    if (!preg_match('/^\s*(?:export\s+)?(OFFICE_TEST_DB_[A-Z_]+)=(.*)$/D', $line, $m)) continue;
-    $value = trim($m[2]);
-    if (strlen($value) > 1 && (($value[0] === '"' && substr($value,-1) === '"') || ($value[0] === "'" && substr($value,-1) === "'"))) $value = substr($value,1,-1);
-    $env[$m[1]] = $value;
+
+try {
+    // The deploy account owns the source release, not this root-only helper.
+    // Verify the exact reviewed Git blob, copy into an exclusive root-owned file
+    // and only include that immutable copy as root (never include from release).
+    $schemaPath = $release.'/src/Maintenance/OfficeMaintenanceSchema.php';
+    if (!is_file($schemaPath) || is_link($schemaPath)) mjopBlock('MAINTENANCE_SCHEMA_SOURCE_MISSING');
+    $schemaBytes = file_get_contents($schemaPath);
+    $reviewedBlob = 'c7606a04222b4fc297fedae28672033fc7f04505';
+    if (!is_string($schemaBytes)
+        || !hash_equals($reviewedBlob, sha1('blob '.strlen($schemaBytes)."\0".$schemaBytes))) {
+        mjopBlock('REVIEWED_MAINTENANCE_SCHEMA_BLOB_MISMATCH');
+    }
+    $temporary = tempnam('/run', '.mjop-reviewed-schema-');
+    if (!is_string($temporary) || dirname($temporary) !== '/run') mjopBlock('TRUSTED_COPY_UNAVAILABLE');
+    try {
+        chmod($temporary, 0600);
+        if (file_put_contents($temporary, $schemaBytes, LOCK_EX) !== strlen($schemaBytes)) {
+            mjopBlock('TRUSTED_COPY_INCOMPLETE');
+        }
+        require $temporary;
+    } finally {
+        @unlink($temporary);
+    }
+    $schemaClass = \Brebo\Office\Maintenance\OfficeMaintenanceSchema::class;
+    $statements = $schemaClass::statements('mysql');
+    if (count($statements) !== 3
+        || array_keys($schemaClass::COLUMNS) !== [
+            'office_maintenance_dossiers','office_maintenance_revisions','office_maintenance_reports'
+        ]) mjopBlock('REVIEWED_MAINTENANCE_DDL_MISMATCH');
+
+    $config = '/etc/brebo/office-test-db.env';
+    clearstatcache(true, $config);
+    if (!is_file($config) || is_link($config) || fileowner($config) !== 0
+        || (fileperms($config) & 0077) !== 0) mjopBlock('PRIVATE_TEST_DB_CONFIG_REQUIRED');
+    $raw = file_get_contents($config);
+    if (!is_string($raw)) mjopBlock('PRIVATE_TEST_DB_CONFIG_UNREADABLE');
+    $env = [];
+    foreach (explode("\n", $raw) as $line) {
+        if (!preg_match('/^\s*(?:export\s+)?(OFFICE_TEST_DB_[A-Z_]+)=(.*)$/D', $line, $m)) continue;
+        $value = trim($m[2]);
+        if (strlen($value) > 1 && ($value[0] === '"' || $value[0] === "'")
+            && substr($value, -1) === $value[0]) $value = substr($value, 1, -1);
+        $env[$m[1]] = $value;
+    }
+    if (($env['OFFICE_TEST_DB_NAME'] ?? '') !== 'brebo_office_test'
+        || ($env['OFFICE_TEST_DB_USER'] ?? '') !== 'brebo_office_test'
+        || !in_array($env['OFFICE_TEST_DB_HOST'] ?? '', ['localhost','127.0.0.1'], true)
+        || !isset($env['OFFICE_TEST_DB_PASSWORD']) || $env['OFFICE_TEST_DB_PASSWORD'] === '') {
+        mjopBlock('ISOLATED_OFFICE_TEST_DATABASE_REQUIRED');
+    }
+    $db = new PDO(
+        'mysql:host='.$env['OFFICE_TEST_DB_HOST'].';dbname=brebo_office_test;charset=utf8mb4',
+        $env['OFFICE_TEST_DB_USER'], $env['OFFICE_TEST_DB_PASSWORD'],
+        [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]
+    );
+    if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_office_test') {
+        mjopBlock('DATABASE_IDENTITY_MISMATCH');
+    }
+    $parent = $db->query("SELECT c.COLUMN_TYPE,c.COLUMN_KEY,t.ENGINE
+        FROM information_schema.COLUMNS c
+        JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME
+        WHERE c.TABLE_SCHEMA=DATABASE() AND c.TABLE_NAME='office_buildings' AND c.COLUMN_NAME='id'")->fetch(PDO::FETCH_ASSOC);
+    if (!$parent || !preg_match('/^bigint(?:\([0-9]+\))? unsigned$/Di', (string)$parent['COLUMN_TYPE'])
+        || $parent['COLUMN_KEY'] !== 'PRI' || $parent['ENGINE'] !== 'InnoDB') {
+        mjopBlock('BUILDING_PARENT_KEY_UNVERIFIED');
+    }
+
+    $targets = array_keys($schemaClass::COLUMNS);
+    $present = $db->query("SELECT TABLE_NAME FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN
+        ('office_maintenance_dossiers','office_maintenance_revisions','office_maintenance_reports')")->fetchAll(PDO::FETCH_COLUMN);
+    if (count($present) !== 0 && count($present) !== 3) mjopBlock('PARTIAL_MAINTENANCE_SCHEMA_MANUAL_REVIEW_REQUIRED');
+
+    $ledgerColumns = $db->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_development_migrations'")->fetchAll(PDO::FETCH_COLUMN);
+    if ($ledgerColumns !== [] && !in_array('migration_id', $ledgerColumns, true)) mjopBlock('MIGRATION_LEDGER_INVALID');
+    if ($ledgerColumns !== [] && !in_array('checksum', $ledgerColumns, true)) mjopBlock('MIGRATION_LEDGER_INVALID');
+    $checksum = hash('sha256', implode(";\n", $statements));
+    $previous = false;
+    if ($ledgerColumns !== []) {
+        $find = $db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+        $find->execute([$schemaClass::MIGRATION]);
+        $previous = $find->fetchColumn();
+    }
+    if ($previous !== false && !hash_equals((string)$previous, $checksum)) mjopBlock('MAINTENANCE_MIGRATION_CHECKSUM_CHANGED');
+    if ($present === [] && $previous !== false) mjopBlock('REGISTERED_MAINTENANCE_TABLES_MISSING');
+    if ($present !== [] && $previous === false) mjopBlock('UNREGISTERED_MAINTENANCE_SCHEMA_MANUAL_REVIEW_REQUIRED');
+
+    $verified = static function(PDO $db) use ($schemaClass, $checksum): bool {
+        if (!$schemaClass::ready($db)) return false;
+        $q = $db->prepare("SELECT COLUMN_NAME FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? ORDER BY ORDINAL_POSITION");
+        foreach ($schemaClass::COLUMNS as $table => $names) {
+            $q->execute([$table]);
+            if ($q->fetchAll(PDO::FETCH_COLUMN) !== $names) return false;
+            $engine = $db->prepare('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
+            $engine->execute([$table]);
+            if ($engine->fetchColumn() !== 'InnoDB') return false;
+        }
+        foreach ([
+            ['office_maintenance_dossiers','office_buildings'],
+            ['office_maintenance_revisions','office_maintenance_dossiers'],
+            ['office_maintenance_reports','office_maintenance_dossiers'],
+        ] as [$child,$parentTable]) {
+            $fk = $db->prepare("SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND REFERENCED_TABLE_NAME=?");
+            $fk->execute([$child,$parentTable]);
+            if ((int)$fk->fetchColumn() !== 1) return false;
+        }
+        foreach ([
+            'office_maintenance_dossiers'=>['building_id'],
+            'office_maintenance_revisions'=>['building_id','revision'],
+            'office_maintenance_reports'=>['report_id'],
+        ] as $table=>$columns) {
+            $pk = $db->prepare("SELECT COLUMN_NAME FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME='PRIMARY'
+                AND NON_UNIQUE=0 ORDER BY SEQ_IN_INDEX");
+            $pk->execute([$table]);
+            if ($pk->fetchAll(PDO::FETCH_COLUMN) !== $columns) return false;
+        }
+        $entry = $db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+        $entry->execute([$schemaClass::MIGRATION]);
+        $recorded = $entry->fetchColumn();
+        return is_string($recorded) && hash_equals($recorded, $checksum);
+    };
+
+    echo 'MJOP_RELEASE='.$expectedSha.PHP_EOL;
+    echo 'MJOP_TEST_DATABASE=brebo_office_test'.PHP_EOL;
+    foreach ($statements as $i=>$sql) {
+        echo 'MJOP_REVIEW_TABLE='.$targets[$i].' SHA256='.hash('sha256',$sql).PHP_EOL;
+    }
+    if ($mode === '--plan') {
+        if ($present !== [] && !$verified($db)) mjopBlock('EXISTING_MAINTENANCE_SCHEMA_UNVERIFIED');
+        echo 'MJOP_SCHEMA='.($present === [] ? 'PLAN_CREATE_THREE_TABLES' : 'ALREADY_VERIFIED').PHP_EOL;
+        echo "MJOP_PLAN_ONLY=YES NO_WRITES=YES\n";
+        exit(0);
+    }
+    if ($mode === '--verify') {
+        if (count($present) !== 3 || !$verified($db)) mjopBlock('MAINTENANCE_SCHEMA_NOT_VERIFIED');
+        echo "MJOP_SCHEMA=VERIFIED\nMJOP_AUTHENTICATED_ACCEPTANCE=STILL_REQUIRED\n";
+        exit(0);
+    }
+    if ($present !== []) {
+        if (!$verified($db)) mjopBlock('EXISTING_MAINTENANCE_SCHEMA_UNVERIFIED');
+        echo "MJOP_SCHEMA=ALREADY_INSTALLED_VERIFIED\n";
+        exit(0);
+    }
+
+    if (realpath('/srv/brebo/office-test/current') !== $release) mjopBlock('RELEASE_CHANGED_DURING_OPERATION');
+    $backupDir = '/var/backups/brebo-office-test';
+    if (!is_dir($backupDir) && !mkdir($backupDir, 0700, true)) mjopBlock('BACKUP_DIRECTORY_CREATE_FAILED');
+    if (is_link($backupDir) || fileowner($backupDir) !== 0
+        || (fileperms($backupDir) & 0077) !== 0) mjopBlock('BACKUP_DIRECTORY_UNSAFE');
+    $dump = is_executable('/usr/bin/mariadb-dump') ? '/usr/bin/mariadb-dump'
+        : (is_executable('/usr/bin/mysqldump') ? '/usr/bin/mysqldump' : '');
+    if ($dump === '') mjopBlock('MYSQL_DUMP_UNAVAILABLE');
+    $defaults = tempnam($backupDir, '.mjop-client-');
+    $partial = tempnam($backupDir, '.mjop-backup-');
+    if (!is_string($defaults) || !is_string($partial)) mjopBlock('BACKUP_TEMPORARY_FILE_FAILED');
+    try {
+        chmod($defaults,0600); chmod($partial,0600);
+        $quote = static fn(string $v): string => '"'.str_replace(['\\','"',"\n","\r"],['\\\\','\\"','',''],$v).'"';
+        $settings = "[client]\nuser=".$quote($env['OFFICE_TEST_DB_USER'])
+            ."\npassword=".$quote($env['OFFICE_TEST_DB_PASSWORD'])
+            ."\nhost=".$quote($env['OFFICE_TEST_DB_HOST'])."\n";
+        if (file_put_contents($defaults, $settings, LOCK_EX) !== strlen($settings)) mjopBlock('BACKUP_CREDENTIAL_FILE_FAILED');
+        $command = [$dump,'--defaults-extra-file='.$defaults,
+            '--single-transaction','--quick','--skip-lock-tables','--no-tablespaces',
+            '--skip-add-drop-database','brebo_office_test'];
+        $pipes = [];
+        $process = proc_open($command,
+            [0=>['pipe','r'],1=>['pipe','w'],2=>['file','/dev/null','w']], $pipes);
+        if (!is_resource($process)) mjopBlock('BACKUP_PROCESS_UNAVAILABLE');
+        fclose($pipes[0]);
+        $output = gzopen($partial,'wb9');
+        if ($output === false) mjopBlock('BACKUP_ARCHIVE_OPEN_FAILED');
+        $bytes = 0;
+        $complete = true;
+        while (!feof($pipes[1])) {
+            $chunk = fread($pipes[1], 65536);
+            if ($chunk === false) { $complete = false; break; }
+            if ($chunk === '') { usleep(1000); continue; }
+            $bytes += strlen($chunk);
+            if (gzwrite($output,$chunk) !== strlen($chunk)) { $complete = false; break; }
+        }
+        fclose($pipes[1]);
+        gzclose($output);
+        $status = proc_close($process);
+        clearstatcache(true,$partial);
+        if (!$complete || $status !== 0 || $bytes < 1024 || filesize($partial) < 128) {
+            mjopBlock('BACKUP_FAILED_NO_SCHEMA_WRITES');
+        }
+        $backup = $backupDir.'/office-test-pre-mjop-'.gmdate('Ymd-His').'-'.substr($expectedSha,0,12).'.sql.gz';
+        if (file_exists($backup) || !rename($partial,$backup)) mjopBlock('BACKUP_FINALIZE_FAILED');
+        chmod($backup,0600);
+        $gz = gzopen($backup,'rb');
+        if ($gz === false) mjopBlock('BACKUP_VERIFY_OPEN_FAILED');
+        $ok = true;
+        while (!gzeof($gz)) {
+            if (gzread($gz,65536) === false) { $ok = false; break; }
+        }
+        gzclose($gz);
+        if (!$ok) mjopBlock('BACKUP_VERIFY_FAILED');
+        echo 'MJOP_BACKUP=PRIVATE_ARCHIVE_GZIP_VERIFIED SHA256='.hash_file('sha256',$backup).PHP_EOL;
+        echo "MJOP_BACKUP_RESTORE=NOT_TESTED\n";
+    } finally {
+        @unlink($defaults);
+        @unlink($partial);
+    }
+
+    if (realpath('/srv/brebo/office-test/current') !== $release) mjopBlock('RELEASE_CHANGED_DURING_OPERATION');
+    $schemaClass::migrate($db);
+    if (!$verified($db)) mjopBlock('POST_INSTALL_MAINTENANCE_SCHEMA_UNVERIFIED');
+    echo "MJOP_SCHEMA=INSTALLED_VERIFIED\nMJOP_RUNTIME_FLAGS=UNCHANGED\nMJOP_AUTHENTICATED_ACCEPTANCE=STILL_REQUIRED\n";
+} catch (Throwable $e) {
+    fwrite(STDERR,'MJOP_VPS=BLOCKED '.get_class($e).PHP_EOL);
+    exit(1);
 }
-if (($env['OFFICE_TEST_DB_NAME'] ?? '') !== 'brebo_office_test'
-    || !in_array($env['OFFICE_TEST_DB_HOST'] ?? 'localhost', ['localhost','127.0.0.1'], true)
-    || !isset($env['OFFICE_TEST_DB_USER'],$env['OFFICE_TEST_DB_PASSWORD'])) throw new RuntimeException('DATABASE_SCOPE_REJECTED');
-$db = new PDO('mysql:host=' . ($env['OFFICE_TEST_DB_HOST'] ?? 'localhost') . ';dbname=brebo_office_test;charset=utf8mb4', $env['OFFICE_TEST_DB_USER'], $env['OFFICE_TEST_DB_PASSWORD'], [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
-if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_office_test') throw new RuntimeException('DATABASE_SCOPE_REJECTED');
-require_once $release . '/src/Maintenance/OfficeMaintenanceSchema.php';
-$tables = array_keys(\Brebo\Office\Maintenance\OfficeMaintenanceSchema::COLUMNS);
-$types = $db->query("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_buildings' AND COLUMN_NAME='id'")->fetchColumn();
-if (!preg_match('/^bigint(?:\([0-9]+\))? unsigned$/Di', (string)$types)) throw new RuntimeException('BUILDING_PARENT_TYPE_UNVERIFIED');
-echo 'MAINTENANCE_RELEASE=' . $match[1] . PHP_EOL;
-foreach (\Brebo\Office\Maintenance\OfficeMaintenanceSchema::statements() as $i => $sql) {
-    echo 'REVIEW_TABLE=' . $tables[$i] . ' SHA256=' . hash('sha256', $sql) . PHP_EOL;
-}
-if ($mode === '--plan') {
-    echo 'MAINTENANCE_SCHEMA_READY=' . (\Brebo\Office\Maintenance\OfficeMaintenanceSchema::ready($db) ? 'YES' : 'NO') . PHP_EOL;
-    echo "PLAN_ONLY=YES NO_DATA_CHANGED=YES\n"; exit;
-}
-\Brebo\Office\Maintenance\OfficeMaintenanceSchema::migrate($db);
-if (!\Brebo\Office\Maintenance\OfficeMaintenanceSchema::ready($db)) throw new RuntimeException('MAINTENANCE_SCHEMA_NOT_READY');
-echo "MAINTENANCE_SCHEMA_VERIFIED=YES\nMAINTENANCE_USER_ACCEPTANCE=STILL_REQUIRED\n";
