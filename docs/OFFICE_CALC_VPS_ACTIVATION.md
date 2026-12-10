@@ -62,7 +62,7 @@ De actuele overdracht en uitrolreferenties horen in docs/OFFICE_DEVELOPMENT_STAT
 
 De root-only database-installatie meldt CALC_SCHEMA=VERIFIED en dat FPM-flags niet zijn gewijzigd. Dat is het bedoelde onderscheid: een groen schema alleen activeert de gebruikersschermen niet.
 
-De bij PR #2351 toegevoegde CLI gebruikt een **root-owned beoordeelde kopie** van het script, en controleert opnieuw de volledig geïnstalleerde/geverifieerde Calc-migraties via de bestaande root-only migratiehelper met vastgepinde blob. Geen vrije SQL, geen AI-provideractivering. De configuratie wordt alleen op het geïsoleerde Office-test-PHP-FPM-poolbestand gewijzigd. Een expliciete disabled, dubbele of afwijkende flag leidt tot blokkering.
+De in issue #2338 toegevoegde CLI gebruikt een **root-owned beoordeelde kopie** van het script, en controleert opnieuw de volledig geïnstalleerde/geverifieerde Calc-migraties via de bestaande root-only migratiehelper met vastgepinde blob. Geen vrije SQL, geen AI-provideractivering. De configuratie wordt alleen op het geïsoleerde Office-test-PHP-FPM-poolbestand gewijzigd. Een expliciete disabled, dubbele of afwijkende flag leidt tot blokkering.
 
 **Uit te voeren na merge en bevestigde uitrol, in de rootconsole van de Office-test-VPS:**
 
