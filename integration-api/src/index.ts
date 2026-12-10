@@ -2,7 +2,8 @@ import { analyzeRequestSchema } from "./contracts";
 import { z } from "zod";
 import { AgentEngine, type AgentContext } from "./agent-engine";
 import { KnowledgeEngine } from "./agent-knowledge";
-import { createAgentProvider } from "./openai";
+import { createAgentProvider, translateOnSiteText } from "./openai";
+import { languageRequestSchema, previewLanguage } from "./onsite-language";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
 import { checkMoneybirdConnection, createAndSendSalesInvoice, getBusinessHealth, listPurchaseInvoices, listSalesInvoices, MoneybirdResponseError, SalesInvoiceDispatch } from "./moneybird";
 import { analyzeWithOpenAI, ProviderResponseError, ProviderTimeoutError } from "./openai";
@@ -33,6 +34,8 @@ export default {
         response = await accountingBusinessHealth(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/communications/analyze" && request.method === "POST") {
         response = await analyze(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/onsite/language/preview" && request.method === "POST") {
+        response = await onsiteLanguagePreview(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/agent/propose" && request.method === "POST") {
         response = await agentProposal(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/sales-invoices" && request.method === "POST") {
@@ -250,6 +253,48 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
     if (error instanceof ProviderTimeoutError) return errorResponse(504, "provider_timeout", "AI provider timed out.", requestId);
     if (error instanceof ProviderResponseError) return errorResponse(502, "provider_error", "AI provider failed.", requestId);
     throw error;
+  }
+}
+
+
+async function onsiteLanguagePreview(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags = env as Env & { ONSITE_LANGUAGE_PREVIEW_ENABLED?: string };
+  // Deliberately disabled by default; only the authenticated Office server may
+  // request a synthetic preview. No device or public-client access.
+  if (flags.ONSITE_LANGUAGE_PREVIEW_ENABLED !== "enabled" ||
+      !env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length < 24 ||
+      !env.OPENAI_API_KEY?.trim()) {
+    return errorResponse(503, "onsite_language_disabled", "Language preview is not enabled.", requestId);
+  }
+  if (new URL(request.url).search !== "") return errorResponse(400, "invalid_request", "Unexpected query.", requestId);
+  const body = await authenticatedJsonBody(request, env, path, requestId);
+  if (body instanceof Response) return body;
+  let raw: unknown;
+  try { raw = JSON.parse(body); } catch { return errorResponse(400, "invalid_request", "Invalid JSON.", requestId); }
+  const parsed = languageRequestSchema.safeParse(raw);
+  if (!parsed.success) return errorResponse(422, "invalid_request", "Only the synthetic language preview contract is accepted.", requestId);
+  const now = Math.floor(Date.now() / 1000), requestHash = await sha256Hex(requestId);
+  try {
+    if (!(await env.REPLAY_GUARD.getByName(requestHash.slice(0, 2)).useOnce(requestHash, now + numberSetting(env.REPLAY_TTL_SECONDS, 600), now))) {
+      return errorResponse(409, "replayed_request", "Request identifier was already used.", requestId);
+    }
+    const decision = await env.USAGE_GUARD.getByName("brebo-office").reserve(
+      now, numberSetting(env.RATE_WINDOW_SECONDS, 60), numberSetting(env.MAX_ANALYSES_PER_WINDOW, 30),
+      new Date(now * 1000).toISOString().slice(0, 7),
+      new TextEncoder().encode(body).byteLength + numberSetting(env.OPENAI_MAX_OUTPUT_TOKENS, 2000),
+      numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000)
+    );
+    if (decision === "rate_limited" || decision === "budget_exhausted") return errorResponse(429, decision, "AI usage limit reached.", requestId);
+    if (decision !== "accepted") return errorResponse(503, "usage_guard_unavailable", "AI usage could not be authorized.", requestId);
+  } catch {
+    return errorResponse(503, "usage_guard_unavailable", "AI usage could not be authorized.", requestId);
+  }
+  try {
+    const result = previewLanguage(parsed.data, await translateOnSiteText(parsed.data, env));
+    return Response.json({ ...result, request_id: requestId }, { headers: { "Cache-Control": "no-store, private" } });
+  } catch (error) {
+    if (error instanceof ProviderTimeoutError) return errorResponse(504, "provider_timeout", "AI provider timed out.", requestId);
+    return errorResponse(502, "provider_error", "AI provider could not prepare the language preview.", requestId);
   }
 }
 
