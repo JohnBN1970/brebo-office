@@ -217,7 +217,7 @@ jobs:
       - name: Verify connected building recipes and commercial totals
         run: |
           set -euo pipefail
-          for test in OfficeCalcRoleLaborPricingTest OfficeCalcWindowMaterialTakeoffTest OfficeCalcMaterialPricePreviewTest OfficeCalcElementCostPreviewTest OfficeCalcPurchaseQuantityPriceTest OfficeCalcRecipeCatalogPriceBridgeTest OfficeCalcRecipeMaterialWriterTest OfficeCalcRecipeMaterialSqliteIntegrationTest OfficeCalcRecipeWorkbenchWiringTest OfficeCalcWindowFullCostAcceptanceTest OfficeCalcBuildingRecipeIntegrationTest OfficeCalcBuildingRecipeDependenciesTest OfficeCalcHeadingDraftIntegrationTest OfficeCalcStructureRepositoryTest OfficeCalcDraftComparisonTest OfficeCalcCommercialRepositoryTest OfficeCalcCommercialCalculatorTest OfficeCalcCommercialMethodCalculatorTest OfficeCalcCommercialMethodRepositoryTest; do
+          for test in OfficeCalcRoleLaborPricingTest OfficeCalcWindowMaterialTakeoffTest OfficeCalcMaterialPricePreviewTest OfficeCalcElementCostPreviewTest OfficeCalcPurchaseQuantityPriceTest OfficeCalcRecipeCatalogPriceBridgeTest OfficeCalcRecipeMaterialWriterTest OfficeCalcRecipeMaterialSqliteIntegrationTest OfficeCalcRecipeWorkbenchWiringTest OfficeCalcWindowFullCostAcceptanceTest OfficeCalcBuildingRecipeIntegrationTest OfficeCalcBuildingRecipeDependenciesTest OfficeCalcHeadingDraftIntegrationTest OfficeCalcStructureRepositoryTest OfficeCalcDraftComparisonTest OfficeCalcCommercialRepositoryTest OfficeCalcCommercialCalculatorTest OfficeCalcCommercialMethodCalculatorTest OfficeCalcCommercialMethodRepositoryTest OfficeCalcCommercialMethodPanelTest; do
             php "office-independent/tests/$test.php"
           done
           php office-independent/tests/OfficeCalcLineRulesTest.php
