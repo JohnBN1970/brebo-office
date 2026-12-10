@@ -163,6 +163,41 @@ final class OfficeProjectDossier
             ->authorizedDownload($actor,$project,$id);
     }
 
+    /** Category links only change the existing authorized register filter. */
+    public static function categoryNavigation(int $project,string $tab,string $selected='',string $search=''): string
+    {
+        $allowed=self::forTab($tab);
+        if (!in_array($tab,['dossier','vgm'],true)) return '';
+        $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $keys=$tab==='dossier'?['vergadering','werkplan','informatie','communicatie','email','foto','spraak','document','notitie']:array_keys($allowed);
+        if ($selected!=='' && isset($allowed[$selected]) && !in_array($selected,$keys,true)) $keys[]=$selected;
+        $labels=[''=>'Alles'];
+        foreach ($keys as $key) $labels[$key]=$allowed[$key];
+        $icons=[''=>'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+            'vergadering'=>'M3 3h18v14H9l-6 4z M7 8h10 M7 12h8',
+            'werkplan'=>'M7 3h10v4H7z M5 5H3v16h18V5h-2 M7 12h10 M7 16h10',
+            'informatie'=>'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20 M12 11v6 M12 7h.01',
+            'communicatie'=>'M3 4h18v13H9l-6 4z M7 9h10 M7 13h7',
+            'email'=>'M3 5h18v14H3z M3 6l9 7 9-7',
+            'foto'=>'M3 5h18v14H3z M8 10h.01 M3 17l6-6 5 5 3-3 4 4',
+            'spraak'=>'M9 4a3 3 0 0 1 6 0v8a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3 M9 22h6',
+            'document'=>'M3 6V3h8l3 3h7v15H3z',
+            'notitie'=>'M4 3h16v13l-5 5H4z M15 21v-5h5 M7 8h10 M7 12h10',
+            'vgm-plan'=>'M12 2 3 6v6c0 5 5 9 9 10 4-1 9-5 9-10V6z M8 12l3 3 5-6',
+            'toolbox'=>'M3 7h18v14H3z M8 7V3h8v4 M3 12h18 M10 10h4v4h-4z',
+            'werkplekinspectie'=>'M7 3h10v4H7z M5 5H3v16h18V5h-2 M7 12l2 2 5-5 M7 18h10',
+            'incident'=>'M12 3 2 21h20z M12 9v5 M12 17h.01',
+            'extra-werk'=>'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20 M12 7v10 M7 12h10'];
+        $base='/office-test/projecten/detail?id='.$project.'&tab='.$tab;
+        $html='<nav class="project-category-grid" aria-label="Dossiercategorieën">';
+        foreach ($labels as $key=>$label) {
+            $url=$base.($key!==''?'&category='.rawurlencode($key):'').($search!==''?'&q='.rawurlencode($search):'');
+            $html.='<a class="project-category-card"'.($key===$selected?' aria-current="page"':'').' href="'.$e($url).'">'
+              .'<svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'.$icons[$key].'"/></svg><span>'.$e($label).'</span></a>';
+        }
+        return $html.'</nav>';
+    }
+
     public static function render(int $project,string $tab,string $csrf,bool $write,array $rows,string $category='',string $search=''): string
     {
         $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
@@ -192,17 +227,18 @@ final class OfficeProjectDossier
           .'<label>Categorie<select name="category">'.$options($category,true).'</select></label>'
           .'<label>Zoeken<input name="q" type="search" maxlength="120" value="'.$e($search).'" placeholder="Onderwerp of bestandsnaam"></label>'
           .'<button type="submit">Zoeken</button></form>';
-        if ($rows===[]) $html.='<p role="status">Geen toegankelijke registraties gevonden.</p>';
+        $entries='';
+        foreach(array_slice($rows,0,200) as $row) {
+            if (!isset($allowed[$row['category']])) continue;
+            $url=$base.'&dossier_document='.(int)$row['id'];
+            $entries.='<article class="project-dossier-entry"><div class="project-dossier-entry-meta"><small>'.$e($row['created_at']).'</small>'
+              .'<span class="project-workspace-status">'.$e($allowed[$row['category']]).'</span></div><div class="project-dossier-entry-content"><h3>'.$e($row['title']).'</h3>'
+              .'<div class="project-dossier-entry-actions"><a href="'.$e($url).'">'.$e($row['original_filename']).'</a>'
+              .($row['mime_type']==='text/plain'?' <a class="project-workspace-action" href="'.$e($url.'&read=1').'">Lezen</a>':'').'</div></div></article>';
+        }
+        if ($entries==='') $html.='<p class="project-workspace-empty" role="status">Geen toegankelijke registraties gevonden.</p>';
         else {
-            $html.='<div class="project-table-scroll"><table><thead><tr><th>Vastgelegd</th><th>Categorie</th><th>Onderwerp</th><th>Bestand</th></tr></thead><tbody>';
-            foreach(array_slice($rows,0,200) as $row) {
-                if (!isset($allowed[$row['category']])) continue;
-                $url=$base.'&dossier_document='.(int)$row['id'];
-                $html.='<tr><td>'.$e($row['created_at']).'</td><td>'.$e($allowed[$row['category']]).'</td><td>'.$e($row['title']).'</td><td>'
-                  .'<a href="'.$e($url).'">'.$e($row['original_filename']).'</a>'
-                  .($row['mime_type']==='text/plain'?' · <a href="'.$e($url.'&read=1').'">Lezen</a>':'').'</td></tr>';
-            }
-            $html.='</tbody></table></div>';
+            $html.='<div class="project-dossier-timeline" aria-label="Registraties op datum">'.$entries.'</div>';
             if(count($rows)>200) $html.='<p>De eerste 200 resultaten. Gebruik categorie en zoekterm om verder te zoeken.</p>';
         }
         return $html.'<p class="project-muted">Documenten met extra beveiligde contexten blijven in hun eigen module. De tijdlijn toont de registratiedatum, niet de datum van een gebeurtenis.</p></div>';

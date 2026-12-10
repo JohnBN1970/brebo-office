@@ -36,17 +36,17 @@ final class OfficeProjectKickstartFormView
         $hidden = '<input type="hidden" name="csrf_token" value="'.$e($csrfToken).'">'
             .'<input type="hidden" name="dossier_id" value="'.$id.'">'
             .'<input type="hidden" name="expected_revision" value="'.$revision.'">';
-        $form = '<section aria-label="Startdossier bewerken"><h3>Startdossier invullen</h3>';
+        $form = '<section class="project-kickstart-edit" aria-label="Startdossier bewerken"><h3>Startdossier invullen</h3>';
         if ($canEdit) {
             $form .= '<form class="office-dossier-form" method="post" action="'.$e($trustedActionUrl).'">'.$hidden
-                .'<input type="hidden" name="kickstart_action" value="save_checklist"><fieldset><legend>Controlepunten</legend>';
+                .'<input type="hidden" name="kickstart_action" value="save_checklist"><fieldset class="project-kickstart-edit-checklist"><legend>Controlepunten</legend>';
             foreach (self::ITEMS as $key => $label) {
                 $checked = ($items[$key] ?? false) === true ? ' checked' : '';
                 $form .= '<label><input type="checkbox" name="items['.$e($key).']" value="1"'.$checked.'> '.$e($label).'</label>';
             }
             $form .= '</fieldset><label>Kritieke open punten <input type="number" name="critical_open_points" min="0" step="1" value="'.max(0,(int)($dossier['critical_open_points'] ?? 0)).'" required></label>'
                 .'<button type="submit">Dossier opslaan</button></form>';
-            $form .= '<h3>Kickstartvraag of besluit toevoegen</h3><form class="office-dossier-form" method="post" action="'.$e($trustedActionUrl).'">'.$hidden
+            $form .= '<details class="project-dossier-tools"><summary>+ Kickstartvraag of besluit toevoegen</summary><form class="office-dossier-form" method="post" action="'.$e($trustedActionUrl).'">'.$hidden
                 .'<input type="hidden" name="kickstart_action" value="add_question">'
                 .'<label>Vraag <textarea name="question" required maxlength="2000"></textarea></label>'
                 .'<label>Antwoord <textarea name="answer" maxlength="10000"></textarea></label>'
@@ -54,7 +54,7 @@ final class OfficeProjectKickstartFormView
                 .'<label>Verantwoordelijke (Office-gebruikers-ID) <input type="number" name="owner_user_id" min="1"></label>'
                 .'<label>Deadline <input type="date" name="due_date"></label>'
                 .'<label><input type="checkbox" name="critical" value="1"> Kritiek punt</label>'
-                .'<button type="submit">Vastleggen</button></form>';
+                .'<button type="submit">Vastleggen</button></form></details>';
         }
         if ($canSubmit && in_array($status, ['draft','changes_requested'], true)) {
             $form .= '<form class="office-dossier-form" method="post" action="'.$e($trustedActionUrl).'">'.$hidden
