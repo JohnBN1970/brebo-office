@@ -229,7 +229,7 @@ if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Relaties</sum
   || !str_contains($relationNav,'/office-test/crm/relaties?role=customer')
   || !str_contains($relationNav,'/office-test/crm/relaties?role=supplier')) throw new RuntimeException('Relations must have dedicated group');
 $projectNav=OfficeNavigation::mainV2('/office-test/projecten');
-if (!str_contains($projectNav,'Inzet en planning')
+if (!str_contains($projectNav,'Arbeid &amp; Inzet')
   || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Projecten</summary>~sU',$projectNav)) throw new RuntimeException('Inzet must belong to Projecten');
 $resourceNav=OfficeNavigation::mainV2('/office-test/personeel/medewerkers');
 if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Resources</summary>~sU',$resourceNav)) throw new RuntimeException('Personnel must belong to Resources');
