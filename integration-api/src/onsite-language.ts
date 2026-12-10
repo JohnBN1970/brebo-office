@@ -18,14 +18,18 @@ const safeText = z.string().min(1).max(4000).refine(
 );
 
 // Synthetic-only until the employee/device authorization and privacy gate is implemented.
-export const languageRequestSchema = z.object({
-  contract: z.literal("onsite-language-v1"),
-  test_mode: z.literal(true),
-  contains_real_data: z.literal(false),
-  text: safeText,
-  source_language: language.nullable(),
-  target_language: language,
+export const languageContentSchema = z.object({
+  text: safeText, source_language: language.nullable(), target_language: language,
 }).strict();
+export const languageRequestSchema = languageContentSchema.extend({
+  contract: z.literal("onsite-language-v1"), test_mode: z.literal(true), contains_real_data: z.literal(false),
+}).strict();
+
+// Only the separately authorized Office server can use the employee route.
+export const employeeLanguageSchema = z.discriminatedUnion("kind", [
+  languageContentSchema.extend({contract:z.literal("onsite-employee-language-v1"),kind:z.literal("text"),processing_consent:z.literal(true)}).strict(),
+  z.object({contract:z.literal("onsite-employee-language-v1"),kind:z.literal("speech"),processing_consent:z.literal(true),target_language:language,audio_base64:z.string().min(60).max(1_280_060)}).strict(),
+]);
 
 export const languageResultSchema = z.object({
   status: z.enum(["translated", "uncertain", "unsupported"]),
@@ -34,7 +38,7 @@ export const languageResultSchema = z.object({
   warning: z.string().max(500).nullable(),
 }).strict();
 
-export type LanguageRequest = z.infer<typeof languageRequestSchema>;
+export type LanguageRequest = z.infer<typeof languageContentSchema>;
 export type LanguageResult = z.infer<typeof languageResultSchema>;
 
 // Guard numerical tokens conservatively. This is a review signal, not a guarantee

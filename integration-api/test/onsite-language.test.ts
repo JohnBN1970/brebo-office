@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalLanguage, languageRequestSchema, languageResultSchema, previewLanguage } from "../src/onsite-language";
+import { canonicalLanguage, languageRequestSchema, employeeLanguageSchema, languageResultSchema, previewLanguage } from "../src/onsite-language";
 
 const request = (overrides = {}) => languageRequestSchema.parse({
   contract: "onsite-language-v1", test_mode: true, contains_real_data: false,
@@ -45,5 +45,16 @@ describe("OnSite language preview", () => {
     expect(() => result({ status: "approved" })).toThrow();
     expect(() => result({ detected_language: "und" })).toThrow();
     expect(() => result({ action: "send" })).toThrow();
+  });
+});
+
+
+describe("Employee language contract",()=>{
+  it("requires explicit processing consent and rejects synthetic bypasses or identity fields",()=>{
+    const input={contract:"onsite-employee-language-v1",kind:"text",processing_consent:true,
+      text:"Fixture 1200 mm",source_language:null,target_language:"ar"};
+    expect(employeeLanguageSchema.safeParse(input).success).toBe(true);
+    for(const invalid of [{processing_consent:false},{contains_real_data:false},{employee_id:"123"},{project_id:"10"}])
+      expect(employeeLanguageSchema.safeParse({...input,...invalid}).success).toBe(false);
   });
 });
