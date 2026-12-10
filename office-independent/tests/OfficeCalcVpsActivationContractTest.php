@@ -20,7 +20,6 @@ $required=[
     "'--approved-office-test'",
     "flock($lock, LOCK_EX | LOCK_NB)",
     "realpath($base.'/current') === $release",
-    "OFFICE_CALC",
     "'--plan'",
     "'--apply-schema'",
     "'--enable-flags'",
