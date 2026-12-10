@@ -325,15 +325,15 @@ final class OfficeCalcApprovedReferenceReader
                     || !is_array($item['override_percentages']??null)) {
                     throw new DomainException('Een vastgelegd los margeonderdeel klopt niet.');
                 }
-                $row=['version_id'=>(int)$row['native_version_id'],'calculation_line_id'=>(int)$id];
+                $lineOverride=['version_id'=>(int)$row['native_version_id'],'calculation_line_id'=>(int)$id];
                 foreach (['ak','risk','profit','margin'] as $rate) {
                     if (!array_key_exists($rate,$item['override_percentages'])) {
                         throw new DomainException('Een vastgelegd percentage van een losse regel ontbreekt.');
                     }
                     $value=$item['override_percentages'][$rate];
-                    $row[$rate.'_pct']=$value===null?null:self::decimal($value);
+                    $lineOverride[$rate.'_pct']=$value===null?null:self::decimal($value);
                 }
-                $state['commercial_line_overrides'][]=$row;
+                $state['commercial_line_overrides'][]=$lineOverride;
             }
         }
     }
