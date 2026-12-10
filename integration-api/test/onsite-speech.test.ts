@@ -13,7 +13,8 @@ function wave(length=6400, rate=16000) {
   return btoa(raw);
 }
 const request=()=>speechRequestSchema.parse({contract:"onsite-speech-v1",test_mode:true,contains_real_data:false,target_language:"pl",audio_base64:wave()});
-const env={OPENAI_API_KEY:"fixture",OPENAI_TIMEOUT_MS:"1000",OPENAI_MODEL:"fixture",OPENAI_MAX_OUTPUT_TOKENS:"2000"} as Env;
+// Worker fixtures deliberately provide only the provider bindings used by this unit.
+const env={OPENAI_API_KEY:"fixture",OPENAI_TIMEOUT_MS:"1000",OPENAI_MODEL:"fixture",OPENAI_MAX_OUTPUT_TOKENS:"2000"} as unknown as Env;
 
 afterEach(()=>vi.unstubAllGlobals());
 describe("OnSite bounded speech preview",()=>{
