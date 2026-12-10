@@ -16,6 +16,17 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private LinearLayout root;
+    private VoiceCaptureDialog voiceCapture;
+    private void openVoiceCapture() {
+        if (!linked()) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 71);
+            return;
+        }
+        if (voiceCapture != null) voiceCapture.close();
+        voiceCapture = new VoiceCaptureDialog(this);
+        voiceCapture.show();
+    }
     private TextView status;
     private boolean busy;
     private String pendingToken;
@@ -61,7 +72,7 @@ public final class MainActivity extends Activity {
         SyncWorker.schedule(this);
         handler.post(tick); render();
     }
-    protected void onPause() { super.onPause();handler.removeCallbacks(tick); }
+    protected void onPause() { if(voiceCapture!=null){voiceCapture.close();voiceCapture=null;}super.onPause();handler.removeCallbacks(tick); }
     protected void onDestroy() { super.onDestroy();io.shutdown(); }
     private int dp(int v) { return Math.round(v*getResources().getDisplayMetrics().density); }
     private TextView text(String value,int size,int color) {
@@ -123,6 +134,7 @@ public final class MainActivity extends Activity {
                     Zones.prefs(this).edit().putBoolean("consent",false).commit();Zones.stop(this);render();
                 });
             button("Projecten en meldingen synchroniseren",()->{SyncWorker.schedule(this);message("Synchronisatie aangevraagd.");});
+            button("Inspreken (lokale test)", this::openVoiceCapture);
             text("MIJN PROJECTZONES",12,Color.rgb(38,102,82));
             try {
                 java.util.List<Contract.Zone> zones=Contract.zones(bootstrap);
@@ -217,6 +229,7 @@ public final class MainActivity extends Activity {
                 .setMessage("Open de app-instellingen, kies Machtigingen → Locatie → Altijd toestaan.")
                 .setPositiveButton("Doorgaan",(d,w)->background()).setNegativeButton("Later",null).show();
         if(request==32)SyncWorker.schedule(this);
+        if(request==71 && results.length>0 && results[0]!=PackageManager.PERMISSION_GRANTED) message("Microfoontoegang geweigerd.");
         render();
     }
     private void updateStatus() {
