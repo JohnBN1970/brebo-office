@@ -165,6 +165,73 @@ struct OnSiteAPIClient {
         )
     }
 
+    func personalWorkPackages(deviceToken: String) async throws -> [OnSiteWorkPackage] {
+        let request = try workPackageRequest(deviceToken: deviceToken)
+        let data = try await packageData(request, limit: 900_000)
+        let result = try JSONDecoder().decode(OnSitePackageListResponse.self, from: data)
+        guard result.ok, result.contract == "onsite-work-packages-v1" else { throw OnSiteAPIError.invalidResponse }
+        return result.packages
+    }
+
+    func acknowledgeWorkPackage(_ package: OnSiteWorkPackage, deviceToken: String) async throws {
+        var request = try workPackageRequest(deviceToken: deviceToken)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "action": "acknowledge", "project_id": package.projectId,
+            "wbs_node_id": package.wbsNodeId, "release_revision": package.releaseRevision
+        ])
+        let data = try await packageData(request, limit: 4096)
+        struct Ack: Decodable { let ok: Bool; let acknowledged: Bool }
+        let result = try JSONDecoder().decode(Ack.self, from: data)
+        guard result.ok, result.acknowledged else { throw OnSiteAPIError.invalidResponse }
+    }
+
+    func downloadWorkPackageDocument(_ package: OnSiteWorkPackage, document: OnSitePackageDocument,
+                                     deviceToken: String) async throws -> Data {
+        var request = try workPackageRequest(deviceToken: deviceToken)
+        guard let url = request.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw OnSiteAPIError.invalidResponse
+        }
+        components.queryItems = [
+            URLQueryItem(name: "project_id", value: package.projectId),
+            URLQueryItem(name: "wbs_node_id", value: package.wbsNodeId),
+            URLQueryItem(name: "release_revision", value: String(package.releaseRevision)),
+            URLQueryItem(name: "document_id", value: document.id)
+        ]
+        request.url = components.url
+        return try await packageData(request, limit: 25 * 1024 * 1024, document: true)
+    }
+
+    private func workPackageRequest(deviceToken: String) throws -> URLRequest {
+        // Do not send new employee data to an old or production host.
+        guard baseURL.scheme == "https", baseURL.host == "office-test.brebobv.nl",
+              baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "office-test" else {
+            throw OnSiteAPIError.server("Werkpakketten zijn alleen beschikbaar op Office-test.")
+        }
+        var request = URLRequest(url: endpointURL("/api/onsite/v1/work-packages"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue("Bearer \(deviceToken)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private func packageData(_ request: URLRequest, limit: Int, document: Bool = false) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request, delegate: OnSitePackageNoRedirect())
+        guard let http = response as? HTTPURLResponse else { throw OnSiteAPIError.invalidResponse }
+        if http.statusCode == 401 { throw OnSiteAPIError.unauthorized }
+        guard http.statusCode == 200,
+              http.expectedContentLength < 0 || http.expectedContentLength <= Int64(limit),
+              http.mimeType == (document ? "application/octet-stream" : "application/json") else {
+            throw OnSiteAPIError.invalidResponse
+        }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw OnSiteAPIError.invalidResponse }
+            data.append(byte)
+        }
+        return data
+    }
+
     private func endpointURL(_ path: String) -> URL {
         // Preserve a configured /office-test prefix while keeping API paths stable.
         let prefix = baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -248,5 +315,15 @@ enum OnSiteConfiguration {
             return url
         }
         return URL(string: "https://sboffice.brebobv.nl")!
+    }
+}
+
+
+private final class OnSitePackageNoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
