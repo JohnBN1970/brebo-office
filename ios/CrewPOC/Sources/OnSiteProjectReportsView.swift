@@ -195,12 +195,13 @@ final class OnSiteReportDelivery: ObservableObject {
             pending = item != nil; blocked = item?.blockedStatus != nil
         } catch { pending = true; blocked = true; status = "Opgeslagen melding niet leesbaar. Controleer de koppeling." }
     }
-    func enqueue(_ payload: Data) async {
-        guard !busy, let token = OnSiteSecureStore.deviceToken(), OnSiteConfiguration.isOfficeTest else { return }
+    func enqueue(_ payload: Data) async -> Bool {
+        guard !busy, let token = OnSiteSecureStore.deviceToken(), OnSiteConfiguration.isOfficeTest else { return false }
         do { try OnSiteReportOutbox.enqueue(payload, token: token) }
-        catch { status = error.localizedDescription; refresh(); return }
+        catch { status = error.localizedDescription; refresh(); return false }
         refresh()
         await flush(manual: true)
+        return true
     }
     func flush(manual: Bool = false) async {
         guard OnSiteConfiguration.isOfficeTest, !busy, let token = OnSiteSecureStore.deviceToken() else { return }
@@ -233,6 +234,7 @@ final class OnSiteReportDelivery: ObservableObject {
     }
 }
 
+@MainActor
 struct OnSiteReportView: View {
     let projects: [OnSiteBootstrapProject]
     var package: OnSiteWorkPackage? = nil
@@ -345,9 +347,7 @@ struct OnSiteReportView: View {
             let payload = try OnSiteReportPayload.make(project: package?.projectId ?? project, package: package,
                 kind: kind, original: text, language: language, material: material, photos: photos)
             error = nil
-            let previous = delivery.lastReceipt?.eventId
-            await delivery.enqueue(payload)
-            if delivery.pending || delivery.lastReceipt?.eventId != previous {
+            if await delivery.enqueue(payload) {
                 text = ""; photos = []; material = OnSiteReportMaterial(); language = ""
             }
             await loadReceipts()
@@ -371,7 +371,7 @@ struct OnSiteReportView: View {
             UIColor.white.setFill(); context.fill(CGRect(origin: .zero, size: size))
             image.draw(in: CGRect(origin: .zero, size: size))
         }
-        for quality: CGFloat in [0.85, 0.65, 0.45, 0.25] {
+        for quality in [CGFloat(0.85), 0.65, 0.45, 0.25] {
             if let data = rendered.jpegData(compressionQuality: quality), data.count <= 1_500_000 { return data }
         }
         throw OnSiteAPIError.server("Foto te groot.")
