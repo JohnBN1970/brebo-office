@@ -22,7 +22,7 @@ if(substr_count($nav,'class="office-nav-icon"')!==5){throw new RuntimeException(
 if(str_contains($nav,'office-nav-unavailable')||str_contains($nav,'Nog niet aangesloten'))throw new RuntimeException('Empty groups clutter the navigation');
 preg_match_all('~<details class="office-nav-group".*?</details>~s',$nav,$availableGroups);
 foreach($availableGroups[0]as$group)if(!str_contains($group,'<a'))throw new RuntimeException('Navigation group has no available destination');
-if(substr_count($nav,'<details class="office-nav-group" open')!==1){fwrite(STDERR,"Expected one open group".PHP_EOL);exit(1);}
+if(substr_count($nav,'<details class="office-nav-group" open')!==1 || !str_contains($nav, 'class="office-menu-disclosure" open')){fwrite(STDERR,"Expected one open group".PHP_EOL);exit(1);}
 if(!str_contains($nav,'/office-test/projecten?view=inzet')){fwrite(STDERR,"Missing Inzet link".PHP_EOL);exit(1);}
 if(!str_contains($nav,'href="/office-test/gebouwen"')){fwrite(STDERR,"Buildings overview link missing".PHP_EOL);exit(1);}
 if(!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Gebouwen</summary>~sU',OfficeNavigation::mainV2('/office-test/gebouwen'))){fwrite(STDERR,"Buildings navigation not selected".PHP_EOL);exit(1);}
