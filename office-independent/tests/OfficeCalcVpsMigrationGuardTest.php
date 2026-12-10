@@ -25,7 +25,6 @@ $assert($backupAt!==false && $ddlAt!==false && $backupAt<$ddlAt,'backup before f
 $planFile=dirname(__DIR__).'/deployment/vps/OfficeCalcWorkbenchSchemaPlan.php';
 $plan=file_get_contents($planFile);
 $assert(is_string($plan),'schema plan present');
-$assert(preg_match('/\\$planGitBlob = \\'([a-f0-9]{40})\\';/',$source,$m)===1,'pin exact reviewed plan Git blob');
 $hash=sha1('blob '.strlen($plan)."\0".$plan);
-$assert(hash_equals($m[1],$hash),'plan blob matches reviewed source');
+$assert(str_contains($source, '$planGitBlob = '."'".$hash."'"),'pin exact reviewed schema-plan blob');
 echo "CALC_VPS_ROOT_BACKUP_SCHEMA_GUARD_CONTRACT=PASS\n";
