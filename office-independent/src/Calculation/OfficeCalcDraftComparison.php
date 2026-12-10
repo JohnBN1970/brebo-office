@@ -152,7 +152,11 @@ final class OfficeCalcDraftComparison
             $totals[$type]=['label'=>$label,'before'=>$a,'after'=>$b,'difference'=>bcsub($b,$a,8)];
         }
         $commercial = [];
-        foreach (['direct_cost'=>'Vastgelegde directe kosten','general_cost_pct'=>'Algemene kosten (%)','risk_pct'=>'Risico (%)','profit_pct'=>'Winst (%)','commercial_adjustment'=>'Commerciële correctie','sales_price'=>'Vastgelegde verkoopprijs excl. btw'] as $field=>$label) {
+        if (array_key_exists('commercial_method',$before['version']??[]) || array_key_exists('commercial_method',$after['version']??[])) {
+            $commercial[]=['label'=>'Commerciële methode','before'=>$before['version']['commercial_method']??'Niet vastgelegd',
+                'after'=>$after['version']['commercial_method']??'Niet vastgelegd','difference'=>null];
+        }
+        foreach (['direct_cost'=>'Vastgelegde directe kosten','general_cost_pct'=>'Algemene kosten (%)','risk_pct'=>'Risico (%)','profit_pct'=>'Winst (%)','single_margin_pct'=>'Enkele marge (%)','commercial_adjustment'=>'Commerciële correctie','sales_price'=>'Vastgelegde verkoopprijs excl. btw'] as $field=>$label) {
             $a=self::decimal($before['version'][$field]??null); $b=self::decimal($after['version'][$field]??null);
             $commercial[]=['label'=>$label,'before'=>$a,'after'=>$b,'difference'=>$a!==null&&$b!==null?bcsub($b,$a,8):null];
         }
@@ -326,11 +330,27 @@ final class OfficeCalcDraftComparison
         foreach ($after['commercial_overrides']??[] as $row) $new[(string)$row['recipe_instance_id']]=$row;
         $rows=[];
         foreach (array_unique([...array_keys($old),...array_keys($new)]) as $id) {
-            foreach (['ak_pct'=>'Algemene kosten (%)','risk_pct'=>'Risico (%)','profit_pct'=>'Winst (%)'] as $field=>$label) {
+            foreach (['ak_pct'=>'Algemene kosten (%)','risk_pct'=>'Risico (%)','profit_pct'=>'Winst (%)','margin_pct'=>'Enkele marge (%)'] as $field=>$label) {
                 $a=$knownA?self::decimal($old[$id][$field]??null):null; $b=$knownB?self::decimal($new[$id][$field]??null):null;
                 $rows[]=['recipe'=>$id,'label'=>$label,'before'=>$knownA?($a??'Centraal percentage'):'Niet vastgelegd','after'=>$knownB?($b??'Centraal percentage'):'Niet vastgelegd'];
             }
         }
-        return ['complete'=>$knownA&&$knownB,'rows'=>$rows];
+        $knownLineA=array_key_exists('commercial_line_overrides',$before);
+        $knownLineB=array_key_exists('commercial_line_overrides',$after);
+        if ($knownLineA || $knownLineB) {
+            $oldLines=[];$newLines=[];
+            foreach ($before['commercial_line_overrides']??[] as $line) $oldLines[(string)$line['calculation_line_id']]=$line;
+            foreach ($after['commercial_line_overrides']??[] as $line) $newLines[(string)$line['calculation_line_id']]=$line;
+            foreach (array_unique([...array_keys($oldLines),...array_keys($newLines)]) as $id) {
+                foreach (['ak_pct'=>'Algemene kosten (%)','risk_pct'=>'Risico (%)','profit_pct'=>'Winst (%)','margin_pct'=>'Enkele marge (%)'] as $field=>$label) {
+                    $a=$knownLineA?self::decimal($oldLines[$id][$field]??null):null;
+                    $b=$knownLineB?self::decimal($newLines[$id][$field]??null):null;
+                    $rows[]=['recipe'=>'Losse regel '.$id,'label'=>$label,
+                        'before'=>$knownLineA?($a??'Centraal percentage'):'Niet vastgelegd',
+                        'after'=>$knownLineB?($b??'Centraal percentage'):'Niet vastgelegd'];
+                }
+            }
+        }
+        return ['complete'=>$knownA&&$knownB&&($knownLineA===$knownLineB),'rows'=>$rows];
     }
 }

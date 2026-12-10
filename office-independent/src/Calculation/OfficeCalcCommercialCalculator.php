@@ -27,20 +27,44 @@ final class OfficeCalcCommercialCalculator
         return intdiv($cents * $basisPoints + 5000, 10000);
     }
 
-    public function calculate(array $defaults, array $recipes, int $adjustmentCents = 0): array
+    public function calculate(array $defaults, array $recipes, int $adjustmentCents = 0, string $method = 'tail_costs', int $marginBasisPoints = 0): array
     {
         foreach (['ak', 'risk', 'profit'] as $key) {
             if (!isset($defaults[$key]) || !is_int($defaults[$key]) || $defaults[$key] < 0 || $defaults[$key] > 10000) {
                 throw new \InvalidArgumentException('Invalid default percentage: ' . $key);
             }
         }
+        if (!in_array($method, ['tail_costs', 'single_margin'], true)
+            || $marginBasisPoints < 0 || $marginBasisPoints > 10000) {
+            throw new \InvalidArgumentException('Ongeldige commerciële prijsopbouw.');
+        }
         $rows = [];
         $totals = ['direct_cents' => 0, 'ak_cents' => 0, 'risk_cents' => 0, 'profit_cents' => 0, 'sale_cents' => 0];
+        if ($method === 'single_margin') $totals['margin_cents'] = 0;
         foreach ($recipes as $recipe) {
             $id = (string) ($recipe['id'] ?? '');
             $direct = $recipe['direct_cents'] ?? null;
             if ($id === '' || isset($rows[$id]) || !is_int($direct) || $direct < 0) {
                 throw new \InvalidArgumentException('Invalid or duplicate recipe.');
+            }
+            if ($method === 'single_margin') {
+                // In the existing BREBO model a single margin is a single
+                // cost-based commercial markup, not gross margin / revenue.
+                // Never stack it with AK, risk or profit from the tail model.
+                $override = $recipe['overrides']['margin'] ?? null;
+                if ($override !== null && (!is_int($override) || $override < 0 || $override > 10000)) {
+                    throw new \InvalidArgumentException('Ongeldige marge-afwijking.');
+                }
+                $rate = $override ?? $marginBasisPoints;
+                $margin = self::percent($direct, $rate);
+                $row = ['direct_cents'=>$direct, 'ak_cents'=>0, 'risk_cents'=>0,
+                    'profit_cents'=>0, 'margin_cents'=>$margin,
+                    'sale_cents'=>self::add($direct,$margin),
+                    'rates_basis_points'=>['margin'=>$rate],
+                    'overrides'=>['margin'=>$override]];
+                $rows[$id] = $row;
+                foreach ($totals as $key => $_) $totals[$key] = self::add($totals[$key], $row[$key]);
+                continue;
             }
             $rates = [];
             foreach (['ak', 'risk', 'profit'] as $key) {

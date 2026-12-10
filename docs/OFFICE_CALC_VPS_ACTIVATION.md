@@ -27,7 +27,7 @@ Voer pas na de geslaagde merge, source gate en VPS-uitrol uit op de bevoegde VPS
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat "/srv/brebo/office-test/current/.office-source-sha")" = "$CALC_SHA"
     CALC_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-migrate.php"
-    EXPECTED_BLOB="a3a1c430217548273b556871dacbde67bed87c21"
+    EXPECTED_BLOB="de0bd012695f69fcd89865eeea8a83e70d8f67d4"
     test "$(git hash-object "$CALC_SOURCE")" = "$EXPECTED_BLOB"
     sudo install -o root -g root -m 0700 "$CALC_SOURCE" /usr/local/sbin/office-test-calc-migrate.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-migrate.php)" = "$EXPECTED_BLOB"
@@ -47,11 +47,11 @@ Een onvoldoende backup, ontbrekende SQL-bevoegdheid, partial schema of gewijzigd
 
     sudo php /usr/local/sbin/office-test-calc-migrate.php --verify "$CALC_SHA"
 
-Verwacht CALC_SCHEMA=VERIFIED, drie migraties met status READY en een geldige migratieregistratie. De CLI meldt tevens de vier alleen-lezen CALC_FLAG-statussen. Bewaar alleen niet-geheime statusregels. Root voert geen losse PHP-scripts uit de door de deploygebruiker beschrijfbare releasemap uit.
+Verwacht CALC_SCHEMA=VERIFIED, drie migraties met status READY en een geldige migratieregistratie. De CLI meldt tevens de vijf alleen-lezen CALC_FLAG-statussen. Bewaar alleen niet-geheime statusregels. Root voert geen losse PHP-scripts uit de door de deploygebruiker beschrijfbare releasemap uit.
 
 ## Nog afzonderlijk te activeren
 
-Deze schema-CLI wijzigt geen PHP-FPM-flags, gebruikersrechten of externe AI-provider. De flags OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED, OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED, OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED en OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED stonden bij preflight op unset. Activeer ze alleen ná schemaverificatie via de bestaande bevoegde FPM-beheerroute, na backup en syntaxcontrole. Een expliciete disabled is geen toestemming om die te overschrijven.
+Deze schema-CLI wijzigt geen PHP-FPM-flags, gebruikersrechten of externe AI-provider. De flags OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED, OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED, OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED, OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED en OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED stonden bij preflight op unset. Activeer ze alleen ná schemaverificatie via de bestaande bevoegde FPM-beheerroute, na backup en syntaxcontrole. Een expliciete disabled is geen toestemming om die te overschrijven.
 
 Daarna volgt ingelogde fictieve ketenacceptatie: Deal → Calc-recept, materialen en normuren → offerte/hash → acceptatie → project → vergrendelde werkbegroting, met revisie-, rechten-, AI- en documentcontroles. Geen echte mails, betalingen of facturen. Tot die volledige praktijkproef is geslaagd blijft de module in controle; niet gereed.
 
@@ -71,7 +71,7 @@ De in issue #2338 toegevoegde CLI gebruikt een **root-owned beoordeelde kopie** 
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$CALC_SHA"
     FLAG_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-activate-flags.php"
-    FLAG_BLOB="4a3d85e438522762ebf51caba6a190bc52484826"
+    FLAG_BLOB="03d3e5b79093cf3ccdcc44e94cf3202ee77bdfd6"
     test "$(git hash-object "$FLAG_SOURCE")" = "$FLAG_BLOB"
     sudo install -o root -g root -m 0700 "$FLAG_SOURCE" /usr/local/sbin/office-test-calc-activate-flags.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-activate-flags.php)" = "$FLAG_BLOB"
@@ -89,3 +89,21 @@ De CLI bewaart de oude FPM-poolconfiguratie in een root-private back-up, voegt u
 **Let op:** CALC_FPM_FLAGS=ENABLED_IN_CONFIG betekent dat de vier schemaflags in het bedoelde FPM-configbestand staan, niet dat de webwerknemers en alle gebruikersprocessen feitelijk zijn geaccepteerd. De AI-schemaflag is alleen opslaggereedheid; OFFICE_TEST_AI_PROPOSALS_ENABLED, OFFICE_TEST_AI_CALCULATION_ENABLED en providertransports worden niet geactiveerd.
 
 Daarna met fictieve gegevens de ingelogde keten controleren: Deal → berekening, recepten, materialen, commerciële percentages, paragrafen → offerteversie/hash → acceptatie → project → vergrendelde werkbegroting. Controleer daarnaast afwijzingen, revisieconflicten, AI-voorstelopslag en -review, en behoud van bron-/hoeveelheden. Pas na geslaagde live gebruikersacceptatie de functionele status op gereed zetten.
+
+
+## Aanvulling: keuze Marge of Staartkosten per calculatie/onderdeel (10 december 2026)
+
+De centrale calculatiekern bewaart twee **wederzijds uitsluitende** prijsmodellen in dezelfde canonieke `calculation_versions`:
+
+- `tail_costs`: algemene kosten, risico en winst als afzonderlijke staartcomponenten. Centrale percentages met een gecontroleerde override per bouwdeelrecept of losse regel.
+- `single_margin`: één commerciële opslag op de **directe kostprijs**; geen tweede laag AK, risico of winst. Centrale opslag met een gecontroleerde override per bouwdeelrecept of losse regel. Dit is een opslagpercentage op kosten, niet de brutomarge als deel van de verkoopprijs.
+
+De commerciële eindcorrectie blijft een aparte éénmalige aanpassing. Per wijziging blijven rechten, revisietoken, actor en audit verplicht. Een uitgegeven offerte blijft aan de exacte source hash en uitgifteversie gebonden.
+
+**Nieuwe geregistreerde additieve migratie:** `calc-commercial-method-20261210-v1` met exact `SHA256 2a00ac433417bd2edac76f6a5ba4e20c0edf47e26aaa9a6e9c104d2cac634e8f`. Nieuwe velden `commercial_method` (standaard `tail_costs`), `single_margin_pct`, `margin_pct` per recept en de nieuwe `office_calc_line_commercial_overrides`-tabel. Bestaande bedragen, aantallen en uitgiftes worden niet geconverteerd. Tot goedgekeurde VPS-activering is de nieuwe methode achter `OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED` afgeschermd; de oudere staartmethode blijft werken.
+
+**VPS-volgorde na geslaagde merge en centrale uitrol:** open uitsluitend de rootconsole van de geïsoleerde Office-test-VPS. Gebruik eerst het actieve `CALC_SHA` en controleer de bronblob van `calc-migrate.php` (`de0bd012695f69fcd89865eeea8a83e70d8f67d4`) voordat deze opnieuw als root-owned `/usr/local/sbin/office-test-calc-migrate.php` wordt geïnstalleerd. Controleer `--plan "$CALC_SHA"`: de oude migraties moeten `READY` zijn, de nieuwe mag `PENDING` zijn. Alleen na expliciete controle van de planuitvoer: `--apply "$CALC_SHA" CONFIRM-OFFICE-TEST-CALC`, gevolgd door `--verify "$CALC_SHA"`. De volledige privéback-up en geregistreerde checksumcontroles blijven verplicht.
+
+Vervolgens moet het vijfde schemaflag worden geactiveerd met de vernieuwde, beoordeelde root-owned `calc-activate-flags.php` (bronblob `03d3e5b79093cf3ccdcc44e94cf3202ee77bdfd6`). Deze weigert ontbrekende schema's of expliciet disabled, maakt een private pool-back-up, valideert PHP-FPM-syntaxis en probeert herstel bij reloadfouten. Volg de bestaande `--plan`, `--apply`, `--verify` stappen hierboven; de vier eerder geactiveerde flags blijven ingeschakeld.
+
+**Vrijgave blijft afhankelijk van ingelogde Office-test-acceptatie** voor centrale methode, afzonderlijke percentages, recept en losse regel, revisieconflict, offertevernieuwing, PDF, acceptatie, projectoverdracht en vergrendelde werkbegroting. Productie, externe AI-activering, e-mail en betalingen blijven buiten scope.
