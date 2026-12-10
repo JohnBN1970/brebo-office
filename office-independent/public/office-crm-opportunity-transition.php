@@ -1108,7 +1108,7 @@ if ($tab==='overzicht' && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled'
             }
             echo '<p>Deze gegevens komen uit de oorspronkelijke Lead. Aanvullen in de Deal wordt afzonderlijk vrijgegeven; de Lead blijft ongewijzigd.</p>';
         } else echo '<p>Geen gekoppelde Lead; deze Deal is rechtstreeks aangemaakt.</p>';
-    } catch (\\Throwable $e) {
+    } catch (\Throwable $e) {
         echo '<p>Intakegegevens tijdelijk niet beschikbaar.</p>';
     }
     echo '</section>';
