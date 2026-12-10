@@ -144,7 +144,8 @@ final class OnSiteProjectReports
                 $stored=$this->storePhoto($bytes);$position=$i+1;
                 $id=$registry->register($stored,'OnSite projectfoto '.$position,'onsite-'.$event.'-'.$position.'.jpg','image/jpeg','onsite_project_report',$event.':'.$position);
                 $registry->attachContext($id,'project',(string)$project,'origin');
-                $this->execute('INSERT INTO office_onsite_report_documents(event_id,position,document_id) VALUES(?,?,?)',[$event,$position,$id]);
+                $original=$this->one('SELECT original_id FROM office_documents WHERE id=?',[$id]);
+                $this->execute('INSERT INTO office_onsite_report_documents(event_id,position,document_id,original_id) VALUES(?,?,?,?)',[$event,$position,$id,$original['original_id']]);
             }
             $receipt=$this->one('SELECT received_at FROM office_onsite_project_reports WHERE event_id=?',[$event]);
             $this->db->commit();
@@ -195,6 +196,7 @@ final class OnSiteProjectReports
         $this->requireManager($operator,$project);$event=self::event($event);
         if(!$this->one('SELECT d.document_id FROM office_onsite_report_documents d
             JOIN office_onsite_project_reports r ON r.event_id=d.event_id
+            JOIN office_documents doc ON doc.id=d.document_id AND doc.original_id=d.original_id
             WHERE r.project_id=? AND r.event_id=? AND d.document_id=?',[$project,$event,$document]))
             throw new DomainException('report_photo_not_found');
         return (new \Brebo\Office\Documents\OfficeProjectDocumentService($this->db,$this->storage,new OfficeDocumentRegistry($this->db),
