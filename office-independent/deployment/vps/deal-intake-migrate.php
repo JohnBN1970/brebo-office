@@ -153,17 +153,19 @@ try {
                 $gz=gzopen($tmpBackup, 'wb9');
                 if ($gz===false) deny('BACKUP_ARCHIVE_OPEN_FAILED');
                 $bytes=0;
+                $complete=true;
                 while (!feof($pipes[1])) {
                     $chunk=fread($pipes[1], 65536);
-                    if ($chunk===false) break;
-                    if ($chunk==='') continue;
+                    if ($chunk===false) { $complete=false; break; }
+                    if ($chunk==='') { usleep(1000); continue; }
                     $bytes+=strlen($chunk);
-                    if (gzwrite($gz,$chunk)!==strlen($chunk)) break;
+                    if (gzwrite($gz,$chunk)!==strlen($chunk)) { $complete=false; break; }
                 }
                 fclose($pipes[1]);
                 gzclose($gz);
                 $status=proc_close($process);
-                if ($status !== 0 || $bytes < 1024 || filesize($tmpBackup) < 128) deny('BACKUP_FAILED_NO_SCHEMA_WRITES');
+                clearstatcache(true,$tmpBackup);
+                if (!$complete || $status !== 0 || $bytes < 1024 || filesize($tmpBackup) < 128) deny('BACKUP_FAILED_NO_SCHEMA_WRITES');
                 $name='office-test-deal-intake-'.gmdate('Ymd-His').'-'.substr($expectedSha,0,12).'.sql.gz';
                 $backup=$backupDir.'/'.$name;
                 if (file_exists($backup) || !rename($tmpBackup, $backup)) deny('BACKUP_FINALIZE_FAILED');
@@ -202,25 +204,28 @@ try {
     $newPool=preg_replace('/^clear_env\s*=\s*yes\s*$/m', '$0'."\n".$flag, $previousPool, 1, $changes);
     if ($changes!==1 || !is_string($newPool)) deny('FPM_INSERTION_POINT_MISSING');
     $temp=tempnam(dirname($pool),'.office-deal-intake-');
-    if (!is_string($temp)) deny('FPM_TEMP_UNAVAILABLE');
+    $rollback=tempnam(dirname($pool),'.office-deal-intake-rollback-');
+    if (!is_string($temp) || !is_string($rollback)) deny('FPM_TEMP_UNAVAILABLE');
     try {
-        if (file_put_contents($temp,$newPool,LOCK_EX)===false) deny('FPM_WRITE_FAILED');
+        if (file_put_contents($temp,$newPool,LOCK_EX)===false
+            || file_put_contents($rollback,$previousPool,LOCK_EX)===false) deny('FPM_WRITE_FAILED');
         chmod($temp,0600); chown($temp,0); chgrp($temp,0);
+        chmod($rollback,0600); chown($rollback,0); chgrp($rollback,0);
         if (!rename($temp,$pool)) deny('FPM_SWAP_FAILED');
         exec('/usr/sbin/php-fpm8.3 -t -y /etc/php/8.3/fpm/php-fpm.conf -c /etc/php/8.3/fpm 2>/dev/null',$out,$check);
         if ($check!==0) {
-            file_put_contents($pool,$previousPool,LOCK_EX);
+            if (!rename($rollback,$pool)) deny('FPM_CONFIG_INVALID_RESTORE_FAILED');
             deny('FPM_CONFIG_INVALID_ROLLED_BACK');
         }
         exec('/usr/bin/systemctl reload php8.3-fpm 2>/dev/null',$out,$reload);
         if ($reload!==0) {
-            file_put_contents($pool,$previousPool,LOCK_EX);
+            if (!rename($rollback,$pool)) deny('FPM_RELOAD_FAILED_RESTORE_FAILED');
             exec('/usr/bin/systemctl reload php8.3-fpm 2>/dev/null');
             deny('FPM_RELOAD_FAILED_ROLLED_BACK');
         }
         echo "DEAL_INTAKE_FPM_FLAG=ENABLED\n";
         echo "DEAL_INTAKE_AUTHENTICATED_ACCEPTANCE=STILL_REQUIRED\n";
-    } finally { @unlink($temp); }
+    } finally { @unlink($temp); @unlink($rollback); }
 } catch (Throwable $e) {
     fwrite(STDERR, 'DEAL_INTAKE_VPS=BLOCKED '.get_class($e).' '.$e->getMessage().PHP_EOL);
     exit(1);
