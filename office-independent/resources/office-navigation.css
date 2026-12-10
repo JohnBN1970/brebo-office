@@ -114,3 +114,44 @@
   .office-ui .office-companycontrol-logo { background: #fff; forced-color-adjust: none; }
   .office-ui .office-companycontrol-brand .office-companycontrol-logo > img { filter: none; mix-blend-mode: normal; }
 }
+
+/* Mobile-first disclosure for the single, server-authorized Office menu.
+   Desktop keeps the full sidebar; small screens show a compact menu trigger. */
+.office-menu-disclosure { min-width: 0; }
+.office-menu-disclosure-toggle { display: none; }
+.office-menu-disclosure > .office-global-nav-v2 { display: block !important; }
+@media (max-width: 760px) {
+  .office-ui .office-shell > .office-sidebar,
+  .office-ui .shell > aside { overflow: visible; }
+  .office-menu-disclosure { width: 100%; }
+  .office-menu-disclosure-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 48px;
+    padding: 11px 14px;
+    border: 1px solid #49617c;
+    border-radius: 10px;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 750;
+    cursor: pointer;
+    list-style: none;
+    touch-action: manipulation;
+  }
+  .office-menu-disclosure-toggle::-webkit-details-marker { display: none; }
+  .office-menu-disclosure-toggle span { font-size: 20px; }
+  .office-menu-disclosure-toggle:focus-visible { outline: 3px solid #8cc9f5; outline-offset: 3px; }
+  .office-menu-disclosure:not([open]) > .office-global-nav-v2 { display: none !important; }
+  .office-menu-disclosure[open] > .office-global-nav-v2 {
+    display: block !important;
+    margin-top: 8px;
+    max-height: min(65dvh, 640px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .office-ui .office-menu-disclosure .office-nav-group { width: 100%; }
+  .office-ui .office-menu-disclosure .office-nav-group summary { min-height: 44px; }
+  .office-ui .office-menu-disclosure .office-nav-children a { min-height: 44px; display: flex; align-items: center; overflow-wrap: anywhere; }
+}

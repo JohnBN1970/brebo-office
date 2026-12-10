@@ -164,13 +164,27 @@ window.addEventListener('load', () => setTimeout(() => {
   const brandRect = logo?.getBoundingClientRect();
   if (brandRect && sidebar) {
     const sidebarRect = sidebar.getBoundingClientRect();
-    const navigationRect = sidebar.querySelector('nav')?.getBoundingClientRect();
+    const menuToggle = sidebar.querySelector('.office-menu-disclosure-toggle');
+    const menuDisclosure = sidebar.querySelector('.office-menu-disclosure');
+    const navigationTarget = menuToggle && visible(menuToggle) ? menuToggle : sidebar.querySelector('nav');
+    const navigationRect = navigationTarget?.getBoundingClientRect();
     check(brandRect.width >= 100 && brandRect.height >= 25, 'Brand is collapsed or too small to read');
     // The full image can intentionally extend beyond its cropping wrapper;
     // inspect the visible logo boundary instead of the source image rectangle.
     check(brandRect.left >= sidebarRect.left - 1 && brandRect.right <= sidebarRect.right + 1, 'Brand overflows the sidebar');
     check(brandRect.top >= sidebarRect.top - 1, 'Brand is clipped above the sidebar');
     if (navigationRect) check(brandRect.bottom <= navigationRect.top + 1, 'Brand overlaps the navigation');
+    if (config.width <= 760 && menuDisclosure) {
+      check(!menuDisclosure.open, 'Mobile main menu must start collapsed');
+      check(!!menuToggle && visible(menuToggle), 'Mobile Hoofdmenu button is hidden');
+      menuToggle.click();
+      check(menuDisclosure.open && visible(menuDisclosure.querySelector('nav')), 'Mobile main menu cannot open');
+      menuToggle.click();
+      check(!menuDisclosure.open, 'Mobile main menu cannot close');
+    }
+    if (config.width > 760 && menuDisclosure) {
+      check(menuDisclosure.open && visible(menuDisclosure.querySelector('nav')), 'Desktop navigation is collapsed');
+    }
   }
   check(!!document.querySelector('h1')?.textContent.trim(), 'Dashboard heading is empty');
   check(innerWidth === config.width, 'Wrong viewport: ' + innerWidth + ', expected ' + config.width);
