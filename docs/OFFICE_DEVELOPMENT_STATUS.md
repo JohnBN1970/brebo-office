@@ -1,6 +1,6 @@
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
-**Bijgewerkt 10 dec 2026, 08:03 CET.** Dit is het centrale bouwstatusoverzicht voor alle ontwikkelkanalen. GitHub en de actieve Office-test-release blijven leidend. De hoofdactiviteit is nu functioneel afbouwen en verbinden; de uitgevoerde sanering en concrete herstelpunten blijven hieronder traceerbaar.
+**Bijgewerkt 10 dec 2026, 08:20 CET.** Dit is het centrale bouwstatusoverzicht voor alle ontwikkelkanalen. GitHub en de actieve Office-test-release blijven leidend. De hoofdactiviteit is nu functioneel afbouwen en verbinden; de uitgevoerde sanering en concrete herstelpunten blijven hieronder traceerbaar.
 
 ## Bouwstatus per onderdeel
 
@@ -35,13 +35,14 @@ Een status geldt voor de genoemde deelfunctie of batch. `In bouw` betekent dat i
 | Engineering | In bouw; afzonderlijke drafts | [#2287](https://github.com/JohnBN1970/brebo-office/pull/2287) en [#2278](https://github.com/JohnBN1970/brebo-office/pull/2278) staan als draft open | Bron-/schema-/backupcontracten en Office-test-acceptatie nog niet opnieuw vastgesteld |
 | Projectmanager | Actuele eindvrijgave nog niet vastgesteld | [#2270](https://github.com/JohnBN1970/brebo-office/pull/2270) staat open; een open PR bewijst niet dat alle onderdelen elders ontbreken | Bestaande integratie reconciliëren; mobiele foto's/import, PDF en rapportagetaak controleren |
 | Rapportagestudio en AI-/kennismodel | Actuele eindvrijgave nog niet vastgesteld | De bestaande centrale bronpoort bewaakt 42 Rapportagestudio-testbestanden; dit is CI-bewijs | Huidige moduleketens, autorisatie en liveacceptatie afzonderlijk vaststellen |
-| MJOP / meerjarenonderhoudregistratie | In controle: nieuwe bronbatch in GitHub-integratie | Onderhoudswerkbank met NEN-registratie, jaarlijnen, inspecties, scenario's, factoren, foto's en PDF-rapportage in functionele bronbatch; nog geen live acceptatie | PR-bronpoort, bestaande bevoegde schema-activering en ingelogde Office-test-praktijktest volgen. Gelicentieerde NEN-scoretabellen en AI-herkenning ontbreken nog. |
+| MJOP / meerjarenonderhoudregistratie | Bron uitgebouwd en op Office-test uitgerold; VPS-databasedeel nog niet geactiveerd | [#2336](https://github.com/JohnBN1970/brebo-office/pull/2336) gemerged: bestaande werkbank, gebouwkoppeling, inspectie, gebreken, scenario's, factoren, jaarmatrix en rapportuitgifte; in [centrale release 90ae2e1](https://github.com/JohnBN1970/brebo-office/actions/runs/48493139091) zijn bronpoort en VPS-bronuitrol geslaagd. [#2347](https://github.com/JohnBN1970/brebo-office/pull/2347) voegt de gecontroleerde root-only VPS-databasemigratie, back-upcontrole, schema-/FK-verificatie en MariaDB-integratietests toe. | De drie MJOP-tabellen zijn op `brebo_office_test` nog niet bevestigd; `brebo-deploy` kan geen bevoegde migratie uitvoeren. Na PR-controles: merge en bronuitrol, goedgekeurde root-beheerder voert plan/back-up/apply/verify uit, daarna ingelogde fictieve inspectie, raming, factorrun en rapport teruglezen. Géén NEN-catalogus of AI-fotoherkenning als gereed claimen. Productie niet wijzigen. |
 
 ### Laatste aantoonbare voortgang
 
 | Datum / tijd (Europe/Amsterdam) | Wijziging | Bewijs |
 | --- | --- | --- |
 | 10 december 2026 (bronintegratie) | MJOP-bronbatch toegevoegd vanuit het aangeleverde pakket; bestaande Office-routes worden met behoud van nieuwere wijzigingen geïntegreerd. Geen schema- of productiewijzigingen. | [PR #2336](https://github.com/JohnBN1970/brebo-office/pull/2336); CI en ingelogde acceptatie volgen |
+| 10 december 2026 (MJOP-installatieroute) | Gebouwgebonden MJOP krijgt gerichte VPS-plan/back-up/apply/verify-route zonder extra pipeline of wijziging van autorisatie. De centrale bronpoort oefent nu ook de additieve MariaDB-schemaregistratie en FK-controles. | [PR #2347](https://github.com/JohnBN1970/brebo-office/pull/2347); ingelogde VPS-opslagacceptatie en bevoegde DB-activatie open. |
 | 9 december 2026, 22:49 CET | Saneringsrelease #2323 daadwerkelijk uitgerold | [Run 48413111960](https://github.com/JohnBN1970/brebo-office/actions/runs/48413111960) |
 | 9 december 2026, 23:01 CET | Werkplekbatch #2324 uitgerold | [Run 48415265585](https://github.com/JohnBN1970/brebo-office/actions/runs/48415265585) |
 | 9 december 2026, 23:15 CET | Inzet-herstel #2326 uitgerold; aansluitende ingelogde projecturenproef geslaagd | [Run 48417805345](https://github.com/JohnBN1970/brebo-office/actions/runs/48417805345) en [acceptatiedossier](https://github.com/JohnBN1970/brebo-office/pull/2326) |

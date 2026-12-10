@@ -296,6 +296,10 @@ jobs:
       - name: Validate native project detail repository
         run: php office-independent/tests/OfficeNativeProjectRepositoryTest.php
       - name: Verify maintenance registration, scenario finance and authenticated HTTP
+        env:
+          MJOP_SCHEMA_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=brebo_office_test;charset=utf8mb4
+          MJOP_SCHEMA_CI_USER: root
+          MJOP_SCHEMA_CI_PASSWORD: report_ci_root
         run: |
           set -euo pipefail
           for test in office-independent/tests/OfficeMaintenance*Test.php; do
