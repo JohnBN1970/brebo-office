@@ -180,3 +180,12 @@ body.office-ui .sheet-tabs button[aria-selected=true] {
 .office-ui .calc-commercial-part summary {cursor:pointer; color:var(--office-blue,#244c89); font-weight:600;}
 .office-ui .calc-commercial-part form {padding:8px; background:var(--office-raised,#f4f7fb); border-radius:6px;}
 .office-ui .calc-commercial-part .calc-recipe-fields {grid-template-columns:repeat(auto-fit,minmax(125px,1fr));}
+
+/* Heading rows are view-only; hide descendants independently of line detail state. */
+.calc-heading-row>th,.calc-heading-row>td{background:var(--office-raised,#e7eef9);color:var(--office-text,#1d2732);font-weight:600;text-align:left}
+.calc-heading-row>td.numeric{text-align:right}
+.calc-heading-row.calc-heading-depth-0>th,.calc-heading-row.calc-heading-depth-0>td{border-top:2px solid var(--office-line,#b6c3d4)}
+.calc-heading-toggle{background:var(--office-surface,#fff);color:var(--office-text,#1d2732);border:1px solid var(--office-line,#b6c3d4);padding:3px 8px;cursor:pointer}
+.calc-heading-folded{display:none!important}
+
+.calc-new-heading-label{display:grid;gap:3px;margin-top:5px;font-size:.85em;color:var(--office-muted,#596777)}

@@ -19,10 +19,10 @@ foreach($ruleSummary['distributions']??[] as $allocation){
     $target=(int)$allocation['heading_id'];
     foreach(array_merge([$target],$headingMap[$target]['ancestor_ids']??[]) as $rollupId)$headingTotals[$rollupId]=bcadd($headingTotals[$rollupId]??'0',(string)$allocation['amount'],8);
 }
-echo '<details id="calc-headings" class="calc-support-panel"'.(($_POST['action']??'')==='add_heading'?' open':'').'><summary>Hoofdgroepen · '.count($calcHeadings).' groepen · '.$unassigned.' regels nog niet ingedeeld</summary><section class="panel" aria-label="Calculatiehoofdgroepen"><h3>Indeling en subtotalen</h3>';
+echo '<details id="calc-headings" class="calc-support-panel" open><summary>Hoofdgroepen · '.count($calcHeadings).' groepen · '.$unassigned.' regels nog niet ingedeeld</summary><section class="panel" aria-label="Calculatiehoofdgroepen"><h3>Indeling en subtotalen</h3>';
 if($calcHeadingWarning!=='')echo '<p role="status">'.$h($calcHeadingWarning).'</p>';
 else{
-    if($calcHeadings!==[]){
+    if($calcHeadings!==[]&&getenv('OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED')!=='enabled'){
         $systemLabels=['nlsfb'=>'NL-SfB','stabu'=>'STABU','free'=>'Vrije code'];
         echo '<div class="table-scroll"><table><thead><tr><th>Stelsel</th><th>Code</th><th>Hoofdgroep</th><th>Regels</th><th>Directe kosten</th></tr></thead><tbody>';
         foreach($calcHeadings as $heading){
@@ -31,7 +31,7 @@ else{
         }
         echo '</tbody></table></div>';
     }
-    echo '<p class="muted">Klap een calculatieregel open om de hoofdgroep te kiezen. De indeling wijzigt geen hoeveelheden, prijzen of gebouwbronnen.</p>';
+    echo '<p class="muted">Maak hieronder een hoofdgroep en daaronder een eindparagraaf. Klap een calculatieregel open om deze aan een paragraaf te koppelen. De indeling wijzigt geen hoeveelheden, prijzen of gebouwbronnen.</p>';
     if($collaborationEnabled){
         $headingPost=($_POST['action']??'')==='add_heading'?$_POST:[];
         $headingValue=static fn(string $name):string=>is_string($headingPost[$name]??null)?$headingPost[$name]:'';
