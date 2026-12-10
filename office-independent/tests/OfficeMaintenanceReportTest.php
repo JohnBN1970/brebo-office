@@ -50,15 +50,34 @@ $context['tab']='inspection';$context['edit']='gevel';$view=OfficeMaintenanceVie
 $check(substr_count($view,'<fieldset class="mjop-inspection-group">')===3 && substr_count($view,'</fieldset>')>=3,'Inspection editor has three semantic field groups.');
 $check(str_contains($view,'class="mjop-table mjop-inspection-matrix"')&&str_contains($view,'data-condition="4"')&&str_contains($view,'Lokale aantasting van de verflaag'),'Matrix projects confirmed score and registered defect.');
 $check(str_contains($view,'Geen gebrek vastgelegd')&&str_contains($view,'Niet bevestigd')&&!str_contains($view,'data-condition="0"'),'Matrix retains uninspected and no-defect-record distinction.');
-$check(str_contains($view,'tab=defects&amp;edit=gebrek1')&&str_contains($view,'Bouwdelen beheren en archiveren'),'Matrix links to existing defect editor and preserves archive management.');
+$check(str_contains($view,'tab=inspection&amp;edit=defect%3Agebrek1')&&str_contains($view,'Bouwdelen beheren en archiveren'),'Matrix links to existing defect editor and preserves archive management.');
 $matrixReadOnly=OfficeMaintenanceView::render(array_replace($context,['can_manage'=>false]));
-$check(str_contains($matrixReadOnly,'mjop-inspection-matrix')&&!str_contains($matrixReadOnly,'tab=defects&amp;edit=gebrek1')&&!str_contains($matrixReadOnly,'name="action" value="archive_item"'),'Read-only matrix has no mutation controls.');
+$check(str_contains($matrixReadOnly,'mjop-inspection-matrix')&&!str_contains($matrixReadOnly,'tab=inspection&amp;edit=defect%3Agebrek1')&&!str_contains($matrixReadOnly,'name="action" value="archive_item"'),'Read-only matrix has no mutation controls.');
 
 foreach(['source_element_id','quantity','condition_score','condition_verified','norm_reference'] as $name)$check(substr_count($view,'name="entity['.$name.']"')===1,'Inspection retains single field '.$name);
 $groupContext=array_replace($context,['tab'=>'defects','edit'=>'gebrek1']);$groupView=OfficeMaintenanceView::render($groupContext);
 $check(substr_count($groupView,'<fieldset class="mjop-inspection-group">')===4,'Defect editor has four semantic field groups.');
 foreach(['element_id','severity','intensity','extent_percent','risk','latest_year','photo_document_id','notes'] as $name)$check(substr_count($groupView,'name="entity['.$name.']"')===1,'Defect retains single field '.$name);
 foreach(['inspection','defects'] as $tab){$readOnly=array_replace($context,['tab'=>$tab,'can_manage'=>false]);$check(!str_contains(OfficeMaintenanceView::render($readOnly),'mjop-inspection-group'),'Read-only '.$tab.' has no editor.');}
+
+// The same forms and POST actions are reused in the inspection workspace.
+$direct=OfficeMaintenanceView::render(array_replace($context,['edit'=>'defect:gebrek1']));
+$check(str_contains($direct,'mjop-inspection-matrix')&&str_contains($direct,'name="action" value="save_defect"')&&str_contains($direct,'name="entity[id]" value="gebrek1"')&&!str_contains($direct,'name="action" value="save_element"'),'Matrix opens exactly the existing defect editor in inspection.');
+$newDefect=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-defect:dak']));
+$check(str_contains($newDefect,'name="entity[id]" value=""')&&str_contains($newDefect,'<option value="dak" selected>')&&str_contains($newDefect,'name="action" value="save_defect"'),'New defect selects the source element without creating an ID.');
+$newMeasure=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure-for-defect:gebrek1']));
+$check(str_contains($newMeasure,'name="action" value="save_measure"')&&str_contains($newMeasure,'<option value="gevel" selected>')&&str_contains($newMeasure,'<option value="gebrek1" selected>'),'New measure inherits both element and defect.');
+$preventive=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure:dak']));
+$check(str_contains($preventive,'<option value="dak" selected>')&&str_contains($preventive,'<option value="" selected>Geen gebrek: preventief / verbetering'),'Preventive measure needs no defect.');
+$existingMeasure=OfficeMaintenanceView::render(array_replace($context,['edit'=>'measure:m1']));
+$check(str_contains($existingMeasure,'name="entity[id]" value="m1"')&&str_contains($existingMeasure,'name="action" value="save_measure"'),'Existing measure retains identity.');
+$missing=OfficeMaintenanceView::render(array_replace($context,['edit'=>'defect:unknown']));
+$check(str_contains($missing,'Registratie niet gevonden')&&!str_contains($missing,'name="action" value="save_defect"'),'Unknown editor target cannot silently become a new defect.');
+$retryDirect=OfficeMaintenanceView::render(array_replace($context,['edit'=>'','submitted'=>['action'=>'save_defect','entity'=>['id'=>'gebrek1','element_id'=>'gevel','description'=>'Herstel deze invoer','extent_percent'=>'-1']]]));
+$check(str_contains($retryDirect,'name="entity[id]" value="gebrek1"')&&str_contains($retryDirect,'Herstel deze invoer')&&str_contains($retryDirect,'value="-1"'),'Failed defect POST retains data and selected editor.');
+$readDirect=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure-for-defect:gebrek1','can_manage'=>false]));
+$check(!str_contains($readDirect,'method="post"')&&!str_contains($readDirect,'edit=new-measure')&&!str_contains($readDirect,'edit=measure%3A'),'Read-only matrix cannot open mutation forms.');
+$check(str_contains($view,'edit=new-defect%3Adak')&&str_contains($view,'edit=new-measure-for-defect%3Agebrek1')&&str_contains($view,'edit=measure%3Am1'),'Matrix exposes direct contextual actions.');
 
 $context['can_manage']=false;$view=OfficeMaintenanceView::render($context);$check(!str_contains($view,'method="post"'),'Read-only users receive no mutation form.');
 $context['can_manage']=true;$context['tab']='reports';$view=OfficeMaintenanceView::render($context);$check(str_contains($view,'>99</td>'),'History displays actual actor field.');
