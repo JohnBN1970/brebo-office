@@ -58,3 +58,17 @@
 .office-building-dossier-grid.office-building-dossier-single{grid-template-columns:minmax(0,1fr)}
 .office-building-dossier-grid:empty{display:none}
 .office-buildings main .office-building-tabs a[aria-current=page]{color:var(--office-ink,#175a91);background:var(--office-ground,#e5f1fb);border-color:var(--office-blue,#175a91);font-weight:750}
+
+/* Compact new building form; the overview remains the primary work surface. */
+.office-buildings main .office-building-create{border:0;min-width:0;margin:12px 0 0;padding:0;max-width:960px}
+.office-building-create legend{font-weight:650;margin-bottom:12px;padding:0}
+.office-building-create-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px}
+.office-building-create-field{display:flex;flex-direction:column;gap:5px;min-width:0;font-weight:600}
+.office-buildings main .office-building-create-field input{width:100%;min-width:0}
+.office-building-create-bag{display:grid;gap:10px;margin:14px 0;justify-items:start}
+.office-building-create-bag .office-building-create-field{width:min(100%,470px)}
+.office-building-create-bag p{margin:0;color:var(--office-muted,#536b85);font-size:.875rem}
+.office-building-create-result{display:flex;gap:8px;align-items:center}
+.office-building-create-result input[type=radio]{flex:none}
+@media(min-width:761px){.office-buildings .office-shell>.office-sidebar{align-self:start;top:0}}
+@media(max-width:650px){.office-building-create-fields{grid-template-columns:minmax(0,1fr)}}
