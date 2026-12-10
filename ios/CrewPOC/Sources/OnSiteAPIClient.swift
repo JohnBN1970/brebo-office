@@ -203,9 +203,49 @@ struct OnSiteAPIClient {
         return try await packageData(request, limit: 25 * 1024 * 1024, document: true)
     }
 
+    func submitProjectReport(_ payload: Data, deviceToken: String) async throws -> OnSiteReportReceipt {
+        guard payload.count <= OnSiteReportPayload.limit else { throw OnSiteAPIError.invalidResponse }
+        let event = try OnSiteReportPayload.eventId(payload)
+        var request = try workPackageRequest(deviceToken: deviceToken)
+        request.url = endpointURL("/api/onsite/v1/reports")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = payload
+        let result = try JSONDecoder().decode(OnSiteReportResponse.self, from: await reportData(request))
+        guard result.ok, result.contract == OnSiteReportPayload.contract, result.receipt.eventId == event else {
+            throw OnSiteAPIError.invalidResponse
+        }
+        return result.receipt
+    }
+
+    func projectReportReceipts(deviceToken: String) async throws -> [OnSiteReportReceipt] {
+        var request = try workPackageRequest(deviceToken: deviceToken)
+        request.url = endpointURL("/api/onsite/v1/reports")
+        let data = try await reportData(request)
+        let result = try JSONDecoder().decode(OnSiteReportReceiptsResponse.self, from: data)
+        guard result.ok, result.contract == OnSiteReportPayload.contract, result.receipts.count <= 100 else {
+            throw OnSiteAPIError.invalidResponse
+        }
+        return result.receipts
+    }
+
+    private func reportData(_ request: URLRequest) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request, delegate: OnSitePackageNoRedirect())
+        guard let http = response as? HTTPURLResponse else { throw OnSiteAPIError.invalidResponse }
+        guard [200, 201].contains(http.statusCode) else { throw OnSiteReportHTTPFailure(status: http.statusCode) }
+        guard http.mimeType == "application/json", http.expectedContentLength <= 200_000 else { throw OnSiteAPIError.invalidResponse }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < 200_000 else { throw OnSiteAPIError.invalidResponse }
+            data.append(byte)
+        }
+        return data
+    }
+
     private func workPackageRequest(deviceToken: String) throws -> URLRequest {
         // Do not send new employee data to an old or production host.
-        guard baseURL.scheme == "https", baseURL.host == "office-test.brebobv.nl",
+        guard OnSiteConfiguration.isOfficeTest, baseURL.scheme == "https", baseURL.host == "office-test.brebobv.nl",
+              baseURL.user == nil, baseURL.password == nil, baseURL.port == nil || baseURL.port == 443,
               baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "office-test" else {
             throw OnSiteAPIError.server("Werkpakketten zijn alleen beschikbaar op Office-test.")
         }
