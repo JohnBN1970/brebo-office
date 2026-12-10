@@ -237,6 +237,49 @@ final class OfficeCalcCommercialRepository
         });
     }
 
+    /** A loose canonical line is just as configurable as a grouped recipe. */
+    public function saveLineOverrides(int $draft, int $actor, int $lineId, array $input, callable $rights, string $expected, string $reason = ''): array
+    {
+        if (!self::marginAvailable() || $lineId < 1 || $input === []
+            || array_diff(array_keys($input), ['ak','risk','profit','margin']) !== []) {
+            throw new DomainException('Ongeldige instelling voor de calculatieregel.');
+        }
+        $values=[];
+        foreach ($input as $key=>$value) {
+            $values[$key]=$value===null || (is_string($value)&&trim($value)==='')
+                ? null : self::percentage($value);
+        }
+        $reason=self::reason($reason);
+        return $this->locked($draft,$actor,$rights,function()use($draft,$actor,$lineId,$values,$expected,$reason):array {
+            $audit=new OfficeCalcDraftCollaboration($this->db);
+            $before=$audit->state($draft);
+            $audit->expect($expected,$before);
+            if ($before['version']===null) throw new DomainException('De regel ontbreekt in de calculatie.');
+            $version=$this->ensureVersion($draft,$before);
+            $previous=$this->model($version);
+            if (!isset($previous['non_recipe_lines'][$lineId])) {
+                throw new DomainException('De losse regel hoort niet bij deze actieve calculatie.');
+            }
+            $overrides=$previous['non_recipe_lines'][$lineId]['override_percentages'];
+            $changes=[];
+            foreach ($values as $key=>$value) {
+                if ($overrides[$key]!==$value) {
+                    $changes[]=['calculation_line_id'=>$lineId,'field'=>$key,'old'=>$overrides[$key],'new'=>$value];
+                }
+                $overrides[$key]=$value;
+            }
+            $q=$this->db->prepare('DELETE FROM office_calc_line_commercial_overrides WHERE version_id=? AND calculation_line_id=?');
+            $q->execute([$version,$lineId]);
+            if (array_filter($overrides,static fn($value):bool=>$value!==null)!==[]) {
+                $q=$this->db->prepare('INSERT INTO office_calc_line_commercial_overrides(version_id,calculation_line_id,ak_pct,risk_pct,profit_pct,margin_pct,updated_by,updated_at) VALUES(?,?,?,?,?,?,?,?)');
+                $q->execute([$version,$lineId,$overrides['ak'],$overrides['risk'],$overrides['profit'],$overrides['margin'],$actor,gmdate('Y-m-d H:i:s')]);
+            }
+            $this->refreshVersion($version);
+            $this->record($audit,$draft,$actor,$version,$changes,$reason,$before);
+            return $this->readLocked($draft);
+        });
+    }
+
     private function record(OfficeCalcDraftCollaboration $audit, int $draft, int $actor, int $version, array $changes, string $reason, array $before): void
     {
         $after = $audit->state($draft);
