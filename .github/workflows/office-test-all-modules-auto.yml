@@ -189,6 +189,7 @@ jobs:
           php office-independent/tests/OfficeCalcWorkbenchSchemaPlanTest.php
           php office-independent/tests/OfficeCalcAiProposalsMigrationTest.php
           php office-independent/tests/OfficeCalcVpsMigrationGuardTest.php
+          php office-independent/tests/OfficeCalcVpsFlagsActivationGuardTest.php
       - name: Reject stale project knowledge under MariaDB repeatable read
         env:
           OFFICE_AI_KNOWLEDGE_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=calc_ai_knowledge_ci;charset=utf8mb4

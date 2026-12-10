@@ -56,3 +56,36 @@ Deze schema-CLI wijzigt geen PHP-FPM-flags, gebruikersrechten of externe AI-prov
 Daarna volgt ingelogde fictieve ketenacceptatie: Deal → Calc-recept, materialen en normuren → offerte/hash → acceptatie → project → vergrendelde werkbegroting, met revisie-, rechten-, AI- en documentcontroles. Geen echte mails, betalingen of facturen. Tot die volledige praktijkproef is geslaagd blijft de module in controle; niet gereed.
 
 De actuele overdracht en uitrolreferenties horen in docs/OFFICE_DEVELOPMENT_STATUS.md en issue #2338.
+
+
+## Afzonderlijke vier FPM-schemaflags activeren na CALC_SCHEMA=VERIFIED
+
+De root-only database-installatie meldt CALC_SCHEMA=VERIFIED en dat FPM-flags niet zijn gewijzigd. Dat is het bedoelde onderscheid: een groen schema alleen activeert de gebruikersschermen niet.
+
+De in issue #2338 toegevoegde CLI gebruikt een **root-owned beoordeelde kopie** van het script, en controleert opnieuw de volledig geïnstalleerde/geverifieerde Calc-migraties via de bestaande root-only migratiehelper met vastgepinde blob. Geen vrije SQL, geen AI-provideractivering. De configuratie wordt alleen op het geïsoleerde Office-test-PHP-FPM-poolbestand gewijzigd. Een expliciete disabled, dubbele of afwijkende flag leidt tot blokkering.
+
+**Uit te voeren na merge en bevestigde uitrol, in de rootconsole van de Office-test-VPS:**
+
+    set -euo pipefail
+    CALC_SHA="$(basename "$(readlink -f /srv/brebo/office-test/current)")"
+    [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
+    test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$CALC_SHA"
+    FLAG_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-activate-flags.php"
+    FLAG_BLOB="4a3d85e438522762ebf51caba6a190bc52484826"
+    test "$(git hash-object "$FLAG_SOURCE")" = "$FLAG_BLOB"
+    sudo install -o root -g root -m 0700 "$FLAG_SOURCE" /usr/local/sbin/office-test-calc-activate-flags.php
+    test "$(sudo git hash-object /usr/local/sbin/office-test-calc-activate-flags.php)" = "$FLAG_BLOB"
+    sudo php /usr/local/sbin/office-test-calc-activate-flags.php --plan "$CALC_SHA"
+
+**Eerst controleren:** schema-verificatie is nog geslaagd, de vier Calc-flags zijn unset of enabled, en de uitvoer eindigt in CALC_FPM_PLAN=PASS NO_WRITES=YES. Een expliciet disabled, BLOCKED of mismatch is een stopcriterium; geen handmatig overschrijven.
+
+Bij een geslaagd plan kan dezelfde bevoegde beheerder activeren:
+
+    sudo php /usr/local/sbin/office-test-calc-activate-flags.php --apply "$CALC_SHA" CONFIRM-OFFICE-TEST-CALC-FLAGS
+    sudo php /usr/local/sbin/office-test-calc-activate-flags.php --verify "$CALC_SHA"
+
+De CLI bewaart de oude FPM-poolconfiguratie in een root-private back-up, voegt uitsluitend ontbrekende van vier expliciete schemaflags toe en voert php-fpm8.3 -t uit vóór de service-reload. Een mislukking na wijziging triggert terugzetten en opnieuw reload proberen. In beide uitvoercontexten worden geen geheime FPM- of databasewaarden gepubliceerd.
+
+**Let op:** CALC_FPM_FLAGS=ENABLED_IN_CONFIG betekent dat de vier schemaflags in het bedoelde FPM-configbestand staan, niet dat de webwerknemers en alle gebruikersprocessen feitelijk zijn geaccepteerd. De AI-schemaflag is alleen opslaggereedheid; OFFICE_TEST_AI_PROPOSALS_ENABLED, OFFICE_TEST_AI_CALCULATION_ENABLED en providertransports worden niet geactiveerd.
+
+Daarna met fictieve gegevens de ingelogde keten controleren: Deal → berekening, recepten, materialen, commerciële percentages, paragrafen → offerteversie/hash → acceptatie → project → vergrendelde werkbegroting. Controleer daarnaast afwijzingen, revisieconflicten, AI-voorstelopslag en -review, en behoud van bron-/hoeveelheden. Pas na geslaagde live gebruikersacceptatie de functionele status op gereed zetten.
