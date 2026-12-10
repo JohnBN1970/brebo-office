@@ -82,3 +82,17 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
+
+/* Native, keyboard-accessible compact navigation without changing server ACL. */
+(() => {
+  'use strict';
+  const init = () => {
+    const viewport = window.matchMedia('(max-width: 760px)');
+    const menus = document.querySelectorAll('.office-menu-disclosure');
+    const sync = () => menus.forEach(menu => { menu.open = !viewport.matches; });
+    sync();
+    viewport.addEventListener('change', sync);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
