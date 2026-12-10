@@ -80,6 +80,13 @@ putenv('OFFICE_CRM_AUTH_MODE=session_only');
 putenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED=enabled');
 $leadsNav=OfficeNavigation::mainV2('/office-test/crm/aanvragen');
 if (!str_contains($leadsNav, 'href="/office-test/crm/aanvragen"') || !str_contains($leadsNav, 'Leads') || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Sales</summary>~sU',$leadsNav)) { fwrite(STDERR, "CRM Leads link missing with schema enabled\\n"); exit(1); }
+if (str_contains($leadsNav,'href="/office-test/crm/aanvragen/nieuw"') || str_contains($leadsNav,'Nieuwe lead')) {
+  throw new RuntimeException('Lead creation is an action inside the Leads overview, not a main navigation destination');
+}
+$leadOverview=file_get_contents(dirname(__DIR__).'/public/crm-new-requests.php');
+if (!is_string($leadOverview) || !str_contains($leadOverview,'/crm/aanvragen/nieuw') || !str_contains($leadOverview,'+ Nieuwe lead')) {
+  throw new RuntimeException('Removing the sidebar action must not remove lead creation from the overview');
+}
 putenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED=disabled');
 if (str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen'), 'href="/office-test/crm/aanvragen"')) { fwrite(STDERR, "CRM Leads link exposed with schema disabled\\n"); exit(1); }
 putenv('OFFICE_TEST_CRM_ENABLED=disabled');

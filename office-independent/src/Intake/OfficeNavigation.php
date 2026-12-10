@@ -129,7 +129,7 @@ final class OfficeNavigation {
         ['12Build','/office-test/marketing/12build'],['Websitecontrole','/office-test/marketing/monitoring']
       ] : []],
       ['Sales','sales',array_merge(
-        $crmAvailable && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled' ? [['Leads','/office-test/crm/aanvragen'],['Nieuwe lead','/office-test/crm/aanvragen/nieuw']] : [],
+        $crmAvailable && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled' ? [['Leads','/office-test/crm/aanvragen']] : [],
         $crmAvailable && getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED')==='enabled' ? [['Deals','/office-test/crm/verkoopkansen']] : [],
         self::calculationVisible() ? [['Calculaties','/office-test/calculatie']] : [],
         $quoteLinks)],
