@@ -42,7 +42,7 @@ final class OfficeNavigation {
       if(!self::routeAvailable('/office-test'.$path))continue;
       $html.='<a'.($key===$current?' aria-current="page"':'').' href="'.self::h('/office-test'.$path).'">'.self::h($label).'</a>';
     }
-    return $html.'</nav>';
+    return $html.'</nav></details>';
   }
   /** Office 2.0 presentation only; routes and ACL remain server-owned. */
   public static function financeVisible():bool {
@@ -173,7 +173,7 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/rapporten'))$selected='rapporten';
     elseif(str_starts_with($path,'/office-test/informatie'))$selected='informatie';
     elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos'))$selected='kennis';
-    $html='<nav class="office-global-nav office-global-nav-v2" aria-label="Hoofdnavigatie">';
+    $html='<details class="office-menu-disclosure"><summary class="office-menu-disclosure-toggle">Hoofdmenu <span aria-hidden="true">☰</span></summary><nav class="office-global-nav office-global-nav-v2" aria-label="Hoofdnavigatie">';
     foreach($groups as [$label,$key,$links]){
       $links=array_values(array_filter($links,static fn(array $link):bool=>self::routeAvailable($link[1])));
       if($links===[])continue;
