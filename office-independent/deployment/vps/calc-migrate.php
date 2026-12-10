@@ -158,23 +158,24 @@ try {
         exit(0);
     }
 
-    // Exclusive root-owned lock prevents two concurrent activations.
-    $lockPath='/run/lock/office-test-calc-migration.lock';
+    // Keep the exclusive migration lock inside the private root-only backup
+    // directory, never in the potentially shared /run/lock namespace.
+    $backupDir='/var/backups/brebo-office-test';
+    if (!is_dir($backupDir) && !mkdir($backupDir,0700,true)) calcVpsBlock('BACKUP_DIRECTORY_CREATE_FAILED');
+    if (is_link($backupDir) || fileowner($backupDir)!==0 || (fileperms($backupDir)&0077)!==0) {
+        calcVpsBlock('BACKUP_DIRECTORY_UNSAFE');
+    }
+    $lockPath=$backupDir.'/.calc-migration.lock';
     if (is_link($lockPath)) calcVpsBlock('MIGRATION_LOCK_UNSAFE');
     $lock=fopen($lockPath,'c');
     if ($lock===false || !flock($lock,LOCK_EX|LOCK_NB)
-        || fileowner($lockPath)!==0 || (fileperms($lockPath)&0077)!==0) {
+        || is_link($lockPath) || fileowner($lockPath)!==0 || (fileperms($lockPath)&0077)!==0) {
         calcVpsBlock('MIGRATION_LOCK_UNAVAILABLE');
     }
     if (realpath($base.'/current')!==$release) calcVpsBlock('RELEASE_CHANGED');
 
     // Take and verify a full, private database dump before ANY schema DDL.
     // The existing test DB identity and migration registry are checked first.
-    $backupDir='/var/backups/brebo-office-test';
-    if (!is_dir($backupDir) && !mkdir($backupDir,0700,true)) calcVpsBlock('BACKUP_DIRECTORY_CREATE_FAILED');
-    if (is_link($backupDir) || fileowner($backupDir)!==0 || (fileperms($backupDir)&0077)!==0) {
-        calcVpsBlock('BACKUP_DIRECTORY_UNSAFE');
-    }
     $dump=is_executable('/usr/bin/mariadb-dump')?'/usr/bin/mariadb-dump':
         (is_executable('/usr/bin/mysqldump')?'/usr/bin/mysqldump':'');
     if ($dump==='') calcVpsBlock('MYSQL_DUMP_UNAVAILABLE');
