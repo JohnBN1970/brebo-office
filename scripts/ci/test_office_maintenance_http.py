@@ -338,11 +338,53 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                 "code": "CROSS-BUILDING", "name": "Verkeerd gekoppeld", "source_element_id": 201}})
             demand(status in (400, 403, 422), "Foreign building's source element accepted")
             demand(int(controls()["revision"]) == before_revision, "Rejected reference incremented revision")
-            save("save_defect", {"element_id": element, "description": "Fictieve scheurvorming", "severity": "serieus",
+            save("save_defect", {"element_id": element, "code": "CI-SCHEUR", "description": "Fictieve scheurvorming", "severity": "serieus",
                                 "intensity": "gevorderd", "extent_percent": 12, "observed_quantity": 12,
                                 "reference_quantity": 100, "risk": "high", "latest_year": 2027, "photo_document_id": 100,
                                 "photo_caption": "Fictieve foto voor de technische controle"})
             defect = persisted()["defects"][0]["id"]
+
+            # Source-backed advice is a preview only, through the real authenticated inspection endpoint.
+            rule_id = "b" * 32
+            rule_content = json.dumps({"schema": "mjop_advice_v1", "classification": "21", "defect_code": "CI-SCHEUR",
+                "material": "Fictief metselwerk", "description": "CI bronmaatregel", "kind": "herstel",
+                "cycle_years": 10, "cycle_basis": "maintenance", "building_year_fallback": False,
+                "unit": "m2", "unit_cost_cents": 12345, "price_year": 2027})
+            rule_hash = sha256(rule_content.encode()).hexdigest()
+            db.execute("INSERT INTO office_ai_knowledge_revisions VALUES (?,1,'project','1','inspection','CI onderhoudsregel',?,'Fictieve bron',?,'8','approved','9','2026-12-10')",
+                       (rule_id, rule_content, rule_hash))
+            db.commit()
+            advice_query = {"tab": "inspection", "edit": "new-measure-for-defect:" + defect,
+                            "knowledge_project": "1", "knowledge_domain": "inspection",
+                            "knowledge_source": rule_id + ":1:" + rule_hash}
+            preview_query = {**advice_query, "advice_preview": "1", "advice_material_confirm": "1",
+                             "advice_basis": "maintenance", "advice_year": "2020"}
+            before_advice = persisted()
+            revision_before_advice = controls()["revision"]
+            status, _, body = request(query=advice_query)
+            demand(status == 200 and json.loads(body)["maintenance_advice"]["calculated"] is False,
+                   "Unconfirmed source produced advice")
+            status, _, body = request(query=preview_query)
+            demand(status == 200, "Advice route failed")
+            advice = json.loads(body)["maintenance_advice"]
+            demand(advice["recommended_year"] == 2027 and advice["cycle_due"] == 2030
+                   and advice["unit_cost_cents"] == 12345 and advice["source"]["sha256"] == rule_hash,
+                   "Actual advice endpoint loses technical deadline, cycle or exact source price")
+            status, _, body = request(query=preview_query, accept="text/html")
+            demand(status == 200 and b"Concept" in body and b"Voorgesteld uitvoeringsjaar" in body
+                   and b"123 euro / m2" in body and b'name="action" value="save_measure"' in body,
+                   "Advice not rendered beside existing measure form")
+            status, _, body = request(query={**preview_query, "advice_material_confirm": "0"})
+            demand(status == 200 and not json.loads(body)["maintenance_advice"]["available"],
+                   "Applicability confirmation bypassed")
+            demand(request(2, query=preview_query)[0] == 404, "Unauthorized knowledge reader can see advice")
+            db.execute("UPDATE office_ai_knowledge_revisions SET status='withdrawn' WHERE knowledge_id=?", (rule_id,))
+            db.commit()
+            status, _, body = request(query=preview_query)
+            demand(status == 200 and "maintenance_advice" not in json.loads(body), "Withdrawn rule can generate advice")
+            demand(persisted() == before_advice and controls()["revision"] == revision_before_advice,
+                   "Advice request changed stored dossier")
+            print("MAINTENANCE_SOURCE_BACKED_ADVICE_HTTP=PASS")
             save("save_allocation", {"name": "Fictieve verdeelsleutel", "members": [
                 {"id": "woning-a", "name": "Woning A", "weight": 60},
                 {"id": "woning-b", "name": "Woning B", "weight": 40}]})
