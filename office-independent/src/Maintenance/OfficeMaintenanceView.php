@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace Brebo\Office\Maintenance;
 require_once __DIR__.'/OfficeMaintenanceReport.php';
 require_once __DIR__.'/OfficeMaintenanceYearMatrix.php';
+require_once __DIR__.'/OfficeMaintenanceTwinqExport.php';
 require_once __DIR__.'/OfficeMaintenancePlanningBoard.php';
 
 /** Building-scoped, progressively enhanced workbench. Authority is enforced by its endpoint. */
@@ -196,6 +197,59 @@ final class OfficeMaintenanceView
         $scenarioField='<label class="mjop-field"><span>Scenario</span><select name="scenario_id">';foreach($d['scenarios'] as $s)$scenarioField.='<option value="'.self::h($s['id']).'"'.($s['id']===($c['scenario_id']??'basis')?' selected':'').'>'.self::h($s['name']).'</option>';$scenarioField.='</select></label>';
         $f='<form class="mjop-form" method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'"><input type="hidden" name="view" value="report">'.$scenarioField.$scopeFields().'<div class="mjop-form-actions"><button class="mjop-button" name="format" value="html">Rapport bekijken</button><button class="mjop-button mjop-button-secondary" name="format" value="pdf">PDF downloaden</button><button class="mjop-button mjop-button-secondary" name="format" value="csv">Planning als CSV</button></div></form>';
         $h=self::panel('Rapport samenstellen',$f,'Van volledig gebouw naar zone, bouwdeel, discipline, periode, verdeelsleutel of kostendrager. Rapporten bevatten conditieregistratie, grafieken, scenario’s, jaarplanning, kostenverdeling en financiële uitgangspunten.');
+        if ($c['can_manage']) {
+            // Twinq is a read-only, explicit export: no guessed objectcode or
+            // Hobs IDs, and no silent allocation of measures to a fund.
+            $posted = is_array($c['submitted'] ?? null) ? $c['submitted'] : [];
+            $selectedDefault = is_string($posted['twinq_fund_default'] ?? null)
+                ? $posted['twinq_fund_default'] : '';
+            $chosenFunds = is_array($posted['twinq_funds'] ?? null) ? $posted['twinq_funds'] : [];
+            $tw = '<form class="mjop-form" method="post" action="'
+                .self::h(self::url($c,['tab'=>'reports'])).'">'
+                .'<input type="hidden" name="action" value="export_twinq">'
+                .'<input type="hidden" name="csrf_token" value="'.self::h($c['csrf']).'">'
+                .'<input type="hidden" name="revision" value="'.(int)$c['revision'].'">'
+                .'<div class="mjop-form-grid">'
+                .'<label class="mjop-field"><span>Twinq-objectcode</span><input type="text" name="twinq_objectcode" '
+                .'maxlength="60" pattern="[A-Za-z0-9._-]+" required placeholder="Code uit Twinq" value="'
+                .self::h(is_string($posted['twinq_objectcode'] ?? null) ? $posted['twinq_objectcode'] : '')
+                .'"></label>'
+                .'<label class="mjop-field"><span>Standaard kostenfonds voor maatregelen</span>'
+                .'<select name="twinq_fund_default" required><option value="">Kies het fonds</option>';
+            foreach (\Brebo\Office\Maintenance\OfficeMaintenanceTwinqExport::FUNDS as $fund) {
+                $tw .= '<option value="'.self::h($fund).'"'
+                    .($selectedDefault === $fund ? ' selected' : '')
+                    .'>'.self::h($fund).'</option>';
+            }
+            $tw .= '</select></label></div>'
+                .'<details class="mjop-editor"><summary>Fonds per maatregel aanpassen (optioneel)</summary>'
+                .'<p class="mjop-note">Alleen afwijkingen van het standaardfonds selecteren. Dit wordt '
+                .'uitsluitend voor deze download toegepast; het MJOP verandert niet.</p>'
+                .'<div class="mjop-form-grid">';
+            $byElement = array_column($d['elements'], 'name', 'id');
+            foreach ($d['measures'] as $m) {
+                $id = (string)$m['id'];
+                $choice = is_string($chosenFunds[$id] ?? null) ? $chosenFunds[$id] : '';
+                $tw .= '<label class="mjop-field"><span>'
+                    .self::h(($byElement[$m['element_id']] ?? 'Bouwdeel').' · '.$m['description'])
+                    .'</span><select name="twinq_funds['.self::h($id).']">'
+                    .'<option value="">Standaardfonds</option>';
+                foreach (\Brebo\Office\Maintenance\OfficeMaintenanceTwinqExport::FUNDS as $fund) {
+                    $tw .= '<option value="'.self::h($fund).'"'
+                        .($choice === $fund ? ' selected' : '').'>'.self::h($fund).'</option>';
+                }
+                $tw .= '</select></label>';
+            }
+            $tw .= '</div></details><div class="mjop-form-actions">'
+                .'<button class="mjop-button" type="submit">Twinq XML downloaden</button></div></form>';
+            $h .= self::panel('Twinq-export · volledig gebouw', $tw,
+                'Exporteert alle vastgelegde onderhoudsmaatregelen, ook na de zichtbare planhorizon. '
+                .'Startjaren, cycli, hoeveelheden en eenheidsramingen worden overgenomen. '
+                .'De totaalprijs wordt inclusief het geregistreerde btw-tarief berekend. '
+                .'Scenariofactoren, indexering en fondsverdelingen uit CompanyControl worden niet stilzwijgend '
+                .'naar Twinq vertaald. Alleen 9% en 21% btw worden ondersteund. '
+                .'Ontbrekende NL-SfB-codes en eenheidsramingen blokkeren de export totdat ze zijn gecontroleerd.');
+        }
         if($c['can_manage']){$f=self::form($c,'issue_report').$scenarioField.$scopeFields().'<p class="mjop-note">Een vastgelegde versie bewaart deze selectie, bronrevisie, berekeningen en uitgangspunten. Latere dossierwijzigingen veranderen dit rapport niet.</p>'.self::submit('Rapportversie vastleggen');$h.=self::panel('Rapportversie vastleggen',$f);}
         $reports=$c['reports']??[];$rows=[];foreach($reports as $r){$id=$r['report_id']??$r['id'];$rows[]=[(string)$id,$r['created_at']??$r['generated_at']??'','Revisie '.($r['dossier_revision']??$r['revision']??''),$r['scenario_id']??'',$id];}
         $h.='<section class="mjop-panel"><h2>Vastgelegde rapporten</h2>';if($rows===[])$h.='<p class="mjop-empty">Nog geen rapportversie vastgelegd.</p>';else{$h.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Referentie</th><th>Datum</th><th>Bron</th><th>Scenario</th><th>Openen</th></tr></thead><tbody>';foreach($rows as $r){$id=array_pop($r);$h.='<tr>';foreach($r as $v)$h.='<td>'.self::h($v).'</td>';$h.='<td><a href="'.self::h(self::url($c,['report'=>$id,'format'=>'html'])).'">Bekijken</a> · <a href="'.self::h(self::url($c,['report'=>$id,'format'=>'pdf'])).'">PDF</a></td></tr>';}$h.='</tbody></table></div>';}$h.='</section>';
