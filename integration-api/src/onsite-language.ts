@@ -12,12 +12,19 @@ export function canonicalLanguage(value: string): string | null {
 }
 
 const language = z.string().refine(value => canonicalLanguage(value) !== null, "Invalid language tag");
-const safeText = z.string().min(1).max(4000).refine(
-  value => value.isWellFormed() && value.trim().length > 0 &&
-    !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value), "Invalid text"
+const isSafeText = (value: string): boolean => value.isWellFormed() && value.trim().length > 0 &&
+  !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
+const safeText = z.string().min(1).max(4000).refine(isSafeText, "Invalid text");
+
+// Match Office's canonical UTF-8 byte limit for released instructions (16,000)
+// and report messages (8,000). Do not enlarge the synthetic preview contract.
+export const EMPLOYEE_LANGUAGE_MAX_TEXT_BYTES = 16_000;
+const employeeText = z.string().min(1).max(EMPLOYEE_LANGUAGE_MAX_TEXT_BYTES).refine(
+  value => isSafeText(value) && new TextEncoder().encode(value).byteLength <= EMPLOYEE_LANGUAGE_MAX_TEXT_BYTES,
+  "Invalid or oversized employee text"
 );
 
-// Synthetic preview and separately gated employee routes share this content contract.
+// Synthetic preview retains its original content limit.
 export const languageContentSchema = z.object({
   text: safeText, source_language: language.nullable(), target_language: language,
 }).strict();
@@ -27,7 +34,7 @@ export const languageRequestSchema = languageContentSchema.extend({
 
 // Only the separately authorized Office server can use the employee route.
 export const employeeLanguageSchema = z.discriminatedUnion("kind", [
-  languageContentSchema.extend({contract:z.literal("onsite-employee-language-v1"),kind:z.literal("text"),processing_consent:z.literal(true)}).strict(),
+  languageContentSchema.extend({text:employeeText,contract:z.literal("onsite-employee-language-v1"),kind:z.literal("text"),processing_consent:z.literal(true)}).strict(),
   z.object({contract:z.literal("onsite-employee-language-v1"),kind:z.literal("speech"),processing_consent:z.literal(true),target_language:language,audio_base64:z.string().min(60).max(1_280_060)}).strict(),
 ]);
 
@@ -37,6 +44,9 @@ export const languageResultSchema = z.object({
   translated_text: safeText.nullable(),
   warning: z.string().max(500).nullable(),
 }).strict();
+
+// Response limit matches the Office PHP transport and native read-aloud policy.
+export const employeeLanguageResultSchema = languageResultSchema.extend({translated_text:employeeText.nullable()}).strict();
 
 // Optional deployment bindings: absent values must keep employee processing disabled.
 export type OnSiteEmployeeLanguageEnv = Env & {

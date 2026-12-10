@@ -25,6 +25,20 @@ describe("Employee language route (synthetic fixture only)",()=>{
     expect((await worker.fetch(await request({...payload,employee_id:1}),enabled)).status).toBe(422);
     expect((await worker.fetch(await request({contract:payload.contract,kind:"speech",processing_consent:true,target_language:"nl",audio_base64:"A".repeat(9000)}),enabled)).status).toBe(422);
   });
+  it("accepts 8,000-byte reports and 16,000-byte instructions and their full translation",async()=>{
+    for(const size of [8000,16000]) {
+      const prefix="OnSiteLengthFixture Wymiar 1200 mm ";
+      const source=prefix+"ą".repeat(Math.floor((size-prefix.length)/2))+"a".repeat((size-prefix.length)%2);
+      expect(new TextEncoder().encode(source).byteLength).toBe(size);
+      const response=await worker.fetch(await request({...payload,text:source}),enabled);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        source_text:source, translated_text:source.replace("Wymiar","Maat"),status:"translated",
+        human_review_required:true,stored:false,sent:false
+      });
+    }
+    expect((await worker.fetch(await request({...payload,text:"ą".repeat(8001)}),enabled)).status).toBe(422);
+  });
   it("keeps the original and technical measurement, requires review and rejects replay",async()=>{
     const id=crypto.randomUUID();
     const response=await worker.fetch(await request(payload,id),enabled);

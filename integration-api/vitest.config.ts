@@ -31,11 +31,12 @@ export default defineConfig({
               return Response.json({ error: "missing photo" }, { status: 400 });
             }
             const language = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_onsite_language";
+            const languageSource = language ? (JSON.parse(userText) as {text:string}).text : "";
             const output = userText.includes("Providerfout")
               ? {}
               : editorial ? { text:"Professionele fictieve toelichting.",human_review_required:true }
               : vision ? { summary: "Fictieve foto-observatie.", observations: [{ building_part: "Kozijn", visible_evidence: "Verflaag lokaal beschadigd", possible_defect: "Aantasting verflaag", suggested_follow_up: "Ter plaatse controleren" }], limitations: ["Geen verborgen gebreken vastgesteld"], human_review_required: true }
-              : language ? {status:"translated",detected_language:"pl",translated_text:"Maat 1200 mm",warning:null}
+              : language ? {status:"translated",detected_language:"pl",translated_text:languageSource.startsWith("OnSiteLengthFixture ") ? languageSource.replace("Wymiar","Maat") : "Maat 1200 mm",warning:null}
               : agent ? { text: "Controleer dit fictieve voorstel.", suggestedTools: [],
                   calculationProposals: [{ line_id: "frame", field: "quantity", proposed_value: "17.0000", reason: "Fictieve broncontrole", source_refs: ["calculation-line:frame"] }], recipeProposals: [] }
               : {

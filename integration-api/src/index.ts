@@ -384,7 +384,7 @@ async function onsiteEmployeeLanguage(request: Request, env: Env, path: string, 
   try {
     const result=input.kind==="speech"&&audio
       ? await speechPreview(input,audio,env)
-      : input.kind==="text" ? previewLanguage(input,await translateOnSiteText(input,env)) : null;
+      : input.kind==="text" ? previewLanguage(input,await translateOnSiteText(input,env,true)) : null;
     if(!result)throw new Error("Missing speech input");
     return Response.json({...result,contract:"onsite-employee-language-v1",kind:input.kind,request_id:requestId},
       {headers:{"Cache-Control":"no-store, private"}});

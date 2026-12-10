@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalLanguage, languageRequestSchema, employeeLanguageSchema, languageResultSchema, previewLanguage } from "../src/onsite-language";
+import { canonicalLanguage, languageRequestSchema, employeeLanguageSchema, employeeLanguageResultSchema, languageResultSchema, previewLanguage } from "../src/onsite-language";
 
 const request = (overrides = {}) => languageRequestSchema.parse({
   contract: "onsite-language-v1", test_mode: true, contains_real_data: false,
@@ -50,6 +50,22 @@ describe("OnSite language preview", () => {
 
 
 describe("Employee language contract",()=>{
+  it("accepts the full canonical UTF-8 Office instruction and report limits without widening synthetic previews",()=>{
+    const base={contract:"onsite-employee-language-v1",kind:"text",processing_consent:true,
+      source_language:"pl",target_language:"nl"};
+    for (const text of ["x".repeat(8000),"x".repeat(16000),"ą".repeat(8000),"🧰".repeat(4000)]) {
+      const parsed=employeeLanguageSchema.safeParse({...base,text});
+      expect(parsed.success).toBe(true);
+      if(parsed.success && parsed.data.kind==="text")expect(parsed.data.text).toBe(text);
+      expect(employeeLanguageResultSchema.safeParse({status:"translated",detected_language:"pl",translated_text:text,warning:null}).success).toBe(true);
+    }
+    for (const text of ["x".repeat(16001),"ą".repeat(8001),"🧰".repeat(4001),"x\u0000"," "]) {
+      expect(employeeLanguageSchema.safeParse({...base,text}).success).toBe(false);
+      expect(employeeLanguageResultSchema.safeParse({status:"translated",detected_language:"pl",translated_text:text,warning:null}).success).toBe(false);
+    }
+    expect(()=>request({text:"x".repeat(4001)})).toThrow();
+    expect(()=>result({translated_text:"x".repeat(4001)})).toThrow();
+  });
   it("requires explicit processing consent and rejects synthetic bypasses or identity fields",()=>{
     const input={contract:"onsite-employee-language-v1",kind:"text",processing_consent:true,
       text:"Fixture 1200 mm",source_language:null,target_language:"ar"};
