@@ -27,7 +27,7 @@ Voer pas na de geslaagde merge, source gate en VPS-uitrol uit op de bevoegde VPS
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat "/srv/brebo/office-test/current/.office-source-sha")" = "$CALC_SHA"
     CALC_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-migrate.php"
-    EXPECTED_BLOB="6195b1e720c50d782d766a350e8dad7005461375"
+    EXPECTED_BLOB="a3a1c430217548273b556871dacbde67bed87c21"
     test "$(git hash-object "$CALC_SOURCE")" = "$EXPECTED_BLOB"
     sudo install -o root -g root -m 0700 "$CALC_SOURCE" /usr/local/sbin/office-test-calc-migrate.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-migrate.php)" = "$EXPECTED_BLOB"
