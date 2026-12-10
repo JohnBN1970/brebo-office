@@ -47,6 +47,19 @@ $check(!str_contains($partialHtml,'<polyline')&&!str_contains($partialHtml,'Rese
 $context=['building'=>$snapshot['building'],'dossier'=>$d,'revision'=>7,'can_manage'=>true,'csrf'=>str_repeat('a',64),'tab'=>'overview','scenario_id'=>'basis','plan'=>$snapshot['plan'],'comparison'=>$snapshot['comparison'],'source_elements'=>[],'zones'=>[],'reports'=>[],'history'=>[['revision'=>7,'recorded_at'=>'2026-12-09','action'=>'save_measure','actor_operator_id'=>99]],'error'=>'','notice'=>'','edit'=>''];
 foreach(['overview','inspection','defects','measures','planning','scenarios','factors','allocation','capitalisation','reports'] as $tab){$context['tab']=$tab;$view=OfficeMaintenanceView::render($context);$check(str_contains($view,'</html>')&&str_contains($view,'Residentie Rivierstaete'),'Tab '.$tab.' renders.');$check(!str_contains($view,'style='),'Tab '.$tab.' uses central CSS.');}
 $context['tab']='inspection';$context['edit']='gevel';$view=OfficeMaintenanceView::render($context);$check(str_contains($view,'name="entity[id]" value="gevel"'),'Existing element editable without creating a duplicate.');
+$check(substr_count($view,'<fieldset class="mjop-inspection-group">')===3 && substr_count($view,'</fieldset>')>=3,'Inspection editor has three semantic field groups.');
+$check(str_contains($view,'class="mjop-table mjop-inspection-matrix"')&&str_contains($view,'data-condition="4"')&&str_contains($view,'Lokale aantasting van de verflaag'),'Matrix projects confirmed score and registered defect.');
+$check(str_contains($view,'Geen gebrek vastgelegd')&&str_contains($view,'Niet bevestigd')&&!str_contains($view,'data-condition="0"'),'Matrix retains uninspected and no-defect-record distinction.');
+$check(str_contains($view,'tab=defects&amp;edit=gebrek1')&&str_contains($view,'Bouwdelen beheren en archiveren'),'Matrix links to existing defect editor and preserves archive management.');
+$matrixReadOnly=OfficeMaintenanceView::render(array_replace($context,['can_manage'=>false]));
+$check(str_contains($matrixReadOnly,'mjop-inspection-matrix')&&!str_contains($matrixReadOnly,'tab=defects&amp;edit=gebrek1')&&!str_contains($matrixReadOnly,'name="action" value="archive_item"'),'Read-only matrix has no mutation controls.');
+
+foreach(['source_element_id','quantity','condition_score','condition_verified','norm_reference'] as $name)$check(substr_count($view,'name="entity['.$name.']"')===1,'Inspection retains single field '.$name);
+$groupContext=array_replace($context,['tab'=>'defects','edit'=>'gebrek1']);$groupView=OfficeMaintenanceView::render($groupContext);
+$check(substr_count($groupView,'<fieldset class="mjop-inspection-group">')===4,'Defect editor has four semantic field groups.');
+foreach(['element_id','severity','intensity','extent_percent','risk','latest_year','photo_document_id','notes'] as $name)$check(substr_count($groupView,'name="entity['.$name.']"')===1,'Defect retains single field '.$name);
+foreach(['inspection','defects'] as $tab){$readOnly=array_replace($context,['tab'=>$tab,'can_manage'=>false]);$check(!str_contains(OfficeMaintenanceView::render($readOnly),'mjop-inspection-group'),'Read-only '.$tab.' has no editor.');}
+
 $context['can_manage']=false;$view=OfficeMaintenanceView::render($context);$check(!str_contains($view,'method="post"'),'Read-only users receive no mutation form.');
 $context['can_manage']=true;$context['tab']='reports';$view=OfficeMaintenanceView::render($context);$check(str_contains($view,'>99</td>'),'History displays actual actor field.');
 
