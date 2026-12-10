@@ -33,7 +33,7 @@ FIXTURES = (
     "projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero",
     "marketing", "marketing-empty", "marketing-unavailable",
     "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
-    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start",
+    "project-execution", "project-handover", "project-packages", "project-dossier", "project-sales", "calc-start",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
@@ -219,9 +219,20 @@ window.addEventListener('load', () => setTimeout(() => {
         check(getComputedStyle(document.querySelector('.project-package-grid')).display==='grid','Package grid CSS missing');
       }
     } else {
-      const selected=isExecution?'Werkbegroting':'Dossier';
+      const selected=isExecution?'Werkbegroting':config.fixture==='project-sales'?'Verkoop':'Dossier';
       check(!work && primary?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent===selected,'Project card context incorrect');
-      if(!isExecution) {
+      if(config.fixture==='project-sales') {
+        const metrics=document.querySelector('.project-sales-metrics');
+        const amounts=[...document.querySelectorAll('.project-sales-metric strong')];
+        check(metrics && getComputedStyle(metrics).display==='grid' && getComputedStyle(metrics).gridTemplateColumns.split(' ').length===(config.width>700?6:2),'Sales amounts not in compact responsive grid');
+        check(amounts.length===5 && amounts.every(visible) && amounts[0]?.textContent.includes('25.000,00') && amounts[1]?.textContent.includes('25.000,00'),'Sales contract values missing');
+        const rows=[...document.querySelectorAll('details.project-sales-row')];
+        check(rows.length===4 && rows.every(row=>!row.open),'Sales rows not compact by default');
+        check(rows[1]?.querySelector('summary')?.textContent.includes('Termijnschema'),'Term schedule action missing');
+        rows[1]?.querySelector('summary')?.click();
+        check(rows[1]?.open===true && visible(rows[1]?.querySelector('.project-sales-row-body')),'Term schedule cannot be opened');
+        rows[1]?.querySelector('summary')?.click();
+      } else if(!isExecution) {
         const categories=document.querySelector('.project-category-grid');
         check(categories?.querySelectorAll('a.project-category-card').length===10 && getComputedStyle(categories).display==='grid','Dossier category card grid missing');
         check(categories?.querySelector('[aria-current=page]')?.textContent==='Werkplannen','Dossier category selection lost');
@@ -376,7 +387,7 @@ window.addEventListener('load', () => setTimeout(() => {
     }
     return 'rgb(255,255,255)';
   };
-  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small')].filter(visible);
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small,.project-sales-metric small,.project-sales-metric strong,.project-sales-row-title strong,.project-sales-row-title small,.project-sales-row-action')].filter(visible);
   for (const target of contrastTargets) {
     const style = getComputedStyle(target);
     const a = luminance(style.color), b = luminance(background(target));
