@@ -54,3 +54,7 @@
 .office-building-dossier-grid>section table{max-width:100%}
 .office-building-dossier-grid>section input,.office-building-dossier-grid>section select,.office-building-dossier-grid>section textarea{max-width:100%}
 @media(max-width:1050px){.office-building-dossier-grid{grid-template-columns:minmax(0,1fr)}}
+
+.office-building-dossier-grid.office-building-dossier-single{grid-template-columns:minmax(0,1fr)}
+.office-building-dossier-grid:empty{display:none}
+.office-buildings main .office-building-tabs a[aria-current=page]{color:var(--office-ink,#175a91);background:var(--office-ground,#e5f1fb);border-color:var(--office-blue,#175a91);font-weight:750}

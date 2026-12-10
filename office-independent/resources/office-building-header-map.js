@@ -1,5 +1,18 @@
 (() => {
   'use strict';
+  // Old dossier fragment links continue to reach their corresponding page.
+  const params = new URLSearchParams(location.search);
+  const fragment = location.hash.slice(1);
+  const tab = fragment.startsWith('woning-') ? 'woningen' : fragment;
+  if (!params.has('tab') && !params.has('opname_id') && !params.has('pdok_q') && !document.getElementById(fragment) && tab) {
+    const link = Array.from(document.querySelectorAll('.office-building-tabs a')).find(a => new URL(a.href).searchParams.get('tab') === tab);
+    if (link) {
+      const target = new URL(link.href);
+      target.hash = fragment;
+      location.replace(target.href);
+      return;
+    }
+  }
   const map = document.querySelector('[data-building-map]');
   if (!map) return;
   const section = map.closest('section');

@@ -20,6 +20,12 @@ foreach (['OFFICE_TEST_ZONE_WRITE_ENABLED','OFFICE_TEST_PROJECT_MAP_COORDINATES_
 }
 check(strpos($source,"==='create_map_zone'") < strpos($source,"// PDOK persistence readiness"),'POST before render');
 $css=file_get_contents(dirname(__DIR__).'/resources/office-buildings.css');
-check(str_contains($source,'class="office-building-dossier"')&&str_contains($source,'class="office-building-dossier-grid"'),'Dossier layout');
+check(str_contains($source,'class="office-building-dossier"')&&str_contains($source,'class="office-building-dossier-grid'),'Dossier layout');
 check(str_contains($css,'main.office-building-dossier{width:100%;max-width:none')&&str_contains($css,'grid-template-columns:repeat(2,minmax(0,1fr))'),'Full width and two columns');
+require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingDossierTabs.php';
+$tabs=['overzicht'=>'Overzicht','woningen'=>'Woningen','opnames'=>'Opnames','locatie'=>'Locatie'];
+foreach ([[[],'overzicht'],[['tab'=>'woningen'],'woningen'],[['tab'=>'historie'],'overzicht'],[['tab'=>['woningen']],'overzicht'],[['opname_id'=>'1'],'opnames'],[['pdok_q'=>'test'],'locatie']] as [$query,$expected]) {
+    check(\Brebo\Office\Buildings\OfficeBuildingDossierTabs::select($tabs,$query)===$expected,'Tab selection');
+}
+foreach (["\$activeTab==='woningen'","\$activeTab==='opnames'","\$activeTab==='locatie'",'&tab=woningen#woning-','aria-current="page"'] as $term) check(str_contains($source,$term),'Tab integration '.$term);
 echo "OFFICE_BUILDING_HEADER_MAP_OK\n";

@@ -33,7 +33,7 @@ final class OfficeBuildingHeaderMap
         $html='<section id="gebouwkaart" class="office-building-header-map"><h2>Gebouwkaart en zones</h2>';
         $html.='<div class="office-building-map-layout"><div>';
         if ($location===null) {
-            $html.='<p role="status">Geen geldige kaartlocatie. <a href="#locatie">Koppel eerst het BAG-adres.</a></p>';
+            $html.='<p role="status">Geen geldige kaartlocatie. <a href="/office-test/gebouwen?id='.$buildingId.'&amp;tab=locatie">Koppel eerst het BAG-adres.</a></p>';
         } else {
             $html.='<div class="office-building-map-stage" data-building-map data-x="'.$h($location['x']).'" data-y="'.$h($location['y']).'">';
             $html.='<img data-map-image src="'.$h(self::mapUrl($location)).'" alt="PDOK-luchtfoto van het gebouw" width="800" height="500" referrerpolicy="no-referrer">';
