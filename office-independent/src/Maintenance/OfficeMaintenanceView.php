@@ -82,7 +82,7 @@ final class OfficeMaintenanceView
         if(($c['error']??'')!=='')$h.='<div class="mjop-alert mjop-alert-error" role="alert">'.self::h($c['error']).'</div>';
         if(($c['notice']??'')!=='')$h.='<div class="mjop-alert mjop-alert-success" role="status">'.self::h($c['notice']).'</div>';
         $h.='<nav class="mjop-tabs" aria-label="Onderhoudswerkbank">';foreach(self::TABS as $tab=>$label)$h.='<a href="'.self::h(self::url($c,['tab'=>$tab,'scenario_id'=>$c['scenario_id']??'basis'])).'"'.($c['tab']===$tab?' aria-current="page"':'').'>'.self::h($label).'</a>';$h.='</nav>';
-        $h.='<div class="mjop-toolbar"><form method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$b['id'].'"><input type="hidden" name="tab" value="'.self::h($c['tab']).'">'.self::hiddenScope($c).'<label>Actief scenario <select name="scenario_id">';foreach($d['scenarios'] as $s)$h.='<option value="'.self::h($s['id']).'"'.((string)$s['id']===(string)($c['scenario_id']??'basis')?' selected':'').'>'.self::h($s['name']).'</option>';$h.='</select></label><button class="mjop-button mjop-button-secondary" type="submit">Toepassen</button></form><a class="mjop-button mjop-button-secondary" href="'.self::h(self::url($c,['view'=>'report','format'=>'pdf','scenario_id'=>$c['scenario_id']??'basis'])).'">Concept als PDF</a></div>';
+        if($c['tab']!=='reports') $h.='<div class="mjop-toolbar"><form method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$b['id'].'"><input type="hidden" name="tab" value="'.self::h($c['tab']).'">'.self::hiddenScope($c).'<label>Actief scenario <select name="scenario_id">';foreach($d['scenarios'] as $s)$h.='<option value="'.self::h($s['id']).'"'.((string)$s['id']===(string)($c['scenario_id']??'basis')?' selected':'').'>'.self::h($s['name']).'</option>';$h.='</select></label><button class="mjop-button mjop-button-secondary" type="submit">Toepassen</button></form><a class="mjop-button mjop-button-secondary" href="'.self::h(self::url($c,['view'=>'report','format'=>'pdf','scenario_id'=>$c['scenario_id']??'basis'])).'">Concept als PDF</a></div>';
         $h.=match($c['tab']){'inspection'=>self::inspection($c),'defects'=>self::defects($c),'measures'=>self::measures($c),'planning'=>self::planning($c),'scenarios'=>self::scenarios($c),'factors'=>self::factors($c),'allocation'=>self::allocation($c),'capitalisation'=>self::capitalisation($c),'reports'=>self::reports($c),default=>self::overview($c)};
         return $h.'<footer class="mjop-workbench-footer">CompanyControl · Meerjarenonderhoud · NEN-conditieregistratie, planningsbeleid en financiering blijven herleidbaar.</footer></main></body></html>';
     }
@@ -195,8 +195,25 @@ final class OfficeMaintenanceView
             return $h;
         };
         $scenarioField='<label class="mjop-field"><span>Scenario</span><select name="scenario_id">';foreach($d['scenarios'] as $s)$scenarioField.='<option value="'.self::h($s['id']).'"'.($s['id']===($c['scenario_id']??'basis')?' selected':'').'>'.self::h($s['name']).'</option>';$scenarioField.='</select></label>';
-        $f='<form class="mjop-form" method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'"><input type="hidden" name="view" value="report">'.$scenarioField.$scopeFields().'<div class="mjop-form-actions"><button class="mjop-button" name="format" value="html">Rapport bekijken</button><button class="mjop-button mjop-button-secondary" name="format" value="pdf">PDF downloaden</button><button class="mjop-button mjop-button-secondary" name="format" value="csv">Planning als CSV</button></div></form>';
-        $h=self::panel('Rapport samenstellen',$f,'Van volledig gebouw naar zone, bouwdeel, discipline, periode, verdeelsleutel of kostendrager. Rapporten bevatten conditieregistratie, grafieken, scenario’s, jaarplanning, kostenverdeling en financiële uitgangspunten.');
+        // One selection for all report actions. Managers submit POST with CSRF;
+        // preview/download actions redirect to the existing read-only GET route.
+        // Readers keep the original GET route without any write credentials.
+        $manage=(bool)$c['can_manage'];
+        $f=$manage
+            ? '<form class="mjop-form mjop-report-form" method="post" action="'.self::h(self::url($c,['tab'=>'reports'])).'"><input type="hidden" name="csrf_token" value="'.self::h($c['csrf']).'"><input type="hidden" name="revision" value="'.(int)$c['revision'].'">'
+            : '<form class="mjop-form mjop-report-form" method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'"><input type="hidden" name="view" value="report">';
+        $f.='<div class="mjop-report-layout"><div class="mjop-report-settings"><h3>Rapportinstellingen</h3>'.$scenarioField.$scopeFields().'</div>';
+        $period=OfficeMaintenanceReport::periodInfo($c['plan'],$d['settings']);
+        $f.='<aside class="mjop-report-preview" aria-label="Voorbeeld actieve selectie"><h3>Rapportvoorbeeld</h3><div class="mjop-preview-paper"><p class="mjop-preview-brand">CompanyControl · Meerjarenonderhoud</p><h4>'.self::h($c['building']['building_name']).'</h4><p>'.self::h($period['label']).' · '.self::h($c['plan']['scenario']['name']??$c['scenario_id']).'</p>'.OfficeMaintenanceReport::costChart($c['plan']['years'],'Onderhoudsraming per jaar',(int)($d['settings']['estimate_rounding_euros']??100)).'<p>Conditie · Maatregelen · Kostenraming</p></div><p class="mjop-muted">Voorbeeld van de laatst geladen selectie. Kies Rapport bekijken voor het actuele rapport met de ingevulde filters.</p></aside></div>';
+        $f.='<div class="mjop-form-actions mjop-report-actions">';
+        foreach(['html'=>'Rapport bekijken','pdf'=>'PDF downloaden','csv'=>'Planning als CSV'] as $format=>$label){
+            $f.='<button type="submit" class="mjop-button'.($format==='html'?'':' mjop-button-secondary').'" name="'.($manage?'action':'format').'" value="'.($manage?'preview_'.$format:$format).'">'.self::h($label).'</button>';
+        }
+        if($manage)$f.='<button type="submit" class="mjop-button mjop-button-secondary" name="action" value="issue_report">Rapportversie vastleggen</button>';
+        $f.='</div>';
+        if($manage)$f.='<p class="mjop-muted mjop-report-retention">Een vastgelegde versie bewaart de gekozen selectie, bronrevisie, berekeningen en uitgangspunten. Latere dossierwijzigingen veranderen dit rapport niet.</p>';
+        $f.='<input type="hidden" name="form_complete" value="1"></form>';
+        $h=self::panel('Rapport samenstellen',$f,'Kies één selectie voor bekijken, downloaden of vastleggen. De rapportage bevat conditie, maatregelen, planning, kostenverdeling en financiële uitgangspunten.');
         if ($c['can_manage']) {
             // Twinq is a read-only, explicit export: no guessed objectcode or
             // Hobs IDs, and no silent allocation of measures to a fund.
@@ -242,15 +259,14 @@ final class OfficeMaintenanceView
             }
             $tw .= '</div></details><div class="mjop-form-actions">'
                 .'<button class="mjop-button" type="submit">Twinq XML downloaden</button></div></form>';
-            $h .= self::panel('Twinq-export · volledig gebouw', $tw,
+            $h .= '<details class="mjop-editor mjop-export-panel"'.(($posted['action']??'')==='export_twinq'?' open':'').'><summary>Exporteren naar Twinq · volledig gebouw</summary>'.self::panel('Twinq XML', $tw,
                 'Exporteert alle vastgelegde onderhoudsmaatregelen, ook na de zichtbare planhorizon. '
                 .'Startjaren, cycli, hoeveelheden en eenheidsramingen worden overgenomen. '
                 .'De totaalprijs wordt inclusief het geregistreerde btw-tarief berekend. '
                 .'Scenariofactoren, indexering en fondsverdelingen uit CompanyControl worden niet stilzwijgend '
                 .'naar Twinq vertaald. Alleen 9% en 21% btw worden ondersteund. '
-                .'Ontbrekende NL-SfB-codes en eenheidsramingen blokkeren de export totdat ze zijn gecontroleerd.');
+                .'Ontbrekende NL-SfB-codes en eenheidsramingen blokkeren de export totdat ze zijn gecontroleerd.').'</details>';
         }
-        if($c['can_manage']){$f=self::form($c,'issue_report').$scenarioField.$scopeFields().'<p class="mjop-note">Een vastgelegde versie bewaart deze selectie, bronrevisie, berekeningen en uitgangspunten. Latere dossierwijzigingen veranderen dit rapport niet.</p>'.self::submit('Rapportversie vastleggen');$h.=self::panel('Rapportversie vastleggen',$f);}
         $reports=$c['reports']??[];$rows=[];foreach($reports as $r){$id=$r['report_id']??$r['id'];$rows[]=[(string)$id,$r['created_at']??$r['generated_at']??'','Revisie '.($r['dossier_revision']??$r['revision']??''),$r['scenario_id']??'',$id];}
         $h.='<section class="mjop-panel"><h2>Vastgelegde rapporten</h2>';if($rows===[])$h.='<p class="mjop-empty">Nog geen rapportversie vastgelegd.</p>';else{$h.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Referentie</th><th>Datum</th><th>Bron</th><th>Scenario</th><th>Openen</th></tr></thead><tbody>';foreach($rows as $r){$id=array_pop($r);$h.='<tr>';foreach($r as $v)$h.='<td>'.self::h($v).'</td>';$h.='<td><a href="'.self::h(self::url($c,['report'=>$id,'format'=>'html'])).'">Bekijken</a> · <a href="'.self::h(self::url($c,['report'=>$id,'format'=>'pdf'])).'">PDF</a></td></tr>';}$h.='</tbody></table></div>';}$h.='</section>';
         $rows=[];foreach($c['history']??[] as $r)$rows[]=[$r['revision']??'',$r['created_at']??$r['recorded_at']??'',$r['action']??'',$r['actor_operator_id']??$r['actor_id']??$r['operator_id']??$r['created_by_operator_id']??''];return $h.'<details class="mjop-editor"><summary>Wijzigingshistorie</summary>'.OfficeMaintenanceReport::table(['Revisie','Datum','Wijziging','Gebruiker'],$rows).'</details>';
