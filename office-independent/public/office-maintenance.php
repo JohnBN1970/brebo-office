@@ -100,6 +100,24 @@ try {
             if (str_starts_with($action, 'save_') && ($_POST['form_complete'] ?? '') !== '1') {
                 throw new InvalidArgumentException('Het formulier is onvolledig ontvangen. Er is niets opgeslagen. Neem contact op met de beheerder als dit na herladen terugkomt.');
             }
+            if ($action === 'export_twinq') {
+                // A download must never mutate the dossier or issue a report.
+                // Keep the existing authenticated building ACL, CSRF and revision check.
+                $current = $repository->load($actor, $buildingId);
+                if ($current['revision'] !== $revision) {
+                    throw new DomainException('Revisieconflict: het MJOP is inmiddels aangepast. Herlaad voordat je de Twinq-export maakt.');
+                }
+                require_once $src . 'Maintenance/OfficeMaintenanceTwinqExport.php';
+                $bytes = \Brebo\Office\Maintenance\OfficeMaintenanceTwinqExport::render(
+                    $current['dossier'], $_POST
+                );
+                header('Content-Type: application/xml; charset=utf-8');
+                header('Content-Disposition: attachment; filename="CompanyControl-Twinq-gebouw-'
+                    . $buildingId . '-rev-' . $revision . '.xml"');
+                header('Content-Length: ' . strlen($bytes));
+                echo $bytes;
+                exit;
+            }
             if ($action === 'issue_report') {
                 $report = $repository->issue($actor, $buildingId, $revision, $scenarioId, $scope);
                 if ($jsonRequested) {
