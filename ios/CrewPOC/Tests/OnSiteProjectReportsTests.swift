@@ -1,0 +1,45 @@
+import XCTest
+@testable import BreboCrewPOC
+
+final class OnSiteProjectReportsTests: XCTestCase {
+    func testReportPreservesOriginalAndExplicitNulls() throws {
+        let id = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+        let payload = try OnSiteReportPayload.make(event: id, project: "10", package: nil,
+            kind: .progress, original: "Wymiar 1200 mm", language: "pl", material: OnSiteReportMaterial(), photos: [])
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        XCTAssertEqual(body.count, 10)
+        XCTAssertEqual(body["original_text"] as? String, "Wymiar 1200 mm")
+        XCTAssertEqual(body["source_language"] as? String, "pl")
+        XCTAssertTrue(body["wbs_node_id"] is NSNull)
+        XCTAssertTrue(body["release_revision"] is NSNull)
+        XCTAssertTrue(body["material_request"] is NSNull)
+        XCTAssertEqual(try OnSiteReportPayload.eventId(payload), id.uuidString.lowercased())
+    }
+    func testMaterialRequestUsesExactQuantityAndOpenLanguageTag() throws {
+        var material = OnSiteReportMaterial()
+        material.material = "Glas"; material.quantity = "2,500"; material.unit = "m2"; material.location = "Blok A"
+        let payload = try OnSiteReportPayload.make(project: "10", package: nil, kind: .materialRequest,
+            original: "", language: "zh-Hant", material: material, photos: [])
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        let request = try XCTUnwrap(body["material_request"] as? [String: String])
+        XCTAssertEqual(request["quantity"], "2.500")
+        XCTAssertEqual(body["source_language"] as? String, "zh-Hant")
+        material.quantity = "0"
+        XCTAssertThrowsError(try material.dictionary())
+    }
+    func testEncryptedOutboxCannotBeReadByDifferentIdentityOrOverwritten() throws {
+        OnSiteReportOutbox.clear()
+        defer { OnSiteReportOutbox.clear() }
+        let token = "fixture-test-device-token-123456"
+        let payload = try OnSiteReportPayload.make(project: "10", package: nil, kind: .question,
+            original: "Fixture", language: "", material: OnSiteReportMaterial(), photos: [])
+        try OnSiteReportOutbox.enqueue(payload, token: token)
+        XCTAssertEqual(try OnSiteReportOutbox.pending(token)?.payload, payload)
+        XCTAssertThrowsError(try OnSiteReportOutbox.pending("other-device-token"))
+        XCTAssertThrowsError(try OnSiteReportOutbox.enqueue(payload, token: token))
+        try OnSiteReportOutbox.block(payload, token: token, status: 403)
+        XCTAssertEqual(try OnSiteReportOutbox.pending(token)?.blockedStatus, 403)
+        try OnSiteReportOutbox.acknowledge(payload, token: token)
+        XCTAssertNil(try OnSiteReportOutbox.pending(token))
+    }
+}

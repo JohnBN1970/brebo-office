@@ -39,8 +39,10 @@ public class OnSiteDeviceTest {
     }
     @Test public void welcomeScreenStartsAndCanBeCaptured() throws Exception {
         try(ActivityScenario<MainActivity> activity=ActivityScenario.launch(MainActivity.class)) {
-            assertTrue(device.wait(Until.hasObject(By.text("Welkom op de bouwplaats")),15000));
-            assertTrue(device.hasObject(By.text("Toestel koppelen")));
+            activity.onActivity(a->{
+                assertNotNull(findText(a.findViewById(android.R.id.content),"Welkom op de bouwplaats"));
+                assertTrue(findText(a.findViewById(android.R.id.content),"Toestel koppelen") instanceof android.widget.Button);
+            });
             assertNull(new Vault(context).token());
             // The test runner uninstalls the app afterwards, so retain the capture outside app storage.
             device.executeShellCommand("screencap -p /sdcard/Download/onsite-welcome.png");
@@ -49,12 +51,14 @@ public class OnSiteDeviceTest {
     }
     @Test public void invalidActivationIsExplainedWithoutLinking() throws Exception {
         try(ActivityScenario<MainActivity> activity=ActivityScenario.launch(MainActivity.class)) {
-            UiObject2 linkButton=device.wait(Until.findObject(By.text("Toestel koppelen")),15000);
-            assertNotNull("Activation button must be visible",linkButton);
-            linkButton.click();
-            assertTrue(device.wait(Until.hasObject(By.text("Vul de activatiecode uit je persoonlijke link in.")),15000));
+            activity.onActivity(a->{
+                android.view.View button=findText(a.findViewById(android.R.id.content),"Toestel koppelen");
+                assertNotNull("Activation button must be present",button);
+                assertTrue(button.performClick());
+            });
+            assertMessage(activity,"Vul de activatiecode uit je persoonlijke link in.");
             assertNull(new Vault(context).token());
-            device.findObject(By.text("OK")).click();
+            dismissMessage(activity);
         }
     }
     @Test public void personalActivationLinkIsClearedFromIntentAndSurvivesFailedRequestAndRecreation() throws Exception {
@@ -71,8 +75,8 @@ public class OnSiteDeviceTest {
                 // Restore only its routing metadata; the app's saved pending token is unchanged.
                 a.setIntent(launchMetadata);
             });
-            assertTrue("Personal link must attempt activation against fixture",device.wait(Until.hasObject(By.text("Geen verbinding met Office of fout bij het verwerken van de activatie. Probeer opnieuw.")),30000));
-            device.findObject(By.text("OK")).click();
+            assertMessage(activity,"Geen verbinding met Office of fout bij het verwerken van de activatie. Probeer opnieuw.");
+            dismissMessage(activity);
             activity.recreate();
             activity.onActivity(a->{
                 android.view.ViewGroup content=a.findViewById(android.R.id.content);
@@ -80,6 +84,35 @@ public class OnSiteDeviceTest {
             });
             assertNull(new Vault(context).token());
         }
+    }
+    // Inspect the actual activity/dialog hierarchy on the UI thread rather
+    // than another system window that may temporarily obscure the emulator.
+    private android.view.View findText(android.view.View view,String text) {
+        if(view instanceof android.widget.TextView && text.contentEquals(((android.widget.TextView)view).getText()))return view;
+        if(view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++){android.view.View found=findText(group.getChildAt(i),text);if(found!=null)return found;}
+        }
+        return null;
+    }
+    private void assertMessage(ActivityScenario<MainActivity> activity,String expected) {
+        long until=android.os.SystemClock.elapsedRealtime()+35000;
+        while(android.os.SystemClock.elapsedRealtime()<until) {
+            boolean[] found={false};
+            activity.onActivity(a->{
+                android.app.AlertDialog dialog=a.currentMessage();
+                if(dialog!=null&&dialog.isShowing()){
+                    android.widget.TextView body=dialog.findViewById(android.R.id.message);
+                    found[0]=body!=null&&expected.contentEquals(body.getText());
+                }
+            });
+            if(found[0])return;
+            android.os.SystemClock.sleep(200);
+        }
+        fail("Expected actual activity dialog: "+expected);
+    }
+    private void dismissMessage(ActivityScenario<MainActivity> activity) {
+        activity.onActivity(a->{assertNotNull(a.currentMessage());a.currentMessage().dismiss();});
     }
     private EditText findInput(android.view.View v) {
         if(v instanceof EditText)return (EditText)v;
@@ -100,9 +133,9 @@ public class OnSiteDeviceTest {
                 a.setIntent(routing);
             });
             // The deliberately unreachable emulator API proves the activation was attempted.
-            assertTrue(device.wait(Until.hasObject(By.text("Geen verbinding met Office of fout bij het verwerken van de activatie. Probeer opnieuw.")),30000));
+            assertMessage(activity,"Geen verbinding met Office of fout bij het verwerken van de activatie. Probeer opnieuw.");
             assertNull(new Vault(context).token());
-            device.findObject(By.text("OK")).click();
+            dismissMessage(activity);
         }
     }
     @Test public void personalLinkCannotSilentlyReplaceLinkedEmployee() throws Exception {
@@ -115,9 +148,9 @@ public class OnSiteDeviceTest {
                 a.onNewIntent(link);
                 a.setIntent(routing);
             });
-            assertTrue(device.wait(Until.hasObject(By.text("Dit toestel is al gekoppeld. Ontkoppel het eerst als je een andere medewerker wilt activeren.")),15000));
+            assertMessage(activity,"Dit toestel is al gekoppeld. Ontkoppel het eerst als je een andere medewerker wilt activeren.");
             assertEquals("existing-emulator-device-token",new Vault(context).token());
-            device.findObject(By.text("OK")).click();
+            dismissMessage(activity);
         }
     }
     @Test public void deviceTokenRoundTripsThroughAndroidKeystore() throws Exception {
@@ -160,6 +193,20 @@ public class OnSiteDeviceTest {
             assertEquals(1,store.rejected());
             assertTrue(store.pending().isEmpty());
         }
+    }
+    @Test public void encryptedReportRetryRemainsBoundToDevice() throws Exception {
+        String token="fixture-device-token-for-report-123456";
+        new Vault(context).save(token);
+        JSONObject report=new JSONObject().put("contract",ReportOutbox.CONTRACT)
+            .put("event_id","00000000-0000-4000-8000-000000000001").put("original_text","fixture 1200 mm");
+        ReportOutbox.enqueue(context,token,report);
+        assertEquals(report.toString(),ReportOutbox.read(context,token).payload().toString());
+        byte[] ciphertext=java.nio.file.Files.readAllBytes(new java.io.File(context.getNoBackupFilesDir(),"onsite-report.sealed").toPath());
+        assertFalse(new String(ciphertext,java.nio.charset.StandardCharsets.UTF_8).contains("fixture 1200 mm"));
+        try{ReportOutbox.read(context,"different-device-token");fail("Other identity must not read report");}catch(java.security.GeneralSecurityException expected){}
+        try{ReportOutbox.enqueue(context,token,report);fail("Pending report must not be overwritten");}catch(java.io.IOException expected){}
+        new Vault(context).clear();
+        assertNull(ReportOutbox.read(context,token));
     }
     @Test public void monitoringCannotStartWithoutUserConsent() throws Exception {
         assertFalse(Zones.allowed(context));
