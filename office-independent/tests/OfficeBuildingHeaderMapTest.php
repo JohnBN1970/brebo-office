@@ -9,7 +9,7 @@ check(is_array($p),'valid location');
 check(OfficeBuildingHeaderMap::location(null,4)===null,'missing location');
 parse_str((string)parse_url(OfficeBuildingHeaderMap::mapUrl($p),PHP_URL_QUERY),$q);
 check($q['width']==='800'&&$q['height']==='500','image aspect');
-$zones=[['zone_name'=>'<Werk>','latitude'=>52.08,'longitude'=>4.31,'radius_metres'=>25]];
+$zones=[['id'=>9,'revision'=>3,'zone_name'=>'<Werk>','latitude'=>52.08,'longitude'=>4.31,'radius_metres'=>25]];
 $html=OfficeBuildingHeaderMap::render(7,$p,$zones,'token');
 foreach (['id="gebouwkaart"','data-map-overlay','data-zone-lat','cx="400"','cy="250"','&lt;Werk&gt;','data-zone-preview','create_map_zone','id=7','Zone opslaan'] as $s) check(str_contains($html,$s),$s);
 check(str_contains($html,'data-zone-preview visibility="hidden"'),'draft hidden on initial render');
@@ -33,4 +33,9 @@ foreach ([[[],'overzicht'],[['tab'=>'woningen'],'woningen'],[['tab'=>'historie']
     check(\Brebo\Office\Buildings\OfficeBuildingDossierTabs::select($tabs,$query)===$expected,'Tab selection');
 }
 foreach (["\$activeTab==='woningen'","\$activeTab==='opnames'","\$activeTab==='locatie'",'&tab=woningen#woning-','aria-current="page"'] as $term) check(str_contains($source,$term),'Tab integration '.$term);
+$edit=OfficeBuildingHeaderMap::render(7,$p,$zones,'token','9');
+foreach (['data-zone-edit','update_map_zone','remove_map_zone','zone_revision','Zone aanpassen','Zone definitief deactiveren'] as $term) check(str_contains($edit,$term),'Edit/remove '.$term);
+check(!str_contains($edit,'class="office-building-map-zone"'),'selected saved circle not duplicated during edit');
+check(!str_contains(OfficeBuildingHeaderMap::render(7,$p,$zones,'','9'),'remove_map_zone'),'read-only no mutation');
+check(!str_contains(OfficeBuildingHeaderMap::render(7,$p,$zones,'token','99'),'data-zone-edit'),'foreign edit ignored');
 echo "OFFICE_BUILDING_HEADER_MAP_OK\n";
