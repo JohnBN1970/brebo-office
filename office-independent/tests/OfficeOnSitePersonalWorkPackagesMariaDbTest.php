@@ -26,11 +26,27 @@ $db->exec('CREATE TABLE office_project_memberships(project_id BIGINT UNSIGNED NO
 foreach (OfficeInzetSchema::statements() as $sql) $db->exec($sql);
 foreach (OnSiteDeviceTokenSchema::statements() as $sql) $db->exec($sql);
 foreach (OfficeDocumentRegistry::schema() as $sql) $db->exec($sql);
-foreach ([$root.'/deployment/hostinger/sql/office-project-wbs-rbs.sql',$root.'/schema/office-onsite-workpackages.sql'] as $file) {
+foreach ([$root.'/deployment/hostinger/sql/office-project-wbs-rbs.sql'] as $file) {
     $source=file_get_contents($file);
     if (!is_string($source)) throw new RuntimeException('missing_fixture_schema');
     foreach (array_filter(array_map('trim',explode(';',preg_replace('/^--[^\n]*$/m','',$source)))) as $sql) $db->exec($sql);
 }
+// Run the same reviewed migration class that the privileged VPS CLI uses.
+require_once $root.'/deployment/vps/OfficeOnSiteWorkPackageSchema.php';
+$db->exec('CREATE TABLE office_development_migrations(migration_id VARCHAR(190) PRIMARY KEY,checksum CHAR(64) NOT NULL,applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
+if (OfficeOnSiteWorkPackageSchema::plan($db,$root)['status']!=='PENDING') throw new RuntimeException('fixture_plan_not_pending');
+if ((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE 'office_onsite_package_%'")->fetchColumn()!==0) throw new RuntimeException('plan_must_not_write');
+OfficeOnSiteWorkPackageSchema::install($db,$root);
+OfficeOnSiteWorkPackageSchema::install($db,$root);
+if(OfficeOnSiteWorkPackageSchema::plan($db,$root)['status']!=='VERIFIED')throw new RuntimeException('fixture_plan_not_verified');
+if((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()!==1)throw new RuntimeException('migration_not_idempotent');
+$db->exec("UPDATE office_development_migrations SET checksum=REPEAT('0',64)");
+$blocked=false;
+try { OfficeOnSiteWorkPackageSchema::plan($db,$root); } catch(RuntimeException $e) { $blocked=$e->getMessage()==='PACKAGE_MIGRATION_CHECKSUM_CHANGED'; }
+if(!$blocked)throw new RuntimeException('checksum_mismatch_not_blocked');
+$q=$db->prepare('UPDATE office_development_migrations SET checksum=?');
+$q->execute([OfficeOnSiteWorkPackageSchema::source($root)['checksum']]);
+echo "ONSITE_WORK_PACKAGE_MIGRATION_FIXTURE_PASS\n";
 $db->exec("INSERT INTO office_projects VALUES(10),(20)");
 $db->exec("INSERT INTO office_operator_accounts VALUES(1,1),(2,1),(3,0)");
 $db->exec("INSERT INTO office_project_memberships VALUES(10,1,'manage'),(10,2,'read'),(10,3,'manage'),(20,1,'manage')");
