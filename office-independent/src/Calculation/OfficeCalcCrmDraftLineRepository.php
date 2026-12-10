@@ -58,7 +58,7 @@ final class OfficeCalcCrmDraftLineRepository
 
     public function save(int $draftId,int $actorId,string $lineId,string $costType,
         string $description,int $quantity,int $unitCostCents,?string $activityRef,
-        callable $canManageOpportunity,?string $expectedRevision=null,string $reason='Calculatieregel gewijzigd',?string $exactQuantity=null,?string $exactUnitCost=null,?string $unit=null,?array $priceSource=null,?array $quantityAdjustment=null,?array $labor=null,?array $costComponents=null,?int $buildingElementId=null,?int $buildingElementRevision=null,?int $sourceBuildingId=null,?\Closure $afterSave=null): void
+        callable $canManageOpportunity,?string $expectedRevision=null,string $reason='Calculatieregel gewijzigd',?string $exactQuantity=null,?string $exactUnitCost=null,?string $unit=null,?array $priceSource=null,?array $quantityAdjustment=null,?array $labor=null,?array $costComponents=null,?int $buildingElementId=null,?int $buildingElementRevision=null,?int $sourceBuildingId=null,?\Closure $afterSave=null,?int $newHeadingId=null): void
     {
         if ($draftId<1 || $actorId<1 || !preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$lineId)
             || !isset(self::TYPES[$costType]) || trim($description)==='' || mb_strlen($description)>500
@@ -242,6 +242,13 @@ final class OfficeCalcCrmDraftLineRepository
                     $costs['other_unit_cost']]);
             }
             $savedLineRowId=$existing!==false?(int)$existing:(int)$this->db->lastInsertId();
+            if($newHeadingId!==null){
+                foreach(['OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED','OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'] as $flag)
+                    if(getenv($flag)!=='enabled')throw new DomainException('Paragraafinvoer is nog niet beschikbaar.');
+                if($existing!==false)throw new DomainException('Verplaats een bestaande regel via de paragraafindeling.');
+                require_once __DIR__.'/OfficeCalcHeadingRepository.php';
+                (new OfficeCalcHeadingRepository($this->db))->assign($version,$newHeadingId,$savedLineRowId);
+            }
             if(getenv('OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED')==='enabled'){
                 $lineRowId=$savedLineRowId;
                 if($buildingElementId!==null){
