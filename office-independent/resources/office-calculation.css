@@ -146,3 +146,37 @@ body.office-ui .sheet-tabs button[aria-selected=true] {
   background:var(--office-raised,#f2f5fa);
   color:var(--office-muted,#596777);
 }
+
+
+/* Canonical Calc commercial settings: no layout-wide or inline overrides. */
+.office-ui .calc-commercial-method-choice {
+  border:1px solid var(--office-line,#b6c3d4);
+  border-radius:8px;
+  padding:12px 14px;
+  margin-block:12px;
+}
+.office-ui .calc-commercial-method-choice legend {font-weight:700; padding-inline:5px;}
+.office-ui .calc-commercial-method-choice label {display:grid; gap:5px; max-width:440px;}
+.office-ui .calc-commercial-method-choice select {
+  width:100%;
+  padding:9px;
+  border:1px solid var(--office-line,#b6c3d4);
+  border-radius:6px;
+  background:var(--office-surface,#fff);
+  color:var(--office-text,#1d2732);
+}
+.office-ui .calc-commercial-method-fields {
+  border-inline-start:3px solid var(--office-blue,#244c89);
+  padding:10px 14px;
+  margin:12px 0;
+  background:var(--office-raised,#f4f7fb);
+}
+.office-ui .calc-commercial-method-fields[hidden] {display:none!important;}
+.office-ui .calc-commercial-method-fields h3 {margin-top:0;}
+.office-ui .calc-commercial-panel .calc-scroll {max-width:100%; overflow-x:auto;}
+.office-ui .calc-commercial-table {min-width:790px;}
+.office-ui .calc-commercial-table td small {display:block; color:var(--office-muted,#596777); margin-top:4px;}
+.office-ui .calc-commercial-part {min-width:225px;}
+.office-ui .calc-commercial-part summary {cursor:pointer; color:var(--office-blue,#244c89); font-weight:600;}
+.office-ui .calc-commercial-part form {padding:8px; background:var(--office-raised,#f4f7fb); border-radius:6px;}
+.office-ui .calc-commercial-part .calc-recipe-fields {grid-template-columns:repeat(auto-fit,minmax(125px,1fr));}
