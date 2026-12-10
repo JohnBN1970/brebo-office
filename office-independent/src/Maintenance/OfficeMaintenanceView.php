@@ -127,7 +127,7 @@ final class OfficeMaintenanceView
                 else{
                     $label=self::h($r['description']);
                     if($c['can_manage'])$label='<a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>'defect:'.$r['id']])).'#mjop-editor">'.$label.'</a>';
-                    $h.='<td>'.$label.'</td><td>'.self::h($r['severity']).'</td><td>'.self::h($r['intensity']).'</td><td>'.self::h(OfficeMaintenanceReport::num($r['extent_percent'],2).'% · klasse '.($r['extent_class']??'—')).'</td><td>'.self::h(OfficeMaintenanceReport::riskLabel($r['risk'])).'</td><td>'.self::h($r['latest_year']??'—').'</td><td>'.(!empty($r['photo_document_id'])?'Gekoppeld':'—').'</td>';
+                    $h.='<td>'.$label.'</td><td>'.self::h($r['severity']).'</td><td>'.self::h($r['intensity']).'</td><td>'.self::h(OfficeMaintenanceReport::num($r['extent_percent'],2).'% · klasse '.($r['extent_class']??'—')).'</td><td>'.self::h(OfficeMaintenanceReport::riskLabel($r['risk'])).'</td><td>'.self::h($r['latest_year']??'—').'</td><td>'.(!empty($r['photo_document_id'])?'<a href="'.self::h(self::url($c,['view'=>'inspection_photo','photo_id'=>$r['photo_document_id']])).'">Foto bekijken</a>':'—').'</td>';
                 }
                 $linked=$measures[$e['id']]??[];
                 $h.='<td>'.count($linked);
@@ -160,7 +160,15 @@ final class OfficeMaintenanceView
     private static function inspection(array $c):string
     {
         $rows=[];foreach($c['dossier']['elements'] as $e)$rows[]=[$e['code'].' · '.$e['name'],($e['zone']??'').' / '.$e['discipline'],$e['quantity'].' '.$e['unit'],OfficeMaintenanceReport::coverageLabel($e['inspection_coverage']),($e['condition_verified']??false)?(string)$e['condition_score']:'Niet bevestigd',$e['inspection_date']??'',$e['id']];
-        $h=self::inspectionMatrix($c);if(!$c['can_manage'])return $h;
+        $h=self::inspectionMatrix($c);
+        $photos=$c['photos']??[];
+        if($photos!==[]){
+            $p='<form class="mjop-form" method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'"><input type="hidden" name="view" value="inspection_photo"><div class="mjop-form-grid"><label class="mjop-field"><span>Gebouwfoto</span><select name="photo_id" required><option value="">Selecteer een foto</option>';
+            foreach($photos as $photo)$p.='<option value="'.(int)$photo['id'].'">'.self::h($photo['title']??$photo['filename']??('Gebouwfoto '.$photo['id'])).'</option>';
+            $p.='</select></label></div><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Foto bekijken</button></div></form>';
+            $h.='<details class="mjop-editor"><summary>Foto’s uit het gebouwendossier bekijken</summary>'.$p.'<p class="mjop-note">Bekijk ook foto’s die nog niet aan een gebrek gekoppeld zijn. De foto blijft binnen Office; AI-beeldanalyse is nog niet aangesloten.</p></details>';
+        }
+        if(!$c['can_manage'])return $h;
         $edit=(string)($c['edit']??'');
         $posted=$c['submitted']['action']??'';
         $mode=match($posted){'save_defect'=>'defect','save_measure'=>'measure',default=>''};
