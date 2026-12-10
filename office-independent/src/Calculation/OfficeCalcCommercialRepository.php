@@ -17,6 +17,19 @@ final class OfficeCalcCommercialRepository
     private const FIELDS = ['ak'=>'general_cost_pct','risk'=>'risk_pct','profit'=>'profit_pct'];
     private const COSTS = ['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'];
 
+    /** An independent schema gate preserves the existing live tail-cost method. */
+    public static function marginAvailable(): bool
+    {
+        return self::available() && getenv('OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED') === 'enabled';
+    }
+
+    private static function method(mixed $value): string
+    {
+        if (!is_string($value) || !in_array($value,['tail_costs','single_margin'],true))
+            throw new DomainException('Kies Staartkosten of Enkele marge.');
+        return $value;
+    }
+
     public function __construct(private readonly PDO $db) {}
 
     public static function available(): bool
@@ -100,7 +113,7 @@ final class OfficeCalcCommercialRepository
         $state = $audit->state($draft);
         if ($state['version'] === null) {
             $model = ['version_id'=>null,'version_no'=>1,'defaults'=>['ak'=>'0.00','risk'=>'0.00','profit'=>'0.00'],
-                'adjustment'=>'0.00','recipes'=>[],'non_recipe_lines'=>[],
+                'adjustment'=>'0.00','method'=>'tail_costs','single_margin'=>'0.00','recipes'=>[],'non_recipe_lines'=>[],
                 'totals'=>(new OfficeCalcCommercialCalculator())->calculate(['ak'=>0,'risk'=>0,'profit'=>0],[])['totals'],
                 'direct_decimal'=>'0.00000000','sales_price'=>'0.00','persisted_sales_price'=>null];
         } else {
@@ -139,33 +152,46 @@ final class OfficeCalcCommercialRepository
             || (isset($version['calculation_status']) && $version['calculation_status'] !== 'draft')) {
             throw new DomainException('Een vastgestelde of vergrendelde calculatie kan niet worden gewijzigd.');
         }
-        if (isset($version['commercial_method']) && $version['commercial_method'] !== 'tail_costs') {
+        if (isset($version['commercial_method']) && $version['commercial_method'] !== 'tail_costs' && !self::marginAvailable()) {
             throw new DomainException('Deze versie gebruikt een andere bestaande commerciële berekeningswijze.');
         }
     }
 
     public function saveDefaults(int $draft, int $actor, array $input, callable $rights, string $expected, string $reason = ''): array
     {
-        if (array_diff(array_keys($input), ['ak','risk','profit','adjustment']) !== []
+        $allowed=['ak','risk','profit','adjustment'];
+        if (self::marginAvailable()) array_push($allowed,'method','margin');
+        if (array_diff(array_keys($input), $allowed) !== []
             || count(array_intersect(array_keys($input), ['ak','risk','profit'])) !== 3) throw new DomainException('Vul AK, risico en winst in.');
         $values = [];
         foreach (self::FIELDS as $field => $_) $values[$field] = self::percentage($input[$field]);
         $adjustment = array_key_exists('adjustment', $input) ? self::adjustment($input['adjustment']) : null;
+        $method = array_key_exists('method',$input) ? self::method($input['method']) : null;
+        $margin = array_key_exists('margin',$input) ? self::percentage($input['margin']) : null;
         $reason = self::reason($reason);
-        return $this->locked($draft, $actor, $rights, function() use ($draft,$actor,$expected,$values,$adjustment,$reason):array {
+        return $this->locked($draft, $actor, $rights, function() use ($draft,$actor,$expected,$values,$adjustment,$method,$margin,$reason):array {
             $audit = new OfficeCalcDraftCollaboration($this->db);
             $before = $audit->state($draft);
             $audit->expect($expected, $before);
             $version = $this->ensureVersion($draft, $before);
             $previous = $this->model($version);
             $nextAdjustment = $adjustment ?? $previous['adjustment'];
+            $nextMethod = $method ?? $previous['method'];
+            $nextMargin = $margin ?? $previous['single_margin'];
             $changes = [];
+            if ($previous['method'] !== $nextMethod) $changes[]=['recipe_instance_id'=>null,'field'=>'method','old'=>$previous['method'],'new'=>$nextMethod];
+            if ($previous['single_margin'] !== $nextMargin) $changes[]=['recipe_instance_id'=>null,'field'=>'margin','old'=>$previous['single_margin'],'new'=>$nextMargin];
             foreach ($values as $field => $value) {
                 if ($previous['defaults'][$field] !== $value) $changes[] = ['recipe_instance_id'=>null,'field'=>$field,'old'=>$previous['defaults'][$field],'new'=>$value];
             }
             if ($previous['adjustment'] !== $nextAdjustment) $changes[] = ['recipe_instance_id'=>null,'field'=>'adjustment','old'=>$previous['adjustment'],'new'=>$nextAdjustment];
-            $q = $this->db->prepare("UPDATE calculation_versions SET general_cost_pct=?,risk_pct=?,profit_pct=?,commercial_adjustment=? WHERE id=? AND status='draft'");
-            $q->execute([$values['ak'],$values['risk'],$values['profit'],$nextAdjustment,$version]);
+            if (self::marginAvailable()) {
+                $q=$this->db->prepare("UPDATE calculation_versions SET general_cost_pct=?,risk_pct=?,profit_pct=?,commercial_adjustment=?,commercial_method=?,single_margin_pct=? WHERE id=? AND status='draft'");
+                $q->execute([$values['ak'],$values['risk'],$values['profit'],$nextAdjustment,$nextMethod,$nextMargin,$version]);
+            } else {
+                $q=$this->db->prepare("UPDATE calculation_versions SET general_cost_pct=?,risk_pct=?,profit_pct=?,commercial_adjustment=? WHERE id=? AND status='draft'");
+                $q->execute([$values['ak'],$values['risk'],$values['profit'],$nextAdjustment,$version]);
+            }
             $this->refreshVersion($version);
             $this->record($audit, $draft, $actor, $version, $changes, $reason, $before);
             return $this->readLocked($draft);
