@@ -19,7 +19,7 @@ foreach($ruleSummary['distributions']??[] as $allocation){
     $target=(int)$allocation['heading_id'];
     foreach(array_merge([$target],$headingMap[$target]['ancestor_ids']??[]) as $rollupId)$headingTotals[$rollupId]=bcadd($headingTotals[$rollupId]??'0',(string)$allocation['amount'],8);
 }
-echo '<details id="calc-headings" class="calc-support-panel"' open><summary>Hoofdgroepen · '.count($calcHeadings).' groepen · '.$unassigned.' regels nog niet ingedeeld</summary><section class="panel" aria-label="Calculatiehoofdgroepen"><h3>Indeling en subtotalen</h3>';
+echo '<details id="calc-headings" class="calc-support-panel" open><summary>Hoofdgroepen · '.count($calcHeadings).' groepen · '.$unassigned.' regels nog niet ingedeeld</summary><section class="panel" aria-label="Calculatiehoofdgroepen"><h3>Indeling en subtotalen</h3>';
 if($calcHeadingWarning!=='')echo '<p role="status">'.$h($calcHeadingWarning).'</p>';
 else{
     if($calcHeadings!==[]&&getenv('OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED')!=='enabled'){
