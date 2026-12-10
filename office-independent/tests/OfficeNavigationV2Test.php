@@ -26,8 +26,9 @@ if(substr_count($nav,'<details class="office-nav-group" open')!==1 || !str_conta
 if(!str_contains($nav,'/office-test/projecten?view=inzet')){fwrite(STDERR,"Missing Inzet link".PHP_EOL);exit(1);}
 if(!str_contains($nav,'href="/office-test/gebouwen"')){fwrite(STDERR,"Buildings overview link missing".PHP_EOL);exit(1);}
 if(!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Gebouwen</summary>~sU',OfficeNavigation::mainV2('/office-test/gebouwen'))){fwrite(STDERR,"Buildings navigation not selected".PHP_EOL);exit(1);}
-if (!str_contains($nav, 'Personeel') || !str_contains($nav, 'Inzet en planning')) { fwrite(STDERR, "Personnel links missing\n"); exit(1); }
-foreach (['/office-test/personeel/medewerkers','tab=planning','tab=onsite','tab=controle'] as $tab) { if (!str_contains($nav, $tab)) { fwrite(STDERR, "Missing personnel tab: $tab\n"); exit(1); } }
+if (!str_contains($nav, 'Personeel') || !str_contains($nav, 'Arbeid &amp; Inzet')) { fwrite(STDERR, "Personnel and project Inzet links missing\n"); exit(1); }
+if (!str_contains($nav, '/office-test/personeel/medewerkers') || !str_contains($nav, 'tab=planning')) { fwrite(STDERR, "Personnel or planning destination missing\n"); exit(1); }
+if (str_contains($nav, 'tab=onsite') || str_contains($nav, 'tab=controle') || substr_count($nav, 'view=inzet') !== 1) { fwrite(STDERR, "Duplicate Inzet navigation entries\n"); exit(1); }
 // A feature flag alone must not advertise a handler absent from the active release.
 putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=enabled');
 putenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED=enabled');
@@ -228,7 +229,7 @@ if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Relaties</sum
   || !str_contains($relationNav,'/office-test/crm/relaties?role=customer')
   || !str_contains($relationNav,'/office-test/crm/relaties?role=supplier')) throw new RuntimeException('Relations must have dedicated group');
 $projectNav=OfficeNavigation::mainV2('/office-test/projecten');
-if (!str_contains($projectNav,'Inzet en planning')
+if (!str_contains($projectNav,'Arbeid &amp; Inzet')
   || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Projecten</summary>~sU',$projectNav)) throw new RuntimeException('Inzet must belong to Projecten');
 $resourceNav=OfficeNavigation::mainV2('/office-test/personeel/medewerkers');
 if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Resources</summary>~sU',$resourceNav)) throw new RuntimeException('Personnel must belong to Resources');
