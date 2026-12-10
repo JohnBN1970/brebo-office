@@ -70,6 +70,15 @@ $plan = OfficeCalcWorkbenchSchemaPlan::plan($db, $release, $features);
 foreach ($plan as $feature => $state) {
     echo 'CALC_SCHEMA_'.$feature.'='.$state['status']."\n";
     demand($state['status'] !== 'BLOCKED', 'SCHEMA_DRIFT_OR_MISSING_PREREQUISITE');
+    $gates = $feature === 'commercial'
+        ? ['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED']
+        : ($feature === 'structure'
+            ? ['OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED', 'OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED']
+            : ['OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED']);
+    foreach ($gates as $gate) {
+        demand($flags[$gate] !== 'enabled' || in_array($state['status'], ['READY', 'REGISTER_EXISTING'], true),
+            'SCHEMA_FLAG_ENABLED_BEFORE_VERIFICATION');
+    }
 }
 foreach (OfficeCalcWorkbenchSchemaPlan::FLAGS as $flag) {
     echo 'CALC_FLAG_'.$flag.'='.$flags[$flag]."\n";
@@ -157,8 +166,15 @@ if ($result !== 0) {
     exec('/usr/bin/systemctl reload php8.3-fpm >/dev/null 2>&1');
     throw new RuntimeException('FPM_RELOAD_FAILED_ROLLED_BACK');
 }
-$active = OfficeCalcWorkbenchSchemaPlan::flags(privateFile($poolPath));
-foreach (OfficeCalcWorkbenchSchemaPlan::FLAGS as $flag) {
-    demand($active[$flag] === 'enabled', 'FPM_CONFIRMATION_FAILED');
+try {
+    $active = OfficeCalcWorkbenchSchemaPlan::flags(privateFile($poolPath));
+    foreach (OfficeCalcWorkbenchSchemaPlan::FLAGS as $flag) {
+        demand($active[$flag] === 'enabled', 'FPM_CONFIRMATION_FAILED');
+    }
+} catch (Throwable $e) {
+    copy($backupConfig, $poolPath);
+    chmod($poolPath, 0600);
+    exec('/usr/bin/systemctl reload php8.3-fpm >/dev/null 2>&1');
+    throw $e;
 }
 echo "CALC_ACTIVATION=FLAGS_ENABLED_LIVE_ACCEPTANCE_REQUIRED\n";
