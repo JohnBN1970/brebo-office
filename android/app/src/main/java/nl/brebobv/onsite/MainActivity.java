@@ -73,7 +73,7 @@ public final class MainActivity extends Activity {
         handler.post(tick); render();
     }
     protected void onPause() { if(voiceCapture!=null){voiceCapture.close();voiceCapture=null;}super.onPause();handler.removeCallbacks(tick); }
-    protected void onDestroy() { super.onDestroy();io.shutdown(); }
+    protected void onDestroy() { if(activeMessage!=null)activeMessage.dismiss(); super.onDestroy();io.shutdown(); }
     private int dp(int v) { return Math.round(v*getResources().getDisplayMetrics().density); }
     private TextView text(String value,int size,int color) {
         TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(6),0,dp(6));root.addView(t);return t;
@@ -137,7 +137,10 @@ public final class MainActivity extends Activity {
                     Zones.prefs(this).edit().putBoolean("consent",false).commit();Zones.stop(this);render();
                 });
             button("Projecten en meldingen synchroniseren",()->{SyncWorker.schedule(this);message("Synchronisatie aangevraagd.");});
-            if(Api.isCurrentOfficeTest())button("Mijn werkpakketten",()->startActivity(new Intent(this,WorkPackagesActivity.class)));
+            if(Api.isCurrentOfficeTest()) {
+                button("Mijn werkpakketten",()->startActivity(new Intent(this,WorkPackagesActivity.class)));
+                button("Melding, foto of materiaal",()->startActivity(new Intent(this,ProjectReportsActivity.class)));
+            }
             button("Inspreken (lokale test)", this::openVoiceCapture);
             text("MIJN PROJECTZONES",12,Color.rgb(38,102,82));
             try {
@@ -253,5 +256,11 @@ public final class MainActivity extends Activity {
         if(!error.trim().isEmpty())label+="\n"+error;
         status.setText(label);
     }
-    private void message(String s) { new AlertDialog.Builder(this).setMessage(s).setPositiveButton("OK",null).show(); }
+    private AlertDialog activeMessage;
+    AlertDialog currentMessage() { return activeMessage; }
+    private void message(String s) {
+        if(isFinishing()||isDestroyed())return;
+        if(activeMessage!=null)activeMessage.dismiss();
+        activeMessage=new AlertDialog.Builder(this).setMessage(s).setPositiveButton("OK",null).show();
+    }
 }

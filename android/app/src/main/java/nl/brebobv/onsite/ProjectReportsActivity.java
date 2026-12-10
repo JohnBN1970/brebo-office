@@ -34,7 +34,8 @@ public final class ProjectReportsActivity extends Activity {
     private LocalDate neededOn=LocalDate.now();
     private String token,packageProject,packageNode,packageTitle;
     private int packageRevision;
-    private boolean busy, destroyed;
+    private boolean busy;
+    private volatile boolean destroyed;
     private File cameraFile;
     private Uri cameraUri;
 
@@ -65,7 +66,7 @@ public final class ProjectReportsActivity extends Activity {
         discard=button(root,"Lokale melding verwijderen",()->new AlertDialog.Builder(this).setTitle("Lokale melding verwijderen?")
             .setMessage("Een eventueel al ontvangen melding in Office wordt niet verwijderd.")
             .setNegativeButton("Annuleren",null).setPositiveButton("Verwijderen",(d,w)->{
-                if(!busy&&sameDevice()){synchronized(SyncWorker.LOCK){ReportOutbox.clear(this);}refreshPending();}
+                if(!busy&&sameDevice()){busy=true;io.execute(()->{synchronized(SyncWorker.LOCK){if(sameDevice())ReportOutbox.clear(this);}runOnUiThread(()->{if(sameDevice()){busy=false;refreshPending();}});});}
             }).show());
         composer=column(root);
         label(composer,"Project en werkpakket",19);
@@ -172,13 +173,21 @@ public final class ProjectReportsActivity extends Activity {
         if(busy||!sameDevice())return;
         try{
             JSONObject report=payload();
-            synchronized(SyncWorker.LOCK){
-                if(!sameDevice())return;
-                ReportOutbox.enqueue(this,token,report);
-            }
-            original.setText("");language.setText("");material.setText("");quantity.setText("");unit.setText("");location.setText("");
-            photos.clear();showPhotos();
-            refreshPending();flush(true);
+            busy=true;send.setEnabled(false);cameraButton.setEnabled(false);
+            io.execute(()->{
+                try{
+                    synchronized(SyncWorker.LOCK){
+                        if(!sameDevice())return;
+                        ReportOutbox.enqueue(this,token,report);
+                    }
+                    runOnUiThread(()->{
+                        if(!sameDevice())return;
+                        busy=false;send.setEnabled(true);
+                        original.setText("");language.setText("");material.setText("");quantity.setText("");unit.setText("");location.setText("");
+                        photos.clear();showPhotos();refreshPending();flush(true);
+                    });
+                }catch(Exception e){runOnUiThread(()->{if(sameDevice()){busy=false;send.setEnabled(true);cameraButton.setEnabled(photos.size()<2);status.setText("Melding kon niet veilig worden opgeslagen.");refreshPending();}});}
+            });
         }catch(Exception e){status.setText(e instanceof IllegalArgumentException?e.getMessage():"Melding kon niet veilig worden opgeslagen.");}
     }
     private void flush(boolean manual){

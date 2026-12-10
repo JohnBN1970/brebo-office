@@ -39,7 +39,13 @@ public final class SyncWorker extends Worker {
                     }
                 }
                 Zones.register(c,bootstrap);
-                return store.pending().isEmpty()?Result.success():Result.retry();
+                // The independent report queue never turns a report into approved hours.
+                ReportOutbox.Outcome report=ReportOutbox.Outcome.EMPTY;
+                if(Api.isCurrentOfficeTest()) {
+                    try { report=ReportOutbox.flush(c,token,false); }
+                    catch(Exception damaged) { report=ReportOutbox.Outcome.BLOCKED; }
+                }
+                return store.pending().isEmpty()&&report!=ReportOutbox.Outcome.RETRY?Result.success():Result.retry();
             } catch(Api.Failure error) {
                 if(error.status==401) {
                     Zones.stop(c); Zones.prefs(c).edit().putBoolean("consent",false).remove("bootstrap").putString("error","Toestelkoppeling verlopen of ingetrokken. Activeer opnieuw.").commit();

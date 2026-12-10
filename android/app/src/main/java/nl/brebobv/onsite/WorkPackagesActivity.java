@@ -106,6 +106,9 @@ public final class WorkPackagesActivity extends Activity {
         label("Werkinstructie",20);label(p.optString("instructions"),17);
         if(p.isNull("acknowledged_at"))button("Ik heb deze revisie gelezen",()->acknowledge(p));
         else label("Instructie bevestigd",15);
+        button("Melding, foto of materiaal",()->startActivity(new android.content.Intent(this,ProjectReportsActivity.class)
+            .putExtra("project_id",p.optString("project_id")).putExtra("wbs_node_id",p.optString("wbs_node_id"))
+            .putExtra("release_revision",p.optInt("release_revision")).putExtra("package_title",p.optString("code")+" · "+p.optString("title"))));
         label("Documenten",20);
         JSONArray docs=p.optJSONArray("documents");
         if(docs==null||docs.length()==0) label("Geen documenten vrijgegeven.",16);

@@ -17,6 +17,10 @@
             </intent-filter>
         </activity>
         <activity android:name=".WorkPackagesActivity" android:exported="false" />
+        <activity android:name=".ProjectReportsActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.camera" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/onsite_camera_paths" />
+        </provider>
         <receiver android:name=".ZoneReceiver" android:exported="false" />
         <receiver android:name=".RestartReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>

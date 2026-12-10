@@ -43,10 +43,11 @@ final class Api {
         }finally{c.disconnect();}
     }
     JSONObject call(String path, String token, JSONObject body) throws Exception {
-        if (path.equals("work-packages") && !isCurrentOfficeTest()) throw new IOException("Werkpakketten alleen op Office-test.");
+        if ((path.equals("work-packages") || path.equals("reports")) && !isCurrentOfficeTest()) throw new IOException("Werkplek alleen op Office-test.");
 
         HttpURLConnection c = (HttpURLConnection) endpoint(BuildConfig.API_BASE_URL, path).openConnection();
         c.setInstanceFollowRedirects(false);
+        c.setUseCaches(false);
         c.setConnectTimeout(15000); c.setReadTimeout(20000);
         c.setRequestProperty("Accept", "application/json");
         if (token != null) c.setRequestProperty("Authorization", "Bearer " + token);
@@ -58,6 +59,10 @@ final class Api {
             }
             int code = c.getResponseCode();
             if (code < 200 || code >= 300) throw new Failure(code);
+            if(path.equals("reports")) {
+                String type=c.getContentType();
+                if(type==null||!"application/json".equalsIgnoreCase(type.split(";",2)[0].trim()))throw new IOException("Ongeldige ontvangstbevestiging.");
+            }
             try (InputStream in = c.getInputStream()) {
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream();
                 byte[] chunk = new byte[8192]; int n;
