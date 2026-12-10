@@ -102,6 +102,26 @@ try {
     $known=array_column($buildings,'id');
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) if (!in_array($row['id'],$known,false)) $buildings[]=$row;
   }
+  // Map previews are optional: read coordinates only for already authorized buildings.
+  if (!isset($_GET['id']) && $buildings !== []) {
+    try {
+      $ids = array_map(static fn(array $building): int => (int)$building['id'], $buildings);
+      $placeholders = implode(',', array_fill(0, count($ids), '?'));
+      $locations = $db->prepare("SELECT id, latitude, longitude FROM office_buildings WHERE id IN ($placeholders)");
+      $locations->execute($ids);
+      $byId = [];
+      foreach ($locations->fetchAll(PDO::FETCH_ASSOC) as $location) $byId[(int)$location['id']] = $location;
+      foreach ($buildings as &$building) {
+        $location = $byId[(int)$building['id']] ?? [];
+        $building['latitude'] = $location['latitude'] ?? null;
+        $building['longitude'] = $location['longitude'] ?? null;
+      }
+      unset($building);
+    } catch (PDOException $locationException) {
+      // Older schemas remain usable, with location-unavailable cards.
+      error_log('Office buildings: preview coordinates unavailable: ' . $locationException->getCode());
+    }
+  }
   // Zone counts are optional: missing or unready zone schema must not hide buildings.
   if ($buildings !== []) {
     try {
@@ -683,14 +703,7 @@ echo '<section>';
 if ($buildings === []) {
   echo '<p>Geen toegankelijke gebouwen gevonden.</p>';
 } else {
-  echo '<table><thead><tr><th>Gebouw</th><th>Adres</th><th>Projecten</th><th>Actieve zones</th></tr></thead><tbody>';
-  foreach ($buildings as $building) {
-    $address = trim(implode(' ', array_filter([
-      $building['street_address'] ?? '', $building['postal_code'] ?? '', $building['city'] ?? ''
-    ], static fn($part) => is_string($part) && trim($part) !== '')));
-    echo '<tr><td><a href="/office-test/gebouwen?id=' . (int)$building['id'] . '">' . $h($building['building_name']) . '</a></td><td>' . $h($address) .
-      '</td><td>' . $h($building['project_count']) . '</td><td>' . ($building['active_zone_count'] === null ? 'Niet beschikbaar' : $h($building['active_zone_count'])) . '</td></tr>';
-  }
-  echo '</tbody></table>';
+  require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingMapCards.php';
+  echo \Brebo\Office\Buildings\OfficeBuildingMapCards::render($buildings);
 }
 echo '</section></main></body></html>';
