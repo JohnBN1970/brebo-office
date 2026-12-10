@@ -23,7 +23,7 @@ class OfficeTestBuildTest(unittest.TestCase):
             path = Path(directory) / 'Info.plist'
             path.write_bytes(plistlib.dumps(original))
             module.configure(path)
-            expected = dict(original, OnSiteAPIBaseURL='https://brebobv.nl/office-test',
+            expected = dict(original, OnSiteAPIBaseURL='https://office-test.brebobv.nl/office-test',
                             OnSiteEnvironment='office-test', CFBundleDisplayName='OnSite Test')
             self.assertEqual(plistlib.loads(path.read_bytes()), expected)
             first = path.read_bytes()
