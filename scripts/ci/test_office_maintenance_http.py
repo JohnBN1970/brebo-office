@@ -110,7 +110,7 @@ def demand(condition, message):
 def assert_year_matrix(html, measure_id, expected_cents, label, start=2027, end=2036, display_amount=None):
     parser = YearMatrices()
     parser.feed(html.decode())
-    demand(len(parser.matrices) == 1, f"{label}: continuous horizontal year matrix is missing or duplicated")
+    demand(len(parser.matrices) == 1, f"{label}: continuous horizontal year matrix missing or duplicated; found={len(parser.matrices)}; board={html.count(b'mjop-board-table')}; report={html.count(b'mjop-year-matrix')}; year_header={html.count(b'data-year=')}; content_len={len(html)}")
     matrix = parser.matrices[0]
     years = list(range(start, end + 1))
     demand(matrix["years"] == years, f"{label}: matrix does not show every year horizontally, including zero-cost years")
