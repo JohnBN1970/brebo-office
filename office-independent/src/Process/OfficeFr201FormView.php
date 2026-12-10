@@ -28,7 +28,7 @@ final class OfficeFr201FormView
         $h = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $html = '<section class="office-fr201" aria-label="FR-201 klantvraag en intake">'
             .'<h3>FR-201 · Klantvraag en intake <small>v1.0</small></h3>'
-            .'<p>Vul alleen de ontbrekende intakegegevens aan. De oorspronkelijke lead en herkomst blijven leidend.</p>';
+             .'<p>Beantwoord wat al bekend is. Ontbrekende gegevens kunnen later worden aangevuld; de oorspronkelijke lead en herkomst blijven leidend.</p>';
         if (!$canEdit) {
             $html .= '<p>Alleen lezen; geen bewerkrechten.</p><dl>';
             foreach (OfficeFr201Intake::fields() as $key => $field) {
@@ -44,13 +44,32 @@ final class OfficeFr201FormView
             .'<input type="hidden" name="lead_id" value="'.$leadId.'">'
             .'<input type="hidden" name="expected_revision" value="'.$revision.'">'
             .'<input type="hidden" name="fr201_action" value="save_supplement">';
+        $sections = [
+            'Opdracht en gewenste uitkomst' => ['desired_result', 'scope', 'reason'],
+            'Gebouw en werkzaamheden' => ['location'],
+            'Planning, budget en ontbrekende informatie' => ['planning', 'budget', 'uncertainties', 'next_action'],
+        ];
+        $rendered = [];
+        foreach ($sections as $heading => $keys) {
+            $html .= '<fieldset><legend>'.$h($heading).'</legend>';
+            foreach ($keys as $key) {
+                $field = OfficeFr201Intake::fields()[$key] ?? null;
+                if ($field === null || in_array($key, self::MASTER_FIELDS, true)) continue;
+                $value = $supplement[$key] ?? '';
+                if (!is_string($value)) $value = '';
+                $html .= '<label>'.$h($field['label']).'<textarea name="fr201['.$h($key).']" rows="2" maxlength="10000">'.$h($value).'</textarea></label>';
+                $rendered[$key] = true;
+            }
+            $html .= '</fieldset>';
+        }
+        $html .= '<fieldset><legend>Contact en registratie</legend>';
         foreach (OfficeFr201Intake::fields() as $key => $field) {
-            if (in_array($key, self::MASTER_FIELDS, true)) continue;
+            if (isset($rendered[$key]) || in_array($key, self::MASTER_FIELDS, true)) continue;
             $value = $supplement[$key] ?? '';
             if (!is_string($value)) $value = '';
-            $html .= '<label>'.$h($field['label'])
-                .'<textarea name="fr201['.$h($key).']" rows="2" maxlength="10000">'.$h($value).'</textarea></label>';
+            $html .= '<label>'.$h($field['label']).'<textarea name="fr201['.$h($key).']" rows="2" maxlength="10000">'.$h($value).'</textarea></label>';
         }
+        $html .= '</fieldset>';
         $html .= '<label>Reden van wijziging <input type="text" name="change_reason" maxlength="500" required></label>'
             .'<button type="submit">Aanvullingen opslaan</button></form></section>';
         return $html;
