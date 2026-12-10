@@ -81,4 +81,36 @@
       }
     });
   });
+
+  // Search/display controls never change computed year totals or saved measures.
+  document.querySelectorAll('[data-mjop-board-controls]').forEach(controls => {
+    const root = document.querySelector('#mjop-planning-board');
+    if (!root) return;
+    const search = controls.querySelector('[data-mjop-board-search]');
+    const major = controls.querySelector('[data-mjop-board-major]');
+    const rows = [...root.querySelectorAll('[data-mjop-board-row]')];
+    const headings = [...root.querySelectorAll('[data-mjop-board-head]')];
+    const subtotals = [...root.querySelectorAll('[data-mjop-board-subtotal]')];
+    const count = root.querySelector('[data-mjop-board-count]');
+    const update = () => {
+      const phrase = (search?.value || '').trim().toLocaleLowerCase('nl');
+      const code = major?.value || '';
+      const visibleCodes = new Set();
+      let visible = 0;
+      rows.forEach(row => {
+        const matchCode = !code || row.dataset.mjopBoardMajor === code;
+        const matchText = !phrase || (row.dataset.mjopBoardText || '').includes(phrase);
+        const show = matchCode && matchText;
+        row.hidden = !show;
+        if (show) { visible++; visibleCodes.add(row.dataset.mjopBoardMajor || ''); }
+      });
+      headings.forEach(row => { row.hidden = !visibleCodes.has(row.dataset.mjopBoardHead || ''); });
+      subtotals.forEach(row => { row.hidden = !visibleCodes.has(row.dataset.mjopBoardSubtotal || ''); });
+      if (count) count.textContent = visible + ' van ' + rows.length + ' maatregelen zichtbaar. Jaartotalen blijven ongewijzigd.';
+    };
+    search?.addEventListener('input', update);
+    major?.addEventListener('change', update);
+    update();
+  });
+
 })();

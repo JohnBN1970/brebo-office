@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace Brebo\Office\Maintenance;
 require_once __DIR__.'/OfficeMaintenanceReport.php';
 require_once __DIR__.'/OfficeMaintenanceYearMatrix.php';
+require_once __DIR__.'/OfficeMaintenancePlanningBoard.php';
 
 /** Building-scoped, progressively enhanced workbench. Authority is enforced by its endpoint. */
 final class OfficeMaintenanceView
@@ -73,7 +74,7 @@ final class OfficeMaintenanceView
     public static function render(array $context):string
     {
         $c=$context;$c['tab']=isset(self::TABS[$c['tab']??''])?$c['tab']:'overview';$d=$c['dossier'];$b=$c['building'];$plan=$c['plan'];
-        $h='<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meerjarenonderhoud · '.self::h($b['building_name']).'</title><link rel="stylesheet" href="/office-test/assets/office-maintenance.css"><script src="/office-test/assets/office-maintenance.js" defer></script></head><body class="mjop-body"><main class="mjop-workbench">';
+        $h='<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meerjarenonderhoud · '.self::h($b['building_name']).'</title><link rel="stylesheet" href="/office-test/assets/office-maintenance.css"><script src="/office-test/assets/office-maintenance.js" defer></script></head><body class="mjop-body"><main class="mjop-workbench'.($c['tab']==='planning'?' mjop-planning-mode':'').'">';
         $h.='<div class="mjop-breadcrumb"><a href="/office-test/gebouwen">Gebouwen</a><span>/</span><a href="/office-test/gebouwen?id='.(int)$b['id'].'">'.self::h($b['building_name']).'</a><span>/</span><span>Meerjarenonderhoud</span></div>';
         $period=OfficeMaintenanceReport::periodInfo($plan,$d['settings']);
         $h.='<header class="mjop-hero"><div><p class="mjop-eyebrow">GEBOUWDOSSIER · MEERJARENONDERHOUD</p><h1>'.self::h($b['building_name']).'</h1><p>'.self::h(trim(($b['street_address']??'').' · '.($b['postal_code']??'').' '.($b['city']??''))).'</p></div><div class="mjop-hero-detail"><span>Revisie '.(int)$c['revision'].' · '.($period['filtered']?'Gekozen periode':'Volledige planperiode').'</span><strong>'.self::h($period['label']).'</strong><span>NEN 2767 · conditieregistratie</span></div></header>';
@@ -127,8 +128,7 @@ final class OfficeMaintenanceView
         $matrix=OfficeMaintenanceYearMatrix::forPlan($c['dossier'],$p,$c['building']);
         $f='<form class="mjop-form" method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'"><input type="hidden" name="tab" value="planning"><input type="hidden" name="scenario_id" value="'.self::h($c['scenario_id']??'basis').'">'.self::hiddenScope($c,['year','year_from','year_to']).self::periodFields((int)$c['dossier']['settings']['start_year'],(int)$c['dossier']['settings']['start_year']+(int)$c['dossier']['settings']['horizon']-1,self::scope($c),self::url($c,['tab'=>'overview']).'#mjop-plan-settings').'<div class="mjop-form-actions"><button class="mjop-button" type="submit">Periode toepassen</button><span>De selectie verandert het opgeslagen onderhoudsplan niet.</span></div></form>';
         $h=self::panel('Tijdlijn instellen',$f).OfficeMaintenanceReport::warnings($p['warnings']??[]);
-        $h.=self::panel('MJOP met doorlopende jaarlijnen',OfficeMaintenanceReport::yearMatrixHtml($matrix,false),
-            'Elke onderhoudsmaatregel staat op één regel. Alle planjaren lopen van links naar rechts door; de uitvoeringsjaren en herhalingen volgen het gekozen scenario.');
+        $h.=OfficeMaintenancePlanningBoard::render($matrix,$c);
         $h.=self::panel('Jaarplanning',OfficeMaintenanceReport::costChart($p['years'],'Onderhoudsraming per jaar',(int)($c['dossier']['settings']['estimate_rounding_euros']??100)));
         $rows=[];
         foreach($p['years'] as $r)$rows[]=[$r['year'],self::money($r['base_cents'],$c),self::money($r['indexed_cents'],$c),self::money($r['vat_cents'],$c),self::money($r['total_cents'],$c),self::money($r['budget_excess_cents'],$c)];
