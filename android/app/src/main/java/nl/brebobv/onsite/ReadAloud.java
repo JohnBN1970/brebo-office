@@ -29,7 +29,7 @@ final class ReadAloud {
             !offered.matches("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*"))return false;
         String wanted=requested.toLowerCase(Locale.ROOT),available=offered.toLowerCase(Locale.ROOT);
         String primary=wanted.split("-")[0];
-        if(Set.of("und","mul","zxx").contains(primary))return false;
+        if("und".equals(primary)||"mul".equals(primary)||"zxx".equals(primary))return false;
         return wanted.equals(available)||(!wanted.contains("-")&&available.startsWith(wanted+"-"));
     }
     static boolean usable(String text) {
