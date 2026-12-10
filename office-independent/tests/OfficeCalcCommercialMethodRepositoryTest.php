@@ -32,6 +32,14 @@ $reject=static function(callable $run,string $why)use($assert):void{
     try{$run();}catch(DomainException){return;}
     $assert(false,$why);
 };
+// An existing issued tail-price snapshot stays byte-identical after the
+// additive method schema is activated without changing commercial settings.
+$db->beginTransaction();$tailAfterMigration=$repo->snapshotForVersion(1);$db->commit();
+putenv('OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED=disabled');
+$db->beginTransaction();$tailBeforeActivation=$repo->snapshotForVersion(1);$db->commit();
+$assert($tailBeforeActivation===$tailAfterMigration,
+    'Activating the new schema alone must not alter historical tail snapshots');
+putenv('OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED=enabled');
 $state=$repo->read(1,7,$rights);
 $assert($state['method']==='tail_costs'&&$state['totals']['sale_cents']===110000,'Existing version defaults to original tail method');
 $state=$repo->saveDefaults(1,7,['ak'=>'8','risk'=>'3','profit'=>'5','adjustment'=>'0','method'=>'single_margin','margin'=>'20'],$rights,$state['token'],'Marge kiezen');
