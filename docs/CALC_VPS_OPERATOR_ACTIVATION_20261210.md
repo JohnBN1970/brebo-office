@@ -9,7 +9,7 @@ Dit is een **operatorhandeling**, geen automatische deploy, sudo-uitbreiding of 
 1. Controleer de actuele `develop`-release en de actieve exacte SHA op Office-test; stop bij een niet-overeenkomende of half uitgerolde release.
 2. De beheerder controleert afzonderlijk de actuele schema-/FPM-preflight: `deployment/vps/crm-calc-schema-preflight.php --plan-workbench` en `--plan-ai-proposals`. Deze bestaande preflight is **read-only**, eist root en mag niets migreren.
 3. Maak een **nieuwe volledige back-up** van alleen `brebo_office_test`, bewaar deze root-only als `/root/brebo-backups/brebo_office_test_<unieke-tijd>.sql.gz`, controleer de SHA-256 en de gzip-integriteit, én bevestig dat terugzetten in een geïsoleerde testdatabase werkt. Een oude dump of alleen een groene gzip-controle is onvoldoende. Houd het herstelplan beschikbaar; MariaDB-DDL heeft impliciete commits.
-4. Controleer het migratie-/grantplan met een DBA. Een gedeeltelijk bestaand of afwijkend AI-voorstelregister wordt **niet** automatisch gerepareerd; eerst inhoudelijk reconciliëren. Voor een ontbrekend/afwijkend migratieregister wordt niet doorgestart.
+4. Controleer het migratieplan met een DBA en verifieer de bestaande lokale MariaDB-root-socketauthenticatie. Geef het applicatiedatabaseaccount geen DDL-rechten. Een gedeeltelijk bestaand of afwijkend AI-voorstelregister wordt **niet** automatisch gerepareerd; eerst inhoudelijk reconciliëren. Voor een ontbrekend/afwijkend migratieregister wordt niet doorgestart.
 5. Activeer niets als andere deployment of databaseonderhoudsactie loopt. Schakel echte uitgaande mail-/factuur-/betaaltransports voor de latere fictieve praktijkproef uit.
 
 ## Vertrouwde operatorcode installeren
@@ -29,7 +29,7 @@ Onderstaande opdrachten worden **uitsluitend door de bevoegde VPS-beheerder** ui
 sudo /usr/bin/php /root/companycontrol-calc-activation/activate-calc-workbench.php --plan
 ```
 
-Deze opdracht is read-only. Bij `BLOCKED`, onjuiste grant, onbekende tabel, schema-afwijking, gewijzigde broncheckum of vreemde pool: **stoppen**; niet handmatig omzeilen.
+Deze opdracht is read-only. Bij `BLOCKED`, ontbrekende DBA-socket, onbekende tabel, schema-afwijking, gewijzigde broncheckum of vreemde pool: **stoppen**; niet handmatig omzeilen.
 
 Na geslaagde preflight, gecontroleerde back-up en expliciete DBA-vrijgave:
 
@@ -38,7 +38,7 @@ sudo /usr/bin/php /root/companycontrol-calc-activation/activate-calc-workbench.p
   --apply-schema --approved-office-test "$BACKUP_PATH" "$BACKUP_SHA256"
 ```
 
-De applicatie accepteert alleen een recente root-only dump van de genoemde testdatabase, controleert SHA-256 en gzip, eist expliciete schema-DB-grants en voert alléén de drie reeds geregistreerde, byte-gepinde additieve Calc-migraties uit: commercial, structure en AI proposals. Hetzelfde migratieregister en dezelfde hashes als in de bestaande installer blijven leidend. De featureflags blijven **ongewijzigd**.
+De applicatie accepteert alleen een recente root-only dump van de genoemde testdatabase, controleert SHA-256 en gzip, gebruikt de reeds bestaande lokale MariaDB-root-socketauthenticatie (zonder extra rechten voor het applicatieaccount) en voert alléén de drie reeds geregistreerde, byte-gepinde additieve Calc-migraties uit: commercial, structure en AI proposals. Hetzelfde migratieregister en dezelfde hashes als in de bestaande installer blijven leidend. De featureflags blijven **ongewijzigd**.
 
 Controleer opnieuw:
 
