@@ -4,6 +4,12 @@
 
 Acht hoofdonderdelen: Overzicht, Werk, Werkbegroting, Inzet, Inkoop, Verkoop, Dossier en VGM. Gebouwen blijven in de projectkop bereikbaar. Werk bevat Kickstart, Werkpakketten, Planning, Uitvoering, Extra werk en Oplevering. De werkpakket- en Kickstart-ingangen worden niet in een algemeen gereedschapsmenu verstopt.
 
+## Compact projectoverzicht (10 december 2026)
+
+Bovenaan zes financiële en voortgangs-KPI's, daarna één grafiekpaneel met Financieel/Uren/Voortgang, vervolgens vier blokken in de afgesproken volgorde: Planning & uitvoering, Aandachtspunten, Gebouwen, Projectteam. Woningverdeling staat bij Gebouwen, contractbron bij Werkbegroting/Verkoop, opdrachtgever en oorspronkelijke CRM-scope bij Dossier, Engineeringcontrole en bestaande formulieren bij Werk/Kickstart. De gebouwcontext blijft in andere projectonderdelen bovenaan bereikbaar.
+
+Financieel: echte actieve en toegankelijke project-exclusieve geboekte inkoopfacturen, cumulatief per maand met betaald/openstaand en totaal. Deelbetalingen op hun geregistreerde datum (ook G-rekening); concepten en tegenboekingen uitgesloten. Facturen die meerdere projecten bevatten worden niet op basis van een aanname verdeeld. Alleen gereconcilieerde betaalbewijzen, maximaal twaalf maanden met voorafgaand cumulatief saldo. Bedragen incl. btw; werkbegroting en geselecteerde netto inkoop excl. btw worden apart getoond. Geen volledige werkelijke kosten of eindprognose zolang de bestaande bronreconciliatie ontbreekt. Uren tonen geregistreerde OnSite-aanwezigheid en geboekte goedgekeurde uren afzonderlijk; voortgang toont beschikbare planningsgegevens, niet een verzonnen uitvoeringspercentage. Begrote uren, tijdgefaseerde kosten en feitelijke uitvoeringspercentages vereisen nog een geverifieerde bron. Geen schemawijziging, geen dubbele boekingen, geen externe grafiekbibliotheek en geen inline CSS.
+
 ## Functionele grenzen
 
 - Kickstart: hergebruik de bestaande geautoriseerde startdossiers, revisies, projectleider, vragen, goedkeuring en uitvoeringsstartgate. Bestaande technische voorbereiding is bereikbaar als detail. Een korte, deels automatisch gevulde checklist is het beoogde vervolg; geen nieuwe goedkeuringsprocedure.
