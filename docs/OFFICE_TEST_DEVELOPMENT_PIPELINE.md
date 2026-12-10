@@ -67,3 +67,30 @@ Bij PENDING en volledige preflight, met expliciete bevestiging:
 Verwacht `ONSITE_WORKPACKAGES_SCHEMA=VERIFIED`. Partial/unregistered schema of checksumafwijking stopt; niet blind opnieuw importeren. De CLI bewaart een private, gzip-gecontroleerde backup vóór DDL en verandert geen FPM-flags. Activeer uitsluitend in de testpool via de bestaande bevoegde FPM-beheerroute, na backup en syntaxcontrole: `OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED=enabled` en `OFFICE_TEST_ONSITE_WORKPACKAGES_ENABLED=enabled`. De bestaande OnSite- en native-projectschemagates blijven verplicht. Expliciete disabled of ontbrekende afhankelijkheid niet omzeilen. Geen productie.
 
 Praktijkacceptatie: fictief WBS-onderdeel en twee actieve medewerkers in één testproject, release voor alleen medewerker A met fictief PDF-document, A leest/bevestigt/downloadt, B kan niet lezen/downloaden, herrelease voor B trekt toegang A in, onbevoegd toestel geweigerd. Daarna ingelogd controle van leesbevestiging. Mobiele werkpakketten alleen op huidige VPS-host; native build, device-auth en fysieke toestelproef apart aantonen.
+
+
+### OnSite-projectmeldingen — geregistreerde vervolgmigratie
+
+De persoonlijke werkpakketmigratie `onsite-workpackages-20261210-v1` moet eerst geverifieerd zijn. De rapportmigratie `onsite-project-reports-20261210-v1` voegt uitsluitend medewerkergebonden berichten en verwijzingen naar bestaande Office-documenten/originelen toe. Geen nieuwe inkoop-, uren- of kwaliteitsadministratie. De centrale bronpoort oefent beide geregistreerde migraties, device-/pakket-/projectisolatie, herhaalde verzending, metadata-vrije foto-opslag en menselijke beoordeling in een afzonderlijke tijdelijke MariaDB-fixture.
+
+Pas na groene PR, merge en bewezen actieve VPS-release, in de bevoegde rootconsole (geen PHP als root vanuit de deploy-schrijfbare release uitvoeren):
+
+    set -euo pipefail
+    ONSITE_SHA="$(basename "$(readlink -f /srv/brebo/office-test/current)")"
+    [[ "$ONSITE_SHA" =~ ^[a-f0-9]{40}$ ]]
+    test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$ONSITE_SHA"
+    ROOT="/srv/brebo/office-test/releases/$ONSITE_SHA/deployment/vps"
+    test "$(git hash-object "$ROOT/OfficeOnSiteProjectReportsSchema.php")" = 33eb862df454ad1d7468497bd5d527b8bd70ce36
+    test "$(git hash-object "$ROOT/onsite-project-reports-migrate.php")" = baa8493eabb992528ec94b42ba4cad6f0a8a8cfe
+    sudo install -o root -g root -m 0700 "$ROOT/OfficeOnSiteProjectReportsSchema.php" /usr/local/sbin/office-test-onsite-project-reports-schema.php
+    sudo install -o root -g root -m 0700 "$ROOT/onsite-project-reports-migrate.php" /usr/local/sbin/office-test-onsite-project-reports-migrate.php
+    test "$(sudo git hash-object /usr/local/sbin/office-test-onsite-project-reports-schema.php)" = 33eb862df454ad1d7468497bd5d527b8bd70ce36
+    test "$(sudo git hash-object /usr/local/sbin/office-test-onsite-project-reports-migrate.php)" = baa8493eabb992528ec94b42ba4cad6f0a8a8cfe
+    sudo php /usr/local/sbin/office-test-onsite-project-reports-migrate.php --plan "$ONSITE_SHA"
+
+Bij PENDING en volledige preflight, met expliciete bevestiging:
+
+    sudo php /usr/local/sbin/office-test-onsite-project-reports-migrate.php --apply "$ONSITE_SHA" CONFIRM-OFFICE-TEST-ONSITE-PROJECT-REPORTS
+    sudo php /usr/local/sbin/office-test-onsite-project-reports-migrate.php --verify "$ONSITE_SHA"
+
+Verwacht `ONSITE_PROJECT_REPORTS_SCHEMA=VERIFIED`. Geen automatische FPM-wijziging. Activeer pas daarna de twee nieuwe testflags `OFFICE_TEST_ONSITE_REPORTS_SCHEMA_VERIFIED=enabled` en `OFFICE_TEST_ONSITE_REPORTS_ENABLED=enabled` via bestaande bevoegde FPM-beheerroute, na backup en syntaxcontrole. De native project-, OnSite- en pakket-schemagates en private documentopslag blijven verplicht. Gebruik uitsluitend fictieve gegevens voor de ingelogde acceptatie. Test twee medewerkers, een andere projectmanager, herhaalde ontvangst, fotodownload, pakketintrekking, materiaalaanvraag zonder bestelling en beoordeling. Bewaar origineel transcript; nog geen echte audio of externe vertaling zonder afzonderlijke privacy-/provideracceptatie. Een mislukte DB-transactie kan een ongeregistreerd immutable bestand achterlaten; reconcileer veilig via bestaande opslagbeheer, verwijder niet blind een gedeelde hash.
