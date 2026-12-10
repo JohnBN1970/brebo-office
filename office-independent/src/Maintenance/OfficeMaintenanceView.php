@@ -99,10 +99,42 @@ final class OfficeMaintenanceView
         return $h.'<details class="mjop-editor" id="mjop-plan-settings"'.($c['revision']===0?' open':'').'><summary>Planinstellingen</summary>'.$f.'</details>';
     }
 
+    /** Read-only projection of registered facts; never derives a NEN condition score. */
+    private static function inspectionMatrix(array $c):string
+    {
+        $elements=$c['dossier']['elements'];$defects=[];$measures=[];
+        foreach($c['dossier']['defects'] as $r)$defects[$r['element_id']][]=$r;
+        foreach($c['dossier']['measures'] as $m)$measures[$m['element_id']]=($measures[$m['element_id']]??0)+1;
+        if($elements===[])return self::panel('Inspectiematrix','<p class="mjop-empty">Nog geen bouwdelen vastgelegd. Voeg hieronder een bouwdeel toe als je beheerrechten hebt.</p>');
+        $h='<div class="mjop-table-wrap mjop-inspection-matrix-scroll" tabindex="0" role="region" aria-label="Inspectiematrix"><table class="mjop-table mjop-inspection-matrix"><thead><tr>';
+        foreach(['Bouwdeel','Locatie / discipline','Hoeveelheid','Inspectiedekking','Conditie','Gebrek','Ernst','Intensiteit','Omvang','Risico','Uiterlijk','Foto','Maatregelen'] as $label)$h.='<th scope="col">'.self::h($label).'</th>';
+        $h.='</tr></thead><tbody>';
+        foreach($elements as $e){
+            $rows=$defects[$e['id']]??[null];
+            $verified=($e['condition_verified']??false) && ($e['condition_score']??null)!==null;
+            $part=self::h($e['code'].' · '.$e['name']);
+            if($c['can_manage'])$part='<a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>$e['id']])).'#mjop-editor">'.$part.'</a>';
+            foreach($rows as $r){
+                $h.='<tr><th scope="row">'.$part.'</th><td>'.self::h(($e['zone']??'').' / '.$e['discipline']).'</td><td>'.self::h($e['quantity'].' '.$e['unit']).'</td><td>'.self::h(OfficeMaintenanceReport::coverageLabel($e['inspection_coverage'])).'</td>';
+                $h.='<td>'.($verified?'<span class="mjop-condition-cell" data-condition="'.(int)$e['condition_score'].'">'.(int)$e['condition_score'].'</span>':'Niet bevestigd').'</td>';
+                if($r===null)$h.='<td>Geen gebrek vastgelegd</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>';
+                else{
+                    $label=self::h($r['description']);
+                    if($c['can_manage'])$label='<a href="'.self::h(self::url($c,['tab'=>'defects','edit'=>$r['id']])).'#mjop-editor">'.$label.'</a>';
+                    $h.='<td>'.$label.'</td><td>'.self::h($r['severity']).'</td><td>'.self::h($r['intensity']).'</td><td>'.self::h(OfficeMaintenanceReport::num($r['extent_percent'],2).'% · klasse '.($r['extent_class']??'—')).'</td><td>'.self::h(OfficeMaintenanceReport::riskLabel($r['risk'])).'</td><td>'.self::h($r['latest_year']??'—').'</td><td>'.(!empty($r['photo_document_id'])?'Gekoppeld':'—').'</td>';
+                }
+                $h.='<td>'.(int)($measures[$e['id']]??0).'</td></tr>';
+            }
+        }
+        $h.='</tbody></table></div>';
+        return self::panel('Inspectiematrix',$h,'Eén regel per geregistreerd gebrek, of per bouwdeel zonder geregistreerd gebrek. De conditie is uitsluitend de bevestigde bouwdeelscore. Maatregelen worden per bouwdeel geteld; herhaalde waarden zijn geen extra maatregelen. Geen gebrek vastgelegd betekent niet dat het bouwdeel gebrekenvrij is.');
+    }
+
     private static function inspection(array $c):string
     {
         $rows=[];foreach($c['dossier']['elements'] as $e)$rows[]=[$e['code'].' · '.$e['name'],($e['zone']??'').' / '.$e['discipline'],$e['quantity'].' '.$e['unit'],OfficeMaintenanceReport::coverageLabel($e['inspection_coverage']),($e['condition_verified']??false)?(string)$e['condition_score']:'Niet bevestigd',$e['inspection_date']??'',$e['id']];
-        $h=self::panel('Bouwdelen & conditieregistratie',self::itemTable($c,['Bouwdeel','Locatie / discipline','Hoeveelheid','Inspectiedekking','Conditie','Inspectiedatum'],$rows,'elements'),'De inspecteur bepaalt de conditiescore met de toegepaste norm en bron. De werkbank berekent geen vervangende NEN-score.');if(!$c['can_manage'])return $h;
+        $h=self::inspectionMatrix($c);if(!$c['can_manage'])return $h;
+        $h.='<details class="mjop-editor"><summary>Bouwdelen beheren en archiveren</summary>'.self::itemTable($c,['Bouwdeel','Locatie / discipline','Hoeveelheid','Inspectiedekking','Conditie','Inspectiedatum'],$rows,'elements').'</details>';
         $e=self::current($c,'elements');$f=self::form($c,'save_element',$e['id']??'').'<fieldset class="mjop-inspection-group"><legend>Bouwdeel en locatie</legend><div class="mjop-form-grid">';
         $f.='<label class="mjop-field mjop-field-wide"><span>Koppel bestaand bouwdeel uit gebouwendossier</span><select name="entity[source_element_id]" data-mjop-source><option value="">Zelf registreren binnen dit gebouw</option>';
         foreach($c['source_elements']??[] as $source)$f.='<option value="'.(int)$source['id'].'"'.((string)($e['source_element_id']??'')===(string)$source['id']?' selected':'').' data-name="'.self::h($source['description']??$source['name']??'').'" data-code="'.self::h($source['element_code']??$source['code']??'').'" data-quantity="'.self::h($source['quantity']??'').'" data-unit="'.self::h($source['unit']??'').'" data-classification="'.self::h($source['classification_code']??'').'">'.self::h(($source['element_code']??'').' · '.($source['description']??$source['name']??'Bouwdeel')).'</option>';$f.='</select></label>';
