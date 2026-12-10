@@ -1099,8 +1099,8 @@ if ($tab==='overzicht' && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled'
         if ($leadId!==false) {
             require_once dirname(__DIR__).'/src/Process/OfficeFr201Repository.php';
             require_once dirname(__DIR__).'/src/Process/OfficeFr201Intake.php';
-            $intake=(new \\Brebo\\Office\\Process\\OfficeFr201Repository($db))->load((int)$leadId);
-            $fields=\\Brebo\\Office\\Process\\OfficeFr201Intake::fields();
+            $intake=(new \Brebo\Office\Process\OfficeFr201Repository($db))->load((int)$leadId);
+            $fields=\Brebo\Office\Process\OfficeFr201Intake::fields();
             foreach (['scope','materials','quantities','documents','planning','uncertainties'] as $key) {
                 if (!isset($fields[$key])) continue;
                 $value=$intake['data'][$key]??'';
