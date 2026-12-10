@@ -168,11 +168,21 @@ try {
                 if($tab!=='reports')throw new InvalidArgumentException('Open de rapportwerkplek.');
                 header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'reports','edit'=>'report-text','scenario_id'=>$scenarioId,'scope'=>$scope]),true,303);exit;
             }
-            if(in_array($action,['preview_edited_html','preview_edited_pdf','issue_edited_report'],true)){
+            if(in_array($action,['preview_edited_html','preview_edited_pdf','issue_edited_report'],true)||str_starts_with($action,'suggest_report_text:')){
                 if($tab!=='reports'||($_POST['form_complete']??null)!=='1'||isset($_GET['report'])||isset($_GET['view']))throw new InvalidArgumentException('Open de volledige rapporttekstredacteur.');
                 $snapshot=$repository->preview($actor,$buildingId,$scenarioId,$scope);
                 if($snapshot['revision']!==$revision)throw new DomainException('Revisieconflict: open de rapporttekstredacteur opnieuw.');
                 $edit=['context'=>$_POST['report_text_context']??null,'chapters'=>OfficeMaintenanceReport::textChapters($_POST['report_text']??null),'reviewed'=>($_POST['report_text_reviewed']??null)==='1'];
+                if(!is_string($edit['context'])||!hash_equals(OfficeMaintenanceReport::textContext($snapshot),$edit['context']))throw new DomainException('Revisieconflict: open de rapporttekstredacteur opnieuw.');
+                $textEditor=['narrative'=>$snapshot['narrative'],'context'=>$edit['context'],'chapters'=>$edit['chapters'],'proposal'=>null];
+                if(str_starts_with($action,'suggest_report_text:')){
+                    $chapter=substr($action,strlen('suggest_report_text:'));
+                    require_once $src.'Maintenance/OfficeMaintenanceReportTextAi.php';
+                    $textEditor['proposal']=\Brebo\Office\Maintenance\OfficeMaintenanceReportTextAi::suggest($actor,$snapshot,$chapter,$edit['chapters'][$chapter]??'',($_POST['report_text_ai_confirm']??null)==='1');
+                    $current=$repository->preview($actor,$buildingId,$scenarioId,$scope);
+                    if(!$access->building($actor,$buildingId,true)||!hash_equals($edit['context'],OfficeMaintenanceReport::textContext($current)))$respondError(409,'De rapportbron is gewijzigd. Open de tekstredacteur opnieuw.');
+                    if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['editor'=>$textEditor,'saved'=>false],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);exit;}
+                }else{
                 $snapshot=OfficeMaintenanceReport::withText($snapshot,$edit);
                 if($action==='issue_edited_report'){
                     $report=$repository->issue($actor,$buildingId,$revision,$scenarioId,$scope,$edit);
@@ -182,6 +192,7 @@ try {
                 if($action==='preview_edited_pdf'){$bytes=OfficeMaintenanceReport::pdf($snapshot);header('Content-Type: application/pdf');header('Content-Disposition: attachment; filename="MJOP-concept-gebouw-'.$buildingId.'.pdf"');echo $bytes;}
                 else{header('Content-Type: text/html; charset=utf-8');echo OfficeMaintenanceReport::html($snapshot);}
                 exit;
+                }
             }
             if ($action === 'issue_report') {
                 $report = $repository->issue($actor, $buildingId, $revision, $scenarioId, $scope);
@@ -191,7 +202,8 @@ try {
                 }
                 header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>'reports','report'=>$report,'format'=>'html']), true, 303); exit;
             }
-            if ($action === 'restore_revision') {
+            if ($textEditor!==null) { /* render unsaved text proposal */ }
+            elseif ($action === 'restore_revision') {
                 $restore = filter_var($_POST['source_revision'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
                 if (!is_int($restore)) throw new InvalidArgumentException('Kies een historische revisie.');
                 $revision = $repository->restore($actor, $buildingId, $restore, $revision);
@@ -208,11 +220,13 @@ try {
                 $dossier = OfficeMaintenanceActions::apply($state['dossier'], $_POST);
                 $revision = $repository->save($actor, $buildingId, $dossier, $revision, $action);
             }
-            if ($jsonRequested) {
-                header('Content-Type: application/json; charset=utf-8');
-                echo json_encode(['saved'=>true,'revision'=>$revision], JSON_THROW_ON_ERROR); exit;
+            if($textEditor===null){
+                if ($jsonRequested) {
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode(['saved'=>true,'revision'=>$revision], JSON_THROW_ON_ERROR); exit;
+                }
+                header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1']), true, 303); exit;
             }
-            header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1']), true, 303); exit;
         } catch (InvalidArgumentException|DomainException $e) {
             $status = str_starts_with($e->getMessage(), 'Revisieconflict') ? 409 : 422;
             if ($jsonRequested) $respondError($status, $e->getMessage());
@@ -268,9 +282,13 @@ try {
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
         'submitted'=>$method === 'POST' && $error !== '' ? $_POST : [],
     ];
-    if($tab==='reports'&&$canManage&&$csrf!==''&&$method==='GET'&&($context['edit']??'')==='report-text'){
+    if($tab==='reports'&&$canManage&&$csrf!==''&&($textEditor!==null||($method==='GET'&&($context['edit']??'')==='report-text'))){
+        require_once $src.'Maintenance/OfficeMaintenanceReportTextAi.php';
         $snapshot=$repository->preview($actor,$buildingId,$scenarioId,$scope);
-        $context['report_text_editor']=['narrative'=>$snapshot['narrative'],'context'=>OfficeMaintenanceReport::textContext($snapshot),'chapters'=>array_fill_keys(array_keys(OfficeMaintenanceReport::TEXT_CHAPTERS),'')];
+        $freshContext=OfficeMaintenanceReport::textContext($snapshot);
+        if($textEditor!==null&&!hash_equals($textEditor['context'],$freshContext))$respondError(409,'De rapportbron is gewijzigd. Open de tekstredacteur opnieuw.');
+        $context['report_text_editor']=$textEditor??['narrative'=>$snapshot['narrative'],'context'=>$freshContext,'chapters'=>array_fill_keys(array_keys(OfficeMaintenanceReport::TEXT_CHAPTERS),'')];
+        $context['report_text_ai_enabled']=\Brebo\Office\Maintenance\OfficeMaintenanceReportTextAi::available();
     }
     if ($tab==='inspection' && $method==='GET') {
         require_once $src . 'Maintenance/OfficeMaintenanceKnowledge.php';

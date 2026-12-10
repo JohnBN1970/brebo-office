@@ -138,3 +138,5 @@ Vanuit een nieuwe maatregel in de inspectiematrix kan een expliciet geselecteerd
 ### Rapporttekstredacteur
 
 De bestaande rapportselectie opent een redacteur met zes hoofdstukken. De automatisch berekende bronalinea’s blijven intact; per hoofdstuk kan de inspecteur een afzonderlijke toelichting schrijven. De tekst is gekoppeld aan gebouw, scenario, scope, revisie en bronhash; concept HTML/PDF schrijft niets en vastlegging bewaart de gecontroleerde tekst en verantwoordelijke bij de bestaande onveranderlijke snapshot. De lezer heeft geen schrijfrechten. Geen extra opslag of productieactie.
+
+Optionele AI-tekstvoorstellen per hoofdstuk gebruiken de bestaande ondertekende voorstelroute (Office `OFFICE_TEST_AI_MAINTENANCE_TEXT_ENABLED` en Worker `OFFICE_AGENT_MAINTENANCE_TEXT_ENABLED`, standaard uit). De inspecteur geeft per aanvraag toestemming; alleen gekozen tekst gaat naar de provider. Het afzonderlijke voorstel verandert niets totdat de inspecteur het handmatig overneemt en de toelichting controleert. Geen automatische acceptatie.

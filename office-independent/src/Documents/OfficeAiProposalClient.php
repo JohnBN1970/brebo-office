@@ -33,6 +33,11 @@ final class OfficeAiProposalClient {
     return self::send($payload);
   }
 
+  public static function proposeMaintenanceText(array $payload): array {
+    if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_AI_MAINTENANCE_TEXT_ENABLED')!=='enabled'||($payload['kind']??null)!=='maintenance_text')throw new \RuntimeException('AI text request denied.');
+    return self::send($payload);
+  }
+
   private static function send(array $payload): array {
     if (!function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
     if (getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled' || (isset($payload['projectId']) && (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled'))) throw new \RuntimeException('AI disabled.');
