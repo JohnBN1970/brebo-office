@@ -246,6 +246,10 @@ if ($path === '/office-test/api/onsite/v1/bootstrap') {
   require $private . '/public/onsite-bootstrap.php';
   exit;
 }
+if ($path === '/office-test/api/onsite/v1/language') {
+  require $private . '/public/onsite-employee-language.php';
+  exit;
+}
 if ($path === '/office-test/api/onsite/v1/reports') {
   require $private . '/public/onsite-project-reports.php';
   exit;
