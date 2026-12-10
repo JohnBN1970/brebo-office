@@ -377,7 +377,7 @@ if (isset($item)) {
             $q=$db->prepare("SELECT b.id,b.building_name FROM office_buildings b WHERE b.active=1 AND (EXISTS (SELECT 1 FROM office_building_register_grants g WHERE g.building_id=b.id AND g.operator_id=?) OR EXISTS (SELECT 1 FROM office_project_buildings pb JOIN office_project_memberships m ON m.project_id=pb.project_id WHERE pb.building_id=b.id AND m.operator_id=? AND m.permission IN ('read','manage'))) ORDER BY b.building_name,b.id");
             $q->execute([$operator->operatorId,$operator->operatorId]);$choices=$q->fetchAll(PDO::FETCH_ASSOC);
             $missing=array_diff($linked,array_map('intval',array_column($choices,'id')));
-            echo '<section><h2>Gebouwen</h2>';
+            echo '<section class="lead-detail-buildings"><h2>Gebouwen</h2>';
             if ($missing!==[]) echo '<p>Niet alle gekoppelde gebouwen zijn toegankelijk. Wijzigen is geblokkeerd.</p>';
             else {
                 echo '<form method="post" action="'.$h($base).'/crm/aanvragen/detail?id='.(int)$item['id'].'"><input type="hidden" name="csrf_token" value="'.$h($_SESSION['crm_lead_board_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$item['id'].'"><input type="hidden" name="building_revision" value="'.hash('sha256',implode(',',$linked)).'"><label>Gebouwen<select name="building_ids[]" multiple size="6">';
@@ -392,7 +392,7 @@ if (isset($item)) {
             echo '</section>';
         }
     }
-    echo '<section><p><strong>Bron:</strong> '.$h($item['source_name']).' '.$h($item['source_detail']).'</p><p><strong>Campagne:</strong> '.$h($item['campaign']).'</p><p><strong>Relatie:</strong> '.$h($item['relation_name']).'</p><p><strong>Leadverantwoordelijke:</strong> '.($item['owner_operator_id'] ? $h($operatorNames[(string)$item['owner_operator_id']] ?? 'Gebruiker #'.$item['owner_operator_id']) : 'Niet toegewezen').'</p><p><strong>Contactpersoon:</strong> '.$h($item['contact_name']).'</p><p><strong>E-mail:</strong> '.$h($item['contact_email']).'</p><p><strong>Fase:</strong> '.$h($item['stage']).'</p><p><strong>Status:</strong> '.$h($item['status']).'</p><p><strong>Omschrijving:</strong> '.$h($item['description']).'</p><p><strong>Ontvangen:</strong> '.$h($item['received_at']).'</p></section>';
+    echo '<section class="lead-detail-summary"><p><strong>Bron:</strong> '.$h($item['source_name']).' '.$h($item['source_detail']).'</p><p><strong>Campagne:</strong> '.$h($item['campaign']).'</p><p><strong>Relatie:</strong> '.$h($item['relation_name']).'</p><p><strong>Leadverantwoordelijke:</strong> '.($item['owner_operator_id'] ? $h($operatorNames[(string)$item['owner_operator_id']] ?? 'Gebruiker #'.$item['owner_operator_id']) : 'Niet toegewezen').'</p><p><strong>Contactpersoon:</strong> '.$h($item['contact_name']).'</p><p><strong>E-mail:</strong> '.$h($item['contact_email']).'</p><p><strong>Fase:</strong> '.$h($item['stage']).'</p><p><strong>Status:</strong> '.$h($item['status']).'</p><p><strong>Omschrijving:</strong> '.$h($item['description']).'</p><p><strong>Ontvangen:</strong> '.$h($item['received_at']).'</p></section>';
     if (\Brebo\Office\Marketing\OfficeMarketingAvailability::intakeAttributionReady()) {
         echo '<section aria-label="Gecontroleerde intakeherkomst"><h2>Gecontroleerde intakeherkomst</h2>';
         try {
@@ -436,7 +436,7 @@ if (isset($item)) {
                 'owner_user_id' => $item['owner_operator_id'] ?? '',
                 'received_at' => $item['received_at'] ?? '',
             ], $fr201Supplement);
-            echo '<section aria-label="FR-201 intakecontrole"><h2>FR-201 · Intakecontrole (v1.0)</h2>';
+            echo '<section class="lead-detail-readiness" aria-label="FR-201 intakecontrole"><h2>FR-201 · Intakecontrole (v1.0)</h2>';
             if ($readiness['complete']) echo '<p>Alle verplichte intakevelden zijn geregistreerd.</p>';
             else {
                 echo '<p>Deze lead is nog geen volledige intake. Ontbrekende onderdelen:</p><ul>';
