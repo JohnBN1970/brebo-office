@@ -227,7 +227,11 @@ function bindCalcCommercialMethod(){
   if(!selector)return;
   const sync=()=>{
     document.querySelectorAll("[data-calc-commercial-for]").forEach(panel=>{
-      panel.hidden=panel.dataset.calcCommercialFor!==selector.value;
+      const active=panel.dataset.calcCommercialFor===selector.value;
+      panel.hidden=!active;
+      // Preserve inactive values on POST so switching methods never erases
+      // stored percentages; only stop browser validation of hidden inputs.
+      panel.querySelectorAll("input[required]").forEach(input=>{input.required=active;});
     });
   };
   selector.addEventListener("change",sync);
