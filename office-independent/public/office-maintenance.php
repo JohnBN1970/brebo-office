@@ -77,6 +77,24 @@ try {
     $building = $access->building($actor, $buildingId);
     if ($building === null) $respondError(404, 'Gebouw niet gevonden of niet toegankelijk.');
     if (!OfficeMaintenanceSchema::ready($db)) $respondError(503, 'De onderhoudsregistratie wordt ingericht en is nog niet geactiveerd.');
+    // Inspect an existing private building photo, without changing the dossier.
+    if (($_GET['view'] ?? '') === 'inspection_photo') {
+        if ($method !== 'GET') $respondError(405, 'Open de foto opnieuw.');
+        $rawId = $_GET['photo_id'] ?? null;
+        if (!is_string($rawId) || !preg_match('/^[1-9][0-9]*$/D', $rawId)
+            || !is_int($photoId = filter_var($rawId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]))) {
+            $respondError(400, 'Ongeldige gebouwfoto.');
+        }
+        require_once $src . 'Maintenance/OfficeMaintenancePhotos.php';
+        $photo = (new \Brebo\Office\Maintenance\OfficeMaintenancePhotos($db))->inspectionPhoto($actor, $buildingId, $photoId);
+        $bytes = \Brebo\Office\Maintenance\OfficeMaintenancePhotos::decode($photo);
+        if ($bytes === null) $respondError(404, 'Gebouwfoto niet beschikbaar.');
+        header('Content-Type: image/jpeg');
+        header('Content-Disposition: inline; filename="inspectiefoto-' . $photoId . '.jpg"');
+        header('Content-Length: ' . strlen($bytes));
+        echo $bytes;
+        exit;
+    }
     $repository = new OfficeMaintenanceRepository($db);
     $canManage = $access->building($actor, $buildingId, true) !== null;
     $secret = getenv('OFFICE_CL204_CSRF_SECRET');

@@ -54,6 +54,11 @@ $check(str_contains($view,'tab=inspection&amp;edit=defect%3Agebrek1')&&str_conta
 $matrixReadOnly=OfficeMaintenanceView::render(array_replace($context,['can_manage'=>false]));
 $check(str_contains($matrixReadOnly,'mjop-inspection-matrix')&&!str_contains($matrixReadOnly,'tab=inspection&amp;edit=defect%3Agebrek1')&&!str_contains($matrixReadOnly,'name="action" value="archive_item"'),'Read-only matrix has no mutation controls.');
 
+$photoDossier=$d;$photoDossier['defects'][0]['photo_document_id']=42;
+$photoView=OfficeMaintenanceView::render(array_replace($context,['dossier'=>$photoDossier,'can_manage'=>false,'photos'=>[['id'=>42,'title'=>'Gevel <detail>']]]));
+$check(str_contains($photoView,'view=inspection_photo&amp;photo_id=42')&&str_contains($photoView,'name="photo_id"')&&str_contains($photoView,'Gevel &lt;detail&gt;'),'Inspection offers escaped private photo links and unlinked photo selection.');
+$check(!str_contains($photoView,'method="post"'),'Photo selection does not grant mutation rights.');
+
 foreach(['source_element_id','quantity','condition_score','condition_verified','norm_reference'] as $name)$check(substr_count($view,'name="entity['.$name.']"')===1,'Inspection retains single field '.$name);
 $groupContext=array_replace($context,['tab'=>'defects','edit'=>'gebrek1']);$groupView=OfficeMaintenanceView::render($groupContext);
 $check(substr_count($groupView,'<fieldset class="mjop-inspection-group">')===4,'Defect editor has four semantic field groups.');

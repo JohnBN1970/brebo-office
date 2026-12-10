@@ -101,6 +101,13 @@ try {
     $png = base64_decode(MAINTENANCE_PHOTO_PNG_BASE64, true);
     photoCheck(is_string($jpeg) && is_string($png), 'Embedded fixtures decode.');
     $original = photoDocument($db, $storage, $root, 101, $jpeg);
+    $source = $service->inspectionPhoto(1,10,101);
+    photoCheck($source['document_id'] === 101 && OfficeMaintenancePhotos::decode($source) === $jpeg, 'Unlinked inspection photo uses verified existing original.');
+    photoCheck(OfficeMaintenancePhotos::decode($service->inspectionPhoto(2,10,101)) === $jpeg, 'Read-only building member can inspect the authorized photo.');
+    photoReject(fn()=>$service->inspectionPhoto(3,10,101), 'Foreign building access denied before source read.');
+    photoReject(fn()=>$service->inspectionPhoto(1,20,101), 'Photo cannot cross building context even for manager of both.');
+    photoReject(fn()=>$service->inspectionPhoto(1,10,0), 'Invalid photo identity rejected.');
+    photoReject(fn()=>$service->inspectionPhoto(1,10,999999), 'Unknown photo rejected.');
     $plan = ['selected_element_ids'=>['element-a']];
     $dossier = photoDossier();
     $photos = $service->capture(1, 10, $dossier, $plan, true);
@@ -136,6 +143,7 @@ try {
         107=>[['building','010']],
     ] as $id=>$contexts) {
         photoDocument($db,$storage,$root,$id,$jpeg,'image/jpeg',$contexts);
+        photoReject(fn()=>$service->inspectionPhoto(1,10,$id), 'Wrong/shared/missing context denied in inspection source.');
         $result = $service->capture(1,10,photoDossier($id),$plan);
         photoCheck($result[0]['status'] === 'unavailable' && !isset($result[0]['data_base64']), 'Wrong/shared/missing context never yields image bytes: '.$id);
         photoReject(fn()=>$service->capture(1,10,photoDossier($id),$plan,true), 'Wrong/shared context blocks issuance: '.$id);
