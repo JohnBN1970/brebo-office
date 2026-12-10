@@ -71,10 +71,21 @@ if($fixtureDirectory!==null){
     // authenticated HTTP fixture and does not replace project ACL acceptance.
     require_once __DIR__.'/../src/Intake/OfficeNavigation.php';
     putenv('OFFICE_BASE_PATH=/office-test');
-    $fixture='<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fictieve werkbegroting</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page"><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"></nav></aside><main><section><h1>Fictief project · werkbegroting</h1>'.$html.'</section></main></div></body></html>';
+    require_once __DIR__.'/../src/Project/OfficeProjectWorkspace.php';
+    $workspace=\Brebo\Office\Project\OfficeProjectWorkspace::class;
+    $available=array_fill_keys(['overzicht','gebouwen','werkvoorbereiding','wbs-rbs','uitvoering','werkbegroting','arbeid-inzet','inkoop','verkoop','dossier','vgm','extra-werk','planning','oplevering'],true);
+    $base='/office-test/projecten/detail?id=701';
+    $heading=$workspace::heading('Fictief renovatieproject','TEST-701',701,'Voorbereiding');
+    $shell=static fn(string $content):string=>'<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fictief project</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page"><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"></nav></aside><main><section>'.$content.'</section></main></div></body></html>';
+    $fixture=$shell($heading.$workspace::navigation($base,'werkbegroting',$available).$html);
     $fixture=\Brebo\Office\Intake\OfficeNavigation::decorate($fixture,'/office-test/projecten',['tab'=>'werkbegroting'],200,'text/html');
     $annotation="<!-- COMPANYCONTROL TEST FIXTURE: native project budget render; fictitious data; no live account or credentials. -->\n";
     if(file_put_contents($fixtureDirectory.'/project-execution.html',$annotation.$fixture)===false)throw new RuntimeException('Cannot save execution browser fixture');
+    // Same production heading/navigation and count renderer, isolated fixture (not live HTTP).
+    $handover=$shell($heading.$workspace::navigation($base,'oplevering',$available)
+        .'<section class="project-panel project-handover-panel"><h2>Oplevering</h2>'.$workspace::handoverSummary(0,0,0,0,0).'</section>');
+    $handover=\Brebo\Office\Intake\OfficeNavigation::decorate($handover,'/office-test/projecten',['tab'=>'oplevering'],200,'text/html');
+    if(file_put_contents($fixtureDirectory.'/project-handover.html',$annotation.$handover)===false)throw new RuntimeException('Cannot save handover layout fixture');
 }
 $db->exec("UPDATE office_quotations SET version=99,status='draft';DELETE FROM calculation_lines");
 $expect($reader->forProject(701)===$baseline,'Current quotation header or deleted current source rows do not replace history');
