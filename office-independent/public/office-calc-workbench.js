@@ -231,7 +231,7 @@ function bindCalcCommercialMethod(){
       panel.hidden=!active;
       // Preserve inactive values on POST so switching methods never erases
       // stored percentages; only stop browser validation of hidden inputs.
-      panel.querySelectorAll("input[required]").forEach(input=>{input.required=active;});
+      panel.querySelectorAll("input").forEach(input=>{input.required=active;});
     });
   };
   selector.addEventListener("change",sync);
