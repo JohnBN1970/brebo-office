@@ -8,7 +8,7 @@ final class OfficeAiProposalClient {
     if (getenv('OFFICE_BASE_PATH') !== '/office-test' || !preg_match('/^[1-9][0-9]{0,18}$/D',$actor) || !preg_match('/^[1-9][0-9]{0,18}$/D',$project) || trim($task)==='' || strlen($task)>12000) throw new \RuntimeException('AI request denied.');
     $payload=['actorId'=>$actor,'projectId'=>$project,'task'=>$task,'knowledge'=>$this->knowledge->select($actor,$project,$domain,$ids)];
 
-    return $this->send($payload);
+    return self::send($payload);
   }
 
   /** Knowledge is selected through its existing project policy, never inherited from draft access. */
@@ -23,10 +23,17 @@ final class OfficeAiProposalClient {
       $payload['knowledgeProjectId']=$project;
       $payload['knowledge']=$this->knowledge->select($actor,$project,(string)($selection['domain']??''),$selection['ids']);
     }
-    return $this->send($payload);
+    return self::send($payload);
   }
 
-  private function send(array $payload): array {
+  /** Caller has already verified the building ACL, document source and explicit review request. */
+  public static function proposeMaintenancePhoto(array $payload): array {
+    if (getenv('OFFICE_BASE_PATH')!=='/office-test' || getenv('OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED')!=='enabled'
+        || ($payload['kind']??null)!=='maintenance_photo') throw new \RuntimeException('AI photo request denied.');
+    return self::send($payload);
+  }
+
+  private static function send(array $payload): array {
     if (!function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
     if (getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled' || (isset($payload['projectId']) && (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled'))) throw new \RuntimeException('AI disabled.');
     $secret=getenv('OFFICE_INTEGRATION_SHARED_SECRET');
