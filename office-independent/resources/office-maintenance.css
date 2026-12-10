@@ -165,3 +165,9 @@ html[data-office-theme=night] .mjop-workbench .mjop-year-matrix :is(.mjop-matrix
 html[data-office-theme=night] .mjop-workbench .mjop-year-matrix .mjop-matrix-active{background:#173b30;color:#b5edcc}
 html[data-office-theme=night] .mjop-workbench .mjop-year-matrix :is(thead th,thead .mjop-matrix-label,.mjop-matrix-grand-total th,.mjop-matrix-grand-total td){background:#193d50;color:#fff}
 }
+
+/* Inspection and defect editors: semantic groups, existing theme tokens. */
+.mjop-workbench .mjop-inspection-group{min-width:0;margin:0 0 18px;padding:18px;border:1px solid var(--mjop-line);border-radius:8px;background:var(--mjop-paper);color:var(--mjop-ink)}
+.mjop-workbench .mjop-inspection-group legend{padding:0 7px;font-size:14px;font-weight:650;color:var(--mjop-ink)}
+.mjop-workbench .mjop-inspection-group .mjop-form-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px}
+@media(max-width:700px){.mjop-workbench .mjop-inspection-group{padding:13px 10px}.mjop-workbench .mjop-inspection-group .mjop-form-grid{grid-template-columns:minmax(0,1fr)}}
