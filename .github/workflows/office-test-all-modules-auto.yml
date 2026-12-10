@@ -188,6 +188,7 @@ jobs:
           php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_CALC_SCHEMA_TEST_USER"), getenv("OFFICE_CALC_SCHEMA_TEST_PASSWORD")); $db->exec("CREATE DATABASE calc_workbench_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
           php office-independent/tests/OfficeCalcWorkbenchSchemaPlanTest.php
           php office-independent/tests/OfficeCalcAiProposalsMigrationTest.php
+          php office-independent/tests/OfficeCalcVpsMigrationGuardTest.php
       - name: Reject stale project knowledge under MariaDB repeatable read
         env:
           OFFICE_AI_KNOWLEDGE_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=calc_ai_knowledge_ci;charset=utf8mb4
