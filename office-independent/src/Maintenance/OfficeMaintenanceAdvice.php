@@ -98,4 +98,30 @@ final class OfficeMaintenanceAdvice
         $result['calculated']=true;
         return $result;
     }
+
+    /** Only an already validated, explicitly calculated proposal can fill a new draft.
+     * Unknown quantities, tax, prices and years are deliberately empty, never fabricated.
+     * This is display data for the existing editor, not a save operation.
+     */
+    public static function draftFields(array $advice,int $startYear,int $currentYear): array
+    {
+        if (($advice['available']??false)!==true || ($advice['calculated']??false)!==true)
+            throw new DomainException('Bereken eerst een geldig conceptadvies.');
+        $s=$advice['source'];
+        $trace='Kennisbron '.$s['id'].' · revisie '.$s['revision'].' · SHA-256 '.$s['sha256'];
+        $year=$advice['recommended_year'];
+        $price=$advice['unit_cost_cents'];
+        $notes=$trace."\nBron: ".$s['reference']."\nMateriaal: ".$advice['material']
+            ."\nReferentiejaar: ".($advice['reference_year']??'onbekend')." (".$advice['reference_basis'].")"
+            ."\nGeadviseerd jaar: ".($year??'onbekend')."\n".implode("\n",$advice['warnings']);
+        return [
+            'description'=>$advice['description'],'kind'=>$advice['kind'],'unit'=>$advice['unit'],
+            'quantity'=>'','vat_percent'=>'','cycle_years'=>$advice['cycle_years'],
+            'unit_cost_euros'=>$price===null?'':intdiv($price,100).'.'.str_pad((string)($price%100),2,'0',STR_PAD_LEFT),
+            'first_year'=>$year!==null&&$year>=max($startYear,$currentYear)?$year:'',
+            'latest_year'=>$advice['technical_latest']??'',
+            'source'=>$price===null?'':$trace.' · prijspeil '.$advice['price_year'],
+            'notes'=>mb_substr($notes,0,4000,'UTF-8'),
+        ];
+    }
 }
