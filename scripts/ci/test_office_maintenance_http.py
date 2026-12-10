@@ -19,7 +19,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, parse_qs
 import xml.etree.ElementTree as ET
 
 
@@ -344,6 +344,84 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                    and b"Twinq XML downloaden" in export_page,
                    "Reports screen has no Twinq export form")
             print("MAINTENANCE_TWINQ_AUTHENTICATED_XML_HTTP=PASS")
+            # The report workspace has a single scope form. All manager actions
+            # share its exact inputs; readers retain the read-only GET form.
+            class ReportForms(HTMLParser):
+                def __init__(self):
+                    super().__init__()
+                    self.forms = []
+                    self.current = None
+
+                def handle_starttag(self, tag, attrs):
+                    attrs = dict(attrs)
+                    if tag == "form":
+                        self.current = {"attrs": attrs, "fields": [], "buttons": [], "values": {}}
+                        self.forms.append(self.current)
+                    elif self.current is not None:
+                        if tag in ("input", "select") and "name" in attrs:
+                            self.current["fields"].append(attrs["name"])
+                            if tag == "input":
+                                self.current["values"][attrs["name"]] = attrs.get("value", "")
+                        if tag == "button" and "name" in attrs:
+                            self.current["buttons"].append((attrs["name"], attrs.get("value")))
+
+                def handle_endtag(self, tag):
+                    if tag == "form":
+                        self.current = None
+
+            def report_form(page):
+                parsed = ReportForms()
+                parsed.feed(page.decode())
+                forms = [f for f in parsed.forms if "mjop-report-form" in f["attrs"].get("class", "").split()]
+                demand(len(forms) == 1, "Report selection form is missing or duplicated")
+                demand(sum(f["fields"].count("scope[year_from]") for f in parsed.forms) == 1,
+                       "Report period input is duplicated")
+                return forms[0]
+
+            form = report_form(export_page)
+            demand(form["attrs"]["method"] == "post", "Manager form is not POST")
+            demand(set(form["buttons"]) == {("action", "preview_html"), ("action", "preview_pdf"),
+                   ("action", "preview_csv"), ("action", "issue_report")}, "Report actions are incomplete")
+            demand(form["fields"].count("scenario_id") == 1 and
+                   all(form["fields"].count("scope[" + k + "]") == 1 for k in
+                       ("zone", "element_id", "discipline", "allocation_key_id", "member_id", "year_from", "year_to")),
+                   "Report selection is missing or duplicated")
+            demand(b'mjop-report-preview' in export_page and b'mjop-export-panel' in export_page,
+                   "Report preview or collapsible export is missing")
+            before = controls()["revision"]
+            count = db.execute("SELECT COUNT(*) FROM office_maintenance_reports").fetchone()[0]
+            posted = {"csrf_token": form["values"]["csrf_token"], "revision": form["values"]["revision"],
+                      "scenario_id": "basis", "scope": {"year_from": 2027, "year_to": 2031},
+                      "form_complete": "1"}
+            for fmt, accept_type in (("html", "text/html"), ("pdf", "application/pdf"), ("csv", "text/csv")):
+                status, headers, _ = request(query={"tab": "reports"}, data={**posted, "action": "preview_" + fmt},
+                                             accept="text/html")
+                demand(status == 303, "Report preview did not redirect")
+                location = urlsplit(headers["Location"])
+                query = {key: values[0] for key, values in parse_qs(location.query).items()}
+                demand(location.path == "/office-test/onderhoud" and query.get("format") == fmt
+                       and query.get("view") == "report" and query.get("scenario_id") == "basis"
+                       and query.get("scope[year_from]") == "2027" and query.get("scope[year_to]") == "2031"
+                       and "csrf_token" not in query, "Report action loses selected scope or exposes CSRF")
+                status, _, result = request(query=query, accept=accept_type)
+                demand(status == 200 and result, "Selected report format cannot be opened")
+                if fmt == "html":
+                    assert_year_matrix(result, measure, 121000, "Shared report selection", 2027, 2031)
+                elif fmt == "pdf":
+                    demand(result.startswith(b"%PDF-"), "Shared PDF action is not a PDF")
+            demand(controls()["revision"] == before and
+                   db.execute("SELECT COUNT(*) FROM office_maintenance_reports").fetchone()[0] == count,
+                   "Preview/download unexpectedly changed dossier or report versions")
+            demand(request(query={"tab": "reports"}, data={**posted, "csrf_token": "", "action": "preview_html"})[0] == 403,
+                   "Manager report POST bypasses CSRF")
+            status, _, read_page = request(2, query={"tab": "reports"}, accept="text/html")
+            reader = report_form(read_page)
+            demand(status == 200 and reader["attrs"]["method"] == "get"
+                   and set(reader["buttons"]) == {("format", "html"), ("format", "pdf"), ("format", "csv")}
+                   and "csrf_token" not in reader["fields"] and b"twinq_objectcode" not in read_page,
+                   "Reader report form loses read access or gains write/export privileges")
+            print("MAINTENANCE_SHARED_REPORT_FORM_HTTP=PASS")
+
 
             fields = controls()
             demand(request(data={**fields, "action": "save_scenario", "expected_override_count": 1,

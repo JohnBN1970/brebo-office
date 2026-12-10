@@ -118,6 +118,14 @@ try {
                 echo $bytes;
                 exit;
             }
+            // The common report form posts only for managers. Preview/export
+            // redirects are read-only and use the exact submitted selection.
+            if (in_array($action, ['preview_html','preview_pdf','preview_csv'], true)) {
+                header('Location: /office-test/onderhoud?' . http_build_query([
+                    'building_id'=>$buildingId, 'tab'=>'reports', 'view'=>'report',
+                    'format'=>substr($action, 8), 'scenario_id'=>$scenarioId, 'scope'=>$scope,
+                ]), true, 303); exit;
+            }
             if ($action === 'issue_report') {
                 $report = $repository->issue($actor, $buildingId, $revision, $scenarioId, $scope);
                 if ($jsonRequested) {

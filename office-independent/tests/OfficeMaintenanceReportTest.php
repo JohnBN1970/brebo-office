@@ -151,7 +151,8 @@ foreach([5,10,15,20,30,60] as $preset)$check(str_contains($chosenView,'data-mjop
 $check(str_contains($chosenView,'data-mjop-period-years="60" disabled')&&str_contains($chosenView,'geen jaren stilzwijgend weggelaten'),'Unavailable presets explain extending plan settings instead of silently shortening.');
 $check(str_contains($chosenView,'scope%5Byear_from%5D=2030')&&str_contains($chosenView,'scope%5Byear_to%5D=2034')&&str_contains($chosenView,'<input type="hidden" name="scope[year_from]" value="2030">'),'Tabs, scenario changes and concept links retain the active period.');
 $chosenContext['tab']='reports';$chosenReportView=OfficeMaintenanceView::render($chosenContext);
-$check(substr_count($chosenReportView,'data-mjop-period-from')===2&&substr_count($chosenReportView,'data-mjop-period-to')===2,'Preview/download and immutable issue forms both offer the selected period.');
+$check(substr_count($chosenReportView,'data-mjop-period-from')===1&&substr_count($chosenReportView,'data-mjop-period-to')===1,'One shared period selection serves preview/download and immutable issue.');
+$check(preg_match('~<form class="mjop-form mjop-report-form"[^>]*>.*?data-mjop-period-from[^>]*value="2030".*?data-mjop-period-to[^>]*value="2034".*?name="action" value="preview_html".*?name="action" value="preview_pdf".*?name="action" value="preview_csv".*?name="action" value="issue_report".*?</form>~s',$chosenReportView)===1,'All four actions use the same selected years in the same form.');
 $check(!str_contains($chosenReportView,'Planjaar (leeg = alle jaren)'),'Single-year UI is replaced with an inclusive range.');
 $chosenContext['tab']='measures';$chosenSaveView=OfficeMaintenanceView::render($chosenContext);
 $check(preg_match('~<form class="mjop-form" method="post" action="[^"]*scope%5Byear_from%5D=2030[^"]*scope%5Byear_to%5D=2034~',$chosenSaveView)===1,'Mutation form action retains the displayed period after saving.');
