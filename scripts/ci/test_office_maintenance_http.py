@@ -374,6 +374,23 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(status == 200 and b"Concept" in body and b"Voorgesteld uitvoeringsjaar" in body
                    and b"123 euro / m2" in body and b'name="action" value="save_measure"' in body,
                    "Advice not rendered beside existing measure form")
+            # Transfer only into the existing unsaved editor, with exact source and current revision.
+            takeover_query = {**preview_query, "advice_takeover": "1", "advice_revision": str(revision_before_advice)}
+            status, _, body = request(query=takeover_query)
+            draft = json.loads(body)["advice_draft_fields"]
+            demand(status == 200 and draft["description"] == "CI bronmaatregel" and draft["first_year"] == 2027
+                   and draft["unit_cost_euros"] == "123.45" and draft["quantity"] == "" and draft["vat_percent"] == ""
+                   and rule_hash in draft["source"], "Transfer invents values or loses exact source cents")
+            status, _, body = request(query=takeover_query, accept="text/html")
+            demand(status == 200 and b"Conceptadvies overgenomen" in body and b"CI bronmaatregel</textarea>" in body
+                   and b'name="entity[unit_cost_euros]" value="123.45"' in body
+                   and b'name="entity[quantity]" value=""' in body and b'name="entity[vat_percent]" value=""' in body,
+                   "Existing measure editor does not receive editable draft fields")
+            status, _, body = request(query={**takeover_query, "advice_revision": "0"})
+            demand(status == 200 and "advice_draft_fields" not in json.loads(body), "Stale advice revision accepted")
+            status, _, body = request(query={**takeover_query, "advice_material_confirm": "0"})
+            demand(status == 200 and "advice_draft_fields" not in json.loads(body), "Unconfirmed advice transferred")
+            demand(request(2, query=takeover_query)[0] == 404, "Unauthorized actor can transfer advice")
             status, _, body = request(query={**preview_query, "advice_material_confirm": "0"})
             demand(status == 200 and not json.loads(body)["maintenance_advice"]["available"],
                    "Applicability confirmation bypassed")
@@ -382,6 +399,8 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             db.commit()
             status, _, body = request(query=preview_query)
             demand(status == 200 and "maintenance_advice" not in json.loads(body), "Withdrawn rule can generate advice")
+            status, _, body = request(query=takeover_query)
+            demand(status == 200 and "advice_draft_fields" not in json.loads(body), "Withdrawn rule can populate draft")
             demand(persisted() == before_advice and controls()["revision"] == revision_before_advice,
                    "Advice request changed stored dossier")
             print("MAINTENANCE_SOURCE_BACKED_ADVICE_HTTP=PASS")
