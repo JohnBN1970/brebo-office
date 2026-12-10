@@ -93,6 +93,12 @@ for file in \
   }
 done
 echo "VPS_CALC_RELEASE_FILES=PASS"
+# Inspect only: privileged migration code is never executed by brebo-deploy.
+for file in deployment/vps/activate-calc-workbench.php deployment/vps/OfficeCalcWorkbenchSchemaPlan.php; do
+  test -s "$release/$file" || { echo "::error::VPS_CALC_ACTIVATOR_FILE_MISSING=$file"; exit 1; }
+  php -l "$release/$file" > /dev/null || { echo "::error::VPS_CALC_ACTIVATOR_SYNTAX_INVALID=$file"; exit 1; }
+done
+echo "VPS_CALC_PRIVILEGED_ACTIVATOR_FILES=PASS_NO_EXECUTION"
 echo "VPS_CALC_SCHEMA_AND_MIGRATION_CHECKSUMS=PRIVILEGED_PREFLIGHT_REQUIRED"
 echo "VPS_CALC_DB_GRANTS_AND_FPM_FLAGS=NOT_VERIFIED"
 echo "VPS_CALC_AUTHENTICATED_WRITE_ACCEPTANCE=NOT_VERIFIED"
