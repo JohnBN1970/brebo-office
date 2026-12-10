@@ -12,7 +12,12 @@ check($q['width']==='800'&&$q['height']==='500','image aspect');
 $zones=[['zone_name'=>'<Werk>','latitude'=>52.08,'longitude'=>4.31,'radius_metres'=>25]];
 $html=OfficeBuildingHeaderMap::render(7,$p,$zones,'token');
 foreach (['id="gebouwkaart"','data-map-overlay','data-zone-lat','cx="400"','cy="250"','&lt;Werk&gt;','data-zone-preview','create_map_zone','id=7','Zone opslaan'] as $s) check(str_contains($html,$s),$s);
+check(str_contains($html,'data-zone-preview visibility="hidden"'),'draft hidden on initial render');
+check(str_contains($html,'type="reset">Annuleren'),'cancel available');
+check(!str_contains(OfficeBuildingHeaderMap::render(7,$p,$zones,''),'data-zone-preview'),'read-only has no draft');
 check(!str_contains(OfficeBuildingHeaderMap::render(7,$p,$zones,''),'create_map_zone'),'read only');
+$js=file_get_contents(dirname(__DIR__).'/resources/office-building-header-map.js');
+foreach (['let drafting = false','form && draft && drafting',"addEventListener('reset'",'drafting = true; redraw();'] as $term) check(str_contains($js,$term),'Draft lifecycle '.$term);
 check(str_contains(OfficeBuildingHeaderMap::render(7,null,null,''),'Koppel eerst het BAG-adres'),'fallback');
 $source=file_get_contents(dirname(__DIR__).'/public/office-buildings.php');
 foreach (['OFFICE_TEST_ZONE_WRITE_ENABLED','OFFICE_TEST_PROJECT_MAP_COORDINATES_VERIFIED','building-zone-create:','hash_equals($headerZoneToken','OfficeBuildingHeaderMap::render'] as $s) {
