@@ -70,3 +70,19 @@ describe("signed maintenance photo proposals", () => {
     expect((await worker.fetch(await request(photo()),exhausted)).status).toBe(429);
   });
 });
+
+
+describe("signed maintenance editorial proposals",()=>{
+  const editorial={...enabled,OFFICE_AGENT_MAINTENANCE_TEXT_ENABLED:"enabled"};
+  it("uses explicit flag, exact source hash, shared authentication and replay",async()=>{
+    const text="Fictieve rapporttekst";
+    const data={kind:"maintenance_text",actorId:"7",buildingId:"31",revision:2,chapter:"technical",contextSha256:"a".repeat(64),textSha256:await sha256Hex(text),text};
+    expect((await worker.fetch(await request(data),enabled)).status).toBe(404);
+    expect((await worker.fetch(await request({...data,text:"Changed"}),editorial)).status).toBe(400);
+    expect((await worker.fetch(await request({...data,photoId:"99"}),editorial)).status).toBe(400);
+    const id=crypto.randomUUID();const response=await worker.fetch(await request(data,id),editorial);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({proposal:{text:"Professionele fictieve toelichting.",humanReviewRequired:true,suggestedTools:[],source:{chapter:"technical",textSha256:data.textSha256,contextSha256:data.contextSha256}}});
+    expect((await worker.fetch(await request(data,id),editorial)).status).toBe(409);
+  });
+});

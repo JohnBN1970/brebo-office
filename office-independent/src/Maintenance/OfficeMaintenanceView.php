@@ -335,6 +335,25 @@ final class OfficeMaintenanceView
         foreach($c['dossier']['settings'] as $key=>$value)if(!in_array($key,['opening_balance_cents','annual_contribution_cents','minimum_balance_cents','interest_bps','contribution_growth_bps','discount_bps'],true))$f.='<input type="hidden" name="entity['.self::h($key).']" value="'.self::h(is_bool($value)?(int)$value:$value).'">';return $h.self::panel('Financieringsuitgangspunten',$f.self::submit('Fondsinstellingen opslaan'));
     }
 
+    private static function reportTextEditor(array $c):string
+    {
+        $editor=$c['report_text_editor']??null;
+        if(!$c['can_manage']||!is_array($editor))return '';
+        $f='<p class="mjop-note">De automatisch gegenereerde feiten blijven zichtbaar en ongewijzigd. Vul per hoofdstuk eigen toelichting in. Bekijk of download het concept vóór vastlegging. Niet-vastgelegde tekst blijft alleen in dit formulier.</p>';
+        $f.='<form class="mjop-form" method="post" action="'.self::h(self::url($c,['tab'=>'reports','edit'=>'report-text'])).'"><input type="hidden" name="csrf_token" value="'.self::h($c['csrf']).'"><input type="hidden" name="revision" value="'.(int)$c['revision'].'"><input type="hidden" name="scenario_id" value="'.self::h($c['scenario_id']).'"><input type="hidden" name="report_text_context" value="'.self::h($editor['context']).'">'.self::hiddenScope($c);
+        $ai=($c['report_text_ai_enabled']??false)===true;
+        if($ai)$f.='<label class="mjop-check"><input type="checkbox" name="report_text_ai_confirm" value="1"><span>Toestemming: alleen de geselecteerde hoofdstuktekst naar de AI-provider sturen; controleer op persoonsgegevens en vertrouwelijke informatie.</span></label>';
+        foreach(OfficeMaintenanceReport::TEXT_CHAPTERS as $key=>$label){
+            $f.='<fieldset class="mjop-inspection-group"><legend>'.self::h($label).'</legend><p class="mjop-note">'.self::h($editor['narrative'][$key]).'</p><label class="mjop-field mjop-field-wide"><span>Toelichting inspecteur</span><textarea name="report_text['.self::h($key).']" rows="5" maxlength="3000">'.self::h($editor['chapters'][$key]??'').'</textarea></label>';
+            if($ai)$f.='<button class="mjop-button mjop-button-secondary" type="submit" name="action" value="suggest_report_text:'.self::h($key).'">AI-tekstvoorstel</button>';
+            $proposal=$editor['proposal']??null;
+            if($ai&&is_array($proposal)&&($proposal['chapter']??null)===$key)$f.='<p class="mjop-note"><strong>AI-concept — nog niet overgenomen.</strong> Controleer en kopieer desgewenst naar de toelichting hierboven.</p><label class="mjop-field mjop-field-wide"><span>Voorgestelde formulering</span><textarea rows="5" readonly>'.self::h($proposal['text']).'</textarea></label>';
+            $f.='</fieldset>';
+        }
+        $f.='<label class="mjop-check"><input type="checkbox" name="report_text_reviewed" value="1"><span>De toelichtingen zijn inhoudelijk gecontroleerd en passen bij deze rapportselectie.</span></label><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit" name="action" value="preview_edited_html" formtarget="_blank">Concept bekijken</button><button class="mjop-button mjop-button-secondary" type="submit" name="action" value="preview_edited_pdf" formtarget="_blank">Concept-PDF</button><button class="mjop-button" type="submit" name="action" value="issue_edited_report">Rapport met tekst vastleggen</button></div><input type="hidden" name="form_complete" value="1"></form>';
+        return self::panel('Rapporttekstredacteur',$f);
+    }
+
     private static function reports(array $c):string
     {
         $d=$c['dossier'];$zones=[];$disc=[];foreach($d['elements'] as $e){if(($e['zone']??'')!=='')$zones[$e['zone']]=$e['zone'];if(($e['discipline']??'')!=='')$disc[$e['discipline']]=$e['discipline'];}
@@ -367,11 +386,11 @@ final class OfficeMaintenanceView
         foreach(['html'=>'Rapport bekijken','pdf'=>'PDF downloaden','csv'=>'Planning als CSV'] as $format=>$label){
             $f.='<button type="submit" class="mjop-button'.($format==='html'?'':' mjop-button-secondary').'" name="'.($manage?'action':'format').'" value="'.($manage?'preview_'.$format:$format).'">'.self::h($label).'</button>';
         }
-        if($manage)$f.='<button type="submit" class="mjop-button mjop-button-secondary" name="action" value="issue_report">Rapportversie vastleggen</button>';
+        if($manage)$f.='<button type="submit" class="mjop-button mjop-button-secondary" name="action" value="edit_report_text">Rapportteksten bewerken</button><button type="submit" class="mjop-button mjop-button-secondary" name="action" value="issue_report">Rapportversie vastleggen</button>';
         $f.='</div>';
         if($manage)$f.='<p class="mjop-muted mjop-report-retention">Een vastgelegde versie bewaart de gekozen selectie, bronrevisie, berekeningen en uitgangspunten. Latere dossierwijzigingen veranderen dit rapport niet.</p>';
         $f.='<input type="hidden" name="form_complete" value="1"></form>';
-        $h=self::panel('Rapport samenstellen',$f,'Kies één selectie voor bekijken, downloaden of vastleggen. De rapportage bevat conditie, maatregelen, planning, kostenverdeling en financiële uitgangspunten.');
+        $h=self::panel('Rapport samenstellen',$f,'Kies één selectie voor bekijken, downloaden of vastleggen. De rapportage bevat conditie, maatregelen, planning, kostenverdeling en financiële uitgangspunten.').self::reportTextEditor($c);
         if ($c['can_manage']) {
             // Twinq is a read-only, explicit export: no guessed objectcode or
             // Hobs IDs, and no silent allocation of measures to a fund.

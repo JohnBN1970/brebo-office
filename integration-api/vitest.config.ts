@@ -25,12 +25,15 @@ export default defineConfig({
             }
             const agent = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_agent_proposal";
             const vision = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_maintenance_photo_observation";
+            const editorial = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_maintenance_text";
+            if(editorial){const selected=JSON.parse(userText);if(Object.keys(selected).join(",")!=="text"||typeof selected.text!=="string")return Response.json({error:"unexpected context"},{status:400});}
             if (vision && (!JSON.stringify(payload).includes('"type":"input_image"') || !JSON.stringify(payload).includes("data:image/jpeg;base64,"))) {
               return Response.json({ error: "missing photo" }, { status: 400 });
             }
             const language = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_onsite_language";
             const output = userText.includes("Providerfout")
               ? {}
+              : editorial ? { text:"Professionele fictieve toelichting.",human_review_required:true }
               : vision ? { summary: "Fictieve foto-observatie.", observations: [{ building_part: "Kozijn", visible_evidence: "Verflaag lokaal beschadigd", possible_defect: "Aantasting verflaag", suggested_follow_up: "Ter plaatse controleren" }], limitations: ["Geen verborgen gebreken vastgesteld"], human_review_required: true }
               : language ? {status:"translated",detected_language:"pl",translated_text:"Maat 1200 mm",warning:null}
               : agent ? { text: "Controleer dit fictieve voorstel.", suggestedTools: [],

@@ -265,11 +265,43 @@ final class OfficeMaintenanceReport
         return ['version'=>1,'intro'=>$intro,'technical'=>$technical,'defects'=>$defectText,'planning'=>$planning,'financial'=>$financial,'conclusion'=>$conclusion];
     }
 
+    public const TEXT_CHAPTERS=['intro'=>'Inleiding en afbakening','technical'=>'Technische beoordeling','defects'=>'Bevindingen en prioriteiten','planning'=>'Onderhoudsstrategie','financial'=>'Financiële samenvatting','conclusion'=>'Conclusie en vervolgadvies'];
+
+    public static function textContext(array $snapshot):string
+    {
+        $scope=$snapshot['scope']??[];ksort($scope);
+        return hash('sha256',json_encode([(int)$snapshot['building']['id'],(int)$snapshot['revision'],$snapshot['scenario_id'],$scope,$snapshot['narrative']],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+    }
+
+    public static function textChapters(mixed $raw):array
+    {
+        if(!is_array($raw)||count($raw)!==count(self::TEXT_CHAPTERS)||array_diff_key($raw,self::TEXT_CHAPTERS)!==[]||array_diff_key(self::TEXT_CHAPTERS,$raw)!==[]) throw new \InvalidArgumentException('Rapporttekstformulier is onvolledig.');
+        $out=[];
+        foreach(self::TEXT_CHAPTERS as $key=>$label){
+            $value=$raw[$key];
+            if(!is_string($value)||preg_match('//u',$value)!==1||mb_strlen($value,'UTF-8')>3000||strlen($value)>12000||preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/',$value))throw new \InvalidArgumentException('Ongeldige rapporttekst voor '.$label.'.');
+            $out[$key]=trim(str_replace(["\r\n","\r"],"\n",$value));
+        }
+        return $out;
+    }
+
+    public static function withText(array $snapshot,array $edit):array
+    {
+        if(!is_string($edit['context']??null)||!hash_equals(self::textContext($snapshot),$edit['context'])) throw new \DomainException('Revisieconflict: rapportselectie of brongegevens gewijzigd. Open de tekstredacteur opnieuw.');
+        $chapters=self::textChapters($edit['chapters']??null);
+        if(($edit['reviewed']??null)!==true) throw new \InvalidArgumentException('Bevestig de controle van de rapportteksten.');
+        $snapshot['editorial']=['version'=>1,'context'=>$edit['context'],'chapters'=>$chapters,'reviewed_by'=>$snapshot['generated_by']];
+        return $snapshot;
+    }
+
     private static function narrativeHtml(array $snapshot,string $key,string $title):string
     {
         $n=$snapshot['narrative']??[];
         if(($n['version']??null)!==1||!is_string($n[$key]??null))return '';
-        return '<h3>'.self::h($title).'</h3><p class="mjop-report-narrative">'.self::h($n[$key]).'</p>';
+        $html='<h3>'.self::h($title).'</h3><p class="mjop-report-narrative">'.self::h($n[$key]).'</p>';
+        $extra=($snapshot['editorial']['version']??null)===1?($snapshot['editorial']['chapters'][$key]??''):'';
+        if(is_string($extra)&&$extra!=='')$html.='<h4>Toelichting inspecteur</h4><p class="mjop-report-narrative">'.nl2br(self::h($extra)).'</p>';
+        return $html;
     }
 
     public static function html(array $snapshot):string
@@ -342,7 +374,7 @@ final class OfficeMaintenanceReport
         $y=$coverBottom+40;$chapter='Rapportoverzicht';$write((string)($d['settings']['title']??'Meerjarenonderhoudsplan'),18,true);$write((string)($plan['scenario']['name']??'Basis'),14,true);$write('Rapportperiode: '.$period['label'],11,true);$write('Volledige opgeslagen planhorizon: '.$period['full_label'],9);$write(self::scopeLabel($snapshot['scope']??[],$snapshot['dossier']['elements']??[],$snapshot['plan']['scope_labels']??[]));$write((($snapshot['status']??'concept')==='vastgesteld'?'Vastgelegde rapportversie':'CONCEPT').' · revisie '.($snapshot['revision']??0));$write('Vervaardigd: '.($snapshot['generated_at']??'').' · '.($snapshot['generated_by']??''));$write('Rapportreferentie: '.($snapshot['report_id']??'Concept'));
         $y+=12;$write('Van technische bevinding naar een onderbouwde onderhouds- en financieringskeuze.',14,true);$write('Conditieregistratie: '.($d['settings']['norm_part1']??'NEN 2767-1+C1:2019').' / '.($d['settings']['norm_part2']??'NEN 2767-2:2025').'. Planning, scenario’s en financieringsuitgangspunten: CompanyControl.');
         $n=$snapshot['narrative']??[];
-        $paragraph=static function(string $key,string $title)use($n,$write):void{if(($n['version']??null)===1&&is_string($n[$key]??null)){$write($title,12,true);$write($n[$key]);}};
+        $paragraph=static function(string $key,string $title)use($n,$write,$snapshot):void{if(($n['version']??null)===1&&is_string($n[$key]??null)){$write($title,12,true);$write($n[$key]);$extra=($snapshot['editorial']['version']??null)===1?($snapshot['editorial']['chapters'][$key]??''):'';if(is_string($extra)&&$extra!==''){$write('Toelichting inspecteur',10,true);$write($extra);}}};
         $newPage('01 / Overzicht en financiële koers');
         $cards=[[$period['filtered']?'Kosten gekozen periode':'Totale kosten',$money($summary['total_cents'])],['Gemiddeld over '.$period['years'].' jaar',$money($summary['average_annual_cents'])],['Piekjaar '.($summary['peak_year']??'—'),$money($summary['peak_cents'])],['Benodigde vaste storting',self::contribution($summary['required_annual_contribution_cents'],$rounding)]];
         foreach($cards as $i=>[$label,$value]){$x=42+($i%2)*261;$top=170+(int)floor($i/2)*68;$pdf->rectangle($x,$top,250,57,$light);$pdf->coloredText($x+12,$top+19,$label,9,false,$grey);$pdf->coloredText($x+12,$top+43,$value,17,true,$navy);}$y=330;
