@@ -280,13 +280,22 @@ final class OfficeCalcApprovedReferenceReader
 
     private function commercialState(array &$state, mixed $commercial, array $row, mixed $amount, string $direct): void
     {
-        if (!is_array($commercial) || ($commercial['method']??null)!=='recipe_tail_costs'
+        if (!is_array($commercial) || !in_array($commercial['method']??null,['recipe_tail_costs','single_margin'],true)
             || (int)($commercial['calculation_version_id']??0)!==(int)$row['native_version_id']
             || (int)($commercial['calculation_version']??0)!==(int)$row['calculation_version']
             || (string)($commercial['amount_ex_vat_cents']??'')!==(string)$amount
             || bccomp(self::decimal($commercial['direct_cost_ex_vat']??null),$direct,8)!==0
             || bccomp(self::decimal($commercial['sales_price_ex_vat']??null),$state['version']['sales_price'],2)!==0
             || !is_array($commercial['recipes']??null)) throw new DomainException('De vastgelegde commerciële referentie klopt niet.');
+        if (($commercial['method']??null)==='single_margin') {
+            $state['version']['commercial_method']='single_margin';
+            $state['version']['single_margin_pct']=self::decimal($commercial['single_margin_pct']??null);
+            if (!is_int($commercial['totals']['margin_cents']??null)) {
+                throw new DomainException('De vastgelegde marge ontbreekt.');
+            }
+        } else {
+            $state['version']['commercial_method']='tail_costs';
+        }
         foreach (['ak'=>'general_cost_pct','risk'=>'risk_pct','profit'=>'profit_pct'] as $key=>$field) {
             $state['version'][$field]=self::decimal($commercial['defaults'][$key]??null);
         }
@@ -300,7 +309,34 @@ final class OfficeCalcApprovedReferenceReader
                 if (!array_key_exists($key,$recipe['override_percentages'])) throw new DomainException('Een vastgelegd receptpercentage ontbreekt.');
                 $value=$recipe['override_percentages'][$key];$overrides[$key.'_pct']=$value===null?null:self::decimal($value);
             }
+            if (array_key_exists('margin',$recipe['override_percentages'])) {
+                $m=$recipe['override_percentages']['margin'];
+                $overrides['margin_pct']=$m===null?null:self::decimal($m);
+            }
             $state['commercial_overrides'][]=$overrides;
+        }
+        if (($commercial['method']??null)==='single_margin') {
+            if (!is_array($commercial['non_recipe_lines']??null)) {
+                throw new DomainException('De vastgelegde losse margeonderdelen ontbreken.');
+            }
+            $state['commercial_line_overrides']=[];
+            foreach ($commercial['non_recipe_lines'] as $id=>$item) {
+                if (!is_array($item) || (int)($item['id']??0)!==(int)$id
+                    || !is_array($item['override_percentages']??null)) {
+                    throw new DomainException('Een vastgelegd los margeonderdeel klopt niet.');
+                }
+                $lineOverride=['version_id'=>(int)$row['native_version_id'],'calculation_line_id'=>(int)$id];
+                foreach (['ak','risk','profit','margin'] as $rate) {
+                    if (!array_key_exists($rate,$item['override_percentages'])) {
+                        throw new DomainException('Een vastgelegd percentage van een losse regel ontbreekt.');
+                    }
+                    $value=$item['override_percentages'][$rate];
+                    $lineOverride[$rate.'_pct']=$value===null?null:self::decimal($value);
+                }
+                if (array_filter(array_intersect_key($lineOverride,array_flip(['ak_pct','risk_pct','profit_pct','margin_pct'])),static fn($value):bool=>$value!==null)!==[]) {
+                    $state['commercial_line_overrides'][]=$lineOverride;
+                }
+            }
         }
     }
 }

@@ -222,11 +222,28 @@ function bindCalcWorkbench(){
 bindCalcWorkbench();
 function bindCalcDetails(){const rows=()=>Array.from(document.querySelectorAll(".calc-collapsible-line"));const apply=(row,collapsed)=>{const button=row.querySelector(".calc-line-toggle");const detail=button?document.getElementById(button.getAttribute("aria-controls")):null;if(detail)detail.hidden=collapsed;if(button){button.textContent=collapsed?"▸":"▾";button.setAttribute("aria-expanded",String(!collapsed));button.setAttribute("aria-label",collapsed?"Kostenopbouw tonen":"Kostenopbouw verbergen");}};document.getElementById("calc-lines-expand")?.addEventListener("click",()=>rows().forEach(row=>apply(row,false)));document.getElementById("calc-lines-collapse")?.addEventListener("click",()=>rows().forEach(row=>apply(row,true)));rows().forEach(row=>row.querySelector(".calc-line-toggle")?.addEventListener("click",()=>apply(row,row.querySelector(".calc-line-toggle")?.getAttribute("aria-expanded")==="true")));}
 bindCalcDetails();
+function bindCalcCommercialMethod(){
+  const selector=document.querySelector("[data-calc-commercial-method-select]");
+  if(!selector)return;
+  const sync=()=>{
+    document.querySelectorAll("[data-calc-commercial-for]").forEach(panel=>{
+      const active=panel.dataset.calcCommercialFor===selector.value;
+      panel.hidden=!active;
+      // Preserve inactive values on POST so switching methods never erases
+      // stored percentages; only stop browser validation of hidden inputs.
+      panel.querySelectorAll("input").forEach(input=>{input.required=active;});
+    });
+  };
+  selector.addEventListener("change",sync);
+  sync();
+}
+bindCalcCommercialMethod();
+
 
 function bindCalcRecipes(){
   document.querySelectorAll(".calc-commercial-reset").forEach(button=>button.addEventListener("click",()=>{
     const form=button.closest("form");
-    ["ak","risk","profit"].forEach(name=>{form.elements[name].value="";});
+    ["ak","risk","profit","margin"].forEach(name=>{if(form.elements[name])form.elements[name].value="";});
     form.requestSubmit();
   }));
   const form=document.getElementById("calc-recipe-form");

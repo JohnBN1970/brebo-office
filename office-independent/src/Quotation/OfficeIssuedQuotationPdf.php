@@ -108,7 +108,7 @@ final class OfficeIssuedQuotationPdf
             // customer PDFs show its agreed sale total, never internal margins.
             if (isset($snapshot['commercial_breakdown'])) {
                 $commercial = $snapshot['commercial_breakdown'];
-                if (!is_array($commercial) || ($commercial['method']??null)!=='recipe_tail_costs'
+                if (!is_array($commercial) || !in_array($commercial['method']??null,['recipe_tail_costs','single_margin'],true)
                     || ($commercial['calculation_version']??null)!==(int)$data['calculation_version']
                     || !is_int($commercial['amount_ex_vat_cents']??null)
                     || $commercial['amount_ex_vat_cents']!==(int)$cents

@@ -17,6 +17,19 @@ final class OfficeCalcCommercialRepository
     private const FIELDS = ['ak'=>'general_cost_pct','risk'=>'risk_pct','profit'=>'profit_pct'];
     private const COSTS = ['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'];
 
+    /** An independent schema gate preserves the existing live tail-cost method. */
+    public static function marginAvailable(): bool
+    {
+        return self::available() && getenv('OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED') === 'enabled';
+    }
+
+    private static function method(mixed $value): string
+    {
+        if (!is_string($value) || !in_array($value,['tail_costs','single_margin'],true))
+            throw new DomainException('Kies Staartkosten of Enkele marge.');
+        return $value;
+    }
+
     public function __construct(private readonly PDO $db) {}
 
     public static function available(): bool
@@ -100,7 +113,7 @@ final class OfficeCalcCommercialRepository
         $state = $audit->state($draft);
         if ($state['version'] === null) {
             $model = ['version_id'=>null,'version_no'=>1,'defaults'=>['ak'=>'0.00','risk'=>'0.00','profit'=>'0.00'],
-                'adjustment'=>'0.00','recipes'=>[],'non_recipe_lines'=>[],
+                'adjustment'=>'0.00','method'=>'tail_costs','single_margin'=>'0.00','recipes'=>[],'non_recipe_lines'=>[],
                 'totals'=>(new OfficeCalcCommercialCalculator())->calculate(['ak'=>0,'risk'=>0,'profit'=>0],[])['totals'],
                 'direct_decimal'=>'0.00000000','sales_price'=>'0.00','persisted_sales_price'=>null];
         } else {
@@ -139,33 +152,46 @@ final class OfficeCalcCommercialRepository
             || (isset($version['calculation_status']) && $version['calculation_status'] !== 'draft')) {
             throw new DomainException('Een vastgestelde of vergrendelde calculatie kan niet worden gewijzigd.');
         }
-        if (isset($version['commercial_method']) && $version['commercial_method'] !== 'tail_costs') {
+        if (isset($version['commercial_method']) && $version['commercial_method'] !== 'tail_costs' && !self::marginAvailable()) {
             throw new DomainException('Deze versie gebruikt een andere bestaande commerciële berekeningswijze.');
         }
     }
 
     public function saveDefaults(int $draft, int $actor, array $input, callable $rights, string $expected, string $reason = ''): array
     {
-        if (array_diff(array_keys($input), ['ak','risk','profit','adjustment']) !== []
+        $allowed=['ak','risk','profit','adjustment'];
+        if (self::marginAvailable()) array_push($allowed,'method','margin');
+        if (array_diff(array_keys($input), $allowed) !== []
             || count(array_intersect(array_keys($input), ['ak','risk','profit'])) !== 3) throw new DomainException('Vul AK, risico en winst in.');
         $values = [];
         foreach (self::FIELDS as $field => $_) $values[$field] = self::percentage($input[$field]);
         $adjustment = array_key_exists('adjustment', $input) ? self::adjustment($input['adjustment']) : null;
+        $method = array_key_exists('method',$input) ? self::method($input['method']) : null;
+        $margin = array_key_exists('margin',$input) ? self::percentage($input['margin']) : null;
         $reason = self::reason($reason);
-        return $this->locked($draft, $actor, $rights, function() use ($draft,$actor,$expected,$values,$adjustment,$reason):array {
+        return $this->locked($draft, $actor, $rights, function() use ($draft,$actor,$expected,$values,$adjustment,$method,$margin,$reason):array {
             $audit = new OfficeCalcDraftCollaboration($this->db);
             $before = $audit->state($draft);
             $audit->expect($expected, $before);
             $version = $this->ensureVersion($draft, $before);
             $previous = $this->model($version);
             $nextAdjustment = $adjustment ?? $previous['adjustment'];
+            $nextMethod = $method ?? $previous['method'];
+            $nextMargin = $margin ?? $previous['single_margin'];
             $changes = [];
+            if ($previous['method'] !== $nextMethod) $changes[]=['recipe_instance_id'=>null,'field'=>'method','old'=>$previous['method'],'new'=>$nextMethod];
+            if ($previous['single_margin'] !== $nextMargin) $changes[]=['recipe_instance_id'=>null,'field'=>'margin','old'=>$previous['single_margin'],'new'=>$nextMargin];
             foreach ($values as $field => $value) {
                 if ($previous['defaults'][$field] !== $value) $changes[] = ['recipe_instance_id'=>null,'field'=>$field,'old'=>$previous['defaults'][$field],'new'=>$value];
             }
             if ($previous['adjustment'] !== $nextAdjustment) $changes[] = ['recipe_instance_id'=>null,'field'=>'adjustment','old'=>$previous['adjustment'],'new'=>$nextAdjustment];
-            $q = $this->db->prepare("UPDATE calculation_versions SET general_cost_pct=?,risk_pct=?,profit_pct=?,commercial_adjustment=? WHERE id=? AND status='draft'");
-            $q->execute([$values['ak'],$values['risk'],$values['profit'],$nextAdjustment,$version]);
+            if (self::marginAvailable()) {
+                $q=$this->db->prepare("UPDATE calculation_versions SET general_cost_pct=?,risk_pct=?,profit_pct=?,commercial_adjustment=?,commercial_method=?,single_margin_pct=? WHERE id=? AND status='draft'");
+                $q->execute([$values['ak'],$values['risk'],$values['profit'],$nextAdjustment,$nextMethod,$nextMargin,$version]);
+            } else {
+                $q=$this->db->prepare("UPDATE calculation_versions SET general_cost_pct=?,risk_pct=?,profit_pct=?,commercial_adjustment=? WHERE id=? AND status='draft'");
+                $q->execute([$values['ak'],$values['risk'],$values['profit'],$nextAdjustment,$version]);
+            }
             $this->refreshVersion($version);
             $this->record($audit, $draft, $actor, $version, $changes, $reason, $before);
             return $this->readLocked($draft);
@@ -176,7 +202,7 @@ final class OfficeCalcCommercialRepository
     public function saveRecipeOverrides(int $draft, int $actor, string $instance, array $input, callable $rights, string $expected, string $reason = ''): array
     {
         if (!preg_match('/^[A-Za-z0-9_-]{1,32}$/D', $instance) || $input === []
-            || array_diff(array_keys($input), ['ak','risk','profit']) !== []) throw new DomainException('Ongeldige receptinstelling.');
+            || array_diff(array_keys($input), self::marginAvailable() ? ['ak','risk','profit','margin'] : ['ak','risk','profit']) !== []) throw new DomainException('Ongeldige receptinstelling.');
         $values = [];
         foreach ($input as $key => $value) $values[$key] = $value === null || (is_string($value) && trim($value) === '') ? null : self::percentage($value);
         $reason = self::reason($reason);
@@ -197,11 +223,59 @@ final class OfficeCalcCommercialRepository
             $q = $this->db->prepare('DELETE FROM office_calc_recipe_commercial_overrides WHERE version_id=? AND recipe_instance_id=?');
             $q->execute([$version,$instance]);
             if (array_filter($overrides, static fn($value):bool => $value !== null) !== []) {
-                $q = $this->db->prepare('INSERT INTO office_calc_recipe_commercial_overrides(version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct,updated_by,updated_at) VALUES(?,?,?,?,?,?,?)');
-                $q->execute([$version,$instance,$overrides['ak'],$overrides['risk'],$overrides['profit'],$actor,gmdate('Y-m-d H:i:s')]);
+                if (self::marginAvailable()) {
+                    $q=$this->db->prepare('INSERT INTO office_calc_recipe_commercial_overrides(version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct,margin_pct,updated_by,updated_at) VALUES(?,?,?,?,?,?,?,?)');
+                    $q->execute([$version,$instance,$overrides['ak'],$overrides['risk'],$overrides['profit'],$overrides['margin'],$actor,gmdate('Y-m-d H:i:s')]);
+                } else {
+                    $q=$this->db->prepare('INSERT INTO office_calc_recipe_commercial_overrides(version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct,updated_by,updated_at) VALUES(?,?,?,?,?,?,?)');
+                    $q->execute([$version,$instance,$overrides['ak'],$overrides['risk'],$overrides['profit'],$actor,gmdate('Y-m-d H:i:s')]);
+                }
             }
             $this->refreshVersion($version);
             $this->record($audit, $draft, $actor, $version, $changes, $reason, $before);
+            return $this->readLocked($draft);
+        });
+    }
+
+    /** A loose canonical line is just as configurable as a grouped recipe. */
+    public function saveLineOverrides(int $draft, int $actor, int $lineId, array $input, callable $rights, string $expected, string $reason = ''): array
+    {
+        if (!self::marginAvailable() || $lineId < 1 || $input === []
+            || array_diff(array_keys($input), ['ak','risk','profit','margin']) !== []) {
+            throw new DomainException('Ongeldige instelling voor de calculatieregel.');
+        }
+        $values=[];
+        foreach ($input as $key=>$value) {
+            $values[$key]=$value===null || (is_string($value)&&trim($value)==='')
+                ? null : self::percentage($value);
+        }
+        $reason=self::reason($reason);
+        return $this->locked($draft,$actor,$rights,function()use($draft,$actor,$lineId,$values,$expected,$reason):array {
+            $audit=new OfficeCalcDraftCollaboration($this->db);
+            $before=$audit->state($draft);
+            $audit->expect($expected,$before);
+            if ($before['version']===null) throw new DomainException('De regel ontbreekt in de calculatie.');
+            $version=$this->ensureVersion($draft,$before);
+            $previous=$this->model($version);
+            if (!isset($previous['non_recipe_lines'][$lineId])) {
+                throw new DomainException('De losse regel hoort niet bij deze actieve calculatie.');
+            }
+            $overrides=$previous['non_recipe_lines'][$lineId]['override_percentages'];
+            $changes=[];
+            foreach ($values as $key=>$value) {
+                if ($overrides[$key]!==$value) {
+                    $changes[]=['calculation_line_id'=>$lineId,'field'=>$key,'old'=>$overrides[$key],'new'=>$value];
+                }
+                $overrides[$key]=$value;
+            }
+            $q=$this->db->prepare('DELETE FROM office_calc_line_commercial_overrides WHERE version_id=? AND calculation_line_id=?');
+            $q->execute([$version,$lineId]);
+            if (array_filter($overrides,static fn($value):bool=>$value!==null)!==[]) {
+                $q=$this->db->prepare('INSERT INTO office_calc_line_commercial_overrides(version_id,calculation_line_id,ak_pct,risk_pct,profit_pct,margin_pct,updated_by,updated_at) VALUES(?,?,?,?,?,?,?,?)');
+                $q->execute([$version,$lineId,$overrides['ak'],$overrides['risk'],$overrides['profit'],$overrides['margin'],$actor,gmdate('Y-m-d H:i:s')]);
+            }
+            $this->refreshVersion($version);
+            $this->record($audit,$draft,$actor,$version,$changes,$reason,$before);
             return $this->readLocked($draft);
         });
     }
@@ -239,12 +313,31 @@ final class OfficeCalcCommercialRepository
             && bccomp($model['persisted_sales_price'], $model['sales_price'], 2) !== 0) {
             throw new DomainException('De opgeslagen verkoopprijs wijkt af van de actuele calculatie. Bereken de calculatie opnieuw.');
         }
-        return ['calculation_version_id'=>$version,'calculation_version'=>$model['version_no'],
-            'method'=>'recipe_tail_costs','basis'=>'AK op directe kosten; risico op direct + AK; winst op direct + AK + risico; afronding per stap op centen',
-            'defaults'=>$model['defaults'],'recipes'=>$model['recipes'],'non_recipe_lines'=>$model['non_recipe_lines'],
+        $recipes=$model['recipes'];$nonRecipe=$model['non_recipe_lines'];
+        if ($model['method']==='tail_costs') {
+            // Keep the historical tail-cost snapshot byte-identical where
+            // there are no new active line overrides. Previously issued
+            // quotations must not be invalidated by merely adding schema.
+            foreach ($recipes as &$part) {
+                unset($part['override_percentages']['margin'],$part['inherited']['margin']);
+            }
+            unset($part);
+            foreach ($nonRecipe as &$part) {
+                unset($part['override_percentages']['margin'],$part['inherited']['margin']);
+            }
+            unset($part);
+        }
+        $snapshot=['calculation_version_id'=>$version,'calculation_version'=>$model['version_no'],
+            'method'=>$model['method']==='single_margin'?'single_margin':'recipe_tail_costs',
+            'basis'=>$model['method']==='single_margin'
+                ? 'Enkele commerciële opslag op directe kostprijs per onderdeel; geen AK/risico/winst erbovenop; afronding op centen'
+                : 'AK op directe kosten; risico op direct + AK; winst op direct + AK + risico; afronding per stap op centen',
+            'defaults'=>$model['defaults'],'recipes'=>$recipes,'non_recipe_lines'=>$nonRecipe,
             'totals'=>$model['totals'],'sales_price_ex_vat'=>$model['sales_price'],
             'amount_ex_vat_cents'=>$model['totals']['sale_cents'],'direct_cost_ex_vat'=>$model['direct_decimal'],
             'source_hash'=>$model['source_hash']];
+        if ($model['method']==='single_margin') $snapshot['single_margin_pct']=$model['single_margin'];
+        return $snapshot;
     }
 
     private function model(int $versionId): array
@@ -253,7 +346,11 @@ final class OfficeCalcCommercialRepository
         $q->execute([$versionId]);
         $version = $q->fetch(PDO::FETCH_ASSOC);
         if (!$version) throw new DomainException('Calculatieversie ontbreekt.');
-        if (isset($version['commercial_method']) && $version['commercial_method'] !== 'tail_costs') throw new DomainException('Deze versie gebruikt een andere bestaande commerciële berekeningswijze.');
+        $method=isset($version['commercial_method']) ? self::method((string)$version['commercial_method']) : 'tail_costs';
+        if ($method==='single_margin' && !self::marginAvailable()) {
+            throw new DomainException('Marge is nog niet vrijgegeven op deze omgeving.');
+        }
+        $singleMargin=self::marginAvailable() ? self::percentage((string)($version['single_margin_pct']??'0')) : '0.00';
         $defaults = [];
         $basisPoints = [];
         foreach (self::FIELDS as $key => $field) {
@@ -261,10 +358,19 @@ final class OfficeCalcCommercialRepository
             $basisPoints[$key] = (int)bcmul($defaults[$key], '100', 0);
         }
         $adjustment = self::adjustment((string)($version['commercial_adjustment'] ?? '0'));
-        $q = $this->db->prepare('SELECT recipe_instance_id,ak_pct,risk_pct,profit_pct FROM office_calc_recipe_commercial_overrides WHERE version_id=? ORDER BY recipe_instance_id');
+        $recipeColumns=self::marginAvailable()
+            ? 'recipe_instance_id,ak_pct,risk_pct,profit_pct,margin_pct'
+            : 'recipe_instance_id,ak_pct,risk_pct,profit_pct';
+        $q=$this->db->prepare('SELECT '.$recipeColumns.' FROM office_calc_recipe_commercial_overrides WHERE version_id=? ORDER BY recipe_instance_id');
         $q->execute([$versionId]);
-        $storedOverrides = [];
-        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $override) $storedOverrides[(string)$override['recipe_instance_id']] = $override;
+        $storedOverrides=[];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $override) $storedOverrides[(string)$override['recipe_instance_id']]=$override;
+        $storedLines=[];
+        if (self::marginAvailable()) {
+            $q=$this->db->prepare('SELECT calculation_line_id,ak_pct,risk_pct,profit_pct,margin_pct FROM office_calc_line_commercial_overrides WHERE version_id=? ORDER BY calculation_line_id');
+            $q->execute([$versionId]);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $override) $storedLines[(int)$override['calculation_line_id']]=$override;
+        }
         $q = $this->db->prepare("SELECT * FROM calculation_lines WHERE version_id=? AND line_type='item' ORDER BY sort_order,id");
         $q->execute([$versionId]);
         $groups = [];
@@ -312,10 +418,13 @@ final class OfficeCalcCommercialRepository
         foreach ($remainders as $key => $_) { if ($remainder-- <= 0) break; $groups[$key]['direct_cents']++; }
         $inputs = [];
         foreach ($groups as $key => &$group) {
-            $percentages = ['ak'=>null,'risk'=>null,'profit'=>null];
-            $overrides = [];
-            $stored = $group['recipe_instance_id'] === null ? [] : ($storedOverrides[$group['recipe_instance_id']] ?? []);
-            foreach (self::FIELDS as $rate => $_) {
+            $percentages=['ak'=>null,'risk'=>null,'profit'=>null];
+            if (self::marginAvailable()) $percentages['margin']=null;
+            $overrides=[];
+            $stored=$group['recipe_instance_id']===null
+                ? ($storedLines[(int)$group['id']]??[])
+                : ($storedOverrides[$group['recipe_instance_id']]??[]);
+            foreach (array_keys($percentages) as $rate) {
                 if (isset($stored[$rate.'_pct'])) {
                     $percentages[$rate] = self::percentage((string)$stored[$rate.'_pct']);
                     $overrides[$rate] = (int)bcmul($percentages[$rate], '100', 0);
@@ -326,7 +435,10 @@ final class OfficeCalcCommercialRepository
             $inputs[] = ['id'=>$key,'direct_cents'=>$group['direct_cents'],'overrides'=>$overrides];
         }
         unset($group);
-        try { $result = (new OfficeCalcCommercialCalculator())->calculate($basisPoints, $inputs, self::cents($adjustment)); }
+        try {
+            $result=(new OfficeCalcCommercialCalculator())->calculate(
+                $basisPoints,$inputs,self::cents($adjustment),$method,(int)bcmul($singleMargin,'100',0));
+        }
         catch (\InvalidArgumentException $error) { throw new DomainException('De commerciële berekening valt buiten het ondersteunde bereik.', 0, $error); }
         if ($result['totals']['sale_cents'] < 0 || $result['totals']['sale_cents'] > 999999999999) throw new DomainException('De commerciële correctie geeft een ongeldige verkoopprijs.');
         $recipes = [];
@@ -336,11 +448,25 @@ final class OfficeCalcCommercialRepository
             if ($group['recipe_instance_id'] === null) $other[$group['id']] = $row;
             else $recipes[$group['recipe_instance_id']] = $row;
         }
+        $legacyOverrides=$storedOverrides;
+        if (self::marginAvailable() && $method==='tail_costs') {
+            foreach ($legacyOverrides as &$rates) unset($rates['margin_pct']);
+            unset($rates);
+        }
+        $hashSource=['version'=>$versionId,'defaults'=>$defaults,'adjustment'=>$adjustment,
+            'lines'=>$sourceRows,'overrides'=>$legacyOverrides];
+        if (self::marginAvailable()) {
+            if ($method==='single_margin') {
+                $hashSource['commercial_method']=$method;
+                $hashSource['single_margin_pct']=$singleMargin;
+            }
+            if ($storedLines!==[]) $hashSource['line_overrides']=$storedLines;
+        }
         return ['version_id'=>$versionId,'version_no'=>(int)$version['version_no'],'defaults'=>$defaults,
+            'method'=>$method,'single_margin'=>$singleMargin,
             'adjustment'=>$adjustment,'recipes'=>$recipes,'non_recipe_lines'=>$other,'totals'=>$result['totals'],
             'direct_decimal'=>$exactTotal,'sales_price'=>self::money($result['totals']['sale_cents']),
             'persisted_sales_price'=>isset($version['sales_price']) ? (string)$version['sales_price'] : null,
-            'source_hash'=>hash('sha256', json_encode(['version'=>$versionId,'defaults'=>$defaults,'adjustment'=>$adjustment,
-                'lines'=>$sourceRows,'overrides'=>$storedOverrides], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE))];
+            'source_hash'=>hash('sha256', json_encode($hashSource, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE))];
     }
 }

@@ -42,7 +42,7 @@ $migrator='/usr/local/sbin/office-test-calc-migrate.php';
 clearstatcache(true, $migrator);
 if (!is_file($migrator) || is_link($migrator) || fileowner($migrator) !== 0
     || (fileperms($migrator) & 0077) !== 0) calcFlagsBlock('VERIFIED_MIGRATOR_REQUIRED');
-$reviewedBlob='a3a1c430217548273b556871dacbde67bed87c21';
+$reviewedBlob='de0bd012695f69fcd89865eeea8a83e70d8f67d4';
 $bytes=file_get_contents($migrator);
 if (!is_string($bytes) || !hash_equals($reviewedBlob,sha1('blob '.strlen($bytes)."\0".$bytes))) {
     calcFlagsBlock('MIGRATOR_REVIEWED_BLOB_MISMATCH');
@@ -66,6 +66,7 @@ $flags=[
     'OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED',
     'OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED',
     'OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED',
+    'OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED',
 ];
 $readFlags=static function(string $source) use($flags): array {
     $values=[];

@@ -36,8 +36,14 @@ final class OfficeCalcDraftCollaboration
             $q->execute([$version['id']]);$state['heading_links']=$q->fetchAll(PDO::FETCH_ASSOC);
         }
         if ($version!==null && getenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED')==='enabled') {
-            $q=$this->db->prepare('SELECT version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct FROM office_calc_recipe_commercial_overrides WHERE version_id=? ORDER BY recipe_instance_id');
+            $extended=getenv('OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED')==='enabled';
+            $columns='version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct'.($extended?',margin_pct':'');
+            $q=$this->db->prepare('SELECT '.$columns.' FROM office_calc_recipe_commercial_overrides WHERE version_id=? ORDER BY recipe_instance_id');
             $q->execute([$version['id']]);$state['commercial_overrides']=$q->fetchAll(PDO::FETCH_ASSOC);
+            if ($extended) {
+                $q=$this->db->prepare('SELECT version_id,calculation_line_id,ak_pct,risk_pct,profit_pct,margin_pct FROM office_calc_line_commercial_overrides WHERE version_id=? ORDER BY calculation_line_id');
+                $q->execute([$version['id']]);$state['commercial_line_overrides']=$q->fetchAll(PDO::FETCH_ASSOC);
+            }
         }
         return $state;
     }

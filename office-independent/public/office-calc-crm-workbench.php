@@ -155,7 +155,7 @@ try {
             $recipeId=$repo->saveBuildingRecipe($draft,$actor,(int)($_POST['element_id']??0),(int)($_POST['element_revision']??0),$_POST,$rights,(string)($_POST['expected_revision']??''),$materialSource);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&recipe_id='.rawurlencode($recipeId).'#calc-recipes',true,303);exit;
         }
-        if (in_array($action,['save_commercial_defaults','save_recipe_overrides'],true)) {
+        if (in_array($action,['save_commercial_defaults','save_recipe_overrides','save_line_overrides'],true)) {
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcCommercialRepository.php';
             $commercialRepository=new \Brebo\Office\Calculation\OfficeCalcCommercialRepository($db);
             $reason=is_string($_POST['reason']??null)?trim($_POST['reason']):'';
@@ -165,8 +165,29 @@ try {
                 if(!is_string($raw))throw new DomainException('Vul geldige percentages en een correctie in.');
                 $input[$name]=str_replace(',','.',trim($raw));
             }
-            if($action==='save_commercial_defaults')$commercialRepository->saveDefaults($draft,$actor,$input,$rights,(string)($_POST['expected_revision']??''),$reason);
-            else $commercialRepository->saveRecipeOverrides($draft,$actor,(string)($_POST['recipe_instance_id']??''),array_intersect_key($input,array_flip(['ak','risk','profit'])),$rights,(string)($_POST['expected_revision']??''),$reason);
+            if (\Brebo\Office\Calculation\OfficeCalcCommercialRepository::marginAvailable()) {
+                foreach (['margin','method'] as $name) {
+                    $raw=$_POST[$name]??'';
+                    if(!is_string($raw))throw new DomainException('Ongeldige commerciële prijsopbouw.');
+                    if($action==='save_commercial_defaults'||$name==='margin') {
+                        $input[$name]=str_replace(',','.',trim($raw));
+                    }
+                }
+            } elseif (isset($_POST['method']) || isset($_POST['margin'])) {
+                throw new DomainException('De margemethode is nog niet vrijgegeven.');
+            }
+            if($action==='save_commercial_defaults') {
+                $commercialRepository->saveDefaults($draft,$actor,$input,$rights,(string)($_POST['expected_revision']??''),$reason);
+            } else {
+                $overrides=array_intersect_key($input,array_flip(['ak','risk','profit','margin']));
+                if ($action==='save_line_overrides') {
+                    $line=filter_var($_POST['calculation_line_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                    if (!is_int($line)) throw new DomainException('Ongeldige calculatieregel.');
+                    $commercialRepository->saveLineOverrides($draft,$actor,$line,$overrides,$rights,(string)($_POST['expected_revision']??''),$reason);
+                } else {
+                    $commercialRepository->saveRecipeOverrides($draft,$actor,(string)($_POST['recipe_instance_id']??''),$overrides,$rights,(string)($_POST['expected_revision']??''),$reason);
+                }
+            }
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-tail',true,303);exit;
         }
         if ($action==='review_deal_revision') {
