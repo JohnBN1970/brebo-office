@@ -317,7 +317,7 @@ if ($detail && $selectedBuilding!==null && $registerReady && getenv('OFFICE_BUIL
   require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingPdokLocationRepository.php';
   $q=$db->prepare('SELECT building_name,street_address,address_line,postal_code,city,latitude,longitude,bag_id,bag_verified_at FROM office_buildings WHERE id=? AND active=1');
   $q->execute([$buildingId]);$bagRow=$q->fetch(PDO::FETCH_ASSOC)?:null;
-  if ($canCreate && $bagRow!==null) {
+  if ($canCreate && $bagRow!==null && getenv('OFFICE_BUILDING_AUDIT_SCHEMA_VERIFIED')==='enabled') {
     $q=$db->prepare("SELECT 1 FROM office_buildings b WHERE b.id=? AND (EXISTS (SELECT 1 FROM office_building_register_grants g WHERE g.building_id=b.id AND g.operator_id=?) OR EXISTS (SELECT 1 FROM office_project_buildings pb JOIN office_project_memberships m ON m.project_id=pb.project_id WHERE pb.building_id=b.id AND m.operator_id=? AND m.permission='manage'))");
     $q->execute([$buildingId,$operator->operatorId,$operator->operatorId]);
     if ($q->fetchColumn()) $bagToken=hash_hmac('sha256','building-bag:'.$buildingId,$registerToken);
@@ -354,6 +354,48 @@ if ($detail && $selectedBuilding !== null) {
       && getenv('OFFICE_TEST_ZONE_WRITE_ENABLED') === 'enabled'
       && is_string($cl204Secret) && strlen($cl204Secret)>=32 && strlen($cl204SessionHash)===64) {
     $headerZoneToken = hash_hmac('sha256','building-zone-create:'.$buildingId,$cl204SessionHash.$cl204Secret);
+  }
+}
+if (($_SERVER['REQUEST_METHOD']??'')==='POST' && in_array($_POST['building_action']??null,['update_map_zone','remove_map_zone'],true)) {
+  if ($headerZoneToken==='' || !is_string($_POST['csrf_token']??null)
+      || !hash_equals($headerZoneToken,$_POST['csrf_token'])
+      || !hash_equals('https://'.$host,(string)($_SERVER['HTTP_ORIGIN']??''))) {
+    http_response_code(403);exit('Zonebeheer niet toegestaan.');
+  }
+  try {
+    $id=$_POST['zone_id']??null;
+    $revision=filter_var($_POST['zone_revision']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    if (!is_string($id) || !preg_match('/^[1-9][0-9]{0,18}$/D',$id) || $revision===false) throw new InvalidArgumentException('invalid_zone_identity');
+    $remove=$_POST['building_action']==='remove_map_zone';
+    require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingAudit.php';
+    $db->beginTransaction();
+    $authorize=static function(string $candidate) use ($db,$operator,$buildingId):bool {
+      if ($candidate !== (string)$buildingId) return false;
+      $q=$db->prepare("SELECT 1 FROM office_buildings b JOIN office_project_buildings pb ON pb.building_id=b.id
+        JOIN office_project_memberships m ON m.project_id=pb.project_id
+        JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
+        WHERE b.id=? AND b.active=1 AND m.operator_id=? AND m.permission='manage' LIMIT 1 FOR UPDATE");
+      $q->execute([$buildingId,$operator->operatorId]);
+      return $q->fetchColumn()!==false;
+    };
+    if (!$authorize((string)$buildingId)) throw new InvalidArgumentException('unauthorized_building_zone');
+    $snapshot=static function() use ($db,$id,$buildingId):array {
+      $q=$db->prepare('SELECT id,building_id,zone_name,latitude,longitude,radius_metres,active,revision FROM office_building_zones WHERE id=? AND building_id=? FOR UPDATE');
+      $q->execute([$id,$buildingId]);$row=$q->fetch(PDO::FETCH_ASSOC);
+      if (!is_array($row)) throw new InvalidArgumentException('zone_not_found');
+      return ['zone'=>$row];
+    };
+    $before=$snapshot();
+    $ok=$remove?$zoneRepo->deactivate($id,(string)$buildingId,$revision,$authorize)
+      :$zoneRepo->update($id,(string)$buildingId,$revision,$_POST,$authorize);
+    if (!$ok) throw new RuntimeException('zone_revision_conflict');
+    (new \Brebo\Office\Buildings\OfficeBuildingAudit($db))->record((int)$buildingId,(int)$operator->operatorId,'updated','register',null,$before,$snapshot());
+    $db->commit();
+    header('Location: /office-test/gebouwen?id='.(int)$buildingId.'&tab=gebouwkaart#gebouwkaart',true,303);exit;
+  } catch (Throwable $e) {
+    if ($db->inTransaction()) $db->rollBack();
+    error_log('Office building zone mutation failed: '.get_class($e));
+    http_response_code(409);exit('Zone niet gewijzigd. Ververs de pagina en controleer invoer, rechten en beschikbaarheid van historie.');
   }
 }
 if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['building_action']??null)==='create_map_zone') {
@@ -441,7 +483,7 @@ if ($detail && isset($_GET['pdok_q'])) {
     try {
       $url = 'https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?' . http_build_query([
         'q' => $pdokQuery, 'rows' => 10, 'fq' => 'bron:BAG',
-        'fl' => 'id,weergavenaam,type,centroide_ll,postcode,woonplaatsnaam',
+        'fl' => 'id,weergavenaam,type,centroide_ll,postcode,woonplaatsnaam,nummeraanduiding_id',
       ]);
       $context = stream_context_create(['http' => [
         'timeout' => 5, 'header' => "Accept: application/json\r\nUser-Agent: BREBO-Office/1.0\r\n",
@@ -458,7 +500,7 @@ if ($detail && isset($_GET['pdok_q'])) {
         $lon = (float)$m[1];
         $lat = (float)$m[2];
         if ($lat < 50 || $lat > 54 || $lon < 3 || $lon > 8) continue;
-        $pdokResults[] = ['id' => (string)($doc['id'] ?? ''), 'bag_id'=>(string)($doc['nummeraanduiding_id']??''), 'label' => (string)($doc['weergavenaam'] ?? ''), 'lat' => $lat, 'lon' => $lon];
+        $pdokResults[] = ['id' => (string)($doc['id'] ?? ''), 'bag_id'=>(($doc['type']??null)==='adres' && is_string($doc['nummeraanduiding_id']??null) && preg_match('/^[0-9]{16}$/D',$doc['nummeraanduiding_id']))?$doc['nummeraanduiding_id']:'', 'label' => (string)($doc['weergavenaam'] ?? ''), 'lat' => $lat, 'lon' => $lon];
       }
       if ($pdokResults === []) $pdokNotice = 'Geen bruikbare BAG-locatie gevonden.';
     } catch (Throwable $pdokError) {
@@ -512,7 +554,7 @@ if ($detail) {
   foreach ($dossierSections as $tab=>$label) echo '<a href="'.$h($tabUrl($tab)).'"'.($activeTab===$tab?' aria-current="page"':'').'>'.$h($label).'</a>';
   echo '<a href="/office-test/onderhoud?building_id='.(int)$buildingId.'">Meerjarenonderhoud</a>';
   echo '</nav>';
-  if (in_array($activeTab,['overzicht','gebouwkaart'],true)) echo \Brebo\Office\Buildings\OfficeBuildingHeaderMap::render((int)$buildingId,$headerLocation,$headerZones,$headerZoneToken);
+  if (in_array($activeTab,['overzicht','gebouwkaart'],true)) echo \Brebo\Office\Buildings\OfficeBuildingHeaderMap::render((int)$buildingId,$headerLocation,$headerZones,$headerZoneToken,is_string($_GET['zone_edit']??null)?$_GET['zone_edit']:null);
   echo '<div class="office-building-dossier-grid'.($activeTab==='overzicht'?'':' office-building-dossier-single').'">';
   if (in_array($activeTab,['overzicht','gebouwgegevens'],true)) echo '<section id="gebouwgegevens"><h2>Gebouwgegevens</h2><dl><dt>Gebouw</dt><dd>' . $h($selectedBuilding['building_name']) . '</dd><dt>Adres</dt><dd>' . $h(trim(implode(' ', array_filter([$selectedBuilding['street_address'] ?? '', $selectedBuilding['postal_code'] ?? '', $selectedBuilding['city'] ?? ''])))) . '</dd><dt>Gekoppelde projecten</dt><dd><a href="'.$h($tabUrl('projecten')).'">' . (int)$selectedBuilding['project_count'] . ' toegankelijk</a></dd><dt>Actieve zones</dt><dd>' . ($selectedBuilding['active_zone_count'] === null ? 'Niet beschikbaar' : (int)$selectedBuilding['active_zone_count']) . '</dd></dl></section>';
   if (in_array($activeTab,['overzicht','projecten'],true)) {
@@ -720,6 +762,7 @@ if ($detail) {
   } else {
     echo '<p role="status">Permanente BAG-opslag nog niet beschikbaar: ontbrekende velden of controle: ' . $h(implode(', ', $pdokStorageMissing)) . '.</p>';
   }
+  if ($bagToken==='') echo '<p role="status">BAG koppelen is niet vrijgegeven: controleer de schrijfrechten voor dit gebouw en de BAG- en auditactivering. De kaart blijft beschikbaar.</p>';
   echo '<form method="get" action="/office-test/gebouwen"><input type="hidden" name="id" value="' . (int)$buildingId . '"><input type="hidden" name="tab" value="locatie"><label for="pdok-q">Adres zoeken</label> <input id="pdok-q" name="pdok_q" maxlength="160" required value="' . $h($pdokQuery !== '' ? $pdokQuery : trim(implode(' ', array_filter([$selectedBuilding['street_address'] ?? '', $selectedBuilding['postal_code'] ?? '', $selectedBuilding['city'] ?? ''])))) . '" class="office-building-address-input"> <button type="submit">Zoeken in BAG</button></form>';
   if ($pdokNotice !== '') echo '<p role="status">' . $h($pdokNotice) . '</p>';
   $selectedIndex = filter_input(INPUT_GET, 'pdok_choice', FILTER_VALIDATE_INT);
@@ -739,7 +782,8 @@ if ($detail) {
   if ($bagRow!==null && !empty($bagRow['bag_id'])) echo '<p>Gekoppeld BAG-adres: '.$h($bagRow['bag_id']).' · geverifieerd '.$h($bagRow['bag_verified_at']).'</p>';
   if ($pdokResults !== [] || ($bagRow!==null && !empty($bagRow['bag_id']) && is_numeric($bagRow['latitude']) && is_numeric($bagRow['longitude']))) {
     $location = $pdokResults!==[]?$pdokResults[$selectedIndex]:['lat'=>$bagRow['latitude'],'lon'=>$bagRow['longitude']];
-    if ($bagToken!=='' && preg_match('/^[0-9]{16}$/D',$location['bag_id']??'')) echo '<form method="post" action="/office-test/gebouwen?id='.(int)$buildingId.'"><input type="hidden" name="building_action" value="link_bag"><input type="hidden" name="csrf_token" value="'.$h($bagToken).'"><input type="hidden" name="revision" value="'.$h(\Brebo\Office\Buildings\OfficeBuildingPdokLocationRepository::revision($bagRow)).'"><input type="hidden" name="bag_id" value="'.$h($location['bag_id']).'"><button>BAG-adres koppelen</button></form>';
+    if ($bagToken!=='' && preg_match('/^[0-9]{16}$/D',$location['bag_id']??'')) echo '<form method="post" action="/office-test/gebouwen?id='.(int)$buildingId.'"><input type="hidden" name="building_action" value="link_bag"><input type="hidden" name="csrf_token" value="'.$h($bagToken).'"><input type="hidden" name="revision" value="'.$h(\Brebo\Office\Buildings\OfficeBuildingPdokLocationRepository::revision($bagRow)).'"><input type="hidden" name="bag_id" value="'.$h($location['bag_id']).'"><button type="submit">BAG-adres koppelen</button></form>';
+    elseif ($pdokResults!==[] && $bagToken!=='') echo '<p role="status">Kies een officieel adres met huisnummer om dit gebouw te koppelen.</p>';
     $lat = $location['lat']; $lon = $location['lon'];
     $r = 6378137.0; $x = $r * deg2rad($lon); $y = $r * log(tan(M_PI / 4 + deg2rad($lat) / 2));
     $bbox = implode(',', [$x - 90, $y - 52, $x + 90, $y + 52]);

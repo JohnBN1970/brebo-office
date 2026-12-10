@@ -106,7 +106,13 @@ final class OfficeMaintenanceView
         foreach($c['dossier']['defects'] as $r)$defects[$r['element_id']][]=$r;
         foreach($c['dossier']['measures'] as $m)$measures[$m['element_id']][]=$m;
         if($elements===[])return self::panel('Inspectiematrix','<p class="mjop-empty">Nog geen bouwdelen vastgelegd. Voeg hieronder een bouwdeel toe als je beheerrechten hebt.</p>');
-        $h='<div class="mjop-table-wrap mjop-inspection-matrix-scroll" tabindex="0" role="region" aria-label="Inspectiematrix"><table class="mjop-table mjop-inspection-matrix"><thead><tr>';
+        $matrix=OfficeMaintenanceYearMatrix::forPlan($c['dossier'],$c['plan'],$c['building']);
+        $planned=[];
+        foreach($matrix['groups'] as $group)foreach($group['rows'] as $row)$planned[$row['measure_id']]=$row;
+        $rounding=(int)$matrix['estimate_rounding_euros'];
+        $vat=$matrix['include_vat']?'incl. btw':'excl. btw';
+        $h='<p class="mjop-muted">Planning: '.self::h($matrix['groups'][0]['scenario_name']??$c['scenario_id']??'basis').' · '.self::h($matrix['period']['label']).' · '.self::h($vat).' · '.(isset($matrix['scope']['member_id'])?'Gekozen kostenaandeel':'Gekozen planselectie').'. <a href="'.self::h(self::url($c,['tab'=>'planning'])).'#mjop-planning-board">Open meerjarenplanning</a></p>';
+        $h.='<div class="mjop-table-wrap mjop-inspection-matrix-scroll" tabindex="0" role="region" aria-label="Inspectiematrix"><table class="mjop-table mjop-inspection-matrix"><thead><tr>';
         foreach(['Bouwdeel','Locatie / discipline','Hoeveelheid','Inspectiedekking','Conditie','Gebrek','Ernst','Intensiteit','Omvang','Risico','Uiterlijk','Foto','Maatregelen'] as $label)$h.='<th scope="col">'.self::h($label).'</th>';
         $h.='</tr></thead><tbody>';
         foreach($elements as $e){
@@ -121,7 +127,7 @@ final class OfficeMaintenanceView
                 else{
                     $label=self::h($r['description']);
                     if($c['can_manage'])$label='<a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>'defect:'.$r['id']])).'#mjop-editor">'.$label.'</a>';
-                    $h.='<td>'.$label.'</td><td>'.self::h($r['severity']).'</td><td>'.self::h($r['intensity']).'</td><td>'.self::h(OfficeMaintenanceReport::num($r['extent_percent'],2).'% · klasse '.($r['extent_class']??'—')).'</td><td>'.self::h(OfficeMaintenanceReport::riskLabel($r['risk'])).'</td><td>'.self::h($r['latest_year']??'—').'</td><td>'.(!empty($r['photo_document_id'])?'Gekoppeld':'—').'</td>';
+                    $h.='<td>'.$label.'</td><td>'.self::h($r['severity']).'</td><td>'.self::h($r['intensity']).'</td><td>'.self::h(OfficeMaintenanceReport::num($r['extent_percent'],2).'% · klasse '.($r['extent_class']??'—')).'</td><td>'.self::h(OfficeMaintenanceReport::riskLabel($r['risk'])).'</td><td>'.self::h($r['latest_year']??'—').'</td><td>'.(!empty($r['photo_document_id'])?'<a href="'.self::h(self::url($c,['view'=>'inspection_photo','photo_id'=>$r['photo_document_id']])).'">Foto bekijken</a>':'—').'</td>';
                 }
                 $linked=$measures[$e['id']]??[];
                 $h.='<td>'.count($linked);
@@ -129,19 +135,40 @@ final class OfficeMaintenanceView
                     $h.='<div class="mjop-row-actions"><a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>'new-defect:'.$e['id']])).'#mjop-editor">+ Gebrek</a>';
                     $target=$r===null?'new-measure:'.$e['id']:'new-measure-for-defect:'.$r['id'];
                     $h.='<a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>$target])).'#mjop-editor">+ Maatregel</a></div>';
-                    foreach($linked as $m)if($r===null||($m['defect_id']??null)===$r['id']||($r===$rows[0]&&empty($m['defect_id'])))$h.='<div><a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>'measure:'.$m['id']])).'#mjop-editor">'.self::h($m['description']).'</a></div>';
+                }
+                foreach($linked as $m){
+                    if(!($r===null||($m['defect_id']??null)===$r['id']||($r===$rows[0]&&empty($m['defect_id']))))continue;
+                    $label=self::h($m['description']);
+                    if($c['can_manage'])$label='<a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>'measure:'.$m['id']])).'#mjop-editor">'.$label.'</a>';
+                    $h.='<div><strong>'.$label.'</strong>';
+                    $row=$planned[$m['id']]??null;
+                    if($row===null)$h.='<div class="mjop-muted">Niet opgenomen in deze planselectie</div>';
+                    else{
+                        $years=[];
+                        foreach($row['occurrence_counts'] as $i=>$count)if($count>0)$years[]=$matrix['years'][$i];
+                        $h.='<div class="mjop-muted">Uitvoeringsjaren: '.self::h(implode(', ',$years)).' · Periodesom: '.self::h(OfficeMaintenanceReport::money($row['total_cents'],$rounding)).'</div>';
+                    }
+                    $h.='</div>';
                 }
                 $h.='</td></tr>';
             }
         }
         $h.='</tbody></table></div>';
-        return self::panel('Inspectiematrix',$h,'Eén regel per geregistreerd gebrek, of per bouwdeel zonder geregistreerd gebrek. De conditie is uitsluitend de bevestigde bouwdeelscore. Maatregelen worden per bouwdeel geteld; herhaalde waarden zijn geen extra maatregelen. Geen gebrek vastgelegd betekent niet dat het bouwdeel gebrekenvrij is.');
+        return self::panel('Inspectiematrix',$h,'Eén regel per geregistreerd gebrek, of per bouwdeel zonder geregistreerd gebrek. De conditie is uitsluitend de bevestigde bouwdeelscore. Maatregelen worden per bouwdeel geteld, maar de ramingen worden slechts bij het bijbehorende gebrek of de eerste bouwdeelregel getoond. Uitvoeringsjaren en periodesommen volgen de geselecteerde planning, niet een nieuwe berekening. Geen gebrek vastgelegd betekent niet dat het bouwdeel gebrekenvrij is.');
     }
 
     private static function inspection(array $c):string
     {
         $rows=[];foreach($c['dossier']['elements'] as $e)$rows[]=[$e['code'].' · '.$e['name'],($e['zone']??'').' / '.$e['discipline'],$e['quantity'].' '.$e['unit'],OfficeMaintenanceReport::coverageLabel($e['inspection_coverage']),($e['condition_verified']??false)?(string)$e['condition_score']:'Niet bevestigd',$e['inspection_date']??'',$e['id']];
-        $h=self::inspectionMatrix($c);if(!$c['can_manage'])return $h;
+        $h=self::inspectionMatrix($c);
+        $photos=$c['photos']??[];
+        if($photos!==[]){
+            $p='<form class="mjop-form" method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'"><input type="hidden" name="view" value="inspection_photo"><div class="mjop-form-grid"><label class="mjop-field"><span>Gebouwfoto</span><select name="photo_id" required><option value="">Selecteer een foto</option>';
+            foreach($photos as $photo)$p.='<option value="'.(int)$photo['id'].'">'.self::h($photo['title']??$photo['filename']??('Gebouwfoto '.$photo['id'])).'</option>';
+            $p.='</select></label></div><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Foto bekijken</button></div></form>';
+            $h.='<details class="mjop-editor"><summary>Foto’s uit het gebouwendossier bekijken</summary>'.$p.'<p class="mjop-note">Bekijk ook foto’s die nog niet aan een gebrek gekoppeld zijn. De foto blijft binnen Office; AI-beeldanalyse is nog niet aangesloten.</p></details>';
+        }
+        if(!$c['can_manage'])return $h;
         $edit=(string)($c['edit']??'');
         $posted=$c['submitted']['action']??'';
         $mode=match($posted){'save_defect'=>'defect','save_measure'=>'measure',default=>''};

@@ -92,6 +92,22 @@ final class OfficeMaintenancePhotos
         return $photos;
     }
 
+    /** Read one existing building photo for inspection, independently of a saved defect.
+     * This is a private source read, not AI authorization or an external transmission.
+     */
+    public function inspectionPhoto(int $actor, int $buildingId, int $documentId): array
+    {
+        $this->access->require($actor, $buildingId);
+        $gate = new OfficeDocumentAccessGate(static fn(string $who, string $type, string $id, string $action): bool =>
+            $who === (string)$actor && $type === 'building' && $id === (string)$buildingId && $action === 'read');
+        try {
+            if ($documentId < 1) throw new RuntimeException('maintenance_photo_document_denied');
+            return ['document_id'=>$documentId, 'status'=>'ready'] + $this->resolve($actor, $documentId, $gate);
+        } catch (Throwable $error) {
+            throw new DomainException(self::unavailableMessage($error), 0, $error);
+        }
+    }
+
     /** Validate the frozen bytes without accessing the original or its current ACL. */
     public static function decode(array $photo): ?string
     {

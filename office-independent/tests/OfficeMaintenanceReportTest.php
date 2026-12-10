@@ -54,6 +54,11 @@ $check(str_contains($view,'tab=inspection&amp;edit=defect%3Agebrek1')&&str_conta
 $matrixReadOnly=OfficeMaintenanceView::render(array_replace($context,['can_manage'=>false]));
 $check(str_contains($matrixReadOnly,'mjop-inspection-matrix')&&!str_contains($matrixReadOnly,'tab=inspection&amp;edit=defect%3Agebrek1')&&!str_contains($matrixReadOnly,'name="action" value="archive_item"'),'Read-only matrix has no mutation controls.');
 
+$photoDossier=$d;$photoDossier['defects'][0]['photo_document_id']=42;
+$photoView=OfficeMaintenanceView::render(array_replace($context,['dossier'=>$photoDossier,'can_manage'=>false,'photos'=>[['id'=>42,'title'=>'Gevel <detail>']]]));
+$check(str_contains($photoView,'view=inspection_photo&amp;photo_id=42')&&str_contains($photoView,'name="photo_id"')&&str_contains($photoView,'Gevel &lt;detail&gt;'),'Inspection offers escaped private photo links and unlinked photo selection.');
+$check(!str_contains($photoView,'method="post"'),'Photo selection does not grant mutation rights.');
+
 foreach(['source_element_id','quantity','condition_score','condition_verified','norm_reference'] as $name)$check(substr_count($view,'name="entity['.$name.']"')===1,'Inspection retains single field '.$name);
 $groupContext=array_replace($context,['tab'=>'defects','edit'=>'gebrek1']);$groupView=OfficeMaintenanceView::render($groupContext);
 $check(substr_count($groupView,'<fieldset class="mjop-inspection-group">')===4,'Defect editor has four semantic field groups.');
@@ -78,6 +83,20 @@ $check(str_contains($retryDirect,'name="entity[id]" value="gebrek1"')&&str_conta
 $readDirect=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure-for-defect:gebrek1','can_manage'=>false]));
 $check(!str_contains($readDirect,'method="post"')&&!str_contains($readDirect,'edit=new-measure')&&!str_contains($readDirect,'edit=measure%3A'),'Read-only matrix cannot open mutation forms.');
 $check(str_contains($view,'edit=new-defect%3Adak')&&str_contains($view,'edit=new-measure-for-defect%3Agebrek1')&&str_contains($view,'edit=measure%3Am1'),'Matrix exposes direct contextual actions.');
+
+
+$matrixPlan=OfficeMaintenanceYearMatrix::forPlan($d,$snapshot['plan'],$snapshot['building']);
+$m1Plan=array_values(array_filter($matrixPlan['groups'][0]['rows'],static fn(array $r):bool=>$r['measure_id']==='m1'))[0];
+$check(str_contains($matrixReadOnly,'Herstel en schilderwerk kozijnen')&&str_contains($matrixReadOnly,'Uitvoeringsjaren: 2028, 2034, 2040')&&str_contains($matrixReadOnly,'Periodesom: '.OfficeMaintenanceReport::h(OfficeMaintenanceReport::money($m1Plan['total_cents'],$matrixPlan['estimate_rounding_euros']))),'Inspection read-only view uses actual plan years and amount.');
+$check(str_contains($matrixReadOnly,'tab=planning#mjop-planning-board'),'Inspection links to existing planning board.');
+$scopedInspection=OfficeMaintenanceView::render(array_replace($context,['plan'=>$partial['plan'],'can_manage'=>false]));
+$check(str_contains($scopedInspection,'Vervangen dakbedekking')&&str_contains($scopedInspection,'Niet opgenomen in deze planselectie'),'Excluded measure is not presented as zero cost.');
+$multi=$d;$multi['defects'][]=array_replace($d['defects'][0],['id'=>'gebrek2','description'=>'Tweede gebrek']);
+$multiView=OfficeMaintenanceView::render(array_replace($context,['dossier'=>$multi,'can_manage'=>false]));
+$check(substr_count($multiView,'Herstel en schilderwerk kozijnen')===1,'Linked measure amount is not duplicated over multiple defect rows.');
+$periodInspection=OfficeMaintenancePlan::build($d,'basis',['year'=>2034]);
+$periodView=OfficeMaintenanceView::render(array_replace($context,['plan'=>$periodInspection,'can_manage'=>false]));
+$check(str_contains($periodView,'Uitvoeringsjaren: 2034')&&!str_contains($periodView,'Uitvoeringsjaren: 2028'),'Inspection respects selected planning period.');
 
 $context['can_manage']=false;$view=OfficeMaintenanceView::render($context);$check(!str_contains($view,'method="post"'),'Read-only users receive no mutation form.');
 $context['can_manage']=true;$context['tab']='reports';$view=OfficeMaintenanceView::render($context);$check(str_contains($view,'>99</td>'),'History displays actual actor field.');

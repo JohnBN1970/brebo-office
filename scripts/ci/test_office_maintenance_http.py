@@ -265,6 +265,21 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                    "Truncated form without its final completion marker was accepted")
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0, "Rejected writes created a dossier")
 
+            # Photo inspection uses the private document source before any dossier or defect exists.
+            photo_query = {"view": "inspection_photo", "photo_id": "100"}
+            status, headers, body = request(query=photo_query, accept="image/jpeg")
+            demand(status == 200 and headers.get("Content-Type") == "image/jpeg" and body == photo_bytes,
+                   "Authorized inspection photo differs from its verified source")
+            demand("no-store" in headers.get("Cache-Control", ""), "Private photo is cacheable")
+            demand(request(2, query=photo_query)[0] == 200, "Reader cannot see authorized inspection photo")
+            demand(request(3, query=photo_query)[0] in (403, 404), "Foreign actor can view photo")
+            demand(request(query={"view": "inspection_photo", "photo_id": "200"})[0] == 404, "Cross-building photo leaked")
+            demand(request(query={"view": "inspection_photo", "photo_id": "0100"})[0] == 400, "Noncanonical photo id accepted")
+            demand(request(None, query=photo_query)[0] == 302, "Anonymous photo access accepted")
+            demand(request(query=photo_query, method="POST")[0] == 405, "Photo endpoint accepts POST")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0,
+                   "Photo read created a dossier")
+
             # Fill the actual maintenance workbench through its POST forms.
             save("save_settings", {"title": "Fictieve MJOP HTTP-proef", "start_year": 2027, "price_year": 2027,
                                   "horizon": 10, "opening_balance_cents": 0, "annual_contribution_cents": 0,
