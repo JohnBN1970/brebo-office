@@ -38,10 +38,11 @@ if (!is_array($read) || $read['phone_e164'] !== '+32470123456' || $read['nationa
   throw new RuntimeException('Persisted personnel details mismatch');
 }
 $post['skills'] = ['Kitten'];
+$post['preferred_language'] = 'uk';
 $post['phone_number'] = '+32470123456';
 if (!$action->update($post,'manager',$session,$secret)) throw new RuntimeException('Update failed');
 $read = $repo->find('manager',17,101);
-if ($read['skills'] !== ['Kitten']) throw new RuntimeException('Skills replacement failed');
+if ($read['skills'] !== ['Kitten'] || $read['preferred_language'] !== 'uk') throw new RuntimeException('Skills or open language replacement failed');
 if ($repo->find('intruder',17,101) !== null || $action->update($post,'intruder',$session,$secret)) {
   throw new RuntimeException('Unauthorized personnel access succeeded');
 }

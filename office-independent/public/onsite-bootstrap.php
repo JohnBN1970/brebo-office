@@ -51,7 +51,8 @@ try {
     new \Brebo\Office\Inzet\OnSiteDeviceTokenRepository($db)
   );
   $repository = new \Brebo\Office\Inzet\OnSiteBootstrapRepository($db);
-  $result = $service->bootstrap($match[1], static fn(string $employeeId): array => $repository->forEmployee($employeeId));
+  $result = $service->bootstrap($match[1], static fn(string $employeeId): array => $repository->forEmployee($employeeId),
+    static fn(string $employeeId): array => $repository->workspace($employeeId,getenv('OFFICE_TEST_PERSONNEL_DETAILS_SCHEMA_VERIFIED')==='enabled'));
   http_response_code($result['status']);
   echo json_encode($result['body'], JSON_THROW_ON_ERROR);
 } catch (Throwable $error) {
