@@ -38,3 +38,32 @@ Historische remote onderhoudsworkflows krijgen geen automatische ontwikkeltrigge
 - De productieworkflow wordt niet tijdens een ontwikkelopdracht aangezet. Met zelfreviewpreventie moet de uiteindelijke releasegoedkeurder verschillen van de identiteit die de release start.
 - Runtime-only afhankelijkheden zijn nog niet allemaal als bron in GitHub gereconcilieerd. Alleen de shared-hostinginstaller heeft de beschreven driewegsamenvoeging; neem geen impliciet behoud door de VPS-installer aan. Verwijderingen en conflicten vragen een expliciete technische reconciliatie door de uitvoerder.
 - De huidige migratie- en acceptatieroute bevat het startdossier als eerste scenario. Voeg nieuwe modulemigraties en functionele scenario's aan deze centrale route toe, niet via losse deployments.
+
+
+### OnSite persoonlijke werkpakketten — bevoegde VPS-schema-installatie
+
+De broncode van #2371 is achter twee eigen flags geïntegreerd. Het standaard VPS-releasepad schrijft geen database-DDL. De geregistreerde additieve migratie `onsite-workpackages-20261210-v1` gebruikt de bestaande centrale migratieledger, WBS, personeelsadministratie, devicecredentials en documentregister. De nieuwe class en CLI worden getest via de bestaande centrale MariaDB-fixture; geen extra deployworkflow. Pas uitvoeren na geslaagde PR, merge en bewezen actieve VPS-release. De bevoegde beheerder gebruikt een root-owned kopie van uitsluitend de gereviewde bronbestanden; geen PHP vanuit de door deploy beschrijfbare releasemap uitvoeren als root.
+
+Op de Office-test-VPS:
+
+    set -euo pipefail
+    ONSITE_SHA="$(basename "$(readlink -f /srv/brebo/office-test/current)")"
+    [[ "$ONSITE_SHA" =~ ^[a-f0-9]{40}$ ]]
+    test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$ONSITE_SHA"
+    ROOT="/srv/brebo/office-test/releases/$ONSITE_SHA/deployment/vps"
+    test "$(git hash-object "$ROOT/OfficeOnSiteWorkPackageSchema.php")" = a80f95bc8c593065b2afa3cb0932032bd5e0c9f3
+    test "$(git hash-object "$ROOT/onsite-workpackages-migrate.php")" = f9267682fff3142be4de3a61e90b6a9e4961c7cc
+    sudo install -o root -g root -m 0700 "$ROOT/OfficeOnSiteWorkPackageSchema.php" /usr/local/sbin/office-test-onsite-workpackage-schema.php
+    sudo install -o root -g root -m 0700 "$ROOT/onsite-workpackages-migrate.php" /usr/local/sbin/office-test-onsite-workpackages-migrate.php
+    test "$(sudo git hash-object /usr/local/sbin/office-test-onsite-workpackage-schema.php)" = a80f95bc8c593065b2afa3cb0932032bd5e0c9f3
+    test "$(sudo git hash-object /usr/local/sbin/office-test-onsite-workpackages-migrate.php)" = f9267682fff3142be4de3a61e90b6a9e4961c7cc
+    sudo php /usr/local/sbin/office-test-onsite-workpackages-migrate.php --plan "$ONSITE_SHA"
+
+Bij PENDING en volledige preflight, met expliciete bevestiging:
+
+    sudo php /usr/local/sbin/office-test-onsite-workpackages-migrate.php --apply "$ONSITE_SHA" CONFIRM-OFFICE-TEST-ONSITE-WORKPACKAGES
+    sudo php /usr/local/sbin/office-test-onsite-workpackages-migrate.php --verify "$ONSITE_SHA"
+
+Verwacht `ONSITE_WORKPACKAGES_SCHEMA=VERIFIED`. Partial/unregistered schema of checksumafwijking stopt; niet blind opnieuw importeren. De CLI bewaart een private, gzip-gecontroleerde backup vóór DDL en verandert geen FPM-flags. Activeer uitsluitend in de testpool via de bestaande bevoegde FPM-beheerroute, na backup en syntaxcontrole: `OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED=enabled` en `OFFICE_TEST_ONSITE_WORKPACKAGES_ENABLED=enabled`. De bestaande OnSite- en native-projectschemagates blijven verplicht. Expliciete disabled of ontbrekende afhankelijkheid niet omzeilen. Geen productie.
+
+Praktijkacceptatie: fictief WBS-onderdeel en twee actieve medewerkers in één testproject, release voor alleen medewerker A met fictief PDF-document, A leest/bevestigt/downloadt, B kan niet lezen/downloaden, herrelease voor B trekt toegang A in, onbevoegd toestel geweigerd. Daarna ingelogd controle van leesbevestiging. Mobiele werkpakketten alleen op huidige VPS-host; native build, device-auth en fysieke toestelproef apart aantonen.
