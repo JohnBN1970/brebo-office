@@ -13,17 +13,18 @@ CompanyControl gebruikt de bestaande Office-router, gegevensmodellen en toegangs
 | Projecten | Projectidentiteit, gebouwen en primaire dossiertabs blijven bij elkaar. Aanvullende rapportages, procesformulieren en controles staan onder Meer onderdelen. Projectmanager opent met het bestaande project-ID. |
 | Inzet | Projectplanning, OnSite en urencontrole gebruiken de bestaande project-/Inzet-routes. |
 | Finance | Overzicht voor financiële sturing; verkoopfacturen en inkoopfacturen voor verwerking. Betaalregistratie blijft bij de inkoopfactuur. Bank toont de bestaande bankfunctie volgens de afzonderlijke bankrechten. |
-| Documenten en rapporten | De centrale ingang selecteert een toegankelijk project. Projectdocumenten verwijst vervolgens met dat project-ID naar Rapportagestudio en Projectmanager. |
+| Werkbanken | Calculatie, Offertestudio, MJOP, Inspectie, Projectmanager en Rapportagestudio krijgen één eigen menu-ingang wanneer de bestaande route en activatie beschikbaar zijn. Projectmanager en Rapportagestudio gebruiken de bestaande geautoriseerde projectkeuze. Engineering blijft dossiergebonden zolang er geen zelfstandige ingang is. |
+| Documenten en communicatie | De centrale ingang selecteert een toegankelijk project. Projectdocumenten verwijst vervolgens met dat project-ID naar Rapportagestudio en Projectmanager. |
 | Kennis en kwaliteit | De bestaande kwaliteit-, risico- en inkooproutes blijven afhankelijk van hun bestaande activatie en toegang. |
 
 ## Dossiercontext en navigatie
 
 - Hoofdmenu-items zijn module-ingangen, geen aanmaakacties of weergavekeuzes. Nieuwe lead staat in Leads; de legacy-ingang Nieuwe inkoopfactuur staat in Finance. Dashboardbouwer en Wallboard staan onder Mijn dashboard; Gantt en Kanban staan binnen Projectoverzicht. Arbeid & Inzet blijft een eigen werkprocesingang.
-- Dezelfde inspectielijst krijgt één menu-eigenaar: Gebouwen als deze module beschikbaar is, anders Rapporten bij een aanwezige legacy-handler. De historische Nieuwe inspectie-ingang blijft behouden zolang de aanmaakactie binnen die runtime-only lijst niet aantoonbaar beschikbaar is.
+- Werkbanken is de enige eigenaar van specialistische menu-ingangen. Nieuwe inspectie blijft een contextactie in het projectdossier; de legacy-aanmaakroute blijft bestaan, maar wordt niet als zelfstandige werkbank aangeboden. Een beschikbare inspectielijst blijft ook zichtbaar als de native projectmodule uitstaat. De MJOP-inspectiematrix blijft bereikbaar binnen MJOP. Zonder zelfstandige rapportenlijst wordt Rapporten niet als tweede menu-eigenaar getoond.
 - Financiële administratie en Inkoopfacturen blijven afzonderlijke werkprocesingangen; de bestaande rechten en activatie blijven leidend.
 
 - Het gedeelde menu bevat alleen bestaande routerbestemmingen met een aanwezige handler. Bestaande modulevlaggen blijven gelden. Routebeschikbaarheid vervangt geen autorisatie.
-- Documenten en Rapporten openen eerst een projectkeuze. Rapportagestudio krijgt altijd de vereiste context en het bijbehorende ID.
+- Documenten, Rapportagestudio en Projectmanager openen waar nodig eerst de bestaande projectkeuze. De editors krijgen altijd de vereiste context en het bijbehorende ID. Een menu-ingang verandert nooit de toegangsrechten.
 - Gebouw → project → gebouwen/documenten/rapportage is in beide richtingen verbonden. Toegang tot een gebouw via het register verleent geen projecttoegang.
 - De projectkop toont maximaal twee gekoppelde gebouwen en een ingang naar het volledige gebouwenoverzicht. Namen komen uit de reeds geautoriseerde projectgegevens.
 - De gedeelde navigatie blijft aanwezig bij HTML-formulierfouten 400, 409 en 422. Redirects, JSON, downloads, printweergaven en toegangsfouten blijven zelfstandig.
