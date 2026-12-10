@@ -10,6 +10,8 @@ foreach ([
     "PHP_SAPI !== 'cli'",'posix_geteuid',"'--plan'","'--apply'","'--verify'","'--enable'",
     'CONFIRM-OFFICE-TEST-DEAL-INTAKE','CONFIRM-OFFICE-TEST-DEAL-INTAKE-ENABLE',
     '/srv/brebo/office-test/current','/.office-source-sha',
+    '/usr/local/sbin/office-test-deal-intake-migrate.php','ROOT_OWNED_REVIEWED_INSTALLER_REQUIRED',
+    'RELEASE_CHANGED_DURING_OPERATION',
     '/etc/brebo/office-test-db.env','brebo_office_test',
     'ACTIVE_RELEASE_IDENTITY_MISMATCH','PRIVATE_CONFIG_REQUIRED','ISOLATED_DB_REQUIRED',
     'MIGRATION_CHECKSUM_CHANGED','PARTIAL_SCHEMA_MANUAL_REVIEW_REQUIRED',
