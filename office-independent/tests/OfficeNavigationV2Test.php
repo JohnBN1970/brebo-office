@@ -12,7 +12,7 @@ foreach(['Mijn werkplek','Gebouwen','Projecten','Resources','Documenten &amp; co
   if(!str_contains($nav,$name)){fwrite(STDERR,"Missing group: ".$name.PHP_EOL);exit(1);}
 }
 if(substr_count($nav,'<details class="office-nav-group"')!==5){fwrite(STDERR,"Expected only the five available navigation groups".PHP_EOL);exit(1);}
-if (substr_count($nav, 'class="office-menu-disclosure"') !== 1
+if (substr_count($nav, 'class="office-menu-disclosure" open') !== 1
   || !str_contains($nav, 'class="office-menu-disclosure-toggle"')
   || substr_count($nav, 'aria-label="Hoofdnavigatie"') !== 1
   || !str_contains($nav, '</nav></details>')) {
