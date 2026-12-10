@@ -395,3 +395,8 @@ echo "OFFICE_TEST_MAINTENANCE_SCHEMA_PASS\n";
 require_once __DIR__.'/office_test_marketing_content_migration.php';
 officeTestMigrateMarketingContent($db, $candidate);
 
+// Deal-owned supplementary FR-201 fields. Applies only through this isolated shared
+// Office-test installer; the VPS requires its separate approved DB preflight.
+require_once __DIR__.'/office_test_deal_intake_migration.php';
+officeTestMigrateDealIntake($db, $candidate);
+
