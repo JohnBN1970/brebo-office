@@ -229,6 +229,7 @@ window.addEventListener('load', () => setTimeout(() => {
         const rows=[...document.querySelectorAll('details.project-sales-row')];
         check(rows.length===4 && rows.every(row=>!row.open),'Sales rows not compact by default');
         check(rows[1]?.querySelector('summary')?.textContent.includes('Termijnschema'),'Term schedule action missing');
+        check(rows[3]?.querySelector('summary')?.textContent.includes('Nog geen facturen'),'Verified empty invoice list not shown in sales summary');
         rows[1]?.querySelector('summary')?.click();
         check(rows[1]?.open===true && visible(rows[1]?.querySelector('.project-sales-row-body')),'Term schedule cannot be opened');
         rows[1]?.querySelector('summary')?.click();

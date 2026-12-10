@@ -2369,6 +2369,7 @@ if ($simpleWorkspace) {
     .'<p class="project-muted">E-mails en opnamen kunnen ook als bestand worden vastgelegd. Nieuwe koppelingen met bestaande werkmail vereisen een bevestiging. Opname in de browser en transcriptie zijn nog niet aangesloten.</p></section>';
   $projectPurchaseInvoices='';
   $projectSalesInvoices='';
+  $projectSalesInvoiceCount=null;
   if (in_array($activeTab,['inkoop','verkoop'],true) && \Brebo\Office\Intake\OfficeNavigation::financeVisible()) {
     if ($activeTab==='inkoop' && getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'
         && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/finance/administratie')) {
@@ -2387,8 +2388,10 @@ if ($simpleWorkspace) {
       try {
         require_once dirname(__DIR__).'/src/Sales/OfficeSalesService.php';
         $salesService=new \Brebo\Office\Sales\OfficeSalesService($db,(string)$operator->operatorId);
-        $projectSalesInvoices=\Brebo\Office\Project\OfficeProjectWorkspace::salesInvoices($salesService->list((int)$projectId))
+        $salesInvoiceRows=$salesService->list((int)$projectId);
+        $projectSalesInvoices=\Brebo\Office\Project\OfficeProjectWorkspace::salesInvoices($salesInvoiceRows)
           .'<p><a href="/office-test/finance/verkoop?terms=1">Factureren vanuit een termijn</a> · <a href="/office-test/finance/verkoop">Verkoopfacturen beheren</a></p>';
+        $projectSalesInvoiceCount=count($salesInvoiceRows);
       } catch (\Throwable $error) {
         error_log('Office project sales invoices unavailable: '.$error::class);
         $projectSalesInvoices='<p>Verkoopfacturen tijdelijk niet beschikbaar.</p>';
@@ -2401,7 +2404,7 @@ if ($simpleWorkspace) {
      .$projectPurchaseInvoices.$financeLink.'<p><a href="'.$escape($projectUrl.'&tab=werkbegroting').'">Materialen en leveringen in de werkbegroting</a></p></section>';
   if ($activeTab==='verkoop' && is_array($financeContracts)) {
     require_once dirname(__DIR__).'/src/Project/OfficeProjectSalesView.php';
-    $salesSectionHtml=\Brebo\Office\Project\OfficeProjectSalesView::render($financeContracts,$salesForms,$financeReconciliationHtml,$projectSalesInvoices,$financeLink);
+    $salesSectionHtml=\Brebo\Office\Project\OfficeProjectSalesView::render($financeContracts,$salesForms,$financeReconciliationHtml,$projectSalesInvoices,$financeLink,$projectSalesInvoiceCount);
   } else {
     $salesSectionHtml = '<section class="project-panel" id="project-verkoop"><h2>Verkoop</h2><p>Contract, termijnen, meer- en minderwerk en projectfacturen.</p>'
       .$financeHtml.$projectSalesInvoices.$financeLink.'</section>';

@@ -106,7 +106,7 @@ if($fixtureDirectory!==null){
       'contract'=>['id'=>1,'contract_number'=>'TEST-2026-002','client_name'=>'Fictieve opdrachtgever','status'=>'draft'],
       'value'=>['original'=>'25000.00','current'=>'25000.00','approved_more'=>'0.00','approved_less'=>'0.00'],
       'planned_terms_total'=>'0.00','term_schedule_exceeded'=>false,'terms'=>[],'changes'=>[]
-    ]],[],'',$workspace::salesInvoices([]),'');
+    ]],[],'',$workspace::salesInvoices([]),'',0);
     $salesPage=$shell($heading.$workspace::navigation($base,'verkoop',$available).$sales);
     $salesPage=\Brebo\Office\Intake\OfficeNavigation::decorate($salesPage,'/office-test/projecten',['tab'=>'verkoop'],200,'text/html');
     if(file_put_contents($fixtureDirectory.'/project-sales.html',$annotation.$salesPage)===false)throw new RuntimeException('Cannot save sales layout fixture');

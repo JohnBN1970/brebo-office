@@ -17,6 +17,11 @@ final class OfficeProjectSalesView
     {
         return (string)($contract['contract_number']?:'#'.$contract['id']);
     }
+    private static function contractStatus(array $contract): string
+    {
+        $status=(string)($contract['status']??'');
+        return ['draft'=>'Concept','active'=>'Actief','signed'=>'Ondertekend','approved'=>'Goedgekeurd','completed'=>'Afgerond','cancelled'=>'Geannuleerd'][$status]??($status!==''?$status:'Niet vastgelegd');
+    }
     private static function metric(string $label,string $value,bool $major=false): string
     {
         return '<div class="project-sales-metric'.($major?' is-major':'').'"><small>'.self::e($label).'</small><strong>'.self::money($value).'</strong></div>';
@@ -40,13 +45,13 @@ final class OfficeProjectSalesView
         return isset($forms[$key])?'<div class="project-sales-form"><h4>'.self::e($label).'</h4>'.$forms[$key].'</div>':'';
     }
     /** Trusted markup arguments originate solely from existing authorized server-side renderers. */
-    public static function render(array $entries,array $forms,string $reconciliation,string $invoicesHtml,string $financeLink): string
+    public static function render(array $entries,array $forms,string $reconciliation,string $invoicesHtml,string $financeLink,?int $invoiceCount=null): string
     {
         $html='<section class="project-panel project-sales-dashboard" id="project-verkoop" aria-label="Verkoop"><div class="project-section-heading"><div><h2>Verkoop</h2><p class="project-muted">Contracten, termijnschema en facturatie · bedragen excl. btw</p></div></div>';
         $contractBody='';$termBody='';$changeBody='';$termCount=0;$changeCount=0;
         foreach($entries as $entry) {
             $contract=$entry['contract'];$value=$entry['value'];$name=self::contractName($contract);
-            $html.='<article class="project-sales-contract"><div class="project-section-heading"><h3>Contract '.self::e($name).'</h3><span class="project-workspace-status">'.self::e($contract['status']??'').'</span></div>'
+            $html.='<article class="project-sales-contract"><div class="project-section-heading"><h3>Contract '.self::e($name).'</h3><span class="project-workspace-status">'.self::e(self::contractStatus($contract)).'</span></div>'
               .'<div class="project-sales-metrics">'
               .self::metric('Oorspronkelijke contractwaarde',$value['original'],true)
               .self::metric('Actuele contractwaarde',$value['current'],true)
@@ -55,7 +60,7 @@ final class OfficeProjectSalesView
               .self::metric('Geplande termijnen',$entry['planned_terms_total']).'</div>';
             if($entry['term_schedule_exceeded']) $html.='<p role="alert"><strong>Let op:</strong> de geplande termijnen overschrijden de actuele contractwaarde.</p>';
             $html.='</article>';
-            $contractBody.='<p><strong>'.self::e($name).'</strong> · '.self::e($contract['client_name']??'Opdrachtgever niet vastgelegd').' · '.self::e($contract['status']??'').'</p>';
+            $contractBody.='<p><strong>'.self::e($name).'</strong> · '.self::e($contract['client_name']??'Opdrachtgever niet vastgelegd').' · '.self::e(self::contractStatus($contract)).'</p>';
             $termCount+=count($entry['terms']);
             $changeCount+=count($entry['changes']);
             if($entry['terms']!==[]) {
@@ -77,7 +82,8 @@ final class OfficeProjectSalesView
         $html.=self::row('contract','Contract',$contractSubtitle,isset($forms['contract'])?'Bekijken / nieuw':'Bekijken',($contractBody?:'<p>Geen contracten geregistreerd.</p>').self::addForm($forms,'contract','Nieuw contract'));
         $html.=self::row('term','Termijnschema',$termCount===0?'Nog geen termijnen':$termCount.' termijnen',isset($forms['term'])?'+ Termijn toevoegen':'Bekijken',($termBody?:'<p>Geen termijnen geregistreerd.</p>').self::addForm($forms,'term','Termijn toevoegen'));
         $html.=self::row('change','Meer- en minderwerk',$changeCount===0?'Geen wijzigingen':$changeCount.' wijzigingen',isset($forms['change'])?'+ Toevoegen':'Bekijken',($changeBody?:'<p>Geen wijzigingen geregistreerd.</p>').self::addForm($forms,'change','Meer- of minderwerk'));
-        $html.=self::row('invoice','Verkoopfacturen','Facturen bij dit project','Facturen bekijken',$invoicesHtml!==''?$invoicesHtml:'<p>Verkoopfacturen niet beschikbaar voor deze omgeving of dit account.</p>');
+        $invoiceSubtitle=$invoiceCount===null?'Beschikbaarheid niet vastgesteld':($invoiceCount===0?'Nog geen facturen':($invoiceCount>=200?'200 of meer facturen':$invoiceCount.($invoiceCount===1?' factuur':' facturen')));
+        $html.=self::row('invoice','Verkoopfacturen',$invoiceSubtitle,'Facturen bekijken',$invoicesHtml!==''?$invoicesHtml:'<p>Verkoopfacturen niet beschikbaar voor deze omgeving of dit account.</p>');
         return $html.'</div>'.$financeLink.'</section>';
     }
 }
