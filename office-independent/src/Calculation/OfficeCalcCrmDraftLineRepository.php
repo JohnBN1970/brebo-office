@@ -924,6 +924,22 @@ final class OfficeCalcCrmDraftLineRepository
         }, 'Hoofdgroep toegevoegd: '.$heading['code'].' '.$heading['title']);
     }
 
+    public function renameHeading(int $draft,int $actor,int $headingId,string $system,string $code,string $title,callable $rights,?string $expected): void
+    {
+        require_once __DIR__.'/OfficeCalcHeadingRepository.php';
+        $this->mutateHeadings($draft,$actor,$rights,$expected,function(int $version)use($headingId,$system,$code,$title):void{
+            (new OfficeCalcHeadingRepository($this->db))->rename($version,$headingId,$system,$code,$title);
+        },'Paragraaf #'.$headingId.' aangepast');
+    }
+
+    public function removeEmptyHeading(int $draft,int $actor,int $headingId,callable $rights,?string $expected): void
+    {
+        require_once __DIR__.'/OfficeCalcHeadingRepository.php';
+        $this->mutateHeadings($draft,$actor,$rights,$expected,function(int $version)use($headingId):void{
+            (new OfficeCalcHeadingRepository($this->db))->removeEmpty($version,$headingId);
+        },'Lege paragraaf #'.$headingId.' verwijderd');
+    }
+
     public function assignHeading(int $draft, int $actor, string $lineId, ?int $headingId,
         callable $rights, ?string $expected): void
     {

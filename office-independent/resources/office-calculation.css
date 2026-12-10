@@ -189,3 +189,11 @@ body.office-ui .sheet-tabs button[aria-selected=true] {
 .calc-heading-folded{display:none!important}
 
 .calc-new-heading-label{display:grid;gap:3px;margin-top:5px;font-size:.85em;color:var(--office-muted,#596777)}
+
+/* Native row-level paragraph maintenance; no inline styling or new modal. */
+.calc-heading-maintenance{display:inline-block;margin-inline-start:8px;vertical-align:middle;white-space:normal}
+.calc-heading-maintenance summary{cursor:pointer;color:var(--office-blue,#244c89)}
+.calc-heading-maintenance[open]{display:block;margin:8px 0}
+.calc-heading-maintenance form{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:6px 0;padding:8px;background:var(--office-surface,#fff);border:1px solid var(--office-line,#b6c3d4);border-radius:6px}
+.calc-heading-maintenance label{display:grid;gap:3px;font-weight:400}
+.calc-heading-maintenance input[type=checkbox]{width:auto}
