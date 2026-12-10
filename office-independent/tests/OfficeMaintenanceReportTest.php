@@ -59,6 +59,14 @@ $photoView=OfficeMaintenanceView::render(array_replace($context,['dossier'=>$pho
 $check(str_contains($photoView,'view=inspection_photo&amp;photo_id=42')&&str_contains($photoView,'name="photo_id"')&&str_contains($photoView,'Gevel &lt;detail&gt;'),'Inspection offers escaped private photo links and unlinked photo selection.');
 $check(!str_contains($photoView,'method="post"'),'Photo selection does not grant mutation rights.');
 
+$aiContext=array_replace($context,['photo_ai_enabled'=>true,'photos'=>[['id'=>42,'title'=>'Gevel <detail>']],'photo_proposal'=>['source'=>['photoId'=>'42','revision'=>7,'originalSha256'=>str_repeat('a',64)],'observation'=>['summary'=>'<script>onzeker</script>','observations'=>[['building_part'=>'Kozijn','visible_evidence'=>'Verflaag','possible_defect'=>null,'suggested_follow_up'=>'Vervolgonderzoek']],'limitations'=>['Onbekende omvang'],'human_review_required'=>true]]]);
+$aiView=OfficeMaintenanceView::render($aiContext);
+$check(str_contains($aiView,'name="action" value="suggest_photo"')&&str_contains($aiView,'name="photo_ai_confirm"')&&str_contains($aiView,'AI-voorstel ter beoordeling'),'AI photo analysis is explicit and visible in existing inspection screen.');
+$check(str_contains($aiView,'&lt;script&gt;onzeker&lt;/script&gt;')&&!str_contains($aiView,'<script>onzeker</script>'),'AI output remains escaped.');
+$check(!str_contains(OfficeMaintenanceView::render(array_replace($aiContext,['can_manage'=>false])),'AI-voorstel ter beoordeling'),'Read-only view does not expose a generated proposal or transmit control.');
+$check(!str_contains(OfficeMaintenanceView::render(array_replace($aiContext,['photo_ai_enabled'=>false,'photo_proposal'=>null])),'name="action" value="suggest_photo"'),'AI disabled view has no transmit control.');
+
+
 foreach(['source_element_id','quantity','condition_score','condition_verified','norm_reference'] as $name)$check(substr_count($view,'name="entity['.$name.']"')===1,'Inspection retains single field '.$name);
 $groupContext=array_replace($context,['tab'=>'defects','edit'=>'gebrek1']);$groupView=OfficeMaintenanceView::render($groupContext);
 $check(substr_count($groupView,'<fieldset class="mjop-inspection-group">')===4,'Defect editor has four semantic field groups.');

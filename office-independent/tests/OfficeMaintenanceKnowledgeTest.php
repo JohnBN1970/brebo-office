@@ -1,0 +1,60 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceKnowledge.php';
+use Brebo\Office\Maintenance\OfficeMaintenanceKnowledge;
+
+$db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+foreach ([
+ 'CREATE TABLE office_buildings(id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER)',
+ 'CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER,can_edit_crm INTEGER)',
+ 'CREATE TABLE office_projects(id INTEGER PRIMARY KEY)',
+ 'CREATE TABLE office_project_buildings(project_id INTEGER,building_id INTEGER)',
+ 'CREATE TABLE office_project_memberships(project_id INTEGER,operator_id INTEGER,permission TEXT)',
+ 'CREATE TABLE office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT)',
+ 'CREATE TABLE office_ai_knowledge_revisions(knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT,approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision))'
+] as $sql) $db->exec($sql);
+$db->exec("INSERT INTO office_buildings VALUES(1,'CI A','','','',1),(2,'CI B','','','',1),(3,'CI inactive','','','',0)");
+$db->exec("INSERT INTO office_operator_accounts VALUES(1,1,1),(2,1,0),(3,0,1)");
+$db->exec("INSERT INTO office_projects VALUES(10),(20),(30)");
+$db->exec("INSERT INTO office_project_buildings VALUES(10,1),(20,2),(30,1),(10,3)");
+$db->exec("INSERT INTO office_project_memberships VALUES(10,1,'read'),(20,1,'read'),(10,2,'read'),(10,3,'manage')");
+$db->exec("INSERT INTO office_module_permissions VALUES(1,'ai_knowledge','read'),(3,'ai_knowledge','read')");
+putenv('OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED');
+putenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED=enabled');
+putenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED=enabled');
+$insert=$db->prepare('INSERT INTO office_ai_knowledge_revisions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+$make=static function(string $id,int $revision,string $project,string $domain,string $status='approved',bool $goodHash=true,string $reviewer='9')use($insert):void{
+ $content='Fictieve bron '.$id.' rev '.$revision;
+ $insert->execute([$id,$revision,'project',$project,$domain,'CI kennis',$content,'CI bron',$goodHash?hash('sha256',$content):str_repeat('0',64),'8',$status,$reviewer,'2026-12-10']);
+};
+$id=str_repeat('a',32);$draft=str_repeat('b',32);$withdrawn=str_repeat('c',32);$corrupt=str_repeat('d',32);$other=str_repeat('e',32);$construction=str_repeat('f',32);$self=str_repeat('1',32);
+$make($id,1,'10','inspection');$make($draft,1,'10','inspection');$make($draft,2,'10','inspection','draft');
+$make($withdrawn,1,'10','inspection','withdrawn');$make($corrupt,1,'10','inspection','approved',false);
+$make($other,1,'20','inspection');$make($construction,1,'10','construction');$make($self,1,'10','inspection','approved',true,'8');
+$service=new OfficeMaintenanceKnowledge($db);$n=0;
+$check=static function(bool $ok,string $label)use(&$n):void{++$n;if(!$ok)throw new RuntimeException($label);};
+$reject=static function(callable $fn,string $label)use($check):void{try{$fn();}catch(DomainException|RuntimeException $e){$check(true,$label);return;}throw new RuntimeException('Expected rejection: '.$label);};
+$catalogue=$service->catalogue(1,1,10,'inspection');
+$check(count($catalogue)===1 && $catalogue[0]['id']===$id,'Only current independently approved, hash-valid inspection knowledge.');
+$check(!array_key_exists('content',$catalogue[0]),'Catalogue does not return content.');
+$check($service->catalogue(1,1,10,'construction')[0]['id']===$construction,'Construction domain available separately.');
+$rows=$service->select(1,1,10,'inspection',$catalogue);
+$check(count($rows)===1 && $rows[0]['id']===$id && $rows[0]['revision']===1 && $rows[0]['sha256']===$catalogue[0]['sha256'],'Exact selected source and revision.');
+$reject(fn()=>$service->catalogue(1,1,20,'inspection'),'Unrelated project even when actor can read it.');
+$reject(fn()=>$service->catalogue(1,1,30,'inspection'),'Building permission is not project knowledge permission.');
+$reject(fn()=>$service->catalogue(2,1,10,'inspection'),'Missing AI knowledge permission.');
+$reject(fn()=>$service->catalogue(3,1,10,'inspection'),'Inactive actor.');
+$reject(fn()=>$service->catalogue(1,3,10,'inspection'),'Inactive building.');
+$reject(fn()=>$service->catalogue(1,1,10,'calculation'),'Unrelated domain.');
+$reject(fn()=>$service->select(1,1,10,'inspection',[$catalogue[0],$catalogue[0]]),'Duplicate source.');
+$reject(fn()=>$service->select(1,1,10,'inspection',[array_replace($catalogue[0],['sha256'=>str_repeat('0',64)])]),'Changed content hash.');
+$reject(fn()=>$service->select(1,1,10,'inspection',[array_replace($catalogue[0],['id'=>$other])]),'Cross-project source.');
+$make($id,2,'10','inspection');
+$reject(fn()=>$service->select(1,1,10,'inspection',$catalogue),'Old revision cannot silently become new revision.');
+$latest=$service->catalogue(1,1,10,'inspection');$check($latest[0]['revision']===2,'New approved revision can be deliberately selected.');
+$db->exec("UPDATE office_ai_knowledge_revisions SET status='withdrawn' WHERE knowledge_id='".$id."' AND revision=2");
+$reject(fn()=>$service->select(1,1,10,'inspection',$latest),'Withdrawn knowledge rejected.');
+$check($service->catalogue(1,1,10,'inspection')===[],'No fallback to old approved revision.');
+putenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED=disabled');
+$reject(fn()=>$service->catalogue(1,1,10,'construction'),'Disabled flag fails closed.');
+echo "MJOP_APPROVED_KNOWLEDGE_CONTRACTS_PASS checks=$n\n";

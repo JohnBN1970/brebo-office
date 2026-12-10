@@ -23,8 +23,13 @@ export default defineConfig({
               return Response.json({ error: "unsafe provider request" }, { status: 400 });
             }
             const agent = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_agent_proposal";
+            const vision = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_maintenance_photo_observation";
+            if (vision && (!JSON.stringify(payload).includes('"type":"input_image"') || !JSON.stringify(payload).includes("data:image/jpeg;base64,"))) {
+              return Response.json({ error: "missing photo" }, { status: 400 });
+            }
             const output = userText.includes("Providerfout")
               ? {}
+              : vision ? { summary: "Fictieve foto-observatie.", observations: [{ building_part: "Kozijn", visible_evidence: "Verflaag lokaal beschadigd", possible_defect: "Aantasting verflaag", suggested_follow_up: "Ter plaatse controleren" }], limitations: ["Geen verborgen gebreken vastgesteld"], human_review_required: true }
               : agent ? { text: "Controleer dit fictieve voorstel.", suggestedTools: [],
                   calculationProposals: [{ line_id: "frame", field: "quantity", proposed_value: "17.0000", reason: "Fictieve broncontrole", source_refs: ["calculation-line:frame"] }], recipeProposals: [] }
               : {
