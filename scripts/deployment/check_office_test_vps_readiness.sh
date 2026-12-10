@@ -75,6 +75,28 @@ echo "VPS_INZET_ONSITE_FUNCTIONAL_ACCEPTANCE=NOT_VERIFIED"
 
 
 echo "VPS_CRM_DIRECT_SCHEMA_AND_FLAGS=PRIVILEGED_PREFLIGHT_REQUIRED"
+# Calculatie source preflight for issue #2338. This does not claim database
+# grants, applied migrations, PHP-FPM flags or authenticated write acceptance.
+# The deployment identity must never attempt a privileged schema mutation.
+for file in \\
+  public/office-calc-crm-workbench.php \\
+  src/Calculation/OfficeCalcCrmDraftLineRepository.php \\
+  src/Calculation/OfficeCalcCrmDraftAccess.php \\
+  src/Calculation/OfficeCalcExecutionSnapshot.php; do
+  if test ! -s "$release/$file"; then
+    echo "::error::VPS_CALC_RELEASE_FILE_MISSING=$file"
+    exit 1
+  fi
+  php -l "$release/$file" > /dev/null || {
+    echo "::error::VPS_CALC_PHP_SYNTAX_INVALID=$file"
+    exit 1
+  }
+done
+echo "VPS_CALC_RELEASE_FILES=PASS"
+echo "VPS_CALC_SCHEMA_AND_MIGRATION_CHECKSUMS=PRIVILEGED_PREFLIGHT_REQUIRED"
+echo "VPS_CALC_DB_GRANTS_AND_FPM_FLAGS=NOT_VERIFIED"
+echo "VPS_CALC_AUTHENTICATED_WRITE_ACCEPTANCE=NOT_VERIFIED"
+
 active_sha="$(cat "$release/.office-source-sha")"
 echo "VPS_ACTIVE_RELEASE_SHA=$active_sha"
 if [ "${1:-}" != "" ]; then
