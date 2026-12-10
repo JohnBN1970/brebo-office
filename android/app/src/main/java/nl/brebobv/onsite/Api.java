@@ -16,7 +16,35 @@ final class Api {
             throw new MalformedURLException("Alleen een HTTPS Office-adres is toegestaan.");
         return new URL(base.replaceAll("/+$", "") + "/api/onsite/v1/" + path);
     }
+    static boolean isCurrentOfficeTest() {
+        return "https://office-test.brebobv.nl/office-test".equals(BuildConfig.API_BASE_URL);
+    }
+    byte[] downloadWorkPackage(String token,String project,String node,int revision,String document) throws Exception {
+        if(!isCurrentOfficeTest() || token==null || !project.matches("[1-9][0-9]{0,18}") ||
+            !node.matches("[1-9][0-9]{0,18}") || revision<1 || !document.matches("[1-9][0-9]{0,18}"))
+            throw new IOException("Ongeldige werkpakketselectie.");
+        URL url=endpoint(BuildConfig.API_BASE_URL,"work-packages?project_id="+project+"&wbs_node_id="+node+
+            "&release_revision="+revision+"&document_id="+document);
+        HttpURLConnection c=(HttpURLConnection)url.openConnection();
+        c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);
+        c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/octet-stream");
+        int limit=25*1024*1024;
+        try{
+            int code=c.getResponseCode();
+            if(code!=200)throw new Failure(code);
+            String type=c.getContentType();
+            if(type==null || !"application/octet-stream".equalsIgnoreCase(type.split(";",2)[0].trim()) || c.getContentLengthLong()>limit)
+                throw new IOException("Ongeldig document.");
+            try(InputStream in=c.getInputStream()){
+                ByteArrayOutputStream data=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;
+                while((n=in.read(buffer))!=-1){if(data.size()>limit-n)throw new IOException("Document te groot.");data.write(buffer,0,n);}
+                return data.toByteArray();
+            }
+        }finally{c.disconnect();}
+    }
     JSONObject call(String path, String token, JSONObject body) throws Exception {
+        if (path.equals("work-packages") && !isCurrentOfficeTest()) throw new IOException("Werkpakketten alleen op Office-test.");
+
         HttpURLConnection c = (HttpURLConnection) endpoint(BuildConfig.API_BASE_URL, path).openConnection();
         c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(15000); c.setReadTimeout(20000);
