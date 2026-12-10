@@ -422,3 +422,40 @@ function bindCalcBlocks(){
     form.requestSubmit();
   });
 }
+
+/* Delegated events also work after the existing inline grid refresh. */
+document.addEventListener("click",event=>{
+  const toggle=event.target.closest("[data-calc-heading-toggle]");
+  if(toggle){
+    const table=toggle.closest("table");
+    const expanded=toggle.getAttribute("aria-expanded")==="true";
+    toggle.setAttribute("aria-expanded",String(!expanded));
+    toggle.textContent=expanded?"▸":"▾";
+    const folded=new Set(Array.from(table.querySelectorAll('[data-calc-heading-toggle][aria-expanded="false"]'),button=>button.dataset.calcHeadingToggle));
+    table.querySelectorAll("[data-calc-heading-path]").forEach(row=>{
+      row.classList.toggle("calc-heading-folded",row.dataset.calcHeadingPath.split(" ").some(id=>folded.has(id)));
+    });
+    return;
+  }
+  const add=event.target.closest("[data-calc-add-paragraph]");
+  if(add){
+    const panel=document.getElementById("calc-headings");
+    const form=panel?.querySelector(".calc-heading-create");
+    if(!form||!form.elements.parent_heading_id)return;
+    panel.open=true;
+    form.elements.parent_heading_id.value=add.dataset.calcAddParagraph;
+    form.elements.heading_code.focus();
+    form.scrollIntoView({block:"nearest"});
+  }
+});
+
+document.addEventListener("click",event=>{
+  const add=event.target.closest("[data-calc-add-line]");
+  if(!add)return;
+  const form=document.getElementById("calc-inline-new");
+  const select=form?.elements.new_heading_id;
+  if(!select)return;
+  select.value=add.dataset.calcAddLine;
+  form.elements.description.focus();
+  select.scrollIntoView({block:"nearest"});
+});
