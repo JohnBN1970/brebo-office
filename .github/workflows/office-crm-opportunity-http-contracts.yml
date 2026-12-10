@@ -11,6 +11,8 @@ on:
       - 'office-independent/src/Intake/OfficeNavigation.php'
       - 'office-independent/tests/OfficeCrmOpportunityHttpContractsTest.php'
       - 'office-independent/tests/OfficeCrmDealIntakeMySqlTest.php'
+      - 'office-independent/tests/OfficeCrmDealIntakeVpsMigrationContractTest.php'
+      - 'office-independent/deployment/vps/deal-intake-migrate.php'
       - 'scripts/deployment/office_test_deal_intake_migration.php'
       - 'scripts/deployment/office_test_migrate.php'
       - '.github/workflows/office-crm-opportunity-http-contracts.yml'
@@ -50,3 +52,4 @@ jobs:
           php -l scripts/deployment/office_test_deal_intake_migration.php
           php office-independent/tests/OfficeCrmOpportunityHttpContractsTest.php
           php office-independent/tests/OfficeCrmDealIntakeMySqlTest.php
+          php office-independent/tests/OfficeCrmDealIntakeVpsMigrationContractTest.php
