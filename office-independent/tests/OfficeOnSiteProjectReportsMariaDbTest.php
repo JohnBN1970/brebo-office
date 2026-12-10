@@ -1,0 +1,129 @@
+<?php
+declare(strict_types=1);
+
+$root=dirname(__DIR__);
+foreach(['Inzet/OfficeInzetSchema','Inzet/OnSiteDeviceTokenSchema','Inzet/OnSiteDeviceTokenRepository',
+    'Inzet/OnSiteWorkPackageRepository','Inzet/OnSiteProjectReports','Inzet/OnSiteProjectReportRuntime',
+    'Documents/OfficeDocumentRegistry','Documents/OfficePrivateFileStorage','Documents/OfficeProjectDocumentService',
+    'Project/OfficeNativeProjectAccess'] as $name)require_once $root.'/src/'.$name.'.php';
+use Brebo\Office\Inzet\OfficeInzetSchema;
+use Brebo\Office\Inzet\OnSiteDeviceTokenSchema;
+use Brebo\Office\Inzet\OnSiteWorkPackageRepository;
+use Brebo\Office\Inzet\OnSiteProjectReports;
+use Brebo\Office\Inzet\OnSiteProjectReportRuntime;
+use Brebo\Office\Documents\OfficeDocumentRegistry;
+use Brebo\Office\Documents\OfficePrivateFileStorage;
+
+$dsn=getenv('OFFICE_ONSITE_REPORT_TEST_DSN');
+if($dsn!=='mysql:host=127.0.0.1;port=3306;dbname=onsite_project_reports_ci;charset=utf8mb4')throw new RuntimeException('fixture_database_required');
+$db=new PDO($dsn,(string)getenv('OFFICE_ONSITE_REPORT_TEST_USER'),(string)getenv('OFFICE_ONSITE_REPORT_TEST_PASSWORD'),
+    [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+if($db->query('SELECT DATABASE()')->fetchColumn()!=='onsite_project_reports_ci'
+    ||(int)$db->query('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')->fetchColumn()!==0)
+    throw new RuntimeException('fresh_fixture_database_required');
+$db->exec("SET time_zone='+00:00'");
+$db->exec('CREATE TABLE office_projects(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
+$db->exec('CREATE TABLE office_risks(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
+$db->exec('CREATE TABLE office_operator_accounts(id BIGINT UNSIGNED PRIMARY KEY,active TINYINT NOT NULL) ENGINE=InnoDB');
+$db->exec('CREATE TABLE office_project_memberships(project_id BIGINT UNSIGNED NOT NULL,operator_id BIGINT UNSIGNED NOT NULL,
+    permission VARCHAR(16) NOT NULL,PRIMARY KEY(project_id,operator_id)) ENGINE=InnoDB');
+foreach(OfficeInzetSchema::statements() as $sql)$db->exec($sql);
+foreach(OnSiteDeviceTokenSchema::statements() as $sql)$db->exec($sql);
+foreach(OfficeDocumentRegistry::schema() as $sql)$db->exec($sql);
+foreach(['deployment/hostinger/sql/office-project-wbs-rbs.sql','schema/office-onsite-workpackages.sql',
+    'schema/office-onsite-project-reports.sql'] as $file){
+    $sql=file_get_contents($root.'/'.$file);
+    if(!is_string($sql))throw new RuntimeException('missing_fixture_schema');
+    foreach(array_filter(array_map('trim',explode(';',preg_replace('/^--[^\n]*$/m','',$sql)))) as $statement)$db->exec($statement);
+}
+$db->exec("INSERT INTO office_projects VALUES(10),(20)");
+$db->exec("INSERT INTO office_operator_accounts VALUES(1,1),(2,1),(3,1),(4,0)");
+$db->exec("INSERT INTO office_project_memberships VALUES(10,1,'manage'),(10,2,'read'),(20,3,'manage'),(10,4,'manage')");
+$db->exec("INSERT INTO office_inzet_people(id,display_name,active) VALUES(101,'Fixture A',1),(102,'Fixture B',1),(103,'Fixture C',1),(104,'Inactive',0)");
+$db->exec("INSERT INTO office_inzet_project_team(project_id,person_id) VALUES(10,101),(10,102),(20,103),(10,104)");
+$db->exec("INSERT INTO office_project_wbs_nodes(id,project_id,code,title,description) VALUES(11,10,'WP-1','Kozijnen','Fixture')");
+$tokens=[101=>str_repeat('A',43),102=>str_repeat('B',43),103=>str_repeat('C',43),104=>str_repeat('D',43)];
+foreach($tokens as $person=>$token){
+    $stmt=$db->prepare('INSERT INTO office_onsite_device_tokens(token_hash,person_id) VALUES(?,?)');
+    $stmt->execute([hash('sha256',$token),$person]);
+}
+$packages=new OnSiteWorkPackageRepository($db);
+$packages->release(1,10,11,1,0,'Fixture',[101],[]);
+$folder=sys_get_temp_dir().'/onsite-report-fixture-'.bin2hex(random_bytes(12));
+if(!mkdir($folder,0700))throw new RuntimeException('private_fixture_storage_failed');
+$cleanup=static function(string $dir)use(&$cleanup):void{
+    foreach(scandir($dir)?:[] as $name){
+        if($name==='.'||$name==='..')continue;$path=$dir.'/'.$name;
+        if(is_dir($path)&&!is_link($path))$cleanup($path);else unlink($path);
+    }rmdir($dir);
+};
+$checks=0;
+$check=static function(bool $ok,string $label)use(&$checks):void{if(!$ok)throw new RuntimeException('FAIL '.$label);$checks++;};
+$reject=static function(callable $fn,string $label)use($check):void{
+    try{$fn();}catch(DomainException|InvalidArgumentException $e){$check(true,$label);return;}$check(false,$label);
+};
+$event=static fn(int $i):string=>sprintf('00000000-0000-4000-8000-%012d',$i);
+$request=static fn(int $i,array $overrides=[]):array=>array_replace([
+    'contract'=>'onsite-project-report-v1','event_id'=>$event($i),'project_id'=>'10',
+    'wbs_node_id'=>'11','release_revision'=>1,'kind'=>'progress','source_language'=>'pl',
+    'original_text'=>'Wymiar 1200 mm','material_request'=>null,'photos'=>[]],$overrides);
+try{
+    $storage=new OfficePrivateFileStorage($folder);$repo=new OnSiteProjectReports($db,$storage);
+    $img=imagecreatetruecolor(20,10);imagefill($img,0,0,imagecolorallocate($img,80,120,160));
+    ob_start();imagejpeg($img,null,90);$jpeg=ob_get_clean();imagedestroy($img);
+    // A JPEG APP1 segment carrying a fictitious metadata marker must not be stored.
+    $marker="Exif\0\0SYNTHETIC_GPS_MARKER";
+    $withMetadata=substr($jpeg,0,2)."\xff\xe1".pack('n',strlen($marker)+2).$marker.substr($jpeg,2);
+    $photo=base64_encode($withMetadata);
+    $reject(fn()=>$repo->submit(str_repeat('Z',43),$request(1)),'invalid device');
+    $reject(fn()=>$repo->submit($tokens[104],$request(1)),'inactive employee');
+    $reject(fn()=>$repo->submit($tokens[103],$request(1)),'cross project');
+    $reject(fn()=>$repo->submit($tokens[102],$request(1)),'unassigned work package');
+    $reject(fn()=>$repo->submit($tokens[101],$request(1,['person_id'=>102])),'client identity rejected');
+    $reject(fn()=>$repo->submit($tokens[101],$request(1,['photos'=>['!bad']])),'invalid base64');
+    $reject(fn()=>$repo->submit($tokens[101],$request(1,['photos'=>[$photo,$photo,$photo]])),'photo count bound');
+    $reject(fn()=>$repo->submit($tokens[101],$request(1,['original_text'=>' '])),'empty report');
+    $reject(fn()=>$repo->submit($tokens[101],$request(1,['kind'=>'material_request','material_request'=>['material'=>'Fixture','quantity'=>'0','unit'=>'stuk','needed_on'=>'2026-12-10','delivery_location'=>'Fixture']])),'invalid quantity');
+    $payload=$request(1,['photos'=>[$photo,$photo]]);
+    $receipt=$repo->submit($tokens[101],$payload);
+    $check($receipt['event_id']===$event(1)&&$receipt['duplicate']===false,'report received');
+    $check($repo->submit($tokens[101],$payload)['duplicate']===true,'idempotent exact retry');
+    $check((int)$db->query('SELECT COUNT(*) FROM office_documents')->fetchColumn()===2,'two document identities no duplicate upload');
+    $check((int)$db->query('SELECT COUNT(*) FROM office_document_originals')->fetchColumn()===1,'reuse immutable binary');
+    $reject(fn()=>$repo->submit($tokens[101],$request(1,['original_text'=>'changed'])),'changed retry denied');
+    $reject(fn()=>$repo->submit($tokens[102],$payload),'other employee cannot replay receipt');
+    $reject(fn()=>$repo->forManager(2,10),'read-only operator cannot review inbox');
+    $reject(fn()=>$repo->forManager(3,10),'cross-project manager denied');
+    $reject(fn()=>$repo->forManager(4,10),'inactive manager denied');
+    $rows=$repo->forManager(1,10);
+    $check(count($rows)===1&&$rows[0]['original_text']==='Wymiar 1200 mm'&&$rows[0]['source_language']==='pl'
+        &&$rows[0]['display_name']==='Fixture A'&&$rows[0]['package_code']==='WP-1','source and package provenance preserved');
+    $doc=(int)$rows[0]['photos'][0]['document_id'];
+    $file=$repo->managerPhoto(1,10,$event(1),$doc);$bytes=file_get_contents($file['path']);
+    $check($file['mime_type']==='image/jpeg'&&!str_contains($bytes,'SYNTHETIC_GPS_MARKER'),'metadata removed from stored raster');
+    $reject(fn()=>$repo->managerPhoto(3,10,$event(1),$doc),'cross-project photo access denied');
+    $reject(fn()=>$repo->managerPhoto(1,10,$event(2),$doc),'photo not assigned to report');
+    $check(count($repo->forDevice($tokens[101]))===1&&$repo->forDevice($tokens[102])===[],'receipts isolated per employee');
+    $repo->review(1,10,$event(1),'Fixture vervolgactie');
+    $check($repo->forDevice($tokens[101])[0]['reviewed_at']!==null,'personal review status');
+    $reject(fn()=>$repo->review(1,10,$event(1),'overwrite'),'immutable review');
+    $reject(fn()=>$repo->review(2,10,$event(1),'wrong role'),'review role denied');
+    $material=['material'=>'Glas','quantity'=>'2.5','unit'=>'m2','needed_on'=>'2026-12-12','delivery_location'=>'Blok A'];
+    $repo->submit($tokens[102],$request(2,['wbs_node_id'=>null,'release_revision'=>null,'kind'=>'material_request','original_text'=>'','material_request'=>$material]));
+    $check($repo->forManager(1,10)[0]['material_request']===$material,'structured material request no order');
+    $reject(fn()=>$repo->submit($tokens[101],$request(3,['photos'=>[$photo,base64_encode('not an image')]])),'invalid second photo rejected');
+    $check((int)$db->query('SELECT COUNT(*) FROM office_onsite_project_reports')->fetchColumn()===2
+        &&(int)$db->query('SELECT COUNT(*) FROM office_documents')->fetchColumn()===2,'failed report rolls back document rows');
+    $packages->release(1,10,11,1,1,'New',[102],[]);
+    $check($repo->submit($tokens[101],$payload)['duplicate']===true,'previously accepted retry survives revision change');
+    $reject(fn()=>$repo->submit($tokens[101],$request(4)),'stale work package denied');
+    $repo->submit($tokens[102],$request(4,['release_revision'=>2]));
+    $db->exec('DELETE FROM office_inzet_project_team WHERE project_id=10 AND person_id=102');
+    $check($repo->forDevice($tokens[102])===[],'removed assignment removes receipt visibility');
+    $reject(fn()=>$repo->submit($tokens[102],$request(5,['release_revision'=>2])),'removed team denied');
+    $db->exec('UPDATE office_onsite_device_tokens SET revoked_at=UTC_TIMESTAMP() WHERE person_id=101');
+    $reject(fn()=>$repo->forDevice($tokens[101]),'revoked device denied');
+    $reject(fn()=>$repo->submit($tokens[101],$payload),'revoked device cannot replay');
+    $check(!OnSiteProjectReportRuntime::enabled(),'new feature disabled without all test gates');
+    echo "ONSITE_PROJECT_REPORTS_MARIADB_PASS checks=".$checks."\n";
+}finally{$cleanup($folder);}
