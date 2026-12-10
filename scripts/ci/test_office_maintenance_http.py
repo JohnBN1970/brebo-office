@@ -189,6 +189,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                OFFICE_LOGIN_ENABLED="enabled", OFFICE_CL204_CSRF_SECRET=secrets.token_hex(32),
                OFFICE_DOCUMENT_STORAGE_ROOT=str(photo_root),
                OFFICE_INTAKE_PDO_DSN=f"sqlite:{database}", OFFICE_INTAKE_DB_USER="", OFFICE_INTAKE_DB_PASSWORD="",
+               OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED="disabled",
                OFFICE_MAIL_OUTBOUND_ENABLED="disabled", OFFICE_MAIL_TRANSPORT_ENABLED="disabled")
     router = temp / "router.php"
     # TLS terminates outside PHP in production; emulate only that transport fact.
@@ -279,6 +280,14 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(request(query=photo_query, method="POST")[0] == 405, "Photo endpoint accepts POST")
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0,
                    "Photo read created a dossier")
+
+            # Disabled AI must not transmit or mutate, even with a valid form.
+            ai_fields = {**fields, "action": "suggest_photo", "photo_id": "100", "photo_ai_confirm": "1"}
+            demand(request(query={"tab": "inspection"}, data=ai_fields)[0] == 404, "Disabled AI photo action accepted")
+            demand(request(2, query={"tab": "inspection"}, data=ai_fields)[0] == 403, "Read-only actor may submit AI photo action")
+            demand(request(query={"tab": "inspection"}, data={**ai_fields, "csrf_token": "wrong"})[0] == 403, "AI photo action bypasses CSRF")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0,
+                   "Denied AI photo action created a dossier")
 
             # Fill the actual maintenance workbench through its POST forms.
             save("save_settings", {"title": "Fictieve MJOP HTTP-proef", "start_year": 2027, "price_year": 2027,
