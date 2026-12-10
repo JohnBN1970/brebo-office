@@ -246,6 +246,7 @@ struct OnSiteReportView: View {
     @State private var material = OnSiteReportMaterial()
     @State private var photos: [Data] = []
     @State private var camera = false
+    @State private var voice = false
     @State private var discardConfirm = false
     @State private var error: String?
     @State private var receipts: [OnSiteReportReceipt] = []
@@ -280,8 +281,9 @@ struct OnSiteReportView: View {
                 }
                 Section("Bericht") {
                     TextField("Schrijf of dicteer een bericht", text: $text, axis: .vertical).lineLimit(4...9)
+                    Button { voice = true } label: { Label("Inspreken en vertalen", systemImage: "mic.circle") }.disabled(package == nil && project.isEmpty)
                     TextField("Taalcode (optioneel)", text: $language).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Text("Gebruik iedere taal. Laat de taalcode leeg als deze onbekend is. Automatische vertaling is nog niet vrijgegeven.").font(.caption).foregroundStyle(.secondary)
+                    Text("Gebruik iedere taal. Laat de taalcode leeg als deze onbekend is. Controleer AI-transcripties altijd.").font(.caption).foregroundStyle(.secondary)
                 }
                 if kind == .materialRequest {
                     Section("Materiaal aanvragen") {
@@ -329,6 +331,17 @@ struct OnSiteReportView: View {
             if project.isEmpty { project = package?.projectId ?? projects.first?.id ?? "" }
             delivery.refresh()
             await loadReceipts()
+        }
+        .sheet(isPresented: $voice) {
+            NavigationStack {
+                OnSiteVoiceCaptureView(projectName: package?.title ?? projects.first(where: { $0.id == project })?.name ?? "Project",
+                    projectId: package?.projectId ?? project, onUse: { source, detected in
+                        text = text.isEmpty ? source : text + "\n" + source
+                        language = detected ?? ""
+                        voice = false
+                    })
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Sluiten") { voice = false } } }
+            }
         }
         .sheet(isPresented: $camera) {
             OnSiteReportCamera { image in

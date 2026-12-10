@@ -2,6 +2,15 @@ import XCTest
 @testable import BreboCrewPOC
 
 final class OnSiteProjectReportsTests: XCTestCase {
+    func testCanonicalWaveUsesExactProviderFormat() throws {
+        let wave = try OnSitePCM.wave(Data(repeating: 0, count: 6400))
+        XCTAssertEqual(wave.count, 6444)
+        XCTAssertEqual(String(data: wave.prefix(4), encoding: .ascii), "RIFF")
+        XCTAssertEqual(String(data: wave[8..<16], encoding: .ascii), "WAVEfmt ")
+        XCTAssertEqual(String(data: wave[36..<40], encoding: .ascii), "data")
+        XCTAssertThrowsError(try OnSitePCM.wave(Data(repeating: 0, count: 6398)))
+        XCTAssertThrowsError(try OnSitePCM.wave(Data(repeating: 0, count: 960002)))
+    }
     func testReportPreservesOriginalAndExplicitNulls() throws {
         let id = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
         let payload = try OnSiteReportPayload.make(event: id, project: "10", package: nil,

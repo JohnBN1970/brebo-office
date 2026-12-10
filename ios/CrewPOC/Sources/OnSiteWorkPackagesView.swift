@@ -114,6 +114,8 @@ private struct OnSiteWorkPackageDetail: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var acknowledged = false
+    @State private var translation: OnSiteLanguageResult?
+    @State private var translateConsent = false
     @State private var busy = false
     @State private var error: String?
     @State private var preview: PackagePreview?
@@ -124,6 +126,12 @@ private struct OnSiteWorkPackageDetail: View {
         List {
             Section("Werkinstructie") {
                 Text(package.instructions)
+                Button("Vertaal naar mijn Office-taal") { translateConsent = true }.disabled(busy)
+                if let translation {
+                    Text("Vertaalvoorstel · \(translation.targetLanguage)").font(.caption)
+                    Text(translation.translatedText ?? "Vertaling onzeker of niet ondersteund.")
+                    Text("Controleer technische en veiligheidsinstructies met de uitvoerder.").font(.caption)
+                }
                 Text("Revisie \(package.releaseRevision)").font(.caption).foregroundStyle(.secondary)
                 Button(acknowledged || package.acknowledgedAt != nil ? "Leesbevestiging verzonden" : "Ik heb deze revisie gelezen") {
                     Task { await acknowledge() }
@@ -151,6 +159,10 @@ private struct OnSiteWorkPackageDetail: View {
             if let error { Text(error).foregroundStyle(.secondary) }
         }
         .navigationTitle(package.code)
+        .confirmationDialog("Werkinstructie vertalen?", isPresented: $translateConsent, titleVisibility: .visible) {
+            Button("Vertalen") { Task { await translate() } }
+            Button("Annuleren", role: .cancel) {}
+        } message: { Text("De actuele instructie wordt via de goedgekeurde Office-taalservice vertaald. Het origineel blijft leidend.") }
         .sheet(item: $preview) { item in
             NavigationStack {
                 Group {
@@ -167,10 +179,20 @@ private struct OnSiteWorkPackageDetail: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { active = false; preview = nil; dismiss() }
+            if phase == .background { active = false; preview = nil; translation = nil; dismiss() }
         }
         .onAppear { active = true }
         .onDisappear { active = false; preview = nil }
+    }
+
+    @MainActor private func translate() async {
+        guard active, !busy, let token = OnSiteSecureStore.deviceToken() else { return }
+        busy = true; error = nil; defer { busy = false }
+        do {
+            let result = try await client.translateInstruction(package, deviceToken: token)
+            guard active, OnSiteSecureStore.deviceToken() == token, !Task.isCancelled else { return }
+            translation = result
+        } catch { if active { self.error = "Taalservice niet beschikbaar. Gebruik de originele instructie." } }
     }
 
     @MainActor private func acknowledge() async {

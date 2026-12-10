@@ -229,6 +229,33 @@ struct OnSiteAPIClient {
         return result.receipts
     }
 
+    func transcribeReport(_ wave: Data, project: String, deviceToken: String) async throws -> OnSiteLanguageResult {
+        try await employeeLanguage(["action":"report_speech","project_id":project,"audio_base64":wave.base64EncodedString()], deviceToken: deviceToken)
+    }
+
+    func translateInstruction(_ package: OnSiteWorkPackage, deviceToken: String) async throws -> OnSiteLanguageResult {
+        try await employeeLanguage(["action":"instruction","project_id":package.projectId,
+            "wbs_node_id":package.wbsNodeId,"release_revision":package.releaseRevision], deviceToken: deviceToken)
+    }
+
+    private func employeeLanguage(_ fields: [String: Any], deviceToken: String) async throws -> OnSiteLanguageResult {
+        var request = try workPackageRequest(deviceToken: deviceToken)
+        request.url = endpointURL("/api/onsite/v1/language")
+        request.timeoutInterval = 100
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body = fields
+        body["contract"] = "onsite-employee-language-v1"
+        body["processing_consent"] = true
+        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes])
+        guard let size = request.httpBody?.count, size <= 1_300_000 else { throw OnSiteAPIError.invalidResponse }
+        let data = try await reportData(request)
+        let response = try JSONDecoder().decode(OnSiteLanguageResponse.self, from: data)
+        guard response.ok, response.contract == "onsite-employee-language-v1", response.result.humanReviewRequired,
+              ["translated","uncertain","unsupported"].contains(response.result.status) else { throw OnSiteAPIError.invalidResponse }
+        return response.result
+    }
+
     private func reportData(_ request: URLRequest) async throws -> Data {
         let (bytes, response) = try await session.bytes(for: request, delegate: OnSitePackageNoRedirect())
         guard let http = response as? HTTPURLResponse else { throw OnSiteAPIError.invalidResponse }
@@ -365,5 +392,24 @@ private final class OnSitePackageNoRedirect: NSObject, URLSessionTaskDelegate {
                     newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+}
+
+
+struct OnSiteLanguageResponse: Decodable {
+    let ok: Bool
+    let contract: String
+    let result: OnSiteLanguageResult
+}
+struct OnSiteLanguageResult: Decodable {
+    let sourceText: String?
+    let detectedLanguages: [String]
+    let targetLanguage: String
+    let translatedText: String?
+    let status: String
+    let humanReviewRequired: Bool
+    enum CodingKeys: String, CodingKey {
+        case sourceText = "source_text", detectedLanguages = "detected_languages", targetLanguage = "target_language"
+        case translatedText = "translated_text", status, humanReviewRequired = "human_review_required"
     }
 }
