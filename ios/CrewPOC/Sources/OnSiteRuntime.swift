@@ -86,6 +86,7 @@ final class OnSiteRuntime {
         identity.restoreCachedIdentity()
         await identity.refreshBootstrap()
         syncProjectZones(identity.assignedProjects)
+        await OnSiteReportDelivery.shared.flush()
     }
 
     private func syncProjectZones(_ projects: [OnSiteBootstrapProject]) {
