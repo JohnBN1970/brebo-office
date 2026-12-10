@@ -1090,6 +1090,29 @@ if ($tab==='offertes') {
     }
     echo '</div>';
 }
+if ($tab==='overzicht' && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_TEST_FR201_SCHEMA_VERIFIED')==='enabled') {
+    echo '<section class="contact-row" aria-label="Ontbrekende intakegegevens"><h2>Ontbrekende gegevens</h2>';
+    try {
+        $origin=$db->prepare('SELECT id FROM office_crm_leads WHERE converted_opportunity_id=? LIMIT 1');
+        $origin->execute([$id]);
+        $leadId=$origin->fetchColumn();
+        if ($leadId!==false) {
+            require_once dirname(__DIR__).'/src/Process/OfficeFr201Repository.php';
+            require_once dirname(__DIR__).'/src/Process/OfficeFr201Intake.php';
+            $intake=(new \\Brebo\\Office\\Process\\OfficeFr201Repository($db))->load((int)$leadId);
+            $fields=\\Brebo\\Office\\Process\\OfficeFr201Intake::fields();
+            foreach (['scope','materials','quantities','documents','planning','uncertainties'] as $key) {
+                if (!isset($fields[$key])) continue;
+                $value=$intake['data'][$key]??'';
+                echo '<p><strong>'.$h($fields[$key]['label']).'</strong>: '.(is_string($value)&&trim($value)!==''?nl2br($h($value),false):'<em>Nog aan te vullen</em>').'</p>';
+            }
+            echo '<p>Deze gegevens komen uit de oorspronkelijke Lead. Aanvullen in de Deal wordt afzonderlijk vrijgegeven; de Lead blijft ongewijzigd.</p>';
+        } else echo '<p>Geen gekoppelde Lead; deze Deal is rechtstreeks aangemaakt.</p>';
+    } catch (\\Throwable $e) {
+        echo '<p>Intakegegevens tijdelijk niet beschikbaar.</p>';
+    }
+    echo '</section>';
+}
 if ($tab==='communicatie') echo '<p>Dit onderdeel is nog niet aangesloten op de Dealwerkruimte.</p>';
 if ($tab==='gebouwen' && !$buildingReady) echo '<p>Gebouwbeheer is niet beschikbaar voor deze Deal.</p>';
 if (getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_CRM_DEAL_AUTOSAVE_ENABLED')==='enabled') echo '<span hidden data-office-autosave="enabled"></span>';
