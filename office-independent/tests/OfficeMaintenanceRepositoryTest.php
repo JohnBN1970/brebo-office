@@ -231,6 +231,8 @@ maintenanceReject(fn()=>$repo->issue(1,10,2,'basis'), DomainException::class, 'I
 maintenanceCheck($repo->reports(1,10) === [] && !$db->inTransaction(), 'Rejected issuance creates no report and leaves no transaction.');
 $reportId = $repo->issue(1,10,1,'basis');
 $snapshot = $repo->report(1,10,$reportId);
+maintenanceCheck(($snapshot['narrative']['version']??null)===1 && str_contains($snapshot['narrative']['financial'],'€ 1.000'), 'Issued narrative freezes calculated costs.');
+maintenanceCheck($repo->preview(1,10,'basis')['narrative']===$snapshot['narrative'], 'Preview and issued narrative agree for the same selection and revision.');
 maintenanceCheck((bool)preg_match('/^MJOP-[0-9]{8}-[a-f0-9]{16}$/D',$reportId), 'Issued report has an immutable identifier.');
 maintenanceCheck($snapshot['revision'] === 1 && $snapshot['scenario_id'] === 'basis' && $snapshot['status'] === 'vastgesteld', 'Snapshot identifies exact revision and scenario.');
 maintenanceCheck($snapshot['plan']['summary']['total_cents'] === 100000 && $snapshot['dossier'] === $d, 'Snapshot freezes both source inputs and calculated amounts.');
