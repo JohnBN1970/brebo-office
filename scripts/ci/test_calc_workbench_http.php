@@ -205,6 +205,9 @@ try {
     [$status]=$send('owner',$workbench,$form('owner')+['action'=>'assign_heading','heading_id'=>(string)$rootHeading,'line_id'=>'norm16']);
     calcCheck($status===422,'nonterminal_heading_assignment_rejected');
     calcCheck($db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn()===$financialBeforeHeadings,'headings_preserve_financial_total');
+    [$status,$groupedPage]=$send('owner',$workbench);
+    calcCheck($status===200 && str_contains($groupedPage,'data-calc-heading-toggle="'.$rootHeading.'"') && str_contains($groupedPage,'data-calc-heading-toggle="'.$paragraph.'"'),'inline_heading_and_paragraph_render');
+    calcCheck(str_contains($groupedPage,'data-calc-heading-path="'.$rootHeading.' '.$paragraph.'"') && str_contains($groupedPage,'Nog niet ingedeeld'),'grouped_line_path_and_unassigned_render');
     $beforeDelete=$form('owner');
     [$status]=$send('owner',$workbench,$beforeDelete+['action'=>'delete_line','line_id'=>'precise','confirmed'=>'1','reason'=>'FICTIEF vervallen']);calcCheck($status===303,'line_deleted');
     $audit=$db->query("SELECT before_json,after_json,content_hash FROM office_calc_crm_draft_changes WHERE event_kind='line_deleted' ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
