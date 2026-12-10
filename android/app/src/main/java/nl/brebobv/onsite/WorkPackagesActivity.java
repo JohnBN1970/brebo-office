@@ -46,7 +46,7 @@ public final class WorkPackagesActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         visible = true;
-        token = new Vault(this).token();
+        token = currentToken();
         if (token == null || !Api.isCurrentOfficeTest()) {
             clear("Werkpakketten alleen beschikbaar op gekoppeld Office-test.");
             return;
@@ -69,9 +69,10 @@ public final class WorkPackagesActivity extends Activity {
         root.addView(view,new LinearLayout.LayoutParams(-1,-2));
     }
     private void clear(String title) { root.removeAllViews();label("Mijn werkpakketten",25);label(title,16); }
+    private String currentToken() { try { return new Vault(this).token(); } catch(Exception e) { return null; } }
     private boolean current(int request,String expected) {
         return visible && request==generation && expected!=null && Objects.equals(expected,token) &&
-            Objects.equals(expected,new Vault(this).token()) && !isFinishing();
+            Objects.equals(expected,currentToken()) && !isFinishing();
     }
     private void load() {
         int request=++generation;String expected=token;
