@@ -8,6 +8,11 @@ $commercial=OfficeCalcWorkbenchSchemaPlan::source($root,'commercial');
 $structure=OfficeCalcWorkbenchSchemaPlan::source($root,'structure');
 $expect($commercial['id']==='calc-commercial-20261209-v1'&&$commercial['checksum']===hash_file('sha256',$root.'/deployment/vps/sql/office-calc-commercial-20261209.sql'),'Existing commercial registry identity and checksum remain compatible');
 $expect($structure['id']==='calc-structure-20261209-v1'&&$structure['checksum']===hash('sha256',file_get_contents($root.'/deployment/hostinger/sql/office-calc-version-headings.sql')."\n".file_get_contents($root.'/deployment/vps/sql/office-calc-structure-20261209.sql')),'Existing combined structure checksum remains unchanged');
+$methodSource=OfficeCalcWorkbenchSchemaPlan::source($root,'commercial_method');
+$expect($methodSource['id']==='calc-commercial-method-20261210-v1'
+    && $methodSource['checksum']===hash_file('sha256',$root.'/deployment/vps/sql/office-calc-commercial-method-20261210.sql')
+    && count($methodSource['statements'])===3,
+    'Versioned commercial method migration retains reviewed SQL and explicit registry identity');
 $flags=OfficeCalcWorkbenchSchemaPlan::flags("[brebo-office-test]\nenv[OFFICE_INTAKE_DB_PASSWORD] = private-fixture-secret\nenv[OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED] = \"enabled\"\n");
 $expect($flags['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED']==='enabled'&&$flags['OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED']==='unset'&&!str_contains(json_encode($flags),'private-fixture-secret'),'Only whitelisted schema flags enter the report');
 $reject(fn()=>OfficeCalcWorkbenchSchemaPlan::flags("env[OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED] = enabled\nenv[OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED] = disabled"),'Duplicate pool flags cannot hide a disabled value');
@@ -77,8 +82,26 @@ try{
     $db->prepare('UPDATE office_development_migrations SET checksum=? WHERE migration_id=?')->execute([$commercial['checksum'],$commercial['id']]);
     $db->beginTransaction();$reject(fn()=>officeTestMigrateCalcStructure($db,$root),'DDL cannot implicitly commit a caller transaction');$expect($db->inTransaction(),'Rejected invocation preserves caller transaction');$db->rollBack();
     $expect($financial()===$before,'All rejection cases leave canonical financial evidence unchanged');
+    $methodPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['commercial_method']);
+    $expect($methodPlan['commercial_method']['status']==='PENDING'
+        && (int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===2,
+        'Additive margin method is initially unregistered and its plan is read-only');
+    foreach ($methodSource['statements'] as $sql) $db->exec($sql);
+    OfficeCalcWorkbenchSchemaPlan::verify($db,'commercial_method');
+    $q=$db->prepare('INSERT INTO office_development_migrations(migration_id,checksum) VALUES(?,?)');
+    $q->execute([$methodSource['id'],$methodSource['checksum']]);
+    $methodPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['commercial_method']);
+    $expect($methodPlan['commercial_method']['status']==='READY'
+        && $methodPlan['commercial_method']['registered']
+        && $financial()===$before
+        && (string)$db->query('SELECT commercial_method FROM calculation_versions WHERE id=77')->fetchColumn()==='tail_costs',
+        'Registered new method migration preserves accepted financial rows and tail default');
+    $db->exec('ALTER TABLE office_calc_line_commercial_overrides DROP FOREIGN KEY fk_calc_line_commercial_actor');
+    $methodPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['commercial_method']);
+    $expect($methodPlan['commercial_method']['status']==='BLOCKED','Registered margin override foreign key drift is blocked');
+    $db->exec('ALTER TABLE office_calc_line_commercial_overrides ADD CONSTRAINT fk_calc_line_commercial_actor FOREIGN KEY(updated_by) REFERENCES office_operator_accounts(id)');
     echo "OFFICE_CALC_WORKBENCH_SCHEMA_MARIADB=PASS\n";
 }finally{
     if($db->inTransaction())$db->rollBack();
-    foreach(['office_calc_heading_line_links','office_calc_version_headings','office_calc_recipe_commercial_overrides','calculation_lines','calculation_versions','office_operator_accounts','office_development_migrations'] as $table)$db->exec('DROP TABLE IF EXISTS '.$table);
+    foreach(['office_calc_line_commercial_overrides','office_calc_heading_line_links','office_calc_version_headings','office_calc_recipe_commercial_overrides','calculation_lines','calculation_versions','office_operator_accounts','office_development_migrations'] as $table)$db->exec('DROP TABLE IF EXISTS '.$table);
 }
