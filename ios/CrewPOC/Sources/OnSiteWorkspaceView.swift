@@ -94,6 +94,13 @@ struct OnSiteWorkspaceView: View {
                     .accessibilityIdentifier("onsite.sync-attention")
                 }
             }
+            Section("Inspreken") {
+                ForEach(projects) { project in
+                    NavigationLink { OnSiteVoiceCaptureView(projectName: project.name) } label: {
+                        Label(project.name, systemImage: "mic.circle")
+                    }
+                }
+            }
             Section("Mijn projecten") {
                 projectRows
             }
