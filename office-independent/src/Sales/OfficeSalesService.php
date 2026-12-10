@@ -36,10 +36,13 @@ final class OfficeSalesService {
     $rows=$this->db->query("SELECT * FROM office_crm_relations WHERE status='active' ORDER BY display_name")->fetchAll(PDO::FETCH_ASSOC);$result=[];foreach($rows as $row){$c=OfficeSalesParties::snapshot($this->db,$row,0);$c['contacts']=OfficeSalesParties::contacts($this->db,(int)$row['id']);$result[]=$c;}return $result;
   }
 
-  public function list(): array {
-    $this->authorize();
-    $q=$this->db->prepare("SELECT i.*,c.price_mode,c.labor_cents,c.g_rate_units,c.g_cents,c.g_iban,c.source_contract_id,c.source_term_id,c.term_percent_units,c.source_snapshot,c.summary_json FROM office_finance_sales_invoice i LEFT JOIN office_finance_sales_context c ON c.invoice_id=i.id WHERE (i.office_project_id IS NULL AND i.operator_id=?) OR EXISTS (SELECT 1 FROM office_project_memberships m WHERE m.project_id=i.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage')) ORDER BY i.id DESC LIMIT 200");
-    $q->execute([$this->operatorId,$this->operatorId]); return array_map(OfficeSalesBilling::defaults(...),$q->fetchAll(PDO::FETCH_ASSOC));
+  public function list(?int $projectId=null): array {
+    $this->authorize();$this->project($projectId);
+    $sql="SELECT i.*,c.price_mode,c.labor_cents,c.g_rate_units,c.g_cents,c.g_iban,c.source_contract_id,c.source_term_id,c.term_percent_units,c.source_snapshot,c.summary_json FROM office_finance_sales_invoice i LEFT JOIN office_finance_sales_context c ON c.invoice_id=i.id WHERE ((i.office_project_id IS NULL AND i.operator_id=?) OR EXISTS (SELECT 1 FROM office_project_memberships m WHERE m.project_id=i.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage')))";
+    $params=[$this->operatorId,$this->operatorId];
+    if($projectId!==null){$sql.=' AND i.office_project_id=?';$params[]=$projectId;}
+    $q=$this->db->prepare($sql.' ORDER BY i.id DESC LIMIT 200');
+    $q->execute($params); return array_map(OfficeSalesBilling::defaults(...),$q->fetchAll(PDO::FETCH_ASSOC));
   }
 
   public function get(int $id, bool $write = false): array {

@@ -179,7 +179,7 @@ header('Content-Type: text/html; charset=utf-8');
 <?php else: ?><p role="status">Rapportagestudio is voor deze omgeving nog niet beschikbaar.</p><?php endif ?>
 </section>
 <section><h2>Projectdossier</h2><p>Werkvoorbereiding, werkbegroting, planning en uitvoering in hetzelfde dossier.</p>
-<a class="document-action" href="<?= $e(OfficeMount::route('projecten/detail', ['id' => $projectId])) ?>">Projectdossier openen</a></section>
+<a class="document-action" href="<?= $e(OfficeMount::route('projecten/detail', ['id' => $projectId, 'tab'=>'dossier'])) ?>">Projectdossier openen</a></section>
 <?php if ($managerReady): ?>
 <section><h2>Projectbegeleiding</h2><p>Vergaderingen, offertechecks, toezicht, oplevering en de bijbehorende bestanden.</p>
 <a class="document-action" href="/office-test/projecten/projectmanager?id=<?= (int)$projectId ?>">Projectmanager openen</a></section>

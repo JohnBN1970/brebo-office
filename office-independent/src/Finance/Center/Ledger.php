@@ -28,6 +28,25 @@ final class Ledger {
   public function purchaseChoices(): array{
     $this->authorize();$q=$this->db->prepare("SELECT i.id,i.supplier_name,i.invoice_number,i.invoice_date,i.total FROM office_finance_invoices i WHERE i.status='draft' AND EXISTS (SELECT 1 FROM office_finance_invoice_lines l WHERE l.invoice_id=i.id) AND NOT EXISTS (SELECT 1 FROM office_finance_invoice_lines l WHERE l.invoice_id=i.id AND (l.office_project_id IS NULL OR NOT EXISTS (SELECT 1 FROM office_project_memberships m WHERE m.project_id=l.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage')))) ORDER BY i.id DESC");$q->execute([$this->actor]);return $q->fetchAll(PDO::FETCH_ASSOC);
   }
+  /** Project projection of existing purchases. Never show an invoice with inaccessible allocation lines. */
+  public function projectPurchases(int $projectId): array {
+    $this->authorize();$this->project($projectId);
+    $q=$this->db->prepare("SELECT i.id,i.supplier_name,i.invoice_number,i.invoice_date,i.currency,SUM(l.net_amount) AS project_net
+      FROM office_finance_invoices i JOIN office_finance_invoice_lines l ON l.invoice_id=i.id
+      WHERE i.status='draft' AND l.office_project_id=?
+      AND NOT EXISTS (SELECT 1 FROM office_finance_invoice_lines x WHERE x.invoice_id=i.id AND
+        (x.office_project_id IS NULL OR NOT EXISTS (SELECT 1 FROM office_project_memberships m WHERE m.project_id=x.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage'))))
+      GROUP BY i.id,i.supplier_name,i.invoice_number,i.invoice_date,i.currency ORDER BY i.id DESC LIMIT 201");
+    $q->execute([$projectId,$this->actor]);$drafts=$q->fetchAll(PDO::FETCH_ASSOC);
+    $scope=$this->scope('x');
+    $q=$this->db->prepare("SELECT p.id,p.document_ref,p.booking_date,p.status,SUM(l.net_cents) AS project_net_cents
+      FROM office_finance_postings p JOIN office_finance_posting_lines l ON l.posting_id=p.id
+      WHERE p.source_kind='purchase' AND l.office_project_id=?
+      AND NOT EXISTS (SELECT 1 FROM office_finance_posting_lines x WHERE x.posting_id=p.id AND NOT $scope)
+      GROUP BY p.id,p.document_ref,p.booking_date,p.status ORDER BY p.booking_date DESC,p.id DESC LIMIT 201");
+    $q->execute([$projectId,$this->actor,$this->actor]);
+    return ['drafts'=>$drafts,'postings'=>$q->fetchAll(PDO::FETCH_ASSOC)];
+  }
   private function insert(array $p,array $lines): int{
     $net=0;$vat=0;foreach($lines as $l){$net+=$l['net_cents'];$vat+=$l['vat_cents'];}if($net<0||$vat<0||$net+$vat<=0)throw new \DomainException('Boeking moet positief zijn; gebruik tegenboeken voor een correctie.');
     $q=$this->db->prepare('INSERT INTO office_finance_postings(source_key,document_key,source_kind,source_id,document_ref,booking_date,due_date,operator_id,net_cents,vat_cents,gross_cents,g_cents,cash_due,source_hash,snapshot_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
