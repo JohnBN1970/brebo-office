@@ -2,8 +2,10 @@ import { analyzeRequestSchema } from "./contracts";
 import { z } from "zod";
 import { AgentEngine, type AgentContext } from "./agent-engine";
 import { KnowledgeEngine } from "./agent-knowledge";
-import { createAgentProvider, observeMaintenancePhoto } from "./openai";
+import { createAgentProvider, translateOnSiteText, observeMaintenancePhoto } from "./openai";
 import { maintenancePhotoRequestSchema } from "./agent-maintenance-photo";
+import { languageRequestSchema, previewLanguage } from "./onsite-language";
+import { speechRequestSchema, decodeSpeechWave, speechPreview, MAX_SPEECH_BODY_BYTES } from "./onsite-speech";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
 import { checkMoneybirdConnection, createAndSendSalesInvoice, getBusinessHealth, listPurchaseInvoices, listSalesInvoices, MoneybirdResponseError, SalesInvoiceDispatch } from "./moneybird";
 import { analyzeWithOpenAI, ProviderResponseError, ProviderTimeoutError } from "./openai";
@@ -34,6 +36,10 @@ export default {
         response = await accountingBusinessHealth(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/communications/analyze" && request.method === "POST") {
         response = await analyze(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/onsite/speech/preview" && request.method === "POST") {
+        response = await onsiteSpeechPreview(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/onsite/language/preview" && request.method === "POST") {
+        response = await onsiteLanguagePreview(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/agent/propose" && request.method === "POST") {
         response = await agentProposal(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/sales-invoices" && request.method === "POST") {
@@ -283,10 +289,84 @@ async function reserveAgentUsage(env: Env, requestId: string, bodyLength: number
   return null;
 }
 
-async function authenticatedJsonBody(request: Request, env: Env, path: string, requestId: string): Promise<string | Response> {
+
+async function onsiteLanguagePreview(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags = env as Env & { ONSITE_LANGUAGE_PREVIEW_ENABLED?: string };
+  // Deliberately disabled by default; only the authenticated Office server may
+  // request a synthetic preview. No device or public-client access.
+  if (flags.ONSITE_LANGUAGE_PREVIEW_ENABLED !== "enabled" ||
+      !env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length < 24 ||
+      !env.OPENAI_API_KEY?.trim()) {
+    return errorResponse(503, "onsite_language_disabled", "Language preview is not enabled.", requestId);
+  }
+  if (new URL(request.url).search !== "") return errorResponse(400, "invalid_request", "Unexpected query.", requestId);
+  const body = await authenticatedJsonBody(request, env, path, requestId);
+  if (body instanceof Response) return body;
+  let raw: unknown;
+  try { raw = JSON.parse(body); } catch { return errorResponse(400, "invalid_request", "Invalid JSON.", requestId); }
+  const parsed = languageRequestSchema.safeParse(raw);
+  if (!parsed.success) return errorResponse(422, "invalid_request", "Only the synthetic language preview contract is accepted.", requestId);
+  const usage = await reserveOnSitePreview(env, requestId, new TextEncoder().encode(body).byteLength);
+  if (usage) return usage;
+  try {
+    const result = previewLanguage(parsed.data, await translateOnSiteText(parsed.data, env));
+    return Response.json({ ...result, request_id: requestId }, { headers: { "Cache-Control": "no-store, private" } });
+  } catch (error) {
+    if (error instanceof ProviderTimeoutError) return errorResponse(504, "provider_timeout", "AI provider timed out.", requestId);
+    return errorResponse(502, "provider_error", "AI provider could not prepare the language preview.", requestId);
+  }
+}
+
+async function reserveOnSitePreview(env: Env, requestId: string, units: number): Promise<Response | null> {
+  const now = Math.floor(Date.now() / 1000), requestHash = await sha256Hex(requestId);
+  try {
+    if (!(await env.REPLAY_GUARD.getByName(requestHash.slice(0, 2)).useOnce(requestHash, now + numberSetting(env.REPLAY_TTL_SECONDS, 600), now))) {
+      return errorResponse(409, "replayed_request", "Request identifier was already used.", requestId);
+    }
+    const decision = await env.USAGE_GUARD.getByName("brebo-office").reserve(
+      now, numberSetting(env.RATE_WINDOW_SECONDS, 60), numberSetting(env.MAX_ANALYSES_PER_WINDOW, 30),
+      new Date(now * 1000).toISOString().slice(0, 7),
+      units + numberSetting(env.OPENAI_MAX_OUTPUT_TOKENS, 2000),
+      numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000)
+    );
+    if (decision === "rate_limited" || decision === "budget_exhausted") return errorResponse(429, decision, "AI usage limit reached.", requestId);
+    if (decision !== "accepted") return errorResponse(503, "usage_guard_unavailable", "AI usage could not be authorized.", requestId);
+  } catch {
+    return errorResponse(503, "usage_guard_unavailable", "AI usage could not be authorized.", requestId);
+  }
+  return null;
+}
+
+async function onsiteSpeechPreview(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags=env as Env & {ONSITE_LANGUAGE_PREVIEW_ENABLED?:string;ONSITE_SPEECH_PREVIEW_ENABLED?:string};
+  if(flags.ONSITE_LANGUAGE_PREVIEW_ENABLED!=="enabled" || flags.ONSITE_SPEECH_PREVIEW_ENABLED!=="enabled" ||
+     !env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length<24 || !env.OPENAI_API_KEY?.trim()) {
+    return errorResponse(503,"onsite_speech_disabled","Speech preview is not enabled.",requestId);
+  }
+  if(new URL(request.url).search!=="")return errorResponse(400,"invalid_request","Unexpected query.",requestId);
+  const body=await authenticatedJsonBody(request,env,path,requestId,MAX_SPEECH_BODY_BYTES);
+  if(body instanceof Response)return body;
+  let raw:unknown;try{raw=JSON.parse(body);}catch{return errorResponse(400,"invalid_request","Invalid JSON.",requestId);}
+  const parsed=speechRequestSchema.safeParse(raw);
+  if(!parsed.success)return errorResponse(422,"invalid_request","Only synthetic audio preview is accepted.",requestId);
+  let audio:Uint8Array<ArrayBuffer>;
+  try{audio=decodeSpeechWave(parsed.data.audio_base64);}catch{return errorResponse(422,"invalid_audio","Expected bounded PCM WAV test audio.",requestId);}
+  // Conservatively reserve by input bytes; no audio-specific live billing is enabled.
+  const usage=await reserveOnSitePreview(env,requestId,audio.byteLength);
+  if(usage)return usage;
+  try {
+    const result=await speechPreview(parsed.data,audio,env);
+    return Response.json({...result,request_id:requestId},{headers:{"Cache-Control":"no-store, private"}});
+  }catch(error){
+    if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+    return errorResponse(502,"provider_error","AI provider could not prepare the speech preview.",requestId);
+  }
+}
+
+async function authenticatedJsonBody(request: Request, env: Env, path: string, requestId: string, limitOverride?: number): Promise<string | Response> {
   const contentType = request.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (contentType !== "application/json") return errorResponse(415, "unsupported_media_type", "Content-Type must be application/json.", requestId);
-  const maxBytes = numberSetting(env.MAX_BODY_BYTES, 32_768);
+  const maxBytes = limitOverride ?? numberSetting(env.MAX_BODY_BYTES, 32_768);
   const contentLength = Number(request.headers.get("Content-Length"));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) return errorResponse(413, "payload_too_large", "Request body is too large.", requestId);
   const body = await readBoundedBody(request, maxBytes);

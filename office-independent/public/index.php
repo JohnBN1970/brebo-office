@@ -144,6 +144,7 @@ $routes = [
   '/office-test/projecten' => 'office-projects.php',
   '/office-test/projecten/projectmanager' => 'office-projectmanager.php',
   '/office-test/projecten/werkpakketten' => 'office-onsite-work-package-management.php',
+  '/office-test/projecten/onsite-meldingen' => 'office-onsite-project-reports.php',
   '/office-test/gebouwen' => 'office-buildings.php',
   '/office-test/onderhoud' => 'office-maintenance.php',
   '/office-test/kwaliteit' => 'office-governance.php',
@@ -243,6 +244,10 @@ if ($path === '/office-test/api/onsite/v1/activate') {
 }
 if ($path === '/office-test/api/onsite/v1/bootstrap') {
   require $private . '/public/onsite-bootstrap.php';
+  exit;
+}
+if ($path === '/office-test/api/onsite/v1/reports') {
+  require $private . '/public/onsite-project-reports.php';
   exit;
 }
 if ($path === '/office-test/api/onsite/v1/work-packages') {

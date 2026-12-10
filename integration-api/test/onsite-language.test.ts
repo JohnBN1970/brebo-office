@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { canonicalLanguage, languageRequestSchema, languageResultSchema, previewLanguage } from "../src/onsite-language";
+
+const request = (overrides = {}) => languageRequestSchema.parse({
+  contract: "onsite-language-v1", test_mode: true, contains_real_data: false,
+  source_language: null, target_language: "uk-UA",
+  text: "Controleer woning 24 en maat 1200 mm.", ...overrides
+});
+const result = (overrides = {}) => languageResultSchema.parse({
+  status: "translated", detected_language: "nl", translated_text: "Перевірте квартиру 24 та розмір 1200 мм.",
+  warning: null, ...overrides
+});
+
+describe("OnSite language preview", () => {
+  it("uses open language tags instead of a fixed employee language list", () => {
+    for (const tag of ["ar", "uk-UA", "zh-Hant", "sr-Latn", "sw", "fa", "hi", "nl"]) {
+      expect(canonicalLanguage(tag)).not.toBeNull();
+      expect(request({ target_language: tag }).target_language).toBe(tag);
+    }
+    expect(canonicalLanguage("EN-us")).toBe("en-US");
+    for (const tag of ["", "und", "not a language", "x-private", "en<script>"]) expect(canonicalLanguage(tag)).toBeNull();
+  });
+  it("rejects real data, blank text, unexpected fields and oversized requests", () => {
+    for (const invalid of [{ test_mode: false }, { contains_real_data: true }, { text: " " },
+      { text: "a".repeat(4001) }, { text: "bad\u0000" }, { actorId: "123" }]) {
+      expect(() => request(invalid)).toThrow();
+    }
+  });
+  it("preserves source and requires review without sending or storing", () => {
+    const preview = previewLanguage(request(), result());
+    expect(preview).toMatchObject({
+      source_text: "Controleer woning 24 en maat 1200 mm.",
+      detected_language: "nl", target_language: "uk-UA", status: "translated",
+      human_review_required: true, stored: false, sent: false
+    });
+  });
+  it("blocks changed measurements, unknown source, source conflict and uncertain translation", () => {
+    expect(previewLanguage(request(), result({ translated_text: "Перевірте квартиру 24, 1500 мм." })).translated_text).toBeNull();
+    expect(previewLanguage(request(), result({ detected_language: null })).status).toBe("uncertain");
+    expect(previewLanguage(request({ source_language: "pl" }), result()).status).toBe("uncertain");
+    expect(previewLanguage(request(), result({ status: "uncertain" })).translated_text).toBeNull();
+    expect(previewLanguage(request(), result({ status: "unsupported", translated_text: null })).status).toBe("unsupported");
+  });
+  it("rejects provider output outside the result contract", () => {
+    expect(() => result({ status: "approved" })).toThrow();
+    expect(() => result({ detected_language: "und" })).toThrow();
+    expect(() => result({ action: "send" })).toThrow();
+  });
+});

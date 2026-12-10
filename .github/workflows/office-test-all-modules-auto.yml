@@ -172,6 +172,15 @@ jobs:
           set -euo pipefail
           php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_ONSITE_PACKAGE_TEST_USER"), getenv("OFFICE_ONSITE_PACKAGE_TEST_PASSWORD")); $db->exec("CREATE DATABASE onsite_work_packages_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
           php office-independent/tests/OfficeOnSitePersonalWorkPackagesMariaDbTest.php
+      - name: Verify OnSite project reports and private photo receipts on isolated MariaDB
+        env:
+          OFFICE_ONSITE_REPORT_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=onsite_project_reports_ci;charset=utf8mb4
+          OFFICE_ONSITE_REPORT_TEST_USER: root
+          OFFICE_ONSITE_REPORT_TEST_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_ONSITE_REPORT_TEST_USER"), getenv("OFFICE_ONSITE_REPORT_TEST_PASSWORD")); $db->exec("CREATE DATABASE onsite_project_reports_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeOnSiteProjectReportsMariaDbTest.php
       - name: Verify canonical Calc building truth reader
         run: php office-independent/tests/OfficeCalcBuildingTruthReaderTest.php
       - name: Verify canonical native building columns
