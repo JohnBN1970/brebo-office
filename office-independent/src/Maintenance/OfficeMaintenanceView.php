@@ -166,9 +166,26 @@ final class OfficeMaintenanceView
             $p='<form class="mjop-form" method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'"><input type="hidden" name="view" value="inspection_photo"><div class="mjop-form-grid"><label class="mjop-field"><span>Gebouwfoto</span><select name="photo_id" required><option value="">Selecteer een foto</option>';
             foreach($photos as $photo)$p.='<option value="'.(int)$photo['id'].'">'.self::h($photo['title']??$photo['filename']??('Gebouwfoto '.$photo['id'])).'</option>';
             $p.='</select></label></div><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Foto bekijken</button></div></form>';
-            $h.='<details class="mjop-editor"><summary>Foto’s uit het gebouwendossier bekijken</summary>'.$p.'<p class="mjop-note">Bekijk ook foto’s die nog niet aan een gebrek gekoppeld zijn. De foto blijft binnen Office; AI-beeldanalyse is nog niet aangesloten.</p></details>';
+            $h.='<details class="mjop-editor"><summary>Foto’s uit het gebouwendossier bekijken</summary>'.$p.'<p class="mjop-note">Bekijk ook foto’s die nog niet aan een gebrek gekoppeld zijn. Bij foto-inzage blijft de foto binnen Office.</p></details>';
         }
         if(!$c['can_manage'])return $h;
+        if(($c['photo_ai_enabled']??false)===true && $photos!==[]){
+            $a=self::form($c,'suggest_photo').'<div class="mjop-form-grid"><label class="mjop-field"><span>Foto voor analyse</span><select name="photo_id" required><option value="">Selecteer een foto</option>';
+            foreach($photos as $photo)$a.='<option value="'.(int)$photo['id'].'">'.self::h($photo['title']??$photo['filename']??('Gebouwfoto '.$photo['id'])).'</option>';
+            $a.='</select></label></div><p class="mjop-note">Een verkleinde foto zonder bestandsmetadata wordt voor deze opdracht naar de centrale AI-provider verzonden. Gebruik alleen een geschikte foto zonder herkenbare personen of vertrouwelijke gegevens. Beoordeel de uitkomst zelf; niets wordt automatisch opgeslagen.</p><label class="mjop-check"><input type="checkbox" name="photo_ai_confirm" value="1" required><span>Ik bevestig dat deze foto voor AI-analyse mag worden verwerkt.</span></label><div class="mjop-form-actions"><button class="mjop-button" type="submit">Foto analyseren</button></div></form>';
+            $h.='<details class="mjop-editor"'.(!empty($c['photo_proposal'])?' open':'').'><summary>AI-vooropname</summary>'.$a.'</details>';
+        }
+        if(is_array($c['photo_proposal']??null)){
+            $proposal=$c['photo_proposal'];$source=$proposal['source'];$observation=$proposal['observation'];
+            $p='<p class="mjop-note">Concept – menselijke beoordeling verplicht. Bronfoto <a href="'.self::h(self::url($c,['view'=>'inspection_photo','photo_id'=>$source['photoId']])).'">#'.self::h($source['photoId']).'</a> · dossierrevisie '.self::h($source['revision']).' · bronhash '.self::h($source['originalSha256']).'.</p><p>'.self::h($observation['summary']).'</p>';
+            if($observation['observations']===[])$p.='<p class="mjop-note">Geen bruikbare waarnemingen voorgesteld; dit betekent niet dat het bouwdeel gebrekenvrij is.</p>';
+            foreach($observation['observations'] as $row){
+                $p.='<h3>'.self::h($row['building_part']).'</h3><p>'.self::h($row['visible_evidence']).'</p><p><strong>Mogelijk gebrek:</strong> '.self::h($row['possible_defect']??'Onbekend').'</p><p><strong>Vervolg:</strong> '.self::h($row['suggested_follow_up']??'Nog te beoordelen').'</p>';
+            }
+            if($observation['limitations']!==[]){$p.='<h3>Beperkingen</h3><ul>';foreach($observation['limitations'] as $text)$p.='<li>'.self::h($text).'</li>';$p.='</ul>';}
+            $p.='<p>Neem uitsluitend gecontroleerde bevindingen over in het bestaande bouwdeel- en gebrekformulier. Conditie, hoeveelheden, ramingen en planjaren blijven afzonderlijke inspecteursbeslissingen.</p>';
+            $h.=self::panel('AI-voorstel ter beoordeling',$p);
+        }
         $edit=(string)($c['edit']??'');
         $posted=$c['submitted']['action']??'';
         $mode=match($posted){'save_defect'=>'defect','save_measure'=>'measure',default=>''};
