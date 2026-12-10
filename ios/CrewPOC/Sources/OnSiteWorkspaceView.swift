@@ -99,6 +99,9 @@ struct OnSiteWorkspaceView: View {
                     NavigationLink { OnSiteWorkPackagesView() } label: {
                         Label("Mijn werkpakketten", systemImage: "clipboard")
                     }
+                    NavigationLink { OnSiteReportView(projects: projects) } label: {
+                        Label("Melding, foto of materiaal", systemImage: "camera.badge.ellipsis")
+                    }
                 }
             }
             Section("Inspreken") {
@@ -280,6 +283,16 @@ struct OnSiteProjectDetailView: View {
                 Text(project.name).font(.headline)
                 Text("Binnenkomst en vertrek worden herkend binnen onderstaande projectzones.")
                     .font(.callout).foregroundStyle(.secondary)
+            }
+            if OnSiteConfiguration.isOfficeTest {
+                Section("Doorgeven") {
+                    NavigationLink { OnSiteReportView(projects: [project]) } label: {
+                        Label("Melding, foto of materiaal", systemImage: "paperplane")
+                    }
+                    NavigationLink { OnSiteVoiceCaptureView(projectName: project.name) } label: {
+                        Label("Inspreken (lokale opname)", systemImage: "mic")
+                    }
+                }
             }
             if project.zones.isEmpty {
                 Section {
