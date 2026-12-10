@@ -2,6 +2,17 @@ import XCTest
 @testable import BreboCrewPOC
 
 final class OnSiteProjectReportsTests: XCTestCase {
+    func testReadAloudNeverFallsBackToAnotherLanguageOrScript() {
+        XCTAssertTrue(OnSiteReadAloudPolicy.languageMatches(requested: "uk", offered: "uk-UA"))
+        XCTAssertTrue(OnSiteReadAloudPolicy.languageMatches(requested: "ar-SA", offered: "AR-sa"))
+        XCTAssertFalse(OnSiteReadAloudPolicy.languageMatches(requested: "pl", offered: "nl-NL"))
+        XCTAssertFalse(OnSiteReadAloudPolicy.languageMatches(requested: "zh-Hant", offered: "zh-Hans"))
+        XCTAssertFalse(OnSiteReadAloudPolicy.languageMatches(requested: "pt-PT", offered: "pt-BR"))
+        XCTAssertFalse(OnSiteReadAloudPolicy.languageMatches(requested: "und", offered: "und"))
+        XCTAssertFalse(OnSiteReadAloudPolicy.usable("   "))
+        XCTAssertFalse(OnSiteReadAloudPolicy.usable(String(repeating: "a", count: 16001)))
+        XCTAssertTrue(OnSiteReadAloudPolicy.usable("Maat 1200 mm"))
+    }
     func testCanonicalWaveUsesExactProviderFormat() throws {
         let wave = try OnSitePCM.wave(Data(repeating: 0, count: 6400))
         XCTAssertEqual(wave.count, 6444)

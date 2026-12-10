@@ -45,6 +45,19 @@ public class ContractTest {
     @Test(expected=java.net.MalformedURLException.class) public void refusesCleartext() throws Exception { Api.endpoint("http://example.test","activate"); }
     @Test(expected=java.net.MalformedURLException.class) public void refusesEmbeddedCredentials() throws Exception { Api.endpoint("https://secret@example.test","activate"); }
 
+    @Test public void readAloudPreservesTextAndRejectsWrongVoice() {
+        assertTrue(ReadAloud.languageMatches("uk","uk-UA"));
+        assertTrue(ReadAloud.languageMatches("ar-SA","AR-sa"));
+        assertFalse(ReadAloud.languageMatches("pl","nl-NL"));
+        assertFalse(ReadAloud.languageMatches("zh-Hant","zh-Hans"));
+        assertFalse(ReadAloud.languageMatches("pt-PT","pt-BR"));
+        assertFalse(ReadAloud.languageMatches("und","und"));
+        assertFalse(ReadAloud.usable("   "));
+        String text="Maat 1200 mm. "+"🧰".repeat(2000)+" einde.";
+        java.util.List<String> chunks=ReadAloud.chunks(text,3500);
+        assertEquals(text,String.join("",chunks));
+        for(String chunk:chunks){assertTrue(chunk.length()<=3500);assertFalse(Character.isHighSurrogate(chunk.charAt(chunk.length()-1)));}
+    }
     @org.junit.Test public void speechWaveContract() throws Exception {
         byte[] wave=VoiceCaptureDialog.canonicalWave(new byte[6400]);
         org.junit.Assert.assertEquals(6444,wave.length);

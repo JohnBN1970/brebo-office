@@ -235,8 +235,10 @@ struct OnSiteAPIClient {
     }
 
     func translateInstruction(_ package: OnSiteWorkPackage, deviceToken: String) async throws -> OnSiteLanguageResult {
-        try await employeeLanguage(["action":"instruction","project_id":package.projectId,
+        let result = try await employeeLanguage(["action":"instruction","project_id":package.projectId,
             "wbs_node_id":package.wbsNodeId,"release_revision":package.releaseRevision], deviceToken: deviceToken)
+        guard result.sourceText == package.instructions else { throw OnSiteAPIError.invalidResponse }
+        return result
     }
 
     private func employeeLanguage(_ fields: [String: Any], deviceToken: String) async throws -> OnSiteLanguageResult {

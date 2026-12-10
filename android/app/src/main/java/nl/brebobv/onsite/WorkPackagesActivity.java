@@ -31,6 +31,7 @@ public final class WorkPackagesActivity extends Activity {
     private ParcelFileDescriptor pdfFd;
     private File pdfFile;
     private Bitmap rendered;
+    private ReadAloud reader;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -42,6 +43,7 @@ public final class WorkPackagesActivity extends Activity {
         root.setPadding(inset,inset,inset,inset);
         scroll.addView(root);
         setContentView(scroll);
+        reader=new ReadAloud(this);
     }
     @Override public void onResume() {
         super.onResume();
@@ -53,12 +55,13 @@ public final class WorkPackagesActivity extends Activity {
         }
         load();
     }
+    @Override public void onPause() { if(reader!=null)reader.stop(); super.onPause(); }
     @Override public void onStop() {
         visible=false; generation++; closePreview(); root.removeAllViews(); token=null;
         super.onStop();
         if (!isChangingConfigurations()) finish();
     }
-    @Override public void onDestroy() { closePreview(); io.shutdownNow(); super.onDestroy(); }
+    @Override public void onDestroy() { if(reader!=null)reader.stop(); closePreview(); io.shutdownNow(); super.onDestroy(); }
     private int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
     private void label(String value,int size) {
         TextView view=new TextView(this); view.setText(value); view.setTextSize(size);
@@ -68,7 +71,7 @@ public final class WorkPackagesActivity extends Activity {
         Button view=new Button(this);view.setText(text);view.setAllCaps(false);view.setOnClickListener(v->action.run());
         root.addView(view,new LinearLayout.LayoutParams(-1,-2));
     }
-    private void clear(String title) { root.removeAllViews();label("Mijn werkpakketten",25);label(title,16); }
+    private void clear(String title) { if(reader!=null)reader.stop(); root.removeAllViews();label("Mijn werkpakketten",25);label(title,16); }
     private String currentToken() { try { return new Vault(this).token(); } catch(Exception e) { return null; } }
     private boolean current(int request,String expected) {
         return visible && request==generation && expected!=null && Objects.equals(expected,token) &&
@@ -104,6 +107,7 @@ public final class WorkPackagesActivity extends Activity {
         label(p.optString("code")+" · "+p.optString("title"),24);
         label("Project "+p.optString("project_id")+" · revisie "+p.optInt("release_revision"),14);
         label("Werkinstructie",20);label(p.optString("instructions"),17);
+        readAloud("Origineel voorlezen",p.optString("instructions"),"nl");
         button("Vertaal naar mijn Office-taal",()->new AlertDialog.Builder(this).setTitle("Werkinstructie vertalen?")
             .setMessage("De actuele instructie wordt via de goedgekeurde Office-taalservice vertaald. Het origineel blijft leidend.")
             .setNegativeButton("Annuleren",null).setPositiveButton("Vertalen",(d,w)->translate(p)).show());
@@ -119,6 +123,13 @@ public final class WorkPackagesActivity extends Activity {
             JSONObject doc=docs.optJSONObject(i);
             if(doc!=null)button(category(doc.optString("category"))+" · "+doc.optString("title"),()->openDocument(p,doc));
         }
+    }
+    private void readAloud(String title,String text,String language) {
+        int request=generation;String expected=token;
+        button(title,()->reader.speak(text,language,()->current(request,expected),message->{
+            if(!message.isEmpty()&&current(request,expected))Toast.makeText(this,message,Toast.LENGTH_LONG).show();
+        }));
+        button("Stop voorlezen",()->reader.stop());
     }
     private String category(String kind) {
         switch(kind){
@@ -147,6 +158,8 @@ public final class WorkPackagesActivity extends Activity {
                     label("Vertaalvoorstel · "+result.optString("target_language"),20);
                     label(result.isNull("translated_text")?"Vertaling onzeker of niet ondersteund.":result.optString("translated_text"),17);
                     label("Controleer technische en veiligheidsinstructies met de uitvoerder.",14);
+                    if("translated".equals(result.optString("status"))&&!result.isNull("translated_text"))
+                        readAloud("Vertaling voorlezen",result.optString("translated_text"),result.optString("target_language"));
                 });
             }catch(Exception e){
                 runOnUiThread(()->{if(current(request,expected)){showPackage(p);label("Taalservice niet beschikbaar. Gebruik de originele instructie.",16);}});

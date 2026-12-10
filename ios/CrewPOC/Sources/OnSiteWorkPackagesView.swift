@@ -113,6 +113,8 @@ private struct OnSiteWorkPackageDetail: View {
     let package: OnSiteWorkPackage
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var reader = OnSiteReadAloud()
+    @State private var readToken: String?
     @State private var acknowledged = false
     @State private var translation: OnSiteLanguageResult?
     @State private var translateConsent = false
@@ -126,10 +128,14 @@ private struct OnSiteWorkPackageDetail: View {
         List {
             Section("Werkinstructie") {
                 Text(package.instructions)
+                OnSiteReadAloudButtons(reader: reader, text: package.instructions, language: "nl", deviceToken: readToken, title: "Origineel voorlezen", enabled: !busy && active)
                 Button("Vertaal naar mijn Office-taal") { translateConsent = true }.disabled(busy)
                 if let translation {
                     Text("Vertaalvoorstel · \(translation.targetLanguage)").font(.caption)
                     Text(translation.translatedText ?? "Vertaling onzeker of niet ondersteund.")
+                    if translation.status == "translated", let translated = translation.translatedText {
+                        OnSiteReadAloudButtons(reader: reader, text: translated, language: translation.targetLanguage, deviceToken: readToken, title: "Vertaling voorlezen", enabled: !busy && active)
+                    }
                     Text("Controleer technische en veiligheidsinstructies met de uitvoerder.").font(.caption)
                 }
                 Text("Revisie \(package.releaseRevision)").font(.caption).foregroundStyle(.secondary)
@@ -179,14 +185,16 @@ private struct OnSiteWorkPackageDetail: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { active = false; preview = nil; translation = nil; dismiss() }
+            if phase != .active { reader.stop() }
+            if phase == .background { active = false; readToken = nil; preview = nil; translation = nil; dismiss() }
         }
-        .onAppear { active = true }
-        .onDisappear { active = false; preview = nil }
+        .onAppear { active = true; readToken = OnSiteSecureStore.deviceToken() }
+        .onDisappear { reader.stop(); active = false; readToken = nil; preview = nil; translation = nil }
     }
 
     @MainActor private func translate() async {
         guard active, !busy, let token = OnSiteSecureStore.deviceToken() else { return }
+        reader.stop()
         busy = true; error = nil; defer { busy = false }
         do {
             let result = try await client.translateInstruction(package, deviceToken: token)
@@ -211,6 +219,7 @@ private struct OnSiteWorkPackageDetail: View {
 
     @MainActor private func open(_ document: OnSitePackageDocument) async {
         guard active, !busy, let token = OnSiteSecureStore.deviceToken() else { return }
+        reader.stop()
         busy = true; error = nil
         defer { busy = false }
         do {
