@@ -201,6 +201,31 @@ try {
     } catch (PDOException $e) {
         if (!in_array((string)$e->getCode(), ['42S02','42S22','HY000'], true)) throw $e;
     }
+    // Expert-only reference catalog, installed privately after a reviewed import.
+    // No HTTP upload and no automatic creation of building elements or costs.
+    if ($method === 'GET' && in_array($tab, ['inspection','measures','defects'], true)) {
+        $context['library'] = null;
+        try {
+            require_once $src . 'Maintenance/OfficeMaintenanceLibrary.php';
+            $library = \Brebo\Office\Maintenance\OfficeMaintenanceLibrary::open();
+            if ($library !== null) {
+                $kind = $tab === 'inspection' ? 'building_parts' : 'activities';
+                $q = is_string($_GET['library_q'] ?? null) ? trim($_GET['library_q']) : '';
+                if (mb_strlen($q) > 100) $respondError(422, 'Zoekterm is te lang.');
+                $sourceId = filter_var($_GET['library_id'] ?? null, FILTER_VALIDATE_INT,
+                    ['options'=>['min_range'=>1]]);
+                $context['library'] = [
+                    'info'=>$library->info(), 'query'=>$q,
+                    'matches'=>$tab !== 'defects' ? $library->search($kind, $q) : [],
+                    'selected'=>$tab !== 'defects' && $canManage && is_int($sourceId)
+                        ? $library->item($kind, $sourceId) : null,
+                ];
+            }
+        } catch (\Throwable $e) {
+            error_log('Maintenance private reference library unavailable: '.get_class($e));
+            $context['library_error'] = 'De onderhoudsbibliotheek is tijdelijk niet beschikbaar; bestaande dossiers blijven gewoon bewerkbaar.';
+        }
+    }
     if ($jsonRequested || ($_GET['view'] ?? '') === 'data') {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode($context, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
