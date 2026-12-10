@@ -313,16 +313,30 @@ final class OfficeCalcCommercialRepository
             && bccomp($model['persisted_sales_price'], $model['sales_price'], 2) !== 0) {
             throw new DomainException('De opgeslagen verkoopprijs wijkt af van de actuele calculatie. Bereken de calculatie opnieuw.');
         }
-        return ['calculation_version_id'=>$version,'calculation_version'=>$model['version_no'],
+        $recipes=$model['recipes'];$nonRecipe=$model['non_recipe_lines'];
+        if ($model['method']==='tail_costs') {
+            // Keep the historical tail-cost snapshot byte-identical where
+            // there are no new active line overrides. Previously issued
+            // quotations must not be invalidated by merely adding schema.
+            foreach ([$recipes,$nonRecipe] as &$groups) {
+                foreach ($groups as &$part) {
+                    unset($part['override_percentages']['margin'],$part['inherited']['margin']);
+                }
+                unset($part);
+            }
+            unset($groups);
+        }
+        $snapshot=['calculation_version_id'=>$version,'calculation_version'=>$model['version_no'],
             'method'=>$model['method']==='single_margin'?'single_margin':'recipe_tail_costs',
             'basis'=>$model['method']==='single_margin'
                 ? 'Enkele commerciële opslag op directe kostprijs per onderdeel; geen AK/risico/winst erbovenop; afronding op centen'
                 : 'AK op directe kosten; risico op direct + AK; winst op direct + AK + risico; afronding per stap op centen',
-            'single_margin_pct'=>$model['single_margin'],
-            'defaults'=>$model['defaults'],'recipes'=>$model['recipes'],'non_recipe_lines'=>$model['non_recipe_lines'],
+            'defaults'=>$model['defaults'],'recipes'=>$recipes,'non_recipe_lines'=>$nonRecipe,
             'totals'=>$model['totals'],'sales_price_ex_vat'=>$model['sales_price'],
             'amount_ex_vat_cents'=>$model['totals']['sale_cents'],'direct_cost_ex_vat'=>$model['direct_decimal'],
             'source_hash'=>$model['source_hash']];
+        if ($model['method']==='single_margin') $snapshot['single_margin_pct']=$model['single_margin'];
+        return $snapshot;
     }
 
     private function model(int $versionId): array
@@ -433,12 +447,19 @@ final class OfficeCalcCommercialRepository
             if ($group['recipe_instance_id'] === null) $other[$group['id']] = $row;
             else $recipes[$group['recipe_instance_id']] = $row;
         }
+        $legacyOverrides=$storedOverrides;
+        if (self::marginAvailable() && $method==='tail_costs') {
+            foreach ($legacyOverrides as &$rates) unset($rates['margin_pct']);
+            unset($rates);
+        }
         $hashSource=['version'=>$versionId,'defaults'=>$defaults,'adjustment'=>$adjustment,
-            'lines'=>$sourceRows,'overrides'=>$storedOverrides];
+            'lines'=>$sourceRows,'overrides'=>$legacyOverrides];
         if (self::marginAvailable()) {
-            $hashSource['commercial_method']=$method;
-            $hashSource['single_margin_pct']=$singleMargin;
-            $hashSource['line_overrides']=$storedLines;
+            if ($method==='single_margin') {
+                $hashSource['commercial_method']=$method;
+                $hashSource['single_margin_pct']=$singleMargin;
+            }
+            if ($storedLines!==[]) $hashSource['line_overrides']=$storedLines;
         }
         return ['version_id'=>$versionId,'version_no'=>(int)$version['version_no'],'defaults'=>$defaults,
             'method'=>$method,'single_margin'=>$singleMargin,
