@@ -95,6 +95,20 @@ try{
   $must($status===200&&str_contains($documents,'<h1>Rapportages</h1>'),'Reports landing must offer a usable project picker');
   $must(str_contains($documents,'Toegestaan &lt;project&gt;')&&!str_contains($documents,'Verborgen projectnaam'),'Documents picker leaked a project');
   $must(str_contains($documents,'/office-test/rapportagestudio?context=project&amp;id=101')&&!str_contains($documents,'href="/office-test/rapportagestudio"'),'Report links lost their required context');
+  [$status,$manager]=$request('/office-test/documenten?view=projectmanager',$token);
+  $must($status===200&&str_contains($manager,'<h1>Projectmanager</h1>'),'Projectmanager landing missing');
+  $must(str_contains($manager,'Toegestaan &lt;project&gt;')&&!str_contains($manager,'Verborgen projectnaam'),'Projectmanager picker leaked a project');
+  $must(str_contains($manager,'href="/office-test/projecten/projectmanager?id=101"')&&!str_contains($manager,'id=102'),'Projectmanager lost authorized context');
+  $must(str_contains($manager,'name="view" value="projectmanager"'),'Projectmanager search lost workbench context');
+  $must(str_contains($manager,'aria-current="page" href="/office-test/documenten?view=projectmanager"'),'Projectmanager menu selection lost');
+  [$status,$manager]=$request('/office-test/documenten?view=projectmanager&q=Verborgen',$token);
+  $must($status===200&&str_contains($manager,'Geen toegankelijke projecten gevonden')&&!str_contains($manager,'Verborgen projectnaam'),'Projectmanager search leaked project');
+  [$status,$manager,$headers]=$request('/office-test/documenten?view=projectmanager&project_id=101',$token);
+  $must($status===302&&str_contains(implode(' ',$headers),'Location: /office-test/projecten/projectmanager?id=101'),'Projectmanager selection lost redirect');
+  [$status,$manager]=$request('/office-test/documenten?view=projectmanager&project_id=102',$token);
+  $must($status===404&&!str_contains($manager,'Verborgen'),'Projectmanager picker bypassed ACL');
+  [$status,$manager]=$request('/office-test/documenten?view=projectmanager',null);
+  $must($status===302,'Anonymous Projectmanager picker accessible');
   [$status,$documents]=$request('/office-test/documenten?project_id=101',$token);
   $must($status===200&&str_contains($documents,'Gedeeld &lt;gebouw&gt;')&&str_contains($documents,'href="/office-test/gebouwen?id=11"'),'Project documents lost building context');
   $must(str_contains($documents,'/office-test/projecten/projectmanager?id=101'),'Projectmanager connection missing');
@@ -161,7 +175,7 @@ try{
   $db->exec('ALTER TABLE unavailable_projects RENAME TO office_projects');
 
   $db->exec('DELETE FROM office_project_memberships WHERE operator_id=17');
-  foreach(['/office-test/documenten?project_id=101','/office-test/documenten/nieuw?project_id=101']as$path){
+  foreach(['/office-test/documenten?project_id=101','/office-test/documenten/nieuw?project_id=101','/office-test/documenten?view=projectmanager&project_id=101']as$path){
     [$status]=$request($path,$token);$must($status===404,'Revoked membership still grants document access');
   }
   [$status]=$request('/office-test/gebouwen?id=11',$token);
