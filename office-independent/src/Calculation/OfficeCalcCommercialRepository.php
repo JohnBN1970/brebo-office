@@ -202,7 +202,7 @@ final class OfficeCalcCommercialRepository
     public function saveRecipeOverrides(int $draft, int $actor, string $instance, array $input, callable $rights, string $expected, string $reason = ''): array
     {
         if (!preg_match('/^[A-Za-z0-9_-]{1,32}$/D', $instance) || $input === []
-            || array_diff(array_keys($input), ['ak','risk','profit']) !== []) throw new DomainException('Ongeldige receptinstelling.');
+            || array_diff(array_keys($input), self::marginAvailable() ? ['ak','risk','profit','margin'] : ['ak','risk','profit']) !== []) throw new DomainException('Ongeldige receptinstelling.');
         $values = [];
         foreach ($input as $key => $value) $values[$key] = $value === null || (is_string($value) && trim($value) === '') ? null : self::percentage($value);
         $reason = self::reason($reason);
@@ -223,8 +223,13 @@ final class OfficeCalcCommercialRepository
             $q = $this->db->prepare('DELETE FROM office_calc_recipe_commercial_overrides WHERE version_id=? AND recipe_instance_id=?');
             $q->execute([$version,$instance]);
             if (array_filter($overrides, static fn($value):bool => $value !== null) !== []) {
-                $q = $this->db->prepare('INSERT INTO office_calc_recipe_commercial_overrides(version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct,updated_by,updated_at) VALUES(?,?,?,?,?,?,?)');
-                $q->execute([$version,$instance,$overrides['ak'],$overrides['risk'],$overrides['profit'],$actor,gmdate('Y-m-d H:i:s')]);
+                if (self::marginAvailable()) {
+                    $q=$this->db->prepare('INSERT INTO office_calc_recipe_commercial_overrides(version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct,margin_pct,updated_by,updated_at) VALUES(?,?,?,?,?,?,?,?)');
+                    $q->execute([$version,$instance,$overrides['ak'],$overrides['risk'],$overrides['profit'],$overrides['margin'],$actor,gmdate('Y-m-d H:i:s')]);
+                } else {
+                    $q=$this->db->prepare('INSERT INTO office_calc_recipe_commercial_overrides(version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct,updated_by,updated_at) VALUES(?,?,?,?,?,?,?)');
+                    $q->execute([$version,$instance,$overrides['ak'],$overrides['risk'],$overrides['profit'],$actor,gmdate('Y-m-d H:i:s')]);
+                }
             }
             $this->refreshVersion($version);
             $this->record($audit, $draft, $actor, $version, $changes, $reason, $before);
