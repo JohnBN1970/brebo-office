@@ -191,10 +191,35 @@ final class OfficeMaintenanceView
         return '<details class="mjop-editor" id="mjop-knowledge"'.(($k['project']??null)!==null||!empty($k['error'])?' open':'').'><summary>Kennisbibliotheek</summary>'.$h.'</details>';
     }
 
+    private static function adviceWorkspace(array $c):string
+    {
+        if (!$c['can_manage'] || !preg_match('/^new-measure(?:-for-defect)?:/D',(string)($c['edit']??''))) return '';
+        $a=$c['maintenance_advice']??null;
+        if (!is_array($a)) return self::panel('Onderhoudsadvies','<p class="mjop-note">Kies in de kennisbibliotheek een actuele goedgekeurde onderhoudsregel voor dit bouwdeel of gebrek.</p>');
+        if (!($a['available']??false)) return self::panel('Onderhoudsadvies','<p class="mjop-note">'.self::h($a['message']??'Geen passend advies.').'</p>');
+        $k=$c['knowledge_workspace'];$s=$a['source'];
+        $hidden=['building_id'=>$c['building']['id'],'tab'=>'inspection','scenario_id'=>$c['scenario_id']??'basis','edit'=>$c['edit'],'knowledge_project'=>$k['project'],'knowledge_domain'=>$k['domain'],'knowledge_source'=>$s['id'].':'.$s['revision'].':'.$s['sha256'],'advice_preview'=>'1'];
+        $f='<form class="mjop-form" method="get" action="/office-test/onderhoud">'.self::hiddenScope($c);
+        foreach($hidden as $key=>$val)$f.='<input type="hidden" name="'.self::h($key).'" value="'.self::h($val).'">';
+        $f.='<p><strong>'.self::h($a['description']).'</strong> · '.self::h($a['element_name']).' · Materiaal: '.self::h($a['material']).'</p><p class="mjop-note">Bron: '.self::h($s['reference']).' · revisie '.(int)$s['revision'].' · cyclus '.(int)$a['cycle_years'].' jaar (0 = eenmalig).</p><div class="mjop-form-grid"><label class="mjop-field"><span>Referentiejaar betreft</span><select name="advice_basis"><option value="">Onbekend</option>';
+        $options=[$a['cycle_basis']=>$a['cycle_basis']==='maintenance'?'Laatste onderhoud':'Plaatsing of vervanging'];
+        if($a['building_year_fallback'])$options['building']='Bouwjaar (expliciete terugval)';
+        foreach($options as $key=>$label)$f.='<option value="'.self::h($key).'"'.($a['reference_basis']===$key?' selected':'').'>'.self::h($label).'</option>';
+        $f.='</select></label><label class="mjop-field"><span>Bekend referentiejaar</span><input type="number" name="advice_year" min="1900" max="'.(int)date('Y').'" value="'.self::h($a['reference_year']).'"></label></div><label class="mjop-check"><input type="checkbox" name="advice_material_confirm" value="1" required'.($a['calculated']?' checked':'').'><span>Materiaal en toepasselijkheid gecontroleerd</span></label><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Bereken conceptadvies</button></div></form>';
+        if ($a['calculated']) {
+            $f.='<h3>Concept – nog niet opgeslagen</h3>'.OfficeMaintenanceReport::table(['Advies','Uitkomst'],[
+                ['Voorgesteld uitvoeringsjaar',$a['recommended_year']??'Onbekend'],['Cyclusdatum',$a['cycle_due']??'Onbekend'],
+                ['Technisch uiterlijk jaar',$a['technical_latest']??'Niet vastgelegd'],['Bevestigde conditie',$a['condition']??'Onbekend'],
+                ['Eenheidsraming excl. btw',$a['unit_cost_cents']!==null?number_format($a['unit_cost_cents']/100,0,',','.').' euro / '.$a['unit']:'Nog te bepalen'],['Prijspeil bron',$a['price_year']??'Onbekend']]);
+            $f.='<ul>';foreach($a['warnings'] as $warning)$f.='<li>'.self::h($warning).'</li>';$f.='</ul><p class="mjop-note">Neem uitsluitend gecontroleerde waarden over in het bestaande maatregelformulier. Bron-ID '.self::h($s['id']).' · SHA-256 '.self::h($s['sha256']).'.</p>';
+        }
+        return self::panel('Onderhoudsadvies',$f);
+    }
+
     private static function inspection(array $c):string
     {
         $rows=[];foreach($c['dossier']['elements'] as $e)$rows[]=[$e['code'].' · '.$e['name'],($e['zone']??'').' / '.$e['discipline'],$e['quantity'].' '.$e['unit'],OfficeMaintenanceReport::coverageLabel($e['inspection_coverage']),($e['condition_verified']??false)?(string)$e['condition_score']:'Niet bevestigd',$e['inspection_date']??'',$e['id']];
-        $h=self::inspectionMatrix($c).self::knowledgeWorkspace($c);
+        $h=self::inspectionMatrix($c).self::knowledgeWorkspace($c).self::adviceWorkspace($c);
         $photos=$c['photos']??[];
         if($photos!==[]){
             $p='<form class="mjop-form" method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'"><input type="hidden" name="view" value="inspection_photo"><div class="mjop-form-grid"><label class="mjop-field"><span>Gebouwfoto</span><select name="photo_id" required><option value="">Selecteer een foto</option>';

@@ -252,6 +252,15 @@ try {
         require_once $src . 'Maintenance/OfficeMaintenanceKnowledge.php';
         try {
             $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$_GET);
+            $selected=$context['knowledge_workspace']['selected']??null;
+            if ($canManage && $csrf!=='' && is_array($selected) && preg_match('/^new-measure(?:-for-defect)?:/D',$context['edit'])) {
+                require_once $src . 'Maintenance/OfficeMaintenanceAdvice.php';
+                try {
+                    $context['maintenance_advice']=\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::preview($state['dossier'],$selected,$context['edit'],$_GET,(int)date('Y'));
+                } catch (DomainException $e) {
+                    $context['maintenance_advice']=['available'=>false,'message'=>$e->getMessage()];
+                }
+            }
         } catch (DomainException $e) {
             $respondError(404,'Kennisselectie niet toegankelijk.');
         } catch (Throwable $e) {

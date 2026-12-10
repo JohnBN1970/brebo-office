@@ -96,6 +96,9 @@ $newDefect=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-de
 $check(str_contains($newDefect,'name="entity[id]" value=""')&&str_contains($newDefect,'<option value="dak" selected>')&&str_contains($newDefect,'name="action" value="save_defect"'),'New defect selects the source element without creating an ID.');
 $newMeasure=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure-for-defect:gebrek1']));
 $check(str_contains($newMeasure,'name="action" value="save_measure"')&&str_contains($newMeasure,'<option value="gevel" selected>')&&str_contains($newMeasure,'<option value="gebrek1" selected>'),'New measure inherits both element and defect.');
+$adviceView=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure-for-defect:gebrek1','maintenance_advice'=>['available'=>false,'message'=>'CI <onbekend>']]));
+$check(str_contains($adviceView,'Onderhoudsadvies')&&str_contains($adviceView,'CI &lt;onbekend&gt;')&&str_contains($adviceView,'name="action" value="save_measure"'),'Advice stays beside the existing measure form and escapes messages.');
+$check(!str_contains(OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure-for-defect:gebrek1','can_manage'=>false,'maintenance_advice'=>['available'=>false,'message'=>'CI confidential']])),'CI confidential'),'Read-only view does not expose advice.');
 $preventive=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure:dak']));
 $check(str_contains($preventive,'<option value="dak" selected>')&&str_contains($preventive,'<option value="" selected>Geen gebrek: preventief / verbetering'),'Preventive measure needs no defect.');
 $existingMeasure=OfficeMaintenanceView::render(array_replace($context,['edit'=>'measure:m1']));
