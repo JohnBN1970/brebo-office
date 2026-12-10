@@ -34,6 +34,23 @@ final class OfficeMailBoardRepository {
   }
 
 
+  /** Direct message selection is independent of the current inbox page or folder. */
+  public function cardById(int $messageId,string $operatorId): ?array {
+    if($messageId<1 || $operatorId==='' || strlen($operatorId)>128) return null;
+    $sql="SELECT m.id,m.mailbox_id,m.subject,m.sender,m.received_at,b.label AS mailbox_label,
+      CASE WHEN b.mailbox_type='personal' THEN 'prive' WHEN r.module_key='gebouwen' THEN 'nieuw' ELSE COALESCE(r.module_key,'nieuw') END AS module_key,
+      r.suggested_module,r.suggestion_reason
+      FROM office_mail_messages m JOIN office_mail_mailboxes b ON b.id=m.mailbox_id
+      LEFT JOIN office_mail_board_routes r ON r.message_id=m.id
+      WHERE m.id=:message AND b.active=1 AND ((b.mailbox_type='functional' AND EXISTS
+        (SELECT 1 FROM office_mail_mailbox_access a WHERE a.mailbox_id=b.id
+         AND a.operator_id=:operator AND a.can_read=1))
+        OR (b.mailbox_type='personal' AND b.owner_operator_id=:owner)) LIMIT 1";
+    $stmt=$this->db->prepare($sql);
+    $stmt->execute([':message'=>$messageId,':operator'=>$operatorId,':owner'=>$operatorId]);
+    return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+  }
+
   /** ACL-scoped counts across all messages, not just the current page. */
   public function folderCounts(string $operatorId, ?int $mailboxId, bool $statesEnabled): array {
     $join = $statesEnabled ? " LEFT JOIN office_mail_message_states st ON st.message_id=m.id AND st.operator_id=:state_operator " : "";
