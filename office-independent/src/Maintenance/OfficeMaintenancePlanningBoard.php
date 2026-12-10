@@ -87,7 +87,8 @@ final class OfficeMaintenancePlanningBoard
             .'<label>NL-SfB-hoofdcode<select data-mjop-board-major>'
             .'<option value="">Alle hoofdgroepen</option>';
         foreach (array_keys($rowsByMajor) as $major) {
-            $h .= '<option value="'.self::h($major).'">'
+            $filterMajor = $major === '' ? '__unclassified__' : (string)$major;
+            $h .= '<option value="'.self::h($filterMajor).'">'
                 .($major === '' ? 'Niet geclassificeerd' : 'Hoofdcode '.self::h($major))
                 .'</option>';
         }
@@ -103,7 +104,7 @@ final class OfficeMaintenancePlanningBoard
             .'<th scope="col">Conditie</th><th scope="col">Start plan</th>'
             .'<th scope="col">Cyclus</th><th scope="col">Eenheidsraming</th>';
         foreach ($years as $year) {
-            $h .= '<th scope="col" class="mjop-board-year">'.(int)$year.'</th>';
+            $h .= '<th scope="col" class="mjop-board-year" data-year="'.(int)$year.'">'.(int)$year.'</th>';
         }
         $h .= '<th scope="col" class="mjop-board-total">Totaal periode</th></tr></thead><tbody>';
 
@@ -113,8 +114,9 @@ final class OfficeMaintenancePlanningBoard
                 .'</td></tr>';
         }
         foreach ($rowsByMajor as $major=>$items) {
+            $filterMajor = $major === '' ? '__unclassified__' : (string)$major;
             $codeLabel = $major === '' ? 'Geen vastgestelde hoofdcode' : 'Hoofdcode '.self::h($major);
-            $h .= '<tr class="mjop-board-group" data-mjop-board-head="'.self::h($major).'">'
+            $h .= '<tr class="mjop-board-group" data-mjop-board-head="'.self::h($filterMajor).'">'
                 .'<th colspan="'.$columns.'" scope="rowgroup">'.$codeLabel
                 .' <span>· '.count($items).' maatregelen</span></th></tr>';
             $subtotal = array_fill(0, $yearCount, 0);
@@ -136,8 +138,8 @@ final class OfficeMaintenancePlanningBoard
                 $unit = (string)($row['unit'] ?? '');
                 $quantity = $row['quantity'] ?? null;
                 $keyword = trim($code.' '.$name.' '.$description.' '.$row['zone'].' '.$major);
-                $h .= '<tr class="mjop-board-measure" data-mjop-board-row data-mjop-board-major="'
-                    .self::h($major).'" data-mjop-board-text="'.self::h(mb_strtolower($keyword)).'">';
+                $h .= '<tr class="mjop-board-measure" data-mjop-board-row data-measure-id="'.self::h($measureId).'" data-mjop-board-major="'
+                    .self::h($filterMajor).'" data-mjop-board-text="'.self::h(mb_strtolower($keyword)).'">';
                 $h .= '<th scope="row" class="mjop-board-part"><span class="mjop-board-part-code">'
                     .self::h($code !== '' ? $code : 'Geen code').'</span><span>'
                     .self::h($name !== '' ? $name : 'Bouwdeel niet benoemd').'</span></th>';
@@ -163,7 +165,7 @@ final class OfficeMaintenancePlanningBoard
                     $label = $amount === null ? 'n.o.' :
                         (!$planned && $amount === 0 ? '—' : self::euro((int)$amount, $rounding));
                     $h .= '<td class="mjop-board-cell mjop-board-'.$state.'" data-year="'.(int)$year
-                        .'"'.($planned ? ' title="Uitvoering gepland"': '')
+                        .'"'.($amount !== null ? ' data-cents="'.(int)$amount.'"':'').($planned ? ' title="Uitvoering gepland"': '')
                         .'>'.self::h($label).'</td>';
                     if ($amount !== null) $subtotal[$i] += $amount;
                 }
@@ -172,7 +174,7 @@ final class OfficeMaintenancePlanningBoard
                 $h .= '<td class="mjop-board-total">'.self::h(self::euro($amount,$rounding))
                     .'</td></tr>';
             }
-            $h .= '<tr class="mjop-board-subtotal" data-mjop-board-subtotal="'.self::h($major).'">'
+            $h .= '<tr class="mjop-board-subtotal" data-mjop-board-subtotal="'.self::h($filterMajor).'">'
                 .'<th colspan="6" scope="row">Subtotaal '.self::h($codeLabel).'</th>';
             foreach ($years as $i=>$year) {
                 $covered = ($matrix['coverage_counts'][$i] ?? 0) > 0;

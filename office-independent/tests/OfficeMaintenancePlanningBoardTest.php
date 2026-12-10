@@ -79,6 +79,14 @@ foreach ([10,30,60] as $horizon) {
         'Only verified condition scores render and absent scores are unknown');
     $check(str_contains($html,'data-mjop-board-subtotal="31"'),
         'A classified group has an own amount subtotal');
+    $check(str_contains($html,'data-measure-id="m1"') && str_contains($html,'data-year="2027"')
+        && str_contains($html,'data-cents="60500"'),
+        'HTTP planning cells retain exact cents while displaying rounded euros');
+    $check(str_contains($html,'<option value="">Alle hoofdgroepen</option>')
+        && str_contains($html,'<option value="__unclassified__">Niet geclassificeerd</option>')
+        && str_contains($html,'data-mjop-board-major="__unclassified__"')
+        && str_contains($html,'data-mjop-board-subtotal="__unclassified__"'),
+        'Unclassified selection must not share the all-groups value');
     $check(str_contains($html,'€'), 'Actual planned costs display in euro');
 
     $context['can_manage'] = false;

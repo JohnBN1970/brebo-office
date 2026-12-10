@@ -39,7 +39,7 @@ class FormInputs(HTMLParser):
 
 
 class YearMatrices(HTMLParser):
-    """Read the continuous screen matrix, excluding its paginated print copies."""
+    """Read the existing report matrix or the wide planning board, excluding print copies."""
     def __init__(self):
         super().__init__()
         self.matrices = []
@@ -54,9 +54,11 @@ class YearMatrices(HTMLParser):
         classes = attrs.get("class", "").split()
         if tag == "div":
             self.div_depth += 1
-            if "mjop-matrix-screen" in classes:
+            if "mjop-matrix-screen" in classes or "mjop-board-scroll" in classes:
                 self.screen_depth = self.div_depth
-        if tag == "table" and self.screen_depth is not None and "mjop-year-matrix" in classes:
+        if tag == "table" and self.screen_depth is not None and (
+            "mjop-year-matrix" in classes or "mjop-board-table" in classes
+        ):
             self.table = {"years": [], "rows": []}
         if self.table is None:
             return
