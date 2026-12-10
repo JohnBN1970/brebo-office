@@ -356,6 +356,48 @@ if ($detail && $selectedBuilding !== null) {
     $headerZoneToken = hash_hmac('sha256','building-zone-create:'.$buildingId,$cl204SessionHash.$cl204Secret);
   }
 }
+if (($_SERVER['REQUEST_METHOD']??'')==='POST' && in_array($_POST['building_action']??null,['update_map_zone','remove_map_zone'],true)) {
+  if ($headerZoneToken==='' || !is_string($_POST['csrf_token']??null)
+      || !hash_equals($headerZoneToken,$_POST['csrf_token'])
+      || !hash_equals('https://'.$host,(string)($_SERVER['HTTP_ORIGIN']??''))) {
+    http_response_code(403);exit('Zonebeheer niet toegestaan.');
+  }
+  try {
+    $id=$_POST['zone_id']??null;
+    $revision=filter_var($_POST['zone_revision']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    if (!is_string($id) || !preg_match('/^[1-9][0-9]{0,18}$/D',$id) || $revision===false) throw new InvalidArgumentException('invalid_zone_identity');
+    $remove=$_POST['building_action']==='remove_map_zone';
+    require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingAudit.php';
+    $db->beginTransaction();
+    $authorize=static function(string $candidate) use ($db,$operator,$buildingId):bool {
+      if ($candidate !== (string)$buildingId) return false;
+      $q=$db->prepare("SELECT 1 FROM office_buildings b JOIN office_project_buildings pb ON pb.building_id=b.id
+        JOIN office_project_memberships m ON m.project_id=pb.project_id
+        JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
+        WHERE b.id=? AND b.active=1 AND m.operator_id=? AND m.permission='manage' LIMIT 1 FOR UPDATE");
+      $q->execute([$buildingId,$operator->operatorId]);
+      return $q->fetchColumn()!==false;
+    };
+    if (!$authorize((string)$buildingId)) throw new InvalidArgumentException('unauthorized_building_zone');
+    $snapshot=static function() use ($db,$id,$buildingId):array {
+      $q=$db->prepare('SELECT id,building_id,zone_name,latitude,longitude,radius_metres,active,revision FROM office_building_zones WHERE id=? AND building_id=? FOR UPDATE');
+      $q->execute([$id,$buildingId]);$row=$q->fetch(PDO::FETCH_ASSOC);
+      if (!is_array($row)) throw new InvalidArgumentException('zone_not_found');
+      return ['zone'=>$row];
+    };
+    $before=$snapshot();
+    $ok=$remove?$zoneRepo->deactivate($id,(string)$buildingId,$revision,$authorize)
+      :$zoneRepo->update($id,(string)$buildingId,$revision,$_POST,$authorize);
+    if (!$ok) throw new RuntimeException('zone_revision_conflict');
+    (new \Brebo\Office\Buildings\OfficeBuildingAudit($db))->record((int)$buildingId,(int)$operator->operatorId,'updated','register',null,$before,$snapshot());
+    $db->commit();
+    header('Location: /office-test/gebouwen?id='.(int)$buildingId.'&tab=gebouwkaart#gebouwkaart',true,303);exit;
+  } catch (Throwable $e) {
+    if ($db->inTransaction()) $db->rollBack();
+    error_log('Office building zone mutation failed: '.get_class($e));
+    http_response_code(409);exit('Zone niet gewijzigd. Ververs de pagina en controleer invoer, rechten en beschikbaarheid van historie.');
+  }
+}
 if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['building_action']??null)==='create_map_zone') {
   if ($headerZoneToken==='' || !is_string($_POST['csrf_token']??null)
       || !hash_equals($headerZoneToken,$_POST['csrf_token'])
@@ -512,7 +554,7 @@ if ($detail) {
   foreach ($dossierSections as $tab=>$label) echo '<a href="'.$h($tabUrl($tab)).'"'.($activeTab===$tab?' aria-current="page"':'').'>'.$h($label).'</a>';
   echo '<a href="/office-test/onderhoud?building_id='.(int)$buildingId.'">Meerjarenonderhoud</a>';
   echo '</nav>';
-  if (in_array($activeTab,['overzicht','gebouwkaart'],true)) echo \Brebo\Office\Buildings\OfficeBuildingHeaderMap::render((int)$buildingId,$headerLocation,$headerZones,$headerZoneToken);
+  if (in_array($activeTab,['overzicht','gebouwkaart'],true)) echo \Brebo\Office\Buildings\OfficeBuildingHeaderMap::render((int)$buildingId,$headerLocation,$headerZones,$headerZoneToken,is_string($_GET['zone_edit']??null)?$_GET['zone_edit']:null);
   echo '<div class="office-building-dossier-grid'.($activeTab==='overzicht'?'':' office-building-dossier-single').'">';
   if (in_array($activeTab,['overzicht','gebouwgegevens'],true)) echo '<section id="gebouwgegevens"><h2>Gebouwgegevens</h2><dl><dt>Gebouw</dt><dd>' . $h($selectedBuilding['building_name']) . '</dd><dt>Adres</dt><dd>' . $h(trim(implode(' ', array_filter([$selectedBuilding['street_address'] ?? '', $selectedBuilding['postal_code'] ?? '', $selectedBuilding['city'] ?? ''])))) . '</dd><dt>Gekoppelde projecten</dt><dd><a href="'.$h($tabUrl('projecten')).'">' . (int)$selectedBuilding['project_count'] . ' toegankelijk</a></dd><dt>Actieve zones</dt><dd>' . ($selectedBuilding['active_zone_count'] === null ? 'Niet beschikbaar' : (int)$selectedBuilding['active_zone_count']) . '</dd></dl></section>';
   if (in_array($activeTab,['overzicht','projecten'],true)) {
