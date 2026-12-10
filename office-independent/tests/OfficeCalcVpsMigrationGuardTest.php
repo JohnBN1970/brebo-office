@@ -19,11 +19,13 @@ $assert(str_contains($source,"CALC_BACKUP_RESTORE=NOT_TESTED"),'backup is not a 
 $assert(str_contains($source,"OfficeCalcWorkbenchSchemaPlan::plan("),'registered schema plan');
 $assert(str_contains($source,"OfficeCalcWorkbenchSchemaPlan::source("),'reviewed SQL checksum registry');
 $assert(str_contains($source,"CALC_FPM_FLAGS=UNCHANGED"),'no silent FPM activation');
-$assert(strpos($source,"CALC_BACKUP=PRIVATE_GZIP_VERIFIED")<strpos($source,"foreach ($features as $feature) {\n        $state=OfficeCalcWorkbenchSchemaPlan::plan"),'backup before first possible DDL');
+$backupAt=strpos($source,'CALC_BACKUP=PRIVATE_GZIP_VERIFIED');
+$ddlAt=strpos($source,'$db->exec($statement)');
+$assert($backupAt!==false && $ddlAt!==false && $backupAt<$ddlAt,'backup before first possible DDL');
 $planFile=dirname(__DIR__).'/deployment/vps/OfficeCalcWorkbenchSchemaPlan.php';
 $plan=file_get_contents($planFile);
 $assert(is_string($plan),'schema plan present');
-$assert(preg_match("/\\$planGitBlob = '([a-f0-9]{40})';/",$source,$m)===1,'pin exact reviewed plan Git blob');
+$assert(preg_match('/\\$planGitBlob = \\'([a-f0-9]{40})\\';/',$source,$m)===1,'pin exact reviewed plan Git blob');
 $hash=sha1('blob '.strlen($plan)."\0".$plan);
 $assert(hash_equals($m[1],$hash),'plan blob matches reviewed source');
 echo "CALC_VPS_ROOT_BACKUP_SCHEMA_GUARD_CONTRACT=PASS\n";
