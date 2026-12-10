@@ -1,0 +1,76 @@
+import { z } from "zod";
+import { canonicalLanguage, languageRequestSchema, previewLanguage } from "./onsite-language";
+import { ProviderResponseError, ProviderTimeoutError, translateOnSiteText } from "./openai";
+
+// A deliberately narrow test transport: metadata-free PCM WAV, mono, 16 kHz,
+// 16 bit, at most 30 seconds. Mobile M4A conversion is a separate acceptance gate.
+export const MAX_SPEECH_BODY_BYTES = 1_300_000;
+export const speechRequestSchema = z.object({
+  contract: z.literal("onsite-speech-v1"),
+  test_mode: z.literal(true),
+  contains_real_data: z.literal(false),
+  target_language: z.string().refine(value => canonicalLanguage(value) !== null),
+  audio_base64: z.string().min(60).max(1_280_060),
+}).strict();
+type SpeechRequest = z.infer<typeof speechRequestSchema>;
+
+export function decodeSpeechWave(encoded: string): Uint8Array<ArrayBuffer> {
+  if (encoded.length > 1_280_060 || encoded.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw new Error("Invalid audio encoding");
+  const raw = atob(encoded);
+  if (btoa(raw) !== encoded) throw new Error("Noncanonical audio encoding");
+  const data = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) data[i] = raw.charCodeAt(i);
+  if (data.length < 6444 || data.length > 960044) throw new Error("Audio duration outside test limit");
+  const v = new DataView(data.buffer);
+  const bytes = (offset: number, tag: string) => [...tag].every((c,i) => data[offset+i] === c.charCodeAt(0));
+  if (!bytes(0,"RIFF") || !bytes(8,"WAVE") || !bytes(12,"fmt ") || !bytes(36,"data") ||
+      v.getUint32(4,true) !== data.length-8 || v.getUint32(16,true) !== 16 ||
+      v.getUint16(20,true) !== 1 || v.getUint16(22,true) !== 1 ||
+      v.getUint32(24,true) !== 16000 || v.getUint32(28,true) !== 32000 ||
+      v.getUint16(32,true) !== 2 || v.getUint16(34,true) !== 16 ||
+      v.getUint32(40,true) !== data.length-44 || (data.length-44)%2 !== 0) throw new Error("Invalid PCM WAV");
+  return data;
+}
+
+const providerSchema = z.object({
+  text: z.string().max(4000),
+  languages: z.array(z.object({code:z.string().max(64)})).max(32).optional(),
+});
+
+export async function speechPreview(input: SpeechRequest, audio: Uint8Array<ArrayBuffer>, env: Env) {
+  const form = new FormData();
+  form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
+  form.set("model", "gpt-transcribe");
+  form.set("response_format","json");
+  const controller = new AbortController();
+  const configured = Number(env.OPENAI_TIMEOUT_MS);
+  const timeout = setTimeout(()=>controller.abort(), Number.isFinite(configured)&&configured>0 ? Math.min(configured,60000):30000);
+  let candidate: unknown;
+  try {
+    const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+      method:"POST", headers:{Authorization:`Bearer ${env.OPENAI_API_KEY}`}, body:form, signal:controller.signal,
+    });
+    if(!response.ok) throw new ProviderResponseError("Audio provider rejected request.");
+    candidate=await response.json();
+  } catch (error) {
+    if(controller.signal.aborted) throw new ProviderTimeoutError("Audio provider timed out.");
+    throw error;
+  } finally {clearTimeout(timeout);}
+  const parsed=providerSchema.safeParse(candidate);
+  if(!parsed.success) throw new ProviderResponseError("Invalid transcription response.");
+  const text=parsed.data.text;
+  const detected=[...new Set((parsed.data.languages??[]).map(x=>canonicalLanguage(x.code)).filter((x):x is string=>x!==null))];
+  const translation=languageRequestSchema.safeParse({
+    contract:"onsite-language-v1",test_mode:true,contains_real_data:false,text,
+    source_language:detected.length===1?detected[0]:null,target_language:input.target_language,
+  });
+  const result=translation.success && detected.length===1
+    ? previewLanguage(translation.data,await translateOnSiteText(translation.data,env))
+    : null;
+  return {contract:"onsite-speech-v1",source_text:translation.success?text:null,detected_languages:detected,
+    target_language:canonicalLanguage(input.target_language),status:result?.status??"uncertain",
+    translated_text:result?.translated_text??null,
+    warning:result?.warning??(result?null:"Speech or source language requires manual review."),
+    human_review_required:true,stored:false,sent:false};
+}
