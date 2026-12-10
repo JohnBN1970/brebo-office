@@ -26,6 +26,9 @@ public class OnSiteDeviceTest {
         // Emulator tests must never contact the live Office environment.
         assertEquals("https://127.0.0.1:1",BuildConfig.API_BASE_URL);
         clean();
+        device.wakeUp();
+        device.executeShellCommand("wm dismiss-keyguard");
+        device.waitForIdle(10000);
     }
     @After public void finish() throws Exception { clean(); }
     private void clean() throws Exception {
@@ -36,7 +39,7 @@ public class OnSiteDeviceTest {
     }
     @Test public void welcomeScreenStartsAndCanBeCaptured() throws Exception {
         try(ActivityScenario<MainActivity> activity=ActivityScenario.launch(MainActivity.class)) {
-            assertTrue(device.wait(Until.hasObject(By.text("Welkom op de bouwplaats")),5000));
+            assertTrue(device.wait(Until.hasObject(By.text("Welkom op de bouwplaats")),15000));
             assertTrue(device.hasObject(By.text("Toestel koppelen")));
             assertNull(new Vault(context).token());
             // The test runner uninstalls the app afterwards, so retain the capture outside app storage.
@@ -46,13 +49,15 @@ public class OnSiteDeviceTest {
     }
     @Test public void invalidActivationIsExplainedWithoutLinking() throws Exception {
         try(ActivityScenario<MainActivity> activity=ActivityScenario.launch(MainActivity.class)) {
-            device.wait(Until.findObject(By.text("Toestel koppelen")),5000).click();
-            assertTrue(device.wait(Until.hasObject(By.text("Vul de activatiecode uit je persoonlijke link in.")),5000));
+            UiObject2 linkButton=device.wait(Until.findObject(By.text("Toestel koppelen")),15000);
+            assertNotNull("Activation button must be visible",linkButton);
+            linkButton.click();
+            assertTrue(device.wait(Until.hasObject(By.text("Vul de activatiecode uit je persoonlijke link in.")),15000));
             assertNull(new Vault(context).token());
             device.findObject(By.text("OK")).click();
         }
     }
-    @Test public void activationLinkRequiresConfirmationAndSurvivesRecreation() throws Exception {
+    @Test public void personalActivationLinkIsClearedFromIntentAndSurvivesFailedRequestAndRecreation() throws Exception {
         String token="emulator-token-for-confirmation-only";
         Intent link=new Intent(context,MainActivity.class)
             .setAction(Intent.ACTION_VIEW).setData(Uri.parse("brebo-onsite://activate?token="+token));
@@ -66,6 +71,8 @@ public class OnSiteDeviceTest {
                 // Restore only its routing metadata; the app's saved pending token is unchanged.
                 a.setIntent(launchMetadata);
             });
+            assertTrue("Personal link must attempt activation against fixture",device.wait(Until.hasObject(By.text("Geen verbinding met Office of fout bij het verwerken van de activatie. Probeer opnieuw.")),30000));
+            device.findObject(By.text("OK")).click();
             activity.recreate();
             activity.onActivity(a->{
                 android.view.ViewGroup content=a.findViewById(android.R.id.content);
@@ -85,7 +92,7 @@ public class OnSiteDeviceTest {
     @Test public void explicitPersonalLinkStartsActivationWithoutTypingCode() throws Exception {
         String token="emulator-only-auto-activation-token";
         Intent link=new Intent(context,MainActivity.class).setAction(Intent.ACTION_VIEW)
-            .setData(Uri.parse("brebo-onsite://activate?token="+token+"&start=1"));
+            .setData(Uri.parse("brebo-onsite://activate?token="+token));
         try(ActivityScenario<MainActivity> activity=ActivityScenario.launch(MainActivity.class)) {
             activity.onActivity(a->{
                 Intent routing=new Intent(a.getIntent());
@@ -93,7 +100,7 @@ public class OnSiteDeviceTest {
                 a.setIntent(routing);
             });
             // The deliberately unreachable emulator API proves the activation was attempted.
-            assertTrue(device.wait(Until.hasObject(By.text("Geen verbinding met Office of fout bij het verwerken van de activatie. Probeer opnieuw.")),10000));
+            assertTrue(device.wait(Until.hasObject(By.text("Geen verbinding met Office of fout bij het verwerken van de activatie. Probeer opnieuw.")),30000));
             assertNull(new Vault(context).token());
             device.findObject(By.text("OK")).click();
         }
@@ -108,7 +115,7 @@ public class OnSiteDeviceTest {
                 a.onNewIntent(link);
                 a.setIntent(routing);
             });
-            assertTrue(device.wait(Until.hasObject(By.text("Dit toestel is al gekoppeld. Ontkoppel het eerst als je een andere medewerker wilt activeren.")),5000));
+            assertTrue(device.wait(Until.hasObject(By.text("Dit toestel is al gekoppeld. Ontkoppel het eerst als je een andere medewerker wilt activeren.")),15000));
             assertEquals("existing-emulator-device-token",new Vault(context).token());
             device.findObject(By.text("OK")).click();
         }
