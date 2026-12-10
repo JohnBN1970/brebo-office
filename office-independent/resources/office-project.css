@@ -212,6 +212,60 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 }
 
 
+
+/* Compact project cockpit; no inline style or external chart runtime. */
+.office-project-page .project-dashboard-compact { min-width:0; }
+.office-project-page .project-dashboard-compact .project-dashboard-kpis { grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:12px 0 16px; }
+.office-project-page .project-dashboard-compact :is(.project-metric,.project-panel) { padding:14px; background:var(--office-surface,#fff); color:var(--office-ink,#14243c); border-color:var(--office-line,#dbe1e8); }
+.office-project-page .project-dashboard-compact .project-dashboard-grid { gap:12px; }
+.office-project-page .project-dashboard-compact .project-dashboard-grid article { min-width:0; }
+.office-project-page .project-dashboard-compact .project-dashboard-grid article h3 { font-size:17px; margin:0 0 10px; }
+.office-project-page .project-dashboard-compact .project-dashboard-grid article p { margin:7px 0; }
+.office-project-page .project-dashboard-compact .project-dashboard-grid article ul { padding-left:20px; margin:8px 0; }
+.office-project-page .project-dashboard-compact .project-building-context { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin:0; padding:0; border:0; background:transparent; }
+.office-project-page .project-dashboard-compact .project-building-context > strong { display:none; }
+.office-project-page .project-dashboard-compact .project-building-context-action { margin-left:0; }
+.office-project-page .project-chart-panel { margin:0 0 14px; }
+.office-project-page .project-chart-panel > h2 { margin:0 0 12px; font-size:19px; }
+.office-project-page .project-chart-tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; border-bottom:1px solid var(--office-line,#dbe1e8); padding-bottom:8px; }
+.office-project-page .project-chart-tabs a { display:inline-block; padding:7px 12px; border-radius:7px; color:var(--office-ink,#14243c); text-decoration:none; border:1px solid var(--office-line,#dbe1e8); font-weight:600; }
+.office-project-page .project-chart-tabs a[aria-current=page] { border-color:var(--office-blue,#1769a6); box-shadow:inset 0 0 0 1px var(--office-blue,#1769a6); color:var(--office-blue,#1769a6); }
+.office-project-page .project-chart-content { min-width:0; }
+.office-project-page .project-chart-title { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:start; gap:8px; }
+.office-project-page .project-chart-content h3 { margin:0; font-size:17px; }
+.office-project-page .project-chart-title p { margin:5px 0; }
+.office-project-page .project-chart-totals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:12px 0; }
+.office-project-page .project-chart-totals .project-metric { background:var(--office-raised,#f7f9fc); padding:10px; }
+.office-project-page .project-chart-totals .project-metric strong { font-size:clamp(17px,1.8vw,23px); }
+.office-project-page .project-chart-viewport { max-width:100%; overflow-x:auto; }
+.office-project-page .project-cost-chart { display:block; width:100%; min-width:490px; height:auto; max-height:330px; }
+.office-project-page .project-chart-gridline { stroke:var(--office-line,#dbe1e8); stroke-width:1; }
+.office-project-page .project-chart-axis { fill:var(--office-ink,#14243c); font:11px system-ui,sans-serif; }
+.office-project-page .project-chart-paid { fill:#247e64; background:#247e64; }
+.office-project-page .project-chart-open { fill:#d39a45; background:#d39a45; }
+.office-project-page .project-chart-total { fill:none; stroke:var(--office-ink,#14243c); stroke-width:2; stroke-linejoin:round; }
+.office-project-page .project-chart-total-point { fill:var(--office-ink,#14243c); }
+.office-project-page .project-chart-legend { display:flex; flex-wrap:wrap; justify-content:center; gap:8px 18px; font-size:13px; }
+.office-project-page .project-chart-legend span { display:inline-flex; align-items:center; gap:6px; }
+.office-project-page .project-chart-legend i { width:13px; height:13px; border-radius:3px; flex:none; }
+.office-project-page .project-chart-legend i.project-chart-total-key { height:2px; border-radius:0; background:var(--office-ink,#14243c); }
+.office-project-page .project-chart-budget { display:grid; gap:4px; background:var(--office-raised,#f7f9fc); border:1px solid var(--office-line,#dbe1e8); padding:10px; border-radius:8px; }
+.office-project-page .project-chart-budget small { color:var(--office-muted,#526378); }
+.office-project-page .project-chart-note { padding-left:10px; border-left:3px solid #d39a45; }
+.office-project-page .project-chart-empty { padding:14px 0; color:var(--office-muted,#526378); }
+.office-project-page .project-chart-details { margin-top:10px; }
+.office-project-page .project-chart-details summary { cursor:pointer; font-weight:600; }
+.office-project-page .project-chart-hour-row { margin:10px 0; }
+.office-project-page .project-chart-hour-row progress { margin:5px 0; }
+@media(max-width:850px) {
+  .office-project-page .project-dashboard-compact .project-dashboard-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:560px) {
+  .office-project-page .project-chart-totals { grid-template-columns:1fr; }
+  .office-project-page .project-dashboard-compact .project-dashboard-kpis { gap:7px; }
+  .office-project-page .project-dashboard-compact .project-metric { padding:10px; }
+}
+
 /* Same card language inside the project, without duplicating any business records. */
 .office-project-page .project-package-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:16px 0; }
 .office-project-page .project-package-card { min-width:0; display:flex; flex-direction:column; gap:12px; padding:18px; border:1px solid var(--office-line,#dbe1e8); border-radius:12px; background:var(--office-surface,#fff); color:var(--office-ink,#14243c); }
