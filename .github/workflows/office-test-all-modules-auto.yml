@@ -302,6 +302,14 @@ jobs:
           php office-independent/tests/test_project_portfolio_gantt.php
       - name: Validate project WBS and RBS projections
         run: php office-independent/tests/OfficeProjectBreakdownTest.php
+      - name: Verify project dossier on the isolated MariaDB service
+        env:
+          OFFICE_DOCUMENT_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_documents_ci_workspace;charset=utf8mb4
+          OFFICE_DOCUMENT_TEST_USER: root
+          OFFICE_DOCUMENT_TEST_PASSWORD: report_ci_root
+        run: |
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_DOCUMENT_TEST_USER"), getenv("OFFICE_DOCUMENT_TEST_PASSWORD")); $db->exec("CREATE DATABASE office_documents_ci_workspace CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeDocumentRegistryTransactionTest.php
       - name: Verify Projectmanager storage and authorization
         env:
           PROJECTMANAGER_TEST_DSN: mysql:host=127.0.0.1;port=3307;dbname=brebo_projectmanager_ci;charset=utf8mb4

@@ -36,7 +36,14 @@ if($mysql)$fixture=str_replace('id INTEGER PRIMARY KEY','id INTEGER PRIMARY KEY 
 putenv('OFFICE_FINANCE_CENTER_ENABLED=enabled');$today='2026-11-07';$l=new Ledger($db,'1');$other=new Ledger($db,'2');$planning=new Planning($db,'1');$report=new Report($db,'1');
 ok((new Report($db,'2'))->read($today)['opening']===null,'No bank access leaks');
 rejects(fn()=>$other->purchase(1));rejects(fn()=>$l->bookPurchase(1,'stale',$today));
-$purchase=$l->purchase(1);$pid=$l->bookPurchase(1,Amounts::hash($purchase),$today,'20.00');ok($l->get($pid)['net_cents']===10000,'Exact native cost');
+$purchase=$l->purchase(1);
+ok(count($l->projectPurchases(10)['drafts'])===1,'Project purchase draft visible');
+ok($other->projectPurchases(20)['drafts']===[],'Other project has no purchase drafts');
+rejects(fn()=>$other->projectPurchases(10));
+$pid=$l->bookPurchase(1,Amounts::hash($purchase),$today,'20.00');ok($l->get($pid)['net_cents']===10000,'Exact native cost');
+$projection=$l->projectPurchases(10);
+ok($projection['drafts']===[]&&count($projection['postings'])===1&&(int)$projection['postings'][0]['project_net_cents']===10000,'Project posting exact and no duplicate draft');
+ok($other->projectPurchases(20)['postings']===[],'Other project has no purchase postings');
 rejects(fn()=>$l->bookPurchase(1,Amounts::hash($purchase),$today));rejects(fn()=>$other->get($pid));
 rejects(fn()=>$l->payment('expense',$pid,1,'21','2026-11-03','PAY-X','g',$today));ok((int)$l->get($pid)['paid_cents']===0,'Wrong bucket rolls back');
 $l->payment('expense',$pid,1,'20','2026-11-03','PAY-1','g',$today);rejects(fn()=>$l->reverse($pid,2,'Wrong supplier'));rejects(fn()=>$l->payment('expense',$pid,2,'1','2026-11-03','PAY-1','regular',$today));ok((int)$l->get($pid)['paid_cents']===2000,'Unique bank reference rolls back all state');
@@ -81,3 +88,12 @@ if(($n=array_search('--sales-fixture',$argv,true))!==false&&isset($argv[$n+1])){
   require dirname(__DIR__).'/src/Sales/OfficeSalesView.php';
   file_put_contents($argv[$n+1],\Brebo\Office\Sales\OfficeSalesView::render([],null,$service->customers(),$service->projects(),[],'CSRF',true,false,$today,'',true,false,[],'TEST-NONCE'));
 }
+
+
+// Scoped sales reads must exclude standalone invoices and other projects before the list limit.
+$projectInvoice=$invoice;$projectInvoice['office_project_id']='10';
+$projectSaleId=$service->save($projectInvoice);
+ok(array_map('intval',array_column($service->list(10),'id'))===[$projectSaleId],'Project sales only');
+rejects(fn()=>$service->list(20));
+ok((new OfficeSalesService($db,'2'))->list(20)===[],'Other project has no sales');
+echo "PROJECT_FINANCIAL_SCOPE_PASS\n";
