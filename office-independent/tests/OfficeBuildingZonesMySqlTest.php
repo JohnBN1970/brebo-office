@@ -81,4 +81,13 @@ try {
   $denied = $e->getMessage()==='unauthorized_building_zone';
 }
 if (!$denied) throw new RuntimeException('Unauthorized building zone created');
+$changes=['zone_name'=>'Nieuwe ingang','latitude'=>51.52,'longitude'=>4.32,'radius_metres'=>75];
+if (!$zones->update($zoneId,$one,1,$changes,$buildingAccess)) throw new RuntimeException('Update failed');
+if ($zones->update($zoneId,$one,1,$changes,$buildingAccess)) throw new RuntimeException('Stale update accepted');
+if ($zones->deactivate($otherZoneId,$one,1,$buildingAccess)) throw new RuntimeException('Foreign zone removed');
+if ($zones->deactivate($zoneId,$one,1,$buildingAccess)) throw new RuntimeException('Stale delete accepted');
+if (!$zones->deactivate($zoneId,$one,2,$buildingAccess)) throw new RuntimeException('Deactivation failed');
+if ($adapter->callback()('18',$zoneId)) throw new RuntimeException('Deactivated zone remains available');
+$q=$db->prepare('SELECT active,revision FROM office_building_zones WHERE id=?');$q->execute([$zoneId]);$row=$q->fetch(PDO::FETCH_ASSOC);
+if (!$row || (int)$row['active']!==0 || (int)$row['revision']!==3) throw new RuntimeException('Historical zone identity lost');
 echo "Office building-owned zone MySQL checks passed\n";

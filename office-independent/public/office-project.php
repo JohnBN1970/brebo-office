@@ -941,6 +941,12 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
     && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/projecten/projectmanager')) {
   $dossierNav .= '<a href="/office-test/projecten/projectmanager?id='.(int)$projectId.'">Projectmanager</a>';
 }
+if ($canManage && \Brebo\Office\Intake\OfficeMount::isTest()
+    && getenv('OFFICE_TEST_ONSITE_WORKPACKAGES_ENABLED')==='enabled'
+    && getenv('OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED')==='enabled'
+    && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/projecten/werkpakketten')) {
+  $dossierNav .= '<a href="/office-test/projecten/werkpakketten?id='.(int)$projectId.'">Werkpakketten</a>';
+}
 $dossierNav .= '</nav>';
 $dossierToolLinks = '';
 if (\Brebo\Office\Intake\OfficeMount::isTest() && \Brebo\Office\Intake\OfficeNavigation::reportStudioVisible()) {

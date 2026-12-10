@@ -228,7 +228,7 @@ final class OfficeNavigation {
     return false;
   }
   public static function projectId(string $path,array $query):?int {
-    if(in_array($path,['/office-test/projecten/detail','/office-test/projecten/projectmanager','/office-test/inzet/projectkaart','/office-test/inzet/aanwezigheid','/office-test/inzet/onsite/uren-beoordelen'],true))$value=$query['id']??null;
+    if(in_array($path,['/office-test/projecten/detail','/office-test/projecten/projectmanager','/office-test/projecten/werkpakketten','/office-test/inzet/projectkaart','/office-test/inzet/aanwezigheid','/office-test/inzet/onsite/uren-beoordelen'],true))$value=$query['id']??null;
     elseif($path==='/office-test/rapportagestudio'&&($query['context']??null)==='project')$value=$query['id']??null;
     elseif(in_array($path,['/office-test/calculatie-offertes','/office-test/finance','/office-test/finance/administratie','/office-test/finance/verkoop','/office-test/informatie','/office-test/documenten','/office-test/kwaliteit','/office-test/risicos','/office-test/inkoop'],true))$value=$query['project_id']??null;
     else return null;

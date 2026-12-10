@@ -27,9 +27,14 @@ final class OfficeBuildingHeaderMap
         ], '', '&', PHP_QUERY_RFC3986);
     }
 
-    public static function render(int $buildingId, ?array $location, ?array $zones, string $token): string
+    public static function render(int $buildingId, ?array $location, ?array $zones, string $token, ?string $editId=null): string
     {
         $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $edit=null;
+        if ($token!=='' && $location!==null && $editId!==null) {
+            foreach ($zones??[] as $z) if ((string)($z['id']??'')===$editId && isset($z['revision']) && self::location($z['latitude']??null,$z['longitude']??null)!==null) {$edit=$z;break;}
+        }
+        $url='/office-test/gebouwen?id='.$buildingId.'&amp;tab=gebouwkaart';
         $html='<section id="gebouwkaart" class="office-building-header-map"><h2>Gebouwkaart en zones</h2>';
         $html.='<div class="office-building-map-layout"><div>';
         if ($location===null) {
@@ -39,6 +44,7 @@ final class OfficeBuildingHeaderMap
             $html.='<img data-map-image src="'.$h(self::mapUrl($location)).'" alt="PDOK-luchtfoto van het gebouw" width="800" height="500" referrerpolicy="no-referrer">';
             $html.='<svg data-map-overlay viewBox="0 0 800 500" aria-hidden="true"><circle class="office-building-map-centre" cx="400" cy="250" r="5"/>';
             foreach ($zones??[] as $zone) {
+                if ($edit!==null && (string)($zone['id']??'')===(string)$edit['id']) continue;
                 $p=self::location($zone['latitude']??null,$zone['longitude']??null);
                 $r=$zone['radius_metres']??null;
                 if ($p===null || !is_numeric($r) || !is_finite((float)$r) || (float)$r<=0 || (float)$r>5000) continue;
@@ -54,15 +60,23 @@ final class OfficeBuildingHeaderMap
         elseif ($zones===[]) $html.='<p>Nog geen zones geregistreerd.</p>';
         else {
             $html.='<ul class="office-building-zone-list">';
-            foreach ($zones as $zone) $html.='<li><strong>'.$h($zone['zone_name']).'</strong> · '.$h($zone['radius_metres']).' m</li>';
+            foreach ($zones as $zone) {
+                $html.='<li><strong>'.$h($zone['zone_name']).'</strong> · '.$h($zone['radius_metres']).' m';
+                if ($token!=='' && isset($zone['id'],$zone['revision'])) {
+                    $html.=' <a href="'.$url.'&amp;zone_edit='.$h($zone['id']).'#gebouwkaart">Aanpassen</a>';
+                    $html.='<details><summary>Verwijderen</summary><p>Deactiveer deze zone voor alle gekoppelde projecten. Eerdere klokregistraties blijven behouden.</p><form method="post" action="'.$url.'"><input type="hidden" name="building_action" value="remove_map_zone"><input type="hidden" name="csrf_token" value="'.$h($token).'"><input type="hidden" name="zone_id" value="'.$h($zone['id']).'"><input type="hidden" name="zone_revision" value="'.$h($zone['revision']).'"><button type="submit">Zone definitief deactiveren</button></form></details>';
+                }
+                $html.='</li>';
+            }
             $html.='</ul>';
         }
         if ($location!==null && $token!=='') {
-            $html.='<h3>Zone toevoegen</h3><p>Klik op de kaart of wijzig de zonegegevens om een nieuwe zone te tekenen. De oranje cirkel is het onopgeslagen concept.</p>';
-            $html.='<form data-zone-form method="post" action="/office-test/gebouwen?id='.$buildingId.'"><input type="hidden" name="building_action" value="create_map_zone"><input type="hidden" name="csrf_token" value="'.$h($token).'">';
-            $html.='<label>Zonenaam <input name="zone_name" maxlength="160" required placeholder="Bijv. Werkgebied"></label><label>Straal (m) <input name="radius_metres" type="number" min="1" max="5000" step="1" value="25" required></label>';
-            $html.='<details><summary>Coördinaten handmatig aanpassen</summary><label>Breedtegraad <input name="latitude" type="number" min="50.7" max="53.8" step="0.0000001" value="'.$h(number_format($location['lat'],7,'.','')).'" required></label><label>Lengtegraad <input name="longitude" type="number" min="3" max="7.4" step="0.0000001" value="'.$h(number_format($location['lon'],7,'.','')).'" required></label></details>';
-            $html.='<button type="submit">Zone opslaan</button><button type="reset">Annuleren</button><p data-map-notice role="status"></p></form>';
+            $html.='<h3>'.($edit===null?'Zone toevoegen':'Zone aanpassen').'</h3><p>Klik op de kaart of wijzig de zonegegevens. De oranje cirkel is het onopgeslagen concept.</p>';
+            $html.='<form data-zone-form'.($edit===null?'':' data-zone-edit'). ' method="post" action="'.$url.'"><input type="hidden" name="building_action" value="'.($edit===null?'create_map_zone':'update_map_zone').'"><input type="hidden" name="csrf_token" value="'.$h($token).'">';
+            if ($edit!==null) $html.='<input type="hidden" name="zone_id" value="'.$h($edit['id']).'"><input type="hidden" name="zone_revision" value="'.$h($edit['revision']).'">';
+            $html.='<label>Zonenaam <input name="zone_name" maxlength="160" required value="'.$h($edit['zone_name']??'').'" placeholder="Bijv. Werkgebied"></label><label>Straal (m) <input name="radius_metres" type="number" min="1" max="5000" step="0.01" value="'.$h($edit['radius_metres']??25).'" required></label>';
+            $html.='<details><summary>Coördinaten handmatig aanpassen</summary><label>Breedtegraad <input name="latitude" type="number" min="50.7" max="53.8" step="0.0000001" value="'.$h(number_format((float)($edit['latitude']??$location['lat']),7,'.','')).'" required></label><label>Lengtegraad <input name="longitude" type="number" min="3" max="7.4" step="0.0000001" value="'.$h(number_format((float)($edit['longitude']??$location['lon']),7,'.','')).'" required></label></details>';
+            $html.='<button type="submit">Zone opslaan</button>'.($edit===null?'<button type="reset">Annuleren</button>':'<a href="'.$url.'#gebouwkaart">Annuleren</a>').'<p data-map-notice role="status"></p></form>';
         } elseif ($location!==null && $zones!==null) $html.='<p>Alleen bekijken. Voor zoneopslag zijn projectbeheerrechten en de bestaande Office-test zoneactivering nodig.</p>';
         return $html.'</div></div></section>';
     }
