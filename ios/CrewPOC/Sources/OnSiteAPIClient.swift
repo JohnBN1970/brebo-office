@@ -29,12 +29,25 @@ struct OnSiteVerifiedIdentity: Decodable {
 
 
 
-struct OnSiteBootstrap: Decodable, Equatable {
+struct OnSiteBootstrap: Codable, Equatable {
     let employee: OnSiteBootstrapEmployee
     let projects: [OnSiteBootstrapProject]
+    // Absent until Office exposes an authenticated, reviewed-session projection.
+    let approvedEvents: [String: Date]?
+
+    enum CodingKeys: String, CodingKey {
+        case employee, projects
+        case approvedEvents = "approved_events"
+    }
+
+    init(employee: OnSiteBootstrapEmployee, projects: [OnSiteBootstrapProject], approvedEvents: [String: Date]? = nil) {
+        self.employee = employee
+        self.projects = projects
+        self.approvedEvents = approvedEvents
+    }
 }
 
-struct OnSiteBootstrapEmployee: Decodable, Equatable {
+struct OnSiteBootstrapEmployee: Codable, Equatable {
     let id: String
     let displayName: String
     let language: String
@@ -46,13 +59,13 @@ struct OnSiteBootstrapEmployee: Decodable, Equatable {
     }
 }
 
-struct OnSiteBootstrapProject: Decodable, Identifiable, Equatable {
+struct OnSiteBootstrapProject: Codable, Identifiable, Equatable {
     let id: String
     let name: String
     let zones: [OnSiteBootstrapZone]
 }
 
-struct OnSiteBootstrapZone: Decodable, Identifiable, Equatable {
+struct OnSiteBootstrapZone: Codable, Identifiable, Equatable {
     let id: String
     let name: String
     let latitude: Double
@@ -90,9 +103,12 @@ struct OnSiteChallenge: Decodable {
 enum OnSiteAPIError: LocalizedError {
     case invalidResponse
     case server(String)
+    case unauthorized
 
     var errorDescription: String? {
         switch self {
+        case .unauthorized:
+            return "Dit apparaat is niet meer gekoppeld. Vraag een nieuwe activatiecode in Office."
         case .invalidResponse:
             return "Office gaf geen geldige reactie."
         case .server(let message):
@@ -149,11 +165,82 @@ struct OnSiteAPIClient {
         )
     }
 
+    func personalWorkPackages(deviceToken: String) async throws -> [OnSiteWorkPackage] {
+        let request = try workPackageRequest(deviceToken: deviceToken)
+        let data = try await packageData(request, limit: 900_000)
+        let result = try JSONDecoder().decode(OnSitePackageListResponse.self, from: data)
+        guard result.ok, result.contract == "onsite-work-packages-v1" else { throw OnSiteAPIError.invalidResponse }
+        return result.packages
+    }
+
+    func acknowledgeWorkPackage(_ package: OnSiteWorkPackage, deviceToken: String) async throws {
+        var request = try workPackageRequest(deviceToken: deviceToken)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "action": "acknowledge", "project_id": package.projectId,
+            "wbs_node_id": package.wbsNodeId, "release_revision": package.releaseRevision
+        ])
+        let data = try await packageData(request, limit: 4096)
+        struct Ack: Decodable { let ok: Bool; let acknowledged: Bool }
+        let result = try JSONDecoder().decode(Ack.self, from: data)
+        guard result.ok, result.acknowledged else { throw OnSiteAPIError.invalidResponse }
+    }
+
+    func downloadWorkPackageDocument(_ package: OnSiteWorkPackage, document: OnSitePackageDocument,
+                                     deviceToken: String) async throws -> Data {
+        var request = try workPackageRequest(deviceToken: deviceToken)
+        guard let url = request.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw OnSiteAPIError.invalidResponse
+        }
+        components.queryItems = [
+            URLQueryItem(name: "project_id", value: package.projectId),
+            URLQueryItem(name: "wbs_node_id", value: package.wbsNodeId),
+            URLQueryItem(name: "release_revision", value: String(package.releaseRevision)),
+            URLQueryItem(name: "document_id", value: document.id)
+        ]
+        request.url = components.url
+        return try await packageData(request, limit: 25 * 1024 * 1024, document: true)
+    }
+
+    private func workPackageRequest(deviceToken: String) throws -> URLRequest {
+        // Do not send new employee data to an old or production host.
+        guard baseURL.scheme == "https", baseURL.host == "office-test.brebobv.nl",
+              baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "office-test" else {
+            throw OnSiteAPIError.server("Werkpakketten zijn alleen beschikbaar op Office-test.")
+        }
+        var request = URLRequest(url: endpointURL("/api/onsite/v1/work-packages"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue("Bearer \(deviceToken)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private func packageData(_ request: URLRequest, limit: Int, document: Bool = false) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request, delegate: OnSitePackageNoRedirect())
+        guard let http = response as? HTTPURLResponse else { throw OnSiteAPIError.invalidResponse }
+        if http.statusCode == 401 { throw OnSiteAPIError.unauthorized }
+        guard http.statusCode == 200,
+              http.expectedContentLength < 0 || http.expectedContentLength <= Int64(limit),
+              http.mimeType == (document ? "application/octet-stream" : "application/json") else {
+            throw OnSiteAPIError.invalidResponse
+        }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw OnSiteAPIError.invalidResponse }
+            data.append(byte)
+        }
+        return data
+    }
+
     private func endpointURL(_ path: String) -> URL {
         // Preserve a configured /office-test prefix while keeping API paths stable.
         let prefix = baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let suffix = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return baseURL.deletingLastPathComponent().appending(path: prefix.isEmpty ? suffix : prefix + "/" + suffix)
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+        components.path = "/" + (prefix.isEmpty ? suffix : prefix + "/" + suffix)
+        components.query = nil
+        components.fragment = nil
+        return components.url!
     }
 
     private func authorizedGet<T: Decodable>(path: String, deviceToken: String) async throws -> T {
@@ -183,12 +270,15 @@ struct OnSiteAPIClient {
         guard let http = response as? HTTPURLResponse else {
             throw OnSiteAPIError.invalidResponse
         }
+        if http.statusCode == 401 { throw OnSiteAPIError.unauthorized }
         guard 200..<300 ~= http.statusCode else {
             let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let error = payload?["error"] as? String ?? "request_failed"
             throw OnSiteAPIError.server(error)
         }
-        return try JSONDecoder().decode(T.self, from: data)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(T.self, from: data)
     }
 
     private func post<T: Decodable>(path: String, body: [String: String]) async throws -> T {
@@ -203,6 +293,7 @@ struct OnSiteAPIClient {
             throw OnSiteAPIError.invalidResponse
         }
 
+        if http.statusCode == 401 { throw OnSiteAPIError.unauthorized }
         guard 200..<300 ~= http.statusCode else {
             let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let error = payload?["error"] as? String ?? "verification_failed"
@@ -214,11 +305,25 @@ struct OnSiteAPIClient {
 }
 
 enum OnSiteConfiguration {
+    static var isOfficeTest: Bool {
+        (Bundle.main.object(forInfoDictionaryKey: "OnSiteEnvironment") as? String) == "office-test"
+    }
+
     static var apiBaseURL: URL {
         if let configured = Bundle.main.object(forInfoDictionaryKey: "OnSiteAPIBaseURL") as? String,
            let url = URL(string: configured) {
             return url
         }
         return URL(string: "https://sboffice.brebobv.nl")!
+    }
+}
+
+
+private final class OnSitePackageNoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
