@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import time
 from urllib.parse import urlencode
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -272,7 +273,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(request(data={**stale, "action": "save_settings", "entity": {"title": "Verouderde wijziging"}})[0] == 409,
                    "Stale revision overwrote an already saved dossier")
 
-            save("save_element", {"code": "GEVEL-01", "name": "Fictieve gevel", "source_element_id": 101,
+            save("save_element", {"code": "GEVEL-01", "name": "Fictieve gevel", "classification": "21", "source_element_id": 101,
                                  "zone_id": 1001, "zone": "Voorgevel", "discipline": "Bouwkundig",
                                  "quantity": 100, "unit": "m2", "inspection_coverage": "inspected",
                                  "condition_score": 4, "condition_verified": True, "inspection_date": "2026-12-09",
@@ -305,6 +306,45 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             save("save_scenario", {"name": "Fictieve spreidingsproef", "mode": "balanced", "year_shift": 1,
                                   "annual_budget_euros": "500,00", "description": "Urgente maatregel mag niet worden uitgesteld",
                                   "measure_overrides": [{"measure_id": measure, "enabled": True, "cost_factor_percent": "100,00"}]})
+            # The Twinq download uses the real session, ACL, CSRF, revision
+            # and source measures. It is not a report issuance or DB mutation.
+            fields = controls()
+            export_data = {**fields, "action": "export_twinq",
+                           "twinq_objectcode": "CI-001",
+                           "twinq_fund_default": "10 - Verhuurder",
+                           "twinq_funds": {measure: "20 - Huurder"}}
+            status, headers, xml_bytes = request(data=export_data, accept="application/xml")
+            demand(status == 200 and "application/xml" in headers.get("Content-Type", "")
+                   and headers.get("Content-Disposition", "").endswith('.xml"'),
+                   f"Twinq download is not an XML attachment: {status} {xml_bytes[:450]!r}")
+            root = ET.fromstring(xml_bytes)
+            rows = root.findall("TTWinq")
+            demand(root.tag == "NewDataSet" and len(rows) == 1
+                   and rows[0].findtext("objectcode") == "CI-001"
+                   and rows[0].findtext("groepscode") == "21"
+                   and rows[0].findtext("prijs") == "1210.0000"
+                   and rows[0].findtext("han_prijs") == "1000.00"
+                   and rows[0].findtext("han_btwtarief") == "H"
+                   and rows[0].findtext("han_fonds") == "20 - Huurder",
+                   "Real authenticated Twinq XML download loses field mapping, VAT or fund")
+            demand(controls()["revision"] == fields["revision"],
+                   "A Twinq download must never change MJOP revision")
+            demand(request(actor=2, data=export_data, accept="application/xml")[0] == 403,
+                   "Read-only operator can export Twinq data through another session")
+            demand(request(data={**export_data, "csrf_token": "invalid"}, accept="application/xml")[0] == 403,
+                   "Twinq download bypasses CSRF")
+            demand(request(data={**export_data, "revision": "-1"}, accept="application/xml")[0] == 422,
+                   "Twinq download accepts an invalid revision")
+            demand(request(data={**export_data, "revision": "0"}, accept="application/xml")[0] == 409,
+                   "Twinq export ignores stale dossier revision")
+            demand(request(data={**export_data, "twinq_objectcode": ""}, accept="application/xml")[0] == 422,
+                   "Twinq export accepts a missing external objectcode")
+            status, _, export_page = request(query={"tab": "reports"}, accept="text/html")
+            demand(status == 200 and b"twinq_objectcode" in export_page
+                   and b"Twinq XML downloaden" in export_page,
+                   "Reports screen has no Twinq export form")
+            print("MAINTENANCE_TWINQ_AUTHENTICATED_XML_HTTP=PASS")
+
             fields = controls()
             demand(request(data={**fields, "action": "save_scenario", "expected_override_count": 1,
                                  "entity": {"name": "Ontbrekende scenarioregel", "mode": "custom"}})[0] == 422,
