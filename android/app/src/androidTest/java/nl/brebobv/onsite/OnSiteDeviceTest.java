@@ -93,7 +93,7 @@ public class OnSiteDeviceTest {
                 a.setIntent(routing);
             });
             // The deliberately unreachable emulator API proves the activation was attempted.
-            assertTrue(device.wait(Until.hasObject(By.text("Geen verbinding met Office. Probeer opnieuw.")),10000));
+            assertTrue(device.wait(Until.hasObject(By.text("Geen verbinding met Office of fout bij het verwerken van de activatie. Probeer opnieuw.")),10000));
             assertNull(new Vault(context).token());
             device.findObject(By.text("OK")).click();
         }
