@@ -431,9 +431,9 @@ def main() -> None:
 require "office-independent/src/Buildings/OfficeBuildingCreateForm.php";
 require "office-independent/src/Process/OfficeFr201FormView.php";
 echo '<section class="lead-detail-buildings"><h2>Gebouwen</h2><form><label>Gebouwen<select multiple name="building_ids[]"><option>Fictief gebouw</option></select></label><button>Koppelingen opslaan</button></form><form>';
-echo \\Brebo\\Office\\Buildings\\OfficeBuildingCreateForm::render();
+echo \Brebo\Office\Buildings\OfficeBuildingCreateForm::render();
 echo '</form></section><section class="lead-detail-summary"><p><strong>Bron:</strong> Fictief</p></section><section class="lead-detail-readiness"><h2>Intakecontrole</h2><ul><li>Fictief punt</li></ul></section>';
-echo \\Brebo\\Office\\Process\\OfficeFr201FormView::render(1, [], 0, "/office-test/crm/aanvragen/detail", "fixture-csrf", true);
+echo \Brebo\Office\Process\OfficeFr201FormView::render(1, [], 0, "/office-test/crm/aanvragen/detail", "fixture-csrf", true);
 '''], cwd=ROOT, text=True)
         lead_css = subprocess.check_output([php, str(ROOT / "office-independent/public/office-leads-styles.php")], cwd=ROOT, text=True)
         shell = (fixtures / "projects.html").read_text()
