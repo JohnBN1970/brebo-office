@@ -97,6 +97,58 @@ final class OfficeMaintenanceView
         return $h.'<details class="mjop-editor" id="mjop-plan-settings"'.($c['revision']===0?' open':'').'><summary>Planinstellingen</summary>'.$f.'</details>';
     }
 
+
+    /** Read-only catalog search. An explicit user selection only prefills the form. */
+    private static function libraryPanel(array $c, string $kind): string
+    {
+        $lib=$c['library']??null;
+        if (!is_array($lib)) {
+            return isset($c['library_error']) ? self::panel('Kennisbibliotheek',
+                '<p role="status">'.self::h($c['library_error']).'</p>') : '';
+        }
+        if ($kind==='defects') {
+            return self::panel('Gebrekenbibliotheek',
+                '<p>De aangeleverde Onderhoudsbibliotheek 2025 bevat geen ingevulde gebreken. Voeg een aparte gebrekencatalogus toe.</p>');
+        }
+        $tab=$kind==='building_parts'?'inspection':'measures';
+        $query=(string)($lib['query']??'');
+        $form='<form class="mjop-form" method="get" action="/office-test/onderhoud">'
+            .'<input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'">'
+            .'<input type="hidden" name="tab" value="'.$tab.'">'
+            .'<label class="mjop-field"><span>Zoek op code of omschrijving</span>'
+            .'<input name="library_q" maxlength="100" value="'.self::h($query).'"></label>'
+            .'<button type="submit" class="mjop-button mjop-button-secondary">Zoeken</button></form>';
+        if ($query!=='') {
+            $matches=is_array($lib['matches']??null)?$lib['matches']:[];
+            if (!$matches) $form.='<p class="mjop-empty">Geen vermeldingen gevonden.</p>';
+            else {
+                $form.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr>'
+                    .'<th>Code</th><th>Omschrijving</th><th>Brongegeven</th><th>Koppeling</th>'
+                    .($c['can_manage']?'<th>Selectie</th>':'').'</tr></thead><tbody>';
+                foreach ($matches as $row) {
+                    $status=$kind==='building_parts'?($row['mapping_status']??'') : ($row['link_status']??'');
+                    $detail=$kind==='building_parts'?(string)($row['unit']??'')
+                        :'EUR '.number_format((float)($row['rate']??0),2,',','.').' per '.(string)($row['unit']??'');
+                    $warning=$status==='ambiguous'?'Meerdere mogelijkheden; controleren'
+                        :($status==='generic_overhead'?'Algemene toeslag'
+                        :($status==='missing_code'?'Geen geldige koppelcode':'Ter beoordeling'));
+                    $form.='<tr><td>'.self::h($row['code']).'</td><td>'.self::h($row['name']).'</td>'
+                        .'<td>'.self::h($detail).'</td><td>'.self::h($warning).'</td>';
+                    if ($c['can_manage']) {
+                        $allowed=!in_array($status,['generic_overhead','missing_code'],true);
+                        $link=self::url($c,['tab'=>$tab,'library_q'=>$query,'library_id'=>(int)$row['source_id']]);
+                        $form.='<td>'.($allowed?'<a href="'.self::h($link).'#mjop-editor">Gebruik als invulhulp</a>':'Handmatig beoordelen').'</td>';
+                    }
+                    $form.='</tr>';
+                }
+                $form.='</tbody></table></div><p class="mjop-note">Maximaal 24 resultaten. Verfijn zo nodig je zoekterm.</p>';
+            }
+        }
+        $form.='<p class="mjop-note">Bron: Onderhoudsbibliotheek 2025. Dit zijn referenties, geen inspectiebesluiten. '
+            .'Controleer elk bouwdeel, de bronprijs, de onderhoudscyclus en het planjaar vóór opslaan.</p>';
+        return self::panel('Kennisbibliotheek · '.($kind==='building_parts'?'Bouwdelen':'Onderhoudsmaatregelen'),$form);
+    }
+
     private static function inspection(array $c):string
     {
         $rows=[];foreach($c['dossier']['elements'] as $e)$rows[]=[$e['code'].' · '.$e['name'],($e['zone']??'').' / '.$e['discipline'],$e['quantity'].' '.$e['unit'],OfficeMaintenanceReport::coverageLabel($e['inspection_coverage']),($e['condition_verified']??false)?(string)$e['condition_score']:'Niet bevestigd',$e['inspection_date']??'',$e['id']];
