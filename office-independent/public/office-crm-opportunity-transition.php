@@ -56,6 +56,19 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='save_deal_intake') {
+        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest() || !(getenv('OFFICE_CRM_DEAL_INTAKE_SCHEMA_VERIFIED')==='enabled')) {http_response_code(403);exit('Deal-intake niet vrijgegeven.');}
+        try {
+            require_once dirname(__DIR__).'/src/Crm/OfficeCrmDealIntake.php';
+            $revision=filter_var($_POST['intake_revision']??null,FILTER_VALIDATE_INT);
+            $values=$_POST['intake']??null;
+            $reason=$_POST['intake_reason']??null;
+            if (!is_int($revision) || !is_array($values) || !is_string($reason)) throw new DomainException('Ongeldige invoer');
+            (new \Brebo\Office\Crm\OfficeCrmDealIntake($db))->save($id,(int)$operator->operatorId,$revision,$values,$reason);
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=overzicht',true,303);exit;
+        } catch (DomainException $e) {http_response_code(409);exit('Deal-intake niet opgeslagen: '.$e->getMessage());}
+        catch (Throwable $e) {http_response_code(503);exit('Deal-intake tijdelijk niet beschikbaar.');}
+    }
     if (in_array($action, ['set_quotation_sale_price', 'approve_quotation'], true)) {
         if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
             || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
@@ -1110,6 +1123,19 @@ if ($tab==='overzicht' && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled'
         } else echo '<p>Geen gekoppelde Lead; deze Deal is rechtstreeks aangemaakt.</p>';
     } catch (\Throwable $e) {
         echo '<p>Intakegegevens tijdelijk niet beschikbaar.</p>';
+    }
+    if (getenv('OFFICE_CRM_DEAL_INTAKE_SCHEMA_VERIFIED')==='enabled' && $operator->canEditCrm && $item['status']==='open') {
+        try {
+            require_once dirname(__DIR__).'/src/Crm/OfficeCrmDealIntake.php';
+            $service=new \Brebo\Office\Crm\OfficeCrmDealIntake($db);
+            $saved=$service->load($id);
+            echo '<h3>Gegevens aanvullen</h3><form method="post" class="office-dossier-form"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="save_deal_intake"><input type="hidden" name="intake_revision" value="'.(int)$saved['revision'].'">';
+            foreach (\Brebo\Office\Crm\OfficeCrmDealIntake::FIELDS as $key=>$label) {
+                $value=$saved['data'][$key]??($intake['data'][$key]??'');
+                echo '<label>'.$h($label).'<textarea name="intake['.$h($key).']" maxlength="10000" rows="3">'.$h($value).'</textarea></label>';
+            }
+            echo '<label>Reden wijziging<input name="intake_reason" maxlength="500" required></label><button type="submit">Aanvullingen opslaan</button></form>';
+        } catch (Throwable $e) {echo '<p>Deal-aanvullingen tijdelijk niet beschikbaar.</p>';}
     }
     echo '</section>';
 }
