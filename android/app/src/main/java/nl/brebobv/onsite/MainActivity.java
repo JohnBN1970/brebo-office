@@ -134,6 +134,7 @@ public final class MainActivity extends Activity {
                     Zones.prefs(this).edit().putBoolean("consent",false).commit();Zones.stop(this);render();
                 });
             button("Projecten en meldingen synchroniseren",()->{SyncWorker.schedule(this);message("Synchronisatie aangevraagd.");});
+            if(Api.isCurrentOfficeTest())button("Mijn werkpakketten",()->startActivity(new Intent(this,WorkPackagesActivity.class)));
             button("Inspreken (lokale test)", this::openVoiceCapture);
             text("MIJN PROJECTZONES",12,Color.rgb(38,102,82));
             try {
