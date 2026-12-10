@@ -44,6 +44,6 @@ $commercial['recipes']['r1']['inherited']=['ak'=>true,'risk'=>true,'profit'=>tru
 $commercial['recipes']['r1']['override_percentages']=['ak'=>null,'risk'=>null,'profit'=>null];
 ob_start();require __DIR__.'/../public/office-calc-crm-commercial-panel.php';$old=ob_get_clean();
 $check(!str_contains($old,'name="method"')&&!str_contains($old,'save_line_overrides')
-    && str_contains($old,'save_recipe_overrides')&&str_contains($old,'nog niet vrijgegeven'),
+    && str_contains($old,'save_recipe_overrides')&&str_contains($old,'wachten op'),
     'Old schema remains compatible and cannot expose unauthorized method or line writes');
 echo "CALC_MARGIN_STAART_PANEL_RENDER=PASS\n";
