@@ -248,6 +248,18 @@ try {
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
         'submitted'=>$method === 'POST' && $error !== '' ? $_POST : [],
     ];
+    if ($tab==='inspection' && $method==='GET') {
+        require_once $src . 'Maintenance/OfficeMaintenanceKnowledge.php';
+        try {
+            $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$_GET);
+        } catch (DomainException $e) {
+            $respondError(404,'Kennisselectie niet toegankelijk.');
+        } catch (Throwable $e) {
+            // Optional knowledge must not disable the existing inspection workflow.
+            error_log('Maintenance knowledge: '.get_class($e).' '.$e->getCode());
+            $context['knowledge_workspace']=['enabled'=>true,'projects'=>[],'error'=>'Kennisbibliotheek tijdelijk niet beschikbaar.'];
+        }
+    }
     foreach (['source_elements'=>['office_building_elements','id,element_code,description,classification_code,quantity,unit'], 'zones'=>['office_building_zones','id,zone_name']] as $key=>[$table,$columns]) {
         try {
             $q = $db->prepare('SELECT ' . $columns . ' FROM ' . $table . ' WHERE building_id=? ORDER BY id');

@@ -41,6 +41,63 @@ final class OfficeMaintenanceKnowledge
         }
     }
 
+    public static function enabled(): bool
+    {
+        return getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')==='enabled'
+            && getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')==='enabled';
+    }
+
+    /** Explicit project selection; a building link is never itself a knowledge grant. */
+    public function projects(int $actor,int $building): array
+    {
+        (new OfficeMaintenanceAccess($this->db))->require($actor,$building);
+        if (!self::enabled()) return [];
+        $q=$this->db->prepare("SELECT DISTINCT p.id,p.code,p.title FROM office_project_buildings pb
+            JOIN office_projects p ON p.id=pb.project_id
+            JOIN office_project_memberships m ON m.project_id=p.id AND m.operator_id=?
+            WHERE pb.building_id=? AND m.permission IN ('read','manage') ORDER BY p.id");
+        $q->execute([$actor,$building]);
+        $access=new OfficeAiKnowledgeAccess($this->db);
+        $rows=[];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if ($access((string)$actor,'project',(string)$row['id'],'read')) {
+                $rows[]=['id'=>(int)$row['id'],'label'=>trim((string)$row['code'].' · '.(string)$row['title'])];
+            }
+        }
+        return $rows;
+    }
+
+    public function workspace(int $actor,int $building,array $query): array
+    {
+        $result=['enabled'=>self::enabled(),'projects'=>[],'project'=>null,'domain'=>'inspection','catalogue'=>[],'selected'=>null,'error'=>''];
+        if (!$result['enabled']) return $result;
+        $result['projects']=$this->projects($actor,$building);
+        $project=$query['knowledge_project']??'';
+        $domain=$query['knowledge_domain']??'inspection';
+        $token=$query['knowledge_source']??'';
+        if (!is_string($project)||!is_string($domain)||!is_string($token)||!in_array($domain,self::DOMAINS,true)) {
+            throw new DomainException('Ongeldige kennisselectie.');
+        }
+        $result['domain']=$domain;
+        if ($project==='') {
+            if ($token!=='') throw new DomainException('Kies eerst een project.');
+            return $result;
+        }
+        if (!preg_match('/^[1-9][0-9]*$/D',$project) || !is_int($projectId=filter_var($project,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))
+            || !in_array($projectId,array_column($result['projects'],'id'),true)) throw new DomainException('Kennisproject niet toegankelijk.');
+        $result['project']=$projectId;
+        $result['catalogue']=$this->catalogue($actor,$building,$projectId,$domain);
+        if ($token!=='') {
+            if (!preg_match('/^([a-f0-9]{32}):([1-9][0-9]{0,9}):([a-f0-9]{64})$/D',$token,$m)) throw new DomainException('Ongeldige kennisbron.');
+            try {
+                $result['selected']=$this->select($actor,$building,$projectId,$domain,[['id'=>$m[1],'revision'=>(int)$m[2],'sha256'=>$m[3]]])[0];
+            } catch (\RuntimeException|DomainException $e) {
+                $result['error']='Kennisbron niet meer beschikbaar of gewijzigd. Kies een actuele goedgekeurde bron.';
+            }
+        }
+        return $result;
+    }
+
     /** At most 100 current approved sources, as in the existing knowledge store. */
     public function catalogue(int $actor,int $building,int $project,string $domain): array
     {

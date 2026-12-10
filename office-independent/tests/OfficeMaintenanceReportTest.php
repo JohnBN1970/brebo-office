@@ -59,6 +59,10 @@ $photoView=OfficeMaintenanceView::render(array_replace($context,['dossier'=>$pho
 $check(str_contains($photoView,'view=inspection_photo&amp;photo_id=42')&&str_contains($photoView,'name="photo_id"')&&str_contains($photoView,'Gevel &lt;detail&gt;'),'Inspection offers escaped private photo links and unlinked photo selection.');
 $check(!str_contains($photoView,'method="post"'),'Photo selection does not grant mutation rights.');
 
+$knowledgeRow=['id'=>str_repeat('a',32),'revision'=>1,'title'=>'CI <bron>','source'=>'CI referentie','sha256'=>str_repeat('b',64)];
+$knowledgeView=OfficeMaintenanceView::render(array_replace($context,['can_manage'=>false,'knowledge_workspace'=>['enabled'=>true,'projects'=>[['id'=>1,'label'=>'CI project']],'project'=>1,'domain'=>'inspection','catalogue'=>[$knowledgeRow],'selected'=>$knowledgeRow+['content'=>'<script>test</script>'],'error'=>'']]));
+$check(str_contains($knowledgeView,'Kennisbibliotheek')&&str_contains($knowledgeView,'knowledge_source=')&&str_contains($knowledgeView,'&lt;script&gt;test&lt;/script&gt;')&&!str_contains($knowledgeView,'<script>test</script>'),'Read-only knowledge workspace shows exact escaped source.');
+$check(!str_contains($knowledgeView,'method="post"'),'Knowledge preview is read only.');
 $aiContext=array_replace($context,['photo_ai_enabled'=>true,'photos'=>[['id'=>42,'title'=>'Gevel <detail>']],'photo_proposal'=>['source'=>['photoId'=>'42','revision'=>7,'originalSha256'=>str_repeat('a',64)],'observation'=>['summary'=>'<script>onzeker</script>','observations'=>[['building_part'=>'Kozijn','visible_evidence'=>'Verflaag','possible_defect'=>null,'suggested_follow_up'=>'Vervolgonderzoek']],'limitations'=>['Onbekende omvang'],'human_review_required'=>true]]]);
 $aiView=OfficeMaintenanceView::render($aiContext);
 $check(str_contains($aiView,'name="action" value="suggest_photo"')&&str_contains($aiView,'name="photo_ai_confirm"')&&str_contains($aiView,'AI-voorstel ter beoordeling'),'AI photo analysis is explicit and visible in existing inspection screen.');
