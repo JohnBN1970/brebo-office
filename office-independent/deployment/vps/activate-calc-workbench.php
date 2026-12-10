@@ -103,19 +103,18 @@ if ($mode === '--apply-schema') {
     exec('/usr/bin/gzip -t -- '.escapeshellarg($backup).' >/dev/null 2>&1', $output, $result);
     demand($result === 0, 'BACKUP_CORRUPT');
     unset($backup, $expected);
-    $allowed = [];
-    foreach ($db->query('SHOW GRANTS')->fetchAll(PDO::FETCH_COLUMN) as $grant) {
-        if (!preg_match('/ ON \x60?brebo_office_test\x60?\.\* TO /i', $grant)) continue;
-        if (preg_match('/^GRANT ALL PRIVILEGES ON /i', $grant)) {
-            $allowed = ['ALTER','CREATE','INDEX','REFERENCES','INSERT','SELECT']; break;
-        }
-        if (preg_match('/^GRANT (.*?) ON /i', $grant, $m)) {
-            foreach (explode(',', $m[1]) as $permission) $allowed[] = trim(strtoupper($permission));
-        }
-    }
-    foreach (['ALTER','CREATE','INDEX','REFERENCES','INSERT','SELECT'] as $required) {
-        demand(in_array($required, $allowed, true), 'MIGRATION_PRIVILEGES_UNVERIFIED');
-    }
+    // Never give the application account DDL grants. A root-only operator uses
+    // the existing local MariaDB socket and the reviewed migration sources.
+    $socket = '/run/mysqld/mysqld.sock';
+    demand(file_exists($socket) && !is_link($socket), 'LOCAL_DB_SOCKET_REQUIRED');
+    $db = new PDO('mysql:unix_socket='.$socket.';dbname=brebo_office_test;charset=utf8mb4',
+        'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_EMULATE_PREPARES => false]);
+    demand($db->query('SELECT DATABASE()')->fetchColumn() === 'brebo_office_test'
+        && preg_match('/^root@localhost$/D', (string)$db->query('SELECT CURRENT_USER()')->fetchColumn()) === 1,
+        'LOCAL_DBA_IDENTITY_REQUIRED');
+    $adminPlan = OfficeCalcWorkbenchSchemaPlan::plan($db, $release, $features);
+    foreach ($adminPlan as $state) demand($state['status'] !== 'BLOCKED', 'DBA_PLAN_BLOCKED');
     foreach ($features as $feature) {
         $stillCurrent();
         $state = OfficeCalcWorkbenchSchemaPlan::plan($db, $release, [$feature])[$feature];
