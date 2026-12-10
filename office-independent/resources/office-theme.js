@@ -89,6 +89,7 @@
   const init = () => {
     const viewport = window.matchMedia('(max-width: 760px)');
     const menus = document.querySelectorAll('.office-menu-disclosure');
+    if (!menus.length) return;
     const sync = () => menus.forEach(menu => { menu.open = !viewport.matches; });
     sync();
     viewport.addEventListener('change', sync);
