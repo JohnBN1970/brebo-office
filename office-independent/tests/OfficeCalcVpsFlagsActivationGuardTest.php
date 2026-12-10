@@ -9,7 +9,7 @@ foreach ([
     'posix_geteuid() !== 0'=>'root-only',
     'CONFIRM-OFFICE-TEST-CALC-FLAGS'=>'explicit apply consent',
     'CALC_SCHEMA=VERIFIED'=>'database schema prerequisite',
-    'a3a1c430217548273b556871dacbde67bed87c21'=>'reviewed migrator blob',
+    'de0bd012695f69fcd89865eeea8a83e70d8f67d4'=>'reviewed migrator blob',
     '/etc/php/8.3/fpm/pool.d/brebo-office-test.conf'=>'dedicated test pool',
     '/usr/local/sbin/office-test-calc-migrate.php'=>'root-owned schema verifier',
     'EXPLICITLY_DISABLED_'=>'never overwrite disabled',
@@ -28,5 +28,5 @@ $check($schemaAt!==false&&$backupAt!==false&&$replaceAt!==false
     &&$lintAt!==false&&$reloadAt!==false&&$schemaAt<$backupAt
     &&$backupAt<$replaceAt&&$replaceAt<$lintAt&&$lintAt<$reloadAt,
     'verification, private backup, atomic replace, syntax and reload ordering');
-$check(substr_count($source,'OFFICE_CALC_')===4,'only four Calc flags are activated');
+$check(substr_count($source,'OFFICE_CALC_')===5,'only five reviewed Calc flags are activated');
 echo "CALC_VPS_FPM_FLAG_ACTIVATION_CONTRACT=PASS\n";
