@@ -263,6 +263,7 @@ jobs:
           php -l office-independent/public/office-buildings.php
           php office-independent/tests/OfficeBuildingMapCardsTest.php
           php office-independent/tests/OfficeBuildingHeaderMapTest.php
+          php office-independent/tests/OfficeBagBlockLookupTest.php
           node --check office-independent/resources/office-building-header-map.js
           php -l office-independent/src/Project/OfficeBuildingElementRepository.php
           php office-independent/tests/OfficeCalcDecimalBaselineReadContractTest.php
