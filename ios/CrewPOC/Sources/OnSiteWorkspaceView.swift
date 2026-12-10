@@ -94,6 +94,13 @@ struct OnSiteWorkspaceView: View {
                     .accessibilityIdentifier("onsite.sync-attention")
                 }
             }
+            if OnSiteConfiguration.isOfficeTest {
+                Section("Mijn werk") {
+                    NavigationLink { OnSiteWorkPackagesView() } label: {
+                        Label("Mijn werkpakketten", systemImage: "clipboard")
+                    }
+                }
+            }
             Section("Inspreken") {
                 ForEach(projects) { project in
                     NavigationLink { OnSiteVoiceCaptureView(projectName: project.name) } label: {
