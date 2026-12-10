@@ -240,6 +240,13 @@ maintenanceCheck($repo->report(2,10,$reportId) === $snapshot, 'Authorized reader
 maintenanceCheck(count($snapshot['photos']) === 1 && OfficeMaintenancePhotos::decode($snapshot['photos'][0]) === $photoBytes,
     'Issued report freezes the real authorized photograph.');
 maintenanceCheck($snapshot['photos'][0]['caption'] === 'Fictieve foto voor de technische controle', 'Issued photo retains its caption.');
+$draft=$repo->preview(1,10,'basis');$chapters=array_fill_keys(array_keys(\Brebo\Office\Maintenance\OfficeMaintenanceReport::TEXT_CHAPTERS),'');$chapters['technical']='Fictieve toelichting';
+$edit=['context'=>\Brebo\Office\Maintenance\OfficeMaintenanceReport::textContext($draft),'chapters'=>$chapters,'reviewed'=>true];
+maintenanceReject(fn()=>$repo->issue(2,10,1,'basis',[],$edit),DomainException::class,'Reader cannot issue edited text.');
+maintenanceReject(fn()=>$repo->issue(1,10,1,'basis',['year_from'=>2027,'year_to'=>2028],$edit),DomainException::class,'Text cannot drift to another report selection.');
+maintenanceReject(fn()=>$repo->issue(1,10,1,'basis',[],array_replace($edit,['reviewed'=>false])),InvalidArgumentException::class,'Unreviewed editorial is rejected.');
+$editedId=$repo->issue(1,10,1,'basis',[],$edit);$edited=$repo->report(2,10,$editedId);
+maintenanceCheck($edited['editorial']['chapters']===$chapters&&$edited['editorial']['reviewed_by']==='1'&&$edited['narrative']===$draft['narrative'],'Reviewed editorial is frozen beside unchanged facts.');
 unlink($photoPath);
 maintenanceCheck($repo->report(2,10,$reportId) === $snapshot, 'Issued report survives deletion of the source photo.');
 maintenanceCheck($repo->preview(1,10,'basis')['photos'][0]['status'] === 'unavailable', 'Preview identifies a missing linked photograph.');
