@@ -88,3 +88,55 @@ html[data-office-theme=night] .office-form-page main .office-form-errors { color
   .office-form-page main .office-record-form fieldset { padding: 14px; }
   .office-form-page main .office-form-actions { align-items: stretch; }
 }
+
+/* Embedded record forms in the shared shell: follow the selected Office theme,
+   not the operating system preference or legacy module panel colours. */
+html body.office-lead-detail { color-scheme: light; }
+html[data-office-theme=night] body.office-lead-detail { color-scheme: dark; }
+body.office-lead-detail main { max-width: none; min-width: 0; }
+body.office-lead-detail main > section {
+  background: var(--office-surface, #fff);
+  color: var(--office-ink, #14243c);
+  border: 1px solid var(--office-line, #dbe1e8);
+  padding: clamp(16px, 2vw, 28px);
+  margin: 0 0 16px;
+  min-width: 0;
+}
+body.office-lead-detail main > section :is(h2,h3,legend,p,small,strong,dt,dd,label) { color: inherit; }
+body.office-lead-detail main > section form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  width: 100%;
+  max-width: none;
+}
+body.office-lead-detail main > section fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+  min-width: 0;
+  padding: 18px;
+  margin: 0;
+  border: 1px solid var(--office-line, #dbe1e8);
+  border-radius: 8px;
+}
+body.office-lead-detail main > section legend { padding: 0 8px; font-size: 1rem; font-weight: 700; }
+body.office-lead-detail main > section label { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; font-weight: 600; }
+body.office-lead-detail main > section label > br { display: none; }
+body.office-lead-detail main > section fieldset > p { margin: 0; min-width: 0; }
+body.office-lead-detail main > section :is(input:not([type=hidden]),select,textarea) {
+  display: block; width: 100%; max-width: 100%; min-width: 0;
+  min-height: 44px; padding: 10px 12px;
+  border: 1px solid var(--office-line, #b8c5d3); border-radius: 6px;
+  background: var(--office-surface, #fff); color: var(--office-ink, #14243c);
+  font: inherit; font-weight: 400;
+}
+body.office-lead-detail main > section textarea { min-height: 90px; resize: vertical; }
+body.office-lead-detail main > section select[multiple] { min-height: 140px; max-width: 640px; }
+body.office-lead-detail main > section label:has(input:is([type=checkbox],[type=radio])) { flex-direction: row; align-items: flex-start; }
+body.office-lead-detail main > section input:is([type=checkbox],[type=radio]) { width: 19px; min-height: 19px; height: 19px; padding: 0; flex: 0 0 auto; }
+body.office-lead-detail main > section button { justify-self: start; min-height: 44px; padding: 10px 16px; max-width: 100%; white-space: normal; font: inherit; }
+body.office-lead-detail main > section :is(input,select,textarea,button):focus-visible { outline: 3px solid var(--office-blue,#175a91); outline-offset: 2px; }
+@media (max-width:640px) {
+  body.office-lead-detail main > section fieldset { grid-template-columns: minmax(0,1fr); padding: 12px; }
+}
