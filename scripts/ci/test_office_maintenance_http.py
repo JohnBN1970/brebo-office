@@ -472,7 +472,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             form = report_form(export_page)
             demand(form["attrs"]["method"] == "post", "Manager form is not POST")
             demand(set(form["buttons"]) == {("action", "preview_html"), ("action", "preview_pdf"),
-                   ("action", "preview_csv"), ("action", "issue_report")}, "Report actions are incomplete")
+                   ("action", "preview_csv"), ("action", "edit_report_text"), ("action", "issue_report")}, "Report actions are incomplete")
             demand(form["fields"].count("scenario_id") == 1 and
                    all(form["fields"].count("scope[" + k + "]") == 1 for k in
                        ("zone", "element_id", "discipline", "allocation_key_id", "member_id", "year_from", "year_to")),
@@ -677,6 +677,28 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand("2027–2031" in period_snapshot["narrative"]["intro"]
                    and "geen afzonderlijke reservefondsbehoefte" in period_snapshot["narrative"]["financial"],
                    "Narrative loses period or claims whole-building fund for a selected period")
+            editor_query = {"tab":"reports","edit":"report-text","scope[year_from]":"2027","scope[year_to]":"2031"}
+            status, _, editor_body = request(query=editor_query)
+            demand(status==200, "Text editor not available")
+            editor = json.loads(editor_body)["report_text_editor"]
+            editorial = {**controls(), "scenario_id":"basis","scope":{"year_from":2027,"year_to":2031},
+                         "form_complete":"1","report_text_context":editor["context"],
+                         "report_text":{**editor["chapters"],"technical":"CI toelichting <veilig>"},
+                         "report_text_reviewed":"1"}
+            before_text=controls()["revision"]
+            reports_before_text=db.execute("SELECT COUNT(*) FROM office_maintenance_reports").fetchone()[0]
+            status, _, html = request(query={"tab":"reports"},data={**editorial,"action":"preview_edited_html"},accept="text/html")
+            demand(status==200 and b"CI toelichting &lt;veilig&gt;" in html,"Edited report preview missing escaped text")
+            demand(request(query={"tab":"reports"},data={**editorial,"action":"preview_edited_html","report_text_reviewed":"0"})[0]==422,"Unreviewed edited text accepted")
+            demand(request(2,query=editor_query)[0]==200 and "report_text_editor" not in json.loads(request(2,query=editor_query)[2]),"Read-only actor receives editor")
+            demand(request(query={"tab":"reports"},data={**editorial,"action":"preview_edited_html","scope":{"year_from":2027,"year_to":2032}})[0]==409,"Text preview accepts another selection")
+            demand(controls()["revision"]==before_text and db.execute("SELECT COUNT(*) FROM office_maintenance_reports").fetchone()[0]==reports_before_text,"Text preview writes records")
+            status, _, body = request(query={"tab":"reports"},data={**editorial,"action":"issue_edited_report"})
+            demand(status==200,"Edited issuance failed")
+            edited_id=json.loads(body)["report_id"]
+            edited=json.loads(db.execute("SELECT snapshot FROM office_maintenance_reports WHERE report_id=?",(edited_id,)).fetchone()[0])
+            demand(edited["editorial"]["chapters"]["technical"]=="CI toelichting <veilig>" and edited["narrative"]==period_snapshot["narrative"],"Issued editorial not frozen with factual narrative")
+            print("MAINTENANCE_REPORT_TEXT_EDITOR_HTTP=PASS")
             print("MAINTENANCE_FROZEN_NARRATIVE_HTTP=PASS")
 
             # Named cost factors are saved by the real form boundary and applied

@@ -107,6 +107,7 @@ try {
     $scope = OfficeMaintenanceActions::scope($method === 'POST' ? ($_POST['scope'] ?? $_GET['scope'] ?? null) : ($_GET['scope'] ?? null));
     require_once $src . 'Maintenance/OfficeMaintenanceAi.php';
     $photoProposal = null;
+    $textEditor = null;
     $error = '';
     $notice = ($_GET['saved'] ?? '') === '1' ? 'Wijzigingen opgeslagen.' : '';
     if ($method === 'POST') {
@@ -162,6 +163,25 @@ try {
                     'building_id'=>$buildingId, 'tab'=>'reports', 'view'=>'report',
                     'format'=>substr($action, 8), 'scenario_id'=>$scenarioId, 'scope'=>$scope,
                 ]), true, 303); exit;
+            }
+            if ($action === 'edit_report_text') {
+                if($tab!=='reports')throw new InvalidArgumentException('Open de rapportwerkplek.');
+                header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'reports','edit'=>'report-text','scenario_id'=>$scenarioId,'scope'=>$scope]),true,303);exit;
+            }
+            if(in_array($action,['preview_edited_html','preview_edited_pdf','issue_edited_report'],true)){
+                if($tab!=='reports'||($_POST['form_complete']??null)!=='1'||isset($_GET['report'])||isset($_GET['view']))throw new InvalidArgumentException('Open de volledige rapporttekstredacteur.');
+                $snapshot=$repository->preview($actor,$buildingId,$scenarioId,$scope);
+                if($snapshot['revision']!==$revision)throw new DomainException('Revisieconflict: open de rapporttekstredacteur opnieuw.');
+                $edit=['context'=>$_POST['report_text_context']??null,'chapters'=>OfficeMaintenanceReport::textChapters($_POST['report_text']??null),'reviewed'=>($_POST['report_text_reviewed']??null)==='1'];
+                $snapshot=OfficeMaintenanceReport::withText($snapshot,$edit);
+                if($action==='issue_edited_report'){
+                    $report=$repository->issue($actor,$buildingId,$revision,$scenarioId,$scope,$edit);
+                    if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['report_id'=>$report,'revision'=>$revision],JSON_THROW_ON_ERROR);exit;}
+                    header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'reports','report'=>$report,'format'=>'html']),true,303);exit;
+                }
+                if($action==='preview_edited_pdf'){$bytes=OfficeMaintenanceReport::pdf($snapshot);header('Content-Type: application/pdf');header('Content-Disposition: attachment; filename="MJOP-concept-gebouw-'.$buildingId.'.pdf"');echo $bytes;}
+                else{header('Content-Type: text/html; charset=utf-8');echo OfficeMaintenanceReport::html($snapshot);}
+                exit;
             }
             if ($action === 'issue_report') {
                 $report = $repository->issue($actor, $buildingId, $revision, $scenarioId, $scope);
@@ -248,6 +268,10 @@ try {
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
         'submitted'=>$method === 'POST' && $error !== '' ? $_POST : [],
     ];
+    if($tab==='reports'&&$canManage&&$csrf!==''&&$method==='GET'&&($context['edit']??'')==='report-text'){
+        $snapshot=$repository->preview($actor,$buildingId,$scenarioId,$scope);
+        $context['report_text_editor']=['narrative'=>$snapshot['narrative'],'context'=>OfficeMaintenanceReport::textContext($snapshot),'chapters'=>array_fill_keys(array_keys(OfficeMaintenanceReport::TEXT_CHAPTERS),'')];
+    }
     if ($tab==='inspection' && $method==='GET') {
         require_once $src . 'Maintenance/OfficeMaintenanceKnowledge.php';
         try {

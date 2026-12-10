@@ -23,6 +23,11 @@ $narrative=OfficeMaintenanceReport::narrative($snapshot);
 $check($narrative['version']===1&&str_contains($narrative['technical'],'2 geregistreerde bouwdelen')&&str_contains($narrative['technical'],'1 ontbreekt een bevestigde score'),'Narrative identifies confirmed and unconfirmed condition.');
 $check(str_contains($narrative['financial'],OfficeMaintenanceReport::money($snapshot['plan']['summary']['total_cents'])),'Narrative uses calculated amount.');
 $withText=$snapshot;$withText['narrative']=$narrative;
+$chapters=array_fill_keys(array_keys(OfficeMaintenanceReport::TEXT_CHAPTERS),'');$chapters['technical']='CI toelichting <veilig>';
+$edited=OfficeMaintenanceReport::withText($withText,['context'=>OfficeMaintenanceReport::textContext($withText),'chapters'=>$chapters,'reviewed'=>true]);
+$check($edited['narrative']===$narrative&&$edited['plan']===$withText['plan'],'Editorial never changes factual narrative or plan.');
+$check(str_contains(OfficeMaintenanceReport::html($edited),'CI toelichting &lt;veilig&gt;')&&str_contains(OfficeMaintenanceReport::pdf($edited),'CI toelichting'),'Editorial included safely in HTML/PDF.');
+
 $check(str_contains(OfficeMaintenanceReport::html($withText),'Conclusie en vervolgadvies')&&str_contains(OfficeMaintenanceReport::pdf($withText),'Conclusie en vervolgadvies'),'Same frozen narrative included in HTML and PDF.');
 $check(!str_contains(OfficeMaintenanceReport::html($snapshot),'Conclusie en vervolgadvies'),'Historical snapshots do not acquire new text.');
 $scopedText=$snapshot;$scopedText['scope']=['zone'=>'Oostgevel'];$scopedText['plan']=OfficeMaintenancePlan::build($d,'basis',$scopedText['scope']);$scopedText['narrative']=OfficeMaintenanceReport::narrative($scopedText);
