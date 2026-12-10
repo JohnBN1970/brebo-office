@@ -11,21 +11,27 @@ export default defineConfig({
           bindings: {
             OPENAI_API_KEY: "test-openai-key",
             BREBO_SHARED_SECRET: "test-shared-secret-with-sufficient-length",
-            OPENAI_TIMEOUT_MS: "25",
+            // Allow normal fixture transport under concurrent CI load; timeout case deliberately exceeds this.
+            OPENAI_TIMEOUT_MS: "1000",
           },
           outboundService: async (request) => {
             const payload: unknown = await request.json();
             const userText = extractUserText(payload);
             if (userText.includes("Timeout")) {
-              await new Promise((resolve) => setTimeout(resolve, 100));
+              await new Promise((resolve) => setTimeout(resolve, 2000));
             }
             if (!isPrivacySafeProviderRequest(payload)) {
               return Response.json({ error: "unsafe provider request" }, { status: 400 });
             }
             const agent = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_agent_proposal";
+            const vision = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_maintenance_photo_observation";
+            if (vision && (!JSON.stringify(payload).includes('"type":"input_image"') || !JSON.stringify(payload).includes("data:image/jpeg;base64,"))) {
+              return Response.json({ error: "missing photo" }, { status: 400 });
+            }
             const language = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_onsite_language";
             const output = userText.includes("Providerfout")
               ? {}
+              : vision ? { summary: "Fictieve foto-observatie.", observations: [{ building_part: "Kozijn", visible_evidence: "Verflaag lokaal beschadigd", possible_defect: "Aantasting verflaag", suggested_follow_up: "Ter plaatse controleren" }], limitations: ["Geen verborgen gebreken vastgesteld"], human_review_required: true }
               : language ? {status:"translated",detected_language:"pl",translated_text:"Maat 1200 mm",warning:null}
               : agent ? { text: "Controleer dit fictieve voorstel.", suggestedTools: [],
                   calculationProposals: [{ line_id: "frame", field: "quantity", proposed_value: "17.0000", reason: "Fictieve broncontrole", source_refs: ["calculation-line:frame"] }], recipeProposals: [] }

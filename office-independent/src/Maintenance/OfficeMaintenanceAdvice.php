@@ -1,0 +1,101 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Maintenance;
+
+use DomainException;
+
+require_once __DIR__.'/OfficeMaintenanceInput.php';
+
+/** Read-only, deterministic proposal from an explicitly selected approved knowledge revision.
+ * No generated prices, condition scores, invented service lives or automatic dossier mutation.
+ */
+final class OfficeMaintenanceAdvice
+{
+    /** A deliberately small versioned contract, not an official norm or a second catalogue. */
+    public static function rule(array $source): ?array
+    {
+        try {$r=json_decode((string)($source['content']??''),true,16,JSON_THROW_ON_ERROR);}
+        catch (\JsonException $e) {return null;}
+        if (!is_array($r)||($r['schema']??null)!=='mjop_advice_v1') return null;
+        $text=static fn(mixed $v,int $max):bool=>is_string($v)&&trim($v)!==''&&strlen($v)<=$max;
+        foreach(['classification'=>100,'material'=>180,'description'=>2000,'unit'=>30] as $key=>$max) {
+            if (!$text($r[$key]??null,$max)) throw new DomainException('Onderhoudsregel bevat ongeldige tekstvelden.');
+        }
+        if (!array_key_exists('defect_code',$r)||($r['defect_code']!==null&&!$text($r['defect_code'],100))
+            || !in_array($r['kind']??null,['herstel','vervanging','preventief','verbetering'],true)
+            || !is_int($r['cycle_years']??null)||$r['cycle_years']<0||$r['cycle_years']>100
+            || !in_array($r['cycle_basis']??null,['maintenance','installation'],true)
+            || !is_bool($r['building_year_fallback']??null)) throw new DomainException('Onderhoudsregel bevat ongeldige toepassings- of cyclusgegevens.');
+        if ($r['defect_code']===null && $r['kind']==='herstel') throw new DomainException('Herstelregel vereist een gebrekcode.');
+        if ($r['cycle_years']===0 && $r['defect_code']===null) throw new DomainException('Een eenmalige regel vereist een gebrekcode.');
+        $price=$r['unit_cost_cents']??null;$priceYear=$r['price_year']??null;
+        if (($price===null)!==($priceYear===null)
+            || ($price!==null&&(!is_int($price)||$price<=0||$price>OfficeMaintenanceInput::MAX_CENTS
+                ||!is_int($priceYear)||$priceYear<1900||$priceYear>2260))) throw new DomainException('Ongeldige bronraming of prijspeil.');
+        $r['unit_cost_cents']=$price;$r['price_year']=$priceYear;
+        return $r;
+    }
+
+    /** The caller supplies only the server-validated selected source and current building dossier. */
+    public static function preview(array $dossier,array $source,string $edit,array $query,int $currentYear): array
+    {
+        if (!preg_match('/^(new-measure|new-measure-for-defect):([a-zA-Z0-9_-]{1,64})$/D',$edit,$m)) {
+            throw new DomainException('Open een nieuwe maatregel vanuit de inspectiematrix.');
+        }
+        $r=self::rule($source);
+        if ($r===null) return ['available'=>false,'message'=>'Deze bron bevat geen gestructureerde onderhoudsregel. Raadpleeg de tekst handmatig.'];
+        $elements=array_column($dossier['elements'],null,'id');
+        $defects=array_column($dossier['defects'],null,'id');
+        $defect=$m[1]==='new-measure-for-defect'?($defects[$m[2]]??null):null;
+        if ($m[1]==='new-measure-for-defect' && $defect===null) throw new DomainException('Gebrek niet gevonden.');
+        $element=$elements[$defect['element_id']??$m[2]]??null;
+        if ($element===null) throw new DomainException('Bouwdeel niet gevonden.');
+        if (($element['classification']??'')!==$r['classification']
+            || ($defect!==null&&(($defect['code']??'')===''||$defect['code']!==$r['defect_code']))
+            || ($defect===null&&$r['defect_code']!==null)) {
+            return ['available'=>false,'message'=>'Classificatie of gebrekcode komt niet overeen met de gekozen onderhoudsregel.'];
+        }
+        $result=['available'=>true,'calculated'=>false,'description'=>$r['description'],'material'=>$r['material'],
+            'kind'=>$r['kind'],'cycle_years'=>$r['cycle_years'],'cycle_basis'=>$r['cycle_basis'],
+            'building_year_fallback'=>$r['building_year_fallback'],'unit'=>$r['unit'],
+            'element_name'=>$element['name'],'condition'=>($element['condition_verified']??false)?$element['condition_score']:null,
+            'risk'=>$defect['risk']??null,'technical_latest'=>$defect['latest_year']??null,
+            'reference_year'=>null,'reference_basis'=>'','recommended_year'=>null,'cycle_due'=>null,
+            'unit_cost_cents'=>null,'price_year'=>$r['price_year'],'warnings'=>[],
+            'source'=>['id'=>$source['id'],'revision'=>$source['revision'],'sha256'=>$source['sha256'],'reference'=>$source['source']]];
+        if (($query['advice_preview']??null)!=='1') return $result;
+        if (($query['advice_material_confirm']??null)!=='1') throw new DomainException('Bevestig eerst materiaal en toepasselijkheid van de bron.');
+        $basis=$query['advice_basis']??'';$year=$query['advice_year']??'';
+        if (!is_string($basis)||!is_string($year)) throw new DomainException('Ongeldige onderhoudshistorie.');
+        if ($year!=='') {
+            if (!preg_match('/^[0-9]{4}$/D',$year)||(int)$year<1900||(int)$year>$currentYear
+                || ($basis!==$r['cycle_basis'] && !($basis==='building'&&$r['building_year_fallback']))) {
+                throw new DomainException('Kies een passend, bekend referentiejaar.');
+            }
+            $result['reference_year']=(int)$year;$result['reference_basis']=$basis;
+            if ($basis==='building') $result['warnings'][]='Bouwjaar is uitsluitend een expliciete terugval; controleer of het bouwdeel niet later is vervangen.';
+        } elseif ($basis!=='') throw new DomainException('Vul het gekozen referentiejaar in.');
+        $due=$r['cycle_years']>0 && $result['reference_year']!==null?$result['reference_year']+$r['cycle_years']:null;
+        $result['cycle_due']=$due;$latest=$result['technical_latest'];
+        $candidates=array_values(array_filter([$due,$latest],static fn($n)=>$n!==null));
+        if ($result['risk']==='critical') {
+            $candidates[]=$currentYear;
+            $result['warnings'][]='Kritiek risico: direct deskundig beoordelen en zo nodig veiligstellen; wacht niet op het planjaar.';
+        } elseif ($result['risk']==='high') $result['warnings'][]='Hoog risico: beoordeel of uitvoering eerder noodzakelijk is.';
+        if ($candidates!==[]) {
+            $result['recommended_year']=min($candidates);
+            if ($result['recommended_year']<$currentYear) $result['warnings'][]='Termijn verstreken: achterstand, direct beoordelen.';
+            if ($result['recommended_year']<$dossier['settings']['start_year']) $result['warnings'][]='Advies ligt vóór de planhorizon; stel startjaar of achterstand bewust vast.';
+            if ($result['recommended_year']>2260) {$result['recommended_year']=null;$result['warnings'][]='Advies valt buiten het toegestane jaarbereik.';}
+            elseif ($result['recommended_year']>=$dossier['settings']['start_year']+$dossier['settings']['horizon']) $result['warnings'][]='Advies ligt buiten de huidige planhorizon.';
+        } else $result['warnings'][]='Geen bekend onderhoudsjaar of technische uiterste termijn: geen planjaar afgeleid.';
+        if ($r['cycle_years']>0&&$result['reference_year']===null) $result['warnings'][]='Onderhoudscyclus niet doorgerekend wegens ontbrekend referentiejaar.';
+        if ($result['condition']===null) $result['warnings'][]='Conditie is niet bevestigd; geen normscore afgeleid.';
+        if ($r['unit_cost_cents']!==null&&$r['price_year']===$dossier['settings']['price_year']) $result['unit_cost_cents']=$r['unit_cost_cents'];
+        else $result['warnings'][]='Geen passende bronraming op het dossierprijspeil; bepaal de raming afzonderlijk.';
+        $result['warnings'][]='Hoeveelheid, btw, factoren en definitieve maatregel blijven te bevestigen in het bestaande formulier.';
+        $result['calculated']=true;
+        return $result;
+    }
+}

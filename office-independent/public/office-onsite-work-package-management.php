@@ -81,10 +81,10 @@ try {
         exit;
     }
     $url='/office-test/projecten/werkpakketten?id='.$projectId;
-    echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OnSite werkpakketten</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page"><main>';
-    echo '<p><a href="/office-test/projecten/detail?id='.$projectId.'&amp;tab=wbs-rbs">Terug naar Werkpakketten</a></p><h1>OnSite werkpakketten</h1><p>Geef een werkpakket gericht vrij. Alleen geselecteerde actieve projectmedewerkers ontvangen de actuele instructie en documenten.</p>';
+    echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OnSite werkpakketten</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page project-package-release-page"><main>';
+    echo '<p><a href="/office-test/projecten/detail?id='.$projectId.'&amp;tab=wbs-rbs">Terug naar Werkpakketten</a></p><h1>OnSite-vrijgave</h1><p class="project-muted">Kies een werkpakket, stel de instructie vast en geef documenten gericht vrij aan de geselecteerde projectmedewerkers.</p>';
     if (($_GET['saved']??'')==='1') echo '<p role="status">Nieuwe revisie vrijgegeven.</p>';
-    echo '<section><h2>Werkpakket kiezen</h2><form method="get" action="/office-test/projecten/werkpakketten"><input type="hidden" name="id" value="'.$projectId.'"><label>Werkpakket <select name="node" required><option value="">Selecteer</option>';
+    echo '<section class="project-panel project-package-select"><h2>Werkpakket kiezen</h2><form class="office-dossier-form" method="get" action="/office-test/projecten/werkpakketten"><input type="hidden" name="id" value="'.$projectId.'"><label>Werkpakket <select name="node" required><option value="">Selecteer</option>';
     foreach ($view['nodes'] as $item) echo '<option value="'.$h($item['id']).'"'.((int)$item['id']===$nodeId?' selected':'').'>'.$h($item['code'].' — '.$item['title']).'</option>';
     echo '</select></label><button type="submit">Openen</button></form></section>';
     if ($node!==null) {
@@ -92,17 +92,18 @@ try {
         $selected=array_map(static fn($p)=>(int)$p['person_id'],$node['recipients']);
         $selectedDocs=[];
         foreach ($node['documents'] as $doc) $selectedDocs[(int)$doc['document_id']]=$doc['category'];
-        echo '<section><h2>'.$h($node['code'].' — '.$node['title']).'</h2><p>Werkpakketrevisie '.$h($node['revision']).' · Vrijgaverevisie '.$current.'</p>';
+        $releaseState=$current===0?'Concept':((int)$node['wbs_revision']!==(int)$node['revision']?'Nieuwe vrijgave nodig':($node['recipients']===[]?'Ingetrokken':'Vrijgaverevisie vastgelegd'));
+        echo '<section class="project-panel project-package-release"><div class="project-section-heading"><div><h2>'.$h($node['title']).'</h2><p class="project-muted">'.$h($node['code']).' · Werkpakketrevisie '.$h($node['revision']).' · Vrijgaverevisie '.$current.'</p></div><span class="project-workspace-status">'.$h($releaseState).'</span></div>';
         if ($current>0 && (int)$node['wbs_revision']!==(int)$node['revision']) echo '<p role="alert">Het werkpakket is gewijzigd. De oude vrijgave is niet meer beschikbaar in OnSite.</p>';
-        echo '<form method="post" action="'.$h($url.'&node='.$nodeId).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="release"><input type="hidden" name="wbs_revision" value="'.$h($node['revision']).'"><input type="hidden" name="release_revision" value="'.$current.'">';
-        echo '<label>Werkinstructie <textarea name="instructions" rows="8" maxlength="16000">'.$h($node['instructions']??'').'</textarea></label>';
-        echo '<fieldset><legend>Ontvangers</legend>';
+        echo '<form class="office-dossier-form project-package-release-form" method="post" action="'.$h($url.'&node='.$nodeId).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="release"><input type="hidden" name="wbs_revision" value="'.$h($node['revision']).'"><input type="hidden" name="release_revision" value="'.$current.'">';
+        echo '<div class="project-package-release-grid"><div class="project-package-release-main"><h3>Werkinstructies</h3><label>Werkinstructie <textarea name="instructions" rows="8" maxlength="16000">'.$h($node['instructions']??'').'</textarea></label>';
+        echo '</div><div class="project-package-release-side"><fieldset><legend>Toegewezen medewerkers</legend>';
         if ($view['people']===[]) echo '<p>Geen actieve projectmedewerkers toegewezen.</p>';
         foreach ($view['people'] as $person) {
             $pid=(int)$person['id'];
             echo '<p><label><input type="checkbox" name="recipients[]" value="'.$pid.'"'.(in_array($pid,$selected,true)?' checked':'').'> '.$h($person['display_name']).' — '.$h($person['role_label']??'').'</label></p>';
         }
-        echo '</fieldset><fieldset><legend>Vrij te geven documenten</legend><p>Kies een categorie voor ieder document dat de ontvangers mogen openen. Documenten met andere beveiligde contexten zijn uitgesloten.</p>';
+        echo '</fieldset></div><div class="project-package-release-docs"><fieldset><legend>Bijlagen vrijgeven</legend><p>Kies een categorie voor ieder document dat de ontvangers mogen openen. Documenten met andere beveiligde contexten zijn uitgesloten.</p>';
         if ($view['documents']===[]) echo '<p>Geen geschikte projectdocumenten.</p>';
         foreach ($view['documents'] as $doc) {
             $did=(int)$doc['id'];
@@ -110,8 +111,8 @@ try {
             foreach ($categories as $key=>$label) echo '<option value="'.$h($key).'"'.(($selectedDocs[$did]??'')===$key?' selected':'').'>'.$h($label).'</option>';
             echo '</select></label>';
         }
-        echo '</fieldset><p><label><input type="checkbox" name="confirm_unpublish" value="yes"> Zonder ontvangers de huidige vrijgave intrekken</label></p><button type="submit">Nieuwe revisie vrijgeven</button></form></section>';
-        echo '<section><h2>Leesbevestigingen huidige revisie</h2>';
+        echo '</fieldset></div></div><div class="project-package-release-actions"><label><input type="checkbox" name="confirm_unpublish" value="yes"> Zonder ontvangers de huidige vrijgave intrekken</label><button type="submit">Vrijgeven aan OnSite (nieuwe revisie)</button></div></form></section>';
+        echo '<section class="project-panel"><h2>Leesbevestigingen huidige revisie</h2>';
         if ($node['recipients']===[]) echo '<p>Geen ontvangers.</p>';
         else {
             echo '<table><thead><tr><th>Medewerker</th><th>Bevestigd</th></tr></thead><tbody>';

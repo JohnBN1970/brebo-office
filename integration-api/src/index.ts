@@ -2,7 +2,8 @@ import { analyzeRequestSchema } from "./contracts";
 import { z } from "zod";
 import { AgentEngine, type AgentContext } from "./agent-engine";
 import { KnowledgeEngine } from "./agent-knowledge";
-import { createAgentProvider, translateOnSiteText } from "./openai";
+import { createAgentProvider, translateOnSiteText, observeMaintenancePhoto } from "./openai";
+import { maintenancePhotoRequestSchema } from "./agent-maintenance-photo";
 import { languageRequestSchema, employeeLanguageSchema, previewLanguage, type OnSiteEmployeeLanguageEnv } from "./onsite-language";
 import { speechRequestSchema, decodeSpeechWave, speechPreview, MAX_SPEECH_BODY_BYTES } from "./onsite-speech";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
@@ -238,15 +239,35 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
   if (body instanceof Response) return body;
   let raw: unknown;
   try { raw = JSON.parse(body); } catch { return errorResponse(400, "invalid_request", "Invalid JSON.", requestId); }
+  if (raw && typeof raw === "object" && "kind" in raw && raw.kind === "maintenance_photo") {
+    const photoFlags = env as Env & { OFFICE_AGENT_MAINTENANCE_PHOTO_ENABLED?: string };
+    if (photoFlags.OFFICE_AGENT_MAINTENANCE_PHOTO_ENABLED !== "enabled") return errorResponse(404, "not_found", "Endpoint not found.", requestId);
+    const photo = maintenancePhotoRequestSchema.safeParse(raw);
+    if (!photo.success) return errorResponse(400, "invalid_request", "Invalid maintenance photo request.", requestId);
+    // Office server attests to the authenticated actor, building ACL and verified source
+    // through the existing HMAC. No browser-side credential or image URL is accepted.
+    const usageError = await reserveAgentUsage(env, requestId, body.length);
+    if (usageError) return usageError;
+    try {
+      const result = await observeMaintenancePhoto(photo.data, env);
+      return Response.json({ status: "ok", request_id: requestId, proposal: {
+        text: result.summary, suggestedTools: [], humanReviewRequired: true,
+        maintenanceObservation: result,
+        source: { buildingId: photo.data.buildingId, photoId: photo.data.photoId, revision: photo.data.revision, originalSha256: photo.data.originalSha256 },
+      } }, { headers: { "Cache-Control": "no-store" } });
+    } catch (error) {
+      if (error instanceof ProviderTimeoutError) return errorResponse(504, "provider_timeout", "AI provider timed out.", requestId);
+      if (error instanceof ProviderResponseError) return errorResponse(502, "provider_error", "AI provider failed.", requestId);
+      throw error;
+    }
+  }
   const parsed = agentRequestSchema.safeParse(raw);
   if (!parsed.success) return errorResponse(400, "invalid_request", "Invalid agent request.", requestId);
   const data = parsed.data;
   if (data.calculationDraftId && flags.OFFICE_AGENT_CALCULATION_ENABLED !== "enabled") return errorResponse(404, "not_found", "Endpoint not found.", requestId);
   if (new Set(data.knowledge.map(k => k.id)).size !== data.knowledge.length) return errorResponse(400, "invalid_request", "Duplicate knowledge.", requestId);
-  const now = Math.floor(Date.now() / 1000), requestHash = await sha256Hex(requestId);
-  if (!(await env.REPLAY_GUARD.getByName(requestHash.slice(0, 2)).useOnce(requestHash, now + numberSetting(env.REPLAY_TTL_SECONDS, 600), now))) return errorResponse(409, "replayed_request", "Request identifier was already used.", requestId);
-  const decision = await env.USAGE_GUARD.getByName("brebo-office").reserve(now, numberSetting(env.RATE_WINDOW_SECONDS, 60), numberSetting(env.MAX_ANALYSES_PER_WINDOW, 30), new Date(now * 1000).toISOString().slice(0, 7), Math.ceil(body.length / 4) + numberSetting(env.OPENAI_MAX_OUTPUT_TOKENS, 2000), numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000));
-  if (decision === "rate_limited" || decision === "budget_exhausted") return errorResponse(429, decision, "AI usage limit reached.", requestId);
+  const usageError = await reserveAgentUsage(env, requestId, body.length);
+  if (usageError) return usageError;
   const context: AgentContext = { actorId: data.actorId, scope: data.calculationDraftId ? { kind: "calculation_draft", id: data.calculationDraftId } : { kind: "project", id: data.projectId! } };
   const matches = (c: AgentContext) => c.actorId === context.actorId && c.scope.kind === context.scope.kind && c.scope.id === context.scope.id;
   const knowledge = new KnowledgeEngine({ current: async c => matches(c) ? data.knowledge : [] }, { canRead: async c => matches(c) });
@@ -259,6 +280,15 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
     if (error instanceof ProviderResponseError) return errorResponse(502, "provider_error", "AI provider failed.", requestId);
     throw error;
   }
+}
+
+/** Existing replay, rate and budget guards shared by all agent proposal kinds. */
+async function reserveAgentUsage(env: Env, requestId: string, bodyLength: number): Promise<Response | null> {
+  const now = Math.floor(Date.now() / 1000), requestHash = await sha256Hex(requestId);
+  if (!(await env.REPLAY_GUARD.getByName(requestHash.slice(0, 2)).useOnce(requestHash, now + numberSetting(env.REPLAY_TTL_SECONDS, 600), now))) return errorResponse(409, "replayed_request", "Request identifier was already used.", requestId);
+  const decision = await env.USAGE_GUARD.getByName("brebo-office").reserve(now, numberSetting(env.RATE_WINDOW_SECONDS, 60), numberSetting(env.MAX_ANALYSES_PER_WINDOW, 30), new Date(now * 1000).toISOString().slice(0, 7), Math.ceil(bodyLength / 4) + numberSetting(env.OPENAI_MAX_OUTPUT_TOKENS, 2000), numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000));
+  if (decision === "rate_limited" || decision === "budget_exhausted") return errorResponse(429, decision, "AI usage limit reached.", requestId);
+  return null;
 }
 
 

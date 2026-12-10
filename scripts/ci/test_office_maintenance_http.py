@@ -145,6 +145,9 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         CREATE TABLE office_operator_sessions (token_hash TEXT PRIMARY KEY,operator_id INTEGER,expires_at TEXT,revoked_at TEXT);
         CREATE TABLE office_projects (id INTEGER PRIMARY KEY,code TEXT,title TEXT,status TEXT);
         CREATE TABLE office_project_memberships (project_id INTEGER,operator_id INTEGER,permission TEXT);
+        CREATE TABLE office_module_permissions (operator_id INTEGER,module TEXT,permission TEXT);
+        CREATE TABLE office_ai_knowledge_revisions (knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT,approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision));
+        INSERT INTO office_module_permissions VALUES (1,'ai_knowledge','read');
         CREATE TABLE office_buildings (id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER);
         CREATE TABLE office_project_buildings (project_id INTEGER,building_id INTEGER);
         CREATE TABLE office_building_register_grants (building_id INTEGER,operator_id INTEGER);
@@ -165,6 +168,11 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         INSERT INTO office_document_contexts VALUES (100,'building','10'),(200,'building','20');
     """)
     db.execute("INSERT INTO office_document_originals VALUES (1,?,'office_private',?,?)", (photo_sha, photo_key, len(photo_bytes)))
+    knowledge_id = "a" * 32
+    knowledge_content = "<script>CI onderhoudsbron</script>"
+    knowledge_hash = sha256(knowledge_content.encode()).hexdigest()
+    db.execute("INSERT INTO office_ai_knowledge_revisions VALUES (?,1,'project','1','inspection','CI goedgekeurd',?,'CI referentie',?,'8','approved','9','2026-12-10')",
+               (knowledge_id, knowledge_content, knowledge_hash))
     tokens = {actor: secrets.token_hex(32) for actor in range(1, 7)}
     expires = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
     db.executemany("INSERT INTO office_operator_sessions VALUES (?,?,?,NULL)",
@@ -189,6 +197,8 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                OFFICE_LOGIN_ENABLED="enabled", OFFICE_CL204_CSRF_SECRET=secrets.token_hex(32),
                OFFICE_DOCUMENT_STORAGE_ROOT=str(photo_root),
                OFFICE_INTAKE_PDO_DSN=f"sqlite:{database}", OFFICE_INTAKE_DB_USER="", OFFICE_INTAKE_DB_PASSWORD="",
+               OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED="disabled",
+               OFFICE_TEST_AI_KNOWLEDGE_ENABLED="enabled", OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED="enabled",
                OFFICE_MAIL_OUTBOUND_ENABLED="disabled", OFFICE_MAIL_TRANSPORT_ENABLED="disabled")
     router = temp / "router.php"
     # TLS terminates outside PHP in production; emulate only that transport fact.
@@ -265,6 +275,22 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                    "Truncated form without its final completion marker was accepted")
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0, "Rejected writes created a dossier")
 
+            # Existing knowledge permissions, explicit project selection and exact source revisions.
+            knowledge_query = {"tab": "inspection", "knowledge_project": "1", "knowledge_domain": "inspection"}
+            status, _, body = request(query=knowledge_query, accept="text/html")
+            demand(status == 200 and b"CI goedgekeurd" in body and b"CI onderhoudsbron" not in body, "Catalogue leaks content or misses approved source")
+            selected_query = {**knowledge_query, "knowledge_source": knowledge_id + ":1:" + knowledge_hash}
+            status, _, body = request(query=selected_query, accept="text/html")
+            demand(status == 200 and b"&lt;script&gt;CI onderhoudsbron&lt;/script&gt;" in body and b"<script>CI onderhoudsbron</script>" not in body, "Source absent or not escaped")
+            demand(request(2, query=selected_query)[0] == 404, "Building reader without knowledge permission can open source")
+            demand(request(query={**selected_query, "knowledge_project": "2"})[0] == 404, "Unlinked knowledge project accepted")
+            db.execute("UPDATE office_ai_knowledge_revisions SET status='withdrawn' WHERE knowledge_id=?", (knowledge_id,))
+            db.commit()
+            status, _, body = request(query=selected_query, accept="text/html")
+            demand(status == 200 and b"CI onderhoudsbron" not in body and b"Kennisbron niet meer beschikbaar" in body, "Withdrawn knowledge still visible")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0, "Knowledge read created dossier")
+            print("MAINTENANCE_KNOWLEDGE_WORKSPACE_HTTP=PASS")
+
             # Photo inspection uses the private document source before any dossier or defect exists.
             photo_query = {"view": "inspection_photo", "photo_id": "100"}
             status, headers, body = request(query=photo_query, accept="image/jpeg")
@@ -279,6 +305,14 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(request(query=photo_query, method="POST")[0] == 405, "Photo endpoint accepts POST")
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0,
                    "Photo read created a dossier")
+
+            # Disabled AI must not transmit or mutate, even with a valid form.
+            ai_fields = {**fields, "action": "suggest_photo", "photo_id": "100", "photo_ai_confirm": "1"}
+            demand(request(query={"tab": "inspection"}, data=ai_fields)[0] == 404, "Disabled AI photo action accepted")
+            demand(request(2, query={"tab": "inspection"}, data=ai_fields)[0] == 403, "Read-only actor may submit AI photo action")
+            demand(request(query={"tab": "inspection"}, data={**ai_fields, "csrf_token": "wrong"})[0] == 403, "AI photo action bypasses CSRF")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers").fetchone()[0] == 0,
+                   "Denied AI photo action created a dossier")
 
             # Fill the actual maintenance workbench through its POST forms.
             save("save_settings", {"title": "Fictieve MJOP HTTP-proef", "start_year": 2027, "price_year": 2027,
@@ -304,11 +338,53 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                 "code": "CROSS-BUILDING", "name": "Verkeerd gekoppeld", "source_element_id": 201}})
             demand(status in (400, 403, 422), "Foreign building's source element accepted")
             demand(int(controls()["revision"]) == before_revision, "Rejected reference incremented revision")
-            save("save_defect", {"element_id": element, "description": "Fictieve scheurvorming", "severity": "serieus",
+            save("save_defect", {"element_id": element, "code": "CI-SCHEUR", "description": "Fictieve scheurvorming", "severity": "serieus",
                                 "intensity": "gevorderd", "extent_percent": 12, "observed_quantity": 12,
                                 "reference_quantity": 100, "risk": "high", "latest_year": 2027, "photo_document_id": 100,
                                 "photo_caption": "Fictieve foto voor de technische controle"})
             defect = persisted()["defects"][0]["id"]
+
+            # Source-backed advice is a preview only, through the real authenticated inspection endpoint.
+            rule_id = "b" * 32
+            rule_content = json.dumps({"schema": "mjop_advice_v1", "classification": "21", "defect_code": "CI-SCHEUR",
+                "material": "Fictief metselwerk", "description": "CI bronmaatregel", "kind": "herstel",
+                "cycle_years": 10, "cycle_basis": "maintenance", "building_year_fallback": False,
+                "unit": "m2", "unit_cost_cents": 12345, "price_year": 2027})
+            rule_hash = sha256(rule_content.encode()).hexdigest()
+            db.execute("INSERT INTO office_ai_knowledge_revisions VALUES (?,1,'project','1','inspection','CI onderhoudsregel',?,'Fictieve bron',?,'8','approved','9','2026-12-10')",
+                       (rule_id, rule_content, rule_hash))
+            db.commit()
+            advice_query = {"tab": "inspection", "edit": "new-measure-for-defect:" + defect,
+                            "knowledge_project": "1", "knowledge_domain": "inspection",
+                            "knowledge_source": rule_id + ":1:" + rule_hash}
+            preview_query = {**advice_query, "advice_preview": "1", "advice_material_confirm": "1",
+                             "advice_basis": "maintenance", "advice_year": "2020"}
+            before_advice = persisted()
+            revision_before_advice = controls()["revision"]
+            status, _, body = request(query=advice_query)
+            demand(status == 200 and json.loads(body)["maintenance_advice"]["calculated"] is False,
+                   "Unconfirmed source produced advice")
+            status, _, body = request(query=preview_query)
+            demand(status == 200, "Advice route failed")
+            advice = json.loads(body)["maintenance_advice"]
+            demand(advice["recommended_year"] == 2027 and advice["cycle_due"] == 2030
+                   and advice["unit_cost_cents"] == 12345 and advice["source"]["sha256"] == rule_hash,
+                   "Actual advice endpoint loses technical deadline, cycle or exact source price")
+            status, _, body = request(query=preview_query, accept="text/html")
+            demand(status == 200 and b"Concept" in body and b"Voorgesteld uitvoeringsjaar" in body
+                   and b"123 euro / m2" in body and b'name="action" value="save_measure"' in body,
+                   "Advice not rendered beside existing measure form")
+            status, _, body = request(query={**preview_query, "advice_material_confirm": "0"})
+            demand(status == 200 and not json.loads(body)["maintenance_advice"]["available"],
+                   "Applicability confirmation bypassed")
+            demand(request(2, query=preview_query)[0] == 404, "Unauthorized knowledge reader can see advice")
+            db.execute("UPDATE office_ai_knowledge_revisions SET status='withdrawn' WHERE knowledge_id=?", (rule_id,))
+            db.commit()
+            status, _, body = request(query=preview_query)
+            demand(status == 200 and "maintenance_advice" not in json.loads(body), "Withdrawn rule can generate advice")
+            demand(persisted() == before_advice and controls()["revision"] == revision_before_advice,
+                   "Advice request changed stored dossier")
+            print("MAINTENANCE_SOURCE_BACKED_ADVICE_HTTP=PASS")
             save("save_allocation", {"name": "Fictieve verdeelsleutel", "members": [
                 {"id": "woning-a", "name": "Woning A", "weight": 60},
                 {"id": "woning-b", "name": "Woning B", "weight": 40}]})
@@ -558,6 +634,11 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             report_id, _, snapshot, digest = row
             demand(sha256(snapshot.encode()).hexdigest() == digest, "Report snapshot integrity mismatch")
             saved_snapshot = json.loads(snapshot)
+            narrative = saved_snapshot["narrative"]
+            demand(narrative["version"] == 1 and "2027" in narrative["intro"]
+                   and "inclusief btw" in narrative["financial"] and "1.200" in narrative["financial"]
+                   and "Aanbevolen vervolgstappen" in narrative["conclusion"],
+                   "Issued narrative does not reflect the selected frozen planning")
             demand(saved_snapshot["dossier"]["measures"][0]["unit_cost_cents"] == 100000, "Report lost exact input costs")
             captured = saved_snapshot["photos"][0]
             demand(captured["status"] == "ready" and captured["document_id"] == 100
@@ -567,12 +648,16 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             status, _, html = request(2, query={"report": report_id, "format": "html"}, accept="text/html")
             demand(status == 200 and b"Fictieve MJOP HTTP-proef" in html and b"NEN 2767" in html, "Reader cannot open the fixed NEN report")
             demand(b"<svg" in html, "Professional report has no vector charts")
+            demand(b"Conclusie en vervolgadvies" in html and narrative["financial"].encode() in html,
+                   "HTML omits the frozen report narrative")
             demand(b"data:image/jpeg;base64," in html and captured["caption"].encode() in html,
                    "HTML report omits its real frozen photograph or caption")
             assert_year_matrix(html, measure, 121000, "Issued building report")
             status, headers, pdf = request(2, query={"report": report_id, "format": "pdf"}, accept="application/pdf")
             demand(status == 200 and pdf.startswith(b"%PDF-") and "application/pdf" in headers.get("Content-Type", ""), "Fixed report PDF download failed")
             demand(b"/Subtype /Image" in pdf and b"/DCTDecode" in pdf, "PDF report contains no actual embedded photograph")
+            demand(b"Conclusie en vervolgadvies" in pdf and b"Technische beoordeling" in pdf,
+                   "PDF omits the frozen narrative chapters")
             demand(request(3, query={"report": report_id, "format": "html"})[0] in (403, 404), "Report leaks to another project's operator")
             demand(request(1, building=20, query={"report": report_id, "format": "pdf"})[0] in (403, 404), "Report ID bypasses building access")
             fields = controls()
@@ -589,6 +674,10 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                                                "scope[year_from]": "2027", "scope[year_to]": "2036"}, accept="text/html")
             demand(status == 200, "Selected fixed report cannot be read")
             assert_year_matrix(html, measure, 121000, "Immutable selected period", 2027, 2031)
+            demand("2027–2031" in period_snapshot["narrative"]["intro"]
+                   and "geen afzonderlijke reservefondsbehoefte" in period_snapshot["narrative"]["financial"],
+                   "Narrative loses period or claims whole-building fund for a selected period")
+            print("MAINTENANCE_FROZEN_NARRATIVE_HTTP=PASS")
 
             # Named cost factors are saved by the real form boundary and applied
             # before VAT. Display rounding must never enter this arithmetic.

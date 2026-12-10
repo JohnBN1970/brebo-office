@@ -133,6 +133,43 @@ $access = new OfficeMaintenanceAccess($db);
 $repo = new OfficeMaintenanceRepository($db);
 maintenanceCheck(array_map('intval', array_column($access->buildings(1), 'id')) === [40,10,20], 'Building list follows active building membership.');
 maintenanceCheck($repo->load(1,10)['revision'] === 0 && $repo->load(1,10)['dossier']['elements'] === [], 'New accessible building starts as an empty unsaved dossier.');
+
+require_once dirname(__DIR__).'/src/Maintenance/OfficeMaintenanceAi.php';
+$aiFlags=['OFFICE_BASE_PATH','OFFICE_TEST_AI_PROPOSALS_ENABLED','OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED'];
+$aiOld=[];foreach($aiFlags as $flag)$aiOld[$flag]=getenv($flag);
+try {
+    putenv('OFFICE_BASE_PATH=/office-test');putenv('OFFICE_TEST_AI_PROPOSALS_ENABLED=enabled');putenv('OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED');
+    $aiCalls=0;
+    $mock=static function(array $payload) use (&$aiCalls,$photoHash):array {
+        $aiCalls++;
+        maintenanceCheck($payload['originalSha256']===$photoHash && $payload['photoId']==='501' && $payload['buildingId']==='10','Provider gets exact server-side photo identity.');
+        $image=base64_decode($payload['imageBase64'],true);
+        maintenanceCheck(is_string($image)&&strlen($image)<=18000&&getimagesizefromstring($image)['mime']==='image/jpeg','Provider receives bounded recompressed JPEG.');
+        maintenanceCheck(!isset($payload['filename'],$payload['address'],$payload['storage_key']),'Provider receives no original metadata.');
+        return ['humanReviewRequired'=>true,'suggestedTools'=>[],'source'=>array_intersect_key($payload,array_flip(['buildingId','photoId','revision','originalSha256'])),
+            'maintenanceObservation'=>['summary'=>'Fictieve foto','observations'=>[['building_part'=>'Kozijn','visible_evidence'=>'Verf beschadigd','possible_defect'=>'Verflaag','suggested_follow_up'=>null]],'limitations'=>['Detailcontrole nodig'],'human_review_required'=>true]];
+    };
+    $ai=new \Brebo\Office\Maintenance\OfficeMaintenanceAi($db,$mock);
+    $counts=maintenanceCounts($db);
+    maintenanceReject(fn()=>$ai->suggest(1,10,501,0,true),DomainException::class,'AI is disabled by default.');
+    putenv('OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED=enabled');
+    maintenanceReject(fn()=>$ai->suggest(1,10,501,0,false),DomainException::class,'No photo transmission without explicit confirmation.');
+    if(extension_loaded('gd')){
+        maintenanceReject(fn()=>$ai->suggest(2,10,501,0,true),DomainException::class,'Read-only actor cannot send a photo.');
+        maintenanceReject(fn()=>$ai->suggest(1,10,502,0,true),DomainException::class,'Foreign document denied before AI.');
+        maintenanceReject(fn()=>$ai->suggest(1,10,503,0,true),DomainException::class,'Shared foreign context denied before AI.');
+        maintenanceReject(fn()=>$ai->suggest(1,10,501,1,true),DomainException::class,'Stale revision denied before AI.');
+        maintenanceCheck($aiCalls===0,'All rejected photo requests made no provider call.');
+        $proposal=$ai->suggest(1,10,501,0,true);
+        maintenanceCheck($aiCalls===1&&$proposal['observation']['human_review_required']===true&&$proposal['source']['revision']===0,'AI returns only source-bound review proposal.');
+        $bad=new \Brebo\Office\Maintenance\OfficeMaintenanceAi($db,static function(array $payload)use($mock):array{$p=$mock($payload);$p['source']['photoId']='502';return $p;});
+        maintenanceReject(fn()=>$bad->suggest(1,10,501,0,true),DomainException::class,'Mismatched response source rejected.');
+        $bad=new \Brebo\Office\Maintenance\OfficeMaintenanceAi($db,static function(array $payload)use($mock):array{$p=$mock($payload);$p['maintenanceObservation']['condition_score']=4;return $p;});
+        maintenanceReject(fn()=>$bad->suggest(1,10,501,0,true),DomainException::class,'Invented condition score not accepted.');
+    }
+    maintenanceCheck(maintenanceCounts($db)===$counts,'AI proposals and rejected requests never create or change a maintenance dossier.');
+} finally {foreach($aiOld as $flag=>$old)putenv($old===false?$flag:$flag.'='.$old);}
+
 maintenanceReject(fn()=>$repo->load(3,10), DomainException::class, 'Unrelated actor cannot read.');
 maintenanceReject(fn()=>$repo->load(4,10), DomainException::class, 'Inactive actor cannot read.');
 maintenanceReject(fn()=>$repo->load(1,30), DomainException::class, 'Inactive building cannot be read.');
@@ -194,6 +231,8 @@ maintenanceReject(fn()=>$repo->issue(1,10,2,'basis'), DomainException::class, 'I
 maintenanceCheck($repo->reports(1,10) === [] && !$db->inTransaction(), 'Rejected issuance creates no report and leaves no transaction.');
 $reportId = $repo->issue(1,10,1,'basis');
 $snapshot = $repo->report(1,10,$reportId);
+maintenanceCheck(($snapshot['narrative']['version']??null)===1 && str_contains($snapshot['narrative']['financial'],'€ 1.000'), 'Issued narrative freezes calculated costs.');
+maintenanceCheck($repo->preview(1,10,'basis')['narrative']===$snapshot['narrative'], 'Preview and issued narrative agree for the same selection and revision.');
 maintenanceCheck((bool)preg_match('/^MJOP-[0-9]{8}-[a-f0-9]{16}$/D',$reportId), 'Issued report has an immutable identifier.');
 maintenanceCheck($snapshot['revision'] === 1 && $snapshot['scenario_id'] === 'basis' && $snapshot['status'] === 'vastgesteld', 'Snapshot identifies exact revision and scenario.');
 maintenanceCheck($snapshot['plan']['summary']['total_cents'] === 100000 && $snapshot['dossier'] === $d, 'Snapshot freezes both source inputs and calculated amounts.');

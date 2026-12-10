@@ -19,6 +19,18 @@ $d['allocation_keys']=[['id'=>'algemeen','name'=>'Algemene breukdelen','members'
 $d['measures']=[['id'=>'m1','element_id'=>'gevel','defect_id'=>'gebrek1','description'=>'Herstel en schilderwerk kozijnen','kind'=>'herstel','quantity'=>120,'unit'=>'m2','unit_cost_cents'=>9000,'vat_bps'=>2100,'first_year'=>2028,'cycle_years'=>6,'latest_year'=>2029,'allocation_key_id'=>'algemeen','source'=>'Fictieve prijsraming'],['id'=>'m2','element_id'=>'dak','description'=>'Vervangen dakbedekking','kind'=>'vervanging','quantity'=>500,'unit'=>'m2','unit_cost_cents'=>13500,'vat_bps'=>2100,'first_year'=>2034,'cycle_years'=>0,'allocation_key_id'=>'algemeen','source'=>'Fictieve prijsraming']];
 $d=OfficeMaintenanceInput::validate($d);
 $snapshot=['building'=>['id'=>10,'building_name'=>'Residentie Rivierstaete','street_address'=>'Voorbeeldkade 12','postal_code'=>'1234 AB','city'=>'Voorbeeldstad'],'dossier'=>$d,'revision'=>7,'scenario_id'=>'basis','scope'=>[],'plan'=>OfficeMaintenancePlan::build($d),'comparison'=>OfficeMaintenancePlan::compare($d),'generated_at'=>'2026-12-09 23:00','generated_by'=>'Fictieve inspecteur','report_id'=>'MJOP-TEST-0001','status'=>'vastgesteld'];
+$narrative=OfficeMaintenanceReport::narrative($snapshot);
+$check($narrative['version']===1&&str_contains($narrative['technical'],'2 geregistreerde bouwdelen')&&str_contains($narrative['technical'],'1 ontbreekt een bevestigde score'),'Narrative identifies confirmed and unconfirmed condition.');
+$check(str_contains($narrative['financial'],OfficeMaintenanceReport::money($snapshot['plan']['summary']['total_cents'])),'Narrative uses calculated amount.');
+$withText=$snapshot;$withText['narrative']=$narrative;
+$check(str_contains(OfficeMaintenanceReport::html($withText),'Conclusie en vervolgadvies')&&str_contains(OfficeMaintenanceReport::pdf($withText),'Conclusie en vervolgadvies'),'Same frozen narrative included in HTML and PDF.');
+$check(!str_contains(OfficeMaintenanceReport::html($snapshot),'Conclusie en vervolgadvies'),'Historical snapshots do not acquire new text.');
+$scopedText=$snapshot;$scopedText['scope']=['zone'=>'Oostgevel'];$scopedText['plan']=OfficeMaintenancePlan::build($d,'basis',$scopedText['scope']);$scopedText['narrative']=OfficeMaintenanceReport::narrative($scopedText);
+$check(!str_contains(implode(' ',$scopedText['narrative']),'Dakbedekking')&&str_contains($scopedText['narrative']['financial'],'geen afzonderlijke reservefondsbehoefte'),'Scoped narrative omits other elements and whole-building reserve.');
+$emptyText=$snapshot;$emptyText['dossier']=OfficeMaintenanceInput::defaults(2027);$emptyText['plan']=OfficeMaintenancePlan::build($emptyText['dossier']);$empty=OfficeMaintenanceReport::narrative($emptyText);
+$check(str_contains($empty['technical'],'geen uitspraak')&&str_contains($empty['defects'],'geen bewijs'),'Empty dossier never presented as good condition.');
+$attackText=$withText;$attackText['narrative']['intro']='<script>CI</script>';
+$check(!str_contains(OfficeMaintenanceReport::html($attackText),'<script>CI</script>')&&str_contains(OfficeMaintenanceReport::html($attackText),'&lt;script&gt;CI&lt;/script&gt;'),'Stored narrative is escaped.');
 $html=OfficeMaintenanceReport::html($snapshot);
 $check(str_contains($html,'Onderhoudsplan Rivierstaete'),'Plan title appears on report.');
 $check(substr_count($html,'<svg')===3 && str_contains($html,'<polyline'),'Real cost, condition and fund graphs.');
@@ -59,6 +71,18 @@ $photoView=OfficeMaintenanceView::render(array_replace($context,['dossier'=>$pho
 $check(str_contains($photoView,'view=inspection_photo&amp;photo_id=42')&&str_contains($photoView,'name="photo_id"')&&str_contains($photoView,'Gevel &lt;detail&gt;'),'Inspection offers escaped private photo links and unlinked photo selection.');
 $check(!str_contains($photoView,'method="post"'),'Photo selection does not grant mutation rights.');
 
+$knowledgeRow=['id'=>str_repeat('a',32),'revision'=>1,'title'=>'CI <bron>','source'=>'CI referentie','sha256'=>str_repeat('b',64)];
+$knowledgeView=OfficeMaintenanceView::render(array_replace($context,['can_manage'=>false,'knowledge_workspace'=>['enabled'=>true,'projects'=>[['id'=>1,'label'=>'CI project']],'project'=>1,'domain'=>'inspection','catalogue'=>[$knowledgeRow],'selected'=>$knowledgeRow+['content'=>'<script>test</script>'],'error'=>'']]));
+$check(str_contains($knowledgeView,'Kennisbibliotheek')&&str_contains($knowledgeView,'knowledge_source=')&&str_contains($knowledgeView,'&lt;script&gt;test&lt;/script&gt;')&&!str_contains($knowledgeView,'<script>test</script>'),'Read-only knowledge workspace shows exact escaped source.');
+$check(!str_contains($knowledgeView,'method="post"'),'Knowledge preview is read only.');
+$aiContext=array_replace($context,['photo_ai_enabled'=>true,'photos'=>[['id'=>42,'title'=>'Gevel <detail>']],'photo_proposal'=>['source'=>['photoId'=>'42','revision'=>7,'originalSha256'=>str_repeat('a',64)],'observation'=>['summary'=>'<script>onzeker</script>','observations'=>[['building_part'=>'Kozijn','visible_evidence'=>'Verflaag','possible_defect'=>null,'suggested_follow_up'=>'Vervolgonderzoek']],'limitations'=>['Onbekende omvang'],'human_review_required'=>true]]]);
+$aiView=OfficeMaintenanceView::render($aiContext);
+$check(str_contains($aiView,'name="action" value="suggest_photo"')&&str_contains($aiView,'name="photo_ai_confirm"')&&str_contains($aiView,'AI-voorstel ter beoordeling'),'AI photo analysis is explicit and visible in existing inspection screen.');
+$check(str_contains($aiView,'&lt;script&gt;onzeker&lt;/script&gt;')&&!str_contains($aiView,'<script>onzeker</script>'),'AI output remains escaped.');
+$check(!str_contains(OfficeMaintenanceView::render(array_replace($aiContext,['can_manage'=>false])),'AI-voorstel ter beoordeling'),'Read-only view does not expose a generated proposal or transmit control.');
+$check(!str_contains(OfficeMaintenanceView::render(array_replace($aiContext,['photo_ai_enabled'=>false,'photo_proposal'=>null])),'name="action" value="suggest_photo"'),'AI disabled view has no transmit control.');
+
+
 foreach(['source_element_id','quantity','condition_score','condition_verified','norm_reference'] as $name)$check(substr_count($view,'name="entity['.$name.']"')===1,'Inspection retains single field '.$name);
 $groupContext=array_replace($context,['tab'=>'defects','edit'=>'gebrek1']);$groupView=OfficeMaintenanceView::render($groupContext);
 $check(substr_count($groupView,'<fieldset class="mjop-inspection-group">')===4,'Defect editor has four semantic field groups.');
@@ -72,6 +96,9 @@ $newDefect=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-de
 $check(str_contains($newDefect,'name="entity[id]" value=""')&&str_contains($newDefect,'<option value="dak" selected>')&&str_contains($newDefect,'name="action" value="save_defect"'),'New defect selects the source element without creating an ID.');
 $newMeasure=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure-for-defect:gebrek1']));
 $check(str_contains($newMeasure,'name="action" value="save_measure"')&&str_contains($newMeasure,'<option value="gevel" selected>')&&str_contains($newMeasure,'<option value="gebrek1" selected>'),'New measure inherits both element and defect.');
+$adviceView=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure-for-defect:gebrek1','maintenance_advice'=>['available'=>false,'message'=>'CI <onbekend>']]));
+$check(str_contains($adviceView,'Onderhoudsadvies')&&str_contains($adviceView,'CI &lt;onbekend&gt;')&&str_contains($adviceView,'name="action" value="save_measure"'),'Advice stays beside the existing measure form and escapes messages.');
+$check(!str_contains(OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure-for-defect:gebrek1','can_manage'=>false,'maintenance_advice'=>['available'=>false,'message'=>'CI confidential']])),'CI confidential'),'Read-only view does not expose advice.');
 $preventive=OfficeMaintenanceView::render(array_replace($context,['edit'=>'new-measure:dak']));
 $check(str_contains($preventive,'<option value="dak" selected>')&&str_contains($preventive,'<option value="" selected>Geen gebrek: preventief / verbetering'),'Preventive measure needs no defect.');
 $existingMeasure=OfficeMaintenanceView::render(array_replace($context,['edit'=>'measure:m1']));

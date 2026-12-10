@@ -105,6 +105,8 @@ try {
     $scenarioId = $method === 'POST' ? ($_POST['scenario_id'] ?? $_GET['scenario_id'] ?? 'basis') : ($_GET['scenario_id'] ?? 'basis');
     if (!is_string($scenarioId) || !preg_match('/^[a-zA-Z0-9_-]{1,64}$/D', $scenarioId)) $respondError(400, 'Ongeldig scenario.');
     $scope = OfficeMaintenanceActions::scope($method === 'POST' ? ($_POST['scope'] ?? $_GET['scope'] ?? null) : ($_GET['scope'] ?? null));
+    require_once $src . 'Maintenance/OfficeMaintenanceAi.php';
+    $photoProposal = null;
     $error = '';
     $notice = ($_GET['saved'] ?? '') === '1' ? 'Wijzigingen opgeslagen.' : '';
     if ($method === 'POST') {
@@ -114,7 +116,24 @@ try {
         if (!is_int($revision)) $respondError(422, 'Ongeldige dossierrevisie.');
         $action = $_POST['action'] ?? '';
         if (!is_string($action)) $respondError(422, 'Ongeldige bewerking.');
-        try {
+        if ($action === 'suggest_photo') {
+            if ($tab !== 'inspection' || isset($_GET['report']) || isset($_GET['view'])) $respondError(400, 'Open de inspectiewerkplek.');
+            if (!\Brebo\Office\Maintenance\OfficeMaintenanceAi::available()) $respondError(404, 'AI-fotoanalyse is nog niet ingeschakeld.');
+            $rawId = $_POST['photo_id'] ?? null;
+            if (!is_string($rawId) || !preg_match('/^[1-9][0-9]*$/D',$rawId)
+                || !is_int($photoId=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))) $respondError(422,'Kies een geldige gebouwfoto.');
+            try {
+                $photoProposal=(new \Brebo\Office\Maintenance\OfficeMaintenanceAi($db))->suggest($actor,$buildingId,$photoId,$revision,($_POST['photo_ai_confirm']??'')==='1');
+                if ($jsonRequested) {
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode(['proposal'=>$photoProposal,'saved'=>false],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE); exit;
+                }
+            } catch (DomainException $e) {
+                $status=str_starts_with($e->getMessage(),'Revisieconflict')?409:422;
+                if ($jsonRequested) $respondError($status,$e->getMessage());
+                http_response_code($status); $error=$e->getMessage();
+            }
+        } else try {
             if (str_starts_with($action, 'save_') && ($_POST['form_complete'] ?? '') !== '1') {
                 throw new InvalidArgumentException('Het formulier is onvolledig ontvangen. Er is niets opgeslagen. Neem contact op met de beheerder als dit na herladen terugkomt.');
             }
@@ -182,6 +201,9 @@ try {
         }
     }
     $state = $repository->load($actor, $buildingId);
+    if ($photoProposal !== null && ($state['revision'] !== $photoProposal['source']['revision'] || $access->building($actor,$buildingId,true)===null)) {
+        $respondError(409,'De dossiercontext is gewijzigd. Vraag de fotoanalyse opnieuw aan.');
+    }
     if (isset($_GET['report']) || ($_GET['view'] ?? '') === 'report') {
         if ($method !== 'GET') $respondError(405, 'Open het rapport opnieuw.');
         require_once $src . 'Maintenance/OfficeMaintenanceReport.php';
@@ -219,11 +241,34 @@ try {
         'can_manage'=>$canManage && $csrf !== '', 'csrf'=>$csrf, 'tab'=>$tab, 'scenario_id'=>$scenarioId, 'scope'=>$scope,
         'plan'=>OfficeMaintenancePlan::build($state['dossier'], $scenarioId, $scope),
         'comparison'=>OfficeMaintenancePlan::compare($state['dossier'], $scope),
+        'photo_ai_enabled'=>\Brebo\Office\Maintenance\OfficeMaintenanceAi::available() && $canManage && $csrf !== '',
+        'photo_proposal'=>$photoProposal,
         'source_elements'=>[], 'zones'=>[], 'photos'=>[], 'reports'=>$repository->reports($actor,$buildingId),
         'history'=>$repository->history($actor,$buildingId), 'error'=>$error, 'notice'=>$notice,
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
         'submitted'=>$method === 'POST' && $error !== '' ? $_POST : [],
     ];
+    if ($tab==='inspection' && $method==='GET') {
+        require_once $src . 'Maintenance/OfficeMaintenanceKnowledge.php';
+        try {
+            $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$_GET);
+            $selected=$context['knowledge_workspace']['selected']??null;
+            if ($canManage && $csrf!=='' && is_array($selected) && preg_match('/^new-measure(?:-for-defect)?:/D',$context['edit'])) {
+                require_once $src . 'Maintenance/OfficeMaintenanceAdvice.php';
+                try {
+                    $context['maintenance_advice']=\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::preview($state['dossier'],$selected,$context['edit'],$_GET,(int)date('Y'));
+                } catch (DomainException $e) {
+                    $context['maintenance_advice']=['available'=>false,'message'=>$e->getMessage()];
+                }
+            }
+        } catch (DomainException $e) {
+            $respondError(404,'Kennisselectie niet toegankelijk.');
+        } catch (Throwable $e) {
+            // Optional knowledge must not disable the existing inspection workflow.
+            error_log('Maintenance knowledge: '.get_class($e).' '.$e->getCode());
+            $context['knowledge_workspace']=['enabled'=>true,'projects'=>[],'error'=>'Kennisbibliotheek tijdelijk niet beschikbaar.'];
+        }
+    }
     foreach (['source_elements'=>['office_building_elements','id,element_code,description,classification_code,quantity,unit'], 'zones'=>['office_building_zones','id,zone_name']] as $key=>[$table,$columns]) {
         try {
             $q = $db->prepare('SELECT ' . $columns . ' FROM ' . $table . ' WHERE building_id=? ORDER BY id');
