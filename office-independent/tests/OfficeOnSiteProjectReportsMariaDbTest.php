@@ -30,12 +30,25 @@ $db->exec('CREATE TABLE office_project_memberships(project_id BIGINT UNSIGNED NO
 foreach(OfficeInzetSchema::statements() as $sql)$db->exec($sql);
 foreach(OnSiteDeviceTokenSchema::statements() as $sql)$db->exec($sql);
 foreach(OfficeDocumentRegistry::schema() as $sql)$db->exec($sql);
-foreach(['deployment/hostinger/sql/office-project-wbs-rbs.sql','schema/office-onsite-workpackages.sql',
-    'schema/office-onsite-project-reports.sql'] as $file){
+foreach(['deployment/hostinger/sql/office-project-wbs-rbs.sql'] as $file){
     $sql=file_get_contents($root.'/'.$file);
     if(!is_string($sql))throw new RuntimeException('missing_fixture_schema');
     foreach(array_filter(array_map('trim',explode(';',preg_replace('/^--[^\n]*$/m','',$sql)))) as $statement)$db->exec($statement);
 }
+require_once $root.'/deployment/vps/OfficeOnSiteWorkPackageSchema.php';
+require_once $root.'/deployment/vps/OfficeOnSiteProjectReportsSchema.php';
+$db->exec('CREATE TABLE office_development_migrations(migration_id VARCHAR(190) PRIMARY KEY,checksum CHAR(64) NOT NULL,applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
+$blocked=false;
+try{OfficeOnSiteProjectReportsSchema::plan($db,$root);}catch(RuntimeException $e){$blocked=$e->getMessage()==='REPORT_PACKAGE_MIGRATION_REQUIRED';}
+if(!$blocked)throw new RuntimeException('missing_package_migration_not_blocked');
+OfficeOnSiteWorkPackageSchema::install($db,$root);
+if(OfficeOnSiteProjectReportsSchema::plan($db,$root)['status']!=='PENDING')throw new RuntimeException('report_plan_not_pending');
+if((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_onsite_project_reports'")->fetchColumn()!==0)throw new RuntimeException('plan_must_not_write');
+OfficeOnSiteProjectReportsSchema::install($db,$root);
+OfficeOnSiteProjectReportsSchema::install($db,$root);
+if(OfficeOnSiteProjectReportsSchema::plan($db,$root)['status']!=='VERIFIED')throw new RuntimeException('report_plan_not_verified');
+if((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()!==2)throw new RuntimeException('report_migration_not_idempotent');
+echo "ONSITE_PROJECT_REPORTS_MIGRATION_PASS\n";
 $db->exec("INSERT INTO office_projects VALUES(10),(20)");
 $db->exec("INSERT INTO office_operator_accounts VALUES(1,1),(2,1),(3,1),(4,0)");
 $db->exec("INSERT INTO office_project_memberships VALUES(10,1,'manage'),(10,2,'read'),(20,3,'manage'),(10,4,'manage')");
