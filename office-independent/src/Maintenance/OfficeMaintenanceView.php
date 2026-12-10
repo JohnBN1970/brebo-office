@@ -106,7 +106,13 @@ final class OfficeMaintenanceView
         foreach($c['dossier']['defects'] as $r)$defects[$r['element_id']][]=$r;
         foreach($c['dossier']['measures'] as $m)$measures[$m['element_id']][]=$m;
         if($elements===[])return self::panel('Inspectiematrix','<p class="mjop-empty">Nog geen bouwdelen vastgelegd. Voeg hieronder een bouwdeel toe als je beheerrechten hebt.</p>');
-        $h='<div class="mjop-table-wrap mjop-inspection-matrix-scroll" tabindex="0" role="region" aria-label="Inspectiematrix"><table class="mjop-table mjop-inspection-matrix"><thead><tr>';
+        $matrix=OfficeMaintenanceYearMatrix::forPlan($c['dossier'],$c['plan'],$c['building']);
+        $planned=[];
+        foreach($matrix['groups'] as $group)foreach($group['rows'] as $row)$planned[$row['measure_id']]=$row;
+        $rounding=(int)$matrix['estimate_rounding_euros'];
+        $vat=$matrix['include_vat']?'incl. btw':'excl. btw';
+        $h='<p class="mjop-muted">Planning: '.self::h($matrix['groups'][0]['scenario_name']??$c['scenario_id']??'basis').' · '.self::h($matrix['period']['label']).' · '.self::h($vat).' · '.(isset($matrix['scope']['member_id'])?'Gekozen kostenaandeel':'Gekozen planselectie').'. <a href="'.self::h(self::url($c,['tab'=>'planning'])).'#mjop-planning-board">Open meerjarenplanning</a></p>';
+        $h.='<div class="mjop-table-wrap mjop-inspection-matrix-scroll" tabindex="0" role="region" aria-label="Inspectiematrix"><table class="mjop-table mjop-inspection-matrix"><thead><tr>';
         foreach(['Bouwdeel','Locatie / discipline','Hoeveelheid','Inspectiedekking','Conditie','Gebrek','Ernst','Intensiteit','Omvang','Risico','Uiterlijk','Foto','Maatregelen'] as $label)$h.='<th scope="col">'.self::h($label).'</th>';
         $h.='</tr></thead><tbody>';
         foreach($elements as $e){
@@ -129,13 +135,26 @@ final class OfficeMaintenanceView
                     $h.='<div class="mjop-row-actions"><a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>'new-defect:'.$e['id']])).'#mjop-editor">+ Gebrek</a>';
                     $target=$r===null?'new-measure:'.$e['id']:'new-measure-for-defect:'.$r['id'];
                     $h.='<a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>$target])).'#mjop-editor">+ Maatregel</a></div>';
-                    foreach($linked as $m)if($r===null||($m['defect_id']??null)===$r['id']||($r===$rows[0]&&empty($m['defect_id'])))$h.='<div><a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>'measure:'.$m['id']])).'#mjop-editor">'.self::h($m['description']).'</a></div>';
+                }
+                foreach($linked as $m){
+                    if(!($r===null||($m['defect_id']??null)===$r['id']||($r===$rows[0]&&empty($m['defect_id']))))continue;
+                    $label=self::h($m['description']);
+                    if($c['can_manage'])$label='<a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>'measure:'.$m['id']])).'#mjop-editor">'.$label.'</a>';
+                    $h.='<div><strong>'.$label.'</strong>';
+                    $row=$planned[$m['id']]??null;
+                    if($row===null)$h.='<div class="mjop-muted">Niet opgenomen in deze planselectie</div>';
+                    else{
+                        $years=[];
+                        foreach($row['occurrence_counts'] as $i=>$count)if($count>0)$years[]=$matrix['years'][$i];
+                        $h.='<div class="mjop-muted">Uitvoeringsjaren: '.self::h(implode(', ',$years)).' · Periodesom: '.self::h(OfficeMaintenanceReport::money($row['total_cents'],$rounding)).'</div>';
+                    }
+                    $h.='</div>';
                 }
                 $h.='</td></tr>';
             }
         }
         $h.='</tbody></table></div>';
-        return self::panel('Inspectiematrix',$h,'Eén regel per geregistreerd gebrek, of per bouwdeel zonder geregistreerd gebrek. De conditie is uitsluitend de bevestigde bouwdeelscore. Maatregelen worden per bouwdeel geteld; herhaalde waarden zijn geen extra maatregelen. Geen gebrek vastgelegd betekent niet dat het bouwdeel gebrekenvrij is.');
+        return self::panel('Inspectiematrix',$h,'Eén regel per geregistreerd gebrek, of per bouwdeel zonder geregistreerd gebrek. De conditie is uitsluitend de bevestigde bouwdeelscore. Maatregelen worden per bouwdeel geteld, maar de ramingen worden slechts bij het bijbehorende gebrek of de eerste bouwdeelregel getoond. Uitvoeringsjaren en periodesommen volgen de geselecteerde planning, niet een nieuwe berekening. Geen gebrek vastgelegd betekent niet dat het bouwdeel gebrekenvrij is.');
     }
 
     private static function inspection(array $c):string
