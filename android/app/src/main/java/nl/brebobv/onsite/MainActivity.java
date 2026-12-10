@@ -69,7 +69,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if(!Zones.allowed(this))Zones.stop(this);
-        SyncWorker.schedule(this);
+        if(linked())SyncWorker.schedule(this);
         handler.post(tick); render();
     }
     protected void onPause() { if(voiceCapture!=null){voiceCapture.close();voiceCapture=null;}super.onPause();handler.removeCallbacks(tick); }
@@ -91,7 +91,10 @@ public final class MainActivity extends Activity {
         displayedBootstrap=Zones.prefs(this).getString("bootstrap","");
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(Color.rgb(245,247,244));
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(24),dp(24),dp(24),dp(28));
+        // Keep the welcome screen visible without automatically opening the keyboard.
+        root.setFocusableInTouchMode(true);
         scroll.addView(root);
+        root.requestFocus();
         scroll.setOnApplyWindowInsetsListener((v,insets)->{
             if(Build.VERSION.SDK_INT>=30) {
                 android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime());
@@ -230,7 +233,10 @@ public final class MainActivity extends Activity {
                 .setMessage("Open de app-instellingen, kies Machtigingen → Locatie → Altijd toestaan.")
                 .setPositiveButton("Doorgaan",(d,w)->background()).setNegativeButton("Later",null).show();
         if(request==32)SyncWorker.schedule(this);
-        if(request==71 && results.length>0 && results[0]!=PackageManager.PERMISSION_GRANTED) message("Microfoontoegang geweigerd.");
+        if(request==71 && results.length>0) {
+            if(results[0]==PackageManager.PERMISSION_GRANTED) openVoiceCapture();
+            else message("Microfoontoegang geweigerd.");
+        }
         render();
     }
     private void updateStatus() {
