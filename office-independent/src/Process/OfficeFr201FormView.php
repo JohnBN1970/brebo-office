@@ -46,7 +46,7 @@ final class OfficeFr201FormView
             .'<input type="hidden" name="fr201_action" value="save_supplement">';
         $sections = [
             'Opdracht en gewenste uitkomst' => ['desired_result', 'scope', 'reason'],
-            'Gebouw en werkzaamheden' => ['location'],
+            'Gebouw, materialen en bewijsstukken' => ['location', 'materials', 'quantities', 'documents'],
             'Planning, budget en ontbrekende informatie' => ['planning', 'budget', 'uncertainties', 'next_action'],
         ];
         $rendered = [];

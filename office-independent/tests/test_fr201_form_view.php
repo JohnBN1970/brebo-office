@@ -16,10 +16,10 @@ foreach (['contact_email','relation_id','owner_user_id','received_at'] as $maste
         throw new RuntimeException('CRM master data must not be editable: '.$master);
     }
 }
-foreach (['Opdracht en gewenste uitkomst','Gebouw en werkzaamheden','Planning, budget en ontbrekende informatie','Contact en registratie'] as $section) {
+foreach (['Opdracht en gewenste uitkomst','Gebouw, materialen en bewijsstukken','Planning, budget en ontbrekende informatie','Contact en registratie'] as $section) {
     if (!str_contains($html, '<legend>'.$section.'</legend>')) throw new RuntimeException('Missing intake section: '.$section);
 }
-foreach (['desired_result','scope','location','planning','uncertainties'] as $field) {
+foreach (['desired_result','scope','location','materials','quantities','documents','planning','uncertainties'] as $field) {
     if (substr_count($html, 'name="fr201['.$field.']"') !== 1) throw new RuntimeException('Missing or duplicate intake field: '.$field);
 }
 echo "FR-201 form view OK\n";
