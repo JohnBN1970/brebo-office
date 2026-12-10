@@ -36,6 +36,7 @@
   };
   const draft = overlay.querySelector('[data-zone-preview]');
   let drafting = false;
+  if (form && form.hasAttribute('data-zone-edit')) drafting = true;
   const redraw = () => {
     overlay.querySelectorAll('[data-zone-lat]').forEach(c => draw(c, Number(c.dataset.zoneLat), Number(c.dataset.zoneLon), Number(c.dataset.zoneRadius)));
     if (form && draft && drafting) draw(draft, form.elements.latitude.valueAsNumber, form.elements.longitude.valueAsNumber, form.elements.radius_metres.valueAsNumber);
@@ -49,6 +50,7 @@
     redraw();
   });
   if (form) {
+    redraw();
     form.addEventListener('input', () => { drafting = true; redraw(); });
     form.addEventListener('reset', () => {
       drafting = false;
