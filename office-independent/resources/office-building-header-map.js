@@ -35,9 +35,11 @@
     circle.setAttribute('r', String(radius * 2 / scale / Math.cos(lat * rad)));
   };
   const draft = overlay.querySelector('[data-zone-preview]');
+  let drafting = false;
   const redraw = () => {
     overlay.querySelectorAll('[data-zone-lat]').forEach(c => draw(c, Number(c.dataset.zoneLat), Number(c.dataset.zoneLon), Number(c.dataset.zoneRadius)));
-    if (form && draft) draw(draft, form.elements.latitude.valueAsNumber, form.elements.longitude.valueAsNumber, form.elements.radius_metres.valueAsNumber);
+    if (form && draft && drafting) draw(draft, form.elements.latitude.valueAsNumber, form.elements.longitude.valueAsNumber, form.elements.radius_metres.valueAsNumber);
+    else if (draft) draft.setAttribute('visibility', 'hidden');
   };
   scaleInput.addEventListener('change', () => {
     scale = Number(scaleInput.value);
@@ -47,7 +49,12 @@
     redraw();
   });
   if (form) {
-    form.addEventListener('input', redraw);
+    form.addEventListener('input', () => { drafting = true; redraw(); });
+    form.addEventListener('reset', () => {
+      drafting = false;
+      redraw();
+      form.querySelector('[data-map-notice]').textContent = '';
+    });
     map.classList.add('office-building-map-editable');
     map.addEventListener('click', event => {
       const rect = map.getBoundingClientRect();
@@ -59,6 +66,7 @@
       if (lat < 50.7 || lat > 53.8 || lon < 3 || lon > 7.4) return;
       form.elements.latitude.value = lat.toFixed(7);
       form.elements.longitude.value = lon.toFixed(7);
+      drafting = true;
       redraw();
       form.querySelector('[data-map-notice]').textContent = 'Middelpunt geselecteerd. Sla de zone op om deze vast te leggen.';
     });
