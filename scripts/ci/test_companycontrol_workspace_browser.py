@@ -33,7 +33,7 @@ FIXTURES = (
     "projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero",
     "marketing", "marketing-empty", "marketing-unavailable",
     "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
-    "project-execution",
+    "project-execution", "lead-dossier",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
@@ -138,6 +138,7 @@ window.addEventListener('load', () => setTimeout(() => {
   const name = node => node.id || node.getAttribute('name') || node.className || node.tagName;
   const isMarketing = config.fixture.startsWith('marketing');
   const isExecution = config.fixture === 'project-execution';
+  const isLead = config.fixture === 'lead-dossier';
   const isMarketingResults = ['marketing','marketing-empty','marketing-unavailable'].includes(config.fixture);
   const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isExecution ? '.office-project-page main' : 'main.office-dashboard-page'));
   check(!!main && visible(main), 'Main workspace missing or hidden');
@@ -213,6 +214,24 @@ window.addEventListener('load', () => setTimeout(() => {
     const singleLine = control.matches('input:not([type=checkbox]):not([type=radio])');
     check(control.scrollWidth <= control.clientWidth + 2 || singleLine || control.matches('select,input[type=checkbox],input[type=radio]'), 'Control content is clipped horizontally: ' + name(control));
     if (singleLine) check(control.scrollHeight <= control.clientHeight + 2, 'Control content is clipped vertically: ' + name(control));
+  }
+  if (isLead) {
+    for (const selector of ['.lead-detail-buildings','.lead-detail-summary','.lead-detail-readiness','.office-fr201']) {
+      const panel = document.querySelector(selector);
+      check(visible(panel), 'Lead panel missing: ' + selector);
+      if (!panel) continue;
+      const background = getComputedStyle(panel).backgroundColor;
+      const expected = config.theme === 'day' ? 'rgb(255, 255, 255)' : 'rgb(27, 32, 43)';
+      check(background === expected, 'Lead panel does not follow selected theme: ' + selector + ' ' + background);
+      check(panel.scrollWidth <= panel.clientWidth + 2, 'Lead panel overflows: ' + selector);
+    }
+    const grid = document.querySelector('.office-fr201 fieldset');
+    const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    check(config.width <= 760 ? columns === 1 : columns >= 2, 'Intake fieldset is not responsive');
+    for (const field of document.querySelectorAll('.office-fr201 textarea,.lead-detail-buildings input:not([type=hidden]):not([type=radio]),.lead-detail-buildings select')) {
+      const label = field.closest('label');
+      check(field.getBoundingClientRect().width >= label.getBoundingClientRect().width - 2, 'Lead input fails to fill label: ' + field.name);
+    }
   }
   if (config.fixture.startsWith('builder')) {
     check(controls.some(control => control.name === 'name'), 'Dashboard name field missing');
@@ -406,6 +425,20 @@ def main() -> None:
             if result.returncode:
                 raise RuntimeError(f"Native view fixture generation failed ({route_test}):\n{result.stdout}\n{result.stderr}")
             print(result.stdout.strip())
+        # Layout-only fixture: actual native form renderers and exact lead CSS;
+        # use the existing decorated dashboard shell, not a second fake navigation.
+        lead_markup = subprocess.check_output([php, "-r", r'''
+require "office-independent/src/Buildings/OfficeBuildingCreateForm.php";
+require "office-independent/src/Process/OfficeFr201FormView.php";
+echo '<section class="lead-detail-buildings"><h2>Gebouwen</h2><form><label>Gebouwen<select multiple name="building_ids[]"><option>Fictief gebouw</option></select></label><button>Koppelingen opslaan</button></form><form>';
+echo \\Brebo\\Office\\Buildings\\OfficeBuildingCreateForm::render();
+echo '</form></section><section class="lead-detail-summary"><p><strong>Bron:</strong> Fictief</p></section><section class="lead-detail-readiness"><h2>Intakecontrole</h2><ul><li>Fictief punt</li></ul></section>';
+echo \\Brebo\\Office\\Process\\OfficeFr201FormView::render(1, [], 0, "/office-test/crm/aanvragen/detail", "fixture-csrf", true);
+'''], cwd=ROOT, text=True)
+        lead_css = subprocess.check_output([php, str(ROOT / "office-independent/public/office-leads-styles.php")], cwd=ROOT, text=True)
+        shell = (fixtures / "projects.html").read_text()
+        assert shell.count("</main>") == 1
+        (fixtures / "lead-dossier.html").write_text(shell.replace("</head>", '<style data-fixture-asset="office-leads-styles.php">' + lead_css + "</style></head>", 1).replace("</main>", lead_markup + "</main>", 1))
         for fixture in FIXTURES:
             source = (fixtures / f"{fixture}.html").read_text()
             if "COMPANYCONTROL TEST FIXTURE" not in source or "office-shell" not in source:
@@ -420,6 +453,8 @@ def main() -> None:
                     command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
                                "--force-device-scale-factor=1", f"--window-size={max(500, width)},1200",
                                "--virtual-time-budget=1500", "--dump-dom", "--user-data-dir=" + str(work / f"profile-{case}")]
+                    if fixture == "lead-dossier" and theme == "day":
+                        command.append("--force-dark-mode")
                     if os.getuid() == 0:
                         command.append("--no-sandbox")
                     if artifacts:
