@@ -9,7 +9,7 @@ header('Content-Type: text/html; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $deny = static function(int $status): never {
     http_response_code($status);
     exit('Deal-calculatie is niet beschikbaar.');
@@ -162,8 +162,9 @@ try {
 }
 ob_start();
 $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-echo '<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
-echo '<title>Calculatie starten · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#24374b;max-width:660px;margin:8vh auto;padding:24px}main{background:white;border-radius:12px;padding:28px}button{background:#33529a;color:white;border:0;border-radius:6px;padding:12px 18px}a{color:#33529a}</style>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
+// The registered OfficeNavigation decorator owns the shell, theme and header.
+echo '<title>Calculatie starten · CompanyControl</title></head><body>';
 echo '<main><small>BREBO OFFICE / DEALS / CALCULATIE</small><h1>Calculatie starten</h1>';
 echo '<p>Deal: <strong>'.$h((string)$deal['title']).'</strong></p><p>Er wordt geen project aangemaakt. De calculatie blijft gekoppeld aan deze deal.</p>';
 if ($list) {
@@ -244,4 +245,4 @@ if ($list) {
 } else {
 echo '<form method="post" action="/office-test/calculatie/start"><input type="hidden" name="opportunity_id" value="'.$opportunityId.'"><input type="hidden" name="revision" value="'.(int)$deal['revision'].'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button type="submit">'.(is_array($draft)?'Bestaande calculatie openen':'Conceptcalculatie aanmaken').'</button></form>';
 }
-echo '<p><a href="/office-test/crm/verkoopkansen">Terug naar Deals</a></p></main>';
+echo '<p><a href="/office-test/crm/verkoopkansen">Terug naar Deals</a></p></main></body></html>';
