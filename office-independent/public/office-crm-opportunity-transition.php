@@ -56,6 +56,21 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='save_deal_intake') {
+        if (!$operator->canEditCrm || $item['status']!=='open' || !\Brebo\Office\Intake\OfficeMount::isTest() || !(getenv('OFFICE_CRM_DEAL_INTAKE_SCHEMA_VERIFIED')==='enabled')) {http_response_code(403);exit('Deal-intake niet vrijgegeven.');}
+        try {
+            require_once dirname(__DIR__).'/src/Crm/OfficeCrmDealIntake.php';
+            $revision=filter_var($_POST['intake_revision']??null,FILTER_VALIDATE_INT);
+            $values=$_POST['intake']??null;
+            $reason=$_POST['intake_reason']??null;
+            if (!is_int($revision) || !is_array($values) || !is_string($reason)) throw new DomainException('Ongeldige invoer');
+            (new \Brebo\Office\Crm\OfficeCrmDealIntake($db))->save($id,(int)$operator->operatorId,$revision,$values,$reason);
+            $_SESSION['deal_intake_notice']='Deal-aanvullingen opgeslagen met wijzigingshistorie.';
+            $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            header('Location: '.\Brebo\Office\Intake\OfficeMount::route('crm/verkoopkansen/fase').'?id='.$id.'&tab=overzicht',true,303);exit;
+        } catch (DomainException $e) {http_response_code(409);exit('Deal-intake niet opgeslagen: '.$e->getMessage());}
+        catch (Throwable $e) {http_response_code(503);exit('Deal-intake tijdelijk niet beschikbaar.');}
+    }
     if (in_array($action, ['set_quotation_sale_price', 'approve_quotation'], true)) {
         if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
             || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
@@ -1089,6 +1104,61 @@ if ($tab==='offertes') {
         }
     }
     echo '</div>';
+}
+if ($tab==='overzicht') {
+    echo '<section class="panel" aria-label="Ontbrekende intakegegevens"><h2>Opdrachtgegevens aanvullen</h2>';
+    $leadIntake=['data'=>[]];
+    if (getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled'
+        && getenv('OFFICE_TEST_FR201_SCHEMA_VERIFIED')==='enabled') {
+        try {
+            $origin=$db->prepare('SELECT id FROM office_crm_leads WHERE converted_opportunity_id=? LIMIT 1');
+            $origin->execute([$id]);
+            $leadId=$origin->fetchColumn();
+            if ($leadId!==false) {
+                require_once dirname(__DIR__).'/src/Process/OfficeFr201Repository.php';
+                require_once dirname(__DIR__).'/src/Process/OfficeFr201Intake.php';
+                $leadIntake=(new \Brebo\Office\Process\OfficeFr201Repository($db))->load((int)$leadId);
+                echo '<h3>Gegevens uit oorspronkelijke Lead</h3>';
+                $leadFields=\Brebo\Office\Process\OfficeFr201Intake::fields();
+                foreach (['scope','materials','quantities','documents','planning','uncertainties'] as $key) {
+                    if (!isset($leadFields[$key])) continue;
+                    $value=$leadIntake['data'][$key]??'';
+                    echo '<p><strong>'.$h($leadFields[$key]['label']).'</strong>: '.(is_string($value)&&trim($value)!==''?nl2br($h($value),false):'<em>Nog aan te vullen</em>').'</p>';
+                }
+                echo '<p>De oorspronkelijke Lead blijft ongewijzigd. Aanvullingen horen bij deze Deal.</p>';
+            } else {
+                echo '<p>Rechtstreeks aangemaakte Deal: geen oorspronkelijke Lead nodig om gegevens aan te vullen.</p>';
+            }
+        } catch (\Throwable $e) {
+            echo '<p>Gegevens uit de oorspronkelijke Lead zijn tijdelijk niet beschikbaar. De Deal-aanvullingen blijven afzonderlijk beschikbaar.</p>';
+        }
+    }
+    if (getenv('OFFICE_CRM_DEAL_INTAKE_SCHEMA_VERIFIED')==='enabled') {
+        try {
+            require_once dirname(__DIR__).'/src/Crm/OfficeCrmDealIntake.php';
+            $service=new \Brebo\Office\Crm\OfficeCrmDealIntake($db);
+            $saved=$service->load($id);
+            if (isset($_SESSION['deal_intake_notice'])) {
+                echo '<p role="status">'.$h($_SESSION['deal_intake_notice']).'</p>';
+                unset($_SESSION['deal_intake_notice']);
+            }
+            $editable=$operator->canEditCrm && $item['status']==='open';
+            if ($editable) {
+                echo '<h3>Gegevens aanvullen en actualiseren</h3><form method="post" class="office-dossier-form"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="save_deal_intake"><input type="hidden" name="intake_revision" value="'.(int)$saved['revision'].'">';
+            } else {
+                echo '<h3>Opgeslagen Deal-aanvullingen</h3>';
+            }
+            foreach (\Brebo\Office\Crm\OfficeCrmDealIntake::FIELDS as $key=>$label) {
+                $value=$saved['data'][$key]??($leadIntake['data'][$key]??'');
+                if ($editable) echo '<label>'.$h($label).'<textarea name="intake['.$h($key).']" maxlength="10000" rows="3">'.$h($value).'</textarea></label>';
+                else echo '<p><strong>'.$h($label).'</strong>: '.(is_string($value)&&trim($value)!==''?nl2br($h($value),false):'<em>Niet ingevuld</em>').'</p>';
+            }
+            if ($editable) echo '<label>Waarom worden de gegevens aangepast?<input name="intake_reason" maxlength="500" required></label><button type="submit">Aanvullingen opslaan</button></form>';
+        } catch (\Throwable $e) {echo '<p>Deal-aanvullingen tijdelijk niet beschikbaar.</p>';}
+    } else {
+        echo '<p>Deal-aanvullingen zijn op deze omgeving nog niet geactiveerd.</p>';
+    }
+    echo '</section>';
 }
 if ($tab==='communicatie') echo '<p>Dit onderdeel is nog niet aangesloten op de Dealwerkruimte.</p>';
 if ($tab==='gebouwen' && !$buildingReady) echo '<p>Gebouwbeheer is niet beschikbaar voor deze Deal.</p>';
