@@ -1,0 +1,119 @@
+name: Activate Finance presentation mode on Office-test
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type ACTIVATE-FINANCE-PRESENTATION-TEST
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  activate:
+    if: ${{ inputs.confirmation == 'ACTIVATE-FINANCE-PRESENTATION-TEST' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure SSH
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$KEY"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+      - name: Activate isolated test config, fail closed
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+          USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          test -n "$HOST" && test -n "$PORT" && test -n "$USER"
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_deploy -p "$PORT" "$USER@$HOST" "RUN_ID='$GITHUB_RUN_ID' bash -se" <<'REMOTE'
+          set -euo pipefail
+          root="$HOME/domains/brebobv.nl/office_calc_test"
+          base="$root/release-office-test-contractform-20261030/private"
+          config="$root/config/config.php"
+          entry="$base/public/office-finance.php"
+          view="$base/src/Finance/OfficeFinancePresentationView.php"
+          test -f "$config" && test ! -L "$config" || { echo TEST_CONFIG_UNSAFE; exit 20; }
+          test -f "$entry" && test -f "$view" || { echo PRESENTATION_GUARD_MISSING; exit 21; }
+          grep -Fq "OFFICE_FINANCE_PRESENTATION_MODE" "$entry" || exit 22
+          grep -Fq "OfficeFinancePresentationView::render()" "$entry" || exit 23
+          php -l "$config" >/dev/null
+          php -l "$entry" >/dev/null
+          php -l "$view" >/dev/null
+          # Validate the isolated config without printing its contents.
+          php -r '
+            $c=require $argv[1];
+            if (!is_array($c) || ($c["OFFICE_BASE_PATH"]??null)!=="/office-test") exit(24);
+            if (!isset($c["OFFICE_INTAKE_PDO_DSN"]) || strpos($c["OFFICE_INTAKE_PDO_DSN"],"u213420663_office_test")===false) exit(25);
+            if (array_key_exists("OFFICE_FINANCE_PRESENTATION_MODE",$c)) exit(($c["OFFICE_FINANCE_PRESENTATION_MODE"]==="enabled")?0:26);
+          ' "$config"
+          backup="$root/config/config.php.finance-presentation-backup-$RUN_ID"
+          cp -p "$config" "$backup"
+          temp="$root/config/.config.php.finance-presentation-$RUN_ID"
+          trap 'rm -f "$temp"' EXIT
+          php -r '
+            $source=file_get_contents($argv[1]);
+            $original=require $argv[1];
+            if (array_key_exists("OFFICE_FINANCE_PRESENTATION_MODE",$original)) {
+              if ($original["OFFICE_FINANCE_PRESENTATION_MODE"]!=="enabled") exit(27);
+              if (file_put_contents($argv[2],$source)!==strlen($source)) exit(29);
+              exit;
+            }
+            // The actual isolated config has a computed return expression.
+            // Preserve it completely by wrapping the original PHP in a
+            // static, closure-scoped expression and adding only one flag.
+            // Avoid any printing of confidential config values.
+            $originalTokens=token_get_all($source);
+            $returnCount=0;
+            foreach ($originalTokens as $token) {
+              if (is_array($token) && $token[0]===T_RETURN) $returnCount++;
+            }
+            if ($returnCount!==1) { echo "CONFIG_RETURN_COUNT_UNREVIEWED\n"; exit(28); }
+            if (!str_starts_with(ltrim($source),"<?php")) { echo "CONFIG_HEADER_UNREVIEWED\n"; exit(28); }
+            // Insert a single extra assignment just before the outer return.
+            // Require exactly one top-level return in the existing config.
+            $depth=0; $offset=0; $returnAt=null;
+            foreach ($originalTokens as $token) {
+              $text=is_array($token)?$token[1]:$token;
+              if ($text==="{") $depth++;
+              elseif ($text==="}") $depth--;
+              if (is_array($token) && $token[0]===T_RETURN && $depth===0) $returnAt=$offset;
+              $offset+=strlen($text);
+            }
+            if ($returnAt===null) { echo "CONFIG_TOPLEVEL_RETURN_UNREVIEWED\n"; exit(28); }
+            // Wrap the returned value instead of altering the expression
+            // or any of the original settings.
+            $before=substr($source,0,$returnAt);
+            $after=substr($source,$returnAt);
+            $pos=strpos($after,"return");
+            if ($pos===false) exit(28);
+            $expr=substr($after,$pos+6);
+            $trim=trim($expr);
+            if (!str_ends_with($trim,";")) { echo "CONFIG_RETURN_TERMINATOR_UNREVIEWED\n"; exit(28); }
+            $trim=rtrim(substr($trim,0,-1));
+            if (str_contains($trim,"?>")) { echo "CONFIG_MIXED_CONTENT_UNREVIEWED\n"; exit(28); }
+            $modified=$before."return array_replace((".$trim."), [\"OFFICE_FINANCE_PRESENTATION_MODE\" => \"enabled\"]);\n";
+            if (file_put_contents($argv[2],$modified)!==strlen($modified)) exit(29);
+          ' "$config" "$temp"
+          chmod --reference="$config" "$temp"
+          php -l "$temp" >/dev/null
+          php -r '
+            $old=require $argv[1]; $new=require $argv[2];
+            $old["OFFICE_FINANCE_PRESENTATION_MODE"]="enabled";
+            if ($old!==$new) exit(30);
+          ' "$config" "$temp"
+          mv "$temp" "$config"
+          if ! php -r '$c=require $argv[1]; exit(($c["OFFICE_FINANCE_PRESENTATION_MODE"]??"") === "enabled" ? 0 : 1);' "$config"; then
+            cp -p "$backup" "$config"
+            echo ACTIVATION_ROLLED_BACK
+            exit 31
+          fi
+          echo OFFICE_TEST_PRESENTATION_FLAG_ENABLED
+          echo FINANCE_PRESENTATION_GUARD_PRESENT
+          echo ORIGINAL_CONFIG_BACKUP_PRESERVED
+          echo PRODUCTION_CONFIG_UNCHANGED
+          REMOTE

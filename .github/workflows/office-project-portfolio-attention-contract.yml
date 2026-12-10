@@ -1,0 +1,69 @@
+name: Office project portfolio attention contract
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+    paths:
+      - 'office-independent/public/office-projects.php'
+      - 'office-independent/src/Project/OfficeProjectPortfolioView.php'
+      - 'office-independent/src/Project/OfficeProjectPortfolioTotals.php'
+      - 'office-independent/src/Project/OfficeProjectPortfolioPlannedHours.php'
+      - 'office-independent/src/Inzet/OfficeApprovedHoursSchema.php'
+      - 'office-independent/src/Inzet/OfficeApprovedHoursWeekRepository.php'
+      - 'office-independent/src/Inzet/OfficeApprovedHoursBooking.php'
+      - 'office-independent/src/Inzet/OfficeApprovedHoursEvidence.php'
+      - 'office-independent/src/Inzet/OfficeApprovedHoursDecisionSchema.php'
+      - 'office-independent/src/Inzet/OfficeApprovedHoursDecisionRepository.php'
+      - 'office-independent/src/Inzet/OfficeApprovedHoursPostingService.php'
+      - 'office-independent/src/Inzet/OfficeOnSiteApprovalService.php'
+      - 'office-independent/public/office-onsite-presence-review.php'
+      - 'office-independent/tests/OfficeApprovedHoursBookingTest.php'
+      - 'office-independent/tests/OfficeApprovedHoursEvidenceTest.php'
+      - 'office-independent/tests/OfficeOnSiteApprovalChainContractTest.php'
+      - 'office-independent/tests/OfficeProjectPortfolioTotalsTest.php'
+      - 'office-independent/tests/OfficeProjectPortfolioPlannedHoursTest.php'
+      - 'office-independent/src/Project/OfficeProjectPageStructure.php'
+      - 'office-independent/src/Project/OfficeProjectTrafficLight.php'
+      - 'office-independent/tests/OfficeProjectPortfolioAttentionTest.php'
+      - '.github/workflows/office-project-portfolio-attention-contract.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint and test portfolio attention
+        run: |
+          set -euo pipefail
+          php -l office-independent/public/office-projects.php
+          php -l office-independent/src/Project/OfficeProjectPortfolioView.php
+          php -l office-independent/src/Project/OfficeProjectPortfolioTotals.php
+          php -l office-independent/src/Project/OfficeProjectPortfolioPlannedHours.php
+          php -l office-independent/src/Inzet/OfficeApprovedHoursSchema.php
+          php -l office-independent/src/Inzet/OfficeApprovedHoursWeekRepository.php
+          php -l office-independent/src/Inzet/OfficeApprovedHoursBooking.php
+          php -l office-independent/src/Inzet/OfficeApprovedHoursEvidence.php
+          php -l office-independent/src/Inzet/OfficeApprovedHoursDecisionSchema.php
+          php -l office-independent/src/Inzet/OfficeApprovedHoursDecisionRepository.php
+          php -l office-independent/src/Inzet/OfficeApprovedHoursPostingService.php
+          php -l office-independent/src/Inzet/OfficeOnSiteApprovalService.php
+          php -l office-independent/public/office-onsite-presence-review.php
+          php -l office-independent/tests/OfficeApprovedHoursBookingTest.php
+          php -l office-independent/tests/OfficeApprovedHoursEvidenceTest.php
+          php -l office-independent/tests/OfficeOnSiteApprovalChainContractTest.php
+          php -l office-independent/tests/OfficeProjectPortfolioPlannedHoursTest.php
+          php -l office-independent/tests/OfficeProjectPortfolioTotalsTest.php
+          php -l office-independent/src/Project/OfficeProjectTrafficLight.php
+          php -l office-independent/tests/OfficeProjectPortfolioAttentionTest.php
+          php office-independent/tests/OfficeProjectPortfolioAttentionTest.php
+          php office-independent/tests/OfficeProjectPortfolioTotalsTest.php
+          php office-independent/tests/OfficeProjectPortfolioPlannedHoursTest.php
+          php office-independent/tests/OfficeApprovedHoursBookingTest.php
+          php office-independent/tests/OfficeApprovedHoursEvidenceTest.php
+          php office-independent/tests/OfficeOnSiteApprovalChainContractTest.php

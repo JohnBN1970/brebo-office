@@ -1,0 +1,37 @@
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#17283a;font:16px system-ui,sans-serif}a{color:#155c87}a:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid #e9a72c;outline-offset:3px}.shell{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}aside{background:#162639;color:white;padding:26px 18px}aside strong{display:block;font-size:21px;margin-bottom:24px}aside a{display:block;color:white;padding:12px}main{padding:28px clamp(16px,4vw,52px);min-width:0}nav{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:24px}nav a{padding:10px 0}h1{margin:0 0 8px}h2{font-size:20px}.muted,small{color:#536479}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:24px 0}.card,section{background:var(--office-surface,#fff);border:1px solid #dce4ed;border-radius:10px;padding:20px}.card strong{display:block;font-size:26px;margin:8px 0}.table{overflow:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #dce4ed}td.amount{text-align:right;white-space:nowrap}form{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}input,button{padding:9px;border:1px solid #bfcbd7;border-radius:6px;background:var(--office-surface,#fff)}.notice{padding:12px;background:#fff0b3;color:#473500}.queues a{display:inline-block;padding:10px 14px;background:#e6edf5;border-radius:6px;text-decoration:none}.queues [aria-current]{background:#162639;color:white}@media(max-width:760px){.shell{display:block}aside{padding:14px}aside strong{margin-bottom:10px}aside a{display:inline-block}main{padding:20px 14px}}
+
+.finance-dossier-layout{display:grid;grid-template-columns:minmax(0,55fr) minmax(0,45fr);gap:16px;align-items:start}
+        .finance-dossier-layout>div{min-width:0}
+        .finance-dossier-pdf{position:sticky;top:16px}
+        .finance-dossier-pdf iframe{display:block;width:100%;height:calc(100vh - 120px);min-height:600px;border:1px solid #dce2ea;border-radius:8px;background:white}
+        .finance-dossier-details section{margin-bottom:12px}
+        .finance-dossier-details .table{overflow-x:auto}
+        @media(max-width:1000px){
+          .finance-dossier-layout{grid-template-columns:1fr}
+          .finance-dossier-pdf{position:static}
+          .finance-dossier-pdf iframe{height:65vh;min-height:400px}
+        }
+
+.finance-document-frame{width:100%;height:680px;border:1px solid #ccd5df}
+
+.finance-document-image{max-width:100%;height:auto}
+
+.finance-extracted-text{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.finance-edit-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+
+.finance-full-input{display:block;width:100%}
+
+.finance-grid-full{grid-column:1/-1}
+
+.finance-total-table{max-width:560px;width:100%}
+
+.finance-align-left{text-align:left}
+
+.finance-align-right{text-align:right}
+
+.finance-positive{color:#146c2e}
+
+.finance-negative{color:#a32020}
+
+.finance-line-input{width:100%;min-width:90px}

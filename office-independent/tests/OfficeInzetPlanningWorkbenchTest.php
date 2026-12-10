@@ -17,3 +17,65 @@ $namesakeHtml = \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek($na
 if (substr_count($namesakeHtml, '<th scope="row"') !== 2) throw new RuntimeException('Employees with same name merged');
 if (!str_contains($namesakeHtml,'BREBO-001') || !str_contains($namesakeHtml,'BREBO-047')) throw new RuntimeException('Personnel numbers not displayed');
 echo "Office personnel roster overnight and namesake tests OK\n";
+
+
+$rows[0]['id'] = 42;
+$editable = \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek($rows,[17],2026,43,[17=>'Testproject'],[17],str_repeat('a',64),true);
+$route = '/office-test/inzet/dienst/verplaatsen';
+$router = file_get_contents(dirname(__DIR__).'/deployment/hostinger/office-test-index.php');
+if (!str_contains($editable,'action="'.$route.'"') || !str_contains($router,"'".$route."' => 'office-inzet-shift-reschedule.php'") || str_contains($editable,'action="/office-test/inzet/dienst/wijzigen"')) {
+  throw new RuntimeException('Reschedule form route does not match router');
+}
+echo "Office Inzet reschedule route OK\n";
+
+
+$capacityRows = [
+  ['project_id'=>17,'person_id'=>8,'person_name'=>'Testmedewerker','starts_at'=>'2026-10-19 06:00:00','ends_at'=>'2026-10-19 14:00:00','status'=>'planned'],
+  ['project_id'=>18,'person_id'=>8,'person_name'=>'Testmedewerker','starts_at'=>'2026-10-20 06:00:00','ends_at'=>'2026-10-20 10:00:00','status'=>'planned'],
+];
+$capacityHtml = \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek($capacityRows,[17,18],2026,43);
+if (!str_contains($capacityHtml,'Gepland: 8,00 u (100%)')
+  || !str_contains($capacityHtml,'Gepland: 4,00 u (50%)')
+  || !str_contains($capacityHtml,'12,00 geplande uren')) {
+  throw new RuntimeException('Daily capacity or weekly planned hours incorrect');
+}
+if (!str_contains($html,'Gepland: 2,00 u (25%)') || !str_contains($html,'Gepland: 6,00 u (75%)') || !str_contains($html,'8,00 geplande uren')) {
+  throw new RuntimeException('Overnight hours not split across local days');
+}
+echo "Office Inzet daily capacity and week totals OK\n";
+
+
+$actualHtml = \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek(
+  $rows,[17],2026,43,[17=>'Testproject'],[],null,false,
+  [8=>['2026-10-19'=>90,'2026-10-20'=>240]]
+);
+if (!str_contains($actualHtml,'OnSite goedgekeurd: 1,50 u')
+  || !str_contains($actualHtml,'Afwijking: -0,50 u')
+  || !str_contains($actualHtml,'5,50 OnSite goedgekeurde uren')) {
+  throw new RuntimeException('Approved OnSite week comparison incorrect');
+}
+if (str_contains($html,'OnSite goedgekeurd:')) throw new RuntimeException('Actual hours displayed without verified source');
+echo "Office Inzet approved OnSite comparison OK\n";
+
+
+$traffic = \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek(
+  $capacityRows,[17,18],2026,43,[],[],null,false,
+  [8=>['2026-10-19'=>480,'2026-10-20'=>180]]
+);
+if (!str_contains($traffic,'inzet-status-green') || !str_contains($traffic,'inzet-status-orange')
+  || !str_contains($capacityHtml,'inzet-status-neutral')) {
+  throw new RuntimeException('Green/orange/neutral traffic statuses missing');
+}
+$redTraffic = \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek(
+  $capacityRows,[17,18],2026,43,[],[],null,false,
+  [8=>['2026-10-19'=>300,'2026-10-20'=>240]]
+);
+if (!str_contains($redTraffic,'inzet-status-red')) throw new RuntimeException('Red deviation status missing');
+$overloadRows = [
+  ['project_id'=>17,'person_id'=>8,'person_name'=>'Testmedewerker','starts_at'=>'2026-10-19 06:00:00','ends_at'=>'2026-10-19 16:00:00','status'=>'planned'],
+];
+$overload = \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek($overloadRows,[17],2026,43);
+if (!str_contains($overload,'Overbezetting boven 100%') || !str_contains($overload,'inzet-status-red')) {
+  throw new RuntimeException('Overcapacity must be red even without OnSite actuals');
+}
+echo "Office Inzet traffic-light statuses OK\n";

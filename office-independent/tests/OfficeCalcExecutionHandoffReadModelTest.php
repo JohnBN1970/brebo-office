@@ -1,0 +1,101 @@
+<?php
+declare(strict_types=1);
+$fixtureDirectory=null;
+if($argc>1){
+    if($argc!==3||$argv[1]!=='--fixtures')throw new InvalidArgumentException('Usage: php OfficeCalcExecutionHandoffReadModelTest.php [--fixtures DIRECTORY]');
+    if(!is_dir($argv[2])&&!mkdir($argv[2],0700,true))throw new RuntimeException('Cannot create execution browser fixture directory');
+    $fixtureDirectory=realpath($argv[2]);
+    if($fixtureDirectory===false||!is_writable($fixtureDirectory))throw new RuntimeException('Execution browser fixture directory is not writable');
+}
+foreach (['Quotation/OfficeCalculationQuotationDraft','Quotation/OfficeIssuedQuotationCosts','WorkingBudget/LockedBaselineLines',
+    'WorkingBudget/WorkingBudgetKpiProjection','WorkingBudget/ProjectBudgetReadModel','WorkingBudget/ProjectBudgetPanel'] as $class) require_once __DIR__.'/../src/'.$class.'.php';
+use Brebo\Office\Quotation\{OfficeCalculationQuotationDraft,OfficeIssuedQuotationCosts};
+use Brebo\Office\WorkingBudget\{LockedBaselineLines,ProjectBudgetReadModel,ProjectBudgetPanel};
+$expect=static function(bool $ok,string $label):void {if(!$ok)throw new RuntimeException($label);};
+$reject=static function(callable $fn,string $label):void {try{$fn();}catch(DomainException){return;}throw new RuntimeException($label);};
+$db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+foreach ([
+    'office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER,can_edit_crm INTEGER)',
+    'office_crm_opportunities(id INTEGER PRIMARY KEY,relation_id INTEGER,contact_id INTEGER,title TEXT,currency TEXT,status TEXT,stage TEXT)',
+    'office_calc_crm_drafts(id INTEGER PRIMARY KEY,opportunity_id INTEGER,calculation_id INTEGER,created_by INTEGER,project_id INTEGER)',
+    'office_calc_crm_draft_collaborators(draft_id INTEGER,operator_id INTEGER)',
+    'calculations(id INTEGER PRIMARY KEY,office_calculation_id INTEGER,office_project_id INTEGER)',
+    'calculation_versions(id INTEGER PRIMARY KEY,calculation_id INTEGER,version_no INTEGER,direct_cost TEXT)',
+    "calculation_lines(id INTEGER PRIMARY KEY,version_id INTEGER,line_type TEXT DEFAULT 'item',sort_order INTEGER DEFAULT 0,code TEXT,description TEXT,unit TEXT,quantity TEXT,
+        labour_unit_cost TEXT DEFAULT '0.0000',material_unit_cost TEXT DEFAULT '0.0000',equipment_unit_cost TEXT DEFAULT '0.0000',subcontracting_unit_cost TEXT DEFAULT '0.0000',other_unit_cost TEXT DEFAULT '0.0000',
+        calc_net_quantity TEXT,calc_labor_norm TEXT,calc_labor_hours TEXT,calc_labor_hourly_rate TEXT,calc_labor_driver TEXT,calc_labor_rate_code TEXT,
+        price_source_type TEXT,source_details TEXT,source_supplier TEXT,source_reference TEXT,source_unit_price TEXT,source_price_date TEXT,source_document_id INTEGER)",
+    'office_quotations(id INTEGER PRIMARY KEY AUTOINCREMENT,relation_id INTEGER,opportunity_id INTEGER,contact_id INTEGER,calculation_id INTEGER,calculation_version INTEGER,quotation_type TEXT,title TEXT,status TEXT,currency TEXT,version INTEGER,created_by INTEGER,amount_ex_vat_cents INTEGER DEFAULT 0,updated_at TEXT,approved_by INTEGER,approved_at TEXT)',
+    'office_quotation_versions(quotation_id INTEGER,version INTEGER,snapshot_json TEXT,snapshot_sha256 TEXT,created_by INTEGER,PRIMARY KEY(quotation_id,version))',
+    'office_quotation_budget_bindings(quotation_id INTEGER,quotation_version INTEGER,opportunity_id INTEGER,draft_id INTEGER,calculation_version INTEGER,cost_json TEXT,cost_sha256 TEXT,PRIMARY KEY(quotation_id,quotation_version))',
+    'office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER)',
+    'office_order_quotation_numbers(quotation_id INTEGER,quotation_version INTEGER,series_id INTEGER,calculation_version INTEGER,snapshot_sha256 TEXT)',
+    'office_calc_crm_acceptance_transfers(id INTEGER PRIMARY KEY,crm_opportunity_id TEXT,accepted_revision TEXT,calculation_id INTEGER,office_project_id INTEGER)',
+    'office_calc_work_budget_baselines(id INTEGER PRIMARY KEY,acceptance_transfer_id INTEGER,version_number INTEGER,locked_at TEXT)',
+    'office_calc_work_budget_lines(id INTEGER PRIMARY KEY AUTOINCREMENT,baseline_id INTEGER,source_line_id TEXT,cost_type TEXT,quantity INTEGER,unit_cost_cents INTEGER,budget_cents INTEGER,activity_ref TEXT,quantity_decimal TEXT,unit_cost_decimal TEXT,budget_decimal TEXT)',
+] as$table)$db->exec('CREATE TABLE '.$table);
+$db->exec("INSERT INTO office_operator_accounts VALUES(7,1,1);INSERT INTO office_crm_opportunities VALUES(11,1,NULL,'Fixture uitvoering','EUR','open','proposal');
+    INSERT INTO office_calc_crm_drafts VALUES(12,11,9001,7,NULL);INSERT INTO calculations VALUES(51,9001,NULL);INSERT INTO calculation_versions VALUES(61,51,2,'502.46900000');
+    INSERT INTO calculation_lines(id,version_id,code,description,unit,quantity,material_unit_cost) VALUES(501,61,'M:article','Fysiek <materiaal>','m','1.2345','2.0000');
+    INSERT INTO calculation_lines(id,version_id,code,description,unit,quantity,labour_unit_cost,calc_labor_norm,calc_labor_hours,calc_labor_hourly_rate,calc_labor_driver,calc_labor_rate_code)
+    VALUES(502,61,'L:norm','Montage','st','8.0000','62.5000','1.2500','10.0000','50.0000','norm','MONTAGE')");
+$details=['contract'=>'office-material-price-v1','supplier_article_id'=>77,'price_id'=>88,'import_id'=>99,'article_code'=>'Code A','supplier'=>'Fictief','unit'=>'m','net_price'=>'2.0000','currency'=>'EUR'];
+$db->prepare("UPDATE calculation_lines SET source_details=?,price_source_type='article',source_reference='sales:price:88',source_unit_price='2.0000',source_price_date='2026-12-10',source_supplier='Fictief' WHERE id=501")->execute([json_encode($details)]);
+putenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED=disabled');
+$quotation=OfficeCalculationQuotationDraft::create($db,11,12,2,7);
+$bound=$db->query('SELECT * FROM office_quotation_budget_bindings')->fetch(PDO::FETCH_ASSOC);
+$cost=json_decode($bound['cost_json'],true,512,JSON_THROW_ON_ERROR);
+$expect(count($cost['lines'])===2&&count($cost['execution_snapshot']['rows'])===2,'New quotation carries physical evidence separately');
+$expect(OfficeCalculationQuotationDraft::create($db,11,12,2,7)===$quotation&&(int)$db->query('SELECT COUNT(*) FROM office_quotation_versions')->fetchColumn()===1,'Unchanged build creates no version');
+$next=OfficeCalculationQuotationDraft::setSalePrice($db,11,$quotation,1,7,'650.00');
+$expect($next===2&&$db->query('SELECT cost_json FROM office_quotation_budget_bindings WHERE quotation_version=2')->fetchColumn()===$bound['cost_json'],'Sale price copies complete immutable execution bytes');
+$sha=$db->query('SELECT snapshot_sha256 FROM office_quotation_versions WHERE version=2')->fetchColumn();
+$db->exec('INSERT INTO office_order_number_series VALUES(1,9001)');
+$db->prepare('INSERT INTO office_order_quotation_numbers VALUES(?,2,1,2,?)')->execute([$quotation,$sha]);
+$db->beginTransaction();$mapped=OfficeIssuedQuotationCosts::read($db,11,$quotation,2);$db->commit();
+$expect($mapped[0]['execution_source']['physical_quantity']==='1.2345'&&$mapped[1]['execution_source']['labor']['hours']==='10.0000','Issued mapper retains exact execution facts');
+$reference='quotation-'.$quotation.'-v2-'.$bound['cost_sha256'];
+$db->prepare('INSERT INTO office_calc_crm_acceptance_transfers VALUES(1,?,?,9001,701)')->execute(['11',$reference]);
+$db->exec("INSERT INTO office_calc_work_budget_baselines VALUES(801,1,1,'2026-12-10 00:00:00')");
+$insert=$db->prepare('INSERT INTO office_calc_work_budget_lines(baseline_id,source_line_id,cost_type,quantity,unit_cost_cents,budget_cents,activity_ref,quantity_decimal,unit_cost_decimal,budget_decimal) VALUES(801,?,?,?,?,?,?,?,?,?)');
+foreach($mapped as$line)$insert->execute([$line['line_id'],$line['cost_type'],$line['quantity'],$line['unit_cost_cents'],$line['unit_cost_cents'],$line['activity_ref'],$line['quantity_decimal'],$line['unit_cost_decimal'],$line['budget_decimal']]);
+$reader=new LockedBaselineLines($db);$baseline=$reader->forProject(701);
+$expect($baseline['execution_snapshot']===$cost['execution_snapshot']&&$baseline['lines'][0]['execution']['source_row_id']==='501','Locked baseline resolves original exact binding');
+$view=(new ProjectBudgetReadModel($db))->forAuthorizedProject(701);
+$html=ProjectBudgetPanel::render($view);
+$expect(str_contains($html,'1,2345')&&str_contains($html,'Fysiek &lt;materiaal&gt;')&&!str_contains($html,'Fysiek <materiaal>'),'Real budget panel shows exact escaped physical evidence');
+$expect($view['execution_snapshot']['labor_summary']['hours']==='10.0000','Real project view receives frozen hours');
+if($fixtureDirectory!==null){
+    // Export this exact native read-model render, before the tampering checks.
+    // The test shell mirrors the project's nested budget context; it is not an
+    // authenticated HTTP fixture and does not replace project ACL acceptance.
+    require_once __DIR__.'/../src/Intake/OfficeNavigation.php';
+    putenv('OFFICE_BASE_PATH=/office-test');
+    $fixture='<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fictieve werkbegroting</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page"><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"></nav></aside><main><section><h1>Fictief project · werkbegroting</h1>'.$html.'</section></main></div></body></html>';
+    $fixture=\Brebo\Office\Intake\OfficeNavigation::decorate($fixture,'/office-test/projecten',['tab'=>'werkbegroting'],200,'text/html');
+    $annotation="<!-- COMPANYCONTROL TEST FIXTURE: native project budget render; fictitious data; no live account or credentials. -->\n";
+    if(file_put_contents($fixtureDirectory.'/project-execution.html',$annotation.$fixture)===false)throw new RuntimeException('Cannot save execution browser fixture');
+}
+$db->exec("UPDATE office_quotations SET version=99,status='draft';DELETE FROM calculation_lines");
+$expect($reader->forProject(701)===$baseline,'Current quotation header or deleted current source rows do not replace history');
+$db->prepare('UPDATE office_calc_crm_acceptance_transfers SET accepted_revision=?')->execute(['quotation-'.$quotation.'-v2-'.str_repeat('a',64)]);
+$reject(fn()=>$reader->forProject(701),'Accepted hash mismatch blocks');
+$db->prepare('UPDATE office_calc_crm_acceptance_transfers SET accepted_revision=?')->execute([$reference]);
+$changed=$cost;$changed['execution_snapshot']['rows'][0]['price_source']['price_id']='900';$encoded=json_encode($changed,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+$db->prepare('UPDATE office_quotation_budget_bindings SET cost_json=?,cost_sha256=? WHERE quotation_version=2')->execute([$encoded,hash('sha256',$encoded)]);
+$reject(fn()=>$reader->forProject(701),'Rehashed cost metadata cannot change accepted historical source');
+$db->prepare('UPDATE office_quotation_budget_bindings SET cost_json=?,cost_sha256=? WHERE quotation_version=2')->execute([$bound['cost_json'],$bound['cost_sha256']]);
+$db->exec("UPDATE office_calc_work_budget_lines SET quantity_decimal='1.2344' WHERE source_line_id='501-material'");
+$reject(fn()=>$reader->forProject(701),'Baseline decimal mismatch blocks');
+$db->exec("UPDATE office_calc_work_budget_lines SET quantity_decimal='1.2345' WHERE source_line_id='501-material'");
+$without=$cost;unset($without['execution_snapshot']);$json=json_encode($without,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$hash=hash('sha256',$json);
+$db->prepare('UPDATE office_quotation_budget_bindings SET cost_json=?,cost_sha256=? WHERE quotation_version=2')->execute([$json,$hash]);
+$db->prepare('UPDATE office_calc_crm_acceptance_transfers SET accepted_revision=?')->execute(['quotation-'.$quotation.'-v2-'.$hash]);
+$reject(fn()=>$reader->forProject(701),'New snapshot marker prevents silent missing metadata fallback');
+$oldQuote=json_decode($db->query('SELECT snapshot_json FROM office_quotation_versions WHERE version=2')->fetchColumn(),true,512,JSON_THROW_ON_ERROR);unset($oldQuote['execution_snapshot_schema']);
+$json=json_encode($oldQuote,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$hash=hash('sha256',$json);
+$db->prepare('UPDATE office_quotation_versions SET snapshot_json=?,snapshot_sha256=? WHERE version=2')->execute([$json,$hash]);
+$db->prepare('UPDATE office_order_quotation_numbers SET snapshot_sha256=?')->execute([$hash]);
+$legacy=$reader->forProject(701);
+$expect($legacy['execution_snapshot']===null&&$legacy['lines'][0]['execution']===null&&$legacy['lines'][0]['quantity_decimal']==='1.2345','Historical cost without execution remains financially exact and explicitly unknown');
+echo "OFFICE_CALC_EXECUTION_HANDOFF_READ_MODEL=PASS\n";

@@ -1,0 +1,49 @@
+<?php
+declare(strict_types=1);
+namespace Brebo\Office\Documents;
+
+final class OfficeAiProposalClient {
+  public function __construct(private readonly OfficeAiKnowledgeContext $knowledge) {}
+  public function propose(string $actor,string $project,string $domain,string $task,array $ids): array {
+    if (getenv('OFFICE_BASE_PATH') !== '/office-test' || !preg_match('/^[1-9][0-9]{0,18}$/D',$actor) || !preg_match('/^[1-9][0-9]{0,18}$/D',$project) || trim($task)==='' || strlen($task)>12000) throw new \RuntimeException('AI request denied.');
+    $payload=['actorId'=>$actor,'projectId'=>$project,'task'=>$task,'knowledge'=>$this->knowledge->select($actor,$project,$domain,$ids)];
+
+    return $this->send($payload);
+  }
+
+  /** Knowledge is selected through its existing project policy, never inherited from draft access. */
+  public function proposeCalculation(string $actor,string $draft,string $task,array $selection=[]): array {
+    if (getenv('OFFICE_BASE_PATH')!=='/office-test' || getenv('OFFICE_TEST_AI_CALCULATION_ENABLED')!=='enabled'
+        || !preg_match('/^[1-9][0-9]{0,18}$/D',$actor) || !preg_match('/^[1-9][0-9]{0,18}$/D',$draft)
+        || trim($task)==='' || strlen($task)>12000) throw new \RuntimeException('AI calculation request denied.');
+    $payload=['actorId'=>$actor,'calculationDraftId'=>$draft,'task'=>$task,'knowledge'=>[]];
+    if ($selection!==[]) {
+      $project=(string)($selection['project_id']??'');
+      if (!preg_match('/^[1-9][0-9]{0,18}$/D',$project) || !is_array($selection['ids']??null)) throw new \RuntimeException('knowledge_invalid_input');
+      $payload['knowledgeProjectId']=$project;
+      $payload['knowledge']=$this->knowledge->select($actor,$project,(string)($selection['domain']??''),$selection['ids']);
+    }
+    return $this->send($payload);
+  }
+
+  private function send(array $payload): array {
+    if (!function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
+    if (getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled' || (isset($payload['projectId']) && (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled'))) throw new \RuntimeException('AI disabled.');
+    $secret=getenv('OFFICE_INTEGRATION_SHARED_SECRET');
+    if (!is_string($secret) || strlen($secret)<24) throw new \RuntimeException('AI-koppeling ontbreekt.');
+    $path='/v1/agent/propose'; $body=json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    if (strlen($body)>32768) throw new \RuntimeException('AI request too large.');
+    $bytes=random_bytes(16); $bytes[6]=chr((ord($bytes[6])&15)|64); $bytes[8]=chr((ord($bytes[8])&63)|128);
+    $uuid=vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split(bin2hex($bytes),4)); $timestamp=(string)time();
+    $signature=hash_hmac('sha256',implode("\n",['POST',$path,hash('sha256',$body),$timestamp,$uuid]),$secret);
+    $curl=curl_init('https://brebo-integration-api.john-boon.workers.dev'.$path);
+    $response='';
+    curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$body,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_MAXREDIRS=>0,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>30,CURLOPT_HTTPHEADER=>['Content-Type: application/json','Accept: application/json','X-BREBO-Request-Id: '.$uuid,'X-BREBO-Timestamp: '.$timestamp,'X-BREBO-Signature: v1='.$signature],CURLOPT_WRITEFUNCTION=>static function($handle,string $chunk) use (&$response): int { if (strlen($response)+strlen($chunk)>65536) return 0; $response.=$chunk; return strlen($chunk); }]);
+    $ok=curl_exec($curl); $code=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE); curl_close($curl);
+    if ($ok===false || $code!==200) throw new \RuntimeException('AI-verzoek niet bevestigd.');
+    $result=json_decode($response,true,32,JSON_THROW_ON_ERROR);
+    if (!is_array($result) || ($result['status']??'')!=='ok') throw new \RuntimeException('Ongeldig AI-antwoord.');
+    if (($result['request_id']??null)!==$uuid || ($result['proposal']['humanReviewRequired']??null)!==true || !is_string($result['proposal']['text']??null) || ($result['proposal']['suggestedTools']??null)!==[]) throw new \RuntimeException('Invalid AI proposal.');
+    return $result['proposal'];
+  }
+}

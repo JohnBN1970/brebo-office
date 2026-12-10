@@ -1,0 +1,22 @@
+name: Project portfolio V3 integration
+on:
+  pull_request:
+    paths:
+      - 'office-independent/public/office-projects.php'
+      - 'office-independent/src/Project/OfficeProjectPageStructure.php'
+      - 'office-independent/src/Project/OfficeProjectPortfolioView.php'
+      - 'office-independent/src/Project/OfficeProjectTrafficLight.php'
+      - 'office-independent/tests/OfficeProjectPagesV3Test.php'
+      - '.github/workflows/project-portfolio-v3-integration.yml'
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify current portfolio source and rendering
+        run: |
+          set -euo pipefail
+          php -l office-independent/public/office-projects.php
+          php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeProjectPagesV3Test.php

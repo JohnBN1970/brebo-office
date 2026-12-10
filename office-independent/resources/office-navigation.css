@@ -1,0 +1,157 @@
+.office-global-nav-v2{display:block!important}.office-global-nav-v2 .office-nav-group{margin:4px 0;border-radius:8px}.office-global-nav-v2 summary{cursor:pointer;padding:12px;font-weight:650;list-style-position:inside}.office-global-nav-v2 summary[aria-current=page]{background:#175a91;color:white}.office-global-nav-v2 .office-nav-children{display:grid;gap:4px;padding:4px 8px 8px 16px}.office-global-nav-v2 .office-nav-children a{display:block;margin:0}.office-global-nav-v2 .office-nav-unavailable{font-size:13px;color:#697789;padding:8px}.office-global-nav{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px}.office-global-nav a,.office-project-context nav a{display:inline-block;padding:9px 12px;border-radius:7px;text-decoration:none;background:#edf2f7;color:#173c60;font-weight:650}.office-global-nav a[aria-current=page],.office-project-context a[aria-current=page]{background:#175a91;color:white}aside .office-global-nav{display:grid;gap:6px}aside .office-global-nav a{margin:0}.office-project-context{padding:12px 0;border-block:1px solid #dce3eb;margin:16px 0 24px}.office-project-context nav{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}.office-steering{margin:24px 0}.office-steering-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.office-steering-grid>section{padding:16px;border:1px solid #dce3eb;border-radius:10px;background:#fff;color:#243244}.office-steering-grid h3{margin:0 0 10px}.office-unavailable{color:#627185;font-size:.9rem}
+
+.office-shell{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:100vh}.office-sidebar{background:#14263b;color:#eaf0f7;padding:24px 16px}.office-sidebar>a{display:block;color:white;font-size:22px;font-weight:800;text-decoration:none;margin:0 8px 24px}.office-sidebar .office-global-nav{display:grid;gap:6px;margin:0}.office-sidebar .office-global-nav a{color:#eaf0f7;background:transparent;display:block}.office-sidebar .office-global-nav a:hover{background:#29445f}.office-sidebar .office-nav-group summary{color:#eaf0f7}.office-sidebar .office-nav-group summary[aria-current=page]{background:#175a91}.office-sidebar .office-nav-unavailable{color:#b7c7d8}.office-shell>main{width:100%;min-width:0;max-width:1180px;margin:0 auto;padding:32px 24px}@media(max-width:760px){.office-shell{grid-template-columns:minmax(0,1fr)}.office-sidebar{padding:12px 16px}.office-shell>main{padding:20px 16px}}
+
+.office-role-preview{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:inherit}.office-role-preview select{max-width:220px;min-width:120px;border:1px solid #7890a8;border-radius:7px;padding:7px;background:var(--office-surface,#172234);color:var(--office-text,#fff)}#office-role-preview-status{font-size:11px;color:inherit;opacity:.85}@media(max-width:700px){.office-role-preview select{max-width:145px}}
+
+.office-global-nav-v2 .office-nav-icon{display:inline-block;vertical-align:-3px;margin-inline-end:7px;flex-shrink:0;color:inherit}
+
+.office-global-nav-v2 .office-nav-icon{width:18px;height:18px;vertical-align:-3px;flex-shrink:0}
+
+.office-ui .office-nav-group summary{justify-content:flex-start}.office-ui .office-nav-group summary::after{margin-inline-start:auto}.office-ui .office-nav-group summary .office-nav-icon{margin-inline-end:0}
+
+/* Present the approved 2172 × 724 artwork without changing its pixels.
+   This frame shows the logo at source coordinates 210,140 with size 1836 × 464. */
+.office-companycontrol-logo {
+  display: block;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1836 / 464;
+  overflow: hidden;
+}
+.office-companycontrol-logo > img {
+  position: absolute;
+  display: block;
+  width: 118.300654%;
+  max-width: none;
+  height: auto;
+  left: -11.437908%;
+  top: -30.172414%;
+}
+.office-ui a.office-companycontrol-brand {
+  width: min(200px, calc(100% - 24px));
+  padding: 0;
+  line-height: 0;
+  border-radius: 3px;
+  background: transparent;
+}
+.office-ui .office-companycontrol-brand .office-companycontrol-logo > img {
+  filter: invert(1);
+  mix-blend-mode: screen;
+}
+.office-ui a.office-companycontrol-brand:hover {
+  background: transparent;
+}
+.office-ui a.office-companycontrol-brand:focus-visible {
+  outline: 3px solid #8cc9f5;
+  outline-offset: 6px;
+}
+
+.office-login-page {
+  box-sizing: border-box;
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 32px 20px;
+  background: #f3f6fa;
+  color: #17283a;
+  font: 16px/1.5 system-ui, -apple-system, sans-serif;
+}
+.office-login-page * { box-sizing: border-box; }
+.office-login-card {
+  width: min(100%, 440px);
+  padding: 36px;
+  background: #fff;
+  border: 1px solid #dce4ed;
+  border-radius: 16px;
+  box-shadow: 0 12px 40px #14263b0a;
+}
+.office-login-card header { margin-bottom: 28px; }
+.office-login-card .office-companycontrol-logo { max-width: 320px; margin-inline: auto; }
+.office-login-environment {
+  margin: 20px 0 0;
+  color: #536b85;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .1em;
+  text-align: center;
+}
+.office-login-card h1 { margin: 0 0 24px; font-size: 25px; line-height: 1.2; }
+.office-login-card form { display: grid; gap: 20px; }
+.office-login-card label { display: grid; gap: 7px; font-weight: 650; }
+.office-login-card input:not([type=hidden]) {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  color: #17283a;
+  background: #fbfcfe;
+  border: 1px solid #bac9d9;
+  border-radius: 8px;
+  font: inherit;
+}
+.office-login-card button {
+  min-height: 46px;
+  margin-top: 4px;
+  padding: 11px 16px;
+  color: #fff;
+  background: #175a91;
+  border: 1px solid #175a91;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.office-login-card button:hover { background: #124a79; }
+.office-login-card :is(input, button):focus-visible { outline: 3px solid #8cc9f5; outline-offset: 3px; }
+.office-login-card [role=alert] { padding: 12px 14px; color: #8d2020; background: #fff1f1; border: 1px solid #efbcbc; border-radius: 8px; }
+@media (max-width: 480px) {
+  .office-login-page { padding: 20px 14px; }
+  .office-login-card { padding: 28px 22px; }
+}
+@media (forced-colors: active) {
+  .office-ui .office-companycontrol-logo { background: #fff; forced-color-adjust: none; }
+  .office-ui .office-companycontrol-brand .office-companycontrol-logo > img { filter: none; mix-blend-mode: normal; }
+}
+
+/* Mobile-first disclosure for the single, server-authorized Office menu.
+   Desktop keeps the full sidebar; small screens show a compact menu trigger. */
+.office-menu-disclosure { min-width: 0; }
+.office-menu-disclosure-toggle { display: none; }
+.office-menu-disclosure > .office-global-nav-v2 { display: block !important; }
+@media (max-width: 760px) {
+  .office-ui .office-shell > .office-sidebar,
+  .office-ui .shell > aside { overflow: visible; }
+  .office-menu-disclosure { width: 100%; }
+  .office-menu-disclosure-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 48px;
+    padding: 11px 14px;
+    border: 1px solid #49617c;
+    border-radius: 10px;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 750;
+    cursor: pointer;
+    list-style: none;
+    touch-action: manipulation;
+  }
+  .office-menu-disclosure-toggle::-webkit-details-marker { display: none; }
+  .office-menu-disclosure-toggle span { font-size: 20px; }
+  .office-menu-disclosure-toggle:focus-visible { outline: 3px solid #8cc9f5; outline-offset: 3px; }
+  .office-menu-disclosure:not([open]) > .office-global-nav-v2 { display: none !important; }
+  .office-menu-disclosure[open] > .office-global-nav-v2 {
+    display: block !important;
+    margin-top: 8px;
+    max-height: min(65dvh, 640px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .office-ui .office-menu-disclosure .office-nav-group { width: 100%; }
+  .office-ui .office-menu-disclosure .office-nav-group summary { min-height: 44px; }
+  .office-ui .office-menu-disclosure .office-nav-children a { min-height: 44px; display: flex; align-items: center; overflow-wrap: anywhere; }
+}

@@ -1,0 +1,122 @@
+# CompanyControl — meerjarenonderhoud
+
+## Plaats in Office
+
+De werkbank staat op `/office-test/onderhoud`, onder **Gebouwen → Meerjarenonderhoud**. Vanuit ieder bestaand gebouwendossier opent `building_id` rechtstreeks de bijbehorende registratie. Het gebouw blijft de eigenaar van de gegevens; een gekoppeld project is alleen een bestaande toegangsroute. Er wordt geen tweede gebouw- of projectregister gemaakt.
+
+De werkbank omvat Overzicht, Inspectie, Gebreken, Maatregelen, Planning, Scenario’s, Factoren, Verdeelsleutels, Kapitalisatie en Rapporten. De portefeuillepagina toont uitsluitend gebouwen waarvoor de actuele gebruiker toegang heeft. Een nieuw, leeg dossier telt niet als bevestigde nulbehoefte.
+
+## Conditieregistratie en normgrens
+
+De geraadpleegde definitieve normedities zijn [NEN 2767-1+C1:2019](https://www.nen.nl/nen-2767-1-c1-2019-nl-256366) en [NEN 2767-2:2025](https://www.nen.nl/nen-2767-2-2025-nl-344679). De openbare [NEN-uitleg](https://www.nen.nl/bouw/beheer-en-onderhoud/conditiemeting/achtergrond-conditiemeting) beschrijft ernst, intensiteit en omvang van gebreken als basis voor de technische conditie. Onderhoudsbeleid, planning en financiering zijn een afzonderlijke vertaling.
+
+Per bouwdeel worden bronbouwdeel, zone, classificatie, discipline, hoeveelheid, eenheid, vervangingswaarde en inspectie vastgelegd. Een gebrek bevat de eigen bevinding, catalogusreferentie, ernst, intensiteit, omvangpercentage, facultatieve omvangklasse, gemeten teller/noemer, risico, technische uiterste datum en een geautoriseerde gebouwfotoreferentie.
+
+Een conditiescore is een **handmatig vastgelegde inspecteursbeoordeling**. Bevestiging vereist een volledige inspectie, inspecteur, datum en normbron. Niet geïnspecteerd betekent onbekend; het wordt nooit automatisch score 1. Gedeeltelijke inspecties vragen een toelichting. De rapportage toont conditieverdeling en dekking. Een eventuele gewogen managementindicator is uitdrukkelijk geen geaggregeerde NEN-score.
+
+De officiële normtabellen, gebrekenlijsten en score-/aggregatiematrices worden niet nagebouwd of in deze openbare repository opgenomen. Voor het meeleveren van dergelijke normcontent in software is een passende bron en toestemming nodig, zoals [NEN zelf toelicht](https://www.nen.nl/nen-naam-logo-auteursrecht). Deze implementatie claimt geen NEN-certificaat of automatisch normgevalideerde conditiebepaling.
+
+## Maatregelen en scenario’s
+
+Een maatregel verwijst naar een bouwdeel en optioneel naar een concreet gebrek. De basisraming volgt uit hoeveelheid maal eenheidsraming; toepasselijke factoren worden daarna vermenigvuldigd. Herstel, vervanging, preventief onderhoud en verbetering zijn afzonderlijke maatregelsoorten. Prijsbron, btw, eerste uitvoeringsjaar, herhalingscyclus, technische uiterste jaar, verplicht karakter en verdeelsleutel blijven herleidbaar.
+
+| Scenario | Gedrag |
+| --- | --- |
+| Technische basis | De vastgelegde uitvoeringsjaren, binnen technische grenzen |
+| Risico eerst | Kritieke gebreken direct; hoog risico naar voren binnen het plan |
+| Kosten spreiden | Budgetgestuurde verschuiving binnen expliciet toegestane technische jaren |
+| Onderhoud en verbetering | Expliciete verbeteringsmaatregelen naar voren; geen verzonnen energiebesparingen |
+| Eigen scenario | Bewuste maatregelkeuzes, jaarafwijkingen en kostenfactoren |
+
+Kritieke en verplichte maatregelen kunnen niet stilzwijgend worden uitgeschakeld. Een onhaalbaar jaarbudget blijft als overschrijding zichtbaar. Zonder expliciet technisch eindjaar wordt geen extra uitstel verondersteld. Een maatregel buiten de planhorizon wordt afzonderlijk gemeld. Een gebrek zonder maatregel, ontbrekende prijs en ontbrekende kostenbron worden eveneens gemeld.
+
+## Benoemde kostenfactoren
+
+Het tabblad **Factoren** beheert een opslag of korting op het hele plan, één maatregel of één scenario. Iedere factor heeft een naam, toepassingsniveau, onderbouwing en actieve schakelaar. +15% is ×1,15; −10% is ×0,90. Bijvoorbeeld €10.000 ×1,15 ×1,10 geeft €12.650 vóór indexering en btw. De bestaande maatregelfactor binnen een scenario blijft beschikbaar en wordt herkenbaar in de gecombineerde vermenigvuldiging meegenomen.
+
+De dossierlijst `cost_factors` bevat maximaal 100 gevalideerde records. Alleen passende actieve factoren worden toegepast. De factorproducten worden niet tussentijds afgerond; de basisraming wordt eenmaal afgerond vóór indexering en btw. De rekenkern gebruikt deze raming vóór budgetspreiding en vóór rapportselecties. Doorwerking naar herhalingen, kostendragers en kapitalisatie komt daardoor uit dezelfde planning. Gekoppelde maatregelen of scenario’s kunnen pas worden verwijderd nadat hun factoren zijn verwijderd of verplaatst.
+
+Een rapport toont de factorlijst, toepassing en status, onderbouwing, bronraming en raming na factoren. Een kostendrager ziet de toegerekende basis en uitkomst. Snapshot en revisie bewaren de factoren. De CSV bevat daarnaast factorproduct, factorbenamingen, ramingsbron, prijspeil en afrondingskeuze.
+
+## Financiële uitgangspunten
+
+Schermen, PDF en CSV tonen onderhoudsramingen zonder eurocenten. De dossierkeuze `estimate_rounding_euros` bepaalt de presentatie: €100 (standaard), €1.000 of hele euro’s. Kengetallen per m² en eenheid worden in hele euro’s weergegeven. Door afronding kunnen zichtbare regels afwijken van de getoonde som; een weergegeven nul kan door afronding ontstaan. De benodigde vaste jaarstorting wordt naar boven afgerond om het berekende minimum niet te onderschrijden. De presentatiekeuze wijzigt geen begroting, planning, verdeelsleutel of fondsberekening.
+
+Intern zijn alle opslagbedragen gehele centen. Euro-invoer en percentages worden als decimale tekst verwerkt; Nederlandse komma’s zijn toegestaan, duizendtalscheiding niet. De standaardrente en kostenindex zijn nul totdat de gebruiker eigen aannames vastlegt.
+
+- **Prijspeil:** hoeveelheid × eenheidsraming × scenariofactor × toepasselijke benoemde factoren, met de gekozen btw-basis.
+- **Geïndexeerde uitgave:** prijspeilbedrag × `(1 + kostenindex)^(uitvoeringsjaar - prijspeiljaar)`, eenmaal toegepast.
+- **Gemiddelde jaarlast:** uitgaven in de geselecteerde periode gedeeld door het aantal jaren. Per m² en eenheid alleen met een bekende, expliciete noemer.
+- **Fonds:** jaarultimo = beginsaldo + rente over beginsaldo + storting − uitgaven. Negatieve saldi blijven zichtbaar.
+- **Benodigde constante storting:** de kleinste vaste jaarstorting in centen die ieder jaarultimo ten minste de minimumreserve oplevert. Dit is geen belofte over liquiditeit binnen een jaar en houdt geen stortingsindex in.
+- **Contante waarde:** toekomstige uitgaven op ieder jaarultimo, teruggerekend naar het begin van het startjaar met een afzonderlijke discontovoet.
+- **Verdeelsleutel:** positieve gewichten per kostendrager, genormaliseerd per maatregel. Restcenten worden sluitend verdeeld. Ontbrekende sleutels blijven expliciet onverdeeld.
+
+De portefeuille normaliseert de **reeds geplande uitvoeringsregels** naar inclusief btw. Een bestaande planning wordt daarvoor niet opnieuw met een andere budgetbasis berekend. Eigen planperioden en aannames blijven per gebouw zichtbaar; jaren buiten dekking worden niet als onderzochte nulwaarden voorgesteld.
+
+Een fysiek deelrapport krijgt geen volledige gebouwreserve of gebouwbudget toegerekend. Fondsberekening blijft op gebouwniveau. Scenariocijfers en rapportages komen uit dezelfde serverberekening.
+
+## Rapporten en herleidbaarheid
+
+De rapportage heeft een zelfstandig voorblad, managementsamenvatting, echte kosten- en conditiegrafieken, inspectiedekking, gebrekenstaat, scenariovergelijking, jaarplanning, kostenverdeling, fondsontwikkeling en uitgangspunten. PDF gebruikt de bestaande OfficePdfWriter met additieve vectortekenfuncties. HTML gebruikt centrale CSS. Lange tabellen herhalen hun kop en kunnen over meerdere pagina’s doorlopen.
+
+De **MJOP met doorlopende jaarlijnen** staat op de planningtab en in gebouw-, kostendrager- en portefeuillerapporten. Elke maatregel staat op één regel, met alle jaren van links naar rechts. Ook jaren zonder uitgaven blijven als kolom aanwezig. Terugkerend onderhoud verschijnt op dezelfde regel in ieder gepland uitvoeringsjaar. Bouwdeel, bevestigde conditie, hoeveelheid, eenheid, cyclus en verdeelsleutel blijven herleidbaar. Subtotalen per bouwdeel en gebouw en de jaarlijkse totaalrij sluiten in centen aan op de bestaande scenario-uitvoeringsregels.
+
+Op het scherm blijft de volledige jaaras horizontaal te doorlopen, met een vaste omschrijvingskolom. De PDF bevat liggende A3-matrixbladen; lange planperioden worden verdeeld in aansluitende jaarblokken met herhaalde omschrijvingskolommen. Bestaande rapporthoofdstukken blijven op A4. Onbekende portefeuillejaren en ontbrekende dossiers worden als niet onderzocht weergegeven; een onvolledig portefeuilletotaal blijft herkenbaar als som van bekende bedragen. De matrix berekent uitvoeringsjaren, btw of kostenaandelen niet opnieuw.
+
+De **zichtbare tijdlijn is instelbaar** met vanafjaar, tot-en-metjaar en snelkeuzes van 5, 10, 15, 20, 30 en 60 jaar. Het opgeslagen gebouwplan blijft intact: de rekenkern plant eerst de volledige horizon en filtert daarna de uitvoeringsregels. Een periodekeuze maakt geen nieuwe technische planning. De keuze blijft behouden bij tab-, scenario- en rapportwisselingen en wordt in een uitgegeven rapport vastgelegd. De snelkeuzes tonen wanneer de opgeslagen planhorizon eerst moet worden uitgebreid; buiten het gebouwplan worden geen schijnbedragen toegevoegd. In de portefeuille mogen geselecteerde jaren buiten individuele planperioden liggen; die blijven onbekend in tabellen én grafieken.
+
+Rapportgemiddelden delen door het aantal geselecteerde jaren, inclusief bekende jaren zonder uitgaven. Een expliciete tijdselectie krijgt geen opnieuw begonnen fonds of aan die periode toegerekende gebouwreserve; voor financiering geldt de volledige gebouwprognose. De oorspronkelijke planperiode en de gekozen rapportperiode zijn afzonderlijk zichtbaar. De contante waarde behoudt het oorspronkelijke peilmoment. De knop **Volledige planperiode** verwijdert het tijdfilter.
+
+Rapportselecties omvatten gebouw, zone, bouwdeel, discipline, jaar, verdeelsleutel en individuele kostendrager. De jaarverdeling sluit per sleutel en deelnemer op centen terug naar de bestaande planning. Een kostendragerselectie verandert de gebouwplanning niet en krijgt geen gebouwreserve of onjuiste oppervlakte-/eenhedennoemer mee. De portefeuille blijft een geautoriseerde selectie van bestaande gebouwen en heeft ook een eigen PDF-export. CSV geeft de geselecteerde uitvoeringsregels terug en schermt spreadsheetformules in tekstvelden af.
+
+Een vastgelegd rapport bewaart objectgegevens, volledige dossierrevisie, scenario, selectie, berekende gegevens, datum, gebruiker en de gebruikte fotobeelden in een onveranderlijke momentopname met SHA-256. Latere wijzigingen aan het dossier of het oorspronkelijke fotobestand wijzigen het rapport niet. Het label ‘vastgelegd’ is geen normcertificering.
+
+### Foto’s bij gebreken
+
+Het gebrekformulier koppelt een bestaande gebouwfoto en een eigen bijschrift. De fotobron is de bestaande private Office-documentopslag: alle documentcontexten moeten uitsluitend bij het gekozen gebouw horen. De opname controleert de huidige gebouwrechten, documentstatus, bestandssoort, opslagpad, bestandsgrootte en bronhash. De server leest nooit een door de browser opgegeven bestandspad. Deze module voegt geen afzonderlijke uploadopslag toe.
+
+HTML en PDF bevatten het echte JPEG-beeld met bijschrift en gebrekcontext. De vastlegging bevriest de beeldbytes en bronhash; latere rapportlezing gebruikt die bewaarde bytes. Een concept vermeldt expliciet wanneer een gekoppelde foto niet beschikbaar is. Definitief vastleggen wordt in dat geval geweigerd, zodat geen stilzwijgend onvolledig rapport ontstaat. Oudere rapportmomentopnamen zonder bewaarde foto blijven leesbaar en melden dat alleen de fotoreferentie beschikbaar is.
+
+De bestaande instelling `OFFICE_DOCUMENT_STORAGE_ROOT` blijft leidend. Bronbestanden zijn begrensd op 16 MB en 12 megapixels. Een RGB-JPEG kan rechtstreeks worden ingebed; de gedeelde beeldbewerking zet PNG, andere kleurmodellen of grotere JPEG-bestanden met GD om naar JPEG. Zonder beschikbare conversie verschijnt een gerichte melding. De bewaarde foto is maximaal 2 MiB; samen maximaal 5 MiB en 40 fotokoppelingen per rapport. Een kleinere rapportselectie is nodig als deze grenzen worden overschreden. JPEG-segmenten en scans worden gecontroleerd; afgebroken beelden worden ook zonder GD geweigerd.
+
+## AI-vooropname en geadviseerde planjaren — aansluiting nog open
+
+De gewenste keten is foto’s en gebouwgegevens → AI-voorstel → inhoudelijke beoordeling → vastgelegde onderhoudsmaatregelen → normale MJOP-doorrekening. Fotoherkenning moet zichtbare bouwdelen en mogelijke gebreken voorbereiden; niet waargenomen onderdelen blijven onbekend. Iedere voorgestelde bevinding hoort bij een concrete fotobron en gebouw-/zonecontext. Omvangmetingen, verborgen aantasting en officiële conditiebeoordelingen worden niet verzonnen.
+
+Planadvies gebruikt het bouwjaar, materiaal, bekende vervangingsdatum of laatste onderhoudsjaar, type gebrek, door de inspecteur bevestigde conditie, gebruik/belasting, onderhoudshistorie en een herleidbare onderhoudscyclus of levensduurbron. Het bouwjaar is alleen een terugval wanneer de werkelijke leeftijd van het bouwdeel onbekend is; het mag de leeftijd van later vervangen onderdelen niet overschrijven. Ernstige of urgente gebreken kunnen uitvoering vóór de normale cyclus vereisen.
+
+Per maatregel moet het voorstel het geadviseerde uitvoeringsjaar, technisch uiterste jaar, reden, gebruikte bronnen/aannames en ontbrekende informatie bevatten. Een conditiescore is geen vaste jaartalformule. De inspecteur kan ieder voorstel accepteren, aanpassen of afwijzen; het bestaande scenario- en financieel rekenmodel verwerkt pas de beoordeelde maatregel. Budgetspreiding mag de vastgestelde technische grens niet ongemerkt overschrijden.
+
+De bestaande `OfficeAiProposalClient` verwerkt momenteel tekst-/kennisvoorstellen via de bestaande beveiligde integratiekoppeling. Een geautoriseerde beeldadapter en gestructureerde MJOP-planvoorstellen zijn hier nog niet aangesloten. De privé-rekenmodule doet daarom geen gesimuleerde AI-fotoanalyse en claimt geen autonome planjaarvaststelling. De verdere aansluiting moet dezelfde centrale AI-autorisatie, menselijke beoordeling en wijzigingshistorie volgen; geen losse browsersleutel of tweede AI-providerroute.
+
+Bronnen: [NEN-achtergrond conditiemeting](https://www.nen.nl/bouw/beheer-en-onderhoud/conditiemeting/achtergrond-conditiemeting) en [beeldanalyse en modelbeperkingen](https://developers.openai.com/api/docs/guides/images-vision). De toepassing van deze bronnen op de voorgestelde CompanyControl-werkstroom is een ontwerpkeuze; de volledige AI-keten is nog niet live beproefd.
+
+## Privéwerkversie met lokale inspectie en rekenmodule
+
+De afzonderlijke privéwerkversie bevat een werkende JavaScript-rekenkern met dezelfde gevalideerde financiële en planningsregels als de PHP-module. De standaardgegevens zijn fictief. De gebruiker kan onder **Inspectie → Nieuwe inspectie** een leeg concept starten met gebouwgegevens, bekend bouwjaar, inspectiedatum en inspecteur. Bouwdelen, bevindingen, handmatig bevestigde conditie en foto’s worden expliciet geregistreerd. Vanuit het bouwdeel of gebrek wordt een gekoppelde onderhoudsmaatregel klaargezet; de gebruiker bepaalt de raming, eerste uitvoering, cyclus en technische grens.
+
+**Berekenen** verwerkt bewerkbare ramingen, hoeveelheden, factoren, scenario’s, verdeelgewichten en financieringsaannames. Alle tabbladen en het actuele afdrukrapport volgen de laatst geldige berekening. Ongeldige invoer en ongeldige import vervangen het geldige concept niet. De benodigde vaste jaarstorting wordt bij presentatie naar boven afgerond. Een gewijzigde raming kan in een budgetscenario de uitvoeringsspreiding binnen de technische grenzen veranderen.
+
+Conceptdownload en import bewaren gebouw- en inspectiemetadata, het volledige dossier, gekoppelde gebrekfoto’s met bijschrift, afrondingskeuze en rapportselectie. De gebruiker downloadt het concept zelf; er is geen automatische dossieropslag. Een nieuw leeg concept vervangt het bestaande pas na de expliciete startactie. Lokale gebrekfoto’s zijn begrensd tot 20 JPEG/PNG-beelden, 5 MiB per beeld, 15 MiB samen, 40 megapixels en 12.000 pixels per zijde. Externe beeld-URL’s en SVG zijn niet toegestaan. Deze lokale beelden zijn nog geen geautoriseerde Office-documenten.
+
+De browserproef omvatte een nieuwe inspectie, bouwdeel en gebrek, foto en bijschrift, gekoppelde maatregel, twee factoren, herhaalde uitvoeringen, presentatieafronding, periodekeuze, foutbehoud, actueel rapport en een download/import-herstel na gewijzigde prijsinvoer. De drie vaste PDF’s zijn uitsluitend opmaakvoorbeelden. Het afdrukrapport **Rapport huidige berekening** gebruikt de eigen actuele invoer. De privéwerkversie is geen centrale Office- of VPS-activering en bevat geen actieve AI-fotoanalyse.
+
+## Opslag, rechten en grenzen
+
+De nieuwe tabellen zijn uitsluitend additief: `office_maintenance_dossiers`, `office_maintenance_revisions` en `office_maintenance_reports`. Installatie loopt via de bestaande migratierunner of de afzonderlijk bevoegde bestaande VPS-beheerroute. HTTP-verzoeken voeren nooit DDL uit. De bestaande migratieregistratie bewaakt checksums. Zie [activering en acceptatie](OFFICE_MAINTENANCE_ACTIVATION.md).
+
+Lezen vereist een actieve Office-gebruiker met projectlidmaatschap of een bestaande gebouwregistertoekenning. Schrijven vereist projectbeheer, of gebouwregistertoekenning met bestaande CRM-schrijfbevoegdheid. Iedere opslag controleert opnieuw de serverrechten, sessiegebonden CSRF, verwachte revisie, binnen het gebouw geldige bronverwijzingen en de berekenbaarheid van alle scenario’s. Mutatie en historie worden in één transactie opgeslagen. Oude revisies worden hersteld als een nieuwe revisie.
+
+De formulieren bevatten een eindmarker en scenario’s een verwacht regelaantal, zodat onvolledig ontvangen grote formulieren niet stilzwijgend gegevens verliezen. De route is beperkt tot Office-test; website en productie zijn niet aangepast.
+
+## Bewijs en vrijgave
+
+- `OfficeMaintenancePlanTest.php`: normregistratiegrenzen, scenario’s, centen, indexering, btw, technische grenzen, fonds en deelrapporten.
+- `OfficeMaintenanceRepositoryTest.php`: schema, toegangscontrole, atomaire historie, revisieconflicten, rapportintegriteit, herstel en portefeuilleberekening.
+- `OfficeMaintenanceReportTest.php`: echte grafieken/PDF, lange tabellen, escape, selectie, formulierherstel en schermen.
+- `OfficeMaintenanceYearMatrixTest.php`: doorlopende jaarassen van 15, 30 en 60 jaar, herhalingen, jaarlijkse aansluitingen, kostendragers, scenariojaren en onbekende portefeuillegegevens.
+- `OfficeMaintenancePhotosTest.php`: private gebouwdocumentrechten, bron- en beeldintegriteit, JPEG-structuur, begrenzing en onveranderlijke foto’s.
+- `scripts/ci/test_office_maintenance_http.py`: echte endpoint-/sessieketen met fictieve gegevens in tijdelijke opslag.
+
+Deze controles zijn opgenomen in de bestaande centrale bronpoort. Lokale fixtures, bronpoort, VPS-bronuitrol, schema-activering en ingelogde Office-test-acceptatie zijn afzonderlijke bewijsniveaus. Een geslaagde bronuitrol betekent niet dat het nieuwe schema al op de VPS is geïnstalleerd.

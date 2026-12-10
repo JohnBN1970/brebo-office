@@ -1,0 +1,55 @@
+name: CRM opportunity HTTP contracts
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'office-independent/public/office-crm-opportunit*.php'
+      - 'office-independent/deployment/hostinger/office-test-index.php'
+      - 'office-independent/deployment/hostinger/install-office-crm-opportunities-test.php'
+      - 'office-independent/deployment/sql/office-crm-deal-intake.sql'
+      - 'office-independent/src/Crm/OfficeCrmDealIntake.php'
+      - 'office-independent/src/Intake/OfficeNavigation.php'
+      - 'office-independent/tests/OfficeCrmOpportunityHttpContractsTest.php'
+      - 'office-independent/tests/OfficeCrmDealIntakeMySqlTest.php'
+      - 'office-independent/tests/OfficeCrmDealIntakeVpsMigrationContractTest.php'
+      - 'office-independent/deployment/vps/deal-intake-migrate.php'
+      - 'scripts/deployment/office_test_deal_intake_migration.php'
+      - 'scripts/deployment/office_test_migrate.php'
+      - '.github/workflows/office-crm-opportunity-http-contracts.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: office_deal_intake_ci
+          MYSQL_ROOT_PASSWORD: test_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -ptest_only"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      DEAL_INTAKE_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_deal_intake_ci;charset=utf8mb4
+      DEAL_INTAKE_TEST_USER: root
+      DEAL_INTAKE_TEST_PASSWORD: test_only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_mysql
+          coverage: none
+      - run: |
+          php -l office-independent/public/office-crm-opportunities.php
+          php -l office-independent/public/office-crm-opportunity-create.php
+          php -l office-independent/public/office-crm-opportunity-transition.php
+          php -l office-independent/src/Crm/OfficeCrmDealIntake.php
+          php -l scripts/deployment/office_test_deal_intake_migration.php
+          php office-independent/tests/OfficeCrmOpportunityHttpContractsTest.php
+          php office-independent/tests/OfficeCrmDealIntakeMySqlTest.php
+          php office-independent/tests/OfficeCrmDealIntakeVpsMigrationContractTest.php

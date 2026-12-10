@@ -1,0 +1,44 @@
+# BREBO Office - ontwikkelinstructies
+
+Kern: Office-test is de ontwikkel- en acceptatieomgeving; maak daar zo nodig fictieve testdata aan. Bundel bouwen, integreren, seeden, end-to-end testen en herstellen in een run. Productie krijgt geen testdata. Meld een functie pas als gereed na echte Office-test-acceptatie; groen CI alleen is onvoldoende. Behoud de bestaande Office-architectuur, autorisaties en veiligheidsgrenzen.
+
+Bij een ontwikkelopdracht is **een gebruikersopdracht een volledige uitvoeringsrun**. Vraag niet na elke commit om 'door' of 'en'. Voer binnen de beschikbare toolronde alle samenhangende stappen uit en rapporteer pas het verifieerbare eindresultaat of een echte blokkade. Vraag alleen om een beslissing wanneer die inhoudelijk of voor veiligheid vereist is. Werk niet zogenaamd op de achtergrond door na het afronden van een antwoord.
+
+Gebruik de bestaande GitHub-workflows voor de ontwikkel- en testcontroles. Productie is een afzonderlijke goedgekeurde `release-*` tag via Environment `production`; een develop-merge mag geen remote productieacties starten. Herintroduceer geen automatische triggers in historische onderhoudsflows. Behoud geplande bedrijfsoperaties en reconcileer runtime-mounts vóór volledige bronvervanging.
+
+De complete actuele uitvoeringsroute en uitzonderingen staan in [docs/OFFICE_TEST_DEVELOPMENT_PIPELINE.md](docs/OFFICE_TEST_DEVELOPMENT_PIPELINE.md). Nieuwe migraties en HTTP-scenario’s horen in de centrale installer en acceptatie; geen losse deploymentworkflow toevoegen. Controleer na elke develop-integratie het definitieve Hostinger-acceptatieresultaat en herstel fouten voordat de opdracht wordt afgerond.
+
+## Samenwerking tussen meerdere ChatGPT-ontwikkelkanalen
+
+Lees bij **iedere** nieuwe ontwikkelrun eerst [docs/OFFICE_DEVELOPMENT_STATUS.md](docs/OFFICE_DEVELOPMENT_STATUS.md) als overdracht, maar controleer daarna altijd live de actuele `develop`-HEAD, open PR's, overlappende branches en GitHub Actions. Het overdrachtsbestand is een gedateerde momentopname en vervangt de actuele repository- en Office-test-status niet. Voorkom dubbel werk, respecteer branchbeveiliging en rapporteer alleen bewezen tests, merges en VPS-/gebruikersacceptatie. Werk de overdracht bij bij wezenlijke voortgang; behoud de productiegrens.
+
+### Bouwstatus CompanyControl bijhouden
+
+De opdrachtgever heeft gevraagd de bouwstatus doorlopend bij te houden en bij te werken zodra weer een onderdeel af is. Gebruik hiervoor uitsluitend de bestaande centrale [ontwikkelstatus](docs/OFFICE_DEVELOPMENT_STATUS.md); maak geen tweede voortgangsbestand of parallelle pipeline.
+
+- Werk de betrokken onderdelen en het wijzigingsoverzicht bij bij iedere afgeronde functionele batch, geslaagde praktijkacceptatie en nieuwe of opgeloste blokkade, voordat de uitvoeringsrun wordt afgesloten.
+- Onderscheid `in bouw`, `in controle`, `uitgerold`, `gereed`, `geblokkeerd` en `nog niet vastgesteld`. Beschrijf steeds de exacte deelfunctie; een geslaagde leesproef maakt niet de hele module gereed.
+- Leg per wijziging vast: datum/tijd in Europe/Amsterdam, wat aantoonbaar werkt, PR en commit, relevante test- en uitrolreferenties, ingelogde acceptatie, resterende beperking en eerstvolgende stap. Gebruik geen geschatte voltooiingspercentages.
+- Markeer een functie pas `gereed` na de afgesproken echte Office-test-keten. Een open PR, groene CI of merge zonder die acceptatie blijft als tussenstap herkenbaar.
+- Lees vlak vóór een statuswijziging de actuele centrale status en neem bijdragen van andere ontwikkelkanalen over. Bundel statuswijzigingen waar mogelijk met de bijbehorende functionele PR; respecteer ook voor een afzonderlijke status-PR de bestaande controles en branchregels.
+- Houd na merge het definitieve uitrol- en acceptatiebewijs in de beschrijving van diezelfde PR bij. Maak geen nieuwe statuscommit uitsluitend om de SHA van een statuscommit zelf bij te schrijven. Een automatische statuscontrole mag geen lus van eigen status-PR's veroorzaken en meldt alleen betekenisvolle wijzigingen.
+
+
+## Vaste ontwikkelmethodiek: functionele batches
+
+Werk in grote, samenhangende batches, in deze voorkeursvolgorde (pas uitsluitend aan bij aantoonbare afhankelijkheden of urgente regressies):
+
+1. Inzet, OnSite, urenregistratie en goedkeuring.
+2. CRM, Leads, Deals, Calculatie en Offertes.
+3. Projecten, Take-off, werkbegroting en planning.
+4. Finance, inkoop, verkoop en facturatie.
+5. Projectmanager, Engineering en Rapportagestudio.
+6. AI-engine, kennismodel en calculatierecepten.
+
+Per batch: controleer actuele develop, overdracht, open PR's en overlap; implementeer de afgesproken functionaliteit met behoud van architectuur, autorisaties, databasestructuur en bedrijfslogica; vereenvoudig werklijsten, plaats management-KPI's op dashboards en centraliseer statische CSS. Behoud operationele controles en relevante context in werklijsten.
+
+Maak samenhangende commits en PR's. Voer de bestaande regressie- en integratiecontroles uit, herstel fouten zelfstandig en merge naar develop zodra alle verplichte controles slagen en branchbeveiliging dit toestaat. Gebruik uitsluitend de bestaande centrale Office-test-uitrolroute. Controleer de VPS-release en voer ingelogde praktijktests uit met fictieve gegevens. Werk de centrale ontwikkelstatus bij met bewijslinks, commit, testresultaten en resterende blokkades.
+
+Bereid tijdens lopende CI waar mogelijk de volgende onafhankelijke batch voor; voorkom overlappende wijzigingen en parallelle deploymentpipelines. Controleer afhankelijkheden en integreer de actuele develop opnieuw voor vrijgave. Wacht niet passief op CI wanneer ander nuttig werk mogelijk is. Vraag niet telkens om een nieuwe opdracht; ga binnen de beschikbare uitvoeringsrun zelfstandig verder. Stop bij een echte blokkade of wanneer de beschikbare uitvoering eindigt; rapporteer dan exact wat is uitgevoerd en wat nog openstaat. Claim geen achtergrondwerk.
+
+Een batch is pas volledig gereed als functionaliteit, behoud van bestaande werking, schermopschoning, regressietests, merge, Office-test-uitrol, ingelogde praktijkacceptatie en bijgewerkte continuiteit aantoonbaar zijn afgerond. Een groene CI of VPS-release alleen is geen bewijs van gebruikersacceptatie. Geen ongecontroleerde migraties, geen productie-uitrol zonder afzonderlijke goedkeuring en geen nieuwe architectuur of tweede pipeline.
