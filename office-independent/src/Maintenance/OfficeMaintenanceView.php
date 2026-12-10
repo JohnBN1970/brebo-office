@@ -205,7 +205,7 @@ final class OfficeMaintenanceView
         $options=[$a['cycle_basis']=>$a['cycle_basis']==='maintenance'?'Laatste onderhoud':'Plaatsing of vervanging'];
         if($a['building_year_fallback'])$options['building']='Bouwjaar (expliciete terugval)';
         foreach($options as $key=>$label)$f.='<option value="'.self::h($key).'"'.($a['reference_basis']===$key?' selected':'').'>'.self::h($label).'</option>';
-        $f.='</select></label><label class="mjop-field"><span>Bekend referentiejaar</span><input type="number" name="advice_year" min="1900" max="'.(int)date('Y').'" value="'.self::h($a['reference_year']).'"></label></div><label class="mjop-check"><input type="checkbox" name="advice_material_confirm" value="1" required'.($a['calculated']?' checked':'').'><span>Materiaal en toepasselijkheid gecontroleerd</span></label><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Bereken conceptadvies</button></div></form>';
+        $f.='</select></label><label class="mjop-field"><span>Bekend referentiejaar</span><input type="number" name="advice_year" min="1900" max="'.(int)date('Y').'" value="'.self::h($a['reference_year']).'"></label></div><label class="mjop-check"><input type="checkbox" name="advice_material_confirm" value="1" required'.($a['calculated']?' checked':'').'><span>Materiaal en toepasselijkheid gecontroleerd</span></label><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Bereken conceptadvies</button>'.($a['calculated']?'<button class="mjop-button" type="submit" name="advice_takeover" value="1">Neem over in maatregelconcept</button>':'').'</div></form>';
         if ($a['calculated']) {
             $f.='<h3>Concept – nog niet opgeslagen</h3>'.OfficeMaintenanceReport::table(['Advies','Uitkomst'],[
                 ['Voorgesteld uitvoeringsjaar',$a['recommended_year']??'Onbekend'],['Cyclusdatum',$a['cycle_due']??'Onbekend'],
@@ -255,6 +255,10 @@ final class OfficeMaintenanceView
             if($row===null)return $h.self::panel('Registratie niet gevonden','<p class="mjop-note">Selecteer opnieuw een regel in de matrix.</p>');
             $c['edit']=in_array($mode,['defect','measure'],true)?$id:'';
             if(str_starts_with($mode,'new-'))$c['matrix_defaults']=$mode==='new-measure-for-defect'?['element_id'=>$row['element_id'],'defect_id'=>$row['id']]:['element_id'=>$row['id']];
+            if(in_array($mode,['new-measure','new-measure-for-defect'],true) && is_array($c['advice_draft_fields']??null)){
+                $c['matrix_defaults']=array_replace($c['matrix_defaults'],$c['advice_draft_fields']);
+                $h.='<p class="mjop-note" role="status">Conceptadvies overgenomen. Controleer en vul ontbrekende waarden in; er is niets opgeslagen. Een verstreken adviesjaar blijft in de toelichting staan en moet bewust worden ingepland.</p>';
+            }
         }
         if($mode!==''){
             $h.='<p><a href="'.self::h(self::url($c,['tab'=>'inspection'])).'">Terug naar bouwdeelregistratie</a></p>';
