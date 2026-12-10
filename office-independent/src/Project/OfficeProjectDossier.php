@@ -184,7 +184,7 @@ final class OfficeProjectDossier
               .'<label>Onderwerp<input name="title" maxlength="255" required></label>'
               .'<label>Notitie / verslag<textarea name="note" rows="6" maxlength="30000"></textarea></label>'
               .'<label>Of bestand (max. 25 MB)<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.txt,.eml,.docx,.xlsx,.pptx,.mp3,.m4a,.wav,.ogg,.webm,.aac,.flac"></label>'
-              .'<p class="project-muted">Kies tekst óf één bestand. Foto’s en spraakopnamen moeten als bestand worden toegevoegd. Neem alleen informatie op die voor de projectleden bestemd is.</p>'
+              .'<p class="project-muted">Kies tekst óf één bestand. Foto’s en spraakopnamen moeten als bestand worden toegevoegd. Neem alleen projectinformatie op die voor de projectleden bestemd is. Medische gegevens en personeelsdossiers horen hier niet thuis.</p>'
               .'<button type="submit">Vastleggen</button></form></details>';
         }
         $html.='<form class="office-dossier-form project-dossier-filter" method="get" action="'.$e($path).'">'
