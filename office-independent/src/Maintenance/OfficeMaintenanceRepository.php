@@ -115,7 +115,7 @@ final class OfficeMaintenanceRepository
         return $snapshot;
     }
 
-    public function issue(int $actor, int $buildingId, int $expectedRevision, string $scenarioId, array $scope = []): string
+    public function issue(int $actor, int $buildingId, int $expectedRevision, string $scenarioId, array $scope = [], ?array $editorial=null): string
     {
         $this->access->require($actor, $buildingId, true);
         if ($expectedRevision < 1) throw new DomainException('Sla het onderhoudsdossier op voordat een rapport wordt vastgelegd.');
@@ -125,6 +125,7 @@ final class OfficeMaintenanceRepository
             $state = $this->load($actor, $buildingId);
             if ($state['revision'] !== $expectedRevision) throw new DomainException('Revisieconflict: maak een nieuw rapport van de actuele revisie.');
             $snapshot = $this->snapshot($actor, $this->access->require($actor, $buildingId), $state, $scenarioId, $scope, true);
+            if($editorial!==null)$snapshot=OfficeMaintenanceReport::withText($snapshot,$editorial);
             $id = 'MJOP-' . gmdate('Ymd') . '-' . bin2hex(random_bytes(8));
             $snapshot['report_id'] = $id;
             $snapshot['status'] = 'vastgesteld';
