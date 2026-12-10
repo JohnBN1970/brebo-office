@@ -144,9 +144,9 @@ final class OfficeNavigation {
       ['Projecten','projecten',$projectsAvailable?[
         ['Projectoverzicht','/office-test/projecten'],['Projectplanning · Gantt','/office-test/projecten?view=gantt'],
         ['Acties · Kanban','/office-test/projecten?view=kanban'],
-        ['Inzet en planning','/office-test/projecten?view=inzet&tab=planning'],
-        ['OnSite','/office-test/projecten?view=inzet&tab=onsite'],
-        ['Urencontrole','/office-test/projecten?view=inzet&tab=controle']
+        // One project-led entry; planning, OnSite and review remain available
+        // inside the existing Inzet workbench without duplicate sidebar links.
+        ['Arbeid & Inzet','/office-test/projecten?view=inzet&tab=planning']
       ]:[]],
       ['Resources','resources',$projectsAvailable?[['Personeel','/office-test/personeel/medewerkers']]:[]],
       ['Finance','bedrijfsvoering',array_merge(self::financeVisible()?[
