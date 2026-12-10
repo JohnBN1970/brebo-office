@@ -57,7 +57,7 @@ if ($method==='POST') {
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
     if ($action==='save_deal_intake') {
-        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest() || !(getenv('OFFICE_CRM_DEAL_INTAKE_SCHEMA_VERIFIED')==='enabled')) {http_response_code(403);exit('Deal-intake niet vrijgegeven.');}
+        if (!$operator->canEditCrm || $item['status']!=='open' || !\Brebo\Office\Intake\OfficeMount::isTest() || !(getenv('OFFICE_CRM_DEAL_INTAKE_SCHEMA_VERIFIED')==='enabled')) {http_response_code(403);exit('Deal-intake niet vrijgegeven.');}
         try {
             require_once dirname(__DIR__).'/src/Crm/OfficeCrmDealIntake.php';
             $revision=filter_var($_POST['intake_revision']??null,FILTER_VALIDATE_INT);
@@ -65,7 +65,7 @@ if ($method==='POST') {
             $reason=$_POST['intake_reason']??null;
             if (!is_int($revision) || !is_array($values) || !is_string($reason)) throw new DomainException('Ongeldige invoer');
             (new \Brebo\Office\Crm\OfficeCrmDealIntake($db))->save($id,(int)$operator->operatorId,$revision,$values,$reason);
-            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=overzicht',true,303);exit;
+            header('Location: '.\Brebo\Office\Intake\OfficeMount::route('crm/verkoopkansen/fase').'?id='.$id.'&tab=overzicht',true,303);exit;
         } catch (DomainException $e) {http_response_code(409);exit('Deal-intake niet opgeslagen: '.$e->getMessage());}
         catch (Throwable $e) {http_response_code(503);exit('Deal-intake tijdelijk niet beschikbaar.');}
     }
