@@ -31,9 +31,11 @@ CREATE TABLE IF NOT EXISTS office_onsite_report_documents (
  event_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  position TINYINT UNSIGNED NOT NULL,
  document_id BIGINT UNSIGNED NOT NULL,
+ original_id BIGINT UNSIGNED NOT NULL,
  PRIMARY KEY (event_id,position),
  UNIQUE KEY uq_onsite_report_document (document_id),
  CONSTRAINT fk_onsite_report_attachment FOREIGN KEY (event_id) REFERENCES office_onsite_project_reports(event_id),
  CONSTRAINT fk_onsite_report_document FOREIGN KEY (document_id) REFERENCES office_documents(id),
+ CONSTRAINT fk_onsite_report_original FOREIGN KEY (original_id) REFERENCES office_document_originals(id),
  CONSTRAINT chk_onsite_report_position CHECK (position BETWEEN 1 AND 2)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
