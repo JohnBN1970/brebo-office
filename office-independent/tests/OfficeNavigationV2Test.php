@@ -29,6 +29,13 @@ if(!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Gebouwen</summ
 if (!str_contains($nav, 'Personeel') || !str_contains($nav, 'Arbeid &amp; Inzet')) { fwrite(STDERR, "Personnel and project Inzet links missing\n"); exit(1); }
 if (!str_contains($nav, '/office-test/personeel/medewerkers') || !str_contains($nav, 'tab=planning')) { fwrite(STDERR, "Personnel or planning destination missing\n"); exit(1); }
 if (str_contains($nav, 'tab=onsite') || str_contains($nav, 'tab=controle') || substr_count($nav, 'view=inzet') !== 1) { fwrite(STDERR, "Duplicate Inzet navigation entries\n"); exit(1); }
+// The dashboard configuration stays in its own tabs; Wallboard remains a display workspace.
+putenv('OFFICE_PERSONAL_DASHBOARD_ENABLED=enabled');
+putenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED=enabled');
+$dashboardNav=OfficeNavigation::mainV2('/office-test/mijn-dashboard');
+if (!str_contains($dashboardNav,'href="/office-test/mijn-dashboard"')
+  || !str_contains($dashboardNav,'href="/office-test/mijn-dashboard?view=wallboard"')
+  || str_contains($dashboardNav,'view=builder')) throw new RuntimeException('Dashboard workspace/configuration separation lost');
 // A feature flag alone must not advertise a handler absent from the active release.
 putenv('OFFICE_TEST_INSPECTION_UI_ENABLED=enabled');
 putenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED=enabled');
@@ -49,9 +56,10 @@ file_put_contents($privateFixture.'/public/inspection-list.php', '<?php // navig
 try {
   putenv('OFFICE_PRIVATE_ROOT='.$privateFixture);
   $inspectionNav=OfficeNavigation::mainV2('/office-test/inspectie');
-  foreach (['/office-test/inspecties','/office-test/inspectie'] as $url) {
-    if (!str_contains($inspectionNav,'href="'.$url.'"')) throw new RuntimeException('Available inspection handler lost');
-  }
+  if (substr_count($inspectionNav,'href="/office-test/inspecties"')!==1
+    || str_contains($inspectionNav,'href="/office-test/inspectie"')
+    || str_contains($inspectionNav,'Inspectierapporten')) throw new RuntimeException('Inspection workspace duplicated or create form exposed');
+  if (!OfficeNavigation::routeAvailable('/office-test/inspectie')) throw new RuntimeException('Contextual inspection handler must remain available');
   unlink($privateFixture.'/public/inspection-form.php');
   if(OfficeNavigation::routeAvailable('/office-test/inspectie'))throw new RuntimeException('Router source cache must not cache target-file availability');
   file_put_contents($privateFixture.'/public/inspection-form.php','<?php // navigation fixture');
@@ -80,6 +88,9 @@ putenv('OFFICE_CRM_AUTH_MODE=session_only');
 putenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED=enabled');
 $leadsNav=OfficeNavigation::mainV2('/office-test/crm/aanvragen');
 if (!str_contains($leadsNav, 'href="/office-test/crm/aanvragen"') || !str_contains($leadsNav, 'Leads') || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Sales</summary>~sU',$leadsNav)) { fwrite(STDERR, "CRM Leads link missing with schema enabled\\n"); exit(1); }
+if (str_contains($leadsNav,'href="/office-test/crm/aanvragen/nieuw"')
+  || str_contains($leadsNav,'Nieuwe lead')
+  || !OfficeNavigation::routeAvailable('/office-test/crm/aanvragen/nieuw')) throw new RuntimeException('Lead creation must remain contextual, not a main menu entry');
 putenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED=disabled');
 if (str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen'), 'href="/office-test/crm/aanvragen"')) { fwrite(STDERR, "CRM Leads link exposed with schema disabled\\n"); exit(1); }
 putenv('OFFICE_TEST_CRM_ENABLED=disabled');
@@ -268,5 +279,14 @@ foreach (['/office-test/crm/bedrijven','/office-test/calculatie-offertes','/offi
   if (OfficeNavigation::routeAvailable($missing)) throw new RuntimeException('Guessed navigation destination accepted');
 }
 preg_match_all('~href="([^"]+)"~',OfficeNavigation::mainV2('/office-test/'),$navigationUrls);
-foreach ($navigationUrls[1] as $url) if (!OfficeNavigation::routeAvailable(html_entity_decode($url,ENT_QUOTES,'UTF-8'))) throw new RuntimeException('Menu points to undeclared route');
+$destinations=array_map(static fn(string $url):string=>html_entity_decode($url,ENT_QUOTES,'UTF-8'),$navigationUrls[1]);
+if (count($destinations)!==count(array_unique($destinations))) throw new RuntimeException('Duplicate main menu destination');
+foreach ($destinations as $url) {
+  if (!OfficeNavigation::routeAvailable($url)) throw new RuntimeException('Menu points to undeclared route');
+  if (preg_match('~/(?:nieuw|bewerken|detail|fase|status)$~', (string)parse_url($url,PHP_URL_PATH))===1
+    || $url==='/office-test/inspectie' || $url==='/office-test/mijn-dashboard?view=builder') throw new RuntimeException('Contextual action in main menu: '.$url);
+}
+// Even the legacy finance fallback must not add its contextual create action.
+$navigationSource=file_get_contents(dirname(__DIR__).'/src/Intake/OfficeNavigation.php');
+if (str_contains($navigationSource,"['Nieuwe inkoopfactuur','/office-test/finance/nieuw']")) throw new RuntimeException('Legacy invoice creation exposed in main menu');
 echo "OfficeNavigationV2Test OK".PHP_EOL;

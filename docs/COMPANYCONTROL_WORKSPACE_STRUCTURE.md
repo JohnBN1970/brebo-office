@@ -6,7 +6,7 @@ CompanyControl gebruikt de bestaande Office-router, gegevensmodellen en toegangs
 
 | Onderdeel | Ingang en samenhang |
 | --- | --- |
-| Mijn werkplek | Startpagina voor dagelijkse ingangen; Mijn dashboard voor cijfers; Dashboardbouwer en Wallboard voor de bestaande persoonlijke indeling. |
+| Mijn werkplek | Startpagina voor dagelijkse ingangen; Mijn dashboard voor cijfers; KPI Wallboard voor het kantooroverzicht. Dashboardbouwer staat als tab binnen Mijn dashboard. |
 | Sales | Lead → Deal → bestaande calculatie/offerteketen → project. Een nieuwe Deal vraagt eerst de naam en relatie, daarna de bestaande of nieuwe gebouwen. |
 | Relaties | Eén register voor relaties en contactpersonen; klant- en leveranciersselecties gebruiken hetzelfde register. |
 | Gebouwen | Eén gebouwendossier met zones, bouwdelen en gekoppelde, toegankelijke projecten. Vanuit het project blijft het gebouw op iedere tab zichtbaar. |
@@ -18,7 +18,7 @@ CompanyControl gebruikt de bestaande Office-router, gegevensmodellen en toegangs
 
 ## Dossiercontext en navigatie
 
-- Het gedeelde menu bevat alleen bestaande routerbestemmingen met een aanwezige handler. Bestaande modulevlaggen blijven gelden. Routebeschikbaarheid vervangt geen autorisatie.
+- Het gedeelde menu bevat uitsluitend werkruimten met bestaande routerbestemmingen en een aanwezige handler. Aanmaken en bewerken gebeurt in de betreffende werklijst of dossiercontext; Nieuwe lead, Nieuwe inspectie en Nieuwe inkoopfactuur zijn geen hoofdmenuopties. Inspecties heeft één ingang onder Gebouwen, niet nogmaals onder Rapporten. Bestaande modulevlaggen blijven gelden. Routebeschikbaarheid vervangt geen autorisatie.
 - Documenten en Rapporten openen eerst een projectkeuze. Rapportagestudio krijgt altijd de vereiste context en het bijbehorende ID.
 - Gebouw → project → gebouwen/documenten/rapportage is in beide richtingen verbonden. Toegang tot een gebouw via het register verleent geen projecttoegang.
 - De projectkop toont maximaal twee gekoppelde gebouwen en een ingang naar het volledige gebouwenoverzicht. Namen komen uit de reeds geautoriseerde projectgegevens.

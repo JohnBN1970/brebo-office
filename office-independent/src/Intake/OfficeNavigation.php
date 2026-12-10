@@ -121,15 +121,17 @@ final class OfficeNavigation {
         && self::routeAvailable('/office-test/mail/controle')) {
       $informationLinks[] = ['Mailcontrole', '/office-test/mail/controle'];
     }
+    // Main menu contains workspaces, not create/edit actions or duplicate destinations.
+    // Dashboard configuration and record creation remain in their own module screens.
     $groups=[
-      ['Mijn werkplek','werkplek',array_merge([['Startpagina','/office-test/']], (getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED')==='enabled' && getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED')==='enabled') ? [['Mijn dashboard','/office-test/mijn-dashboard'],['Dashboardbouwer','/office-test/mijn-dashboard?view=builder'],['KPI Wallboard','/office-test/mijn-dashboard?view=wallboard']] : [])],
+      ['Mijn werkplek','werkplek',array_merge([['Startpagina','/office-test/']], (getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED')==='enabled' && getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED')==='enabled') ? [['Mijn dashboard','/office-test/mijn-dashboard'],['KPI Wallboard','/office-test/mijn-dashboard?view=wallboard']] : [])],
       ['Marketing','marketing',self::marketingVisible() ? [
         ['Resultaten','/office-test/marketing'],['Content & SEO','/office-test/marketing/content'],
         ['Campagnes & social','/office-test/marketing/campagnes'],['Websiteprojecten','/office-test/marketing/websiteprojecten'],
         ['12Build','/office-test/marketing/12build'],['Websitecontrole','/office-test/marketing/monitoring']
       ] : []],
       ['Sales','sales',array_merge(
-        $crmAvailable && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled' ? [['Leads','/office-test/crm/aanvragen'],['Nieuwe lead','/office-test/crm/aanvragen/nieuw']] : [],
+        $crmAvailable && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled' ? [['Leads','/office-test/crm/aanvragen']] : [],
         $crmAvailable && getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED')==='enabled' ? [['Deals','/office-test/crm/verkoopkansen']] : [],
         self::calculationVisible() ? [['Calculaties','/office-test/calculatie']] : [],
         $quoteLinks)],
@@ -140,7 +142,7 @@ final class OfficeNavigation {
         ['Gebouwenoverzicht','/office-test/gebouwen'],['Meerjarenonderhoud','/office-test/onderhoud']
       ],(getenv('OFFICE_TEST_INSPECTION_UI_ENABLED')==='enabled'
         && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED')==='enabled')
-        ? [['Inspecties','/office-test/inspecties'],['Nieuwe inspectie','/office-test/inspectie']] : []):[]],
+        ? [['Inspecties','/office-test/inspecties']] : []):[]],
       ['Projecten','projecten',$projectsAvailable?[
         ['Projectoverzicht','/office-test/projecten'],['Projectplanning · Gantt','/office-test/projecten?view=gantt'],
         ['Acties · Kanban','/office-test/projecten?view=kanban'],
@@ -154,10 +156,9 @@ final class OfficeNavigation {
         ...(getenv('OFFICE_SALES_ENABLED')==='enabled'?[['Verkoopfacturen','/office-test/finance/verkoop']]:[]),
         ...(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'?[['Inkoopfacturen','/office-test/finance/administratie?tab=purchases'],['Financiële administratie','/office-test/finance/administratie']]:[]),
         ['Bank','/office-test/finance/betaalcentrum'],
-        ...(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'?[]:[['Nieuwe inkoopfactuur','/office-test/finance/nieuw']]),
       ]:[],self::governanceVisible()?[['Inkoop','/office-test/inkoop']]:[])],
       ['Documenten & communicatie','informatie',$informationLinks],
-      ['Rapporten','rapporten',array_merge(self::reportStudioVisible() ? [['Rapportages','/office-test/documenten?view=reports']] : [],getenv('OFFICE_TEST_INSPECTION_UI_ENABLED')==='enabled' && getenv('OFFICE_TEST_INSPECTION_SCHEMA_VERIFIED')==='enabled' ? [['Inspectierapporten','/office-test/inspecties']] : [])],
+      ['Rapporten','rapporten',self::reportStudioVisible() ? [['Rapportages','/office-test/documenten?view=reports']] : []],
       ['Kennis & kwaliteit','kennis',self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[]],
     ];
     $selected='werkplek';
