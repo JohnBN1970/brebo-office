@@ -18,6 +18,10 @@ CompanyControl gebruikt de bestaande Office-router, gegevensmodellen en toegangs
 
 ## Dossiercontext en navigatie
 
+- Hoofdmenu-items zijn module-ingangen, geen aanmaakacties of weergavekeuzes. Nieuwe lead staat in Leads; de legacy-ingang Nieuwe inkoopfactuur staat in Finance. Dashboardbouwer en Wallboard staan onder Mijn dashboard; Gantt en Kanban staan binnen Projectoverzicht. Arbeid & Inzet blijft een eigen werkprocesingang.
+- Dezelfde inspectielijst krijgt één menu-eigenaar: Gebouwen als deze module beschikbaar is, anders Rapporten bij een aanwezige legacy-handler. De historische Nieuwe inspectie-ingang blijft behouden zolang de aanmaakactie binnen die runtime-only lijst niet aantoonbaar beschikbaar is.
+- Financiële administratie en Inkoopfacturen blijven afzonderlijke werkprocesingangen; de bestaande rechten en activatie blijven leidend.
+
 - Het gedeelde menu bevat alleen bestaande routerbestemmingen met een aanwezige handler. Bestaande modulevlaggen blijven gelden. Routebeschikbaarheid vervangt geen autorisatie.
 - Documenten en Rapporten openen eerst een projectkeuze. Rapportagestudio krijgt altijd de vereiste context en het bijbehorende ID.
 - Gebouw → project → gebouwen/documenten/rapportage is in beide richtingen verbonden. Toegang tot een gebouw via het register verleent geen projecttoegang.

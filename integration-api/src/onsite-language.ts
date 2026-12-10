@@ -38,6 +38,12 @@ export const languageResultSchema = z.object({
   warning: z.string().max(500).nullable(),
 }).strict();
 
+// Optional deployment bindings: absent values must keep employee processing disabled.
+export type OnSiteEmployeeLanguageEnv = Env & {
+  ONSITE_EMPLOYEE_LANGUAGE_ENABLED?: string;
+  ONSITE_EMPLOYEE_LANGUAGE_PRIVACY_VERIFIED?: string;
+};
+
 export type LanguageRequest = z.infer<typeof languageContentSchema>;
 export type LanguageResult = z.infer<typeof languageResultSchema>;
 

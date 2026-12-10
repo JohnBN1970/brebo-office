@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AgentEngine, type AgentContext } from "./agent-engine";
 import { KnowledgeEngine } from "./agent-knowledge";
 import { createAgentProvider, translateOnSiteText } from "./openai";
-import { languageRequestSchema, employeeLanguageSchema, previewLanguage } from "./onsite-language";
+import { languageRequestSchema, employeeLanguageSchema, previewLanguage, type OnSiteEmployeeLanguageEnv } from "./onsite-language";
 import { speechRequestSchema, decodeSpeechWave, speechPreview, MAX_SPEECH_BODY_BYTES } from "./onsite-speech";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
 import { checkMoneybirdConnection, createAndSendSalesInvoice, getBusinessHealth, listPurchaseInvoices, listSalesInvoices, MoneybirdResponseError, SalesInvoiceDispatch } from "./moneybird";
@@ -310,7 +310,7 @@ async function reserveOnSitePreview(env: Env, requestId: string, units: number):
 }
 
 async function onsiteEmployeeLanguage(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
-  const flags=env as Env & {ONSITE_EMPLOYEE_LANGUAGE_ENABLED?:string;ONSITE_EMPLOYEE_LANGUAGE_PRIVACY_VERIFIED?:string};
+  const flags: OnSiteEmployeeLanguageEnv = env;
   // Separate from the synthetic preview. Server-to-server HMAC only; neither
   // a client-supplied employee ID nor a test-data assertion grants access.
   if(flags.ONSITE_EMPLOYEE_LANGUAGE_ENABLED!=="enabled" || flags.ONSITE_EMPLOYEE_LANGUAGE_PRIVACY_VERIFIED!=="enabled" ||
