@@ -318,13 +318,14 @@ final class OfficeCalcCommercialRepository
             // Keep the historical tail-cost snapshot byte-identical where
             // there are no new active line overrides. Previously issued
             // quotations must not be invalidated by merely adding schema.
-            foreach ([$recipes,$nonRecipe] as &$groups) {
-                foreach ($groups as &$part) {
-                    unset($part['override_percentages']['margin'],$part['inherited']['margin']);
-                }
-                unset($part);
+            foreach ($recipes as &$part) {
+                unset($part['override_percentages']['margin'],$part['inherited']['margin']);
             }
-            unset($groups);
+            unset($part);
+            foreach ($nonRecipe as &$part) {
+                unset($part['override_percentages']['margin'],$part['inherited']['margin']);
+            }
+            unset($part);
         }
         $snapshot=['calculation_version_id'=>$version,'calculation_version'=>$model['version_no'],
             'method'=>$model['method']==='single_margin'?'single_margin':'recipe_tail_costs',
