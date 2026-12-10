@@ -11,7 +11,7 @@ struct OnSiteVoiceCaptureView: View {
     var body: some View {
         Form {
             Section("Project") { Text(projectName) }
-            Section("Spraakopname") {
+            Section {
                 Text(capture.status).accessibilityIdentifier("onsite.voice.status")
                 if capture.isRecording {
                     Button(role: .destructive) { capture.stop() } label: {
@@ -29,6 +29,8 @@ struct OnSiteVoiceCaptureView: View {
                     }
                     Button("Verwijder opname", role: .destructive) { capture.clear() }
                 }
+            } header: {
+                Text("Spraakopname")
             } footer: {
                 Text("Maximaal 2 minuten. Alleen lokaal beluisteren; verzending, transcriptie en vertaling zijn nog niet aangesloten. Bij verlaten van dit scherm wordt de opname verwijderd.")
             }
@@ -37,6 +39,7 @@ struct OnSiteVoiceCaptureView: View {
         .onReceive(tick) { _ in capture.refresh() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { capture.stopActiveAudio() }
+            if phase == .background { capture.clear() }
         }
         .onDisappear { capture.clear() }
     }
@@ -59,7 +62,7 @@ private final class OnSiteVoiceCapture: ObservableObject {
         requestingPermission = true
         let request = UUID()
         permissionRequest = request
-        AVAudioSession.sharedInstance().requestRecordPermission { [weak self] allowed in
+        AVAudioApplication.requestRecordPermission { [weak self] allowed in
             Task { @MainActor in
                 guard let self, self.permissionRequest == request else { return }
                 self.permissionRequest = nil
@@ -98,6 +101,7 @@ private final class OnSiteVoiceCapture: ObservableObject {
             isRecording = true
             status = "Opname actief"
         } catch {
+            deactivate()
             clear()
             status = "Opnemen niet gelukt."
         }
