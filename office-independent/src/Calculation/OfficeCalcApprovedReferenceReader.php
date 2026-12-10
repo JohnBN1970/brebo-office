@@ -333,7 +333,9 @@ final class OfficeCalcApprovedReferenceReader
                     $value=$item['override_percentages'][$rate];
                     $lineOverride[$rate.'_pct']=$value===null?null:self::decimal($value);
                 }
-                $state['commercial_line_overrides'][]=$lineOverride;
+                if (array_filter(array_intersect_key($lineOverride,array_flip(['ak_pct','risk_pct','profit_pct','margin_pct'])),static fn($value):bool=>$value!==null)!==[]) {
+                    $state['commercial_line_overrides'][]=$lineOverride;
+                }
             }
         }
     }
