@@ -1,159 +1,194 @@
 package nl.brebobv.onsite;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.media.MediaPlayer;
-import android.media.MediaRecorder;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-import java.io.File;
+import android.content.pm.PackageManager;
+import android.media.*;
+import android.widget.*;
+import org.json.*;
+import java.io.*;
+import java.nio.*;
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
 
-/** Local foreground preview only; no upload, recognition or translation. */
+/** Foreground 16 kHz PCM capture, bounded local playback and consent-bound language preview. */
 final class VoiceCaptureDialog {
+    interface UseTranscript { void accept(String original,String language); }
     private final Activity activity;
+    private final String project;
+    private final UseTranscript onUse;
     private AlertDialog dialog;
-    private File file;
-    private MediaRecorder recorder;
+    private AudioRecord recorder;
     private MediaPlayer player;
-    private TextView status;
-    private Button record, stop, play, discard;
-    private boolean ready;
+    private File playbackFile;
+    private TextView status,result;
+    private Button record,stop,play,discard,translate,use;
+    private byte[] wave;
+    private String sourceText,detectedLanguage;
+    private volatile boolean recording;
+    private boolean processing;
+    private int generation;
 
-    VoiceCaptureDialog(Activity activity) { this.activity = activity; }
+    VoiceCaptureDialog(Activity activity){this(activity,null,null);}
+    VoiceCaptureDialog(Activity activity,String project,UseTranscript onUse){this.activity=activity;this.project=project;this.onUse=onUse;}
 
-    void show() {
+    void show(){
         close();
-        File[] leftovers = activity.getCacheDir().listFiles((dir, name) ->
-            name.startsWith("onsite-voice-") && name.endsWith(".m4a"));
-        if (leftovers != null) for (File old : leftovers) old.delete();
-        LinearLayout layout = new LinearLayout(activity);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        int inset = Math.round(20 * activity.getResources().getDisplayMetrics().density);
-        layout.setPadding(inset, inset, inset, inset);
-        status = new TextView(activity);
-        status.setText("Geen opname");
-        layout.addView(status);
-        record = button(layout, "Opnemen", this::start);
-        stop = button(layout, "Stop opnemen", this::stop);
-        play = button(layout, "Terugluisteren", this::play);
-        discard = button(layout, "Verwijder opname", () -> {
-            clearAudio(); status.setText("Geen opname"); controls();
-        });
-        TextView info = new TextView(activity);
-        info.setText("Maximaal 2 minuten. Alleen lokaal; niet naar Office verzonden. Bij sluiten wordt de opname verwijderd.");
+        File[] old=activity.getCacheDir().listFiles((dir,name)->name.startsWith("onsite-voice-")&&(name.endsWith(".wav")||name.endsWith(".m4a")));
+        if(old!=null)for(File file:old)file.delete();
+        LinearLayout layout=new LinearLayout(activity);layout.setOrientation(LinearLayout.VERTICAL);
+        int inset=Math.round(20*activity.getResources().getDisplayMetrics().density);layout.setPadding(inset,inset,inset,inset);
+        status=new TextView(activity);status.setText("Geen opname");layout.addView(status);
+        record=button(layout,"Opnemen",this::start);
+        stop=button(layout,"Stop opnemen",this::stop);
+        play=button(layout,"Terugluisteren",this::play);
+        discard=button(layout,"Verwijder opname",()->{clearAudio();status.setText("Geen opname");controls();});
+        if(project!=null&&Api.isCurrentOfficeTest()){
+            translate=button(layout,"Naar tekst en Nederlands",()->new AlertDialog.Builder(activity)
+                .setTitle("Opname laten verwerken?")
+                .setMessage("De opname wordt via CompanyControl naar de goedgekeurde AI-taalservice gestuurd. Controleer het transcript en de vertaling.")
+                .setNegativeButton("Annuleren",null).setPositiveButton("Herkennen en vertalen",(d,w)->process()).show());
+            result=new TextView(activity);layout.addView(result);
+            use=button(layout,"Gebruik oorspronkelijke tekst in melding",()->{
+                if(sourceText!=null&&onUse!=null){String text=sourceText,lang=detectedLanguage;close();onUse.accept(text,lang);}
+            });
+        }
+        TextView info=new TextView(activity);
+        info.setText(project==null?"Maximaal 30 seconden. Lokale opname; sluit om deze te verwijderen.":"Maximaal 30 seconden. Verwerking alleen na jouw bevestiging; originele tekst blijft leidend.");
         layout.addView(info);
-        dialog = new AlertDialog.Builder(activity).setTitle("Inspreken").setView(layout)
-            .setNegativeButton("Sluiten", null).create();
-        dialog.setOnDismissListener(d -> { clearAudio(); dialog = null; });
-        controls();
-        dialog.show();
+        ScrollView scroll=new ScrollView(activity);scroll.addView(layout);
+        dialog=new AlertDialog.Builder(activity).setTitle("Inspreken").setView(scroll).setNegativeButton("Sluiten",null).create();
+        dialog.setOnDismissListener(d->{clearAudio();dialog=null;});
+        controls();dialog.show();
     }
-
-    private Button button(LinearLayout layout, String label, Runnable action) {
-        Button b = new Button(activity);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setOnClickListener(v -> action.run());
-        layout.addView(b);
-        return b;
+    private Button button(LinearLayout layout,String label,Runnable action){
+        Button b=new Button(activity);b.setText(label);b.setAllCaps(false);b.setOnClickListener(v->action.run());layout.addView(b);return b;
     }
-
-    @SuppressWarnings("deprecation")
-    private void start() {
+    private void start(){
+        if(activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            status.setText("Microfoontoegang geweigerd.");return;
+        }
         clearAudio();
-        try {
-            file = File.createTempFile("onsite-voice-", ".m4a", activity.getCacheDir());
-            recorder = new MediaRecorder();
-            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            recorder.setAudioChannels(1);
-            recorder.setAudioSamplingRate(16000);
-            recorder.setOutputFile(file.getAbsolutePath());
-            recorder.setMaxDuration(120000);
-            recorder.setOnInfoListener((source, what, extra) -> {
-                if (source == recorder && what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED)
-                    finishRecording();
-            });
-            recorder.setOnErrorListener((source, what, extra) -> {
-                if (source == recorder) { clearAudio(); status.setText("Opname mislukt."); controls(); }
-            });
-            recorder.prepare();
-            recorder.start();
-            status.setText("Opname actief");
-        } catch (Exception e) {
-            clearAudio();
-            status.setText("Opnemen niet gelukt.");
+        try{
+            int min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+            if(min<=0)throw new IOException("PCM recording unavailable");
+            AudioRecord source=new AudioRecord(MediaRecorder.AudioSource.MIC,16000,AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,Math.max(min,8192));
+            if(source.getState()!=AudioRecord.STATE_INITIALIZED){source.release();throw new IOException("PCM recording unavailable");}
+            try{source.startRecording();}catch(RuntimeException e){source.release();throw e;}
+            recorder=source;recording=true;int request=++generation;
+            status.setText("Opname actief");controls();
+            new Thread(()->readAudio(source,request),"onsite-foreground-recorder").start();
+        }catch(Exception e){clearAudio();status.setText("Opnemen niet gelukt.");controls();}
+    }
+    private void readAudio(AudioRecord source,int request){
+        ByteArrayOutputStream pcm=new ByteArrayOutputStream();short[] samples=new short[2048];
+        boolean failed=false;
+        try{
+            while(recording&&pcm.size()<960000){
+                int max=Math.min(samples.length,(960000-pcm.size())/2);
+                int n=source.read(samples,0,max);
+                if(n<0){if(recording)failed=true;break;}
+                for(int i=0;i<n;i++){pcm.write(samples[i]&255);pcm.write((samples[i]>>>8)&255);}
+            }
+        }catch(Exception e){failed=true;}
+        finally{
+            try{source.stop();}catch(RuntimeException ignored){}
+            source.release();
         }
+        byte[] captured=null;
+        if(!failed)try{captured=canonicalWave(pcm.toByteArray());}catch(Exception ignored){}
+        byte[] data=captured;
+        activity.runOnUiThread(()->{
+            if(dialog==null||request!=generation)return;
+            recording=false;recorder=null;wave=data;
+            status.setText(data==null?"Geen bruikbare opname.":"Lokale opname gereed · "+((data.length-44)/32000)+" s");controls();
+        });
+    }
+    static byte[] canonicalWave(byte[] pcm)throws IOException{
+        if(pcm.length<6400||pcm.length>960000||pcm.length%2!=0)throw new IOException("Audio duration invalid");
+        ByteBuffer data=ByteBuffer.allocate(44+pcm.length).order(ByteOrder.LITTLE_ENDIAN);
+        data.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36+pcm.length);
+        data.put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16);
+        data.putShort((short)1).putShort((short)1).putInt(16000).putInt(32000).putShort((short)2).putShort((short)16);
+        data.put("data".getBytes(StandardCharsets.US_ASCII)).putInt(pcm.length).put(pcm);
+        return data.array();
+    }
+    private void stop(){
+        recording=false;
+        AudioRecord source=recorder;if(source!=null)try{source.stop();}catch(RuntimeException ignored){}
         controls();
     }
-
-    private void stop() { finishRecording(); }
-
-    private void finishRecording() {
-        if (recorder == null) return;
-        try { recorder.stop(); } catch (RuntimeException ignored) { }
-        recorder.release();
-        recorder = null;
-        ready = false;
-        if (file != null && file.length() > 0) {
-            MediaPlayer check = new MediaPlayer();
-            try {
-                check.setDataSource(file.getAbsolutePath());
-                check.prepare();
-                ready = check.getDuration() > 0;
-            } catch (Exception ignored) { }
-            finally { check.release(); }
-        }
-        if (!ready) { clearAudio(); status.setText("Geen bruikbare opname."); }
-        else status.setText("Lokale opname gereed");
+    private void play(){
+        if(player!=null){stopPlayer();controls();return;}
+        if(wave==null||recorder!=null)return;
+        try{
+            playbackFile=File.createTempFile("onsite-voice-",".wav",activity.getCacheDir());
+            try(FileOutputStream output=new FileOutputStream(playbackFile)){output.write(wave);}
+            player=new MediaPlayer();player.setDataSource(playbackFile.getAbsolutePath());
+            player.setOnCompletionListener(p->{if(p==player){stopPlayer();controls();}});
+            player.setOnErrorListener((p,what,extra)->{if(p==player){stopPlayer();status.setText("Afspelen mislukt.");controls();}return true;});
+            player.prepare();player.start();
+        }catch(Exception e){stopPlayer();status.setText("Afspelen niet gelukt.");}
         controls();
     }
-
-    private void play() {
-        if (player != null) { stopPlayer(); controls(); return; }
-        if (!ready || file == null) return;
-        try {
-            player = new MediaPlayer();
-            player.setDataSource(file.getAbsolutePath());
-            player.setOnCompletionListener(p -> { if (p == player) { stopPlayer(); controls(); } });
-            player.setOnErrorListener((p, what, extra) -> {
-                if (p == player) { stopPlayer(); status.setText("Afspelen mislukt."); controls(); }
-                return true;
-            });
-            player.prepare();
-            player.start();
-        } catch (Exception e) { stopPlayer(); status.setText("Afspelen mislukt."); }
-        controls();
+    private void process(){
+        if(wave==null||processing||recorder!=null||project==null||!Api.isCurrentOfficeTest())return;
+        final String token;
+        try{token=new Vault(activity).token();if(token==null)throw new IOException("Unlinked");}
+        catch(Exception e){status.setText("Toestel niet gekoppeld.");return;}
+        final int request=generation;byte[] audio=wave;processing=true;status.setText("Taal herkennen en vertalen…");controls();
+        new Thread(()->{
+            try{
+                JSONObject input=new JSONObject().put("contract","onsite-employee-language-v1")
+                    .put("processing_consent",true).put("action","report_speech").put("project_id",project)
+                    .put("audio_base64",android.util.Base64.encodeToString(audio,android.util.Base64.NO_WRAP));
+                JSONObject response=new Api().call("language",token,input);
+                if(!response.getBoolean("ok")||!"onsite-employee-language-v1".equals(response.getString("contract")))throw new JSONException("Invalid language response");
+                JSONObject data=response.getJSONObject("result");
+                if(!data.getBoolean("human_review_required")||!"nl".equals(data.getString("target_language")))throw new JSONException("Invalid language proposal");
+                String original=data.isNull("source_text")?null:data.getString("source_text");
+                String translated=data.isNull("translated_text")?null:data.getString("translated_text");
+                JSONArray detected=data.getJSONArray("detected_languages");
+                String language=detected.length()==1?detected.getString(0):null;
+                activity.runOnUiThread(()->{
+                    if(!current(request,token))return;
+                    processing=false;sourceText=original;detectedLanguage=language;
+                    result.setText("Herkende taal: "+(language==null?"onzeker of meerdere talen":language)+"\n\nOrigineel:\n"+
+                        (original==null?"Geen bruikbare transcriptie":original)+"\n\nVoorstel Nederlands:\n"+
+                        (translated==null?"Vertaling onzeker of niet ondersteund.":translated));
+                    status.setText("Controleer het transcript en de vertaling.");controls();
+                });
+            }catch(Exception e){activity.runOnUiThread(()->{if(current(request,token)){processing=false;status.setText("Taalservice niet beschikbaar. Opname is niet als projectmelding verzonden.");controls();}});}
+        },"onsite-language-preview").start();
     }
-
-    private void stopPlayer() {
-        if (player != null) { player.release(); player = null; }
+    private boolean current(int request,String token){
+        try{return dialog!=null&&request==generation&&!activity.isFinishing()&&Objects.equals(token,new Vault(activity).token());}
+        catch(Exception e){return false;}
     }
-
-    private void controls() {
-        record.setEnabled(recorder == null && player == null);
-        stop.setEnabled(recorder != null);
-        play.setEnabled(ready && recorder == null);
-        play.setText(player == null ? "Terugluisteren" : "Stop afspelen");
-        discard.setEnabled(ready && recorder == null);
+    private void stopPlayer(){
+        if(player!=null){player.release();player=null;}
+        if(playbackFile!=null){playbackFile.delete();playbackFile=null;}
     }
-
-    private void clearAudio() {
-        if (recorder != null) {
-            try { recorder.stop(); } catch (RuntimeException ignored) { }
-            recorder.release();
-            recorder = null;
-        }
-        stopPlayer();
-        if (file != null) file.delete();
-        file = null;
-        ready = false;
+    private void controls(){
+        if(record==null)return;
+        record.setEnabled(recorder==null&&player==null&&!processing);
+        stop.setEnabled(recorder!=null&&recording);
+        play.setEnabled(wave!=null&&recorder==null&&!processing);
+        play.setText(player==null?"Terugluisteren":"Stop afspelen");
+        discard.setEnabled(wave!=null&&recorder==null&&!processing);
+        if(translate!=null)translate.setEnabled(wave!=null&&recorder==null&&player==null&&!processing);
+        if(use!=null)use.setEnabled(sourceText!=null&&onUse!=null&&!processing);
     }
-
-    void close() {
-        clearAudio();
-        if (dialog != null) { dialog.dismiss(); dialog = null; }
+    private void clearAudio(){
+        generation++;recording=false;
+        AudioRecord source=recorder;recorder=null;
+        if(source!=null)try{source.stop();}catch(RuntimeException ignored){}
+        stopPlayer();wave=null;processing=false;sourceText=null;detectedLanguage=null;
+        if(result!=null)result.setText("");
+    }
+    void close(){
+        clearAudio();if(dialog!=null){AlertDialog old=dialog;dialog=null;old.dismiss();}
     }
 }

@@ -104,6 +104,9 @@ public final class WorkPackagesActivity extends Activity {
         label(p.optString("code")+" · "+p.optString("title"),24);
         label("Project "+p.optString("project_id")+" · revisie "+p.optInt("release_revision"),14);
         label("Werkinstructie",20);label(p.optString("instructions"),17);
+        button("Vertaal naar mijn Office-taal",()->new AlertDialog.Builder(this).setTitle("Werkinstructie vertalen?")
+            .setMessage("De actuele instructie wordt via de goedgekeurde Office-taalservice vertaald. Het origineel blijft leidend.")
+            .setNegativeButton("Annuleren",null).setPositiveButton("Vertalen",(d,w)->translate(p)).show());
         if(p.isNull("acknowledged_at"))button("Ik heb deze revisie gelezen",()->acknowledge(p));
         else label("Instructie bevestigd",15);
         button("Melding, foto of materiaal",()->startActivity(new android.content.Intent(this,ProjectReportsActivity.class)
@@ -124,6 +127,31 @@ public final class WorkPackagesActivity extends Activity {
             case "order_form":return "Bestelformulier";case "safety":return "Veiligheid";
             case "quality":return "Kwaliteit";default:return "Document";
         }
+    }
+    private void translate(JSONObject p) {
+        int request=++generation;String expected=token;
+        clear("Werkinstructie vertalen…");
+        io.execute(()->{
+            try{
+                JSONObject input=new JSONObject().put("contract","onsite-employee-language-v1").put("processing_consent",true)
+                    .put("action","instruction").put("project_id",p.getString("project_id"))
+                    .put("wbs_node_id",p.getString("wbs_node_id")).put("release_revision",p.getInt("release_revision"));
+                JSONObject response=new Api().call("language",expected,input);
+                if(!response.getBoolean("ok")||!"onsite-employee-language-v1".equals(response.getString("contract")))throw new JSONException("Invalid language contract");
+                JSONObject result=response.getJSONObject("result");
+                if(!result.getBoolean("human_review_required")||!Objects.equals(p.getString("instructions"),result.getString("source_text")))
+                    throw new JSONException("Instruction changed");
+                runOnUiThread(()->{
+                    if(!current(request,expected))return;
+                    showPackage(p);
+                    label("Vertaalvoorstel · "+result.optString("target_language"),20);
+                    label(result.isNull("translated_text")?"Vertaling onzeker of niet ondersteund.":result.optString("translated_text"),17);
+                    label("Controleer technische en veiligheidsinstructies met de uitvoerder.",14);
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{if(current(request,expected)){showPackage(p);label("Taalservice niet beschikbaar. Gebruik de originele instructie.",16);}});
+            }
+        });
     }
     private void acknowledge(JSONObject p) {
         int request=++generation;String expected=token;

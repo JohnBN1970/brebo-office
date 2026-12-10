@@ -36,6 +36,7 @@ public final class ProjectReportsActivity extends Activity {
     private int packageRevision;
     private boolean busy;
     private volatile boolean destroyed;
+    private VoiceCaptureDialog voiceCapture;
     private File cameraFile;
     private Uri cameraUri;
 
@@ -88,8 +89,9 @@ public final class ProjectReportsActivity extends Activity {
         label(composer,"Soort melding",16);
         kind=new Spinner(this);kind.setAdapter(adapter(Arrays.asList(LABELS)));composer.addView(kind);
         original=field(composer,"Schrijf of dicteer een bericht",8000,false);
+        button(composer,"Inspreken en vertalen",this::openSpeech);
         language=field(composer,"Taalcode (optioneel)",64,true);
-        label(composer,"Gebruik iedere taal. Laat de taalcode leeg als deze onbekend is. Automatische vertaling is nog niet vrijgegeven.",13);
+        label(composer,"Gebruik iedere taal. Laat de taalcode leeg als deze onbekend is. Controleer AI-transcripties altijd.",13);
         materialFields=column(composer);
         label(materialFields,"Materiaal aanvragen",19);
         material=field(materialFields,"Materiaal / productcode",250,true);
@@ -229,6 +231,33 @@ public final class ProjectReportsActivity extends Activity {
                 });
             }catch(Exception e){runOnUiThread(()->{if(sameDevice()){receipts.removeAllViews();label(receipts,"Ontvangsten niet beschikbaar.",14);refreshPending();}});}
         });
+    }
+    private void openSpeech(){
+        if(!sameDevice()||busy)return;
+        String project=packageProject!=null?packageProject:projectIds.get(projects.getSelectedItemPosition());
+        if(!validId(project)){status.setText("Kies eerst een project.");return;}
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},72);return;
+        }
+        if(voiceCapture!=null)voiceCapture.close();
+        voiceCapture=new VoiceCaptureDialog(this,project,(source,detected)->{
+            if(!sameDevice())return;
+            boolean empty=original.getText().toString().trim().isEmpty();
+            original.setText(empty?source:original.getText().toString()+"\n"+source);
+            language.setText(empty&&detected!=null?detected:"");
+        });
+        voiceCapture.show();
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(request,permissions,results);
+        if(request==72&&results.length>0){
+            if(results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)openSpeech();
+            else status.setText("Microfoontoegang geweigerd.");
+        }
+    }
+    @Override protected void onPause(){
+        if(voiceCapture!=null){voiceCapture.close();voiceCapture=null;}
+        super.onPause();
     }
     private void takePhoto(){
         if(!sameDevice()||busy||photos.size()>=2)return;

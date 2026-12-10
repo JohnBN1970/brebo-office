@@ -336,8 +336,9 @@ struct OnSiteReportView: View {
             NavigationStack {
                 OnSiteVoiceCaptureView(projectName: package?.title ?? projects.first(where: { $0.id == project })?.name ?? "Project",
                     projectId: package?.projectId ?? project, onUse: { source, detected in
-                        text = text.isEmpty ? source : text + "\n" + source
-                        language = detected ?? ""
+                        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        text = empty ? source : text + "\n" + source
+                        language = empty ? (detected ?? "") : ""
                         voice = false
                     })
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Sluiten") { voice = false } } }

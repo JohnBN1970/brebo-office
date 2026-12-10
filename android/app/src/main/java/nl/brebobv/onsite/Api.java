@@ -43,23 +43,23 @@ final class Api {
         }finally{c.disconnect();}
     }
     JSONObject call(String path, String token, JSONObject body) throws Exception {
-        if ((path.equals("work-packages") || path.equals("reports")) && !isCurrentOfficeTest()) throw new IOException("Werkplek alleen op Office-test.");
+        if ((path.equals("work-packages") || path.equals("reports") || path.equals("language")) && !isCurrentOfficeTest()) throw new IOException("Werkplek alleen op Office-test.");
 
         HttpURLConnection c = (HttpURLConnection) endpoint(BuildConfig.API_BASE_URL, path).openConnection();
         c.setInstanceFollowRedirects(false);
         c.setUseCaches(false);
-        c.setConnectTimeout(15000); c.setReadTimeout(20000);
+        c.setConnectTimeout(15000); c.setReadTimeout(path.equals("language")?100000:20000);
         c.setRequestProperty("Accept", "application/json");
         if (token != null) c.setRequestProperty("Authorization", "Bearer " + token);
         try {
             if (body != null) {
                 c.setRequestMethod("POST"); c.setDoOutput(true);
                 c.setRequestProperty("Content-Type", "application/json");
-                try (OutputStream out = c.getOutputStream()) { out.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
+                try (OutputStream out = c.getOutputStream()) { out.write(body.toString().replace("\\/","/").getBytes(StandardCharsets.UTF_8)); }
             }
             int code = c.getResponseCode();
             if (code < 200 || code >= 300) throw new Failure(code);
-            if(path.equals("reports")) {
+            if(path.equals("reports")||path.equals("language")) {
                 String type=c.getContentType();
                 if(type==null||!"application/json".equalsIgnoreCase(type.split(";",2)[0].trim()))throw new IOException("Ongeldige ontvangstbevestiging.");
             }

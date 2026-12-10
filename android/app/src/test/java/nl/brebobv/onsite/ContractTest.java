@@ -44,4 +44,14 @@ public class ContractTest {
     }
     @Test(expected=java.net.MalformedURLException.class) public void refusesCleartext() throws Exception { Api.endpoint("http://example.test","activate"); }
     @Test(expected=java.net.MalformedURLException.class) public void refusesEmbeddedCredentials() throws Exception { Api.endpoint("https://secret@example.test","activate"); }
+
+    @org.junit.Test public void speechWaveContract() throws Exception {
+        byte[] wave=VoiceCaptureDialog.canonicalWave(new byte[6400]);
+        org.junit.Assert.assertEquals(6444,wave.length);
+        org.junit.Assert.assertEquals("RIFF",new String(wave,0,4,java.nio.charset.StandardCharsets.US_ASCII));
+        org.junit.Assert.assertEquals("WAVEfmt ",new String(wave,8,8,java.nio.charset.StandardCharsets.US_ASCII));
+        org.junit.Assert.assertEquals("data",new String(wave,36,4,java.nio.charset.StandardCharsets.US_ASCII));
+        try{VoiceCaptureDialog.canonicalWave(new byte[6398]);org.junit.Assert.fail("Short recording");}catch(java.io.IOException expected){}
+        try{VoiceCaptureDialog.canonicalWave(new byte[960002]);org.junit.Assert.fail("Oversize recording");}catch(java.io.IOException expected){}
+    }
 }
