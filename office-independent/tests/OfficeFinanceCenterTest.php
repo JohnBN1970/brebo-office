@@ -97,3 +97,48 @@ ok(array_map('intval',array_column($service->list(10),'id'))===[$projectSaleId],
 rejects(fn()=>$service->list(20));
 ok((new OfficeSalesService($db,'2'))->list(20)===[],'Other project has no sales');
 echo "PROJECT_FINANCIAL_SCOPE_PASS\n";
+
+
+// Native project dashboard: the cash split is exact, access-scoped and read-only.
+require_once dirname(__DIR__).'/src/Finance/Center/ProjectPurchasePosition.php';
+require_once dirname(__DIR__).'/src/Project/OfficeProjectDashboardView.php';
+$positionReader=new \Brebo\Office\Finance\Center\ProjectPurchasePosition($db,'1');
+$view=\Brebo\Office\Project\OfficeProjectDashboardView::class;
+$position=$positionReader->read(10,'2026-12-10');
+ok($position['invoice_count']===1 && $position['booked_cents']===12100 && $position['net_cents']===10000
+    && $position['paid_cents']===2000 && $position['open_cents']===10100,'Partial G-payment: exact gross and net separation');
+ok(count($position['months'])===2 && $position['months'][0]['paid_cents']===2000
+    && $position['months'][1]['open_cents']===10100,'Monthly cumulative split includes previous opening');
+$l->payment('expense',$pid,2,'30','2026-12-02','DASHBOARD-REGULAR-1','regular','2026-12-10');
+$position=$positionReader->read(10,'2026-12-10');
+ok($position['paid_cents']===5000 && $position['open_cents']===7100
+    && $position['months'][0]['paid_cents']===2000 && $position['months'][1]['paid_cents']===5000,'Partial payments at actual evidence dates');
+ok((new \Brebo\Office\Finance\Center\ProjectPurchasePosition($db,'2'))->read(20,'2026-12-10')['invoice_count']===0,'Other project has no cash data');
+rejects(fn()=>(new \Brebo\Office\Finance\Center\ProjectPurchasePosition($db,'2'))->read(10,'2026-12-10'));
+$db->exec("INSERT INTO office_operator_accounts(id,active) VALUES(3,1);INSERT INTO office_project_memberships VALUES(3,10,'read')");
+rejects(fn()=>(new \Brebo\Office\Finance\Center\ProjectPurchasePosition($db,'3'))->read(10,'2026-12-10'));
+$db->exec("INSERT INTO office_project_memberships VALUES(1,20,'manage')");
+$db->exec("INSERT INTO office_finance_invoices VALUES(11,'s1','Supplier','DASH-MIXED','2026-11-02','2026-11-15','EUR','100.00','21.00','121.00','draft','1')");
+$db->exec("INSERT INTO office_finance_invoice_lines VALUES(11,11,1,'A','1','60','60.00','12.60',10),(12,11,2,'B','1','40','40.00','8.40',20)");
+$mixedId=$l->bookPurchase(11,Amounts::hash($l->purchase(11)),'2026-12-10');
+$position=$positionReader->read(10,'2026-12-10');
+ok($position['mixed_count']===1 && $position['booked_cents']===12100,'Shared invoice excluded, never guessed or double counted');
+ok((new \Brebo\Office\Finance\Center\ProjectPurchasePosition($db,'2'))->read(20,'2026-12-10')['mixed_count']===0,'Inaccessible shared invoice existence not exposed');
+$l->reverse($mixedId,1,'Reversed fixture');
+$position=$positionReader->read(10,'2026-12-10');
+ok($position['mixed_count']===0 && $position['invoice_count']===1,'Reversal and reopened concept not counted');
+$base='/office-test/projecten/detail?id=10';
+$chart=$view::finance($position,25000,$base);
+ok(str_contains($chart,'project-chart-paid')&&str_contains($chart,'project-chart-open')
+    &&str_contains($chart,'project-chart-total')&&str_contains($chart,'€ 50,00')&&str_contains($chart,'€ 71,00'),'Stacked chart exact gross values and total line');
+ok(str_contains($chart,'Werkbegroting excl. btw: € 250,00')&&!str_contains($chart,'style='),'Budget separately labelled, central CSS');
+ok(!str_contains($view::finance(null,null,$base),'<svg')&&!str_contains($view::finance(null,null,$base),'€ 0,00'),'Missing data never becomes fabricated chart or zero');
+$layout=$view::layout('KPI',$view::chart('finance',$base,$chart),'planning','attention','buildings','team');
+ok(strpos($layout,'Planning &amp; uitvoering')<strpos($layout,'Aandachtspunten')
+    &&strpos($layout,'Aandachtspunten')<strpos($layout,'<h3>Gebouwen')
+    &&strpos($layout,'<h3>Gebouwen')<strpos($layout,'<h3>Projectteam'),'Agreed four card order');
+ok(str_contains($view::chart('hours',$base,$view::hours(null,null,$base)),'chart=hours#project-chart" aria-current="page"'),'Native chart navigation and empty hour data');
+$db->prepare("UPDATE office_finance_postings SET paid_cents=5001 WHERE id=?")->execute([$pid]);
+rejects(fn()=>$positionReader->read(10,'2026-12-10'));
+$db->prepare("UPDATE office_finance_postings SET paid_cents=5000 WHERE id=?")->execute([$pid]);
+echo "PROJECT_DASHBOARD_PAYMENT_POSITION_PASS\n";
