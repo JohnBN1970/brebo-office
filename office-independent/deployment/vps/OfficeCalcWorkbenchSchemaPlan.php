@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** Shared, read-only contract for the registered Calc migrations and privileged VPS preflight. */
 final class OfficeCalcWorkbenchSchemaPlan
 {
-    public const FLAGS = ['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED','OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED'];
+    public const FLAGS = ['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED','OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED','OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED'];
     private const SOURCES = [
         'commercial'=>['id'=>'calc-commercial-20261209-v1','files'=>[
             'deployment/vps/sql/office-calc-commercial-20261209.sql'=>'37797e5820a5686485f1f357a4e2d7c9c831e34a12c3782f53da0b7df2eda1ac']],
@@ -13,10 +13,12 @@ final class OfficeCalcWorkbenchSchemaPlan
             'deployment/vps/sql/office-calc-structure-20261209.sql'=>'50a74170f4afac9c47d31957ad2cc1be61db622ff2ce1259a3336c514477354e']],
         'ai_proposals'=>['id'=>'calc-ai-proposals-20261210-v1','files'=>[
             'schema/20261210_calc_ai_proposals.sql'=>'f843b78e2c3b28eccb2cda492aab878aeeac8252acc6b60fdea0101fe0171f6d']],
+        'commercial_method'=>['id'=>'calc-commercial-method-20261210-v1','files'=>[
+            'deployment/vps/sql/office-calc-commercial-method-20261210.sql'=>'2a00ac433417bd2edac76f6a5ba4e20c0edf47e26aaa9a6e9c104d2cac634e8f']],
     ];
     private const TABLES = ['calculation_versions','calculation_lines','office_operator_accounts','office_development_migrations',
         'office_calc_recipe_commercial_overrides','office_calc_version_headings','office_calc_heading_line_links',
-        'office_calc_ai_proposals','office_calc_ai_proposal_events'];
+        'office_calc_ai_proposals','office_calc_ai_proposal_events','office_calc_line_commercial_overrides'];
 
     /** Reviewed bytes and existing registry IDs remain identical in both deployment environments. */
     public static function source(string $root, string $feature): array
@@ -86,6 +88,40 @@ final class OfficeCalcWorkbenchSchemaPlan
             $additive=['calculation_versions'=>array_keys($definitions['calculation_versions'])];
             $indexes=['office_calc_recipe_commercial_overrides.PRIMARY'=>['unique'=>true,'columns'=>['version_id','recipe_instance_id']]];
             $foreign=['office_calc_recipe_commercial_overrides.version_id'=>'calculation_versions.id','office_calc_recipe_commercial_overrides.updated_by'=>'office_operator_accounts.id'];
+        } elseif ($feature==='commercial_method') {
+            if (($schema['tables']['office_calc_recipe_commercial_overrides']??'')!=='InnoDB') {
+                $errors[]='COMMERCIAL_OVERRIDE_PREREQUISITE_MISSING';
+            }
+            $definitions=[
+                'calculation_versions'=>[
+                    'commercial_method'=>["enum('tail_costs','single_margin')",'NO'],
+                    'single_margin_pct'=>['decimal(10,4)','NO']],
+                'office_calc_recipe_commercial_overrides'=>['margin_pct'=>['decimal(5,2)','YES']],
+                'office_calc_line_commercial_overrides'=>[
+                    'version_id'=>['bigint unsigned','NO'],'calculation_line_id'=>['bigint unsigned','NO'],
+                    'ak_pct'=>['decimal(5,2)','YES'],'risk_pct'=>['decimal(5,2)','YES'],
+                    'profit_pct'=>['decimal(5,2)','YES'],'margin_pct'=>['decimal(5,2)','YES'],
+                    'updated_by'=>['bigint unsigned','NO'],'updated_at'=>['datetime','NO']],
+            ];
+            $additive=['calculation_versions'=>array_keys($definitions['calculation_versions']),
+                'office_calc_recipe_commercial_overrides'=>['margin_pct']];
+            $indexes=['office_calc_line_commercial_overrides.PRIMARY'=>
+                ['unique'=>true,'columns'=>['version_id','calculation_line_id']]];
+            $foreign=[
+                'office_calc_line_commercial_overrides.version_id'=>'calculation_versions.id',
+                'office_calc_line_commercial_overrides.calculation_line_id'=>'calculation_lines.id',
+                'office_calc_line_commercial_overrides.updated_by'=>'office_operator_accounts.id'];
+            if (isset($schema['columns']['calculation_versions']['commercial_method'])
+                && trim((string)($schema['defaults']['calculation_versions']['commercial_method']??''),"'")!=='tail_costs') {
+                $errors[]='COMMERCIAL_METHOD_DEFAULT_MUST_BE_TAIL';
+            }
+            if (isset($schema['tables']['office_calc_line_commercial_overrides'])) {
+                foreach (['version_id','calculation_line_id'] as $column) {
+                    if (($schema['delete_rules']['office_calc_line_commercial_overrides.'.$column]??null)!=='CASCADE') {
+                        $errors[]='LINE_OVERRIDE_DELETE_RULE_'.$column;
+                    }
+                }
+            }
         } elseif ($feature==='structure') {
             $definitions=[
                 'office_calc_version_headings'=>['id'=>['bigint unsigned','NO'],'version_id'=>['bigint unsigned','NO'],
