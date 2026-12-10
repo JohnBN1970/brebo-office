@@ -701,7 +701,38 @@ $displayQuantity=static function($value):string {
     if(preg_match('/^[0-9]+\\.[0-9]+$/D',$raw))$raw=rtrim(rtrim($raw,'0'),'.');
     return rtrim(rtrim(number_format((float)$raw,4,',','.'),'0'),',');
 };
-foreach($lines as $line) {
+// Present the canonical heading tree without changing the saved block order or financial data.
+$gridEntries=[];
+$gridStructured=getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'
+    && getenv('OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED')==='enabled' && $calcHeadingWarning==='' && $calcHeadings!==[];
+if($gridStructured){
+    $byHeading=[];$knownHeadings=array_column($calcHeadings,null,'id');
+    foreach($lines as $gridLine){
+        $key=(int)($gridLine['heading_id']??0);
+        $byHeading[isset($knownHeadings[$key])?$key:0][]=$gridLine;
+    }
+    foreach($calcHeadings as $gridHeading){
+        $key=(int)$gridHeading['id'];
+        $gridEntries[]=['heading'=>$gridHeading];
+        $path=array_merge($gridHeading['ancestor_ids']??[],[$key]);
+        foreach($byHeading[$key]??[] as $gridLine)$gridEntries[]=['line'=>$gridLine,'path'=>$path];
+    }
+    if(!empty($byHeading[0])){
+        $gridEntries[]=['heading'=>['id'=>0,'title'=>'Nog niet ingedeeld','heading_code'=>'','depth'=>0]];
+        foreach($byHeading[0] as $gridLine)$gridEntries[]=['line'=>$gridLine,'path'=>[0]];
+    }
+}else foreach($lines as $gridLine)$gridEntries[]=['line'=>$gridLine,'path'=>[]];
+foreach($gridEntries as $gridEntry) {
+    if(isset($gridEntry['heading'])){
+        $node=$gridEntry['heading'];$key=(int)$node['id'];$depth=(int)($node['depth']??0);
+        $path=implode(' ',array_map('intval',$node['ancestor_ids']??[]));
+        echo '<tr class="calc-heading-row calc-heading-depth-'.$depth.'" data-calc-heading-path="'.$h($path).'"><th colspan="16" scope="row"><button type="button" class="calc-heading-toggle" data-calc-heading-toggle="'.$key.'" aria-expanded="true" aria-label="Paragraaf in- of uitklappen">▾</button> <strong>'.$h(str_repeat('› ', $depth).trim($node['heading_code'].' '.$node['title'])).'</strong>';
+        if($collaborationEnabled&&$key>0&&$depth<3)echo ' <button type="button" class="calc-grid-action" data-calc-add-paragraph="'.$key.'">+ Paragraaf</button>';
+        echo '</th><td colspan="5" class="numeric">'.($key===0?'':('€ '.number_format((float)($headingTotals[$key]??'0'),2,',','.'))).'</td></tr>';
+        continue;
+    }
+    $line=$gridEntry['line'];
+    $gridPath=$gridStructured?' data-calc-heading-path="'.$h(implode(' ',array_map('intval',$gridEntry['path']))).'"':'';
     ++$rowNumber;
     $unitSum='0.0000';
     foreach(['labor','material','equipment','subcontract','other'] as $componentKind){
@@ -719,7 +750,7 @@ foreach($lines as $line) {
         $net=(string)($line['net_quantity_decimal']??$line['quantity_decimal']??$line['quantity']);
         $lossValue=(string)($line['material_loss_percent']??'');
         $extraValue=(string)($line['extra_labor_hours']??'');
-        echo '<tr class="calc-inline-row"><td>'.$rowNumber.'</td>';
+        echo '<tr class="calc-inline-row"'.$gridPath.'><td>'.$rowNumber.'</td>';
         echo '<td><input form="'.$formId.'" class="calc-inline-input calc-inline-description" name="description" maxlength="500" value="'.$h((string)$line['description']).'" required>';
         if($materialSource!==null&&(string)$line['cost_type']==='material'){
             $materialLineId=(string)$line['line_id'];
@@ -748,7 +779,7 @@ foreach($lines as $line) {
         echo '<td class="numeric">€ '.$rowTotal.'</td><td>'.$h($sourceLabel).'</td><td>'.$h((string)($line['vat_percent']??'21')).'%</td><td>'.(!empty($line['reviewed'])?'OK':'Open').'</td>';
         echo '<td><button form="'.$formId.'" type="submit">Opslaan</button> <a href="'.$workbenchUrl.'?draft_id='.$draft.'">Annuleren</a></td></tr>';
     }else{
-        echo '<tr class="calc-collapsible-line'.(!empty($line['reviewed'])?' calc-line-reviewed':'').(in_array($line['rule_type']??'normal',['option','note'],true)?' calc-line-excluded':'').'" tabindex="0" data-calc-row="'.$rowNumber.'"><td><button type="button" class="calc-line-toggle" aria-expanded="false" aria-controls="calc-line-detail-'.$rowNumber.'" aria-label="Kostenopbouw regel '.$rowNumber.' tonen">▸</button> '.$rowNumber.'</td><td>'.$h((string)$line['description']).(($line['rule_type']??'normal')!=='normal'?'<small class="calc-rule-label">'.$h((string)($line['rule_label']??'')).'</small>':'').'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h($displayQuantity($line['effective_quantity']??$line['quantity_decimal']??$line['quantity'])).(($line['actual_quantity']??null)!==null?'<small class="calc-rule-label">Contract: '.$h($displayQuantity($line['quantity_decimal'])).'</small>':'').'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['material_loss_percent']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)(array_key_exists('effective_labor_hours',$line)?($line['effective_labor_hours']??'—'):($line['labor_hours']??'—'))).'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
+        echo '<tr class="calc-collapsible-line'.(!empty($line['reviewed'])?' calc-line-reviewed':'').(in_array($line['rule_type']??'normal',['option','note'],true)?' calc-line-excluded':'').'"'.$gridPath.' tabindex="0" data-calc-row="'.$rowNumber.'"><td><button type="button" class="calc-line-toggle" aria-expanded="false" aria-controls="calc-line-detail-'.$rowNumber.'" aria-label="Kostenopbouw regel '.$rowNumber.' tonen">▸</button> '.$rowNumber.'</td><td>'.$h((string)$line['description']).(($line['rule_type']??'normal')!=='normal'?'<small class="calc-rule-label">'.$h((string)($line['rule_label']??'')).'</small>':'').'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h($displayQuantity($line['effective_quantity']??$line['quantity_decimal']??$line['quantity'])).(($line['actual_quantity']??null)!==null?'<small class="calc-rule-label">Contract: '.$h($displayQuantity($line['quantity_decimal'])).'</small>':'').'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['material_loss_percent']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)(array_key_exists('effective_labor_hours',$line)?($line['effective_labor_hours']??'—'):($line['labor_hours']??'—'))).'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
         foreach($costCells as $kind){
             $component=(string)($line['cost_components'][$kind]??'0');
             echo '<td class="numeric">€ '.number_format((float)$component,2,',','.').'</td>';
@@ -757,7 +788,7 @@ foreach($lines as $line) {
         if($repo::linePropertiesAvailable())echo '<input form="calc-properties-'.$rowNumber.'" type="hidden" name="reviewed" value="0"><label><input form="calc-properties-'.$rowNumber.'" class="calc-review-toggle" type="checkbox" name="reviewed" value="1"'.(!empty($line['reviewed'])?' checked':'').' aria-label="Regel '.$rowNumber.' gecontroleerd"> OK</label>';
         else echo '—';
         echo '</td><td><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;edit_line_id='.rawurlencode((string)$line['line_id']).'">Wijzigen</a> '.($collaborationEnabled?'<button type="button" class="calc-delete">Verwijderen</button>':'').'</td></tr>';
-        echo '<tr id="calc-line-detail-'.$rowNumber.'" class="calc-line-detail" hidden><td colspan="21"><div class="calc-line-costs" aria-label="Kostenopbouw regel '.$rowNumber.'">';
+        echo '<tr id="calc-line-detail-'.$rowNumber.'" class="calc-line-detail"'.$gridPath.' hidden><td colspan="21"><div class="calc-line-costs" aria-label="Kostenopbouw regel '.$rowNumber.'">';
         foreach($costCells as $kind){
             $component=(string)($line['cost_components'][$kind]??((string)$line['cost_type']===$kind?(string)$line['unit_cost_decimal']:'0'));
             $componentDisplay=number_format((float)$component,2,',','.');
@@ -765,7 +796,7 @@ foreach($lines as $line) {
         }
         echo '<div class="calc-line-cost"><span>Regeltotaal</span><strong>€ '.$rowTotal.'</strong></div></div><p class="muted">Bedragen per eenheid. Het regeltotaal bevat alle kostencomponenten.</p>';
         if($collaborationEnabled&&getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'&&$calcHeadingWarning===''){
-            echo '<form method="post" action="'.$workbenchUrl.'" class="calc-heading-assignment"><input type="hidden" name="action" value="assign_heading"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="line_id" value="'.$h((string)$line['line_id']).'"><label>Hoofdgroep <select name="heading_id"><option value="">Nog niet ingedeeld</option>';
+            echo '<form method="post" action="'.$workbenchUrl.'" class="calc-heading-assignment"><input type="hidden" name="action" value="assign_heading"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="line_id" value="'.$h((string)$line['line_id']).'"><label>Paragraaf <select name="heading_id"><option value="">Nog niet ingedeeld</option>';
             foreach($calcHeadings as $heading){
                 if(getenv('OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED')==='enabled'&&(($heading['depth']??0)===0||!($heading['is_leaf']??false)))continue;
                 echo '<option value="'.(int)$heading['id'].'"'.((int)($line['heading_id']??0)===(int)$heading['id']?' selected':'').'>'.$h(str_repeat('› ',(int)($heading['depth']??0)).$heading['heading_code'].' · '.$heading['title']).'</option>';
