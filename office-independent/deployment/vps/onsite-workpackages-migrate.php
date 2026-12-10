@@ -101,8 +101,8 @@ try {
             if (!is_string($tmpBackup)) throw new RuntimeException('BACKUP_TEMP_UNAVAILABLE');
             $esc = static fn(string $v): string=>'"'.str_replace(['\\','"',"\n","\r"],['\\\\','\\"','',''],$v).'"';
             try {
-                chmod($defaults, 0600);
-                file_put_contents($defaults, "[client]\nuser=".$esc($env['OFFICE_TEST_DB_USER'])."\npassword=".$esc($env['OFFICE_TEST_DB_PASSWORD'])."\nhost=".$esc($env['OFFICE_TEST_DB_HOST'])."\n", LOCK_EX);
+                if(!chmod($defaults,0600))throw new RuntimeException("BACKUP_DEFAULTS_PERMISSION_FAILED");
+                if(file_put_contents($defaults, "[client]\nuser=".$esc($env['OFFICE_TEST_DB_USER'])."\npassword=".$esc($env['OFFICE_TEST_DB_PASSWORD'])."\nhost=".$esc($env['OFFICE_TEST_DB_HOST'])."\n", LOCK_EX)===false)throw new RuntimeException("BACKUP_DEFAULTS_WRITE_FAILED");
                 $command = [$dump, '--defaults-extra-file='.$defaults,
                     '--single-transaction','--quick','--skip-lock-tables','--no-tablespaces',
                     'brebo_office_test'];
@@ -134,6 +134,9 @@ try {
                 if ($check===false) throw new RuntimeException('BACKUP_GZIP_UNREADABLE');
                 while (!gzeof($check)) { if (gzread($check,65536)===false) throw new RuntimeException('BACKUP_GZIP_FAILED'); }
                 gzclose($check);
+                if(!is_executable("/usr/bin/gzip"))throw new RuntimeException("BACKUP_GZIP_TOOL_REQUIRED");
+                exec("/usr/bin/gzip -t -- ".escapeshellarg($backup)." 2>/dev/null",$ignored,$gzipStatus);
+                if($gzipStatus!==0)throw new RuntimeException("BACKUP_GZIP_INTEGRITY_FAILED");
                 echo 'PRE_MIGRATION_BACKUP=CREATED_VERIFIED_PRIVATE SHA256='.hash_file('sha256',$backup).PHP_EOL;
             } finally {
                 @unlink($defaults);
@@ -149,5 +152,6 @@ try {
     } finally {flock($lock,LOCK_UN);fclose($lock);}
 } catch(Throwable $e) {
     // No DB credentials or raw SQL exception detail in command output.
-    fwrite(STDERR,'ONSITE_WORKPACKAGES_VPS=BLOCKED '.get_class($e).PHP_EOL);exit(1);
+    $code=$e instanceof RuntimeException && preg_match('/^[A-Z][A-Z0-9_]+$/D',$e->getMessage()) ? $e->getMessage() : get_class($e);
+    fwrite(STDERR,'ONSITE_WORKPACKAGES_VPS=BLOCKED '.$code.PHP_EOL);exit(1);
 }
