@@ -42,7 +42,7 @@ final class OfficeNavigation {
       if(!self::routeAvailable('/office-test'.$path))continue;
       $html.='<a'.($key===$current?' aria-current="page"':'').' href="'.self::h('/office-test'.$path).'">'.self::h($label).'</a>';
     }
-    return $html.'</nav></details>';
+    return $html.'</nav>';
   }
   /** Office 2.0 presentation only; routes and ACL remain server-owned. */
   public static function financeVisible():bool {
@@ -190,7 +190,7 @@ final class OfficeNavigation {
       }
       $html.='</div></details>';
     }
-    return $html.'</nav>';
+    return $html.'</nav></details>';
   }
   /**
    * Endpoint availability only: the existing module still checks flags, scope and ACL.
