@@ -31,7 +31,7 @@ final class OfficeCrmDealIntake
     {
         if ($dealId<1 || $actor<1 || $revision<0 || trim($reason)==='' || mb_strlen($reason)>500) throw new DomainException('Ongeldige wijziging');
         foreach ($values as $key=>$value) {
-            if (!isset(self::FIELDS[$key]) || !is_string($value) || mb_strlen($value)>10000) throw new DomainException('Ongeldig veld');
+            if (!array_key_exists($key,self::FIELDS) || !is_string($value) || mb_strlen($value)>10000) throw new DomainException('Ongeldig veld');
             $values[$key]=trim($value);
         }
         $this->db->beginTransaction();
