@@ -279,6 +279,14 @@ jobs:
           php office-independent/tests/OfficeCalcDraftCollaborationTest.php
           php -l office-independent/src/Calculation/OfficeCalcDraftPriceSourceSchema.php
           php office-independent/tests/OfficeCalcDraftMaterialSourceTest.php
+      - name: Verify BAG dwelling persistence and group classification
+        env:
+          OFFICE_BAG_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=bag_dwellings_ci;charset=utf8mb4
+          OFFICE_BAG_CI_USER: root
+          OFFICE_BAG_CI_PASSWORD: report_ci_root
+        run: |
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_BAG_CI_USER"), getenv("OFFICE_BAG_CI_PASSWORD")); $db->exec("CREATE DATABASE bag_dwellings_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeBagDwellingMariaDbTest.php
       - name: Validate native project portfolio and Gantt rendering
         run: |
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeProjectPagesV3Test.php

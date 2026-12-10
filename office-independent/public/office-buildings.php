@@ -617,7 +617,7 @@ if ($detail) {
         $q->execute([$buildingId]);
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $t) $editOptions.='<option value="'.(int)$t['id'].'"'.((int)$d['housing_type_id']===(int)$t['id']?' selected':'').'>'.$h($t['code'].' · '.$t['name']).'</option>';
         echo '<details><summary>Woning '.$h($d['dwelling_code']).' bewerken</summary><form method="post" action="/office-test/gebouwen?id='.(int)$buildingId.'"><input type="hidden" name="building_action" value="update_dwelling"><input type="hidden" name="csrf_token" value="'.$h($dwellingToken).'"><input type="hidden" name="dwelling_id" value="'.(int)$d['id'].'"><input type="hidden" name="revision" value="'.$h(\Brebo\Office\Buildings\OfficeBuildingDwellingRepository::revision($d)).'">';
-        foreach (['dwelling_code'=>'Woningcode','house_number'=>'Huisnummer','floor_label'=>'Verdieping'] as $key=>$label) echo '<p><label>'.$h($label).' <input name="'.$key.'" value="'.$h($d[$key]).'"></label></p>';
+        foreach (['dwelling_code'=>'Woningcode','house_number'=>'Huisnummer','floor_label'=>'Verdieping'] as $key=>$label) echo '<p><label>'.$h($label).' <input name="'.$key.'" value="'.$h($d[$key]).'"'.(($key!=='floor_label'&&(!empty($d['bag_vbo_id'])||preg_match('/^BAG-[0-9]{16}$/D',(string)$d['dwelling_code'])))?' readonly':'').'></label></p>';
         echo '<p><label>Woningtype <select name="housing_type_id">'.$editOptions.'</select></label></p><button>Wijzigingen opslaan</button></form></details>';
       }
       if ($roomEnabled) {

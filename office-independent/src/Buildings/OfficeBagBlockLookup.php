@@ -68,7 +68,9 @@ final class OfficeBagBlockLookup
         return $bbox;
     }
     public function dwellings(float $lat,float $lon,array $selected,array $buildings): array {
-        if (!$selected||count($selected)>30||count(array_unique($selected,SORT_STRING))!==count($selected)) throw new DomainException('Selecteer 1 tot 30 verschillende panden.');
+        if (!$selected||count($selected)>30) throw new DomainException('Selecteer 1 tot 30 verschillende panden.');
+        foreach ($selected as $id) if (!self::identity($id)) throw new DomainException('Ongeldige pandidentiteit.');
+        if (count(array_unique($selected,SORT_STRING))!==count($selected)) throw new DomainException('Selecteer verschillende panden.');
         $lookup=[];$counts=[];$bbox=self::bounds($lat,$lon);
         foreach ($selected as $id) {
             if (!self::identity($id)||!isset($buildings[$id])) throw new DomainException('Pand valt buiten de actuele kaartselectie.');

@@ -32,7 +32,12 @@ final class OfficeBuildingDwellingRepository
 
     public function bagReady(): bool {
         if (getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_BUILDING_DWELLING_BAG_SCHEMA_VERIFIED')!=='enabled') return false;
-        try {$this->db->query('SELECT bag_vbo_id,bag_address_id,bag_street,bag_postal_code,bag_city,bag_area_m2,bag_use,bag_pand_ids,bag_verified_at,entrance_label FROM office_building_dwellings LIMIT 0');return true;}
+        try {
+            $this->db->query('SELECT bag_vbo_id,bag_address_id,bag_street,bag_postal_code,bag_city,bag_area_m2,bag_use,bag_pand_ids,bag_verified_at,entrance_label FROM office_building_dwellings LIMIT 0');
+            $q=$this->db->query("SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_building_dwellings' AND NON_UNIQUE=0 GROUP BY INDEX_NAME HAVING COUNT(*)=1 AND SUM(COLUMN_NAME IN ('bag_vbo_id','bag_address_id') AND SUB_PART IS NULL)=1");
+            $unique=$q->fetchAll(PDO::FETCH_COLUMN);
+            return in_array('uq_dwelling_bag_vbo',$unique,true)&&in_array('uq_dwelling_bag_address',$unique,true);
+        }
         catch (\Throwable) {return false;}
     }
 
@@ -189,10 +194,11 @@ final class OfficeBuildingDwellingRepository
             $q=$this->db->prepare('SELECT b.id FROM office_buildings b JOIN office_building_register_grants g ON g.building_id=b.id WHERE b.id=? AND b.active=1 AND g.operator_id=? FOR UPDATE');
             $q->execute([$buildingId,$operatorId]);
             if (!$q->fetchColumn()) throw new DomainException('Geen gebouwtoegang.');
-            $q=$this->db->prepare('SELECT id,dwelling_code,house_number,floor_label,housing_type_id,active FROM office_building_dwellings WHERE id=? AND building_id=? FOR UPDATE');
+            $q=$this->db->prepare('SELECT id,dwelling_code,house_number,floor_label,housing_type_id,active'.($this->bagReady()?',bag_vbo_id':'').' FROM office_building_dwellings WHERE id=? AND building_id=? FOR UPDATE');
             $q->execute([$dwellingId,$buildingId]);
             $old=$q->fetch(PDO::FETCH_ASSOC);
             if (!$old || !hash_equals(self::revision($old),$revision)) throw new DomainException('Woning gewijzigd of niet toegankelijk.');
+            if ((!empty($old['bag_vbo_id'])||preg_match('/^BAG-[0-9]{16}$/D',(string)$old['dwelling_code'])) && ($code!==(string)$old['dwelling_code']||$number!==(string)$old['house_number'])) throw new DomainException('Officiele BAG-identiteit en huisnummer mogen niet handmatig worden gewijzigd.');
             if ($type!==null) {
                 $q=$this->db->prepare('SELECT id FROM office_housing_types WHERE id=? AND building_id=? FOR UPDATE');
                 $q->execute([$type,$buildingId]);

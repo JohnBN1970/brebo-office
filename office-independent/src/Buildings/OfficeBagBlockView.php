@@ -9,9 +9,9 @@ final class OfficeBagBlockView {
         $html.='<form method="get" action="'.$url.'" data-bag-pand-form><input type="hidden" name="id" value="'.$buildingId.'"><input type="hidden" name="tab" value="woningen"><input type="hidden" name="bag_search" value="1">';
         $html.='<div class="office-building-map-layout"><div class="office-building-map-stage"><img src="'.$h(OfficeBuildingHeaderMap::mapUrl($location)).'" alt="PDOK-luchtfoto van het selectiegebied" width="800" height="500" referrerpolicy="no-referrer"><svg viewBox="0 0 800 500" data-bag-map aria-hidden="true">';
         $bounds=OfficeBagBlockLookup::bounds($location['lat'],$location['lon']);
-        foreach ($pands as $id=>$pand) foreach (OfficeBagBlockLookup::paths($pand,$bounds) as $path) $html.='<path class="office-bag-pand'.(in_array($id,$selected,true)?' is-selected':'').'" data-bag-pand="'.$h($id).'" d="'.$h($path).'"><title>Pand '.$h($id).'</title></path>';
+        foreach ($pands as $id=>$pand) foreach (OfficeBagBlockLookup::paths($pand,$bounds) as $path) $html.='<path class="office-bag-pand'.(in_array((string)$id,$selected,true)?' is-selected':'').'" data-bag-pand="'.$h($id).'" d="'.$h($path).'"><title>Pand '.$h($id).'</title></path>';
         $html.='</svg></div><div class="office-bag-pand-list">';
-        foreach ($pands as $id=>$pand) $html.='<label><input type="checkbox" name="bag_pand[]" value="'.$h($id).'"'.(in_array($id,$selected,true)?' checked':'').'> Pand '.$h($id).' · '.$h($pand['year']?:'onbekend').' · '.$h($pand['count']).' verblijfsobjecten</label>';
+        foreach ($pands as $id=>$pand) $html.='<label><input type="checkbox" name="bag_pand[]" value="'.$h($id).'"'.(in_array((string)$id,$selected,true)?' checked':'').'> Pand '.$h($id).' · '.$h($pand['year']?:'onbekend').' · '.$h($pand['count']).' verblijfsobjecten</label>';
         if (!$pands) $html.='<p>Geen panden met verblijfsobjecten gevonden.</p>';
         $html.='</div></div><button>Woningen ophalen</button></form>';
         if ($rows!==null) {
