@@ -45,3 +45,28 @@ describe("signed existing agent endpoint", () => {
     expect((await worker.fetch(await request(payload()), exhausted)).status).toBe(429);
   });
 });
+
+describe("signed maintenance photo proposals", () => {
+  const vision = { ...enabled, OFFICE_AGENT_MAINTENANCE_PHOTO_ENABLED: "enabled" };
+  const photo = () => ({kind:"maintenance_photo",actorId:"7",buildingId:"31",photoId:"99",revision:2,originalSha256:"a".repeat(64),imageBase64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwAooor0jxD/2Q==",task:"Fictieve foto-observatie"});
+  it("uses explicit opt-in, signed source, and human review without executing tools", async () => {
+    expect((await worker.fetch(await request(photo()), enabled)).status).toBe(404);
+    expect((await worker.fetch(new Request("https://example.test" + path, { method:"POST",body:JSON.stringify(photo()),headers:{"Content-Type":"application/json"}}),vision)).status).toBe(401);
+    const id = crypto.randomUUID();
+    const response = await worker.fetch(await request(photo(),id),vision);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({status:"ok",request_id:id,proposal:{humanReviewRequired:true,suggestedTools:[],source:{buildingId:"31",photoId:"99",revision:2,originalSha256:"a".repeat(64)},maintenanceObservation:{human_review_required:true,observations:[{building_part:"Kozijn"}]}}});
+    expect((await worker.fetch(await request(photo(),id),vision)).status).toBe(409);
+  });
+  it("rejects foreign URL inputs, invalid identity and malformed proposals", async () => {
+    for (const invalid of [{...photo(),imageBase64:"https://example.test/photo.jpg"},{...photo(),buildingId:"0"},{...photo(),revision:-1},{...photo(),imageBase64:"a".repeat(24004)},{...photo(),projectId:"31"},{...photo(),originalSha256:"invalid"}]) {
+      expect((await worker.fetch(await request(invalid),vision)).status).toBe(400);
+    }
+    expect((await worker.fetch(await request({...photo(),task:"Providerfout fictief"}),vision)).status).toBe(502);
+  });
+  it("preserves the shared budget guard", async () => {
+    const guard = env.USAGE_GUARD.getByName("maintenance-budget-" + crypto.randomUUID());
+    const exhausted = {...vision,MONTHLY_TOKEN_BUDGET:"1",USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    expect((await worker.fetch(await request(photo()),exhausted)).status).toBe(429);
+  });
+});

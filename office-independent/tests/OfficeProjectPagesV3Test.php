@@ -95,3 +95,14 @@ assert(str_contains($controller,'if ($reportListReady &&'));
 assert(str_contains($controller,'if ($rows===\'\') $handoverHtml.'));
 assert(str_contains($controller,'OfficeProjectWorkspace::handoverSummary'));
 echo "PROJECT_WORKSPACE_CARD_LAYOUT_OK\n";
+
+assert(str_contains($packages,'class="project-package-card"')&&!str_contains($packages,'<table'));
+assert(!str_contains($workspace::packages([],$base,'csrf',false,false),'+ Werkpakket aanmaken'));
+assert(str_contains($register,'class="project-dossier-entry"')&&!str_contains($register,'<table'));
+$categories=$dossierClass::categoryNavigation(42,'dossier','email','a&b');
+assert(substr_count($categories,'class="project-category-card"')===10);
+assert(str_contains($categories,'category=email&amp;q=a%26b'));
+assert(substr_count($categories,'aria-current="page"')===1);
+assert(substr_count($dossierClass::categoryNavigation(42,'vgm','toolbox'),'class="project-category-card"')===5);
+assert($dossierClass::categoryNavigation(42,'extra-werk')==='');
+echo "PROJECT_WORKSPACE_CONTENT_CARDS_OK\n";

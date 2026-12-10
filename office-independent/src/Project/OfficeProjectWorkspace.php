@@ -116,20 +116,25 @@ final class OfficeProjectWorkspace
     public static function packages(array $nodes,string $base,string $csrf,bool $write,bool $release): string
     {
         $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-        $html='<div class="project-table-scroll"><table><thead><tr><th>Werkpakket</th><th>Toelichting</th><th>Actie</th></tr></thead><tbody>';
+        $html='';
+        $cards='';
         $options='<option value="">Zelfstandig werkpakket</option>';
         foreach(array_slice($nodes,0,200) as $node) {
             $id=(int)$node['id'];
             $label=$node['code'].' — '.$node['title'];
             $options.='<option value="'.$id.'">'.$e($label).'</option>';
-            $html.='<tr><td>'.$e($label).'</td><td>'.$e($node['description']??'').'</td><td>'
-              .($release?'<a href="'.$e('/office-test/projecten/werkpakketten?id='.(int)$node['project_id'].'&node='.$id).'">Instructies en OnSite-vrijgave</a>':'—').'</td></tr>';
+            $description=trim((string)($node['description']??''));
+            $cards.='<article class="project-package-card"><div class="project-package-card-head">'.self::icon('wbs-rbs')
+              .'<div><small>'.$e($node['code']).'</small><h3>'.$e($node['title']).'</h3></div></div>'
+              .'<p class="project-package-description">'.($description!==''?nl2br($e($description),false):'Nog geen werkomschrijving.').'</p>';
+            if ($release) $cards.='<a class="project-workspace-action" href="'.$e('/office-test/projecten/werkpakketten?id='.(int)$node['project_id'].'&node='.$id).'">Instructies en OnSite-vrijgave</a>';
+            $cards.='</article>';
         }
-        $html.='</tbody></table></div>';
-        if($nodes===[]) $html.='<p>Nog geen werkpakketten. Maak het eerste pakket aan.</p>';
+        if($nodes===[]) $html.='<p class="project-workspace-empty">Nog geen werkpakketten.'.($write?' Maak het eerste pakket aan.':'').'</p>';
+        else $html.='<div class="project-package-grid">'.$cards.'</div>';
         if(count($nodes)>200) $html.='<p>De eerste 200 werkpakketten worden getoond. Gebruik de geavanceerde werkstructuur voor overige pakketten.</p>';
         if($write) {
-            $html.='<details class="project-dossier-tools"'.($nodes===[]?' open':'').'><summary>+ Werkpakket aanmaken</summary>'
+            $html.='<details class="project-dossier-tools project-package-create"'.($nodes===[]?' open':'').'><summary>+ Werkpakket aanmaken</summary>'
               .'<form class="office-dossier-form" method="post" action="'.$e($base.'&tab=wbs-rbs').'">'
               .'<input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="breakdown_action" value="create_wbs">'
               .'<label>Naam werkzaamheden<input name="title" maxlength="200" required></label>'

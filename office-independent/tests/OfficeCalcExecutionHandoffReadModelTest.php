@@ -86,6 +86,21 @@ if($fixtureDirectory!==null){
         .'<section class="project-panel project-handover-panel"><h2>Oplevering</h2>'.$workspace::handoverSummary(0,0,0,0,0).'</section>');
     $handover=\Brebo\Office\Intake\OfficeNavigation::decorate($handover,'/office-test/projecten',['tab'=>'oplevering'],200,'text/html');
     if(file_put_contents($fixtureDirectory.'/project-handover.html',$annotation.$handover)===false)throw new RuntimeException('Cannot save handover layout fixture');
+    $packages=$workspace::packages([
+        ['id'=>11,'project_id'=>701,'code'=>'WP-001','title'=>'Kozijnen vervangen','description'=>'Demonteren en monteren in blok A.'],
+        ['id'=>12,'project_id'=>701,'code'=>'WP-002','title'=>'Afwerking','description'=>'Aansluitingen controleren.']
+    ],$base,'fixture-only',true,true);
+    $packagePage=$shell($heading.$workspace::navigation($base,'wbs-rbs',$available).'<section class="project-panel"><h2>Werkpakketten</h2>'.$packages.'</section>');
+    $packagePage=\Brebo\Office\Intake\OfficeNavigation::decorate($packagePage,'/office-test/projecten',['tab'=>'wbs-rbs'],200,'text/html');
+    if(file_put_contents($fixtureDirectory.'/project-packages.html',$annotation.$packagePage)===false)throw new RuntimeException('Cannot save package layout fixture');
+    require_once __DIR__.'/../src/Project/OfficeProjectDossier.php';
+    $dossier=\Brebo\Office\Project\OfficeProjectDossier::class;
+    $register=$dossier::categoryNavigation(701,'dossier','werkplan').$dossier::render(701,'dossier','fixture-only',true,[
+        ['id'=>31,'category'=>'werkplan','title'=>'Fictief werkplan','created_at'=>'2026-12-10 10:00:00','original_filename'=>'werkplan.txt','mime_type'=>'text/plain']
+    ],'werkplan');
+    $dossierPage=$shell($heading.$workspace::navigation($base,'dossier',$available).'<section class="project-panel"><h2>Dossier</h2>'.$register.'</section>');
+    $dossierPage=\Brebo\Office\Intake\OfficeNavigation::decorate($dossierPage,'/office-test/projecten',['tab'=>'dossier'],200,'text/html');
+    if(file_put_contents($fixtureDirectory.'/project-dossier.html',$annotation.$dossierPage)===false)throw new RuntimeException('Cannot save dossier layout fixture');
 }
 $db->exec("UPDATE office_quotations SET version=99,status='draft';DELETE FROM calculation_lines");
 $expect($reader->forProject(701)===$baseline,'Current quotation header or deleted current source rows do not replace history');

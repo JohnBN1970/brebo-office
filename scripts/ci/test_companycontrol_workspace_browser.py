@@ -33,7 +33,7 @@ FIXTURES = (
     "projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero",
     "marketing", "marketing-empty", "marketing-unavailable",
     "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
-    "project-execution", "project-handover", "calc-start",
+    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
@@ -138,7 +138,7 @@ window.addEventListener('load', () => setTimeout(() => {
   const name = node => node.id || node.getAttribute('name') || node.className || node.tagName;
   const isMarketing = config.fixture.startsWith('marketing');
   const isExecution = config.fixture === 'project-execution';
-  const isProjectWorkspace = isExecution || config.fixture === 'project-handover';
+  const isProjectWorkspace = config.fixture.startsWith('project-');
   const isCalcStart = config.fixture === 'calc-start';
   const isMarketingResults = ['marketing','marketing-empty','marketing-unavailable'].includes(config.fixture);
   const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : (isCalcStart ? '.office-shell > main' : 'main.office-dashboard-page')));
@@ -207,13 +207,26 @@ window.addEventListener('load', () => setTimeout(() => {
     check(tiles.every(tile => visible(tile.querySelector('svg')) && visible(tile.querySelector('small')) && tile.getBoundingClientRect().height >= 85),'Project card icon, description or card height missing');
     check(primary?.querySelectorAll('[aria-current=page]').length === 1,'Project card selection ambiguous');
     check(!!document.querySelector('.project-workspace-heading .project-workspace-status'),'Compact project status header missing');
-    if (!isExecution) {
+    if (['project-handover','project-packages'].includes(config.fixture)) {
       check(work?.querySelectorAll('a.project-workspace-tile').length === 6,'Six work cards missing');
       check(work && getComputedStyle(work).display === 'grid' && getComputedStyle(work).gridTemplateColumns.split(' ').length === (config.width > 1050 ? 3 : 2),'Work cards are not the agreed three/two column grid');
-      check(work?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent === 'Oplevering','Handover card not selected');
-      check(document.querySelectorAll('.project-handover-metric').length === 5,'Five handover counters missing');
+      const selected=config.fixture==='project-handover'?'Oplevering':'Werkpakketten';
+      check(work?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent === selected,'Work card selection incorrect');
+      if(config.fixture==='project-handover') check(document.querySelectorAll('.project-handover-metric').length===5,'Five handover counters missing');
+      else {
+        const packages=[...document.querySelectorAll('.project-package-card')];
+        check(packages.length===2 && packages.every(card=>visible(card.querySelector('a[href*="&node="]'))),'Package cards or OnSite actions missing');
+        check(getComputedStyle(document.querySelector('.project-package-grid')).display==='grid','Package grid CSS missing');
+      }
     } else {
-      check(!work && primary?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent === 'Werkbegroting','Budget card context incorrect');
+      const selected=isExecution?'Werkbegroting':'Dossier';
+      check(!work && primary?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent===selected,'Project card context incorrect');
+      if(!isExecution) {
+        const categories=document.querySelector('.project-category-grid');
+        check(categories?.querySelectorAll('a.project-category-card').length===10 && getComputedStyle(categories).display==='grid','Dossier category card grid missing');
+        check(categories?.querySelector('[aria-current=page]')?.textContent==='Werkplannen','Dossier category selection lost');
+        check(document.querySelectorAll('.project-dossier-entry').length===1 && visible(document.querySelector('.project-dossier-entry a[href*="dossier_document=31"]')),'Dossier timeline or protected document action missing');
+      }
     }
   }
   if (isCalcStart) {
@@ -363,7 +376,7 @@ window.addEventListener('load', () => setTimeout(() => {
     }
     return 'rgb(255,255,255)';
   };
-  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong')].filter(visible);
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small')].filter(visible);
   for (const target of contrastTargets) {
     const style = getComputedStyle(target);
     const a = luminance(style.color), b = luminance(background(target));
