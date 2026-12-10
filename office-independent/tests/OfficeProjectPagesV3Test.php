@@ -56,3 +56,28 @@ assert(str_contains($controller,'Vrijgeven aan OnSite'));
 assert(str_contains($controller,'$activeTab === \'wbs-rbs\''));
 assert(str_contains($controller,'OfficeProjectKickstartFormView::render'));
 echo "PROJECT_WORKSPACE_NAVIGATION_OK\n";
+
+require_once __DIR__.'/../src/Project/OfficeProjectDossier.php';
+$dossierClass=\Brebo\Office\Project\OfficeProjectDossier::class;
+assert(count($dossierClass::forTab('vgm'))===4);
+assert($dossierClass::forTab('extra-werk')===['extra-werk'=>'Extra werk (signalering)']);
+assert($dossierClass::accepts('spraak','audio/mp4'));
+assert(!$dossierClass::accepts('spraak','text/plain'));
+assert(!$dossierClass::accepts('foto','image/svg+xml'));
+assert(!$dossierClass::accepts('document','text/html'));
+$register=$dossierClass::render(42,'vgm','<csrf>',true,[
+ ['id'=>8,'category'=>'toolbox','title'=>'<script>','created_at'=>'2026-12-10','original_filename'=>'a.txt','mime_type'=>'text/plain'],
+ ['id'=>9,'category'=>'vergadering','title'=>'not-vgm','created_at'=>'2026-12-10','original_filename'=>'b.txt','mime_type'=>'text/plain'],
+]);
+assert(str_contains($register,'dossier_action'));
+assert(str_contains($register,'value="&lt;csrf&gt;"'));
+assert(str_contains($register,'&lt;script&gt;'));
+assert(!str_contains($register,'not-vgm'));
+assert(str_contains($register,'dossier_document=8'));
+assert(!str_contains($dossierClass::render(42,'dossier','csrf',false,[]),'dossier_action'));
+$packages=$workspace::packages([['id'=>5,'project_id'=>42,'code'=>'WP-1','title'=>'<script>','description'=>'werk']],$base,'csrf',true,true);
+assert(str_contains($packages,'id=42&amp;node=5'));
+assert(str_contains($packages,'name="breakdown_action" value="create_wbs"'));
+assert(str_contains($packages,'&lt;script&gt;'));
+assert(!str_contains($workspace::packages([],$base,'csrf',false,false),'create_wbs'));
+echo "PROJECT_WORKSPACE_DOSSIER_VIEW_OK\n";

@@ -81,10 +81,10 @@ try {
         exit;
     }
     $url='/office-test/projecten/werkpakketten?id='.$projectId;
-    echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OnSite werkpakketten</title></head><body><main>';
+    echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OnSite werkpakketten</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page"><main>';
     echo '<p><a href="/office-test/projecten/detail?id='.$projectId.'&amp;tab=wbs-rbs">Terug naar Werkpakketten</a></p><h1>OnSite werkpakketten</h1><p>Geef een werkpakket gericht vrij. Alleen geselecteerde actieve projectmedewerkers ontvangen de actuele instructie en documenten.</p>';
     if (($_GET['saved']??'')==='1') echo '<p role="status">Nieuwe revisie vrijgegeven.</p>';
-    echo '<section><h2>Werkpakket kiezen</h2><form method="get" action="/office-test/projecten/werkpakketten"><input type="hidden" name="id" value="'.$projectId.'"><label>WBS-onderdeel <select name="node" required><option value="">Selecteer</option>';
+    echo '<section><h2>Werkpakket kiezen</h2><form method="get" action="/office-test/projecten/werkpakketten"><input type="hidden" name="id" value="'.$projectId.'"><label>Werkpakket <select name="node" required><option value="">Selecteer</option>';
     foreach ($view['nodes'] as $item) echo '<option value="'.$h($item['id']).'"'.((int)$item['id']===$nodeId?' selected':'').'>'.$h($item['code'].' — '.$item['title']).'</option>';
     echo '</select></label><button type="submit">Openen</button></form></section>';
     if ($node!==null) {
@@ -92,8 +92,8 @@ try {
         $selected=array_map(static fn($p)=>(int)$p['person_id'],$node['recipients']);
         $selectedDocs=[];
         foreach ($node['documents'] as $doc) $selectedDocs[(int)$doc['document_id']]=$doc['category'];
-        echo '<section><h2>'.$h($node['code'].' — '.$node['title']).'</h2><p>WBS-revisie '.$h($node['revision']).' · Vrijgaverevisie '.$current.'</p>';
-        if ($current>0 && (int)$node['wbs_revision']!==(int)$node['revision']) echo '<p role="alert">De WBS is gewijzigd. De oude vrijgave is niet meer beschikbaar in OnSite.</p>';
+        echo '<section><h2>'.$h($node['code'].' — '.$node['title']).'</h2><p>Werkpakketrevisie '.$h($node['revision']).' · Vrijgaverevisie '.$current.'</p>';
+        if ($current>0 && (int)$node['wbs_revision']!==(int)$node['revision']) echo '<p role="alert">Het werkpakket is gewijzigd. De oude vrijgave is niet meer beschikbaar in OnSite.</p>';
         echo '<form method="post" action="'.$h($url.'&node='.$nodeId).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="release"><input type="hidden" name="wbs_revision" value="'.$h($node['revision']).'"><input type="hidden" name="release_revision" value="'.$current.'">';
         echo '<label>Werkinstructie <textarea name="instructions" rows="8" maxlength="16000">'.$h($node['instructions']??'').'</textarea></label>';
         echo '<fieldset><legend>Ontvangers</legend>';
