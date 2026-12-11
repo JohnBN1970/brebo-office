@@ -53,8 +53,8 @@ final class OfficeCalcPrintProfileRepository
     {
         if(!self::available())return [];
         $q=$this->db->query('SELECT p.* FROM office_calc_print_profile_revisions p
-            INNER JOIN (SELECT profile_key,MAX(revision) AS revision FROM office_calc_print_profile_revisions GROUP BY profile_key) last
-            ON last.profile_key=p.profile_key AND last.revision=p.revision ORDER BY p.label,p.profile_key');
+            INNER JOIN (SELECT profile_key,MAX(revision) AS revision FROM office_calc_print_profile_revisions GROUP BY profile_key) latest_revision
+            ON latest_revision.profile_key=p.profile_key AND latest_revision.revision=p.revision ORDER BY p.label,p.profile_key');
         $profiles=[];
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){$profile=self::decode($row);$profiles[$profile['id']]=$profile;}
         return $profiles;
