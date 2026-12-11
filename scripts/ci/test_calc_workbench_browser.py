@@ -53,6 +53,8 @@ fixture = """
 <table class="calc-document-review"><tbody><tr><td><input id="theme-document-input" value="16"></td></tr></tbody></table>
 <section class="calc-ai-panel"><label id="theme-ai-label">Beoordeling<textarea>Bron gecontroleerd</textarea></label></section>
 </section>
+<div id="print-fixture"><input type="checkbox" data-print-section-control="s1" checked><input type="checkbox" data-print-recipe-control="s1-r1" checked><input type="checkbox" data-print-line-control="l1" checked><input type="checkbox" data-print-column-control="labor" checked>
+<p id="print-fixed-total">190.22345678</p><table><tbody><tr id="print-recipe" data-print-section="s1"><td>Recept</td></tr><tr id="print-line" data-print-section="s1" data-print-recipe="s1-r1" data-print-line="l1"><td>Arbeid</td><td data-print-column="labor">120</td></tr><tr id="print-other" data-print-section="s1"><td>Losse regel</td></tr></tbody></table></div>
 <script>window.unapprovedScriptRan=true</script><output></output>
 """
 checks = """
@@ -70,6 +72,20 @@ find('[data-calc-rule-dialog]').click();
 const ruleDialogOpened = find('#detail').open;
 find('[data-calc-rule-close]').click();
 const ruleDialogClosed = !find('#detail').open;
+bindCalcPrintPreview();
+const setPrint=(selector,value)=>{const control=find(selector);control.checked=value;control.dispatchEvent(new Event('change'));};
+setPrint('[data-print-recipe-control]',false);
+const recipePrintHidden=find('#print-line').hidden&&!find('#print-recipe').hidden&&!find('#print-other').hidden;
+setPrint('[data-print-section-control]',false);
+const sectionPrintHidden=find('#print-recipe').hidden&&find('#print-other').hidden;
+setPrint('[data-print-section-control]',true);
+setPrint('[data-print-recipe-control]',true);
+setPrint('[data-print-line-control]',false);
+const linePrintHidden=find('#print-line').hidden&&!find('#print-other').hidden;
+setPrint('[data-print-line-control]',true);
+setPrint('[data-print-column-control]',false);
+const columnPrintHidden=find('[data-print-column="labor"]').hidden&&!find('#print-line').hidden;
+const printTotalUnchanged=find('#print-fixed-total').textContent==='190.22345678';
 find('[data-calc-recipe-toggle]').click();
 const recipeFolded = find('#recipe-child').classList.contains('calc-recipe-folded') && !find('#recipe-loose').classList.contains('calc-recipe-folded');
 find('[data-calc-heading-toggle]').click();
@@ -151,7 +167,7 @@ for (const theme of ['day','night']) {
 }
 const themeReadable=themeFailures.length===0;
 if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && inactiveDwellingsExcluded && dwellingZeroPreserved && staleGeometryCleared && sourceWarningVisible && changedDwellingSourceBlocked && normalSourceRestored && oversizedFormBlocked && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
-    && ruleDialogOpened && ruleDialogClosed && structureVisible && structureClosed && recipeFolded && parentFolded && childStillFolded && recipeRestored) {
+    && ruleDialogOpened && ruleDialogClosed && structureVisible && structureClosed && recipeFolded && parentFolded && childStillFolded && recipeRestored && recipePrintHidden && sectionPrintHidden && linePrintHidden && columnPrintHidden && printTotalUnchanged) {
     find('output').textContent = 'PASS';
 } else {
     find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,inactiveDwellingsExcluded,dwellingZeroPreserved,staleGeometryCleared,sourceWarningVisible,changedDwellingSourceBlocked,normalSourceRestored,oversizedFormBlocked,themeFailures});
