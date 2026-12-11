@@ -63,6 +63,7 @@ final class OfficeSalesService {
       $q=$this->db->prepare("SELECT 1 FROM office_finance_sales_audit WHERE invoice_id=? AND event='issued_pdf_archived'");$q->execute([$id]);
       if($q->fetchColumn()!==false)throw new \RuntimeException('Vastgezette uitgifte-PDF ontbreekt.');
     }
+    if($pdf===null)require_once __DIR__.'/OfficeSalesPdf.php';
     return ['bytes'=>$pdf??OfficeSalesPdf::render($row),'archived'=>$pdf!==null];
   }
   public function pdfMetadata(int $id): ?array {
