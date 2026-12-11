@@ -217,6 +217,8 @@ jobs:
           set -euo pipefail
           php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_AI_KNOWLEDGE_CI_USER"), getenv("OFFICE_AI_KNOWLEDGE_CI_PASSWORD")); $db->exec("CREATE DATABASE calc_ai_knowledge_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
           php office-independent/tests/OfficeCalcAiKnowledgeConcurrencyMariaDbTest.php
+          php office-independent/tests/OfficeAiKnowledgeReviewMariaDbTest.php
+          php office-independent/tests/OfficeAiKnowledgeReviewHttpTest.php
       - name: Exercise Calc login, exact costs, collaboration and locked revisions over HTTP
         env:
           OFFICE_CALC_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=calc_workbench_ci;charset=utf8mb4

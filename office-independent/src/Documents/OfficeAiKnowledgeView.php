@@ -19,13 +19,13 @@ final class OfficeAiKnowledgeView
         return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
-    public static function render(array $rows, string $domain, string $project, string $status = 'all'): string
+    public static function render(array $rows, string $domain, string $project, string $status = 'all', bool $embedded = false): string
     {
         if (!isset(self::DOMAINS[$domain]) || !preg_match('/^[1-9][0-9]*$/D',$project)
             || !in_array($status,['all','draft','approved','withdrawn'],true)) {
             throw new \InvalidArgumentException('knowledge_invalid_filter');
         }
-        $html='<section class="office-knowledge"><h1>AI &amp; Kennismodel</h1>'
+        $html='<section class="office-knowledge">'.($embedded?'<h2>Kennisregels</h2>':'<h1>AI &amp; Kennismodel</h1>')
             .'<form method="get"><input type="hidden" name="project_id" value="'.self::e($project).'">'
             .'<label>Kennisgebied <select name="domain">';
         foreach (self::DOMAINS as $key=>$label) {
@@ -46,6 +46,44 @@ final class OfficeAiKnowledgeView
                 .'</td><td><a href="'.self::e($url).'">Revisies bekijken</a></td></tr>';
         }
         return $html.'</tbody></table></section>';
+    }
+
+
+    /** Independent reviewer sees the exact content and source before an approval action. */
+    public static function reviewPanel(array $history,string $actor,string $csrf,bool $mayReview): string
+    {
+        if (!$history) return '';
+        $latest=$history[0];
+        $html='<section class="office-knowledge"><h2>Bron en revisie beoordelen</h2>'
+            .'<p>Goedkeuring maakt uitsluitend deze revisie beschikbaar voor de bestaande kennisconsumenten. De auteur kan niet zelf goedkeuren.</p>';
+        foreach($history as $i=>$row) {
+            $html.='<details'.($i===0?' open':'').'><summary>Revisie '.(int)$row['revision'].' — '.self::e((string)$row['status']).'</summary>'
+                .'<h3>'.self::e((string)$row['title']).'</h3><p>Bron: '.self::e((string)$row['source_reference']).'</p>'
+                .'<p>Auteur: '.self::e((string)$row['authored_by']).' / '.self::e((string)$row['authored_at']).'</p>'
+                .'<p>Goedkeurder: '.self::e((string)($row['approved_by']??'')).' / '.self::e((string)($row['approved_at']??'')).'</p>'
+                .'<p>Intrekking: '.self::e((string)($row['withdrawal_reason']??'')).'</p>';
+            $rule=json_decode((string)$row['content'],true);
+            if (is_array($rule)&&($rule['schema']??null)==='mjop_advice_v1') {
+                $html.='<dl>';
+                foreach(['classification'=>'Bouwdeelcode','material'=>'Materiaal','description'=>'Maatregel','kind'=>'Type maatregel','defect_code'=>'Gebrekcode','cycle_years'=>'Cyclus (jaren)','cycle_basis'=>'Referentiebasis','building_year_fallback'=>'Bouwjaar als terugval','unit'=>'Eenheid','price_year'=>'Prijspeil'] as $key=>$label) {
+                    $v=$rule[$key]??null;
+                    $value=is_bool($v)?($v?'Ja':'Nee'):(is_scalar($v)?(string)$v:'Onbekend');
+                    $html.='<dt>'.self::e($label).'</dt><dd>'.self::e($value).'</dd>';
+                }
+                $price=$rule['unit_cost_cents']??null;
+                $html.='<dt>Eenheidsraming (EUR, excl. btw)</dt><dd>'.self::e(is_int($price)&&$price>=0?intdiv($price,100).','.str_pad((string)($price%100),2,'0',STR_PAD_LEFT):'Onbekend').'</dd></dl>';
+            }
+            $html.='<details><summary>Exacte broninhoud en integriteitshash</summary><pre>'.self::e((string)$row['content']).'</pre><p>SHA-256: '.self::e((string)$row['content_sha256']).'</p></details></details>';
+        }
+        if ($mayReview && $latest['status']==='draft' && (string)$latest['authored_by']!==$actor
+            && preg_match('/^[a-f0-9]{64}$/D',$csrf)
+            && hash_equals((string)$latest['content_sha256'],hash('sha256',(string)$latest['content']))) {
+            $html.='<form method="post" class="office-dossier-form"><input type="hidden" name="csrf" value="'.self::e($csrf).'">'
+                .'<input type="hidden" name="action" value="approve"><input type="hidden" name="knowledge_id" value="'.self::e((string)$latest['knowledge_id']).'">'
+                .'<input type="hidden" name="revision" value="'.(int)$latest['revision'].'"><input type="hidden" name="content_hash" value="'.self::e((string)$latest['content_sha256']).'">'
+                .'<button type="submit">Deze revisie goedkeuren</button><input type="hidden" name="form_complete" value="1"></form>';
+        }
+        return $html.'</section>';
     }
 
     public static function forms(string $domain, string $csrf, array $permissions, array $history = []): string

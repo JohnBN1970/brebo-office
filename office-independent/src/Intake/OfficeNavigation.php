@@ -77,6 +77,14 @@ final class OfficeNavigation {
       return false;
     }
   }
+  public static function knowledgeVisible():bool {
+    return getenv('OFFICE_BASE_PATH')==='/office-test'
+      && getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')==='enabled'
+      && getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')==='enabled'
+      && getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
+      && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled'
+      && self::routeAvailable('/office-test/beheer/ai-kennis');
+  }
   public static function governanceVisible():bool {
     return getenv('OFFICE_BASE_PATH')==='/office-test'
       && getenv('OFFICE_TEST_GOVERNANCE_ENABLED')==='enabled'
@@ -169,7 +177,7 @@ final class OfficeNavigation {
       ]:[],self::governanceVisible()?[['Inkoop','/office-test/inkoop']]:[])],
       ['Werkbanken','werkbanken',$workbenchLinks],
       ['Documenten & communicatie','informatie',$informationLinks],
-      ['Kennis & kwaliteit','kennis',self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[]],
+      ['Kennis & kwaliteit','kennis',array_merge(self::knowledgeVisible()?[['AI & Kennismodel','/office-test/beheer/ai-kennis']]:[],self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[])],
     ];
     $selected='werkplek';
     if(str_starts_with($path,'/office-test/calculatie')||str_starts_with($path,'/office-test/calc-')
@@ -186,7 +194,7 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/personeel'))$selected='resources';
     elseif(str_starts_with($path,'/office-test/inkoop')||str_starts_with($path,'/office-test/finance'))$selected='bedrijfsvoering';
     elseif(str_starts_with($path,'/office-test/informatie'))$selected='informatie';
-    elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos'))$selected='kennis';
+    elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos')||$path==='/office-test/beheer/ai-kennis')$selected='kennis';
     // Select the canonical overview while the user is in one of its own tabs or actions.
     // Normalize only the navigation comparison; do not alter request parameters.
     $activePath=$path;
@@ -361,6 +369,7 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/crm/verkoopkansen'))$module='Deals';
     elseif(str_starts_with($path,'/office-test/inzet/')||($path==='/office-test/projecten'&&($query['view']??'')==='inzet'))$module='Inzet';
     elseif($path==='/office-test/mijn-dashboard')$module='Mijn dashboard';
+    elseif($path==='/office-test/beheer/ai-kennis')$module='AI & Kennismodel';
     // Test-only role preview: presentation context, never an authorization identity.
     // The real Office operator and project ACL continue to govern every request.
     require_once dirname(__DIR__).'/Approval/OfficeTestRolePermissionPolicy.php';
