@@ -548,6 +548,9 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             for tab in ("overview", "inspection", "defects", "measures", "planning", "scenarios", "factors", "allocation", "capitalisation", "reports"):
                 status, _, page = request(query={"tab": tab}, accept="text/html")
                 demand(status == 200 and b"<h1" in page, f"Workbench tab does not render: {tab}")
+                demand(b'data-mjop-standalone="1"' in page and b'class="mjop-app-header"' in page
+                       and b'>Naar Office</a>' in page and b'>Alle onderhoudsplannen</a>' in page
+                       and b'class="office-shell"' not in page, f"Workbench loses standalone context: {tab}")
                 if tab == "planning":
                     assert_year_matrix(page, measure, 121000, "Planning tab")
             # Choosing visible years never edits the stored horizon or scenario timing.
@@ -582,8 +585,14 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(status == 200 and [int(row["building"]["id"]) for row in portfolio["rows"]] == [10]
                    and portfolio["total_cents"] == 121000, "Portfolio leaks inaccessible buildings or miscounts their costs")
             demand(request(building=None, query={"buildings[]": "20"})[0] in (403, 404), "Portfolio selection bypasses building rights")
+            status, _, portfolio_workspace = request(2, building=None, accept="text/html")
+            demand(status == 200 and b'data-mjop-standalone="1"' in portfolio_workspace
+                   and b'href="/office-test/onderhoud?building_id=10"' in portfolio_workspace
+                   and b'>Naar Office</a>' in portfolio_workspace and b'class="office-shell"' not in portfolio_workspace,
+                   "Portfolio is not a standalone workspace with the authorized building selection")
             status, _, portfolio_html = request(2, building=None, query={"view": "report"}, accept="text/html")
             demand(status == 200, "Reader cannot open the portfolio HTML report")
+            demand(b'data-mjop-standalone="1"' not in portfolio_html and b'class="mjop-app-header"' not in portfolio_html, "Report includes workspace controls")
             assert_year_matrix(portfolio_html, measure, 121000, "Portfolio report")
             status, _, body = request(2, building=None, query={"view": "data", **period})
             selected_portfolio = json.loads(body)
