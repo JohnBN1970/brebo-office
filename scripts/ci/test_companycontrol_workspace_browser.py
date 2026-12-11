@@ -214,29 +214,28 @@ window.addEventListener('load', () => setTimeout(() => {
       const headings=[...(dashboard?.querySelectorAll('.project-dashboard-grid > article > h3')||[])].map(h=>h.textContent);
       check(JSON.stringify(headings)===JSON.stringify(['Planning & uitvoering','Aandachtspunten','Gebouwen','Projectteam']),'Dashboard four cards missing or in wrong order');
       check(dashboard?.querySelectorAll('.project-dashboard-kpis .project-metric').length===6,'Dashboard six KPIs missing');
-      const tabs=dashboard?.querySelector('.project-chart-tabs');
-      const mode=config.fixture.endsWith('-hours')?'Uren':config.fixture.endsWith('-progress')?'Voortgang':'Financieel';
-      check(tabs?.querySelectorAll('a').length===3 && tabs?.querySelector('[aria-current=page]')?.textContent===mode,'Graph views not available');
-      if(mode==='Financieel') {
-        const graph=dashboard?.querySelector('.project-cost-chart');
-        check(visible(graph) && graph?.querySelectorAll('rect.project-chart-paid').length===3 && graph?.querySelectorAll('rect.project-chart-open').length===3 && !!graph?.querySelector('polyline.project-chart-total'),'Stacked chart or total line missing');
-        check(dashboard?.querySelector('.project-chart-totals')?.textContent.includes('€ 7.500,00') && dashboard?.querySelector('.project-chart-totals')?.textContent.includes('€ 4.900,00'),'Paid/open values not rendered');
-        const costs=dashboard?.querySelector('.project-chart-budget');
-        check(visible(costs) && costs?.textContent.includes('€ 15.247,93') && costs?.querySelectorAll('progress').length===2,'Separate net budget and recorded cost comparison missing');
-      } else if(mode==='Uren') {
-        const metrics=dashboard?.querySelector('.project-chart-totals');
-        check(metrics?.textContent.includes('10,00 uur') && metrics?.textContent.includes('2,50 uur') && metrics?.textContent.includes('1,50 uur'),'Approved, budgeted and valued hours not separated');
-        check(dashboard?.querySelectorAll('#project-chart progress').length===2,'Hour comparison bars missing');
-      } else {
-        check(dashboard?.querySelector('.project-chart-totals')?.textContent.includes('1 / 4'),'Canonical planning counts missing');
-        check(dashboard?.querySelectorAll('#project-chart progress').length===4,'Planning status bars missing');
+      const chartGrid=dashboard?.querySelector('.project-chart-grid');
+      check(chartGrid?.querySelectorAll('.project-chart-card').length===4 && !dashboard?.querySelector('.project-chart-tabs'),'Four simultaneous dashboard charts missing');
+      check(chartGrid && getComputedStyle(chartGrid).gridTemplateColumns.split(' ').length===(config.width>850?2:1),'Chart grid not responsive');
+      const graph=dashboard?.querySelector('.project-cost-chart');
+      check(visible(graph) && graph?.querySelectorAll('rect.project-chart-paid').length===3 && graph?.querySelectorAll('rect.project-chart-open').length===3 && !graph?.querySelector('polyline'),'Gross payment columns missing or misleading line');
+      check(dashboard?.textContent.includes('€ 7.500,00') && dashboard?.textContent.includes('€ 4.900,00'),'Paid/open values not rendered');
+      const costs=dashboard?.querySelector('.project-chart-budget');
+      check(visible(costs) && costs?.textContent.includes('€ 15.247,93') && !!costs?.querySelector('line.project-chart-limit'),'Net cost budget chart missing');
+      const limits=[...(chartGrid?.querySelectorAll('.project-limit-chart')||[])];
+      check(limits.length===2 && limits.every(svg=>visible(svg) && svg.querySelector('line.project-chart-limit')),'Cost and hours limit charts missing');
+      const over=config.fixture.endsWith('-hours');
+      check(limits.every(svg=>!!svg.querySelector('rect.project-chart-excess')===over),'Red segment does not match actual excess');
+      if(over) for(const svg of limits){
+        const red=svg.querySelector('rect.project-chart-excess');
+        const line=svg.querySelector('line.project-chart-limit');
+        check(Math.abs(Number(red.getAttribute('y'))+Number(red.getAttribute('height'))-Number(line.getAttribute('y1')))<0.001,'Red segment must begin exactly at budget limit');
       }
-      if(mode!=='Voortgang') {
-        const detail=dashboard?.querySelector('.project-chart-details');
-        detail?.querySelector('summary')?.click();
-        check(detail?.open && visible(detail?.querySelector('table')),'Exact amounts table cannot open');
-        detail?.querySelector('summary')?.click();
-      }
+      check(dashboard?.textContent.includes('2,50 uur') && dashboard?.textContent.includes('1,50 uur') && dashboard?.textContent.includes('1 / 4'),'Hours and planning source values missing');
+      const detail=dashboard?.querySelector('.project-chart-details');
+      detail?.querySelector('summary')?.click();
+      check(detail?.open && visible(detail?.querySelector('table')),'Exact amounts table cannot open');
+      detail?.querySelector('summary')?.click();
       const grid=dashboard?.querySelector('.project-dashboard-grid');
       check(!!grid && getComputedStyle(grid).display==='grid' && getComputedStyle(grid).gridTemplateColumns.split(' ').length===(config.width>650?2:1),'Dashboard card grid not responsive');
       check(!dashboard?.querySelector('[style]'),'Dashboard uses inline CSS');
