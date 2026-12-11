@@ -81,7 +81,7 @@ try {
                 ||$latest['status']!==($_POST['expected_status']??null)||!hash_equals($withdrawCsrf,(string)($_POST['csrf']??'')))){
                 http_response_code(409);exit('Kennisbron gewijzigd. Open de bron opnieuw.');
             }
-            $panel=OfficeAiKnowledgeView::reviewPanel($history,$actor,$csrf,$mayReview,$withdrawCsrf,$retryReason);
+            $panel=OfficeAiKnowledgeView::reviewPanel($history,$actor,$csrf,$mayReview,$withdrawCsrf,$retryReason,$withdrawError!=='');
         }
     }
     $e=static fn(string $s):string=>htmlspecialchars($s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');

@@ -110,7 +110,7 @@ try{
     $check($request(701,$url,array_replace($withdraw,['csrf'=>$current['csrf'],'reason'=>'CI wrong action']))[0]===403,'Approval token cannot authorize withdrawal');
     $check($request(701,$url,$withdraw+['reason'=>'CI cross origin'],'https://attacker.invalid')[0]===403,'Withdrawal origin must match');
     [$status,$html]=$request(701,$url,$withdraw+['reason'=>'']);
-    $check($status===422&&$form($html,'withdraw')===$withdraw&&str_contains($html,'geldige reden'),'Invalid reason preserves exact authorized form');
+    $check($status===422&&$form($html,'withdraw')===$withdraw&&str_contains($html,'geldige reden')&&str_contains($html,'<details open><summary>Kennis intrekken</summary>'),'Invalid reason preserves exact authorized form');
     [$status,$html]=$request(701,$url,$withdraw+['reason'=>str_repeat('x',1001).'<script>']);
     $check($status===422&&str_contains($html,'&lt;script&gt;')&&!str_contains($html,'<script>'),'Rejected reason is safely escaped');
     $db->exec("DELETE FROM office_module_permissions WHERE operator_id=701 AND module='ai_knowledge' AND permission='withdraw'");
