@@ -222,7 +222,9 @@ window.addEventListener('load', () => setTimeout(() => {
       check(dashboard?.textContent.includes('€ 7.500,00') && dashboard?.textContent.includes('€ 4.900,00'),'Paid/open values not rendered');
       const costs=dashboard?.querySelector('.project-chart-budget');
       check(visible(costs) && costs?.textContent.includes('€ 15.247,93') && !!costs?.querySelector('line.project-chart-limit'),'Net cost budget chart missing');
-      const limits=[...(chartGrid?.querySelectorAll('.project-limit-chart')||[])];
+      const limits=[...(chartGrid?.querySelectorAll('.project-limit-chart:has(line.project-chart-limit)')||[])];
+      const planning=chartGrid?.querySelector('svg[aria-labelledby^="project-limit-planning-title"]');
+      check(visible(planning) && planning?.querySelectorAll('rect.project-chart-neutral').length===4 && !planning?.querySelector('line.project-chart-limit'),'Planning columns must use counts without invented budget');
       check(limits.length===2 && limits.every(svg=>visible(svg) && svg.querySelector('line.project-chart-limit')),'Cost and hours limit charts missing');
       const over=config.fixture.endsWith('-hours');
       check(limits.every(svg=>!!svg.querySelector('rect.project-chart-excess')===over),'Red segment does not match actual excess');
