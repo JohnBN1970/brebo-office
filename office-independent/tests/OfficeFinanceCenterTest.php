@@ -130,7 +130,7 @@ ok($position['mixed_count']===0 && $position['invoice_count']===1,'Reversal and 
 $base='/office-test/projecten/detail?id=10';
 $chart=$view::finance($position,25000,$base);
 ok(str_contains($chart,'project-chart-paid')&&str_contains($chart,'project-chart-open')
-    &&str_contains($chart,'project-chart-total')&&str_contains($chart,'€ 50,00')&&str_contains($chart,'€ 71,00'),'Stacked chart exact gross values and total line');
+    &&!str_contains($chart,'polyline')&&str_contains($chart,'€ 50,00')&&str_contains($chart,'€ 71,00'),'Stacked chart exact gross values without misleading budget line');
 ok(str_contains($chart,'Werkbegroting excl. btw: € 250,00')&&!str_contains($chart,'style='),'Budget separately labelled, central CSS');
 ok(!str_contains($view::finance(null,null,$base),'<svg')&&!str_contains($view::finance(null,null,$base),'€ 0,00'),'Missing data never becomes fabricated chart or zero');
 $layout=$view::layout('KPI',$view::chart('finance',$base,$chart),'planning','attention','buildings','team');
@@ -141,6 +141,18 @@ ok(str_contains($view::chart('hours',$base,$view::hours(null,null,$base)),'chart
 $db->prepare("UPDATE office_finance_postings SET paid_cents=5001 WHERE id=?")->execute([$pid]);
 rejects(fn()=>$positionReader->read(10,'2026-12-10'));
 $db->prepare("UPDATE office_finance_postings SET paid_cents=5000 WHERE id=?")->execute([$pid]);
+$overCost=$view::costSummary(10000,null,null,15000);
+ok(str_contains($overCost,'class="project-chart-limit"')&&str_contains($overCost,'class="project-chart-excess"')&&str_contains($overCost,'overschrijding € 50,00'),'Only excess above net budget is red');
+$equalCost=$view::costSummary(15000,null,null,15000);
+ok(!str_contains($equalCost,'<rect class="project-chart-excess"'),'Exactly at budget has no red segment');
+$unknownCost=$view::costSummary(null,null,null,15000);
+ok(str_contains($unknownCost,'<rect class="project-chart-neutral"')&&!str_contains($unknownCost,'<line class="project-chart-limit"')&&!str_contains($unknownCost,'<rect class="project-chart-excess"'),'Missing budget stays neutral');
+$zeroCost=$view::costSummary(0,null,null,15000);
+ok(str_contains($zeroCost,'<rect class="project-chart-excess"')&&str_contains($zeroCost,'overschrijding € 150,00'),'Confirmed zero budget is a real limit');
+$overHours=$view::hours(null,9000,$base,'2.0000');
+ok(str_contains($overHours,'overschrijding 0,50 uur')&&str_contains($overHours,'<rect class="project-chart-excess"'),'Hour excess uses approved seconds against budget');
+$grid=$view::chartGrid($overCost,$overHours,$chart,$view::progress('', $base));
+ok(substr_count($grid,'class="project-chart-card"')===4&&!str_contains($grid,'project-chart-tabs'),'Four simultaneous chart cards without tabs');
 echo "PROJECT_DASHBOARD_PAYMENT_POSITION_PASS\n";
 
 

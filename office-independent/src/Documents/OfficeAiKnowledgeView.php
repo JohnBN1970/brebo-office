@@ -50,7 +50,7 @@ final class OfficeAiKnowledgeView
 
 
     /** Independent reviewer sees the exact content and source before an approval action. */
-    public static function reviewPanel(array $history,string $actor,string $csrf,bool $mayReview): string
+    public static function reviewPanel(array $history,string $actor,string $csrf,bool $mayReview,string $withdrawCsrf='',string $retryReason='',bool $retryWithdrawal=false): string
     {
         if (!$history) return '';
         $latest=$history[0];
@@ -61,7 +61,7 @@ final class OfficeAiKnowledgeView
                 .'<h3>'.self::e((string)$row['title']).'</h3><p>Bron: '.self::e((string)$row['source_reference']).'</p>'
                 .'<p>Auteur: '.self::e((string)$row['authored_by']).' / '.self::e((string)$row['authored_at']).'</p>'
                 .'<p>Goedkeurder: '.self::e((string)($row['approved_by']??'')).' / '.self::e((string)($row['approved_at']??'')).'</p>'
-                .'<p>Intrekking: '.self::e((string)($row['withdrawal_reason']??'')).'</p>';
+                .'<p>Intrekking: '.self::e((string)($row['withdrawn_by']??'')).' / '.self::e((string)($row['withdrawn_at']??'')).' / '.self::e((string)($row['withdrawal_reason']??'')).'</p>';
             $rule=json_decode((string)$row['content'],true);
             if (is_array($rule)&&($rule['schema']??null)==='mjop_advice_v1') {
                 $html.='<dl>';
@@ -73,7 +73,7 @@ final class OfficeAiKnowledgeView
                 $price=$rule['unit_cost_cents']??null;
                 $html.='<dt>Eenheidsraming (EUR, excl. btw)</dt><dd>'.self::e(is_int($price)&&$price>=0?intdiv($price,100).','.str_pad((string)($price%100),2,'0',STR_PAD_LEFT):'Onbekend').'</dd></dl>';
             }
-            $html.='<details><summary>Exacte broninhoud en integriteitshash</summary><pre>'.self::e((string)$row['content']).'</pre><p>SHA-256: '.self::e((string)$row['content_sha256']).'</p></details></details>';
+            $html.='<details'.($i===0&&(!is_array($rule)||($rule['schema']??null)!=='mjop_advice_v1')?' open':'').'><summary>Exacte broninhoud en integriteitshash</summary><pre>'.self::e((string)$row['content']).'</pre><p>SHA-256: '.self::e((string)$row['content_sha256']).'</p></details></details>';
         }
         if ($mayReview && $latest['status']==='draft' && (string)$latest['authored_by']!==$actor
             && preg_match('/^[a-f0-9]{64}$/D',$csrf)
@@ -82,6 +82,18 @@ final class OfficeAiKnowledgeView
                 .'<input type="hidden" name="action" value="approve"><input type="hidden" name="knowledge_id" value="'.self::e((string)$latest['knowledge_id']).'">'
                 .'<input type="hidden" name="revision" value="'.(int)$latest['revision'].'"><input type="hidden" name="content_hash" value="'.self::e((string)$latest['content_sha256']).'">'
                 .'<button type="submit">Deze revisie goedkeuren</button><input type="hidden" name="form_complete" value="1"></form>';
+        }
+        if (in_array($latest['status'],['draft','approved'],true)
+            && preg_match('/^[a-f0-9]{64}$/D',$withdrawCsrf)
+            && hash_equals((string)$latest['content_sha256'],hash('sha256',(string)$latest['content']))) {
+            $html.='<details'.($retryWithdrawal?' open':'').'><summary>Kennis intrekken</summary>'
+                .'<p>Deze bron wordt niet meer gebruikt voor nieuwe adviezen. Eerdere dossier- en rapportrevisies blijven behouden. Geef een controleerbare reden.</p>'
+                .'<form class="office-dossier-form" method="post"><input type="hidden" name="action" value="withdraw">'
+                .'<input type="hidden" name="csrf" value="'.self::e($withdrawCsrf).'"><input type="hidden" name="knowledge_id" value="'.self::e((string)$latest['knowledge_id']).'">'
+                .'<input type="hidden" name="revision" value="'.(int)$latest['revision'].'"><input type="hidden" name="content_hash" value="'.self::e((string)$latest['content_sha256']).'">'
+                .'<input type="hidden" name="expected_status" value="'.self::e((string)$latest['status']).'">'
+                .'<label>Reden intrekking<textarea name="reason" required maxlength="1000">'.self::e($retryReason).'</textarea></label>'
+                .'<button type="submit">Intrekking bevestigen</button><input type="hidden" name="form_complete" value="1"></form></details>';
         }
         return $html.'</section>';
     }

@@ -22,13 +22,13 @@ final class OfficeProjectDashboardView
             .($note!==''?'<small>'.self::e($note).'</small>':'').'</article>';
     }
 
-    /** The top line is cumulative booked invoices. Both filled segments use gross cents. */
-    public static function finance(?array $position, ?int $budget, string $base, ?array $costs=null, ?array $labor=null, ?int $total=null): string
+    /** Both filled segments use gross cents. Payment status is not a cost-budget comparison. */
+    public static function finance(?array $position, ?int $budget, string $base, ?array $costs=null, ?array $labor=null, ?int $total=null,bool $includeCosts=true): string
     {
         $html='<div class="project-chart-content"><div class="project-chart-title"><div><h3>Betaalpositie inkoopfacturen</h3>'
             .'<p class="project-muted">Cumulatief per maand · inclusief btw · alleen actieve, toegankelijke geboekte facturen die geheel bij dit project horen.</p></div>'
             .'<a href="'.self::e($base.'&tab=inkoop').'">Inkoop openen</a></div>';
-        $costSummary=self::costSummary($budget,$costs,$labor,$total);
+        $costSummary=$includeCosts?self::costSummary($budget,$costs,$labor,$total):'';
         if ($position===null) return $html.'<p class="project-chart-empty">Betaalgegevens niet beschikbaar. Er worden geen bedragen geschat.</p>'.$costSummary.'</div>';
         if ($position['mixed_count']>0) $html.='<p role="status" class="project-chart-note">Facturen verdeeld over meerdere projecten zijn niet meegenomen in de betaalverdeling; er is geen bewezen betaaltoerekening per project.</p>';
         if ($position['invoice_count']===0) return $html.'<p class="project-chart-empty">Geen geschikte geboekte inkoopfacturen beschikbaar.</p>'.$costSummary.'</div>';
@@ -44,14 +44,14 @@ final class OfficeProjectDashboardView
         $step=$chartWidth/$n;$bar=min(35,$step*.58);
         $svg='<svg class="project-cost-chart" viewBox="0 0 744 242" role="img" aria-labelledby="project-cost-chart-title project-cost-chart-description">'
             .'<title id="project-cost-chart-title">Betaalde en openstaande inkoopfacturen per maand</title>'
-            .'<desc id="project-cost-chart-description">Gestapelde maandkolommen met een lijn voor het geboekte totaal. Exacte bedragen staan ook in de tabel onder de grafiek.</desc>';
+            .'<desc id="project-cost-chart-description">Gestapelde maandkolommen voor betaald en openstaand. Exacte bedragen staan ook in de tabel onder de grafiek.</desc>';
         for($tick=0;$tick<=4;$tick++){
             $y=$bottom-$height*$tick/4;
             $value=(int)round($scale*$tick/4);
             $svg.='<line class="project-chart-gridline" x1="'.$left.'" y1="'.$y.'" x2="'.$right.'" y2="'.$y.'"/>'
                 .'<text class="project-chart-axis" x="'.($left-8).'" y="'.($y+4).'" text-anchor="end">'.self::e(self::money($value)).'</text>';
         }
-        $points=[];$table='';
+        $table='';
         foreach($months as $i=>$m){
             $x=$left+$step*($i+.5);
             $paidH=$height*($m['paid_cents']/$scale);
@@ -61,24 +61,19 @@ final class OfficeProjectDashboardView
             $label=$date.' · betaald '.self::money($m['paid_cents']).' · openstaand '.self::money($m['open_cents']).' · totaal '.self::money($m['booked_cents']);
             $svg.='<g><title>'.self::e($label).'</title><rect class="project-chart-paid" x="'.round($x-$bar/2,2).'" y="'.round($bottom-$paidH,2).'" width="'.round($bar,2).'" height="'.round($paidH,2).'"/>'
                 .'<rect class="project-chart-open" x="'.round($x-$bar/2,2).'" y="'.round($y,2).'" width="'.round($bar,2).'" height="'.round($openH,2).'"/></g>';
-            $points[]=round($x,2).','.round($y,2);
             if ($n<=6||$i%2===0||$i===$n-1) $svg.='<text class="project-chart-axis" x="'.round($x,2).'" y="226" text-anchor="middle">'.self::e(substr($date,0,3).substr($date,-2)).'</text>';
             $table.='<tr><th scope="row">'.self::e($date).'</th><td>'.self::money($m['paid_cents']).'</td><td>'.self::money($m['open_cents']).'</td><td>'.self::money($m['booked_cents']).'</td></tr>';
         }
-        if ($n>1) $svg.='<polyline class="project-chart-total" points="'.implode(' ',$points).'"/>';
-        else {
-            [$x,$y]=explode(',',$points[0]);$svg.='<circle class="project-chart-total-point" cx="'.$x.'" cy="'.$y.'" r="4"/>';
-        }
         $html.='<div class="project-chart-viewport">'.$svg.'</svg></div>'
-            .'<div class="project-chart-legend"><span><i class="project-chart-paid"></i>Betaald</span><span><i class="project-chart-open"></i>Openstaand</span><span><i class="project-chart-total-key"></i>Totaal geboekt</span></div>'
+            .'<div class="project-chart-legend"><span><i class="project-chart-paid"></i>Betaald</span><span><i class="project-chart-open"></i>Openstaand</span></div>'
             .'<p class="project-muted">Peildatum '.self::e($position['as_of']).'. Gereconstrueerd uit nog actieve boekingen en geregistreerde betalingen; tegenboekingen zijn uitgesloten. Dit is geen volledige projectkostprijs of historische balans.</p>'
-            .'<p class="project-muted">Geen begrotingslijn op de bruto betaalgrafiek. Netto kosten en begroting staan afzonderlijk hieronder.</p>'
+            .'<p class="project-muted">Geen begrotingslijn op de bruto betaalgrafiek; de werkbegroting wordt exclusief btw vergeleken.</p>'
             .'<details class="project-chart-details"><summary>Bedragen per maand bekijken</summary><div class="project-table-scroll"><table><thead><tr><th scope="col">Maand</th><th scope="col">Betaald</th><th scope="col">Openstaand</th><th scope="col">Totaal</th></tr></thead><tbody>'.$table.'</tbody></table></div></details>';
         return $html.$costSummary.'</div>';
     }
 
     /** Budget and booked net costs are a separate comparison, not a VAT-inclusive payment balance. */
-    private static function costSummary(?int $budget,?array $costs,?array $labor,?int $total): string
+    public static function costSummary(?int $budget,?array $costs,?array $labor,?int $total): string
     {
         $html='<div class="project-chart-budget"><h3>Kostenbewaking excl. btw</h3>'
             .'<strong>Werkbegroting excl. btw: '.self::money($budget).'</strong>'
@@ -88,15 +83,50 @@ final class OfficeProjectDashboardView
         if(($costs['manual_labor_entries']??0)>0) $html.='<span>Handmatig geboekte arbeid: '.self::money($costs['manual_labor_cents']).'</span>';
         if(($costs['legacy_hours_entries']??0)>0) $html.='<span>Historische Finance-urenboekingen: '.self::money($costs['legacy_hours_cents']).'</span>';
         $html.='<strong>Zichtbaar geboekt samen: '.self::money($total).'</strong>';
-        if($budget!==null && $total!==null){
-            $scale=max(1,$budget,$total);
-            foreach(['Vastgestelde werkbegroting'=>$budget,'Zichtbaar geboekt'=>$total] as $label=>$amount) {
-                $html.='<div class="project-chart-hour-row"><span>'.self::e($label).' · '.self::money($amount).'</span><progress class="project-progress" max="'.$scale.'" value="'.$amount.'" aria-label="'.self::e($label).'"></progress></div>';
-            }
-        }
+        if($total!==null){
+            $html.=self::limitColumns('cost','Geboekte kosten versus werkbegroting',[['label'=>'Geboekt','value'=>$total]],$budget,static fn($v)=>self::money((int)round($v)),'Werkbegroting');
+        }else $html.='<p class="project-chart-empty">Geen bevestigd kostentotaal beschikbaar voor vergelijking.</p>';
         if(($costs['manual_labor_entries']??0)>0||($costs['legacy_hours_entries']??0)>0)
             $html.='<p class="project-chart-note">Arbeidsboekingen uit verschillende bronnen moeten eerst worden gereconcilieerd; geen mogelijk dubbel geteld totaal.</p>';
         return $html.'<small>Actieve, toegankelijke boekingen en gevalideerde arbeidswaarderingen. Geen volledige kostenreconciliatie, geen kostenprognose en geen tijdgefaseerde begroting. Verplichtingen en conceptfacturen tellen hier niet mee.</small></div>';
+    }
+
+    /** Values and limit use the same source units. Red is only the part above a known limit. */
+    private static function limitColumns(string $id,string $title,array $values,int|float|null $limit,callable $format,string $limitLabel): string
+    {
+        if($values===[])return '';
+        $known=$limit!==null;
+        $maximum=max(0,$limit??0,...array_column($values,'value'));
+        $scale=max(1,$maximum*1.12);
+        $left=112;$right=580;$top=22;$bottom=192;$height=$bottom-$top;
+        $step=($right-$left)/count($values);$bar=min(64,$step*.58);
+        $n=static fn(float $v):string=>number_format($v,4,'.','');
+        $y=static fn($v):float=>$bottom-$height*$v/$scale;
+        $svg='<svg class="project-limit-chart" viewBox="0 0 600 226" role="img" aria-labelledby="project-limit-'.$id.'-title project-limit-'.$id.'-desc">'
+            .'<title id="project-limit-'.$id.'-title">'.self::e($title).'</title><desc id="project-limit-'.$id.'-desc">'.($known?'Groen tot het vastgestelde maximum, rood uitsluitend daarboven.':'Geen vastgesteld maximum; neutrale kolommen.').'</desc>';
+        for($i=0;$i<=4;$i++){
+            $value=$scale*$i/4;$tick=$y($value);
+            $svg.='<line class="project-chart-gridline" x1="'.$left.'" x2="'.$right.'" y1="'.$n($tick).'" y2="'.$n($tick).'"/><text class="project-chart-axis" x="'.($left-8).'" y="'.$n($tick+4).'" text-anchor="end">'.self::e($format($value)).'</text>';
+        }
+        foreach($values as $i=>$row){
+            $value=$row['value'];$within=$known?min($value,$limit):$value;$excess=$known?max(0,$value-$limit):0;
+            $x=$left+$step*($i+.5);$label=$row['label'];
+            $svg.='<g><title>'.self::e($label.' · '.$format($value).($known?' · overschrijding '.$format($excess):'')).'</title>'
+                .'<rect class="'.($known?'project-chart-within':'project-chart-neutral').'" x="'.$n($x-$bar/2).'" y="'.$n($y($within)).'" width="'.$n($bar).'" height="'.$n($bottom-$y($within)).'"/>';
+            if($excess>0)$svg.='<rect class="project-chart-excess" x="'.$n($x-$bar/2).'" y="'.$n($y($value)).'" width="'.$n($bar).'" height="'.$n($y($within)-$y($value)).'"/>';
+            $svg.='</g>';
+            if(count($values)<=6||$i%2===0||$i===count($values)-1)$svg.='<text class="project-chart-axis" x="'.$n($x).'" y="213" text-anchor="middle">'.self::e($label).'</text>';
+        }
+        if($known)$svg.='<line class="project-chart-limit" x1="'.$left.'" x2="'.$right.'" y1="'.$n($y($limit)).'" y2="'.$n($y($limit)).'"/>';
+        return '<div class="project-chart-viewport">'.$svg.'</svg></div><div class="project-chart-legend">'.($known?'<span><i class="project-chart-within"></i>Binnen budget</span><span><i class="project-chart-excess"></i>Overschrijding</span><span><i class="project-chart-limit-key"></i>'.self::e($limitLabel.' · '.$format($limit)).'</span>':'<span><i class="project-chart-neutral"></i>Werkelijk · geen vastgestelde norm</span>').'</div>';
+    }
+
+    /** All comparisons visible together; preserve gross/net boundaries and source permissions. */
+    public static function chartGrid(string $cost,string $hours,string $payments,string $progress): string
+    {
+        return '<section class="project-panel project-chart-panel" id="project-chart" aria-label="Projectbeheersing"><h2>Projectbeheersing</h2><div class="project-chart-grid">'
+            .'<article class="project-chart-card">'.$cost.'</article><article class="project-chart-card">'.$hours.'</article>'
+            .'<article class="project-chart-card">'.$payments.'</article><article class="project-chart-card">'.$progress.'</article></div></section>';
     }
 
     /** A single dashboard panel, native links rather than a new JavaScript dependency. */
@@ -117,10 +147,11 @@ final class OfficeProjectDashboardView
             .self::metric('Begrote uren',$budgetLabel,'Vergrendelde geaccepteerde calculatie')
             .self::metric('Goedgekeurde uren',$format($approved),'Canonieke urenregistratie')
             .self::metric('Gewaardeerde uren',$format($valued),'Financiële arbeidswaardering').'</div>';
-        $max=max(1,(float)($budget??0),($approved??0)/3600);
-        foreach([['Begrote uren',$budget===null?null:(float)$budget,$budgetLabel],['Goedgekeurde uren',$approved===null?null:$approved/3600,$format($approved)]] as [$label,$value,$shown]) {
-            if ($value!==null) $html.='<div class="project-chart-hour-row"><span>'.self::e($label).' · '.self::e($shown).'</span><progress class="project-progress" max="'.$max.'" value="'.$value.'" aria-label="'.self::e($label).'"></progress></div>';
-        }
+        $values=[];
+        foreach($history['months']??[] as $m)$values[]=['label'=>substr($m['period'],5,2).'/'.substr($m['period'],2,2),'value'=>$m['cumulative_seconds']];
+        if($values===[]&&$approved!==null)$values[]=['label'=>'Goedgekeurd','value'=>$approved];
+        if($values!==[])$html.=self::limitColumns('hours','Cumulatief goedgekeurde uren versus totaalbudget',$values,$budget===null?null:(float)$budget*3600,static fn($v)=>number_format($v/3600,2,',','.').' uur','Urenbudget');
+        else $html.='<p class="project-chart-empty">Geen goedgekeurd urentotaal beschikbaar voor vergelijking.</p>';
         if($history!==null){
             $html.='<p class="project-muted">Peildatum '.self::e($history['as_of']).' · '.(int)$history['entries'].' goedgekeurde urenboekingen.</p>';
             if($history['months']!==[]){
@@ -143,9 +174,9 @@ final class OfficeProjectDashboardView
                 .self::metric('Einddatum verstreken',(string)$planning['overdue'],'Nog niet afgerond')
                 .self::metric('Conceptactiviteiten',(string)$counts['draft'],'Nog niet in actieve planning').'</div>';
             if($active>0){
-                foreach(['Gepland'=>$counts['planned'],'Gereed voor uitvoering'=>$counts['ready'],'In uitvoering'=>$counts['in_progress'],'Afgerond'=>$counts['done']] as $label=>$value){
-                    $html.='<div class="project-chart-hour-row"><span>'.self::e($label).' · '.$value.'</span><progress class="project-progress" max="'.$active.'" value="'.$value.'" aria-label="'.self::e($label).'"></progress></div>';
-                }
+                $values=[];
+                foreach(['Gepland'=>$counts['planned'],'Gereed'=>$counts['ready'],'In uitvoering'=>$counts['in_progress'],'Afgerond'=>$counts['done']] as $label=>$value)$values[]=['label'=>$label,'value'=>$value];
+                $html.=self::limitColumns('planning','Aantal activiteiten per planningsstatus',$values,null,static fn($v)=>number_format($v,0,',','.'),'');
             }
             $html.='<p class="project-muted">'.(int)$planning['undated'].' actieve open activiteiten zonder einddatum · '.(int)$counts['cancelled'].' geannuleerd. Peildatum '.self::e($planning['as_of']).'.</p>';
         } else $html.='<p class="project-chart-empty">WBS-planningsstatus niet beschikbaar.</p>';

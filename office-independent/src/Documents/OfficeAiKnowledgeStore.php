@@ -116,9 +116,16 @@ final class OfficeAiKnowledgeStore
         }
     }
 
-    public function withdraw(string $actor, string $type, string $scope, string $id, int $revision, string $reason): void
+    public function withdraw(string $actor, string $type, string $scope, string $id, int $revision, string $reason,
+        ?string $expectedHash = null, ?string $expectedDomain = null, ?string $expectedStatus = null): void
     {
         $this->access($actor, $type, $scope, 'withdraw');
+        if (!preg_match('/^[a-f0-9]{32}$/D',$id) || $revision<1 || $revision>4294967295
+            || ($expectedHash===null)!==($expectedDomain===null) || ($expectedHash===null)!==($expectedStatus===null)
+            || ($expectedHash!==null && (!preg_match('/^[a-f0-9]{64}$/D',$expectedHash)
+                || !preg_match('/^[a-z0-9_-]{1,64}$/D',$expectedDomain) || !in_array($expectedStatus,['draft','approved'],true)))) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
         if (trim($reason) === '' || strlen($reason) > 1000) {
             throw new RuntimeException('knowledge_withdrawal_reason_required');
         }
@@ -127,13 +134,17 @@ final class OfficeAiKnowledgeStore
         }
         $this->db->beginTransaction();
         try {
-            $q = $this->db->prepare('SELECT revision,status FROM office_ai_knowledge_revisions
+            $q = $this->db->prepare('SELECT * FROM office_ai_knowledge_revisions
                 WHERE knowledge_id=? AND scope_type=? AND scope_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE');
             $q->execute([$id,$type,$scope]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
-            if (!$row || (int)$row['revision'] !== $revision || $row['status'] === 'withdrawn') {
+            if (!$row || (int)$row['revision'] !== $revision || $row['status'] === 'withdrawn'
+                || ($expectedHash!==null && (!hash_equals($row['content_sha256'],$expectedHash)
+                    || !hash_equals($row['content_sha256'],hash('sha256',$row['content']))
+                    || $row['domain_code']!==$expectedDomain || $row['status']!==$expectedStatus))) {
                 throw new RuntimeException('knowledge_revision_conflict');
             }
+            $this->access($actor,$type,$scope,'withdraw');
             $q = $this->db->prepare("UPDATE office_ai_knowledge_revisions SET status='withdrawn'
                 WHERE knowledge_id=? AND revision=?");
             $q->execute([$id,$revision]);
