@@ -304,13 +304,22 @@ try {
         $context['report_text_editor']=$textEditor??['narrative'=>$snapshot['narrative'],'context'=>$freshContext,'chapters'=>array_fill_keys(array_keys(OfficeMaintenanceReport::TEXT_CHAPTERS),'')];
         $context['report_text_ai_enabled']=\Brebo\Office\Maintenance\OfficeMaintenanceReportTextAi::available();
     }
-    if ($tab==='inspection' && $method==='GET') {
+    // Rebuild only the authorized authoring context after a recoverable validation error.
+    // Never rebase a stale submission or select an advice source from an authoring POST.
+    $retryKnowledge=$method==='POST' && ($action??null)==='save_knowledge_rule'
+        && ($status??null)===422 && $error!=='' && $state['revision']===$revision
+        && !isset($_GET['report']) && !isset($_GET['view']);
+    if ($tab==='inspection' && ($method==='GET'||$retryKnowledge)) {
         require_once $src . 'Maintenance/OfficeMaintenanceKnowledge.php';
         try {
-            $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$_GET);
-            $context['knowledge_workspace']['created']=($_GET['knowledge_created']??null)==='1';
+            $knowledgeQuery=$retryKnowledge
+                ? ['knowledge_project'=>$_POST['knowledge_project']??'', 'knowledge_domain'=>$_POST['knowledge_domain']??'inspection']
+                : $_GET;
+            $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$knowledgeQuery);
+            $context['knowledge_workspace']['created']=$method==='GET' && ($_GET['knowledge_created']??null)==='1';
+            $context['knowledge_workspace']['retry']=$retryKnowledge && ($context['knowledge_workspace']['can_create']??false);
             $selected=$context['knowledge_workspace']['selected']??null;
-            if ($canManage && $csrf!=='' && is_array($selected) && preg_match('/^new-measure(?:-for-defect)?:/D',$context['edit'])) {
+            if ($method==='GET' && $canManage && $csrf!=='' && is_array($selected) && preg_match('/^new-measure(?:-for-defect)?:/D',$context['edit'])) {
                 require_once $src . 'Maintenance/OfficeMaintenanceAdvice.php';
                 try {
                     $context['maintenance_advice']=\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::preview($state['dossier'],$selected,$context['edit'],$_GET,(int)date('Y'));

@@ -299,6 +299,21 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             status, _, body = request(query=knowledge_query, accept="text/html")
             demand(status==200 and b"CI nieuw concept" not in body,"Unapproved draft exposed as advice source")
             demand(request(query={"tab":"inspection"},data={**post,"knowledge_rule":{**rule,"price_year":""}})[0]==422,"Incomplete price accepted")
+            retry_rule = {**rule, "title": 'CI retry "<script>"', "description": "CI <maatregel>", "price_year": ""}
+            before_retry = db.execute("SELECT COUNT(*) FROM office_ai_knowledge_revisions").fetchone()[0]
+            status, _, body = request(query={"tab":"inspection"},data={**post,"knowledge_rule":retry_rule},accept="text/html")
+            demand(status==422 and b"Kennisregel als concept opslaan" in body and b'<details class="mjop-editor" open><summary>Nieuwe onderhoudskennis' in body,"Validation loses authoring workspace")
+            demand(b'CI retry &quot;&lt;script&gt;&quot;' in body and b'CI &lt;maatregel&gt;</textarea>' in body and b'CI retry "<script>"' not in body,"Retry loses or fails to escape author input")
+            for marker in (b'name="knowledge_project" value="1"', b'name="knowledge_domain" value="inspection"',
+                           b'name="knowledge_rule[material]" maxlength="180" value="CI hout"',
+                           b'name="knowledge_rule[unit_cost_euros]" inputmode="decimal" maxlength="14" value="123,45"',
+                           b'name="knowledge_rule[cycle_years]" value="6"', b'<option value="preventief" selected>',
+                           b'<option value="maintenance" selected>', b'<option value="0" selected>'):
+                demand(marker in body, "Retry lost field: "+repr(marker))
+            demand(db.execute("SELECT COUNT(*) FROM office_ai_knowledge_revisions").fetchone()[0]==before_retry,"Failed authoring created knowledge")
+            status, _, body = request(query={"tab":"inspection"},data={**post,"knowledge_rule":{**retry_rule,"price_year":"2026"}},accept="text/html")
+            demand(status==303, "Corrected authoring form cannot be saved")
+            demand(db.execute("SELECT COUNT(*) FROM office_ai_knowledge_revisions").fetchone()[0]==before_retry+1,"Corrected authoring did not create exactly one draft")
             demand(request(query={"tab":"inspection"},data={**post,"revision":"999"})[0]==409,"Stale authoring revision accepted")
             demand(request(query={"tab":"inspection"},data=post,complete=False)[0]==422,"Incomplete authoring form accepted")
             print("MAINTENANCE_KNOWLEDGE_AUTHORING_HTTP=PASS")
