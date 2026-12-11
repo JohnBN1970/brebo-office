@@ -211,6 +211,8 @@ final class OfficeMaintenanceView
         $h.='</select></label></div><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Bronnen tonen</button></div></form>';
         if (($k['project']??null)!==null) {
             if(($k['created']??false)&&($k['can_create']??false))$h.='<p class="mjop-note" role="status">Kennisregel als concept opgeslagen; onafhankelijke goedkeuring is nog nodig.</p>';
+            $reviewUrl='/office-test/beheer/ai-kennis?'.http_build_query(['project_id'=>$k['project'],'domain'=>$k['domain'],'status'=>($k['created']??false)?'draft':'all']);
+            $h.='<p><a class="mjop-button mjop-button-secondary" href="'.self::h($reviewUrl).'" target="_blank" rel="noopener">Kennis beoordelen en beheren</a></p>';
             $h.=self::knowledgeRuleForm($c,$k);
             $rows=$k['catalogue']??[];
             if ($rows===[]) $h.='<p class="mjop-note">Geen actuele goedgekeurde bronnen voor deze selectie.</p>';

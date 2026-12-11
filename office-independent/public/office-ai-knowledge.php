@@ -32,33 +32,32 @@ try {
     $db=new PDO((string)getenv('OFFICE_INTAKE_PDO_DSN'),getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
     if ($operator===null) {
-        if($method==='POST'){http_response_code(401);exit('Sessie verlopen.');}
-        header('Location: '.OfficeMount::route('inloggen'),true,302);exit;
-    }
-    $actor=(string)$operator->operatorId;
-    $access=new OfficeAiKnowledgeAccess($db);
-    $project=$_GET['project_id']??'';$domain=$_GET['domain']??'inspection';$id=$_GET['knowledge_id']??'';$status=$_GET['status']??'all';$offset=$_GET['offset']??'0';
-    if (!is_string($project)||($project!==''&&(!preg_match('/^[1-9][0-9]{0,18}$/D',$project)||(string)(int)$project!==$project))
-        || !is_string($domain)||!isset(OfficeAiKnowledgeView::DOMAINS[$domain])
-        || !is_string($id)||($id!==''&&!preg_match('/^[a-f0-9]{32}$/D',$id))
-        || !is_string($status)||!in_array($status,['all','draft','approved','withdrawn'],true)
-        || !is_string($offset)||!preg_match('/^(0|[1-9][0-9]{0,5})$/D',$offset)||(int)$offset>100000
-        || ($project===''&&($id!==''||$method==='POST'))) {
-        http_response_code(400);exit('Ongeldige kennisselectie.');
-    }
-    if ($project!==''&&!$access($actor,'project',$project,'read')) {http_response_code(403);exit('Geen toegang tot projectkennis.');}
-    $store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
-    $secret=getenv('OFFICE_CL204_CSRF_SECRET');
+        $withdrawError='';$retryReason='';
     if($method==='POST'){
-        if ($id===''||!is_string($secret)||strlen($secret)<32||!$access($actor,'project',$project,'review')) {http_response_code(403);exit('Goedkeuring niet toegestaan.');}
-        try {(new OfficeAiKnowledgeReview($store))->approve($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);}
-        catch(InvalidArgumentException $e){http_response_code(400);exit('Ongeldig of onvolledig beoordelingsformulier.');}
+        $action=$_POST['action']??null;
+        if(!is_string($action)||!in_array($action,['approve','withdraw'],true)){http_response_code(400);exit('Ongeldige kennisactie.');}
+        $permission=$action==='approve'?'review':'withdraw';
+        if ($id===''||!is_string($secret)||strlen($secret)<32||!$access($actor,'project',$project,$permission)) {http_response_code(403);exit('Kennisactie niet toegestaan.');}
+        $service=new OfficeAiKnowledgeReview($store);
+        try {
+            if($action==='approve')$service->approve($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
+            else $service->withdraw($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
+        } catch(InvalidArgumentException $e){http_response_code(400);exit('Ongeldig of onvolledig beoordelingsformulier.');}
         catch(RuntimeException $e){
-            if(in_array($e->getMessage(),['knowledge_access_denied','knowledge_csrf_denied'],true)){http_response_code(403);exit('Goedkeuring niet toegestaan.');}
-            if(in_array($e->getMessage(),['knowledge_approval_denied','knowledge_approval_conflict'],true)){http_response_code(409);exit('De bron of revisie is gewijzigd, of onafhankelijke goedkeuring is niet mogelijk. Open de bron opnieuw.');}
-            throw $e;
+            if(in_array($e->getMessage(),['knowledge_access_denied','knowledge_csrf_denied'],true)){http_response_code(403);exit('Kennisactie niet toegestaan.');}
+            if(in_array($e->getMessage(),['knowledge_approval_denied','knowledge_approval_conflict','knowledge_revision_conflict','knowledge_withdrawal_conflict'],true)){http_response_code(409);exit('De bron of revisie is gewijzigd, of de actie is niet mogelijk. Open de bron opnieuw.');}
+            if($action==='withdraw'&&$e->getMessage()==='knowledge_withdrawal_reason_required'){
+                // Only a valid, authorized withdrawal envelope reaches this case.
+                // Recheck identity below before restoring input; never rebase stale actions.
+                $withdrawError='Vul een geldige reden voor intrekking in (maximaal 1000 bytes).';
+                $retryReason=is_string($_POST['reason']??null)?$_POST['reason']:'';
+                http_response_code(422);
+            } else throw $e;
         }
-        header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'domain'=>$domain,'knowledge_id'=>$id,'approved'=>'1']),true,303);exit;
+        if($withdrawError===''){
+            $notice=$action==='approve'?'approved':'withdrawn';
+            header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'domain'=>$domain,'knowledge_id'=>$id,$notice=>'1']),true,303);exit;
+        }
     }
     $q=$db->prepare("SELECT DISTINCT p.id,p.code,p.title FROM office_projects p JOIN office_project_memberships m ON m.project_id=p.id WHERE m.operator_id=? AND m.permission IN ('read','manage') ORDER BY p.code,p.id");
     $q->execute([$actor]);$projects=[];
@@ -70,12 +69,19 @@ try {
         if($id!==''){
             $history=$store->history($actor,'project',$project,$id);
             if(!$history||$history[0]['domain_code']!==$domain){http_response_code(404);exit('Kennisbron niet gevonden.');}
-            $csrf='';$latest=$history[0];
-            $mayReview=$access($actor,'project',$project,'review') && is_string($secret) && strlen($secret)>=32 && (string)$latest['authored_by']!==$actor && $latest['status']==='draft'
+            $csrf='';$withdrawCsrf='';$latest=$history[0];
+            $validContext=is_string($secret) && strlen($secret)>=32
                 && preg_match('/^[a-f0-9]{64}$/D',(string)$latest['content_sha256'])
                 && hash_equals((string)$latest['content_sha256'],hash('sha256',(string)$latest['content']));
+            $mayReview=$validContext && $access($actor,'project',$project,'review') && (string)$latest['authored_by']!==$actor && $latest['status']==='draft';
             if($mayReview)$csrf=OfficeAiKnowledgeReview::token($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256']);
-            $panel=OfficeAiKnowledgeView::reviewPanel($history,$actor,$csrf,$mayReview);
+            if($validContext&&in_array($latest['status'],['draft','approved'],true)&&$access($actor,'project',$project,'withdraw'))
+                $withdrawCsrf=OfficeAiKnowledgeReview::withdrawalToken($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256'],(string)$latest['status']);
+            if($withdrawError!==''&&($withdrawCsrf===''||(string)$latest['revision']!==($_POST['revision']??null)
+                ||$latest['status']!==($_POST['expected_status']??null)||!hash_equals($withdrawCsrf,(string)($_POST['csrf']??'')))){
+                http_response_code(409);exit('Kennisbron gewijzigd. Open de bron opnieuw.');
+            }
+            $panel=OfficeAiKnowledgeView::reviewPanel($history,$actor,$csrf,$mayReview,$withdrawCsrf,$retryReason);
         }
     }
     $e=static fn(string $s):string=>htmlspecialchars($s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
@@ -94,6 +100,8 @@ try {
         if((int)$offset>0)echo '<p><a href="'.$e($path.'?'.http_build_query($pageQuery+['offset'=>max(0,(int)$offset-100)])).'">Vorige 100 regels</a></p>';
         if(count($rows)===100&&(int)$offset<100000)echo '<p><a href="'.$e($path.'?'.http_build_query($pageQuery+['offset'=>(int)$offset+100])).'">Volgende 100 regels</a></p>';
         if(($_GET['approved']??null)==='1'&&$history&&$history[0]['status']==='approved')echo '<p role="status">Revisie is goedgekeurd.</p>';
+        if(($_GET['withdrawn']??null)==='1'&&$history&&$history[0]['status']==='withdrawn')echo '<p role="status">Revisie is ingetrokken.</p>';
+        if($withdrawError!=='')echo '<p role="alert">'.$e($withdrawError).'</p>';
         echo $panel;
     }
     echo '</main></body></html>';
