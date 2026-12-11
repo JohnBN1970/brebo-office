@@ -4,7 +4,7 @@ declare(strict_types=1);
 if(!isset($printProfileRepository,$printCompanyProfiles,$h,$draft,$workbenchUrl,$csrf))return;
 echo '<section id="calc-management" class="panel"><h2>Beheer · afdruksjablonen</h2>';
 echo '<p>Bedrijfsbrede interne sjablonen. Elke wijziging maakt een nieuwe revisie; eerdere revisies blijven raadpleegbaar. Alleen afdrukinstellingen, geen bedragen of klantgegevens.</p>';
-if(!$printProfileRepository::available()){
+if(!$collaborationEnabled||!$printProfileRepository::available()){
     echo '<p role="status">Bedrijfssjablonen zijn nog niet vrijgegeven. De vaste standaardprofielen blijven beschikbaar.</p></section>';
     return;
 }
