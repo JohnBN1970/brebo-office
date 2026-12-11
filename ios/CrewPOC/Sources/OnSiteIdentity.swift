@@ -131,12 +131,14 @@ final class OnSiteIdentityStore: ObservableObject {
                         displayName: bootstrap.employee.displayName, language: officeLanguage)
     }
 
-    func activate(activationToken: String) async {
+    @discardableResult
+    func activate(activationToken: String) async -> Bool {
         let token = activationToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty, !activationInProgress else { return }
+        guard !token.isEmpty, !activationInProgress else { return false }
         if redeemedActivationToken == token, deviceToken() != nil {
             await refreshBootstrap()
-            return
+            if case .linked = state { return true }
+            return false
         }
         activationInProgress = true
         defer { activationInProgress = false }
@@ -150,8 +152,11 @@ final class OnSiteIdentityStore: ObservableObject {
             state = .unlinked
             redeemedActivationToken = token
             await refreshBootstrap()
+            if case .linked = state { return true }
+            return false
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
