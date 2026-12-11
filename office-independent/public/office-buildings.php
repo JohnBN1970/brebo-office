@@ -6,7 +6,7 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src https://service.pdok.nl data:; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src https://service.pdok.nl https://geo.api.vlaanderen.be data:; base-uri 'none'; frame-ancestors 'none'");
 if (!in_array(($_SERVER['REQUEST_METHOD'] ?? ''), ['GET', 'POST'], true)) {
   header('Allow: GET, POST');
   http_response_code(405);
@@ -470,15 +470,28 @@ if ($detail) {
     $pdokStorageMissing = ['schema-inspectie'];
   }
 }
-// PDOK lookup is read-only and intentionally isolated from the building query.
-// Do not use PDOK availability as a prerequisite for showing an authorized building.
+// Read-only address search is isolated from building persistence and authorization.
+// A Belgian address must never be shown as an unrelated Dutch BAG location.
+require_once dirname(__DIR__) . '/src/Buildings/OfficeBuildingAddressSearch.php';
 $pdokResults = [];
 $pdokNotice = '';
 $pdokQuery = '';
-if ($detail && isset($_GET['pdok_q'])) {
-  $pdokQuery = trim((string)$_GET['pdok_q']);
+$addressRequestedCountry = is_string($_GET['address_country'] ?? null) && in_array($_GET['address_country'], ['nl', 'be'], true)
+  ? $_GET['address_country'] : '';
+$addressSource = 'nl';
+if ($detail && isset($_GET['pdok_q']) && is_string($_GET['pdok_q'])) {
+  $pdokQuery = trim($_GET['pdok_q']);
+  $addressSource = \Brebo\Office\Buildings\OfficeBuildingAddressSearch::source($pdokQuery, $addressRequestedCountry);
   if (strlen($pdokQuery) < 3 || strlen($pdokQuery) > 160) {
     $pdokNotice = 'Vul een adres in van 3 tot 160 tekens.';
+  } elseif ($addressSource === 'be') {
+    try {
+      $pdokResults = \Brebo\Office\Buildings\OfficeBuildingAddressSearch::flemishResults($pdokQuery);
+      if ($pdokResults === []) $pdokNotice = 'Geen officieel Belgisch huisnummeradres gevonden dat bij de zoekopdracht past.';
+    } catch (Throwable $addressError) {
+      error_log('Office buildings: Flemish address lookup unavailable');
+      $pdokNotice = 'Het Vlaamse Adressenregister is tijdelijk niet bereikbaar. De gebouwgegevens blijven beschikbaar.';
+    }
   } else {
     try {
       $url = 'https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?' . http_build_query([
@@ -494,13 +507,13 @@ if ($detail && isset($_GET['pdok_q'])) {
       }
       $payload = json_decode($json, true, 64, JSON_THROW_ON_ERROR);
       foreach (($payload['response']['docs'] ?? []) as $doc) {
-        if (!is_array($doc) || !preg_match('/^POINT\\s*\\(\\s*(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)\\s*\\)$/i', (string)($doc['centroide_ll'] ?? ''), $m)) {
+        if (!is_array($doc) || !preg_match('/^POINT\s*\(\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*\)$/i', (string)($doc['centroide_ll'] ?? ''), $m)) {
           continue;
         }
         $lon = (float)$m[1];
         $lat = (float)$m[2];
         if ($lat < 50 || $lat > 54 || $lon < 3 || $lon > 8) continue;
-        $pdokResults[] = ['id' => (string)($doc['id'] ?? ''), 'bag_id'=>(($doc['type']??null)==='adres' && is_string($doc['nummeraanduiding_id']??null) && preg_match('/^[0-9]{16}$/D',$doc['nummeraanduiding_id']))?$doc['nummeraanduiding_id']:'', 'label' => (string)($doc['weergavenaam'] ?? ''), 'lat' => $lat, 'lon' => $lon];
+        $pdokResults[] = ['source'=>'nl', 'id' => (string)($doc['id'] ?? ''), 'bag_id'=>(($doc['type']??null)==='adres' && is_string($doc['nummeraanduiding_id']??null) && preg_match('/^[0-9]{16}$/D',$doc['nummeraanduiding_id']))?$doc['nummeraanduiding_id']:'', 'label' => (string)($doc['weergavenaam'] ?? ''), 'lat' => $lat, 'lon' => $lon];
       }
       if ($pdokResults === []) $pdokNotice = 'Geen bruikbare BAG-locatie gevonden.';
     } catch (Throwable $pdokError) {
@@ -756,46 +769,76 @@ if ($detail) {
     echo '</section>';
   }
   if ($activeTab==='locatie') {
-  echo '<section id="locatie"><h2>PDOK / BAG-locatie</h2><p>Zoek een officieel BAG-adres, zoals in SB Office. Selecteer een officieel adres om de locatie te bekijken of te koppelen.</p>';
-  if ($pdokStorageReady) {
-    echo '<p role="status">Opslagvelden beschikbaar.</p>';
-  } else {
-    echo '<p role="status">Permanente BAG-opslag nog niet beschikbaar: ontbrekende velden of controle: ' . $h(implode(', ', $pdokStorageMissing)) . '.</p>';
-  }
-  if ($bagToken==='') echo '<p role="status">BAG koppelen is niet vrijgegeven: controleer de schrijfrechten voor dit gebouw en de BAG- en auditactivering. De kaart blijft beschikbaar.</p>';
-  echo '<form method="get" action="/office-test/gebouwen"><input type="hidden" name="id" value="' . (int)$buildingId . '"><input type="hidden" name="tab" value="locatie"><label for="pdok-q">Adres zoeken</label> <input id="pdok-q" name="pdok_q" maxlength="160" required value="' . $h($pdokQuery !== '' ? $pdokQuery : trim(implode(' ', array_filter([$selectedBuilding['street_address'] ?? '', $selectedBuilding['postal_code'] ?? '', $selectedBuilding['city'] ?? ''])))) . '" class="office-building-address-input"> <button type="submit">Zoeken in BAG</button></form>';
-  if ($pdokNotice !== '') echo '<p role="status">' . $h($pdokNotice) . '</p>';
-  $selectedIndex = filter_input(INPUT_GET, 'pdok_choice', FILTER_VALIDATE_INT);
-  if (!is_int($selectedIndex) || !array_key_exists($selectedIndex, $pdokResults)) $selectedIndex = 0;
-  foreach ($pdokResults as $index => $result) {
-    echo '<p><strong>' . $h($result['label']) . '</strong> — ' . $h($result['lat']) . ', ' . $h($result['lon']);
-    if ($index === $selectedIndex) {
-      echo ' <strong>(geselecteerd voor kaart)</strong>';
+    echo '<section id="locatie"><h2>Adreslocatie en luchtfoto</h2><p>Zoek een adres via de Nederlandse BAG of het Vlaamse Adressenregister. Bekijk alleen de locatie van een bewust geselecteerd zoekresultaat.</p>';
+    if ($addressSource==='nl') {
+      if ($pdokStorageReady) {
+        echo '<p role="status">BAG-opslagvelden beschikbaar.</p>';
+      } else {
+        echo '<p role="status">BAG-opslag niet beschikbaar: ' . $h(implode(', ', $pdokStorageMissing)) . '.</p>';
+      }
+      if ($bagToken==='') echo '<p role="status">BAG koppelen is niet vrijgegeven: controleer schrijfrechten en activering. De kaart blijft beschikbaar.</p>';
     } else {
-      $choiceUrl = '/office-test/gebouwen?' . http_build_query([
-        'id' => $buildingId, 'tab'=>'locatie', 'pdok_q' => $pdokQuery, 'pdok_choice' => $index,
-      ]);
-      echo ' <a href="' . $h($choiceUrl) . '">Toon op kaart</a>';
+      echo '<p role="status">Belgische huisnummeradressen komen uit Digitaal Vlaanderen. BAG-koppeling is uitsluitend voor Nederlandse adressen; Belgische resultaten zijn voorlopig alleen voor kaartweergave en veranderen de gebouwregistratie niet.</p>';
     }
-    echo '</p>';
-  }
-  if ($bagRow!==null && !empty($bagRow['bag_id'])) echo '<p>Gekoppeld BAG-adres: '.$h($bagRow['bag_id']).' · geverifieerd '.$h($bagRow['bag_verified_at']).'</p>';
-  if ($pdokResults !== [] || ($bagRow!==null && !empty($bagRow['bag_id']) && is_numeric($bagRow['latitude']) && is_numeric($bagRow['longitude']))) {
-    $location = $pdokResults!==[]?$pdokResults[$selectedIndex]:['lat'=>$bagRow['latitude'],'lon'=>$bagRow['longitude']];
-    if ($bagToken!=='' && preg_match('/^[0-9]{16}$/D',$location['bag_id']??'')) echo '<form method="post" action="/office-test/gebouwen?id='.(int)$buildingId.'"><input type="hidden" name="building_action" value="link_bag"><input type="hidden" name="csrf_token" value="'.$h($bagToken).'"><input type="hidden" name="revision" value="'.$h(\Brebo\Office\Buildings\OfficeBuildingPdokLocationRepository::revision($bagRow)).'"><input type="hidden" name="bag_id" value="'.$h($location['bag_id']).'"><button type="submit">BAG-adres koppelen</button></form>';
-    elseif ($pdokResults!==[] && $bagToken!=='') echo '<p role="status">Kies een officieel adres met huisnummer om dit gebouw te koppelen.</p>';
-    $lat = $location['lat']; $lon = $location['lon'];
-    $r = 6378137.0; $x = $r * deg2rad($lon); $y = $r * log(tan(M_PI / 4 + deg2rad($lat) / 2));
-    $bbox = implode(',', [$x - 90, $y - 52, $x + 90, $y + 52]);
-    $mapUrl = 'https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?' . http_build_query([
-      'service' => 'WMS', 'version' => '1.3.0', 'request' => 'GetMap',
-      'layers' => 'Actueel_orthoHR', 'styles' => '', 'crs' => 'EPSG:3857',
-      'bbox' => $bbox, 'width' => 900, 'height' => 520,
-      'format' => 'image/jpeg', 'transparent' => 'false',
-    ]);
-    echo '<figure class="office-building-map"><img src="' . $h($mapUrl) . '" alt="PDOK-luchtfoto rondom het geselecteerde BAG-zoekresultaat"><figcaption>PDOK-luchtfoto bij de weergegeven locatie.</figcaption></figure>';
-  }
-  echo '</section>';
+    echo '<form method="get" action="/office-test/gebouwen"><input type="hidden" name="id" value="' . (int)$buildingId . '"><input type="hidden" name="tab" value="locatie">'
+      . '<label for="address-country">Land</label> <select id="address-country" name="address_country">'
+      . '<option value=""'.($addressRequestedCountry===''?' selected':'').'>Automatisch op basis van adres</option>'
+      . '<option value="nl"'.($addressRequestedCountry==='nl'?' selected':'').'>Nederland (BAG)</option>'
+      . '<option value="be"'.($addressRequestedCountry==='be'?' selected':'').'>België (Adressenregister)</option>'
+      . '</select> <label for="pdok-q">Adres zoeken</label> <input id="pdok-q" name="pdok_q" maxlength="160" required value="'
+      . $h($pdokQuery !== '' ? $pdokQuery : trim(implode(' ', array_filter([$selectedBuilding['street_address'] ?? '', $selectedBuilding['postal_code'] ?? '', $selectedBuilding['city'] ?? '']))))
+      . '" class="office-building-address-input"> <button type="submit">Adres zoeken</button></form>';
+    if ($pdokNotice !== '') echo '<p role="status">' . $h($pdokNotice) . '</p>';
+    // Never auto-select result zero: fuzzy address matches can be geographically unrelated.
+    $selectedIndex = filter_input(INPUT_GET, 'pdok_choice', FILTER_VALIDATE_INT);
+    if (!is_int($selectedIndex) || !array_key_exists($selectedIndex, $pdokResults)) $selectedIndex = null;
+    foreach ($pdokResults as $index => $result) {
+      echo '<p><strong>' . $h($result['label']) . '</strong> — ' . $h($result['lat']) . ', ' . $h($result['lon']);
+      if ($index === $selectedIndex) {
+        echo ' <strong>(geselecteerd voor kaart)</strong>';
+      } else {
+        $choiceUrl = '/office-test/gebouwen?' . http_build_query([
+          'id' => $buildingId, 'tab'=>'locatie', 'pdok_q' => $pdokQuery,
+          'address_country' => $addressRequestedCountry, 'pdok_choice' => $index,
+        ]);
+        echo ' <a href="' . $h($choiceUrl) . '">Toon op kaart</a>';
+      }
+      echo '</p>';
+    }
+    if ($bagRow!==null && !empty($bagRow['bag_id'])) echo '<p>Gekoppeld BAG-adres: '.$h($bagRow['bag_id']).' · geverifieerd '.$h($bagRow['bag_verified_at']).'</p>';
+    $location = null;
+    if ($selectedIndex !== null) {
+      $location = $pdokResults[$selectedIndex];
+    } elseif ($pdokQuery === '' && $bagRow !== null && !empty($bagRow['bag_id'])
+      && is_numeric($bagRow['latitude']) && is_numeric($bagRow['longitude'])) {
+      $location = ['source'=>'nl', 'bag_id'=>$bagRow['bag_id'], 'lat'=>$bagRow['latitude'], 'lon'=>$bagRow['longitude']];
+    }
+    if ($location !== null) {
+      if (($location['source']??'')==='nl' && $selectedIndex !== null
+        && $bagToken!=='' && preg_match('/^[0-9]{16}$/D', $location['bag_id']??'')) {
+        echo '<form method="post" action="/office-test/gebouwen?id='.(int)$buildingId.'"><input type="hidden" name="building_action" value="link_bag"><input type="hidden" name="csrf_token" value="'.$h($bagToken).'"><input type="hidden" name="revision" value="'.$h(\Brebo\Office\Buildings\OfficeBuildingPdokLocationRepository::revision($bagRow)).'"><input type="hidden" name="bag_id" value="'.$h($location['bag_id']).'"><button type="submit">BAG-adres koppelen</button></form>';
+      } elseif (($location['source']??'')==='nl' && $selectedIndex!==null && $bagToken!=='') {
+        echo '<p role="status">Kies een officieel BAG-adres met huisnummer om te koppelen.</p>';
+      }
+      if (($location['source']??'')==='be') {
+        $mapUrl = \Brebo\Office\Buildings\OfficeBuildingAddressSearch::flemishMapUrl($location);
+        echo '<figure class="office-building-map"><img src="'.$h($mapUrl).'" alt="Officiële Vlaamse luchtfoto bij het geselecteerde adres"><figcaption>Luchtfoto: © Digitaal Vlaanderen. Kaartweergave is geen opgeslagen BAG-koppeling.</figcaption></figure>';
+      } else {
+        $lat = (float)$location['lat']; $lon = (float)$location['lon'];
+        $r = 6378137.0; $x = $r * deg2rad($lon); $y = $r * log(tan(M_PI / 4 + deg2rad($lat) / 2));
+        $bbox = implode(',', [$x - 90, $y - 52, $x + 90, $y + 52]);
+        $mapUrl = 'https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?' . http_build_query([
+          'service' => 'WMS', 'version' => '1.3.0', 'request' => 'GetMap',
+          'layers' => 'Actueel_orthoHR', 'styles' => '', 'crs' => 'EPSG:3857',
+          'bbox' => $bbox, 'width' => 900, 'height' => 520,
+          'format' => 'image/jpeg', 'transparent' => 'false',
+        ]);
+        echo '<figure class="office-building-map"><img src="' . $h($mapUrl) . '" alt="PDOK-luchtfoto bij het geselecteerde BAG-adres"><figcaption>PDOK-luchtfoto bij de bewust gekozen locatie.</figcaption></figure>';
+      }
+    } elseif ($pdokResults !== []) {
+      echo '<p role="status">Selecteer eerst een adres met ‘Toon op kaart’. Er is nog geen locatie gekozen of gekoppeld.</p>';
+    }
+    echo '</section>';
   }
   echo '</div></main></body></html>';
   exit;
