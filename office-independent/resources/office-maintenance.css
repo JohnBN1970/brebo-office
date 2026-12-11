@@ -136,6 +136,8 @@ html[data-office-theme=night] .mjop-workbench{
 html[data-office-theme=night] .mjop-workbench :is(.mjop-panel,.mjop-metric,.mjop-editor,.mjop-board-scroll,.mjop-period,.mjop-empty,.mjop-note,.mjop-photo-unavailable,.mjop-defect-photo,.mjop-defect-photo figcaption){background:var(--mjop-paper);color:var(--mjop-ink);border-color:var(--mjop-line)}
 html[data-office-theme=night] .mjop-workbench :is(.mjop-period,.mjop-note,.mjop-empty,.mjop-editor .mjop-editor,.mjop-board-count){background:var(--mjop-soft);color:var(--mjop-ink)}
 html[data-office-theme=night] .mjop-workbench :is(.mjop-field,.mjop-check,.mjop-period-status,.mjop-period-context,.mjop-period-help,.mjop-board-controls label,.mjop-board-footnote,.mjop-workbench-footer,.mjop-muted,.mjop-form-actions>span,.mjop-text-button){color:var(--mjop-muted)}
+html[data-office-theme=night] .mjop-standalone .mjop-workbench :is(input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea){background:var(--mjop-soft);color:var(--mjop-ink);border-color:var(--mjop-line)}
+html[data-office-theme=night] .mjop-standalone .mjop-workbench input::placeholder{color:var(--mjop-muted)}
 html[data-office-theme=night] .mjop-workbench .mjop-hero{background:#132d40;color:#fff}
 html[data-office-theme=night] .mjop-workbench .mjop-hero h1{color:#fff}
 html[data-office-theme=night] .mjop-workbench .mjop-tabs a{color:var(--mjop-muted)}
