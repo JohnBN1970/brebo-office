@@ -105,12 +105,13 @@ try {
     if (!is_string($pool) || preg_match('/^\[brebo-office-test\]\s*$/m',$pool) !== 1
         || preg_match_all('/^\[[^\]]+\]/m',$pool) !== 1) calcVpsBlock('ISOLATED_FPM_POOL_REQUIRED');
     $flags=OfficeCalcWorkbenchSchemaPlan::flags($pool);
-    $features=['commercial','structure','ai_proposals','commercial_method'];
+    $features=['commercial','structure','ai_proposals','commercial_method','print_profiles'];
     $flagMap=[
         'commercial'=>['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED'],
         'structure'=>['OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED'],
         'ai_proposals'=>['OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED'],
         'commercial_method'=>['OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED'],
+        'print_profiles'=>['OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED'],
     ];
     $states=OfficeCalcWorkbenchSchemaPlan::plan($db,$release,$features);
     foreach ($features as $feature) {
