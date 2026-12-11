@@ -302,6 +302,7 @@ jobs:
         run: |
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeProjectPagesV3Test.php
           php office-independent/tests/test_project_portfolio_gantt.php
+          php office-independent/tests/test_project_planning_writer.php
       - name: Validate project WBS and RBS projections
         run: php office-independent/tests/OfficeProjectBreakdownTest.php
       - name: Verify native project mail context and direct message authorization

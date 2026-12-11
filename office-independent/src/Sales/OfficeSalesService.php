@@ -62,15 +62,24 @@ final class OfficeSalesService {
     return (int)$this->db->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('office_project_contracts','office_project_terms')")->fetchColumn()===2;
   }
 
-  public function termChoices(): array {
+  public function termChoices(?int $projectId=null): array {
+    $this->authorize();
+    $this->project($projectId);
     if(!$this->termsAvailable())return [];
-    $q=$this->db->prepare("SELECT t.id,t.term_number,t.description,t.percentage,t.amount,t.due_date,c.contract_number,c.office_project_id,p.title AS project_title
+    $sql="SELECT t.id,t.term_number,t.description,t.percentage,t.amount,t.due_date,c.contract_number,c.office_project_id,p.title AS project_title
       FROM office_project_terms t JOIN office_project_contracts c ON c.id=t.contract_id JOIN office_projects p ON p.id=c.office_project_id
       LEFT JOIN office_finance_sales_context x ON x.source_term_id=t.id
       WHERE x.invoice_id IS NULL AND t.amount>0 AND c.contract_amount>0 AND c.currency='EUR'
       AND t.status NOT IN ('cancelled','canceled','void','paid','invoiced') AND c.status NOT IN ('cancelled','canceled','void')
-      AND EXISTS(SELECT 1 FROM office_project_memberships m WHERE m.project_id=p.id AND m.operator_id=? AND m.permission IN ('read','manage'))
-      ORDER BY p.title,t.term_number LIMIT 300");$q->execute([$this->operatorId]);return $q->fetchAll(PDO::FETCH_ASSOC);
+      AND EXISTS(SELECT 1 FROM office_project_memberships m WHERE m.project_id=p.id AND m.operator_id=? AND m.permission IN ('read','manage'))";
+    $params=[$this->operatorId];
+    if ($projectId!==null) {
+      $sql.=' AND p.id=?';
+      $params[]=$projectId;
+    }
+    $q=$this->db->prepare($sql.' ORDER BY p.title,t.term_number,t.id LIMIT 300');
+    $q->execute($params);
+    return $q->fetchAll(PDO::FETCH_ASSOC);
   }
 
   public function sourceTerm(int $id,bool $lock=false): array {
