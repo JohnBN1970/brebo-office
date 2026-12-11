@@ -49,7 +49,7 @@ try {
     $planFile = $release.'/deployment/vps/OfficeCalcWorkbenchSchemaPlan.php';
     if (!is_file($planFile) || is_link($planFile)) calcVpsBlock('SCHEMA_PLAN_SOURCE_MISSING');
     $planBytes = file_get_contents($planFile);
-    $planGitBlob = '484a09de9e40bc57a0ea906611acfa0d373e5a59';
+    $planGitBlob = '97ff34aec000932fc0a64a028bf1b10bbf626293';
     if (!is_string($planBytes)
         || !hash_equals($planGitBlob, sha1('blob '.strlen($planBytes)."\0".$planBytes))) {
         calcVpsBlock('REVIEWED_SCHEMA_PLAN_BLOB_CHANGED');
@@ -105,12 +105,13 @@ try {
     if (!is_string($pool) || preg_match('/^\[brebo-office-test\]\s*$/m',$pool) !== 1
         || preg_match_all('/^\[[^\]]+\]/m',$pool) !== 1) calcVpsBlock('ISOLATED_FPM_POOL_REQUIRED');
     $flags=OfficeCalcWorkbenchSchemaPlan::flags($pool);
-    $features=['commercial','structure','ai_proposals','commercial_method'];
+    $features=['commercial','structure','ai_proposals','commercial_method','print_profiles'];
     $flagMap=[
         'commercial'=>['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED'],
         'structure'=>['OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED'],
         'ai_proposals'=>['OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED'],
         'commercial_method'=>['OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED'],
+        'print_profiles'=>['OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED'],
     ];
     $states=OfficeCalcWorkbenchSchemaPlan::plan($db,$release,$features);
     foreach ($features as $feature) {
