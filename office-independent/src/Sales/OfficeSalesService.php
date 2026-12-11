@@ -154,6 +154,29 @@ final class OfficeSalesService {
     }catch(\Throwable $e){$this->db->rollBack();if($source!==null&&$e instanceof \PDOException&&in_array((string)$e->getCode(),['23000','23505','19'],true))throw new \DomainException('Voor deze termijn bestaat al een factuur.');throw $e;}
   }
 
+  /** Archive only an unissued free draft; retain the complete record and audit. */
+  public function archiveDraft(int $id,int $revision,string $reason): void {
+    $this->authorize(true);
+    $reason=trim($reason);
+    if($reason===''||strlen($reason)>500||preg_match('/[\x00-\x1f]/',$reason))throw new \InvalidArgumentException('Vul een reden in (maximaal 500 bytes).');
+    $this->db->beginTransaction();
+    try{
+      if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
+        $q=$this->db->prepare('SELECT id FROM office_finance_sales_invoice WHERE id=? FOR UPDATE');$q->execute([$id]);
+      }
+      $row=$this->get($id,true);
+      if($row['status']!=='draft'||(int)$row['revision']!==$revision||!empty($row['invoice_number'])||!empty($row['provider_json'])||(int)$row['paid_cents']!==0)throw new \DomainException('Alleen een actueel, onuitgegeven concept kan worden verwijderd uit de werklijst.');
+      if(!empty($row['source_term_id'])||!empty($row['source_contract_id']))throw new \DomainException('Verwijder een termijnconcept niet zonder controle van de contractreservering.');
+      $q=$this->db->prepare('SELECT 1 FROM office_finance_sales_delivery WHERE invoice_id=?');$q->execute([$id]);
+      if($q->fetchColumn()!==false)throw new \DomainException('Er is een verzendpoging vastgelegd; controleer eerst de verzenduitkomst.');
+      $q=$this->db->prepare("UPDATE office_finance_sales_invoice SET status='archived',revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='draft'");
+      $q->execute([gmdate('c'),$id,$revision]);
+      if($q->rowCount()!==1)throw new \DomainException('Het concept is inmiddels gewijzigd; laad opnieuw.');
+      $this->audit($id,'draft_archived',['reason'=>$reason,'previous_revision'=>$revision]);
+      $this->db->commit();
+    }catch(\Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
+  }
+
   public static function status(array $row, string $today): string {
     if ($row['status']!=='sent') return (string)$row['status'];
     if ((int)$row['paid_cents'] >= (int)$row['gross_cents']) return 'paid';
