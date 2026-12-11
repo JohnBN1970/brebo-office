@@ -2285,7 +2285,27 @@ $dashboardHtml = '<div class="project-dashboard"><h2>Project in één oogopslag<
 if ($simpleWorkspace && $activeTab==='overzicht' && !$isDashboardDemo) {
   require_once dirname(__DIR__).'/src/Project/OfficeProjectDashboardView.php';
   $dashboardView=\Brebo\Office\Project\OfficeProjectDashboardView::class;
+  require_once dirname(__DIR__).'/src/Project/OfficeProjectDashboardSources.php';
+  $dashboardSources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,(string)$operator->operatorId);
+  $dashboardToday=(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Brussels')))->format('Y-m-d');
   $position=null;
+  $bookedCosts=null;
+  $valuedLabor=null;
+  $visibleCostTotal=null;
+  $approvedHistory=null;
+  $planningStatus=null;
+  try {
+    $approvedHistory=$dashboardSources->approvedHours((int)$projectId,$dashboardToday);
+  } catch (\Throwable $error) {
+    error_log('Office project approved hours unavailable: '.$error::class);
+  }
+  if (getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED')==='enabled') {
+    try {
+      $planningStatus=$dashboardSources->planning((int)$projectId,$dashboardToday);
+    } catch (\Throwable $error) {
+      error_log('Office project planning status unavailable: '.$error::class);
+    }
+  }
   $salesNet=null;
   $financeVisible=is_array($financeContracts) && \Brebo\Office\Intake\OfficeNavigation::financeVisible();
   if ($financeVisible && getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'
@@ -2293,10 +2313,30 @@ if ($simpleWorkspace && $activeTab==='overzicht' && !$isDashboardDemo) {
     try {
       require_once dirname(__DIR__).'/src/Finance/Center/ProjectPurchasePosition.php';
       $position=(new \Brebo\Office\Finance\Center\ProjectPurchasePosition($db,(string)$operator->operatorId))
-        ->read((int)$projectId,(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Brussels')))->format('Y-m-d'));
+        ->read((int)$projectId,$dashboardToday);
     } catch (\Throwable $error) {
       error_log('Office project purchase position unavailable: '.$error::class);
     }
+  }
+  if ($financeVisible && getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'
+      && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/finance/administratie')) {
+    try {
+      $bookedCosts=$dashboardSources->bookedCosts((int)$projectId,$dashboardToday);
+    } catch (\Throwable $error) {
+      error_log('Office project booked costs unavailable: '.$error::class);
+    }
+  }
+  if ($financeVisible && getenv('OFFICE_TEST_ACTUAL_LABOUR_COSTS_SCHEMA_VERIFIED')==='enabled') {
+    try {
+      $valuedLabor=$dashboardSources->valuedLabor((int)$projectId,$dashboardToday);
+    } catch (\Throwable $error) {
+      error_log('Office project valued labor unavailable: '.$error::class);
+    }
+  }
+  try {
+    $visibleCostTotal=$dashboardSources::visibleCostTotal($bookedCosts,$valuedLabor);
+  } catch (\Throwable $error) {
+    error_log('Office project cost total unavailable: '.$error::class);
   }
   if ($financeVisible && getenv('OFFICE_SALES_ENABLED')==='enabled' && getenv('OFFICE_SALES_SCHEMA_VERIFIED')==='enabled'
       && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/finance/verkoop')) {
@@ -2323,6 +2363,8 @@ if ($simpleWorkspace && $activeTab==='overzicht' && !$isDashboardDemo) {
   }
   $budget=$financeVisible?($workBudgetView['kpis']['baseline_cents']??null):null;
   $actual=$financeVisible?($workBudgetView['kpis']['actual_cents']??null):null;
+  $budgetHours=$financeVisible?$dashboardSources::budgetHours($workBudgetView['execution_snapshot']??null):null;
+  $approved=$approvedHistory['seconds']??null;
   $forecast=$financeVisible?($workBudgetView['kpis']['forecast_cents']??null):null;
   $contract=$financeVisible && is_int($totalContractCents) && $totalContractCents>=0?$totalContractCents:null;
   $result=$contract!==null&&is_int($forecast)?$contract-$forecast:null;
@@ -2331,9 +2373,9 @@ if ($simpleWorkspace && $activeTab==='overzicht' && !$isDashboardDemo) {
     .$metric('Opdrachtsom',$moneyValue($contract),'Excl. btw')
     .$metric('Werkbegroting',$moneyValue($budget),'Vastgestelde kostprijs excl. btw')
     .$metric('Verwacht resultaat',$moneyValue($result),'Prognose eindresultaat')
-    .$metric('Werkelijke kosten',$moneyValue($actual),'Volledige kostenreconciliatie vereist')
+    .$metric($actual!==null?'Werkelijke kosten':'Geboekte kosten',$moneyValue($actual??$visibleCostTotal),$actual!==null?'Gereconcilieerde kosten excl. btw':'Zichtbare bronboekingen excl. btw; geen volledige kostenreconciliatie')
     .$metric('Gefactureerd',$moneyValue($salesNet),'Verzonden verkoopfacturen excl. btw')
-    .$metric('Uitvoeringsvoortgang','—','Geen geverifieerd percentage').'</div>';
+    .$metric('Activiteiten afgerond',$planningStatus===null?'—':$planningStatus['counts']['done'].' / '.$planningStatus['active'],'WBS-planningsstatus; geen fysiek percentage').'</div>';
   $mode=is_string($_GET['chart']??null)&&in_array($_GET['chart'],['finance','hours','progress'],true)?$_GET['chart']:'finance';
   $registered=$workBudgetView['labor_evidence']['duration_seconds']??null;
   if ($registered===null && isset($inzetOverview) && is_array($inzetOverview)) {
@@ -2342,18 +2384,20 @@ if ($simpleWorkspace && $activeTab==='overzicht' && !$isDashboardDemo) {
       $registered=\Brebo\Office\WorkingBudget\OnSiteLaborEvidence::summarize($inzetOverview,(int)$projectId)['duration_seconds'];
     } catch (\Throwable $ignored) {}
   }
-  $approved=$financeVisible&&($workBudgetView['actual_labor_costs']['entries']??0)>0
-    ?($workBudgetView['actual_labor_costs']['approved_seconds']??null):null;
   $chartContent=match($mode) {
-    'hours'=>$dashboardView::hours($registered,$approved,$projectUrl),
-    'progress'=>$dashboardView::progress($overviewPlanHtml,$projectUrl),
-    default=>$dashboardView::finance($position,$budget,$projectUrl),
+    'hours'=>$dashboardView::hours($registered,$approved,$projectUrl,$budgetHours,$approvedHistory,$valuedLabor['seconds']??null),
+    'progress'=>$dashboardView::progress($overviewPlanHtml,$projectUrl,$planningStatus),
+    default=>$dashboardView::finance($position,$budget,$projectUrl,$bookedCosts,$valuedLabor,$visibleCostTotal),
   };
   $dashboardAttention=$attention;
   if ($overviewPlanLabel==='Niet vastgelegd') $dashboardAttention[]='Projectplanning ontbreekt.';
   if ($financeVisible && $budget===null) $dashboardAttention[]='Vastgestelde werkbegroting ontbreekt of is niet beschikbaar.';
   if ($position!==null && $position['mixed_count']>0) $dashboardAttention[]='Betaaltoerekening van gedeelde facturen is niet vastgesteld.';
   if (isset($team) && $team===[]) $dashboardAttention[]='Nog geen actieve projectteamleden toegewezen.';
+  if ($planningStatus!==null && $planningStatus['overdue']>0) $dashboardAttention[]=$planningStatus['overdue'].' actieve planningsactiviteiten voorbij de einddatum.';
+  if ($budget!==null && $visibleCostTotal!==null && $visibleCostTotal>$budget) $dashboardAttention[]='Zichtbare geboekte kosten overschrijden de werkbegroting.';
+  if ($budgetHours!==null && $approved!==null && function_exists('bccomp') && bccomp((string)$approved,bcmul($budgetHours,'3600',4),4)>0) $dashboardAttention[]='Goedgekeurde uren overschrijden het vastgestelde urenbudget.';
+  if (($bookedCosts['manual_labor_entries']??0)>0 || ($bookedCosts['legacy_hours_entries']??0)>0) $dashboardAttention[]='Arbeidsboekingen uit verschillende kostenbronnen reconciliëren.';
   $attentionBlock=$dashboardAttention===[]?'<p class="project-muted">Geen signalen in de beschikbare bronnen.</p>':'<ul>';
   foreach ($dashboardAttention as $item) $attentionBlock.='<li>'.$escape($item).'</li>';
   if ($dashboardAttention!==[]) $attentionBlock.='</ul>';

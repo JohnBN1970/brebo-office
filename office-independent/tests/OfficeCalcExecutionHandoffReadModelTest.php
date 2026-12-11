@@ -65,6 +65,9 @@ $view=(new ProjectBudgetReadModel($db))->forAuthorizedProject(701);
 $html=ProjectBudgetPanel::render($view);
 $expect(str_contains($html,'1,2345')&&str_contains($html,'Fysiek &lt;materiaal&gt;')&&!str_contains($html,'Fysiek <materiaal>'),'Real budget panel shows exact escaped physical evidence');
 $expect($view['execution_snapshot']['labor_summary']['hours']==='10.0000','Real project view receives frozen hours');
+require_once __DIR__.'/../src/Project/OfficeProjectDashboardSources.php';
+$budgetHours=\Brebo\Office\Project\OfficeProjectDashboardSources::budgetHours($view['execution_snapshot']);
+$expect($budgetHours==='10.0000','Dashboard takes hours from the immutable accepted execution snapshot');
 if($fixtureDirectory!==null){
     // Export this exact native read-model render, before the tampering checks.
     // The test shell mirrors the project's nested budget context; it is not an
@@ -91,14 +94,31 @@ if($fixtureDirectory!==null){
             ['month'=>'2026-12','booked_cents'=>1240000,'paid_cents'=>750000,'open_cents'=>490000],
         ]];
     $kpis='<div class="project-metrics project-dashboard-kpis">';
-    foreach(['Opdrachtsom'=>'€ 25.000,00','Werkbegroting'=>'€ 20.000,00','Verwacht resultaat'=>'—','Werkelijke kosten'=>'—','Gefactureerd'=>'€ 15.000,00','Uitvoeringsvoortgang'=>'—'] as $label=>$value) $kpis.=$dashboard::metric($label,$value);
+    foreach(['Opdrachtsom'=>'€ 25.000,00','Werkbegroting'=>'€ 20.000,00','Verwacht resultaat'=>'—','Geboekte kosten'=>'€ 15.247,93','Gefactureerd'=>'€ 15.000,00','Activiteiten afgerond'=>'1 / 4'] as $label=>$value) $kpis.=$dashboard::metric($label,$value);
     $kpis.='</div>';
     $dashboardPage=$shell($heading.$workspace::navigation($base,'overzicht',$available)
-        .$dashboard::layout($kpis,$dashboard::chart('finance',$base,$dashboard::finance($position,2000000,$base)),
+        .$dashboard::layout($kpis,$dashboard::chart('finance',$base,$dashboard::finance($position,2000000,$base,['purchase_cents'=>1024793,'manual_cents'=>0,'manual_labor_entries'=>0,'legacy_hours_entries'=>0],['cents'=>500000],1524793)),
           '<p>01-10-2026 t/m 18-12-2026</p>','<p>Werkvoorbereiding controleren</p>',
           '<p><a href="/office-test/gebouwen?id=71">Fictief gebouw</a></p>','<p>Fictief projectteam</p>'));
     $dashboardPage=\Brebo\Office\Intake\OfficeNavigation::decorate($dashboardPage,'/office-test/projecten',['tab'=>'overzicht'],200,'text/html');
     if(file_put_contents($fixtureDirectory.'/project-dashboard.html',$annotation.$dashboardPage)===false)throw new RuntimeException('Cannot save project dashboard fixture');
+    $hourHistory=['as_of'=>'2026-12-10','entries'=>2,'seconds'=>9000,'months'=>[
+        ['period'=>'2026-11','seconds'=>5400,'cumulative_seconds'=>5400],
+        ['period'=>'2026-12','seconds'=>3600,'cumulative_seconds'=>9000],
+    ]];
+    $planStatus=['as_of'=>'2026-12-10','counts'=>['draft'=>1,'planned'=>1,'ready'=>1,'in_progress'=>1,'done'=>1,'cancelled'=>1],
+        'active'=>4,'overdue'=>1,'undated'=>1];
+    foreach([
+        'hours'=>$dashboard::hours(10800,9000,$base,$budgetHours,$hourHistory,5400),
+        'progress'=>$dashboard::progress('<p>Fictieve planning</p>',$base,$planStatus),
+    ] as $mode=>$graph) {
+        $page=$shell($heading.$workspace::navigation($base,'overzicht',$available)
+            .$dashboard::layout($kpis,$dashboard::chart($mode,$base,$graph),
+                '<p>01-10-2026 t/m 18-12-2026</p>','<p>Werkvoorbereiding controleren</p>',
+                '<p><a href="/office-test/gebouwen?id=71">Fictief gebouw</a></p>','<p>Fictief projectteam</p>'));
+        $page=\Brebo\Office\Intake\OfficeNavigation::decorate($page,'/office-test/projecten',['tab'=>'overzicht','chart'=>$mode],200,'text/html');
+        if(file_put_contents($fixtureDirectory.'/project-dashboard-'.$mode.'.html',$annotation.$page)===false)throw new RuntimeException('Cannot save project dashboard '.$mode.' fixture');
+    }
     // Same production heading/navigation and count renderer, isolated fixture (not live HTTP).
     $handover=$shell($heading.$workspace::navigation($base,'oplevering',$available)
         .'<section class="project-panel project-handover-panel"><h2>Oplevering</h2>'.$workspace::handoverSummary(0,0,0,0,0).'</section>');

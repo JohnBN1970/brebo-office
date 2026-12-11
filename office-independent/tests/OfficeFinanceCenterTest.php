@@ -142,3 +142,75 @@ $db->prepare("UPDATE office_finance_postings SET paid_cents=5001 WHERE id=?")->e
 rejects(fn()=>$positionReader->read(10,'2026-12-10'));
 $db->prepare("UPDATE office_finance_postings SET paid_cents=5000 WHERE id=?")->execute([$pid]);
 echo "PROJECT_DASHBOARD_PAYMENT_POSITION_PASS\n";
+
+
+// Project dashboard connects three independent canonical sources; no write in the reader.
+require_once dirname(__DIR__).'/src/Project/OfficeProjectDashboardSources.php';
+$sources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'1');
+$noFinance=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'3');
+$otherSources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'2');
+$day='2026-12-10';
+// Existing compact Finance fixture omitted these two canonical valuation columns.
+$db->exec('ALTER TABLE office_inzet_actual_labour_costs ADD COLUMN person_id INTEGER');
+$db->exec('ALTER TABLE office_inzet_actual_labour_costs ADD COLUMN approved_seconds INTEGER');
+$db->exec('UPDATE office_inzet_actual_labour_costs SET person_id=7,approved_seconds=5400 WHERE id=1');
+$db->exec("INSERT INTO office_inzet_approved_hours VALUES(2,7,10,'2026-12-03',3600,'2026-12-04'),(3,7,20,'2026-12-03',7200,'2026-12-04'),(4,7,10,'2026-12-11',3600,'2026-12-12')");
+$hours=$sources->approvedHours(10,$day);
+ok($hours['seconds']===9000&&$hours['entries']===2&&$hours['months'][0]['cumulative_seconds']===5400
+    &&$hours['months'][1]['cumulative_seconds']===9000,'Approved history includes unvalued hours, excludes future and other projects');
+ok($otherSources->approvedHours(20,$day)['seconds']===7200&&$noFinance->approvedHours(10,$day)['seconds']===9000,'Project hours do not require Finance permission');
+rejects(fn()=>$otherSources->approvedHours(10,$day));
+rejects(fn()=>$sources->approvedHours(10,'2026-02-30'));
+$valued=$sources->valuedLabor(10,$day);
+ok($valued===['entries'=>1,'cents'=>6000,'seconds'=>5400],'Valued hours and approved hours remain distinct');
+rejects(fn()=>$noFinance->valuedLabor(10,$day));
+rejects(fn()=>$otherSources->valuedLabor(10,$day));
+$db->exec('UPDATE office_inzet_actual_labour_costs SET approved_seconds=5399 WHERE id=1');
+rejects(fn()=>$sources->valuedLabor(10,$day));
+$db->exec('UPDATE office_inzet_actual_labour_costs SET approved_seconds=5400 WHERE id=1');
+$budgetHours=$sources::budgetHours(['labor_summary'=>['complete'=>true,'unknown_lines'=>0,'hours'=>'10.0000']]);
+ok($budgetHours==='10.0000'&&$sources::budgetHours(['labor_summary'=>['complete'=>false,'unknown_lines'=>1,'hours'=>'10.0000']])===null
+    &&$sources::budgetHours(null)===null,'Only complete frozen budget yields a total');
+$hourHtml=$view::hours(null,$hours['seconds'],$base,$budgetHours,$hours,$valued['seconds']);
+ok(str_contains($hourHtml,'10,00 uur')&&str_contains($hourHtml,'2,50 uur')&&str_contains($hourHtml,'1,50 uur')
+    &&str_contains($hourHtml,'Goedgekeurde uren per maand')&&!str_contains($hourHtml,'style='),'Hour view distinguishes budget, approvals and valuation');
+
+$projectManual=$input;$projectManual['project_id']='10';$projectManual['command_key']=str_repeat('d',32);$projectManual['reference']='PROJECT-OVERHEAD';
+$manualId=$l->manual($projectManual,$day);
+$costs=$sources->bookedCosts(10,$day);
+ok($costs['purchase_cents']===10000&&$costs['manual_cents']===1000&&$sources::visibleCostTotal($costs,$valued)===17000,'Net booking plus canonical labor counted once; unassigned company overhead not included');
+rejects(fn()=>$noFinance->bookedCosts(10,$day));
+rejects(fn()=>$otherSources->bookedCosts(10,$day));
+$mixedId=$l->bookPurchase(11,Amounts::hash($l->purchase(11)),$day);
+$costs=$sources->bookedCosts(10,$day);
+ok($costs['purchase_cents']===16000&&$otherSources->bookedCosts(20,$day)['purchase_cents']===0,'Accessible mixed invoice exact net project share; inaccessible document excluded');
+ok($positionReader->read(10,$day)['mixed_count']===1,'Mixed payments remain excluded from gross payment split');
+$l->reverse($mixedId,1,'Fixture correction');
+$costs=$sources->bookedCosts(10,$day);
+ok($costs['purchase_cents']===10000,'Reversal removed from net costs');
+$costHtml=$view::finance(null,25000,$base,$costs,$valued,$sources::visibleCostTotal($costs,$valued));
+ok(str_contains($costHtml,'€ 170,00')&&str_contains($costHtml,'€ 250,00')&&str_contains($costHtml,'Geen volledige kostenreconciliatie'),'Net costs remain visible without payment chart, no full-cost claim');
+$manualLabor=$projectManual;$manualLabor['category']='labor';$manualLabor['command_key']=str_repeat('e',32);$manualLabor['reference']='LABOR-CHECK';
+$laborId=$l->manual($manualLabor,$day);
+$overlap=$sources->bookedCosts(10,$day);
+ok($overlap['manual_labor_cents']===1000&&$sources::visibleCostTotal($overlap,$valued)===null,'Potential manual labor overlap blocks combined total');
+ok(str_contains($view::finance(null,25000,$base,$overlap,$valued,null),'geen mogelijk dubbel geteld totaal'),'Overlap is explained in view');
+$l->reverse($laborId,1,'Fixture correction');
+ok($sources::visibleCostTotal($costs,null)===null,'No combined total when valuation source is missing');
+
+$db->exec('CREATE TABLE office_project_wbs_nodes(id INTEGER PRIMARY KEY,project_id INTEGER)');
+$db->exec('CREATE TABLE office_project_plan_activities(id INTEGER PRIMARY KEY,project_id INTEGER,wbs_node_id INTEGER,status VARCHAR(24),ends_at VARCHAR(19))');
+$db->exec("INSERT INTO office_project_wbs_nodes VALUES(101,10),(201,20)");
+$db->exec("INSERT INTO office_project_plan_activities VALUES
+    (1,10,101,'done','2026-12-01 12:00:00'),(2,10,101,'planned','2026-12-09 16:00:00'),
+    (3,10,101,'draft','2026-12-01 12:00:00'),(4,10,101,'cancelled','2026-12-01 12:00:00'),
+    (5,10,101,'ready',NULL),(6,10,101,'in_progress','2026-12-10 16:00:00'),
+    (7,20,201,'done','2026-12-01 12:00:00'),(8,10,201,'done','2026-12-01 12:00:00')");
+$planStatus=$sources->planning(10,$day);
+ok($planStatus['active']===4&&$planStatus['counts']['done']===1&&$planStatus['overdue']===1&&$planStatus['undated']===1
+    &&$planStatus['counts']['draft']===1&&$planStatus['counts']['cancelled']===1,'WBS status counts, project scope, overdue excludes today and cancelled');
+rejects(fn()=>$otherSources->planning(10,$day));
+ok($otherSources->planning(20,$day)['active']===1,'Other project has own activity count');
+$planHtml=$view::progress('<p>Fixture plan</p>',$base,$planStatus);
+ok(str_contains($planHtml,'1 / 4')&&str_contains($planHtml,'geen gewogen fysieke uitvoeringspercentages')&&!str_contains($planHtml,'style='),'Planning graph uses actual counts and no invented physical percentage');
+echo "PROJECT_DASHBOARD_CANONICAL_SOURCES_PASS\n";
