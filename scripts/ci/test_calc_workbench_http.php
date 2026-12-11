@@ -71,6 +71,11 @@ require_once $root.'/scripts/deployment/office_test_calc_structure_migration.php
 officeTestMigrateCalcStructure($db,$office);
 officeTestMigrateCalcStructure($db,$office);
 calcCheck((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===2,'structure_migration_idempotent');
+$printProfileSchema=OfficeCalcWorkbenchSchemaPlan::source($office,'print_profiles');
+foreach($printProfileSchema['statements'] as $statement)$db->exec($statement);
+OfficeCalcWorkbenchSchemaPlan::verify($db,'print_profiles');
+$db->prepare('INSERT INTO office_development_migrations(migration_id,checksum) VALUES(?,?)')->execute([$printProfileSchema['id'],$printProfileSchema['checksum']]);
+$db->exec('CREATE TABLE office_test_site_administrators(operator_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
 $sql = preg_replace('/^--[^\n]*$/m', '', file_get_contents($office.'/deployment/vps/sql/office-calc-collaboration-REVIEW.sql'));
 foreach (explode(';', $sql) as $statement) if (trim($statement)!=='') $db->exec($statement);
 $credentials = [];
@@ -89,6 +94,7 @@ $db->exec("INSERT INTO office_crm_opportunities VALUES(11,1,'proposal','open',1,
     INSERT INTO office_building_elements(id,building_id,revision,quantity,unit,description,classification_code,housing_type_id,element_code,source_kind,source_reference)
     VALUES(19,4,2,16,'st','FICTIEVE kozijnen','31',NULL,'K01','drawing','FICTIEVE kozijnstaat revisie 2')");
 
+$db->exec('INSERT INTO office_test_site_administrators VALUES(7)');
 $listener = stream_socket_server('tcp://127.0.0.1:0');
 calcCheck(is_resource($listener), 'loopback_listener');
 $address = stream_socket_get_name($listener, false);
@@ -120,6 +126,7 @@ $env = array_merge(getenv(), [
     'OFFICE_CALC_DRAFT_MATERIALS_ENABLED'=>'enabled',
     'OFFICE_CALC_BUILDING_CONTEXT_ENABLED'=>'enabled',
     'OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_QUOTATIONS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_NATIVE_PROJECTS_ENABLED'=>'enabled','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'enabled',
@@ -192,6 +199,28 @@ try {
     foreach(['outsider','reader'] as $role){[$status]=$send($role,$workbench.'&print_profile=detail-v1');calcCheck($status===403,'print_acl_'.$role);}
     [$status]=$send('owner',$workbench.'&print_profile=offerte');calcCheck($status===400,'print_unknown_profile_rejected');
     calcCheck($printFinancialBefore===$db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)&&$printAuditBefore===$db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),'print_does_not_modify_costs_or_audit');
+    $companyInput=['action'=>'save_company_print_profile','profile_key'=>'','expected_profile_revision'=>'0','profile_label'=>'FICTIEF bedrijfsprofiel','profile_reason'=>'Eerste sjabloon','profile_details'=>'1','profile_columns'=>['hours','material']];
+    [$status]=$send('editor',$workbench,$form('editor')+$companyInput);
+    calcCheck($status===403,'profile_editor_not_site_admin');
+    [$status]=$send('owner',$workbench,array_replace($form('owner')+$companyInput,['csrf'=>str_repeat('0',64)]));
+    calcCheck($status===403,'profile_admin_csrf_required');
+    [$status]=$send('owner',$workbench,$form('owner')+$companyInput);
+    calcCheck($status===303,'profile_admin_created');
+    $companyKey=(string)$db->query('SELECT profile_key FROM office_calc_print_profile_revisions')->fetchColumn();
+    calcCheck(preg_match('/^[a-f0-9]{32}$/D',$companyKey)===1,'profile_version_key');
+    [$status,$companyPreview]=$send('editor',$workbench.'&print_profile=company-'.$companyKey.'-v1');
+    calcCheck($status===200&&str_contains($companyPreview,'FICTIEF bedrijfsprofiel')&&str_contains($companyPreview,'data-print-column="labor" hidden')&&str_contains($companyPreview,'data-print-column="material">'),'profile_company_defaults_reusable');
+    $companyUpdate=array_replace($companyInput,['profile_key'=>$companyKey,'expected_profile_revision'=>'1','profile_label'=>'FICTIEF nieuwe revisie','profile_reason'=>'Nieuwe standaard','profile_columns'=>['labor']]);
+    [$status]=$send('owner',$workbench,$form('owner')+$companyUpdate);calcCheck($status===303,'profile_new_revision');
+    [$status]=$send('owner',$workbench,$form('owner')+$companyUpdate);calcCheck($status===409,'profile_stale_revision_rejected');
+    [$status,$oldPreview]=$send('owner',$workbench.'&print_profile=company-'.$companyKey.'-v1');
+    calcCheck($status===200&&str_contains($oldPreview,'FICTIEF bedrijfsprofiel')&&str_contains($oldPreview,'data-print-column="labor" hidden'),'old_profile_revision_remains_exact');
+    [$status,$newPreview]=$send('editor',$workbench.'&print_profile=company-'.$companyKey.'-v2');
+    calcCheck($status===200&&str_contains($newPreview,'FICTIEF nieuwe revisie')&&str_contains($newPreview,'data-print-column="material" hidden'),'new_profile_revision_selectable');
+    [$status]=$send('outsider',$workbench.'&print_profile=company-'.$companyKey.'-v1');calcCheck($status===403,'company_profile_does_not_grant_draft_access');
+    [$status,$manager]=$send('owner',$workbench.'&manage_profile='.$companyKey);
+    calcCheck($status===200&&str_contains($manager,'Nieuwe revisie opslaan')&&str_contains($manager,'Eerste sjabloon'),'profile_revision_history_available');
+    calcCheck((int)$db->query('SELECT COUNT(*) FROM office_calc_print_profile_revisions')->fetchColumn()===2&&$printFinancialBefore===$db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)&&$printAuditBefore===$db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),'profile_management_does_not_modify_costs_or_audit');
     [$status]=$send('editor',$workbench,$editorOriginal+array_replace($mixed,['description'=>'Stale overwrite']),['X-Calc-Grid: 1']);
     calcCheck($status===409 && $db->query("SELECT description FROM calculation_lines WHERE code='M:precise'")->fetchColumn()===$mixed['description'],'stale_edit_rejected');
     $labor=['action'=>'save_line','line_id'=>'norm16','cost_type'=>'labor','description'=>'FICTIEF normwerk','quantity'=>'16','unit'=>'st','unit_price_eur'=>'0','labor_norm'=>'1.25','labor_driver'=>'norm','labor_hourly_rate'=>'52','reason'=>'FICTIEVE normcontrole'];

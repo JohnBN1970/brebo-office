@@ -3,10 +3,15 @@ declare(strict_types=1);
 // Only included by the authorized calculation workbench, after canonical read.
 if(!isset($deny,$writeAuthorized,$method,$lines,$canonicalTotal)||$writeAuthorized!==true||$method!=='GET'){http_response_code(404);exit;}
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProjection.php';
-$profiles=\Brebo\Office\Calculation\OfficeCalcPrintProjection::PROFILES;
+$profiles=\Brebo\Office\Calculation\OfficeCalcPrintProjection::PROFILES+$printCompanyProfiles;
 $profileId=$_GET['print_profile']??'';
-if(!$collaborationEnabled||!is_string($profileId)||!isset($profiles[$profileId]))$deny(400,'PRINT_PROFILE');
-$profile=$profiles[$profileId];
+if(!$collaborationEnabled||!is_string($profileId))$deny(400,'PRINT_PROFILE');
+$profile=$profiles[$profileId]??null;
+if($profile===null&&str_starts_with($profileId,'company-')){
+    try{$profile=$printProfileRepository->find($profileId);}catch(Throwable){$deny(503,'PRINT_PROFILE_SOURCE');}
+    if($profile!==null)$profiles[$profileId]=$profile;
+}
+if($profile===null)$deny(400,'PRINT_PROFILE');
 if($calcHeadingWarning!=='')$deny(503,'PRINT_HEADING_SOURCE');
 try{
     $printModel=\Brebo\Office\Calculation\OfficeCalcPrintProjection::project($lines,$calcHeadings,$recipeGroups,$canonicalTotal);
@@ -15,6 +20,7 @@ $currency=static fn(string $amount):string=>'€ '.number_format((float)$amount,
 $printColumns=['description'=>'Omschrijving','quantities'=>'Hoeveelheid / eenheid','hours'=>'Uren','labor'=>'Arbeid','material'=>'Materiaal','equipment'=>'Materieel','subcontract'=>'Onderaanneming','other'=>'Overig','direct'=>'Directe kosten','options'=>'Opties'];
 $enabledColumns=['description'=>true,'quantities'=>$profile['quantities'],'hours'=>$profile['hours'],'direct'=>true,'options'=>true];
 foreach(['labor','material','equipment','subcontract','other'] as $component)$enabledColumns[$component]=$profile['components'];
+foreach($profile['columns']??[] as $column=>$visible)$enabledColumns[$column]=$visible;
 $calcLabel=$h((string)($calculationNumber??('concept #'.$draft)));
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Afdrukvoorbeeld '.$calcLabel.' · Calc</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-print-page" data-calc-print-page="1"><main>';
 echo '<nav class="calc-print-controls" aria-label="Afdrukbeheer"><a href="'.$workbenchUrl.'?draft_id='.$draft.'#calc-print">← Terug naar Calc</a><form method="get" action="'.$workbenchUrl.'"><input type="hidden" name="draft_id" value="'.$draft.'"><label>Afdrukprofiel <select name="print_profile">';
@@ -42,7 +48,7 @@ foreach($printModel['sections'] as $section){
             echo '<label><input type="checkbox" data-print-recipe-control="'.$h($recipeKey).'" checked> Receptdetails · '.$h($recipe['name']).'</label>';
         }else{
             $line=$entry['line'];$rowKey='l'.(++$rowNumber);$rowKeys[$index]=$rowKey;
-            $default=($line['rule_type']??'')!=='note';
+            $default=($line['rule_type']??'')!=='note'||($profile['notes']??false);
             echo '<label><input type="checkbox" data-print-line-control="'.$rowKey.'"'.($default?' checked':'').'> '.$h((string)$line['description']).'</label>';
         }
     }
@@ -62,7 +68,7 @@ foreach($printModel['sections'] as $section){
         }
         $line=$entry['line'];
         $recipeKey=isset($entry['recipe_token'])?$sectionKey.'-'.$entry['recipe_token']:'';
-        $visible=$profile['details']&&($line['rule_type']??'')!=='note';
+        $visible=$profile['details']&&(($line['rule_type']??'')!=='note'||($profile['notes']??false));
         $values=[
             'description'=>(string)$line['description'].(($line['rule_type']??'normal')==='normal'?'':' · '.($line['rule_label']??$line['rule_type'])),
             'quantities'=>(string)($line['effective_quantity']??'').' '.(string)($line['unit']??''),

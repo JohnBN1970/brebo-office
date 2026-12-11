@@ -108,6 +108,8 @@ try {
     $repo=new \Brebo\Office\Calculation\OfficeCalcCrmDraftLineRepository($db);
     $lines=$repo->list($draft,$actor,$rights);
     $writeAuthorized=true;
+    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProfileRepository.php';
+    $printProfileRepository=new \Brebo\Office\Calculation\OfficeCalcPrintProfileRepository($db);
     require __DIR__.'/office-calc-document-bootstrap.php';
     require __DIR__.'/office-calc-ai-bootstrap.php';
     $csrf=$_COOKIE['office_project_csrf']??null;
@@ -120,6 +122,19 @@ try {
         $submitted=$_POST['csrf']??null;
         if (!is_string($submitted)||!hash_equals($csrf,$submitted)) $deny(403,'CSRF_MISMATCH');
         $action=(string)($_POST['action']??'save_line');
+        if($action==='save_company_print_profile'){
+            if(!$collaborationEnabled||!$printProfileRepository->canManage((string)$actor))$deny(403,'PRINT_PROFILE_ADMIN');
+            foreach(['profile_key','profile_label','profile_reason','expected_profile_revision'] as $name)
+                if(!is_string($_POST[$name]??null))$deny(400,'PRINT_PROFILE_INPUT');
+            $expected=filter_var($_POST['expected_profile_revision'],FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+            $columns=$_POST['profile_columns']??[];
+            if(!is_int($expected)||!is_array($columns))$deny(400,'PRINT_PROFILE_INPUT');
+            try{
+                $saved=$printProfileRepository->save((string)$actor,$_POST['profile_key'],$expected,$_POST['profile_label'],$columns,
+                    ($_POST['profile_details']??'')==='1',($_POST['profile_notes']??'')==='1',$_POST['profile_reason']);
+            }catch(DomainException $e){http_response_code(409);exit(htmlspecialchars($e->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));}
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&manage_profile='.$saved['key'].'#calc-management',true,303);exit;
+        }
         require __DIR__.'/office-calc-document-actions.php';
         require __DIR__.'/office-calc-ai-actions.php';
         if(!in_array($action,['quantity_control','review_recipe_dwellings','review_recipe_geometry'],true)){
@@ -566,6 +581,11 @@ foreach($lines as $line){
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcProjectLaborTotal.php';
 $projectLabor=\Brebo\Office\Calculation\OfficeCalcProjectLaborTotal::summarize($lines);
 $canonicalTotal=$collaborationEnabled?(string)($workspace['direct_cost']??'0'):(string)(array_sum($categoryTotals)/100);
+$printCompanyProfiles=[];$printProfileWarning='';
+if($collaborationEnabled&&$printProfileRepository::available()){
+    try{$printCompanyProfiles=$printProfileRepository->latest();}
+    catch(Throwable){$printProfileWarning='Bedrijfssjablonen zijn tijdelijk niet beschikbaar.';}
+}
 if($method==='GET'&&array_key_exists('print_profile',$_GET)){
     require __DIR__.'/office-calc-print-preview.php';
     exit;
@@ -692,7 +712,7 @@ echo '<div class="metric"><span>Begrote arbeid</span><strong>'.($projectLabor['c
 if($commercial!==null)echo '<div class="metric"><span>Verkoop excl. btw</span><strong>€ '.number_format((int)$commercial['totals']['sale_cents']/100,2,',','.').'</strong></div>';
 echo '<div class="metric"><span>Regels</span><strong>'.count($lines).'</strong></div>';
 echo '<div class="metric"><span>Status</span><strong>Concept</strong></div>';
-echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Werkblad</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button><button type="button" role="tab" id="tab-structure" data-calc-tab="structure" aria-controls="panel-structure" aria-selected="false">Structuur</button><button type="button" role="tab" id="tab-recipes" data-calc-tab="recipes" aria-controls="panel-recipes" aria-selected="false">Recepten</button><button type="button" role="tab" id="tab-sources" data-calc-tab="sources" aria-controls="panel-sources" aria-selected="false">Bronnen</button><button type="button" role="tab" id="tab-quantities" data-calc-tab="quantities" aria-controls="panel-quantities" aria-selected="false">Hoeveelheden</button><button type="button" role="tab" id="tab-history" data-calc-tab="history" aria-controls="panel-history" aria-selected="false">Revisies</button><button type="button" role="tab" id="tab-print" data-calc-tab="print" aria-controls="panel-print" aria-selected="false">Afdrukken</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
+echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Werkblad</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button><button type="button" role="tab" id="tab-structure" data-calc-tab="structure" aria-controls="panel-structure" aria-selected="false">Structuur</button><button type="button" role="tab" id="tab-recipes" data-calc-tab="recipes" aria-controls="panel-recipes" aria-selected="false">Recepten</button><button type="button" role="tab" id="tab-sources" data-calc-tab="sources" aria-controls="panel-sources" aria-selected="false">Bronnen</button><button type="button" role="tab" id="tab-quantities" data-calc-tab="quantities" aria-controls="panel-quantities" aria-selected="false">Hoeveelheden</button><button type="button" role="tab" id="tab-history" data-calc-tab="history" aria-controls="panel-history" aria-selected="false">Revisies</button><button type="button" role="tab" id="tab-print" data-calc-tab="print" aria-controls="panel-print" aria-selected="false">Afdrukken</button><button type="button" role="tab" id="tab-management" data-calc-tab="management" aria-controls="panel-management" aria-selected="false">Beheer</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
 echo '<section class="panel" aria-label="Arbeidsbudget project"><h3>Arbeid · projecttotaal</h3><p><strong>'.$h($projectLabor['hours']).' begrote arbeidsuren</strong> uit '.$projectLabor['labor_lines'].' arbeidsregels.</p>';
 if(!$projectLabor['complete'])echo '<p role="status">Onvolledig: '.$projectLabor['unknown_lines'].' arbeidsregels hebben geen vastgelegde uren. Dit is nog geen definitief arbeidsbudget.</p>';
 echo '<p class="muted">Bij een nieuwe offerte-uitgifte worden de vastgelegde normen en uren met de calculatie bewaard. De geaccepteerde uitgifte is de bron voor het urenbudget. OnSite registreert de werkelijke uren op projectniveau.</p></section>';
@@ -948,12 +968,15 @@ echo '</div><div id="panel-print" class="calc-tab-panel" role="tabpanel" aria-la
 if($collaborationEnabled){
     require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProjection.php';
     echo '<p>Open een intern afdrukprofiel en kies welke details en kolommen zichtbaar zijn. De calculatie blijft ongewijzigd. Geen offerte of vrijgegeven werkbegroting.</p><div class="calc-print-profile-links">';
-    foreach(\Brebo\Office\Calculation\OfficeCalcPrintProjection::PROFILES as $profileKey=>$printPreset){
+    foreach(\Brebo\Office\Calculation\OfficeCalcPrintProjection::PROFILES+$printCompanyProfiles as $profileKey=>$printPreset){
         echo '<a class="guided-choice" href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;print_profile='.$h($profileKey).'" target="_blank" rel="noopener">'.$h($printPreset['label']).' · v'.$printPreset['version'].'</a>';
     }
     echo '</div>';
+    if($printProfileWarning!=='')echo '<p role="status">'.$h($printProfileWarning).'</p>';
 }else echo '<p>Afdrukprofielen zijn beschikbaar in de gezamenlijke werkbank.</p>';
-echo '</section></div></div></div><script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-workbench.js" defer></script>';
+echo '</section></div><div id="panel-management" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-management" hidden>';
+require __DIR__.'/office-calc-management-panel.php';
+echo '</div></div></div><script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-workbench.js" defer></script>';
 if ($collaborationEnabled) {
     echo '<script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-grid.js" defer></script>';
 }

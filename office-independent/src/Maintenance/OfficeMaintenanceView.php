@@ -172,6 +172,28 @@ final class OfficeMaintenanceView
         return self::panel('Inspectiematrix',$h,'Eén regel per geregistreerd gebrek, of per bouwdeel zonder geregistreerd gebrek. De conditie is uitsluitend de bevestigde bouwdeelscore. Maatregelen worden per bouwdeel geteld, maar de ramingen worden slechts bij het bijbehorende gebrek of de eerste bouwdeelregel getoond. Uitvoeringsjaren en periodesommen volgen de geselecteerde planning, niet een nieuwe berekening. Geen gebrek vastgelegd betekent niet dat het bouwdeel gebrekenvrij is.');
     }
 
+    private static function knowledgeRuleForm(array $c,array $k):string
+    {
+        if(!($c['can_manage']??false)||!($k['can_create']??false)||empty($c['csrf']))return '';
+        $retry=($k['retry']??false)===true;
+        $posted=$retry?($c['submitted']['knowledge_rule']??[]):[];
+        if(!is_array($posted))$posted=[];
+        $raw=static fn(string $key):string=>is_string($posted[$key]??null)?$posted[$key]:'';
+        $value=static fn(string $key):string=>self::h($raw($key));
+        $selected=static fn(string $key,string $option):string=>$raw($key)===$option?' selected':'';
+        $f='<details class="mjop-editor"'.($retry?' open':'').'><summary>Nieuwe onderhoudskennis (concept)</summary><p class="mjop-note">Vul een controleerbare bron en toepassingsgegevens in. De regel is pas bruikbaar na onafhankelijke goedkeuring in het kennismodel. Geen standaardcyclus of fictieve prijs.</p><form class="mjop-form" method="post" action="'.self::h(self::url($c,['tab'=>'inspection'])).'#mjop-knowledge"><input type="hidden" name="csrf_token" value="'.self::h($c['csrf']).'"><input type="hidden" name="revision" value="'.(int)$c['revision'].'"><input type="hidden" name="scenario_id" value="'.self::h($c['scenario_id']??'basis').'"><input type="hidden" name="knowledge_project" value="'.(int)$k['project'].'"><input type="hidden" name="knowledge_domain" value="'.self::h($k['domain']).'">'.self::hiddenScope($c).'<div class="mjop-form-grid">';
+        foreach(['title'=>['Titel',255],'classification'=>['Classificatie (exacte bouwdeelcode)',100],'material'=>['Materiaal',180],'defect_code'=>['Gebrekcode (leeg bij preventief)',100],'unit'=>['Eenheid',30],'source'=>['Bron / document en revisie',1000]] as $key=>[$label,$max]){
+            $f.='<label class="mjop-field"><span>'.self::h($label).'</span><input name="knowledge_rule['.$key.']" maxlength="'.$max.'" value="'.$value($key).'"'.($key==='defect_code'?'':' required').'></label>';
+        }
+        $f.='<label class="mjop-field mjop-field-wide"><span>Maatregelomschrijving</span><textarea required name="knowledge_rule[description]" maxlength="2000" rows="3">'.$value('description').'</textarea></label><label class="mjop-field"><span>Type maatregel</span><select required name="knowledge_rule[kind]"><option value="">Kies</option>';
+        foreach(['herstel','vervanging','preventief','verbetering'] as $kind)$f.='<option value="'.$kind.'"'.$selected('kind',$kind).'>'.self::h(ucfirst($kind)).'</option>';
+        $f.='</select></label><label class="mjop-field"><span>Cyclus in jaren (0 = eenmalig)</span><input required type="number" min="0" max="100" step="1" name="knowledge_rule[cycle_years]" value="'.$value('cycle_years').'"></label>';
+        $f.='<label class="mjop-field"><span>Referentiedatum cyclus</span><select required name="knowledge_rule[cycle_basis]"><option value="">Kies</option><option value="maintenance"'.$selected('cycle_basis','maintenance').'>Laatste onderhoud</option><option value="installation"'.$selected('cycle_basis','installation').'>Plaatsing of vervanging</option></select></label>';
+        $f.='<label class="mjop-field"><span>Bouwjaar toegestaan als terugval?</span><select required name="knowledge_rule[building_year_fallback]"><option value="">Kies</option><option value="0"'.$selected('building_year_fallback','0').'>Nee</option><option value="1"'.$selected('building_year_fallback','1').'>Ja, mits gecontroleerd</option></select></label>';
+        $f.='<label class="mjop-field"><span>Bronraming excl. btw (optioneel)</span><input name="knowledge_rule[unit_cost_euros]" inputmode="decimal" maxlength="14" value="'.$value('unit_cost_euros').'"></label><label class="mjop-field"><span>Prijspeil bron (bij raming)</span><input type="number" name="knowledge_rule[price_year]" min="1900" max="2260" value="'.$value('price_year').'"></label></div><div class="mjop-form-actions"><button class="mjop-button" type="submit" name="action" value="save_knowledge_rule">Kennisregel als concept opslaan</button></div><input type="hidden" name="form_complete" value="1"></form></details>';
+        return $f;
+    }
+
     private static function knowledgeWorkspace(array $c): string
     {
         $k=$c['knowledge_workspace']??null;
@@ -188,6 +210,8 @@ final class OfficeMaintenanceView
         foreach(['inspection'=>'Inspectie en advies','construction'=>'Materialen en bouwtechniek'] as $domain=>$label) $h.='<option value="'.$domain.'"'.(($k['domain']??'inspection')===$domain?' selected':'').'>'.$label.'</option>';
         $h.='</select></label></div><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Bronnen tonen</button></div></form>';
         if (($k['project']??null)!==null) {
+            if(($k['created']??false)&&($k['can_create']??false))$h.='<p class="mjop-note" role="status">Kennisregel als concept opgeslagen; onafhankelijke goedkeuring is nog nodig.</p>';
+            $h.=self::knowledgeRuleForm($c,$k);
             $rows=$k['catalogue']??[];
             if ($rows===[]) $h.='<p class="mjop-note">Geen actuele goedgekeurde bronnen voor deze selectie.</p>';
             else {
