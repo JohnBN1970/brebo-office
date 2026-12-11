@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 // Only included by the authorized calculation workbench, after canonical read.
+if(!isset($deny,$writeAuthorized,$method,$lines,$canonicalTotal)||$writeAuthorized!==true||$method!=='GET'){http_response_code(404);exit;}
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProjection.php';
 $profiles=\Brebo\Office\Calculation\OfficeCalcPrintProjection::PROFILES;
 $profileId=$_GET['print_profile']??'';
