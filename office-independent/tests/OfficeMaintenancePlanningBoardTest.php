@@ -106,4 +106,7 @@ $check(is_string($css) && str_contains($css,'.mjop-workbench.mjop-planning-mode'
 $check(is_string($js) && str_contains($js,'[data-mjop-board-controls]')
     && str_contains($js,'Jaartotalen blijven ongewijzigd'),
     'Client-side filters leave computed totals unchanged');
+$check(is_string($css) && str_contains($css,'.mjop-standalone .mjop-workbench{width:100%;max-width:none;')
+    && preg_match('~html\[data-office-theme=night\] body\.mjop-standalone\{[^}]*background:var\(--office-bg,#10141d\);color:#e7edf8;color-scheme:dark;~',$css)===1,
+    'Standalone workspace retains full width and its own contrasting night background without the Office shell');
 echo "MJOP_WIDE_PLANNING_BOARD_CONTRACTS_PASS checks=".$checks."\n";
