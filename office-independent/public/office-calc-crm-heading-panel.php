@@ -31,7 +31,7 @@ else{
         }
         echo '</tbody></table></div>';
     }
-    echo '<p class="muted">Maak hieronder een hoofdgroep en daaronder een eindparagraaf. Klap een calculatieregel open om deze aan een paragraaf te koppelen. De indeling wijzigt geen hoeveelheden, prijzen of gebouwbronnen.</p>';
+    echo '<p class="muted">Maak hieronder een hoofdgroep en daaronder een eindparagraaf. Gebruik Instellingen bij de calculatieregel om deze aan een paragraaf te koppelen. De indeling wijzigt geen hoeveelheden, prijzen of gebouwbronnen.</p>';
     if($collaborationEnabled){
         $headingPost=($_POST['action']??'')==='add_heading'?$_POST:[];
         $headingValue=static fn(string $name):string=>is_string($headingPost[$name]??null)?$headingPost[$name]:'';
