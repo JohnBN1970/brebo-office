@@ -72,13 +72,28 @@ final class OfficeMaintenanceView
         foreach($rows as $row){$id=array_pop($row);$h.='<tr>';foreach($row as $v)$h.='<td>'.nl2br(self::h($v)).'</td>';if($c['can_manage']){$h.='<td><div class="mjop-row-actions"><a href="'.self::h(self::url($c,['tab'=>$c['tab'],'edit'=>$id,'scenario_id'=>$c['scenario_id']??'basis'])).'#mjop-editor">Bewerken</a><form method="post" action="'.self::h(self::url($c,['tab'=>$c['tab']])).'"><input type="hidden" name="action" value="archive_item"><input type="hidden" name="csrf_token" value="'.self::h($c['csrf']).'"><input type="hidden" name="revision" value="'.(int)$c['revision'].'"><input type="hidden" name="entity_type" value="'.self::h($type).'"><input type="hidden" name="entity_id" value="'.self::h($id).'"><button class="mjop-text-button" type="submit">Archiveren</button></form></div></td>';}$h.='</tr>';}return $h.'</tbody></table></div>';
     }
 
+    /** Separate full-width workspace, using the same Office session and theme preference. */
+    public static function workspaceAssets():string
+    {
+        require_once dirname(__DIR__).'/Intake/OfficeBrand.php';
+        return \Brebo\Office\Intake\OfficeBrand::icon().'<script src="/office-test/assets/office-theme.js" defer></script>';
+    }
+    public static function workspaceHeader(?int $buildingId=null):string
+    {
+        require_once dirname(__DIR__).'/Intake/OfficeTheme.php';
+        return '<header class="mjop-app-header"><div class="mjop-app-identity"><span class="mjop-app-brand">CompanyControl</span><strong>MJOP</strong><small>TESTOMGEVING</small></div><div class="mjop-app-actions">'
+            .($buildingId!==null?'<a href="/office-test/onderhoud">Alle onderhoudsplannen</a><a href="/office-test/gebouwen?id='.$buildingId.'">Gebouwendossier</a>':'<a href="/office-test/gebouwen">Gebouwenregister</a>')
+            .'<a href="/office-test/">Naar Office</a>'.\Brebo\Office\Intake\OfficeTheme::controls().'</div></header>';
+    }
+
     public static function render(array $context):string
     {
         $c=$context;$c['tab']=isset(self::TABS[$c['tab']??''])?$c['tab']:'overview';$d=$c['dossier'];$b=$c['building'];$plan=$c['plan'];
-        $h='<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meerjarenonderhoud · '.self::h($b['building_name']).'</title><link rel="stylesheet" href="/office-test/assets/office-maintenance.css"><script src="/office-test/assets/office-maintenance.js" defer></script></head><body class="mjop-body"><main class="mjop-workbench'.($c['tab']==='planning'?' mjop-planning-mode':'').'">';
+        $h='<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meerjarenonderhoud · '.self::h($b['building_name']).'</title><link rel="stylesheet" href="/office-test/assets/office-maintenance.css"><script src="/office-test/assets/office-maintenance.js" defer></script>'.self::workspaceAssets().'</head><body class="mjop-body mjop-standalone" data-mjop-standalone="1"><main class="mjop-workbench'.($c['tab']==='planning'?' mjop-planning-mode':'').'">';
+        $h.=self::workspaceHeader((int)$b['id']);
         $h.='<div class="mjop-breadcrumb"><a href="/office-test/gebouwen">Gebouwen</a><span>/</span><a href="/office-test/gebouwen?id='.(int)$b['id'].'">'.self::h($b['building_name']).'</a><span>/</span><span>Meerjarenonderhoud</span></div>';
         $period=OfficeMaintenanceReport::periodInfo($plan,$d['settings']);
-        $h.='<header class="mjop-hero"><div><p class="mjop-eyebrow">GEBOUWDOSSIER · MEERJARENONDERHOUD</p><h1>'.self::h($b['building_name']).'</h1><p>'.self::h(trim(($b['street_address']??'').' · '.($b['postal_code']??'').' '.($b['city']??''))).'</p></div><div class="mjop-hero-detail"><span>Revisie '.(int)$c['revision'].' · '.($period['filtered']?'Gekozen periode':'Volledige planperiode').'</span><strong>'.self::h($period['label']).'</strong><span>NEN 2767 · conditieregistratie</span></div></header>';
+        $h.='<header class="mjop-hero"><div><p class="mjop-eyebrow">MJOP · MEERJARENONDERHOUD</p><h1>'.self::h($b['building_name']).'</h1><p>'.self::h(trim(($b['street_address']??'').' · '.($b['postal_code']??'').' '.($b['city']??''))).'</p></div><div class="mjop-hero-detail"><span>Revisie '.(int)$c['revision'].' · '.($period['filtered']?'Gekozen periode':'Volledige planperiode').'</span><strong>'.self::h($period['label']).'</strong><span>NEN 2767 · conditieregistratie</span></div></header>';
         if(($c['error']??'')!=='')$h.='<div class="mjop-alert mjop-alert-error" role="alert">'.self::h($c['error']).'</div>';
         if(($c['notice']??'')!=='')$h.='<div class="mjop-alert mjop-alert-success" role="status">'.self::h($c['notice']).'</div>';
         $h.='<nav class="mjop-tabs" aria-label="Onderhoudswerkbank">';foreach(self::TABS as $tab=>$label)$h.='<a href="'.self::h(self::url($c,['tab'=>$tab,'scenario_id'=>$c['scenario_id']??'basis'])).'"'.($c['tab']===$tab?' aria-current="page"':'').'>'.self::h($label).'</a>';$h.='</nav>';
