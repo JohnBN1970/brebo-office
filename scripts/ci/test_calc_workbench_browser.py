@@ -26,6 +26,10 @@ fixture = """
 <div id="calc-workbench" class="workbench"><aside id="calc-elements" class="element-tree"></aside><div>Werkblad</div></div>
 <button data-calc-tab="data"></button><button data-calc-tab="hours"></button><button data-calc-tab="structure"></button>\n<div id="panel-data"></div><div id="panel-hours" hidden></div><div id="panel-structure" hidden></div>
 <div class="calc-collapsible-line"><button data-calc-rule-dialog="detail">Instellingen</button></div><dialog id="detail" class="calc-rule-dialog"><button data-calc-rule-close>Sluiten</button></dialog>
+<table><tbody><tr data-calc-heading-path=""><th><button data-calc-heading-toggle="10" aria-expanded="true">Paragraaf</button></th></tr>
+<tr id="recipe-header" data-calc-heading-path="10"><th><button data-calc-recipe-toggle="recipe-1" aria-expanded="true">Recept</button></th></tr>
+<tr id="recipe-child" data-calc-heading-path="10" data-calc-recipe-member="recipe-1"><td>Arbeid</td></tr>
+<tr id="recipe-loose" data-calc-heading-path="10"><td>Losse regel</td></tr></tbody></table>
 <input id="calc-element-search"><span id="calc-element-search-status"></span>
 <ul id="calc-element-list"><li><details><summary>31 Buitenwandopeningen</summary>
 <a class="calc-building-element">Kunststof kozijnen</a><a class="calc-building-element">Houten kozijnen</a>
@@ -66,6 +70,14 @@ find('[data-calc-rule-dialog]').click();
 const ruleDialogOpened = find('#detail').open;
 find('[data-calc-rule-close]').click();
 const ruleDialogClosed = !find('#detail').open;
+find('[data-calc-recipe-toggle]').click();
+const recipeFolded = find('#recipe-child').classList.contains('calc-recipe-folded') && !find('#recipe-loose').classList.contains('calc-recipe-folded');
+find('[data-calc-heading-toggle]').click();
+const parentFolded = find('#recipe-header').classList.contains('calc-heading-folded') && find('#recipe-loose').classList.contains('calc-heading-folded');
+find('[data-calc-heading-toggle]').click();
+const childStillFolded = !find('#recipe-header').classList.contains('calc-heading-folded') && find('#recipe-child').classList.contains('calc-recipe-folded');
+find('[data-calc-recipe-toggle]').click();
+const recipeRestored = !find('#recipe-child').classList.contains('calc-recipe-folded');
 const rate = find('select');
 rate.selectedIndex = 1;
 rate.dispatchEvent(new Event('change'));
@@ -139,7 +151,7 @@ for (const theme of ['day','night']) {
 }
 const themeReadable=themeFailures.length===0;
 if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && inactiveDwellingsExcluded && dwellingZeroPreserved && staleGeometryCleared && sourceWarningVisible && changedDwellingSourceBlocked && normalSourceRestored && oversizedFormBlocked && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
-    && ruleDialogOpened && ruleDialogClosed && structureVisible && structureClosed) {
+    && ruleDialogOpened && ruleDialogClosed && structureVisible && structureClosed && recipeFolded && parentFolded && childStillFolded && recipeRestored) {
     find('output').textContent = 'PASS';
 } else {
     find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,inactiveDwellingsExcluded,dwellingZeroPreserved,staleGeometryCleared,sourceWarningVisible,changedDwellingSourceBlocked,normalSourceRestored,oversizedFormBlocked,themeFailures});
