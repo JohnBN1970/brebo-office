@@ -19,13 +19,13 @@ final class OfficeAiKnowledgeView
         return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
-    public static function render(array $rows, string $domain, string $project, string $status = 'all'): string
+    public static function render(array $rows, string $domain, string $project, string $status = 'all', bool $embedded = false): string
     {
         if (!isset(self::DOMAINS[$domain]) || !preg_match('/^[1-9][0-9]*$/D',$project)
             || !in_array($status,['all','draft','approved','withdrawn'],true)) {
             throw new \InvalidArgumentException('knowledge_invalid_filter');
         }
-        $html='<section class="office-knowledge"><h1>AI &amp; Kennismodel</h1>'
+        $html='<section class="office-knowledge">'.($embedded?'<h2>Kennisregels</h2>':'<h1>AI &amp; Kennismodel</h1>')
             .'<form method="get"><input type="hidden" name="project_id" value="'.self::e($project).'">'
             .'<label>Kennisgebied <select name="domain">';
         foreach (self::DOMAINS as $key=>$label) {

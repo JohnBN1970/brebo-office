@@ -71,7 +71,9 @@ try {
             $history=$store->history($actor,'project',$project,$id);
             if(!$history||$history[0]['domain_code']!==$domain){http_response_code(404);exit('Kennisbron niet gevonden.');}
             $csrf='';$latest=$history[0];
-            $mayReview=$access($actor,'project',$project,'review') && is_string($secret) && strlen($secret)>=32 && (string)$latest['authored_by']!==$actor && $latest['status']==='draft';
+            $mayReview=$access($actor,'project',$project,'review') && is_string($secret) && strlen($secret)>=32 && (string)$latest['authored_by']!==$actor && $latest['status']==='draft'
+                && preg_match('/^[a-f0-9]{64}$/D',(string)$latest['content_sha256'])
+                && hash_equals((string)$latest['content_sha256'],hash('sha256',(string)$latest['content']));
             if($mayReview)$csrf=OfficeAiKnowledgeReview::token($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256']);
             $panel=OfficeAiKnowledgeView::reviewPanel($history,$actor,$csrf,$mayReview);
         }
@@ -86,7 +88,7 @@ try {
     foreach(OfficeAiKnowledgeView::DOMAINS as $k=>$label) echo '<option value="'.$e($k).'"'.($domain===$k?' selected':'').'>'.$e($label).'</option>';
     echo '</select></label><button type="submit">Kennis openen</button></form>';
     if($project!==''){
-        echo OfficeAiKnowledgeView::render($rows,$domain,$project,$status);
+        echo OfficeAiKnowledgeView::render($rows,$domain,$project,$status,true);
         if(!$rows)echo '<p>Geen kennisregels op deze pagina.</p>';
         $pageQuery=['project_id'=>$project,'domain'=>$domain,'status'=>$status];
         if((int)$offset>0)echo '<p><a href="'.$e($path.'?'.http_build_query($pageQuery+['offset'=>max(0,(int)$offset-100)])).'">Vorige 100 regels</a></p>';
