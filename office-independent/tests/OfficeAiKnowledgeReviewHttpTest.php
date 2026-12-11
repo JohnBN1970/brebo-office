@@ -32,7 +32,7 @@ try{
     $db->exec('INSERT INTO office_operator_accounts VALUES(701,1,1),(702,1,0),(703,1,0),(704,1,0)');
     $db->exec("INSERT INTO office_projects VALUES(901,'CI-901','Fictief onderhoud'),(902,'CI-902','AFGESCHERMD PROJECT')");
     $db->exec("INSERT INTO office_project_memberships VALUES(901,701,'manage'),(901,702,'read'),(901,703,'read'),(902,704,'manage')");
-    $db->exec("INSERT INTO office_module_permissions VALUES(701,'ai_knowledge','read'),(701,'ai_knowledge','create'),(701,'ai_knowledge','review'),(702,'ai_knowledge','read'),(702,'ai_knowledge','review'),(703,'ai_knowledge','read'),(704,'ai_knowledge','read'),(704,'ai_knowledge','create')");
+    $db->exec("INSERT INTO office_module_permissions VALUES(701,'ai_knowledge','read'),(701,'ai_knowledge','create'),(701,'ai_knowledge','review'),(701,'ai_knowledge','withdraw'),(702,'ai_knowledge','read'),(702,'ai_knowledge','review'),(703,'ai_knowledge','read'),(704,'ai_knowledge','read'),(704,'ai_knowledge','create')");
     $tokens=[];$q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
     foreach([701,702,703,704] as $actor){$tokens[$actor]=bin2hex(random_bytes(32));$q->execute([hash('sha256',$tokens[$actor]),$actor,gmdate('Y-m-d H:i:s',time()+3600)]);}
     $access=new OfficeAiKnowledgeAccess($db);$store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
@@ -59,10 +59,10 @@ try{
         $body=curl_exec($h);if($body===false)throw new RuntimeException('Local HTTP transport: '.curl_error($h));
         $status=(int)curl_getinfo($h,CURLINFO_RESPONSE_CODE);curl_close($h);return [$status,$body];
     };
-    $form=static function(string $html):array{
+    $form=static function(string $html,string $action='approve'):array{
         $doc=new DOMDocument();$previous=libxml_use_internal_errors(true);$doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);libxml_clear_errors();libxml_use_internal_errors($previous);
         $xpath=new DOMXPath($doc);$result=[];
-        foreach($xpath->query('//form[.//input[@name="action" and @value="approve"]]//input[@name]') as $node)$result[$node->getAttribute('name')]=$node->getAttribute('value');
+        foreach($xpath->query('//form[.//input[@name="action" and @value="'.$action.'"]]//input[@name]') as $node)$result[$node->getAttribute('name')]=$node->getAttribute('value');
         return $result;
     };
     $url=$path.'?'.http_build_query(['project_id'=>'901','domain'=>'inspection','knowledge_id'=>$id]);
@@ -93,12 +93,38 @@ try{
     $check($status===200&&($current['revision']??'')==='2','Reviewer must see current revision');
     $self=array_replace($current,['csrf'=>OfficeAiKnowledgeReview::token(hash('sha256',$tokens[701]),$secret,'901','inspection',$id,'2',$current['content_hash'])]);
     $check($request(701,$url,$self)[0]===409,'Even valid own-session token cannot self-approve');
+    [$status,$html]=$request(701,$url);$oldWithdrawal=$form($html,'withdraw')+['reason'=>'CI oude conceptintrekking'];
+    $check($status===200&&($oldWithdrawal['expected_status']??'')==='draft','Draft withdrawal form is bound to draft status');
     $check($request(702,$url,$current)[0]===303,'Independent HTTP approval saved');
     $approved=$store->approved('701','project','901','inspection');
     $check(count($approved)===1&&(int)$approved[0]['revision']===2&&$approved[0]['approved_by']==='702','Existing store contains exact approved revision');
     $check($request(702,$url,$current)[0]===409,'Repeated approval rejected');
     [$status,$html]=$request(702,$url.'&approved=1');
     $check($status===200&&$form($html)===[]&&str_contains($html,'Revisie is goedgekeurd.'),'Readback confirms no repeat action');
+    $check($request(701,$url,$oldWithdrawal)[0]===409,'Draft withdrawal cannot target newly approved status');
+    [$status,$html]=$request(701,$url);$withdraw=$form($html,'withdraw');
+    $check($status===200&&($withdraw['expected_status']??'')==='approved','Authorized manager sees approved withdrawal form');
+    [$status,$html]=$request(702,$url);
+    $check($status===200&&$form($html,'withdraw')===[],'Reviewer without withdrawal grant sees no action');
+    $check($request(702,$url,$withdraw+['reason'=>'CI unauthorized'])[0]===403,'Review permission cannot withdraw');
+    $check($request(701,$url,array_replace($withdraw,['csrf'=>$current['csrf'],'reason'=>'CI wrong action']))[0]===403,'Approval token cannot authorize withdrawal');
+    $check($request(701,$url,$withdraw+['reason'=>'CI cross origin'],'https://attacker.invalid')[0]===403,'Withdrawal origin must match');
+    [$status,$html]=$request(701,$url,$withdraw+['reason'=>'']);
+    $check($status===422&&$form($html,'withdraw')===$withdraw&&str_contains($html,'geldige reden')&&str_contains($html,'<details open><summary>Kennis intrekken</summary>'),'Invalid reason preserves exact authorized form');
+    [$status,$html]=$request(701,$url,$withdraw+['reason'=>str_repeat('x',1001).'<script>']);
+    $check($status===422&&str_contains($html,'&lt;script&gt;')&&!str_contains($html,'<script>'),'Rejected reason is safely escaped');
+    $db->exec("DELETE FROM office_module_permissions WHERE operator_id=701 AND module='ai_knowledge' AND permission='withdraw'");
+    $check($request(701,$url,$withdraw+['reason'=>'CI revoked'])[0]===403,'Revoked withdrawal right rejected');
+    $db->exec("INSERT INTO office_module_permissions VALUES(701,'ai_knowledge','withdraw')");
+    $check(count($store->approved('701','project','901','inspection'))===1,'Denied withdrawals do not change source');
+    $reason='CI bron vervallen';
+    $check($request(701,$url,$withdraw+['reason'=>$reason])[0]===303,'Authorized exact revision withdrawn');
+    $check($store->approved('701','project','901','inspection')===[],'Withdrawn source no longer available for new advice');
+    $history=$store->history('701','project','901',$id);
+    $check(count($history)===2&&$history[0]['status']==='withdrawn'&&$history[0]['withdrawn_by']==='701'&&$history[0]['withdrawal_reason']===$reason&&$history[0]['content']===$rule,'Withdrawal audit retains exact content and revision');
+    $check($request(701,$url,$withdraw+['reason'=>$reason])[0]===409,'Repeated withdrawal rejected');
+    [$status,$html]=$request(701,$url.'&withdrawn=1');
+    $check($status===200&&$form($html,'withdraw')===[]&&str_contains($html,'Revisie is ingetrokken.')&&str_contains($html,$reason),'Withdrawal readback has no repeat action');
     foreach(['../public/index.php','../deployment/hostinger/office-test-index.php'] as $file)$check(str_contains((string)file_get_contents(__DIR__.'/'.$file),"'/office-test/beheer/ai-kennis' => 'office-ai-knowledge.php'"),'Existing router registration '.$file);
     echo "OFFICE_KNOWLEDGE_REVIEW_HTTP_PASS checks=$n\n";
 } catch(Throwable $e){fwrite(STDERR,substr((string)@file_get_contents($dir.'/server.log'),-3000)."\n");throw $e;}

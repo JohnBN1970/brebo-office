@@ -280,6 +280,9 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             status, _, body = request(query=knowledge_query, accept="text/html")
             demand(status == 200 and b"CI goedgekeurd" in body and b"CI onderhoudsbron" not in body, "Catalogue leaks content or misses approved source")
             demand(b"Kennisregel als concept opslaan" not in body, "Reader sees creation form without grant")
+            demand(b'/office-test/beheer/ai-kennis?project_id=1&amp;domain=inspection&amp;status=all' in body and b'Kennis beoordelen en beheren' in body, "Authorized review link missing or wrong context")
+            status, _, created_body = request(query={**knowledge_query,"knowledge_created":"1"},accept="text/html")
+            demand(status==200 and b'/office-test/beheer/ai-kennis?project_id=1&amp;domain=inspection&amp;status=draft' in created_body, "New draft review link must open draft selection")
             rule = {"title":"CI nieuw concept","source":"CI bron","classification":"31","material":"CI hout",
                     "description":"CI schilderwerk","unit":"m2","kind":"preventief","defect_code":"",
                     "cycle_years":"6","cycle_basis":"maintenance","building_year_fallback":"0",
