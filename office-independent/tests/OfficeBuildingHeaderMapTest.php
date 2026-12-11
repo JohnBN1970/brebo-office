@@ -18,7 +18,7 @@ check(!str_contains(OfficeBuildingHeaderMap::render(7,$p,$zones,''),'data-zone-p
 check(!str_contains(OfficeBuildingHeaderMap::render(7,$p,$zones,''),'create_map_zone'),'read only');
 $js=file_get_contents(dirname(__DIR__).'/resources/office-building-header-map.js');
 foreach (['let drafting = false','form && draft && drafting',"addEventListener('reset'",'drafting = true; redraw();'] as $term) check(str_contains($js,$term),'Draft lifecycle '.$term);
-check(str_contains(OfficeBuildingHeaderMap::render(7,null,null,''),'Koppel eerst het BAG-adres'),'fallback');
+check(str_contains(OfficeBuildingHeaderMap::render(7,null,null,''),'Koppel eerst het adres'),'fallback');
 $source=file_get_contents(dirname(__DIR__).'/public/office-buildings.php');
 foreach (['OFFICE_TEST_ZONE_WRITE_ENABLED','OFFICE_TEST_PROJECT_MAP_COORDINATES_VERIFIED','building-zone-create:','hash_equals($headerZoneToken','OfficeBuildingHeaderMap::render'] as $s) {
     check(str_contains($source,$s),$s);
@@ -38,4 +38,9 @@ foreach (['data-zone-edit','update_map_zone','remove_map_zone','zone_revision','
 check(!str_contains($edit,'class="office-building-map-zone"'),'selected saved circle not duplicated during edit');
 check(!str_contains(OfficeBuildingHeaderMap::render(7,$p,$zones,'','9'),'remove_map_zone'),'read-only no mutation');
 check(!str_contains(OfficeBuildingHeaderMap::render(7,$p,$zones,'token','99'),'data-zone-edit'),'foreign edit ignored');
+$be=OfficeBuildingHeaderMap::location(51.4,4.5,'be');
+check(is_array($be)&&parse_url(OfficeBuildingHeaderMap::mapUrl($be),PHP_URL_HOST)==='geo.api.vlaanderen.be','Flemish dossier image');
+$beHtml=OfficeBuildingHeaderMap::render(9,$be,[],'token');
+foreach (['data-country="be"','Bron: Digitaal Vlaanderen','min="50.55"','min="2.45"','Zone opslaan'] as $term) check(str_contains($beHtml,$term),'Flemish map: '.$term);
+check(str_contains($js,"map.dataset.country === 'be'"),'Flemish zone map bounds selected');
 echo "OFFICE_BUILDING_HEADER_MAP_OK\n";

@@ -323,6 +323,20 @@ if ($detail && $selectedBuilding!==null && $registerReady && getenv('OFFICE_BUIL
     if ($q->fetchColumn()) $bagToken=hash_hmac('sha256','building-bag:'.$buildingId,$registerToken);
   }
 }
+if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['building_action']??null)==='link_flemish_address') {
+  if ($bagToken==='' || !is_string($_POST['csrf_token']??null) || !hash_equals($bagToken,$_POST['csrf_token'])
+      || !hash_equals('https://'.$host,(string)($_SERVER['HTTP_ORIGIN']??''))
+      || !is_string($_POST['flemish_query']??null) || !is_string($_POST['flemish_selection']??null)
+      || !is_string($_POST['revision']??null)) {http_response_code(403);exit;}
+  try {
+    (new \Brebo\Office\Buildings\OfficeBuildingPdokLocationRepository($db))->linkFlemishVerified(
+      (int)$operator->operatorId,(int)$buildingId,$_POST['flemish_query'],$_POST['flemish_selection'],$_POST['revision']);
+    header('Location: /office-test/gebouwen?id='.(int)$buildingId.'&tab=locatie',true,303);exit;
+  } catch (Throwable $e) {
+    error_log('Office building Flemish address save failed: '.get_class($e));
+    http_response_code(409);exit('Adreslocatie niet opgeslagen. Ververs de pagina en controleer adres, bestaande koppeling en rechten.');
+  }
+}
 if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['building_action']??null)==='link_bag') {
   if ($bagToken==='' || !is_string($_POST['csrf_token']??null) || !hash_equals($bagToken,$_POST['csrf_token']) || !is_string($_POST['bag_id']??null) || !is_string($_POST['revision']??null)) {http_response_code(403);exit;}
   try {
@@ -339,7 +353,8 @@ if ($detail && $selectedBuilding !== null) {
   require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingZoneRepository.php';
   require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingHeaderMap.php';
   $headerLocation = \Brebo\Office\Buildings\OfficeBuildingHeaderMap::location(
-    $selectedBuilding['latitude'] ?? null, $selectedBuilding['longitude'] ?? null);
+    $selectedBuilding['latitude'] ?? null, $selectedBuilding['longitude'] ?? null,
+    \Brebo\Office\Buildings\OfficeBuildingMapCards::sourceForPostalCode($selectedBuilding['postal_code']??null));
   $zoneRepo = new \Brebo\Office\Buildings\OfficeBuildingZoneRepository($db);
   try {
     $headerZones = $zoneRepo->forBuilding((string)$buildingId,
@@ -478,7 +493,7 @@ $pdokNotice = '';
 $pdokQuery = '';
 $addressRequestedCountry = is_string($_GET['address_country'] ?? null) && in_array($_GET['address_country'], ['nl', 'be'], true)
   ? $_GET['address_country'] : '';
-$addressSource = 'nl';
+$addressSource = $detail && $selectedBuilding!==null ? \Brebo\Office\Buildings\OfficeBuildingMapCards::sourceForPostalCode($selectedBuilding['postal_code']??null) : 'nl';
 if ($detail && isset($_GET['pdok_q']) && is_string($_GET['pdok_q'])) {
   $pdokQuery = trim($_GET['pdok_q']);
   $addressSource = \Brebo\Office\Buildings\OfficeBuildingAddressSearch::source($pdokQuery, $addressRequestedCountry);
@@ -558,7 +573,7 @@ if ($detail) {
   if ($dwellingEnabled) $dossierSections['woningen']='Woningen en ruimten';
   if ($elementsEnabled) $dossierSections['building-elements']='Bouwdelen';
   if (getenv('OFFICE_TEST_CL204_OPNAMES_READ_ENABLED') === 'enabled') $dossierSections['opnames']='Opnames';
-  $dossierSections['locatie']='Locatie / BAG';
+  $dossierSections['locatie']='Locatie / adres';
   if ($editToken!=='' && getenv('OFFICE_BUILDING_AUDIT_SCHEMA_VERIFIED')==='enabled') $dossierSections['historie']='Historie';
   require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingDossierTabs.php';
   $activeTab = \Brebo\Office\Buildings\OfficeBuildingDossierTabs::select($dossierSections,$_GET);
@@ -769,7 +784,7 @@ if ($detail) {
     echo '</section>';
   }
   if ($activeTab==='locatie') {
-    echo '<section id="locatie"><h2>Adreslocatie en luchtfoto</h2><p>Zoek een adres via de Nederlandse BAG of het Vlaamse Adressenregister. Bekijk alleen de locatie van een bewust geselecteerd zoekresultaat.</p>';
+    echo '<section id="locatie"><h2>Adreslocatie en luchtfoto</h2><p>Zoek een adres via de Nederlandse BAG of het Vlaamse Adressenregister. Selecteer het juiste adres en sla de locatie op in dit gebouwendossier.</p>';
     if ($addressSource==='nl') {
       if ($pdokStorageReady) {
         echo '<p role="status">BAG-opslagvelden beschikbaar.</p>';
@@ -778,7 +793,8 @@ if ($detail) {
       }
       if ($bagToken==='') echo '<p role="status">BAG koppelen is niet vrijgegeven: controleer schrijfrechten en activering. De kaart blijft beschikbaar.</p>';
     } else {
-      echo '<p role="status">Belgische huisnummeradressen komen uit Digitaal Vlaanderen. BAG-koppeling is uitsluitend voor Nederlandse adressen; Belgische resultaten zijn voorlopig alleen voor kaartweergave en veranderen de gebouwregistratie niet.</p>';
+      echo '<p role="status">Belgische huisnummeradressen komen uit Digitaal Vlaanderen. Het geselecteerde adres kan worden opgeslagen zonder een Nederlandse BAG-koppeling.</p>';
+      if ($bagToken==='') echo '<p role="status">Adreslocatie opslaan is niet vrijgegeven: controleer schrijfrechten en activering. De kaart blijft beschikbaar.</p>';
     }
     echo '<form method="get" action="/office-test/gebouwen"><input type="hidden" name="id" value="' . (int)$buildingId . '"><input type="hidden" name="tab" value="locatie">'
       . '<label for="address-country">Land</label> <select id="address-country" name="address_country">'
@@ -809,9 +825,13 @@ if ($detail) {
     $location = null;
     if ($selectedIndex !== null) {
       $location = $pdokResults[$selectedIndex];
-    } elseif ($pdokQuery === '' && $bagRow !== null && !empty($bagRow['bag_id'])
+    } elseif ($pdokQuery === '' && $bagRow !== null
       && is_numeric($bagRow['latitude']) && is_numeric($bagRow['longitude'])) {
-      $location = ['source'=>'nl', 'bag_id'=>$bagRow['bag_id'], 'lat'=>$bagRow['latitude'], 'lon'=>$bagRow['longitude']];
+      $storedSource = !empty($bagRow['bag_id']) ? 'nl' : \Brebo\Office\Buildings\OfficeBuildingMapCards::sourceForPostalCode($bagRow['postal_code']);
+      if ($storedSource==='be' || !empty($bagRow['bag_id'])) {
+        $location = ['source'=>$storedSource, 'bag_id'=>$bagRow['bag_id'], 'lat'=>$bagRow['latitude'], 'lon'=>$bagRow['longitude'], 'stored'=>true];
+        if ($storedSource==='be') echo '<p role="status"><strong>Opgeslagen adreslocatie:</strong> '.$h(trim($bagRow['street_address'].', '.$bagRow['postal_code'].' '.$bagRow['city'])).'</p>';
+      }
     }
     if ($location !== null) {
       if (($location['source']??'')==='nl' && $selectedIndex !== null
@@ -821,8 +841,16 @@ if ($detail) {
         echo '<p role="status">Kies een officieel BAG-adres met huisnummer om te koppelen.</p>';
       }
       if (($location['source']??'')==='be') {
-        $mapUrl = \Brebo\Office\Buildings\OfficeBuildingAddressSearch::flemishMapUrl($location);
-        echo '<figure class="office-building-map"><img src="'.$h($mapUrl).'" alt="Officiële Vlaamse luchtfoto bij het geselecteerde adres"><figcaption>Luchtfoto: © Digitaal Vlaanderen. Kaartweergave is geen opgeslagen BAG-koppeling.</figcaption></figure>';
+        if ($selectedIndex!==null && $bagToken!=='') {
+          $revision=\Brebo\Office\Buildings\OfficeBuildingPdokLocationRepository::revision($bagRow);
+          $selection=\Brebo\Office\Buildings\OfficeBuildingAddressSearch::flemishSelectionKey($location);
+          echo '<form method="post" action="/office-test/gebouwen?id='.(int)$buildingId.'"><input type="hidden" name="building_action" value="link_flemish_address"><input type="hidden" name="csrf_token" value="'.$h($bagToken).'"><input type="hidden" name="revision" value="'.$h($revision).'"><input type="hidden" name="flemish_query" value="'.$h($pdokQuery).'"><input type="hidden" name="flemish_selection" value="'.$h($selection).'">';
+          echo '<p>Opslaan vervangt de geregistreerde adresgegevens en coördinaten van dit gebouw. Een eventuele oude Nederlandse BAG-koppeling vervalt. Bestaande zones worden niet verplaatst.</p><button type="submit">Adreslocatie opslaan</button></form>';
+        }
+        $mapUrl = !empty($location['stored'])
+          ? \Brebo\Office\Buildings\OfficeBuildingMapCards::mapUrl($location['lat'],$location['lon'],'be',900,520,90,52)
+          : \Brebo\Office\Buildings\OfficeBuildingAddressSearch::flemishMapUrl($location);
+        if ($mapUrl!==null) echo '<figure class="office-building-map"><img src="'.$h($mapUrl).'" alt="Officiële Vlaamse luchtfoto bij het adres"><figcaption>Luchtfoto: © Digitaal Vlaanderen. '.(!empty($location['stored'])?'Opgeslagen gebouwlocatie.':'Voorvertoning van het geselecteerde adres.').'</figcaption></figure>';
       } else {
         $lat = (float)$location['lat']; $lon = (float)$location['lon'];
         $r = 6378137.0; $x = $r * deg2rad($lon); $y = $r * log(tan(M_PI / 4 + deg2rad($lat) / 2));
