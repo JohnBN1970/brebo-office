@@ -316,3 +316,19 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
   .office-project-page main .project-kickstart-edit-checklist { grid-template-columns:1fr; }
   .office-project-page .project-dossier-entry-meta { flex-direction:row; flex-wrap:wrap; align-items:center; }
 }
+
+/* Project control: two columns on wide screens, red only above an actual approved limit. */
+.office-project-page .project-chart-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.office-project-page .project-chart-card {min-width:0;padding:14px;border:1px solid var(--office-line,#dbe1e8);border-radius:9px;background:var(--office-surface,#fff);color:var(--office-ink,#14243c)}
+.office-project-page .project-chart-card .project-chart-budget {background:transparent;border:0;padding:0}
+.office-project-page .project-chart-card .project-chart-totals {grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}
+.office-project-page .project-chart-card .project-metric {min-width:0}
+.office-project-page .project-chart-card .project-metric strong {overflow-wrap:anywhere}
+.office-project-page .project-chart-card .project-cost-chart,.office-project-page .project-limit-chart {display:block;width:100%;height:auto;min-width:340px;max-height:300px}
+.office-project-page .project-chart-within {fill:#247e64;background:#247e64}
+.office-project-page .project-chart-excess {fill:#d44848;background:#d44848}
+.office-project-page .project-chart-neutral {fill:#527ea4;background:#527ea4}
+.office-project-page .project-chart-limit {stroke:var(--office-ink,#14243c);stroke-width:2;stroke-dasharray:6 4}
+.office-project-page .project-chart-legend i.project-chart-limit-key {height:0;border-top:2px dashed var(--office-ink,#14243c);border-radius:0}
+@media(max-width:850px){.office-project-page .project-chart-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.office-project-page .project-chart-card{padding:10px}.office-project-page .project-chart-card .project-chart-totals{grid-template-columns:minmax(0,1fr)}}
