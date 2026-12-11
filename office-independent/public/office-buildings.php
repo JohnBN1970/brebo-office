@@ -552,7 +552,7 @@ if ($detail) {
   $tabUrl = static fn(string $tab): string => '/office-test/gebouwen?id='.(int)$buildingId.'&tab='.$tab;
   echo '<nav class="office-dossier-nav office-building-tabs" aria-label="Gebouwendossier">';
   foreach ($dossierSections as $tab=>$label) echo '<a href="'.$h($tabUrl($tab)).'"'.($activeTab===$tab?' aria-current="page"':'').'>'.$h($label).'</a>';
-  echo '<a href="/office-test/onderhoud?building_id='.(int)$buildingId.'">Meerjarenonderhoud</a>';
+  echo '<a target="_blank" rel="noopener" title="Open MJOP in een nieuw tabblad" href="/office-test/onderhoud?building_id='.(int)$buildingId.'">Meerjarenonderhoud</a>';
   echo '</nav>';
   if (in_array($activeTab,['overzicht','gebouwkaart'],true)) echo \Brebo\Office\Buildings\OfficeBuildingHeaderMap::render((int)$buildingId,$headerLocation,$headerZones,$headerZoneToken,is_string($_GET['zone_edit']??null)?$_GET['zone_edit']:null);
   echo '<div class="office-building-dossier-grid'.($activeTab==='overzicht'?'':' office-building-dossier-single').'">';
