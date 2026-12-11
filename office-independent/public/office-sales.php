@@ -46,6 +46,10 @@ try {
         if (!is_array($input['lines']??null)) throw new InvalidArgumentException('Factuurregels ontbreken.');
         $input['lines']=array_values(array_filter($input['lines'],static fn($l): bool => !is_array($l) || trim((string)($l['description']??''))!=='' || trim((string)($l['price']??''))!==''));
         $id=$service->save($input,$id===0?null:$id,$revision);
+      } elseif ($action==='archive_draft') {
+        if($id<1||($_POST['confirmed']??'')!=='yes'||!is_string($_POST['reason']??null))throw new DomainException('Verwijdering niet bevestigd.');
+        $service->archiveDraft($id,$revision,$_POST['reason']);
+        header('Location: /office-test/finance/verkoop?status=archived',true,303); exit;
       } elseif (in_array($action,['request_approval','approve'],true)) {
         if($id<1)throw new DomainException('Sla eerst het concept op.');
         if($action==='request_approval')$service->requestApproval($id,$revision,(string)($_POST['recipient']??''),(string)($_POST['message']??''));
@@ -69,12 +73,13 @@ try {
   if ($id===false) throw new DomainException('Factuur niet beschikbaar.');
   if($saveFailed)$id=$postedId>0?$postedId:null;
   $invoice=$id===null?null:$service->get($id);
-  if (($_GET['download']??'')==='pdf') {
+  if (($_GET['download']??'')==='pdf' || ($_GET['preview']??'')==='pdf') {
     if ($method!=='GET' || $invoice===null) throw new DomainException('Factuur niet beschikbaar.');
     require_once dirname(__DIR__).'/src/Sales/OfficeSalesPdf.php';
     $pdf=\Brebo\Office\Sales\OfficeSalesPdf::render($invoice);
     header('Content-Type: application/pdf');
-    header('Content-Disposition: attachment; filename="BREBO-factuur-'.(int)$invoice['id'].'.pdf"');
+    $disposition=($_GET['download']??'')==='pdf'?'attachment':'inline';
+    header('Content-Disposition: '.$disposition.'; filename="BREBO-factuur-'.(int)$invoice['id'].'.pdf"');
     header('Content-Length: '.strlen($pdf));
     echo $pdf; exit;
   }
@@ -97,7 +102,9 @@ try {
     $lines=[];foreach(array_slice(is_array($_POST['lines']??null)?$_POST['lines']:[],0,100) as $line){if(!is_array($line))continue;$safe=[];foreach(['description','quantity','price','vat'] as $field)$safe[$field]=$s($line[$field]??'');$lines[]=$safe;}
     $draftPreview['lines_json']=json_encode($lines,JSON_THROW_ON_ERROR);$draftPreview['_unsaved']=true;
   }
-  $html=\Brebo\Office\Sales\OfficeSalesView::render($service->list(),$invoice,$service->customers(),$service->projects(),$id===null?[]:$service->history($id),$csrf,$canWrite,$canSend,$today,$error,$new,getenv('OFFICE_SALES_REMINDERS_ENABLED')==='enabled',$id===null?[]:$service->receipts($id),$scriptNonce,$draftPreview,$termSelector?$service->termChoices():[],$termSelector);
+  $search=is_string($_GET['q']??null)?trim(substr($_GET['q'],0,150)):'';
+  $statusFilter=is_string($_GET['status']??null)?$_GET['status']:'';
+  $html=\Brebo\Office\Sales\OfficeSalesView::render($service->list(),$invoice,$service->customers(),$service->projects(),$id===null?[]:$service->history($id),$csrf,$canWrite,$canSend,$today,$error,$new,getenv('OFFICE_SALES_REMINDERS_ENABLED')==='enabled',$id===null?[]:$service->receipts($id),$scriptNonce,$draftPreview,$termSelector?$service->termChoices():[],$termSelector,$search,$statusFilter);
   header('Content-Type: text/html; charset=utf-8'); echo $html;
 } catch (DomainException $e) { http_response_code(403); exit('Geen toegang tot deze verkoopfactuur.'); }
   catch (Throwable $e) { http_response_code(503); exit('Verkoopfacturen zijn tijdelijk niet beschikbaar.'); }
