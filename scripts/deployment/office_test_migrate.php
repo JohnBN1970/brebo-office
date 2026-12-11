@@ -130,7 +130,7 @@ if((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_S
     if($columns!==$expected)throw new RuntimeException('SALES_PDF_SCHEMA_UNVERIFIED');
     $types=$db->query("SELECT COLUMN_NAME,DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_finance_sales_issued_document'")->fetchAll(PDO::FETCH_KEY_PAIR);
     if(($types['pdf_bytes']??'')!=='longblob')throw new RuntimeException('SALES_PDF_BLOB_UNVERIFIED');
-    $unique=$db->query("SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_finance_sales_issued_document' AND NON_UNIQUE=0 GROUP BY INDEX_NAME,COLUMN_NAME HAVING COUNT(*)=1")->fetchAll(PDO::FETCH_COLUMN);
+    $unique=$db->query("SELECT MIN(COLUMN_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_finance_sales_issued_document' AND NON_UNIQUE=0 GROUP BY INDEX_NAME HAVING COUNT(*)=1")->fetchAll(PDO::FETCH_COLUMN);
     if(!in_array('invoice_id',$unique,true)||!in_array('delivery_id',$unique,true))throw new RuntimeException('SALES_PDF_UNIQUE_UNVERIFIED');
     $db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id,checksum) VALUES (?,?)')->execute([$issuedId,$issuedHash]);
     echo "OFFICE_TEST_SALES_PDF_SCHEMA_PASS\n";
