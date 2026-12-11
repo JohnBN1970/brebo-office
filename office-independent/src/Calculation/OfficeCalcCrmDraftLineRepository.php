@@ -91,10 +91,10 @@ final class OfficeCalcCrmDraftLineRepository
             if($checked['net_quantity']===null)throw new DomainException('Nettohoeveelheid ontbreekt.');
         }
         if($labor!==null){
-            if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')!=='enabled'||$costType!=='labor'||$exactQuantity===null||$exactUnitCost===null)throw new DomainException('Arbeidsnormopslag niet beschikbaar.');
+            if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')!=='enabled'||($costType!=='labor'&&$costComponents===null)||$exactQuantity===null||$exactUnitCost===null)throw new DomainException('Arbeidsnormopslag niet beschikbaar.');
             require_once __DIR__.'/OfficeCalcLaborNorm.php';
             $computed=OfficeCalcLaborNorm::calculate($exactQuantity,(string)($labor['driver']??''),(string)($labor['input']??''),(string)($labor['hourly_rate']??''));
-            if(bccomp($computed['labor_unit_cost'],$exactUnitCost,4)!==0)throw new DomainException('Arbeidskosten komen niet overeen met de normberekening.');
+            if(bccomp($computed['labor_unit_cost'],$costComponents['labor']??$exactUnitCost,4)!==0)throw new DomainException('Arbeidskosten komen niet overeen met de normberekening.');
             $code=(string)($labor['rate_code']??'');
             if($code!==''&&(!preg_match('/^[A-Z][A-Z0-9_-]{0,15}$/D',$code)||getenv('OFFICE_CALC_LABOR_RATE_CODE_SCHEMA_VERIFIED')!=='enabled'))throw new DomainException('Disciplinecode-opslag niet beschikbaar.');
             $labor=$computed;
@@ -159,14 +159,19 @@ final class OfficeCalcCrmDraftLineRepository
                 $quantityAdjustment = ['net_quantity' => $exactQuantity ?? (string)$quantity,
                     'material_loss_percent' => null, 'extra_labor_hours' => null];
             }
-            if ($labor === null && $costType === 'labor' && is_array($existingRow) && isset($existingRow['calc_labor_driver'])) {
+            if ($labor === null && is_array($existingRow) && isset($existingRow['calc_labor_driver'])) {
+                $nextLaborCost=$costComponents['labor']??($costType==='labor'
+                    ?($exactUnitCost??number_format($unitCostCents/100,4,'.',''))
+                    :(string)$existingRow['labour_unit_cost']);
                 if (bccomp((string)$existingRow['quantity'], $exactQuantity ?? (string)$quantity, 4) !== 0
-                    || bccomp((string)$existingRow['labour_unit_cost'], $exactUnitCost ?? number_format($unitCostCents/100,4,'.',''), 4) !== 0)
+                    || bccomp((string)$existingRow['labour_unit_cost'],$nextLaborCost,4) !== 0)
                     throw new DomainException('Bewerk de arbeidsnorm of uren samen met de hoeveelheid en het tarief.');
                 $labor = ['norm' => $existingRow['calc_labor_norm'], 'hours' => $existingRow['calc_labor_hours'],
                     'hourly_rate' => $existingRow['calc_labor_hourly_rate'], 'driver' => $existingRow['calc_labor_driver'],
                     'rate_code' => (string)($existingRow['calc_labor_rate_code'] ?? '')];
             }
+            if ($existingRecipe !== null && $costType !== 'labor' && $labor !== null)
+                throw new DomainException('Neem arbeidsnormen voor dit recept op in de bestaande receptbediening.');
             if ($existingRecipe !== null && $costType === 'labor' && $labor !== null) {
                 // Recipe labor is stored in hours at its reviewed hourly rate. The
                 // grid's bidirectional norm control may supply a different total;
