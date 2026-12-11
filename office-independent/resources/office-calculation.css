@@ -206,3 +206,6 @@ body.calc-standalone .calc-standalone-bar{position:sticky;top:0;z-index:20;margi
 body.calc-standalone .calc-document-header{padding:7px 12px;margin-bottom:6px}body.calc-standalone .sheet-tabs{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin}body.calc-standalone .sheet-tabs button{flex:none;white-space:nowrap}body.calc-standalone .workbench{min-width:0}body.calc-standalone .gridlayout .table-scroll{max-height:calc(100dvh - 220px);min-height:200px}
 @media(max-width:680px){body.calc-standalone>main{padding:4px}body.calc-standalone .calc-standalone-bar{position:relative}body.calc-standalone .gridlayout .table-scroll{max-height:65vh}}
 @media print{body.calc-standalone .calc-standalone-bar{display:none!important}body.calc-standalone .gridlayout .table-scroll{max-height:none;overflow:visible}}
+
+/* Recipe folding remains independent of ancestor paragraph folding. */
+.calc-recipe-folded{display:none!important}.calc-recipe-grid-row>th,.calc-recipe-grid-row>td{background:var(--office-raised,#edf3fa);border-top:2px solid var(--office-line,#cbd4df);font-weight:650}.calc-recipe-grid-row>th{padding-left:24px}.calc-recipe-grid-row small{color:var(--office-muted,#64748b);font-weight:400}.calc-recipe-grid-row a{white-space:nowrap}
