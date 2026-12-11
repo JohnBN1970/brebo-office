@@ -331,12 +331,18 @@ final class OfficeNavigation {
     if ($path==='/office-test/onderhoud' && str_contains($html,'data-mjop-standalone="1"')) return $html;
     if (str_contains($html,'data-office-theme="brebo-2026"')) return $html;
     require_once __DIR__.'/OfficeBrand.php';
-    $current=self::current($path);$nav=getenv('OFFICE_TEST_NAV_V2_ENABLED')==='enabled'?self::mainV2($path):self::main($current);
-    $count=0;$html=preg_replace_callback('~<nav\b[^>]*\baria-label="Hoofdnavigatie"[^>]*>.*?</nav>~si',static fn()=>$nav,$html,1,$count)??$html;
-    if($count===0)$html=self::wrapStandalonePage($html,$nav);
-    // Replace only the known application label at the start of an existing sidebar.
-    // Document issuers and module content keep their own branding.
-    $html=preg_replace_callback('~(<aside\b[^>]*>)\s*(?:<div class="(?:office-brand|brand)">(?:BREBO Office|CompanyControl)</div>|<strong>(?:BREBO Office|CompanyControl)</strong>)~i',static fn($m)=>$m[1].OfficeBrand::homeLink(),$html,1)??$html;
+    $standaloneCalc=in_array($path,['/office-test/calculatie','/office-test/calculatie/samenwerken'],true)
+      && str_contains($html,'<body class="calc-standalone">')
+      && str_contains($html,'<!--calc-standalone-controls-->');
+    $current=self::current($path);
+    if(!$standaloneCalc){
+      $nav=getenv('OFFICE_TEST_NAV_V2_ENABLED')==='enabled'?self::mainV2($path):self::main($current);
+      $count=0;$html=preg_replace_callback('~<nav\b[^>]*\baria-label="Hoofdnavigatie"[^>]*>.*?</nav>~si',static fn()=>$nav,$html,1,$count)??$html;
+      if($count===0)$html=self::wrapStandalonePage($html,$nav);
+      // Replace only the known application label at the start of an existing sidebar.
+      // Document issuers and module content keep their own branding.
+      $html=preg_replace_callback('~(<aside\b[^>]*>)\s*(?:<div class="(?:office-brand|brand)">(?:BREBO Office|CompanyControl)</div>|<strong>(?:BREBO Office|CompanyControl)</strong>)~i',static fn($m)=>$m[1].OfficeBrand::homeLink(),$html,1)??$html;
+      }
     // Keep page-owned Module tabs. Removing them hides Projecten/Inzet navigation.
     require_once __DIR__.'/OfficeTheme.php';
     $css=OfficeBrand::icon().'<link rel="stylesheet" href="/office-test/assets/office-navigation.css" data-office-nav-style="external">'
@@ -367,11 +373,16 @@ final class OfficeNavigation {
     }
     $badge=str_contains($html,'TESTOMGEVING — geen productiegegevens')?'':'<span class="office-env-badge">TESTOMGEVING</span>';
     $bar='<header class="office-app-bar"><div><strong>'.self::h($module).'</strong></div><div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls().'</div></header>';
-    $html=preg_replace_callback('~<main\\b[^>]*>~i',static fn($m)=>$m[0].$bar,$html,1)??$html;
+    if($standaloneCalc){
+      $controls='<div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls().'</div>';
+      $html=str_replace('<!--calc-standalone-controls-->',$controls,$html);
+    }else{
+      $html=preg_replace_callback('~<main\\b[^>]*>~i',static fn($m)=>$m[0].$bar,$html,1)??$html;
+    }
     $html=preg_replace_callback('~</head>~i',static fn()=>$css.'</head>',$html,1,$styled)??$html;
     if(!$styled)$html=preg_replace_callback('~<main\b[^>]*>~i',static fn($m)=>$css.$m[0],$html,1)??$html;
     $project=self::projectId($path,$query);
-    $scope=$project===null?'':self::scope($project,$current);
+    $scope=$standaloneCalc||$project===null?'':self::scope($project,$current);
     $root=in_array($path,['/office-test','/office-test/'],true);
     if($root && getenv('OFFICE_TEST_NAV_V2_ENABLED')!=='enabled')$html=str_replace(['Mijn werkplek','Goedemorgen, welkom in Office'],['Bedrijfsoverzicht','Bedrijfsoverzicht'],$html);
     // V3 owns project context and tabs; do not inject legacy GOTIK or scope.
