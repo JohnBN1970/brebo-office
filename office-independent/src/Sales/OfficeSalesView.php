@@ -6,7 +6,7 @@ require_once __DIR__.'/OfficeSalesApproval.php';
 final class OfficeSalesView {
   private static function e(mixed $v): string {return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
   public static function money(int $cents): string {return '€ '.number_format(intdiv($cents,100),0,',','.').','.sprintf('%02d',$cents%100);}
-  private const LABELS=['draft'=>'Concept','sending'=>'Verzending gestart','sent'=>'Verzonden','overdue'=>'Vervallen','partially_paid'=>'Deels betaald','paid'=>'Betaald','reminder_sending'=>'Herinnering wordt verstuurd','reconciliation_required'=>'Verzenduitkomst controleren'];
+  private const LABELS=['draft'=>'Concept','archived'=>'Gearchiveerd','sending'=>'Verzending gestart','sent'=>'Verzonden','overdue'=>'Vervallen','partially_paid'=>'Deels betaald','paid'=>'Betaald','reminder_sending'=>'Herinnering wordt verstuurd','reconciliation_required'=>'Verzenduitkomst controleren'];
   public static function lineScript(): string {
     return <<<'JS'
 (() => {
@@ -136,7 +136,7 @@ JS;
   private static function hidden(array $row,string $csrf,string $action): string {
     return '<input type="hidden" name="csrf" value="'.self::e($csrf).'"><input type="hidden" name="action" value="'.self::e($action).'"><input type="hidden" name="id" value="'.(int)$row['id'].'"><input type="hidden" name="revision" value="'.(int)$row['revision'].'">';
   }
-  public static function render(array $rows,?array $invoice,array $customers,array $projects,array $history,string $csrf,bool $canWrite,bool $canSend,string $today,string $error='',bool $new=false,bool $canRemind=false,array $receipts=[],string $scriptNonce='',?array $draftPreview=null,array $terms=[],bool $termSelector=false): string {
+  public static function render(array $rows,?array $invoice,array $customers,array $projects,array $history,string $csrf,bool $canWrite,bool $canSend,string $today,string $error='',bool $new=false,bool $canRemind=false,array $receipts=[],string $scriptNonce='',?array $draftPreview=null,array $terms=[],bool $termSelector=false,string $search='',string $statusFilter=''): string {
     $e=self::e(...);$money=self::money(...);$base='/office-test/finance/verkoop';$editor=$invoice!==null||$new||$draftPreview!==null;
     $h='<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verkoopfacturen · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-sales.css"></head><body><main><nav class="sales-nav" aria-label="Finance"><a href="/office-test/finance">Finance-overzicht</a><a href="'.$base.'">Verkoopfacturen</a><a href="/office-test/finance/betaalcentrum">Bank</a>'.(OfficeSalesApproval::enabled()?'<a href="/office-test/finance/administratie">Administratie</a>':'').'</nav><header class="sales-heading"><div><p class="eyebrow">BREBO Office · Verkoop</p><h1>'.($editor?($new?'Nieuwe verkoopfactuur':'Verkoopfactuur'):'Verkoopfacturen').'</h1></div>'.($editor?'<a class="button secondary" href="'.$base.'">Terug naar overzicht</a>':($canWrite?'<div><a class="button" href="'.$base.'?terms=1">Factuur uit termijn</a> <a class="button secondary" href="'.$base.'?new=1">+ Losse factuur</a></div>':'')).'</header>';
     if($error!=='')$h.='<p class="error" role="alert">'.$e($error).'</p>';
@@ -186,13 +186,15 @@ JS;
         $complete=(bool)$summary['coverage_complete'];
         $h.='<section class="contract-summary"><h3>Aanneemsom en termijnen</h3><dl><dt>Aanneemsom excl. btw</dt><dd>'.$money((int)$summary['contract_net_cents']).'</dd><dt>Deze termijn <span id="sales-summary-percent">'.($row['term_percent_units']===null?'':'('.$e(OfficeSalesBilling::percentText((int)$row['term_percent_units'],4)).'%)').'</span> excl. btw</dt><dd id="sales-summary-term-net">'.$money((int)$row['net_cents']).'</dd><dt>Eerder gefactureerd excl. btw</dt><dd>'.$money((int)$summary['previous_net_cents']).'</dd><dt>Geregistreerd betaald incl. btw</dt><dd>'.$money((int)$summary['paid_gross_cents']).'</dd><dt>Openstaand incl. deze termijn, incl. btw</dt><dd id="sales-summary-due">'.($complete?$money((int)$summary['due_including_current_gross_cents']):'Niet volledig beschikbaar').'</dd><dt>Nog te factureren na deze termijn, excl. btw</dt><dd id="sales-summary-unbilled">'.($complete?$money((int)$summary['unbilled_after_net_cents']):'Niet volledig beschikbaar').'</dd></dl><p class="small">Stand van gekoppelde termijnfacturen en geregistreerde ontvangsten bij opslaan.'.(!$complete?' Eerdere gefactureerde termijnen zijn nog niet allemaal gekoppeld.':'').'</p></section>';
       }
-      $closing=$row['status']==='draft'?'Dit is een conceptfactuur. Nog niet verzonden; geen betaalverzoek.':((int)$row['g_cents']>0?'Betaal '.$money((int)$row['g_cents']).' naar G-rekening '.$e($row['g_iban']).' en '.$money((int)$row['gross_cents']-(int)$row['g_cents']).' naar NL19 ABNA 0894 3515 67, onder vermelding van het factuurnummer.':'Wij verzoeken u het bedrag voor de vervaldatum over te maken op rekeningnummer NL19 ABNA 0894 3515 67 onder vermelding van het factuurnummer.');
+      $closing=in_array($row['status'],['draft','archived'],true)?'Dit is een '.($row['status']==='archived'?'gearchiveerde ':'').'conceptfactuur. Nog niet verzonden; geen betaalverzoek.':((int)$row['g_cents']>0?'Betaal '.$money((int)$row['g_cents']).' naar G-rekening '.$e($row['g_iban']).' en '.$money((int)$row['gross_cents']-(int)$row['g_cents']).' naar NL19 ABNA 0894 3515 67, onder vermelding van het factuurnummer.':'Wij verzoeken u het bedrag voor de vervaldatum over te maken op rekeningnummer NL19 ABNA 0894 3515 67 onder vermelding van het factuurnummer.');
       $h.='<div class="closing"><strong>Afsluiting</strong><p>'.$closing.'</p></div><footer class="paper-footer">Op onze facturen zijn onze algemene voorwaarden van toepassing.</footer>';
       if($editable)$h.='</form>';
       $h.='</article><aside class="invoice-sidebar" aria-label="Factuurinformatie en acties"><section class="side-card"><h2>Factuurinformatie</h2><span class="status-badge">'.$e(self::LABELS[$status]??$status).'</span>';
       if($editable)$h.='<p>Wijzigingen bewaren met Concept opslaan.</p><button type="submit" form="sales-draft">Concept opslaan</button>';
-      if($invoice!==null)$h.='<a class="button secondary" href="'.$base.'?id='.(int)$row['id'].'&amp;download=pdf">PDF downloaden</a><p>PDF van de laatst opgeslagen versie.</p>';
+      if($invoice!==null)$h.='<a class="button secondary" href="'.$base.'?id='.(int)$row['id'].'&amp;preview=pdf" target="_blank" rel="noopener">PDF inzien</a><a class="button secondary" href="'.$base.'?id='.(int)$row['id'].'&amp;download=pdf">PDF downloaden</a><p>PDF van de laatst opgeslagen versie.</p>';
       else $h.='<p>Sla het concept op om een PDF te downloaden.</p>';
+      if($invoice!==null&&$editable&&!isset($row['_unsaved'])&&empty($row['source_term_id'])&&empty($row['source_contract_id']))$h.='<details><summary>Concept verwijderen</summary><form method="post">'.self::hidden($row,$csrf,'archive_draft').'<p>Verwijdert het concept uit de actieve lijst; de historie blijft behouden.</p><label>Reden<input name="reason" maxlength="500" required></label><label><input type="checkbox" name="confirmed" value="yes" required> Concept archiveren</label><button>Concept verwijderen</button></form></details>';
+      if($invoice!==null&&$editable&&!empty($row['source_term_id']))$h.='<p>Termijnconcept verwijderen vereist controle van de contractreservering.</p>';
       if($invoice!==null)$h.=self::actions($row,$customer??json_decode($invoice['customer_json'],true,32,JSON_THROW_ON_ERROR),$csrf,$canWrite,$canSend&&!isset($row['_unsaved']),$canRemind,$status,$today);
       $h.='</section><section class="side-card"><h2>Historie</h2>';
       if($invoice===null)$h.='<p>Nieuw concept. Nog niet opgeslagen.</p>';
@@ -209,9 +211,22 @@ JS;
       if($terms===[])$h.='<tr><td class="empty" colspan="5">Geen beschikbare termijnen. Leg eerst een project, contract en termijnschema vast.</td></tr>';
       $h.='</tbody></table></div></section>';
     }else{
-      $h.='<section class="overview"><h2>Facturenoverzicht</h2><p class="small">De laatste 200 toegankelijke facturen. Concepten zijn nog geen omzet.</p><div class="scroll"><table><thead><tr><th>Factuur</th><th>Debiteur</th><th>Vervalt</th><th>Incl. btw</th><th>Status</th><th>Herinneringen</th></tr></thead><tbody>';
-      foreach($rows as $row){$c=json_decode($row['customer_json'],true,32,JSON_THROW_ON_ERROR);$status=OfficeSalesService::status($row,$today);$h.='<tr><td><a href="'.$base.'?id='.(int)$row['id'].'">'.$e($row['invoice_number']??('Concept #'.$row['id'])).'</a></td><td>'.$e($c['display_name']).'</td><td>'.$e($row['due_date']).'</td><td>'.$money((int)$row['gross_cents']).'</td><td><span class="status-badge">'.$e(self::LABELS[$status]??$status).'</span></td><td>'.(int)$row['reminder_count'].'</td></tr>';}
-      if($rows===[])$h.='<tr><td class="empty" colspan="6">Nog geen verkoopfacturen.</td></tr>';
+      $filters=[''=>'Actieve facturen','draft'=>'Concept','sent'=>'Verzonden','overdue'=>'Vervallen','partially_paid'=>'Deels betaald','paid'=>'Betaald','sending'=>'Verzending gestart','reminder_sending'=>'Herinnering wordt verstuurd','reconciliation_required'=>'Verzenduitkomst controleren','archived'=>'Archief'];
+      if(!array_key_exists($statusFilter,$filters))$statusFilter='';
+      $h.='<section class="overview"><h2>Facturenoverzicht</h2><p class="small">De laatste 200 toegankelijke facturen. Concepten zijn nog geen omzet.</p><form class="sales-filters" method="get" action="'.$base.'"><label>Zoeken<input type="search" name="q" maxlength="150" value="'.$e($search).'" placeholder="Factuurnummer of debiteur"></label><label>Status<select name="status">';
+      foreach($filters as $key=>$label)$h.='<option value="'.$e($key).'"'.($key===$statusFilter?' selected':'').'>'.$e($label).'</option>';
+      $h.='</select></label><button type="submit">Zoeken</button><a class="button secondary" href="'.$base.'">Wis filters</a></form><div class="scroll"><table><thead><tr><th>Factuur</th><th>Debiteur</th><th>Factuurdatum</th><th>Vervalt</th><th>Incl. btw</th><th>Betaald</th><th>Openstaand</th><th>Status</th><th>Acties</th></tr></thead><tbody>';
+      $shown=0;
+      foreach($rows as $row){
+        $c=json_decode($row['customer_json'],true,32,JSON_THROW_ON_ERROR);$status=OfficeSalesService::status($row,$today);
+        if($statusFilter===''?$status==='archived':$status!==$statusFilter)continue;
+        $number=$row['invoice_number']??('Concept #'.$row['id']);
+        if($search!==''&&stripos($number.' '.$c['display_name'].' '.($c['legal_name']??'').' '.$row['reference'],$search)===false)continue;
+        $shown++;$url=$base.'?id='.(int)$row['id'];
+        $issued=!empty($row['invoice_number'])&&in_array($row['status'],['sent','reminder_sending','reconciliation_required'],true);
+        $h.='<tr><td><a href="'.$url.'">'.$e($number).'</a></td><td>'.$e($c['display_name']).'</td><td>'.$e($row['invoice_date']).'</td><td>'.$e($row['due_date']).'</td><td>'.$money((int)$row['gross_cents']).'</td><td>'.($issued?$money((int)$row['paid_cents']):'—').'</td><td>'.($issued?$money(max(0,(int)$row['gross_cents']-(int)$row['paid_cents'])):'—').'</td><td><span class="status-badge">'.$e(self::LABELS[$status]??$status).'</span></td><td><div class="sales-row-actions"><a class="button secondary" href="'.$url.'">'.($canWrite&&$status==='draft'?'Openen / bewerken':'Openen').'</a><a class="button secondary" href="'.$url.'&amp;preview=pdf" target="_blank" rel="noopener">PDF inzien</a><a class="button secondary" href="'.$url.'&amp;download=pdf">PDF</a></div></td></tr>';
+      }
+      if($shown===0)$h.='<tr><td class="empty" colspan="9">Geen verkoopfacturen gevonden.</td></tr>';
       $h.='</tbody></table></div></section>';
     }
     $h.='</main>';
