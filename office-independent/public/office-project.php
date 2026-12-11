@@ -2376,7 +2376,6 @@ if ($simpleWorkspace && $activeTab==='overzicht' && !$isDashboardDemo) {
     .$metric($actual!==null?'Werkelijke kosten':'Geboekte kosten',$moneyValue($actual??$visibleCostTotal),$actual!==null?'Gereconcilieerde kosten excl. btw':'Zichtbare bronboekingen excl. btw; geen volledige kostenreconciliatie')
     .$metric('Gefactureerd',$moneyValue($salesNet),'Verzonden verkoopfacturen excl. btw')
     .$metric('Activiteiten afgerond',$planningStatus===null?'—':$planningStatus['counts']['done'].' / '.$planningStatus['active'],'WBS-planningsstatus; geen fysiek percentage').'</div>';
-  $mode=is_string($_GET['chart']??null)&&in_array($_GET['chart'],['finance','hours','progress'],true)?$_GET['chart']:'finance';
   $registered=$workBudgetView['labor_evidence']['duration_seconds']??null;
   if ($registered===null && isset($inzetOverview) && is_array($inzetOverview)) {
     try {
@@ -2384,11 +2383,12 @@ if ($simpleWorkspace && $activeTab==='overzicht' && !$isDashboardDemo) {
       $registered=\Brebo\Office\WorkingBudget\OnSiteLaborEvidence::summarize($inzetOverview,(int)$projectId)['duration_seconds'];
     } catch (\Throwable $ignored) {}
   }
-  $chartContent=match($mode) {
-    'hours'=>$dashboardView::hours($registered,$approved,$projectUrl,$budgetHours,$approvedHistory,$valuedLabor['seconds']??null),
-    'progress'=>$dashboardView::progress($overviewPlanHtml,$projectUrl,$planningStatus),
-    default=>$dashboardView::finance($position,$budget,$projectUrl,$bookedCosts,$valuedLabor,$visibleCostTotal),
-  };
+  $chartContent=$dashboardView::chartGrid(
+    $dashboardView::costSummary($budget,$bookedCosts,$valuedLabor,$visibleCostTotal),
+    $dashboardView::hours($registered,$approved,$projectUrl,$budgetHours,$approvedHistory,$valuedLabor['seconds']??null),
+    $dashboardView::finance($position,$budget,$projectUrl,$bookedCosts,$valuedLabor,$visibleCostTotal,false),
+    $dashboardView::progress($overviewPlanHtml,$projectUrl,$planningStatus)
+  );
   $dashboardAttention=$attention;
   if ($overviewPlanLabel==='Niet vastgelegd') $dashboardAttention[]='Projectplanning ontbreekt.';
   if ($financeVisible && $budget===null) $dashboardAttention[]='Vastgestelde werkbegroting ontbreekt of is niet beschikbaar.';
@@ -2402,7 +2402,7 @@ if ($simpleWorkspace && $activeTab==='overzicht' && !$isDashboardDemo) {
   foreach ($dashboardAttention as $item) $attentionBlock.='<li>'.$escape($item).'</li>';
   if ($dashboardAttention!==[]) $attentionBlock.='</ul>';
   $dashboardHtml=$dashboardView::layout(
-    $metrics,$dashboardView::chart($mode,$projectUrl,$chartContent),
+    $metrics,$chartContent,
     '<p>'.$escape($overviewPlanLabel).'</p><p><a href="'.$escape($projectUrl.'&tab=planning').'">Planning openen</a> · <a href="'.$escape($projectUrl.'&tab=uitvoering').'">Uitvoering</a></p>',
     $attentionBlock.'<p><a href="'.$escape($projectUrl.'&tab=werkvoorbereiding').'">Kickstart en controles openen</a></p>',
     $projectBuildingContext,
