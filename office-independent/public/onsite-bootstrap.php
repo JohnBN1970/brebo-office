@@ -43,7 +43,14 @@ try {
     PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
     PDO::ATTR_EMULATE_PREPARES=>false,
   ]);
-  if (getenv('OFFICE_ONSITE_ZONE_SYNC_VERIFIED') !== 'enabled'
+  // Match the source selection and verification gates of the presence endpoint.
+  $nativeBuildingZones = getenv('OFFICE_ONSITE_NATIVE_BUILDING_ZONES_VERIFIED') === 'enabled';
+  if ($nativeBuildingZones) {
+    if (getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED') !== 'enabled'
+      || getenv('OFFICE_NATIVE_BUILDING_ZONES_SCHEMA_VERIFIED') !== 'enabled') {
+      throw new RuntimeException('Native OnSite building zones not verified');
+    }
+  } elseif (getenv('OFFICE_ONSITE_ZONE_SYNC_VERIFIED') !== 'enabled'
     || getenv('OFFICE_ONSITE_PROJECT_MAPPING_VERIFIED') !== 'enabled') {
     throw new RuntimeException('OnSite project zones not verified');
   }
@@ -51,7 +58,7 @@ try {
     new \Brebo\Office\Inzet\OnSiteDeviceTokenRepository($db)
   );
   $repository = new \Brebo\Office\Inzet\OnSiteBootstrapRepository($db);
-  $result = $service->bootstrap($match[1], static fn(string $employeeId): array => $repository->forEmployee($employeeId),
+  $result = $service->bootstrap($match[1], static fn(string $employeeId): array => $repository->forEmployee($employeeId, $nativeBuildingZones),
     static fn(string $employeeId): array => $repository->workspace($employeeId,getenv('OFFICE_TEST_PERSONNEL_DETAILS_SCHEMA_VERIFIED')==='enabled'));
   http_response_code($result['status']);
   echo json_encode($result['body'], JSON_THROW_ON_ERROR);
