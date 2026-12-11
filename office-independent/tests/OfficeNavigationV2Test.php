@@ -46,6 +46,10 @@ foreach(['/office-test/calculatie','/office-test/calculatie/samenwerken'] as $ca
     if(str_contains($calcOut,'class="office-shell"')||str_contains($calcOut,'class="office-sidebar"')||str_contains($calcOut,'aria-label="Hoofdnavigatie"')||str_contains($calcOut,'<!--calc-standalone-controls-->')||!str_contains($calcOut,'class="calc-standalone office-ui"')||!str_contains($calcOut,'data-office-theme="brebo-2026"')||!str_contains($calcOut,'href="/office-test/crm/verkoopkansen/fase?id=7"')||!str_contains($calcOut,'name="csrf" value="preserved"')||substr_count($calcOut,'class="office-app-bar')!==1)throw new RuntimeException('Standalone Calc shell regression');
   }
 }
+$printFixture='<html><head></head><body data-calc-print-page="1"><main>Intern concept</main></body></html>';
+foreach(['/office-test/calculatie','/office-test/calculatie/samenwerken'] as $calcPath){
+ if(OfficeNavigation::decorate($printFixture,$calcPath,['print_profile'=>'detail-v1'],200,'text/html')!==$printFixture)throw new RuntimeException('Print document must not acquire shared navigation');
+}
 $calcList=OfficeNavigation::decorate('<html><head></head><body class="calc-list-view"><main>Calculaties</main></body></html>','/office-test/calculatie',[],200,'text/html');
 if(!str_contains($calcList,'class="office-shell"'))throw new RuntimeException('Calculation overview must retain Office navigation');
 if (str_contains($nav,'view=projectmanager')) throw new RuntimeException('Disabled Projectmanager advertised');

@@ -248,7 +248,7 @@ function bindCalcWorkbench(){
   search.addEventListener("input",filter);
   search.addEventListener("keydown",event=>{if(event.key==="Escape"){search.value="";filter();}});
 }
-bindCalcWorkbench();
+if(!document.body.classList.contains('calc-print-page'))bindCalcWorkbench();
 function bindCalcDetails(){
   document.querySelectorAll("[data-calc-rule-dialog]").forEach(button=>button.addEventListener("click",()=>{
     const dialog=document.getElementById(button.dataset.calcRuleDialog);
@@ -256,7 +256,7 @@ function bindCalcDetails(){
   }));
   document.querySelectorAll("[data-calc-rule-close]").forEach(button=>button.addEventListener("click",()=>button.closest("dialog")?.close()));
 }
-bindCalcDetails();
+if(!document.body.classList.contains('calc-print-page'))bindCalcDetails();
 function bindCalcCommercialMethod(){
   const selector=document.querySelector("[data-calc-commercial-method-select]");
   if(!selector)return;
@@ -272,7 +272,7 @@ function bindCalcCommercialMethod(){
   selector.addEventListener("change",sync);
   sync();
 }
-bindCalcCommercialMethod();
+if(!document.body.classList.contains('calc-print-page'))bindCalcCommercialMethod();
 
 
 function bindCalcRecipes(){
@@ -423,7 +423,7 @@ function bindCalcRecipes(){
     }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
   });
 }
-bindCalcRecipes();
+if(!document.body.classList.contains('calc-print-page'))bindCalcRecipes();
 
 function bindCalcBlocks(){
   const panel=document.getElementById("calc-block-order");if(!panel)return;
@@ -460,6 +460,17 @@ function bindCalcBlocks(){
 
 /* Delegated events also work after the existing inline grid refresh. */
 document.addEventListener("click",event=>{
+  const recipeToggle=event.target.closest("[data-calc-recipe-toggle]");
+  if(recipeToggle){
+    const table=recipeToggle.closest("table");
+    const expanded=recipeToggle.getAttribute("aria-expanded")==="true";
+    recipeToggle.setAttribute("aria-expanded",String(!expanded));
+    recipeToggle.textContent=expanded?"▸":"▾";
+    table?.querySelectorAll("[data-calc-recipe-member]").forEach(row=>{
+      if(row.dataset.calcRecipeMember===recipeToggle.dataset.calcRecipeToggle)row.classList.toggle("calc-recipe-folded",expanded);
+    });
+    return;
+  }
   const toggle=event.target.closest("[data-calc-heading-toggle]");
   if(toggle){
     const table=toggle.closest("table");
@@ -495,3 +506,24 @@ document.addEventListener("click",event=>{
   form.elements.description.focus();
   select.scrollIntoView({block:"nearest"});
 });
+
+/* Print selections only affect the current preview. Monetary totals are server-rendered and immutable. */
+function bindCalcPrintPreview(){
+  const controls=document.querySelectorAll("[data-print-section-control],[data-print-recipe-control],[data-print-line-control],[data-print-column-control]");
+  if(!controls.length)return;
+  const refresh=()=>{
+    const checked=(attribute)=>new Map(Array.from(document.querySelectorAll("["+attribute+"]"),input=>[input.getAttribute(attribute),input.checked]));
+    const sections=checked("data-print-section-control"),recipes=checked("data-print-recipe-control"),lines=checked("data-print-line-control"),columns=checked("data-print-column-control");
+    document.querySelectorAll("[data-print-section]").forEach(row=>{
+      const sectionVisible=sections.get(row.dataset.printSection)!==false;
+      const recipeVisible=recipes.get(row.dataset.printRecipe)!==false;
+      const lineVisible=lines.get(row.dataset.printLine)!==false;
+      row.hidden=!(sectionVisible&&recipeVisible&&lineVisible);
+    });
+    document.querySelectorAll("[data-print-column]").forEach(cell=>{cell.hidden=columns.get(cell.dataset.printColumn)===false;});
+  };
+  controls.forEach(control=>control.addEventListener("change",refresh));
+  document.querySelector("[data-calc-print-now]")?.addEventListener("click",()=>window.print());
+  refresh();
+}
+if(document.body.classList.contains("calc-print-page"))bindCalcPrintPreview();

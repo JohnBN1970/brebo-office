@@ -62,7 +62,7 @@ foreach(['calc-rule-dialog','data-calc-rule-dialog','data-calc-rule-close','calc
 foreach(['calc-lines-expand','calc-lines-collapse','calc-line-toggle','calc-line-detail','calc-line-costs'] as $obsolete)if(str_contains($source,$obsolete))throw new RuntimeException('Obsolete line expansion: '.$obsolete);
 if(!str_contains($scripts,'dialog.showModal()'))throw new RuntimeException('Rule dialog binding missing');
 foreach(['class="calc-standalone"','class="calc-return"','Terug naar CompanyControl','<!--calc-standalone-controls-->','d.opportunity_id FROM office_calc_crm_drafts'] as $contract)if(!str_contains($source,$contract))throw new RuntimeException('Standalone Calc regression: '.$contract);
-foreach(['data','hours','tail','structure','recipes','sources','quantities','history'] as $sheet){
+foreach(['data','hours','tail','structure','recipes','sources','quantities','history','print'] as $sheet){
  if(!str_contains($source,'data-calc-tab="'.$sheet.'"')||!str_contains($source,'id="panel-'.$sheet.'"'))throw new RuntimeException('Calc sheet missing: '.$sheet);
 }
 $repositorySource=file_get_contents(dirname(__DIR__).'/src/Calculation/OfficeCalcCrmDraftLineRepository.php');
@@ -75,4 +75,32 @@ foreach(['if($costComponents!==null)','array_keys($costComponents)!==array_keys(
  if(!str_contains($repositorySource,$contract))throw new RuntimeException('Atomic mixed-cost save missing: '.$contract);
 }
 if(!str_contains($source,'$components[$kind]=$amount'))throw new RuntimeException('Mixed cost POST validation missing');
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcGridRecipeRows.php';
+$lineEntry=static fn(string $id,string $total,array $path):array=>['line'=>['line_id'=>$id,'direct_total'=>$total],'path'=>$path];
+$heading=['heading'=>['id'=>1]];
+$entries=[$heading,$lineEntry('a','120.12345678',[1]),$lineEntry('b','30.10000000',[1]),$lineEntry('loose','7.00000000',[1]),$lineEntry('c','40.00000000',[1]),$lineEntry('d','5.00000000',[2]),$lineEntry('e','0.00000000',[2])];
+$groups=[['instance_id'=>'r1','name'=>'Kozijn','canonical_lines'=>[['line_id'=>'a'],['line_id'=>'b'],['line_id'=>'c'],['line_id'=>'d']]],['instance_id'=>'r2','name'=>'Optie','canonical_lines'=>[['line_id'=>'e']]]];
+$rendered=\Brebo\Office\Calculation\OfficeCalcGridRecipeRows::group($entries,$groups);
+$actualLines=array_values(array_map(static fn(array $entry):string=>$entry['line']['line_id'],array_filter($rendered,static fn(array $entry):bool=>isset($entry['line']))));
+if($actualLines!==['a','b','loose','c','d','e'])throw new RuntimeException('Recipe grouping changed canonical row sequence');
+$headers=array_values(array_map(static fn(array $entry):array=>$entry['recipe'],array_filter($rendered,static fn(array $entry):bool=>isset($entry['recipe']))));
+if(count($headers)!==4||array_column($headers,'direct_total')!==['150.22345678','40.00000000','5.00000000','0.00000000']||array_column($headers,'partial')!==[true,true,true,false]||count(array_unique(array_column($headers,'token')))!==4)throw new RuntimeException('Recipe subtotals or split tokens incorrect');
+if(\Brebo\Office\Calculation\OfficeCalcGridRecipeRows::group($entries,[])!==$entries)throw new RuntimeException('Ungrouped rows changed');
+foreach(['data-calc-recipe-toggle','data-calc-recipe-member','Recept wijzigen','OfficeCalcGridRecipeRows::group'] as $contract)if(!str_contains($source,$contract))throw new RuntimeException('Inline recipe grid missing: '.$contract);
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProjection.php';
+$printLines=[
+ ['line_id'=>'a','heading_id'=>2,'direct_total'=>'120.12345678','option_total'=>'0.00000000'],
+ ['line_id'=>'b','heading_id'=>2,'direct_total'=>'30.10000000','option_total'=>'0.00000000'],
+ ['line_id'=>'c','heading_id'=>2,'direct_total'=>'0.00000000','option_total'=>'15.00000000'],
+ ['line_id'=>'d','heading_id'=>null,'direct_total'=>'40.00000000','option_total'=>'0.00000000','rule_type'=>'distributed'],
+ ['line_id'=>'note','heading_id'=>2,'direct_total'=>'0.00000000','option_total'=>'0.00000000','rule_type'=>'note'],
+];
+$printHeadings=[['id'=>1,'heading_code'=>'31','title'=>'Buitenwand'],['id'=>2,'heading_code'=>'A','title'=>'Kozijnen','ancestor_ids'=>[1]]];
+$printModel=\Brebo\Office\Calculation\OfficeCalcPrintProjection::project($printLines,$printHeadings,$groups,'190.22345678');
+if($printModel['direct_total']!=='190.22345678'||$printModel['options_total']!=='15.00000000'||count($printModel['sections'])!==2||$printModel['sections'][0]['label']!=='31 Buitenwand / A Kozijnen'||$printModel['sections'][0]['direct']!=='150.22345678'||$printModel['sections'][1]['direct']!=='40.00000000')throw new RuntimeException('Print canonical reconciliation failed');
+foreach([[$printLines,'190.22345679'],[array_merge($printLines,[$printLines[0]]),'310.34691356']] as [$invalid,$total]){
+    $blocked=false;
+    try{\Brebo\Office\Calculation\OfficeCalcPrintProjection::project($invalid,$printHeadings,$groups,$total);}catch(DomainException){$blocked=true;}
+    if(!$blocked)throw new RuntimeException('Print accepted conflicting canonical totals or duplicate rows');
+}
 echo "NATIVE_CALC_GRID_CONTRACT=PASS\\n";

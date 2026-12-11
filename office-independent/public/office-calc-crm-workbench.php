@@ -566,6 +566,10 @@ foreach($lines as $line){
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcProjectLaborTotal.php';
 $projectLabor=\Brebo\Office\Calculation\OfficeCalcProjectLaborTotal::summarize($lines);
 $canonicalTotal=$collaborationEnabled?(string)($workspace['direct_cost']??'0'):(string)(array_sum($categoryTotals)/100);
+if($method==='GET'&&array_key_exists('print_profile',$_GET)){
+    require __DIR__.'/office-calc-print-preview.php';
+    exit;
+}
 $returnDealId=(int)($dealRevisionState['opportunity_id']??0);
 $calcReturnUrl=$returnDealId>0?'/office-test/crm/verkoopkansen/fase?id='.$returnDealId:$workbenchUrl;
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | CompanyControl Calc</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-standalone"><main><header class="office-app-bar calc-standalone-bar"><div class="calc-brand-links"><a class="calc-return" href="'.$h($calcReturnUrl).'">← Terug naar CompanyControl</a><strong>Calc</strong><a class="calc-return" href="'.$workbenchUrl.'">Calculatieoverzicht</a></div><!--calc-standalone-controls--></header><header class="calc-document-header"><div><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
@@ -688,7 +692,7 @@ echo '<div class="metric"><span>Begrote arbeid</span><strong>'.($projectLabor['c
 if($commercial!==null)echo '<div class="metric"><span>Verkoop excl. btw</span><strong>€ '.number_format((int)$commercial['totals']['sale_cents']/100,2,',','.').'</strong></div>';
 echo '<div class="metric"><span>Regels</span><strong>'.count($lines).'</strong></div>';
 echo '<div class="metric"><span>Status</span><strong>Concept</strong></div>';
-echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Werkblad</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button><button type="button" role="tab" id="tab-structure" data-calc-tab="structure" aria-controls="panel-structure" aria-selected="false">Structuur</button><button type="button" role="tab" id="tab-recipes" data-calc-tab="recipes" aria-controls="panel-recipes" aria-selected="false">Recepten</button><button type="button" role="tab" id="tab-sources" data-calc-tab="sources" aria-controls="panel-sources" aria-selected="false">Bronnen</button><button type="button" role="tab" id="tab-quantities" data-calc-tab="quantities" aria-controls="panel-quantities" aria-selected="false">Hoeveelheden</button><button type="button" role="tab" id="tab-history" data-calc-tab="history" aria-controls="panel-history" aria-selected="false">Revisies</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
+echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Werkblad</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button><button type="button" role="tab" id="tab-structure" data-calc-tab="structure" aria-controls="panel-structure" aria-selected="false">Structuur</button><button type="button" role="tab" id="tab-recipes" data-calc-tab="recipes" aria-controls="panel-recipes" aria-selected="false">Recepten</button><button type="button" role="tab" id="tab-sources" data-calc-tab="sources" aria-controls="panel-sources" aria-selected="false">Bronnen</button><button type="button" role="tab" id="tab-quantities" data-calc-tab="quantities" aria-controls="panel-quantities" aria-selected="false">Hoeveelheden</button><button type="button" role="tab" id="tab-history" data-calc-tab="history" aria-controls="panel-history" aria-selected="false">Revisies</button><button type="button" role="tab" id="tab-print" data-calc-tab="print" aria-controls="panel-print" aria-selected="false">Afdrukken</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
 echo '<section class="panel" aria-label="Arbeidsbudget project"><h3>Arbeid · projecttotaal</h3><p><strong>'.$h($projectLabor['hours']).' begrote arbeidsuren</strong> uit '.$projectLabor['labor_lines'].' arbeidsregels.</p>';
 if(!$projectLabor['complete'])echo '<p role="status">Onvolledig: '.$projectLabor['unknown_lines'].' arbeidsregels hebben geen vastgelegde uren. Dit is nog geen definitief arbeidsbudget.</p>';
 echo '<p class="muted">Bij een nieuwe offerte-uitgifte worden de vastgelegde normen en uren met de calculatie bewaard. De geaccepteerde uitgifte is de bron voor het urenbudget. OnSite registreert de werkelijke uren op projectniveau.</p></section>';
@@ -716,7 +720,7 @@ echo '</div><div id="panel-data" class="calc-tab-panel" role="tabpanel" aria-lab
 ob_start();
 require __DIR__.'/office-calc-quantity-control-panel.php';
 $calcQuantityPanelHtml=ob_get_clean();
-echo '<div class="gridlayout"><section class="panel"><div class="grid-toolbar"><strong>Calculatieregels</strong> <span class="calc-grid-hint">Hoofdstukken en paragrafen inklappen; regelinstellingen via Bewerken.</span></div><div class="table-scroll"><table><thead><tr><th>Nr.</th><th>Omschrijving</th><th>Kostensoort</th><th class="numeric">Hoeveelheid</th><th>Eenheid</th><th class="numeric">Verliesfactor %</th><th class="numeric">Norm</th><th class="numeric">Uren</th><th title="Discipline">Disc.</th><th class="numeric">Tarief</th><th class="numeric">Loon</th><th class="numeric">Materiaal</th><th class="numeric">Materieel</th><th class="numeric">Overig</th><th class="numeric">Ond.aann.</th><th class="numeric">Kosten/eh</th><th class="numeric">Subtotaal</th><th>Prijsbron</th><th>Btw</th><th>Controle</th><th>Actie</th></tr></thead><tbody>';
+echo '<div class="gridlayout"><section class="panel"><div class="grid-toolbar"><strong>Calculatieregels</strong> <span class="calc-grid-hint">Hoofdstukken, paragrafen en recepten inklappen; instellingen via de regel.</span></div><div class="table-scroll"><table><thead><tr><th>Nr.</th><th>Omschrijving</th><th>Kostensoort</th><th class="numeric">Hoeveelheid</th><th>Eenheid</th><th class="numeric">Verliesfactor %</th><th class="numeric">Norm</th><th class="numeric">Uren</th><th title="Discipline">Disc.</th><th class="numeric">Tarief</th><th class="numeric">Loon</th><th class="numeric">Materiaal</th><th class="numeric">Materieel</th><th class="numeric">Overig</th><th class="numeric">Ond.aann.</th><th class="numeric">Kosten/eh</th><th class="numeric">Subtotaal</th><th>Prijsbron</th><th>Btw</th><th>Controle</th><th>Actie</th></tr></thead><tbody>';
 
 $total=0;
 $rowNumber=0;
@@ -748,7 +752,15 @@ if($gridStructured){
         foreach($byHeading[0] as $gridLine)$gridEntries[]=['line'=>$gridLine,'path'=>[0]];
     }
 }else foreach($lines as $gridLine)$gridEntries[]=['line'=>$gridLine,'path'=>[]];
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcGridRecipeRows.php';
+$gridEntries=\Brebo\Office\Calculation\OfficeCalcGridRecipeRows::group($gridEntries,$recipeGroups);
 foreach($gridEntries as $gridEntry) {
+    if(isset($gridEntry['recipe'])){
+        $recipe=$gridEntry['recipe'];
+        $recipePath=$gridStructured?' data-calc-heading-path="'.$h(implode(' ',array_map('intval',$gridEntry['path']))).'"':'';
+        echo '<tr class="calc-recipe-grid-row"'.$recipePath.'><th colspan="16" scope="row"><button type="button" class="calc-heading-toggle" data-calc-recipe-toggle="'.$h($recipe['token']).'" aria-expanded="true" aria-label="Recept in- of uitklappen">▾</button> <strong>'.$h($recipe['name']).'</strong> <small>'.($recipe['partial']?'Deel van recept · ':'').$recipe['count'].' regels</small></th><td class="numeric"><strong>€ '.number_format((float)$recipe['direct_total'],2,',','.').'</strong></td><td colspan="4"><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id='.rawurlencode($recipe['instance_id']).'#calc-recipes">Recept wijzigen</a></td></tr>';
+        continue;
+    }
     if(isset($gridEntry['heading'])){
         $node=$gridEntry['heading'];$key=(int)$node['id'];$depth=(int)($node['depth']??0);
         $path=implode(' ',array_map('intval',$node['ancestor_ids']??[]));
@@ -771,6 +783,7 @@ foreach($gridEntries as $gridEntry) {
     }
     $line=$gridEntry['line'];
     $gridPath=$gridStructured?' data-calc-heading-path="'.$h(implode(' ',array_map('intval',$gridEntry['path']))).'"':'';
+    if(isset($gridEntry['recipe_token']))$gridPath.=' data-calc-recipe-member="'.$h($gridEntry['recipe_token']).'"';
     ++$rowNumber;
     $unitSum='0.0000';
     foreach(['labor','material','equipment','subcontract','other'] as $componentKind){
@@ -931,7 +944,16 @@ require __DIR__.'/office-calc-crm-comparison-panel.php';
 echo '</details>';
 echo '</div><div id="panel-tail" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-tail" hidden>';
 require __DIR__.'/office-calc-crm-commercial-panel.php';
-echo '</div></div></div><script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-workbench.js" defer></script>';
+echo '</div><div id="panel-print" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-print" hidden><section id="calc-print" class="panel"><h2>Afdrukbeheer</h2>';
+if($collaborationEnabled){
+    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProjection.php';
+    echo '<p>Open een intern afdrukprofiel en kies welke details en kolommen zichtbaar zijn. De calculatie blijft ongewijzigd. Geen offerte of vrijgegeven werkbegroting.</p><div class="calc-print-profile-links">';
+    foreach(\Brebo\Office\Calculation\OfficeCalcPrintProjection::PROFILES as $profileKey=>$printPreset){
+        echo '<a class="guided-choice" href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;print_profile='.$h($profileKey).'" target="_blank" rel="noopener">'.$h($printPreset['label']).' · v'.$printPreset['version'].'</a>';
+    }
+    echo '</div>';
+}else echo '<p>Afdrukprofielen zijn beschikbaar in de gezamenlijke werkbank.</p>';
+echo '</section></div></div></div><script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-workbench.js" defer></script>';
 if ($collaborationEnabled) {
     echo '<script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-grid.js" defer></script>';
 }

@@ -377,6 +377,11 @@ jobs:
           export SALES_JSDOM_MODULE="$RUNNER_TEMP/sales-dom/node_modules/jsdom"
           node office-independent/tests/OfficeSalesEditorDomTest.cjs "$RUNNER_TEMP/sales-layout.html" "$RUNNER_TEMP/term-layout.html"
           node office-independent/tests/OfficeFinancePartyDomTest.cjs "$RUNNER_TEMP/finance-party.html"
+      - name: Verify WhatsApp activation landing without issuing or redeeming tokens
+        run: |
+          set -euo pipefail
+          php office-independent/tests/OfficeOnSiteActivationInstallButtonsTest.php
+          python3 scripts/ci/test_onsite_whatsapp_activation_http.py
       - name: Validate OnSite zone database isolation
         run: php office-independent/tests/OnSiteZoneTestDatabaseTest.php
       - name: Validate OnSite approval and weekly deductions
