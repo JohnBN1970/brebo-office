@@ -26,6 +26,30 @@ final class OnSiteBackgroundRecoveryTests: XCTestCase {
         }
     }
 
+    func testActivationRejectionIsNotDeviceRevocation() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [OnSiteActivationRejectingProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let api = OnSiteAPIClient(baseURL: URL(string: "https://office-test.brebobv.nl/office-test")!, session: session)
+        do {
+            _ = try await api.activate(activationToken: String(repeating: "A", count: 43))
+            XCTFail("Activation rejection should throw")
+        } catch OnSiteAPIError.server(let message) {
+            XCTAssertTrue(message.contains("activatiecode geweigerd"))
+        } catch {
+            XCTFail("Activation rejection must not become device revocation")
+        }
+        do {
+            _ = try await api.bootstrap(deviceToken: String(repeating: "B", count: 64))
+            XCTFail("Unrecognized device should throw")
+        } catch OnSiteAPIError.unauthorized {
+            // Expected: only the authenticated bootstrap failure signals a lost device.
+        } catch {
+            XCTFail("Unexpected bootstrap error")
+        }
+    }
+
     func testBootstrapCacheCannotCrossDeviceCredentials() throws {
         let name = "OnSiteCredentialCache.\(UUID())"
         let defaults = UserDefaults(suiteName: name)!
@@ -272,4 +296,22 @@ final class OnSiteBackgroundRecoveryTests: XCTestCase {
         XCTAssertEqual(uploader.visibleRegistrations(asOf: Date.distantFuture), [event])
     }
 
+}
+
+private final class OnSiteActivationRejectingProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let path = request.url?.path ?? ""
+        let activation = path == "/office-test/api/onsite/v1/activate" && request.httpMethod == "POST"
+        let bootstrap = path == "/office-test/api/onsite/v1/bootstrap" && request.httpMethod == "GET"
+        let status = activation || bootstrap ? 401 : 404
+        let code = activation ? "invalid_or_expired_activation" : "device_not_linked"
+        let response = HTTPURLResponse(url: request.url!, statusCode: status,
+                                       httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(("{\"ok\":false,\"error\":\"" + code + "\"}").utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
