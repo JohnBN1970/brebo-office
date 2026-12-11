@@ -35,6 +35,9 @@ $mjopNav=OfficeNavigation::mainV2('/office-test/onderhoud');
 if (substr_count($mjopNav,'href="/office-test/onderhoud"')!==1
   || !str_contains($mjopNav,'aria-current="page" href="/office-test/onderhoud">MJOP')
   || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Werkbanken</summary>~sU',$mjopNav)) throw new RuntimeException('MJOP not selected in Werkbanken');
+if (!str_contains($mjopNav,'target="_blank" rel="noopener" title="Open MJOP in een nieuw tabblad" aria-current="page" href="/office-test/onderhoud"')) throw new RuntimeException('MJOP menu must launch in its own tab');
+$standalone='<html><head></head><body data-mjop-standalone="1"><main>MJOP</main></body></html>';
+foreach([200,400,409,422] as $status) if(OfficeNavigation::decorate($standalone,'/office-test/onderhoud',['building_id'=>'17'],$status,'text/html')!==$standalone) throw new RuntimeException('Standalone MJOP must not acquire shared sidebar after validation');
 $_GET=[];
 if (str_contains($nav,'view=projectmanager')) throw new RuntimeException('Disabled Projectmanager advertised');
 putenv('OFFICE_TEST_PROJECTMANAGER_ENABLED=enabled');
