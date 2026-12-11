@@ -175,10 +175,13 @@ rejects(fn()=>$otherSources->approvedHours(10,$day));
 rejects(fn()=>$sources->approvedHours(10,'2026-02-30'));
 $valued=$sources->valuedLabor(10,$day);
 ok($valued===['entries'=>1,'cents'=>6000,'seconds'=>5400],'Valued hours and approved hours remain distinct');
+$budgetLabour=new \Brebo\Office\Inzet\OfficeActualLabourCostProjectReader($db);
+ok($budgetLabour->forProject(10)===['entries'=>1,'actual_cost_cents'=>6000,'approved_seconds'=>5400],'Budget and dashboard use the same approved valuation');
 rejects(fn()=>$noFinance->valuedLabor(10,$day));
 rejects(fn()=>$otherSources->valuedLabor(10,$day));
 $db->exec('UPDATE office_inzet_actual_labour_costs SET approved_seconds=5399 WHERE id=1');
 rejects(fn()=>$sources->valuedLabor(10,$day));
+rejects(fn()=>$budgetLabour->forProject(10));
 $db->exec('UPDATE office_inzet_actual_labour_costs SET approved_seconds=5400 WHERE id=1');
 $budgetHours=$sources::budgetHours(['labor_summary'=>['complete'=>true,'unknown_lines'=>0,'hours'=>'10.0000']]);
 ok($budgetHours==='10.0000'&&$sources::budgetHours(['labor_summary'=>['complete'=>false,'unknown_lines'=>1,'hours'=>'10.0000']])===null

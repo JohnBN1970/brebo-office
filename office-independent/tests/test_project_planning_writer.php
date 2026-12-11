@@ -14,7 +14,8 @@ $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $db->exec('CREATE TABLE office_project_plan_activities (
  id INTEGER PRIMARY KEY, project_id INTEGER, wbs_node_id INTEGER,
  code TEXT, title TEXT, starts_at TEXT, ends_at TEXT,
- planned_minutes INTEGER, status TEXT, revision INTEGER, updated_by INTEGER
+ planned_minutes INTEGER, status TEXT, revision INTEGER, updated_by INTEGER, created_by INTEGER,
+ UNIQUE (project_id,code)
 )');
 $db->exec('CREATE TABLE office_project_plan_dependencies (
  project_id INTEGER, predecessor_id INTEGER, successor_id INTEGER,
@@ -26,8 +27,8 @@ $db->exec('CREATE TABLE office_project_plan_events (
  event_type TEXT, before_json TEXT NOT NULL, after_json TEXT NOT NULL
 )');
 $db->exec("INSERT INTO office_project_plan_activities VALUES
- (1,4,1,'A-010','Voorbereiding','2027-01-04 08:00:00','2027-01-04 12:00:00',240,'draft',1,1),
- (2,4,1,'A-020','Montage','2027-01-05 08:00:00','2027-01-05 16:00:00',480,'draft',1,1)");
+ (1,4,1,'A-010','Voorbereiding','2027-01-04 08:00:00','2027-01-04 12:00:00',240,'draft',1,1,1),
+ (2,4,1,'A-020','Montage','2027-01-05 08:00:00','2027-01-05 16:00:00',480,'draft',1,1,1)");
 $db->exec("INSERT INTO office_project_plan_dependencies VALUES (4,1,2,'FS',0)");
 $writer = new OfficeProjectPlanningWriter($db);
 $reject = static function(callable $run): void {
@@ -61,5 +62,28 @@ $before=json_decode($event[0]['before_json'],true,512,JSON_THROW_ON_ERROR);
 $after=json_decode($event[0]['after_json'],true,512,JSON_THROW_ON_ERROR);
 if ($before['title']!=='Voorbereiding' || $after['title']!=='Voorbereiding gecontroleerd') {
     throw new RuntimeException('Audit snapshot onjuist');
+}
+$db->exec('CREATE TABLE office_project_wbs_nodes (project_id INTEGER, id INTEGER PRIMARY KEY)');
+$db->exec('INSERT INTO office_project_wbs_nodes VALUES (4,1),(5,2)');
+$draft=['title'=>'Controle voor oplevering','starts_at'=>null,'ends_at'=>null,'planned_minutes'=>0];
+$reject(static fn()=>$writer->createDraft(4,1,1,false,'A-030',$draft));
+$reject(static fn()=>$writer->createDraft(4,2,1,true,'A-030',$draft));
+$reject(static fn()=>$writer->createDraft(4,1,1,true,'A-030',array_replace($draft,['starts_at'=>'2027-01-05 08:00:00'])));
+$id=$writer->createDraft(4,1,9,true,'A-030',$draft);
+$created=$db->query('SELECT * FROM office_project_plan_activities WHERE id='.$id)->fetch(PDO::FETCH_ASSOC);
+$audit=$db->query('SELECT * FROM office_project_plan_events WHERE activity_id='.$id)->fetch(PDO::FETCH_ASSOC);
+if ($created['status']!=='draft' || (int)$created['revision']!==1 || (int)$created['created_by']!==9
+    || $audit['event_type']!=='draft_created' || (int)$audit['revision_before']!==0 || (int)$audit['revision_after']!==1
+    || json_decode($audit['after_json'],true,512,JSON_THROW_ON_ERROR)['wbs_node_id']!==1) {
+    throw new RuntimeException('Conceptactiviteit en aanmaakrevisie sluiten niet aan');
+}
+$db->exec('DROP TABLE office_project_plan_events');
+try {
+    $writer->createDraft(4,1,9,true,'A-040',$draft);
+    throw new RuntimeException('Opslag zonder historie toegestaan');
+} catch (PDOException $expected) {
+    if ((int)$db->query("SELECT COUNT(*) FROM office_project_plan_activities WHERE code='A-040'")->fetchColumn()!==0) {
+        throw new RuntimeException('Concept bleef staan zonder audit');
+    }
 }
 echo "PROJECT_PLANNING_WRITER_INTEGRATION_OK\n";

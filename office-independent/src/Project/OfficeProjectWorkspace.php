@@ -128,6 +128,16 @@ final class OfficeProjectWorkspace
               .'<div><small>'.$e($node['code']).'</small><h3>'.$e($node['title']).'</h3></div></div>'
               .'<p class="project-package-description">'.($description!==''?nl2br($e($description),false):'Nog geen werkomschrijving.').'</p>';
             if ($release) $cards.='<a class="project-workspace-action" href="'.$e('/office-test/projecten/werkpakketten?id='.(int)$node['project_id'].'&node='.$id).'">Instructies en OnSite-vrijgave</a>';
+            if ($write && isset($node['revision'])) {
+                $cards.='<details class="project-dossier-tools"><summary>Werkpakket bewerken</summary>'
+                  .'<form class="office-dossier-form" method="post" action="'.$e($base.'&tab=wbs-rbs').'">'
+                  .'<input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="breakdown_action" value="update_wbs">'
+                  .'<input type="hidden" name="node_id" value="'.$id.'"><input type="hidden" name="revision" value="'.(int)$node['revision'].'">'
+                  .'<label>Naam werkzaamheden<input name="title" maxlength="200" required value="'.$e($node['title']).'"></label>'
+                  .'<label>Werkomschrijving<textarea name="description" rows="4" maxlength="16000">'.$e($node['description']??'').'</textarea></label>'
+                  .'<p class="project-muted">Bij een wijziging moet een eerdere OnSite-vrijgave opnieuw worden bevestigd.</p>'
+                  .'<button type="submit">Wijzigingen opslaan</button></form></details>';
+            }
             $cards.='</article>';
         }
         if($nodes===[]) $html.='<p class="project-workspace-empty">Nog geen werkpakketten.'.($write?' Maak het eerste pakket aan.':'').'</p>';
