@@ -138,6 +138,20 @@ try {
             if (str_starts_with($action, 'save_') && ($_POST['form_complete'] ?? '') !== '1') {
                 throw new InvalidArgumentException('Het formulier is onvolledig ontvangen. Er is niets opgeslagen. Neem contact op met de beheerder als dit na herladen terugkomt.');
             }
+            if ($action==='save_knowledge_rule') {
+                if($tab!=='inspection'||isset($_GET['report'])||isset($_GET['view']))throw new InvalidArgumentException('Open de inspectiewerkplek.');
+                $current=$repository->load($actor,$buildingId);
+                if($current['revision']!==$revision)throw new DomainException('Revisieconflict: open de inspectiewerkplek opnieuw.');
+                $project=filter_var($_POST['knowledge_project']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $domain=$_POST['knowledge_domain']??null;$fields=$_POST['knowledge_rule']??null;
+                if(!is_int($project)||!is_string($domain)||!is_array($fields))throw new InvalidArgumentException('Ongeldige kennisselectie.');
+                require_once $src.'Maintenance/OfficeMaintenanceKnowledge.php';
+                $service=new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db);
+                if(!$service->canCreate($actor,$buildingId,$project,$domain))$respondError(403,'Kennis aanmaken niet toegestaan.');
+                $id=$service->createRule($actor,$buildingId,$project,$domain,$fields);
+                if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['knowledge_id'=>$id,'status'=>'draft','revision'=>$revision],JSON_THROW_ON_ERROR);exit;}
+                header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'inspection','scenario_id'=>$scenarioId,'scope'=>$scope,'knowledge_project'=>$project,'knowledge_domain'=>$domain,'knowledge_created'=>'1']).'#mjop-knowledge',true,303);exit;
+            }
             if ($action === 'export_twinq') {
                 // A download must never mutate the dossier or issue a report.
                 // Keep the existing authenticated building ACL, CSRF and revision check.
@@ -294,6 +308,7 @@ try {
         require_once $src . 'Maintenance/OfficeMaintenanceKnowledge.php';
         try {
             $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$_GET);
+            $context['knowledge_workspace']['created']=($_GET['knowledge_created']??null)==='1';
             $selected=$context['knowledge_workspace']['selected']??null;
             if ($canManage && $csrf!=='' && is_array($selected) && preg_match('/^new-measure(?:-for-defect)?:/D',$context['edit'])) {
                 require_once $src . 'Maintenance/OfficeMaintenanceAdvice.php';

@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         CREATE TABLE office_projects (id INTEGER PRIMARY KEY,code TEXT,title TEXT,status TEXT);
         CREATE TABLE office_project_memberships (project_id INTEGER,operator_id INTEGER,permission TEXT);
         CREATE TABLE office_module_permissions (operator_id INTEGER,module TEXT,permission TEXT);
-        CREATE TABLE office_ai_knowledge_revisions (knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT,approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision));
+        CREATE TABLE office_ai_knowledge_revisions (knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT DEFAULT 'draft',approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision));
         INSERT INTO office_module_permissions VALUES (1,'ai_knowledge','read');
         CREATE TABLE office_buildings (id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER);
         CREATE TABLE office_project_buildings (project_id INTEGER,building_id INTEGER);
@@ -279,6 +279,29 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             knowledge_query = {"tab": "inspection", "knowledge_project": "1", "knowledge_domain": "inspection"}
             status, _, body = request(query=knowledge_query, accept="text/html")
             demand(status == 200 and b"CI goedgekeurd" in body and b"CI onderhoudsbron" not in body, "Catalogue leaks content or misses approved source")
+            demand(b"Kennisregel als concept opslaan" not in body, "Reader sees creation form without grant")
+            rule = {"title":"CI nieuw concept","source":"CI bron","classification":"31","material":"CI hout",
+                    "description":"CI schilderwerk","unit":"m2","kind":"preventief","defect_code":"",
+                    "cycle_years":"6","cycle_basis":"maintenance","building_year_fallback":"0",
+                    "unit_cost_euros":"123,45","price_year":"2026"}
+            post = {**controls(), "action":"save_knowledge_rule","knowledge_project":"1",
+                    "knowledge_domain":"inspection","knowledge_rule":rule}
+            demand(request(query={"tab":"inspection"},data=post)[0]==403,"Creation without knowledge grant")
+            db.execute("INSERT INTO office_module_permissions VALUES (1,'ai_knowledge','create')")
+            db.commit()
+            status, _, body = request(query=knowledge_query, accept="text/html")
+            demand(status==200 and b"Kennisregel als concept opslaan" in body, "Authorized creation form absent")
+            status, _, body = request(query={"tab":"inspection"},data=post)
+            demand(status==200, "Knowledge draft creation failed: "+repr(body[:200]))
+            draft_id = json.loads(body)["knowledge_id"]
+            draft_row = db.execute("SELECT status,content,approved_by FROM office_ai_knowledge_revisions WHERE knowledge_id=?",(draft_id,)).fetchone()
+            demand(draft_row[0]=="draft" and draft_row[2] is None and json.loads(draft_row[1])["unit_cost_cents"]==12345,"Draft or exact price not preserved")
+            status, _, body = request(query=knowledge_query, accept="text/html")
+            demand(status==200 and b"CI nieuw concept" not in body,"Unapproved draft exposed as advice source")
+            demand(request(query={"tab":"inspection"},data={**post,"knowledge_rule":{**rule,"price_year":""}})[0]==422,"Incomplete price accepted")
+            demand(request(query={"tab":"inspection"},data={**post,"revision":"999"})[0]==409,"Stale authoring revision accepted")
+            demand(request(query={"tab":"inspection"},data=post,complete=False)[0]==422,"Incomplete authoring form accepted")
+            print("MAINTENANCE_KNOWLEDGE_AUTHORING_HTTP=PASS")
             selected_query = {**knowledge_query, "knowledge_source": knowledge_id + ":1:" + knowledge_hash}
             status, _, body = request(query=selected_query, accept="text/html")
             demand(status == 200 and b"&lt;script&gt;CI onderhoudsbron&lt;/script&gt;" in body and b"<script>CI onderhoudsbron</script>" not in body, "Source absent or not escaped")
