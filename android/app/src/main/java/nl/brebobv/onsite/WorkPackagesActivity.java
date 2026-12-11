@@ -1,0 +1,260 @@
+package nl.brebobv.onsite;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.pdf.PdfRenderer;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.*;
+import org.json.*;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Live, personal, revision-specific Office-test work packages. No external document sharing. */
+public final class WorkPackagesActivity extends Activity {
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private LinearLayout root;
+    private ScrollView scroll;
+    private String token;
+    private int generation;
+    private boolean visible;
+    private AlertDialog preview;
+    private PdfRenderer pdf;
+    private ParcelFileDescriptor pdfFd;
+    private File pdfFile;
+    private Bitmap rendered;
+    private ReadAloud reader;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        scroll = new ScrollView(this);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int inset = dp(20);
+        root.setPadding(inset,inset,inset,inset);
+        scroll.addView(root);
+        setContentView(scroll);
+        reader=new ReadAloud(this);
+    }
+    @Override public void onResume() {
+        super.onResume();
+        visible = true;
+        token = currentToken();
+        if (token == null || !Api.isCurrentOfficeTest()) {
+            clear("Werkpakketten alleen beschikbaar op gekoppeld Office-test.");
+            return;
+        }
+        load();
+    }
+    @Override public void onPause() { if(reader!=null)reader.stop(); super.onPause(); }
+    @Override public void onStop() {
+        visible=false; generation++; closePreview(); root.removeAllViews(); token=null;
+        super.onStop();
+        if (!isChangingConfigurations()) finish();
+    }
+    @Override public void onDestroy() { if(reader!=null)reader.stop(); closePreview(); io.shutdownNow(); super.onDestroy(); }
+    private int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
+    private void label(String value,int size) {
+        TextView view=new TextView(this); view.setText(value); view.setTextSize(size);
+        view.setPadding(0,dp(8),0,dp(8)); root.addView(view);
+    }
+    private void button(String text,Runnable action) {
+        Button view=new Button(this);view.setText(text);view.setAllCaps(false);view.setOnClickListener(v->action.run());
+        root.addView(view,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void clear(String title) { if(reader!=null)reader.stop(); root.removeAllViews();label("Mijn werkpakketten",25);label(title,16); }
+    private String currentToken() { try { return new Vault(this).token(); } catch(Exception e) { return null; } }
+    private boolean current(int request,String expected) {
+        return visible && request==generation && expected!=null && Objects.equals(expected,token) &&
+            Objects.equals(expected,currentToken()) && !isFinishing();
+    }
+    private void load() {
+        int request=++generation;String expected=token;
+        clear("Werkpakketten ophalen…");
+        io.execute(()->{
+            try {
+                JSONObject result=new Api().call("work-packages",expected,null);
+                if (!result.getBoolean("ok") || !"onsite-work-packages-v1".equals(result.getString("contract")))
+                    throw new JSONException("Invalid work package contract");
+                JSONArray packages=result.getJSONArray("packages");
+                runOnUiThread(()->{
+                    if(!current(request,expected)) return;
+                    clear(packages.length()==0?"Geen persoonlijke werkpakketten toegewezen.":"Kies een werkpakket");
+                    for(int i=0;i<packages.length();i++){
+                        JSONObject p=packages.optJSONObject(i);
+                        if(p!=null)button(p.optString("code")+" · "+p.optString("title"),()->showPackage(p));
+                    }
+                    button("Vernieuwen",this::load);
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{if(current(request,expected)){clear("Werkpakketten zijn niet beschikbaar.");button("Opnieuw",this::load);}});
+            }
+        });
+    }
+    private void showPackage(JSONObject p) {
+        if(!current(generation,token))return;
+        root.removeAllViews();
+        button("Terug naar werkpakketten",this::load);
+        label(p.optString("code")+" · "+p.optString("title"),24);
+        label("Project "+p.optString("project_id")+" · revisie "+p.optInt("release_revision"),14);
+        label("Werkinstructie",20);label(p.optString("instructions"),17);
+        readAloud("Origineel voorlezen",p.optString("instructions"),"nl");
+        button("Vertaal naar mijn Office-taal",()->new AlertDialog.Builder(this).setTitle("Werkinstructie vertalen?")
+            .setMessage("De actuele instructie wordt via de goedgekeurde Office-taalservice vertaald. Het origineel blijft leidend.")
+            .setNegativeButton("Annuleren",null).setPositiveButton("Vertalen",(d,w)->translate(p)).show());
+        if(p.isNull("acknowledged_at"))button("Ik heb deze revisie gelezen",()->acknowledge(p));
+        else label("Instructie bevestigd",15);
+        button("Melding, foto of materiaal",()->startActivity(new android.content.Intent(this,ProjectReportsActivity.class)
+            .putExtra("project_id",p.optString("project_id")).putExtra("wbs_node_id",p.optString("wbs_node_id"))
+            .putExtra("release_revision",p.optInt("release_revision")).putExtra("package_title",p.optString("code")+" · "+p.optString("title"))));
+        label("Documenten",20);
+        JSONArray docs=p.optJSONArray("documents");
+        if(docs==null||docs.length()==0) label("Geen documenten vrijgegeven.",16);
+        else for(int i=0;i<docs.length();i++){
+            JSONObject doc=docs.optJSONObject(i);
+            if(doc!=null)button(category(doc.optString("category"))+" · "+doc.optString("title"),()->openDocument(p,doc));
+        }
+    }
+    private void readAloud(String title,String text,String language) {
+        int request=generation;String expected=token;
+        button(title,()->reader.speak(text,language,()->current(request,expected),message->{
+            if(!message.isEmpty()&&current(request,expected))Toast.makeText(this,message,Toast.LENGTH_LONG).show();
+        }));
+        button("Stop voorlezen",()->reader.stop());
+    }
+    private String category(String kind) {
+        switch(kind){
+            case "drawing":return "Tekening";case "detail":return "Detail";
+            case "product_sheet":return "Productblad";case "instruction":return "Werkinstructie";
+            case "order_form":return "Bestelformulier";case "safety":return "Veiligheid";
+            case "quality":return "Kwaliteit";default:return "Document";
+        }
+    }
+    private void translate(JSONObject p) {
+        int request=++generation;String expected=token;
+        clear("Werkinstructie vertalen…");
+        io.execute(()->{
+            try{
+                JSONObject input=new JSONObject().put("contract","onsite-employee-language-v1").put("processing_consent",true)
+                    .put("action","instruction").put("project_id",p.getString("project_id"))
+                    .put("wbs_node_id",p.getString("wbs_node_id")).put("release_revision",p.getInt("release_revision"));
+                JSONObject response=new Api().call("language",expected,input);
+                if(!response.getBoolean("ok")||!"onsite-employee-language-v1".equals(response.getString("contract")))throw new JSONException("Invalid language contract");
+                JSONObject result=response.getJSONObject("result");
+                if(!result.getBoolean("human_review_required")||!Objects.equals(p.getString("instructions"),result.getString("source_text")))
+                    throw new JSONException("Instruction changed");
+                runOnUiThread(()->{
+                    if(!current(request,expected))return;
+                    showPackage(p);
+                    label("Vertaalvoorstel · "+result.optString("target_language"),20);
+                    label(result.isNull("translated_text")?"Vertaling onzeker of niet ondersteund.":result.optString("translated_text"),17);
+                    label("Controleer technische en veiligheidsinstructies met de uitvoerder.",14);
+                    if("translated".equals(result.optString("status"))&&!result.isNull("translated_text"))
+                        readAloud("Vertaling voorlezen",result.optString("translated_text"),result.optString("target_language"));
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{if(current(request,expected)){showPackage(p);label("Taalservice niet beschikbaar. Gebruik de originele instructie.",16);}});
+            }
+        });
+    }
+    private void acknowledge(JSONObject p) {
+        int request=++generation;String expected=token;
+        clear("Bevestiging verzenden…");
+        io.execute(()->{
+            try{
+                JSONObject body=new JSONObject().put("action","acknowledge").put("project_id",p.getString("project_id"))
+                    .put("wbs_node_id",p.getString("wbs_node_id")).put("release_revision",p.getInt("release_revision"));
+                JSONObject result=new Api().call("work-packages",expected,body);
+                if(!result.getBoolean("ok")||!result.getBoolean("acknowledged"))throw new JSONException("No receipt");
+                runOnUiThread(()->{if(current(request,expected))load();});
+            }catch(Exception e){
+                runOnUiThread(()->{if(current(request,expected)){clear("Bevestiging niet verzonden. Controleer de actuele revisie.");button("Vernieuwen",this::load);}});
+            }
+        });
+    }
+    private void openDocument(JSONObject p,JSONObject doc) {
+        int request=++generation;String expected=token;
+        clear("Document ophalen…");
+        io.execute(()->{
+            try{
+                byte[] data=new Api().downloadWorkPackage(expected,p.getString("project_id"),p.getString("wbs_node_id"),
+                    p.getInt("release_revision"),doc.getString("id"));
+                runOnUiThread(()->{
+                    if(!current(request,expected))return;
+                    showPackage(p);
+                    try{showPreview(doc,data);}catch(Exception e){closePreview();label("Document kan niet worden weergegeven.",16);}
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{if(current(request,expected)){clear("Document niet beschikbaar.");button("Vernieuwen",this::load);}});
+            }
+        });
+    }
+    private void showPreview(JSONObject doc,byte[] data)throws Exception {
+        closePreview();
+        String mime=doc.optString("mime_type");
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+        if("application/pdf".equals(mime)){
+            File[] leftovers=getCacheDir().listFiles((dir,name)->name.startsWith("onsite-package-")&&name.endsWith(".pdf"));
+            if(leftovers!=null)for(File old:leftovers)old.delete();
+            pdfFile=File.createTempFile("onsite-package-",".pdf",getCacheDir());
+            try(FileOutputStream output=new FileOutputStream(pdfFile)){output.write(data);}
+            pdfFd=ParcelFileDescriptor.open(pdfFile,ParcelFileDescriptor.MODE_READ_ONLY);pdf=new PdfRenderer(pdfFd);
+            // PdfRenderer owns the descriptor after construction.
+            pdfFd=null;
+            if(pdf.getPageCount()<1)throw new IllegalArgumentException("Empty PDF");
+            ImageView image=new ImageView(this);image.setAdjustViewBounds(true);
+            panel.addView(image,new LinearLayout.LayoutParams(-1,-2));
+            LinearLayout controls=new LinearLayout(this);Button prev=new Button(this),next=new Button(this);TextView number=new TextView(this);
+            prev.setText("Vorige");next.setText("Volgende");controls.addView(prev);controls.addView(number);controls.addView(next);panel.addView(controls);
+            final int[] page={0};
+            Runnable render=()->{
+                try(PdfRenderer.Page source=pdf.openPage(page[0])){
+                    float scale=Math.min(2f,2048f/Math.max(source.getWidth(),source.getHeight()));
+                    Bitmap bitmap=Bitmap.createBitmap(Math.max(1,Math.round(source.getWidth()*scale)),Math.max(1,Math.round(source.getHeight()*scale)),Bitmap.Config.ARGB_8888);
+                    bitmap.eraseColor(android.graphics.Color.WHITE);
+                    source.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                    image.setImageBitmap(bitmap);if(rendered!=null)rendered.recycle();rendered=bitmap;
+                    number.setText((page[0]+1)+" / "+pdf.getPageCount());prev.setEnabled(page[0]>0);next.setEnabled(page[0]+1<pdf.getPageCount());
+                }catch(Exception e){number.setText("Pagina niet beschikbaar");}
+            };
+            prev.setOnClickListener(v->{if(page[0]>0){page[0]--;render.run();}});
+            next.setOnClickListener(v->{if(page[0]+1<pdf.getPageCount()){page[0]++;render.run();}});
+            render.run();
+        }else if("image/jpeg".equals(mime)||"image/png".equals(mime)){
+            BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(data,0,data.length,options);
+            if(options.outWidth<1||options.outHeight<1)throw new IllegalArgumentException("Invalid image");
+            int sample=1;while(Math.max(options.outWidth,options.outHeight)/sample>2048)sample*=2;
+            options.inSampleSize=sample;options.inJustDecodeBounds=false;
+            rendered=BitmapFactory.decodeByteArray(data,0,data.length,options);
+            if(rendered==null)throw new IllegalArgumentException("Invalid image");
+            ImageView image=new ImageView(this);image.setAdjustViewBounds(true);image.setImageBitmap(rendered);panel.addView(image);
+        }else if("text/plain".equals(mime)&&data.length<=1024*1024){
+            TextView text=new TextView(this);text.setText(new String(data,StandardCharsets.UTF_8));panel.addView(text);
+        }else throw new IllegalArgumentException("Unsupported preview");
+        ScrollView documentScroll=new ScrollView(this);documentScroll.addView(panel);
+        preview=new AlertDialog.Builder(this).setTitle(doc.optString("title")).setView(documentScroll).setPositiveButton("Sluiten",null).create();
+        preview.setOnDismissListener(d->{preview=null;releaseDocument();});
+        preview.show();
+        preview.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    private void closePreview(){
+        AlertDialog dialog=preview;preview=null;
+        if(dialog!=null)dialog.dismiss();releaseDocument();
+    }
+    private void releaseDocument(){
+        if(pdf!=null){pdf.close();pdf=null;}
+        if(pdfFd!=null){try{pdfFd.close();}catch(Exception ignored){}pdfFd=null;}
+        if(pdfFile!=null){pdfFile.delete();pdfFile=null;}
+        if(rendered!=null){rendered.recycle();rendered=null;}
+    }
+}

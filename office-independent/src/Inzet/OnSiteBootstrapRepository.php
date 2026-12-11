@@ -13,6 +13,26 @@ use RuntimeException;
 final class OnSiteBootstrapRepository {
   public function __construct(private PDO $db) {}
 
+  /** All active employee assignments, also projects without any clock zone. */
+  public function workspace(string $employeeId, bool $personnelDetailsVerified): array {
+    if (!preg_match('/^[1-9][0-9]{0,18}$/D',$employeeId)) throw new RuntimeException('Invalid verified employee');
+    $profile = $this->db->prepare('SELECT CAST(p.id AS CHAR) AS id,p.display_name'.($personnelDetailsVerified?',d.preferred_language':'').'
+      FROM office_inzet_people p'.($personnelDetailsVerified?' LEFT JOIN office_inzet_personnel_details d ON d.person_id=p.id':'').'
+      WHERE p.id=? AND p.active=1');
+    $profile->execute([$employeeId]);
+    $employee=$profile->fetch(PDO::FETCH_ASSOC);
+    if (!$employee || trim((string)$employee['display_name'])==='') throw new RuntimeException('Employee workspace unavailable');
+    $language=$employee['preferred_language']??'nl';
+    if (!is_string($language)||strlen($language)>8||!preg_match('/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/D',$language)) $language='nl';
+    $projects=$this->db->prepare('SELECT DISTINCT CAST(pr.id AS CHAR) AS id,pr.title AS name
+      FROM office_inzet_project_team t JOIN office_projects pr ON pr.id=t.project_id
+      JOIN office_inzet_people p ON p.id=t.person_id AND p.active=1
+      WHERE t.person_id=? ORDER BY pr.title,pr.id LIMIT 201');
+    $projects->execute([$employeeId]);$rows=$projects->fetchAll(PDO::FETCH_ASSOC);
+    if(count($rows)>200)throw new RuntimeException('Workspace assignment limit');
+    return ['employee'=>['id'=>$employeeId,'display_name'=>$employee['display_name'],'language'=>$language],'projects'=>$rows];
+  }
+
   /** @return array<int,array<string,mixed>> */
   public function forEmployee(string $employeeId, bool $nativeBuildingZones = false): array {
     if (!preg_match('/^[1-9][0-9]{0,18}$/D', $employeeId)) {

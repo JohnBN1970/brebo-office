@@ -6,7 +6,7 @@ import { createAgentProvider, translateOnSiteText, observeMaintenancePhoto } fro
 import { maintenancePhotoRequestSchema } from "./agent-maintenance-photo";
 import { maintenanceTextRequestSchema } from "./agent-maintenance-text";
 import { rewriteMaintenanceText } from "./openai";
-import { languageRequestSchema, previewLanguage } from "./onsite-language";
+import { languageRequestSchema, employeeLanguageSchema, previewLanguage, type OnSiteEmployeeLanguageEnv } from "./onsite-language";
 import { speechRequestSchema, decodeSpeechWave, speechPreview, MAX_SPEECH_BODY_BYTES } from "./onsite-speech";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
 import { checkMoneybirdConnection, createAndSendSalesInvoice, getBusinessHealth, listPurchaseInvoices, listSalesInvoices, MoneybirdResponseError, SalesInvoiceDispatch } from "./moneybird";
@@ -38,6 +38,8 @@ export default {
         response = await accountingBusinessHealth(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/communications/analyze" && request.method === "POST") {
         response = await analyze(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/onsite/employee/language" && request.method === "POST") {
+        response = await onsiteEmployeeLanguage(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/onsite/speech/preview" && request.method === "POST") {
         response = await onsiteSpeechPreview(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/onsite/language/preview" && request.method === "POST") {
@@ -354,6 +356,42 @@ async function reserveOnSitePreview(env: Env, requestId: string, units: number):
     return errorResponse(503, "usage_guard_unavailable", "AI usage could not be authorized.", requestId);
   }
   return null;
+}
+
+async function onsiteEmployeeLanguage(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags: OnSiteEmployeeLanguageEnv = env;
+  // Separate from the synthetic preview. Server-to-server HMAC only; neither
+  // a client-supplied employee ID nor a test-data assertion grants access.
+  if(flags.ONSITE_EMPLOYEE_LANGUAGE_ENABLED!=="enabled" || flags.ONSITE_EMPLOYEE_LANGUAGE_PRIVACY_VERIFIED!=="enabled" ||
+     !env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length<24 || !env.OPENAI_API_KEY?.trim()) {
+    return errorResponse(503,"onsite_employee_language_disabled","Employee language processing is not enabled.",requestId);
+  }
+  if(new URL(request.url).search!=="")return errorResponse(400,"invalid_request","Unexpected query.",requestId);
+  const body=await authenticatedJsonBody(request,env,path,requestId,MAX_SPEECH_BODY_BYTES);
+  if(body instanceof Response)return body;
+  let raw:unknown;try{raw=JSON.parse(body);}catch{return errorResponse(400,"invalid_request","Invalid JSON.",requestId);}
+  const parsed=employeeLanguageSchema.safeParse(raw);
+  if(!parsed.success)return errorResponse(422,"invalid_request","Invalid consent-bound language request.",requestId);
+  const input=parsed.data;
+  let audio:Uint8Array<ArrayBuffer>|null=null;
+  if(input.kind==="speech"){
+    try{audio=decodeSpeechWave(input.audio_base64);}catch{return errorResponse(422,"invalid_audio","Expected bounded PCM WAV.",requestId);}
+  }
+  // Existing shared budget plus a conservative audio-byte reservation.
+  // This is a consumption guard, not a financial quotation.
+  const usage=await reserveOnSitePreview(env,requestId,audio?audio.byteLength:new TextEncoder().encode(body).byteLength);
+  if(usage)return usage;
+  try {
+    const result=input.kind==="speech"&&audio
+      ? await speechPreview(input,audio,env)
+      : input.kind==="text" ? previewLanguage(input,await translateOnSiteText(input,env,true)) : null;
+    if(!result)throw new Error("Missing speech input");
+    return Response.json({...result,contract:"onsite-employee-language-v1",kind:input.kind,request_id:requestId},
+      {headers:{"Cache-Control":"no-store, private"}});
+  }catch(error){
+    if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+    return errorResponse(502,"provider_error","AI provider could not process the language request.",requestId);
+  }
 }
 
 async function onsiteSpeechPreview(request: Request, env: Env, path: string, requestId: string): Promise<Response> {

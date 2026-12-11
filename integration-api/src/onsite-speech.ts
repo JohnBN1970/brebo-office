@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { canonicalLanguage, languageRequestSchema, previewLanguage } from "./onsite-language";
+import { canonicalLanguage, languageContentSchema, previewLanguage } from "./onsite-language";
 import { ProviderResponseError, ProviderTimeoutError, translateOnSiteText } from "./openai";
 
 // A deliberately narrow test transport: metadata-free PCM WAV, mono, 16 kHz,
@@ -38,7 +38,7 @@ const providerSchema = z.object({
   languages: z.array(z.object({code:z.string().max(64)})).max(32).optional(),
 });
 
-export async function speechPreview(input: SpeechRequest, audio: Uint8Array<ArrayBuffer>, env: Env) {
+export async function speechPreview(input: Pick<SpeechRequest, "target_language">, audio: Uint8Array<ArrayBuffer>, env: Env) {
   const form = new FormData();
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
   form.set("model", "gpt-transcribe");
@@ -61,8 +61,8 @@ export async function speechPreview(input: SpeechRequest, audio: Uint8Array<Arra
   if(!parsed.success) throw new ProviderResponseError("Invalid transcription response.");
   const text=parsed.data.text;
   const detected=[...new Set((parsed.data.languages??[]).map(x=>canonicalLanguage(x.code)).filter((x):x is string=>x!==null))];
-  const translation=languageRequestSchema.safeParse({
-    contract:"onsite-language-v1",test_mode:true,contains_real_data:false,text,
+  const translation=languageContentSchema.safeParse({
+    text,
     source_language:detected.length===1?detected[0]:null,target_language:input.target_language,
   });
   const result=translation.success && detected.length===1
