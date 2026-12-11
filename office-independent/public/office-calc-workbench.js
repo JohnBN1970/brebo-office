@@ -65,7 +65,7 @@ function bindCalcWorkbench(){
     if(!type)continue;
     const update=()=>{
       if(loss){
-        const allowed=type.value==="material";
+        const allowed=field("combined_entry")?.value==="1"||type.value==="material";
         if(!allowed)loss.value="";
         loss.disabled=!allowed;
       }
@@ -79,45 +79,27 @@ function bindCalcWorkbench(){
     form.addEventListener("submit",update);
     update();
   }
-  // When reclassifying a single-component line, move its value to the new
-  // component. Never overwrite an existing destination or mixed breakdown.
-  {
-    const formId="calc-inline-edit",form=document.getElementById(formId);
-    if(form){
-      const field=name=>document.querySelector(`[form="${formId}"][name="${name}"]`)||form.querySelector(`[name="${name}"]`);
-      const type=field("cost_type");
-      const kinds=["labor","material","equipment","subcontract","other"];
-      if(type){
-        let previousType=type.value;
-        type.addEventListener("change",()=>{
-          const nextType=type.value,source=field("component_"+previousType),target=field("component_"+nextType);
-          const read=el=>el?Number(String(el.value).replace(",",".")):NaN;
-          const nonzero=kinds.filter(kind=>{const amount=read(field("component_"+kind));return Number.isFinite(amount)&&amount!==0;});
-          if(source&&target&&nextType!==previousType&&nonzero.length===1&&nonzero[0]===previousType&&read(source)>0&&read(target)===0){
-            target.value=source.value;
-            source.value="0";
-          }
-          previousType=nextType;
-        });
+  // Worksheet preview only: persistence and precision remain server-side.
+  for(const formId of ["calc-inline-new","calc-inline-edit"]){
+    const form=document.getElementById(formId);
+    if(!form)continue;
+    const field=name=>document.querySelector(`[form="${formId}"][name="${name}"]`)||form.querySelector(`[name="${name}"]`);
+    const amounts=["labor","material","equipment","other","subcontract"].map(kind=>field("component_"+kind));
+    const total=field("component_total")||field("unit_price_eur");
+    if(!total||amounts.some(field=>!field||field.disabled))continue;
+    const preview=()=>{
+      const values=amounts.map(input=>Number(input.value));
+      const quantity=Number(field("quantity")?.value||0),rate=field("labor_hourly_rate"),norm=field("labor_norm"),hours=field("labor_hours");
+      if(quantity>0&&rate?.value?.trim()&&norm&&hours){
+        if(field("labor_driver")?.value==="hours"&&hours.value.trim()!=="")values[0]=Number(hours.value)*Number(rate.value)/quantity;
+        else if(norm.value.trim()!=="")values[0]=Number(norm.value)*Number(rate.value);
       }
-    }
-  }
-  // Never silently remove mixed cost components. Require explicit review
-  // when a changed line carries amounts outside its selected cost type.
-  {
-    const form=document.getElementById("calc-inline-edit");
-    if(form){
-      const field=name=>document.querySelector(`[form="calc-inline-edit"][name="${name}"]`)||form.querySelector(`[name="${name}"]`);
-      form.addEventListener("submit",event=>{
-        const type=field("cost_type");
-        if(!type)return;
-        const kinds=["labor","material","equipment","subcontract","other"];
-        const other=kinds.filter(kind=>kind!==type.value&&Number(String(field("component_"+kind)?.value??"0").replace(",","."))>0);
-        if(other.length&& !window.confirm("Deze regel bevat ook kosten in andere kostensoorten ("+other.join(", ")+"). Controleer of dit geen dubbele kosten zijn. Toch opslaan?")){
-          event.preventDefault();
-        }
-      });
-    }
+      const amount=values.reduce((sum,value)=>sum+value,0);
+      total.value=Number.isFinite(amount)?amount.toLocaleString("nl-NL",{minimumFractionDigits:2,maximumFractionDigits:4}):"";
+    };
+    for(const input of [...amounts,field("quantity"),field("labor_hourly_rate"),field("labor_norm"),field("labor_hours")])input?.addEventListener("input",()=>queueMicrotask(preview));
+    field("labor_rate_code")?.addEventListener("change",()=>queueMicrotask(preview));
+    preview();
   }
   // Last edited labor cell determines the calculation; no separate selector.
   for(const formId of ["calc-inline-new","calc-inline-edit"]){
@@ -178,6 +160,10 @@ function bindCalcWorkbench(){
     }
     const price=field("unit_price_eur");
     if(price)price.value="";
+    for(const kind of ["labor","material","equipment","other","subcontract"]){
+      const amount=field("component_"+kind);
+      if(amount){amount.value="0";amount.dispatchEvent(new Event("input",{bubbles:true}));}
+    }
     quantity.dispatchEvent(new Event("input",{bubbles:true}));
     document.querySelector("[data-calc-tab=data]")?.click();
     description.focus();

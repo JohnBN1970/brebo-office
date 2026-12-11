@@ -648,6 +648,34 @@ try {
         foreach (['office-calc-workbench.js','office-calc-grid.js'] as $name) copy($office.'/public/'.$name,$review.'/assets/'.$name);
         copy($office.'/resources/office-calculation.css',$review.'/assets/office-calculation.css');
     }
+    // Actual worksheet submission without a visible primary-cost selector.
+    [$status,$sheet]=$send('owner',$workbench);
+    calcCheck($status===200&&str_contains($sheet,'list="calc-worksheet-units"')
+        &&str_contains($sheet,'type="hidden" name="cost_type" value="labor"'),'combined_worksheet_controls');
+    foreach(['labor','material','equipment','subcontract','other'] as $kind)
+        calcCheck(str_contains($sheet,'name="component_'.$kind.'"'),'combined_control_'.$kind);
+    $worksheet=['action'=>'save_line','line_id'=>'','combined_entry'=>'1','cost_type'=>'labor','description'=>'FICTIEF vijf kosten in één regel',
+        'quantity'=>'10','unit'=>'m¹','component_labor'=>'125','component_material'=>'450','component_equipment'=>'25',
+        'component_subcontract'=>'5','component_other'=>'10','labor_driver'=>'norm','labor_norm'=>'2.5','labor_hourly_rate'=>'50',
+        'reason'=>'FICTIEVE werkbladinvoer'];
+    $before=(string)$db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn();
+    [$status]=$send('owner',$workbench,$form('owner')+$worksheet);
+    $stored=$db->query("SELECT * FROM calculation_lines WHERE description='FICTIEF vijf kosten in één regel'")->fetch(PDO::FETCH_ASSOC);
+    calcCheck($status===303&&$stored['calc_labor_hours']==='25.0000'&&$stored['subcontracting_unit_cost']==='5.0000'
+        &&bccomp(bcsub((string)$db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn(),$before,8),'6150',8)===0,'new_combined_line_with_norm_exact');
+    $editWorksheet=array_replace($worksheet,['line_id'=>substr($stored['code'],2),'worksheet_entry'=>'1','unit'=>'cm','labor_hours'=>'25','labor_norm'=>'2.5']);
+    [$status]=$send('owner',$workbench,$form('owner')+$editWorksheet);
+    $converted=$db->query("SELECT * FROM calculation_lines WHERE description='FICTIEF vijf kosten in één regel'")->fetch(PDO::FETCH_ASSOC);
+    calcCheck($status===303&&$converted['quantity']==='1000.0000'&&$converted['unit']==='cm'
+        &&$converted['labour_unit_cost']==='1.2500'&&$converted['material_unit_cost']==='4.5000'
+        &&$converted['calc_labor_hours']==='25.0000'
+        &&bccomp(bcsub((string)$db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn(),$before,8),'6150',8)===0,'unit_conversion_preserves_each_cost_and_norm_hours');
+    $unknown=array_replace($editWorksheet,['unit'=>'m²','quantity'=>'1000','labor_norm'=>'0.025',
+        'component_labor'=>'1.25','component_material'=>'4.5','component_equipment'=>'0.25','component_subcontract'=>'0.05','component_other'=>'0.1']);
+    [$status,$reason]=$send('owner',$workbench,$form('owner')+$unknown);
+    calcCheck($status===422&&str_contains($reason,'gecontroleerde maatvoering of conversiefactor')
+        &&$converted===$db->query("SELECT * FROM calculation_lines WHERE description='FICTIEF vijf kosten in één regel'")->fetch(PDO::FETCH_ASSOC),
+        'unknown_unit_conversion_does_not_write');
     $db->exec("UPDATE office_crm_opportunities SET revision=2 WHERE id=11");
     [$status,$page]=$send('owner',$workbench);calcCheck($status===200 && str_contains($page,'Deal gewijzigd'),'changed_deal_keeps_workbench_access');
     [$status]=$send('owner',$workbench,$form('owner')+['action'=>'review_deal_revision','deal_revision'=>'2']);calcCheck($status===303,'deal_revision_reviewed');

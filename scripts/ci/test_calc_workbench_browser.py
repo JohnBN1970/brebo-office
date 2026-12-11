@@ -55,7 +55,7 @@ fixture = """
 </section>
 <div id="print-fixture"><input type="checkbox" data-print-section-control="s1" checked><input type="checkbox" data-print-recipe-control="s1-r1" checked><input type="checkbox" data-print-line-control="l1" checked><input type="checkbox" data-print-column-control="labor" checked>
 <p id="print-fixed-total">190.22345678</p><table><tbody><tr id="print-recipe" data-print-section="s1"><td>Recept</td></tr><tr id="print-line" data-print-section="s1" data-print-recipe="s1-r1" data-print-line="l1"><td>Arbeid</td><td data-print-column="labor">120</td></tr><tr id="print-other" data-print-section="s1"><td>Losse regel</td></tr></tbody></table></div>
-<script>window.unapprovedScriptRan=true</script><output></output>
+<script>window.unapprovedScriptRan=true</script><output></output><input form="calc-inline-new" type="number" name="component_labor" value="0"><input form="calc-inline-new" type="number" name="component_material" value="0"><input form="calc-inline-new" type="number" name="component_equipment" value="0"><input form="calc-inline-new" type="number" name="component_other" value="0"><input form="calc-inline-new" type="number" name="component_subcontract" value="0"><output id="mixed-preview" form="calc-inline-new" name="component_total"></output>
 """
 checks = """
 const find = selector => document.querySelector(selector);
@@ -166,12 +166,20 @@ for (const theme of ['day','night']) {
     }
 }
 const themeReadable=themeFailures.length===0;
-if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && inactiveDwellingsExcluded && dwellingZeroPreserved && staleGeometryCleared && sourceWarningVisible && changedDwellingSourceBlocked && normalSourceRestored && oversizedFormBlocked && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
+for(const [kind,value] of Object.entries({labor:'125',material:'450',equipment:'25',other:'10',subcontract:'5'})){
+    const input=find('[name=component_'+kind+']');
+    input.value=value;
+    input.dispatchEvent(new Event('input'));
+}
+queueMicrotask(()=>{
+const mixedPreview=find('#mixed-preview').value==='615,00';
+if (mixedPreview && collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && inactiveDwellingsExcluded && dwellingZeroPreserved && staleGeometryCleared && sourceWarningVisible && changedDwellingSourceBlocked && normalSourceRestored && oversizedFormBlocked && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
     && ruleDialogOpened && ruleDialogClosed && structureVisible && structureClosed && recipeFolded && parentFolded && childStillFolded && recipeRestored && recipePrintHidden && sectionPrintHidden && linePrintHidden && columnPrintHidden && printTotalUnchanged) {
     find('output').textContent = 'PASS';
 } else {
-    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,inactiveDwellingsExcluded,dwellingZeroPreserved,staleGeometryCleared,sourceWarningVisible,changedDwellingSourceBlocked,normalSourceRestored,oversizedFormBlocked,themeFailures});
+    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,inactiveDwellingsExcluded,dwellingZeroPreserved,staleGeometryCleared,sourceWarningVisible,changedDwellingSourceBlocked,normalSourceRestored,oversizedFormBlocked,themeFailures,mixedPreview});
 }
+});
 """
 browser = shutil.which("google-chrome") or shutil.which("chromium")
 if browser is None:

@@ -75,6 +75,14 @@ foreach(['if($costComponents!==null)','array_keys($costComponents)!==array_keys(
  if(!str_contains($repositorySource,$contract))throw new RuntimeException('Atomic mixed-cost save missing: '.$contract);
 }
 if(!str_contains($source,'$components[$kind]=$amount'))throw new RuntimeException('Mixed cost POST validation missing');
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcWorksheetUnitConversion.php';
+$conversion=\Brebo\Office\Calculation\OfficeCalcWorksheetUnitConversion::convert('kg','ton','1500.0000',['labor'=>'0.0010','material'=>'0.0005']);
+if($conversion!==['quantity'=>'1.5000','components'=>['labor'=>'1.0000','material'=>'0.5000']])throw new RuntimeException('Component-level exact conversion failed');
+foreach([['st','m²','10','240'],['m¹','mm','1.0000','0.0001'],['mm','m¹','0.0001','1.0000']] as [$from,$to,$quantity,$price]){
+ try {\Brebo\Office\Calculation\OfficeCalcWorksheetUnitConversion::convert($from,$to,$quantity,['material'=>$price]);}
+ catch (DomainException) {continue;}
+ throw new RuntimeException('Unsupported or lossy conversion did not block');
+}
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcGridRecipeRows.php';
 $lineEntry=static fn(string $id,string $total,array $path):array=>['line'=>['line_id'=>$id,'direct_total'=>$total],'path'=>$path];
 $heading=['heading'=>['id'=>1]];
