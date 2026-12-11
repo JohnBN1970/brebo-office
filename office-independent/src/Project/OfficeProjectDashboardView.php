@@ -174,9 +174,9 @@ final class OfficeProjectDashboardView
                 .self::metric('Einddatum verstreken',(string)$planning['overdue'],'Nog niet afgerond')
                 .self::metric('Conceptactiviteiten',(string)$counts['draft'],'Nog niet in actieve planning').'</div>';
             if($active>0){
-                foreach(['Gepland'=>$counts['planned'],'Gereed voor uitvoering'=>$counts['ready'],'In uitvoering'=>$counts['in_progress'],'Afgerond'=>$counts['done']] as $label=>$value){
-                    $html.='<div class="project-chart-hour-row"><span>'.self::e($label).' · '.$value.'</span><progress class="project-progress" max="'.$active.'" value="'.$value.'" aria-label="'.self::e($label).'"></progress></div>';
-                }
+                $values=[];
+                foreach(['Gepland'=>$counts['planned'],'Gereed'=>$counts['ready'],'In uitvoering'=>$counts['in_progress'],'Afgerond'=>$counts['done']] as $label=>$value)$values[]=['label'=>$label,'value'=>$value];
+                $html.=self::limitColumns('planning','Aantal activiteiten per planningsstatus',$values,null,static fn($v)=>number_format($v,0,',','.'),'');
             }
             $html.='<p class="project-muted">'.(int)$planning['undated'].' actieve open activiteiten zonder einddatum · '.(int)$counts['cancelled'].' geannuleerd. Peildatum '.self::e($planning['as_of']).'.</p>';
         } else $html.='<p class="project-chart-empty">WBS-planningsstatus niet beschikbaar.</p>';
