@@ -180,6 +180,18 @@ try {
     $line=$db->query("SELECT * FROM calculation_lines WHERE code='M:precise'")->fetch(PDO::FETCH_ASSOC);
     calcCheck($line['quantity']==='1.2345' && $line['material_unit_cost']==='0.4050' && $line['labour_unit_cost']==='4.3212','exact_decimals_persisted');
     calcCheck(bccomp((string)$db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn(),bcmul('1.2345','11.3268',8),8)===0,'five_component_canonical_total');
+    $printFinancialBefore=$db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $printAuditBefore=$db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    foreach(['detail-v1','directie-v1','werkvoorbereiding-v1'] as $profile){
+        [$status,$preview]=$send('owner',$workbench.'&print_profile='.$profile);
+        calcCheck($status===200 && str_contains($preview,'data-calc-print-page="1"') && str_contains($preview,'INTERN CONCEPT') && str_contains($preview,'FICTIEF exact gemengd') && str_contains($preview,'Totaal directe kosten excl. btw: € '.number_format((float)bcmul('1.2345','11.3268',8),2,',','.')),'print_profile_'.$profile);
+        calcCheck(!str_contains($preview,'name="csrf"')&&!str_contains($preview,'name="expected_revision"'),'print_has_no_write_controls_'.$profile);
+    }
+    [$status]=$send('editor',$workbench.'&print_profile=directie-v1');calcCheck($status===200,'print_editor_authorized');
+    [$status]=$send('anonymous',$workbench.'&print_profile=detail-v1');calcCheck($status===302,'print_anonymous_denied');
+    foreach(['outsider','reader'] as $role){[$status]=$send($role,$workbench.'&print_profile=detail-v1');calcCheck($status===403,'print_acl_'.$role);}
+    [$status]=$send('owner',$workbench.'&print_profile=offerte');calcCheck($status===400,'print_unknown_profile_rejected');
+    calcCheck($printFinancialBefore===$db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)&&$printAuditBefore===$db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),'print_does_not_modify_costs_or_audit');
     [$status]=$send('editor',$workbench,$editorOriginal+array_replace($mixed,['description'=>'Stale overwrite']),['X-Calc-Grid: 1']);
     calcCheck($status===409 && $db->query("SELECT description FROM calculation_lines WHERE code='M:precise'")->fetchColumn()===$mixed['description'],'stale_edit_rejected');
     $labor=['action'=>'save_line','line_id'=>'norm16','cost_type'=>'labor','description'=>'FICTIEF normwerk','quantity'=>'16','unit'=>'st','unit_price_eur'=>'0','labor_norm'=>'1.25','labor_driver'=>'norm','labor_hourly_rate'=>'52','reason'=>'FICTIEVE normcontrole'];
