@@ -8,6 +8,17 @@ use DomainException;
 /** Read-only exact quantities per dwelling; never mutates the locked baseline. */
 final class AddressQuantityProjection
 {
+    /** Consume the public recipe projection, not inaccessible kernel internals. */
+    public static function fromRecipeProjection(array $recipe): array
+    {
+        $snapshot = $recipe['input']['dwelling_application'] ?? null;
+        $required = $recipe['dwelling_breakdown']['required_quantities'] ?? null;
+        if (!is_array($snapshot) || !is_array($required)) {
+            throw new DomainException('Recept bevat geen controleerbare woningverdeling.');
+        }
+        return self::fromDwellingApplication(['snapshot' => $snapshot, 'line_required' => $required]);
+    }
+
     public static function fromDwellingApplication(array $application): array
     {
         $snapshot = $application['snapshot'] ?? null;
