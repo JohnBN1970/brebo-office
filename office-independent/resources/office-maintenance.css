@@ -125,6 +125,7 @@
 @media(max-width:1000px){.mjop-workbench .mjop-report-layout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:550px){.mjop-workbench .mjop-report-settings .mjop-form-grid{grid-template-columns:minmax(0,1fr)}}
 @media screen{
+html[data-office-theme=night] body.mjop-standalone{background:var(--office-bg,#10141d);color:#e7edf8;color-scheme:dark;min-height:100vh}
 html[data-office-theme=night] .mjop-workbench{
  --mjop-ink:var(--office-ink,#e7edf8);--mjop-muted:var(--office-muted,#a9b7cb);
  --mjop-line:var(--office-line,#303747);--mjop-paper:var(--office-surface,#1b202b);
