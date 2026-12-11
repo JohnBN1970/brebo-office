@@ -16,6 +16,8 @@ final class OfficeCalcLineRules
     public const TYPES = ['normal','allowance','option','note','distributed','adjustable'];
     public const LABELS = ['normal'=>'Normaal','allowance'=>'Stelpost','option'=>'Optie','note'=>'Notitie','distributed'=>'Verdisconterend','adjustable'=>'Verrekenbaar'];
     public const COSTS = ['labor'=>'labour_unit_cost','material'=>'material_unit_cost','equipment'=>'equipment_unit_cost','subcontract'=>'subcontracting_unit_cost','other'=>'other_unit_cost'];
+    /** Defaults for authorized internal print previews; never a customer quotation permission. */
+    public const PRINT_VISIBILITY = ['profile'=>'Volgens afdruksjabloon','show'=>'Detail standaard tonen','hide'=>'Detail standaard verbergen'];
     public const BASES = ['direct_cost','labour','material','quantity','equal','manual'];
 
     private static function decimal(mixed $value, string $label, int $scale = 4): string
@@ -51,6 +53,8 @@ final class OfficeCalcLineRules
         if (bccomp($vat, '100', 2) > 0) throw new DomainException('Btw-percentage buiten bereik.');
         $reviewed = $input['reviewed'] ?? false;
         if (!in_array($reviewed, [false,true,'0','1',0,1], true)) throw new DomainException('Ongeldige controlestatus.');
+        $visibility = $input['print_visibility'] ?? 'profile';
+        if (!is_string($visibility) || !isset(self::PRINT_VISIBILITY[$visibility])) throw new DomainException('Ongeldige afdrukzichtbaarheid.');
         $distribution = null;
         if ($type === 'distributed') {
             $raw = $input['distribution'] ?? [];
@@ -71,7 +75,7 @@ final class OfficeCalcLineRules
             $distribution = ['basis'=>$basis,'targets'=>array_values($ids),'weights'=>$normalizedWeights];
         }
         return ['type'=>$type,'actual_quantity'=>$actual,'vat_percent'=>$vat,
-            'reviewed'=>in_array($reviewed,[true,'1',1],true),'distribution'=>$distribution];
+            'reviewed'=>in_array($reviewed,[true,'1',1],true),'distribution'=>$distribution,'print_visibility'=>$visibility];
     }
 
     public static function project(array $row): array
@@ -93,7 +97,7 @@ final class OfficeCalcLineRules
             'included'=>$included,'unit_costs'=>$costs,'entered_component_totals'=>$entered,'component_totals'=>$totals,
             'direct_total'=>$direct,'option_total'=>$meta['type']==='option'?$priced:'0.00000000',
             'vat_percent'=>$meta['vat_percent'],'vat_total'=>bcdiv(bcmul($direct,$meta['vat_percent'],10),'100',8),
-            'reviewed'=>$meta['reviewed'],'distribution'=>$meta['distribution']];
+            'reviewed'=>$meta['reviewed'],'distribution'=>$meta['distribution'],'print_visibility'=>$meta['print_visibility']];
     }
 
     public static function summarize(array $rows): array
