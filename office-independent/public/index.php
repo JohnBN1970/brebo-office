@@ -147,6 +147,7 @@ $routes = [
   '/office-test/projecten/onsite-meldingen' => 'office-onsite-project-reports.php',
   '/office-test/gebouwen' => 'office-buildings.php',
   '/office-test/onderhoud' => 'office-maintenance.php',
+  '/office-test/beheer/ai-kennis' => 'office-ai-knowledge.php',
   '/office-test/kwaliteit' => 'office-governance.php',
   '/office-test/risicos' => 'office-governance.php',
   '/office-test/inkoop' => 'office-governance.php',

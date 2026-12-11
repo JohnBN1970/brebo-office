@@ -100,6 +100,7 @@ if (isset($calculationAssets[$path]) && in_array($_SERVER['REQUEST_METHOD'] ?? '
 $routes = [
   '/office-test/materialen' => 'office-materials.php',
   '/office-test/onderhoud' => 'office-maintenance.php',
+  '/office-test/beheer/ai-kennis' => 'office-ai-knowledge.php',
   '/office-test/calculatie' => 'office-calc-crm-workbench.php',
   '/office-test/calculatie/samenwerken' => 'office-calc-crm-workbench.php',
   '/office-test/calculatie/start' => 'office-calc-crm-start.php',

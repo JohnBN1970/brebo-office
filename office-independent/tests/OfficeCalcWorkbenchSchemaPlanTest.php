@@ -13,6 +13,8 @@ $expect($methodSource['id']==='calc-commercial-method-20261210-v1'
     && $methodSource['checksum']===hash_file('sha256',$root.'/deployment/vps/sql/office-calc-commercial-method-20261210.sql')
     && count($methodSource['statements'])===3,
     'Versioned commercial method migration retains reviewed SQL and explicit registry identity');
+$printSource=OfficeCalcWorkbenchSchemaPlan::source($root,'print_profiles');
+$expect($printSource['id']==='calc-print-profiles-20261211-v1'&&$printSource['checksum']===hash_file('sha256',$root.'/deployment/vps/sql/office-calc-print-profiles-20261211.sql')&&count($printSource['statements'])===1,'Registered print profile migration must match reviewed bytes');
 $flags=OfficeCalcWorkbenchSchemaPlan::flags("[brebo-office-test]\nenv[OFFICE_INTAKE_DB_PASSWORD] = private-fixture-secret\nenv[OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED] = \"enabled\"\n");
 $expect($flags['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED']==='enabled'&&$flags['OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED']==='unset'&&!str_contains(json_encode($flags),'private-fixture-secret'),'Only whitelisted schema flags enter the report');
 $reject(fn()=>OfficeCalcWorkbenchSchemaPlan::flags("env[OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED] = enabled\nenv[OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED] = disabled"),'Duplicate pool flags cannot hide a disabled value');
@@ -100,8 +102,19 @@ try{
     $methodPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['commercial_method']);
     $expect($methodPlan['commercial_method']['status']==='BLOCKED','Registered margin override foreign key drift is blocked');
     $db->exec('ALTER TABLE office_calc_line_commercial_overrides ADD CONSTRAINT fk_calc_line_commercial_actor FOREIGN KEY(updated_by) REFERENCES office_operator_accounts(id)');
+    $printPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['print_profiles']);
+    $expect($printPlan['print_profiles']['status']==='PENDING'&&$financial()===$before,'Print profile planning leaves financial history untouched');
+    foreach($printSource['statements'] as $sql)$db->exec($sql);
+    OfficeCalcWorkbenchSchemaPlan::verify($db,'print_profiles');
+    $q->execute([$printSource['id'],$printSource['checksum']]);
+    foreach($printSource['statements'] as $sql)$db->exec($sql);
+    $printPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['print_profiles']);
+    $expect($printPlan['print_profiles']['status']==='READY'&&$printPlan['print_profiles']['registered']&&$financial()===$before,'Print profile migration registered and repeatable');
+    $db->exec('ALTER TABLE office_calc_print_profile_revisions DROP FOREIGN KEY fk_calc_print_profile_actor');
+    $printPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['print_profiles']);
+    $expect($printPlan['print_profiles']['status']==='BLOCKED','Registered print profile FK drift blocked');
     echo "OFFICE_CALC_WORKBENCH_SCHEMA_MARIADB=PASS\n";
 }finally{
     if($db->inTransaction())$db->rollBack();
-    foreach(['office_calc_line_commercial_overrides','office_calc_heading_line_links','office_calc_version_headings','office_calc_recipe_commercial_overrides','calculation_lines','calculation_versions','office_operator_accounts','office_development_migrations'] as $table)$db->exec('DROP TABLE IF EXISTS '.$table);
+    foreach(['office_calc_print_profile_revisions','office_calc_line_commercial_overrides','office_calc_heading_line_links','office_calc_version_headings','office_calc_recipe_commercial_overrides','calculation_lines','calculation_versions','office_operator_accounts','office_development_migrations'] as $table)$db->exec('DROP TABLE IF EXISTS '.$table);
 }
