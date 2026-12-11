@@ -198,3 +198,11 @@ body.office-ui .sheet-tabs button[aria-selected=true] {
 .calc-rule-dialog{width:min(760px,calc(100vw - 32px));max-height:85vh;overflow:auto;white-space:normal;padding:24px;border:1px solid var(--office-line,#cbd4df);border-radius:8px;background:var(--office-surface,#fff);color:var(--office-text,#172b44);text-align:left}
 .calc-rule-dialog::backdrop{background:rgba(15,23,42,.48)}
 .calc-rule-dialog form{margin:12px 0}.calc-rule-dialog h2{margin-top:0}.calc-rule-dialog .calc-fields{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+
+/* Standalone Calc retains the shared theme without the Office sidebar. */
+body.calc-standalone>main{width:100%;max-width:none;margin:0;padding:8px;min-height:100vh;min-width:0}
+body.calc-standalone .calc-standalone-bar{position:sticky;top:0;z-index:20;margin:0 0 6px;padding:8px 12px;border-radius:4px;background:var(--office-surface,#fff);border:1px solid var(--office-line,#cbd4df)}
+.calc-brand-links{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.calc-brand-links strong{font-size:18px}.calc-return{font-weight:650;text-decoration:none}.calc-return:hover{text-decoration:underline}
+body.calc-standalone .calc-document-header{padding:7px 12px;margin-bottom:6px}body.calc-standalone .sheet-tabs{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin}body.calc-standalone .sheet-tabs button{flex:none;white-space:nowrap}body.calc-standalone .workbench{min-width:0}body.calc-standalone .gridlayout .table-scroll{max-height:calc(100dvh - 220px);min-height:200px}
+@media(max-width:680px){body.calc-standalone>main{padding:4px}body.calc-standalone .calc-standalone-bar{position:relative}body.calc-standalone .gridlayout .table-scroll{max-height:65vh}}
+@media print{body.calc-standalone .calc-standalone-bar{display:none!important}body.calc-standalone .gridlayout .table-scroll{max-height:none;overflow:visible}}
