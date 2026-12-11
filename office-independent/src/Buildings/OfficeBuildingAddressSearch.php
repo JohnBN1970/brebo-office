@@ -8,10 +8,8 @@ use DomainException;
 use RuntimeException;
 
 /**
- * Read-only country routing for the existing building location tab.
+ * Country-aware official address search and exact server-side selection verification.
  * Dutch BAG identities must never be attached to a Belgian address.
- * Flemish geocoding provides a map preview only; no Belgian identifier is
- * written into the BAG-specific office_buildings.bag_id column.
  */
 final class OfficeBuildingAddressSearch
 {
@@ -97,7 +95,9 @@ final class OfficeBuildingAddressSearch
             $postal = (string)($doc['Zipcode'] ?? '');
             $town = (string)($doc['Municipality'] ?? '');
             $label = (string)($doc['FormattedAddress'] ?? '');
-            if ($street === '' || $number === '' || $postal === '' || $town === '' || $label === '') {
+            if ($street === '' || $number === '' || $town === '' || $label === ''
+                || preg_match('/^[1-9]\d{3}$/D', $postal) !== 1
+                || strlen($street . ' ' . $number) > 255 || strlen($town) > 160) {
                 continue;
             }
             if ($expectedPostal !== null && $postal !== $expectedPostal) {
@@ -130,10 +130,34 @@ final class OfficeBuildingAddressSearch
             $results[] = [
                 'source' => 'be', 'id' => (string)($doc['ID'] ?? ''),
                 'bag_id' => '', 'label' => $label,
+                'street_address' => $street . ' ' . $number, 'postal_code' => $postal, 'city' => $town,
                 'lat' => $lat, 'lon' => $lon, 'x' => $x, 'y' => $y,
             ];
         }
         return $results;
+    }
+
+    /** Stable fingerprint of the actual selected result, never of its search rank. */
+    public static function flemishSelectionKey(array $row): string
+    {
+        return hash('sha256', json_encode([
+            $row['source'], $row['id'], $row['label'], $row['street_address'],
+            $row['postal_code'], $row['city'], $row['lat'], $row['lon'], $row['x'], $row['y'],
+        ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+    }
+
+    /** Re-query the official service and fail closed if the exact selection changed. */
+    public static function verifyFlemishSelection(string $query, string $key, ?Closure $transport = null): array
+    {
+        if (preg_match('/^[a-f0-9]{64}$/D', $key) !== 1) {
+            throw new DomainException('Invalid Flemish address selection');
+        }
+        $matches = array_values(array_filter(self::flemishResults($query, $transport),
+            static fn(array $row): bool => hash_equals(self::flemishSelectionKey($row), $key)));
+        if (count($matches) !== 1) {
+            throw new DomainException('Flemish address selection is no longer unique or has changed');
+        }
+        return $matches[0];
     }
 
     /** Official Flemish winter ortho WMS in native Lambert72 meters. */
