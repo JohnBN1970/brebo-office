@@ -83,12 +83,16 @@ final class OfficeAiKnowledgeStore
     }
 
     public function revise(string $actor, string $type, string $scope, string $id,
-        int $expectedRevision, string $title, string $content, string $source): int
+        int $expectedRevision, string $title, string $content, string $source,
+        ?string $expectedHash = null, ?string $expectedDomain = null, ?string $expectedStatus = null): int
     {
         $this->access($actor, $type, $scope, 'create');
         if (trim($title) === '' || strlen($title) > 255 || trim($content) === ''
             || strlen($content) > 100000 || trim($source) === '' || strlen($source) > 1000
-            || $expectedRevision < 1 || $expectedRevision >= 4294967295) {
+            || !preg_match('/^[a-f0-9]{32}$/D',$id) || $expectedRevision < 1 || $expectedRevision >= 4294967295
+            || ($expectedHash===null)!==($expectedDomain===null) || ($expectedHash===null)!==($expectedStatus===null)
+            || ($expectedHash!==null && (!preg_match('/^[a-f0-9]{64}$/D',$expectedHash)
+                || !preg_match('/^[a-z0-9_-]{1,64}$/D',$expectedDomain) || !in_array($expectedStatus,['draft','approved','withdrawn'],true)))) {
             throw new RuntimeException('knowledge_invalid_input');
         }
         if ($this->db->inTransaction()) {
@@ -100,9 +104,13 @@ final class OfficeAiKnowledgeStore
                 WHERE knowledge_id=? AND scope_type=? AND scope_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE');
             $q->execute([$id,$type,$scope]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
-            if (!$row || (int)$row['revision'] !== $expectedRevision) {
+            if (!$row || (int)$row['revision'] !== $expectedRevision
+                || ($expectedHash!==null && (!hash_equals($row['content_sha256'],$expectedHash)
+                    || !hash_equals($row['content_sha256'],hash('sha256',$row['content']))
+                    || $row['domain_code']!==$expectedDomain || $row['status']!==$expectedStatus))) {
                 throw new RuntimeException('knowledge_revision_conflict');
             }
+            $this->access($actor,$type,$scope,'create');
             $next = $expectedRevision + 1;
             $q = $this->db->prepare('INSERT INTO office_ai_knowledge_revisions
                 (knowledge_id,revision,scope_type,scope_id,domain_code,title,content,source_reference,content_sha256,authored_by)

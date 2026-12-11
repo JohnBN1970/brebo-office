@@ -154,3 +154,8 @@ Open in Office-test **Kennis & kwaliteit → AI & Kennismodel**. Kies een toegan
 ### Kennis intrekken en direct vanuit MJOP beheren
 
 In de geselecteerde kennisbibliotheek opent **Kennis beoordelen en beheren** het bestaande centrale kennismodel in een nieuw tabblad, met hetzelfde project en domein. Na conceptopslag worden concepten gefilterd. Een bevoegde projectbeheerder met lees- en intrekrecht kan de actuele bronrevisie expliciet intrekken met een reden. De sessie, actie, project, domein, revisie, status en inhoudshash worden gecontroleerd; oude formulieren of ingetrokken rechten worden geweigerd. De bron verdwijnt uit nieuwe adviezen; originele inhoud, revisiehistorie en eerdere rapportmomentopnamen blijven behouden. Geen nieuwe tabel, automatische provideractie of wijziging van het onderhoudsdossier. De mogelijkheid om een gestructureerde bestaande bron te reviseren vanuit het beheerscherm volgt afzonderlijk.
+
+
+### Bestaande gestructureerde onderhoudskennis reviseren
+
+Open de bron in het centrale kennismodel en kies **Onderhoudskennis reviseren**. Met bestaand projectbeheer-, lees- en kennisaanmaakrecht worden alle gestructureerde velden uit de actuele bron ingevuld, inclusief exacte eenheidsraming en prijspeil. Dezelfde validatie geldt als bij nieuwe onderhoudskennis. Een nieuwe conceptrevisie vervangt de actuele selectie voor toekomstige adviezen; eerdere goedgekeurde of ingetrokken revisies blijven historisch beschikbaar, maar worden niet automatisch als terugval gebruikt. Onafhankelijke goedkeuring van de nieuwe revisie is vereist. Verouderde formulieren, gewijzigde bronhash/status en ingetrokken rechten worden geweigerd. Onbekende of uitgebreide bronschema's worden niet stilzwijgend geconverteerd.
