@@ -40,9 +40,16 @@ final class OfficeAiKnowledgeStore
         return $id;
     }
 
-    public function approve(string $actor, string $type, string $scope, string $id, int $revision): void
+    public function approve(string $actor, string $type, string $scope, string $id, int $revision,
+        ?string $expectedHash = null, ?string $expectedDomain = null): void
     {
         $this->access($actor, $type, $scope, 'review');
+        if (!preg_match('/^[a-f0-9]{32}$/D',$id) || $revision<1 || $revision>4294967295
+            || ($expectedHash===null)!==($expectedDomain===null)
+            || ($expectedHash!==null && (!preg_match('/^[a-f0-9]{64}$/D',$expectedHash)
+                || !preg_match('/^[a-z0-9_-]{1,64}$/D',$expectedDomain)))) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
         if ($this->db->inTransaction()) {
             throw new RuntimeException('knowledge_outer_transaction_denied');
         }
@@ -54,9 +61,13 @@ final class OfficeAiKnowledgeStore
             $row = $q->fetch(PDO::FETCH_ASSOC);
             if (!$row || (int)$row['revision'] !== $revision || $row['status'] !== 'draft'
                 || $row['authored_by'] === $actor
-                || !hash_equals($row['content_sha256'],hash('sha256',$row['content']))) {
+                || !hash_equals($row['content_sha256'],hash('sha256',$row['content']))
+                || ($expectedHash!==null && (!hash_equals($row['content_sha256'],$expectedHash)
+                    || $row['domain_code']!==$expectedDomain))) {
                 throw new RuntimeException('knowledge_approval_denied');
             }
+            // Recheck the live review permission inside the same transaction.
+            $this->access($actor, $type, $scope, 'review');
             $q = $this->db->prepare("UPDATE office_ai_knowledge_revisions SET status='approved',
                 approved_by=?, approved_at=CURRENT_TIMESTAMP(6)
                 WHERE knowledge_id=? AND revision=? AND status='draft'");
