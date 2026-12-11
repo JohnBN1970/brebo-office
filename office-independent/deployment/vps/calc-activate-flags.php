@@ -67,6 +67,7 @@ $flags=[
     'OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED',
     'OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED',
     'OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED',
+    'OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED',
 ];
 $readFlags=static function(string $source) use($flags): array {
     $values=[];
