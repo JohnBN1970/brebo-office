@@ -10,6 +10,7 @@ struct CrewContentView: View {
     @State private var verificationCode = ""
     @State private var activationInput = ""
     @State private var activationLinkError: String?
+    @State private var confirmReplacement = false
 
     var body: some View {
         Group {
@@ -55,6 +56,15 @@ struct CrewContentView: View {
             }
         }
         .onOpenURL { url in handleActivationURL(url) }
+        .confirmationDialog("Een nieuw toestelprofiel koppelen?", isPresented: $confirmReplacement, titleVisibility: .visible) {
+            Button("Koppel opnieuw") {
+                if let token = OnSiteTestActivationLink.token(from: activationInput) { redeem(token) }
+                activationInput = ""
+            }
+            Button("Annuleer", role: .cancel) { activationInput = "" }
+        } message: {
+            Text("Gebruik de nieuwe uitnodiging alleen als deze voor jou is bedoeld.")
+        }
     }
 
     private func handleActivationURL(_ url: URL) {
@@ -67,6 +77,7 @@ struct CrewContentView: View {
             guard !identityStore.activationInProgress else { return }
             activationInput = token
             activationLinkError = nil
+            if case .linked = identityStore.state { confirmReplacement = true }
             return
         }
         guard url.scheme?.lowercased() == "brebo-onsite",
@@ -81,8 +92,7 @@ struct CrewContentView: View {
         guard !identityStore.activationInProgress else { return }
         activationLinkError = nil
         Task {
-            await identityStore.activate(activationToken: token)
-            if case .linked = identityStore.state {
+            if await identityStore.activate(activationToken: token) {
                 activationInput = ""
                 OnSiteRuntime.shared.wake(forceRefresh: true)
             }
