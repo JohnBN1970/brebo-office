@@ -15,8 +15,38 @@ function bindCalcWorkbench(){
   const selectTab=name=>{for(const tab of tabs){const active=tab.dataset.calcTab===name;tab.setAttribute("aria-selected",String(active));tab.tabIndex=active?0:-1;const target=document.getElementById("panel-"+tab.dataset.calcTab);if(target)target.hidden=!active;}try{sessionStorage.setItem("brebo_calc_active_tab",name);}catch(e){}};
   tabs.forEach(tab=>tab.addEventListener("click",()=>selectTab(tab.dataset.calcTab)));
   document.getElementById("calc-check-hourly-rate")?.addEventListener("click",()=>selectTab("hours"));
-  let initial="data";try{initial=sessionStorage.getItem("brebo_calc_active_tab")||"data";}catch(e){}if(location.hash==="#calc-tail")initial="tail";else if(location.hash==="#calc-hours")initial="hours";else if(location.hash.startsWith("#calc-"))initial="data";selectTab(tabs.some(t=>t.dataset.calcTab===initial)?initial:"data");
-  if(location.hash){try{let target=document.getElementById(decodeURIComponent(location.hash.slice(1)));while(target){if(target.tagName==="DETAILS")target.open=true;target=target.parentElement;}}catch(e){}}
+  let initial="data";
+  try{initial=sessionStorage.getItem("brebo_calc_active_tab")||"data";}catch(e){}
+  const query=new URLSearchParams(location.search);
+  if(["compare_from","compare_to","compare_page","change_id"].some(key=>query.has(key)))initial="history";
+  else if(query.has("recipe_id"))initial="recipes";
+  else if(query.has("ai_project"))initial="sources";
+  if(location.hash){
+    try{
+      const target=document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      const sheet=target?.closest('[role="tabpanel"]');
+      if(sheet)initial=sheet.id.replace(/^panel-/,"");
+      else if(location.hash==="#calc-tail")initial="tail";
+      else if(location.hash==="#calc-hours")initial="hours";
+      else if(location.hash.startsWith("#calc-"))initial="data";
+      let node=target;
+      while(node){if(node.tagName==="DETAILS")node.open=true;node=node.parentElement;}
+    }catch(e){}
+  }
+  selectTab(tabs.some(t=>t.dataset.calcTab===initial)?initial:"data");
+  const returnLinks=document.querySelectorAll(".calc-return");
+  if(returnLinks.length){
+    let dirty=false;
+    const markDirty=event=>{
+      const field=event.target;
+      if(field.matches?.("input:not([type=hidden]),select,textarea")&&field.form?.method.toLowerCase()==="post")dirty=true;
+    };
+    wb?.addEventListener("input",markDirty);
+    wb?.addEventListener("change",markDirty);
+    returnLinks.forEach(link=>link.addEventListener("click",event=>{
+      if(dirty&&!window.confirm("Er zijn mogelijk niet-opgeslagen wijzigingen. Calculatie verlaten?"))event.preventDefault();
+    }));
+  }
   const safeRead=(key)=>{try{return localStorage.getItem(key);}catch(e){return null;}};
   const safeWrite=(key,value)=>{try{localStorage.setItem(key,value);}catch(e){/* Storage may be blocked; controls remain usable. */}};
   let pinned=safeRead("brebo_calc_elements_pinned")!=="false";
@@ -447,6 +477,7 @@ document.addEventListener("click",event=>{
     const panel=document.getElementById("calc-headings");
     const form=panel?.querySelector(".calc-heading-create");
     if(!form||!form.elements.parent_heading_id)return;
+    document.querySelector('[data-calc-tab="structure"]')?.click();
     panel.open=true;
     form.elements.parent_heading_id.value=add.dataset.calcAddParagraph;
     form.elements.heading_code.focus();
