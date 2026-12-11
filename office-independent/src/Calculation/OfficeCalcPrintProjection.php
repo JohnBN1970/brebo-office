@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Brebo\Office\Calculation;
 
 require_once __DIR__.'/OfficeCalcGridRecipeRows.php';
+require_once __DIR__.'/OfficeCalcLineRules.php';
 
 /** Read-only internal print projection. Never supplies an offer or a locked work budget. */
 final class OfficeCalcPrintProjection
@@ -13,6 +14,18 @@ final class OfficeCalcPrintProjection
         'directie-v1'=>['label'=>'Directieoverzicht','version'=>1,'details'=>false,'quantities'=>false,'components'=>false,'hours'=>false],
         'werkvoorbereiding-v1'=>['label'=>'Werkvoorbereiding (concept)','version'=>1,'details'=>true,'quantities'=>true,'components'=>false,'hours'=>true],
     ];
+
+    /** The row choice is a default only; the selected section/profile can still hide all details. */
+    public static function defaultLineVisible(array $line, array $profile): bool
+    {
+        $mode=$line['print_visibility']??'profile';
+        if(!is_string($mode)||!isset(OfficeCalcLineRules::PRINT_VISIBILITY[$mode]))throw new \DomainException('Ongeldige opgeslagen afdrukzichtbaarheid.');
+        return match($mode){
+            'show'=>true,
+            'hide'=>false,
+            default=>($line['rule_type']??'')!=='note'||($profile['notes']??false),
+        };
+    }
 
     public static function project(array $lines, array $headings, array $recipes, string $directTotal): array
     {
