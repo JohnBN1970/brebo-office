@@ -5,6 +5,7 @@ use PDO;
 require_once __DIR__.'/OfficeSalesBilling.php';
 require_once __DIR__.'/OfficeSalesApproval.php';
 require_once __DIR__.'/OfficeSalesParties.php';
+require_once __DIR__.'/OfficeSalesIssuedDocument.php';
 
 /** Office owns customer snapshots, lines, totals and history. No invoice imports. */
 final class OfficeSalesService {
@@ -52,6 +53,22 @@ final class OfficeSalesService {
     if (!$row || ($row['office_project_id']===null && (string)$row['operator_id']!==$this->operatorId)) throw new \DomainException('Factuur niet beschikbaar.');
     $this->project($row['office_project_id']===null ? null : (int)$row['office_project_id']);
     $row=OfficeSalesBilling::defaults($row);if(OfficeSalesApproval::enabled()){$q=$this->db->prepare('SELECT * FROM office_finance_sales_approvals WHERE invoice_id=?');$q->execute([$id]);$approval=$q->fetch(PDO::FETCH_ASSOC);if($approval&&(int)$approval['invoice_revision']===(int)$row['revision']&&hash_equals($approval['content_hash'],OfficeSalesApproval::hash($row)))$row['_approval']=$approval;}return $row;
+  }
+
+  /** Read an archived issued Office document, otherwise an explicitly unarchived export. */
+  public function pdf(int $id): array {
+    $row=$this->get($id);
+    $pdf=OfficeSalesIssuedDocument::read($this->db,$row);
+    if($pdf===null){
+      $q=$this->db->prepare("SELECT 1 FROM office_finance_sales_audit WHERE invoice_id=? AND event='issued_pdf_archived'");$q->execute([$id]);
+      if($q->fetchColumn()!==false)throw new \RuntimeException('Vastgezette uitgifte-PDF ontbreekt.');
+    }
+    if($pdf===null)require_once __DIR__.'/OfficeSalesPdf.php';
+    return ['bytes'=>$pdf??OfficeSalesPdf::render($row),'archived'=>$pdf!==null];
+  }
+  public function pdfMetadata(int $id): ?array {
+    $this->get($id);
+    return OfficeSalesIssuedDocument::metadata($this->db,$id);
   }
 
   public static function totals(array $lines,string $mode='excl'): array {return OfficeSalesBilling::totals($lines,$mode);}
@@ -196,6 +213,7 @@ final class OfficeSalesService {
       if ($operation==='invoice' && ($row['status']!=='draft' || (int)$row['gross_cents']<=0)) throw new \DomainException('Alleen een positief concept kan worden verzonden.');
       if ($operation==='reminder' && (self::status($row,$today)!=='overdue' || $row['last_reminder_date']===$today)) throw new \DomainException('Alleen vervallen openstaande facturen kunnen worden herinnerd; maximaal eenmaal per dag.');
       if ($operation==='invoice') {
+        if(getenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED')==='enabled'&&!OfficeSalesIssuedDocument::available($this->db))throw new \DomainException('Uitgiftearchief ontbreekt. Verzending is geblokkeerd.');
         if((int)$row['g_cents']>0&&!OfficeSalesBilling::validGiban((string)$row['g_iban']))throw new \DomainException('Vul eerst het bevestigde G-rekeningnummer in.');
         if((int)($row['source_term_id']??0)>0){
           if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){$lock=$this->db->prepare('SELECT id FROM office_project_contracts WHERE id=? FOR UPDATE');$lock->execute([$row['source_contract_id']]);}
@@ -262,6 +280,11 @@ final class OfficeSalesService {
       $q=$this->db->prepare("UPDATE office_finance_sales_invoice SET status='sent',provider_json=?,invoice_number=?,reminder_count=reminder_count+?,last_reminder_date=?,updated_at=? WHERE id=? AND status=?");
       $q->execute([json_encode($provider,JSON_THROW_ON_ERROR),$provider['invoice_id'],$reminder?1:0,$reminder?$today:$row['last_reminder_date'],gmdate('c'),$row['id'],$reminder?'reminder_sending':'sending']);
       if ($q->rowCount()!==1) throw new \RuntimeException('Factuurstatus gewijzigd tijdens verzending.');
+      if(!$reminder&&getenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED')==='enabled'&&!OfficeSalesIssuedDocument::available($this->db))throw new \RuntimeException('Uitgiftearchief ontbreekt.');
+      if(!$reminder&&OfficeSalesIssuedDocument::available($this->db)){
+        OfficeSalesIssuedDocument::archive($this->db,$this->get((int)$row['id'],true),$deliveryId);
+        $this->audit((int)$row['id'],'issued_pdf_archived',['delivery_id'=>$deliveryId]);
+      }
       $this->audit((int)$row['id'],$delivery['operation'].'_sent',['delivery_id'=>$deliveryId]); $this->db->commit();
     } catch (\Throwable $e) {
       if ($this->db->inTransaction()) $this->db->rollBack();
