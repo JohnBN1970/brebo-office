@@ -6,8 +6,7 @@ function bindCalcWorkbench(){
     const renderRule=()=>{form.querySelector("[data-rule-actual]").hidden=form.elements.rule_type.value!=="adjustable";form.querySelector("[data-rule-distribution]").hidden=form.elements.rule_type.value!=="distributed";};
     form.elements.rule_type.addEventListener("change",renderRule);renderRule();
     if(form.hasAttribute("data-properties-error")){
-      const detail=form.closest(".calc-line-detail");detail.hidden=false;
-      detail.previousElementSibling?.querySelector(".calc-line-toggle")?.setAttribute("aria-expanded","true");
+      const dialog=form.closest("dialog");if(dialog&&!dialog.open)dialog.showModal();
     }
   });
   const wb=document.getElementById("calc-workbench"),panel=document.getElementById("calc-elements");
@@ -220,7 +219,13 @@ function bindCalcWorkbench(){
   search.addEventListener("keydown",event=>{if(event.key==="Escape"){search.value="";filter();}});
 }
 bindCalcWorkbench();
-function bindCalcDetails(){const rows=()=>Array.from(document.querySelectorAll(".calc-collapsible-line"));const apply=(row,collapsed)=>{const button=row.querySelector(".calc-line-toggle");const detail=button?document.getElementById(button.getAttribute("aria-controls")):null;if(detail)detail.hidden=collapsed;if(button){button.textContent=collapsed?"▸":"▾";button.setAttribute("aria-expanded",String(!collapsed));button.setAttribute("aria-label",collapsed?"Kostenopbouw tonen":"Kostenopbouw verbergen");}};document.getElementById("calc-lines-expand")?.addEventListener("click",()=>rows().forEach(row=>apply(row,false)));document.getElementById("calc-lines-collapse")?.addEventListener("click",()=>rows().forEach(row=>apply(row,true)));rows().forEach(row=>row.querySelector(".calc-line-toggle")?.addEventListener("click",()=>apply(row,row.querySelector(".calc-line-toggle")?.getAttribute("aria-expanded")==="true")));}
+function bindCalcDetails(){
+  document.querySelectorAll("[data-calc-rule-dialog]").forEach(button=>button.addEventListener("click",()=>{
+    const dialog=document.getElementById(button.dataset.calcRuleDialog);
+    if(dialog&&!dialog.open)dialog.showModal();
+  }));
+  document.querySelectorAll("[data-calc-rule-close]").forEach(button=>button.addEventListener("click",()=>button.closest("dialog")?.close()));
+}
 bindCalcDetails();
 function bindCalcCommercialMethod(){
   const selector=document.querySelector("[data-calc-commercial-method-select]");
