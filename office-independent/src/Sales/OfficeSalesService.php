@@ -59,6 +59,10 @@ final class OfficeSalesService {
   public function pdf(int $id): array {
     $row=$this->get($id);
     $pdf=OfficeSalesIssuedDocument::read($this->db,$row);
+    if($pdf===null){
+      $q=$this->db->prepare("SELECT 1 FROM office_finance_sales_audit WHERE invoice_id=? AND event='issued_pdf_archived'");$q->execute([$id]);
+      if($q->fetchColumn()!==false)throw new \RuntimeException('Vastgezette uitgifte-PDF ontbreekt.');
+    }
     return ['bytes'=>$pdf??OfficeSalesPdf::render($row),'archived'=>$pdf!==null];
   }
   public function pdfMetadata(int $id): ?array {
@@ -208,6 +212,7 @@ final class OfficeSalesService {
       if ($operation==='invoice' && ($row['status']!=='draft' || (int)$row['gross_cents']<=0)) throw new \DomainException('Alleen een positief concept kan worden verzonden.');
       if ($operation==='reminder' && (self::status($row,$today)!=='overdue' || $row['last_reminder_date']===$today)) throw new \DomainException('Alleen vervallen openstaande facturen kunnen worden herinnerd; maximaal eenmaal per dag.');
       if ($operation==='invoice') {
+        if(getenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED')==='enabled'&&!OfficeSalesIssuedDocument::available($this->db))throw new \DomainException('Uitgiftearchief ontbreekt. Verzending is geblokkeerd.');
         if((int)$row['g_cents']>0&&!OfficeSalesBilling::validGiban((string)$row['g_iban']))throw new \DomainException('Vul eerst het bevestigde G-rekeningnummer in.');
         if((int)($row['source_term_id']??0)>0){
           if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){$lock=$this->db->prepare('SELECT id FROM office_project_contracts WHERE id=? FOR UPDATE');$lock->execute([$row['source_contract_id']]);}
@@ -274,6 +279,7 @@ final class OfficeSalesService {
       $q=$this->db->prepare("UPDATE office_finance_sales_invoice SET status='sent',provider_json=?,invoice_number=?,reminder_count=reminder_count+?,last_reminder_date=?,updated_at=? WHERE id=? AND status=?");
       $q->execute([json_encode($provider,JSON_THROW_ON_ERROR),$provider['invoice_id'],$reminder?1:0,$reminder?$today:$row['last_reminder_date'],gmdate('c'),$row['id'],$reminder?'reminder_sending':'sending']);
       if ($q->rowCount()!==1) throw new \RuntimeException('Factuurstatus gewijzigd tijdens verzending.');
+      if(!$reminder&&getenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED')==='enabled'&&!OfficeSalesIssuedDocument::available($this->db))throw new \RuntimeException('Uitgiftearchief ontbreekt.');
       if(!$reminder&&OfficeSalesIssuedDocument::available($this->db)){
         OfficeSalesIssuedDocument::archive($this->db,$this->get((int)$row['id'],true),$deliveryId);
         $this->audit((int)$row['id'],'issued_pdf_archived',['delivery_id'=>$deliveryId]);
