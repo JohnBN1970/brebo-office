@@ -223,7 +223,7 @@ final class OfficeNavigation {
           && (isset($linkQuery['view']) || !isset($navQuery['view']))
           && (isset($linkQuery['tab']) || !isset($navQuery['tab']) || isset($linkQuery['view']))
           && (isset($linkQuery['role']) || empty($navQuery['role']));
-        $html.='<a'.($active?' aria-current="page"':'').' href="'.self::h($url).'">'.self::h($name).'</a>';
+        $html.='<a'.($url==='/office-test/onderhoud'?' target="_blank" rel="noopener" title="Open MJOP in een nieuw tabblad"':'').($active?' aria-current="page"':'').' href="'.self::h($url).'">'.self::h($name).'</a>';
       }
       $html.='</div></details>';
     }
@@ -327,6 +327,8 @@ final class OfficeNavigation {
   }
   public static function decorate(string $html,string $path,array $query,int $status,string $type):string {
     if(!in_array($status,[200,400,409,422],true)||!str_starts_with(strtolower($type),'text/html')||!str_starts_with($path,'/office-test')||in_array($path,['/office-test/inloggen','/office-test/uitloggen'],true)||str_contains($path,'/api/')||!preg_match('/<html\b/i',$html))return $html;
+    // The authenticated MJOP workbench owns its full-width shell and theme controls.
+    if ($path==='/office-test/onderhoud' && str_contains($html,'data-mjop-standalone="1"')) return $html;
     if (str_contains($html,'data-office-theme="brebo-2026"')) return $html;
     require_once __DIR__.'/OfficeBrand.php';
     $current=self::current($path);$nav=getenv('OFFICE_TEST_NAV_V2_ENABLED')==='enabled'?self::mainV2($path):self::main($current);
