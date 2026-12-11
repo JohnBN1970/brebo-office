@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Language is Office-owned and transported as a BCP-47 language tag.
 struct OnSiteLanguage: RawRepresentable, Codable, Equatable, Hashable {
@@ -35,17 +36,90 @@ final class OnSiteIdentityStore: ObservableObject {
     @Published private(set) var language: OnSiteLanguage = .bootstrap()
     @Published private(set) var errorMessage: String?
     @Published private(set) var assignedProjects: [OnSiteBootstrapProject] = []
+    @Published private(set) var officeApprovals: [UUID: Date]?
 
-    private let apiClient = OnSiteAPIClient()
+    private let apiClient: OnSiteAPIClient
+    private let defaults: UserDefaults
+    private let deviceToken: () -> String?
+    private let clearDeviceToken: () -> Void
+    private var activationInProgress = false
+    private var redeemedActivationToken: String?
+    private var refreshing = false
+    private var linkedCredentialKey: String?
+    private var cacheKey: String { Self.bootstrapCacheKey(for: deviceToken() ?? "unlinked") }
+    static func bootstrapCacheKey(for token: String) -> String {
+        let digest = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+        return "brebo.onsite.bootstrap.v2." + digest
+    }
+
+    init(apiClient: OnSiteAPIClient = OnSiteAPIClient(), defaults: UserDefaults = .standard,
+         deviceToken: @escaping () -> String? = OnSiteSecureStore.deviceToken,
+         clearDeviceToken: @escaping () -> Void = OnSiteSecureStore.clear) {
+        self.apiClient = apiClient
+        self.defaults = defaults
+        self.deviceToken = deviceToken
+        self.clearDeviceToken = clearDeviceToken
+        restoreCachedIdentity()
+    }
+
+    func restoreCachedIdentity() {
+        guard let token = deviceToken() else { return }
+        let credentialKey = Self.bootstrapCacheKey(for: token)
+        if let linkedCredentialKey, linkedCredentialKey != credentialKey {
+            assignedProjects = []
+            officeApprovals = nil
+            state = .unlinked
+            self.linkedCredentialKey = nil
+        }
+        guard
+              let data = defaults.data(forKey: cacheKey),
+              let bootstrap = try? JSONDecoder().decode(OnSiteBootstrap.self, from: data) else { return }
+        apply(bootstrap)
+    }
+
+    private func apply(_ bootstrap: OnSiteBootstrap) {
+        linkedCredentialKey = cacheKey
+        let officeLanguage = OnSiteLanguage(rawValue: bootstrap.employee.language) ?? .dutch
+        if case let .linked(employeeId, _, _) = state, employeeId != bootstrap.employee.id {
+            officeApprovals = nil
+        }
+        // Bind the per-employee queue before publishing this employee's approvals.
+        state = .linked(employeeId: bootstrap.employee.id,
+                        displayName: bootstrap.employee.displayName, language: officeLanguage)
+        language = officeLanguage
+        assignedProjects = bootstrap.projects
+        // Nil means the Office endpoint has not provided an authoritative snapshot.
+        // Do not treat an omitted field as a revocation or as approval.
+        if let approvals = bootstrap.approvedEvents {
+            var verified: [UUID: Date] = [:]
+            for (key, value) in approvals {
+                guard let id = UUID(uuidString: key), value <= Date() else { continue }
+                verified[id] = value
+            }
+            officeApprovals = verified
+        }
+        state = .linked(employeeId: bootstrap.employee.id,
+                        displayName: bootstrap.employee.displayName, language: officeLanguage)
+    }
 
     func activate(activationToken: String) async {
         let token = activationToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { return }
+        guard !token.isEmpty, !activationInProgress else { return }
+        if redeemedActivationToken == token, deviceToken() != nil {
+            await refreshBootstrap()
+            return
+        }
+        activationInProgress = true
+        defer { activationInProgress = false }
 
         errorMessage = nil
         do {
             let activated = try await apiClient.activate(activationToken: token)
-            OnSiteSecureStore.saveDeviceToken(activated.deviceToken)
+            try OnSiteSecureStore.saveDeviceToken(activated.deviceToken)
+            defaults.removeObject(forKey: cacheKey)
+            assignedProjects = []
+            state = .unlinked
+            redeemedActivationToken = token
             await refreshBootstrap()
         } catch {
             errorMessage = error.localizedDescription
@@ -82,7 +156,8 @@ final class OnSiteIdentityStore: ObservableObject {
 
         do {
             let verified = try await apiClient.verifyCode(challengeId: challengeId, code: code)
-            OnSiteSecureStore.saveDeviceToken(verified.deviceToken)
+            try OnSiteSecureStore.saveDeviceToken(verified.deviceToken)
+            linkedCredentialKey = cacheKey
             let officeLanguage = OnSiteLanguage(rawValue: verified.language) ?? .dutch
             language = officeLanguage
             state = .linked(
@@ -98,47 +173,42 @@ final class OnSiteIdentityStore: ObservableObject {
     }
 
     func restoreLinkedDevice() async {
-        guard let token = OnSiteSecureStore.deviceToken() else { return }
-        do {
-            let bootstrap = try await apiClient.bootstrap(deviceToken: token)
-            let officeLanguage = OnSiteLanguage(rawValue: bootstrap.employee.language) ?? .dutch
-            language = officeLanguage
-            assignedProjects = bootstrap.projects
-            state = .linked(
-                employeeId: bootstrap.employee.id,
-                displayName: bootstrap.employee.displayName,
-                language: officeLanguage
-            )
-        } catch {
-            OnSiteSecureStore.clear()
-            assignedProjects = []
-            state = .unlinked
-            errorMessage = error.localizedDescription
-        }
+        restoreCachedIdentity()
+        await refreshBootstrap()
     }
 
     func refreshBootstrap() async {
-        guard let token = OnSiteSecureStore.deviceToken() else { return }
+        guard !refreshing, let token = deviceToken() else { return }
+        refreshing = true
+        defer { refreshing = false }
         do {
             let bootstrap = try await apiClient.bootstrap(deviceToken: token)
-            let officeLanguage = OnSiteLanguage(rawValue: bootstrap.employee.language) ?? .dutch
-            language = officeLanguage
-            assignedProjects = bootstrap.projects
-            state = .linked(
-                employeeId: bootstrap.employee.id,
-                displayName: bootstrap.employee.displayName,
-                language: officeLanguage
-            )
+            // Do not apply an old request after reset or a new activation.
+            guard token == deviceToken() else { return }
+            if let data = try? JSONEncoder().encode(bootstrap) {
+                defaults.set(data, forKey: cacheKey)
+            }
+            apply(bootstrap)
+            errorMessage = nil
+        } catch OnSiteAPIError.unauthorized {
+            guard token == deviceToken() else { return }
+            reset()
+            errorMessage = "Dit apparaat is niet meer gekoppeld."
         } catch {
+            // Preserve cached identity and zones on network/server failures.
             errorMessage = error.localizedDescription
         }
     }
 
     func reset() {
-        OnSiteSecureStore.clear()
+        defaults.removeObject(forKey: cacheKey)
+        clearDeviceToken()
         assignedProjects = []
+        officeApprovals = nil
+        linkedCredentialKey = nil
         state = .unlinked
         language = .bootstrap()
+        redeemedActivationToken = nil
         errorMessage = nil
     }
 }

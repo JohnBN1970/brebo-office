@@ -56,9 +56,11 @@ if(str_contains($source,'<button type="button" class="calc-element-select"'))thr
 if(substr_count($source,"require __DIR__.'/office-calc-crm-material-panel.php'")!==2)throw new RuntimeException('Material picker must be available in new and edit rows');
 foreach(['$materialLineId=(string)$line[\'line_id\']','Materiaal vervangen','Materiaal kiezen','NOT_MATERIAL_LINE','material_line_id'] as $contract)if(!str_contains($source,$contract))throw new RuntimeException('Line-level material picker missing: '.$contract);
 if(str_contains($source,'<tr class="calc-material-row"><td colspan="19">'))throw new RuntimeException('Standalone material row must not return');
-foreach(['calc-lines-expand','calc-lines-collapse','calc-collapsible-line','calc-line-toggle','aria-expanded','calc-line-detail','calc-line-costs','aria-controls'] as $contract){
- if(!str_contains($source,$contract))throw new RuntimeException('Bulk line folding regression: '.$contract);
+foreach(['calc-rule-dialog','data-calc-rule-dialog','data-calc-rule-close','calc-heading-toggle','calc-collapsible-line','office-calc-crm-line-properties.php','assign_heading'] as $contract){
+ if(!str_contains($source,$contract))throw new RuntimeException('Rule settings and hierarchy regression: '.$contract);
 }
+foreach(['calc-lines-expand','calc-lines-collapse','calc-line-toggle','calc-line-detail','calc-line-costs'] as $obsolete)if(str_contains($source,$obsolete))throw new RuntimeException('Obsolete line expansion: '.$obsolete);
+if(!str_contains($scripts,'dialog.showModal()'))throw new RuntimeException('Rule dialog binding missing');
 $repositorySource=file_get_contents(dirname(__DIR__).'/src/Calculation/OfficeCalcCrmDraftLineRepository.php');
 if(!is_string($repositorySource)||!str_contains($repositorySource,"'cost_components'=>["))throw new RuntimeException('Canonical cost component read model missing');
 foreach(["'labor'=>(string)","'material'=>(string)","'equipment'=>(string)","'subcontract'=>(string)","'other'=>(string)"] as $component)if(!str_contains($repositorySource,$component))throw new RuntimeException('Missing cost component: '.$component);

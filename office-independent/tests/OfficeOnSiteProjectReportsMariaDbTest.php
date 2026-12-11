@@ -4,6 +4,7 @@ declare(strict_types=1);
 $root=dirname(__DIR__);
 foreach(['Inzet/OfficeInzetSchema','Inzet/OnSiteDeviceTokenSchema','Inzet/OnSiteDeviceTokenRepository',
     'Inzet/OnSiteWorkPackageRepository','Inzet/OnSiteProjectReports','Inzet/OnSiteProjectReportRuntime',
+    'Inzet/OnSiteBootstrapRepository','Inzet/OnSiteBootstrapService','Inzet/OfficePersonnelDetailsSchema',
     'Documents/OfficeDocumentRegistry','Documents/OfficePrivateFileStorage','Documents/OfficeProjectDocumentService',
     'Project/OfficeNativeProjectAccess'] as $name)require_once $root.'/src/'.$name.'.php';
 use Brebo\Office\Inzet\OfficeInzetSchema;
@@ -22,13 +23,14 @@ if($db->query('SELECT DATABASE()')->fetchColumn()!=='onsite_project_reports_ci'
     ||(int)$db->query('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')->fetchColumn()!==0)
     throw new RuntimeException('fresh_fixture_database_required');
 $db->exec("SET time_zone='+00:00'");
-$db->exec('CREATE TABLE office_projects(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
+$db->exec('CREATE TABLE office_projects(id BIGINT UNSIGNED PRIMARY KEY,title VARCHAR(200) NOT NULL) ENGINE=InnoDB');
 $db->exec('CREATE TABLE office_risks(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
 $db->exec('CREATE TABLE office_operator_accounts(id BIGINT UNSIGNED PRIMARY KEY,active TINYINT NOT NULL) ENGINE=InnoDB');
 $db->exec('CREATE TABLE office_project_memberships(project_id BIGINT UNSIGNED NOT NULL,operator_id BIGINT UNSIGNED NOT NULL,
     permission VARCHAR(16) NOT NULL,PRIMARY KEY(project_id,operator_id)) ENGINE=InnoDB');
 foreach(OfficeInzetSchema::statements() as $sql)$db->exec($sql);
 foreach(OnSiteDeviceTokenSchema::statements() as $sql)$db->exec($sql);
+foreach(\Brebo\Office\Inzet\OfficePersonnelDetailsSchema::statements() as $sql)$db->exec($sql);
 foreach(OfficeDocumentRegistry::schema() as $sql)$db->exec($sql);
 foreach(['deployment/hostinger/sql/office-project-wbs-rbs.sql'] as $file){
     $sql=file_get_contents($root.'/'.$file);
@@ -49,7 +51,7 @@ OfficeOnSiteProjectReportsSchema::install($db,$root);
 if(OfficeOnSiteProjectReportsSchema::plan($db,$root)['status']!=='VERIFIED')throw new RuntimeException('report_plan_not_verified');
 if((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()!==2)throw new RuntimeException('report_migration_not_idempotent');
 echo "ONSITE_PROJECT_REPORTS_MIGRATION_PASS\n";
-$db->exec("INSERT INTO office_projects VALUES(10),(20)");
+$db->exec("INSERT INTO office_projects VALUES(10,'Fixture A'),(20,'Fixture B')");
 $db->exec("INSERT INTO office_operator_accounts VALUES(1,1),(2,1),(3,1),(4,0)");
 $db->exec("INSERT INTO office_project_memberships VALUES(10,1,'manage'),(10,2,'read'),(20,3,'manage'),(10,4,'manage')");
 $db->exec("INSERT INTO office_inzet_people(id,display_name,active) VALUES(101,'Fixture A',1),(102,'Fixture B',1),(103,'Fixture C',1),(104,'Inactive',0)");
@@ -60,6 +62,15 @@ foreach($tokens as $person=>$token){
     $stmt=$db->prepare('INSERT INTO office_onsite_device_tokens(token_hash,person_id) VALUES(?,?)');
     $stmt->execute([hash('sha256',$token),$person]);
 }
+$db->exec("INSERT INTO office_inzet_personnel_details(person_id,preferred_language) VALUES(101,'uk')");
+$bootstrapRepo=new \Brebo\Office\Inzet\OnSiteBootstrapRepository($db);
+$bootstrapService=new \Brebo\Office\Inzet\OnSiteBootstrapService(new \Brebo\Office\Inzet\OnSiteDeviceTokenRepository($db));
+$snapshot=$bootstrapService->bootstrap($tokens[101],static fn($id)=>[],static fn($id)=>$bootstrapRepo->workspace($id,true));
+if($snapshot['status']!==200||$snapshot['body']['employee']!==['id'=>'101','display_name'=>'Fixture A','language'=>'uk']
+  ||$snapshot['body']['projects']!==[['id'=>'10','name'=>'Fixture A','zones'=>[]]])throw new RuntimeException('canonical_workspace_fixture_failed');
+$other=$bootstrapService->bootstrap($tokens[103],static fn($id)=>[],static fn($id)=>$bootstrapRepo->workspace($id,true));
+if($other['body']['projects']!==[['id'=>'20','name'=>'Fixture B','zones'=>[]]])throw new RuntimeException('workspace_project_isolation_failed');
+echo "ONSITE_CANONICAL_WORKSPACE_PASS\n";
 $packages=new OnSiteWorkPackageRepository($db);
 $packages->release(1,10,11,1,0,'Fixture',[101],[]);
 $folder=sys_get_temp_dir().'/onsite-report-fixture-'.bin2hex(random_bytes(12));

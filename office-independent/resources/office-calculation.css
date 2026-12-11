@@ -73,10 +73,6 @@ dl{display:grid;grid-template-columns:1fr auto;gap:8px;margin:0}dd{margin:0;font
 .calc-distribution-target{min-width:220px}
 .calc-distribution-target input[type=checkbox],.calc-review-toggle{width:auto;min-width:0}
 [hidden]{display:none!important}
-.calc-line-detail>td>:is(form,div,p){width:min(1100px,calc(100vw - 300px));max-width:100%;position:sticky;left:8px;white-space:normal}
-.calc-elements-hidden .calc-line-detail>td>:is(form,div,p){width:min(1100px,calc(100vw - 65px))}
-@media(max-width:1050px){.calc-line-detail>td>:is(form,div,p){width:calc(100vw - 230px)}}
-@media(max-width:680px){.calc-line-detail>td>:is(form,div,p){width:calc(100vw - 65px)}}
 .calc-block-group{border:1px solid var(--office-line,#d6e0eb);border-radius:4px;padding:10px;margin:10px 0}
 .calc-block-group h4{margin:0 0 8px}
 .calc-block-list{list-style:none;margin:0;padding:0;min-height:8px}
@@ -189,3 +185,16 @@ body.office-ui .sheet-tabs button[aria-selected=true] {
 .calc-heading-folded{display:none!important}
 
 .calc-new-heading-label{display:grid;gap:3px;margin-top:5px;font-size:.85em;color:var(--office-muted,#596777)}
+
+/* Native row-level paragraph maintenance; no inline styling or new modal. */
+.calc-heading-maintenance{display:inline-block;margin-inline-start:8px;vertical-align:middle;white-space:normal}
+.calc-heading-maintenance summary{cursor:pointer;color:var(--office-blue,#244c89)}
+.calc-heading-maintenance[open]{display:block;margin:8px 0}
+.calc-heading-maintenance form{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:6px 0;padding:8px;background:var(--office-surface,#fff);border:1px solid var(--office-line,#b6c3d4);border-radius:6px}
+.calc-heading-maintenance label{display:grid;gap:3px;font-weight:400}
+.calc-heading-maintenance input[type=checkbox]{width:auto}
+
+/* Rule settings are separate from the worksheet rows. */
+.calc-rule-dialog{width:min(760px,calc(100vw - 32px));max-height:85vh;overflow:auto;white-space:normal;padding:24px;border:1px solid var(--office-line,#cbd4df);border-radius:8px;background:var(--office-surface,#fff);color:var(--office-text,#172b44);text-align:left}
+.calc-rule-dialog::backdrop{background:rgba(15,23,42,.48)}
+.calc-rule-dialog form{margin:12px 0}.calc-rule-dialog h2{margin-top:0}.calc-rule-dialog .calc-fields{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}

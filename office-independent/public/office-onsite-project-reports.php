@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Brebo\Office\Inzet\OnSiteProjectReportRuntime as Runtime;
+use Brebo\Office\Inzet\OnSiteEmployeeLanguageClient;
 use Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider;
 use Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository;
 
@@ -15,6 +16,7 @@ $fail=static function(int $code,string $message): never {http_response_code($cod
 $method=$_SERVER['REQUEST_METHOD']??'';
 if(!in_array($method,['GET','POST'],true)){header('Allow: GET, POST');$fail(405,'Methode niet toegestaan.');}
 require_once dirname(__DIR__).'/src/Inzet/OnSiteProjectReportRuntime.php';
+require_once dirname(__DIR__).'/src/Inzet/OnSiteEmployeeLanguageClient.php';
 if(!Runtime::enabled())$fail(503,'OnSite-meldingen nog niet vrijgegeven.');
 if(!Runtime::correctHost())$fail(403,'Ongeldige omgeving.');
 if($method==='POST'&&($_SERVER['HTTP_ORIGIN']??'')!=='https://office-test.brebobv.nl')$fail(403,'Ongeldige oorsprong.');
@@ -48,14 +50,32 @@ try{
     if(!is_string($secret)||strlen($secret)<32||!preg_match('/^[a-f0-9]{64}$/D',$operator->sessionId))
         throw new RuntimeException('csrf_configuration_missing');
     $csrf=hash_hmac('sha256','office-onsite-project-report:v1:'.$operator->sessionId.':'.$project,$secret);
+    $translation=null;$translationEvent=null;$translationError=false;
     if($method==='POST'){
         if((int)($_SERVER['CONTENT_LENGTH']??0)>16000)$fail(413,'Formulier te groot.');
-        if(!is_string($_POST['csrf']??null)||!hash_equals($csrf,$_POST['csrf'])||($_POST['action']??null)!=='review'
-            ||!is_string($_POST['event']??null)||!is_string($_POST['note']??null))$fail(403,'Formulier niet toegestaan.');
-        $repo->review($operatorId,$project,$_POST['event'],$_POST['note']);
-        header('Location: '.$url.'&saved=1',true,303);exit;
-    }
-    $rows=$repo->forManager($operatorId,$project);
+        if(!is_string($_POST['csrf']??null)||!hash_equals($csrf,$_POST['csrf'])
+            ||!is_string($_POST['event']??null))$fail(403,'Formulier niet toegestaan.');
+        if(($_POST['action']??null)==='review'){
+            if(!is_string($_POST['note']??null))$fail(403,'Formulier niet toegestaan.');
+            $repo->review($operatorId,$project,$_POST['event'],$_POST['note']);
+            header('Location: '.$url.'&saved=1',true,303);exit;
+        }
+        if(($_POST['action']??null)!=='translate'||($_POST['processing_consent']??null)!=='1')
+            $fail(403,'Formulier niet toegestaan.');
+        if(!OnSiteEmployeeLanguageClient::enabled())$fail(503,'Taalservice nog niet vrijgegeven.');
+        $translationEvent=$_POST['event'];$selected=null;
+        foreach($repo->forManager($operatorId,$project) as $candidate)
+            if($candidate['event_id']===$translationEvent){$selected=$candidate;break;}
+        if($selected===null)$fail(403,'Geen toegang tot deze melding.');
+        try{
+            $translation=(new OnSiteEmployeeLanguageClient())->translate($selected['original_text'],$selected['source_language'],'nl');
+        }catch(Throwable $e){$translationError=true;}
+        // Re-evaluate the exact project ACL and record after the external call.
+        $rows=$repo->forManager($operatorId,$project);$stillAuthorized=false;
+        foreach($rows as $candidate)
+            if($candidate['event_id']===$translationEvent&&$candidate['original_text']===$selected['original_text']){$stillAuthorized=true;break;}
+        if(!$stillAuthorized)$fail(403,'Geen toegang tot deze melding.');
+    }else $rows=$repo->forManager($operatorId,$project);
     echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OnSite projectmeldingen</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page"><main><section>';
     echo '<p><a href="/office-test/projecten/detail?id='.$project.'&amp;tab=arbeid-inzet">Terug naar project</a></p><h1>OnSite projectmeldingen</h1><p class="project-muted">Project '.$project.' · ontvangen berichten van medewerkers. Beoordelen is geen bestel-, kwaliteits- of opleveringsgoedkeuring.</p>';
     if(($_GET['saved']??'')==='1')echo '<p role="status">Beoordeling vastgelegd.</p>';
@@ -65,6 +85,14 @@ try{
         echo '<p class="project-muted">'.$h($row['received_at']).' UTC · '.$h($row['source_language']??'Taal onbekend').' · '.$h($row['package_code']??'Algemeen project');
         if($row['release_revision']!==null)echo ' · revisie '.$h($row['release_revision']);
         echo '</p><p><strong>Originele tekst</strong></p><p>'.nl2br($h($row['original_text']),false).'</p>';
+        if(OnSiteEmployeeLanguageClient::enabled()&&trim($row['original_text'])!==''){
+            if($translationEvent===$row['event_id']){
+                if($translationError)echo '<p role="status">Vertaling tijdelijk niet beschikbaar. De originele melding blijft behouden.</p>';
+                elseif(($translation['status']??null)==='translated')echo '<p><strong>Nederlandse vertaling (AI-voorstel)</strong></p><p>'.nl2br($h($translation['translated_text']),false).'</p><p>Controleer maten, technische termen en veiligheidsinstructies aan de hand van het origineel.</p>';
+                else echo '<p role="status">Taal of vertaling onzeker; laat de oorspronkelijke tekst beoordelen.</p>';
+            }
+            echo '<form method="post" action="'.$h($url).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="translate"><input type="hidden" name="event" value="'.$h($row['event_id']).'"><label><input type="checkbox" name="processing_consent" value="1" required> Verwerk de originele tekst via de vrijgegeven AI-taalservice</label><button type="submit">Vertaal naar Nederlands</button></form>';
+        }
         if($row['material_request']!==null){
             $m=$row['material_request'];
             echo '<dl><dt>Materiaal</dt><dd>'.$h($m['material']).'</dd><dt>Hoeveelheid</dt><dd>'.$h($m['quantity'].' '.$m['unit']).'</dd><dt>Gewenst op</dt><dd>'.$h($m['needed_on']).'</dd><dt>Afleverlocatie</dt><dd>'.$h($m['delivery_location']).'</dd></dl><p>Dit is uitsluitend een aanvraag; bevoegde inkoop behandelt deze verder.</p>';

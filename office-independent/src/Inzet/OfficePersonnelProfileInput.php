@@ -44,7 +44,8 @@ final class OfficePersonnelProfileInput {
     if ($language === '') {
       $language = $defaults[strtoupper(trim($nationality))] ?? 'nl';
     }
-    if (!in_array($language, self::LANGUAGES, true)) {
+    // Existing column is VARCHAR(8): accept any base language and short locale tag.
+    if (strlen($language)>8 || !preg_match('/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/D',$language) || in_array($language,['und','mul','zxx'],true)) {
       throw new \InvalidArgumentException('Unsupported preferred language');
     }
     return $language;

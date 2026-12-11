@@ -145,6 +145,19 @@ try {
             $repo->addHeading($draft,$actor,(string)($_POST['code_system']??''),(string)($_POST['heading_code']??''),(string)($_POST['heading_title']??''),$rights,(string)($_POST['expected_revision']??''),$parentId===''?null:(int)$parentId);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-headings',true,303);exit;
         }
+        if (in_array($action,['rename_heading','remove_empty_heading'],true)) {
+            $headingId=filter_var($_POST['heading_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if(!$collaborationEnabled||!is_int($headingId))throw new DomainException('Kies een geldige paragraaf.');
+            if($action==='rename_heading'){
+                foreach(['code_system','heading_code','heading_title'] as $field)
+                    if(!is_string($_POST[$field]??null))throw new DomainException('Vul de paragraafgegevens in.');
+                $repo->renameHeading($draft,$actor,$headingId,$_POST['code_system'],$_POST['heading_code'],$_POST['heading_title'],$rights,(string)($_POST['expected_revision']??''));
+            }else{
+                if(($_POST['confirmed']??'')!=='1')throw new DomainException('Bevestig het verwijderen van de lege paragraaf.');
+                $repo->removeEmptyHeading($draft,$actor,$headingId,$rights,(string)($_POST['expected_revision']??''));
+            }
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-data',true,303);exit;
+        }
         if ($action==='assign_heading') {
             $headingId=$_POST['heading_id']??'';
             if(!is_string($headingId)||($headingId!==''&&!ctype_digit($headingId)))throw new DomainException('Kies een geldige hoofdgroep.');
@@ -553,7 +566,7 @@ foreach($lines as $line){
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcProjectLaborTotal.php';
 $projectLabor=\Brebo\Office\Calculation\OfficeCalcProjectLaborTotal::summarize($lines);
 $canonicalTotal=$collaborationEnabled?(string)($workspace['direct_cost']??'0'):(string)(array_sum($categoryTotals)/100);
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body><main><header><div><small>BREBO OFFICE / CRM / CALCULATIE</small><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body><main><header><div><small>COMPANYCONTROL / CALC</small><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
 if($actionError!=='')echo '<p class="calc-alert" role="alert">'.$h($actionError).'</p>';
 echo '<p id="calc-grid-status" role="status" class="calc-alert" hidden></p>';
 // Read-only navigation to the Deal quotation tab. No quotation is issued here.
@@ -695,7 +708,7 @@ require __DIR__.'/office-calc-document-panel.php';
 require __DIR__.'/office-calc-ai-panel.php';
 require __DIR__.'/office-calc-crm-recipe-panel.php';
 require __DIR__.'/office-calc-quantity-control-panel.php';
-echo '<div class="gridlayout"><section class="panel"><div class="grid-toolbar"><strong>Calculatieregels</strong> <button type="button" id="calc-lines-expand" class="calc-grid-action">Alle details tonen</button> <button type="button" id="calc-lines-collapse" class="calc-grid-action">Alle details verbergen</button> <span class="calc-grid-hint">Omschrijving en totaal blijven zichtbaar; per regel uitklappen.</span></div><div class="table-scroll"><table><thead><tr><th>Nr.</th><th>Omschrijving</th><th>Kostensoort</th><th class="numeric">Hoeveelheid</th><th>Eenheid</th><th class="numeric">Verliesfactor %</th><th class="numeric">Norm</th><th class="numeric">Uren</th><th title="Discipline">Disc.</th><th class="numeric">Tarief</th><th class="numeric">Loon</th><th class="numeric">Materiaal</th><th class="numeric">Materieel</th><th class="numeric">Overig</th><th class="numeric">Ond.aann.</th><th class="numeric">Kosten/eh</th><th class="numeric">Subtotaal</th><th>Prijsbron</th><th>Btw</th><th>Controle</th><th>Actie</th></tr></thead><tbody>';
+echo '<div class="gridlayout"><section class="panel"><div class="grid-toolbar"><strong>Calculatieregels</strong> <span class="calc-grid-hint">Hoofdstukken en paragrafen inklappen; regelinstellingen via Bewerken.</span></div><div class="table-scroll"><table><thead><tr><th>Nr.</th><th>Omschrijving</th><th>Kostensoort</th><th class="numeric">Hoeveelheid</th><th>Eenheid</th><th class="numeric">Verliesfactor %</th><th class="numeric">Norm</th><th class="numeric">Uren</th><th title="Discipline">Disc.</th><th class="numeric">Tarief</th><th class="numeric">Loon</th><th class="numeric">Materiaal</th><th class="numeric">Materieel</th><th class="numeric">Overig</th><th class="numeric">Ond.aann.</th><th class="numeric">Kosten/eh</th><th class="numeric">Subtotaal</th><th>Prijsbron</th><th>Btw</th><th>Controle</th><th>Actie</th></tr></thead><tbody>';
 
 $total=0;
 $rowNumber=0;
@@ -734,6 +747,17 @@ foreach($gridEntries as $gridEntry) {
         echo '<tr class="calc-heading-row calc-heading-depth-'.$depth.'" data-calc-heading-path="'.$h($path).'"><th colspan="16" scope="row"><button type="button" class="calc-heading-toggle" data-calc-heading-toggle="'.$key.'" aria-expanded="true" aria-label="Paragraaf in- of uitklappen">▾</button> <strong>'.$h(str_repeat('› ', $depth).trim($node['heading_code'].' '.$node['title'])).'</strong>';
         if($collaborationEnabled&&$key>0&&$depth<3)echo ' <button type="button" class="calc-grid-action" data-calc-add-paragraph="'.$key.'">+ Paragraaf</button>';
         if($collaborationEnabled&&$edit===null&&$key>0&&$depth>0&&($node['is_leaf']??false))echo ' <button type="button" class="calc-grid-action" data-calc-add-line="'.$key.'">+ Regel</button>';
+        if($collaborationEnabled&&$key>0){
+            echo '<details class="calc-heading-maintenance"><summary>Wijzigen</summary>';
+            $headingFields='<input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="heading_id" value="'.$key.'">';
+            echo '<form method="post" action="'.$workbenchUrl.'">'.$headingFields.'<input type="hidden" name="action" value="rename_heading"><label>Classificatie <select name="code_system">';
+            foreach(['nlsfb'=>'NL-SfB','stabu'=>'STABU','free'=>'Vrije code'] as $system=>$label)
+                echo '<option value="'.$system.'"'.($node['code_system']===$system?' selected':'').'>'.$label.'</option>';
+            echo '</select></label><label>Code <input name="heading_code" maxlength="40" required value="'.$h($node['heading_code']).'"></label><label>Omschrijving <input name="heading_title" maxlength="200" required value="'.$h($node['title']).'"></label><button type="submit">Opslaan</button></form>';
+            if(($node['is_leaf']??false)&&($headingCounts[$key]??0)===0)
+                echo '<form method="post" action="'.$workbenchUrl.'">'.$headingFields.'<input type="hidden" name="action" value="remove_empty_heading"><label><input type="checkbox" name="confirmed" value="1" required> Lege paragraaf verwijderen</label><button type="submit">Verwijderen</button></form>';
+            echo '</details>';
+        }
         echo '</th><td colspan="5" class="numeric">'.($key===0?'':('€ '.number_format((float)($headingTotals[$key]??'0'),2,',','.'))).'</td></tr>';
         continue;
     }
@@ -785,7 +809,7 @@ foreach($gridEntries as $gridEntry) {
         echo '<td class="numeric">€ '.$rowTotal.'</td><td>'.$h($sourceLabel).'</td><td>'.$h((string)($line['vat_percent']??'21')).'%</td><td>'.(!empty($line['reviewed'])?'OK':'Open').'</td>';
         echo '<td><button form="'.$formId.'" type="submit">Opslaan</button> <a href="'.$workbenchUrl.'?draft_id='.$draft.'">Annuleren</a></td></tr>';
     }else{
-        echo '<tr class="calc-collapsible-line'.(!empty($line['reviewed'])?' calc-line-reviewed':'').(in_array($line['rule_type']??'normal',['option','note'],true)?' calc-line-excluded':'').'"'.$gridPath.' tabindex="0" data-calc-row="'.$rowNumber.'"><td><button type="button" class="calc-line-toggle" aria-expanded="false" aria-controls="calc-line-detail-'.$rowNumber.'" aria-label="Kostenopbouw regel '.$rowNumber.' tonen">▸</button> '.$rowNumber.'</td><td>'.$h((string)$line['description']).(($line['rule_type']??'normal')!=='normal'?'<small class="calc-rule-label">'.$h((string)($line['rule_label']??'')).'</small>':'').'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h($displayQuantity($line['effective_quantity']??$line['quantity_decimal']??$line['quantity'])).(($line['actual_quantity']??null)!==null?'<small class="calc-rule-label">Contract: '.$h($displayQuantity($line['quantity_decimal'])).'</small>':'').'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['material_loss_percent']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)(array_key_exists('effective_labor_hours',$line)?($line['effective_labor_hours']??'—'):($line['labor_hours']??'—'))).'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
+        echo '<tr class="calc-collapsible-line'.(!empty($line['reviewed'])?' calc-line-reviewed':'').(in_array($line['rule_type']??'normal',['option','note'],true)?' calc-line-excluded':'').'"'.$gridPath.' tabindex="0" data-calc-row="'.$rowNumber.'"><td>'.$rowNumber.'</td><td>'.$h((string)$line['description']).(($line['rule_type']??'normal')!=='normal'?'<small class="calc-rule-label">'.$h((string)($line['rule_label']??'')).'</small>':'').'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h($displayQuantity($line['effective_quantity']??$line['quantity_decimal']??$line['quantity'])).(($line['actual_quantity']??null)!==null?'<small class="calc-rule-label">Contract: '.$h($displayQuantity($line['quantity_decimal'])).'</small>':'').'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['material_loss_percent']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)(array_key_exists('effective_labor_hours',$line)?($line['effective_labor_hours']??'—'):($line['labor_hours']??'—'))).'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
         foreach($costCells as $kind){
             $component=(string)($line['cost_components'][$kind]??'0');
             echo '<td class="numeric">€ '.number_format((float)$component,2,',','.').'</td>';
@@ -793,14 +817,7 @@ foreach($gridEntries as $gridEntry) {
         echo '<td class="numeric">€ '.$unitCost.'</td><td class="numeric">€ '.$rowTotal.'</td><td>'.$h($sourceLabel).'</td><td>'.$h((string)($line['vat_percent']??'21')).'%</td><td>';
         if($repo::linePropertiesAvailable())echo '<input form="calc-properties-'.$rowNumber.'" type="hidden" name="reviewed" value="0"><label><input form="calc-properties-'.$rowNumber.'" class="calc-review-toggle" type="checkbox" name="reviewed" value="1"'.(!empty($line['reviewed'])?' checked':'').' aria-label="Regel '.$rowNumber.' gecontroleerd"> OK</label>';
         else echo '—';
-        echo '</td><td><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;edit_line_id='.rawurlencode((string)$line['line_id']).'">Wijzigen</a> '.($collaborationEnabled?'<button type="button" class="calc-delete">Verwijderen</button>':'').'</td></tr>';
-        echo '<tr id="calc-line-detail-'.$rowNumber.'" class="calc-line-detail"'.$gridPath.' hidden><td colspan="21"><div class="calc-line-costs" aria-label="Kostenopbouw regel '.$rowNumber.'">';
-        foreach($costCells as $kind){
-            $component=(string)($line['cost_components'][$kind]??((string)$line['cost_type']===$kind?(string)$line['unit_cost_decimal']:'0'));
-            $componentDisplay=number_format((float)$component,2,',','.');
-            echo '<div class="calc-line-cost"><span>'.$h($typeLabels[$kind]??$kind).' / eenheid</span><strong>€ '.$componentDisplay.'</strong></div>';
-        }
-        echo '<div class="calc-line-cost"><span>Regeltotaal</span><strong>€ '.$rowTotal.'</strong></div></div><p class="muted">Bedragen per eenheid. Het regeltotaal bevat alle kostencomponenten.</p>';
+        echo '</td><td><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;edit_line_id='.rawurlencode((string)$line['line_id']).'">Wijzigen</a> '.($collaborationEnabled?'<button type="button" class="calc-delete">Verwijderen</button>':'').' <button type="button" class="calc-rule-edit" data-calc-rule-dialog="calc-rule-dialog-'.$rowNumber.'">Instellingen</button><dialog class="calc-rule-dialog" id="calc-rule-dialog-'.$rowNumber.'" aria-labelledby="calc-rule-title-'.$rowNumber.'"><h2 id="calc-rule-title-'.$rowNumber.'">Regelinstellingen · '.$h((string)$line['description']).'</h2>';
         if($collaborationEnabled&&getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'&&$calcHeadingWarning===''){
             echo '<form method="post" action="'.$workbenchUrl.'" class="calc-heading-assignment"><input type="hidden" name="action" value="assign_heading"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="line_id" value="'.$h((string)$line['line_id']).'"><label>Paragraaf <select name="heading_id"><option value="">Nog niet ingedeeld</option>';
             foreach($calcHeadings as $heading){
@@ -810,7 +827,7 @@ foreach($gridEntries as $gridEntry) {
             echo '</select></label><button type="submit">Indeling opslaan</button></form>';
         }
         require __DIR__.'/office-calc-crm-line-properties.php';
-        echo '</td></tr>';
+        echo '<button type="button" data-calc-rule-close>Sluiten</button></dialog></td></tr>';
     }
 }
 $guidedOptions=['crane'=>['Kraan nodig?','Kraanhuur','equipment','dag'],'scaffold'=>['Steiger nodig?','Steigerhuur','equipment','week'],'toilet'=>['Bouwtoilet nodig?','Bouwtoilet','other','week'],'labor'=>['Extra arbeidsuren nodig?','Extra montageuren','labor','uur'],'transport'=>['Extra transport nodig?','Extra transportkosten','other','rit'],'waste'=>['Materiaalverlies voorzien?','Extra materiaal wegens snijverlies','material','m2'],'protection'=>['Bescherming werkgebied nodig?','Beschermingsmateriaal werkgebied','material','m2']];

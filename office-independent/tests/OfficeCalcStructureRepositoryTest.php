@@ -33,6 +33,17 @@ $reject(fn()=>$repo->add(1,'free','X','Foreign parent',6,$foreign),'Cross-versio
 $reject(fn()=>$repo->assign(1,$leaf,11),'Cross-version line allowed');
 $reject(fn()=>$repo->add(3,'free','LOCK','Locked group',1),'Accepted version changed');
 $assert($db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)===$financial,'Structure changed financial rows');
+$repo->rename(1,$leaf,'free','A1 revised','Gewijzigde voorgevel');
+$tree=array_column($repo->list(1),null,'id');
+$assert($tree[$leaf]['heading_code']==='A1 revised'&&$tree[$leaf]['ancestor_ids']===[$root,$paragraph,$child],'Rename changed heading identity or ancestry');
+$reject(fn()=>$repo->rename(1,$leaf,'free','A','Duplicate'),'Duplicate code allowed');
+$reject(fn()=>$repo->rename(1,$foreign,'free','Y','Other'),'Cross-version rename allowed');
+$reject(fn()=>$repo->removeEmpty(1,$leaf),'Populated leaf removed');
+$reject(fn()=>$repo->removeEmpty(1,$root),'Parent removed');
+$empty=$repo->add(1,'free','EMPTY','Empty',7,$root);
+$repo->removeEmpty(1,$empty);
+$assert(!isset(array_column($repo->list(1),null,'id')[$empty]),'Empty paragraph not removed');
+$assert((int)$db->query('SELECT heading_id FROM office_calc_heading_line_links WHERE calculation_line_id=10')->fetchColumn()===$leaf,'Line assignment changed');
 $db->exec('UPDATE office_calc_version_headings SET parent_heading_id='.$leaf.' WHERE id='.$root);
 $reject(fn()=>$repo->list(1),'Cycle in imported structure was silently accepted');
 putenv('OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED');
