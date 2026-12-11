@@ -35,4 +35,14 @@ $check(!$preview($d,array_replace($s,['content'=>'Free text']),$q)['available'],
 $reject(fn()=>$preview($d,$source(array_replace($r,['cycle_years'=>'6'])),$q),'Unvalidated cycle rejected.');
 $reject(fn()=>OfficeMaintenanceAdvice::preview($d,$s,'new-measure-for-defect:missing',$q,2026),'Unknown defect rejected.');
 $check($preview($d,$source(array_replace($r,['building_year_fallback'=>true])) ,array_replace($q,['advice_basis'=>'building']))['reference_basis']==='building','Explicit permitted building-year fallback.');
+$draft=OfficeMaintenanceAdvice::draftFields($preview($d,$s,$q),2027,2026);
+$check($draft['description']==='CI herstel'&&$draft['unit']==='m2'&&$draft['cycle_years']===6&&$draft['first_year']===2030&&$draft['latest_year']===2030,'New draft copies only validated advice fields.');
+$check($draft['unit_cost_euros']==='123.45'&&$draft['quantity']===''&&$draft['vat_percent']==='','Exact source cents retained; quantity and tax require input.');
+$check(str_contains($draft['source'],$s['sha256'])&&str_contains($draft['notes'],$s['source']),'Draft preserves knowledge identity and reference.');
+$unknown=OfficeMaintenanceAdvice::draftFields($preview($noDate,$source(array_replace($r,['unit_cost_cents'=>null,'price_year'=>null])),array_replace($q,['advice_year'=>'','advice_basis'=>''])),2027,2026);
+$check($unknown['first_year']===''&&$unknown['unit_cost_euros']===''&&$unknown['source']==='','Missing date and price stay blank, never zero or default plan year.');
+$late=OfficeMaintenanceAdvice::draftFields($preview($overdue,$s,$q),2027,2026);
+$check($late['first_year']===''&&$late['latest_year']===2024&&str_contains($late['notes'],'2024'),'Overdue advice remains visible but not silently scheduled.');
+$reject(fn()=>OfficeMaintenanceAdvice::draftFields($preview($d,$s,[]),2027,2026),'Uncalculated proposal cannot populate a draft.');
+$check($d===$before,'Draft transfer leaves original dossier untouched.');
 echo "MJOP_SOURCE_BACKED_ADVICE_PASS checks=$n\n";

@@ -81,6 +81,24 @@ if($fixtureDirectory!==null){
     $fixture=\Brebo\Office\Intake\OfficeNavigation::decorate($fixture,'/office-test/projecten',['tab'=>'werkbegroting'],200,'text/html');
     $annotation="<!-- COMPANYCONTROL TEST FIXTURE: native project budget render; fictitious data; no live account or credentials. -->\n";
     if(file_put_contents($fixtureDirectory.'/project-execution.html',$annotation.$fixture)===false)throw new RuntimeException('Cannot save execution browser fixture');
+    // Real dashboard renderer, fictional cent amounts, never a live financial record.
+    require_once __DIR__.'/../src/Project/OfficeProjectDashboardView.php';
+    $dashboard=\Brebo\Office\Project\OfficeProjectDashboardView::class;
+    $position=['as_of'=>'2026-12-10','invoice_count'=>2,'mixed_count'=>0,'booked_cents'=>1240000,'net_cents'=>1024793,
+        'paid_cents'=>750000,'open_cents'=>490000,'months'=>[
+            ['month'=>'2026-10','booked_cents'=>350000,'paid_cents'=>150000,'open_cents'=>200000],
+            ['month'=>'2026-11','booked_cents'=>800000,'paid_cents'=>500000,'open_cents'=>300000],
+            ['month'=>'2026-12','booked_cents'=>1240000,'paid_cents'=>750000,'open_cents'=>490000],
+        ]];
+    $kpis='<div class="project-metrics project-dashboard-kpis">';
+    foreach(['Opdrachtsom'=>'€ 25.000,00','Werkbegroting'=>'€ 20.000,00','Verwacht resultaat'=>'—','Werkelijke kosten'=>'—','Gefactureerd'=>'€ 15.000,00','Uitvoeringsvoortgang'=>'—'] as $label=>$value) $kpis.=$dashboard::metric($label,$value);
+    $kpis.='</div>';
+    $dashboardPage=$shell($heading.$workspace::navigation($base,'overzicht',$available)
+        .$dashboard::layout($kpis,$dashboard::chart('finance',$base,$dashboard::finance($position,2000000,$base)),
+          '<p>01-10-2026 t/m 18-12-2026</p>','<p>Werkvoorbereiding controleren</p>',
+          '<p><a href="/office-test/gebouwen?id=71">Fictief gebouw</a></p>','<p>Fictief projectteam</p>'));
+    $dashboardPage=\Brebo\Office\Intake\OfficeNavigation::decorate($dashboardPage,'/office-test/projecten',['tab'=>'overzicht'],200,'text/html');
+    if(file_put_contents($fixtureDirectory.'/project-dashboard.html',$annotation.$dashboardPage)===false)throw new RuntimeException('Cannot save project dashboard fixture');
     // Same production heading/navigation and count renderer, isolated fixture (not live HTTP).
     $handover=$shell($heading.$workspace::navigation($base,'oplevering',$available)
         .'<section class="project-panel project-handover-panel"><h2>Oplevering</h2>'.$workspace::handoverSummary(0,0,0,0,0).'</section>');

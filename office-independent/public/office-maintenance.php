@@ -299,6 +299,11 @@ try {
                 require_once $src . 'Maintenance/OfficeMaintenanceAdvice.php';
                 try {
                     $context['maintenance_advice']=\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::preview($state['dossier'],$selected,$context['edit'],$_GET,(int)date('Y'));
+                    if ($method==='GET' && ($_GET['advice_takeover']??null)==='1') {
+                        if (($_GET['advice_revision']??null)!==(string)$state['revision']) throw new DomainException('Dossier gewijzigd. Bereken het conceptadvies opnieuw.');
+                        $context['advice_draft_fields']=\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::draftFields(
+                            $context['maintenance_advice'],(int)$state['dossier']['settings']['start_year'],(int)date('Y'));
+                    }
                 } catch (DomainException $e) {
                     $context['maintenance_advice']=['available'=>false,'message'=>$e->getMessage()];
                 }

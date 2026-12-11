@@ -33,6 +33,7 @@ FIXTURES = (
     "projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero",
     "marketing", "marketing-empty", "marketing-unavailable",
     "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
+    "project-dashboard",
     "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start",
 )
 ASSETS = {
@@ -207,7 +208,25 @@ window.addEventListener('load', () => setTimeout(() => {
     check(tiles.every(tile => visible(tile.querySelector('svg')) && visible(tile.querySelector('small')) && tile.getBoundingClientRect().height >= 85),'Project card icon, description or card height missing');
     check(primary?.querySelectorAll('[aria-current=page]').length === 1,'Project card selection ambiguous');
     check(!!document.querySelector('.project-workspace-heading .project-workspace-status'),'Compact project status header missing');
-    if (['project-handover','project-packages'].includes(config.fixture)) {
+    if (config.fixture==='project-dashboard') {
+      check(!work && primary?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent==='Overzicht','Dashboard card context incorrect');
+      const dashboard=document.querySelector('.project-dashboard-compact');
+      const headings=[...(dashboard?.querySelectorAll('.project-dashboard-grid > article > h3')||[])].map(h=>h.textContent);
+      check(JSON.stringify(headings)===JSON.stringify(['Planning & uitvoering','Aandachtspunten','Gebouwen','Projectteam']),'Dashboard four cards missing or in wrong order');
+      check(dashboard?.querySelectorAll('.project-dashboard-kpis .project-metric').length===6,'Dashboard six KPIs missing');
+      const tabs=dashboard?.querySelector('.project-chart-tabs');
+      check(tabs?.querySelectorAll('a').length===3 && tabs?.querySelector('[aria-current=page]')?.textContent==='Financieel','Graph views not available');
+      const graph=dashboard?.querySelector('.project-cost-chart');
+      check(visible(graph) && graph?.querySelectorAll('rect.project-chart-paid').length===3 && graph?.querySelectorAll('rect.project-chart-open').length===3 && !!graph?.querySelector('polyline.project-chart-total'),'Stacked chart or total line missing');
+      check(dashboard?.querySelector('.project-chart-totals')?.textContent.includes('€ 7.500,00') && dashboard?.querySelector('.project-chart-totals')?.textContent.includes('€ 4.900,00'),'Paid/open values not rendered');
+      const detail=dashboard?.querySelector('.project-chart-details');
+      detail?.querySelector('summary')?.click();
+      check(detail?.open && visible(detail?.querySelector('table')),'Exact amounts table cannot open');
+      detail?.querySelector('summary')?.click();
+      const grid=dashboard?.querySelector('.project-dashboard-grid');
+      check(!!grid && getComputedStyle(grid).display==='grid' && getComputedStyle(grid).gridTemplateColumns.split(' ').length===(config.width>650?2:1),'Dashboard card grid not responsive');
+      check(!dashboard?.querySelector('[style]'),'Dashboard uses inline CSS');
+    } else if (['project-handover','project-packages'].includes(config.fixture)) {
       check(work?.querySelectorAll('a.project-workspace-tile').length === 6,'Six work cards missing');
       check(work && getComputedStyle(work).display === 'grid' && getComputedStyle(work).gridTemplateColumns.split(' ').length === (config.width > 1050 ? 3 : 2),'Work cards are not the agreed three/two column grid');
       const selected=config.fixture==='project-handover'?'Oplevering':'Werkpakketten';
