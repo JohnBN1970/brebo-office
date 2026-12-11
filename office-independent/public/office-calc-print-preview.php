@@ -26,7 +26,7 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
 echo '<nav class="calc-print-controls" aria-label="Afdrukbeheer"><a href="'.$workbenchUrl.'?draft_id='.$draft.'#calc-print">← Terug naar Calc</a><form method="get" action="'.$workbenchUrl.'"><input type="hidden" name="draft_id" value="'.$draft.'"><label>Afdrukprofiel <select name="print_profile">';
 foreach($profiles as $key=>$preset)echo '<option value="'.$h($key).'"'.($key===$profileId?' selected':'').'>'.$h($preset['label']).' · v'.$preset['version'].'</option>';
 echo '</select></label><button type="submit">Profiel toepassen</button></form><button type="button" data-calc-print-now>Afdrukken / PDF</button></nav>';
-echo '<p class="calc-print-controls">De selectie geldt alleen voor deze afdruk. Verbergen verandert de opgeslagen calculatie niet; alle directe kosten blijven in de zichtbare paragraaftotalen. Opties blijven buiten de basis.</p>';
+echo '<p class="calc-print-controls">De opgeslagen regelkeuzes bepalen de standaard. Wijzigingen in dit voorbeeld gelden alleen voor deze afdruk. Verbergen verandert de opgeslagen calculatie niet; alle directe kosten blijven in de zichtbare paragraaftotalen. Opties blijven buiten de basis.</p>';
 echo '<details class="calc-print-controls"><summary>Kolommen instellen</summary><fieldset><legend>Toon kolommen</legend>';
 foreach($printColumns as $key=>$label){
     if(in_array($key,['description','direct','options'],true))continue;
@@ -48,7 +48,7 @@ foreach($printModel['sections'] as $section){
             echo '<label><input type="checkbox" data-print-recipe-control="'.$h($recipeKey).'" checked> Receptdetails · '.$h($recipe['name']).'</label>';
         }else{
             $line=$entry['line'];$rowKey='l'.(++$rowNumber);$rowKeys[$index]=$rowKey;
-            $default=($line['rule_type']??'')!=='note'||($profile['notes']??false);
+            $default=\Brebo\Office\Calculation\OfficeCalcPrintProjection::defaultLineVisible($line,$profile);
             echo '<label><input type="checkbox" data-print-line-control="'.$rowKey.'"'.($default?' checked':'').'> '.$h((string)$line['description']).'</label>';
         }
     }
@@ -68,7 +68,7 @@ foreach($printModel['sections'] as $section){
         }
         $line=$entry['line'];
         $recipeKey=isset($entry['recipe_token'])?$sectionKey.'-'.$entry['recipe_token']:'';
-        $visible=$profile['details']&&(($line['rule_type']??'')!=='note'||($profile['notes']??false));
+        $visible=$profile['details']&&\Brebo\Office\Calculation\OfficeCalcPrintProjection::defaultLineVisible($line,$profile);
         $values=[
             'description'=>(string)$line['description'].(($line['rule_type']??'normal')==='normal'?'':' · '.($line['rule_label']??$line['rule_type'])),
             'quantities'=>(string)($line['effective_quantity']??'').' '.(string)($line['unit']??''),

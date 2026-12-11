@@ -357,9 +357,33 @@ try {
     calcCheck($status===422 && $db->query('SELECT after_json,content_hash FROM office_calc_crm_draft_changes ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)===$beforeInvalidProperties,'foreign_distribution_target_rejected_atomically');
     [$status]=$send('owner',$workbench,$form('owner')+$propertyBase+['rule_type'=>'normal','reviewed'=>'1']);
     calcCheck($status===303,'normal_rule_reviewed');
+    $printVisibilityToken=$form('owner');
+    $beforePrintVersion=$db->query('SELECT * FROM calculation_versions ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $beforePrintRow=$propertyRow();
+    [$status]=$send('outsider',$workbench,$printVisibilityToken+$propertyBase+['print_visibility'=>'hide']);
+    calcCheck($status===403,'visibility_requires_draft_access');
+    [$status]=$send('owner',$workbench,array_replace($printVisibilityToken+$propertyBase+['print_visibility'=>'hide'],['csrf'=>str_repeat('0',64)]));
+    calcCheck($status===403,'visibility_csrf_required');
+    [$status]=$send('owner',$workbench,$printVisibilityToken+$propertyBase+['print_visibility'=>'hide']);
+    $visibilityRow=$propertyRow();
+    $visibilityRule=json_decode($visibilityRow['source_details'],true,64,JSON_THROW_ON_ERROR)['_office_rule_v1'];
+    calcCheck($status===303&&$visibilityRule['print_visibility']==='hide'&&$visibilityRule['reviewed']===true&&$visibilityRule['reviewed_by']===7
+        &&$visibilityRow['quantity']===$beforePrintRow['quantity']&&$visibilityRow['material_unit_cost']===$beforePrintRow['material_unit_cost']
+        &&$db->query('SELECT * FROM calculation_versions ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)===$beforePrintVersion,
+        'persisted_visibility_preserves_financial_version_and_review');
+    [$status]=$send('owner',$workbench,$printVisibilityToken+$propertyBase+['print_visibility'=>'show'],['X-Calc-Grid: 1']);
+    calcCheck($status===409,'stale_print_visibility_rejected');
+    [$status,$hiddenPreview]=$send('editor',$workbench.'&print_profile=detail-v1');
+    calcCheck($status===200&&preg_match('/data-print-line-control="(l[0-9]+)"> FICTIEVE regeltypecontrole</',$hiddenPreview,$hiddenControl)===1
+        &&preg_match('/data-print-line="'.preg_quote($hiddenControl[1],'/').'"[^>]* hidden>/', $hiddenPreview)===1
+        &&str_contains($hiddenPreview,'Totaal directe kosten excl. btw: € '.number_format((float)$direct(),2,',','.')),
+        'saved_visibility_applied_in_preview_without_losing_total');
+    $beforeBadVisibility=$propertyRow();
+    [$status]=$send('owner',$workbench,$form('owner')+$propertyBase+['print_visibility'=>'customer']);
+    calcCheck($status===422&&$propertyRow()===$beforeBadVisibility,'unknown_external_visibility_rejected');
     [$status]=$send('owner',$workbench,$form('owner')+array_replace($propertyLine,['description'=>'FICTIEVE gewijzigde controle']));
     $savedRule=json_decode($propertyRow()['source_details'],true,64,JSON_THROW_ON_ERROR)['_office_rule_v1'];
-    calcCheck($status===303 && $savedRule['reviewed']===false && $savedRule['type']==='normal','ordinary_edit_resets_review_mark');
+    calcCheck($status===303 && $savedRule['reviewed']===false && $savedRule['type']==='normal' && $savedRule['print_visibility']==='hide','ordinary_edit_resets_review_mark_but_preserves_print_visibility');
     [$status]=$send('owner',$workbench,$form('owner')+['action'=>'delete_line','line_id'=>'type-control','confirmed'=>'1','reason'=>'FICTIEVE regeltypecontrole afgerond']);
     calcCheck($status===303 && bccomp($direct(),'2282.5',8)===0 && bccomp((string)$db->query('SELECT sales_price FROM calculation_versions')->fetchColumn(),'3163.55',8)===0,'rule_control_cleanup_restores_commercial_total');
     [$status,$quantityPage]=$send('owner',$workbench);
