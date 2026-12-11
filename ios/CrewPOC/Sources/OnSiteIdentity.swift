@@ -49,6 +49,12 @@ enum OnSiteTestActivationLink {
         }
         return nil
     }
+
+    /// Keep a pending invitation reachable if startup bootstrap changes the visible screen.
+    static func needsReplacementConfirmation(input: String, state: OnSiteLinkState, submitting: Bool) -> Bool {
+        guard !submitting, case .linked = state else { return false }
+        return token(from: input) != nil
+    }
 }
 
 enum OnSiteLinkState: Equatable {
@@ -135,13 +141,13 @@ final class OnSiteIdentityStore: ObservableObject {
     func activate(activationToken: String) async -> Bool {
         let token = activationToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty, !activationInProgress else { return false }
+        activationInProgress = true
+        defer { activationInProgress = false }
         if redeemedActivationToken == token, deviceToken() != nil {
             await refreshBootstrap()
             if case .linked = state { return true }
             return false
         }
-        activationInProgress = true
-        defer { activationInProgress = false }
 
         errorMessage = nil
         do {
@@ -149,6 +155,8 @@ final class OnSiteIdentityStore: ObservableObject {
             try OnSiteSecureStore.saveDeviceToken(activated.deviceToken)
             defaults.removeObject(forKey: cacheKey)
             assignedProjects = []
+            officeApprovals = nil
+            linkedCredentialKey = nil
             state = .unlinked
             redeemedActivationToken = token
             await refreshBootstrap()
