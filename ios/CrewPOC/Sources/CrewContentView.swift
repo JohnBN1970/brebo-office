@@ -8,7 +8,8 @@ struct CrewContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var phoneNumber = ""
     @State private var verificationCode = ""
-    @State private var pendingActivationToken: String?
+    @State private var activationInput = ""
+    @State private var activationLinkError: String?
 
     var body: some View {
         Group {
@@ -57,19 +58,32 @@ struct CrewContentView: View {
     }
 
     private func handleActivationURL(_ url: URL) {
+        if OnSiteConfiguration.isOfficeTest {
+            guard let token = OnSiteTestActivationLink.token(from: url.absoluteString) else {
+                activationLinkError = "Geen geldige Office-testuitnodiging ontvangen. Plak de persoonlijke link hieronder."
+                return
+            }
+            // Preview/opening alone does not consume the invitation. Confirm once in the app.
+            guard !identityStore.activationInProgress else { return }
+            activationInput = token
+            activationLinkError = nil
+            return
+        }
         guard url.scheme?.lowercased() == "brebo-onsite",
               url.host?.lowercased() == "activate",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let token = components.queryItems?.first(where: { $0.name == "token" })?.value,
-              !token.isEmpty else {
-            return
-        }
+              !token.isEmpty else { return }
+        redeem(token)
+    }
 
-        pendingActivationToken = token
+    private func redeem(_ token: String) {
+        guard !identityStore.activationInProgress else { return }
+        activationLinkError = nil
         Task {
             await identityStore.activate(activationToken: token)
             if case .linked = identityStore.state {
-                pendingActivationToken = nil
+                activationInput = ""
                 OnSiteRuntime.shared.wake(forceRefresh: true)
             }
         }
@@ -121,6 +135,36 @@ struct CrewContentView: View {
             if OnSiteConfiguration.isOfficeTest {
                 Text("Office-test · gebruik de uitnodiging uit de testomgeving.")
                     .font(.caption)
+
+                SecureField("Plak activatielink of code", text: $activationInput)
+                    .textContentType(.oneTimeCode)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(identityStore.activationInProgress)
+
+                Button {
+                    guard let token = OnSiteTestActivationLink.token(from: activationInput) else {
+                        activationLinkError = "Plak de volledige persoonlijke Office-testuitnodiging."
+                        return
+                    }
+                    redeem(token)
+                } label: {
+                    if identityStore.activationInProgress {
+                        ProgressView()
+                    } else {
+                        Text("Koppel dit toestel")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(activationInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                          identityStore.activationInProgress)
+
+                if let activationLinkError {
+                    Text(activationLinkError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
             } else {
                 Text("Vul het mobiele nummer in dat bij je medewerkerprofiel in Office staat. Daarna werkt OnSite zonder dagelijkse instellingen.")
                     .foregroundStyle(.secondary)
