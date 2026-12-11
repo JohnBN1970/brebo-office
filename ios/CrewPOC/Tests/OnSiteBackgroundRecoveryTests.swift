@@ -4,6 +4,28 @@ import CoreLocation
 
 @MainActor
 final class OnSiteBackgroundRecoveryTests: XCTestCase {
+    func testOfficeTestInvitationParsing() {
+        let token = String(repeating: "A", count: 40) + "_-9"
+        let url = "https://office-test.brebobv.nl/office-test/inzet/onsite/activatie-uitgeven"
+        XCTAssertEqual(OnSiteTestActivationLink.token(from: token), token)
+        XCTAssertEqual(OnSiteTestActivationLink.token(from: "  " + url + "#activation=" + token + "\n"), token)
+        XCTAssertEqual(OnSiteTestActivationLink.token(from: "brebo-onsite://activate?token=" + token), token)
+        for rejected in [
+            "https://brebobv.nl/office-test/inzet/onsite/activatie-uitgeven#activation=" + token,
+            "https://office-test.brebobv.nl.example.invalid/office-test/inzet/onsite/activatie-uitgeven#activation=" + token,
+            "https://office-test.brebobv.nl:444/office-test/inzet/onsite/activatie-uitgeven#activation=" + token,
+            url + "?activation=" + token,
+            url + "#activation=" + token + "&other=1",
+            "brebo-onsite://activate?token=" + token + "&token=" + token,
+            "brebo-onsite://activate?token=short",
+            "brebo-onsite://other?token=" + token,
+            token + "a",
+            String(repeating: "é", count: 43)
+        ] {
+            XCTAssertNil(OnSiteTestActivationLink.token(from: rejected))
+        }
+    }
+
     func testBootstrapCacheCannotCrossDeviceCredentials() throws {
         let name = "OnSiteCredentialCache.\(UUID())"
         let defaults = UserDefaults(suiteName: name)!
