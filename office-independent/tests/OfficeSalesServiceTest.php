@@ -98,4 +98,25 @@ $searchHtml=OfficeSalesView::render($one->list(),null,[],[],[],'CSRF',true,false
 check(str_contains($searchHtml,'Geen verkoopfacturen gevonden.'),'Search filters rows');
 $archivedHtml=OfficeSalesView::render([$archived],$archived,[],[],[],'CSRF',true,true,'2026-11-07');
 check(str_contains($archivedHtml,'geen betaalverzoek')&&!str_contains($archivedHtml,'name="action" value="invoice"')&&!str_contains($archivedHtml,'id="sales-draft"'),'Archived concept is read-only without payment request');
+// Legacy PDF is explicitly a reconstruction; no silent archive on a read.
+check($one->pdf($paidId)['archived']===false,'Legacy reconstruction not an issued archive');
+$db->exec(\Brebo\Office\Sales\OfficeSalesIssuedDocument::schema(true));
+$documentId=$one->save($input);
+$documentDelivery=$one->prepare($documentId,1,'invoice','klant@example.com','Factuur',['21'=>'99'],'2026-11-07');
+$one->dispatch($documentDelivery,fn()=>['status'=>'ok','sales_invoice'=>['id'=>'88','invoice_id'=>'2026-0088','state'=>'open','sent_at'=>'2026-11-07','contact_id'=>'42','workflow_id'=>'5','identity_id'=>'6','document_style_id'=>'7']],'2026-11-07');
+$issuedDocument=$one->pdf($documentId);$meta=$one->pdfMetadata($documentId);
+check($issuedDocument['archived']&&str_starts_with($issuedDocument['bytes'],'%PDF-')&&hash('sha256',$issuedDocument['bytes'])===$meta['sha256'],'Issued bytes and checksum recorded');
+denied(fn()=>$two->pdf($documentId));
+$one->recordReceipt($documentId,2,'10.00','2026-11-08','ARCHIVE-BANK','2026-11-08');
+check($one->pdf($documentId)['bytes']===$issuedDocument['bytes'],'Receipt never changes issued bytes');
+$db->exec("UPDATE office_finance_sales_issued_document SET sha256='broken' WHERE invoice_id=$documentId");
+denied(fn()=>$one->pdf($documentId));
+$db->exec("DELETE FROM office_finance_sales_issued_document WHERE invoice_id=$documentId");
+denied(fn()=>$one->pdf($documentId));
+$db->exec('DROP TABLE office_finance_sales_issued_document');
+putenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED=enabled');
+$blocked=$one->save($input);
+denied(fn()=>$one->prepare($blocked,1,'invoice','klant@example.com','Factuur',['21'=>'99'],'2026-11-07'));
+check($one->get($blocked)['status']==='draft','Missing required archive blocks before transport');
+putenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED');
 echo "OFFICE_SALES_SERVICE_OK\n";
