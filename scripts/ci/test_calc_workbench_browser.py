@@ -26,7 +26,7 @@ fixture = """
 <div id="calc-workbench" class="workbench"><aside id="calc-elements" class="element-tree"></aside><div>Werkblad</div></div>
 <button data-calc-tab="data"></button><button data-calc-tab="hours"></button>
 <div id="panel-data"></div><div id="panel-hours" hidden></div>
-<div class="calc-collapsible-line"><button class="calc-line-toggle" aria-controls="detail" aria-expanded="false"></button></div><div id="detail" hidden></div>
+<div class="calc-collapsible-line"><button data-calc-rule-dialog="detail">Instellingen</button></div><dialog id="detail" class="calc-rule-dialog"><button data-calc-rule-close>Sluiten</button></dialog>
 <input id="calc-element-search"><span id="calc-element-search-status"></span>
 <ul id="calc-element-list"><li><details><summary>31 Buitenwandopeningen</summary>
 <a class="calc-building-element">Kunststof kozijnen</a><a class="calc-building-element">Houten kozijnen</a>
@@ -60,7 +60,10 @@ const collapsed = find('#calc-elements').hidden && find('#calc-workbench').class
 find('#calc-toggle-elements').click();
 const expanded = !find('#calc-elements').hidden && !find('#calc-workbench').classList.contains('calc-elements-hidden');
 find('[data-calc-tab="hours"]').click();
-find('.calc-line-toggle').click();
+find('[data-calc-rule-dialog]').click();
+const ruleDialogOpened = find('#detail').open;
+find('[data-calc-rule-close]').click();
+const ruleDialogClosed = !find('#detail').open;
 const rate = find('select');
 rate.selectedIndex = 1;
 rate.dispatchEvent(new Event('change'));
@@ -134,7 +137,7 @@ for (const theme of ['day','night']) {
 }
 const themeReadable=themeFailures.length===0;
 if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && inactiveDwellingsExcluded && dwellingZeroPreserved && staleGeometryCleared && sourceWarningVisible && changedDwellingSourceBlocked && normalSourceRestored && oversizedFormBlocked && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
-    && !find('#detail').hidden) {
+    && ruleDialogOpened && ruleDialogClosed) {
     find('output').textContent = 'PASS';
 } else {
     find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,inactiveDwellingsExcluded,dwellingZeroPreserved,staleGeometryCleared,sourceWarningVisible,changedDwellingSourceBlocked,normalSourceRestored,oversizedFormBlocked,themeFailures});
