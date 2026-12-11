@@ -411,7 +411,7 @@ try {
         }
     }
     $lines=$repo->list($draft,$actor,$rights);
-    $revisionQuery=$db->prepare('SELECT d.crm_revision,o.revision FROM office_calc_crm_drafts d JOIN office_crm_opportunities o ON o.id=d.opportunity_id WHERE d.id=?');
+    $revisionQuery=$db->prepare('SELECT d.crm_revision,o.revision,d.opportunity_id FROM office_calc_crm_drafts d JOIN office_crm_opportunities o ON o.id=d.opportunity_id WHERE d.id=?');
     $revisionQuery->execute([$draft]);
     $dealRevisionState=$revisionQuery->fetch(PDO::FETCH_ASSOC);
     $dealRevisionReviewed=false;
@@ -566,7 +566,9 @@ foreach($lines as $line){
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcProjectLaborTotal.php';
 $projectLabor=\Brebo\Office\Calculation\OfficeCalcProjectLaborTotal::summarize($lines);
 $canonicalTotal=$collaborationEnabled?(string)($workspace['direct_cost']??'0'):(string)(array_sum($categoryTotals)/100);
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body><main><header><div><small>COMPANYCONTROL / CALC</small><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
+$returnDealId=(int)($dealRevisionState['opportunity_id']??0);
+$calcReturnUrl=$returnDealId>0?'/office-test/crm/verkoopkansen/fase?id='.$returnDealId:$workbenchUrl;
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | CompanyControl Calc</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-standalone"><main><header class="office-app-bar calc-standalone-bar"><div class="calc-brand-links"><a class="calc-return" href="'.$h($calcReturnUrl).'">← Terug naar CompanyControl</a><strong>Calc</strong><a class="calc-return" href="'.$workbenchUrl.'">Calculatieoverzicht</a></div><!--calc-standalone-controls--></header><header class="calc-document-header"><div><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
 if($actionError!=='')echo '<p class="calc-alert" role="alert">'.$h($actionError).'</p>';
 echo '<p id="calc-grid-status" role="status" class="calc-alert" hidden></p>';
 // Read-only navigation to the Deal quotation tab. No quotation is issued here.
@@ -686,7 +688,7 @@ echo '<div class="metric"><span>Begrote arbeid</span><strong>'.($projectLabor['c
 if($commercial!==null)echo '<div class="metric"><span>Verkoop excl. btw</span><strong>€ '.number_format((int)$commercial['totals']['sale_cents']/100,2,',','.').'</strong></div>';
 echo '<div class="metric"><span>Regels</span><strong>'.count($lines).'</strong></div>';
 echo '<div class="metric"><span>Status</span><strong>Concept</strong></div>';
-echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Data</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
+echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Werkblad</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button><button type="button" role="tab" id="tab-structure" data-calc-tab="structure" aria-controls="panel-structure" aria-selected="false">Structuur</button><button type="button" role="tab" id="tab-recipes" data-calc-tab="recipes" aria-controls="panel-recipes" aria-selected="false">Recepten</button><button type="button" role="tab" id="tab-sources" data-calc-tab="sources" aria-controls="panel-sources" aria-selected="false">Bronnen</button><button type="button" role="tab" id="tab-quantities" data-calc-tab="quantities" aria-controls="panel-quantities" aria-selected="false">Hoeveelheden</button><button type="button" role="tab" id="tab-history" data-calc-tab="history" aria-controls="panel-history" aria-selected="false">Revisies</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
 echo '<section class="panel" aria-label="Arbeidsbudget project"><h3>Arbeid · projecttotaal</h3><p><strong>'.$h($projectLabor['hours']).' begrote arbeidsuren</strong> uit '.$projectLabor['labor_lines'].' arbeidsregels.</p>';
 if(!$projectLabor['complete'])echo '<p role="status">Onvolledig: '.$projectLabor['unknown_lines'].' arbeidsregels hebben geen vastgelegde uren. Dit is nog geen definitief arbeidsbudget.</p>';
 echo '<p class="muted">Bij een nieuwe offerte-uitgifte worden de vastgelegde normen en uren met de calculatie bewaard. De geaccepteerde uitgifte is de bron voor het urenbudget. OnSite registreert de werkelijke uren op projectniveau.</p></section>';
@@ -701,13 +703,19 @@ if($laborRateCatalog!==null){
     echo '</section>';
 }
 
-echo '</div><div id="panel-data" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-data"><div id="calc-data" class="sheet-label">Data · Calculatieregels</div>';
+echo '</div><div id="panel-structure" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-structure" hidden>';
 require __DIR__.'/office-calc-crm-heading-panel.php';
 require __DIR__.'/office-calc-block-order-panel.php';
+echo '</div><div id="panel-sources" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-sources" hidden>';
 require __DIR__.'/office-calc-document-panel.php';
 require __DIR__.'/office-calc-ai-panel.php';
+echo '</div><div id="panel-recipes" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-recipes" hidden>';
 require __DIR__.'/office-calc-crm-recipe-panel.php';
+echo '</div><div id="panel-data" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-data"><div id="calc-data" class="sheet-label">Data · Calculatieregels</div>';
+// Keep the quantity control computation in its original sequence, but render its output in the source panel.
+ob_start();
 require __DIR__.'/office-calc-quantity-control-panel.php';
+$calcQuantityPanelHtml=ob_get_clean();
 echo '<div class="gridlayout"><section class="panel"><div class="grid-toolbar"><strong>Calculatieregels</strong> <span class="calc-grid-hint">Hoofdstukken en paragrafen inklappen; regelinstellingen via Bewerken.</span></div><div class="table-scroll"><table><thead><tr><th>Nr.</th><th>Omschrijving</th><th>Kostensoort</th><th class="numeric">Hoeveelheid</th><th>Eenheid</th><th class="numeric">Verliesfactor %</th><th class="numeric">Norm</th><th class="numeric">Uren</th><th title="Discipline">Disc.</th><th class="numeric">Tarief</th><th class="numeric">Loon</th><th class="numeric">Materiaal</th><th class="numeric">Materieel</th><th class="numeric">Overig</th><th class="numeric">Ond.aann.</th><th class="numeric">Kosten/eh</th><th class="numeric">Subtotaal</th><th>Prijsbron</th><th>Btw</th><th>Controle</th><th>Actie</th></tr></thead><tbody>';
 
 $total=0;
@@ -916,6 +924,7 @@ foreach($guidedOptions as $key=>$option)echo '<a class="guided-choice" href="'.$
 if($laborRateCatalog!==null)echo '<p><a href="#calc-hours" id="calc-check-hourly-rate">Is het uurtarief nog actueel? Controleer de actieve tarieven in het tabblad Uren voordat je arbeidsregels goedkeurt.</a></p>';
 echo '</div><p class="muted">Geen automatische boeking. Bij materiaalverlies wordt alleen een aanvullende materiaalpost voorgesteld; een procentuele berekening op de nettohoeveelheid uit Gebouwen is nog niet gekoppeld. Gebouwhoeveelheden en tarieven zijn nog niet gekoppeld aan deze vragen.</p></section></details>';
 if($materialWarning!=='')echo '<section class="panel"><p role="status">'.$h($materialWarning).'</p></section>';
+echo '</div><div id="panel-quantities" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-quantities" hidden>'.$calcQuantityPanelHtml.'</div><div id="panel-history" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-history" hidden>';
 echo '<details class="calc-support-panel"'.(isset($_GET['compare_from'])||isset($_GET['compare_to'])||isset($_GET['compare_page'])||isset($_GET['change_id'])?' open':'').'><summary>Revisies, samenwerking en wijzigingen</summary>';
 require __DIR__.'/office-calc-crm-collaboration-panels.php';
 require __DIR__.'/office-calc-crm-comparison-panel.php';
