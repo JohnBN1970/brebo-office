@@ -183,3 +183,20 @@ html[data-office-theme=night] .mjop-workbench .mjop-year-matrix :is(thead th,the
 .mjop-condition-cell[data-condition="3"]{background:#766b15}
 .mjop-condition-cell[data-condition="4"]{background:#9d581c}
 .mjop-condition-cell[data-condition="5"],.mjop-condition-cell[data-condition="6"]{background:#a33737}
+
+
+/* Standalone MJOP: retain screen width and its own module navigation. */
+.mjop-standalone .mjop-workbench{width:100%;max-width:none;min-width:0;padding:16px clamp(12px,2vw,34px) 36px}
+.mjop-app-header{display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;padding:10px 0 16px;margin-bottom:16px;border-bottom:1px solid var(--mjop-line)}
+.mjop-app-identity,.mjop-app-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
+.mjop-app-brand{font-size:17px;font-weight:750;color:var(--mjop-ink);letter-spacing:-.03em}
+.mjop-app-identity strong{font-size:16px;color:var(--mjop-teal-dark);border-left:1px solid var(--mjop-line);padding-left:12px}
+.mjop-app-identity small{font-size:10px;font-weight:700;color:var(--mjop-muted)}
+.mjop-app-actions>a{font-size:13px;font-weight:600;text-decoration:none;padding:6px 8px}
+.mjop-app-actions>a:hover{text-decoration:underline}
+.mjop-app-actions .office-theme-picker{display:flex;gap:3px;padding:3px;border:1px solid var(--mjop-line);border-radius:8px;background:var(--mjop-paper)}
+.mjop-app-actions .office-theme-picker button{display:grid;place-items:center;min-width:32px;height:32px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--mjop-muted);font:inherit;cursor:pointer}
+.mjop-app-actions .office-theme-picker button[aria-pressed=true]{background:var(--mjop-soft);color:var(--mjop-teal-dark);border-color:var(--mjop-line)}
+.mjop-app-actions .office-theme-picker button span{display:grid;place-items:center}
+@media(max-width:700px){.mjop-app-header{align-items:flex-start;gap:8px}.mjop-app-actions{gap:4px 8px}.mjop-app-actions>a{padding:5px 0}.mjop-standalone .mjop-workbench{padding:12px 10px 24px}}
+@media print{.mjop-app-header{display:none!important}}
