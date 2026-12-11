@@ -39,6 +39,15 @@ if (!str_contains($mjopNav,'target="_blank" rel="noopener" title="Open MJOP in e
 $standalone='<html><head></head><body data-mjop-standalone="1"><main>MJOP</main></body></html>';
 foreach([200,400,409,422] as $status) if(OfficeNavigation::decorate($standalone,'/office-test/onderhoud',['building_id'=>'17'],$status,'text/html')!==$standalone) throw new RuntimeException('Standalone MJOP must not acquire shared sidebar after validation');
 $_GET=[];
+$calcFixture='<html><head></head><body class="calc-standalone"><main><header class="office-app-bar calc-standalone-bar"><a class="calc-return" href="/office-test/crm/verkoopkansen/fase?id=7">Terug naar CompanyControl</a><!--calc-standalone-controls--></header><form method="post"><input name="csrf" value="preserved"></form></main></body></html>';
+foreach(['/office-test/calculatie','/office-test/calculatie/samenwerken'] as $calcPath){
+  foreach([200,400,409,422] as $status){
+    $calcOut=OfficeNavigation::decorate($calcFixture,$calcPath,[],$status,'text/html');
+    if(str_contains($calcOut,'class="office-shell"')||str_contains($calcOut,'class="office-sidebar"')||str_contains($calcOut,'aria-label="Hoofdnavigatie"')||str_contains($calcOut,'<!--calc-standalone-controls-->')||!str_contains($calcOut,'class="calc-standalone office-ui"')||!str_contains($calcOut,'data-office-theme="brebo-2026"')||!str_contains($calcOut,'href="/office-test/crm/verkoopkansen/fase?id=7"')||!str_contains($calcOut,'name="csrf" value="preserved"')||substr_count($calcOut,'class="office-app-bar')!==1)throw new RuntimeException('Standalone Calc shell regression');
+  }
+}
+$calcList=OfficeNavigation::decorate('<html><head></head><body class="calc-list-view"><main>Calculaties</main></body></html>','/office-test/calculatie',[],200,'text/html');
+if(!str_contains($calcList,'class="office-shell"'))throw new RuntimeException('Calculation overview must retain Office navigation');
 if (str_contains($nav,'view=projectmanager')) throw new RuntimeException('Disabled Projectmanager advertised');
 putenv('OFFICE_TEST_PROJECTMANAGER_ENABLED=enabled');
 $managerNav=OfficeNavigation::mainV2('/office-test/projecten/projectmanager');
