@@ -15,8 +15,8 @@ if (!str_starts_with($dsn, 'mysql:') || !in_array('mysql', PDO::getAvailableDriv
     fwrite(STDERR, "FAIL: MariaDB PDO mysql driver and OFFICE_TEST_DB_DSN required\n");
     exit(2);
 }
-if (!preg_match('/(?:^|;)dbname=brebo_office_test(?:;|$)/', substr($dsn, 6))) {
-    fwrite(STDERR, "FAIL: only brebo_office_test database is allowed\n");
+if (!preg_match('/(?:^|;)dbname=(?:brebo_office_test|brebo_report_studio_ci_actions)(?:;|$)/', substr($dsn, 6))) {
+    fwrite(STDERR, "FAIL: only Office-test or disposable CI database is allowed\n");
     exit(2);
 }
 $db = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
