@@ -2,7 +2,6 @@
 declare(strict_types=1);
 namespace Brebo\Office\Sales;
 use PDO;
-require_once __DIR__.'/OfficeSalesPdf.php';
 
 /** The Office PDF is distinct from the provider's emailed document. Never backdate a reconstruction. */
 final class OfficeSalesIssuedDocument {
@@ -26,6 +25,7 @@ final class OfficeSalesIssuedDocument {
   }
   public static function archive(PDO $db,array $invoice,int $deliveryId): void {
     if(!$db->inTransaction()||$invoice['status']!=='sent'||empty($invoice['invoice_number'])||$deliveryId<1)throw new \DomainException('Geen bevestigde factuuruitgifte.');
+    require_once __DIR__.'/OfficeSalesPdf.php';
     $pdf=OfficeSalesPdf::render($invoice);
     if(!str_starts_with($pdf,'%PDF-')||strlen($pdf)>16*1024*1024)throw new \RuntimeException('Definitieve PDF ongeldig.');
     $q=$db->prepare('INSERT INTO office_finance_sales_issued_document (invoice_id,invoice_number,delivery_id,pdf_bytes,sha256,archived_at) VALUES (?,?,?,?,?,?)');
