@@ -32,7 +32,24 @@ try {
     $db=new PDO((string)getenv('OFFICE_INTAKE_PDO_DSN'),getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
     if ($operator===null) {
-        $withdrawError='';$retryReason='';
+        if($method==='POST'){http_response_code(401);exit('Sessie verlopen.');}
+        header('Location: '.OfficeMount::route('inloggen'),true,302);exit;
+    }
+    $actor=(string)$operator->operatorId;
+    $access=new OfficeAiKnowledgeAccess($db);
+    $project=$_GET['project_id']??'';$domain=$_GET['domain']??'inspection';$id=$_GET['knowledge_id']??'';$status=$_GET['status']??'all';$offset=$_GET['offset']??'0';
+    if (!is_string($project)||($project!==''&&(!preg_match('/^[1-9][0-9]{0,18}$/D',$project)||(string)(int)$project!==$project))
+        || !is_string($domain)||!isset(OfficeAiKnowledgeView::DOMAINS[$domain])
+        || !is_string($id)||($id!==''&&!preg_match('/^[a-f0-9]{32}$/D',$id))
+        || !is_string($status)||!in_array($status,['all','draft','approved','withdrawn'],true)
+        || !is_string($offset)||!preg_match('/^(0|[1-9][0-9]{0,5})$/D',$offset)||(int)$offset>100000
+        || ($project===''&&($id!==''||$method==='POST'))) {
+        http_response_code(400);exit('Ongeldige kennisselectie.');
+    }
+    if ($project!==''&&!$access($actor,'project',$project,'read')) {http_response_code(403);exit('Geen toegang tot projectkennis.');}
+    $store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
+    $secret=getenv('OFFICE_CL204_CSRF_SECRET');
+    $withdrawError='';$retryReason='';
     if($method==='POST'){
         $action=$_POST['action']??null;
         if(!is_string($action)||!in_array($action,['approve','withdraw'],true)){http_response_code(400);exit('Ongeldige kennisactie.');}
