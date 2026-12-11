@@ -50,6 +50,13 @@ $issue->execute([hash('sha256',$token),201,91001,'2099-01-01 00:00:00']);
 $issue->execute([hash('sha256',str_repeat('B',40)),201,91001,'2000-01-01 00:00:00']);
 $issue->execute([hash('sha256',str_repeat('C',40)),202,91001,'2099-01-01 00:00:00']);
 $service = new \Brebo\Office\Inzet\OnSiteActivationService($db, new \Brebo\Office\Inzet\OnSiteDeviceTokenRepository($db));
+if ($service->rejectedInvitationReason($generated['activation_token']) !== 'eligible_on_recheck'
+    || $service->rejectedInvitationReason(str_repeat('B',40)) !== 'expired'
+    || $service->rejectedInvitationReason(str_repeat('C',40)) !== 'inactive_person'
+    || $service->rejectedInvitationReason(str_repeat('Z',40)) !== 'unknown_invitation'
+    || $service->rejectedInvitationReason('short') !== 'invalid_format') {
+  throw new RuntimeException('Activation rejection diagnostics incorrect');
+}
 $issuedActivation = $service->activate($generated['activation_token']);
 if ($issuedActivation['status'] !== 200) throw new RuntimeException('Issued invitation not redeemable');
 $result = $service->activate($token);
@@ -64,6 +71,16 @@ $lookup = new \Brebo\Office\Inzet\OnSiteDeviceTokenRepository($db);
 if ($lookup->resolveEmployee($device) !== '201') throw new RuntimeException('Device not linked to active Office person');
 foreach ([$token,str_repeat('B',40),str_repeat('C',40)] as $rejected) {
   if ($service->activate($rejected)['status'] !== 401) throw new RuntimeException('Reused, expired or inactive invitation accepted');
+}
+if ($service->rejectedInvitationReason($token) !== 'used_or_superseded') {
+  throw new RuntimeException('Consumed invitation diagnostic incorrect');
+}
+$db->exec('INSERT INTO office_projects(id) VALUES (91002)');
+$unassigned = str_repeat('D',40);
+$issue->execute([hash('sha256',$unassigned),201,91002,'2099-01-01 00:00:00']);
+if ($service->activate($unassigned)['status'] !== 401
+    || $service->rejectedInvitationReason($unassigned) !== 'missing_project_assignment') {
+  throw new RuntimeException('Unassigned project invitation diagnostic incorrect');
 }
 $count = (int)$db->query('SELECT COUNT(*) FROM office_onsite_device_tokens')->fetchColumn();
 if ($count !== 2) throw new RuntimeException('Unexpected additional device credentials');
