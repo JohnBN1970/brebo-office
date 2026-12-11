@@ -26,6 +26,16 @@ final class OnSiteBackgroundRecoveryTests: XCTestCase {
         }
     }
 
+    func testPendingInvitationRemainsReachableWhenStartupBootstrapLinksDevice() {
+        let pending = String(repeating: "A", count: 43)
+        let linked = OnSiteLinkState.linked(employeeId: "7", displayName: "Test", language: .dutch)
+        XCTAssertFalse(OnSiteTestActivationLink.needsReplacementConfirmation(input: pending, state: .unlinked, submitting: false))
+        XCTAssertTrue(OnSiteTestActivationLink.needsReplacementConfirmation(input: pending, state: linked, submitting: false))
+        XCTAssertFalse(OnSiteTestActivationLink.needsReplacementConfirmation(input: pending, state: linked, submitting: true))
+        XCTAssertFalse(OnSiteTestActivationLink.needsReplacementConfirmation(input: "", state: linked, submitting: false))
+        XCTAssertFalse(OnSiteTestActivationLink.needsReplacementConfirmation(input: "invalid", state: linked, submitting: false))
+    }
+
     func testActivationRejectionIsNotDeviceRevocation() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [OnSiteActivationRejectingProtocol.self]
