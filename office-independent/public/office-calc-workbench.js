@@ -460,6 +460,17 @@ function bindCalcBlocks(){
 
 /* Delegated events also work after the existing inline grid refresh. */
 document.addEventListener("click",event=>{
+  const recipeToggle=event.target.closest("[data-calc-recipe-toggle]");
+  if(recipeToggle){
+    const table=recipeToggle.closest("table");
+    const expanded=recipeToggle.getAttribute("aria-expanded")==="true";
+    recipeToggle.setAttribute("aria-expanded",String(!expanded));
+    recipeToggle.textContent=expanded?"▸":"▾";
+    table?.querySelectorAll("[data-calc-recipe-member]").forEach(row=>{
+      if(row.dataset.calcRecipeMember===recipeToggle.dataset.calcRecipeToggle)row.classList.toggle("calc-recipe-folded",expanded);
+    });
+    return;
+  }
   const toggle=event.target.closest("[data-calc-heading-toggle]");
   if(toggle){
     const table=toggle.closest("table");
