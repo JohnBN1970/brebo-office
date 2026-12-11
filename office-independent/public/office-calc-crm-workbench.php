@@ -145,6 +145,19 @@ try {
             $repo->addHeading($draft,$actor,(string)($_POST['code_system']??''),(string)($_POST['heading_code']??''),(string)($_POST['heading_title']??''),$rights,(string)($_POST['expected_revision']??''),$parentId===''?null:(int)$parentId);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-headings',true,303);exit;
         }
+        if (in_array($action,['rename_heading','remove_empty_heading'],true)) {
+            $headingId=filter_var($_POST['heading_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if(!$collaborationEnabled||!is_int($headingId))throw new DomainException('Kies een geldige paragraaf.');
+            if($action==='rename_heading'){
+                foreach(['code_system','heading_code','heading_title'] as $field)
+                    if(!is_string($_POST[$field]??null))throw new DomainException('Vul de paragraafgegevens in.');
+                $repo->renameHeading($draft,$actor,$headingId,$_POST['code_system'],$_POST['heading_code'],$_POST['heading_title'],$rights,(string)($_POST['expected_revision']??''));
+            }else{
+                if(($_POST['confirmed']??'')!=='1')throw new DomainException('Bevestig het verwijderen van de lege paragraaf.');
+                $repo->removeEmptyHeading($draft,$actor,$headingId,$rights,(string)($_POST['expected_revision']??''));
+            }
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-data',true,303);exit;
+        }
         if ($action==='assign_heading') {
             $headingId=$_POST['heading_id']??'';
             if(!is_string($headingId)||($headingId!==''&&!ctype_digit($headingId)))throw new DomainException('Kies een geldige hoofdgroep.');
@@ -734,6 +747,17 @@ foreach($gridEntries as $gridEntry) {
         echo '<tr class="calc-heading-row calc-heading-depth-'.$depth.'" data-calc-heading-path="'.$h($path).'"><th colspan="16" scope="row"><button type="button" class="calc-heading-toggle" data-calc-heading-toggle="'.$key.'" aria-expanded="true" aria-label="Paragraaf in- of uitklappen">▾</button> <strong>'.$h(str_repeat('› ', $depth).trim($node['heading_code'].' '.$node['title'])).'</strong>';
         if($collaborationEnabled&&$key>0&&$depth<3)echo ' <button type="button" class="calc-grid-action" data-calc-add-paragraph="'.$key.'">+ Paragraaf</button>';
         if($collaborationEnabled&&$edit===null&&$key>0&&$depth>0&&($node['is_leaf']??false))echo ' <button type="button" class="calc-grid-action" data-calc-add-line="'.$key.'">+ Regel</button>';
+        if($collaborationEnabled&&$key>0){
+            echo '<details class="calc-heading-maintenance"><summary>Wijzigen</summary>';
+            $headingFields='<input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="heading_id" value="'.$key.'">';
+            echo '<form method="post" action="'.$workbenchUrl.'">'.$headingFields.'<input type="hidden" name="action" value="rename_heading"><label>Classificatie <select name="code_system">';
+            foreach(['nlsfb'=>'NL-SfB','stabu'=>'STABU','free'=>'Vrije code'] as $system=>$label)
+                echo '<option value="'.$system.'"'.($node['code_system']===$system?' selected':'').'>'.$label.'</option>';
+            echo '</select></label><label>Code <input name="heading_code" maxlength="40" required value="'.$h($node['heading_code']).'"></label><label>Omschrijving <input name="heading_title" maxlength="200" required value="'.$h($node['title']).'"></label><button type="submit">Opslaan</button></form>';
+            if(($node['is_leaf']??false)&&($headingCounts[$key]??0)===0)
+                echo '<form method="post" action="'.$workbenchUrl.'">'.$headingFields.'<input type="hidden" name="action" value="remove_empty_heading"><label><input type="checkbox" name="confirmed" value="1" required> Lege paragraaf verwijderen</label><button type="submit">Verwijderen</button></form>';
+            echo '</details>';
+        }
         echo '</th><td colspan="5" class="numeric">'.($key===0?'':('€ '.number_format((float)($headingTotals[$key]??'0'),2,',','.'))).'</td></tr>';
         continue;
     }

@@ -45,6 +45,41 @@ final class OfficeCalcHeadingRepository
         return $id;
     }
 
+    /** Keep identity, hierarchy, linked rows and financial values unchanged. */
+    public function rename(int $versionId,int $headingId,string $system,string $code,string $title): void
+    {
+        require_once __DIR__.'/OfficeCalcHeadingCode.php';
+        $heading=OfficeCalcHeadingCode::normalize($system,$code,$title);
+        $this->editableHeading($versionId,$headingId);
+        $q=$this->db->prepare('SELECT 1 FROM office_calc_version_headings WHERE version_id=? AND code_system=? AND heading_code=? AND id<>?');
+        $q->execute([$versionId,$heading['system'],$heading['code'],$headingId]);
+        if($q->fetchColumn())throw new DomainException('Deze hoofdgroepcode bestaat al in de calculatie.');
+        $q=$this->db->prepare('UPDATE office_calc_version_headings SET code_system=?,heading_code=?,title=? WHERE version_id=? AND id=?');
+        $q->execute([$heading['system'],$heading['code'],$heading['title'],$versionId,$headingId]);
+    }
+
+    /** Never cascade through priced rows or descendants; distributions are checked by the caller. */
+    public function removeEmpty(int $versionId,int $headingId): void
+    {
+        $node=$this->editableHeading($versionId,$headingId);
+        if(!$node['is_leaf'])throw new DomainException('Verwijder eerst de onderliggende paragrafen.');
+        $q=$this->db->prepare('SELECT 1 FROM office_calc_heading_line_links WHERE heading_id=? LIMIT 1');
+        $q->execute([$headingId]);
+        if($q->fetchColumn())throw new DomainException('Verplaats eerst de gekoppelde calculatieregels.');
+        $this->db->prepare('DELETE FROM office_calc_version_headings WHERE version_id=? AND id=?')->execute([$versionId,$headingId]);
+    }
+
+    private function editableHeading(int $versionId,int $headingId): array
+    {
+        if($versionId<1||$headingId<1||getenv('OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED')!=='enabled')throw new DomainException('Paragraafbeheer is niet beschikbaar.');
+        $q=$this->db->prepare('SELECT status FROM calculation_versions WHERE id=?');
+        $q->execute([$versionId]);
+        if($q->fetchColumn()!=='draft')throw new DomainException('Calculatieversie is niet bewerkbaar.');
+        $nodes=array_column($this->list($versionId),null,'id');
+        if(!isset($nodes[$headingId]))throw new DomainException('Paragraaf hoort niet bij deze versie.');
+        return $nodes[$headingId];
+    }
+
     public function assign(int $versionId,int $headingId,int $lineId): void
     {
         if ($versionId<1 || $headingId<1 || $lineId<1) throw new DomainException('Ongeldige hoofdstukkoppeling.');
