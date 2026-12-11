@@ -11,6 +11,7 @@ struct CrewContentView: View {
     @State private var activationInput = ""
     @State private var activationLinkError: String?
     @State private var confirmReplacement = false
+    @State private var submittingActivation = false
 
     var body: some View {
         Group {
@@ -56,6 +57,14 @@ struct CrewContentView: View {
             }
         }
         .onOpenURL { url in handleActivationURL(url) }
+        .onChange(of: identityStore.state) { _, state in
+            if OnSiteConfiguration.isOfficeTest,
+               OnSiteTestActivationLink.needsReplacementConfirmation(
+                   input: activationInput, state: state,
+                   submitting: submittingActivation || identityStore.activationInProgress) {
+                confirmReplacement = true
+            }
+        }
         .confirmationDialog("Een nieuw toestelprofiel koppelen?", isPresented: $confirmReplacement, titleVisibility: .visible) {
             Button("Koppel opnieuw") {
                 if let token = OnSiteTestActivationLink.token(from: activationInput) { redeem(token) }
@@ -69,15 +78,20 @@ struct CrewContentView: View {
 
     private func handleActivationURL(_ url: URL) {
         if OnSiteConfiguration.isOfficeTest {
+            guard !submittingActivation, !identityStore.activationInProgress else { return }
             guard let token = OnSiteTestActivationLink.token(from: url.absoluteString) else {
+                activationInput = ""
+                confirmReplacement = false
                 activationLinkError = "Geen geldige Office-testuitnodiging ontvangen. Plak de persoonlijke link hieronder."
                 return
             }
             // Preview/opening alone does not consume the invitation. Confirm once in the app.
-            guard !identityStore.activationInProgress else { return }
             activationInput = token
             activationLinkError = nil
-            if case .linked = identityStore.state { confirmReplacement = true }
+            if OnSiteTestActivationLink.needsReplacementConfirmation(
+                input: activationInput, state: identityStore.state, submitting: false) {
+                confirmReplacement = true
+            }
             return
         }
         guard url.scheme?.lowercased() == "brebo-onsite",
@@ -89,9 +103,11 @@ struct CrewContentView: View {
     }
 
     private func redeem(_ token: String) {
-        guard !identityStore.activationInProgress else { return }
+        guard !submittingActivation, !identityStore.activationInProgress else { return }
+        submittingActivation = true
         activationLinkError = nil
         Task {
+            defer { submittingActivation = false }
             if await identityStore.activate(activationToken: token) {
                 activationInput = ""
                 OnSiteRuntime.shared.wake(forceRefresh: true)
