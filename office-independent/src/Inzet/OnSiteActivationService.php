@@ -13,6 +13,28 @@ final class OnSiteActivationService {
     private OnSiteDeviceTokenRepository $devices,
   ) {}
 
+  /**
+   * Read-only operator diagnostic after a rejected activation. Never expose the
+   * result to an unauthenticated caller, or log the invitation or its hash.
+   * This is a second observation; concurrent reissue can change the outcome.
+   */
+  public function rejectedInvitationReason(string $activationToken): string {
+    if (!preg_match('/^[A-Za-z0-9_-]{32,128}$/D', $activationToken)) return 'invalid_format';
+    $query = $this->db->prepare("SELECT CASE
+      WHEN i.consumed_at IS NOT NULL THEN 'used_or_superseded'
+      WHEN i.expires_at <= UTC_TIMESTAMP() THEN 'expired'
+      WHEN p.id IS NULL OR COALESCE(p.active,0) <> 1 THEN 'inactive_person'
+      WHEN NOT EXISTS (SELECT 1 FROM office_inzet_project_team t
+        INNER JOIN office_projects pr ON pr.id = t.project_id
+        WHERE t.person_id = i.person_id AND t.project_id = i.project_id) THEN 'missing_project_assignment'
+      ELSE 'eligible_on_recheck' END
+      FROM office_onsite_activation_invitations i
+      LEFT JOIN office_inzet_people p ON p.id = i.person_id WHERE i.token_hash = ? LIMIT 1");
+    $query->execute([hash('sha256', $activationToken)]);
+    $reason = $query->fetchColumn();
+    return is_string($reason) ? $reason : 'unknown_invitation';
+  }
+
   /** @return array{status:int,body:array<string,mixed>} */
   public function activate(string $activationToken): array {
     if (!preg_match('/^[A-Za-z0-9_-]{32,128}$/D', $activationToken)) {

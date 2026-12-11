@@ -39,6 +39,15 @@ try {
   ]);
   $service = new \Brebo\Office\Inzet\OnSiteActivationService($db, new \Brebo\Office\Inzet\OnSiteDeviceTokenRepository($db));
   $result = $service->activate($payload['activation_token']);
+  if ($result['status'] === 401 && $allowed === 'office-test.brebobv.nl'
+      && getenv('OFFICE_BASE_PATH') === '/office-test') {
+    // Private, test-only diagnostics; maintain identical public rejection.
+    try {
+      error_log('Office OnSite activation rejected: ' . $service->rejectedInvitationReason($payload['activation_token']));
+    } catch (Throwable) {
+      error_log('Office OnSite activation rejected: diagnostic_unavailable');
+    }
+  }
   http_response_code($result['status']);
   echo json_encode($result['body'], JSON_THROW_ON_ERROR);
 } catch (Throwable $error) {
