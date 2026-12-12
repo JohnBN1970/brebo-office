@@ -130,3 +130,47 @@ canonieke verwerking. Geen parallel gebouw- of documentregister.
 De nieuwe dossierinventaris is alleen-lezen en gebruikt geen AI-provider.
 De echte documentinhoud, automatische gebouwherkenning en het
 goedgekeurd aanmaken/koppelen zijn nog niet gerealiseerd.
+
+
+## Beheer: archief eerst, API-koppelingen later
+
+Onder Instellingen / API & Integraties staat de centrale Office-test-ingang
+`/office-test/instellingen/integraties`. De bestaande sitebeheerderstoegang
+en testdatabasegrens zijn verplicht. Microsoft 365 en Zoho WorkDrive zijn
+uitsluitend niet-actieve bronopties; geen OAuth-configuratie, tokens, externe
+requests of nieuwe providerregisters in deze batch.
+
+De private uploadontvangst ondersteunt 8 MiB-delen, een SHA-256 per deel,
+sequentiële offsets, veilige herhaling, controle van eerder ontvangen delen
+bij hervatten, maximaal 10 GiB per bestand en 50 GiB gereserveerd per
+sitebeheerder. Eén globale opslaglock bewaakt gelijktijdige reserveringen;
+minimaal 5 GiB vrij plus een kleine werkbuffer blijft gereserveerd. De
+ontvangstmap moet vooraf door bevoegd serverbeheer zijn ingericht buiten
+webroot en release, eigendom van de uitvoerende gebruiker, mode 0700.
+De API retourneert geen fysieke paden. Ontvangen bytes blijven ongewijzigd
+in een private staging-job en zijn **niet** automatisch geïmporteerd.
+De volledige hash en archief-/inhoudcontrole blijven een aparte workerstap.
+Alleen onvolledige uploads kunnen via het scherm worden geannuleerd.
+Ontvangen archieven en reserveringen vragen een gecontroleerd
+bewaar-/opruimproces. Geen automatische verwijdering van ontvangen brondata.
+
+Vrijgavevoorwaarden (nog niet uitgevoerd): bestaande Office-test-deployment,
+private uploadroot en werkelijke vrije ruimte verifiëren, alleen de
+betreffende uploadroute voor 8 MiB requestbodies toestaan in nginx/PHP,
+daarna `OFFICE_ARCHIVE_UPLOAD_ROOT` en
+`OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED=enabled` via bestaande bevoegde
+serverconfiguratie instellen. Geen globale uploadlimieten verhogen.
+Voer een echte ingelogde hervat-/ACL-/quota-/hashproef uit. De worker
+die een ontvangen job veilig overdraagt aan de bestaande native
+archiefreview, status terugmeldt, complete archiefhash vastlegt en
+verwerkingsruimte reserveert moet nog worden aangesloten. Geen subprocessen
+vanuit de webrequest. Geen automatisch kennisgebruik of canonieke
+recordaanmaak. PHP-test gebruikt uitsluitend fictieve bytes en een
+tijdelijke private opslag; geen echte webserver- of VPS-capaciteitsproef.
+
+Later kunnen Microsoft Graph en Zoho WorkDrive via afzonderlijke read-only
+adapters in dezelfde private ingest-/reviewketen invoeren. Bronidentiteit,
+providerbestands-ID, versietoken, exacte bronhash, scope/rechten en audit
+zijn verplicht; pas daarna incrementele synchronisatie. Geen tweede
+documentregister, geen externe wijzigrechten en geen OAuth-geheimen in
+browser/Git/logs. Bestaande ZIP/TAR blijft eerste prioriteit.

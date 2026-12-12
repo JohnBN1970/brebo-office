@@ -1,0 +1,279 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Documents;
+
+use Closure;
+use DomainException;
+use RuntimeException;
+
+/**
+ * Private resumable staging only. No canonical document, project, knowledge,
+ * cloud provider or worker side effect. Callers must authorize every request.
+ */
+final class OfficeArchiveUpload
+{
+    public const MAX_BYTES = 10 * 1024 ** 3;
+    public const SCOPE_BYTES = 50 * 1024 ** 3;
+    public const RESERVE_BYTES = 5 * 1024 ** 3;
+    public const CHUNK_BYTES = 8 * 1024 ** 2;
+    private const MAX_JOBS = 128;
+    private const MAX_OPEN_PER_OWNER = 8;
+    private string $root;
+
+    public function __construct(string $root, private readonly ?Closure $freeSpace = null)
+    {
+        if (PHP_INT_SIZE < 8 || $root === '' || !str_starts_with($root, '/') || is_link($root))
+            throw new RuntimeException('upload_storage_unavailable');
+        $resolved = realpath($root);
+        if ($resolved === false || $resolved === '/') throw new RuntimeException('upload_storage_unavailable');
+        $this->root = $resolved;
+        $this->privateDirectory($resolved);
+        foreach ([$_SERVER['DOCUMENT_ROOT'] ?? '', dirname(__DIR__, 2)] as $forbidden) {
+            if ($forbidden === '') continue;
+            $path = realpath($forbidden);
+            if ($path !== false && ($resolved === $path || str_starts_with($resolved, rtrim($path, '/').'/')))
+                throw new RuntimeException('upload_storage_not_private');
+        }
+    }
+
+    private function privateDirectory(string $path): void
+    {
+        clearstatcache(true, $path);
+        if (is_link($path) || !is_dir($path) || (fileperms($path) & 0077) !== 0
+            || !is_writable($path) || fileowner($path) !== fileowner($this->root))
+            throw new RuntimeException('upload_storage_not_private');
+        if (function_exists('posix_geteuid') && fileowner($path) !== posix_geteuid())
+            throw new RuntimeException('upload_storage_not_private');
+    }
+
+    private function privateFile(string $path): void
+    {
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        if ($stat === false || ($stat['mode'] & 0170000) !== 0100000
+            || ($stat['mode'] & 0077) !== 0 || $stat['nlink'] !== 1
+            || $stat['uid'] !== fileowner($this->root))
+            throw new RuntimeException('upload_storage_corrupt');
+    }
+
+    private function owner(string $owner): void
+    {
+        if (!preg_match('/^[1-9][0-9]{0,18}$/D', $owner)) throw new DomainException('upload_owner_invalid');
+    }
+
+    private function locked(Closure $operation): mixed
+    {
+        $path = $this->root.'/.lock';
+        if (is_link($path)) throw new RuntimeException('upload_storage_corrupt');
+        $lock = @fopen($path, 'x+b');
+        if ($lock !== false) {
+            if (!chmod($path, 0600)) { fclose($lock); throw new RuntimeException('upload_storage_corrupt'); }
+        } else {
+            $this->privateFile($path);
+            $lock = @fopen($path, 'r+b');
+        }
+        if ($lock === false) throw new RuntimeException('upload_storage_unavailable');
+        try {
+            if (!flock($lock, LOCK_EX)) throw new RuntimeException('upload_lock_unavailable');
+            return $operation();
+        } finally { flock($lock, LOCK_UN); fclose($lock); }
+    }
+
+    private function validName(string $name): bool
+    {
+        return strlen($name) <= 255 && !preg_match('/[\/\\\\\x00-\x1f\x7f]/', $name)
+            && preg_match('/\.(?:zip|tar|tgz|tar\.gz|tar\.bz2|tar\.xz)$/iD', $name) === 1;
+    }
+
+    private function load(string $id): array
+    {
+        if (!preg_match('/^[a-f0-9]{32}$/D', $id)) throw new DomainException('upload_not_found');
+        $dir = $this->root.'/'.$id;
+        if (!is_dir($dir) || is_link($dir)) throw new DomainException('upload_not_found');
+        $this->privateDirectory($dir);
+        $meta = $dir.'/upload.json';
+        $this->privateFile($meta);
+        if (filesize($meta) > 262144) throw new RuntimeException('upload_storage_corrupt');
+        $data = json_decode((string)file_get_contents($meta), true, 16, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || ($data['id'] ?? null) !== $id
+            || !is_string($data['owner'] ?? null) || !preg_match('/^[1-9][0-9]{0,18}$/D', $data['owner'])
+            || !is_string($data['name'] ?? null) || !$this->validName($data['name'])
+            || !is_int($data['size'] ?? null) || $data['size'] < 1 || $data['size'] > self::MAX_BYTES
+            || !is_int($data['offset'] ?? null) || $data['offset'] < 0 || $data['offset'] > $data['size']
+            || !is_int($data['created_at'] ?? null)
+            || !in_array($data['state'] ?? null, ['receiving','received_unverified'], true)
+            || ($data['state'] === 'received_unverified') !== ($data['offset'] === $data['size'])
+            || ($data['offset'] !== $data['size'] && $data['offset'] % self::CHUNK_BYTES !== 0)
+            || !is_array($data['hashes'] ?? null) || !array_is_list($data['hashes'])
+            || count($data['hashes']) !== intdiv($data['offset'] + self::CHUNK_BYTES - 1, self::CHUNK_BYTES))
+            throw new RuntimeException('upload_storage_corrupt');
+        foreach ($data['hashes'] as $hash) if (!is_string($hash) || !preg_match('/^[a-f0-9]{64}$/D', $hash))
+            throw new RuntimeException('upload_storage_corrupt');
+        $this->privateFile($dir.'/archive.bin');
+        $actual = filesize($dir.'/archive.bin');
+        // A crash before publishing metadata can leave an uncommitted suffix.
+        if ($actual === false || $actual < $data['offset'] || $actual > $data['size']
+            || ($data['state'] === 'received_unverified' && $actual !== $data['size']))
+            throw new RuntimeException('upload_storage_corrupt');
+        return $data;
+    }
+
+    private function all(): array
+    {
+        $jobs = [];
+        foreach (new \FilesystemIterator($this->root, \FilesystemIterator::SKIP_DOTS) as $entry) {
+            $name = $entry->getFilename();
+            if ($name === '.lock') continue;
+            if (!preg_match('/^[a-f0-9]{32}$/D', $name) || !$entry->isDir() || $entry->isLink())
+                throw new RuntimeException('upload_storage_corrupt');
+            if (count($jobs) >= self::MAX_JOBS) throw new RuntimeException('upload_job_limit');
+            $jobs[] = $this->load($name);
+        }
+        return $jobs;
+    }
+
+    private function own(string $owner, string $id): array
+    {
+        $data = $this->load($id);
+        if (!hash_equals($owner, $data['owner'])) throw new DomainException('upload_not_found');
+        return $data;
+    }
+
+    private function capacity(array $jobs, int $additional): void
+    {
+        $remaining = $additional;
+        foreach ($jobs as $job) $remaining += $job['size'] - $job['offset'];
+        $free = $this->freeSpace !== null ? ($this->freeSpace)() : disk_free_space($this->root);
+        if (!is_numeric($free) || $free < $remaining + self::RESERVE_BYTES + 2 * self::CHUNK_BYTES)
+            throw new DomainException('upload_insufficient_space');
+    }
+
+    private function persist(array $data): void
+    {
+        $dir = $this->root.'/'.$data['id'];
+        $tmp = tempnam($dir, '.meta-');
+        if ($tmp === false) throw new RuntimeException('upload_storage_unavailable');
+        try {
+            if (!chmod($tmp, 0600)) throw new RuntimeException('upload_storage_unavailable');
+            $bytes = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            $f = fopen($tmp, 'wb');
+            if ($f === false) throw new RuntimeException('upload_storage_unavailable');
+            try {
+                if (fwrite($f, $bytes) !== strlen($bytes) || !fflush($f) || !fsync($f))
+                    throw new RuntimeException('upload_storage_unavailable');
+            } finally { fclose($f); }
+            if (!rename($tmp, $dir.'/upload.json')) throw new RuntimeException('upload_storage_unavailable');
+        } finally { if (is_file($tmp)) @unlink($tmp); }
+    }
+
+    private function publicData(array $job, bool $hashes = false): array
+    {
+        unset($job['owner']);
+        if (!$hashes) unset($job['hashes']);
+        $job['chunk_bytes'] = self::CHUNK_BYTES;
+        return $job;
+    }
+
+    public function list(string $owner): array
+    {
+        $this->owner($owner);
+        return $this->locked(function () use ($owner) {
+            $rows = array_filter($this->all(), static fn(array $job): bool => $job['owner'] === $owner);
+            usort($rows, static fn(array $a, array $b): int => $b['created_at'] <=> $a['created_at']);
+            return array_map(fn(array $job): array => $this->publicData($job), array_values($rows));
+        });
+    }
+
+    public function status(string $owner, string $id): array
+    {
+        $this->owner($owner);
+        return $this->locked(fn() => $this->publicData($this->own($owner, $id), true));
+    }
+
+    public function begin(string $owner, string $name, int $size): array
+    {
+        $this->owner($owner);
+        if (!$this->validName($name) || $size < 1 || $size > self::MAX_BYTES)
+            throw new DomainException('upload_invalid_archive');
+        return $this->locked(function () use ($owner, $name, $size) {
+            $jobs = $this->all();
+            $reserved = $size;
+            $open = 0;
+            foreach ($jobs as $job) if ($job['owner'] === $owner) {
+                $reserved += $job['size'];
+                if ($job['state'] === 'receiving') ++$open;
+            }
+            if ($reserved > self::SCOPE_BYTES || $open >= self::MAX_OPEN_PER_OWNER || count($jobs) >= self::MAX_JOBS)
+                throw new DomainException('upload_quota');
+            $this->capacity($jobs, $size);
+            $id = bin2hex(random_bytes(16));
+            $dir = $this->root.'/'.$id;
+            if (!mkdir($dir, 0700)) throw new RuntimeException('upload_storage_unavailable');
+            try {
+                $f = fopen($dir.'/archive.bin', 'x+b');
+                if ($f === false) throw new RuntimeException('upload_storage_unavailable');
+                fclose($f);
+                if (!chmod($dir.'/archive.bin', 0600)) throw new RuntimeException('upload_storage_unavailable');
+                $job = ['id'=>$id, 'owner'=>$owner, 'name'=>$name, 'size'=>$size, 'offset'=>0,
+                    'hashes'=>[], 'state'=>'receiving', 'created_at'=>time()];
+                $this->persist($job);
+                return $this->publicData($job, true);
+            } catch (\Throwable $e) {
+                @unlink($dir.'/archive.bin'); @unlink($dir.'/upload.json'); @rmdir($dir);
+                throw $e;
+            }
+        });
+    }
+
+    public function chunk(string $owner, string $id, int $offset, string $bytes, string $hash): array
+    {
+        $this->owner($owner);
+        $length = strlen($bytes);
+        if ($offset < 0 || $offset % self::CHUNK_BYTES !== 0 || $length < 1 || $length > self::CHUNK_BYTES
+            || !preg_match('/^[a-f0-9]{64}$/D', $hash) || !hash_equals(hash('sha256', $bytes), $hash))
+            throw new DomainException('upload_invalid_chunk');
+        return $this->locked(function () use ($owner, $id, $offset, $bytes, $hash, $length) {
+            $job = $this->own($owner, $id);
+            if ($offset >= $job['size'] || $length !== min(self::CHUNK_BYTES, $job['size'] - $offset))
+                throw new DomainException('upload_invalid_chunk');
+            if ($offset < $job['offset']) {
+                // Idempotent retry of an already committed range, never overwrite.
+                if (!hash_equals($job['hashes'][intdiv($offset, self::CHUNK_BYTES)] ?? '', $hash))
+                    throw new DomainException('upload_chunk_conflict');
+                return $this->publicData($job);
+            }
+            if ($job['state'] !== 'receiving' || $offset !== $job['offset'])
+                throw new DomainException('upload_offset_conflict');
+            $this->capacity($this->all(), 0);
+            $f = fopen($this->root.'/'.$id.'/archive.bin', 'r+b');
+            if ($f === false) throw new RuntimeException('upload_storage_unavailable');
+            try {
+                if (!ftruncate($f, $offset) || fseek($f, $offset) !== 0
+                    || fwrite($f, $bytes) !== $length || !fflush($f) || !fsync($f))
+                    throw new RuntimeException('upload_storage_unavailable');
+                $job['hashes'][] = $hash;
+                $job['offset'] += $length;
+                if ($job['offset'] === $job['size']) $job['state'] = 'received_unverified';
+                $this->persist($job);
+            } finally { fclose($f); }
+            return $this->publicData($job);
+        });
+    }
+
+    public function cancel(string $owner, string $id): void
+    {
+        $this->owner($owner);
+        $this->locked(function () use ($owner, $id) {
+            $job = $this->own($owner, $id);
+            if ($job['state'] !== 'receiving') throw new DomainException('upload_already_received');
+            $dir = $this->root.'/'.$id;
+            // Do not remove received originals or other workers' artifacts.
+            $names = array_values(array_diff(scandir($dir) ?: [], ['.','..']));
+            sort($names);
+            if ($names !== ['archive.bin','upload.json']) throw new RuntimeException('upload_storage_corrupt');
+            if (!unlink($dir.'/archive.bin') || !unlink($dir.'/upload.json') || !rmdir($dir))
+                throw new RuntimeException('upload_storage_unavailable');
+        });
+    }
+}

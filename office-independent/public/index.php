@@ -95,6 +95,7 @@ $routes = [
   '/office-test/instellingen/acceptatie' => 'office-test-module-acceptance.php',
   '/office-test/instellingen' => 'office-settings.php',
   '/office-test/instellingen/email' => 'office-settings.php',
+  '/office-test/instellingen/integraties' => 'office-archive-import.php',
   '/office-test/instellingen/organisatie/financieel' => 'office-financial-settings.php',
   '/office-test/email' => 'office-email.php',
   '/office-test/mail/controle' => 'office-mail-review.php',

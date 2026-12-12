@@ -197,6 +197,7 @@ jobs:
         run: |
           python3 scripts/ci/test_calc_access_preview.py
           python3 scripts/ci/test_calc_access_archive.py
+          php office-independent/tests/OfficeArchiveUploadTest.php
       - name: Verify Calc housing quantity read contract
         run: |
           php office-independent/tests/OfficeCalcHousingQuantityReaderTest.php

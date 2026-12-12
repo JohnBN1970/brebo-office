@@ -1,0 +1,217 @@
+<?php
+declare(strict_types=1);
+
+use Brebo\Office\Intake\OfficeMount;
+use Brebo\Office\Approval\OfficeTestSiteAdministratorAccess;
+use Brebo\Office\Documents\OfficeArchiveUpload;
+
+header('Cache-Control: no-store, private');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+$nonce = base64_encode(random_bytes(24));
+header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-$nonce'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+$method = $_SERVER['REQUEST_METHOD'] ?? '';
+if (!in_array($method, ['GET','POST'], true)) { header('Allow: GET, POST'); http_response_code(405); exit; }
+$src = dirname(__DIR__).'/src/';
+require_once $src.'Intake/OfficeMount.php';
+if (!OfficeMount::isTest()) { http_response_code(404); exit; }
+foreach (['WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInterface.php',
+    'WebsiteOfficeCrmSessionRepository.php','WebsiteOfficeCrmCookieSessionProvider.php'] as $file)
+    require_once $src.'Intake/'.$file;
+require_once $src.'Approval/OfficeTestSiteAdministratorAccess.php';
+require_once $src.'Documents/OfficeArchiveUpload.php';
+$h = static fn(mixed $v): string => htmlspecialchars((string)$v, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+$action = is_string($_GET['action'] ?? null) ? $_GET['action'] : '';
+$api = $action !== '' || $method === 'POST';
+$reply = static function (array $body, int $code = 200): never {
+    http_response_code($code);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    exit;
+};
+$store = null;
+try {
+    $db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '', getenv('OFFICE_INTAKE_DB_USER') ?: '',
+        getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+    if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_office_test') throw new RuntimeException('Wrong database');
+    $sessions = new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(
+        new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db), $_COOKIE, time());
+    $operator = $sessions->currentOperator();
+    if ($operator === null) {
+        if ($api) $reply(['ok'=>false,'error'=>'login_required'],401);
+        http_response_code(401); exit('Aanmelden vereist.');
+    }
+    $actor = (string)$operator->operatorId;
+    if (!(new OfficeTestSiteAdministratorAccess($db))->isAuthorized($actor,true)) {
+        if ($api) $reply(['ok'=>false,'error'=>'forbidden'],403);
+        http_response_code(403); exit('Alleen sitebeheerder.');
+    }
+    $enabled = getenv('OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED') === 'enabled';
+    if ($enabled) {
+        try {
+            $store = new OfficeArchiveUpload(getenv('OFFICE_ARCHIVE_UPLOAD_ROOT') ?: '');
+        } catch (Throwable $e) {
+            error_log('Office archive staging unavailable: '.$e::class);
+        }
+    }
+    if (!session_start(['cookie_secure'=>true,'cookie_httponly'=>true,'cookie_samesite'=>'Strict','use_strict_mode'=>true]))
+        throw new RuntimeException('Session unavailable');
+    if (($_SESSION['archive_upload_actor'] ?? null) !== $actor) {
+        $_SESSION['archive_upload_actor'] = $actor;
+        unset($_SESSION['archive_upload_csrf']);
+    }
+    $csrf = $_SESSION['archive_upload_csrf'] ??= bin2hex(random_bytes(32));
+    session_write_close();
+    if ($api) {
+        if (!$store) $reply(['ok'=>false,'error'=>'upload_not_enabled'],503);
+        if ($method !== 'POST' && !in_array($action, ['list','status'],true))
+            $reply(['ok'=>false,'error'=>'method_not_allowed'],405);
+        if ($method === 'POST' && (!is_string($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)
+            || !hash_equals($csrf, $_SERVER['HTTP_X_CSRF_TOKEN'])))
+            $reply(['ok'=>false,'error'=>'csrf_invalid'],403);
+        $id = is_string($_GET['id'] ?? null) ? $_GET['id'] : '';
+        if ($method === 'GET') {
+            if ($action === 'list') $reply(['ok'=>true,'jobs'=>$store->list($actor)]);
+            if ($action === 'status') $reply(['ok'=>true,'job'=>$store->status($actor,$id)]);
+        } elseif ($action === 'begin') {
+            $raw = file_get_contents('php://input', false, null, 0, 4097);
+            if (!is_string($raw) || strlen($raw) > 4096) $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $input = json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+            if (!is_array($input) || !is_string($input['name'] ?? null) || !is_int($input['size'] ?? null))
+                $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $reply(['ok'=>true,'job'=>$store->begin($actor,$input['name'],$input['size'])],201);
+        } elseif ($action === 'chunk') {
+            $offset = $_GET['offset'] ?? null;
+            $length = $_SERVER['CONTENT_LENGTH'] ?? null;
+            $hash = $_SERVER['HTTP_X_CHUNK_SHA256'] ?? null;
+            if (!is_string($offset) || !preg_match('/^(?:0|[1-9][0-9]{0,10})$/D',$offset)
+                || !is_string($length) || !ctype_digit($length) || (int)$length < 1
+                || (int)$length > OfficeArchiveUpload::CHUNK_BYTES || !is_string($hash))
+                $reply(['ok'=>false,'error'=>'invalid_chunk_request'],400);
+            $bytes = file_get_contents('php://input',false,null,0,OfficeArchiveUpload::CHUNK_BYTES+1);
+            if (!is_string($bytes) || strlen($bytes) !== (int)$length)
+                $reply(['ok'=>false,'error'=>'invalid_chunk_request'],400);
+            $reply(['ok'=>true,'job'=>$store->chunk($actor,$id,(int)$offset,$bytes,$hash)]);
+        } elseif ($action === 'cancel') {
+            $store->cancel($actor,$id);
+            $reply(['ok'=>true]);
+        }
+        $reply(['ok'=>false,'error'=>'invalid_action'],400);
+    }
+} catch (DomainException $e) {
+    $reply(['ok'=>false,'error'=>$e->getMessage()],$e->getMessage()==='upload_not_found'?404:409);
+} catch (JsonException $e) {
+    $reply(['ok'=>false,'error'=>'invalid_request'],400);
+} catch (Throwable $e) {
+    error_log('Office archive import unavailable: '.$e::class);
+    if ($api) $reply(['ok'=>false,'error'=>'upload_unavailable'],503);
+    http_response_code(503); exit('Integratiebeheer tijdelijk niet beschikbaar.');
+}
+?>
+<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>API &amp; Integraties · CompanyControl</title>
+<style>
+:root{font:15px system-ui,sans-serif;color:#20364a;background:#f1f4fa}*{box-sizing:border-box}main{max-width:1120px;margin:32px auto;padding:0 20px}a{color:#185b93}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.card{background:white;border:1px solid #dfe6ee;border-radius:12px;padding:22px;margin-bottom:16px}h1{font-size:27px}h2{font-size:19px;margin-top:0}h3{font-size:16px}.muted{color:#61758a}.tag{display:inline-block;background:#edf1f5;padding:5px 10px;border-radius:6px;font-size:13px}label{display:block;margin:10px 0}input,select,button{font:inherit;padding:8px;max-width:100%}button{cursor:pointer}progress{width:100%;height:18px}#upload_status{white-space:pre-wrap;overflow-wrap:anywhere}
+</style></head><body><main>
+<p><a href="/office-test/instellingen">Beheer / Instellingen</a> / API &amp; Integraties</p>
+<h1>API &amp; Integraties</h1>
+<p class="muted">Eén centrale importketen voor documenten, projectdossiers en kennis. Externe koppelingen worden pas na autorisatie en verificatie geactiveerd.</p>
+<div class="grid">
+<section class="card"><h2>Archiefimport</h2><p>ZIP, TAR en gecomprimeerde TAR; historische projectmappen.</p><span class="tag"><?= $store?'Uploadruimte beschikbaar':'Upload nog niet vrijgegeven' ?></span></section>
+<section class="card"><h2>Microsoft 365</h2><p>OneDrive en SharePoint. Later: geselecteerde zakelijke bibliotheken, alleen-lezen en revisies volgen.</p><span class="tag">Niet gekoppeld</span></section>
+<section class="card"><h2>Zoho WorkDrive</h2><p>Later: geselecteerde teammappen, alleen-lezen en incrementele inventarisatie.</p><span class="tag">Niet gekoppeld</span></section>
+</div>
+<section class="card"><h2>Intelligente archiefimport</h2>
+<p>Maximaal 10 GiB per archief, 50 GiB reservering per beheerder binnen de beschikbare private serverruimte. Ontvangst betekent nog geen inhoudelijke import, kennisvrijgave of aanmaak van gebouwen.</p>
+<?php if (!$store): ?>
+<p role="status">Webupload is nog niet geactiveerd. De beheerder moet eerst een afgeschermde opslaglocatie, servercapaciteit en uploadroute controleren.</p>
+<?php else: ?>
+<label>Archiefbestand <input type="file" id="archive" accept=".zip,.tar,.tgz,.gz,.bz2,.xz"></label>
+<label>Nieuwe upload of bestaande upload hervatten <select id="job"><option value="">Nieuwe upload</option></select></label>
+<button id="start" type="button">Upload starten / hervatten</button>
+<button id="cancel" type="button">Onvolledige upload annuleren</button>
+<button id="refresh" type="button">Overzicht vernieuwen</button>
+<progress id="progress" max="1" value="0"></progress>
+<p id="upload_status" role="status" aria-live="polite">Kies een archiefbestand.</p>
+<script nonce="<?= $h($nonce) ?>">
+"use strict";
+const csrf=<?= json_encode($csrf,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
+const base="/office-test/instellingen/integraties", chunkSize=<?= OfficeArchiveUpload::CHUNK_BYTES ?>;
+const sel=document.getElementById("job"),fileInput=document.getElementById("archive"),status=document.getElementById("upload_status"),progress=document.getElementById("progress");
+const buttons=["start","cancel","refresh"].map(id=>document.getElementById(id));
+let busy=false;
+function message(s){status.textContent=s}
+function lock(value){busy=value;for(const button of buttons)button.disabled=value;sel.disabled=value;fileInput.disabled=value}
+async function request(action,query={},body=null,hash=null){
+    const headers={"X-CSRF-Token":csrf};
+    if(hash!==null){headers["X-Chunk-SHA256"]=hash;headers["Content-Type"]="application/octet-stream"}
+    else if(body!==null)headers["Content-Type"]="application/json";
+    const response=await fetch(base+"?"+new URLSearchParams({action,...query}),{
+        method:body===null?"GET":"POST",headers,body,credentials:"same-origin",cache:"no-store"});
+    const result=await response.json();
+    if(!response.ok||result.ok!==true)throw new Error(result.error||"upload_unavailable");
+    return result;
+}
+async function refresh(preferred=sel.value){
+    const data=await request("list");
+    sel.replaceChildren(new Option("Nieuwe upload",""));
+    for(const job of data.jobs){
+        const pct=Math.floor(job.offset/job.size*100);
+        sel.add(new Option(job.name+" — "+pct+"% "+(job.state==="received_unverified"?"ontvangen, wacht op bronreview":"onvolledig"),job.id));
+    }
+    if(Array.from(sel.options).some(option=>option.value===preferred))sel.value=preferred;
+}
+async function sha(blob){
+    const bytes=await blob.arrayBuffer();
+    const hash=await crypto.subtle.digest("SHA-256",bytes);
+    return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function run(operation){
+    if(busy)return;
+    lock(true);
+    try{await operation()}catch(e){message("Upload niet bevestigd: "+e.message+". Hervat via dezelfde upload en hetzelfde bronbestand.")}
+    finally{lock(false)}
+}
+buttons[0].addEventListener("click",()=>run(async()=>{
+    const file=fileInput.files[0];
+    if(!file)throw new Error("Kies eerst het archiefbestand");
+    if(!globalThis.crypto?.subtle)throw new Error("Beveiligde HTTPS-verbinding vereist");
+    let job;
+    if(sel.value){
+        job=(await request("status",{id:sel.value})).job;
+        if(job.name!==file.name||job.size!==file.size)throw new Error("Kies exact hetzelfde bronbestand");
+        // Verify every previously committed range locally before resuming.
+        for(let i=0;i<job.hashes.length;i++){
+            const start=i*chunkSize;
+            if(await sha(file.slice(start,Math.min(start+chunkSize,file.size)))!==job.hashes[i])
+                throw new Error("Eerder ontvangen broninhoud wijkt af");
+            message("Bestaande delen controleren: "+(i+1)+" van "+job.hashes.length);
+        }
+    }else{
+        job=(await request("begin",{},JSON.stringify({name:file.name,size:file.size}))).job;
+        await refresh(job.id);
+    }
+    progress.max=job.size;progress.value=job.offset;
+    while(job.offset<job.size){
+        const offset=job.offset,blob=file.slice(offset,Math.min(offset+chunkSize,file.size));
+        job=(await request("chunk",{id:job.id,offset:String(offset)},blob,await sha(blob))).job;
+        if(job.offset!==offset+blob.size)throw new Error("Ontvangstvolgorde niet bevestigd");
+        progress.value=job.offset;
+        message("Ontvangst: "+Math.floor(job.offset/job.size*100)+"%");
+    }
+    await refresh(job.id);
+    message("Archief ontvangen. Wacht op volledige bronhash en inhoudelijke beoordeling. Er zijn nog geen bedrijfsrecords aangemaakt.");
+}));
+buttons[1].addEventListener("click",()=>run(async()=>{
+    if(!sel.value)throw new Error("Selecteer een onvolledige upload");
+    if(!confirm("Deze onvolledige upload verwijderen? Het oorspronkelijke bestand op je computer blijft behouden."))return;
+    await request("cancel",{id:sel.value},"{}");
+    progress.value=0;await refresh("");message("Onvolledige upload geannuleerd.");
+}));
+buttons[2].addEventListener("click",()=>run(()=>refresh()));
+run(()=>refresh());
+</script>
+<?php endif; ?>
+</section>
+<section class="card"><h2>Toekomstige koppel-API</h2><p>Bestandsbronnen krijgen dezelfde bronidentiteit, versie, toegangscontrole, inhoudshash en beoordelingsketen. Geen API-sleutels of OAuth-tokens invoeren voordat de betreffende server-side connector is vrijgegeven.</p><p class="muted">Microsoft Graph en Zoho WorkDrive zijn nog niet geïmplementeerd; er worden geen externe verbindingen gemaakt.</p></section>
+</main></body></html>
