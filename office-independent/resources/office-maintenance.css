@@ -230,3 +230,8 @@ html[data-office-theme=night] .mjop-workbench .mjop-year-matrix :is(thead th,the
 .mjop-part-defect p{margin:5px 0}
 .mjop-part-photo{max-width:min(100%,240px);max-height:160px;object-fit:contain;display:block;margin:10px 0;border-radius:6px}
 @media(max-width:800px){.mjop-part-workspace{grid-template-columns:1fr}.mjop-part-list nav{max-height:240px}}
+
+/* Report navigation and source-backed energy comparison. */
+.mjop-report-toc ol{margin:0 0 20px;padding:0;list-style-position:inside;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 22px}.mjop-report-toc li{padding:10px 0;border-bottom:1px solid var(--mjop-line);font-weight:550}.mjop-report-toc a{color:var(--mjop-teal-dark);text-underline-offset:3px}.mjop-energy-chart{display:block;width:100%;height:auto;max-width:760px;margin:12px 0 4px}.mjop-energy-label{font:14px Inter,"Segoe UI",Arial,sans-serif;fill:var(--mjop-ink)}.mjop-energy-track{fill:#eaf0f3}.mjop-energy-baseline{fill:#8095a1}.mjop-energy-modeled{fill:#087f80}@media(max-width:700px){.mjop-report-toc ol{grid-template-columns:1fr}}@media print{.mjop-report-toc ol{grid-template-columns:1fr}.mjop-energy-chart{max-height:45mm;break-inside:avoid}}
+
+.mjop-report-hash{overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;font-size:.86em}

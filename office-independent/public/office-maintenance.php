@@ -268,8 +268,16 @@ try {
         if ($method !== 'GET') $respondError(405, 'Open het rapport opnieuw.');
         require_once $src . 'Maintenance/OfficeMaintenanceReport.php';
         if (isset($_GET['report']) && !is_string($_GET['report'])) $respondError(400, 'Ongeldig rapport.');
-        $snapshot = isset($_GET['report']) ? $repository->report($actor, $buildingId, $_GET['report']) : $repository->preview($actor, $buildingId, $scenarioId, $scope);
         $format = $_GET['format'] ?? 'html';
+        if($format==='pdf'&&isset($_GET['report'])){
+            $bytes=$repository->reportPdf($actor,$buildingId,$_GET['report']);
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="'.$_GET['report'].'.pdf"');
+            header('Content-Length: '.strlen($bytes));
+            echo $bytes;
+            exit;
+        }
+        $snapshot = isset($_GET['report']) ? $repository->report($actor, $buildingId, $_GET['report']) : $repository->preview($actor, $buildingId, $scenarioId, $scope);
         if ($format === 'pdf') {
             $bytes = OfficeMaintenanceReport::pdf($snapshot);
             header('Content-Type: application/pdf');
@@ -305,6 +313,7 @@ try {
         'photo_proposal'=>$photoProposal,
         'source_elements'=>[], 'zones'=>[], 'photos'=>[], 'reports'=>$repository->reports($actor,$buildingId),
         'history'=>$repository->history($actor,$buildingId), 'error'=>$error, 'notice'=>$notice,
+        'pdf_archive_enabled'=>\Brebo\Office\Maintenance\OfficeMaintenanceReportArchive::enabled(),
         'cluster_candidate'=>is_string($_GET['cluster_candidate']??null)&&preg_match('/^[a-f0-9]{24}$/D',$_GET['cluster_candidate'])?$_GET['cluster_candidate']:'',
         'part'=>in_array($part,array_column($state['dossier']['elements'],'id'),true)?$part:'',
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',

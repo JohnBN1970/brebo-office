@@ -13,6 +13,7 @@ require_once __DIR__ . '/OfficeMaintenanceInput.php';
 require_once __DIR__ . '/OfficeMaintenancePlan.php';
 require_once __DIR__ . '/OfficeMaintenancePhotos.php';
 require_once __DIR__ . '/OfficeMaintenanceReport.php';
+require_once __DIR__ . '/OfficeMaintenanceReportArchive.php';
 
 /** Revisioned building dossier and immutable report snapshots; no browser storage. */
 final class OfficeMaintenanceRepository
@@ -129,6 +130,10 @@ final class OfficeMaintenanceRepository
             $id = 'MJOP-' . gmdate('Ymd') . '-' . bin2hex(random_bytes(8));
             $snapshot['report_id'] = $id;
             $snapshot['status'] = 'vastgesteld';
+            if(OfficeMaintenanceReportArchive::enabled()){
+                $bytes=OfficeMaintenanceReport::pdf($snapshot);
+                $snapshot['pdf_archive']=(new OfficeMaintenanceReportArchive($this->db))->store($actor,$buildingId,$snapshot,$bytes);
+            }
             $json = self::encode($snapshot, 12000000);
             $q = $this->db->prepare('INSERT INTO office_maintenance_reports (report_id,building_id,dossier_revision,scenario_id,snapshot,sha256,created_by_operator_id) VALUES (?,?,?,?,?,?,?)');
             $q->execute([$id, $buildingId, $expectedRevision, $scenarioId, $json, hash('sha256',$json), $actor]);
@@ -158,6 +163,16 @@ final class OfficeMaintenanceRepository
         if (!$row) throw new DomainException('Rapport niet gevonden.');
         if (!hash_equals($row['sha256'], hash('sha256', $row['snapshot']))) throw new RuntimeException('MAINTENANCE_REPORT_INTEGRITY_FAILED');
         return json_decode($row['snapshot'], true, 64, JSON_THROW_ON_ERROR);
+    }
+
+    /** Always return the originally stored bytes if an archive exists. Older
+     * snapshots remain readable, but were not byte-fixed at original creation.
+     */
+    public function reportPdf(int $actor,int $buildingId,string $reportId):string
+    {
+        $snapshot=$this->report($actor,$buildingId,$reportId);
+        if(array_key_exists('pdf_archive',$snapshot))return (new OfficeMaintenanceReportArchive($this->db))->read($actor,$buildingId,$snapshot);
+        return OfficeMaintenanceReport::pdf($snapshot);
     }
 
     private static function encode(array $data, int $max = 2000000): string
