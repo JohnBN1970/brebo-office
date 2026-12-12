@@ -86,6 +86,26 @@ function stockPurchaseReviewHttpFixture(PDO $db,int $order,int $otherOrder):void
         stockExpect((int)$db->query("SELECT COUNT(*) FROM office_procurement_orders WHERE project_id=18")->fetchColumn()===1,'Existing cancelled legacy record preserved; no mirrored obligation');
         [$status,$body]=$send(10,$detail);
         stockExpect($status===200&&str_contains($body,'Verstrekking geregistreerd')&&!str_contains($body,'name="reviewed_hash"'),'Issued detail has audit evidence and no repeat action');
+        $open=StockPurchaseControl::review($db,18,$order,10)['delivery']['open_milli'];
+        stockExpect(str_contains($body,'Leverdatum nog niet bevestigd')&&str_contains($body,'Leverdatum registreren'),'Existing Inkoop shows unknown promised date after issue');
+        $postDelivery=['action'=>'confirm_stock_delivery','project_id'=>18,'building_id'=>18,'stock_order_id'=>$order,
+            'delivery_order_hash'=>$hash,'delivery_open'=>$open,'delivery_revision'=>0,'delivery_operation'=>'confirm',
+            'delivery_date'=>'2027-03-19','stock_evidence'=>'Fixture leveranciersbevestiging'];
+        stockExpect($send(10,$path,$postDelivery+['csrf'=>'invalid'])[0]===403,'Delivery confirmation CSRF enforced');
+        stockExpect($send(10,$path,$postDelivery,'https://other.test')[0]===403,'Delivery confirmation origin enforced');
+        stockExpect($send(32,$path,$postDelivery)[0]===403,'Unauthorized delivery confirmation refused');
+        stockExpect($send(10,$path,array_replace($postDelivery,['delivery_open'=>$open-1]))[0]===403,'Exact open quantity rechecked');
+        stockExpect($send(10,$path,array_replace($postDelivery,['delivery_order_hash'=>str_repeat('0',64)]))[0]===403,'Source hash rechecked');
+        stockExpect($send(10,$path,$postDelivery)[0]===303,'Supplier-confirmed date saved in existing Inkoop');
+        stockExpect($send(10,$path,$postDelivery)[0]===403,'Stale delivery POST refused');
+        [$status,$body]=$send(10,$detail);
+        stockExpect($status===200&&str_contains($body,'Bevestigde leverdatum: 2027-03-19')&&str_contains($body,'Fixture leveranciersbevestiging'),'Confirmed date and evidence read back');
+        $clear=array_replace($postDelivery,['delivery_operation'=>'revoke','delivery_date'=>'','delivery_revision'=>1,'stock_evidence'=>'Leverancier meldt uitstel']);
+        stockExpect($send(10,$path,$clear)[0]===303,'Supplier confirmation can be revoked explicitly');
+        [$status,$body]=$send(10,$detail);
+        stockExpect($status===200&&str_contains($body,'Leverdatum nog niet bevestigd'),'Revocation removes forecast arrival, not order');
+        stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_delivery_confirmations c JOIN office_work_budget_purchase_order_lines l ON l.id=c.order_line_id WHERE l.order_id=$order")->fetchColumn()===2,'Exact two append-only supplier events');
+        stockExpect((int)$db->query("SELECT COUNT(*) FROM office_work_budget_receipts r JOIN office_work_budget_purchase_order_lines l ON l.id=r.order_line_id WHERE l.order_id=$order")->fetchColumn()===0,'Delivery promises never create physical receipts');
         echo "OFFICE_STOCK_PURCHASE_REVIEW_HTTP=PASS\n";
     }catch(Throwable $error){
         if(is_file($dir.'/server.log'))fwrite(STDERR,substr((string)file_get_contents($dir.'/server.log'),-8000));
