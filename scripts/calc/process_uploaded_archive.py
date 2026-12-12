@@ -25,6 +25,7 @@ CHUNK_BYTES = 8 * 1024 ** 2
 MAX_BYTES = 10 * 1024 ** 3
 MAX_JOBS = 128
 WORKER_BUFFER = 256 * 1024 ** 2
+MAX_ADDRESS_INDEX = 8 * 1024 ** 2
 CONTRACT = "office-archive-upload-inventory-v1"
 JOB_ID = re.compile(r"[a-f0-9]{32}\Z")
 OWNER = re.compile(r"[1-9][0-9]{0,18}\Z")
@@ -172,6 +173,8 @@ def process(root, owner, job_id):
             # content in a dossier is one address observation, not new proof.
             address_observations = set()
             grouped = {}
+            address_index = []
+            candidate_names = {item['candidate_id']: item['suggested_name'] for item in candidates}
             for row in rows:
                 for finding in row.get("document_evidence", {}).get("findings", []):
                     if finding["field"] != "site_address":
@@ -182,6 +185,11 @@ def process(root, owner, job_id):
                     if key in address_observations:
                         continue
                     address_observations.add(key)
+                    identity = hashlib.sha256(json.dumps(key, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+                    address_index.append({"id": identity, "candidate_id": row["candidate_id"],
+                                          "candidate_name": candidate_names.get(row["candidate_id"]),
+                                          "source_member": row["member"], "source_sha256": row["sha256"],
+                                          "value": finding["value"], "locator": loc})
                     if row["candidate_id"]:
                         grouped.setdefault(row["candidate_id"], []).append({
                             "value": finding["value"][:200],
@@ -194,6 +202,19 @@ def process(root, owner, job_id):
                                           "files": item["file_count"],
                                           "site_hints": len(hints),
                                           "first_site_hint": hints[0] if hints else None})
+            index_data = {"contract": "office-archive-address-proposals-v1", "job_id": job_id,
+                          "archive_sha256": archive_hash, "manifest_sha256": manifest_hash,
+                          "observations": address_index}
+            index_bytes = len(json.dumps(index_data, ensure_ascii=False, indent=2).encode("utf-8")) + 1
+            if len(address_index) > 3000 or index_bytes > MAX_ADDRESS_INDEX:
+                fail("upload_inventory_address_index_limit")
+            index_path = directory / "address-proposals.json"
+            if index_path.exists() or index_path.is_symlink():
+                with private_file(index_path):
+                    pass
+            bulk.atomic_manifest(index_path, index_data)
+            with private_file(index_path) as (stream, _):
+                index_hash = bulk.stream_hash(stream)
             return publish(
                 "inventory_ready_with_errors" if result["unreadable_dossier_files"] else "inventory_ready",
                 archive_sha256=archive_hash, manifest_sha256=manifest_hash,
@@ -204,7 +225,7 @@ def process(root, owner, job_id):
                 distinct_content=inventory["distinct_hashed_content_count"],
                 candidate_preview=candidate_preview,
                 content_scanned=scanned, content_pending=len(rows) - scanned,
-                site_address_observations=len(address_observations),
+                site_address_observations=len(address_observations), address_index_sha256=index_hash,
             )
         except (preview.ReviewError, OSError, ValueError, KeyError, TypeError,
                 MemoryError, EOFError, RuntimeError, bulk.tarfile.TarError,

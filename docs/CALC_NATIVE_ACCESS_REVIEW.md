@@ -249,3 +249,33 @@ beperkte filesystemrechten en netwerktoegang worden geaccepteerd.
 Geen providerverzending of OCR geactiveerd. BAG/Belgische broncontrole,
 matching aan de bestaande gebouw-/relatie-/projectregistraties,
 menselijke review en canonieke opslag blijven volgende stappen.
+
+
+## Adresvoorstellen beoordelen tegen het bestaande gebouwregister
+
+Alle expliciete locatieaanwijzingen binnen de begrensde tekstpass worden
+in een afzonderlijk privé-indexbestand met bronhash, archiefpad,
+dossiercontext, locator en stabiele voorstel-ID aangeboden. Maximaal
+3.000 aanwijzingen en 8 MiB index; 73 MiB inventarisreserve per upload.
+De UI toont pagina's van 25, ook aanwijzingen zonder herkenbare projectmap.
+De API controleert eigenaar, exacte inventarisversie en indexhash. Geen
+willekeurige adresvelden uit een browserrequest overnemen.
+
+Op expliciete beoordelaarsactie (afzonderlijke featureflag
+`OFFICE_TEST_ARCHIVE_ADDRESS_REVIEW_ENABLED=enabled`, bestaande native
+projectflags, sitebeheer en CSRF) kan een volledig enkelvoudig adres
+worden gecontroleerd via de bestaande BAG/PDOK- of Vlaamse adresadapter.
+Stuur alleen de geparseerde adresvelden, nooit de documenttekst of het
+bestand. Zoek en verifieer de unieke exacte match; geen eerste fuzzy
+resultaat kiezen. Onvolledige adressen, huisnummerreeksen, afwijkende
+postcode/land en gewijzigde bronresultaten blijven handmatige review.
+Vergelijk vervolgens alleen bestaande actieve, toegankelijke gebouwen
+via registergrant of projectlidmaatschap. Gelijk BAG-adres en gelijk
+adrescomponenten zijn aanwijzingen; afwijkende bestaande adresgegevens
+worden als conflict gemarkeerd. Geen uitspraak over niet-toegankelijke
+records of automatische nieuwe aanmaak. Een gebouw kan meerdere adressen
+of projecten hebben; een officieel adres is geen gebouwidentiteit.
+Er wordt niets canoniek opgeslagen of gekoppeld. De vergelijking is
+voorlopig een live read-only resultaat; besluitopslag en atomaire
+canonieke verwerking volgen. Echte API-toegang en Office-test-praktijk
+nog te verifiëren; synthetische tests gebruiken fictieve adresresponses.

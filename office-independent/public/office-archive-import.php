@@ -47,6 +47,9 @@ try {
         http_response_code(403); exit('Alleen sitebeheerder.');
     }
     $enabled = getenv('OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED') === 'enabled';
+    $addressEnabled=getenv('OFFICE_TEST_ARCHIVE_ADDRESS_REVIEW_ENABLED')==='enabled'
+        && getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
+        && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled';
     if ($enabled) {
         try {
             $store = new OfficeArchiveUpload(getenv('OFFICE_ARCHIVE_UPLOAD_ROOT') ?: '');
@@ -64,7 +67,7 @@ try {
     session_write_close();
     if ($api) {
         if (!$store) $reply(['ok'=>false,'error'=>'upload_not_enabled'],503);
-        if ($method !== 'POST' && !in_array($action, ['list','status'],true))
+        if ($method !== 'POST' && !in_array($action, ['list','status','address_list'],true))
             $reply(['ok'=>false,'error'=>'method_not_allowed'],405);
         if ($method === 'POST' && (!is_string($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)
             || !hash_equals($csrf, $_SERVER['HTTP_X_CSRF_TOKEN'])))
@@ -73,6 +76,24 @@ try {
         if ($method === 'GET') {
             if ($action === 'list') $reply(['ok'=>true,'jobs'=>$store->list($actor)]);
             if ($action === 'status') $reply(['ok'=>true,'job'=>$store->status($actor,$id)]);
+            if ($action === 'address_list') {
+                $manifest=$_GET['manifest']??null;$offset=$_GET['offset']??'0';
+                if (!is_string($manifest)||!preg_match('/^[a-f0-9]{64}$/D',$manifest)
+                    ||!is_string($offset)||!preg_match('/^\d{1,4}$/D',$offset)) $reply(['ok'=>false,'error'=>'invalid_request'],400);
+                $reply(['ok'=>true,'page'=>$store->addressProposals($actor,$id,$manifest,(int)$offset)]);
+            }
+        } elseif ($action === 'address_verify') {
+            if (!$addressEnabled) $reply(['ok'=>false,'error'=>'address_review_not_enabled'],503);
+            $manifest=$_GET['manifest']??null;$proposal=$_GET['proposal']??null;
+            if (!is_string($manifest)||!preg_match('/^[a-f0-9]{64}$/D',$manifest)
+                ||!is_string($proposal)||!preg_match('/^[a-f0-9]{64}$/D',$proposal)) $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $evidence=$store->addressProposal($actor,$id,$manifest,$proposal);
+            require_once $src.'Documents/OfficeArchiveAddressReview.php';
+            $review=(new \Brebo\Office\Documents\OfficeArchiveAddressReview($db))->review((int)$actor,$evidence);
+            // Do not publish a result against a replaced or reprocessed source snapshot.
+            if ($store->addressProposal($actor,$id,$manifest,$proposal)!==$evidence)
+                $reply(['ok'=>false,'error'=>'address_review_snapshot_changed'],409);
+            $reply(['ok'=>true,'review'=>$review]);
         } elseif ($action === 'begin') {
             $raw = file_get_contents('php://input', false, null, 0, 4097);
             if (!is_string($raw) || strlen($raw) > 4096) $reply(['ok'=>false,'error'=>'invalid_request'],400);
@@ -134,6 +155,7 @@ try {
 <progress id="progress" max="1" value="0"></progress>
 <p id="upload_status" role="status" aria-live="polite">Kies een archiefbestand.</p>
 <div id="inventory_result" aria-live="polite"></div>
+<div id="address_result" aria-live="polite"></div>
 <script nonce="<?= $h($nonce) ?>">
 "use strict";
 const csrf=<?= json_encode($csrf,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
@@ -142,10 +164,14 @@ const sel=document.getElementById("job"),fileInput=document.getElementById("arch
 const buttons=["start","cancel","refresh"].map(id=>document.getElementById(id));
 const inventoryLabels={not_received:"onvolledig",awaiting_inventory:"wacht op inventarisatie",processing:"inventarisatie gestart",blocked:"inventarisatie geblokkeerd",inventory_ready:"inventarisatie gereed",inventory_ready_with_errors:"inventarisatie met aandachtspunten",inventory_status_unavailable:"inventarisatiestatus niet beschikbaar"};
 let jobs=[];
+const addressEnabled=<?= $addressEnabled?'true':'false' ?>;
+const addressTarget=document.getElementById("address_result");
+let addressEpoch=0;
 function showInventory(){
     const job=jobs.find(j=>j.id===sel.value);
     const target=document.getElementById("inventory_result");
     target.replaceChildren();
+    addressTarget.replaceChildren();addressEpoch++;
     if(!job)return;
     const r=job.inventory||{};
     const p=document.createElement("p");p.textContent=inventoryLabels[r.state]||"Inventarisatiestatus onbekend";
@@ -171,7 +197,57 @@ function showInventory(){
         list.append(li);
     }
     target.append(list);
-    const note=document.createElement("p");note.textContent="Maximaal 20 mapgebaseerde voorstellen. Tekstherkenning is begrensd; scans, CAD, foto's en overige bronnen vragen vervolgcontrole. Geen BAG-bevestiging, gebouw-/projectaanmaak of kennisvrijgave.";target.append(note)
+    const note=document.createElement("p");note.textContent="Maximaal 20 mapgebaseerde samenvattingen. Tekstherkenning is begrensd; scans, CAD, foto's en overige bronnen vragen vervolgcontrole. Geen gebouw-/projectaanmaak of kennisvrijgave.";target.append(note);
+    if(r.address_index_sha256 && r.site_address_observations>0){
+        const open=document.createElement("button");open.type="button";open.textContent="Alle adresvoorstellen beoordelen ("+r.site_address_observations+")";
+        open.addEventListener("click",()=>loadAddresses(job,0));target.append(open);
+    }
+}
+async function loadAddresses(job,offset){
+    const epoch=++addressEpoch;
+    addressTarget.replaceChildren();
+    const text=document.createElement("p");text.textContent="Adresvoorstellen ophalen…";addressTarget.append(text);
+    try{
+        const result=await request("address_list",{id:job.id,manifest:job.inventory.manifest_sha256,offset:String(offset)});
+        if(epoch!==addressEpoch||sel.value!==job.id)return;
+        addressTarget.replaceChildren();
+        const page=result.page;
+        const heading=document.createElement("h3");heading.textContent="Projectadresvoorstellen · "+(page.offset+1)+"–"+Math.min(page.offset+page.rows.length,page.total)+" van "+page.total;addressTarget.append(heading);
+        const info=document.createElement("p");info.textContent="Alleen een volledig, enkelvoudig adres wordt bij de gekozen officiële Nederlandse of Vlaamse adresdienst gecontroleerd. De controle maakt geen gebouw aan en toont uitsluitend toegankelijke bestaande kandidaten.";addressTarget.append(info);
+        for(const row of page.rows){
+            const section=document.createElement("section");section.style.borderTop="1px solid #dfe6ee";section.style.padding="12px 0";
+            const title=document.createElement("strong");title.textContent=row.value;section.append(title);
+            const source=document.createElement("p");source.textContent=(row.candidate_name||"Nog geen dossier")+" · "+row.source_member+" · "+row.locator.kind+" "+row.locator.number+", regel "+row.locator.line;section.append(source);
+            const button=document.createElement("button");button.type="button";button.textContent=addressEnabled?"Adres en gebouwen controleren":"Adrescontrole nog niet vrijgegeven";button.disabled=!addressEnabled;
+            const output=document.createElement("div");output.setAttribute("role","status");
+            button.addEventListener("click",async()=>{
+                if(!confirm("Het herkende adres controleren bij de officiële adresdienst? Er wordt geen document verzonden en geen gebouw aangemaakt."))return;
+                button.disabled=true;output.textContent="Adres controleren…";
+                try{
+                    const answer=await request("address_verify",{id:job.id,manifest:job.inventory.manifest_sha256,proposal:row.id},"{}");
+                    if(epoch!==addressEpoch||sel.value!==job.id)return;
+                    const r=answer.review;output.replaceChildren();
+                    const status=document.createElement("p");
+                    const states={manual_address_review:"Adres onvolledig of samengesteld; handmatig beoordelen.",official_address_not_unique:"Geen unieke exacte officiële adresmatch.",official_address_changed:"Officieel adres is gewijzigd; opnieuw beoordelen.",official_address_unavailable:"Adresdienst niet beschikbaar."};
+                    status.textContent=states[r.state]||"Officieel adres geverifieerd; gebouwidentiteit nog niet bevestigd.";output.append(status);
+                    if(r.state==="official_address_verified"){
+                        const p=document.createElement("p");p.textContent=r.address.street_address+", "+r.address.postal_code+" "+r.address.city+" · "+(r.address.source==="nl"?"BAG/PDOK":"Vlaams adresregister");output.append(p);
+                        if(!r.matches.length){const n=document.createElement("p");n.textContent="Geen toegankelijke gebouwmatch gevonden. Centrale controle blijft vereist vóór nieuwe aanmaak.";output.append(n)}
+                        for(const match of r.matches){
+                            const line=document.createElement("p");const link=document.createElement("a");link.href="/office-test/gebouwen?id="+encodeURIComponent(match.id);link.textContent=match.name;line.append(link,document.createTextNode(" · "+match.street_address+" · "+({same_bag_address:"zelfde BAG-adres",same_address_components:"zelfde adres",address_conflict:"adresconflict"})[match.basis]+" — beoordelen"));output.append(line);
+                        }
+                        if(r.match_limit_reached){const p=document.createElement("p");p.textContent="Meer kandidaten aanwezig; handmatige beoordeling vereist.";output.append(p)}
+                    }
+                }catch(e){if(epoch===addressEpoch)output.textContent="Controle niet bevestigd: "+e.message}
+                finally{button.disabled=!addressEnabled}
+            });
+            section.append(button,output);addressTarget.append(section);
+        }
+        for(const [label,next] of [["Vorige 25",offset-25],["Volgende 25",offset+25]]){
+            if(next<0||next>=page.total)continue;
+            const b=document.createElement("button");b.type="button";b.textContent=label;b.addEventListener("click",()=>loadAddresses(job,next));addressTarget.append(b);
+        }
+    }catch(e){if(epoch===addressEpoch)text.textContent="Adresvoorstellen niet beschikbaar: "+e.message}
 }
 sel.addEventListener("change",showInventory);
 let busy=false;

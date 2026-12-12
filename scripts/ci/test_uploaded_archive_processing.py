@@ -106,6 +106,24 @@ class UploadInventoryTests(unittest.TestCase):
         sources = [f for f in inventory["files"] if f["member"].endswith(".txt")]
         self.assertTrue(all(f["document_evidence"]["source_sha256"] == f["sha256"] for f in sources))
         self.assertFalse(inventory["canonical_records_created"])
+        index = self.root / j["id"] / "address-proposals.json"
+        self.assertEqual(hashlib.sha256(index.read_bytes()).hexdigest(), result["address_index_sha256"])
+        page = self.php("echo json_encode($s->addressProposals('7',$argv[3],$argv[4],0));",
+                        j["id"], result["manifest_sha256"])
+        self.assertEqual(page["total"], 2)
+        self.assertEqual(len(page["rows"]), 2)
+        proposal = page["rows"][0]
+        self.assertEqual(proposal["source_sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(self.php("echo json_encode($s->addressProposal('7',$argv[3],$argv[4],$argv[5]));",
+                                  j["id"], result["manifest_sha256"], proposal["id"]), proposal)
+        for owner, manifest in [("8", result["manifest_sha256"]), ("7", "0"*64)]:
+            denied = self.php("try{$s->addressProposals($argv[3],$argv[4],$argv[5],0);echo json_encode(false);}catch(DomainException $e){echo json_encode(true);}",
+                              owner, j["id"], manifest)
+            self.assertTrue(denied)
+        index.chmod(0o600)
+        index.write_bytes(index.read_bytes()+b" ")
+        self.assertTrue(self.php("try{$s->addressProposals('7',$argv[3],$argv[4],0);echo json_encode(false);}catch(DomainException $e){echo json_encode(true);}",
+                                 j["id"], result["manifest_sha256"]))
 
     def test_wrong_owner_and_changed_bytes(self):
         j = self.upload(self.zip([("a.calc", b"fixture")]))

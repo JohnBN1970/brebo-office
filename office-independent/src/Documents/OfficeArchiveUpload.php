@@ -18,7 +18,7 @@ final class OfficeArchiveUpload
     public const RESERVE_BYTES = 5 * 1024 ** 3;
     public const CHUNK_BYTES = 8 * 1024 ** 2;
     private const INVENTORY_BUFFER = 256 * 1024 ** 2;
-    private const INVENTORY_JOB_RESERVE = 65 * 1024 ** 2;
+    private const INVENTORY_JOB_RESERVE = 73 * 1024 ** 2;
     private const MAX_JOBS = 128;
     private const MAX_OPEN_PER_OWNER = 8;
     private string $root;
@@ -208,6 +208,8 @@ final class OfficeArchiveUpload
                 $out['content_scanned']=$r['content_scanned']??0;
                 $out['content_pending']=$r['content_pending']??$out['files'];
                 $out['site_address_observations']=$r['site_address_observations']??0;
+                $out['address_index_sha256']=$r['address_index_sha256']??null;
+                if ($out['address_index_sha256']!==null && (!is_string($out['address_index_sha256']) || !preg_match('/^[a-f0-9]{64}$/D',$out['address_index_sha256']))) throw new RuntimeException('invalid_inventory');
                 foreach (['content_scanned','content_pending','site_address_observations'] as $key)
                     if (!is_int($out[$key])||$out[$key]<0||$out[$key]>240000) throw new RuntimeException('invalid_inventory');
                 if ($out['content_scanned']+$out['content_pending']!==$out['files']
@@ -270,6 +272,61 @@ final class OfficeArchiveUpload
     {
         $this->owner($owner);
         return $this->locked(fn() => $this->publicData($this->own($owner, $id), true));
+    }
+
+    /** Snapshot-bound, owner-scoped address evidence. Never take address text from POST. */
+    private function addressRows(string $owner,string $id,string $manifest): array
+    {
+        $this->owner($owner);
+        return $this->locked(function() use ($owner,$id,$manifest) {
+            $job=$this->own($owner,$id);
+            $summary=$this->inventorySummary($job);
+            if (!in_array($summary['state'],['inventory_ready','inventory_ready_with_errors'],true)
+                || !hash_equals($summary['manifest_sha256'],$manifest) || !is_string($summary['address_index_sha256']??null))
+                throw new DomainException('address_review_snapshot_changed');
+            $path=$this->root.'/'.$id.'/address-proposals.json';
+            $this->privateFile($path);
+            if (filesize($path)>8*1024**2) throw new RuntimeException('address_review_index_invalid');
+            $raw=file_get_contents($path,false,null,0,8*1024**2+1);
+            if (!is_string($raw)||strlen($raw)>8*1024**2||!hash_equals($summary['address_index_sha256'],hash('sha256',$raw)))
+                throw new DomainException('address_review_snapshot_changed');
+            $data=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+            $rows=$data['observations']??null;
+            if (($data['contract']??null)!=='office-archive-address-proposals-v1'||($data['job_id']??null)!==$id
+                ||($data['archive_sha256']??null)!==$summary['archive_sha256']||($data['manifest_sha256']??null)!==$manifest
+                ||!is_array($rows)||!array_is_list($rows)||count($rows)>3000||count($rows)!==$summary['site_address_observations'])
+                throw new RuntimeException('address_review_index_invalid');
+            $seen=[];
+            foreach ($rows as $row) {
+                $loc=$row['locator']??null;
+                if (!is_array($row)||!is_string($row['id']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['id'])
+                    ||isset($seen[$row['id']])||!is_string($row['source_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_sha256'])
+                    ||!is_string($row['source_member']??null)||strlen($row['source_member'])>4096
+                    ||!is_string($row['value']??null)||strlen($row['value'])>960
+                    ||!(($row['candidate_id']??null)===null||(is_string($row['candidate_id'])&&preg_match('/^[a-f0-9]{64}$/D',$row['candidate_id'])))
+                    ||!(($row['candidate_name']??null)===null||(is_string($row['candidate_name'])&&strlen($row['candidate_name'])<=4096))
+                    ||!is_array($loc)||!in_array($loc['kind']??null,['page','paragraph','text'],true)
+                    ||!is_int($loc['number']??null)||$loc['number']<1||$loc['number']>10000
+                    ||!is_int($loc['line']??null)||$loc['line']<1||$loc['line']>1000000)
+                    throw new RuntimeException('address_review_index_invalid');
+                $seen[$row['id']]=true;
+            }
+            return $rows;
+        });
+    }
+
+    public function addressProposals(string $owner,string $id,string $manifest,int $offset): array
+    {
+        if ($offset<0||$offset>3000) throw new DomainException('address_review_offset_invalid');
+        $rows=$this->addressRows($owner,$id,$manifest);
+        return ['total'=>count($rows),'offset'=>$offset,'rows'=>array_slice($rows,$offset,25)];
+    }
+
+    public function addressProposal(string $owner,string $id,string $manifest,string $proposal): array
+    {
+        foreach ($this->addressRows($owner,$id,$manifest) as $row)
+            if (hash_equals($row['id'],$proposal)) return $row;
+        throw new DomainException('address_review_proposal_not_found');
     }
 
     public function begin(string $owner, string $name, int $size): array
