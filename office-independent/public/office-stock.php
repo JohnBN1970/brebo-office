@@ -57,11 +57,14 @@ try {
     require_once dirname(__DIR__).'/src/WorkingBudget/ProjectMaterialSchedule.php';
     $planningEnabled=!$settings&&ProjectMaterialSchedule::enabled();
     $planningView=$planningEnabled&&($val($_GET,'view')==='planning'||($method==='POST'&&($_POST['action']??null)==='assign_planning'));
-    $planningProject=null;$planningData=null;$planningNotice='';$planningProjects=['rows'=>[],'more'=>false];
+    $planningProject=null;$planningData=null;$planningNotice='';$planningProjects=['rows'=>[],'more'=>false];$planningLine=null;$planningPage=0;
     if($planningView){
         $materialSchedule=new ProjectMaterialSchedule($db);
         $selection=$method==='POST'?($_POST['planning_project']??null):($_GET['planning_project']??null);
         $planningProject=$selection===null||$selection===''?null:Stock::integer($selection,true);
+        $planningLine=isset($_GET['plan_line'])?Stock::integer($_GET['plan_line'],true):null;
+        $planningPage=Stock::integer($_GET['plan_page']??'0');
+        if($planningPage>100)throw new DomainException('Ongeldige materiaalplanningpagina.');
     }
     $position=isset($_GET['position'])?Stock::integer($_GET['position'],true):null;
     $search=$val($_GET,'q');$page=Stock::integer($_GET['page']??'0');
@@ -112,7 +115,7 @@ try {
         if($planningProject!==null){
             $access=new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
             if(!$access->canRead($actor,$planningProject)){http_response_code(403);exit('Geen toegang tot projectplanning.');}
-            try{$planningData=$materialSchedule->forProject($planningProject);}
+            try{$planningData=$materialSchedule->forProject($planningProject,$actor);}
             catch(DomainException $e){$planningNotice='Materiaalplanning niet beschikbaar: actuele vergrendelde begroting of bron ontbreekt.';}
         }
     }
@@ -176,7 +179,7 @@ $states=['missing_assignment'=>'Nog koppelen','invalid_material'=>'Materiaaliden
 <p>Werkbegroting <?= $h($planningData['baseline_id']) ?> · versie <?= $h($planningData['baseline_version']) ?>. <?= $planningData['schedule_complete']?'Alle materiaalregels gepland.':'Nog niet alle materiaalregels zijn ingepland.' ?></p>
 <p class="stock-muted">Leverancierslevertijden, veiligheidsmarge, technische vrijgave en voorraad-/orderdekking worden afzonderlijk gecontroleerd. Dit scherm plaatst geen bestelling.</p>
 <div class="stock-table"><table><thead><tr><th>Materiaalregel</th><th>Hoeveelheid</th><th>Activiteit</th><th>Benodigd op</th><th>Status</th></tr></thead><tbody>
-<?php foreach($planningData['rows'] as $r): ?>
+<?php foreach(array_slice($planningData['rows'],$planningPage*50,50) as $r): ?>
 <tr><td><?= $h($r['material']['article_code']??'Onbekend') ?><small><?= $h($r['material']['specification']??'Identiteit controleren') ?> · regel <?= $h($r['baseline_line_id']) ?></small></td>
 <td><?= $fmt($r['material']['quantity_milli']??null) ?> <?= $h($r['material']['unit']??'') ?></td>
 <td><?= $h($r['activity_code']??'—') ?> <small><?= $h($r['activity_title']??'') ?></small></td>
@@ -184,13 +187,22 @@ $states=['missing_assignment'=>'Nog koppelen','invalid_material'=>'Materiaaliden
 <td><?= $h($states[$r['state']]??'Controle vereist') ?>
 <?php if($r['has_existing_purchase']||$r['has_existing_stock_allocation']): ?><small>Bestaande inkoop / voorraaddekking: niet automatisch wijzigen.</small><?php endif; ?>
 <?php if($planningData['can_assign']&&$r['material']!==null&&$planningData['activities']!==[]): ?>
-<details><summary>Koppelen / herbeoordelen</summary>
-<?= $form('assign_planning').$hidden('planning_project',$planningProject).$hidden('baseline_line',$r['baseline_line_id']).$hidden('assignment_revision',$r['assignment_revision']) ?>
-<label>Activiteit<select name="activity_binding" required><option value="">Selecteer actuele activiteit</option>
-<?php foreach($planningData['activities'] as $a): ?><option value="<?= $h($a['id'].':'.$a['revision']) ?>" <?= $r['activity_id']===(int)$a['id']?'selected':'' ?>><?= $h($a['code'].' · '.$a['title'].' · '.($a['starts_at']??'Geen datum')) ?></option><?php endforeach; ?>
-</select></label><label>Reden / controle<input name="reason" maxlength="500" required></label><button>Koppeling opslaan</button></form></details>
+<small><a href="<?= $h($url($path,['view'=>'planning','planning_project'=>$planningProject,'plan_page'=>$planningPage,'plan_line'=>$r['baseline_line_id']])) ?>#material-assignment">Koppelen / herbeoordelen</a></small>
 <?php endif; ?></td></tr>
 <?php endforeach; ?></tbody></table></div>
+<nav aria-label="Materiaalplanning paginering"><?php if($planningPage>0): ?><a href="<?= $h($url($path,['view'=>'planning','planning_project'=>$planningProject,'plan_page'=>$planningPage-1])) ?>">Vorige</a> <?php endif; ?><?php if(count($planningData['rows'])>($planningPage+1)*50): ?><a href="<?= $h($url($path,['view'=>'planning','planning_project'=>$planningProject,'plan_page'=>$planningPage+1])) ?>">Volgende</a><?php endif; ?></nav>
+<?php if($planningData['can_assign']&&$planningLine!==null): 
+$selected=null;
+foreach($planningData['rows'] as $candidate)if($candidate['baseline_line_id']===$planningLine)$selected=$candidate;
+if($selected!==null&&$selected['material']!==null&&$planningData['activities']!==[]):
+?>
+<section id="material-assignment"><h3>Materiaalregel <?= $h($selected['baseline_line_id']) ?> koppelen</h3>
+<p><?= $h($selected['material']['article_code'].' · '.$selected['material']['specification']) ?> · <?= $fmt($selected['material']['quantity_milli']) ?> <?= $h($selected['material']['unit']) ?></p>
+<?= $form('assign_planning').$hidden('planning_project',$planningProject).$hidden('baseline_line',$selected['baseline_line_id']).$hidden('assignment_revision',$selected['assignment_revision']) ?>
+<label>Activiteit<select name="activity_binding" required><option value="">Selecteer actuele activiteit</option>
+<?php foreach($planningData['activities'] as $a): ?><option value="<?= $h($a['id'].':'.$a['revision']) ?>" <?= $selected['activity_id']===(int)$a['id']?'selected':'' ?>><?= $h($a['code'].' · '.$a['title'].' · '.($a['starts_at']??'Geen datum')) ?></option><?php endforeach; ?>
+</select></label><label>Reden / controle<input name="reason" maxlength="500" required></label><button>Koppeling opslaan</button></form></section>
+<?php endif; endif; ?>
 <?php if($planningData['rows']===[]): ?><p>Geen materiaalregels in de huidige werkbegroting.</p><?php endif; ?>
 <?php if($planningData['activity_limit']): ?><p>Maximaal 500 actieve activiteiten getoond.</p><?php endif; ?>
 <?php endif; ?>
