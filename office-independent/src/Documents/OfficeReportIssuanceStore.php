@@ -42,14 +42,20 @@ final class OfficeReportIssuanceStore
         return $row===false?null:$row;
     }
 
-    public function readBuilding(int $building,string $report,int $revision):?array
+    public function readBuilding(int $building,string $report,int $revision,bool $lock=true):?array
     {
-        $this->requireTransaction();
+        if($lock)$this->requireTransaction();
         if($building<1)throw new InvalidArgumentException('invalid_issuance_context');
-        $q=$this->db->prepare("SELECT * FROM office_report_issuances WHERE project_id='' AND building_id=? AND report_id=? AND revision=? FOR UPDATE");
+        $q=$this->db->prepare("SELECT * FROM office_report_issuances WHERE project_id='' AND building_id=? AND report_id=? AND revision=?".($lock?' FOR UPDATE':''));
         $q->execute([$building,$report,$revision]);
         $row=$q->fetch(PDO::FETCH_ASSOC);
-        return $row===false?null:$row;
+        if($row===false)return null;
+        $q=$this->db->prepare("SELECT report_number FROM office_report_number_receipts
+            WHERE project_id='' AND building_id=? AND report_id=? AND revision=? AND administration_code=?".($lock?' FOR UPDATE':''));
+        $q->execute([$building,$report,$revision,$row['administration_code']]);
+        $number=$q->fetchColumn();
+        if(!is_string($number)||!hash_equals($number,(string)$row['report_number']))throw new RuntimeException('issuance_receipt_integrity_failed');
+        return $row;
     }
 
     public function insertBuilding(int $building,string $report,int $revision,string $administration,string $number,
