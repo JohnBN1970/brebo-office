@@ -415,4 +415,4 @@ echo "OFFICE_STOCK_WORKSPACE_HTTP_CHECKS=".($checks-$beforeHttp)."\n";
 $beforeControl=$checks;
 require_once __DIR__.'/StockPurchaseControlFixture.php';
 stockPurchaseControlFixture($db);
-echo "OFFICE_STOCK_PURCHASE_CONTROL_CHECKS=".($checks-$beforeControl)."\n";
+echo "OFFICE_STOCK_PURCHASE_CONTROL_AND_HTTP_CHECKS=".($checks-$beforeControl)."\n";
