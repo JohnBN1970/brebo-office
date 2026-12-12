@@ -19,6 +19,7 @@ final class PurchaseOrderService
 
     public function createDraft(int $projectId, int $actorId, int $supplierRelationId, string $orderRef, array $lines): int
     {
+        if (StockPurchaseControl::stockReference($orderRef)) throw new DomainException('Automatic stock order reference is reserved.');
         if ($this->db->inTransaction()) throw new DomainException('Purchase order service owns transaction.');
         $this->db->beginTransaction();
         try {
