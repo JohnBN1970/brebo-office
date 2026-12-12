@@ -12,6 +12,7 @@ final class OfficeNavigation {
     'projecten'=>['Projecten','/projecten'],
     'gebouwen'=>['Gebouwen','/gebouwen'],
     'personeel'=>['Personeel','/projecten?view=inzet'],
+    'materialen'=>['Materialen en prijzen','/materialen'],
     'voorraad'=>['Voorraad','/resources/voorraad'],
     'calculatie-offertes'=>['Calculatie & Offertes','/calculatie'],
     'finance'=>['Finance','/finance'],
@@ -29,6 +30,7 @@ final class OfficeNavigation {
     if(str_starts_with($path,'/office-test/rapportagestudio')||($path==='/office-test/documenten'&&($_GET['view']??'')==='reports'))return 'rapporten';
     if(str_starts_with($path,'/office-test/documenten')||str_starts_with($path,'/office-test/email')||str_starts_with($path,'/office-test/mail'))return 'informatie';
     if(str_starts_with($path,'/office-test/gebouwen')||str_starts_with($path,'/office-test/inspectie')||str_starts_with($path,'/office-test/onderhoud'))return 'gebouwen';
+    if($path==='/office-test/materialen')return 'materialen';
     if($path==='/office-test/resources/voorraad')return 'voorraad';
     if(str_starts_with($path,'/office-test/inzet/')||str_starts_with($path,'/office-test/personeel'))return 'personeel';
     if(str_starts_with($path,'/office-test/projecten'))return 'projecten';
@@ -39,6 +41,7 @@ final class OfficeNavigation {
     foreach(self::AREAS as$key=>[$label,$path]){
       if(in_array($key,['kwaliteit','risicos','inkoop'],true)&&!self::governanceVisible())continue;
       if($key==='finance'&&!self::financeVisible())continue;
+      if($key==='materialen'&&!self::materialsVisible())continue;
       if($key==='voorraad'&&!self::stockVisible())continue;
       if($key==='calculatie-offertes'&&!self::calculationVisible())continue;
       if($key==='rapporten'&&!self::reportStudioVisible())continue;
@@ -79,6 +82,19 @@ final class OfficeNavigation {
     } catch (\Throwable $e) {
       return false;
     }
+  }
+  public static function materialsVisible():bool {
+    if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_MATERIALS_ENABLED')!=='enabled'
+        ||getenv('OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED')!=='enabled'||!self::routeAvailable('/office-test/materialen'))return false;
+    try{
+      foreach(['OfficeMount.php','WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInterface.php',
+          'WebsiteOfficeCrmSessionRepository.php','WebsiteOfficeCrmCookieSessionProvider.php'] as $file)require_once __DIR__.'/'.$file;
+      require_once dirname(__DIR__).'/Materials/OfficeMaterialAccess.php';
+      $dsn=getenv('OFFICE_INTAKE_PDO_DSN');if(!is_string($dsn)||!str_starts_with($dsn,'mysql:'))return false;
+      $db=new \PDO($dsn,getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION]);
+      $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
+      return $operator!==null&&(new \Brebo\Office\Materials\OfficeMaterialAccess($db))->allows($operator->operatorId,'read');
+    }catch(\Throwable $e){return false;}
   }
   public static function stockVisible():bool {
     if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_STOCK_ENABLED')!=='enabled'
@@ -188,7 +204,7 @@ final class OfficeNavigation {
         // inside the existing Inzet workbench without duplicate sidebar links.
         ['Arbeid & Inzet','/office-test/projecten?view=inzet']
       ]:[]],
-      ['Resources','resources',array_merge($projectsAvailable?[['Personeel','/office-test/personeel/medewerkers']]:[],self::stockVisible()?[['Voorraad','/office-test/resources/voorraad']]:[])],
+      ['Resources','resources',array_merge($projectsAvailable?[['Personeel','/office-test/personeel/medewerkers']]:[],self::materialsVisible()?[['Materialen en prijzen','/office-test/materialen']]:[],self::stockVisible()?[['Voorraad','/office-test/resources/voorraad']]:[])],
       ['Finance','bedrijfsvoering',array_merge(self::financeVisible()?[
         ['Finance overzicht','/office-test/finance'],
         ...(getenv('OFFICE_SALES_ENABLED')==='enabled'?[['Verkoopfacturen','/office-test/finance/verkoop']]:[]),
@@ -212,7 +228,7 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/marketing'))$selected='marketing';
     elseif(str_starts_with($path,'/office-test/inzet/')||str_starts_with($path,'/office-test/projecten'))$selected='projecten';
     elseif(str_starts_with($path,'/office-test/gebouwen'))$selected='gebouwen';
-    elseif(str_starts_with($path,'/office-test/personeel')||$path==='/office-test/resources/voorraad')$selected='resources';
+    elseif(str_starts_with($path,'/office-test/personeel')||in_array($path,['/office-test/materialen','/office-test/resources/voorraad'],true))$selected='resources';
     elseif(str_starts_with($path,'/office-test/inkoop')||str_starts_with($path,'/office-test/finance'))$selected='bedrijfsvoering';
     elseif(str_starts_with($path,'/office-test/informatie'))$selected='informatie';
     elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos')||$path==='/office-test/beheer/ai-kennis')$selected='kennis';

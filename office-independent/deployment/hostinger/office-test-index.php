@@ -146,6 +146,7 @@ $routes = [
   '/office-test/finance/concept' => 'office-finance-draft.php',
   '/office-test/inzet/dienst/nieuw' => 'office-inzet-shift-create.php',
   '/office-test/inzet/importcontrole' => 'office-inzet-import-review.php',
+  '/office-test/instellingen/integraties/ftd' => 'office-ftd-project-import.php',
   '/office-test/inzet/dienst/annuleren' => 'office-inzet-shift-cancel.php',
   '/office-test/inzet/dienst/verplaatsen' => 'office-inzet-shift-reschedule.php',
   '/office-test/inzet/aanwezigheid' => 'office-onsite-presence-review.php',

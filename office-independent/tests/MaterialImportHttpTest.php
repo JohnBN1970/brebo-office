@@ -30,16 +30,17 @@ $alice=str_repeat('a',64);$bob=str_repeat('b',64);$q=$db->prepare('INSERT INTO o
 foreach(['alice'=>$alice,'bob'=>$bob]as$id=>$token)$q->execute([hash('sha256',$token),$id,gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=sys_get_temp_dir().'/office-material-http-'.bin2hex(random_bytes(8));mkdir($root,0700);mkdir($root.'/public',0700);mkdir($root.'/storage',0700);
 $page=realpath(__DIR__.'/../public/office-materials.php');
-file_put_contents($root.'/public/router.php',"<?php \$_SERVER['HTTPS']='on'; require ".var_export($page,true).";");
-$env=getenv();foreach(['OFFICE_BASE_PATH'=>'/office-test','OFFICE_MATERIALS_ENABLED'=>'enabled','OFFICE_PUBLIC_HOST'=>'office-materials.test','OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>'root','OFFICE_INTAKE_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>$dsn,'OFFICE_MATERIALS_CANONICAL_DB_USER'=>'root','OFFICE_MATERIALS_CANONICAL_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_DOCUMENT_STORAGE_ROOT'=>$root.'/storage']as$key=>$value)$env[$key]=$value;
+$nav=realpath(__DIR__.'/../src/Intake/OfficeNavigation.php');
+file_put_contents($root.'/public/router.php',"<?php \$_SERVER['HTTPS']='on'; require ".var_export($nav,true)."; \\Brebo\\Office\\Intake\\OfficeNavigation::register(); require ".var_export($page,true).";");
+$env=getenv();foreach(['OFFICE_BASE_PATH'=>'/office-test','OFFICE_MATERIALS_ENABLED'=>'enabled','OFFICE_TEST_NAV_V2_ENABLED'=>'enabled','OFFICE_PUBLIC_HOST'=>'office-materials.test','OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>'root','OFFICE_INTAKE_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>$dsn,'OFFICE_MATERIALS_CANONICAL_DB_USER'=>'root','OFFICE_MATERIALS_CANONICAL_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_DOCUMENT_STORAGE_ROOT'=>$root.'/storage']as$key=>$value)$env[$key]=$value;
 putenv('OFFICE_BASE_PATH=/office-test');require_once __DIR__.'/../src/Intake/OfficeMount.php';$sessionName=\Brebo\Office\Intake\OfficeMount::cookieName('session');
 $port=random_int(18000,22000);$pipes=[];$process=proc_open([PHP_BINARY,'-S','127.0.0.1:'.$port,'-t',$root.'/public',$root.'/public/router.php'],[['pipe','r'],['file',$root.'/server.log','a'],['file',$root.'/server.log','a']],$pipes,null,$env);
 if(!is_resource($process))throw new RuntimeException('PHP test server could not start');
 $cookies=[];
-$request=static function(?string $token,array $post=[])use($port,$sessionName,&$cookies):array{
+$request=static function(?string $token,array $post=[],string $query='')use($port,$sessionName,&$cookies):array{
  $headers=['Host: office-materials.test'];$jar=$cookies;if($token!==null)$jar[$sessionName]=$token;
  if($jar!==[])$headers[]='Cookie: '.implode('; ',array_map(static fn(string $k,string $v):string=>$k.'='.$v,array_keys($jar),array_values($jar)));
- $curl=curl_init('http://127.0.0.1:'.$port.'/office-test/materialen');
+ $curl=curl_init('http://127.0.0.1:'.$port.'/office-test/materialen'.$query);
  curl_setopt_array($curl,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>10,CURLOPT_HTTPHEADER=>$headers,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_HEADERFUNCTION=>static function($handle,string $line)use(&$cookies):int{if(preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i',$line,$m))$cookies[$m[1]]=$m[2];return strlen($line);}]);
  if($post!==[])curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>http_build_query($post)]);
  $body=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);curl_close($curl);return ['status'=>$status,'body'=>(string)$body];
@@ -50,6 +51,10 @@ try{
  for($i=0;$i<100;$i++){if($request(null)['status']>0)break;usleep(100000);}
  $expect($request(null)['status']===302,'anonymous request must redirect to Office login');
  $first=$request($alice);$expect($first['status']===200,'authorized import screen');$csrf=$hidden($first['body'],'csrf');
+ $expect(str_contains($first['body'],'data-office-theme="brebo-2026"')&&str_contains($first['body'],'office-global-nav-v2')&&str_contains($first['body'],'Resources / Materialen en prijzen'),'materials uses the registered shared Office shell');
+ $expect(!str_contains($first['body'],'<style>'),'no private inline stylesheet');
+ $supplierPage=$request($alice,[],'?view=suppliers');$expect($supplierPage['status']===200&&str_contains($supplierPage['body'],'CI-A')&&str_contains($supplierPage['body'],'Leverancier A'),'canonical supplier directory');
+ $supplierEmpty=$request($alice,[],'?view=suppliers&supplier_q=not-found');$expect($supplierEmpty['status']===200&&str_contains($supplierEmpty['body'],'Geen leveranciers gevonden.'),'supplier search before pagination');
  $expect($request($alice,['action'=>'preview','csrf'=>'wrong'])['status']===403,'invalid CSRF rejected');
  $preview=$request($alice,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>"Leverancier;Artikelcode;Omschrijving;Prijs;Eenheid\nLeverancier A;000123;Schroeven;45,00;st"]);
  $expect($preview['status']===200&&str_contains($preview['body'],'000123'),'text becomes editable review');$review=$hidden($preview['body'],'review_token');
@@ -68,7 +73,7 @@ try{
  $result=$request($alice,$variantPost);
  $expect($result['status']===200&&str_contains($result['body'],'Materialen en prijsversies opgeslagen'),'reviewed trade length published via HTTP');
  $expect((string)$db->query('SELECT net_price FROM brebo_article_price ORDER BY id DESC LIMIT 1')->fetchColumn()==='4.5000','source price per length converted per metre');
- $bobPage=$request($bob);$expect($bobPage['status']===200,'read-only user can open screen');$expect($request($bob,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>'x'])['status']===403,'read-only user cannot import');
+ $bobPage=$request($bob);$expect($bobPage['status']===200,'read-only user can open screen');$expect($request($bob,[],'?view=suppliers')['status']===200,'read-only user can view existing suppliers');$expect($request($bob,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>'x'])['status']===403,'read-only user cannot import');
  echo "MATERIAL_HTTP_MYSQL=PASS\n";
 }finally{
  proc_terminate($process);proc_close($process);

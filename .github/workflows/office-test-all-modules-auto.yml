@@ -367,7 +367,9 @@ jobs:
       - name: Validate native project detail repository
         run: php office-independent/tests/OfficeNativeProjectRepositoryTest.php
       - name: Validate FTD project import preview
-        run: php office-independent/tests/OfficeFtdProjectImportPreviewTest.php
+        run: |
+          php office-independent/tests/OfficeFtdProjectImportPreviewTest.php
+          php office-independent/tests/OfficeFtdProjectTransferTest.php
       - name: Validate FTD written hours reception and variance
         run: php office-independent/tests/OfficeFtdHoursSnapshotTest.php
       - name: Verify maintenance registration, scenario finance and authenticated HTTP
