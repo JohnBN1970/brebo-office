@@ -1,0 +1,205 @@
+<?php
+declare(strict_types=1);
+namespace Brebo\Office\WorkingBudget;
+
+use PDO;
+use DomainException;
+use Throwable;
+use Brebo\Office\Governance\Infrastructure\PdoOfficeGovernanceStore;
+
+require_once dirname(__DIR__).'/Governance/bootstrap.php';
+
+/**
+ * Conservative transition between the two existing procurement sources.
+ * The native project row is the shared serialization point. Until legacy
+ * records can be classified and reconciled, a project may not create new
+ * obligations through both routes. No guessed matches or mirrored orders.
+ * Off by default; enable only in an explicitly verified Office-test release.
+ */
+final class StockPurchaseControl
+{
+    public static function enabled():bool
+    {
+        return getenv('OFFICE_BASE_PATH')==='/office-test'
+            &&getenv('OFFICE_TEST_STOCK_ENABLED')==='enabled'
+            &&getenv('OFFICE_TEST_STOCK_SCHEMA_VERIFIED')==='enabled'
+            &&getenv('OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED')==='enabled';
+    }
+
+    public static function stockReference(string $reference):bool
+    {
+        return str_starts_with(strtoupper($reference),'STOCK-');
+    }
+
+    private static function query(PDO $db,string $sql,array $args=[]):\PDOStatement
+    {
+        $q=$db->prepare($sql);$q->execute($args);return $q;
+    }
+
+    public static function lockProject(PDO $db,int $project):void
+    {
+        if(!self::enabled()||!$db->inTransaction()||$db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'||$project<1) {
+            throw new DomainException('Verified stock procurement transaction required.');
+        }
+        if(self::query($db,'SELECT id FROM office_projects WHERE id=? FOR UPDATE',[$project])->fetchColumn()===false) {
+            throw new DomainException('Native project unavailable.');
+        }
+    }
+
+    /** Caller holds the native project lock; legacy write gate uses it too. */
+    public static function requireNoLegacyConflict(PDO $db,int $project):void
+    {
+        if(self::query($db,"SELECT id FROM office_procurement_orders WHERE project_id=? AND status<>'cancelled' LIMIT 1 FOR UPDATE",[$project])->fetchColumn()!==false) {
+            throw new DomainException('Existing Inkoop records require reconciliation before stock-generated procurement.');
+        }
+    }
+
+    /** Keep legacy completion/cancellation possible; block a competing new obligation. */
+    public static function guardLegacyWrite(PDO $db,int $project,string $status):void
+    {
+        if(!self::enabled())return;
+        self::lockProject($db,$project);
+        if(in_array($status,['cancelled','received'],true))return;
+        if(self::query($db,"SELECT id FROM office_work_budget_purchase_orders
+            WHERE project_id=? AND status IN ('draft','issued') AND UPPER(order_ref) LIKE 'STOCK-%' LIMIT 1 FOR UPDATE",[$project])->fetchColumn()!==false) {
+            throw new DomainException('Project has a stock-generated material order. Reconcile procurement sources first.');
+        }
+    }
+
+    /** Explicitly protect the existing manual material-order route in the pilot.
+     * Its legacy callers are not yet stock-aware. An existing issued order can
+     * still receive deliveries. No restrictions change outside the pilot flag.
+     */
+    public static function guardDraft(PDO $db,int $project,string $reference):void
+    {
+        if(!self::enabled())return;
+        self::lockProject($db,$project);
+        if(self::stockReference($reference)) {
+            self::requireNoLegacyConflict($db,$project);
+            return;
+        }
+        if(self::query($db,"SELECT id FROM office_work_budget_purchase_orders
+            WHERE project_id=? AND status IN ('draft','issued') AND UPPER(order_ref) LIKE 'STOCK-%' LIMIT 1 FOR UPDATE",[$project])->fetchColumn()!==false
+            ||self::query($db,"SELECT baseline_line_id FROM office_stock_reservations
+            WHERE project_id=? AND (held_milli>0 OR issued_milli>0) LIMIT 1 FOR UPDATE",[$project])->fetchColumn()!==false) {
+            throw new DomainException('Manual material purchase requires stock reconciliation.');
+        }
+    }
+
+    private static function label(string $text):string
+    {
+        $text=trim($text);
+        if($text===''||!mb_check_encoding($text,'UTF-8')||mb_strlen($text,'UTF-8')>500||preg_match('/[\x00-\x1f\x7f]/',$text)) {
+            throw new DomainException('Reason or order evidence required.');
+        }
+        return $text;
+    }
+
+    /** Use the established Inkoop module mandates, project membership, and
+     * linked building scope. An unscoped material order requires all buildings.
+     */
+    private static function context(PDO $db,int $project,int $actor,string $permission):void
+    {
+        $store=new PdoOfficeGovernanceStore($db);
+        $buildings=self::query($db,'SELECT building_id FROM office_project_buildings WHERE project_id=? ORDER BY building_id FOR UPDATE',[$project])->fetchAll(PDO::FETCH_COLUMN);
+        if($buildings===[])throw new DomainException('Verified procurement building scope required.');
+        foreach($buildings as $building) {
+            if(!$store->allowed((string)$actor,'procurement','write',$project,(int)$building)
+                ||!$store->allowed((string)$actor,'procurement',$permission,$project,(int)$building)) {
+                throw new DomainException('Procurement mandate missing.');
+            }
+        }
+    }
+
+    /**
+     * Review the actual canonical order and its immutable automatic-origin
+     * record. Current locked budget and exact quantity/price/identity must
+     * still match. This first adapter supports a single generated line only.
+     */
+    private static function snapshot(PDO $db,int $project,int $order):array
+    {
+        $o=self::query($db,'SELECT id,project_id,supplier_relation_id,order_ref,status FROM office_work_budget_purchase_orders WHERE id=? FOR UPDATE',[$order])->fetch(PDO::FETCH_ASSOC);
+        if(!$o||(int)$o['project_id']!==$project||!self::stockReference((string)$o['order_ref'])||!in_array($o['status'],['draft','issued'],true)) {
+            throw new DomainException('Verified automatic material order unavailable.');
+        }
+        $origin=self::query($db,'SELECT request_key,project_id,baseline_line_id,actor_id,result_json FROM office_stock_procurement_actions WHERE order_id=? FOR UPDATE',[$order])->fetch(PDO::FETCH_ASSOC);
+        if(!$origin||(int)$origin['project_id']!==$project||$o['order_ref']!=='STOCK-'.$origin['request_key']) {
+            throw new DomainException('Missing stock-generated order provenance.');
+        }
+        $data=json_decode($origin['result_json'],true,512,JSON_THROW_ON_ERROR);
+        $draft=$data['draft']??null;
+        $lines=self::query($db,'SELECT l.id,l.baseline_line_id,l.quantity_milli,l.unit_price_cents,
+            b.baseline_id,b.cost_type,bl.locked_at,t.office_project_id,
+            m.article_code,m.specification,m.unit,m.building_id,m.zone_id
+            FROM office_work_budget_purchase_order_lines l
+            JOIN office_calc_work_budget_lines b ON b.id=l.baseline_line_id
+            JOIN office_calc_work_budget_baselines bl ON bl.id=b.baseline_id
+            JOIN office_calc_crm_acceptance_transfers t ON t.id=bl.acceptance_transfer_id
+            JOIN office_work_budget_material_identity m ON m.baseline_line_id=b.id
+            WHERE l.order_id=? ORDER BY l.id FOR UPDATE',[$order])->fetchAll(PDO::FETCH_ASSOC);
+        if(count($lines)!==1||!is_array($draft))throw new DomainException('Automatic order content requires reconciliation.');
+        $l=$lines[0];
+        if((int)$l['baseline_line_id']!==(int)$origin['baseline_line_id']||(int)$l['office_project_id']!==$project
+            ||$l['cost_type']!=='material'||$l['locked_at']===null
+            ||($draft['order_id']??null)!==$order||($draft['supplier_relation_id']??null)!==(int)$o['supplier_relation_id']
+            ||($draft['quantity_milli']??null)!==(int)$l['quantity_milli']||($draft['unit_price_cents']??null)!==(int)$l['unit_price_cents']) {
+            throw new DomainException('Order no longer matches automatic source.');
+        }
+        $latest=self::query($db,'SELECT b.id FROM office_calc_work_budget_baselines b
+            JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id
+            WHERE t.office_project_id=? AND b.locked_at IS NOT NULL ORDER BY b.version_number DESC,b.id DESC LIMIT 1 FOR UPDATE',[$project])->fetchColumn();
+        if($latest===false||(int)$latest!==(int)$l['baseline_id'])throw new DomainException('Budget revision changed; reconcile order.');
+        if(!(new PdoOfficeGovernanceStore($db))->supplierExists((int)$o['supplier_relation_id']))throw new DomainException('Active CRM supplier required.');
+        // PDO numeric representations differ; compare stable string values.
+        $hash=hash('sha256',json_encode([
+            'order'=>[$order,$project,(string)$o['supplier_relation_id'],$o['order_ref']],
+            'line'=>array_map(static fn($v)=>$v===null?null:(string)$v,$l),
+            'origin'=>$origin['result_json'],'maker'=>(string)$origin['actor_id'],
+        ],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+        return ['status'=>$o['status'],'hash'=>$hash,'maker'=>(int)$origin['actor_id']];
+    }
+
+    /** One immutable approval for the exact generated draft, by a different actor. */
+    public static function approve(PDO $db,int $project,int $order,int $actor,string $reason):array
+    {
+        if($actor<1||$order<1||$db->inTransaction())throw new DomainException('Independent purchase approval transaction required.');
+        $reason=self::label($reason);
+        $db->beginTransaction();
+        try{
+            self::lockProject($db,$project);
+            self::context($db,$project,$actor,'approve');
+            self::requireNoLegacyConflict($db,$project);
+            $s=self::snapshot($db,$project,$order);
+            if($s['maker']===$actor)throw new DomainException('An independent procurement reviewer is required.');
+            $prior=self::query($db,'SELECT * FROM office_stock_purchase_approvals WHERE order_id=? FOR UPDATE',[$order])->fetch(PDO::FETCH_ASSOC);
+            if($prior){
+                if((int)$prior['approved_by']!==$actor||!hash_equals($prior['order_sha256'],$s['hash'])||$prior['reason']!==$reason)throw new DomainException('Existing approval cannot be replaced.');
+                $db->commit();return ['order_id'=>$order,'approved'=>false,'order_sha256'=>$s['hash']];
+            }
+            if($s['status']!=='draft')throw new DomainException('Only a draft can be approved.');
+            self::query($db,'INSERT INTO office_stock_purchase_approvals(order_id,order_sha256,approved_by,reason) VALUES(?,?,?,?)',[$order,$s['hash'],$actor,$reason]);
+            $db->commit();return ['order_id'=>$order,'approved'=>true,'order_sha256'=>$s['hash']];
+        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+
+    /** Inside the canonical issue transaction; no network or supplier action. */
+    public static function authorizeIssue(PDO $db,int $project,int $order,int $actor,?string $evidence):void
+    {
+        self::lockProject($db,$project);
+        self::context($db,$project,$actor,'award');
+        self::requireNoLegacyConflict($db,$project);
+        $s=self::snapshot($db,$project,$order);
+        $a=self::query($db,'SELECT * FROM office_stock_purchase_approvals WHERE order_id=? FOR UPDATE',[$order])->fetch(PDO::FETCH_ASSOC);
+        if(!$a||$s['maker']===(int)$a['approved_by']||!hash_equals($a['order_sha256'],$s['hash']))throw new DomainException('Independent approval of exact order required.');
+        if($s['status']==='issued'){
+            if($a['issued_by']===null||$a['issue_evidence']===null||$a['issued_at']===null)throw new DomainException('Issued order evidence missing.');
+            return;
+        }
+        // Verify current reviewer mandate at the point of award as well.
+        self::context($db,$project,(int)$a['approved_by'],'approve');
+        if($a['issued_by']!==null)throw new DomainException('Approval evidence inconsistent.');
+        $evidence=self::label($evidence??'');
+        $q=self::query($db,'UPDATE office_stock_purchase_approvals SET issued_by=?,issue_evidence=?,issued_at=CURRENT_TIMESTAMP WHERE order_id=? AND issued_by IS NULL',[$actor,$evidence,$order]);
+        if($q->rowCount()!==1)throw new DomainException('Issue approval changed.');
+    }
+}
