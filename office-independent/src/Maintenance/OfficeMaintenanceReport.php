@@ -380,7 +380,7 @@ final class OfficeMaintenanceReport
             $rows[]=['Afbakening en methodiek',$r['boundary'].' · '.$r['method']];
             $rows[]=['Samenhang maatregelen',$r['interaction']];
         }
-        foreach($data['assets']??[] as $a){$r=$a['evidence'];$rows[]=['Afschrijving · '.$a['name'],$a['status']==='assessed'?'Lineair, volledig jaar vanaf '.$r['start_year'].' · grondslag '.self::money($r['acquisition_cents'],1).' · restwaarde '.self::money($r['residual_cents'],1).' · economisch '.$r['economic_life_years'].' jaar · technisch '.$r['technical_life_years'].' jaar · bron '.$r['source']:'Herbeoordeling vereist: scenario of bron gewijzigd.'];}
+        foreach($data['assets']??[] as $a){$r=$a['evidence'];$rows[]=['Afschrijving · '.$a['name'],$a['status']==='assessed'?'Lineair, volledig jaar vanaf '.$r['start_year'].' · grondslag '.self::exactEuro($r['acquisition_cents']).' · restwaarde '.self::exactEuro($r['residual_cents']).' · economisch '.$r['economic_life_years'].' jaar · technisch '.$r['technical_life_years'].' jaar · bron '.$r['source']:'Herbeoordeling vereist: scenario of bron gewijzigd.'];}
         return $rows;
     }
 
