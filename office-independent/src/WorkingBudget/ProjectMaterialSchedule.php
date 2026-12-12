@@ -161,6 +161,21 @@ final class ProjectMaterialSchedule
         });
     }
 
+    /** Project selector uses the same native membership/active-account rule.
+     * Access to this view does not imply project write or purchase authority.
+     */
+    public function projects(int $actor):array
+    {
+        if(!self::enabled()||$actor<1)throw new DomainException('Planning unavailable.');
+        $rows=$this->query("SELECT p.id,p.title,m.permission FROM office_projects p
+            JOIN office_project_memberships m ON m.project_id=p.id
+            JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
+            WHERE m.operator_id=? AND m.permission IN ('read','manage')
+            ORDER BY p.title,p.id LIMIT 501",[$actor])->fetchAll(PDO::FETCH_ASSOC);
+        $more=count($rows)>500;if($more)array_pop($rows);
+        return ['rows'=>$rows,'more'=>$more];
+    }
+
     /** All material lines on the current accepted revision, including missing
      * mappings. Never duplicate a project total over all WBS activities.
      * Dates are read live. Changes trigger explicit re-review; a supplier
@@ -168,7 +183,7 @@ final class ProjectMaterialSchedule
      */
     public function forProject(int $project,int $actor):array
     {
-        return $this->transaction($project,$actor,false,function()use($project):array{
+        return $this->transaction($project,$actor,false,function()use($project,$actor):array{
             $baseline=$this->baseline($project);
             $rows=$this->query("SELECT l.*,m.article_code,m.specification,m.unit,
                 s.activity_id,s.project_id AS assignment_project,s.activity_revision AS reviewed_activity_revision,s.revision AS assignment_revision,
@@ -213,8 +228,15 @@ final class ProjectMaterialSchedule
                     'technical_release_verified'=>false,'automatic_purchase_allowed'=>false];
             }
             usort($out,static fn(array $a,array $b):int=>[$a['needed_on']??'9999-12-31',$a['baseline_line_id']]<=>[$b['needed_on']??'9999-12-31',$b['baseline_line_id']]);
+            $activities=$this->query("SELECT a.id,a.code,a.title,a.starts_at,a.ends_at,a.revision,a.status
+                FROM office_project_plan_activities a JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id
+                WHERE a.project_id=? AND a.status IN ('draft','planned','ready','in_progress')
+                ORDER BY CASE WHEN a.starts_at IS NULL THEN 1 ELSE 0 END,a.starts_at,a.id LIMIT 501",[$project])->fetchAll(PDO::FETCH_ASSOC);
+            $activityLimit=count($activities)>500;if($activityLimit)array_pop($activities);
             return ['project_id'=>$project,'baseline_id'=>$baseline['id'],'baseline_version'=>$baseline['version'],
-                'schedule_complete'=>$complete&&$out!==[],'automatic_purchase_allowed'=>false,'rows'=>$out];
+                'schedule_complete'=>$complete&&$out!==[],'automatic_purchase_allowed'=>false,'rows'=>$out,
+                'activities'=>$activities,'activity_limit'=>$activityLimit,
+                'can_assign'=>(new OfficeNativeProjectAccess($this->db))->canManage($actor,$project)];
         });
     }
 }
