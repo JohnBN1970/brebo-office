@@ -506,3 +506,53 @@ streams, afgeknotte trailers en herstart na beschadigde XZ. De twee
 oorspronkelijke metadata-regressies blijven ongewijzigd. Geen
 versieafhankelijke versoepeling van grenzen. Nieuwe exacte-head CI
 en Codex-herreview zijn vereist vóór integratie.
+
+
+## VPS-runtimebatch na bronmerge #2439
+
+De bestaande Office-test-releasebouwer neemt exact zeven benodigde CLI-
+en Pythonbestanden uit `scripts/calc` op in
+`runtime/archive-worker`, buiten `public`. Geen dubbele canonieke
+bronnen of algemene repositorykopie. Git-blobs, bestandstypen, exacte
+allowlist en PHP-syntax worden vóór releaseomschakeling en bij herhaalde
+uitrol gecontroleerd. Een ontbrekend/gewijzigd bestand of extra bestand
+blokkeert de release; geen herstel in een bestaande immutable release.
+De PHP-wrapper accepteert alleen de bestaande checkoutlayout of het
+releasepad met bijpassende bron-SHA-marker. Het bestaande VPS-readiness-
+script draait de niet-root, data- en DB-vrije `--check-runtime`-proef,
+inclusief vaste Python/timeout, PHP-extensies en Python-imports.
+Optionele pdftotext/MDB Tools worden afzonderlijk gemeld; hun afwezigheid
+betekent geen bewezen tekst-/native-calculatieextractie. Ontbrekende
+runtime-afhankelijkheden mogen de overige modules niet blokkeren.
+
+Na bevoegde inrichting van private opslag en CLI-omgeving is het vaste
+release-entrypoint:
+
+    /usr/bin/php /srv/brebo/office-test/current/runtime/archive-worker/process_uploaded_archive.php --next
+
+Deze mode kiest maximaal één volledig ontvangen upload zonder
+inventarisatiestatus, met een nog bevoegde actieve sitebeheerder.
+De bestaande globale workerlock controleert de status opnieuw vóór
+verwerking; gelijktijdige aanroepen kunnen geen gereed of geblokkeerd
+archief automatisch opnieuw verwerken. De bestaande expliciete
+`--owner=...` en `--job=...` blijven beschikbaar voor beheerherstart.
+Geen PHP-websubprocessen, geen gegevens- of DB-geheimen in de Python-env,
+geen automatische canonieke verwerking. Een afgebroken job met
+processing-status vereist nog expliciete beheerherstart.
+
+Deze batch levert het releasepakket en de schedulable CLI-aanroep,
+**geen geïnstalleerde timer en geen activering**. Bevoegd serverbeheer
+moet de feitelijke gebruiker van de geïsoleerde Office-test-FPM-pool,
+private opslagroot buiten alle releases/webroots (0700, dezelfde
+niet-root-eigenaar), daadwerkelijke vrije capaciteit voor de 10 GiB
+uploadgrens en open reserveringen, aparte afgeschermde CLI-DB-configuratie,
+scoped 8 MiB requestbodies en parserisolatie verifiëren. CLI-configuratie
+moet Office-test en `brebo_office_test` afdwingen. Geen geheimen in Git,
+webpagina, crontabregel of procesargumenten. Pas daarna via bevoegd
+beheer een timer/periodieke aanroep en de uploadflag vrijgeven, en een
+echte ingelogde fictieve upload, inventarisatie en ACL-proef uitvoeren.
+De upload-/review-/schrijfflags blijven standaard uit. De bestaande
+CPU/geheugen/expansie- en tijdgrenzen blijven ongewijzigd; zij vormen geen
+filesystem- of netwerk-sandbox voor native parsers. Native .calc-mapping,
+grote-archiefvervolgpasses, retentie, nieuwe relaties/projecten en
+AI-kennisopbouw blijven afzonderlijke vervolgstappen.
