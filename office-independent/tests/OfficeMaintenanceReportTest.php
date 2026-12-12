@@ -80,6 +80,8 @@ $check(str_contains($view,'class="mjop-table mjop-inspection-matrix"')&&str_cont
 $check(str_contains($view,'Geen gebrek vastgelegd')&&str_contains($view,'Niet bevestigd')&&!str_contains($view,'data-condition="0"'),'Matrix retains uninspected and no-defect-record distinction.');
 $check(str_contains($view,'tab=inspection&amp;edit=defect%3Agebrek1')&&str_contains($view,'Bouwdelen beheren en archiveren'),'Matrix links to existing defect editor and preserves archive management.');
 $matrixReadOnly=OfficeMaintenanceView::render(array_replace($context,['can_manage'=>false]));
+$check(str_contains($matrixReadOnly,'Conditie, risico en prioriteit')&&str_contains($matrixReadOnly,'geen officiële NEN-conditiematrix')
+    &&str_contains($matrixReadOnly,'Prioriteitenlijst op geregistreerd risico'),'Management overview separate from NEN scoring');
 $check(str_contains($matrixReadOnly,'mjop-inspection-matrix')&&!str_contains($matrixReadOnly,'tab=inspection&amp;edit=defect%3Agebrek1')&&!str_contains($matrixReadOnly,'name="action" value="archive_item"'),'Read-only matrix has no mutation controls.');
 
 $photoDossier=$d;$photoDossier['defects'][0]['photo_document_id']=42;
@@ -136,7 +138,12 @@ $scopedInspection=OfficeMaintenanceView::render(array_replace($context,['plan'=>
 $check(str_contains($scopedInspection,'Vervangen dakbedekking')&&str_contains($scopedInspection,'Niet opgenomen in deze planselectie'),'Excluded measure is not presented as zero cost.');
 $multi=$d;$multi['defects'][]=array_replace($d['defects'][0],['id'=>'gebrek2','description'=>'Tweede gebrek']);
 $multiView=OfficeMaintenanceView::render(array_replace($context,['dossier'=>$multi,'can_manage'=>false]));
-$check(substr_count($multiView,'Herstel en schilderwerk kozijnen')===1,'Linked measure amount is not duplicated over multiple defect rows.');
+$matrixOnly=explode('class="mjop-table mjop-inspection-matrix"',$multiView,2)[1]??'';
+$matrixOnly=explode('</table>',$matrixOnly,2)[0];
+$check(substr_count($matrixOnly,'Herstel en schilderwerk kozijnen')===1,'Linked measure amount is not duplicated over multiple defect rows in the matrix.');
+$partOnly=explode('data-mjop-selected-part="gevel"',$multiView,2)[1]??'';
+$partOnly=explode('</section>',$partOnly,2)[0];
+$check(substr_count($partOnly,'Herstel en schilderwerk kozijnen')===1,'Selected part shows the same linked measure exactly once in the separate detail panel.');
 $periodInspection=OfficeMaintenancePlan::build($d,'basis',['year'=>2034]);
 $periodView=OfficeMaintenanceView::render(array_replace($context,['plan'=>$periodInspection,'can_manage'=>false]));
 $check(str_contains($periodView,'Uitvoeringsjaren: 2034')&&!str_contains($periodView,'Uitvoeringsjaren: 2028'),'Inspection respects selected planning period.');

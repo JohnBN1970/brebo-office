@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace Brebo\Office\Maintenance;
+require_once __DIR__.'/OfficeMaintenancePolicy.php';
 
 require_once dirname(__DIR__).'/Documents/OfficePdfWriter.php';
 require_once __DIR__.'/OfficeMaintenanceYearMatrix.php';
@@ -180,10 +181,30 @@ final class OfficeMaintenanceReport
         return $rows;
     }
 
+    private static function policyRows(array $snapshot):array
+    {
+        $policy=$snapshot['dossier']['maintenance_policy']??null;
+        if(!is_array($policy))return [];
+        $profile=$policy['profiles'][$policy['active']];$rows=[['Beleidsprofiel',$profile['name'].' · '.strtoupper($profile['plan_type']).' · versie '.substr($policy['active'],0,12)]];
+        foreach(OfficeMaintenancePolicy::ASPECTS as $key=>$name){$n=$profile['starts'][$key];$rows[]=[$name,'Hoog '.$n.' · Gemiddeld '.($n+1).' · Laag '.($n+2)];}
+        $rows[]=['PRI per RI 1–9',implode(' / ',$profile['pri'])];
+        $rows[]=['Grondslag','Opdrachtgeversbeleid. Geen automatische NEN-conditiescore of wijziging van technische termijnen.'];
+        return $rows;
+    }
+    private static function policyDefectRows(array $d,array $defect):array
+    {
+        if(!isset($d['maintenance_policy']))return [];
+        $a=$defect['policy_assessment']??null;
+        if(!is_array($a))return [['RI/PRI','Niet beoordeeld']];
+        $rows=[['RI / PRI','Definitief '.($a['ri']??'—').' / '.($a['pri']??'—').' · berekend '.($a['computed_ri']??'—').' / '.($a['computed_pri']??'—')],['Beleidsversie',substr($a['profile_hash'],0,12).($a['profile_hash']!==$d['maintenance_policy']['active']?' · eerdere versie; herbeoordeling nodig':'')]];
+        foreach(OfficeMaintenancePolicy::ASPECTS as $key=>$label)$rows[]=[$label,['high'=>'Hoog','medium'=>'Gemiddeld','low'=>'Laag','none'=>'Niet van toepassing'][$a['effects'][$key]]??'Onbekend'];
+        if($a['reason']!=='')$rows[]=['Motivatie afwijking',$a['reason']];
+        return $rows;
+    }
     public static function assumptions(array $snapshot):array
     {
         $s=$snapshot['plan']['settings']??$snapshot['dossier']['settings'];$period=self::periodInfo($snapshot['plan'],$s);
-        return [
+        return array_merge([
             ['Normmethodiek',$s['norm_part1']??'NEN 2767-1+C1:2019'],
             ['Gebrekencatalogusreferentie',$s['norm_part2']??'NEN 2767-2:2025'],
             ['Conditiebepaling','Door inspecteur vastgestelde score, met datum en bron. Geen automatische normberekening.'],
@@ -203,7 +224,7 @@ final class OfficeMaintenanceReport
             ['Stortingsgroei',self::percentage($s['contribution_growth_bps']??0).' per jaar voor het ingestelde stortingspad'],
             ['Vaste jaarstorting',($snapshot['plan']['fund_scope']??'whole_building')==='whole_building'?'Berekening met een gelijkblijvende storting die het minimumsaldo op ieder jaarultimo waarborgt. De weergegeven benodigde storting is naar boven afgerond.':'Niet van toepassing op dit deelrapport. De volledige kapitalisatiestaat staat in het gebouwrapport.'],
             ['Revisie en vervaardiging','Dossierrevisie '.($snapshot['revision']??0).' · '.($snapshot['generated_at']??'').' · '.($snapshot['generated_by']??'')],
-        ];
+        ],self::policyRows($snapshot));
     }
 
     /** Compose reproducible Dutch narrative from the exact selected, calculated snapshot.
@@ -241,6 +262,11 @@ final class OfficeMaintenanceReport
             $examples=[];foreach(array_slice($urgent,0,3) as $x)$examples[]=$map[$x['element_id']]['name'].' — '.$x['description'].' ('.self::riskLabel($x['risk']).', uiterlijk '.($x['latest_year']??'niet vastgelegd').')';
             $defectText.=' Prioritaire aandachtspunten: '.implode('; ',$examples).'.';
             if(count($urgent)>3)$defectText.=' De overige hoge en kritieke risico’s staan in de detailstaat.';
+        }
+        if(isset($d['maintenance_policy'])){
+            $active=$d['maintenance_policy']['active'];$complete=0;$older=0;$overridden=0;
+            foreach($defects as $x){$a=$x['policy_assessment']??null;if(!is_array($a))continue;if($a['profile_hash']!==$active)$older++;else $complete++;if($a['ri_override']!==null||$a['pri_override']!==null)$overridden++;}
+            $defectText.=' RI/PRI: '.$complete.' gebreken met het actieve profiel, '.$older.' met een eerdere beleidsversie en '.(count($defects)-$complete-$older).' zonder beoordeling. '.$overridden.' beoordelingen hebben een gemotiveerde handmatige afwijking. De detailstaat bevat de berekende en definitieve waarden.';
         }
         if($risk['critical']>0)$defectText.=' Kritieke risico’s vragen direct deskundige beoordeling en zo nodig veiligstelling; een planjaar vervangt die beoordeling niet.';
         $planning=$measureCount===0?'In de gekozen periode en het scenario zijn geen uitvoeringsregels opgenomen. Dit betekent niet dat geen onderhoud noodzakelijk is.':
@@ -320,7 +346,7 @@ final class OfficeMaintenanceReport
         $h.='<section class="mjop-report-section"><p class="mjop-eyebrow">03 / GEBREKENREGISTRATIE</p><h2>Gebreken & vervolgmaatregelen</h2>'.self::narrativeHtml($snapshot,'defects','Bevindingen en prioriteiten');
         $defects=array_values(array_filter($d['defects']??[],static fn(array $r):bool=>isset($elementMap[$r['element_id']])));
         if($defects===[])$h.='<p class="mjop-empty">Geen gebreken geregistreerd binnen deze selectie. Dit betekent niet automatisch dat alle bouwdelen zijn geïnspecteerd.</p>';
-        foreach($defects as $defect){$e=$elementMap[$defect['element_id']];$linked=array_values(array_filter($d['measures']??[],static fn(array $m):bool=>($m['defect_id']??null)===$defect['id']&&(!isset($snapshot['scope']['allocation_key_id'])||($m['allocation_key_id']??null)===$snapshot['scope']['allocation_key_id'])));$h.='<article class="mjop-defect-card"><header><p class="mjop-eyebrow">'.self::h($e['code'].' · '.$e['name']).'</p><h3>'.self::h($defect['description']).'</h3><span class="mjop-status mjop-risk-'.self::h($defect['risk']).'">'.self::h(self::riskLabel($defect['risk'])).'</span></header><dl class="mjop-data-grid"><div><dt>Gebrekreferentie</dt><dd>'.self::h($defect['code']??'—').'</dd></div><div><dt>Ernst</dt><dd>'.self::h($defect['severity']).'</dd></div><div><dt>Intensiteit</dt><dd>'.self::h($defect['intensity']).'</dd></div><div><dt>Omvang</dt><dd>'.self::h(self::extentDescription($defect,$e)).'</dd></div><div><dt>Technisch uiterlijk</dt><dd>'.self::h($defect['latest_year']??'Niet vastgelegd').'</dd></div><div><dt>Fotoreferentie</dt><dd>'.self::h($defect['photo_document_id']??'Geen gekoppelde foto').'</dd></div></dl><p>'.nl2br(self::h($defect['notes']??'')).'</p><p><strong>Gekoppelde maatregelen:</strong> '.self::h($linked===[]?'Nog geen maatregel gekoppeld.':implode(' · ',array_column($linked,'description'))).'</p>'.self::defectPhotoHtml($snapshot,$defect).'</article>';}
+        foreach($defects as $defect){$e=$elementMap[$defect['element_id']];$linked=array_values(array_filter($d['measures']??[],static fn(array $m):bool=>($m['defect_id']??null)===$defect['id']&&(!isset($snapshot['scope']['allocation_key_id'])||($m['allocation_key_id']??null)===$snapshot['scope']['allocation_key_id'])));$h.='<article class="mjop-defect-card"><header><p class="mjop-eyebrow">'.self::h($e['code'].' · '.$e['name']).'</p><h3>'.self::h($defect['description']).'</h3><span class="mjop-status mjop-risk-'.self::h($defect['risk']).'">'.self::h(self::riskLabel($defect['risk'])).'</span></header><dl class="mjop-data-grid"><div><dt>Gebrekreferentie</dt><dd>'.self::h($defect['code']??'—').'</dd></div><div><dt>Ernst</dt><dd>'.self::h($defect['severity']).'</dd></div><div><dt>Intensiteit</dt><dd>'.self::h($defect['intensity']).'</dd></div><div><dt>Omvang</dt><dd>'.self::h(self::extentDescription($defect,$e)).'</dd></div><div><dt>Technisch uiterlijk</dt><dd>'.self::h($defect['latest_year']??'Niet vastgelegd').'</dd></div><div><dt>Fotoreferentie</dt><dd>'.self::h($defect['photo_document_id']??'Geen gekoppelde foto').'</dd></div></dl><p>'.nl2br(self::h($defect['notes']??'')).'</p><p><strong>Gekoppelde maatregelen:</strong> '.self::h($linked===[]?'Nog geen maatregel gekoppeld.':implode(' · ',array_column($linked,'description'))).'</p>'.(isset($d['maintenance_policy'])?self::table(['RI/PRI-beoordeling','Vastlegging'],self::policyDefectRows($d,$defect)):'').self::defectPhotoHtml($snapshot,$defect).'</article>';}
         $h.='</section><section class="mjop-report-section"><p class="mjop-eyebrow">04 / SCENARIO’S</p><h2>Keuzes naast elkaar</h2><p>De inspectiegegevens blijven gelijk; verschillen ontstaan door expliciete maatregelkeuzes, uitvoeringsjaren, budgetten en kostenfactoren.</p>';
         $rows=[];foreach($snapshot['comparison']??[] as $c)$rows[]=[$c['name'],$money($c['summary']['total_cents']),$money($c['summary']['average_annual_cents']),($c['summary']['peak_year']??'—').' · '.$money($c['summary']['peak_cents']),self::contribution($c['summary']['required_annual_contribution_cents'],$rounding),count(self::displayWarnings($c['warnings']??[]))];
         $h.=self::table(['Scenario','Totaal','Gemiddeld / jaar','Piekjaar','Vaste jaarstorting','Signalen'],$rows).'</section>';
@@ -390,7 +416,7 @@ final class OfficeMaintenanceReport
         $paragraph('technical','Technische beoordeling');
         $newPage('03 / Gebrekenregistratie');$paragraph('defects','Bevindingen en prioriteiten');$defects=array_values(array_filter($d['defects']??[],static fn(array $r):bool=>isset($map[$r['element_id']])));
         if($defects===[])$write('Geen gebreken geregistreerd in deze selectie. Inspectiedekking blijft afzonderlijk te beoordelen.');
-        foreach($defects as $defect){if($y>610)$newPage('03 / Gebrekenregistratie · vervolg');$e=$map[$defect['element_id']];$write($e['code'].' · '.$e['name'],12,true);$write($defect['description'],11,true);$rows=[['Gebrekreferentie',$defect['code']??''],['Ernst / intensiteit',$defect['severity'].' / '.$defect['intensity']],['Omvang',self::extentDescription($defect,$e)],['Risico / uiterlijk',self::riskLabel($defect['risk']).' / '.($defect['latest_year']??'niet vastgelegd')],['Fotoreferentie',(string)($defect['photo_document_id']??'Geen gekoppelde foto')]];$table(['Beoordeling','Vastlegging'],$rows,[165,346]);if(($defect['notes']??'')!=='')$write($defect['notes'],9);$linked=array_values(array_filter($d['measures']??[],static fn(array $m):bool=>($m['defect_id']??null)===$defect['id']&&(!isset($snapshot['scope']['allocation_key_id'])||($m['allocation_key_id']??null)===$snapshot['scope']['allocation_key_id'])));$write('Maatregelen: '.($linked===[]?'Nog niet gekoppeld':implode(' · ',array_column($linked,'description'))),9);
+        foreach($defects as $defect){if($y>610)$newPage('03 / Gebrekenregistratie · vervolg');$e=$map[$defect['element_id']];$write($e['code'].' · '.$e['name'],12,true);$write($defect['description'],11,true);$rows=[['Gebrekreferentie',$defect['code']??''],['Ernst / intensiteit',$defect['severity'].' / '.$defect['intensity']],['Omvang',self::extentDescription($defect,$e)],['Risico / uiterlijk',self::riskLabel($defect['risk']).' / '.($defect['latest_year']??'niet vastgelegd')],['Fotoreferentie',(string)($defect['photo_document_id']??'Geen gekoppelde foto')]];$table(['Beoordeling','Vastlegging'],array_merge($rows,self::policyDefectRows($d,$defect)),[165,346]);if(($defect['notes']??'')!=='')$write($defect['notes'],9);$linked=array_values(array_filter($d['measures']??[],static fn(array $m):bool=>($m['defect_id']??null)===$defect['id']&&(!isset($snapshot['scope']['allocation_key_id'])||($m['allocation_key_id']??null)===$snapshot['scope']['allocation_key_id'])));$write('Maatregelen: '.($linked===[]?'Nog niet gekoppeld':implode(' · ',array_column($linked,'description'))),9);
             $photo=self::defectPhoto($snapshot,$defect);
             if($photo!==null){
                 if($photo['bytes']===null){$write('Foto: '.$photo['message'],9);}

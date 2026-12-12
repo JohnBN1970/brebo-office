@@ -101,7 +101,8 @@ try {
     $csrf = is_string($secret) && strlen($secret) >= 32 && strlen($operator->sessionId) === 64
         ? hash_hmac('sha256', 'maintenance:' . $buildingId, $operator->sessionId . $secret) : '';
     $tab = $_GET['tab'] ?? 'overview';
-    if (!is_string($tab) || !in_array($tab, ['overview','inspection','defects','measures','planning','scenarios','factors','allocation','capitalisation','reports'], true)) $respondError(400, 'Onbekend onderdeel.');
+    if (!is_string($tab) || !in_array($tab, ['overview','policy','inspection','defects','measures','planning','scenarios','factors','allocation','capitalisation','reports'], true)) $respondError(400, 'Onbekend onderdeel.');
+    $part = is_string($_GET['part']??null)&&preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/D',$_GET['part'])?$_GET['part']:'';
     $scenarioId = $method === 'POST' ? ($_POST['scenario_id'] ?? $_GET['scenario_id'] ?? 'basis') : ($_GET['scenario_id'] ?? 'basis');
     if (!is_string($scenarioId) || !preg_match('/^[a-zA-Z0-9_-]{1,64}$/D', $scenarioId)) $respondError(400, 'Ongeldig scenario.');
     $scope = OfficeMaintenanceActions::scope($method === 'POST' ? ($_POST['scope'] ?? $_GET['scope'] ?? null) : ($_GET['scope'] ?? null));
@@ -233,13 +234,22 @@ try {
                 }
                 $dossier = OfficeMaintenanceActions::apply($state['dossier'], $_POST);
                 $revision = $repository->save($actor, $buildingId, $dossier, $revision, $action);
+                $partCollections=['save_element'=>'elements','save_defect'=>'defects','save_measure'=>'measures'];
+                if(isset($partCollections[$action])){
+                    $items=$dossier[$partCollections[$action]];
+                    $savedId=$_POST['entity']['id']??'';
+                    $saved=$savedId===''?end($items):null;
+                    if($savedId!=='')foreach($items as $item)if($item['id']===$savedId){$saved=$item;break;}
+                    if(is_array($saved))$part=$action==='save_element'?$saved['id']:$saved['element_id'];
+                }
+                if(!in_array($part,array_column($dossier['elements'],'id'),true))$part='';
             }
             if($textEditor===null){
                 if ($jsonRequested) {
                     header('Content-Type: application/json; charset=utf-8');
                     echo json_encode(['saved'=>true,'revision'=>$revision], JSON_THROW_ON_ERROR); exit;
                 }
-                header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1']), true, 303); exit;
+                header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1','part'=>$part]), true, 303); exit;
             }
         } catch (InvalidArgumentException|DomainException $e) {
             $status = str_starts_with($e->getMessage(), 'Revisieconflict') ? 409 : 422;
@@ -293,9 +303,25 @@ try {
         'photo_proposal'=>$photoProposal,
         'source_elements'=>[], 'zones'=>[], 'photos'=>[], 'reports'=>$repository->reports($actor,$buildingId),
         'history'=>$repository->history($actor,$buildingId), 'error'=>$error, 'notice'=>$notice,
+        'part'=>in_array($part,array_column($state['dossier']['elements'],'id'),true)?$part:'',
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
         'submitted'=>$method === 'POST' && $error !== '' ? $_POST : [],
     ];
+    if($method==='GET'&&$context['can_manage']&&!$jsonRequested
+        &&!isset($_GET['view'])&&!isset($_GET['report'])&&in_array($tab,['inspection','defects','measures'],true)&&$context['edit']===''){
+        $context['reference_library']=['available'=>false,'message'=>'Bronbibliotheken nog niet privé geactiveerd. Handmatige registratie blijft beschikbaar.'];
+        if(getenv('OFFICE_TEST_MJOP_REFERENCE_ENABLED')==='enabled'){
+            require_once $src.'Maintenance/OfficeMaintenanceReferenceLibrary.php';
+            try{
+                $library=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::load((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT'));
+                $context['reference_library']=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::workspace($library,$state['dossier'],$tab,$_GET);
+                $context['reference_defaults']=$context['reference_library']['draft'];
+            }catch(Throwable $e){
+                error_log('MJOP reference library: '.get_class($e));
+                $context['reference_library']=['available'=>false,'message'=>'Bronbibliotheek of selectie niet beschikbaar. Controleer de private import en kies opnieuw.'];
+            }
+        }
+    }
     if($tab==='reports'&&$canManage&&$csrf!==''&&($textEditor!==null||($method==='GET'&&($context['edit']??'')==='report-text'))){
         require_once $src.'Maintenance/OfficeMaintenanceReportTextAi.php';
         $snapshot=$repository->preview($actor,$buildingId,$scenarioId,$scope);

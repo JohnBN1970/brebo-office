@@ -515,4 +515,41 @@ foreach ([0,2,10,99,101,1001,-1,1.5,true,'NaN'] as $invalidChoice) {
     mjopInvalid(fn()=>OfficeMaintenanceInput::validate($roundingChoice), 'Only exact permitted estimate rounding steps are accepted.');
 }
 
+
+/* Client policy: immutable adjacent triplets, explicit assessment and independent overrides. */
+$policyClass=\Brebo\Office\Maintenance\OfficeMaintenancePolicy::class;
+$policyFixture=$policyClass::example();
+$policyFixture['name']='Fictief beleidsprofiel';
+$policyFixture['plan_type']='dmjop';
+$pd=mjopFixture();
+$pd=OfficeMaintenanceActions::apply($pd,['action'=>'save_policy','entity'=>$policyFixture]);
+$hash=$pd['maintenance_policy']['active'];
+mjopExpect($pd['maintenance_policy']['profiles'][$hash]['plan_type']==='dmjop','Plan type stored through existing action.');
+$effects=array_fill_keys(array_keys($policyClass::ASPECTS),'none');
+$effects['appearance']='low';$effects['structure']='medium';
+$pd=OfficeMaintenanceActions::apply($pd,['action'=>'save_defect','entity'=>['id'=>'d1','assessment_apply'=>'1','assessment_profile'=>$hash,'risk_effects'=>$effects,'ri_override'=>'4','pri_override'=>'1','assessment_reason'=>'Testmotivatie']]);
+$assessment=$pd['defects'][0]['policy_assessment'];
+mjopExpect($assessment['computed_ri']===2&&$assessment['computed_pri']===2&&$assessment['ri']===4&&$assessment['pri']===1,'Computed RI/PRI and independent manual decision.');
+mjopExpect($pd['defects'][0]['risk']==='high','Existing safety assessment unchanged.');
+mjopExpect(OfficeMaintenanceInput::validate($pd)===$pd,'Policy and assessment survive canonical validation.');
+$policyFixture['starts']['structure']=7;
+$changed=OfficeMaintenanceActions::apply($pd,['action'=>'save_policy','entity'=>$policyFixture]);
+mjopExpect($changed['maintenance_policy']['active']!==$hash&&count($changed['maintenance_policy']['profiles'])===2,'New profile is immutable new revision.');
+mjopExpect($changed['defects'][0]['policy_assessment']===$assessment,'Policy change never rewrites older assessment.');
+$reselected=OfficeMaintenanceActions::apply($changed,['action'=>'save_policy','entity'=>['template_id'=>$hash]]);
+mjopExpect($reselected['maintenance_policy']['active']===$hash,'Saved template can be reapplied.');
+$import=OfficeMaintenanceActions::apply(mjopFixture(),['action'=>'save_policy','entity'=>['template_json'=>json_encode($policyFixture,JSON_THROW_ON_ERROR)]]);
+mjopExpect($import['maintenance_policy']['active']===$changed['maintenance_policy']['active'],'Portable template retains exact content fingerprint.');
+$invalid=$policyFixture;$invalid['starts']['structure']=8;
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($pd,['action'=>'save_policy','entity'=>$invalid]),'Three plots cannot leave 1–9 scale.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($pd,['action'=>'save_defect','entity'=>['id'=>'d1','assessment_apply'=>'1','assessment_profile'=>$hash,'risk_effects'=>$effects,'ri_override'=>'9','assessment_reason'=>'']]),'Override requires justification.');
+$incomplete=$effects;unset($incomplete['use']);
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($pd,['action'=>'save_defect','entity'=>['id'=>'d1','assessment_apply'=>'1','assessment_profile'=>$hash,'risk_effects'=>$incomplete]]),'Incomplete effects never get fabricated RI.');
+$ignored=OfficeMaintenanceActions::apply($pd,['action'=>'save_defect','entity'=>['id'=>'d1','description'=>'Andere tekst','risk_effects'=>$effects,'policy_assessment'=>'fake']]);
+mjopExpect($ignored['defects'][0]['policy_assessment']===$assessment,'Ordinary edits cannot overwrite RI/PRI without explicit confirmation.');
+require_once dirname(__DIR__).'/src/Maintenance/OfficeMaintenancePolicyView.php';
+$policyHtml=\Brebo\Office\Maintenance\OfficeMaintenancePolicyView::editor($changed,true);
+mjopExpect(substr_count($policyHtml,'data-mjop-policy-range')===7&&substr_count($policyHtml,'data-ri-level=')===21,'Seven adjacent draggable three-point rows rendered.');
+mjopExpect(str_contains(\Brebo\Office\Maintenance\OfficeMaintenancePolicyView::summary($changed,$changed['defects'][0]),'herbeoordeling nodig'),'Earlier version visibly flagged.');
+
 echo 'OFFICE_MAINTENANCE_PLAN_PASS checks='.$checks.PHP_EOL;

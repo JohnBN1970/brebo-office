@@ -21,6 +21,7 @@ import tempfile
 import time
 from urllib.parse import urlencode, urlsplit, parse_qs
 import xml.etree.ElementTree as ET
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -138,6 +139,37 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
     photo_path = photo_root / photo_key
     photo_path.parent.mkdir(parents=True)
     photo_path.write_bytes(photo_bytes)
+    # Entirely fictitious XLSX reference catalogues in the private storage fixture.
+    library_root = photo_root / "mjop-reference"
+    library_root.mkdir()
+    def reference_xlsx(filename, rows):
+        ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        ET.register_namespace("", ns)
+        root = ET.Element(f"{{{ns}}}worksheet")
+        sheet = ET.SubElement(root, f"{{{ns}}}sheetData")
+        for nr, values in enumerate(rows, 1):
+            row = ET.SubElement(sheet, f"{{{ns}}}row", r=str(nr))
+            for col, value in values.items():
+                cell = ET.SubElement(row, f"{{{ns}}}c", r=f"{col}{nr}", t="inlineStr")
+                inline = ET.SubElement(cell, f"{{{ns}}}is")
+                ET.SubElement(inline, f"{{{ns}}}t").text = value
+        with ZipFile(library_root / filename, "w") as archive:
+            archive.writestr("xl/worksheets/sheet1.xml", ET.tostring(root, encoding="utf-8"))
+    reference_xlsx("building-parts.xlsx", [
+        {"A": "BuildingPartCodeLibraryItem"},
+        {"A": "Code", "B": "Description:nl", "F": "DefectLibraryCategoryCodes"},
+        {"A": "21", "B": "CI bronbouwdeel <script>", "F": '["CI.1"]'},
+        {"A": "47", "B": "CI ander bronbouwdeel", "F": '["CI.2"]'}])
+    reference_xlsx("defects.xlsx", [
+        {"A": "Category", "F": "Defect"},
+        {"A": "Code", "B": "Description:nl", "F": "Code", "G": "Description:nl", "O": "Severity", "P": "Intensity", "Q": "ExtentPercentage"},
+        {"A": "CI.1", "B": "CI categorie", "F": "CI-BRON-D", "G": "CI brongebrek", "O": "2"},
+        {"A": "CI.2", "B": "CI andere categorie", "F": "CI-VERKEERD-D", "G": "CI ander brongebrek", "O": "3"}])
+    reference_xlsx("activities.xlsx", [
+        {"A": "Activity"},
+        {"A": "BuildingPartCode", "B": "Code", "C": "Description:nl", "G": "Cycle", "H": "Unit", "I": "Rate", "J": "VATRate"},
+        {"A": "21", "B": "CI-BRON-M", "C": "CI bronactiviteit", "G": "8", "H": "m2", "I": "12.34", "J": "3"},
+        {"A": "00.21", "B": "CI-LOS-M", "C": "CI afwijkende bronactiviteit", "I": "20", "J": "2"}])
     database = temp / "fixture.sqlite"
     db = sqlite3.connect(database)
     db.executescript("""
@@ -195,7 +227,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED="enabled",
                OFFICE_CRM_AUTH_MODE="session_only", OFFICE_CRM_SESSION_MODE="enabled",
                OFFICE_LOGIN_ENABLED="enabled", OFFICE_CL204_CSRF_SECRET=secrets.token_hex(32),
-               OFFICE_DOCUMENT_STORAGE_ROOT=str(photo_root),
+               OFFICE_DOCUMENT_STORAGE_ROOT=str(photo_root), OFFICE_TEST_MJOP_REFERENCE_ENABLED="enabled",
                OFFICE_INTAKE_PDO_DSN=f"sqlite:{database}", OFFICE_INTAKE_DB_USER="", OFFICE_INTAKE_DB_PASSWORD="",
                OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED="disabled",
                OFFICE_TEST_AI_KNOWLEDGE_ENABLED="enabled", OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED="enabled",
@@ -384,6 +416,41 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                                 "reference_quantity": 100, "risk": "high", "latest_year": 2027, "photo_document_id": 100,
                                 "photo_caption": "Fictieve foto voor de technische controle"})
             defect = persisted()["defects"][0]["id"]
+
+            # Source choices are read-only previews using real building/defect context.
+            saved_before_reference = persisted()
+            revision_before_reference = controls()["revision"]
+            status, _, body = request(query={"tab": "inspection", "reference_pick": "21"}, accept="text/html")
+            demand(status == 200 and b"Bouwdelenbibliotheek" in body and b'CI bronbouwdeel &lt;script&gt;' in body
+                   and b'name="entity[classification]" value="21"' in body and b'name="entity[code]" value=""' in body
+                   and b'CI bronbouwdeel <script>' not in body, "Building part source preview is missing or unsafe")
+            status, _, body = request(query={"tab": "defects", "reference_element": element, "reference_pick": "CI-BRON-D"}, accept="text/html")
+            demand(status == 200 and b"CI brongebrek" in body and b"CI-VERKEERD-D" not in body
+                   and b'name="entity[code]" value="CI-BRON-D"' in body
+                   and b'name="entity[extent_percent]" value=""' in body, "Defect category filter or unassessed fields incorrect")
+            status, _, body = request(query={"tab": "defects", "reference_element": element, "reference_pick": "CI-VERKEERD-D"}, accept="text/html")
+            demand(status == 200 and b"Bronbibliotheek of selectie niet beschikbaar" in body
+                   and b'name="entity[code]" value="CI-VERKEERD-D"' not in body, "Unrelated defect copied")
+            measure_query = {"tab": "measures", "reference_element": element, "reference_defect": defect, "reference_pick": "CI-BRON-M"}
+            status, _, body = request(query=measure_query, accept="text/html")
+            demand(status == 200 and b"CI bronactiviteit" in body and b"CI-LOS-M" not in body
+                   and b'name="entity[unit_cost_euros]" value=""' in body and b'name="entity[vat_percent]" value=""' in body
+                   and b'name="entity[first_year]" value=""' in body and b'name="entity[cycle_years]" value="8"' in body
+                   and ('value="' + defect + '" selected').encode() in body, "Activity source preview invents values or drops defect")
+            status, _, body = request(2, query=measure_query, accept="text/html")
+            demand(status == 200 and b"Activiteitenbibliotheek" not in body and b"CI bronactiviteit" not in body, "Read-only operator receives source selection")
+            status, _, body = request(query={"tab": "inspection", "edit": "new-measure-for-defect:" + defect}, accept="text/html")
+            demand(status == 200 and b"Kies uit de bronbibliotheek" in body and ("reference_defect=" + defect).encode() in body,
+                   "Existing matrix editor cannot open contextual library")
+            demand(b"Conditie, risico en prioriteit" in body and b"Prioriteitenlijst op geregistreerd risico" in body,
+                   "Condition-risk overview missing")
+            status, _, _ = request(data={**controls(), "action": "save_measure", "entity": {"element_id": element, "defect_id": defect,
+                "description": "CI lege raming", "kind": "herstel", "quantity": 1, "unit": "m2", "unit_cost_euros": "",
+                "vat_percent": "", "first_year": 2027, "cycle_years": 8}})
+            demand(status == 422, "Blank measure cost or VAT accepted as zero")
+            demand(persisted() == saved_before_reference and controls()["revision"] == revision_before_reference,
+                   "Reference previews or rejected blank cost modified dossier")
+            print("OFFICE_MJOP_REFERENCE_HTTP_PASS")
 
             # Source-backed advice is a preview only, through the real authenticated inspection endpoint.
             rule_id = "b" * 32
@@ -896,6 +963,68 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                    "Editing the dossier rewrote the issued report")
             demand(b"Fictieve MJOP HTTP-proef" in request(2, query={"report": report_id, "format": "html"}, accept="text/html")[2],
                    "Issued report renders the current dossier instead of its snapshot")
+            # Versioned client policy: real route, real ACL/revision and persisted assessment.
+            profile = {"name": "Fictief DMJOP <beleid>", "plan_type": "dmjop",
+                       "starts": dict(zip(("safety","structure","heritage","use","damage","complaints","appearance"),
+                                          (1,1,3,3,4,5,7))), "pri": [1,2,2,3,3,3,4,4,4]}
+            before_policy = controls()
+            before_policy_plan = data_state()["plan"]
+            status, _, page = request(query={"tab": "policy"}, accept="text/html")
+            demand(status == 200 and page.count(b'data-mjop-policy-range') == 7
+                   and page.count(b'data-ri-level=') == 21, "Nine-point policy block editor not rendered")
+            demand(request(2, query={"tab": "policy"}, data={**before_policy, "action":"save_policy", "entity":profile})[0] == 403,
+                   "Reader can write policy")
+            invalid = {**profile, "starts": {**profile["starts"], "safety": 8}}
+            demand(request(query={"tab":"policy"}, data={**before_policy, "action":"save_policy", "entity":invalid})[0] == 422,
+                   "Triplet outside nine-point scale accepted")
+            demand(controls()["revision"] == before_policy["revision"], "Rejected policy changed revision")
+            current = save("save_policy", profile)
+            profile_hash = current["dossier"]["maintenance_policy"]["active"]
+            demand(current["dossier"]["maintenance_policy"]["profiles"][profile_hash] == profile, "Policy not persisted exactly")
+            demand(all(current["plan"][key] == before_policy_plan[key] for key in ("summary","years","occurrences","allocations","allocation_years")),
+                   "Policy silently changed existing cost plan")
+            demand(request(query={"tab":"policy"}, data={**before_policy, "action":"save_policy", "entity":profile})[0] == 409,
+                   "Stale policy revision accepted")
+            status, _, page = request(2, query={"tab":"policy"}, accept="text/html")
+            demand(status == 200 and b"Fictief DMJOP &lt;beleid&gt;" in page and b'value="save_policy"' not in page,
+                   "Read-only policy leaks a write form or raw markup")
+            effects = {k:"none" for k in profile["starts"]}
+            effects["structure"]="medium"
+            effects["appearance"]="low"
+            current = save("save_defect", {"id":defect, "assessment_apply":True, "assessment_profile":profile_hash,
+                                           "risk_effects":effects, "ri_override":4, "pri_override":1,
+                                           "assessment_reason":"Fictieve gemotiveerde afwijking"})
+            saved_assessment = current["dossier"]["defects"][0]["policy_assessment"]
+            demand(saved_assessment["computed_ri"] == 2 and saved_assessment["computed_pri"] == 2
+                   and saved_assessment["ri"] == 4 and saved_assessment["pri"] == 1,
+                   "Server-side RI/PRI result or override lost")
+            status, _, page = request(2, query={"tab":"inspection", "part":element}, accept="text/html")
+            demand(status == 200 and b"RI 4" in page and b"data-mjop-part-workspace" in page
+                   and ('data-mjop-selected-part="'+element+'"').encode() in page
+                   and b"Gebreken, foto" in page and b"Maatregelen en planjaren" in page,
+                   "Selected integrated read-only inspection does not display linked records")
+            demand(b"Gebrek bewerken" not in page, "Reader gains edit action in integrated inspection")
+            status, _, page = request(2, query={"view":"report","format":"html"}, accept="text/html")
+            demand(status == 200 and b"RI/PRI" in page and b"Fictief DMJOP &lt;beleid&gt;" in page
+                   and b"Fictieve gemotiveerde afwijking" in page,
+                   "Report does not preserve the policy and manual risk explanation")
+            old = controls()
+            demand(request(data={**old, "action":"save_defect", "entity":{"id":defect,"assessment_apply":True,
+                "assessment_profile":profile_hash,"risk_effects":effects,"pri_override":4,"assessment_reason":""}})[0] == 422,
+                   "Unmotivated override accepted")
+            revised = {**profile, "starts":{**profile["starts"],"structure":7}}
+            current = save("save_policy",revised)
+            demand(current["dossier"]["defects"][0]["policy_assessment"] == saved_assessment,
+                   "Policy revision silently rewrites inspected data")
+            demand(b"herbeoordeling nodig" in request(2, query={"tab":"inspection"}, accept="text/html")[2],
+                   "Earlier policy not marked for explicit reassessment")
+            current = save("save_policy",{"template_id":profile_hash})
+            demand(current["dossier"]["maintenance_policy"]["active"] == profile_hash
+                   and len(current["dossier"]["maintenance_policy"]["profiles"]) == 2,
+                   "Saved profile cannot be reused")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers WHERE building_id=20").fetchone()[0] == 0,
+                   "Building policy crossed dossier boundary")
+            print("MAINTENANCE_VERSIONED_RI_PRI_HTTP=PASS")
             revision = db.execute("SELECT revision FROM office_maintenance_dossiers WHERE building_id=10").fetchone()[0]
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_revisions WHERE building_id=10").fetchone()[0] == revision,
                    "Audit trail does not cover every accepted change")
