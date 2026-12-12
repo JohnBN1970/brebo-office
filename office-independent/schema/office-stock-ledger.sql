@@ -135,3 +135,33 @@ CREATE TABLE IF NOT EXISTS office_stock_purchase_approvals (
   PRIMARY KEY (order_id),
   CONSTRAINT fk_stock_approval_order FOREIGN KEY (order_id) REFERENCES office_work_budget_purchase_orders(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_material_plan_assignments (
+  baseline_line_id BIGINT UNSIGNED NOT NULL,
+  project_id BIGINT UNSIGNED NOT NULL,
+  activity_id BIGINT UNSIGNED NOT NULL,
+  activity_revision INT UNSIGNED NOT NULL,
+  revision BIGINT UNSIGNED NOT NULL,
+  updated_by BIGINT UNSIGNED NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (baseline_line_id),
+  KEY ix_stock_material_plan_activity (project_id,activity_id),
+  CONSTRAINT fk_stock_material_plan_budget FOREIGN KEY (baseline_line_id) REFERENCES office_calc_work_budget_lines(id),
+  CONSTRAINT fk_stock_material_plan_activity FOREIGN KEY (project_id,activity_id) REFERENCES office_project_plan_activities(project_id,id),
+  CHECK (activity_revision>0 AND revision>0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_material_plan_events (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  baseline_line_id BIGINT UNSIGNED NOT NULL,
+  project_id BIGINT UNSIGNED NOT NULL,
+  actor_id BIGINT UNSIGNED NOT NULL,
+  revision BIGINT UNSIGNED NOT NULL,
+  before_json LONGTEXT NOT NULL,
+  after_json LONGTEXT NOT NULL,
+  reason VARCHAR(500) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_stock_material_plan_revision (baseline_line_id,revision),
+  CONSTRAINT fk_stock_material_plan_event_budget FOREIGN KEY (baseline_line_id) REFERENCES office_calc_work_budget_lines(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
