@@ -45,6 +45,21 @@ try {
     check($j['state']==='received_unverified'&&$j['offset']===$size,'received only');
     check($j['inventory']['state']==='awaiting_inventory','complete bytes do not imply processed inventory');
     check(hash_file('sha256',$root.'/'.$id.'/archive.bin')===hash('sha256',$part.$tail),'exact bytes');
+    check($s->nextPendingInventory(static fn(string $owner):bool=>$owner==='1')===['owner'=>'1','id'=>$id],'trusted CLI selects complete authorized upload');
+    check($s->nextPendingInventory(static fn(string $owner):bool=>false)===null,'revoked owner not scheduled');
+    $other=$s->begin('2','second.zip',3);
+    check($s->nextPendingInventory(static fn(string $owner):bool=>$owner==='2')===null,'incomplete source not scheduled');
+    $s->chunk('2',$other['id'],0,'abc',hash('sha256','abc'));
+    check($s->nextPendingInventory(static fn(string $owner):bool=>$owner==='2')===['owner'=>'2','id'=>$other['id']],'next authorized owner independent of first');
+    // A worker status, including a failed status, is never automatically retried.
+    $statusPath=$root.'/'.$other['id'].'/inventory-status.json';
+    file_put_contents($statusPath,json_encode(['contract'=>'office-archive-upload-inventory-v1','job_id'=>$other['id'],'owner'=>'2','bytes'=>3,
+        'chunk_commitment'=>hash('sha256',hash('sha256','abc')),'canonical_records_created'=>false,'knowledge_approved'=>false,
+        'updated_at'=>time(),'state'=>'blocked','reason'=>'calc_archive_tar_decode_failed']));
+    chmod($statusPath,0600);
+    check($s->nextPendingInventory(static fn(string $owner):bool=>$owner==='2')===null,'blocked upload requires explicit retry');
+    unlink($statusPath);
+    check($s->nextPendingInventory(static fn(string $owner):bool=>$owner==='2')===['owner'=>'2','id'=>$other['id']],'pending source can be selected again');
     denied(fn()=>$s->cancel('1',$id),'upload_already_received');
     $pending=$s->begin('1','pending.zip',10);
     denied(fn()=>$s->cancel('2',$pending['id']),'upload_not_found');

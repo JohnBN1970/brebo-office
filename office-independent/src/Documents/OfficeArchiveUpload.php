@@ -276,6 +276,26 @@ final class OfficeArchiveUpload
         });
     }
 
+    /** Trusted CLI admission hint only. The worker must recheck pending state
+     * under its own global lock. No browser route exposes this cross-owner scan.
+     */
+    public function nextPendingInventory(Closure $authorized): ?array
+    {
+        if (PHP_SAPI!=='cli') throw new DomainException('upload_worker_cli_required');
+        return $this->locked(function()use($authorized) {
+            $jobs=$this->all();
+            usort($jobs,static fn(array $a,array $b):int=>($a['created_at']<=>$b['created_at'])?:strcmp($a['id'],$b['id']));
+            foreach ($jobs as $job) {
+                if ($job['state']!=='received_unverified'
+                    || $this->inventorySummary($job)['state']!=='awaiting_inventory'
+                    || $authorized($job['owner'])!==true) continue;
+                $this->capacity($jobs,0);
+                return ['owner'=>$job['owner'],'id'=>$job['id']];
+            }
+            return null;
+        });
+    }
+
     public function status(string $owner, string $id): array
     {
         $this->owner($owner);
