@@ -18,7 +18,29 @@ final class OfficeSalesView {
   let next = body.rows.length;
   const debtor=document.querySelector('[name="relation_id"]'),project=document.querySelector('select[name="office_project_id"]'),contact=document.querySelector('[name="contact_id"]'),preview=document.getElementById('sales-party-preview');
   const party=()=>{try{return JSON.parse(debtor.selectedOptions[0]?.dataset.party||'{}');}catch{return {};}};
-  const fillParty=(selected)=>{if(!debtor||!contact||!preview)return;const c=party();contact.replaceChildren(new Option('Geen contactpersoon','0'));for(const p of c.contacts||[])contact.add(new Option((p.given_name+' '+p.family_name).trim(),String(p.id)));contact.value=String(selected||c.contact_id||0);if(!contact.value)contact.value='0';preview.replaceChildren();for(const line of [c.legal_name||c.display_name,c.street,[c.postal_code,c.city].filter(Boolean).join(' '),c.email]){if(!line)continue;const p=document.createElement('p');p.textContent=line;preview.append(p);}};
+  const fillParty=(selected)=>{
+    if(!debtor||!contact||!preview)return;
+    const customer=party();
+    contact.replaceChildren(new Option('Geen contactpersoon','0'));
+    for(const person of customer.contacts||[]){
+      contact.add(new Option((person.given_name+' '+person.family_name).trim(),String(person.id)));
+    }
+    contact.value=String(selected||customer.contact_id||0);
+    if(!contact.value)contact.value='0';
+    preview.replaceChildren();
+    const lines=customer.id
+      ? [customer.legal_name||customer.display_name,customer.street,[customer.postal_code,customer.city].filter(Boolean).join(' '),customer.email]
+      : ['Kies een debiteur voor het factuuradres.'];
+    if(customer.id&&(!customer.street||!customer.postal_code||!customer.city)){
+      lines.push('Factuuradres ontbreekt of is onvolledig in CRM.');
+    }
+    for(const line of lines){
+      if(!line)continue;
+      const paragraph=document.createElement('p');
+      paragraph.textContent=line;
+      preview.append(paragraph);
+    }
+  };
   if(debtor&&contact){debtor.addEventListener('change',()=>fillParty());if(project)project.addEventListener('change',()=>{let b={};try{b=JSON.parse(project.selectedOptions[0]?.dataset.billing||'{}');}catch{}debtor.value=String(b.relation_id||'');fillParty(b.contact_id);if(!b.relation_id&&preview)preview.textContent='Leg de factuurdebiteur bij het project vast of kies deze hier.';});fillParty(contact.dataset.selected);}
   const invoiceDate=document.getElementById('sales-invoice-date'),paymentDays=document.getElementById('sales-payment-days'),dueDate=document.getElementById('sales-due-date');
   const updateDueDate=()=>{
@@ -51,7 +73,8 @@ final class OfficeSalesView {
     if(term){
       const p=termPercent.value.trim()===''?null:decimal(termPercent.value,3,4);
       termValid=termPercent.value.trim()===''||(p!==null&&p>0n&&p<=1000000n);
-      const amount=termValid?(p===null?BigInt(term.dataset.plannedNet):(BigInt(term.dataset.contractNet)*p+500000n)/1000000n):0n;
+      const recorded=term.dataset.plannedPercent===''?null:BigInt(term.dataset.plannedPercent);
+      const amount=termValid?(p===null||p===recorded?BigInt(term.dataset.plannedNet):(BigInt(term.dataset.contractNet)*p+500000n)/1000000n):0n;
       body.rows[0].querySelector('[name$="[price]"]').value=fixed(amount);
     }
     let net = 0n, vat = 0n, valid = termValid;
@@ -150,7 +173,7 @@ JS;
       if($editable){$h.='<label>Debiteur<select name="relation_id" required><option value="">Kies debiteur</option>';foreach($customers as $c)$h.='<option data-party="'.$e(json_encode($c,JSON_THROW_ON_ERROR)).'" value="'.(int)$c['id'].'" '.((string)$c['id']===(string)$row['relation_id']?'selected':'').'>'.$e($c['display_name']).'</option>';$h.='</select></label>';}
       if($editable){$selectedContact=$row['_contact_input']??($customer['contact_id']??0);$h.='<label>Contactpersoon<select name="contact_id" data-selected="'.$e($selectedContact).'"><option value="0">Geen contactpersoon</option></select></label><div id="sales-party-preview" aria-live="polite"></div>';}
       if($customer!==null)$h.='<p><strong>'.$e($customer['legal_name']?:$customer['display_name']).'</strong></p><p>'.(!empty($customer['contact_name'])?'T.a.v. '.$e($customer['contact_name']).'<br>':'').$e($customer['street']).'<br>'.$e($customer['postal_code'].' '.$customer['city']).'</p>';
-      else $h.='<p class="small">Kies een debiteur voor het factuuradres.</p>';
+      elseif (!$editable) $h.='<p class="small">Factuuradres niet beschikbaar.</p>';
       $h.='</div><h2 class="invoice-title">'.$e($row['invoice_number']??((int)$row['id']>0?'Concept #'.$row['id']:'Conceptfactuur')).'</h2>';
       if($editable){
         $days='14';
@@ -163,7 +186,7 @@ JS;
       }else {$context=OfficeSalesBilling::documentContext($row);$h.='<div class="invoice-meta"><div>'.($context['project']!==''?'<p>Project: '.$e($context['project']).'</p>':'').($context['contract']!==''?'<p>Contract: '.$e($context['contract']).'</p>':'').($row['reference']!==''?'<p>Uw kenmerk: '.$e($row['reference']).'</p>':'').'</div><div><p>Factuurdatum: '.$e($row['invoice_date']).'</p><p>Vervaldatum: '.$e($row['due_date']).'</p></div></div>';}
       if($editable){
         if($source!==null){
-          $h.='<fieldset class="edit-block" id="sales-term-basis" data-contract-net="'.(int)$summary['contract_net_cents'].'" data-planned-net="'.OfficeSalesBilling::cents((string)$source['amount']).'" data-previous-net="'.(int)$summary['previous_net_cents'].'" data-previous-open="'.(int)$summary['previous_open_gross_cents'].'" data-complete="'.($summary['coverage_complete']?'1':'0').'"><legend>Project en termijn</legend><p>Contract: '.$e($source['contract_number']).'</p><p><strong>Aanneemsom excl. btw: '.$money((int)$summary['contract_net_cents']).'</strong></p><p>Termijn '.(int)$source['term_number'].' · '.$e($source['description']).'</p><label>Percentage van de aanneemsom<input id="sales-term-percent" name="term_percent" inputmode="decimal" value="'.$e($row['_term_percent_input']??($row['term_percent_units']===null?'':OfficeSalesBilling::percentText((int)$row['term_percent_units'],4))).'"></label><p class="small">Zonder percentage wordt het vastgelegde termijnbedrag gebruikt. Het termijnschema zelf blijft behouden.</p><input type="hidden" id="sales-price-mode" name="price_mode" value="excl"></fieldset>';
+          $h.='<fieldset class="edit-block" id="sales-term-basis" data-contract-net="'.(int)$summary['contract_net_cents'].'" data-planned-net="'.OfficeSalesBilling::cents((string)$source['amount']).'" data-planned-percent="'.(isset($source['percentage']) ? OfficeSalesBilling::percent((string)$source['percentage'],4) : '').'" data-previous-net="'.(int)$summary['previous_net_cents'].'" data-previous-open="'.(int)$summary['previous_open_gross_cents'].'" data-complete="'.($summary['coverage_complete']?'1':'0').'"><legend>Project en termijn</legend><p>Contract: '.$e($source['contract_number']).'</p><p><strong>Aanneemsom excl. btw: '.$money((int)$summary['contract_net_cents']).'</strong></p><p>Termijn '.(int)$source['term_number'].' · '.$e($source['description']).'</p><label>Percentage van de aanneemsom<input id="sales-term-percent" name="term_percent" inputmode="decimal" value="'.$e($row['_term_percent_input']??($row['term_percent_units']===null?'':OfficeSalesBilling::percentText((int)$row['term_percent_units'],4))).'"></label><p class="small">Zonder percentage wordt het vastgelegde termijnbedrag gebruikt. Het termijnschema zelf blijft behouden.</p><input type="hidden" id="sales-price-mode" name="price_mode" value="excl"></fieldset>';
         }else $h.='<label>Prijsinvoer<select id="sales-price-mode" name="price_mode"><option value="excl" '.($row['price_mode']==='excl'?'selected':'').'>Exclusief btw</option><option value="incl" '.($row['price_mode']==='incl'?'selected':'').'>Inclusief btw</option></select></label>';
       }
       $h.=($editable?'<fieldset class="edit-block"><legend>Factuurregels</legend>':'').'<div class="scroll"><table class="invoice-lines"><thead><tr><th>Omschrijving</th><th>Aantal</th><th id="sales-price-label">Prijs '.$e($row['price_mode']).'.</th><th>Btw %</th><th>Bedrag excl.</th><th><span class="small">'.($editable?'':'').'</span></th></tr></thead><tbody'.($editable?' id="sales-lines"':'').'>';
