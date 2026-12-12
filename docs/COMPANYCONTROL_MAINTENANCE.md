@@ -2,7 +2,7 @@
 
 ## Plaats in Office
 
-De werkbank staat op `/office-test/onderhoud`, onder **Gebouwen → Meerjarenonderhoud**. Vanuit ieder bestaand gebouwendossier opent `building_id` rechtstreeks de bijbehorende registratie. Het gebouw blijft de eigenaar van de gegevens; een gekoppeld project is alleen een bestaande toegangsroute. Er wordt geen tweede gebouw- of projectregister gemaakt.
+De werkbank staat op `/office-test/onderhoud`, onder **Werkbanken → MJOP** in het hoofdmenu. Vanuit **Gebouwen → Overzicht → Werkbanken bij dit gebouw** opent de MJOP-link in een eigen browsertab rechtstreeks de registratie voor het geselecteerde gebouw (`building_id`). MJOP is geen lokaal dossiertabblad. Alleen daadwerkelijk gebouwgebonden, beschikbare werkbanken worden hier getoond; project- en Deal-gebonden werkbanken blijven in hun eigen context. Het gebouw blijft de eigenaar van de gegevens; een gekoppeld project is alleen een bestaande toegangsroute. Er wordt geen tweede gebouw- of projectregister gemaakt.
 
 De werkbank omvat Overzicht, Inspectie, Gebreken, Maatregelen, Planning, Scenario’s, Factoren, Verdeelsleutels, Kapitalisatie en Rapporten. De portefeuillepagina toont uitsluitend gebouwen waarvoor de actuele gebruiker toegang heeft. Een nieuw, leeg dossier telt niet als bevestigde nulbehoefte.
 
