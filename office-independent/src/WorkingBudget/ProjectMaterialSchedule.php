@@ -71,12 +71,12 @@ final class ProjectMaterialSchedule
         return ['id'=>self::number($row['id'],true),'version'=>self::number($row['version_number'],true)];
     }
 
-    private static function identity(array $row):?array
+    private static function identity(array $row,?array $execution):?array
     {
         foreach(['article_code','specification','unit'] as $field){
             if(!is_string($row[$field]??null)||trim($row[$field])==='')return null;
         }
-        try{$q=MaterialIdentityReadModel::exactMilli((string)($row['quantity_decimal']??$row['quantity']));}
+        try{$q=MaterialIdentityReadModel::physicalBasis($row,$execution,$row['unit'])['quantity_milli'];}
         catch(\RuntimeException){return null;}
         if($q===null||$q<=0)return null;
         return ['article_code'=>$row['article_code'],'specification'=>$row['specification'],'unit'=>$row['unit'],'quantity_milli'=>$q];
@@ -128,7 +128,8 @@ final class ProjectMaterialSchedule
             $material=$this->query("SELECT l.*,m.article_code,m.specification,m.unit
                 FROM office_calc_work_budget_lines l JOIN office_work_budget_material_identity m ON m.baseline_line_id=l.id
                 WHERE l.id=? AND l.baseline_id=? AND l.cost_type='material' FOR UPDATE",[$line,$baseline['id']])->fetch(PDO::FETCH_ASSOC);
-            if(!$material||self::identity($material)===null)throw new DomainException('Exact material on current locked budget required.');
+            $execution=MaterialIdentityReadModel::executionForBaseline($this->db,$baseline['id'],$project);
+            if(!$material||self::identity($material,$execution)===null)throw new DomainException('Exact material on current locked budget required.');
             $plan=$this->query('SELECT a.id,a.wbs_node_id,a.revision,a.status,a.starts_at,a.ends_at
                 FROM office_project_plan_activities a JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id
                 WHERE a.id=? AND a.project_id=? FOR UPDATE',[$activity,$project])->fetch(PDO::FETCH_ASSOC);
@@ -208,9 +209,10 @@ final class ProjectMaterialSchedule
                 }
             }
             $asOf=(new DateTimeImmutable('today',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
+            $execution=MaterialIdentityReadModel::executionForBaseline($this->db,$baseline['id'],$project);
             $out=[];$complete=true;
             foreach($rows as $row){
-                $identity=self::identity($row);$date=null;$state='missing_assignment';
+                $identity=self::identity($row,$execution);$date=null;$state='missing_assignment';
                 $assignment=$row['activity_id']!==null;
                 $changed=$assignment&&$row['current_activity_revision']!==null
                     &&self::number($row['current_activity_revision'],true)!==self::number($row['reviewed_activity_revision'],true);

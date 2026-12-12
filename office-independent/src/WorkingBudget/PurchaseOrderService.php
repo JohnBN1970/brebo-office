@@ -7,6 +7,7 @@ use PDO;
 use Throwable;
 
 require_once __DIR__.'/StockPurchaseControl.php';
+require_once __DIR__.'/MaterialIdentityReadModel.php';
 
 /**
  * Creates a draft purchase order for one or more locked budget lines.
@@ -60,13 +61,14 @@ final class PurchaseOrderService
         StockPurchaseControl::guardDraft($this->db,$projectId,$orderRef);
         ksort($validated,SORT_NUMERIC);
         $check = $this->db->prepare(
-            'SELECT l.cost_type, t.office_project_id, m.id AS identity_id
+            'SELECT l.*, t.office_project_id, m.id AS identity_id, m.unit AS identity_unit
              FROM office_calc_work_budget_lines l
              JOIN office_calc_work_budget_baselines b ON b.id = l.baseline_id
              JOIN office_calc_crm_acceptance_transfers t ON t.id = b.acceptance_transfer_id
              LEFT JOIN office_work_budget_material_identity m ON m.baseline_line_id = l.id
              WHERE l.id = ? AND b.locked_at IS NOT NULL FOR UPDATE'
         );
+        $executionByBaseline=[];
         foreach ($validated as $baselineId => $line) {
             $check->execute([$baselineId]);
             $source = $check->fetch(PDO::FETCH_ASSOC);
@@ -74,6 +76,10 @@ final class PurchaseOrderService
                 || $source['cost_type'] !== 'material' || $source['identity_id'] === null) {
                 throw new DomainException('Purchase line requires a verified project material baseline.');
             }
+            $baseline=(int)$source['baseline_id'];
+            if(!array_key_exists($baseline,$executionByBaseline))
+                $executionByBaseline[$baseline]=MaterialIdentityReadModel::executionForBaseline($this->db,$baseline,$projectId);
+            MaterialIdentityReadModel::requirePhysical($source,$executionByBaseline[$baseline],$source['identity_unit']);
         }
         $insert = $this->db->prepare(
             'INSERT INTO office_work_budget_purchase_orders
