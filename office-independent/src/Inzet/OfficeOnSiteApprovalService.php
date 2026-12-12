@@ -118,7 +118,7 @@ final class OfficeOnSiteApprovalService
         }
     }
 
-    public function approve(int $projectId, string $inEventId, string $outEventId, string $reviewer, ?int $correctedSeconds = null): int
+    public function approve(int $projectId, string $inEventId, string $outEventId, string $reviewer, ?int $correctedSeconds = null, ?int $pauseMinutes = null): int
     {
         if ($projectId < 1 || $reviewer === '' || strlen($reviewer) > 128
             || $inEventId === '' || strlen($inEventId) > 100
@@ -146,6 +146,11 @@ final class OfficeOnSiteApprovalService
         $out=new DateTimeImmutable($events[$outEventId]['occurred_at_utc'],new DateTimeZone('UTC'));
         $seconds=$out->getTimestamp()-$in->getTimestamp();
         if ($seconds < 1 || $seconds > 86400) throw new \DomainException('Invalid OnSite session duration');
+        if($pauseMinutes!==null) {
+            if($correctedSeconds!==null)throw new \DomainException('Kies netto minuten of pauzeaftrek, niet beide');
+            require_once __DIR__.'/PausePolicy.php';
+            $correctedSeconds=PausePolicy::netSecondsAfterBreak($seconds,$pauseMinutes);
+        }
         if ($correctedSeconds !== null && ($correctedSeconds < 1 || $correctedSeconds > $seconds)) {
             throw new \DomainException('Approved duration must be positive and cannot exceed registered presence');
         }

@@ -95,33 +95,33 @@ final class OfficeInzetPlanningWorkbench {
         $hours = number_format($dayMinutes / 60, 2, ',', '.');
         $periods=$calendarSnapshot['availability'][$personId]??[];
         $calendar=$calendarSnapshot===null?null:OfficeInzetCalendar::day($dayStart,$periods,$calendarSnapshot['closed_holidays']);
-        $capacity=$calendar['capacity']??480;
+        $capacity=$calendarSnapshot===null?480:($calendarSnapshot['availability']!==null?$calendar['capacity']:null);
         $absenceConflict=$calendar!==null&&OfficeInzetCalendar::conflicts($shiftsByDay[$date]??[],$periods,$dayStart);
-        $percent=$capacity>0?(int)round($dayMinutes*100/$capacity):($dayMinutes>0?100:0);
-        $barWidth = min(100, $percent);
+        $percent=$capacity===null?null:($capacity>0?(int)round($dayMinutes*100/$capacity):($dayMinutes>0?100:0));
+        $barWidth = $percent===null?0:min(100, $percent);
         $difference = $actualMinutes === null ? null : $actualMinutes - $dayMinutes;
         // A missing approved source is never treated as zero actual hours.
-        $over=$dayMinutes>$capacity||($actualMinutes!==null&&$actualMinutes>$capacity)||$absenceConflict;
+        $over=($capacity!==null&&($dayMinutes>$capacity||($actualMinutes!==null&&$actualMinutes>$capacity)))||$absenceConflict;
         $severity = $over ? 'red'
-          : ($difference === null ? ($calendar!==null&&$capacity>0&&$dayMinutes>0 ? ($percent>=90?'orange':($calendarSnapshot['availability']!==null?'green':'neutral')) : 'neutral')
-          : (abs($difference) <= 30 ? 'green' : (abs($difference) <= 60 ? 'orange' : 'red')));
+          : ($capacity===null ? 'neutral' : ($difference === null ? ($calendar!==null&&$capacity>0&&$dayMinutes>0 ? ($percent>=90?'orange':($calendarSnapshot['availability']!==null?'green':'neutral')) : 'neutral')
+          : (abs($difference) <= 30 ? 'green' : (abs($difference) <= 60 ? 'orange' : 'red'))));
         $palette = [
-          'neutral'=>['#2563eb','#eff6ff','Nog geen OnSite-vergelijking'],
+          'neutral'=>['#2563eb','#eff6ff',$capacity===null?'Dagreferentie niet beschikbaar':'Nog geen OnSite-vergelijking'],
           'green'=>['#15803d','#f0fdf4',$difference===null?'Binnen dagreferentie; nog niet vergeleken':'Binnen 30 minuten afwijking'],
           'orange'=>['#c2410c','#fff7ed',$difference===null?'Capaciteit bijna volledig benut':'Afwijking 31 tot 60 minuten'],
           'red'=>['#b91c1c','#fef2f2',$absenceConflict?'Conflict met verlof of niet-beschikbaarheid':($over?($capacity===0?'Inzet op niet-beschikbare dag':'Overbezetting boven 100%'):'Afwijking groter dan 60 minuten')],
         ];
         [$barColor,$cellColor,$statusLabel] = $palette[$severity];
         $html .= '<td class="inzet-status-' . $severity . '" style="vertical-align:top;min-width:105px;background:' . $cellColor . '">'
-          . '<div class="inzet-day-capacity" aria-label="Gepland ' . $escape($hours) . ' uur, ' . $percent . '% van dagreferentie">'
-          . '<small>Gepland: ' . $escape($hours) . ' u (' . $percent . '%)</small>'
+          . '<div class="inzet-day-capacity" aria-label="Gepland ' . $escape($hours) . ' uur, ' . ($percent===null?'dagreferentie onbekend':$percent . '% van dagreferentie') . '">'
+          . '<small>Gepland: ' . $escape($hours) . ' u (' . ($percent===null?'referentie onbekend':$percent.'%') . ')</small>'
           . '<small style="display:block;color:' . $barColor . '">' . $escape($statusLabel) . '</small>'
-          . '<div class="inzet-layout-6" role="img" aria-label="' . $percent . '% van dagreferentie; ' . $escape($statusLabel) . '">'
+          . '<div class="inzet-layout-6" role="img" aria-label="' . ($percent===null?'dagreferentie onbekend':$percent.'% van dagreferentie') . '; ' . $escape($statusLabel) . '">'
           . '<div style="height:100%;width:' . $barWidth . '%;background:' . $barColor . '"></div></div></div>';
         if($calendar!==null) {
           if($calendar['holiday']!=='')$html.='<small class="inzet-layout-4">'.$escape($calendar['holiday']).'</small>';
           if($calendar['absence']!=='')$html.='<small class="inzet-layout-4">'.$escape($calendar['absence']).($calendar['full_absence']?'':' · deel van dag').'</small>';
-          if($capacity!==480)$html.='<small class="inzet-layout-4">Dagreferentie: '.number_format($capacity/60,2,',','.').' u</small>';
+          if($capacity!==480)$html.='<small class="inzet-layout-4">Dagreferentie: '.($capacity===null?'Niet beschikbaar':number_format($capacity/60,2,',','.').' u').'</small>';
         }
         if($registered!==null) $html.='<small class="inzet-layout-4">OnSite geregistreerd: '.number_format($registered/60,2,',','.').' u</small>';
         if($registered!==null&&$actualMinutes===null&&$approvedMinutes!==null)$html.='<small class="inzet-layout-4">Geen goedgekeurde uren op deze dag</small>';

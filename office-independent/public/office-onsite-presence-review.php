@@ -117,6 +117,14 @@ try {
          || (int)$minutesRaw>1440) {http_response_code(400);exit('Ongeldige goedgekeurde minuten.');}
      $correctedSeconds=(int)$minutesRaw*60;
    }
+   $pauseRaw=$_POST['pause_minutes']??'';
+   $pauseMinutes=null;
+   if($pauseRaw!==''&&$pauseRaw!==null) {
+     if(!is_string($pauseRaw)||!preg_match('/^(0|[1-9][0-9]{0,3})$/D',$pauseRaw)||(int)$pauseRaw>1440||$correctedSeconds!==null) {
+       http_response_code(400);exit('Gebruik óf pauzeaftrek óf netto goedgekeurde minuten.');
+     }
+     $pauseMinutes=(int)$pauseRaw;
+   }
    $action=$_POST['review_action']??'approve';
    $service=new \Brebo\Office\Inzet\OfficeOnSiteApprovalService($db);
    if ($action==='reject') {
@@ -127,7 +135,7 @@ try {
      $service->reject($id,$in,$out,$operator->operatorId,$reason);
      header('Location: ?id='.$id.'&rejected=1',true,303);
    } elseif ($action==='approve') {
-     $service->approve($id,$in,$out,$operator->operatorId,$correctedSeconds);
+     $service->approve($id,$in,$out,$operator->operatorId,$correctedSeconds,$pauseMinutes);
      header('Location: ?id='.$id.'&approved=1',true,303);
    } else {http_response_code(400);exit('Ongeldige beoordelingsactie.');}
    exit;
@@ -240,7 +248,9 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
      .'<input type="hidden" name="in_event_id" value="'.$escape($interval['arrival_event_id']).'">'
      .'<input type="hidden" name="out_event_id" value="'.$escape($interval['departure_event_id']).'">'
      .'<span>Medewerker '.$escape($interval['person_id']).' · '.$escape($localTime($interval['entered_at']??'')).' – '.$escape($localTime($interval['left_at']??'')).' · '. $escape(round($interval['elapsed_seconds']/3600,2)).' uur</span> '
-     .'<label>Goedgekeurde minuten (leeg = volledig): <input type="number" name="approved_minutes" min="1" max="'.(int)floor($interval['elapsed_seconds']/60).'" step="1" placeholder="Volledig"></label> '
+     .'<label>Netto goedgekeurde minuten (of pauzeaftrek): <input type="number" name="approved_minutes" min="1" max="'.(int)floor($interval['elapsed_seconds']/60).'" step="1" placeholder="Volledig"></label> '
+     .'<label>Pauzeaftrek (minuten): <input type="number" name="pause_minutes" min="0" max="'.(int)floor(($interval['elapsed_seconds']-1)/60).'" step="1" placeholder="Geen"></label> '
+     .'<small>Kies één correctie. Zonder invoer wordt volledige aanwezigheid goedgekeurd. De aftrek is een handmatige nettocorrectie, geen geregistreerde pauzeperiode.</small> '
      .'<button type="submit" name="review_action" value="approve">Goedkeuren en boeken</button> '
      .(getenv('OFFICE_TEST_ONSITE_REJECTION_SCHEMA_VERIFIED')==='enabled'
        ? '<label>Reden afkeuring: <input type="text" name="rejection_reason" maxlength="1000"></label> '
@@ -249,5 +259,5 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
  },$review['intervals']??[])) : '')
  .'</main><script nonce="'.$escape($nonce).'">'
  .'function updateTimers(){for(const el of document.querySelectorAll(".onsite-live-duration")){const start=Number(el.dataset.start);if(!Number.isFinite(start)||start<=0)continue;const seconds=Math.max(0,Math.floor(Date.now()/1000-start));const h=Math.floor(seconds/3600);const m=Math.floor(seconds%3600/60);const s=seconds%60;el.textContent=[h,m,s].map(n=>String(n).padStart(2,"0")).join(":");}}'
- .'updateTimers();setInterval(updateTimers,1000);setInterval(()=>{if(!document.hidden)location.reload();},30000);'
+ .'updateTimers();setInterval(updateTimers,1000);setInterval(()=>{if(!document.hidden&&!document.querySelector("input[name=approved_minutes]:focus,input[name=pause_minutes]:focus,input[name=rejection_reason]:focus")&&![...document.querySelectorAll("input[name=approved_minutes],input[name=pause_minutes],input[name=rejection_reason]")].some(el=>el.value!=="")&&![...document.querySelectorAll("input[type=checkbox]")].some(el=>el.checked))location.reload();},30000);'
  .'</script></body></html>';

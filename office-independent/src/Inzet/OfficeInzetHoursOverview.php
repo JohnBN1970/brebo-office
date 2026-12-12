@@ -62,7 +62,7 @@ final class OfficeInzetHoursOverview {
           'project_id' => (int) $active['project_id'],
         ];
       }
-      return ['available' => true, 'sessions' => $sessions, 'exceptions' => $exceptions];
+      return ['available' => true, 'sessions' => $sessions, 'exceptions' => $exceptions, 'active'=>$projection['active']];
     }
     // Missing tables are an unconfigured module, not an empty timesheet.
     $check = $this->db->query("SELECT COUNT(*) FROM information_schema.tables

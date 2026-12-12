@@ -20,7 +20,7 @@ final class OfficeInzetDashboard
         $people=[];
         foreach(['planned','registered','approved'] as $source) foreach(array_keys($week[$source]??[]) as $id) if((int)$id>0)$people[(int)$id]=true;
         $capacity=null;$rest=null;
-        if($week['team']!==null&&$week['availability']!==null) {
+        if($week['team']!==null&&$week['availability']!==null&&$week['closed_holidays']!==null) {
             $capacity=0;$rest=$week['planned']===null?null:0;
             foreach($week['team'] as $person) {
                 for($i=0;$i<7;$i++) {
@@ -35,7 +35,7 @@ final class OfficeInzetDashboard
             ['Beschikbare dagreferentie',$format($capacity),'Actieve zichtbare teamleden; geen contracturen'],
             ['Restreferentie team',$format($rest),'Per medewerker en dag; excl. gedeeltelijk verlof'],
             ['Geplande uren',$format(OfficeInzetWeekSnapshot::total($week['planned'])),'Arbeidsplanning'],
-            ['Geregistreerde uren',$format(OfficeInzetWeekSnapshot::total($week['registered'])),'Afgeronde OnSite-sessies'],
+            ['Geregistreerde uren',$format(OfficeInzetWeekSnapshot::total($week['registered'])),'Afgesloten aanwezigheid; pauzes niet automatisch afgetrokken'],
             ['Goedgekeurde uren',$format(OfficeInzetWeekSnapshot::total($week['approved'])),'Urencontrole / afzonderlijke beslissing'],
             ['Medewerkers met uren',($week['planned']===null&&$week['registered']===null&&$week['approved']===null)?'Niet beschikbaar':(string)count($people),'Unieke personen in beschikbare weekbronnen'],
         ];
@@ -53,7 +53,7 @@ final class OfficeInzetDashboard
             $day=$monday->modify('+'.$i.' days');
             $info=OfficeInzetCalendar::day($day,[],$week['closed_holidays']);
             $parts=[];
-            if($info['holiday']!=='')$parts[]=$info['holiday'].($info['closed']?' · gesloten / weekend':' · feestdag, geen bedrijfssluiting ingesteld');
+            if($info['holiday']!=='')$parts[]=$info['holiday'].($info['closed']===null?' · sluitingsbeleid onbekend':($info['closed']?' · gesloten / weekend':' · feestdag, geen bedrijfssluiting ingesteld'));
             foreach($week['availability']??[] as $person=>$periods) {
                 $p=OfficeInzetCalendar::day($day,$periods,$week['closed_holidays']);
                 if($p['absence']!=='')$parts[]=($week['names'][$person]??('Medewerker #'.$person)).' · '.$p['absence'].($p['full_absence']?'':' (deel van dag)');

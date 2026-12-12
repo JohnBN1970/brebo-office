@@ -21,7 +21,9 @@ final class OfficeProjectPlanReader {
     if($ids===[])return $projects;
     $placeholders=implode(',',array_fill(0,count($ids),'?'));
     $byProject=[];
-    if(self::hasTable($db,'office_project_plan_activities')&&self::hasTable($db,'office_project_wbs_nodes')) {
+    require_once dirname(__DIR__).'/Intake/OfficeMount.php';
+    $testMount=\Brebo\Office\Intake\OfficeMount::isTest();
+    if($testMount&&getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED')==='enabled'&&self::hasTable($db,'office_project_plan_activities')&&self::hasTable($db,'office_project_wbs_nodes')) {
       $q=$db->prepare("SELECT a.project_id,a.id AS activity_id,a.wbs_node_id,a.code,a.title,a.starts_at,a.ends_at,a.planned_minutes,a.status
         FROM office_project_plan_activities a
         JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id
@@ -63,7 +65,7 @@ final class OfficeProjectPlanReader {
     }
     // Project-level assignment is not an activity-level match. Keep the two totals separate.
     $assigned=null;
-    if(getenv('OFFICE_TEST_INZET_SHIFTS_ENABLED')==='enabled'&&getenv('OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED')==='enabled') {
+    if($testMount&&getenv('OFFICE_TEST_INZET_SHIFTS_ENABLED')==='enabled'&&getenv('OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED')==='enabled') {
       try {
         if(self::hasTable($db,'office_inzet_shifts')) {
           $q=$db->prepare("SELECT project_id,starts_at,ends_at FROM office_inzet_shifts
@@ -86,7 +88,7 @@ final class OfficeProjectPlanReader {
     foreach($projects as &$project) {
       $id=(int)$project['id'];
       if(isset($byProject[$id]))$project=array_merge($project,$byProject[$id]);
-      if(isset($byProject[$id])||$assigned!==null)$project['project_assigned_minutes']=$assigned[$id]??null;
+      if($testMount&&(isset($byProject[$id])||$assigned!==null))$project['project_assigned_minutes']=$assigned[$id]??null;
     }
     unset($project);
     return $projects;

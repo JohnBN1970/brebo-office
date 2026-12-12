@@ -15,7 +15,7 @@ final class OfficeInzetWeekSnapshot
         $monday=OfficeInzetCalendar::monday($year,$week);
         $ids=array_values(array_unique(array_filter(array_map(static fn($p)=>(int)($p['id']??0),$projects),static fn($id)=>$id>0)));
         $data=['year'=>$year,'week'=>$week,'monday'=>$monday,'planned'=>null,'registered'=>null,'approved'=>null,
-            'names'=>[],'team'=>null,'availability'=>null,'closed_holidays'=>[],'warnings'=>[]];
+            'names'=>[],'team'=>null,'availability'=>null,'closed_holidays'=>null,'warnings'=>[]];
         $read=static function(string $label,callable $fn) use (&$data) {
             try { return $fn(); }
             catch (\Throwable $e) {
@@ -25,7 +25,7 @@ final class OfficeInzetWeekSnapshot
             }
         };
         $codes=$read('Bedrijfskalender',static fn()=>OfficeInzetCalendar::closedCodes((string)getenv('OFFICE_TEST_INZET_CLOSED_HOLIDAYS')));
-        $data['closed_holidays']=$codes??[];
+        $data['closed_holidays']=$codes;
         if ($shifts!==null || (getenv('OFFICE_TEST_INZET_SHIFTS_ENABLED')==='enabled'
             && getenv('OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED')==='enabled')) {
             $data['planned']=$read('Geplande uren',static function()use($db,$actor,$ids,$year,$week,$shifts,$monday){

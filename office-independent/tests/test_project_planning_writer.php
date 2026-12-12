@@ -99,6 +99,15 @@ $db->exec('CREATE TABLE office_inzet_shifts(id INTEGER,project_id INTEGER,person
 $db->exec("INSERT INTO office_inzet_shifts VALUES (1,4,3,'2027-01-04 07:00:00','2027-01-04 11:00:00','planned'),(2,4,3,'2027-01-05 07:00:00','2027-01-05 15:00:00','cancelled'),(3,99,3,'2027-01-05 07:00:00','2027-01-05 15:00:00','planned')");
 putenv('OFFICE_TEST_INZET_SHIFTS_ENABLED=enabled');
 putenv('OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED=enabled');
+putenv('OFFICE_BASE_PATH=/office');
+putenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED=enabled');
+$productionProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
+if($productionProjection[0]['planning_source']!=='legacy'||array_key_exists('project_assigned_minutes',$productionProjection[0]))throw new RuntimeException('WBS projection escaped test mount');
+putenv('OFFICE_BASE_PATH=/office-test');
+putenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED=disabled');
+$disabledProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
+if($disabledProjection[0]['planning_source']!=='legacy')throw new RuntimeException('WBS planning bypassed feature gate');
+putenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED=enabled');
 $projection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4],['id'=>5]]);
 if(count($projection)!==2||$projection[0]['planning_source']!=='wbs'||$projection[0]['planned_start']!=='2027-01-04'
   ||$projection[0]['planned_end']!=='2027-01-05'||$projection[0]['wbs_planned_minutes']!==720

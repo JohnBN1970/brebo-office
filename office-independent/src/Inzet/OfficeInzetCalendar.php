@@ -63,13 +63,13 @@ final class OfficeInzetCalendar
     /** Full-day absences reduce the day reference; partial absences are shown separately.
      * Actual contractual hours and paid leave balances are not inferred.
      */
-    public static function day(DateTimeImmutable $day,array $periods,array $closedCodes): array
+    public static function day(DateTimeImmutable $day,array $periods,?array $closedCodes): array
     {
         $day=$day->setTimezone(new DateTimeZone('Europe/Brussels'))->setTime(0,0);
         $start=$day->getTimestamp(); $end=$day->modify('+1 day')->getTimestamp();
         $holiday=self::holidays((int)$day->format('Y'))[$day->format('Y-m-d')]??['codes'=>[],'labels'=>[]];
         $weekend=(int)$day->format('N')>=6;
-        $closed=$weekend || array_intersect($holiday['codes'],$closedCodes)!==[];
+        $closed=$closedCodes===null?null:($weekend || array_intersect($holiday['codes'],$closedCodes)!==[]);
         $pieces=[];$labels=[];
         foreach ($periods as $period) {
             $label=self::absenceLabel((string)($period['availability_kind']??''));
@@ -85,7 +85,7 @@ final class OfficeInzetCalendar
             $covered=max($covered,$b);
         }
         $full=$covered>=$end;
-        return ['capacity'=>$closed||$full?0:480,'closed'=>$closed,'full_absence'=>$full,
+        return ['capacity'=>$closed===null?null:($closed||$full?0:480),'closed'=>$closed,'full_absence'=>$full,
             'holiday'=>implode(' / ',$holiday['labels']),'absence'=>implode(' / ',array_keys($labels)),'weekend'=>$weekend];
     }
     public static function absenceLabel(string $kind): ?string

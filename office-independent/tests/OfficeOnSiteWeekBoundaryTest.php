@@ -72,3 +72,12 @@ putenv('OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED=disabled');
 $disabled=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,'reader',[['id'=>7]],2026,46,[]);
 if($disabled['approved']!==null||$disabled['registered']!==$week['registered'])throw new RuntimeException('Registration and approval gates are not independent');
 echo "ONSITE_INZET_WEEK_SOURCE_WIRING_PASS\n";
+
+require_once __DIR__.'/../src/Inzet/PausePolicy.php';
+$policy=\Brebo\Office\Inzet\PausePolicy::class;
+if($policy::netSecondsAfterBreak(9*3600,60)!==8*3600||$policy::netSecondsAfterBreak(9*3600+15,60)!==8*3600+15)throw new RuntimeException('Break deduction did not preserve verified gross seconds');
+try {$policy::netSecondsAfterBreak(3600,60);throw new RuntimeException('Zero net approval accepted');}catch(DomainException $expected){}
+putenv('OFFICE_TEST_INZET_CLOSED_HOLIDAYS=invalid');
+$invalidCalendar=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,'reader',[['id'=>7]],2026,46,[]);
+if($invalidCalendar['closed_holidays']!==null)throw new RuntimeException('Invalid calendar became an empty verified policy');
+echo "ONSITE_MANUAL_BREAK_AND_CALENDAR_PASS\n";

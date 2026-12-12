@@ -118,3 +118,9 @@ $week['registered']=null;$week['approved']=null;
 $unavailable=\Brebo\Office\Inzet\OfficeInzetDashboard::render([],null,$week);
 if(!str_contains($unavailable,'Niet beschikbaar')||$snapshotClass::total(null)!==null||$snapshotClass::total([])!==0)throw new RuntimeException('Unknown sources may not become zero');
 echo "INZET_ACTUAL_ONLY_CALENDAR_DASHBOARD_PASS\n";
+
+$week['closed_holidays']=null;
+if($calendar::day($christmas,[],null)['capacity']!==null)throw new RuntimeException('Unknown company calendar exposed capacity');
+$unknownRoster=\Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek([], [17],2026,52,[],[],null,false,null,null,$week['names'],$week);
+if(!str_contains($unknownRoster,'Dagreferentie niet beschikbaar')||str_contains($unknownRoster,'inzet-status-green'))throw new RuntimeException('Unknown calendar rendered as verified capacity');
+echo "INZET_UNKNOWN_CALENDAR_PASS\n";
