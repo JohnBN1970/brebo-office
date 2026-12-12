@@ -1820,11 +1820,12 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
         // Only posted ledger entries are eligible for the Werkbegroting actual labor row.
         // Missing schema or read errors remain unknown, never zero.
         $actualLabour = null;
+        $budgetToday=(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
         if (getenv('OFFICE_TEST_ACTUAL_LABOUR_COSTS_SCHEMA_VERIFIED') === 'enabled') {
             try {
                 require_once dirname(__DIR__) . '/src/Inzet/OfficeActualLabourCostProjectReader.php';
                 $actualLabour = (new \Brebo\Office\Inzet\OfficeActualLabourCostProjectReader($db))
-                    ->forProject((int)$projectId);
+                    ->forProject((int)$projectId,$budgetToday);
             } catch (\Throwable $actualLabourError) {
                 error_log('Actual labour cost read unavailable: ' . get_class($actualLabourError));
             }
@@ -1839,6 +1840,33 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
         $workBudgetView['source_status']['finance'] = 'not_reconciled';
         $workBudgetView['source_status']['labor_costs'] = $actualLabour !== null && $actualLabour['entries'] > 0
             ? 'posted_partial' : 'not_available';
+        if ($activeTab==='werkbegroting') {
+            try {
+                require_once dirname(__DIR__).'/src/WorkingBudget/ProjectActualsComparison.php';
+                $approvedForBudget=null;
+                try {
+                    $approvedForBudget=(new \Brebo\Office\Project\OfficeProjectDashboardSources($db,(string)$operator->operatorId))
+                        ->approvedHours((int)$projectId,$budgetToday);
+                } catch (\Throwable $hoursError) {
+                    error_log('Office project actuals approved hours unavailable: '.$hoursError::class);
+                }
+                $workBudgetView['actuals_comparison']=\Brebo\Office\WorkingBudget\ProjectActualsComparison::build(
+                    $workBudgetView,$approvedForBudget,$actualLabour,$budgetToday);
+                $workBudgetView['actuals_knowledge_create']=false;
+                if(getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')==='enabled'
+                    &&getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')==='enabled'){
+                    try {
+                        require_once dirname(__DIR__).'/src/Documents/OfficeAiKnowledgeAccess.php';
+                        $workBudgetView['actuals_knowledge_create']=(new \Brebo\Office\Documents\OfficeAiKnowledgeAccess($db))
+                            ((string)$operator->operatorId,'project',(string)$projectId,'create');
+                    } catch (\Throwable $knowledgeError) {
+                        error_log('Office actuals knowledge access unavailable: '.$knowledgeError::class);
+                    }
+                }
+            } catch (\Throwable $actualsError) {
+                error_log('Office project actuals comparison unavailable: '.$actualsError::class);
+            }
+        }
         $workBudgetTabHtml .= \Brebo\Office\WorkingBudget\ProjectBudgetPanel::render($workBudgetView);
         if ($actualLabour === null) {
             $workBudgetTabHtml .= '<p>Werkelijke arbeidskosten niet beschikbaar: kostenregister niet geverifieerd of niet leesbaar.</p>';

@@ -49,7 +49,40 @@ try {
     if ($project!==''&&!$access($actor,'project',$project,'read')) {http_response_code(403);exit('Geen toegang tot projectkennis.');}
     $store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
-    $withdrawError='';$retryReason='';
+    $withdrawError='';$retryReason='';$actualsPanel='';
+    $actualsRequested=($_GET['actuals']??null)==='1';
+    if($actualsRequested&&$project!==''&&$domain==='calculation'&&$id===''){
+        require_once $src.'WorkingBudget/ProjectActualsKnowledge.php';
+        $actualsService=new \Brebo\Office\WorkingBudget\ProjectActualsKnowledge($db);
+        $actualsDate=(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
+        if($method==='POST'&&($_POST['action']??null)==='create_actuals_draft'){
+            if(!is_string($secret)||strlen($secret)<32||!is_string($_POST['actuals_hash']??null)||!is_string($_POST['csrf']??null)){
+                http_response_code(403);exit('Nacalculatieconcept niet toegestaan.');
+            }
+            try{
+                $newId=$actualsService->save($actor,(int)$project,$actualsDate,$operator->sessionId,$secret,
+                    $_POST['actuals_hash'],$_POST['csrf'],($_POST['actuals_confirm']??null)==='yes');
+            }catch(DomainException $error){
+                $conflict=in_array($error->getMessage(),['actuals_knowledge_stale','actuals_knowledge_duplicate_source'],true);
+                http_response_code($conflict?409:403);
+                exit($conflict?'Bron of peildatum gewijzigd. Open de waarneming opnieuw.':'Nacalculatieconcept niet toegestaan.');
+            }
+            header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'domain'=>'calculation','knowledge_id'=>$newId]),true,303);exit;
+        }
+        if($method==='GET'){
+            try{
+                $observation=$actualsService->prepare($actor,(int)$project,$actualsDate);
+                if($observation===null||!is_string($secret)||strlen($secret)<32){
+                    $actualsPanel='<p>Geen volledig vergelijkbare vastgelegde urenbasis en goedgekeurde projecturen beschikbaar.</p>';
+                }else{
+                    $escapeActuals=static fn(string $v):string=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+                    $actualsCsrf=\Brebo\Office\WorkingBudget\ProjectActualsKnowledge::token($operator->sessionId,$secret,(int)$project,$observation['hash']);
+                    $actualsPanel='<section><h2>Projectwaarneming uit nacalculatie</h2><p>Geen nieuwe norm. Controleer de feitelijke broninhoud; opslaan maakt uitsluitend een concept voor onafhankelijke beoordeling.</p><pre>'.$escapeActuals($observation['content']).'</pre><form method="post"><input type="hidden" name="action" value="create_actuals_draft"><input type="hidden" name="actuals_hash" value="'.$escapeActuals($observation['hash']).'"><input type="hidden" name="csrf" value="'.$escapeActuals($actualsCsrf).'"><label><input type="checkbox" required name="actuals_confirm" value="yes"> Deze projectwaarneming aanbieden voor beoordeling, niet als arbeidsnorm.</label><button type="submit">Opslaan als kennisconcept</button></form></section>';
+                }
+            }catch(DomainException){$actualsPanel='<p>Nacalculatieconcept niet beschikbaar of onvoldoende rechten.</p>';}
+            catch(Throwable $error){error_log('Office actuals knowledge unavailable: '.$error::class);$actualsPanel='<p>Nacalculatiebron tijdelijk niet beschikbaar.</p>';}
+        }
+    }
     if($method==='POST'){
         $action=$_POST['action']??null;
         if(!is_string($action)||!in_array($action,['approve','withdraw'],true)){http_response_code(400);exit('Ongeldige kennisactie.');}
@@ -111,6 +144,7 @@ try {
     foreach(OfficeAiKnowledgeView::DOMAINS as $k=>$label) echo '<option value="'.$e($k).'"'.($domain===$k?' selected':'').'>'.$e($label).'</option>';
     echo '</select></label><button type="submit">Kennis openen</button></form>';
     if($project!==''){
+        echo $actualsPanel;
         echo OfficeAiKnowledgeView::render($rows,$domain,$project,$status,true);
         if(!$rows)echo '<p>Geen kennisregels op deze pagina.</p>';
         $pageQuery=['project_id'=>$project,'domain'=>$domain,'status'=>$status];
