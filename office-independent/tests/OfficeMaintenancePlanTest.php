@@ -637,6 +637,18 @@ mjopInvalid(fn()=>OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_fun
 mjopInvalid(fn()=>OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,['eligible_euros'=>'1001'])]),'Eligible amount cannot exceed actual planned investment.');
 $unit=OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,['calculation_method'=>'unit','unit_rate_euros'=>'100.01','eligible_quantity'=>'1.25','unit_label'=>'m2'])]);
 mjopExpect(OfficeMaintenancePlan::build($unit,'duurzaam')['dmjop']['funding']['totals']['potential_cents']===12501,'Unit rate calculation rounds once to cents.');
+// An actual scheme ceiling can exceed the assessed measure's eligible cost.
+foreach([
+    ['calculation_method'=>'percentage','rate_percent'=>'30','expected'=>30000],
+    ['calculation_method'=>'fixed','fixed_euros'=>'1500','expected'=>100000],
+    ['calculation_method'=>'unit','unit_rate_euros'=>'1200','eligible_quantity'=>'1.25','unit_label'=>'m2','expected'=>100000],
+] as $case){
+    $largeCap=OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,$case,['cap_euros'=>'2000'])]);
+    $funding=OfficeMaintenancePlan::build($largeCap,'duurzaam')['dmjop']['funding'];
+    mjopExpect($funding['rows'][0]['evidence']['cap_cents']===200000&&$funding['totals']['potential_cents']===$case['expected'],
+        'Source ceiling above eligible cost is preserved; estimate remains bounded: '.$case['calculation_method']);
+}
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,['cap_euros'=>'0'])]),'Zero scheme maximum remains invalid.');
 $awarded=array_replace($grant,['status'=>'awarded','awarded_euros'=>'250','received_euros'=>'100','application_ref'=>'CI aanvraag A','decision_ref'=>'CI beschikking A','receipt_ref'=>'CI betaling A']);
 $approved=OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>$awarded]);
 $t=OfficeMaintenancePlan::build($approved,'duurzaam')['dmjop']['funding']['totals'];

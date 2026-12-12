@@ -64,7 +64,8 @@ final class OfficeMaintenanceSubsidies
         $eligible=self::int($r['eligible_cents']??null,1,$gross);
         $method=$r['calculation_method']??null;
         if(!in_array($method,['fixed','percentage','unit'],true))self::fail('Kies een vaste, procentuele of eenheidsraming.');
-        $cap=self::int($r['cap_cents']??null,1,$eligible);
+        // Preserve the actual scheme ceiling; the estimated award is separately bounded by eligible costs.
+        $cap=self::int($r['cap_cents']??null,1);
         // All amount inputs explicit; no silent defaults for rates, caps or eligible quantities.
         $fixed=$method==='fixed'?self::int($r['fixed_cents']??null,1):null;
         $bps=$method==='percentage'?self::int($r['rate_bps']??null,1,10000):null;
