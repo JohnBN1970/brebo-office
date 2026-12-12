@@ -425,3 +425,9 @@ if (getenv('OFFICE_TEST_STOCK_SCHEMA_INSTALL') === 'enabled') {
     require_once __DIR__.'/office_test_stock_ledger_migration.php';
     officeTestMigrateStockLedger($db, $candidate);
 }
+
+// Explicitly approved isolated FTD person links; no runtime activation.
+if (getenv('OFFICE_TEST_FTD_PERSON_LINK_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_ftd_person_link_migration.php';
+    officeTestMigrateFtdPersonLinks($db, $candidate);
+}
