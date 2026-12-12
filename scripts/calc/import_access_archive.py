@@ -5,15 +5,19 @@ No HTTP upload, database import, provider call or extraction of arbitrary paths.
 Use a private workspace for a single authorized import scope.
 """
 import argparse
+import bz2
 import contextlib
+import gzip
 import fcntl
 import hashlib
 import json
+import lzma
 import os
 from pathlib import Path, PurePosixPath
 import re
 import resource
 import shutil
+import signal
 import stat
 import sys
 import tarfile
@@ -30,6 +34,11 @@ MAX_EXPANDED = 100 * GIB
 MAX_WORKSPACE = 50 * GIB
 FREE_RESERVE = 5 * GIB
 MAX_ENTRIES = 20_000
+MAX_TAR_METADATA_MEMBER = 1024 ** 2
+MAX_TAR_METADATA_BYTES = 16 * 1024 ** 2
+MAX_TAR_METADATA_CHAIN = 16
+MAX_PROCESS_SECONDS = 3600
+MAX_CPU_SECONDS = 2700
 MAX_CALC = 5_000
 MAX_INVENTORY_MANIFEST = 64 * 1024 ** 2
 CHUNK = 4 * 1024 ** 2
@@ -39,6 +48,112 @@ HEX = re.compile(r"[0-9a-f]{64}\Z")
 
 def error(code):
     raise preview.ReviewError(code)
+
+
+class ArchiveBudgetExceeded(preview.ReviewError):
+    """A whole-archive resource failure; never downgrade to an unreadable member."""
+
+
+@contextlib.contextmanager
+def processing_deadline():
+    """One wall clock deadline covering the entire CLI job, including all passes."""
+    if signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0):
+        raise ArchiveBudgetExceeded("calc_archive_processing_timer_busy")
+    signals = (signal.SIGALRM, signal.SIGXCPU)
+    previous = {sig: signal.getsignal(sig) for sig in signals}
+
+    def expired(signum, frame):
+        raise ArchiveBudgetExceeded("calc_archive_processing_timeout")
+
+    try:
+        for sig in signals:
+            signal.signal(sig, expired)
+        signal.setitimer(signal.ITIMER_REAL, MAX_PROCESS_SECONDS)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def cli_resource_limits():
+    resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3,) * 2)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    soft, hard = resource.getrlimit(resource.RLIMIT_CPU)
+    hard = MAX_CPU_SECONDS + 5 if hard == resource.RLIM_INFINITY else min(hard, MAX_CPU_SECONDS + 5)
+    soft = min(hard, MAX_CPU_SECONDS) if soft == resource.RLIM_INFINITY else min(soft, hard, MAX_CPU_SECONDS)
+    resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))
+
+
+class BoundedTarStream:
+    """Count actual uncompressed bytes before tarfile can consume them."""
+    def __init__(self, stream):
+        self.stream = stream
+        self.consumed = 0
+
+    def read(self, size):
+        if not isinstance(size, int) or size < 0:
+            raise ArchiveBudgetExceeded("calc_archive_expansion_limit")
+        # No unbounded read or allocation. tarfile's streaming reader requests
+        # small blocks; our trailer drain also uses bounded chunks.
+        data = self.stream.read(min(size, CHUNK, MAX_EXPANDED - self.consumed + 1))
+        self.consumed += len(data)
+        if self.consumed > MAX_EXPANDED:
+            raise ArchiveBudgetExceeded("calc_archive_expansion_limit")
+        return data
+
+
+@contextlib.contextmanager
+def bounded_tar_input(stream):
+    stream.seek(0)
+    magic = stream.read(6)
+    stream.seek(0)
+    if magic.startswith(b"\x1f\x8b"):
+        decoder = gzip.GzipFile(fileobj=stream, mode="rb")
+    elif magic.startswith(b"BZh"):
+        decoder = bz2.BZ2File(stream, mode="rb")
+    elif magic.startswith(b"\xfd7zXZ\x00"):
+        decoder = lzma.LZMAFile(stream, mode="rb")
+    else:
+        decoder = contextlib.nullcontext(stream)
+    with decoder as source:
+        yield BoundedTarStream(source)
+
+
+def bounded_tar_info():
+    """Bound raw TAR header counts and extension bytes before internal parsing.
+
+    tarfile otherwise consumes PAX and GNU long-name/link headers recursively
+    without yielding them to the application member iterator.
+    """
+    header_count = metadata_bytes = metadata_chain = 0
+    metadata_types = {tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE,
+                      tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK}
+
+    class BoundedTarInfo(tarfile.TarInfo):
+        @classmethod
+        def frombuf(cls, buf, encoding, errors):
+            nonlocal header_count, metadata_bytes, metadata_chain
+            entry = super().frombuf(buf, encoding, errors)
+            header_count += 1
+            if header_count > MAX_ENTRIES:
+                raise ArchiveBudgetExceeded("calc_archive_entry_limit")
+            if entry.size < 0 or entry.size > MAX_EXPANDED:
+                raise ArchiveBudgetExceeded("calc_archive_expansion_limit")
+            if entry.type in metadata_types:
+                metadata_chain += 1
+                metadata_bytes += ((entry.size + 511) // 512) * 512
+                if (entry.size > MAX_TAR_METADATA_MEMBER
+                        or metadata_bytes > MAX_TAR_METADATA_BYTES
+                        or metadata_chain > MAX_TAR_METADATA_CHAIN):
+                    raise ArchiveBudgetExceeded("calc_archive_tar_metadata_limit")
+            else:
+                metadata_chain = 0
+                if entry.type == tarfile.GNUTYPE_SPARSE:
+                    error("calc_archive_non_regular_member")
+            return entry
+
+    return BoundedTarInfo
 
 
 def private_directory(path, create=False):
@@ -217,17 +332,26 @@ def members(stream):
                     error("calc_archive_non_regular_member")
                 yield name, entry.file_size, lambda e=entry: archive.open(e, "r"), True
     else:
-        stream.seek(0)
-        # Streaming TAR, TAR.GZ/TGZ, TAR.BZ2, TAR.XZ; never extract to a member name.
-        with tarfile.open(fileobj=stream, mode="r|*") as archive:
-            for entry in archive:
-                name = safe_name(entry.name)
-                if entry.isdir():
-                    yield name, 0, None, False
-                    continue
-                if not entry.isreg() or entry.issparse():
-                    error("calc_archive_non_regular_member")
-                yield name, entry.size, lambda e=entry: archive.extractfile(e), True
+        # Decode explicitly so all TAR bytes (headers, metadata, data, padding
+        # and trailing bytes), not only yielded file sizes, share the expansion cap.
+        with bounded_tar_input(stream) as bounded:
+            with tarfile.open(fileobj=bounded, mode="r|", tarinfo=bounded_tar_info()) as archive:
+                for entry in archive:
+                    name = safe_name(entry.name)
+                    if entry.isdir():
+                        if entry.size != 0:
+                            error("calc_archive_non_regular_member")
+                        yield name, 0, None, False
+                        continue
+                    if not entry.isreg() or entry.issparse():
+                        error("calc_archive_non_regular_member")
+                    yield name, entry.size, lambda e=entry: archive.extractfile(e), True
+            # tarfile stops at the end marker; include any decompressed trailer
+            # and force the decoder to finish/check its compressed stream.
+            # A selective staging pass may stop early only after a full,
+            # source-hash-verified inventory pass has already succeeded.
+            while bounded.read(CHUNK):
+                pass
 
 
 def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inventory_only=False, inspect_documents=False):
@@ -288,6 +412,8 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inven
                         with opener() as content:
                             inventory_entry["sha256"] = hash_member(content, size, capture)
                         inventory_entry["integrity_status"] = "hashed"
+                    except ArchiveBudgetExceeded:
+                        raise
                     except (preview.ReviewError, zipfile.BadZipFile, RuntimeError,
                             NotImplementedError, EOFError):
                         inventory_entry["integrity_status"] = "unreadable"
@@ -313,6 +439,8 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inven
                     try:
                         with opener() as content:
                             digest = copy_member(content, staged, size)
+                    except ArchiveBudgetExceeded:
+                        raise
                     except (preview.ReviewError, zipfile.BadZipFile, RuntimeError,
                             NotImplementedError, EOFError):
                         inventory_entry['integrity_status'] = 'unreadable'
@@ -330,6 +458,8 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inven
                     require_capacity(root, used + size, preview.MAX_PACKAGE)
                     try:
                         result = preview.review(staged, temporary / "review", reader_factory())
+                    except ArchiveBudgetExceeded:
+                        raise
                     except preview.ReviewError as exc:
                         records.append({**record, "status": "blocked", "reason": str(exc)})
                         continue
@@ -383,10 +513,10 @@ def main():
         return 2
     # Bound central-directory/PAX memory and disable crash dumps for untrusted archives.
     try:
-        resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3,) * 2)
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        result = review_archive(args.archive, args.workspace, inventory_only=args.inventory_only,
-                                inspect_documents=args.inspect_documents)
+        cli_resource_limits()
+        with processing_deadline():
+            result = review_archive(args.archive, args.workspace, inventory_only=args.inventory_only,
+                                    inspect_documents=args.inspect_documents)
     except preview.ReviewError as exc:
         print("CALC_ACCESS_ARCHIVE_BLOCKED: " + str(exc), file=sys.stderr)
         return 2

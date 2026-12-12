@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import resource
 import shutil
 import stat
 import sys
@@ -122,6 +121,11 @@ def check_capacity(root):
 
 
 def process(root, owner, job_id):
+    with bulk.processing_deadline():
+        return process_within_deadline(root, owner, job_id)
+
+
+def process_within_deadline(root, owner, job_id):
     root = Path(root)
     if (not root.is_absolute() or root.is_symlink()
             or root.resolve().is_relative_to(preview.REPO)
@@ -273,8 +277,7 @@ def main():
         return 2
     os.umask(0o077)
     try:
-        resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3,) * 2)
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        bulk.cli_resource_limits()
         result = process(args.root, args.owner, args.job)
         print("OFFICE_UPLOAD_INVENTORY " + result["state"])
         return 0 if result["state"] == "inventory_ready" else 3

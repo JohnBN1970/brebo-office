@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -262,6 +264,28 @@ class UploadInventoryTests(unittest.TestCase):
         self.assertEqual(self.status(j["id"])["inventory"]["state"], "not_received")
         self.php("$s->cancel('7',$argv[3]); echo json_encode(true);",j["id"])
         self.assertFalse((self.root / j["id"]).exists())
+
+    def test_whole_archive_resource_failure_blocks_and_releases_worker(self):
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w:gz", format=tarfile.PAX_FORMAT,
+                          pax_headers={"comment":"x"*2048}) as archive:
+            item=tarfile.TarInfo("tiny.txt")
+            item.size=1
+            archive.addfile(item,io.BytesIO(b"x"))
+        job=self.upload(raw.getvalue(),name="metadata.tar.gz")
+        with patch.object(bulk,"MAX_EXPANDED",1024):
+            result=worker.process(self.root,"7",job["id"])
+        self.assertEqual(result["state"],"blocked")
+        self.assertEqual(result["reason"],"calc_archive_expansion_limit")
+        self.assertEqual(self.status(job["id"])["inventory"]["state"],"blocked")
+        # Timeout during the later document pass must be a job-level failure
+        # and not leave the global worker lock held.
+        valid=self.upload(self.zip([("A/Offerteaanvragen/a.txt",b"Projectadres: Teststraat 10\n1234 AB Teststad\n")]))
+        with patch.object(bulk,"MAX_PROCESS_SECONDS",0.15), patch.object(worker.project_documents,"prepare",side_effect=lambda *a:time.sleep(2)):
+            result=worker.process(self.root,"7",valid["id"])
+        self.assertEqual(result["state"],"blocked")
+        self.assertEqual(result["reason"],"calc_archive_processing_timeout")
+        self.assertEqual(worker.process(self.root,"7",valid["id"])["state"],"inventory_ready")
 
     def test_worker_lock_and_manifest_bound(self):
         j = self.upload(self.zip([("A/Tekeningen/gevel.pdf", b"fixture")]))

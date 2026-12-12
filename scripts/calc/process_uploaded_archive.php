@@ -28,7 +28,12 @@ try {
     if ($status['state'] !== 'received_unverified') throw new RuntimeException('upload_not_received');
     unset($db,$status);
     // Fixed executable/entry point, no shell and no database/provider credentials in child env.
-    $process=proc_open(['/usr/bin/python3',__DIR__.'/process_uploaded_archive.py',
+    // Independent hard wall-clock watchdog, including a stalled native parser.
+    // Python publishes a normal timeout after 3600 seconds; GNU timeout terminates
+    // the whole child process group after a short grace period if needed.
+    if (!is_executable('/usr/bin/timeout')) throw new RuntimeException('worker_watchdog_unavailable');
+    $process=proc_open(['/usr/bin/timeout','--signal=TERM','--kill-after=10s','3610s',
+        '/usr/bin/python3',__DIR__.'/process_uploaded_archive.py',
         '--root',$root,'--owner',$owner,'--job',$job],
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$pipes,__DIR__,
         ['PATH'=>'/usr/bin:/bin','LANG'=>'C.UTF-8','PYTHONDONTWRITEBYTECODE'=>'1']);

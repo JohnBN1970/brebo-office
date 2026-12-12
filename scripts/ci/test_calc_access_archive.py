@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Private archive reader contracts with synthetic Jet-signature fixtures only."""
+import bz2
+import gzip
 import io
 import json
+import lzma
 import os
 from pathlib import Path
+import signal
 import stat
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -120,6 +125,88 @@ class ArchiveTests(unittest.TestCase):
         result = self.run_archive(self.tar("fixed.tar.gz", [
             ("first.calc", self.first), ("second.calc", self.second)]))
         self.assertEqual(result["counts"], {"reviewed": 1, "already_reviewed": 1, "blocked": 0})
+
+    def test_tar_decompressed_budget_includes_metadata_and_padding(self):
+        # A normal TAR with small PAX metadata is accepted in every supported
+        # encoding; the full raw stream, not just its one-byte file, is bounded.
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT,
+                          pax_headers={"comment": "x" * 2048}) as archive:
+            item = tarfile.TarInfo("A/Tekeningen/a.txt")
+            item.size = 1
+            archive.addfile(item, io.BytesIO(b"x"))
+        payload = raw.getvalue()
+        for suffix, compress in (("tar", lambda b: b), ("tar.gz", gzip.compress),
+                                 ("tar.bz2", bz2.compress), ("tar.xz", lzma.compress)):
+            with self.subTest(suffix=suffix):
+                path = self.root / ("pax." + suffix)
+                path.write_bytes(compress(payload))
+                with patch.object(bulk, "MAX_EXPANDED", 1024):
+                    with self.assertRaisesRegex(bulk.ArchiveBudgetExceeded, "expansion_limit"):
+                        bulk.review_archive(path, self.workspace, inventory_only=True)
+                with patch.object(bulk, "MAX_EXPANDED", len(payload)):
+                    result = bulk.review_archive(path, self.workspace, inventory_only=True)
+                    self.assertEqual(result["expanded_bytes"], 1)
+        # Oversized PAX metadata is rejected before tarfile reads the body.
+        big = self.root / "large-pax.tar.gz"
+        with tarfile.open(big, "w:gz", format=tarfile.PAX_FORMAT,
+                          pax_headers={"comment": "x" * (bulk.MAX_TAR_METADATA_MEMBER + 1)}) as archive:
+            item = tarfile.TarInfo("tiny.txt")
+            item.size = 1
+            archive.addfile(item, io.BytesIO(b"x"))
+        with self.assertRaisesRegex(bulk.ArchiveBudgetExceeded, "tar_metadata_limit"):
+            bulk.review_archive(big, self.workspace, inventory_only=True)
+
+    def test_hidden_header_count_and_metadata_chain_are_bounded(self):
+        record = b"13 comment=x\n"
+        extension = tarfile.TarInfo("pax")
+        extension.type = tarfile.XGLTYPE
+        extension.size = len(record)
+        block = extension.tobuf(format=tarfile.USTAR_FORMAT) + record.ljust(512, b"\0")
+        normal = tarfile.TarInfo("tiny.txt")
+        normal.size = 1
+        tail = normal.tobuf(format=tarfile.USTAR_FORMAT) + b"x".ljust(512,b"\0") + b"\0"*1024
+        path = self.root / "repeated-pax.tar.gz"
+        path.write_bytes(gzip.compress(block * 4 + tail))
+        with patch.object(bulk, "MAX_ENTRIES", 3):
+            with self.assertRaisesRegex(bulk.ArchiveBudgetExceeded, "entry_limit"):
+                bulk.review_archive(path, self.workspace, inventory_only=True)
+        with patch.object(bulk, "MAX_TAR_METADATA_CHAIN", 3):
+            with self.assertRaisesRegex(bulk.ArchiveBudgetExceeded, "tar_metadata_limit"):
+                bulk.review_archive(path, self.workspace, inventory_only=True)
+        with patch.object(bulk, "MAX_TAR_METADATA_BYTES", 1024):
+            with self.assertRaisesRegex(bulk.ArchiveBudgetExceeded, "tar_metadata_limit"):
+                bulk.review_archive(path, self.workspace, inventory_only=True)
+        self.assertEqual(list((self.workspace / "batches").iterdir()), [])
+
+    def test_expansion_failure_during_file_read_and_trailing_data(self):
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w") as archive:
+            item = tarfile.TarInfo("data.txt")
+            item.size = 20000
+            archive.addfile(item, io.BytesIO(b"x"*item.size))
+        payload = raw.getvalue()
+        path = self.root / "member.tar.gz"
+        path.write_bytes(gzip.compress(payload))
+        # The stream cap is reached while reading a file, rather than only
+        # at admission. It must not be downgraded to an unreadable member.
+        with patch.object(bulk, "MAX_EXPANDED", 20100):
+            with self.assertRaisesRegex(bulk.ArchiveBudgetExceeded, "expansion_limit"):
+                bulk.review_archive(path, self.workspace, inventory_only=True)
+        path.write_bytes(gzip.compress(payload + b"\0" * 20000))
+        with patch.object(bulk, "MAX_EXPANDED", len(payload)):
+            with self.assertRaisesRegex(bulk.ArchiveBudgetExceeded, "expansion_limit"):
+                bulk.review_archive(path, self.workspace, inventory_only=True)
+        self.assertEqual(list((self.workspace / "batches").iterdir()), [])
+
+    def test_wall_deadline_and_signal_restoration(self):
+        old = signal.getsignal(signal.SIGALRM)
+        with patch.object(bulk, "MAX_PROCESS_SECONDS", 0.03):
+            with self.assertRaisesRegex(bulk.ArchiveBudgetExceeded, "processing_timeout"):
+                with bulk.processing_deadline():
+                    time.sleep(1)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+        self.assertEqual(signal.getsignal(signal.SIGALRM), old)
 
     def test_existing_cache_must_remain_exact(self):
         path = self.zip("a.zip", [("a.calc", self.first)])

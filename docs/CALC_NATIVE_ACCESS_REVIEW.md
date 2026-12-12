@@ -455,3 +455,33 @@ rollback en bronwijziging. Geen echte documenten in Git; nog geen
 serveractivering of liveacceptatie. Nieuwe relaties/projecten en
 volledige documentformaten, vervolgpass, automatische worker en
 AI-kennisopbouw blijven open.
+
+
+## Reviewcorrectie — totale TAR- en verwerkingsgrenzen
+
+De 100 GiB expansiegrens geldt voor TAR nu ook voor de werkelijke
+gedecomprimeerde stroom, inclusief raw headers, PAX/GNU-extensies,
+blokpadding en trailer. GZIP, BZIP2 en XZ worden expliciet met een
+begrensde leesadapter gedecodeerd vóór de streaming TAR-parser.
+De raw headercount (inclusief verborgen metadata) deelt de 20.000-grens.
+Een extensieheader mag maximaal 1 MiB bevatten, samen maximaal 16 MiB
+metadata en maximaal 16 opeenvolgende extensieheaders. Geen downgrade
+naar een onleesbaar bestand bij overschrijding: de hele inventarisatie
+wordt geblokkeerd. Ook na het eindblok wordt de decoder begrensd uitgelezen.
+De bestaande selectieve voorbereidingspass gebruikt dezelfde parser na
+de volledige brongebonden inventarisatie.
+
+Voor de gehele job, inclusief hashing, parsing, documentvoorbereiding
+en bronhercontrole, geldt één wall-clockdeadline van 60 minuten en in
+de CLI een CPU-softlimit van 45 minuten met een harde marge van 5
+seconden. De niet-root PHP CLI-wrapper gebruikt aanvullend het vaste
+GNU timeout-programma als onafhankelijke harde wall-clockbewaking
+(3610 seconden, TERM, na 10 seconden KILL). Geen nieuwe web-subprocessen.
+Bij normale overschrijding: geblokkeerde status en vrijgave van locks.
+Een harde kill kan de vorige processing-status laten staan; de
+vergrendeling vervalt bij procesbeëindiging en de bestaande herstart
+blijft vereist. Grote echte archieven moeten nog op de VPS worden
+geaccepteerd; deze tijdsgrenzen kunnen een vervolgbatch vereisen.
+Synthetische regressies voor alle ondersteunde TAR-encodings, verborgen
+PAX-bytes, headeraantallen, cumulatieve/individuele metadata, trailer,
+jobdeadline en hervatten na blokkade. Geen nieuwe bron- of DB-mutaties.
