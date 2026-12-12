@@ -314,6 +314,9 @@ final class OfficeMaintenanceReport
             $energy=$p['dmjop']['energy']??null;
             $financial.=$energy!==null&&$energy['status']==='assessed'?' De gecombineerde energieberekening voor '.$energy['evidence']['model_year'].' geeft '.self::num($energy['saving_percent'],2).'% energiebesparing ten opzichte van de nulmeting (± '.self::num($energy['uncertainty_percentage_points'],2).' procentpunt).':' Er is geen actuele gecombineerde energiebesparing vastgesteld.';
             if(($p['dmjop']['assets']??[])!==[])$financial.=' De afzonderlijke afschrijvingsstaat is geen onderhoudsuitgave of reservering.';
+            $f=$p['dmjop']['funding']['totals']??[];
+            if(($f['assessed_count']??0)>0)$financial.=' Voor de onderzochte eerste uitvoeringen bedraagt de meer-/minderinvestering '.self::exactEuro($f['extra_cents']).'. Toegekende subsidie volgens geregistreerde beschikking: '.self::exactEuro($f['awarded_cents']).'; aanvullend potentieel en aangevraagd: '.self::exactEuro($f['potential_cents']+$f['applied_cents']).' (voorwaardelijk). Netto meer-/minderinvestering na toegekend: '.self::exactEuro($f['net_extra_awarded_cents']).'. Fiscale aftrek is geen subsidieontvangst. Bronnen, voorwaarden, aanvraagtermijnen en planjaarmotivatie zijn per beoordeling opgenomen.';
+            if(($f['stale_count']??0)>0)$financial.=' '.$f['stale_count'].' subsidiebeoordeling(en) vragen hercontrole en tellen niet mee.';
         }
         $actions=[];
         if($risk['critical']>0||$risk['high']>0)$actions[]='beoordeel de hoge en kritieke risico’s met voorrang';
@@ -386,6 +389,35 @@ final class OfficeMaintenanceReport
 
     private static function exactEuro(int $cents):string{return '€ '.number_format($cents/100,2,',','.');}
 
+    public static function fundingTotals(?array $data):array
+    {
+        if(($data['totals']['assessed_count']??0)===0)return [['Subsidies en meerinvestering','Niet onderzocht of herbeoordeling vereist; geen nulraming.']];
+        $t=$data['totals'];$labels=['gross_cents'=>'Investeringsraming (onderzochte eerste uitvoeringen)','regular_cents'=>'Vergelijkbare reguliere onderhoudsraming','extra_cents'=>'Meer-/minderinvestering vóór subsidie',
+            'awarded_cents'=>'Toegekende subsidie (volgens beschikking)','received_cents'=>'Werkelijk ontvangen (onderdeel toegekend)',
+            'potential_cents'=>'Potentiële subsidie, niet zeker','applied_cents'=>'Aangevraagde subsidie, niet zeker','net_awarded_cents'=>'Netto investering na toegekende subsidie','net_conditional_cents'=>'Netto investering als ook niet-toegekende bedragen worden verkregen (voorwaardelijk)',
+            'net_extra_awarded_cents'=>'Netto meer-/minderinvestering na toegekende subsidie','net_extra_conditional_cents'=>'Netto meer-/minderinvestering, voorwaardelijk','tax_estimated_deduction_cents'=>'Fiscale aftrekraming (geen kasontvangst)','tax_declared_deduction_cents'=>'Verklaarde fiscale aftrek (geen kasontvangst)'];
+        $rows=[];foreach($labels as $key=>$label)$rows[]=[$label,self::exactEuro($t[$key])];
+        $rows[]=['Dekking',$t['assessed_count'].' onderzochte eerste uitvoeringen, '.$t['stale_count'].' te herbeoordelen. Niet het volledige MJOP.'];
+        return $rows;
+    }
+
+    public static function fundingRows(?array $data):array
+    {
+        $rows=[];$labels=['potential'=>'Potentieel','applied'=>'Aangevraagd / gemeld','awarded'=>'Toegekend / EIA-verklaring','received'=>'Ontvangen','rejected'=>'Afgewezen / ingetrokken'];
+        foreach($data['rows']??[] as $a){
+            $r=$a['evidence'];
+            $title=$a['name'].' · '.$r['name'];
+            $rows[]=[$title,$labels[$r['status']].($a['current']?'':' · HERBEOORDELING VEREIST; niet meegenomen').' · uitvoering '.$r['execution_year'].' · regeling '.$r['rule_year'].' · '.($r['include_vat']?'incl. btw':'excl. btw')];
+            $rows[]=['Bedragen','Grondslag '.self::exactEuro($r['eligible_cents']).' · raming '.self::exactEuro($r['estimated_cents']).' · beschikking/verklaring '.self::exactEuro($r['awarded_cents']).' · ontvangst '.self::exactEuro($r['received_cents']).($r['type']==='tax'?' · fiscale aftrek, geen cashsubsidie':'')];
+            $rows[]=['Regulier alternatief',$r['regular_source'].' · '.self::exactEuro($r['regular_cents'])];
+            $rows[]=['Bron en berekening',$r['source_url'].' · bronrevisie '.$r['source_revision'].' · bibliotheek '.$r['catalog_revision'].' · gecontroleerd '.$r['reviewed_on'].' · hercontrole uiterlijk '.$a['review_due'].' · '.$r['calculation_source']];
+            $rows[]=['Voorwaarden en cumulatie',$r['eligibility'].' · '.$r['combination']];
+            $rows[]=['Planoptimalisatie en termijn','Aanvraag/melding uiterlijk '.$r['deadline'].' · '.$r['timing_reason'].($a['future_rule_review']?' · Uitvoering na regelingsjaar: hercontrole nodig, geen toekomstige aanspraak.':'').($a['deadline_before_execution']?' · Termijn ligt vóór uitvoeringsjaar; plan aanvraag afzonderlijk.':'')];
+            if($r['application_ref']!==''||$r['decision_ref']!==''||$r['receipt_ref']!=='')$rows[]=['Bewijsstukken',trim($r['application_ref'].' · '.$r['decision_ref'].' · '.$r['receipt_ref'],' ·')];
+        }
+        return $rows;
+    }
+
     public static function dmjopAssetRows(?array $data):array
     {
         $rows=[];foreach($data['assets']??[] as $a)foreach($a['schedule']['years']??[] as $y)$rows[]=[$a['name'],$y['year'],self::exactEuro($y['opening_cents']),self::exactEuro($y['depreciation_cents']),self::exactEuro($y['closing_cents'])];
@@ -420,6 +452,7 @@ final class OfficeMaintenanceReport
         $wholeBuilding=($plan['fund_scope']??'whole_building')==='whole_building';
         if($wholeBuilding){$h.='<section class="mjop-report-section"><p class="mjop-eyebrow">07 / KAPITALISATIE</p><h2>Reservefonds & financieringsruimte</h2><p>Gemiddelde onderhoudskosten en benodigde jaarlijkse reservering zijn verschillende bedragen. De benodigde vaste storting houdt rekening met de timing van iedere onderhoudsuitgave.</p>'.self::fundChart($plan);$rows=[];foreach($plan['years'] as $r)$rows[]=[$r['year'],$money($r['opening_balance_cents']),$money($r['contribution_cents']),$money($r['interest_cents']),$money($r['total_cents']),$money($r['closing_balance_cents'])];$h.=self::table(['Jaar','Beginreserve','Storting','Rente','Onderhoud','Eindreserve'],$rows).'</section>';}
         $h.='<section class="mjop-report-section"><p class="mjop-eyebrow">RAMING / FACTOREN</p><h2>Opbouw van de onderhoudsraming</h2><p>Basisraming × scenariofactor × toepasselijke factoren; daarna indexering naar uitvoeringsjaar en eenmaal btw. De tabel toont de raming op vast prijspeil, vóór indexering en btw. Herhaalde maatregelen staan één keer in deze opbouw. Een streepje betekent dat de basis vóór factoren niet in deze historische versie is vastgelegd.</p>'.self::table(['Factor','Toepassing','Vermenigvuldiging','Status','Onderbouwing'],self::factorRows($d,$plan),'Geen afzonderlijke factoren ingesteld.').self::table(['Maatregel / ramingsbron','Basisraming','Gecombineerde factor','Na factoren'],self::factorBreakdownRows($d,$plan)).'</section>';
+        if(($plan['dmjop']['funding']??null)!==null)$h.='<section class="mjop-report-section"><h2>DMJOP · RVO-subsidies en netto investering</h2>'.self::table(['Onderwerp','Bedrag / status'],self::fundingTotals($plan['dmjop']['funding'])).self::table(['Onderwerp','Vastlegging'],self::fundingRows($plan['dmjop']['funding'])).'<p>Potentiële en aangevraagde subsidies zijn onzeker; fiscale aftrek is geen kasontvangst. De bestaande onderhoudsraming en reservering blijven ongewijzigd.</p></section>';
         if(($plan['dmjop']??null)!==null)$h.='<section class="mjop-report-section"><h2>DMJOP · Verduurzaming en afschrijving</h2>'.self::table(['Onderwerp','Vastlegging'],self::dmjopRows($plan['dmjop'])).self::table(['Maatregel','Jaar','Beginboekwaarde','Afschrijving','Eindboekwaarde'],self::dmjopAssetRows($plan['dmjop'])).'<p>Afschrijving staat los van onderhoudsuitgaven en reservefonds. Energieprestatie betreft het volledige gebouw en is geen gegarandeerd verbruik.</p></section>';
         $h.='<section class="mjop-report-section"><p class="mjop-eyebrow">'.($wholeBuilding?'08':'07').' / VERANTWOORDING</p><h2>Uitgangspunten & herleidbaarheid</h2>'.self::narrativeHtml($snapshot,'conclusion','Conclusie en vervolgadvies').self::table(['Onderwerp','Uitgangspunt'],self::assumptions($snapshot)).'<p class="mjop-note">NEN 2767 onderbouwt de technische conditieregistratie. De onderhoudsstrategie, financiële aannames en verdeelsleutels zijn afzonderlijke beleidskeuzes. Een rapportvastlegging is geen NEN-certificaat.</p></section><footer class="mjop-report-footer">BREBO Bouw en Advies B.V. · CompanyControl · '.self::h($snapshot['report_id']??'Concept').'</footer></main></body></html>';
         return $h;
@@ -501,6 +534,7 @@ final class OfficeMaintenanceReport
             $write('Benodigde vaste jaarstorting: '.self::contribution($summary['required_annual_contribution_cents'],$rounding),13,true);$write('Deze storting waarborgt het ingestelde minimumsaldo op ieder jaarultimo. Het onderstaande fonds volgt het daadwerkelijk ingestelde stortingspad.');self::pdfFundChart($pdf,$plan,42,$y,511,175);$y+=210;$rows=[];foreach($plan['years'] as $r)$rows[]=[$r['year'],$money($r['opening_balance_cents']),$money($r['contribution_cents']),$money($r['interest_cents']),$money($r['total_cents']),$money($r['closing_balance_cents'])];$table(['Jaar','Beginreserve','Storting','Rente','Onderhoud','Eindreserve'],$rows,[35,99,94,79,99,105]);
         }
         $newPage('Raming / Factoren en opbouw');$write('Onderbouwde onderhoudsramingen',15,true);$write('Basisraming × scenariofactor × toepasselijke factoren. Indexering naar uitvoeringsjaar en btw worden daarna eenmaal toegepast. De bedragen hieronder zijn op vast prijspeil, vóór indexering en btw; herhaalde maatregelen staan één keer vermeld. Een streepje betekent dat de basis vóór factoren niet in deze historische versie is vastgelegd.');$factorRows=self::factorRows($d,$plan);if($factorRows===[])$write('Geen afzonderlijke factoren ingesteld.');else$table(['Factor','Toepassing','Factor','Status','Onderbouwing'],$factorRows,[90,122,82,75,142]);$table(['Maatregel / ramingsbron','Basisraming','Factor','Na factoren'],self::factorBreakdownRows($d,$plan),[236,95,85,95]);
+        if(($plan['dmjop']['funding']??null)!==null){$newPage('DMJOP / RVO-subsidies en netto investering');$table(['Onderwerp','Bedrag / status'],self::fundingTotals($plan['dmjop']['funding']),[255,256]);$details=self::fundingRows($plan['dmjop']['funding']);if($details!==[])$table(['Onderwerp','Vastlegging'],$details,[150,361]);$write('Potentiële en aangevraagde subsidies zijn onzeker. Fiscale aftrek is geen kasontvangst. Onderhoudsraming en reserve blijven ongewijzigd.');}
         if(($plan['dmjop']??null)!==null){$newPage('DMJOP / Verduurzaming en afschrijving');$table(['Onderwerp','Vastlegging'],self::dmjopRows($plan['dmjop']),[157,354]);$assetRows=self::dmjopAssetRows($plan['dmjop']);if($assetRows!==[])$table(['Maatregel','Jaar','Beginboekwaarde','Afschrijving','Eindboekwaarde'],$assetRows,[175,42,98,98,98]);$write('Afschrijving staat los van onderhoudsuitgaven en reservefonds. Energieprestatie betreft het volledige gebouw en is geen gegarandeerd verbruik.');}
         $newPage(($wholeBuilding?'08':'07').' / Uitgangspunten en herleidbaarheid');$paragraph('conclusion','Conclusie en vervolgadvies');$table(['Onderwerp','Uitgangspunt'],self::assumptions($snapshot),[157,354]);$write('NEN 2767 onderbouwt de technische conditieregistratie. Onderhoudsstrategie, financiële aannames en verdeelsleutels zijn afzonderlijke beleidskeuzes. Vastlegging van dit rapport is geen NEN-certificaat.',9);
         return $pdf->render();
