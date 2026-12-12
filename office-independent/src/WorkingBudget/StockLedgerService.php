@@ -9,10 +9,11 @@ use Throwable;
 
 require_once __DIR__.'/MaterialIdentityReadModel.php';
 require_once __DIR__.'/PurchaseOrderService.php';
+require_once __DIR__.'/PurchaseReceiptService.php';
 
 /**
- * Central physical stock/reservation ledger. Quantities are exact thousandths.
- * No external purchases, material consumption or accounting entries here.
+ * Resources owns the single central physical stock/reservation ledger. Quantities are exact thousandths.
+ * Inkoop owns orders; no external purchase transmission, consumption or accounting entries here.
  *
  * Server-only boundary: the caller must supply the authenticated actor and
  * authoritative callbacks for stock permissions, released project material
@@ -119,8 +120,9 @@ final class StockLedgerService
      * Reserve only currently free physical stock against a verified released
      * material line. Non-cancelled order quantities (draft AND issued, including
      * already received quantities) remain coverage, so they cannot trigger a
-     * second physical allocation. No warehouse issue/return has been recorded
-     * by this service yet. Prior budget commitments require reconciliation.
+     * second physical allocation. Net ordinary issues remain coverage until returned.
+     * Receipt-backed allocations are covered by their order less released/returned stock.
+     * Prior budget commitments require reconciliation.
      */
     public function reserveAvailable(int $actor,int $project,int $line,int $position,string $key): array
     {
@@ -150,31 +152,39 @@ final class StockLedgerService
         $this->rejectPreviousCoverage($project,$baseline);
         $quantity=MaterialIdentityReadModel::exactMilli((string)($source['quantity_decimal']??$source['quantity']));
         if ($quantity===null) throw new DomainException('Budget material quantity cannot be represented exactly.');
-        $existing=$this->query('SELECT position_id,project_id,held_milli FROM office_stock_reservations
+        $existing=$this->query('SELECT position_id,project_id,held_milli,issued_milli FROM office_stock_reservations
             WHERE baseline_line_id=? FOR UPDATE',[$line])->fetchAll(PDO::FETCH_ASSOC);
-        $held=0;$atPosition=0;
+        $held=0;$issued=0;$atPosition=0;
         foreach ($existing as $reservation) {
             if (self::positive($reservation['project_id'])!==$project) throw new DomainException('Reservation project mismatch.');
             $n=self::num($reservation['held_milli']);
             $held=self::add($held,$n);
+            $issued=self::add($issued,self::num($reservation['issued_milli']));
             if (self::positive($reservation['position_id'])===$position) $atPosition=$n;
         }
-        $orders=$this->query('SELECT l.quantity_milli,o.project_id FROM office_work_budget_purchase_order_lines l
+        $orders=$this->query('SELECT l.id,l.quantity_milli,o.project_id FROM office_work_budget_purchase_order_lines l
             JOIN office_work_budget_purchase_orders o ON o.id=l.order_id
             WHERE l.baseline_line_id=? AND o.status IN (\'draft\',\'issued\') FOR UPDATE',[$line])->fetchAll(PDO::FETCH_ASSOC);
         $ordered=0;
         foreach ($orders as $order) {
             if (self::positive($order['project_id'])!==$project) throw new DomainException('Purchase coverage project mismatch.');
-            $ordered=self::add($ordered,self::num($order['quantity_milli']));
+            $gross=self::num($order['quantity_milli']);
+            $freed=0;
+            foreach ($this->query('SELECT a.released_milli,a.returned_milli FROM office_stock_receipt_allocations a
+                JOIN office_work_budget_receipts r ON r.id=a.receipt_id WHERE r.order_line_id=? FOR UPDATE',[self::positive($order['id'])])->fetchAll(PDO::FETCH_ASSOC) as $lot) {
+                $freed=self::add($freed,self::add(self::num($lot['released_milli']),self::num($lot['returned_milli'])));
+            }
+            if ($freed>$gross) throw new DomainException('Freed receipt coverage exceeds order.');
+            $ordered=self::add($ordered,$gross-$freed);
         }
-        $covered=self::add($ordered,$held);
+        $covered=self::add($ordered,self::add($held,$issued));
         $uncovered=max(0,$quantity-$covered);
         $add=min($before['available_milli'],$uncovered);
         if ($add>0) $this->setReservation($position,$line,$project,self::add($atPosition,$add));
         $after=$this->saveBalance($row,$before['physical_milli'],self::add($before['reserved_milli'],$add));
         return $this->event($position,$line,$project,$actor,'reserve',$key,$request,'Vrijgegeven materiaalbehoefte',
             ['before'=>$before,'after'=>$after,'budget_milli'=>$quantity,
-            'existing_order_coverage_milli'=>$ordered,'previous_reservation_milli'=>$held,
+            'existing_order_coverage_milli'=>$ordered,'previous_reservation_milli'=>$held,'previous_issued_milli'=>$issued,
             'new_reservation_milli'=>$add,'uncovered_milli'=>$uncovered-$add,
             'overcovered_milli'=>max(0,$covered-$quantity)]);
     }
@@ -318,11 +328,171 @@ final class StockLedgerService
         });
     }
 
+    /** Issue reserved material to its project; issue is not material consumption. */
+    public function issueReserved(int $actor,int $project,int $line,int $position,int $quantity,string $key,string $reason): array
+    {
+        return $this->moveOrdinary($actor,$project,$line,$position,$quantity,$key,$reason,false);
+    }
+
+    /** Return verified reusable material to its original position, up to net issued. */
+    public function returnIssued(int $actor,int $project,int $line,int $position,int $quantity,string $key,string $reason,bool $reusable): array
+    {
+        if (!$reusable) throw new DomainException('Damaged or unverified material cannot return to free stock.');
+        return $this->moveOrdinary($actor,$project,$line,$position,$quantity,$key,$reason,true);
+    }
+
+    private function moveOrdinary(int $actor,int $project,int $line,int $position,int $quantity,string $key,string $reason,bool $return): array
+    {
+        self::positive($quantity);self::key($key);$reason=self::label($reason,500);
+        $type=$return?'return':'issue';
+        $request=self::digest([$type,$actor,$project,$line,$position,$quantity,$reason]);
+        return $this->transaction(function() use ($actor,$project,$line,$position,$quantity,$key,$reason,$type,$request,$return): array {
+            $source=$this->lockLine($actor,$project,$line,$return?'return_material':'issue_material');
+            $row=$this->lockPosition($actor,$position,$type);
+            $this->matchLine($row,$source);
+            $prior=$this->replay($key,$request);
+            if ($prior!==null) return $prior;
+            $before=self::state($row);
+            $allocation=$this->one('SELECT project_id,held_milli,issued_milli FROM office_stock_reservations
+                WHERE position_id=? AND baseline_line_id=? FOR UPDATE',[$position,$line]);
+            if ($allocation===null||self::positive($allocation['project_id'])!==$project||$before['physical_milli']===null) {
+                throw new DomainException('Verified stock allocation unavailable.');
+            }
+            $held=self::num($allocation['held_milli']);$issued=self::num($allocation['issued_milli']);
+            if ($return) {
+                if ($quantity>$issued) throw new DomainException('Return exceeds net issued stock.');
+                $issued-=$quantity;
+                $physical=self::add($before['physical_milli'],$quantity);
+                $reserved=$before['reserved_milli'];
+            } else {
+                if ($quantity>$held||$quantity>$before['reserved_milli']||$quantity>$before['physical_milli']) {
+                    throw new DomainException('Issue exceeds reserved physical stock.');
+                }
+                $held-=$quantity;$issued=self::add($issued,$quantity);
+                $physical=$before['physical_milli']-$quantity;$reserved=$before['reserved_milli']-$quantity;
+            }
+            $this->query('UPDATE office_stock_reservations SET held_milli=?,issued_milli=? WHERE position_id=? AND baseline_line_id=?',
+                [$held,$issued,$position,$line]);
+            $after=$this->saveBalance($row,$physical,$reserved);
+            return $this->event($position,$line,$project,$actor,$type,$key,$request,$reason,
+                ['before'=>$before,'after'=>$after,'quantity_milli'=>$quantity,'held_milli'=>$held,'net_issued_milli'=>$issued]);
+        });
+    }
+
+    /**
+     * Resources receives an issued project purchase into a counted warehouse,
+     * dedicated to its project. Inkoop retains the single canonical receipt.
+     * The server callback verifies delivery evidence, eligible location and
+     * request key. Direct project deliveries do not call this method.
+     * Do not activate alongside receipt disposition #2435 until its source
+     * reader accounts for warehouse custody rather than treating it as onsite.
+     */
+    public function receiveToStock(int $actor,int $project,int $line,int $orderLine,int $position,int $quantity,string $key,string $reason,Closure $authorizeDelivery): array
+    {
+        self::positive($quantity);self::positive($orderLine);self::key($key);$reason=self::label($reason,500);
+        $request=self::digest(['receive',$actor,$project,$line,$orderLine,$position,$quantity,$reason]);
+        return $this->transaction(function() use ($actor,$project,$line,$orderLine,$position,$quantity,$key,$reason,$request,$authorizeDelivery): array {
+            $source=$this->lockLine($actor,$project,$line,'receive_material');
+            $row=$this->lockPosition($actor,$position,'receive');
+            $this->matchLine($row,$source);
+            if ($authorizeDelivery($project,$line,$orderLine,$actor,self::positive($row['location_id']),$quantity,$key)!==true) {
+                throw new DomainException('Verified warehouse delivery evidence required.');
+            }
+            $prior=$this->replay($key,$request);
+            if ($prior!==null) return $prior;
+            $before=self::state($row);
+            if ($before['physical_milli']===null) throw new DomainException('Count warehouse before recording deliveries.');
+            $order=$this->one('SELECT l.baseline_line_id,o.project_id,o.status FROM office_work_budget_purchase_order_lines l
+                JOIN office_work_budget_purchase_orders o ON o.id=l.order_id WHERE l.id=? FOR UPDATE',[$orderLine]);
+            if ($order===null||self::positive($order['baseline_line_id'])!==$line||self::positive($order['project_id'])!==$project||$order['status']!=='issued') {
+                throw new DomainException('Receipt order line does not match released project material.');
+            }
+            $receipt=new PurchaseReceiptService($this->db,
+                fn(int $p,int $a,string $action): bool=>($this->authorizeProject)($p,$a,$action,$line)===true);
+            // Existing receipt building/zone fields preserve budget allocation,
+            // not the physical warehouse location (recorded in receipt allocation).
+            $result=$receipt->receiveWithinTransaction($project,$orderLine,$actor,$quantity,$key,
+                $source['stock_building_id']===null?null:self::positive($source['stock_building_id']),
+                $source['stock_zone_id']===null?null:self::positive($source['stock_zone_id']));
+            if ($result['created']!==true) throw new DomainException('Existing receipt cannot be silently reclassified into stock.');
+            $id=self::positive($result['receipt_id']);
+            $this->query('INSERT INTO office_stock_receipt_allocations
+                (receipt_id,position_id,baseline_line_id,project_id,received_milli,held_milli) VALUES(?,?,?,?,?,?)',
+                [$id,$position,$line,$project,$quantity,$quantity]);
+            $after=$this->saveBalance($row,self::add($before['physical_milli'],$quantity),self::add($before['reserved_milli'],$quantity));
+            return $this->event($position,$line,$project,$actor,'receive',$key,$request,$reason,
+                ['before'=>$before,'after'=>$after,'receipt_id'=>$id,'order_line_id'=>$orderLine,
+                    'quantity_milli'=>$quantity,'held_milli'=>$quantity]);
+        });
+    }
+
+    public function issueReceipt(int $actor,int $project,int $line,int $position,int $receipt,int $quantity,string $key,string $reason): array
+    {
+        return $this->moveReceipt($actor,$project,$line,$position,$receipt,$quantity,$key,$reason,'issue_receipt');
+    }
+
+    public function releaseReceipt(int $actor,int $project,int $line,int $position,int $receipt,int $quantity,string $key,string $reason): array
+    {
+        return $this->moveReceipt($actor,$project,$line,$position,$receipt,$quantity,$key,$reason,'release_receipt');
+    }
+
+    public function returnReceipt(int $actor,int $project,int $line,int $position,int $receipt,int $quantity,string $key,string $reason,bool $reusable): array
+    {
+        if (!$reusable) throw new DomainException('Damaged or unverified material cannot return to free stock.');
+        return $this->moveReceipt($actor,$project,$line,$position,$receipt,$quantity,$key,$reason,'return_receipt');
+    }
+
+    private function moveReceipt(int $actor,int $project,int $line,int $position,int $receipt,int $quantity,string $key,string $reason,string $type): array
+    {
+        self::positive($receipt);self::positive($quantity);self::key($key);$reason=self::label($reason,500);
+        $action=match($type){'issue_receipt'=>'issue','release_receipt'=>'release','return_receipt'=>'return',default=>throw new DomainException('Invalid receipt movement.')};
+        $request=self::digest([$type,$actor,$project,$line,$position,$receipt,$quantity,$reason]);
+        return $this->transaction(function() use ($actor,$project,$line,$position,$receipt,$quantity,$key,$reason,$type,$request,$action): array {
+            $source=$this->lockLine($actor,$project,$line,$action.'_material');
+            $row=$this->lockPosition($actor,$position,$action);
+            $this->matchLine($row,$source);
+            $prior=$this->replay($key,$request);
+            if ($prior!==null) return $prior;
+            $before=self::state($row);
+            $lot=$this->one('SELECT a.*,r.quantity_milli AS source_quantity,l.baseline_line_id AS source_line,o.project_id AS source_project,o.status
+                FROM office_stock_receipt_allocations a JOIN office_work_budget_receipts r ON r.id=a.receipt_id
+                JOIN office_work_budget_purchase_order_lines l ON l.id=r.order_line_id JOIN office_work_budget_purchase_orders o ON o.id=l.order_id
+                WHERE a.receipt_id=? FOR UPDATE',[$receipt]);
+            if ($lot===null||self::positive($lot['position_id'])!==$position||self::positive($lot['baseline_line_id'])!==$line
+                ||self::positive($lot['project_id'])!==$project||self::positive($lot['source_project'])!==$project
+                ||self::positive($lot['source_line'])!==$line||$lot['status']!=='issued'||$before['physical_milli']===null
+                ||self::positive($lot['source_quantity'])!==self::positive($lot['received_milli'])) {
+                throw new DomainException('Verified project warehouse receipt unavailable.');
+            }
+            $held=self::num($lot['held_milli']);$issued=self::num($lot['issued_milli']);
+            $released=self::num($lot['released_milli']);$returned=self::num($lot['returned_milli']);
+            if (self::add(self::add($held,$issued),$released)!==self::positive($lot['received_milli'])||$returned>$issued) {
+                throw new DomainException('Receipt allocation does not reconcile.');
+            }
+            $physical=$before['physical_milli'];$reserved=$before['reserved_milli'];
+            if ($action==='return') {
+                if ($quantity>$issued-$returned) throw new DomainException('Return exceeds receipt stock issued to project.');
+                $returned=self::add($returned,$quantity);$physical=self::add($physical,$quantity);
+            } else {
+                if ($quantity>$held||$quantity>$reserved||$quantity>$physical) throw new DomainException('Movement exceeds receipt stock held.');
+                $held-=$quantity;$reserved-=$quantity;
+                if ($action==='issue') {$issued=self::add($issued,$quantity);$physical-=$quantity;}
+                else $released=self::add($released,$quantity);
+            }
+            $this->query('UPDATE office_stock_receipt_allocations SET held_milli=?,issued_milli=?,released_milli=?,returned_milli=? WHERE receipt_id=?',
+                [$held,$issued,$released,$returned,$receipt]);
+            $after=$this->saveBalance($row,$physical,$reserved);
+            return $this->event($position,$line,$project,$actor,$type,$key,$request,$reason,
+                ['before'=>$before,'after'=>$after,'receipt_id'=>$receipt,'quantity_milli'=>$quantity,
+                    'held_milli'=>$held,'issued_milli'=>$issued,'released_milli'=>$released,'returned_milli'=>$returned]);
+        });
+    }
+
     private function rejectPreviousCoverage(int $project,int $baseline): void
     {
         $old=$this->one('SELECT r.baseline_line_id FROM office_stock_reservations r
             JOIN office_calc_work_budget_lines l ON l.id=r.baseline_line_id
-            WHERE r.project_id=? AND l.baseline_id<>? AND r.held_milli>0 LIMIT 1 FOR UPDATE',[$project,$baseline]);
+            WHERE r.project_id=? AND l.baseline_id<>? AND (r.held_milli>0 OR r.issued_milli>0) LIMIT 1 FOR UPDATE',[$project,$baseline]);
         $orders=$this->one('SELECT l.id FROM office_work_budget_purchase_order_lines l
             JOIN office_work_budget_purchase_orders o ON o.id=l.order_id
             JOIN office_calc_work_budget_lines b ON b.id=l.baseline_line_id
@@ -336,7 +506,8 @@ final class StockLedgerService
         self::positive($actor);self::positive($project);self::positive($line);
         if (($this->authorizeProject)($project,$actor,$action,$line)!==true) throw new DomainException('Project material access denied.');
         $row=$this->one('SELECT l.*,b.locked_at,t.office_project_id,
-                m.article_code AS stock_code,m.specification AS stock_spec,m.unit AS stock_unit
+                m.article_code AS stock_code,m.specification AS stock_spec,m.unit AS stock_unit,
+                m.building_id AS stock_building_id,m.zone_id AS stock_zone_id
             FROM office_calc_work_budget_lines l
             JOIN office_calc_work_budget_baselines b ON b.id=l.baseline_id
             JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id
@@ -367,6 +538,9 @@ final class StockLedgerService
         $state=self::state($row);
         $held=0;
         foreach ($this->query('SELECT held_milli FROM office_stock_reservations WHERE position_id=? FOR UPDATE',[$position])->fetchAll(PDO::FETCH_COLUMN) as $n) {
+            $held=self::add($held,self::num($n));
+        }
+        foreach ($this->query('SELECT held_milli FROM office_stock_receipt_allocations WHERE position_id=? FOR UPDATE',[$position])->fetchAll(PDO::FETCH_COLUMN) as $n) {
             $held=self::add($held,self::num($n));
         }
         if ($held!==$state['reserved_milli']) throw new DomainException('Stock reservations do not reconcile to balance.');
