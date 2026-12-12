@@ -122,7 +122,82 @@ function stockMaterialPlanningFixture(PDO $db):void
         stockReject(fn()=>ProjectMaterialSchedule::deadlines('2027-02-30',7,0,0,'2027-02-01'),'Invalid calendar date rejected');
         stockReject(fn()=>ProjectMaterialSchedule::deadlines('2027-03-22',-1,0,0,'2027-03-10'),'Negative lead time rejected');
         echo "OFFICE_STOCK_MATERIAL_PLANNING=PASS\n";
+        $beforeHttp=$GLOBALS['checks'];
+        stockMaterialPlanningHttpFixture($db);
+        echo "OFFICE_STOCK_MATERIAL_PLANNING_HTTP_CHECKS=".($GLOBALS['checks']-$beforeHttp)."\n";
     }finally{
         foreach($prior as $key=>$value)putenv($value===false?$key:$key.'='.$value);
+    }
+}
+
+/** Existing Resources route, actual Office session and separate project ACL. */
+function stockMaterialPlanningHttpFixture(PDO $db):void
+{
+    $db->exec("INSERT INTO office_module_permissions VALUES('10','stock','read'),('30','stock','read')");
+    $db->exec("INSERT INTO office_project_memberships VALUES(24,31,'read')");
+    $dir=sys_get_temp_dir().'/stock-planning-http-'.bin2hex(random_bytes(6));
+    if(!mkdir($dir,0700))throw new RuntimeException('Cannot create planning HTTP fixture.');
+    $router=$dir.'/router.php';$target=realpath(dirname(__DIR__).'/public/office-stock.php');
+    file_put_contents($router,"<?php\n\$_SERVER['HTTPS']='on';require ".var_export($target,true).";\n");
+    $server=stream_socket_server('tcp://127.0.0.1:0',$err,$message);
+    if($server===false)throw new RuntimeException('Cannot allocate local port.');
+    $address=stream_socket_get_name($server,false);fclose($server);
+    $secret=hash('sha256','fixture-stock-planning-csrf');$env=getenv();
+    foreach([
+        'OFFICE_BASE_PATH'=>'/office-test','OFFICE_PUBLIC_HOST'=>'stock.test',
+        'OFFICE_TEST_STOCK_ENABLED'=>'enabled','OFFICE_TEST_STOCK_SCHEMA_VERIFIED'=>'enabled','OFFICE_STOCK_HTTP_FIXTURE'=>'enabled',
+        'OFFICE_TEST_STOCK_CSRF_SECRET'=>$secret,'OFFICE_TEST_STOCK_PLANNING_ENABLED'=>'enabled',
+        'OFFICE_INTAKE_PDO_DSN'=>getenv('OFFICE_STOCK_CI_DSN'),'OFFICE_INTAKE_DB_USER'=>getenv('OFFICE_STOCK_CI_USER'),'OFFICE_INTAKE_DB_PASSWORD'=>getenv('OFFICE_STOCK_CI_PASSWORD'),
+    ] as $key=>$value)$env[$key]=(string)$value;
+    $process=proc_open([PHP_BINARY,'-S',$address,$router],[0=>['pipe','r'],1=>['file',$dir.'/server.log','a'],2=>['file',$dir.'/server.log','a']],$pipes,null,$env);
+    if(!is_resource($process))throw new RuntimeException('Cannot launch planning HTTP fixture.');
+    fclose($pipes[0]);$path='/office-test/resources/voorraad';$detail=$path.'?view=planning&planning_project=24&plan_line=2401';
+    $send=static function(?int $actor,string $route,?array $post=null,?string $origin='https://stock.test')use($address,$secret):array{
+        $headers=['Host: stock.test'];
+        $token=$actor===null?null:hash('sha256','stock-fixture-token-'.$actor);
+        if($token!==null)$headers[]='Cookie: office_test_session='.$token;
+        if($post!==null){
+            $headers[]='Content-Type: application/x-www-form-urlencoded';
+            if($origin!==null)$headers[]='Origin: '.$origin;
+            if($token!==null&&!array_key_exists('csrf',$post))$post['csrf']=hash_hmac('sha256','stock:'.parse_url($route,PHP_URL_PATH).':'.hash('sha256',$token),$secret);
+        }
+        $context=stream_context_create(['http'=>['method'=>$post===null?'GET':'POST','header'=>implode("\r\n",$headers),
+            'content'=>$post===null?'':http_build_query($post),'ignore_errors'=>true,'follow_location'=>0,'timeout'=>5]]);
+        $body=@file_get_contents('http://'.$address.$route,false,$context);
+        $response=$http_response_header??[];
+        if($body===false||!isset($response[0])||!preg_match('/\s([0-9]{3})\s/',$response[0],$m))throw new RuntimeException('Planning HTTP fixture request failed.');
+        return [(int)$m[1],$body,$response];
+    };
+    try{
+        $ready=false;
+        for($i=0;$i<80;$i++){if(($sock=@stream_socket_client('tcp://'.$address,$e,$s,.1))!==false){fclose($sock);$ready=true;break;}usleep(25000);}
+        if(!$ready)throw new RuntimeException('Planning HTTP fixture did not start.');
+        stockExpect($send(null,$detail)[0]===401,'Anonymous planning denied');
+        stockExpect($send(32,$detail)[0]===403,'Stock read required');
+        stockExpect($send(30,$detail)[0]===403,'Stock read without project membership cannot disclose material lines');
+        [$status,$body]=$send(10,$detail);
+        stockExpect($status===200&&str_contains($body,'Materiaalplanning per project')&&str_contains($body,'Nog koppelen')
+            &&str_contains($body,'Koppeling opslaan')&&str_contains($body,'2401:1'),'Existing Resources route shows native project activity and exact assignment form');
+        [$status,$body]=$send(31,$detail);
+        stockExpect($status===200&&!str_contains($body,'Koppeling opslaan'),'Read-only project member sees no assignment form');
+        $post=['action'=>'assign_planning','planning_project'=>24,'baseline_line'=>2401,'assignment_revision'=>0,'activity_binding'=>'2401:1','reason'=>'Beoordeelde projectactiviteit'];
+        stockExpect($send(31,$path,$post)[0]===403,'Read-only member cannot assign by POST');
+        stockExpect($send(10,$path,$post+['csrf'=>'invalid'])[0]===403,'Planning CSRF enforced');
+        stockExpect($send(10,$path,$post,'https://other.test')[0]===403,'Planning origin enforced');
+        stockExpect($send(10,'/office-test/instellingen/voorraad',$post)[0]===403,'Beheer cannot write operational planning assignment');
+        stockExpect($send(10,$path,array_replace($post,['activity_binding'=>'1301:2']))[0]===422,'Cross-project activity rejected in Resources');
+        stockExpect($send(10,$path,array_replace($post,['activity_binding'=>'2401:2']))[0]===422,'Stale plan revision rejected');
+        stockExpect($send(10,$path,$post)[0]===303,'Project manager saves exact line assignment');
+        stockExpect($send(10,$path,$post)[0]===422,'Stale assignment POST cannot duplicate or overwrite');
+        [$status,$body]=$send(31,$path.'?view=planning&planning_project=24');
+        stockExpect($status===200&&str_contains($body,'2027-03-22')&&str_contains($body,'Gepland')&&str_contains($body,'Dit scherm plaatst geen bestelling'),'Live need date is visible without order action');
+        stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_material_plan_events WHERE baseline_line_id=2401')->fetchColumn()===1,'One audit for successful assignment');
+        stockExpect((int)$db->query('SELECT COUNT(*) FROM office_work_budget_purchase_orders WHERE project_id=24')->fetchColumn()===0,'Planning form does not create purchase');
+        echo "OFFICE_STOCK_MATERIAL_PLANNING_HTTP=PASS\n";
+    }catch(Throwable $e){
+        if(is_file($dir.'/server.log'))fwrite(STDERR,substr((string)file_get_contents($dir.'/server.log'),-8000));throw $e;
+    }finally{
+        proc_terminate($process);proc_close($process);
+        @unlink($router);@unlink($dir.'/server.log');@rmdir($dir);
     }
 }
