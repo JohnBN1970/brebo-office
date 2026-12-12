@@ -25,8 +25,13 @@ final class OfficeReportApprovalService
             throw new \RuntimeException('report_approval_disabled');
         }
 
-        // Approval is performed in the project dossier.
-        if ($type!=='project') {
+        // Buildings use an explicit, independently verified extension of the
+        // existing approval table; no synthetic project identity.
+        if($type==='building'){
+            if(getenv('OFFICE_BASE_PATH')!=='/office-test'
+                || getenv('OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED')!=='enabled'
+                || getenv('OFFICE_TEST_BUILDING_REPORT_APPROVAL_SCHEMA_VERIFIED')!=='enabled')throw new \RuntimeException('report_approval_disabled');
+        }elseif ($type!=='project') {
             throw new \RuntimeException('approval_access_denied');
         }
 
@@ -53,6 +58,8 @@ final class OfficeReportApprovalService
             );
 
             $result=$operation($store);
+            // Recheck the same central module and context permission before commit.
+            if($type==='building')$this->auth->requireAccess($actor,$type,$id,$action);
 
             $this->pdo->commit();
 
