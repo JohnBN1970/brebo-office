@@ -83,7 +83,65 @@ try {
     $assert($element['source']['quantity']==='16.0000'&&$element['source']['source_page']===3,'Detected values and page preserved');
     $assert($before===$audit->state(1),'Building publication changed financial rows or calculation history');
     $geometry=$service->reviewedGeometry(7,1,4,$element['element_id']);
-    $assert($geometry['width_m']==='1.20000000'&&$geometry['source_page']===3,'Exact reviewed geometry available');
+    $assert($geometry['width_m']==='1.20000000'&&$geometry['source_page']===3&&$geometry['element_revision']===1&&$geometry['quantity']==='17.0000','Exact reviewed geometry available');
+    // Real reviewed document and material import receipts, with a synthetic
+    // authorized recipe projection. No client-supplied price or geometry.
+    foreach(['MaterialImportRows','MaterialCatalogStore','MaterialCatalogPublisher','PdoMaterialCatalogStore','MaterialCatalogReadModel','OfficeMaterialAccess'] as $class)
+        require_once __DIR__.'/../src/Materials/'.$class.'.php';
+    foreach(['OfficeCalcDraftMaterialSource','OfficeCalcReviewedCuttingPreview','OfficeCalcBuildingRecipe'] as $class)
+        require_once __DIR__.'/../src/Calculation/'.$class.'.php';
+    $db->exec("CREATE TABLE office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT);
+        INSERT INTO office_module_permissions VALUES(7,'materials','read'),(8,'materials','read');
+        CREATE TABLE brebo_supplier(id INTEGER PRIMARY KEY,name TEXT,active INTEGER);
+        CREATE TABLE brebo_article(id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT UNIQUE,description TEXT,search_text TEXT,base_unit TEXT,cost_category TEXT,active INTEGER,created INTEGER,changed INTEGER);
+        CREATE TABLE brebo_supplier_article(id INTEGER PRIMARY KEY AUTOINCREMENT,article_id INTEGER,supplier_id INTEGER,supplier_article_no TEXT,order_unit TEXT,use_unit TEXT,conversion_factor TEXT,minimum_order TEXT,active INTEGER);
+        CREATE TABLE brebo_catalog_import(id INTEGER PRIMARY KEY AUTOINCREMENT,supplier_id INTEGER,standard TEXT,source_name TEXT,source_hash TEXT UNIQUE,price_date TEXT,status TEXT,record_count INTEGER,created INTEGER);
+        CREATE TABLE brebo_article_price(id INTEGER PRIMARY KEY AUTOINCREMENT,supplier_article_id INTEGER,catalog_import_id INTEGER,valid_from TEXT,valid_until TEXT,quantity_from INTEGER,net_price TEXT,currency TEXT);
+        CREATE TABLE brebo_material_import_reviews(catalog_import_id INTEGER PRIMARY KEY,actor_id TEXT,source_sha256 TEXT,source_reference TEXT,source_json TEXT,reviewed_rows_json TEXT,reviewed_at INTEGER);
+        INSERT INTO brebo_supplier VALUES(1,'Fictief',1)");
+    $publisher=new \Brebo\Office\Materials\MaterialCatalogPublisher(new \Brebo\Office\Materials\PdoMaterialCatalogStore($db),
+        new \Brebo\Office\Materials\MaterialImportRows(),static fn(string $actor):bool=>$actor==='7');
+    $article=['supplier'=>'Fictief','article_code'=>'P4000','description'=>'Fictief profiel 44x69','unit'=>'m','price'=>'20','price_quantity'=>'1',
+        'discount_percentage'=>'0','price_date'=>'2026-12-01','currency'=>'EUR','approved'=>true,'price_is_ex_vat'=>true,
+        'source_price_unit'=>'handelslengte','use_per_price_unit'=>'4','stock_profile_key'=>'wood-44x69','stock_length_mm'=>'4000',
+        'stock_pack_size'=>'1','stock_price_basis'=>'stock'];
+    $publisher->publish('7',1,['sha256'=>str_repeat('b',64),'reference'=>'fixture:catalog'],[$article,
+        array_replace($article,['article_code'=>'P6000','stock_length_mm'=>'6000','use_per_price_unit'=>'6','price'=>'22']),
+        array_replace($article,['article_code'=>'OTHER','stock_profile_key'=>'other-profile'])],1000);
+    $materialSource=new \Brebo\Office\Calculation\OfficeCalcDraftMaterialSource(new \Brebo\Office\Materials\MaterialCatalogReadModel($db),
+        new \Brebo\Office\Materials\OfficeMaterialAccess($db));
+    $price=$materialSource->choose('7',1,1,'2026-12-12');
+    $source=['id'=>$element['element_id'],'building_id'=>4,'revision'=>1,'housing_type_id'=>null,'quantity'=>'17.0000','unit'=>'st',
+        'source_kind'=>'drawing','source_reference'=>$geometry['source_reference']];
+    $group=\Brebo\Office\Calculation\OfficeCalcBuildingRecipe::calculate([
+        'recipe_instance_id'=>'test','recipe_name'=>'Omtrekprofiel','width_m'=>'1.2','height_m'=>'1.5',
+        'lines'=>[['key'=>'wood','description'=>'Profiel','cost_type'=>'material','unit'=>'m','basis'=>'perimeter_m','factor'=>'1','unit_cost'=>'5','loss_pct'=>'10']]
+    ],$source,['wood'=>$price]);
+    $group['requires_recalculation']=false;$group['snapshot_hash']='fixture';
+    $group['lines'][0]+= ['requires_recalculation'=>false,'actual_quantity'=>null,'included'=>true,'rule_type'=>'normal'];
+    $group['canonical_lines']=[['line_id'=>'rcp-test-wood','source_building_id'=>4,'building_element_id'=>$element['element_id'],'building_element_revision'=>1,
+        'price_source_type'=>'article','source_reference'=>'sales:price:1','cost_components'=>$group['lines'][0]['cost_components'],'direct_total'=>$group['lines'][0]['cost_total']]];
+    $resolve=static fn(array $groups):array=>\Brebo\Office\Calculation\OfficeCalcReviewedCuttingPreview::resolve($service,$materialSource,7,1,$groups,'test:wood','2026-12-12');
+    $resolved=$resolve([$group]);
+    $parameters=['kerf_mm'=>3,'end_trim_mm'=>5,'min_reusable_mm'=>300,'max_handling_mm'=>6500];
+    $cut=static fn(array $r,array $variants=[],?string $token=null,bool $confirmed=true):array=>\Brebo\Office\Calculation\OfficeCalcReviewedCuttingPreview::propose($materialSource,7,$r,$variants,$parameters,'2026-12-12',$token??$r['token'],$confirmed);
+    $result=$cut($resolved,['2:2']);
+    $assert($result['prepared']['net_quantity_m']==='91.8000'&&$result['budgeted']['required_quantity']===$group['lines'][0]['required_quantity']
+        &&$result['budgeted_material_cents']==='50490'&&$result['cutting_plan']['chosen']['net_mm']===91800,'Real document-to-catalogue cutting preview reconciles budget');
+    $assert($result['cutting_plan']['chosen']['variant']['price_id']===2&&$result['cutting_plan']['global_optimum_proven']===false,'Compare reviewed compatible article variants');
+    $reject(fn()=>$cut($resolved,['3:3']),'Incompatible profile used');
+    $reject(fn()=>$cut($resolved,['2:1']),'Forged price revision used');
+    $reject(fn()=>$cut($resolved,[],'invalid-token'),'Stale selection used');
+    $reject(fn()=>$cut($resolved,[],null,false),'Unconfirmed straight geometry used');
+    $reject(fn()=>$resolve([array_replace($group,['quantity_override'=>'18.0000'])]),'Scope override used');
+    $bad=$group;$bad['input']['width_m']='1.2001';
+    $reject(fn()=>$resolve([$bad]),'Rounded or changed cutting dimension used');
+    $reject(fn()=>\Brebo\Office\Calculation\OfficeCalcReviewedCuttingPreview::resolve($service,$materialSource,8,1,[$group],'test:wood','2026-12-12'),'Unauthorized reviewed source used');
+    $db->exec('UPDATE office_building_elements SET revision=2');
+    $reject(fn()=>$resolve([$group]),'Superseded measurement used');
+    $db->exec('UPDATE office_building_elements SET revision=1');
+    $assert($before===$audit->state(1),'Cutting preview changed financial state');
+    echo "OFFICE_CALC_REVIEWED_CUTTING_PREVIEW=PASS\n";
     $assert($service->receipt(7,1,4,$proposal['id'])['review_hash']!==null,'Accepted review receipt');
     $assert($service->publish(7,1,$proposal,[0=>$row],'Aantal handmatig gecontroleerd op tekening')['status']==='already_imported','Replay duplicates sources');
     $reject(fn()=>$service->publish(7,1,$proposal,[0=>array_replace($row,['quantity'=>'18'])],'Aantal handmatig gecontroleerd op tekening'),'Changed replay accepted');

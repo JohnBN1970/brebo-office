@@ -735,6 +735,7 @@ require __DIR__.'/office-calc-document-panel.php';
 require __DIR__.'/office-calc-ai-panel.php';
 echo '</div><div id="panel-recipes" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-recipes" hidden>';
 require __DIR__.'/office-calc-crm-recipe-panel.php';
+require __DIR__.'/office-calc-cutting-preview-panel.php';
 echo '</div><div id="panel-data" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-data"><div id="calc-data" class="sheet-label">Data · Calculatieregels</div>';
 // Keep the quantity control computation in its original sequence, but render its output in the source panel.
 ob_start();
