@@ -35,6 +35,7 @@ final class OfficeReportCentralAccess
         }
 
         if($type==='building'){
+            if((string)(int)$actor!==$actor||(string)(int)$id!==$id)return false;
             require_once dirname(__DIR__).'/Maintenance/OfficeMaintenanceAccess.php';
             $buildings=new \Brebo\Office\Maintenance\OfficeMaintenanceAccess($this->pdo);
             if($buildings->building((int)$actor,(int)$id,$grant!=='review')===null)return false;
