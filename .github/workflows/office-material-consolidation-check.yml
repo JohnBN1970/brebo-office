@@ -23,6 +23,10 @@ on:
       - 'office-independent/schema/office-stock-ledger.sql'
       - 'scripts/deployment/office_test_stock_ledger_migration.php'
       - 'office-independent/src/WorkingBudget/MaterialSupplyPlanner.php'
+      - 'office-independent/src/WorkingBudget/ProjectMaterialSchedule.php'
+      - 'office-independent/tests/StockMaterialPlanningFixture.php'
+      - 'office-independent/src/Project/OfficeProjectPlanningWriter.php'
+      - 'office-independent/schema/office-project-planning.sql'
       - 'office-independent/tests/MaterialSupplyPlannerTest.php'
       - 'office-independent/src/WorkingBudget/MaterialConsolidation.php'
       - 'office-independent/src/WorkingBudget/MaterialIdentityReadModel.php'
@@ -84,6 +88,8 @@ jobs:
           php -l office-independent/tests/StockLedgerMariaDbTest.php
           php -l scripts/deployment/office_test_stock_ledger_migration.php
           php -l office-independent/src/WorkingBudget/MaterialSupplyPlanner.php
+          php -l office-independent/src/WorkingBudget/ProjectMaterialSchedule.php
+          php -l office-independent/tests/StockMaterialPlanningFixture.php
           php -l office-independent/tests/MaterialSupplyPlannerTest.php
           php -l office-independent/src/WorkingBudget/MaterialConsolidation.php
           php -l office-independent/src/WorkingBudget/MaterialIdentityReadModel.php
