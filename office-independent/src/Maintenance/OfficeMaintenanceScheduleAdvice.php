@@ -51,6 +51,7 @@ final class OfficeMaintenanceScheduleAdvice
         if(!is_array($e)||!($e['condition_verified']??false)||!is_int($e['condition_score']??null)||!preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D',$e['inspection_date']??'')
             ||!is_array($a)||($a['profile_hash']??null)!==$policy['active']||!is_int($a['ri']??null)||!is_int($a['pri']??null))return null;
         $inspectionYear=(int)substr($e['inspection_date'],0,4);$start=$d['settings']['start_year'];
+        if($inspectionYear<1900||$inspectionYear>2200)return null;
         $condition=$e['condition_score'];$ri=$a['ri'];$pri=$a['pri'];
         $offsets=[$rules['condition'][$condition-1],$rules['ri'][$ri-1],$rules['pri'][$pri-1]];
         $candidate=$inspectionYear+min($offsets);
@@ -61,8 +62,8 @@ final class OfficeMaintenanceScheduleAdvice
         $year=max($start,min($candidate,$latest??$candidate));
         $evidence=['profile'=>$policy['active'],'inspection_date'=>$e['inspection_date'],'inspector'=>$e['inspector'],'norm_reference'=>$e['norm_reference'],
             'condition'=>$condition,'assessment'=>$a,'defect_id'=>$defect['id'],'risk'=>$defect['risk'],'defect_latest'=>$defect['latest_year']??null,
-            'measure_latest'=>$m['latest_year'],'mandatory'=>$m['mandatory'],'start_year'=>$start,'description'=>$m['description'],'element_id'=>$m['element_id']];
-        if($m['mandatory'])$evidence['mandatory_year']=$m['first_year'];
+            'measure_latest'=>$m['latest_year'],'mandatory'=>$m['mandatory'],'start_year'=>$start,'description'=>$m['description'],'element_id'=>$m['element_id'],
+            'element'=>$e,'defect'=>$defect,'cycle_years'=>$m['cycle_years'],'kind'=>$m['kind'],'notes'=>$m['notes']];
         return ['source_hash'=>hash('sha256',json_encode($evidence,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)),
             'profile_hash'=>$policy['active'],'inspection_year'=>$inspectionYear,'condition'=>$condition,'ri'=>$ri,'pri'=>$pri,'offsets'=>$offsets,
             'candidate_year'=>$candidate,'latest_year'=>$latest,'advised_year'=>$year,'source'=>$rules['source'],
@@ -96,8 +97,6 @@ final class OfficeMaintenanceScheduleAdvice
             if($year>max($d['settings']['start_year'],$p['latest_year']??$p['advised_year']))self::fail('Het gekozen planjaar overschrijdt de technische grens.');
             $reason=self::text($raw['reason']??'',2000,$year!==$p['advised_year']);
             $m['first_year']=$year;
-            // Keep the accepted evidence valid for a protected measure's new first-year bound.
-            if($m['mandatory'])$p=self::proposal($d,$m)??$p;
             $m['year_advice']=self::recorded($p+['accepted_year'=>$year,'reason'=>$reason]);
             unset($m);
             return $d;

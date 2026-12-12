@@ -97,13 +97,13 @@ final class OfficeMaintenanceOptimization
             $location=$e['zone_id']!==null?'zone:'.$e['zone_id']:'name:'.trim($e['zone']);
             if($location==='name:'||($zone!==null&&$zone!==$location))self::fail('Selecteer maatregelen binnen dezelfde vastgelegde uitvoeringszone.');
             $zone=$location;
-            if($m['source']==='')self::fail('Iedere geclusterde maatregel vereist een ramingsbron.');
+            if($m['source']===''||!($e['condition_verified']??false))self::fail('Iedere geclusterde maatregel vereist een ramingsbron en bevestigde conditie.');
             $risk=$defect['risk']??'low';
             if($risk==='critical')self::fail('Kritieke risico’s eerst afzonderlijk beoordelen en veiligstellen.');
             $latest=min(array_filter([$m['latest_year'],$defect['latest_year']??null],static fn($v)=>$v!==null)?:[$m['first_year']]);
             if($m['mandatory'])$latest=min($latest,$m['first_year']);
             $basisYear=max($start,min($m['first_year'],$latest));
-            if($basisYear>$end||$latest<$start||$year>$latest)self::fail('Clustering overschrijdt de technische grens of gebruikt een achterstallige maatregel.');
+            if($basisYear>$end||$m['first_year']<$start||$latest<$start||$year>$latest)self::fail('Clustering overschrijdt de technische grens of gebruikt een achterstallige maatregel.');
             $rows[]=['measure_id'=>$id,'basis_year'=>$basisYear,'base_cents'=>(int)round($m['quantity']*$m['unit_cost_cents'],0,PHP_ROUND_HALF_UP),
                 'scaffold_cents'=>OfficeMaintenanceActions::hundredths($row['scaffold_euros']??null),
                 'site_cents'=>OfficeMaintenanceActions::hundredths($row['site_euros']??null)];
@@ -113,6 +113,39 @@ final class OfficeMaintenanceOptimization
             'combined_scaffold_cents'=>OfficeMaintenanceActions::hundredths($raw['combined_scaffold_euros']??null),
             'combined_site_cents'=>OfficeMaintenanceActions::hundredths($raw['combined_site_euros']??null),'members'=>$rows]);
     }
+    /** Read-only opportunities: same known zone and first years within two years.
+     * Always bring forward to earliest basis year, never infer savings or auto-accept.
+     */
+    public static function candidates(array $d):array
+    {
+        if(!self::pureBasis($d))return [];
+        $start=$d['settings']['start_year'];$end=$start+$d['settings']['horizon']-1;
+        $elements=array_column($d['elements'],null,'id');$defects=array_column($d['defects'],null,'id');$zones=[];
+        foreach($d['measures'] as $m){
+            $e=$elements[$m['element_id']];$defect=$defects[$m['defect_id']??'']??null;
+            $location=$e['zone_id']!==null?'zone:'.$e['zone_id']:'name:'.trim($e['zone']);
+            if($location==='name:'||!$e['condition_verified']||$m['source']===''||$m['unit_cost_cents']<=0||$m['first_year']<$start||($defect['risk']??'low')==='critical')continue;
+            $latest=min(array_filter([$m['latest_year'],$defect['latest_year']??null],static fn($v)=>$v!==null)?:[$m['first_year']]);
+            if($m['mandatory'])$latest=min($latest,$m['first_year']);
+            $year=min($m['first_year'],$latest);
+            if($year<$start||$year>$end)continue;
+            $zones[$location][]=['id'=>$m['id'],'description'=>$m['description'],'zone'=>$e['zone']!==''?$e['zone']:$location,'year'=>$year];
+        }
+        $out=[];
+        foreach($zones as $rows){
+            usort($rows,static fn($a,$b)=>[$a['year'],$a['id']]<=>[$b['year'],$b['id']]);
+            while(count($rows)>=2){
+                $first=array_shift($rows);$group=[$first];
+                while($rows!==[]&&count($group)<6&&$rows[0]['year']<=$first['year']+2)$group[]=array_shift($rows);
+                if(count($group)<2)continue;
+                $ids=array_column($group,'id');
+                $out[]=['id'=>substr(hash('sha256',implode('|',$ids)),0,24),'zone'=>$first['zone'],'year'=>$first['year'],'members'=>$group,'measure_ids'=>$ids];
+                if(count($out)>=100)return $out;
+            }
+        }
+        return $out;
+    }
+
     public static function active(array $d,array $scenario):bool
     {
         $o=$scenario['optimization']??null;

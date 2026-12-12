@@ -129,6 +129,7 @@ final class OfficeMaintenanceActions
             $found = false;
             foreach ($dossier[$collection] as &$item) {
                 if ($item['id'] !== $id) continue;
+                if($collection==='scenarios'&&isset($item['optimization']))throw new DomainException('Een vastgelegd clusterscenario blijft herleidbaar. Archiveer het of maak een nieuw clusterscenario.');
                 $item = array_replace($item, $entity);
                 $found = true;
                 break;

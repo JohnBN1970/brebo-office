@@ -133,7 +133,12 @@ final class OfficeMaintenancePlan
                 // Shared facilities are saved only on the first combined execution.
                 $saving=$sequence===0&&$cluster!==null?$cluster['saving_cents']:0;
                 $occBaseBefore=$baseBeforeFactors-$saving;
-                $occBaseEx=$saving===0?$baseEx:self::cents(max(0,$measure['quantity']*$measure['unit_cost_cents']-$saving)*$combinedFactor);
+                $occBaseEx=$baseEx;
+                if($saving!==0){
+                    $adjusted=max(0,$measure['quantity']*$measure['unit_cost_cents']-$saving)*$override['cost_factor_bps']/10000;
+                    foreach($appliedFactors as $factor)$adjusted=$adjusted*$factor['factor_bps']/10000;
+                    $occBaseEx=self::cents($adjusted);
+                }
                 $occBase=$saving===0?$base:($settings['include_vat']?self::add($occBaseEx,self::cents($occBaseEx*$measure['vat_bps']/10000)):$occBaseEx);
                 $cost = self::cost($occBaseEx, $measure['vat_bps'], $year, $settings);
                 $yearLoads[$year] = self::add($yearLoads[$year], $cost['total_cents']);

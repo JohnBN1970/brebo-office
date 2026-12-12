@@ -201,7 +201,7 @@ final class OfficeMaintenanceReport
         $o=$p['scenario']['optimization']??null;
         if(is_array($o)&&($p['optimization_active']??false)){
             $names=array_column($d['measures'],'description','id');
-            foreach($o['members'] as $m)if(isset($included[$m['measure_id']]))$rows[]=[$names[$m['measure_id']]??'Maatregel','Basis '.$m['basis_year'].' → '.$o['year'].'. '.$o['reason'].' '.$o['cycle_reason'].(($snapshot['scope']??[])===[]?' Gedeelde kostenbesparing vóór factoren/index/btw: '.self::money($m['saving_cents'],1):'')];
+            foreach($o['members'] as $m)if(isset($included[$m['measure_id']]))$rows[]=[$names[$m['measure_id']]??'Maatregel','Basis '.$m['basis_year'].' → '.$o['year'].'. '.$o['reason'].' '.$o['cycle_reason'].(($snapshot['scope']??[])===[]?' Gedeelde steiger/bouwplaats afzonderlijk '.self::money($m['scaffold_cents']+$m['site_cents'],1).', gecombineerd '.self::money($m['combined_scaffold_cents']+$m['combined_site_cents'],1).'; besparing vóór factoren/index/btw: '.self::money($m['saving_cents'],1):'')];
         }
         return $rows;
     }
@@ -304,7 +304,8 @@ final class OfficeMaintenanceReport
                 $planning.=' Geclusterde uitvoering in '.$o['year'].': '.$o['reason'].' Gevolgen voor restlevensduur en cycli: '.$o['cycle_reason'];
                 if(($snapshot['scope']??[])===[]){
                     $basis=null;foreach($snapshot['comparison']??[] as $c)if($c['id']==='basis'){$basis=$c['summary'];break;}
-                    $financial.=' De directe geraamde clusterbesparing bedraagt '.self::money($o['saving_cents'],1).' vóór factoren, index en btw (prijspeil '.$o['price_year'].'). Bron: '.$o['source'].'.';
+                    $base=array_sum(array_column($o['members'],'base_cents'));
+                    $financial.=' De afzonderlijke uitvoeringsramingen van het cluster bedragen '.self::money($base,1).'; gecombineerd '.self::money($base-$o['saving_cents'],1).'. De directe geraamde clusterbesparing bedraagt '.self::money($o['saving_cents'],1).' ('.self::num(100*$o['saving_cents']/$base,1).'%) vóór factoren, index en btw (prijspeil '.$o['price_year'].'). Bron: '.$o['source'].'.';
                     if($basis!==null)$financial.=' Over de volledige planhorizon is het verschil tussen de technische basis en dit scenario '.self::money($basis['total_cents']-$s['total_cents'],1).'; dit omvat ook verschoven jaren, herhalingen, indexering en de gekozen btw-grondslag.';
                 }else $financial.=' Clustervoordelen betreffen het volledige cluster; het totaal voor deze deel-/periodeselectie is geen afzonderlijke clusterbesparing.';
             }

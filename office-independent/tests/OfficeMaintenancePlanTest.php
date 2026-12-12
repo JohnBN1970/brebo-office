@@ -575,6 +575,8 @@ $rawCluster=['name'=>'Fictief gevelcluster','year'=>2028,'source'=>'Fictieve afz
         ['measure_id'=>'m1','scaffold_euros'=>'6000','site_euros'=>'2500'],['measure_id'=>'m2','scaffold_euros'=>'6000','site_euros'=>'2500']]];
 $cl=OfficeMaintenanceInput::validate($cl);
 $bp=OfficeMaintenancePlan::build($cl);
+$candidates=\Brebo\Office\Maintenance\OfficeMaintenanceOptimization::candidates($cl);
+mjopExpect(count($candidates)===1&&$candidates[0]['year']===2028&&$candidates[0]['measure_ids']===['m1','m2'],'Automatic opportunity is grounded in same zone and earlier year.');
 $opt=OfficeMaintenanceActions::apply($cl,['action'=>'save_optimization','entity'=>$rawCluster]);
 $cs=end($opt['scenarios']);$op=OfficeMaintenancePlan::build($opt,$cs['id']);
 mjopExpect($cs['optimization']['saving_cents']===700000&&$op['optimization_active'],'Exact direct savings and active scenario.');

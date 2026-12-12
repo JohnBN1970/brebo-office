@@ -234,6 +234,8 @@ try {
                 }
                 $dossier = OfficeMaintenanceActions::apply($state['dossier'], $_POST);
                 $revision = $repository->save($actor, $buildingId, $dossier, $revision, $action);
+                if($action==='save_optimization'){$newScenario=end($dossier['scenarios']);$scenarioId=$newScenario['id'];$tab='planning';}
+                if($action==='save_year_advice')$tab='planning';
                 $partCollections=['save_element'=>'elements','save_defect'=>'defects','save_measure'=>'measures'];
                 if(isset($partCollections[$action])){
                     $items=$dossier[$partCollections[$action]];
@@ -303,6 +305,7 @@ try {
         'photo_proposal'=>$photoProposal,
         'source_elements'=>[], 'zones'=>[], 'photos'=>[], 'reports'=>$repository->reports($actor,$buildingId),
         'history'=>$repository->history($actor,$buildingId), 'error'=>$error, 'notice'=>$notice,
+        'cluster_candidate'=>is_string($_GET['cluster_candidate']??null)&&preg_match('/^[a-f0-9]{24}$/D',$_GET['cluster_candidate'])?$_GET['cluster_candidate']:'',
         'part'=>in_array($part,array_column($state['dossier']['elements'],'id'),true)?$part:'',
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
         'submitted'=>$method === 'POST' && $error !== '' ? $_POST : [],
