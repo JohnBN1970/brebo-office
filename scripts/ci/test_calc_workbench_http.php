@@ -629,10 +629,25 @@ try {
         &&$db->query('SELECT quantity FROM office_building_elements WHERE id=190')->fetchColumn()==='16.0000','dwelling_selection_applies_overrides_without_changing_type_source');
     [$status,$dwellingPage]=$send('owner',$workbench.'&recipe_id=http-dwellings');
     calcCheck($status===200&&str_contains($dwellingPage,'2 concrete woningen')&&str_contains($dwellingPage,'FICTIEF montage elders'),'saved_dwelling_selection_renders_review_evidence');
+    $beforeDwellingPrices=$financialState();
+    calcCheck(str_contains($dwellingPage,'data-dwelling-price-count="3"')
+        &&str_contains($dwellingPage,'Verkoop / woning (gem. excl. btw)')
+        &&str_contains($dwellingPage,'data-dwelling-price-type="4:701"')
+        &&str_contains($dwellingPage,'data-dwelling-price-home="7001"')
+        &&str_contains($dwellingPage,'data-dwelling-price-home="7002"')
+        &&!str_contains($dwellingPage,'data-dwelling-price-home="7003"')
+        &&str_contains($dwellingPage,'Niet aan woningen toegerekend'),'dwelling_price_visible_with_current_selection_and_separate_common_costs');
+    [$status,$editorPrices]=$send('editor',$workbench);
+    calcCheck($status===200&&!str_contains($editorPrices,'data-dwelling-price-home="7001"')
+        &&str_contains($editorPrices,'data-dwelling-price-count="unknown"')&&$financialState()===$beforeDwellingPrices,
+        'dwelling_price_requires_register_rights_and_has_no_writes');
     $beforeDwellingWithdrawal=$financialState();$db->exec('UPDATE office_building_dwellings SET active=0 WHERE id=7002');
     [$status,$staleDwellingPage]=$send('owner',$workbench.'&recipe_id=http-dwellings');
     calcCheck($status===200&&str_contains($staleDwellingPage,'De woningbron is gewijzigd sinds deze selectie')
         &&str_contains($staleDwellingPage,'Niet meer actief in dit woningtype')&&$financialState()===$beforeDwellingWithdrawal,'withdrawn_dwelling_retains_snapshot_and_requires_review');
+    calcCheck(!str_contains($staleDwellingPage,'data-dwelling-price-home="7001"')
+        &&!str_contains($staleDwellingPage,'data-dwelling-price-home="7002"')
+        &&str_contains($staleDwellingPage,'woningrecept(en) niet toegerekend'),'stale_dwelling_price_allocation_suppressed');
     [$status]=$send('owner',$workbench,$form('owner')+$dwellingRecipe);
     calcCheck($status===422&&$financialState()===$beforeDwellingWithdrawal,'stale_dwelling_source_cannot_silently_reapply');
     $db->exec('UPDATE office_building_dwellings SET active=1 WHERE id=7002');

@@ -164,3 +164,62 @@ foreach([
     if(!$blocked)throw new RuntimeException('Unproven measured conversion accepted');
 }
 echo "OFFICE_CALC_CENTRAL_UNITS_MEASURED_CONVERSION=PASS\n";
+
+
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDwellingPriceSummary.php';
+use Brebo\Office\Calculation\OfficeCalcDwellingPriceSummary as DwellingPrices;
+$makeRecipe=static function(string $name,int $type,int $element,array $weights,string $cost):array{
+    $quantity='0.0000';$objects=[];$current=[];
+    foreach($weights as $id=>$q){
+        $quantity=bcadd($quantity,$q,4);$revision=hash('sha256','home'.$id);
+        $objects[$id]=['dwelling_id'=>$id,'dwelling_code'=>'W'.$id,'dwelling_revision'=>$revision];
+        $current[]=['id'=>$id,'code'=>'W'.$id,'revision'=>$revision];
+    }
+    $line=['line_id'=>'rcp-'.$name.'-work','included'=>true,'rule_type'=>'normal','actual_quantity'=>null,
+        'direct_total'=>$cost,'effective_quantity'=>$quantity,'source_building_id'=>4,'building_element_id'=>$element,'building_element_revision'=>1];
+    $hash=hash('sha256','element'.$element);
+    $recipe=['instance_id'=>$name,'source'=>['id'=>$element,'revision'=>1,'building_id'=>4,'housing_type_id'=>$type],
+        'dwelling_application'=>['mode'=>'selection','building_id'=>4,'housing_type_id'=>$type,'element_id'=>$element,'element_revision'=>1,'source_hash'=>$hash,'objects'=>$objects],
+        'requires_recalculation'=>false,'dwelling_breakdown'=>['required_quantities'=>['work'=>$weights]],
+        'lines'=>[['key'=>'work','formula_canonical_quantity'=>$quantity,'required_quantity'=>$quantity,'requires_recalculation'=>false]],
+        'canonical_lines'=>[$line],'direct_cost'=>$cost];
+    return [$recipe,$line,['building_id'=>4,'housing_type_id'=>$type,'element_revision'=>1,'source_hash'=>$hash,'dwellings'=>$current]];
+};
+[$ra,$la,$ca]=$makeRecipe('a',1,11,[101=>'1.0000',102=>'3.0000'],'400.00000000');
+[$rb,$lb,$cb]=$makeRecipe('b',2,12,[103=>'1.0000'],'300.00000000');
+[$rc,$lc,$cc]=$makeRecipe('c',1,13,[101=>'1.0000'],'100.00000000');
+$shared=['line_id'=>'shared','included'=>true,'rule_type'=>'distributed','direct_total'=>'200.00000000'];
+$option=['line_id'=>'option','included'=>false,'direct_total'=>'0.00000000','option_total'=>'500.00000000'];
+$source=['buildings'=>[['building_id'=>4,'name'=>'Blok 4','count_status'=>'verified','concrete_dwelling_count'=>4,
+    'dwellings'=>[['id'=>101],['id'=>102],['id'=>103],['id'=>104]],
+    'housing_types'=>[['id'=>1,'code'=>'A','name'=>'Type A'],['id'=>2,'code'=>'B','name'=>'Type B']]]]];
+$commercial=['direct_decimal'=>'1000.00000000','totals'=>['direct_cents'=>100000,'sale_cents'=>125000,'commercial_adjustment_cents'=>5000],
+    'recipes'=>[
+        'a'=>['direct_decimal'=>'400.00000000','direct_cents'=>40000,'sale_cents'=>48000,'line_ids'=>[1]],
+        'b'=>['direct_decimal'=>'300.00000000','direct_cents'=>30000,'sale_cents'=>36000,'line_ids'=>[2]],
+        'c'=>['direct_decimal'=>'100.00000000','direct_cents'=>10000,'sale_cents'=>12000,'line_ids'=>[3]]],
+    'non_recipe_lines'=>[['direct_cents'=>20000,'sale_cents'=>24000]]];
+$choices=static fn(int $id):array=>[11=>$ca,12=>$cb,13=>$cc][$id];
+$prices=DwellingPrices::build([$la,$lb,$lc,$shared,$option],[$ra,$rb,$rc],$source,$commercial,'1000.00000000',$choices);
+if($prices['registered_count']!==4||$prices['selected_count']!==3||$prices['basis']!=='register'
+    ||DwellingPrices::average($prices['sale_cents'],$prices['basis_count'])!=='31250'
+    ||$prices['homes'][101]['direct_cents']!=='20000'||$prices['homes'][102]['direct_cents']!=='30000'
+    ||$prices['homes'][101]['sale_cents']!=='24000'||$prices['homes'][102]['sale_cents']!=='36000'
+    ||$prices['types']['4:1']['count']!==2||$prices['types']['4:1']['sale_cents']!=='60000'
+    ||$prices['unassigned_direct_cents']!=='20000'||$prices['unassigned_sale_cents']!=='29000')
+    throw new RuntimeException('Dwelling prices must reconcile costs, selected home deviations, repeated identities and unallocated balance');
+$complete=DwellingPrices::build([$la,$lb,$lc,$option],[$ra,$rb,$rc],$source,null,'800',$choices);
+if(!$complete['complete']||$complete['basis']!=='selected'||$complete['basis_count']!==3||$complete['sale_cents']!==null
+    ||$complete['unassigned_direct_cents']!=='0'||DwellingPrices::average($complete['direct_cents'],3)!=='26667')
+    throw new RuntimeException('Complete selected scope must use unique homes, never the full register');
+$stale=DwellingPrices::build([$la,$lb,$lc,$shared,$option],[$ra,$rb,$rc],$source,$commercial,'1000',
+    static fn(int $id):array=>$id===11?array_replace($ca,['source_hash'=>str_repeat('f',64)]):$choices($id));
+if($stale['unassigned_recipes']!==1||isset($stale['homes'][102])||$stale['unassigned_direct_cents']!=='60000')throw new RuntimeException('Stale recipe cannot attribute prices');
+$denied=$source;$denied['buildings'][0]['count_status']='not_authorized';$denied['buildings'][0]['dwellings']=[];
+$unknown=DwellingPrices::build([$shared],[],$denied,null,'200',$choices);
+if($unknown['basis_count']!==null||DwellingPrices::average($unknown['direct_cents'],$unknown['basis_count'])!==null)throw new RuntimeException('Unauthorized count must remain unknown');
+[$tiny,$tinyLine,$tinyChoices]=$makeRecipe('tiny',1,15,[101=>'1',102=>'1'],'0.01000000');
+$small=DwellingPrices::build([$tinyLine],[$tiny],$source,null,'0.01',static fn(int $id):array=>$tinyChoices);
+if($small['homes'][101]['direct_cents']!=='1'||$small['homes'][102]['direct_cents']!=='0')throw new RuntimeException('Exact deterministic cent balance');
+if(!str_contains(DwellingPrices::render($prices),'data-dwelling-price-home="101"')||!str_contains(DwellingPrices::metrics($prices),'€ 312,50'))throw new RuntimeException('Visible dwelling KPI and address breakdown missing');
+echo "OFFICE_CALC_DWELLING_PRICE_SUMMARY=PASS\n";

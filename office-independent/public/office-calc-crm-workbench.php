@@ -699,6 +699,17 @@ foreach($lines as $line){
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcProjectLaborTotal.php';
 $projectLabor=\Brebo\Office\Calculation\OfficeCalcProjectLaborTotal::summarize($lines);
 $canonicalTotal=$collaborationEnabled?(string)($workspace['direct_cost']??'0'):(string)(array_sum($categoryTotals)/100);
+$dwellingPrices=null;
+if($collaborationEnabled&&$method==='GET'&&!array_key_exists('print_profile',$_GET)){
+    try{
+        require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDwellingPriceSummary.php';
+        require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDwellingSource.php';
+        $dwellingPriceSource=new \Brebo\Office\Calculation\OfficeCalcDwellingSource($db);
+        $dwellingPrices=\Brebo\Office\Calculation\OfficeCalcDwellingPriceSummary::build($lines,$recipeGroups??[],
+            $typedQuantitySource,$commercial,$canonicalTotal,
+            static fn(int $element):array=>$dwellingPriceSource->choicesForElement($draft,$actor,$element,$rights));
+    }catch(Throwable $error){error_log('Office Calc dwelling price analysis unavailable: '.$error::class);}
+}
 $printCompanyProfiles=[];$printProfileWarning='';
 if($collaborationEnabled&&$printProfileRepository::available()){
     try{$printCompanyProfiles=$printProfileRepository->latest();}
@@ -828,9 +839,13 @@ echo '</ul><p class="muted">'.$h($buildingElementsNotice).' Selectie vult omschr
 echo '<div class="metric"><span>Directe kosten</span><strong>€ '.number_format((float)$canonicalTotal,2,',','.').'</strong></div>';
 echo '<div class="metric"><span>Begrote arbeid</span><strong>'.($projectLabor['complete']?$h($projectLabor['hours']).' uur':'Onvolledig · '.$h($projectLabor['hours']).' uur bekend').'</strong></div>';
 if($commercial!==null)echo '<div class="metric"><span>Verkoop excl. btw</span><strong>€ '.number_format((int)$commercial['totals']['sale_cents']/100,2,',','.').'</strong></div>';
+if($dwellingPrices!==null)echo \Brebo\Office\Calculation\OfficeCalcDwellingPriceSummary::metrics($dwellingPrices);
+elseif($collaborationEnabled)echo '<div class="metric"><span>Prijs per woning</span><strong>Niet vastgesteld</strong></div>';
 echo '<div class="metric"><span>Regels</span><strong>'.count($lines).'</strong></div>';
 echo '<div class="metric"><span>Status</span><strong>Concept</strong></div>';
-echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Werkblad</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button><button type="button" role="tab" id="tab-structure" data-calc-tab="structure" aria-controls="panel-structure" aria-selected="false">Structuur</button><button type="button" role="tab" id="tab-recipes" data-calc-tab="recipes" aria-controls="panel-recipes" aria-selected="false">Recepten</button><button type="button" role="tab" id="tab-sources" data-calc-tab="sources" aria-controls="panel-sources" aria-selected="false">Bronnen</button><button type="button" role="tab" id="tab-quantities" data-calc-tab="quantities" aria-controls="panel-quantities" aria-selected="false">Hoeveelheden</button><button type="button" role="tab" id="tab-history" data-calc-tab="history" aria-controls="panel-history" aria-selected="false">Revisies</button><button type="button" role="tab" id="tab-print" data-calc-tab="print" aria-controls="panel-print" aria-selected="false">Afdrukken</button><button type="button" role="tab" id="tab-management" data-calc-tab="management" aria-controls="panel-management" aria-selected="false">Beheer</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
+echo '</div>';
+if($dwellingPrices!==null)echo \Brebo\Office\Calculation\OfficeCalcDwellingPriceSummary::render($dwellingPrices);
+echo '<nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Werkblad</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button><button type="button" role="tab" id="tab-structure" data-calc-tab="structure" aria-controls="panel-structure" aria-selected="false">Structuur</button><button type="button" role="tab" id="tab-recipes" data-calc-tab="recipes" aria-controls="panel-recipes" aria-selected="false">Recepten</button><button type="button" role="tab" id="tab-sources" data-calc-tab="sources" aria-controls="panel-sources" aria-selected="false">Bronnen</button><button type="button" role="tab" id="tab-quantities" data-calc-tab="quantities" aria-controls="panel-quantities" aria-selected="false">Hoeveelheden</button><button type="button" role="tab" id="tab-history" data-calc-tab="history" aria-controls="panel-history" aria-selected="false">Revisies</button><button type="button" role="tab" id="tab-print" data-calc-tab="print" aria-controls="panel-print" aria-selected="false">Afdrukken</button><button type="button" role="tab" id="tab-management" data-calc-tab="management" aria-controls="panel-management" aria-selected="false">Beheer</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
 echo '<section class="panel" aria-label="Arbeidsbudget project"><h3>Arbeid · projecttotaal</h3><p><strong>'.$h($projectLabor['hours']).' begrote arbeidsuren</strong> uit '.$projectLabor['labor_lines'].' arbeidsregels.</p>';
 if(!$projectLabor['complete'])echo '<p role="status">Onvolledig: '.$projectLabor['unknown_lines'].' arbeidsregels hebben geen vastgelegde uren. Dit is nog geen definitief arbeidsbudget.</p>';
 echo '<p class="muted">Bij een nieuwe offerte-uitgifte worden de vastgelegde normen en uren met de calculatie bewaard. De geaccepteerde uitgifte is de bron voor het urenbudget. OnSite registreert de werkelijke uren op projectniveau.</p></section>';
