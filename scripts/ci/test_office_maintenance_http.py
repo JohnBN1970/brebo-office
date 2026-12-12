@@ -1151,8 +1151,8 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                      "source_revision":"CI fictieve bronrevisie","eligibility":"Fictieve toets",
                      "combination":"Geen andere regeling","regular_source":"Fictieve zelfde prijsbasis",
                      "calculation_source":"Fictieve vaste raming","timing_reason":"Fictieve aanvraagplanning",
-                     "regular_euros":"0","eligible_euros":f"{gross/100:.2f}","cap_euros":f"{gross/100:.2f}",
-                     "calculation_method":"fixed","fixed_euros":f"{gross/100:.2f}","status":"potential",
+                     "regular_euros":"0","eligible_euros":f"{gross/100:.2f}","cap_euros":f"{gross*2/100:.2f}",
+                     "calculation_method":"fixed","fixed_euros":f"{gross*1.5/100:.2f}","status":"potential",
                      "awarded_euros":"0","received_euros":"0"}
             fields = controls()
             demand(request(2, query=query,data={**fields,"action":"save_dmjop_funding","entity":grant})[0]==403,
@@ -1161,6 +1161,8 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                    "Potential funding accepted as award")
             current = save("save_dmjop_funding",grant)
             funded = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            demand(funded["dmjop"]["funding"]["rows"][0]["evidence"]["cap_cents"]==gross*2,
+                   "Actual scheme maximum above eligible costs was rejected or changed")
             totals = funded["dmjop"]["funding"]["totals"]
             demand(totals["potential_cents"]==gross and totals["net_awarded_cents"]==gross and totals["net_conditional_cents"]==0,
                    "Potential funding not separated from approved net investment")
