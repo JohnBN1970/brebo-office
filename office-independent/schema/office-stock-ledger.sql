@@ -122,3 +122,16 @@ CREATE TABLE IF NOT EXISTS office_stock_settings_events (
   PRIMARY KEY (id),
   KEY ix_stock_settings_subject (subject_type,subject_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_purchase_approvals (
+  order_id BIGINT UNSIGNED NOT NULL,
+  order_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  approved_by BIGINT UNSIGNED NOT NULL,
+  reason VARCHAR(500) NOT NULL,
+  approved_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  issued_by BIGINT UNSIGNED NULL,
+  issue_evidence VARCHAR(500) NULL,
+  issued_at DATETIME NULL,
+  PRIMARY KEY (order_id),
+  CONSTRAINT fk_stock_approval_order FOREIGN KEY (order_id) REFERENCES office_work_budget_purchase_orders(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
