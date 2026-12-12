@@ -33,7 +33,7 @@ final class OfficeMaintenanceRepository
     public function save(int $actor, int $buildingId, array $dossier, int $expectedRevision, string $action): int
     {
         $this->access->require($actor, $buildingId, true);
-        if ($expectedRevision < 0 || !preg_match('/^(?:save_(?:settings|policy|element|defect|measure|allocation|scenario|factor|year_advice|optimization|dmjop_energy|dmjop_asset)|archive_item|restore_revision)$/D', $action)) throw new DomainException('Ongeldige wijziging.');
+        if ($expectedRevision < 0 || !preg_match('/^(?:save_(?:settings|policy|element|defect|measure|allocation|scenario|factor|year_advice|optimization|dmjop_energy|dmjop_asset|dmjop_funding)|archive_item|restore_revision)$/D', $action)) throw new DomainException('Ongeldige wijziging.');
         $dossier = OfficeMaintenanceInput::validate($dossier);
         $this->access->validateReferences($buildingId, $dossier);
         // A saved dossier must remain calculable in every saved scenario.
