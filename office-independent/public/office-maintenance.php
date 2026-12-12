@@ -126,7 +126,6 @@ try {
             ||!is_string($approvalId)||!preg_match('/^MJOP-[0-9]{8}-[a-f0-9]{16}$/D',$approvalId))
             $respondError(400,'Kies een geldige vastgelegde rapportversie.');
         if($approvalService===null||!$approvalService->available())$respondError(404,'Rapportgoedkeuring is nog niet vrijgegeven.');
-        $approvalUrl='/office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'reports','approval_report'=>$approvalId,'approval_revision'=>$_GET['approval_revision']??'']);
         if($method==='POST'){
             if((int)($_SERVER['CONTENT_LENGTH']??0)>64000)$respondError(413,'Het beoordelingsformulier is te groot.');
             if(isset($_POST['action']))$respondError(400,'Gebruik het afzonderlijke rapportbeoordelingsformulier.');
@@ -352,7 +351,7 @@ try {
         'source_elements'=>[], 'zones'=>[], 'photos'=>[], 'reports'=>$repository->reports($actor,$buildingId),
         'history'=>$repository->history($actor,$buildingId), 'error'=>$error, 'notice'=>$notice,
         'pdf_archive_enabled'=>\Brebo\Office\Maintenance\OfficeMaintenanceReportArchive::enabled(),
-        'approval_enabled'=>$approvalService!==null&&$approvalService->available(),
+        'approval_enabled'=>$approvalService!==null&&$approvalService->canRead($actor,$buildingId),
         'approval_context'=>$approvalContext,
         'cluster_candidate'=>is_string($_GET['cluster_candidate']??null)&&preg_match('/^[a-f0-9]{24}$/D',$_GET['cluster_candidate'])?$_GET['cluster_candidate']:'',
         'part'=>in_array($part,array_column($state['dossier']['elements'],'id'),true)?$part:'',
