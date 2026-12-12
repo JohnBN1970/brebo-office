@@ -38,6 +38,14 @@ final class OfficeAiProposalClient {
     return self::send($payload);
   }
 
+  /** Caller has checked mailbox ACL, source identity and explicit business confirmation. */
+  public static function proposeMailRead(array $payload): array {
+    if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_AI_MAIL_ENABLED')!=='enabled'
+        ||getenv('OFFICE_TEST_AI_MAIL_PRIVACY_VERIFIED')!=='enabled'||($payload['kind']??null)!=='mail_read'
+        ||($payload['business_review_confirmed']??null)!==true)throw new \RuntimeException('AI mail request denied.');
+    return self::send($payload);
+  }
+
   private static function send(array $payload): array {
     if (!function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
     if (getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled' || (isset($payload['projectId']) && (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled'))) throw new \RuntimeException('AI disabled.');

@@ -37,7 +37,7 @@ $router='<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],P
   .'if(!isset($routes[$path])){http_response_code(404);exit;} '
   .'if($path==="/office-test/projecten"){putenv("OFFICE_TEST_INZET_SHIFTS_ENABLED=enabled");putenv("OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_TEST_INZET_SHIFT_FORM_PREVIEW=enabled");putenv("OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED=disabled");putenv("OFFICE_ONSITE_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_INZET_CLOSED_HOLIDAYS=");} '
   .'if($path==="/office-test/calculatie/start"){putenv("OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED=enabled");putenv("OFFICE_CALC_CRM_SCHEMA_VERIFIED=enabled");putenv("OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED=enabled");} '
-  .'if($path==="/office-test/email"){putenv("OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_CSRF_SECRET=fictitious-local-fixture-key-32-chars");putenv("OFFICE_MAIL_STATES_SCHEMA_VERIFIED=disabled");putenv("OFFICE_MAIL_DRAFTS_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_MAIL_CONTEXT_LINKS_ENABLED=disabled");putenv("OFFICE_MAIL_OUTBOUND_ENABLED=disabled");putenv("OFFICE_MAIL_TRANSPORT_ENABLED=disabled");putenv("OFFICE_TEST_CRM_ENABLED=disabled");putenv("OFFICE_NATIVE_PROJECTS_ENABLED=disabled");} '
+  .'if($path==="/office-test/email"){putenv("OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_CSRF_SECRET=fictitious-local-fixture-key-32-chars");putenv("OFFICE_MAIL_STATES_SCHEMA_VERIFIED=disabled");putenv("OFFICE_MAIL_DRAFTS_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_MAIL_CONTEXT_LINKS_ENABLED=disabled");putenv("OFFICE_MAIL_OUTBOUND_ENABLED=disabled");putenv("OFFICE_MAIL_TRANSPORT_ENABLED=disabled");putenv("OFFICE_TEST_CRM_ENABLED=disabled");putenv("OFFICE_NATIVE_PROJECTS_ENABLED=disabled");putenv("OFFICE_TEST_AI_PROPOSALS_ENABLED=enabled");putenv("OFFICE_TEST_AI_MAIL_ENABLED=enabled");putenv("OFFICE_TEST_AI_MAIL_PRIVACY_VERIFIED=enabled");putenv("OFFICE_TEST_AI_MAIL_PDF_ENABLED=disabled");} '
   .'require '.var_export($root.'/src/Intake/OfficeNavigation.php',true).'; '
   .'\\Brebo\\Office\\Intake\\OfficeNavigation::register(); '
   .'require '.var_export($root.'/public/',true).'.$routes[$path];';
@@ -71,9 +71,12 @@ try{
     if($connection){fclose($connection);break;}
     usleep(50000);
   }
-  $request=static function(string $path,?string $cookie,string $hostOverride='')use($address):array{
-    $context=stream_context_create(['http'=>['ignore_errors'=>true,'follow_location'=>0,'timeout'=>5,
-      'header'=>implode("\r\n",array_filter([$cookie===null?'':'Cookie: office_test_session='.$cookie,$hostOverride===''?'':'Host: '.$hostOverride]))]]);
+  $request=static function(string $path,?string $cookie,string $hostOverride='',?array $post=null,?string $origin=null)use($address):array{
+    $options=['ignore_errors'=>true,'follow_location'=>0,'timeout'=>5,
+      'header'=>implode("\r\n",array_filter([$cookie===null?'':'Cookie: office_test_session='.$cookie,$hostOverride===''?'':'Host: '.$hostOverride,
+        $post===null?'':'Content-Type: application/x-www-form-urlencoded',$origin===null?'':'Origin: '.$origin]))];
+    if($post!==null){$options['method']='POST';$options['content']=http_build_query($post);}
+    $context=stream_context_create(['http'=>$options]);
     $body=file_get_contents('http://'.$address.$path,false,$context);
     preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$match);
     return [(int)($match[1]??0),(string)$body,$http_response_header??[]];
@@ -94,6 +97,15 @@ try{
   $must($mailStatus===200&&str_contains($mailReader,'Fictieve factuurtekst &amp; controle.')&&str_contains($mailReader,'mail-reading'),'Authorized native Mail reader fixture missing');
   [$mailStatus,$privateReader]=$request('/office-test/email?inspect_mail=72',$token);
   $must($mailStatus===200&&!str_contains($privateReader,'Verborgen inhoud.')&&!str_contains($privateReader,'Verborgen privemail'),'Private direct selection leaked');
+  $must(str_contains($mailReader,'Lees en herken')&&str_contains($mailReader,'business_confirmation')&&!str_contains($privateReader,'Lees en herken'),'Explicit AI action shown outside authorized reader');
+  $must(preg_match('/name="csrf" value="([a-f0-9]{64})"/',$mailReader,$mailToken)===1,'Mail AI CSRF field missing');
+  $aiPost=['action'=>'mail_ai_preview','csrf'=>$mailToken[1],'message_id'=>'71','business_confirmation'=>'1','attachment_id'=>''];
+  $must($request('/office-test/email',$token,'',$aiPost,'https://foreign.example.invalid')[0]===403,'Foreign AI request accepted');
+  $must($request('/office-test/email',$token,'',array_replace($aiPost,['csrf'=>'invalid']),'https://'.$address)[0]===403,'Missing AI CSRF accepted');
+  $must($request('/office-test/email',$token,'',array_replace($aiPost,['business_confirmation'=>'0']),'https://'.$address)[0]===422,'Missing explicit confirmation accepted');
+  $must($request('/office-test/email',$token,'',array_replace($aiPost,['message_id'=>'72']),'https://'.$address)[0]===403,'Private AI POST accepted');
+  $must($request('/office-test/email',$token,'',array_replace($aiPost,['attachment_id'=>'99']),'https://'.$address)[0]===403,'Disabled PDF AI request accepted');
+  // No positive HTTP request calls the live provider; the domain fixture tests the positive path with fake transports.
   if(($argv[1]??null)==='--fixtures'&&isset($argv[2])){
     if(!is_dir($argv[2])&&!mkdir($argv[2],0700,true))throw new RuntimeException('Cannot create mail browser fixture directory');
     foreach(['mail-inbox'=>$mailInbox,'mail-reader'=>$mailReader] as $name=>$html){

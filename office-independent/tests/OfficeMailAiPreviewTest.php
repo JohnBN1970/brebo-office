@@ -1,0 +1,93 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../src/Mail/OfficeMailAiPreview.php';
+use Brebo\Office\Mail\OfficeMailAiPreview;
+use Brebo\Office\Documents\OfficePrivateFileStorage;
+
+$checks=0;
+$must=static function(bool $ok,string $why)use(&$checks):void {if(!$ok)throw new RuntimeException($why);++$checks;};
+$deny=static function(callable $fn,string $why)use($must):void {
+    $rejected=false;try{$fn();}catch(DomainException|InvalidArgumentException|RuntimeException $expected){$rejected=true;}
+    $must($rejected,$why);
+};
+$db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$db->exec("CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER);
+CREATE TABLE office_mail_mailboxes(id INTEGER PRIMARY KEY,mailbox_type TEXT,active INTEGER,owner_operator_id TEXT);
+CREATE TABLE office_mail_mailbox_access(mailbox_id INTEGER,operator_id INTEGER,can_read INTEGER);
+CREATE TABLE office_mail_messages(id INTEGER PRIMARY KEY,mailbox_id INTEGER,subject TEXT,body_text TEXT);
+CREATE TABLE office_mail_board_routes(message_id INTEGER PRIMARY KEY,module_key TEXT);
+CREATE TABLE office_mail_attachments(id INTEGER PRIMARY KEY,message_id INTEGER,content_type TEXT,byte_size INTEGER,sha256 TEXT,private_storage_key TEXT);
+INSERT INTO office_operator_accounts VALUES(7,1),(8,1),(9,0);
+INSERT INTO office_mail_mailboxes VALUES(1,'functional',1,NULL),(2,'personal',1,'7'),(3,'functional',0,NULL),(4,'functional',1,NULL);
+INSERT INTO office_mail_mailbox_access VALUES(1,7,1),(1,9,1),(2,7,1),(3,7,1),(4,8,1);
+INSERT INTO office_mail_messages VALUES(71,1,'Factuur proef','Factuurnummer 123456
+Totaal incl. BTW: 121,00
+BTW-bedrag: 21,00'),(72,2,'Eigen privemail','private fixture'),(73,3,'Inactief','inactive fixture'),
+(74,4,'Ander account','foreign fixture'),(75,1,'Privé gelabeld','private route fixture'),(76,1,'Tweede bericht','foreign attachment fixture');
+INSERT INTO office_mail_board_routes VALUES(71,'nieuw'),(75,'prive')");
+$flags=['OFFICE_BASE_PATH'=>'/office-test','OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MAIL_BOARD_SCHEMA_VERIFIED'=>'enabled',
+  'OFFICE_TEST_AI_PROPOSALS_ENABLED'=>'enabled','OFFICE_TEST_AI_MAIL_ENABLED'=>'enabled','OFFICE_TEST_AI_MAIL_PRIVACY_VERIFIED'=>'enabled','OFFICE_TEST_AI_MAIL_PDF_ENABLED'=>'enabled'];
+$old=[];foreach($flags as $key=>$value){$old[$key]=getenv($key);putenv($key.'='.$value);}
+$old['OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT']=getenv('OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT');
+$root=sys_get_temp_dir().'/office-mail-ai-'.bin2hex(random_bytes(10));
+mkdir($root,0700);putenv('OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT='.$root);
+$clean=static function(string $dir)use(&$clean):void{foreach(new DirectoryIterator($dir) as $entry){if($entry->isDot())continue;if($entry->isDir()&&!$entry->isLink())$clean($entry->getPathname());else unlink($entry->getPathname());}rmdir($dir);};
+try {
+    $bytes="%PDF-1.4\n% synthetic fixture, no real document\n%%EOF";
+    $temp=$root.'/fixture.pdf';file_put_contents($temp,$bytes);
+    $stored=(new OfficePrivateFileStorage($root))->put($temp);
+    $insert=$db->prepare('INSERT INTO office_mail_attachments VALUES(?,?,?,?,?,?)');
+    $insert->execute([11,71,'application/pdf',strlen($bytes),$stored['sha256'],$stored['storage_key']]);
+    $insert->execute([12,76,'application/pdf',strlen($bytes),$stored['sha256'],$stored['storage_key']]);
+    $insert->execute([13,71,'image/png',strlen($bytes),$stored['sha256'],$stored['storage_key']]);
+    $insert->execute([14,71,'application/pdf',strlen($bytes),'a'.str_repeat('0',63),$stored['storage_key']]);
+    $providerCalls=$extractCalls=0;
+    $provider=static function(array $p)use(&$providerCalls,$must):array{
+        ++$providerCalls;
+        $must($p['business_review_confirmed']===true&&hash_equals(hash('sha256',$p['sourceText']),$p['sourceSha256']),'Unbound request');
+        $must(!isset($p['sender'],$p['recipient'],$p['private_storage_key'])&&!str_contains($p['sourceText'],'private fixture'),'Private metadata in payload');
+        $source=array_intersect_key($p,array_flip(['actorId','messageId','sourceSha256','attachmentSha256','sourceTruncated']));
+        return ['humanReviewRequired'=>true,'suggestedTools'=>[],'source'=>$source,'text'=>'Fictieve factuur <ter controle>',
+            'mailObservation'=>['intent'=>'invoice','summary'=>'Fictieve factuur <ter controle>','evidence'=>'Factuurnummer 123456','confidence'=>0.9,'human_review_required'=>true]];
+    };
+    $extract=static function(string $input,string $mime,string $name)use(&$extractCalls,$must,$bytes):array{
+        ++$extractCalls;$must($input===$bytes&&$mime==='application/pdf'&&$name==='mail-document.pdf','Wrong PDF or leaked filename');
+        return ['status'=>'extracted','text'=>"Factuurnummer 123456\nTotaal incl. BTW: 242,00\nBTW-bedrag: 42,00"];
+    };
+    $preview=new OfficeMailAiPreview($db,$provider,$extract);
+    foreach([[7,72],[7,73],[7,74],[7,75],[8,71],[9,71]] as [$actor,$id]){
+        $deny(fn()=>$preview->preview((string)$actor,$id,null,true),'Private/inactive/foreign source accepted');
+    }
+    $deny(fn()=>$preview->preview('7',71,null,false),'Missing explicit business consent accepted');
+    foreach (['OFFICE_TEST_AI_PROPOSALS_ENABLED','OFFICE_TEST_AI_MAIL_ENABLED','OFFICE_TEST_AI_MAIL_PRIVACY_VERIFIED','OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED','OFFICE_MAIL_BOARD_SCHEMA_VERIFIED'] as $flag){
+        putenv($flag.'=disabled');$deny(fn()=>$preview->preview('7',71,null,true),'Disabled flag bypass');putenv($flag.'=enabled');
+    }
+    putenv('OFFICE_BASE_PATH=/office');$deny(fn()=>$preview->preview('7',71,null,true),'Production scope bypass');putenv('OFFICE_BASE_PATH=/office-test');
+    putenv('OFFICE_TEST_AI_MAIL_PDF_ENABLED=disabled');$deny(fn()=>$preview->preview('7',71,11,true),'PDF disabled bypass');putenv('OFFICE_TEST_AI_MAIL_PDF_ENABLED=enabled');
+    foreach([12,13,14] as $id)$deny(fn()=>$preview->preview('7',71,$id,true),'Foreign, wrong-type or corrupt attachment accepted');
+    $must($providerCalls===0&&$extractCalls===0,'Denied source called a provider');
+    $body=$preview->preview('7',71,null,true);
+    $must($providerCalls===1&&$extractCalls===0,'Body-only read extracted another attachment');
+    $must($body['commercial']['suggested_action']==='finance_review'&&$body['commercial']['status']==='PENDING_HUMAN_REVIEW'&&$body['commercial']['automated_invoice_approval_allowed']===false,'Automatic finance approval');
+    $must($body['invoice']['invoice_number']['value']==='123456'&&$body['invoice']['amount_inc_vat']['value']==='121.00','Existing invoice parser not used');
+    $pdf=$preview->preview('7',71,11,true);
+    $must($providerCalls===2&&$extractCalls===1&&$pdf['source']['attachmentSha256']===$stored['sha256'],'Selected PDF not source bound');
+    $must($pdf['invoice']['amount_inc_vat']['value']==='242.00'&&$pdf['invoice']['vat_amount']['value']==='42.00','Invoice body amount replaced selected PDF source');
+    $bad=new OfficeMailAiPreview($db,static function($p)use($provider){$r=$provider($p);$r['source']['messageId']='76';return $r;},$extract);
+    $deny(fn()=>$bad->preview('7',71,null,true),'Wrong source binding accepted');
+    $badEvidence=new OfficeMailAiPreview($db,static function($p)use($provider){$r=$provider($p);$r['mailObservation']['evidence']='invented';return $r;});
+    $deny(fn()=>$badEvidence->preview('7',71,null,true),'Invented evidence accepted');
+    $badTools=new OfficeMailAiPreview($db,static function($p)use($provider){$r=$provider($p);$r['suggestedTools']=['pay'];return $r;});
+    $deny(fn()=>$badTools->preview('7',71,null,true),'Tool execution proposal accepted');
+    $revoked=new OfficeMailAiPreview($db,static function($p)use($provider,$db){$r=$provider($p);$db->exec('UPDATE office_mail_mailbox_access SET can_read=0 WHERE operator_id=7 AND mailbox_id=1');return $r;});
+    $deny(fn()=>$revoked->preview('7',71,null,true),'Revoked access returned provider output');
+    $db->exec('UPDATE office_mail_mailbox_access SET can_read=1 WHERE operator_id=7 AND mailbox_id=1');
+    $longText="Factuurnummer 123456\nTotaal incl. BTW: 121,00\n".str_repeat('x',11000);
+    $db->prepare('UPDATE office_mail_messages SET body_text=? WHERE id=71')->execute([$longText]);
+    $long=$preview->preview('7',71,null,true);
+    $must($long['source']['sourceTruncated']===true&&$long['invoice']===[],'Truncated monetary source parsed as complete');
+    $must((int)$db->query("SELECT COUNT(*) FROM office_mail_messages")->fetchColumn()===6
+        &&$db->query("SELECT module_key FROM office_mail_board_routes WHERE message_id=71")->fetchColumn()==='nieuw','Preview wrote mail routing or new records');
+} finally {foreach($old as $key=>$value)putenv($value===false?$key:$key.'='.$value);$clean($root);}
+echo "OFFICE_MAIL_AI_PREVIEW_PASS checks=$checks\n";
