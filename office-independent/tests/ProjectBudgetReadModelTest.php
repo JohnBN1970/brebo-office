@@ -22,3 +22,4 @@ if ($with['kpis']['baseline_cents']!==9000 || $with['baseline_id']!==3
     throw new RuntimeException('Invalid project budget read model.');
 }
 echo "PROJECT_BUDGET_READ_MODEL_TEST=PASS\n";
+require __DIR__."/ProjectActualsComparisonTest.php";
