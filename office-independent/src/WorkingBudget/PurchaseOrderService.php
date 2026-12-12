@@ -6,6 +6,8 @@ use DomainException;
 use PDO;
 use Throwable;
 
+require_once __DIR__.'/StockPurchaseControl.php';
+
 /**
  * Creates a draft purchase order for one or more locked budget lines.
  * Caller supplies the authoritative project ACL check. Drafts do not create
@@ -54,6 +56,7 @@ final class PurchaseOrderService
             }
             $validated[$line['baseline_line_id']] = $line;
         }
+        StockPurchaseControl::guardDraft($this->db,$projectId,$orderRef);
         ksort($validated,SORT_NUMERIC);
         $check = $this->db->prepare(
             'SELECT l.cost_type, t.office_project_id, m.id AS identity_id
