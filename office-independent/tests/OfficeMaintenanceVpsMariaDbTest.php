@@ -88,6 +88,8 @@ $db->exec("INSERT INTO office_project_memberships VALUES (200,1,'manage'),(200,2
 foreach(OfficeDocumentRegistry::schema() as $statement)$db->exec($statement);
 
 $env=['OFFICE_BASE_PATH','OFFICE_TEST_MJOP_PDF_ARCHIVE_ENABLED','OFFICE_DOCUMENT_STORAGE_ROOT','OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED',
+    'OFFICE_TEST_REPORT_ISSUANCE_ENABLED','OFFICE_TEST_REPORT_ISSUANCE_SCHEMA_VERIFIED',
+    'OFFICE_TEST_BUILDING_REPORT_ISSUANCE_ENABLED','OFFICE_TEST_BUILDING_REPORT_ISSUANCE_SCHEMA_VERIFIED','OFFICE_TEST_REPORT_ADMINISTRATION_CODE',
     'OFFICE_TEST_REPORT_APPROVAL_ENABLED','OFFICE_TEST_REPORT_APPROVAL_SCHEMA_VERIFIED',
     'OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED','OFFICE_TEST_BUILDING_REPORT_APPROVAL_SCHEMA_VERIFIED'];
 $old=[];foreach($env as $name)$old[$name]=getenv($name);
@@ -174,6 +176,62 @@ try{
     $assert($call(2,$review)[0]===409,'second review blocked');
     $assert($repo->reportPdf(2,20,$report)===$bytes,'approval does not regenerate PDF');
     $assert((int)$db->query("SELECT COUNT(*) FROM office_report_approvals WHERE context_type='building' AND status='approved'")->fetchColumn()===1,'existing central decision table holds approval');
+    // Same central report number series for existing project and building reports.
+    foreach(['20261207_report_numbering.sql','20261207_report_issuances.sql'] as $file){
+        foreach(explode(';',file_get_contents(dirname(__DIR__).'/sql/'.$file)) as $sql)if(trim($sql)!=='')$db->exec($sql);
+    }
+    $is=\Brebo\Office\Documents\OfficeReportBuildingIssuanceSchema::class;
+    $registry=new \Brebo\Office\Documents\OfficeReportNumberRegistry($db);
+    $year=(int)(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y');
+    $db->beginTransaction();$oldNumber=$registry->reserve('CI_REPORT','20','CI-PROJECT',1,'1',$year);
+    (new \Brebo\Office\Documents\OfficeReportIssuanceStore($db))->insert('20','CI-PROJECT',1,'CI_REPORT',$oldNumber,99999,str_repeat('a',64),str_repeat('b',64),str_repeat('c',64),'1');
+    $db->commit();
+    $assert(!$is::ready($db),'original project-only issuance schema not ready for buildings');
+    $is::migrate($db);$is::migrate($db);$assert($is::ready($db),'central receipt extension idempotent and verified');
+    $assert((string)$db->query("SELECT report_number FROM office_report_issuances WHERE project_id='20' AND building_id IS NULL")->fetchColumn()===$oldNumber,'existing project issue and number preserved');
+    $db->exec("INSERT INTO office_module_permissions VALUES (1,'reports','issue'),(3,'reports','issue')");
+    $issue=array_replace($post,['approval_action'=>'issue']);
+    $assert($call(1,$issue)[0]===404,'building issuance disabled by default');
+    foreach(['OFFICE_TEST_REPORT_ISSUANCE_ENABLED','OFFICE_TEST_REPORT_ISSUANCE_SCHEMA_VERIFIED','OFFICE_TEST_BUILDING_REPORT_ISSUANCE_ENABLED','OFFICE_TEST_BUILDING_REPORT_ISSUANCE_SCHEMA_VERIFIED'] as $flag)putenv($flag.'=enabled');
+    putenv('OFFICE_TEST_REPORT_ADMINISTRATION_CODE=CI_REPORT');
+    $issueContext=$service->context(1,20,$report,1);
+    $assert($issueContext['permissions']['issue']&&$issueContext['permissions']['issuance_enabled']&&str_contains($render($issueContext),'Definitief uitgeven'),'approved exact report eligible for central issuance');
+    $assert($call(1,array_replace($issue,['csrf'=>'invalid']))[0]===403,'issuance CSRF required');
+    $assert($call(2,$issue)[0]===403&&$call(3,$issue)[0]===403,'read-only and unrelated operators cannot issue');
+    $assert($call(1,array_replace($issue,['snapshot_hash'=>str_repeat('0',64)]))[0]===409,'wrong snapshot blocked at issue');
+    $unapproved=$repo->issue(1,20,1,'basis');
+    $assert($call(1,array_replace($issue,['snapshot_hash'=>$service->context(1,20,$unapproved,1)['snapshot_hash']]),$unapproved)[0]===409,'unapproved version cannot issue');
+    file_put_contents($path,'altered');clearstatcache(true,$path);
+    $assert($call(1,$issue)[0]===503,'corrupted PDF cannot issue');
+    file_put_contents($path,$bytes);clearstatcache(true,$path);
+    $countDocs=(int)$db->query('SELECT COUNT(*) FROM office_documents')->fetchColumn();
+    $issued=$call(1,$issue);
+    $assert($issued[0]===200&&$issued[1]['report_number']===sprintf('R%04d-000002',$year),'shared central sequence used once');
+    $assert((int)$issued[1]['document_id']===$archive['document_id']&&$issued[1]['pdf_hash']===$archive['sha256']
+        &&(int)$issued[1]['building_id']===20&&$issued[1]['project_id']==='','exact archived PDF and explicit building ownership');
+    $assert($call(1,$issue)===$issued,'idempotent issuance retry returns same receipt');
+    $assert($repo->reportPdf(2,20,$report)===$bytes&&(int)$db->query('SELECT COUNT(*) FROM office_documents')->fetchColumn()===$countDocs,'no regeneration or duplicate document');
+    $issuedContext=$service->context(2,20,$report,1);
+    $assert($issuedContext['approval']['status']==='issued'&&str_contains($render($issuedContext),$issued[1]['report_number'])
+        &&!str_contains($render($issuedContext),'value="issue"'),'issued report number and no duplicate issue action');
+    $db->beginTransaction();$nextNumber=$registry->reserve('CI_REPORT','20','CI-PROJECT-2',1,'1',$year);$db->commit();
+    $assert($nextNumber===sprintf('R%04d-000003',$year),'project sequence remains shared after building issuance');
+    $q=$db->prepare("UPDATE office_report_issuances SET pdf_hash=? WHERE project_id='' AND building_id=20 AND report_id=?");
+    $q->execute([str_repeat('0',64),$report]);
+    $assert($call(1,$issue)[0]===409,'altered receipt cannot be reused');
+    $q->execute([$archive['sha256'],$report]);
+    putenv('OFFICE_TEST_BUILDING_REPORT_ISSUANCE_ENABLED=disabled');
+    $assert($call(1,$issue)[0]===404&&$service->context(2,20,$report,1)['approval']['status']==='issued','write gate independent of historical issue status');
+    putenv('OFFICE_TEST_BUILDING_REPORT_ISSUANCE_ENABLED=enabled');
+    $db->exec("UPDATE office_development_migrations SET checksum=REPEAT('0',64) WHERE migration_id='".$is::ID."'");
+    $assert(!$is::ready($db)&&$call(1,$issue)[0]===404,'schema ledger corruption blocks issuance');
+    $blocked=false;try{$is::migrate($db);}catch(RuntimeException $e){$blocked=str_contains($e->getMessage(),'CHECKSUM_CHANGED');}
+    $assert($blocked,'changed issuance migration checksum fails closed');
+    // Restore only the disposable fixture ledger to exercise the remainder.
+    $db->exec("DELETE FROM office_development_migrations WHERE migration_id='".$is::ID."'");
+    $is::migrate($db);
+    echo "MJOP_MARIADB_CENTRAL_BUILDING_ISSUANCE=PASS\n";
+
     $rejectedReport=$repo->issue(1,20,1,'basis');
     $rejectPost=array_replace($post,['snapshot_hash'=>$service->context(1,20,$rejectedReport,1)['snapshot_hash']]);
     $assert($call(1,$rejectPost,$rejectedReport)[0]===200,'new immutable report submitted separately');
@@ -184,6 +242,7 @@ try{
     $assert($repo->save(1,20,$d,1,'save_settings')===2,'new dossier revision');
     $assert($call(2,array_replace($stalePost,['approval_action'=>'approve']),$staleReport)[0]===409,'stale dossier revision cannot be newly approved');
     $assert(!$service->context(2,20,$report,1)['current'],'prior approval retained only as historical');
+    $assert($call(1,$issue)[0]===409&&$service->context(2,20,$report,1)['approval']['status']==='issued','historical issuance stays readable, new issue blocked after source change');
     putenv('OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED=disabled');
     $assert($call(2,$review)[0]===404&&!$service->available(),'building gate independently disabled');
     putenv('OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED=enabled');

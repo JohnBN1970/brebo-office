@@ -45,6 +45,6 @@ final class OfficeMaintenanceReportApprovalSource
         if(!isset($snapshot['pdf_archive']))throw new RuntimeException('maintenance_pdf_archive_required');
         (new OfficeMaintenanceReportArchive($this->db))->read($actor,$building,$snapshot);
         return ['snapshot'=>$row['snapshot'],'sha256'=>$row['sha256'],'author'=>(string)$row['created_by_operator_id'],
-            'revision'=>$revision,'current_revision'=>(int)$row['current_revision'],'archive'=>$snapshot['pdf_archive']];
+            'building_id'=>$building,'report_id'=>$report,'revision'=>$revision,'current_revision'=>(int)$row['current_revision'],'archive'=>$snapshot['pdf_archive']];
     }
 }
