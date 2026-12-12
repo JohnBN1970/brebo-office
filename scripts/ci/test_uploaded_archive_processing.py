@@ -164,6 +164,12 @@ class UploadInventoryTests(unittest.TestCase):
         self.assertEqual(worker.process(self.root,"7",j["id"])["manifest_sha256"],manifest)
         self.assertEqual(decide("not_project_address","Geen werklocatie",1),second)
         self.assertEqual(len(json.loads(ledger.read_text())["records"]),2)
+        checked=self.php("echo json_encode($s->withAddressDecision('7',$argv[3],$argv[4],$argv[5],2,$argv[6],static fn($context)=>['archive'=>$context['archive_sha256'],'source'=>$context['evidence']['source_sha256'],'revision'=>$context['record']['revision']]));",
+                         j["id"],manifest,proposal,second["record_hash"])
+        self.assertEqual(checked,{"archive":result["archive_sha256"],"source":hashlib.sha256(raw).hexdigest(),"revision":2})
+        denied=self.php("try{$s->withAddressDecision('7',$argv[3],$argv[4],$argv[5],1,$argv[6],static fn($x)=>throw new RuntimeException('called'));echo json_encode(false);}catch(DomainException $ex){echo json_encode(true);}",
+                        j["id"],manifest,proposal,first["record_hash"])
+        self.assertTrue(denied)
         # A new extraction version keeps the history but cannot inherit its authority.
         status_path=self.root/j["id"]/"inventory-status.json"
         index_path=self.root/j["id"]/"address-proposals.json"

@@ -440,6 +440,32 @@ final class OfficeArchiveUpload
         });
     }
 
+    /** Apply only the current saved decision against the exact worker source.
+     * The trusted callback owns its database transaction. A DB audit receipt,
+     * not a second file write, must make canonical execution retry-safe.
+     */
+    public function withAddressDecision(string $owner,string $id,string $manifest,string $proposal,
+        int $revision,string $recordHash,Closure $apply): mixed
+    {
+        $this->owner($owner);
+        return $this->inventoryLocked(function() use($owner,$id,$manifest,$proposal,$revision,$recordHash,$apply) {
+            $found=null;
+            foreach ($this->addressRowsUnlocked($owner,$id,$manifest) as $row)
+                if ($row['id']===$proposal) {$found=$row;break;}
+            $ledger=$this->readDecisions($owner,$id);
+            $record=$ledger['latest'][$manifest.':'.$proposal]??null;
+            if ($found===null||$record===null||$record['revision']!==$revision
+                ||!hash_equals($record['record_hash'],$recordHash)
+                ||!hash_equals($record['evidence_sha256'],self::decisionHash($found)))
+                throw new DomainException('address_apply_decision_changed');
+            $summary=$this->inventorySummary($this->own($owner,$id));
+            if (!in_array($summary['state'],['inventory_ready','inventory_ready_with_errors'],true)
+                ||!hash_equals($summary['manifest_sha256'],$manifest))
+                throw new DomainException('address_review_snapshot_changed');
+            return $apply(['archive_sha256'=>$summary['archive_sha256'],'evidence'=>$found,'record'=>$record]);
+        });
+    }
+
     public function addressProposals(string $owner,string $id,string $manifest,int $offset): array
     {
         if ($offset<0||$offset>3000) throw new DomainException('address_review_offset_invalid');

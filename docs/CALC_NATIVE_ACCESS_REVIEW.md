@@ -317,3 +317,51 @@ Geen nieuwe canonieke tabel, automatische statusovergang, facturatie
 of importautorisatie. CI-fixtures voor positieve/negatieve
 adresbesluiten, herhaling, revisieconflict, workerlock, gewijzigde
 bronversie, ingetrokken ACL en beschadigde geschiedenis.
+
+
+## Eerste canonieke gebouwverwerking — afzonderlijke bevestiging
+
+Nieuwe, standaard uitgeschakelde flag
+`OFFICE_TEST_ARCHIVE_BUILDING_APPLY_ENABLED=enabled` plus bestaande
+Office-test-, upload-, review-, native-project-, gebouwcreatie-, grant-,
+BAG- en auditflags. De sitebeheerder moet daarnaast actuele CRM-schrijfrechten
+hebben; voor bestaande gebouwen is een actuele registergrant of
+project-managegrant vereist. De aparte POST-actie vereist CSRF, expliciete
+uitvoeringsbevestiging, actuele bronmanifestversie, voorstel-ID, revisie
+en recordhash. Alleen server-side opgeslagen beslissingen; geen vrij
+aangeleverde doel-ID of adres als mutatie-invoer.
+
+Onder de bestaande worker→upload-lockvolgorde wordt het exacte besluit
+geladen. De canonieke service start één DB-transactie, controleert actor
+en schrijft via de bestaande OfficeBuildingCreateService en OfficeBuildingAudit.
+De actuele officiële adresvergelijking moet overeenkomen met het
+gereviewde besluit; voor een bestaand doel worden ook adresgegevens,
+identiteit en schrijfgrant onder lock gecontroleerd. Bestaand gebouw
+wordt alleen als bronassociatie bevestigd in het bestaande registeraudit;
+geen project- of documentrelatie aangemaakt. Nieuw uitsluitend met een
+geverifieerde Nederlandse BAG-identiteit; de bestaande unieke BAG-key
+en centrale adres-/BAG-dubbelingencontrole (ook niet-zichtbare records)
+blijven leidend. De naam is standaard het officiële straatadres.
+De bestaande creatieservice herverifieert het BAG-adres en controleert
+het tegen de geselecteerde snapshot vóór opslag. Gebouw, grant en audit
+worden gezamenlijk teruggedraaid bij fout.
+
+De audit bevat een vaste bronassociatiesleutel, bron-/manifest-/voorstelhash,
+besluithash en revisie; geen documenttekst of archiefpad in het gedeelde
+gebouwregister. Dezelfde exacte verwerking levert bij retry het bestaande
+auditresultaat op, zonder tweede gebouw of audit-event. Gewijzigde
+beslissing na een eerdere verwerking wordt geweigerd; correctie vraagt
+de bestaande reguliere review-/beheerketen. Geen verdere bronwrites
+nodig voor het DB-receipt. Het scherm toont na bevestigde commit de
+gebouwlink; na herladen levert dezelfde uitvoeringsactie het receipt op.
+Geen automatische uitvoering van een volledige batch.
+
+Nieuwe Vlaamse gebouwen blijven bewust geblokkeerd totdat een gelijkwaardig
+canoniek uniek adres-/objectidentiteitscontract beschikbaar is. Bestaande
+Vlaamse gebouwen kunnen bij een exacte, gereviewde match en schrijfrecht
+worden bevestigd. Officieel adres betekent niet automatisch een uniek
+fysiek gebouw; blokken en meerdere huisnummers blijven reviewwerk.
+Algemene doublure-architectuur #1798 en gecombineerde MariaDB-concurrentieproef
+met overige gebouwschrijvers nog te accepteren. Geen koppeling aan CRM,
+projecten, documenten of AI-kennis in deze batch. Featureflag niet geactiveerd,
+geen echte data of externe providerverzoeken vanuit de ontwikkeltests.

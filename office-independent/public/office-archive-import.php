@@ -47,6 +47,8 @@ try {
         http_response_code(403); exit('Alleen sitebeheerder.');
     }
     $enabled = getenv('OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED') === 'enabled';
+    require_once $src.'Documents/OfficeArchiveBuildingApply.php';
+    $buildingApplyEnabled=\Brebo\Office\Documents\OfficeArchiveBuildingApply::enabled();
     $addressEnabled=getenv('OFFICE_TEST_ARCHIVE_ADDRESS_REVIEW_ENABLED')==='enabled'
         && getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
         && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled';
@@ -82,6 +84,21 @@ try {
                     ||!is_string($offset)||!preg_match('/^\d{1,4}$/D',$offset)) $reply(['ok'=>false,'error'=>'invalid_request'],400);
                 $reply(['ok'=>true,'page'=>$store->addressProposals($actor,$id,$manifest,(int)$offset)]);
             }
+        } elseif ($action === 'address_apply') {
+            if (!$buildingApplyEnabled) $reply(['ok'=>false,'error'=>'address_apply_not_enabled'],503);
+            $manifest=$_GET['manifest']??null;$proposal=$_GET['proposal']??null;
+            $raw=file_get_contents('php://input',false,null,0,4097);
+            if (!is_string($manifest)||!preg_match('/^[a-f0-9]{64}$/D',$manifest)
+                ||!is_string($proposal)||!preg_match('/^[a-f0-9]{64}$/D',$proposal)
+                ||!is_string($raw)||strlen($raw)>4096) $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $input=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+            if (!is_array($input)||($input['confirmed']??null)!==true||!is_int($input['revision']??null)
+                ||!is_string($input['record_hash']??null)||!preg_match('/^[a-f0-9]{64}$/D',$input['record_hash']))
+                $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $service=new \Brebo\Office\Documents\OfficeArchiveBuildingApply($db);
+            $result=$store->withAddressDecision($actor,$id,$manifest,$proposal,$input['revision'],$input['record_hash'],
+                static fn(array $context)=>$service->apply((int)$actor,$context));
+            $reply(['ok'=>true,'result'=>$result]);
         } elseif ($action === 'address_decide') {
             if (!$addressEnabled) $reply(['ok'=>false,'error'=>'address_review_not_enabled'],503);
             $manifest=$_GET['manifest']??null;$proposal=$_GET['proposal']??null;
@@ -189,6 +206,7 @@ const buttons=["start","cancel","refresh"].map(id=>document.getElementById(id));
 const inventoryLabels={not_received:"onvolledig",awaiting_inventory:"wacht op inventarisatie",processing:"inventarisatie gestart",blocked:"inventarisatie geblokkeerd",inventory_ready:"inventarisatie gereed",inventory_ready_with_errors:"inventarisatie met aandachtspunten",inventory_status_unavailable:"inventarisatiestatus niet beschikbaar"};
 let jobs=[];
 const addressEnabled=<?= $addressEnabled?'true':'false' ?>;
+const buildingApplyEnabled=<?= $buildingApplyEnabled?'true':'false' ?>;
 const addressTarget=document.getElementById("address_result");
 let addressEpoch=0;
 function showInventory(){
@@ -221,7 +239,7 @@ function showInventory(){
         list.append(li);
     }
     target.append(list);
-    const note=document.createElement("p");note.textContent="Maximaal 20 mapgebaseerde samenvattingen. Tekstherkenning is begrensd; scans, CAD, foto's en overige bronnen vragen vervolgcontrole. Geen gebouw-/projectaanmaak of kennisvrijgave.";target.append(note);
+    const note=document.createElement("p");note.textContent="Maximaal 20 mapgebaseerde samenvattingen. Tekstherkenning is begrensd; scans, CAD, foto's en overige bronnen vragen vervolgcontrole. Geen automatische gebouw-/projectaanmaak of kennisvrijgave.";target.append(note);
     if(r.address_index_sha256 && r.site_address_observations>0){
         const open=document.createElement("button");open.type="button";open.textContent="Alle adresvoorstellen beoordelen ("+r.site_address_observations+")";
         open.addEventListener("click",()=>loadAddresses(job,0));target.append(open);
@@ -239,7 +257,7 @@ async function loadAddresses(job,offset){
         const heading=document.createElement("h3");heading.textContent="Projectadresvoorstellen · "+(page.offset+1)+"–"+Math.min(page.offset+page.rows.length,page.total)+" van "+page.total;addressTarget.append(heading);
         const counts=page.decision_counts;
         const summary=document.createElement("p");summary.textContent="Open: "+counts.unreviewed+" · Bestaand gebouw voorgesteld: "+counts.existing_candidate+" · Nieuw gebouw voorgesteld: "+counts.new_candidate+" · Handmatige review: "+counts.manual_review+" · Geen projectadres: "+counts.not_project_address;addressTarget.append(summary);
-        const info=document.createElement("p");info.textContent="Een opgeslagen besluit is een voorstel voor latere verwerking. Het maakt of koppelt nog geen gebouw. Bij een bestaand of nieuw gebouw wordt de officiële adrescontrole herhaald. Alleen toegankelijke bestaande kandidaten zijn zichtbaar.";addressTarget.append(info);
+        const info=document.createElement("p");info.textContent="Een opgeslagen besluit maakt nog geen gebouw. Bij vrijgegeven gebouwverwerking kan een opgeslagen besluit afzonderlijk worden uitgevoerd. Bij een bestaand of nieuw gebouw wordt de officiële adrescontrole herhaald. Alleen toegankelijke bestaande kandidaten zijn zichtbaar.";addressTarget.append(info);
         for(const row of page.rows){
             const section=document.createElement("section");section.style.borderTop="1px solid #dfe6ee";section.style.padding="12px 0";
             const title=document.createElement("strong");title.textContent=row.value;section.append(title);
@@ -251,6 +269,26 @@ async function loadAddresses(job,offset){
             const saved=document.createElement("p");
             saved.textContent=row.decision?(decisionLabels[row.decision.choice]+" · revisie "+revision+" · "+row.decision.reason):"Nog geen besluit opgeslagen.";
             section.append(saved);
+            if(row.decision&&["existing_candidate","new_candidate"].includes(row.decision.choice)){
+                const apply=document.createElement("button");apply.type="button";
+                apply.textContent=buildingApplyEnabled?(row.decision.choice==="new_candidate"?"Nieuw gebouw registreren":"Bestaand gebouw bevestigen"):"Gebouwverwerking nog niet vrijgegeven";
+                apply.disabled=!buildingApplyEnabled;
+                const receipt=document.createElement("p");receipt.setAttribute("role","status");
+                apply.addEventListener("click",async()=>{
+                    if(epoch!==addressEpoch||sel.value!==job.id||!confirm("Dit opgeslagen besluit daadwerkelijk verwerken in het centrale gebouwregister? Het adres en de rechten worden opnieuw gecontroleerd. Er ontstaat nog geen project of documentkoppeling."))return;
+                    apply.disabled=true;
+                    try{
+                        const response=await request("address_apply",{id:job.id,manifest:job.inventory.manifest_sha256,proposal:row.id},
+                            JSON.stringify({confirmed:true,revision:row.decision.revision,record_hash:row.decision.record_hash}));
+                        if(epoch!==addressEpoch||sel.value!==job.id)return;
+                        const result=response.result;
+                        receipt.replaceChildren(document.createTextNode(result.state==="already_applied"?"Eerder verwerkt: ":result.created?"Gebouw geregistreerd: ":"Bestaand gebouw bevestigd: "));
+                        const link=document.createElement("a");link.href="/office-test/gebouwen?id="+encodeURIComponent(result.building_id);link.textContent="Gebouw openen";receipt.append(link);
+                    }catch(e){if(epoch===addressEpoch)receipt.textContent="Gebouw niet verwerkt: "+e.message+". Herbeoordeling kan nodig zijn."}
+                    finally{apply.disabled=!buildingApplyEnabled}
+                });
+                section.append(apply,receipt);
+            }
             const reason=document.createElement("textarea");reason.rows=2;reason.maxLength=150;reason.placeholder="Toelichting (verplicht bij nieuw, handmatig of afwijzen)";reason.disabled=!addressEnabled;
             const reasonLabel=document.createElement("label");reasonLabel.textContent="Motivering";reasonLabel.append(reason);section.append(reasonLabel);
             let saving=false;
