@@ -62,7 +62,7 @@ final class OfficeCrmDirectProjectTransfer
                 $recordAcceptance($opportunity);
             }
             $acceptance=$this->db->prepare(
-                "SELECT a.evidence_document_id,o.sha256
+                "SELECT a.evidence_document_id,o.sha256,a.contract_amount_ex_vat_cents
                  FROM office_commercial_acceptances a
                  JOIN office_documents d ON d.id=a.evidence_document_id AND d.lifecycle_status='active'
                  JOIN office_document_originals o ON o.id=d.original_id AND o.byte_size>0
@@ -109,6 +109,15 @@ final class OfficeCrmDirectProjectTransfer
             $save->execute([$opportunityId,$projectId,(int)$opportunity['relation_id']]);
             require_once __DIR__.'/OfficeOrderNumbers.php';
             OfficeOrderNumbers::reserve($this->db,'direct_project_id',$projectId);
+            if (getenv('OFFICE_PROJECT_FINANCE_SCHEMA_VERIFIED') === 'enabled') {
+                require_once dirname(__DIR__).'/Project/OfficeProjectContractRepository.php';
+                $contracts = new \Brebo\Office\Project\OfficeProjectContractRepository($this->db);
+                $reference = OfficeOrderNumbers::directAward($this->db, $projectId);
+                if ($reference === null) {
+                    throw new DomainException('Gunningsnummer ontbreekt.');
+                }
+                $contracts->createAccepted($projectId, $reference, (int)$proof['contract_amount_ex_vat_cents']);
+            }
             $this->db->commit();
             return $projectId;
         } catch (\Throwable $e) {

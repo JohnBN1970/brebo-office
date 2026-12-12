@@ -66,11 +66,13 @@ final class OfficeSalesService {
     $this->authorize();
     $this->project($projectId);
     if(!$this->termsAvailable())return [];
+    require_once dirname(__DIR__).'/Project/OfficeProjectContractRepository.php';
+    $billable = \Brebo\Office\Project\OfficeProjectContractRepository::billableStatusesSql();
     $sql="SELECT t.id,t.term_number,t.description,t.percentage,t.amount,t.due_date,c.contract_number,c.office_project_id,p.title AS project_title
       FROM office_project_terms t JOIN office_project_contracts c ON c.id=t.contract_id JOIN office_projects p ON p.id=c.office_project_id
       LEFT JOIN office_finance_sales_context x ON x.source_term_id=t.id
       WHERE x.invoice_id IS NULL AND t.amount>0 AND c.contract_amount>0 AND c.currency='EUR'
-      AND t.status NOT IN ('cancelled','canceled','void','paid','invoiced') AND c.status NOT IN ('cancelled','canceled','void')
+      AND t.status NOT IN ('cancelled','canceled','void','paid','invoiced') AND c.status IN ($billable)
       AND EXISTS(SELECT 1 FROM office_project_memberships m WHERE m.project_id=p.id AND m.operator_id=? AND m.permission IN ('read','manage'))";
     $params=[$this->operatorId];
     if ($projectId!==null) {
@@ -87,7 +89,12 @@ final class OfficeSalesService {
     $q=$this->db->prepare("SELECT t.id,t.contract_id,t.term_number,t.description,t.percentage,t.amount,t.status AS term_status,t.due_date,c.office_project_id,c.contract_number,c.contract_amount,c.currency,c.status AS contract_status,p.title AS project_title
       FROM office_project_terms t JOIN office_project_contracts c ON c.id=t.contract_id JOIN office_projects p ON p.id=c.office_project_id WHERE t.id=?".($lock&&$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$q->execute([$id]);$term=$q->fetch(PDO::FETCH_ASSOC);
     if(!$term)throw new \DomainException('Termijn niet beschikbaar.');$this->project((int)$term['office_project_id']);
-    if($term['currency']!=='EUR'||in_array($term['term_status'],['cancelled','canceled','void','paid','invoiced'],true)||in_array($term['contract_status'],['cancelled','canceled','void'],true))throw new \DomainException('Deze termijn is niet beschikbaar voor een nieuwe factuur.');
+    require_once dirname(__DIR__).'/Project/OfficeProjectContractRepository.php';
+    if ($term['currency'] !== 'EUR' || (float)$term['amount'] <= 0 || (float)$term['contract_amount'] <= 0
+        || in_array($term['term_status'], ['cancelled','canceled','void','paid','invoiced'], true)
+        || !in_array($term['contract_status'], \Brebo\Office\Project\OfficeProjectContractRepository::BILLABLE_STATUSES, true)) {
+      throw new \DomainException('Deze termijn is niet beschikbaar voor een nieuwe factuur.');
+    }
     return $term;
   }
 

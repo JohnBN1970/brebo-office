@@ -357,7 +357,7 @@ try {
     $contract=$db->query('SELECT office_project_id,contract_amount,currency,status FROM office_project_contracts')->fetch(PDO::FETCH_ASSOC);
     check($contract!==false && (int)$contract['office_project_id']===$projectId
         && $contract['contract_amount']==='125.67' && $contract['currency']==='EUR'
-        && $contract['status']==='draft','Accepted quotation creates exact draft Finance contract');
+        && $contract['status']==='accepted','Accepted quotation releases the exact Finance contract');
     check((int)$db->query('SELECT COUNT(*) FROM office_project_contracts')->fetchColumn()===1,
         'Exactly one Finance contract created');
 
