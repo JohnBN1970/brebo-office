@@ -8,11 +8,28 @@ use Brebo\Office\Documents\OfficeBuildingDocumentTakeoff;
 require_once __DIR__.'/OfficeCalcWorksheetUnitConversion.php';
 require_once __DIR__.'/OfficeCalcLaborNorm.php';
 
-/** Read-only proposal for an exact, currently reviewed building-wide count.
+/** Exact conversion of a currently reviewed building-wide count.
  * Area and perimeter in the document receipt are already scope totals.
- * No conversion from a generic number of pieces and no automatic save. */
+ * The repository owns confirmation, locking, persistence and audit. */
 final class OfficeCalcMeasuredConversion
 {
+    public const KEY='_office_measured_conversion_v1';
+
+    public static function enabled():bool
+    {
+        foreach (['OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED',
+            'OFFICE_CALC_DRAFT_MATERIALS_ENABLED','OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED',
+            'OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED','OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED',
+            'OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED'] as $flag)
+            if (getenv($flag)!=='enabled') return false;
+        return OfficeBuildingDocumentTakeoff::enabled();
+    }
+
+    public static function proposalHash(array $proposal):string
+    {
+        return hash('sha256',json_encode($proposal,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+    }
+
     public static function preview(array $line,array $element,array $geometry,string $basis):array
     {
         if(!in_array($basis,['area','perimeter'],true)||($line['unit']??null)!=='st'
@@ -54,18 +71,29 @@ final class OfficeCalcMeasuredConversion
     }
 
     /** The caller obtained the line via the authorized existing draft reader. */
-    public static function forLine(PDO $db,OfficeBuildingDocumentTakeoff $takeoff,int $actor,int $draft,array $line,string $basis):array
+    public static function forLine(PDO $db,OfficeBuildingDocumentTakeoff $takeoff,int $actor,int $draft,array $line,string $basis,bool $lock=false):array
     {
         $building=$line['source_building_id']??null;$element=$line['building_element_id']??null;
         if(!is_int($building)||!is_int($element)||min($building,$element)<1)throw new DomainException('Geen gekoppelde maatvoering.');
-        $q=$db->prepare('SELECT id,building_id,housing_type_id,unit,quantity,revision,source_reference FROM office_building_elements WHERE id=? AND building_id=?');
-        $q->execute([$element,$building]);$row=$q->fetch(PDO::FETCH_ASSOC);
-        $geometry=$takeoff->reviewedGeometry($actor,$draft,$building,$element);
+        if($lock&&!$db->inTransaction())throw new DomainException('Maatvoering mist een transactie.');
+        $suffix=$lock&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+        $q=$db->prepare('SELECT id,building_id,housing_type_id,unit,quantity,revision,source_reference FROM office_building_elements WHERE id=? AND building_id=?'.$suffix);
+        // Locked read verifies current grants, receipt, document context and original
+        // bytes in the same transaction. The GET preview remains read-only.
+        if($lock){
+            $geometry=$takeoff->reviewedGeometry($actor,$draft,$building,$element,true);
+            $q->execute([$element,$building]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        }else{
+            $q->execute([$element,$building]);$row=$q->fetch(PDO::FETCH_ASSOC);
+            $geometry=$takeoff->reviewedGeometry($actor,$draft,$building,$element);
+            if($geometry!==null){
+                $original=$takeoff->download($actor,$draft,$building,$geometry['document_id']);
+                if(!str_contains($geometry['source_reference'],':'.$original['sha256'].':takeoff:')
+                    ||($geometry['document_context_hash']??null)!==$original['context_hash'])throw new DomainException('Documentbron gewijzigd.');
+            }
+            $q->execute([$element,$building]);if($q->fetch(PDO::FETCH_ASSOC)!==$row)throw new DomainException('Maatvoering intussen gewijzigd.');
+        }
         if(!$row||$geometry===null)throw new DomainException('Geen actuele beoordeelde maatvoering.');
-        // Verify bytes as well as registry SHA and all document contexts.
-        $original=$takeoff->download($actor,$draft,$building,$geometry['document_id']);
-        if(!str_contains($geometry['source_reference'],':'.$original['sha256'].':takeoff:'))throw new DomainException('Documentbron gewijzigd.');
-        $q->execute([$element,$building]);if($q->fetch(PDO::FETCH_ASSOC)!==$row)throw new DomainException('Maatvoering intussen gewijzigd.');
-        return self::preview($line,$row,$geometry,$basis);
+        return self::preview($line,$row,$geometry,$basis)+['document_context_hash'=>$geometry['document_context_hash']];
     }
 }

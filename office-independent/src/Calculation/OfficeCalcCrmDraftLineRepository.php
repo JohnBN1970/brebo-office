@@ -151,6 +151,15 @@ final class OfficeCalcCrmDraftLineRepository
                 (new OfficeCalcUnitCatalog($this->db))->assertManualChoice($unit,is_array($existingRow)?(string)$existingRow['unit']:null);
             if ($existing === false && str_starts_with($lineId, 'rcp-')) throw new DomainException('Gebruik de receptbediening om een receptregel toe te voegen.');
             $existingRecipe = is_array($existingRow) ? self::recipeMetadata($existingRow) : null;
+            require_once __DIR__.'/OfficeCalcMeasuredConversion.php';
+            $priorDetails=is_array($existingRow)?json_decode((string)($existingRow['source_details']??''),true):null;
+            if(is_array($priorDetails)&&array_key_exists(OfficeCalcMeasuredConversion::KEY,$priorDetails)){
+                if(!OfficeCalcMeasuredConversion::enabled()||$exactQuantity===null||$unit!==(string)$existingRow['unit']
+                    ||bccomp($exactQuantity,(string)$existingRow['quantity'],4)!==0||$priceSource!==null||$componentAdjustment!==null
+                    ||($quantityAdjustment['material_loss_percent']??null)!==null||($quantityAdjustment['extra_labor_hours']??null)!==null
+                    ||(string)$existingRow['code']!==self::TYPES[$costType].':'.$lineId)
+                    throw new DomainException('Wijzig de beoordeelde maatvoering niet via vrije invoer. Maak een afzonderlijke gecontroleerde scopewijziging.');
+            }
             require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
             $oldComponentAdjustment=is_array($existingRow)?OfficeCalcComponentAdjustments::read($existingRow):null;
             if($oldComponentAdjustment!==null&&$componentAdjustment===null)
@@ -366,6 +375,92 @@ final class OfficeCalcCrmDraftLineRepository
         }
     }
 
+
+    /** Convert a single existing, explicitly confirmed, document-linked draft row.
+     * This is not a new quantity source or a change to the building register. */
+    public function saveMeasuredConversion(int $draft,int $actor,string $lineId,string $basis,string $proposalHash,
+        string $expected,callable $rights,\Brebo\Office\Documents\OfficeBuildingDocumentTakeoff $takeoff):void
+    {
+        require_once __DIR__.'/OfficeCalcMeasuredConversion.php';
+        require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
+        require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+        require_once __DIR__.'/OfficeCalcLineRules.php';
+        if(!OfficeCalcMeasuredConversion::enabled()||$this->db->inTransaction()
+            ||!preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$lineId)||!preg_match('/^[a-f0-9]{64}$/D',$proposalHash))
+            throw new DomainException('Bevestigde maatvoeringomzetting is niet beschikbaar.');
+        $this->db->beginTransaction();
+        try{
+            $suffix=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $q=$this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE id=?'.$suffix);
+            $q->execute([$draft]);if(!$q->fetchColumn())throw new DomainException('Calculatie ontbreekt.');
+            (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actor,$draft,$rights);
+            $audit=new OfficeCalcDraftCollaboration($this->db);
+            $before=$audit->state($draft);$audit->expect($expected,$before);
+            $version=$this->version($draft,false);
+            if($version===null)throw new DomainException('Calculatieversie ontbreekt.');
+            $q=$this->db->prepare('SELECT status FROM calculation_versions WHERE id=?'.$suffix);
+            $q->execute([$version]);if($q->fetchColumn()!=='draft')throw new DomainException('Calculatieversie is vergrendeld.');
+            $lines=array_values(array_filter($this->list($draft,$actor,$rights),static fn(array $line):bool=>$line['line_id']===$lineId));
+            if(count($lines)!==1)throw new DomainException('De calculatieregel ontbreekt of is niet uniek.');
+            $line=$lines[0];
+            $codes=array_map(static fn(string $prefix):string=>$prefix.':'.$lineId,array_values(self::TYPES));
+            $q=$this->db->prepare("SELECT * FROM calculation_lines WHERE version_id=? AND line_type='item' AND code IN (?,?,?,?,?)".$suffix);
+            $q->execute([$version,...$codes]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            if(count($rows)!==1)throw new DomainException('De calculatieregel ontbreekt of is niet uniek.');
+            $row=$rows[0];
+            $beforeRows=array_values(array_filter($before['lines'],static fn(array $prior):bool=>(string)$prior['id']===(string)$row['id']));
+            if(count($beforeRows)!==1||$beforeRows[0]!==$row)throw new DomainException('De calculatieregel is intussen gewijzigd.');
+            $q=$this->db->prepare('SELECT building_id,building_element_id,building_element_revision FROM office_calc_line_building_sources WHERE calculation_line_id=?'.$suffix);
+            $q->execute([$row['id']]);$source=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$source||(int)$source['building_id']!==$line['source_building_id']
+                ||(int)$source['building_element_id']!==$line['building_element_id']
+                ||(int)$source['building_element_revision']!==$line['building_element_revision'])
+                throw new DomainException('De gekoppelde bouwdeelbron is gewijzigd.');
+            $details=($row['source_details']??'')===''||$row['source_details']===null?[]:json_decode($row['source_details'],true,64,JSON_THROW_ON_ERROR);
+            if(!is_array($details)||array_diff(array_keys($details),[OfficeCalcLineRules::KEY])!==[]
+                ||bccomp($line['net_quantity_decimal'],$line['quantity_decimal'],4)!==0)
+                throw new DomainException('De bestaande bron of nettohoeveelheid vraagt afzonderlijke beoordeling.');
+            $proposal=OfficeCalcMeasuredConversion::forLine($this->db,$takeoff,$actor,$draft,$line,$basis,true);
+            if(!hash_equals(OfficeCalcMeasuredConversion::proposalHash($proposal),$proposalHash))
+                throw new DomainException('Het omrekenvoorstel is gewijzigd. Open een nieuw voorstel.');
+            $labor=$proposal['labor'];
+            if($labor===null && (($row['calc_labor_hours']??null)!==null||($row['calc_labor_norm']??null)!==null||($row['calc_labor_hourly_rate']??null)!==null))
+                throw new DomainException('Onvolledige bestaande arbeidsgrondslag.');
+            if($labor!==null&&getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')!=='enabled')
+                throw new DomainException('Arbeidsnormopslag is niet vrijgegeven.');
+            // Store only conversion evidence necessary for the Calc revision.
+            // Document bytes, dimensions and document access remain with the reviewed source.
+            $details[OfficeCalcMeasuredConversion::KEY]=[
+                'basis'=>$basis,'original_quantity'=>$proposal['original_quantity'],'unit'=>$proposal['unit'],
+                'quantity'=>$proposal['quantity'],'element_revision'=>$proposal['element_revision'],
+                'proposal_hash'=>$proposalHash,'actor_id'=>$actor,'converted_at'=>gmdate('c')];
+            if(isset($details[OfficeCalcLineRules::KEY])){
+                $details[OfficeCalcLineRules::KEY]['reviewed']=false;
+                $details[OfficeCalcLineRules::KEY]['reviewed_by']=null;
+                $details[OfficeCalcLineRules::KEY]['reviewed_at']=null;
+            }
+            $costs=$proposal['components'];
+            $sql='UPDATE calculation_lines SET unit=?,quantity=?,calc_net_quantity=?,labour_unit_cost=?,material_unit_cost=?,equipment_unit_cost=?,subcontracting_unit_cost=?,other_unit_cost=?,source_details=?';
+            $params=[$proposal['unit'],$proposal['quantity'],$proposal['quantity'],$costs['labor'],$costs['material'],$costs['equipment'],$costs['subcontract'],$costs['other'],json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)];
+            if($labor!==null){
+                $sql.=',calc_labor_norm=?,calc_labor_hours=?,calc_labor_hourly_rate=?,calc_labor_driver=?';
+                array_push($params,$labor['norm'],$labor['hours'],$labor['hourly_rate'],$labor['driver']);
+            }
+            $q=$this->db->prepare($sql.' WHERE id=? AND version_id=?');
+            $q->execute([...$params,$row['id'],$version]);if($q->rowCount()!==1)throw new DomainException('Omrekening is niet opgeslagen.');
+            $q=$this->db->prepare('SELECT * FROM calculation_lines WHERE id=? AND version_id=?'.$suffix);
+            $q->execute([$row['id'],$version]);$saved=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$saved)throw new DomainException('Omgerekende calculatieregel ontbreekt.');
+            $old=OfficeCalcLineRules::project($row);$new=OfficeCalcLineRules::project($saved);
+            foreach(['component_totals','direct_total','vat_total'] as $field)
+                if($old[$field]!==$new[$field])throw new DomainException('Omrekening wijzigt de vastgelegde kosten.');
+            if($labor!==null&&($saved['calc_labor_hours']!==$row['calc_labor_hours']||$saved['calc_labor_hourly_rate']!==$row['calc_labor_hourly_rate']))
+                throw new DomainException('Omrekening wijzigt de vastgelegde uren of het tarief.');
+            $this->refreshDirectCost($version);
+            $audit->record($draft,$actor,'line_saved','Bevestigde maatvoeringomzetting '.$proposal['original_quantity'].' st naar '.$proposal['quantity'].' '.$proposal['unit'].'; bouwdeelrevisie '.$proposal['element_revision'],$before,$audit->state($draft));
+            $this->db->commit();
+        }catch(Throwable $error){if($this->db->inTransaction())$this->db->rollBack();throw $error;}
+    }
 
     public function remove(int $draft,int $actor,string $lineId,string $expected,string $reason,callable $rights):void
     {
@@ -894,6 +989,9 @@ final class OfficeCalcCrmDraftLineRepository
             $properties=OfficeCalcLineRules::normalize($merged);
             require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
             if(OfficeCalcComponentAdjustments::read($row)!==null&&$properties['type']!=='normal')throw new DomainException('Verwijder eerst de componentcorrecties voordat je het regeltype wijzigt.');
+            require_once __DIR__.'/OfficeCalcMeasuredConversion.php';
+            if(array_key_exists(OfficeCalcMeasuredConversion::KEY,$details)&&$properties['type']!=='normal')
+                throw new DomainException('Een bevestigde maatvoeringregel behoudt haar normale, gekoppelde scope.');
             $priorFinancial=$previous;$nextFinancial=$properties;
             unset($priorFinancial['reviewed'],$nextFinancial['reviewed'],$priorFinancial['print_visibility'],$nextFinancial['print_visibility']);
             if(!array_key_exists('reviewed',$input)&&$priorFinancial!==$nextFinancial)$properties['reviewed']=false;
@@ -947,11 +1045,16 @@ final class OfficeCalcCrmDraftLineRepository
     private function preserveLineProperties(int $version, int $lineId, array $original, bool $invalidateReview): void
     {
         $details=json_decode((string)($original['source_details']??''),true);
-        if(!is_array($details)||!is_array($details['_office_rule_v1']??null))return;
-        $properties=$details['_office_rule_v1'];
-        if($invalidateReview){$properties['reviewed']=false;$properties['reviewed_by']=null;$properties['reviewed_at']=null;}
+        require_once __DIR__.'/OfficeCalcMeasuredConversion.php';
+        if(!is_array($details)||(!is_array($details['_office_rule_v1']??null)&&!array_key_exists(OfficeCalcMeasuredConversion::KEY,$details)))return;
         $q=$this->db->prepare('SELECT source_details FROM calculation_lines WHERE id=? AND version_id=?');$q->execute([$lineId,$version]);
-        $current=json_decode((string)$q->fetchColumn(),true)?:[];$current['_office_rule_v1']=$properties;
+        $current=json_decode((string)$q->fetchColumn(),true)?:[];
+        if(is_array($details['_office_rule_v1']??null)){
+            $properties=$details['_office_rule_v1'];
+            if($invalidateReview){$properties['reviewed']=false;$properties['reviewed_by']=null;$properties['reviewed_at']=null;}
+            $current['_office_rule_v1']=$properties;
+        }
+        if(array_key_exists(OfficeCalcMeasuredConversion::KEY,$details))$current[OfficeCalcMeasuredConversion::KEY]=$details[OfficeCalcMeasuredConversion::KEY];
         $encoded=json_encode($current,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         if(strlen($encoded)>65000)throw new DomainException('De regel bevat te veel brongegevens.');
         $this->db->prepare('UPDATE calculation_lines SET source_details=? WHERE id=? AND version_id=?')->execute([$encoded,$lineId,$version]);

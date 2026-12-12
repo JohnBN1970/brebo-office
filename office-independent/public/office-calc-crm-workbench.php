@@ -152,6 +152,14 @@ try {
         }
         require __DIR__.'/office-calc-document-actions.php';
         require __DIR__.'/office-calc-ai-actions.php';
+        if($action==='save_measured_conversion'){
+            if(!$collaborationEnabled||$documentTakeoff===null)throw new DomainException('Maatvoeringomzetting is niet beschikbaar.');
+            foreach(['line_id','geometry_basis','geometry_proposal_hash','expected_revision'] as $name)
+                if(!is_string($_POST[$name]??null))throw new DomainException('Onvolledige bevestiging van het omrekenvoorstel.');
+            $repo->saveMeasuredConversion($draft,$actor,$_POST['line_id'],$_POST['geometry_basis'],
+                $_POST['geometry_proposal_hash'],$_POST['expected_revision'],$rights,$documentTakeoff);
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&edit_line_id='.rawurlencode($_POST['line_id']),true,303);exit;
+        }
         if(!in_array($action,['quantity_control','review_recipe_dwellings','review_recipe_geometry'],true)){
         if($action==='move_calc_block'){
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcBlockOrderService.php';
@@ -994,6 +1002,14 @@ foreach($gridEntries as $gridEntry) {
                     foreach($proposal['components'] as $kind=>$price)echo '<dt>'.$h($typeLabels[$kind]).' / '.$h($proposal['unit']).'</dt><dd>€ '.$h($price).'</dd>';
                     if($proposal['labor']!==null)echo '<dt>Arbeidsuren</dt><dd>'.$h($proposal['labor']['hours']).'</dd><dt>Norm</dt><dd>'.$h($proposal['labor']['norm']).'</dd>';
                     echo '</dl><p>Alle bedragen per kostensoort blijven gelijk. Voorstel, niets opgeslagen.</p>';
+                    if(\Brebo\Office\Calculation\OfficeCalcMeasuredConversion::enabled()&&$collaborationEnabled){
+                        $proposalHash=\Brebo\Office\Calculation\OfficeCalcMeasuredConversion::proposalHash($proposal);
+                        echo '<form method="post" action="'.$workbenchUrl.'"><input type="hidden" name="action" value="save_measured_conversion">'
+                            .'<input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'">'
+                            .'<input type="hidden" name="line_id" value="'.$h($line['line_id']).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'">'
+                            .'<input type="hidden" name="geometry_basis" value="'.$h($proposal['basis']).'"><input type="hidden" name="geometry_proposal_hash" value="'.$h($proposalHash).'">'
+                            .'<button type="submit">Omrekening bevestigen</button></form>';
+                    }
                 }catch(Throwable){echo '<p role="status">Geen exact omrekenvoorstel beschikbaar: controleer rechten, bronrevisie, maatvoering en precisie. Niets gewijzigd.</p>';}
             }
             echo '</details>';

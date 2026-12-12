@@ -750,8 +750,9 @@ try {
     calcCheck($status===303&&$db->query("SELECT unit FROM calculation_lines WHERE id=".$custom['id'])->fetchColumn()==='montagepakket','inactive_existing_literal_retained');
     // Current reviewed element is 18 pieces, width 1.2, height 1.5.
     $sourceLine=['action'=>'save_line','line_id'=>'geometry-unit-source','cost_type'=>'material','description'=>'FICTIEF meetomrekening',
-        'unit'=>'st','quantity'=>'18','unit_price_eur'=>'18','component_labor'=>'0','component_material'=>'18','component_equipment'=>'0',
-        'component_subcontract'=>'0','component_other'=>'0','building_element_id'=>(string)$documentElement['id'],
+        'unit'=>'st','quantity'=>'18','unit_price_eur'=>'18','component_labor'=>'9','component_material'=>'18','component_equipment'=>'3.6',
+        'component_subcontract'=>'5.4','component_other'=>'1.8','labor_driver'=>'hours','labor_hours'=>'16.2','labor_hourly_rate'=>'10',
+        'building_element_id'=>(string)$documentElement['id'],
         'building_element_revision'=>'2','source_building_id'=>'4','reason'=>'FICTIEVE exacte gebouwbron'];
     [$status]=$send('owner',$workbench,$form('owner')+$sourceLine);
     calcCheck($status===303,'measured_conversion_fixture_linked_to_current_reviewed_element');
@@ -760,12 +761,45 @@ try {
     [$status,$geo]=$send('owner',$geometryUrl);
     calcCheck($status===200&&str_contains($geo,'data-calc-measured-conversion="verified"')&&str_contains($geo,'32.4000 m²')
         &&str_contains($geo,'10.0000')&&$financialState()===$beforeGeometryConversion,'reviewed_area_conversion_preserves_component_total_without_writes');
+    $conversion=$form('owner')+['action'=>'save_measured_conversion','line_id'=>'geometry-unit-source','geometry_basis'=>'area',
+        'geometry_proposal_hash'=>$field($geo,'geometry_proposal_hash')];
     [$status,$geo]=$send('editor',$geometryUrl);
     calcCheck($status===200&&!str_contains($geo,'data-calc-measured-conversion="verified"')&&$financialState()===$beforeGeometryConversion,'measured_conversion_requires_document_and_building_acl');
+    [$status]=$send('editor',$workbench,array_replace($conversion,$form('editor')));
+    calcCheck($status===422&&$financialState()===$beforeGeometryConversion,'measured_conversion_post_requires_document_and_building_acl');
+    [$status]=$send('owner',$workbench,array_replace($conversion,['geometry_proposal_hash'=>str_repeat('0',64)]));
+    calcCheck($status===422&&$financialState()===$beforeGeometryConversion,'measured_conversion_tampered_proposal_rejected');
     $db->prepare('UPDATE office_building_elements SET revision=revision+1 WHERE id=?')->execute([$documentElement['id']]);
     [$status,$geo]=$send('owner',$geometryUrl);
     calcCheck($status===200&&!str_contains($geo,'data-calc-measured-conversion="verified"')&&$financialState()===$beforeGeometryConversion,'stale_measured_conversion_blocked_without_writes');
+    [$status]=$send('owner',$workbench,$conversion);
+    calcCheck($status===422&&$financialState()===$beforeGeometryConversion,'stale_measured_conversion_post_rolled_back');
     $db->prepare('UPDATE office_building_elements SET revision=2 WHERE id=?')->execute([$documentElement['id']]);
+    file_put_contents($originalPath,'FICTIEF gewijzigd origineel');
+    [$status]=$send('owner',$workbench,$conversion);
+    calcCheck($status===422&&$financialState()===$beforeGeometryConversion,'measured_conversion_original_bytes_rechecked_at_confirmation');
+    file_put_contents($originalPath,$documentBytes);
+    $prior=$db->query("SELECT * FROM calculation_lines WHERE code='M:geometry-unit-source'")->fetch(PDO::FETCH_ASSOC);
+    [$status]=$send('owner',$workbench,$conversion);
+    $converted=$db->query("SELECT * FROM calculation_lines WHERE code='M:geometry-unit-source'")->fetch(PDO::FETCH_ASSOC);
+    $evidence=json_decode($converted['source_details'],true)['_office_measured_conversion_v1']??null;
+    calcCheck($status===303&&$converted['id']===$prior['id']&&$converted['unit']==='m²'&&$converted['quantity']==='32.4000'
+        &&$converted['calc_net_quantity']==='32.4000'&&$converted['calc_quantity_source_ref']===$prior['calc_quantity_source_ref']
+        &&$converted['material_unit_cost']==='10.0000'&&$converted['labour_unit_cost']==='5.0000'
+        &&$converted['equipment_unit_cost']==='2.0000'&&$converted['subcontracting_unit_cost']==='3.0000'
+        &&$converted['other_unit_cost']==='1.0000'&&$converted['calc_labor_hours']==='16.2000'&&$converted['calc_labor_norm']==='0.5000'
+        &&$converted['calc_labor_hourly_rate']==='10.0000'&&($evidence['proposal_hash']??null)===$conversion['geometry_proposal_hash']
+        &&(int)$db->query("SELECT building_element_revision FROM office_calc_line_building_sources WHERE calculation_line_id=".$converted['id'])->fetchColumn()===2,
+        'measured_conversion_confirmed_in_same_canonical_row_with_source_and_labor');
+    $afterConversion=$financialState();
+    calcCheck($afterConversion[1]===$beforeGeometryConversion[1]&&count($afterConversion[3])===count($beforeGeometryConversion[3])+1,
+        'measured_conversion_preserves_version_total_and_records_one_audit');
+    [$status]=$send('owner',$workbench,$conversion);
+    calcCheck($status===409&&$financialState()===$afterConversion,'measured_conversion_replay_rejected');
+    [$status]=$send('owner',$workbench,$form('owner')+['action'=>'save_line','line_id'=>'geometry-unit-source','cost_type'=>'material',
+        'description'=>'FICTIEF vrije scope','unit'=>'m²','quantity'=>'33','component_labor'=>'5','component_material'=>'10',
+        'component_equipment'=>'2','component_subcontract'=>'3','component_other'=>'1','labor_driver'=>'hours','labor_hours'=>'16.2','labor_hourly_rate'=>'10']);
+    calcCheck($status===422&&$financialState()===$afterConversion,'measured_conversion_scope_cannot_be_overwritten');
     $db->exec("UPDATE office_crm_opportunities SET revision=2 WHERE id=11");
     [$status,$page]=$send('owner',$workbench);calcCheck($status===200 && str_contains($page,'Deal gewijzigd'),'changed_deal_keeps_workbench_access');
     [$status]=$send('owner',$workbench,$form('owner')+['action'=>'review_deal_revision','deal_revision'=>'2']);calcCheck($status===303,'deal_revision_reviewed');
