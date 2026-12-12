@@ -77,7 +77,8 @@ final class OfficeReportApprovalHandler
                 'approval_not_found',
                 'approval_conflict',
                 'invalid_review_status',
-                'report_revision_locked'=>409,
+                'report_revision_locked',
+                'maintenance_pdf_archive_required'=>409,
 
                 default=>503
             };
