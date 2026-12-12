@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS office_stock_reservations (
   baseline_line_id BIGINT UNSIGNED NOT NULL,
   project_id BIGINT UNSIGNED NOT NULL,
   held_milli BIGINT UNSIGNED NOT NULL,
+  issued_milli BIGINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (position_id,baseline_line_id),
   KEY ix_stock_reservation_line (baseline_line_id,position_id),
   KEY ix_stock_reservation_project (project_id,baseline_line_id),
@@ -48,7 +49,7 @@ CREATE TABLE IF NOT EXISTS office_stock_events (
   baseline_line_id BIGINT UNSIGNED NULL,
   project_id BIGINT UNSIGNED NULL,
   actor_id BIGINT UNSIGNED NOT NULL,
-  event_type ENUM('count','reserve','release') NOT NULL,
+  event_type ENUM('count','reserve','release','receive','issue','return','release_receipt','issue_receipt','return_receipt') NOT NULL,
   request_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   request_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   reason VARCHAR(500) NOT NULL,
@@ -75,4 +76,23 @@ CREATE TABLE IF NOT EXISTS office_stock_procurement_actions (
   KEY ix_stock_procurement_line (baseline_line_id),
   CONSTRAINT fk_stock_procurement_budget FOREIGN KEY (baseline_line_id) REFERENCES office_calc_work_budget_lines(id),
   CONSTRAINT fk_stock_procurement_order FOREIGN KEY (order_id) REFERENCES office_work_budget_purchase_orders(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_receipt_allocations (
+  receipt_id BIGINT UNSIGNED NOT NULL,
+  position_id BIGINT UNSIGNED NOT NULL,
+  baseline_line_id BIGINT UNSIGNED NOT NULL,
+  project_id BIGINT UNSIGNED NOT NULL,
+  received_milli BIGINT UNSIGNED NOT NULL,
+  held_milli BIGINT UNSIGNED NOT NULL,
+  issued_milli BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  released_milli BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  returned_milli BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (receipt_id),
+  KEY ix_stock_receipt_position (position_id,receipt_id),
+  KEY ix_stock_receipt_line (baseline_line_id,receipt_id),
+  CONSTRAINT fk_stock_receipt_source FOREIGN KEY (receipt_id) REFERENCES office_work_budget_receipts(id),
+  CONSTRAINT fk_stock_receipt_position FOREIGN KEY (position_id) REFERENCES office_stock_positions(id),
+  CONSTRAINT fk_stock_receipt_budget FOREIGN KEY (baseline_line_id) REFERENCES office_calc_work_budget_lines(id),
+  CHECK (received_milli>0 AND held_milli+issued_milli+released_milli=received_milli AND returned_milli<=issued_milli)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
