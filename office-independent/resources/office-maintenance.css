@@ -203,3 +203,41 @@ html[data-office-theme=night] .mjop-workbench .mjop-year-matrix :is(thead th,the
 .mjop-app-actions .office-theme-picker button span{display:grid;place-items:center}
 @media(max-width:700px){.mjop-app-header{align-items:flex-start;gap:8px}.mjop-app-actions{gap:4px 8px}.mjop-app-actions>a{padding:5px 0}.mjop-standalone .mjop-workbench{padding:12px 10px 24px}}
 @media print{.mjop-app-header{display:none!important}}
+
+/* Client policy matrix; accessible native range remains available without JS. */
+.mjop-policy-scroll{overflow-x:auto;margin:1rem 0}
+.mjop-policy-matrix{min-width:660px}
+.mjop-policy-row{display:grid;grid-template-columns:minmax(220px,2fr) minmax(360px,4fr);gap:12px;align-items:center;margin:8px 0}
+.mjop-policy-scale{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px;text-align:center;align-items:center}
+.mjop-policy-scale>span{display:grid;place-items:center;min-height:34px;border:1px solid currentColor;border-radius:4px;font-weight:600;opacity:.65}
+.mjop-policy-scale>span[data-ri-level]{opacity:1;border-color:transparent;color:#fff}
+.mjop-policy-scale>span[data-ri-level="0"]{background:#b91c1c}
+.mjop-policy-scale>span[data-ri-level="1"]{background:#facc15;color:#292524}
+.mjop-policy-scale>span[data-ri-level="2"]{background:#15803d}
+.mjop-policy-track{cursor:grab;touch-action:pan-y}
+.mjop-policy-track:active{cursor:grabbing}
+.mjop-policy-track input[type=range]{width:100%;margin:4px 0 0}
+.mjop-policy-scale select{min-width:0;width:100%;padding:5px 2px}
+
+/* Integrated inspection: one selected building part, its observations and measures. */
+.mjop-part-workspace{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,3fr);gap:16px;align-items:start;margin:16px 0}
+.mjop-part-list nav{display:grid;gap:4px;max-height:680px;overflow:auto}
+.mjop-part-choice{display:grid;gap:4px;padding:10px;border:1px solid transparent;border-radius:6px;text-decoration:none}
+.mjop-part-choice span{font-size:.85em}
+.mjop-part-choice[aria-current=true]{border-color:currentColor;background:rgba(100,116,139,.14)}
+.mjop-part-defect{border-top:1px solid rgba(100,116,139,.35);padding:10px 0}
+.mjop-part-defect h4{margin:0 0 6px}
+.mjop-part-defect p{margin:5px 0}
+.mjop-part-photo{max-width:min(100%,240px);max-height:160px;object-fit:contain;display:block;margin:10px 0;border-radius:6px}
+@media(max-width:800px){.mjop-part-workspace{grid-template-columns:1fr}.mjop-part-list nav{max-height:240px}}
+
+/* Report navigation and source-backed energy comparison. */
+.mjop-report-toc ol{margin:0 0 20px;padding:0;list-style-position:inside;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 22px}.mjop-report-toc li{padding:10px 0;border-bottom:1px solid var(--mjop-line);font-weight:550}.mjop-report-toc a{color:var(--mjop-teal-dark);text-underline-offset:3px}.mjop-energy-chart{display:block;width:100%;height:auto;max-width:760px;margin:12px 0 4px}.mjop-energy-label{font:14px Inter,"Segoe UI",Arial,sans-serif;fill:var(--mjop-ink)}.mjop-energy-track{fill:#eaf0f3}.mjop-energy-baseline{fill:#8095a1}.mjop-energy-modeled{fill:#087f80}@media(max-width:700px){.mjop-report-toc ol{grid-template-columns:1fr}}@media print{.mjop-report-toc ol{grid-template-columns:1fr}.mjop-energy-chart{max-height:45mm;break-inside:avoid}}
+
+.mjop-report-hash{overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;font-size:.86em}
+
+/* Central approval controls, building report context. */
+.mjop-approval-detail .report-approval{margin-top:24px;padding-top:18px;border-top:1px solid var(--mjop-line)}.mjop-approval-detail .report-approval form{display:inline-flex;vertical-align:top;gap:12px;align-items:flex-end;margin:6px 12px 6px 0;max-width:100%;flex-wrap:wrap}.mjop-approval-detail .report-approval label{display:grid;gap:4px;max-width:100%}.mjop-approval-detail .report-approval textarea{width:min(440px,100%);min-height:84px;font:inherit;border:1px solid var(--mjop-line);border-radius:6px;padding:8px;color:var(--mjop-ink);background:var(--mjop-paper)}.mjop-approval-detail .report-approval button{font:inherit;padding:9px 16px;border:1px solid var(--mjop-teal);border-radius:6px;background:var(--mjop-teal);color:white;cursor:pointer}.mjop-approval-detail .report-approval button:focus-visible{outline:2px solid var(--mjop-ink);outline-offset:3px}
+
+/* Explicit issued-report mail; reuse existing form, fields and table. */
+.mjop-report-mail{margin-top:24px;padding-top:18px;border-top:1px solid var(--mjop-line)}.mjop-report-mail form{margin-top:16px}.mjop-report-mail .mjop-table-wrap{margin:12px 0}.mjop-report-mail .mjop-check{margin:14px 0}

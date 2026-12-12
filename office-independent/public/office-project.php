@@ -1047,12 +1047,13 @@ if ($canManage && \Brebo\Office\Intake\OfficeMount::isTest()
   $packageReleaseLink = '<a href="/office-test/projecten/werkpakketten?id='.(int)$projectId.'">Vrijgeven aan OnSite</a>';
   $dossierNav .= '<a href="/office-test/projecten/werkpakketten?id='.(int)$projectId.'">Werkpakketten</a>';
 }
-if ($canManage && \Brebo\Office\Intake\OfficeMount::isTest()
-    && getenv('OFFICE_TEST_ONSITE_REPORTS_ENABLED')==='enabled'
-    && getenv('OFFICE_TEST_ONSITE_REPORTS_SCHEMA_VERIFIED')==='enabled'
-    && getenv('OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED')==='enabled'
-    && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled'
-    && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/projecten/onsite-meldingen')) {
+require_once dirname(__DIR__).'/src/Inzet/OnSiteProjectReportRuntime.php';
+$canManageTestReports = $canManage && \Brebo\Office\Intake\OfficeMount::isTest();
+$onsiteReportsAvailable = $canManageTestReports
+    && \Brebo\Office\Inzet\OnSiteProjectReportRuntime::enabled()
+    && \Brebo\Office\Inzet\OnSiteProjectReportRuntime::correctHost()
+    && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/projecten/onsite-meldingen');
+if ($onsiteReportsAvailable) {
   $onsiteReportsLink = '<a href="/office-test/projecten/onsite-meldingen?id='.(int)$projectId.'">OnSite-meldingen</a>';
   $workTools .= $onsiteReportsLink;
   $dossierNav .= $onsiteReportsLink;
@@ -2458,16 +2459,20 @@ if ($simpleWorkspace) {
     }
   }
   $dossierCategoryNav='';
+  $dossierSpeechNotice='';
   if (in_array($activeTab,['dossier','vgm'],true)) {
     require_once dirname(__DIR__).'/src/Project/OfficeProjectDossier.php';
-    $dossierCategoryNav=\Brebo\Office\Project\OfficeProjectDossier::categoryNavigation((int)$projectId,$activeTab,$selected??'',$search??'');
+    $dossierCategoryNav=\Brebo\Office\Project\OfficeProjectDossier::categoryNavigation((int)$projectId,$activeTab,$selected??'',$search??'',$onsiteReportsAvailable);
+    if ($activeTab==='dossier') {
+      $dossierSpeechNotice=\Brebo\Office\Project\OfficeProjectDossier::speechNotice((int)$projectId,$selected??'',$onsiteReportsAvailable,$canManageTestReports);
+    }
   }
   $projectDossierHtml = '<section class="project-panel"><h2>Dossier</h2><p>Alle projectgebonden documenten, notities en bestanden op één plaats.</p>'
-    .$dossierCategoryNav.$projectMailHtml.$dossierRegister.$qualityLink
+    .$dossierCategoryNav.$dossierSpeechNotice.$projectMailHtml.$dossierRegister.$qualityLink
     .'<p><a href="'.$escape($projectUrl.'&tab=oplevering').'">Restpunten en opleverrapportages</a></p>'
     .($activeTab==='dossier'?'<details class="project-dossier-tools"><summary>Opdrachtgever en projectomschrijving</summary>'.$overviewCrmHtml.$overviewScopeHtml.'</details>':'').($reportLinks!==''?'<nav class="project-tool-links" aria-label="Rapportages">'.$reportLinks.'</nav>':'')
     .(isset($managerLink)?'<p>Vergaderverslagen en projectbegeleiding: '.$managerLink.'</p>':'')
-    .'<p class="project-muted">E-mails en opnamen kunnen ook als bestand worden vastgelegd. Nieuwe koppelingen met bestaande werkmail vereisen een bevestiging. Opname in de browser en transcriptie zijn nog niet aangesloten.</p></section>';
+    .'<p class="project-muted">E-mails en opnamen kunnen ook als bestand worden vastgelegd. Nieuwe koppelingen met bestaande werkmail vereisen een bevestiging. Opname en transcriptie in het dossier zelf zijn nog niet aangesloten. OnSite-meldingen hebben een eigen ontvangstenregister.</p></section>';
   $projectPurchaseInvoices='';
   $projectSalesInvoices='';
   if (in_array($activeTab,['inkoop','verkoop'],true) && \Brebo\Office\Intake\OfficeNavigation::financeVisible()) {
