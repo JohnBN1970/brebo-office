@@ -1,0 +1,508 @@
+# Native .calc: afgeschermde bronreview
+
+Vervolg op #2397. Lees historische Access/Jet-bestanden rechtstreeks met een
+vertrouwde, lokaal geïnstalleerde MDB Tools-reader. Dit is uitsluitend
+bronreview, geen import in Office.
+
+## Uitvoeren
+
+Gebruik Linux, Python 3.9+ en MDB Tools (mdb-tables, mdb-schema, mdb-count,
+mdb-export). Draai als gewone gebruiker op een afzonderlijke offline werkplek,
+niet op de webserver of als root. Gebruik een private directory buiten Git,
+de webroot en externe synchronisatie, bij voorkeur versleutelde opslag.
+
+    umask 077
+    mkdir -m 700 "$HOME/calc-review"
+    python3 scripts/calc/import_access_preview.py "/private/voorbeeld.calc" \
+      --output "$HOME/calc-review/bron-01"
+
+De outputdirectory mag niet bestaan. De tool bewaart een private bronkopie,
+SHA-256, schema-inventaris en ruwe exports per tabel met recordaantalcontrole.
+Het oorspronkelijke bestand blijft ongewijzigd. De terminal toont geen
+klantgegevens. Bij fouten wordt de onvolledige uitvoer verwijderd.
+
+Open raw-csv niet in Excel; velden zijn onbetrouwbare tekst. Schema-uitvoer
+nooit als SQL uitvoeren. Linked tables en saved queries niet uitvoeren.
+De readeruitvoer is niet bewezen verliesloos: controleer veldtypen, Currency,
+precisie, null-marker, memo's, datums, formules, relaties en totalen tegen het
+origineel. Geen echte klantbestanden in CI of Git.
+
+Synthetische contracttest: python3 scripts/ci/test_calc_access_preview.py
+MDB Tools documentatie: https://manpages.debian.org/trixie/mdbtools/mdb-export.1.en.html
+
+Volgende stap: echte bronreview en een versievaste mapping naar bestaande
+canonieke Calc-opslag met alle afgesproken kostencomponenten, hoofdstukken,
+paragrafen, recepten, normen, uren, tarieven, commerciële instellingen, btw
+en onbekende bronvelden. Exacte financiële reconciliatie, rechten,
+duplicaatcontrole, versiebeheer en expliciete atomaire importbevestiging.
+Geen automatische prijs-/normwijziging.
+
+
+## Bulkarchieven en beoogde uploadcapaciteit
+
+Dezelfde bronreview kan een groot ZIP- of TAR-archief (ook TAR.GZ/TGZ,
+TAR.BZ2, TAR.XZ) met oorspronkelijke projectmappen verwerken:
+
+    umask 077
+    mkdir -m 700 "$HOME/calc-bulk-review"
+    python3 scripts/calc/import_access_archive.py "/private/calculaties.zip" \
+      --workspace "$HOME/calc-bulk-review"
+
+Voorlopige technische bovengrenzen: 10 GiB per archief, 50 GiB private
+reviewopslag per geautoriseerde importscope, 5 GiB extra vrije schijfruimte,
+maximaal 20.000 archiefitems / 5.000 .calc-bestanden, maximaal 100 GiB
+gedeclareerde uitgepakte omvang. De bestaande grens van 64 MiB per individueel
+.calc-bestand en de bestaande bronreviewlimieten blijven gelden. Meerdere
+archieven kunnen in dezelfde private scope worden verwerkt. Dit is geen
+toezegging dat de VPS daadwerkelijk deze capaciteit vrij heeft.
+
+Verwerking streamt één bron tegelijk; geen willekeurige archiefpaden,
+symlinks, hardlinks of bijzondere bestanden uitpakken. Bronbestanden en
+reviewresultaten zijn privé. Exact identieke bytes worden binnen dezelfde
+geautoriseerde werkruimte herkend via SHA-256; bestaande reviews opnieuw
+gecontroleerd vóór hergebruik. Bij een onderbreking blijven afgeronde
+bronreviews beschikbaar. Een nieuw archief kan eerdere bronnen hergebruiken.
+De private batchmanifesten bevatten per bestand de status, grootte en hash.
+Een onleesbaar .calc-bestand blokkeert niet de andere bronnen; een structureel
+onveilig archief, ontoereikende ruimte of ontbrekende reader blokkeert de batch.
+Bewaar het originele archief apart en verander het niet tijdens verwerking.
+
+De toekomstige webupload in Calc Beheer moet dezelfde 10 GiB-cap als
+initiële bovengrens gebruiken, uploaden in hervatbare chunks (bijvoorbeeld
+16 MiB), vooraf server-side ruimte/quota reserveren, per chunk en volledige
+bronhash verifiëren en na ontvangst afzonderlijk laten beoordelen. Beheer-
+autorisatie, scope-isolatie, CSRF, vervaldatum, limieten voor gelijktijdige
+uploads en gecontroleerde opschoning zijn verplicht. Geen directe globale
+verhoging van PHP/nginx-uploadlimieten, geen webrootopslag en geen
+rechtstreekse AI-providerupload. Eerst echte VPS-capaciteit vaststellen.
+Deze batch implementeert de **offline archiefverwerking**, niet de
+webupload, native mapping of vrijgave van kennis.
+
+
+## Integraal historisch dossier — mapcontext en documenten
+
+De opdrachtgever wil ook offerteaanvragen, tekeningen, bestekken, offertes,
+opdrachten en andere documenten uit dezelfde ZIP/TAR benutten om complete
+historische dossiers te reconstrueren. De archiefreview inventariseert nu
+alle reguliere bestanden en de oorspronkelijke mapboom, niet alleen .calc.
+Iedere leesbare bron krijgt een SHA-256; identieke inhoud kan binnen de batch
+worden herkend zonder afzonderlijke dossiercontexten samen te voegen.
+De originele archiefbron moet beschikbaar blijven: niet-Calc-documenten
+worden nog niet apart opgeslagen of in Office gekoppeld. Geneste archieven
+worden gemarkeerd, niet recursief uitgepakt.
+
+    python3 scripts/calc/import_access_archive.py "/private/projecten.zip" \
+      --workspace "$HOME/calc-bulk-review" --inventory-only
+
+De inventarisatiemodus werkt ook zonder MDB Tools en bewaart een afzonderlijk
+privémanifest, zonder eerdere volledige Calc-review te overschrijven.
+Mapnamen, bestandsnamen en extensies leveren uitsluitend classificatie- en
+projectgroeperingsvoorstellen. Onbekende en tegenstrijdige aanwijzingen
+blijven ter beoordeling; jaartallen en generieke archiefmappen zijn geen
+projectidentiteit. Geen inhoudelijke documentinterpretatie, BAG-adres,
+gebouwidentiteit, relatie, opdrachtstatus of calculatiegoedkeuring afleiden
+uit bestandsnamen. Echte inhoudsanalyse is een vervolgstap.
+
+Beoogde logische structuur per dossier (digitale links in Office, niet
+fysiek hernoemen of verplaatsen van de bron):
+
+- Aanvraag en correspondentie (CRM / Deal / historische status).
+- Gebouwen, adres-/blokgegevens, tekeningen, bestekken en inspecties.
+- Calculaties, offertes en aantoonbare opdrachtbevestigingen.
+- Werkvoorbereiding, planning, inkoop en uitvoering.
+- Rapportage, oplevering, garanties en financiële documenten.
+
+De volgende inhoudelijke beoordelingslaag moet adres-/gebouwvoorstellen uit
+documenten met paginaverwijzing en bronrevisie vergelijken met bestaande
+gebouwrecords (BAG/PDOK of Belgische adresbron), relaties en CRM-/projectdata.
+Eén project kan meerdere gebouwen betreffen en één gebouw meerdere
+projecten. Bij exact geverifieerde identiteit bestaande records koppelen;
+bij unieke nieuwe identiteit gecontroleerd laten aanmaken via bestaande
+OfficeBuildingCreateService, CRM-/projectservices en
+OfficeProjectDocumentService. Bij conflict, gebrek aan rechten of
+ontbrekende gegevens een beoordelingspunt aanmaken. Geen automatisch
+actief project, nieuwe factuur, opdracht of kennisgoedkeuring uit een
+historische map. Eerst dry-run met aantallen, onderbouwing, doublures,
+nieuwe/te koppelen records en onzekerheden; expliciete batchbevestiging,
+revisie-/ACL-/hashcontrole, idempotentie en audit voor daadwerkelijke
+canonieke verwerking. Geen parallel gebouw- of documentregister.
+
+De nieuwe dossierinventaris is alleen-lezen en gebruikt geen AI-provider.
+De echte documentinhoud, automatische gebouwherkenning en het
+goedgekeurd aanmaken/koppelen zijn nog niet gerealiseerd.
+
+
+## Beheer: archief eerst, API-koppelingen later
+
+Onder Instellingen / API & Integraties staat de centrale Office-test-ingang
+`/office-test/instellingen/integraties`. De bestaande sitebeheerderstoegang
+en testdatabasegrens zijn verplicht. Microsoft 365 en Zoho WorkDrive zijn
+uitsluitend niet-actieve bronopties; geen OAuth-configuratie, tokens, externe
+requests of nieuwe providerregisters in deze batch.
+
+De private uploadontvangst ondersteunt 8 MiB-delen, een SHA-256 per deel,
+sequentiële offsets, veilige herhaling, controle van eerder ontvangen delen
+bij hervatten, maximaal 10 GiB per bestand en 50 GiB gereserveerd per
+sitebeheerder. Eén globale opslaglock bewaakt gelijktijdige reserveringen;
+minimaal 5 GiB vrij plus een kleine werkbuffer blijft gereserveerd. De
+ontvangstmap moet vooraf door bevoegd serverbeheer zijn ingericht buiten
+webroot en release, eigendom van de uitvoerende gebruiker, mode 0700.
+De API retourneert geen fysieke paden. Ontvangen bytes blijven ongewijzigd
+in een private staging-job en zijn **niet** automatisch geïmporteerd.
+De volledige hash en archief-/inhoudcontrole blijven een aparte workerstap.
+Alleen onvolledige uploads kunnen via het scherm worden geannuleerd.
+Ontvangen archieven en reserveringen vragen een gecontroleerd
+bewaar-/opruimproces. Geen automatische verwijdering van ontvangen brondata.
+
+Vrijgavevoorwaarden (nog niet uitgevoerd): bestaande Office-test-deployment,
+private uploadroot en werkelijke vrije ruimte verifiëren, alleen de
+betreffende uploadroute voor 8 MiB requestbodies toestaan in nginx/PHP,
+daarna `OFFICE_ARCHIVE_UPLOAD_ROOT` en
+`OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED=enabled` via bestaande bevoegde
+serverconfiguratie instellen. Geen globale uploadlimieten verhogen.
+Voer een echte ingelogde hervat-/ACL-/quota-/hashproef uit. De worker
+die een ontvangen job veilig overdraagt aan de bestaande native
+archiefreview, status terugmeldt, complete archiefhash vastlegt en
+verwerkingsruimte reserveert moet nog worden aangesloten. Geen subprocessen
+vanuit de webrequest. Geen automatisch kennisgebruik of canonieke
+recordaanmaak. PHP-test gebruikt uitsluitend fictieve bytes en een
+tijdelijke private opslag; geen echte webserver- of VPS-capaciteitsproef.
+
+Later kunnen Microsoft Graph en Zoho WorkDrive via afzonderlijke read-only
+adapters in dezelfde private ingest-/reviewketen invoeren. Bronidentiteit,
+providerbestands-ID, versietoken, exacte bronhash, scope/rechten en audit
+zijn verplicht; pas daarna incrementele synchronisatie. Geen tweede
+documentregister, geen externe wijzigrechten en geen OAuth-geheimen in
+browser/Git/logs. Bestaande ZIP/TAR blijft eerste prioriteit.
+
+
+## Ontvangen upload naar dossierinventaris (offline worker)
+
+Een volledig ontvangen upload blijft onveranderlijk. De gecontroleerde
+CLI-route hercontroleert de bestaande sitebeheerder en eigenaarscope in
+de testdatabase, en start de vaste Python-inventarisatiewerker zonder
+shell of databasegeheimen in de childomgeving. Gebruik de bevoegde
+Office-test-CLI-context (niet root, dezelfde private opslaggebruiker,
+vertrouwde broncheckout buiten de webroot):
+
+    php scripts/calc/process_uploaded_archive.php --owner=BEHEERDER_ID --job=UPLOAD_ID
+
+De worker verifieert ieder ontvangen 8 MiB-deel en de volledige SHA-256,
+inventariseert ZIP/TAR via de bestaande inventory-only route, hercontroleert
+de bron en publiceert een privémanifest en een afzonderlijk begrensd
+statusbestand. Alleen een exact bij de upload passende status wordt in
+Beheer weergegeven, inclusief bestand-/map-/calc-aantallen, ongelezen
+bestanden, kandidaatdossiers en maximaal twintig mapvoorstellen. Geen
+MDB Tools nodig voor deze stap; geen documentinhoudsanalyse of canonieke
+wijziging. De UI kan worden vernieuwd zonder de bron opnieuw te uploaden.
+
+Eén inventarisatiewerker tegelijk per uploadroot, aparte werklock; gewone
+uploads worden niet voor de volledige duur van een inventarisatie vergrendeld.
+De ontvangstquota omvatten 65 MiB inventarisruimte per job; 256 MiB globale
+werkbuffer naast de 5 GiB vrije reserve en alle openstaande uploadreserveringen.
+Inventarismanifest maximaal 64 MiB, maximaal 32 padcomponenten, geen
+uitpakken naar archiefpaden. Een onderbroken worker kan opnieuw worden
+gestart; de UI toont de laatst opgeslagen status (processing is geen
+actieve heartbeat). Geen automatische bronverwijdering.
+
+Nog open: daadwerkelijke installatie van de private root en geautoriseerde
+CLI-runtime op VPS, scoped bodylimieten, gecontroleerde automatische
+worker-aanroep, echte ingelogde upload en verwerking, retentie en
+inhoudsanalyse / canonieke import. De worker is handmatig via CLI te
+starten, geen nieuwe timer/achtergrondproces geactiveerd. Cross-language
+CI-fixtures testen PHP upload → Python review → PHP status zonder klantdata.
+
+
+## Eerste lokale documentinhoud — brongebonden aanwijzingen
+
+De ontvangen-uploadworker activeert nu beperkte, lokale tekstherkenning
+in dezelfde gehashte inventarispass. Ook offline mogelijk met
+`--inventory-only --inspect-documents`. Herkenning is geen AI-goedkeuring.
+PDF: vaste lokale `/usr/bin/pdftotext` indien aanwezig, maximaal eerste
+20 pagina's, 12 seconden subprocesslimiet, geheugen-/CPU-/outputgrenzen,
+geen shell, lege invoer en minimale omgeving. DOCX: uitsluitend begrensde
+`word/document.xml`, geen relaties, macro's, DTD's of externe entiteiten.
+TXT: strikte UTF-8. Maximaal 250 documenten en 256 MiB geplande invoer per
+batch, 16 MiB per bron, begrensde tekst en maximaal 12 aanwijzingen per
+document. De resterende bronnen blijven zichtbaar als niet onderzocht;
+een vervolgpass en OCR/CAD/beeldherkenning zijn nog niet gerealiseerd.
+Een ontbrekende parser of onleesbaar/beeld-PDF wordt niet als gelezen
+document geregistreerd.
+
+Expliciet gelabelde project-/werk-/objectadressen, afzonderlijke
+factuuradressen, projectnummer/-naam, opdrachtgever en documentkoppen
+worden als conceptaanwijzingen bewaard met exact bronhash, archiefpad
+en pagina-/alinea-/regelverwijzing. Losse NL-postcodes zijn uitsluitend
+ongeclassificeerde aanwijzingen; geen automatische projectadresaanname.
+Belgische adressen kunnen via expliciete labels worden voorgesteld,
+maar er is nog geen landspecifieke postcode- of adresverificatie.
+Herhaalde identieke inhoud binnen een dossier telt niet dubbel voor
+dezelfde adresaanwijzing; verschillende dossiercontexten blijven apart.
+Beheer toont aantallen tekstgecontroleerd/nog te beoordelen en bij
+maximaal 20 dossierkandidaten de eerste adresaanwijzing met bronlocator.
+Volledige evidence blijft in het private manifest. Geen nieuwe
+gebouwrecords, relaties, Deal-statussen, kennis of facturen.
+
+Deze lokale parsers moeten vóór live verwerking van onbetrouwbare
+klantdocumenten in een afgeschermde, niet-root worker-runtime met
+beperkte filesystemrechten en netwerktoegang worden geaccepteerd.
+Geen providerverzending of OCR geactiveerd. BAG/Belgische broncontrole,
+matching aan de bestaande gebouw-/relatie-/projectregistraties,
+menselijke review en canonieke opslag blijven volgende stappen.
+
+
+## Adresvoorstellen beoordelen tegen het bestaande gebouwregister
+
+Alle expliciete locatieaanwijzingen binnen de begrensde tekstpass worden
+in een afzonderlijk privé-indexbestand met bronhash, archiefpad,
+dossiercontext, locator en stabiele voorstel-ID aangeboden. Maximaal
+3.000 aanwijzingen en 8 MiB index; 73 MiB inventarisreserve per upload.
+De UI toont pagina's van 25, ook aanwijzingen zonder herkenbare projectmap.
+De API controleert eigenaar, exacte inventarisversie en indexhash. Geen
+willekeurige adresvelden uit een browserrequest overnemen.
+
+Op expliciete beoordelaarsactie (afzonderlijke featureflag
+`OFFICE_TEST_ARCHIVE_ADDRESS_REVIEW_ENABLED=enabled`, bestaande native
+projectflags, sitebeheer en CSRF) kan een volledig enkelvoudig adres
+worden gecontroleerd via de bestaande BAG/PDOK- of Vlaamse adresadapter.
+Stuur alleen de geparseerde adresvelden, nooit de documenttekst of het
+bestand. Zoek en verifieer de unieke exacte match; geen eerste fuzzy
+resultaat kiezen. Onvolledige adressen, huisnummerreeksen, afwijkende
+postcode/land en gewijzigde bronresultaten blijven handmatige review.
+Vergelijk vervolgens alleen bestaande actieve, toegankelijke gebouwen
+via registergrant of projectlidmaatschap. Gelijk BAG-adres en gelijk
+adrescomponenten zijn aanwijzingen; afwijkende bestaande adresgegevens
+worden als conflict gemarkeerd. Geen uitspraak over niet-toegankelijke
+records of automatische nieuwe aanmaak. Een gebouw kan meerdere adressen
+of projecten hebben; een officieel adres is geen gebouwidentiteit.
+Er wordt niets canoniek opgeslagen of gekoppeld. De vergelijking is
+voorlopig een live read-only resultaat; besluitopslag en atomaire
+canonieke verwerking volgen. Echte API-toegang en Office-test-praktijk
+nog te verifiëren; synthetische tests gebruiken fictieve adresresponses.
+
+
+## Blijvende adresbeoordeling (voorbereiding op gecontroleerde import)
+
+De geautoriseerde beoordelaar kan per bronaanwijzing kiezen: bestaand
+gebouw voorstellen, nieuw gebouw voorstellen, handmatig beoordelen of
+geen projectadres. Een nieuwe/match-beslissing vergt een opnieuw
+uitgevoerde officiële vergelijking die exact overeenkomt met de eerder
+getoonde vergelijking; conflicten en niet-toegankelijke kandidaten
+worden niet als bestaand doel aanvaard. Geen zichtbare match is geen
+bewijs dat het register geen gebouw bevat. Nieuw is daarom uitsluitend
+een voorstel, met verplichte motivering. Handmatige review/afwijzing
+vereist ook een motivering en maakt geen externe request.
+
+Per ontvangen upload is een afgeschermde besluitgeschiedenis beschikbaar:
+bronhash, exacte manifest- en aanwijzingshash, dossiercontext, actor,
+tijd, revisie, vorige recordhash, gekozen doel en officiële
+adressnapshot (indien van toepassing). Atomaire privéopslag,
+optimistische revisiecontrole, veilige herhaling en dezelfde
+worker→upload-lockvolgorde voorkomen dubbele writes en gelijktijdige
+bronvervanging. Maximaal 6.000 historie-events en 12 MiB ledger;
+86 MiB totale inventaris-/besluitreserve per upload. Geen oude
+beslissing overschrijven of verwijderen. Na nieuwe manifestversie
+blijven eerdere besluiten bewaard maar worden niet automatisch
+overgenomen. De getoonde besluitstatus bevat geen historische
+gebouwidentificatie die na intrekking van leesrechten kan lekken.
+De schermtellingen zijn gebaseerd op de huidige bronversie.
+
+Deze fase registreert een reviewbesluit, geen goedkeuring voor
+canonieke uitvoering. Voor daadwerkelijke koppeling of aanmaak moet
+Office onder de bestaande mutatiegrenzen opnieuw autoriseren, de bron
+en geselecteerde objectrevisie verifiëren, de volledige centrale
+duplicatencontrole en dossier-/adrescontext toetsen, en transactioneel
+via bestaande gebouw-, CRM-, project- en documentservices verwerken.
+Geen nieuwe canonieke tabel, automatische statusovergang, facturatie
+of importautorisatie. CI-fixtures voor positieve/negatieve
+adresbesluiten, herhaling, revisieconflict, workerlock, gewijzigde
+bronversie, ingetrokken ACL en beschadigde geschiedenis.
+
+
+## Eerste canonieke gebouwverwerking — afzonderlijke bevestiging
+
+Nieuwe, standaard uitgeschakelde flag
+`OFFICE_TEST_ARCHIVE_BUILDING_APPLY_ENABLED=enabled` plus bestaande
+Office-test-, upload-, review-, native-project-, gebouwcreatie-, grant-,
+BAG- en auditflags. De sitebeheerder moet daarnaast actuele CRM-schrijfrechten
+hebben; voor bestaande gebouwen is een actuele registergrant of
+project-managegrant vereist. De aparte POST-actie vereist CSRF, expliciete
+uitvoeringsbevestiging, actuele bronmanifestversie, voorstel-ID, revisie
+en recordhash. Alleen server-side opgeslagen beslissingen; geen vrij
+aangeleverde doel-ID of adres als mutatie-invoer.
+
+Onder de bestaande worker→upload-lockvolgorde wordt het exacte besluit
+geladen. De canonieke service start één DB-transactie, controleert actor
+en schrijft via de bestaande OfficeBuildingCreateService en OfficeBuildingAudit.
+De actuele officiële adresvergelijking moet overeenkomen met het
+gereviewde besluit; voor een bestaand doel worden ook adresgegevens,
+identiteit en schrijfgrant onder lock gecontroleerd. Bestaand gebouw
+wordt alleen als bronassociatie bevestigd in het bestaande registeraudit;
+geen project- of documentrelatie aangemaakt. Nieuw uitsluitend met een
+geverifieerde Nederlandse BAG-identiteit; de bestaande unieke BAG-key
+en centrale adres-/BAG-dubbelingencontrole (ook niet-zichtbare records)
+blijven leidend. De naam is standaard het officiële straatadres.
+De bestaande creatieservice herverifieert het BAG-adres en controleert
+het tegen de geselecteerde snapshot vóór opslag. Gebouw, grant en audit
+worden gezamenlijk teruggedraaid bij fout.
+
+De audit bevat een vaste bronassociatiesleutel, bron-/manifest-/voorstelhash,
+besluithash en revisie; geen documenttekst of archiefpad in het gedeelde
+gebouwregister. Dezelfde exacte verwerking levert bij retry het bestaande
+auditresultaat op, zonder tweede gebouw of audit-event. Gewijzigde
+beslissing na een eerdere verwerking wordt geweigerd; correctie vraagt
+de bestaande reguliere review-/beheerketen. Geen verdere bronwrites
+nodig voor het DB-receipt. Het scherm toont na bevestigde commit de
+gebouwlink; na herladen levert dezelfde uitvoeringsactie het receipt op.
+Geen automatische uitvoering van een volledige batch.
+
+Nieuwe Vlaamse gebouwen blijven bewust geblokkeerd totdat een gelijkwaardig
+canoniek uniek adres-/objectidentiteitscontract beschikbaar is. Bestaande
+Vlaamse gebouwen kunnen bij een exacte, gereviewde match en schrijfrecht
+worden bevestigd. Officieel adres betekent niet automatisch een uniek
+fysiek gebouw; blokken en meerdere huisnummers blijven reviewwerk.
+Algemene doublure-architectuur #1798 en gecombineerde MariaDB-concurrentieproef
+met overige gebouwschrijvers nog te accepteren. Geen koppeling aan CRM,
+projecten, documenten of AI-kennis in deze batch. Featureflag niet geactiveerd,
+geen echte data of externe providerverzoeken vanuit de ontwikkeltests.
+
+
+## Historisch dossier verbinden met een bestaand project
+
+Nieuwe afzonderlijke, standaard uitgeschakelde flag
+`OFFICE_TEST_ARCHIVE_PROJECT_ASSOCIATION_ENABLED=enabled` plus alle
+bestaande gebouwverwerkingsgrenzen. De werknemer is actief sitebeheerder
+met CRM-schrijfrecht en bestaande gebouwbeheergrant. Het exacte opgeslagen
+adresbesluit moet al een canoniek gebouw-auditreceipt hebben; geen
+nieuwe gebouwactie nodig om projecten op te vragen. Actuele locatie,
+BAG-identiteit waar toepasselijk en gebouwbeheerrecht worden onder
+DB-lock gecontroleerd. De worker levert bij alle adresgebonden
+dossierkandidaten een compacte gehashte map-/rolsamenvatting binnen de
+bestaande 8 MiB adresindex; oudere inventarisaties zonder deze metadata
+vragen een nieuwe worker-run. Adresaanwijzingen zelf wijzigen niet.
+Geen mapnaam als geverifieerde projectidentiteit gebruiken.
+
+Beheer toont alleen bestaande projecten bij het bevestigde gebouw met
+actuele projectlees-/beheerrechten, maximaal 50 kandidaten, plus de
+oorspronkelijke dossiernaam en aantallen per voorgestelde documentrol.
+Ook afgesloten projecten kunnen worden gekozen. Alleen manage mag
+expliciet verbinden na CSRF en verificatie van de projectfingerprint,
+het actuele bronmanifest, besluitrevisie, sitebeheer en gebouwgrant.
+Eén historische map kan aan één bestaand project verbonden worden;
+verschillende mappen kunnen hetzelfde project hebben, en een gebouw
+kan meerdere projecten hebben. Geen automatische keuze van de eerste
+match. Het bestaande gebouwauditregister legt in projectcontext een
+brongebonden associatie vast met archive-/manifest-/dossieridentiteit,
+gebouwreceipt, besluit- en projecthash. Herhaling geeft hetzelfde
+receipt, een ander project voor hetzelfde dossier wordt geblokkeerd.
+Geen projectgebouwrelatie aanmaken of projectstatus wijzigen, geen
+opdracht/factuur, geen documenten overdragen. Na intrekking van
+projectrechten wordt geen verborgen projectidentiteit getoond.
+Geen nieuwe canonieke tabellen. Testcases in de bestaande centrale
+bronpoort voor meerdere projecten op één gebouw, verborgen en read-only
+projecten, veranderde project-/gebouwgegevens, auditrollback,
+herhaling, conflict, ingetrokken rechten en onveranderde projecttabellen.
+Echte MariaDB-concurrentie, integratie, upload en ingelogde acceptatie
+blijven vereist. Nieuw historisch project, relatie-identiteit en
+daadwerkelijke documentoverdracht blijven open; de volgende stap moet
+de bestaande documentregistratie en private originele bronopslag
+gebruiken in plaats van een tweede documentregister.
+
+
+## Eerste gecontroleerde documentoverdracht
+
+De offline inventarisatiewerker bereidt binnen reeds herkende adresgebonden
+dossiers maximaal 128 bronvoorkomens en 128 MiB unieke originele bytes voor
+(25 MiB per bestand). PDF, JPEG, PNG, TXT, DOCX, XLSX, PPTX en EML zijn
+kandidaten op extensie; server-side MIME-validatie vóór overdracht blijft
+verplicht. Geen macrobestanden, CAD, .calc, geneste archieven of onbeperkte
+extractie. Bronleden worden niet als bestemmingspaden gebruikt: uitsluitend
+private SHA-256-bestanden, opnieuw gecontroleerd op bytes, grootte, eigenaar,
+rechten en hash. Gehashte afzonderlijke documentindex is gebonden aan de
+exacte upload, het archief en manifest; eerdere adresbesluiten veranderen
+niet. Buiten deze eerste begrensde pass blijven bestanden in het oorspronkelijke
+archief. De beheerder ziet het verschil tussen voorbereid en totaal. Een
+volgende selectieve voorbereidingspass moet nog worden gebouwd.
+
+De nieuwe afzonderlijke standaard uitgeschakelde flag
+`OFFICE_TEST_ARCHIVE_DOCUMENT_TRANSFER_ENABLED=enabled` vereist alle
+bestaande project-/gebouw-/testgrenzen en bestaande
+`OFFICE_DOCUMENT_STORAGE_ROOT`. Onder dezelfde bronlock en bestaande
+projecttransactie kan de beheerder uitsluitend een eerder bevestigd
+projectdossier en de exact bijbehorende opgeslagen gebouwbeslissing
+selecteren. Rechten, huidige projectfingerprint, bronversie en
+canoniek associatiereceipt opnieuw controleren. Beoordelaar kiest één
+voorbereid document, bevestigt expliciet via CSRF-POST, en de server
+verifieert het oorspronkelijke bestand opnieuw. Via bestaande
+OfficePrivateFileStorage en OfficeDocumentRegistry wordt de originele
+inhoud één keer opgeslagen per SHA-256; documentregistratie, bronreceipt
+en exclusieve projectcontext zijn één transactie. Identieke herhaling
+geeft hetzelfde document; andere mapvoorkomens behouden hun eigen
+documentidentiteit en delen de originele bytes. Geen cross-project
+bronhergebruik of verruiming van bestaande contextrechten. De huidige
+projectdossierlijst toont geregistreerde stukken. Geen documenttekst of
+fysieke padnaam in de API-uitvoer; bronpad alleen in eigenaar-review.
+Een DB-rollback kan, zoals bij de bestaande documentregistratie,
+een niet-geregistreerd immutabel origineel laten staan; gecontroleerde
+opruiming is nog niet ingericht. 215 MiB jobreserve en 512 MiB globale
+werkbuffer naast bestaande vrije reserve; actuele VPS-capaciteit
+en documentopslag moeten nog worden gecontroleerd.
+
+CI: nieuwe offline staging-/duplicaat-/tamperproef, projecttransactiegrens
+en uitgebreide bestaande geïsoleerde MariaDB-documentregistratieproef
+voor bytevast teruglezen, retry, contextscheiding, rechten, deduplicatie,
+rollback en bronwijziging. Geen echte documenten in Git; nog geen
+serveractivering of liveacceptatie. Nieuwe relaties/projecten en
+volledige documentformaten, vervolgpass, automatische worker en
+AI-kennisopbouw blijven open.
+
+
+## Reviewcorrectie — totale TAR- en verwerkingsgrenzen
+
+De 100 GiB expansiegrens geldt voor TAR nu ook voor de werkelijke
+gedecomprimeerde stroom, inclusief raw headers, PAX/GNU-extensies,
+blokpadding en trailer. GZIP, BZIP2 en XZ worden expliciet met een
+begrensde leesadapter gedecodeerd vóór de streaming TAR-parser.
+De raw headercount (inclusief verborgen metadata) deelt de 20.000-grens.
+Een extensieheader mag maximaal 1 MiB bevatten, samen maximaal 16 MiB
+metadata en maximaal 16 opeenvolgende extensieheaders. Geen downgrade
+naar een onleesbaar bestand bij overschrijding: de hele inventarisatie
+wordt geblokkeerd. Ook na het eindblok wordt de decoder begrensd uitgelezen.
+De bestaande selectieve voorbereidingspass gebruikt dezelfde parser na
+de volledige brongebonden inventarisatie.
+
+Voor de gehele job, inclusief hashing, parsing, documentvoorbereiding
+en bronhercontrole, geldt één wall-clockdeadline van 60 minuten en in
+de CLI een CPU-softlimit van 45 minuten met een harde marge van 5
+seconden. De niet-root PHP CLI-wrapper gebruikt aanvullend het vaste
+GNU timeout-programma als onafhankelijke harde wall-clockbewaking
+(3610 seconden, TERM, na 10 seconden KILL). Geen nieuwe web-subprocessen.
+Bij normale overschrijding: geblokkeerde status en vrijgave van locks.
+Een harde kill kan de vorige processing-status laten staan; de
+vergrendeling vervalt bij procesbeëindiging en de bestaande herstart
+blijft vereist. Grote echte archieven moeten nog op de VPS worden
+geaccepteerd; deze tijdsgrenzen kunnen een vervolgbatch vereisen.
+Synthetische regressies voor alle ondersteunde TAR-encodings, verborgen
+PAX-bytes, headeraantallen, cumulatieve/individuele metadata, trailer,
+jobdeadline en hervatten na blokkade. Geen nieuwe bron- of DB-mutaties.
+
+
+### Compatibiliteitscorrectie na herreview
+
+De eerdere `frombuf`-override werd vanaf Python 3.14 niet meer
+aangeroepen door het interne TAR-pad. De guard zit nu in de gezamenlijke
+`TarInfo._proc_member`-dispatch, vóór PAX/GNU-payloadverwerking, zowel
+bij het oudere `fromtarfile`-pad als bij het nieuwe `_fromtarfile`-pad.
+Bronpaden gecontroleerd in CPython 3.12.3 en 3.14.4. Dezelfde
+header-/metadata-/ketengrenzen blijven gehandhaafd. GNU sparse
+PAX-parsers worden eveneens geweigerd vóór mapverwerking. Beschadigde
+gzip/bzip2/xz-decodering (ook een afgeknotte trailer) wordt als
+`calc_archive_tar_decode_failed` een batchblokkade, nooit een
+ongelezen individuele bron of onafgevangen workerfout.
+De bestaande centrale CI draait de archief- en uploadworkerproeven
+zowel met runner-`python3` als met vaste `/usr/bin/python3`, de
+VPS-entrypoint. Nieuwe tests voor GNU lange bestandsnamen, corrupte
+streams, afgeknotte trailers en herstart na beschadigde XZ. De twee
+oorspronkelijke metadata-regressies blijven ongewijzigd. Geen
+versieafhankelijke versoepeling van grenzen. Nieuwe exacte-head CI
+en Codex-herreview zijn vereist vóór integratie.
