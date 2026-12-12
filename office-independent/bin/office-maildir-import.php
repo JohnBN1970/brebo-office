@@ -5,6 +5,7 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test' || getenv('OFFICE_TEST_MAIL_DE
 require_once __DIR__.'/../src/Mail/OfficeNativeMailboxRepository.php';
 require_once __DIR__.'/../src/Mail/OfficeFunctionalMailIngest.php';
 require_once __DIR__.'/../src/Mail/OfficeMaildirNormalizer.php';
+require_once __DIR__.'/../src/Documents/OfficePrivateFileStorage.php';
 $db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '', getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
 if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_office_test') exit(2);
 $lock = fopen(sys_get_temp_dir().'/brebo-office-maildir-import.lock','c');
@@ -26,14 +27,20 @@ foreach ($db->query("SELECT id,address FROM office_mail_mailboxes WHERE active=1
         $raw = file_get_contents($file->getPathname(),false,null,0,26214401);
         if ($raw === false || strlen($raw)>26214400) throw new RuntimeException('Read failed');
         $msg = $parser->normalize($raw,$box['address']);
-        $ingest->store((int)$box['id'],[
+        $storage = null;
+        if ($msg['attachments'] !== []) {
+          $storageRoot = getenv('OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT');
+          if (!is_string($storageRoot) || $storageRoot === '') throw new RuntimeException('mail_attachment_storage_not_configured');
+          $storage = new \Brebo\Office\Documents\OfficePrivateFileStorage($storageRoot);
+        }
+        $ingest->storeWithAttachments((int)$box['id'],[
           'source_id'=>'maildir:'.hash('sha256',$raw),
           'sender'=>mb_strcut($msg['from'],0,320,'UTF-8'),
           'recipient'=>$box['address'],
           'subject'=>mb_strcut($msg['subject'],0,512,'UTF-8'),
           'received_at'=>gmdate('Y-m-d H:i:s',$file->getMTime()),
           'body_text'=>mb_strcut($msg['text'],0,2097152,'UTF-8'),
-        ]);
+        ], $msg['attachments'], $storage);
         ++$processed;
       } catch (Throwable $e) { ++$failures; error_log('maildir_import_failed mailbox='.(int)$box['id'].' type='.$e::class); }
     }
