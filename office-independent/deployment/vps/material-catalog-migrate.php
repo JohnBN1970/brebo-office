@@ -30,7 +30,15 @@ function materialCatalogMigrate(PDO $db,string $release,bool $apply):string {
     try {
     $lookup->execute([$migrationId]);if($lookup->fetchColumn()!==false)throw new RuntimeException('CATALOG_ALREADY_REGISTERED');
     foreach($tables as $table){$q->execute([$table]);if($q->fetchColumn()!==false)throw new RuntimeException('CATALOG_CHANGED_SINCE_PLAN');}
-    foreach($sql as $batch)foreach(array_filter(array_map('trim',explode(';',$batch))) as $statement)$db->exec($statement);
+    foreach($sql as $batch){
+        // Pinned DDL contains line comments with semicolons; strip those before splitting.
+        $ddl=preg_replace('/^--[^\r\n]*$/m','',$batch);
+        if(!is_string($ddl))throw new RuntimeException('CATALOG_DDL_PARSE_FAILED');
+        foreach(array_filter(array_map('trim',explode(';',$ddl))) as $statement){
+            if(!preg_match('/^CREATE TABLE IF NOT EXISTS brebo_[a-z_]+ \\(/D',$statement))throw new RuntimeException('CATALOG_UNEXPECTED_DDL');
+            $db->exec($statement);
+        }
+    }
     foreach($tables as $table){$q->execute([$table]);if($q->fetchColumn()!=='InnoDB')throw new RuntimeException('SCHEMA_INSTALL_INCOMPLETE');}
     $record=$db->prepare('INSERT INTO office_development_migrations(migration_id,checksum) VALUES(?,?)');
     $record->execute([$migrationId,$checksum]);
