@@ -1,0 +1,382 @@
+<?php
+declare(strict_types=1);
+namespace Brebo\Office\WorkingBudget;
+
+use Closure;
+use DomainException;
+use PDO;
+use Throwable;
+
+require_once __DIR__.'/MaterialIdentityReadModel.php';
+
+/**
+ * Central physical stock/reservation ledger. Quantities are exact thousandths.
+ * No external purchases, material consumption or accounting entries here.
+ *
+ * Server-only boundary: the caller must supply the authenticated actor and
+ * authoritative callbacks for stock permissions, released project material
+ * and reviewed catalogue identity. A browser must never supply these callbacks
+ * or an arbitrary material mapping. Runtime wiring is a separate release gate.
+ *
+ * The position row serializes all mutations. A project reservation also locks
+ * its existing immutable budget source before the position, so one line cannot
+ * reserve its full requirement at two different locations.
+ */
+final class StockLedgerService
+{
+    public function __construct(
+        private readonly PDO $db,
+        private readonly Closure $authorizeStock,
+        private readonly Closure $authorizeProject,
+        private readonly Closure $resolveCatalogueArticle
+    ) {
+        if ($db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'
+            || $db->getAttribute(PDO::ATTR_ERRMODE)!==PDO::ERRMODE_EXCEPTION) {
+            throw new DomainException('Stock ledger requires transactional MySQL/MariaDB with exception mode.');
+        }
+    }
+
+    public function registerLocation(int $actor, string $code, string $name): int
+    {
+        $this->stockAcl($actor,null,'manage_locations');
+        if (!preg_match('/^[A-Z0-9][A-Z0-9._-]{0,63}$/D',$code)) {
+            throw new DomainException('Invalid stock location code.');
+        }
+        $name=self::label($name,190);
+        return $this->transaction(function() use ($actor,$code,$name): int {
+            $row=$this->one('SELECT id,name,active FROM office_stock_locations WHERE code=? FOR UPDATE',[$code]);
+            if ($row!==null) {
+                if ($row['name']!==$name || self::num($row['active'])!==1) {
+                    throw new DomainException('Location code already exists with different details.');
+                }
+                return self::positive($row['id']);
+            }
+            $this->query('INSERT INTO office_stock_locations(code,name,created_by) VALUES(?,?,?)',[$code,$name,$actor]);
+            return self::positive($this->db->lastInsertId());
+        });
+    }
+
+    /** Register a reviewed catalogue article at a real location, with UNKNOWN stock until counted. */
+    public function registerPosition(int $actor, int $location, int $article): int
+    {
+        self::positive($location);self::positive($article);
+        $this->stockAcl($actor,$location,'manage_positions');
+        return $this->transaction(function() use ($actor,$location,$article): int {
+            $site=$this->one('SELECT id,active FROM office_stock_locations WHERE id=? FOR UPDATE',[$location]);
+            if ($site===null || self::num($site['active'])!==1) throw new DomainException('Stock location unavailable.');
+            $resolved=($this->resolveCatalogueArticle)($article,$actor);
+            if (!is_array($resolved) || ($resolved['catalogue_article_id']??null)!==$article) {
+                throw new DomainException('Reviewed catalogue article unavailable.');
+            }
+            $identity=self::identity($resolved);
+            $key=self::digest($identity);
+            $rows=$this->query('SELECT id,catalogue_article_id,article_key FROM office_stock_positions
+                WHERE location_id=? AND (article_key=? OR catalogue_article_id=?) FOR UPDATE',
+                [$location,$key,$article])->fetchAll(PDO::FETCH_ASSOC);
+            if ($rows!==[]) {
+                if (count($rows)!==1 || self::positive($rows[0]['catalogue_article_id'])!==$article
+                    || !hash_equals($key,(string)$rows[0]['article_key'])) {
+                    throw new DomainException('Conflicting catalogue or technical stock identity requires review.');
+                }
+                return self::positive($rows[0]['id']);
+            }
+            $this->query('INSERT INTO office_stock_positions
+                (location_id,catalogue_article_id,article_key,article_code,specification,unit,created_by)
+                VALUES(?,?,?,?,?,?,?)',[$location,$article,$key,...$identity,$actor]);
+            return self::positive($this->db->lastInsertId());
+        });
+    }
+
+    public function snapshot(int $actor, int $position): array
+    {
+        return $this->transaction(function() use ($actor,$position): array {
+            return self::state($this->lockPosition($actor,$position,'read'));
+        });
+    }
+
+    /** A physical count is an explicit event with reason, actor and expected revision. */
+    public function recordCount(int $actor,int $position,int $physical,int $revision,string $key,string $reason): array
+    {
+        self::num($physical);self::num($revision);
+        $reason=self::label($reason,500);
+        $request=self::digest(['count',$actor,$position,$physical,$revision,$reason]);
+        self::key($key);
+        return $this->transaction(function() use ($actor,$position,$physical,$revision,$key,$reason,$request): array {
+            $row=$this->lockPosition($actor,$position,'count');
+            $prior=$this->replay($key,$request);
+            if ($prior!==null) return $prior;
+            $before=self::state($row);
+            if ($before['revision']!==$revision) throw new DomainException('Stock count revision changed.');
+            if ($physical<$before['reserved_milli']) throw new DomainException('Count is below active reservations; reconcile first.');
+            $after=$this->saveBalance($row,$physical,$before['reserved_milli']);
+            return $this->event($position,null,null,$actor,'count',$key,$request,$reason,
+                ['before'=>$before,'after'=>$after]);
+        });
+    }
+
+    /**
+     * Reserve only currently free physical stock against a verified released
+     * material line. Non-cancelled order quantities (draft AND issued, including
+     * already received quantities) remain coverage, so they cannot trigger a
+     * second physical allocation. No warehouse issue/return has been recorded
+     * by this service yet. Prior budget commitments require reconciliation.
+     */
+    public function reserveAvailable(int $actor,int $project,int $line,int $position,string $key): array
+    {
+        self::key($key);
+        $request=self::digest(['reserve',$actor,$project,$line,$position]);
+        return $this->transaction(function() use ($actor,$project,$line,$position,$key,$request): array {
+            $source=$this->lockLine($actor,$project,$line,'reserve_material');
+            $row=$this->lockPosition($actor,$position,'reserve');
+            $this->matchLine($row,$source);
+            $prior=$this->replay($key,$request);
+            if ($prior!==null) return $prior;
+            $before=self::state($row);
+            if ($before['physical_milli']===null) throw new DomainException('Stock has not been physically counted.');
+            $baseline=self::positive($source['baseline_id']);
+            $latest=$this->one('SELECT b.id FROM office_calc_work_budget_baselines b
+                JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id
+                WHERE t.office_project_id=? AND b.locked_at IS NOT NULL
+                ORDER BY b.version_number DESC,b.id DESC LIMIT 1 FOR UPDATE',[$project]);
+            if ($latest===null || self::positive($latest['id'])!==$baseline) {
+                throw new DomainException('Only the current locked budget can reserve stock.');
+            }
+            $this->rejectPreviousCoverage($project,$baseline);
+            $quantity=MaterialIdentityReadModel::exactMilli((string)($source['quantity_decimal']??$source['quantity']));
+            if ($quantity===null) throw new DomainException('Budget material quantity cannot be represented exactly.');
+            $existing=$this->query('SELECT position_id,project_id,held_milli FROM office_stock_reservations
+                WHERE baseline_line_id=? FOR UPDATE',[$line])->fetchAll(PDO::FETCH_ASSOC);
+            $held=0;$atPosition=0;
+            foreach ($existing as $reservation) {
+                if (self::positive($reservation['project_id'])!==$project) throw new DomainException('Reservation project mismatch.');
+                $n=self::num($reservation['held_milli']);
+                $held=self::add($held,$n);
+                if (self::positive($reservation['position_id'])===$position) $atPosition=$n;
+            }
+            $orders=$this->query('SELECT l.quantity_milli,o.project_id FROM office_work_budget_purchase_order_lines l
+                JOIN office_work_budget_purchase_orders o ON o.id=l.order_id
+                WHERE l.baseline_line_id=? AND o.status IN (\'draft\',\'issued\') FOR UPDATE',[$line])->fetchAll(PDO::FETCH_ASSOC);
+            $ordered=0;
+            foreach ($orders as $order) {
+                if (self::positive($order['project_id'])!==$project) throw new DomainException('Purchase coverage project mismatch.');
+                $ordered=self::add($ordered,self::num($order['quantity_milli']));
+            }
+            $covered=self::add($ordered,$held);
+            $uncovered=max(0,$quantity-$covered);
+            $add=min($before['available_milli'],$uncovered);
+            if ($add>0) $this->setReservation($position,$line,$project,self::add($atPosition,$add));
+            $after=$this->saveBalance($row,$before['physical_milli'],self::add($before['reserved_milli'],$add));
+            return $this->event($position,$line,$project,$actor,'reserve',$key,$request,'Vrijgegeven materiaalbehoefte',
+                ['before'=>$before,'after'=>$after,'budget_milli'=>$quantity,
+                'existing_order_coverage_milli'=>$ordered,'previous_reservation_milli'=>$held,
+                'new_reservation_milli'=>$add,'uncovered_milli'=>$uncovered-$add,
+                'overcovered_milli'=>max(0,$covered-$quantity)]);
+        });
+    }
+
+    /** Explicitly release an unused reservation; a release never increases physical stock. */
+    public function release(int $actor,int $project,int $line,int $position,int $quantity,string $key,string $reason): array
+    {
+        self::positive($quantity);self::key($key);$reason=self::label($reason,500);
+        $request=self::digest(['release',$actor,$project,$line,$position,$quantity,$reason]);
+        return $this->transaction(function() use ($actor,$project,$line,$position,$quantity,$key,$reason,$request): array {
+            $source=$this->lockLine($actor,$project,$line,'release_material');
+            $row=$this->lockPosition($actor,$position,'release');
+            $this->matchLine($row,$source);
+            $prior=$this->replay($key,$request);
+            if ($prior!==null) return $prior;
+            $before=self::state($row);
+            $held=$this->one('SELECT project_id,held_milli FROM office_stock_reservations
+                WHERE position_id=? AND baseline_line_id=? FOR UPDATE',[$position,$line]);
+            if ($held===null || self::positive($held['project_id'])!==$project
+                || self::num($held['held_milli'])<$quantity || $before['reserved_milli']<$quantity
+                || $before['physical_milli']===null) throw new DomainException('Release exceeds existing reservation.');
+            $this->setReservation($position,$line,$project,self::num($held['held_milli'])-$quantity);
+            $after=$this->saveBalance($row,$before['physical_milli'],$before['reserved_milli']-$quantity);
+            return $this->event($position,$line,$project,$actor,'release',$key,$request,$reason,
+                ['before'=>$before,'after'=>$after,'released_milli'=>$quantity]);
+        });
+    }
+
+    private function rejectPreviousCoverage(int $project,int $baseline): void
+    {
+        $old=$this->one('SELECT r.baseline_line_id FROM office_stock_reservations r
+            JOIN office_calc_work_budget_lines l ON l.id=r.baseline_line_id
+            WHERE r.project_id=? AND l.baseline_id<>? AND r.held_milli>0 LIMIT 1 FOR UPDATE',[$project,$baseline]);
+        $orders=$this->one('SELECT l.id FROM office_work_budget_purchase_order_lines l
+            JOIN office_work_budget_purchase_orders o ON o.id=l.order_id
+            JOIN office_calc_work_budget_lines b ON b.id=l.baseline_line_id
+            WHERE o.project_id=? AND b.baseline_id<>? AND o.status IN (\'draft\',\'issued\') LIMIT 1 FOR UPDATE',
+            [$project,$baseline]);
+        if ($old!==null || $orders!==null) throw new DomainException('Previous budget material coverage requires reconciliation.');
+    }
+
+    private function lockLine(int $actor,int $project,int $line,string $action): array
+    {
+        self::positive($actor);self::positive($project);self::positive($line);
+        if (($this->authorizeProject)($project,$actor,$action,$line)!==true) throw new DomainException('Project material access denied.');
+        $row=$this->one('SELECT l.*,b.locked_at,t.office_project_id,
+                m.article_code AS stock_code,m.specification AS stock_spec,m.unit AS stock_unit
+            FROM office_calc_work_budget_lines l
+            JOIN office_calc_work_budget_baselines b ON b.id=l.baseline_id
+            JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id
+            JOIN office_work_budget_material_identity m ON m.baseline_line_id=l.id
+            WHERE l.id=? FOR UPDATE',[$line]);
+        if ($row===null || $row['locked_at']===null || $row['cost_type']!=='material'
+            || self::positive($row['office_project_id'])!==$project) throw new DomainException('Verified locked project material unavailable.');
+        return $row;
+    }
+
+    private function matchLine(array $position,array $source): void
+    {
+        $identity=self::identity(['article_code'=>$source['stock_code'],'specification'=>$source['stock_spec'],'unit'=>$source['stock_unit']]);
+        if (!hash_equals((string)$position['article_key'],self::digest($identity))) throw new DomainException('Stock identity does not match the exact project material.');
+    }
+
+    private function lockPosition(int $actor,int $position,string $action): array
+    {
+        self::positive($position);
+        // All changes to the balance and its allocations take this row lock.
+        $row=$this->one('SELECT * FROM office_stock_positions WHERE id=? FOR UPDATE',[$position]);
+        if ($row===null) throw new DomainException('Stock position unavailable.');
+        $location=self::positive($row['location_id']);
+        $this->stockAcl($actor,$location,$action);
+        $site=$this->one('SELECT active FROM office_stock_locations WHERE id=?',[$location]);
+        if ($site===null || self::num($site['active'])!==1) throw new DomainException('Stock location unavailable.');
+        if (!hash_equals((string)$row['article_key'],self::digest(self::identity($row)))) throw new DomainException('Stock identity is not reconciled.');
+        $state=self::state($row);
+        $held=0;
+        foreach ($this->query('SELECT held_milli FROM office_stock_reservations WHERE position_id=? FOR UPDATE',[$position])->fetchAll(PDO::FETCH_COLUMN) as $n) {
+            $held=self::add($held,self::num($n));
+        }
+        if ($held!==$state['reserved_milli']) throw new DomainException('Stock reservations do not reconcile to balance.');
+        return $row;
+    }
+
+    private function setReservation(int $position,int $line,int $project,int $held): void
+    {
+        $this->query('INSERT INTO office_stock_reservations(position_id,baseline_line_id,project_id,held_milli)
+            VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE held_milli=VALUES(held_milli)',[$position,$line,$project,$held]);
+    }
+
+    private function saveBalance(array $row,int $physical,int $reserved): array
+    {
+        if ($reserved>$physical) throw new DomainException('Insufficient physical stock.');
+        $revision=self::add(self::num($row['revision']),1);
+        $q=$this->query('UPDATE office_stock_positions SET physical_milli=?,reserved_milli=?,revision=? WHERE id=? AND revision=?',
+            [$physical,$reserved,$revision,self::positive($row['id']),self::num($row['revision'])]);
+        if ($q->rowCount()!==1) throw new DomainException('Stock revision changed.');
+        return self::state(array_replace($row,['physical_milli'=>$physical,'reserved_milli'=>$reserved,'revision'=>$revision]));
+    }
+
+    private function replay(string $key,string $request): ?array
+    {
+        $row=$this->one('SELECT request_sha256,result_json FROM office_stock_events WHERE request_key=? FOR UPDATE',[$key]);
+        if ($row===null) return null;
+        if (!hash_equals((string)$row['request_sha256'],$request)) throw new DomainException('Stock request key already used for a different operation.');
+        $result=json_decode((string)$row['result_json'],true,512,JSON_THROW_ON_ERROR);
+        if (!is_array($result)) throw new DomainException('Invalid stock event history.');
+        return $result;
+    }
+
+    private function event(int $position,?int $line,?int $project,int $actor,string $type,string $key,string $request,string $reason,array $result): array
+    {
+        $this->query('INSERT INTO office_stock_events
+            (position_id,baseline_line_id,project_id,actor_id,event_type,request_key,request_sha256,reason,result_json)
+            VALUES(?,?,?,?,?,?,?,?,?)',[$position,$line,$project,$actor,$type,$key,$request,$reason,
+                json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
+        return $result;
+    }
+
+    private static function state(array $row): array
+    {
+        $physical=$row['physical_milli']===null?null:self::num($row['physical_milli']);
+        $reserved=self::num($row['reserved_milli']);
+        if (($physical===null && $reserved!==0) || ($physical!==null && $reserved>$physical)) throw new DomainException('Invalid stock balance.');
+        return [
+            'position_id'=>self::positive($row['id']),'location_id'=>self::positive($row['location_id']),
+            'catalogue_article_id'=>self::positive($row['catalogue_article_id']),
+            'article_code'=>$row['article_code'],'specification'=>$row['specification'],'unit'=>$row['unit'],
+            'physical_milli'=>$physical,'reserved_milli'=>$reserved,'available_milli'=>$physical===null?null:$physical-$reserved,
+            'revision'=>self::num($row['revision']),
+        ];
+    }
+
+    private function stockAcl(int $actor,?int $location,string $action): void
+    {
+        self::positive($actor);
+        if (($this->authorizeStock)($actor,$location,$action)!==true) throw new DomainException('Stock access denied.');
+    }
+
+    private function transaction(Closure $operation): mixed
+    {
+        if ($this->db->inTransaction()) throw new DomainException('Stock service owns its transaction.');
+        $this->db->beginTransaction();
+        try {
+            $result=$operation();
+            $this->db->commit();
+            return $result;
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    private function query(string $sql,array $parameters): \PDOStatement
+    {
+        $q=$this->db->prepare($sql);$q->execute($parameters);return $q;
+    }
+
+    private function one(string $sql,array $parameters): ?array
+    {
+        $row=$this->query($sql,$parameters)->fetch(PDO::FETCH_ASSOC);
+        return is_array($row)?$row:null;
+    }
+
+    private static function identity(array $row): array
+    {
+        foreach (['article_code','specification','unit'] as $field) {
+            if (!is_string($row[$field]??null)) throw new DomainException('Missing reviewed material identity.');
+        }
+        return [strtoupper(self::label($row['article_code'],191)),self::label($row['specification'],500),self::label($row['unit'],32)];
+    }
+
+    private static function label(string $value,int $max): string
+    {
+        $value=trim($value);
+        if ($value==='' || !mb_check_encoding($value,'UTF-8') || mb_strlen($value,'UTF-8')>$max
+            || preg_match('/[\x00-\x1f\x7f]/',$value)) throw new DomainException('Invalid stock label or reason.');
+        return $value;
+    }
+
+    private static function num(mixed $value): int
+    {
+        if (!is_int($value) && !is_string($value)) throw new DomainException('Invalid stock quantity.');
+        $v=(string)$value;
+        if (!preg_match('/^(0|[1-9][0-9]*)$/D',$v)) throw new DomainException('Invalid stock quantity.');
+        $n=filter_var($v,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+        if (!is_int($n)) throw new DomainException('Stock quantity overflow.');
+        return $n;
+    }
+
+    private static function positive(mixed $value): int
+    {
+        $n=self::num($value);if ($n===0) throw new DomainException('Invalid stock reference.');return $n;
+    }
+
+    private static function add(int $a,int $b): int
+    {
+        if ($b>PHP_INT_MAX-$a) throw new DomainException('Stock total overflow.');
+        return $a+$b;
+    }
+
+    private static function key(string $key): void
+    {
+        if (!preg_match('/^[a-f0-9]{64}$/D',$key)) throw new DomainException('Invalid stock request key.');
+    }
+
+    private static function digest(array $data): string
+    {
+        return hash('sha256',json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+    }
+}
