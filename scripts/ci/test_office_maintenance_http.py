@@ -996,7 +996,16 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(saved_assessment["computed_ri"] == 2 and saved_assessment["computed_pri"] == 2
                    and saved_assessment["ri"] == 4 and saved_assessment["pri"] == 1,
                    "Server-side RI/PRI result or override lost")
-            demand(b"RI 4" in request(2, query={"tab":"inspection"}, accept="text/html")[2], "RI not visible to inspector")
+            status, _, page = request(2, query={"tab":"inspection", "part":element}, accept="text/html")
+            demand(status == 200 and b"RI 4" in page and b"data-mjop-part-workspace" in page
+                   and ('data-mjop-selected-part="'+element+'"').encode() in page
+                   and b"Gebreken, foto" in page and b"Maatregelen en planjaren" in page,
+                   "Selected integrated read-only inspection does not display linked records")
+            demand(b"Gebrek bewerken" not in page, "Reader gains edit action in integrated inspection")
+            status, _, page = request(2, query={"view":"report","format":"html"}, accept="text/html")
+            demand(status == 200 and b"RI/PRI" in page and b"Fictief DMJOP &lt;beleid&gt;" in page
+                   and b"Fictieve gemotiveerde afwijking" in page,
+                   "Report does not preserve the policy and manual risk explanation")
             old = controls()
             demand(request(data={**old, "action":"save_defect", "entity":{"id":defect,"assessment_apply":True,
                 "assessment_profile":profile_hash,"risk_effects":effects,"pri_override":4,"assessment_reason":""}})[0] == 422,
