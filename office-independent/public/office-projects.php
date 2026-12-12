@@ -118,7 +118,7 @@ html,body {
     max-width:100%;
   }
 }
-' . ( !$inzetView ? \Brebo\Office\Project\OfficeProjectPortfolioView::styles() : '' ) . '</style></head><body><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($base . '/') . '">Overzicht</a><a class="office-side-item' . ($inzetView ? '' : '') . '" ' . ($inzetView ? '' : 'aria-current="page"') . ' href="' . $escape($base . '/projecten') . '">Projecten</a><a class="office-side-item" ' . ($inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten?view=inzet') . '">Inzet</a></nav></aside><main><nav class="office-tabs" aria-label="Module"><a class="office-tab" ' . (!$inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten') . '">Projecten</a><a class="office-tab" ' . ($inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten?view=inzet') . '">Inzet</a></nav>' . '<section><h1>' . ($inzetView ? 'Inzet' : 'Projecten') . '</h1><p>' . ($inzetView ? 'Projecten waarvoor je toegang hebt. Selecteer een project om de projectinzet te bekijken. Weekplanning is beschikbaar wanneer de testgegevens zijn vrijgegeven; urenregistratie volgt later.' : 'Projecten waarvoor je toegang hebt.') . '</p>';
+' . ( !$inzetView ? \Brebo\Office\Project\OfficeProjectPortfolioView::styles() : '' ) . '</style></head><body><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($base . '/') . '">Overzicht</a><a class="office-side-item' . ($inzetView ? '' : '') . '" ' . ($inzetView ? '' : 'aria-current="page"') . ' href="' . $escape($base . '/projecten') . '">Projecten</a><a class="office-side-item" ' . ($inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten?view=inzet') . '">Inzet</a></nav></aside><main>' . '<section><h1>' . ($inzetView ? 'Inzet' : 'Projecten') . '</h1><p>' . ($inzetView ? 'Arbeidsplanning, OnSite-registraties en urencontrole voor de projecten waarvoor je toegang hebt.' : 'Projecten waarvoor je toegang hebt.') . '</p>';
 if ($inzetView) {
   require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetDashboard.php';
   // Dashboard wordt na de tabselectie weergegeven.
@@ -150,11 +150,11 @@ if ($inzetView) {
 
   // INZET_TABS_V1 - Navigatie, bestaande werkstromen blijven intact.
   $inzetTabs = [
-    'overzicht' => 'Overzicht',
-    'planning' => 'Planning',
+    'overzicht' => 'Dashboard',
+    'planning' => 'Arbeidsplanning',
     'medewerkers' => 'Medewerkers',
     'onsite' => 'OnSite',
-    'controle' => 'Controle',
+    'controle' => 'Urencontrole',
     'leveranciers' => 'Leveranciers',
   ];
   $activeInzetTab = (string) ($_GET['tab'] ?? 'overzicht');
@@ -477,7 +477,7 @@ if ($inzetView) {
       }
       $approvedWeek = null;
       if (getenv('OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED') === 'enabled'
-        && getenv('OFFICE_TEST_ONSITE_SCHEMA_VERIFIED') === 'enabled') {
+        && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED') === 'enabled') {
         require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetApprovedWeekReadRepository.php';
         $approvedWeek = (new \Brebo\Office\Inzet\OfficeInzetApprovedWeekReadRepository($db))
           ->listWeek($operator->operatorId, $ids, $year, $week);
@@ -590,7 +590,7 @@ if ($inzetView) {
 }
 if (!$inzetView || $activeInzetTab === 'overzicht') {
 if (!$inzetView) {
-  echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Gantt</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Kanban</a></nav>';
+  echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Planschema</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Planbord</a></nav>';
 }
 if ($kanbanView) {
   require_once dirname(__DIR__) . '/src/Project/OfficeProjectTrafficLight.php';
@@ -617,7 +617,7 @@ if ($kanbanView) {
   $ganttUrl = static fn(bool $critical): string => $base . '/projecten?' . http_build_query(
     ['view'=>'gantt','sort'=>$sort,'group'=>$group] + ($demo ? ['demo'=>'1'] : []) + ($critical ? ['filter'=>'kritiek'] : [])
   );
-  echo '<nav aria-label="Gantt filters" style="display:flex;gap:12px;margin:12px 0">'
+  echo '<nav aria-label="Planschema filters" style="display:flex;gap:12px;margin:12px 0">'
     . '<a href="' . $escape($ganttUrl(false)) . '"' . (!$criticalOnly ? ' aria-current="page"' : '') . '>Alle projecten</a>'
     . '<a href="' . $escape($ganttUrl(true)) . '"' . ($criticalOnly ? ' aria-current="page"' : '') . '>Alleen kritiek</a></nav>';
   $visibleProjects = $criticalOnly

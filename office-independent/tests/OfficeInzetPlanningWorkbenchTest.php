@@ -79,3 +79,9 @@ if (!str_contains($overload,'Overbezetting boven 100%') || !str_contains($overlo
   throw new RuntimeException('Overcapacity must be red even without OnSite actuals');
 }
 echo "Office Inzet traffic-light statuses OK\n";
+
+$actualOnly=\Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek([], [17],2026,52,[],[],null,false,[55=>['2026-12-24'=>60]],[55=>['2026-12-24'=>90]],[55=>'Test zonder dienst']);
+foreach(['Test zonder dienst','OnSite geregistreerd: 1,50 u','OnSite goedgekeurd: 1,00 u','tab=planning'] as $part) {
+  if(!str_contains($actualOnly,$part))throw new RuntimeException('Actual-only row missing '.$part);
+}
+echo "INZET_ACTUAL_ONLY_PASS\n";

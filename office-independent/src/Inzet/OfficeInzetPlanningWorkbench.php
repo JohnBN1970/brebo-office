@@ -13,7 +13,7 @@ final class OfficeInzetPlanningWorkbench {
    * @param list<array<string,mixed>> $shifts Pre-filtered by server-side project access
    * @param list<int> $authorizedProjectIds
    */
-  public static function renderWeek(array $shifts, array $authorizedProjectIds, int $year, int $week, array $projectNames = [], array $manageableProjectIds = [], ?string $cancelCsrfToken = null, bool $rescheduleEnabled = false, ?array $approvedMinutes = null): string {
+  public static function renderWeek(array $shifts, array $authorizedProjectIds, int $year, int $week, array $projectNames = [], array $manageableProjectIds = [], ?string $cancelCsrfToken = null, bool $rescheduleEnabled = false, ?array $approvedMinutes = null, ?array $registeredMinutes = null, array $personNames = []): string {
     require_once __DIR__ . '/OfficeInzetWeekPlanning.php';
     $rows = OfficeInzetWeekPlanning::rows($shifts, $authorizedProjectIds, $year, $week);
     $escape = static fn(mixed $v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -22,12 +22,12 @@ final class OfficeInzetPlanningWorkbench {
     $mondayNav = (new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->setISODate($year,$week,1);
     $prev = $mondayNav->modify('-7 days');
     $next = $mondayNav->modify('+7 days');
-    $path = '/office-test/projecten?view=inzet';
+    $path = '/office-test/projecten?view=inzet&amp;tab=planning';
     $html .= '<nav aria-label="Weeknavigatie" class="inzet-layout-1">'
       . '<a href="' . $path . '&amp;year=' . $prev->format('o') . '&amp;week=' . $prev->format('W') . '">← Vorige week</a>'
       . '<a href="' . $path . '">Huidige week</a>'
       . '<a href="' . $path . '&amp;year=' . $next->format('o') . '&amp;week=' . $next->format('W') . '">Volgende week →</a></nav>';
-    if ($rows === []) return $html . '<p>Geen geautoriseerde diensten in deze week.</p></section>';
+
     $days = ['Ma','Di','Wo','Do','Vr','Za','Zo'];
     $monday = (new \DateTimeImmutable('now', new \DateTimeZone('Europe/Brussels')))->setISODate($year,$week,1)->setTime(0,0);
     $people = [];
@@ -50,6 +50,15 @@ final class OfficeInzetPlanningWorkbench {
         $people[$personKey][$day->format('Y-m-d')][] = $row;
       }
     }
+    // Actual hours are visible even when the employee has no planned shift.
+    foreach (array_unique(array_merge(array_keys($approvedMinutes??[]),array_keys($registeredMinutes??[]))) as $id) {
+      $id=(int)$id;
+      if($id<1)continue;
+      $key='person:'.$id;
+      if(!isset($people[$key]))$people[$key]=[];
+      if(!isset($personLabels[$key]))$personLabels[$key]=($personNames[$id]??'Medewerker').' (#'.$id.')';
+    }
+    if ($people===[]) return $html . '<p>Geen geautoriseerde diensten of uren in deze week.</p></section>';
     ksort($people,SORT_NATURAL);
     $html .= '<div class="inzet-layout-2"><table aria-label="Weekrooster per medewerker" class="inzet-layout-3"><thead><tr><th scope="col">Medewerker</th>';
     foreach ($days as $offset => $label) {
@@ -67,6 +76,7 @@ final class OfficeInzetPlanningWorkbench {
         $dayEnd = $dayStart->modify('+1 day');
         $dayMinutes = 0;
         foreach ($shiftsByDay[$date] ?? [] as $dayShift) {
+          if (in_array($dayShift['status'],['cancelled','canceled'],true)) continue;
           $shiftStart = (new \DateTimeImmutable($dayShift['starts_at'], new \DateTimeZone('UTC')))->setTimezone($dayStart->getTimezone());
           $shiftEnd = (new \DateTimeImmutable($dayShift['ends_at'], new \DateTimeZone('UTC')))->setTimezone($dayStart->getTimezone());
           $overlapStart = max($shiftStart->getTimestamp(), $dayStart->getTimestamp());
@@ -74,14 +84,15 @@ final class OfficeInzetPlanningWorkbench {
           if ($overlapEnd > $overlapStart) $dayMinutes += (int)round(($overlapEnd - $overlapStart) / 60);
         }
         $weekMinutes += $dayMinutes;
-        $actualMinutes = $approvedMinutes !== null && str_starts_with((string)$personKey, 'person:')
-          ? ($approvedMinutes[(int)substr((string)$personKey, 7)][$date] ?? 0) : null;
+        $personId=str_starts_with((string)$personKey,'person:')?(int)substr((string)$personKey,7):0;
+        $actualMinutes=$personId>0?($approvedMinutes[$personId][$date]??null):null;
+        $registered=$personId>0?($registeredMinutes[$personId][$date]??null):null;
         $hours = number_format($dayMinutes / 60, 2, ',', '.');
         $percent = (int)round($dayMinutes * 100 / 480);
         $barWidth = min(100, $percent);
         $difference = $actualMinutes === null ? null : $actualMinutes - $dayMinutes;
         // Neutral until approved actuals exist. A capacity overload is always red.
-        $severity = $percent > 100 ? 'red'
+        $severity = ($percent > 100 || ($actualMinutes !== null && $actualMinutes > 480)) ? 'red'
           : ($difference === null ? 'neutral'
           : (abs($difference) <= 30 ? 'green' : (abs($difference) <= 60 ? 'orange' : 'red')));
         $palette = [
@@ -97,6 +108,8 @@ final class OfficeInzetPlanningWorkbench {
           . '<small style="display:block;color:' . $barColor . '">' . $escape($statusLabel) . '</small>'
           . '<div class="inzet-layout-6" role="img" aria-label="' . $percent . '% van 8 uur; ' . $escape($statusLabel) . '">'
           . '<div style="height:100%;width:' . $barWidth . '%;background:' . $barColor . '"></div></div></div>';
+        if($registered!==null) $html.='<small class="inzet-layout-4">OnSite geregistreerd: '.number_format($registered/60,2,',','.').' u</small>';
+        if($registered!==null&&$actualMinutes===null&&$approvedMinutes!==null)$html.='<small class="inzet-layout-4">Geen goedgekeurde uren op deze dag</small>';
         if ($actualMinutes !== null) {
           $difference = $actualMinutes - $dayMinutes;
           $html .= '<small class="inzet-layout-4">OnSite goedgekeurd: ' . number_format($actualMinutes / 60, 2, ',', '.')
@@ -143,7 +156,12 @@ final class OfficeInzetPlanningWorkbench {
         $personApproved = $approvedMinutes[(int)substr((string)$personKey, 7)] ?? [];
         foreach ($days as $offset => $_) $actualWeek += $personApproved[$monday->modify('+' . $offset . ' days')->format('Y-m-d')] ?? 0;
       }
-      $html .= '</tr><tr><td colspan="8"><small>Weektotaal ' . $escape($person) . ': ' . number_format($weekMinutes / 60, 2, ',', '.') . ' geplande uren' . ($approvedMinutes !== null ? ' · ' . number_format($actualWeek / 60, 2, ',', '.') . ' OnSite goedgekeurde uren' : '') . '</small></td></tr>';
+      $registeredWeek=0;
+      if($registeredMinutes!==null&&str_starts_with((string)$personKey,'person:')) {
+        $personRegistered=$registeredMinutes[(int)substr((string)$personKey,7)]??[];
+        foreach($days as $offset=>$_)$registeredWeek+=$personRegistered[$monday->modify('+'.$offset.' days')->format('Y-m-d')]??0;
+      }
+      $html .= '</tr><tr><td colspan="8"><small>Weektotaal ' . $escape($person) . ': ' . number_format($weekMinutes / 60, 2, ',', '.') . ' geplande uren' . ($registeredMinutes !== null ? ' · ' . number_format($registeredWeek/60,2,',','.') . ' OnSite geregistreerde uren' : '') . ($approvedMinutes !== null ? ' · ' . number_format($actualWeek / 60, 2, ',', '.') . ' OnSite goedgekeurde uren' : '') . '</small></td></tr>';
     }
     return $html . '</tbody></table></div><p><small>Alleen-lezen weekrooster. Ontbrekende medewerker- of projectnamen tonen een nummer.</small></p></section>';
   }
