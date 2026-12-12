@@ -141,9 +141,20 @@ $multiView=OfficeMaintenanceView::render(array_replace($context,['dossier'=>$mul
 $matrixOnly=explode('class="mjop-table mjop-inspection-matrix"',$multiView,2)[1]??'';
 $matrixOnly=explode('</table>',$matrixOnly,2)[0];
 $check(substr_count($matrixOnly,'Herstel en schilderwerk kozijnen')===1,'Linked measure amount is not duplicated over multiple defect rows in the matrix.');
-$partOnly=explode('data-mjop-selected-part="gevel"',$multiView,2)[1]??'';
-$partOnly=explode('</section>',$partOnly,2)[0];
-$check(substr_count($partOnly,'Herstel en schilderwerk kozijnen')===1,'Selected part shows the same linked measure exactly once in the separate detail panel.');
+$partOnly=explode('data-mjop-step="measures"',$multiView,2)[1]??'';
+$partOnly=explode('</details>',$partOnly,2)[0];
+$check(substr_count($partOnly,'Herstel en schilderwerk kozijnen')===1,'Selected part shows the same linked measure exactly once in the measures accordion.');
+$catalogueContext=array_replace($context,['tab'=>'inspection','edit'=>'','part'=>'gevel','can_manage'=>true,'reference_parts'=>[
+    ['code'=>'21','description'=>'Fictieve gevel'],['code'=>'4701','description'=>'Fictief dak <script>']
+]]);
+$catalogueView=OfficeMaintenanceView::render($catalogueContext);
+$check(str_contains($catalogueView,'data-mjop-catalogue-search')&&substr_count($catalogueView,'data-mjop-step=')===3
+    &&str_contains($catalogueView,'reference_pick=4701')&&str_contains($catalogueView,'Fictief dak &lt;script&gt;')
+    &&!str_contains($catalogueView,'Fictief dak <script>'),'Private catalogue sidebar and three native steps, with escaped source text.');
+$check(str_contains($catalogueView,'data-mjop-step="inspection" open')&&str_contains($catalogueView,'name="entity[id]" value="gevel"')
+    &&str_contains($catalogueView,'Verder naar gebreken'),'Selected physical building part remains in active inventory editor.');
+$readonlyCatalogue=OfficeMaintenanceView::render(array_replace($catalogueContext,['can_manage'=>false]));
+$check(!str_contains($readonlyCatalogue,'data-mjop-catalogue-search')&&!str_contains($readonlyCatalogue,'reference_pick=4701')&&!str_contains($readonlyCatalogue,'method="post"'),'Read-only users receive no private catalogue or authoring forms.');
 $periodInspection=OfficeMaintenancePlan::build($d,'basis',['year'=>2034]);
 $periodView=OfficeMaintenanceView::render(array_replace($context,['plan'=>$periodInspection,'can_manage'=>false]));
 $check(str_contains($periodView,'Uitvoeringsjaren: 2034')&&!str_contains($periodView,'Uitvoeringsjaren: 2028'),'Inspection respects selected planning period.');
