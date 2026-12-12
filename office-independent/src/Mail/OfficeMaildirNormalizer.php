@@ -163,18 +163,106 @@ final class OfficeMaildirNormalizer {
     throw new InvalidArgumentException('mime_closing_boundary_missing');
   }
 
+  /**
+   * RFC 2231 numbered parameters can arrive out of order and split a UTF-8
+   * character across sections. Join decoded bytes before charset conversion.
+   * Invalid filename metadata must not turn a text attachment into a body.
+   */
   private function filename(string $header, string $name): string {
-    $extended = $this->parameter($header, $name.'*');
-    if ($extended !== '' && preg_match("/^([^']+)'[^']*'(.*)$/sD", $extended, $match)
-        && !preg_match('/%(?![0-9a-f]{2})/i', $match[2])) {
-      $value = rawurldecode($match[2]);
-      $charset = strtoupper($match[1]);
-      if (in_array($charset, ['UTF-8','ISO-8859-1'], true)) {
-        $value = mb_convert_encoding($value, 'UTF-8', $charset);
-        if ($value !== '') return $value;
+    $params = [];
+    // Split only at semicolons outside quoted strings, preserving escaped quotes.
+    $pieces = [];
+    $start = 0;
+    $quoted = false;
+    for ($i = 0, $len = strlen($header); $i < $len; ++$i) {
+      $ch = $header[$i];
+      if ($quoted && $ch === "\\") { ++$i; continue; }
+      if ($ch === '"') $quoted = !$quoted;
+      elseif ($ch === ';' && !$quoted) {
+        $pieces[] = substr($header, $start, $i-$start);
+        $start = $i+1;
       }
     }
-    return $this->decodeHeader($this->parameter($header, $name));
+    $pieces[] = substr($header,$start);
+    foreach (array_slice($pieces,1) as $piece) {
+      if (!str_contains($piece,'=')) continue;
+      [$key,$value] = explode('=',$piece,2);
+      $key = strtolower(trim($key));
+      if ($key !== $name && !str_starts_with($key,$name.'*')) continue;
+      if (array_key_exists($key,$params)) throw new InvalidArgumentException('duplicate_mime_filename_parameter');
+      $value = trim($value);
+      if (str_starts_with($value,'"')) {
+        if (strlen($value)<2 || !str_ends_with($value,'"')) throw new InvalidArgumentException('invalid_mime_filename_quote');
+        $value = substr($value,1,-1);
+        $unescaped = '';
+        for ($i=0,$len=strlen($value);$i<$len;++$i) {
+          if ($value[$i] === "\\") {
+            if (++$i >= $len) throw new InvalidArgumentException('invalid_mime_filename_quote');
+          } elseif ($value[$i] === '"') {
+            throw new InvalidArgumentException('invalid_mime_filename_quote');
+          }
+          $unescaped .= $value[$i];
+        }
+        $value=$unescaped;
+      }
+      $params[$key]=$value;
+    }
+    $sections=[];
+    foreach ($params as $key=>$value) {
+      if ($key===$name || $key===$name.'*') continue;
+      if (!preg_match('/^'.preg_quote($name,'/').'\*(0|[1-9][0-9]?)\*(?=$)|^'.preg_quote($name,'/').'\*(0|[1-9][0-9]?)$/D',$key,$match)) {
+        throw new InvalidArgumentException('invalid_mime_filename_section');
+      }
+      $index=(int)($match[1]!==''?$match[1]:($match[2]??''));
+      if (isset($sections[$index])) throw new InvalidArgumentException('duplicate_mime_filename_section');
+      $sections[$index]=[$value,str_ends_with($key,'*')];
+    }
+    if ($sections!==[]) {
+      if (array_key_exists($name.'*',$params)) throw new InvalidArgumentException('ambiguous_mime_filename');
+      ksort($sections,SORT_NUMERIC);
+      $bytes='';
+      $charset=null;
+      foreach (array_values($sections) as $index=>$section) {
+        if (!isset($sections[$index])) throw new InvalidArgumentException('missing_mime_filename_section');
+        [$value,$encoded]=$section;
+        if ($encoded) {
+          if ($index===0) {
+            [$charset,$value]=$this->extendedFilenameStart($value);
+          } elseif ($charset===null) {
+            throw new InvalidArgumentException('invalid_mime_filename_encoding');
+          }
+          $value=$this->percentFilename($value);
+        }
+        $bytes.=$value;
+      }
+      $filename=$charset!==null?$this->convertFilename($bytes,$charset):$this->decodeHeader($bytes);
+    } elseif (array_key_exists($name.'*',$params)) {
+      [$charset,$value]=$this->extendedFilenameStart($params[$name.'*']);
+      $filename=$this->convertFilename($this->percentFilename($value),$charset);
+    } elseif (array_key_exists($name,$params)) {
+      $filename=$this->decodeHeader($params[$name]);
+    } else {
+      return '';
+    }
+    if (trim($filename)==='') throw new InvalidArgumentException('empty_mime_filename');
+    return $filename;
+  }
+
+  private function extendedFilenameStart(string $value): array {
+    if (!preg_match("/^([^']+)'[^']*'(.*)$/sD",$value,$match)) throw new InvalidArgumentException('invalid_mime_filename_encoding');
+    return [strtoupper($match[1]),$match[2]];
+  }
+
+  private function percentFilename(string $value): string {
+    if (preg_match('/%(?![0-9a-f]{2})/i',$value)) throw new InvalidArgumentException('invalid_mime_filename_percent');
+    return rawurldecode($value);
+  }
+
+  private function convertFilename(string $value,string $charset): string {
+    if (!in_array($charset,['UTF-8','ISO-8859-1','WINDOWS-1252','US-ASCII'],true) || !mb_check_encoding($value,$charset)) {
+      throw new InvalidArgumentException('invalid_mime_filename_charset');
+    }
+    return mb_convert_encoding($value,'UTF-8',$charset);
   }
 
   private function parameter(string $header, string $name): string {
