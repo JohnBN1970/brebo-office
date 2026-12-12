@@ -62,4 +62,17 @@ $reject(fn()=>Components::apply('10',$base,null,'10','5'));
 $reject(fn()=>Components::apply('3',$base,$norm,'0','1'));
 $reject(fn()=>Components::apply('1.2345',$base,null,'0.01','0'));
 $reject(fn()=>Components::apply('10',$base,$norm,'101','0'));
+
+$zeroBase=$base;$zeroBase['labor']='0';
+$zero=Components::apply('10',$zeroBase,['driver'=>'norm','input'=>'2.5','hourly_rate'=>'0'],'10','5');
+$zeroRow=array_replace($row,['code'=>'M:free-labor','calc_labor_hourly_rate'=>'0.0000','source_details'=>json_encode([Components::KEY=>$zero['metadata']])]);
+foreach(Components::COLUMNS as $kind=>$column)$zeroRow[$column]=$zero['components'][$kind];
+$zeroSnapshot=OfficeCalcExecutionSnapshot::build([$zeroRow],$hash);
+$check($zeroSnapshot['rows'][0]['labor']['applicable']&&$zeroSnapshot['rows'][0]['labor']['hours']==='30.0000'
+    &&in_array('labor',$zeroSnapshot['rows'][0]['cost_types'],true)&&!isset($zeroSnapshot['financial_line_sources']['501-labor']),
+    'Zero priced but explicit labor retains hours without fake cost line');
+$check(\Brebo\Office\Calculation\OfficeCalcProjectLaborTotal::summarize([[
+    'cost_type'=>'material','cost_components'=>$zero['components'],'labor_hours'=>'30.0000','component_adjustment'=>$zero['metadata'],
+]])['hours']==='30.0000','Zero-priced corrected labor contributes to worksheet totals');
+
 echo "CALC_COMPONENT_ADJUSTMENTS=PASS\n";

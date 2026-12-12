@@ -45,6 +45,7 @@ final class OfficeCalcExecutionSnapshot
                 $physicalReason=null;
             }
             $hours=self::decimal($raw['calc_labor_hours']??null);
+            if(is_array($componentAdjustment['base_labor']??null)&&!in_array('labor',$types,true))array_unshift($types,'labor');
             $laborApplicable=$primary==='labor'||in_array('labor',$types,true);
             $laborInput=['cost_type'=>$laborApplicable?'labor':'other','included'=>$projection['included'],
                 'rule_type'=>$projection['rule_type'],'quantity_decimal'=>$contract,'effective_quantity'=>$effective,'labor_hours'=>$hours];

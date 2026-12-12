@@ -120,7 +120,7 @@ $env = array_merge(getenv(), [
     'OFFICE_LOGIN_ENABLED'=>'enabled','OFFICE_CRM_SESSION_MODE'=>'enabled',
     'OFFICE_TEST_CRM_ENABLED'=>'enabled','OFFICE_CRM_AUTH_MODE'=>'session_only',
     'OFFICE_CALC_DRAFT_COLLABORATION_ENABLED'=>'enabled','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'=>'enabled',
-    'OFFICE_CALC_LABOR_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_CALC_LABOR_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_COMPONENT_ADJUSTMENTS_ENABLED'=>'enabled',
     'OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED'=>'enabled','OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_CALC_DRAFT_MATERIALS_ENABLED'=>'enabled',
@@ -651,7 +651,8 @@ try {
     // Actual worksheet submission without a visible primary-cost selector.
     [$status,$sheet]=$send('owner',$workbench);
     calcCheck($status===200&&str_contains($sheet,'list="calc-worksheet-units"')
-        &&str_contains($sheet,'type="hidden" name="cost_type" value="labor"'),'combined_worksheet_controls');
+        &&str_contains($sheet,'type="hidden" name="cost_type" value="labor"')
+        &&str_contains($sheet,'name="component_adjustment_mode"')&&str_contains($sheet,'aria-label="Extra arbeidsuren"'),'combined_worksheet_controls');
     foreach(['labor','material','equipment','subcontract','other'] as $kind)
         calcCheck(str_contains($sheet,'name="component_'.$kind.'"'),'combined_control_'.$kind);
     $worksheet=['action'=>'save_line','line_id'=>'','combined_entry'=>'1','cost_type'=>'labor','description'=>'FICTIEF vijf kosten in één regel',

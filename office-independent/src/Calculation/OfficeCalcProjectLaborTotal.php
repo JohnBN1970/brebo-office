@@ -15,7 +15,8 @@ final class OfficeCalcProjectLaborTotal
             if(($line['included']??true)===false||in_array($line['rule_type']??'normal',['option','note'],true))continue;
             $value=$line['labor_hours']??null;
             $isLabor=($line['cost_type']??'')==='labor'
-                || (isset($line['cost_components']) && bccomp((string)($line['cost_components']['labor']??'0'),'0',4)>0);
+                || (isset($line['cost_components']) && bccomp((string)($line['cost_components']['labor']??'0'),'0',4)>0)
+                || is_array($line['component_adjustment']['base_labor']??null);
             if(!$isLabor)continue;
             ++$count;
             $effective=$line['effective_quantity']??null;

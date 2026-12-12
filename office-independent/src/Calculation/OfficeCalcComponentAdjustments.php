@@ -13,7 +13,9 @@ final class OfficeCalcComponentAdjustments
 
     public static function enabled():bool
     {
-        foreach(['OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED','OFFICE_CALC_DRAFT_MATERIALS_ENABLED'] as $flag)
+        // Independent rollout gate: procurement must use the physical gross
+        // source before this mode can be enabled on Office-test.
+        foreach(['OFFICE_CALC_COMPONENT_ADJUSTMENTS_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED','OFFICE_CALC_DRAFT_MATERIALS_ENABLED'] as $flag)
             if(getenv($flag)!=='enabled')return false;
         return true;
     }
