@@ -80,6 +80,8 @@ $check(str_contains($view,'class="mjop-table mjop-inspection-matrix"')&&str_cont
 $check(str_contains($view,'Geen gebrek vastgelegd')&&str_contains($view,'Niet bevestigd')&&!str_contains($view,'data-condition="0"'),'Matrix retains uninspected and no-defect-record distinction.');
 $check(str_contains($view,'tab=inspection&amp;edit=defect%3Agebrek1')&&str_contains($view,'Bouwdelen beheren en archiveren'),'Matrix links to existing defect editor and preserves archive management.');
 $matrixReadOnly=OfficeMaintenanceView::render(array_replace($context,['can_manage'=>false]));
+$check(str_contains($matrixReadOnly,'Conditie, risico en prioriteit')&&str_contains($matrixReadOnly,'geen officiële NEN-conditiematrix')
+    &&str_contains($matrixReadOnly,'Prioriteitenlijst op geregistreerd risico'),'Management overview separate from NEN scoring');
 $check(str_contains($matrixReadOnly,'mjop-inspection-matrix')&&!str_contains($matrixReadOnly,'tab=inspection&amp;edit=defect%3Agebrek1')&&!str_contains($matrixReadOnly,'name="action" value="archive_item"'),'Read-only matrix has no mutation controls.');
 
 $photoDossier=$d;$photoDossier['defects'][0]['photo_document_id']=42;

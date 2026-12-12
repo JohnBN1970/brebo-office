@@ -23,7 +23,7 @@ $check($catalogue['counts']===['parts'=>3,'defects'=>3,'activities'=>3,'categori
 $check(isset($catalogue['parts']['0012'])&&$catalogue['parts']['0012']['code']==='0012','Leading zero preserved');
 $check($catalogue['defects']['CI-D2']['category']==='X.1'&&$catalogue['defects']['CI-D2']['severity']===null&&$catalogue['defects']['CI-D2']['extent_raw']==='0.09','Category carry forward and unknown source data');
 $check($catalogue['activities']['CI-A2']['matched_part']===null&&$catalogue['activities']['CI-A2']['cycle']===null,'No guessed prefix or missing cycle');
-$dossier=['elements'=>[['id'=>'element-a','classification'=>'0012'],['id'=>'element-b','classification'=>'3456']]];
+$dossier=['elements'=>[['id'=>'element-a','classification'=>'0012'],['id'=>'element-b','classification'=>'3456']],'defects'=>[['id'=>'local-defect','element_id'=>'element-a']]];
 $building=Library::workspace($catalogue,$dossier,'inspection',['reference_pick'=>'0012']);
 $check($building['draft']['classification']==='0012'&&$building['draft']['name']==='Fictief onderdeel <script>'&&!isset($building['draft']['code'],$building['draft']['condition_score'],$building['draft']['norm_reference']),'Physical instance and confirmed condition not invented');
 $check(str_contains($building['draft']['remarks'],$hashes['parts']),'Full source provenance');
@@ -34,6 +34,9 @@ $deny(fn()=>Library::workspace($catalogue,$dossier,'defects',['reference_element
 $measure=Library::workspace($catalogue,$dossier,'measures',['reference_element'=>'element-a','reference_pick'=>'CI-A1']);
 $check($measure['matching']===1&&$measure['draft']['cycle_years']===6&&$measure['draft']['unit_cost_euros']===''&&$measure['draft']['vat_percent']===''&&$measure['draft']['first_year']==='','Exact cycle suggestion only; no cost, VAT or year inference');
 $deny(fn()=>Library::workspace($catalogue,$dossier,'measures',['reference_element'=>'element-a','reference_pick'=>'CI-A2']),'No unreviewed activity mapping');
+$linked=Library::workspace($catalogue,$dossier,'measures',['reference_element'=>'element-a','reference_defect'=>'local-defect','reference_pick'=>'CI-A1']);
+$check($linked['draft']['defect_id']==='local-defect','Retain chosen physical defect in activity concept');
+$deny(fn()=>Library::workspace($catalogue,$dossier,'measures',['reference_element'=>'element-b','reference_defect'=>'local-defect']),'Reject defect of another physical element');
 $manual=Library::workspace($catalogue,$dossier,'measures',['reference_element'=>'element-a','reference_q'=>'CI-A2','reference_manual'=>'1','reference_pick'=>'CI-A2']);
 $check($manual['selected']['manual']===true&&str_contains($manual['draft']['notes'],'Handmatige bronkeuze')&&$manual['draft']['cycle_years']==='','Explicit manual source reference only');
 $deny(fn()=>Library::compile(array_replace($books,['parts'=>array_replace($parts,['F3'=>'["UNKNOWN"]'])]),$hashes),'Reject unresolved category reference');

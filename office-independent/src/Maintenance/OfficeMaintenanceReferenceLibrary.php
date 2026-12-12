@@ -169,6 +169,7 @@ final class OfficeMaintenanceReferenceLibrary
             return trim($v);
         };
         $q=$read('reference_q',120);$elementId=$read('reference_element',64);$pick=$read('reference_pick',100);
+        $defectId=$kind==='activities'?$read('reference_defect',64):'';
         $manual=$kind==='activities'&&$read('reference_manual',1)==='1'&&strlen($q)>=2;
         $element=null;$part=null;$allowed=[];$rows=[];
         if($kind==='parts')$allowed=array_values($catalogue['parts']);
@@ -188,6 +189,11 @@ final class OfficeMaintenanceReferenceLibrary
                 }
             }
         }
+        if($defectId!==''){
+            $found=false;
+            foreach($dossier['defects']??[] as $defect)if($defect['id']===$defectId&&$defect['element_id']===$elementId){$found=true;break;}
+            if(!$found||$element===null)throw new DomainException('Gebrek hoort niet bij het gekozen bouwdeel.');
+        }
         $matching=0;$selected=null;
         foreach($allowed as $row){
             if($q!==''&&stripos($row['code'].' '.$row['description'].' '.($row['part_code']??''),$q)===false)continue;
@@ -204,7 +210,7 @@ final class OfficeMaintenanceReferenceLibrary
                 'severity'=>'','intensity'=>'','extent_percent'=>'','risk'=>'','notes'=>$source.'; categorie '.$selected['category']
                 .'; broncoderingen ernst '.($selected['severity']??'onbekend').', intensiteit '.($selected['intensity']??'onbekend')
                 .', omvang '.($selected['extent_raw']??'onbekend').'. Beoordeling afzonderlijk vaststellen.'];
-            else $draft=['element_id'=>$elementId,'description'=>$selected['description'],'unit'=>$selected['unit'],'quantity'=>'',
+            else $draft=['element_id'=>$elementId,'defect_id'=>$defectId,'description'=>$selected['description'],'unit'=>$selected['unit'],'quantity'=>'',
                 'kind'=>'','cycle_years'=>$selected['cycle']??'','unit_cost_euros'=>'','vat_percent'=>'','first_year'=>'',
                 'source'=>$source.'; prijspeil onbekend, bronwaarde niet automatisch overgenomen.',
                 'notes'=>($selected['manual']?'Handmatige bronkeuze; geen goedgekeurde classificatiekoppeling. ':'Exacte bronbouwdeelcode. ')
@@ -212,6 +218,6 @@ final class OfficeMaintenanceReferenceLibrary
                     .'; bron-btwcode '.($selected['vat_code']?:'onbekend').'. Toets cyclus, raming, btw en planjaar.'];
         }
         return ['available'=>true,'kind'=>$kind,'counts'=>$catalogue['counts'],'q'=>$q,'element_id'=>$elementId,
-            'part'=>$part,'manual'=>$manual,'rows'=>$rows,'matching'=>$matching,'selected'=>$selected,'draft'=>$draft];
+            'part'=>$part,'defect_id'=>$defectId,'manual'=>$manual,'rows'=>$rows,'matching'=>$matching,'selected'=>$selected,'draft'=>$draft];
     }
 }

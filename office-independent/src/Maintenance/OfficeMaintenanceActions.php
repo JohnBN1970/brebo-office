@@ -43,6 +43,10 @@ final class OfficeMaintenanceActions
             return OfficeMaintenanceInput::validate($dossier);
         }
         if (!is_array($post['entity'] ?? null)) throw new InvalidArgumentException('Formuliergegevens ontbreken.');
+        if($action==='save_measure')foreach(['unit_cost_euros','vat_percent'] as $field){
+            if(array_key_exists($field,$post['entity'])&&(!is_scalar($post['entity'][$field])||trim((string)$post['entity'][$field])===''))
+                throw new InvalidArgumentException('Vul de eenheidsraming en het btw-tarief bewust in; gebruik nul alleen wanneer dit werkelijk van toepassing is.');
+        }
         $entity = self::typed($post['entity']);
         if ($action === 'save_settings') {
             unset($entity['id']);
