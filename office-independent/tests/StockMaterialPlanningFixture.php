@@ -37,7 +37,7 @@ function stockMaterialPlanningFixture(PDO $db):void
         [2401,24,240,'M24-A','Ander project','2027-03-22 07:00:00','2027-03-22 16:00:00','ready'],
     ] as $r)$q->execute($r);
 
-    $keys=['OFFICE_BASE_PATH','OFFICE_TEST_STOCK_ENABLED','OFFICE_TEST_STOCK_SCHEMA_VERIFIED','OFFICE_TEST_STOCK_PLANNING_ENABLED'];
+    $keys=['OFFICE_BASE_PATH','OFFICE_TEST_STOCK_ENABLED','OFFICE_TEST_STOCK_SCHEMA_VERIFIED','OFFICE_TEST_STOCK_PLANNING_ENABLED','OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED'];
     $prior=[];foreach($keys as $key)$prior[$key]=getenv($key);
     $counts=static function()use($db):array{
         return array_map(static fn(string $table):int=>(int)$db->query('SELECT COUNT(*) FROM '.$table)->fetchColumn(),
@@ -104,6 +104,27 @@ function stockMaterialPlanningFixture(PDO $db):void
         $db->exec("UPDATE office_project_plan_activities SET starts_at='2027-03-24 07:00:00',ends_at='2027-03-24 16:00:00',revision=2 WHERE id=1301");
         $r=$row($schedule->forProject(13,10),13);
         stockExpect($r['needed_on']==='2027-03-24'&&$r['state']==='review_required'&&$r['has_existing_purchase'],'Reschedule warns with existing order intact');
+        $db->exec("INSERT INTO office_module_permissions VALUES('10','stock','read')");
+        putenv('OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED=enabled');
+        $auto=(int)$db->query('SELECT order_id FROM office_stock_procurement_actions WHERE project_id=13 AND order_id IS NOT NULL')->fetchColumn();
+        $findDelivery=static function(array $row,int $id):array{
+            foreach($row['deliveries'] as $s)if($s['order_id']===$id)return $s;
+            throw new RuntimeException('Missing canonical material delivery');
+        };
+        $r=$row($schedule->forProject(13,10),13);
+        $s=$findDelivery($r,$auto);
+        stockExpect($r['delivery_scope_complete']&&$s['open_milli']===49000&&$s['expected_on']==='2027-03-25'
+            &&$s['risk']==='after_needed_date','Supplier-confirmed remaining quantity and late arrival read directly into planning');
+        stockExpect(!array_key_exists('unit_price_cents',$s)&&!array_key_exists('last_evidence',$s),'Resources sees no price or supplier evidence');
+        $r=$row($schedule->forProject(13,31),13);
+        stockExpect($findDelivery($r,$auto)['expected_on']==='2027-03-25','Read-only authorized project and Resources user sees operational date');
+        $r=$row($schedule->forProject(13,30),13);
+        stockExpect(!$r['delivery_scope_complete']&&$r['deliveries']===[],'Project access alone does not disclose Resources delivery data');
+        $db->exec("UPDATE office_project_plan_activities SET starts_at='2027-03-26 07:00:00',ends_at='2027-03-26 16:00:00',revision=3 WHERE id=1301");
+        $r=$row($schedule->forProject(13,10),13);
+        stockExpect($findDelivery($r,$auto)['risk']==='expected_by_need'&&$r['state']==='review_required','Reschedule updates delivery risk without mutating supplier promise');
+        $db->exec("UPDATE office_project_plan_activities SET starts_at='2027-03-24 07:00:00',ends_at='2027-03-24 16:00:00',revision=4 WHERE id=1301");
+        stockExpect($findDelivery($row($schedule->forProject(13,10),13),$auto)['risk']==='after_needed_date','Earlier execution date restores late delivery warning');
         stockExpect($counts()===$before,'Planning changes do not write stock movements, order, receipt or budget');
         $db->exec("INSERT INTO office_calc_work_budget_baselines VALUES(25,23,NULL,2)");
         stockReject(fn()=>$schedule->forProject(23,10),'Newest unlocked budget blocks fallback to old planning basis');
@@ -133,7 +154,7 @@ function stockMaterialPlanningFixture(PDO $db):void
 /** Existing Resources route, actual Office session and separate project ACL. */
 function stockMaterialPlanningHttpFixture(PDO $db):void
 {
-    $db->exec("INSERT INTO office_module_permissions VALUES('10','stock','read'),('30','stock','read')");
+    $db->exec("INSERT IGNORE INTO office_module_permissions VALUES('10','stock','read'),('30','stock','read')");
     $db->exec("INSERT INTO office_project_memberships VALUES(24,31,'read')");
     $dir=sys_get_temp_dir().'/stock-planning-http-'.bin2hex(random_bytes(6));
     if(!mkdir($dir,0700))throw new RuntimeException('Cannot create planning HTTP fixture.');
@@ -146,7 +167,7 @@ function stockMaterialPlanningHttpFixture(PDO $db):void
     foreach([
         'OFFICE_BASE_PATH'=>'/office-test','OFFICE_PUBLIC_HOST'=>'stock.test',
         'OFFICE_TEST_STOCK_ENABLED'=>'enabled','OFFICE_TEST_STOCK_SCHEMA_VERIFIED'=>'enabled','OFFICE_STOCK_HTTP_FIXTURE'=>'enabled',
-        'OFFICE_TEST_STOCK_CSRF_SECRET'=>$secret,'OFFICE_TEST_STOCK_PLANNING_ENABLED'=>'enabled',
+        'OFFICE_TEST_STOCK_CSRF_SECRET'=>$secret,'OFFICE_TEST_STOCK_PLANNING_ENABLED'=>'enabled','OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED'=>'enabled',
         'OFFICE_INTAKE_PDO_DSN'=>getenv('OFFICE_STOCK_CI_DSN'),'OFFICE_INTAKE_DB_USER'=>getenv('OFFICE_STOCK_CI_USER'),'OFFICE_INTAKE_DB_PASSWORD'=>getenv('OFFICE_STOCK_CI_PASSWORD'),
     ] as $key=>$value)$env[$key]=(string)$value;
     $process=proc_open([PHP_BINARY,'-S',$address,$router],[0=>['pipe','r'],1=>['file',$dir.'/server.log','a'],2=>['file',$dir.'/server.log','a']],$pipes,null,$env);
@@ -193,6 +214,9 @@ function stockMaterialPlanningHttpFixture(PDO $db):void
         stockExpect($status===200&&str_contains($body,'2027-03-22')&&str_contains($body,'Gepland')&&str_contains($body,'Dit scherm plaatst geen bestelling'),'Live need date is visible without order action');
         stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_material_plan_events WHERE baseline_line_id=2401')->fetchColumn()===1,'One audit for successful assignment');
         stockExpect((int)$db->query('SELECT COUNT(*) FROM office_work_budget_purchase_orders WHERE project_id=24')->fetchColumn()===0,'Planning form does not create purchase');
+        [$status,$body]=$send(31,$path.'?view=planning&planning_project=13');
+        stockExpect($status===200&&str_contains($body,'Te laat voor planning: 2027-03-25')
+            &&!str_contains($body,'Leverancier bevestiging L2'),'Resources renders actual late delivery without exposing supplier evidence');
         echo "OFFICE_STOCK_MATERIAL_PLANNING_HTTP=PASS\n";
     }catch(Throwable $e){
         if(is_file($dir.'/server.log'))fwrite(STDERR,substr((string)file_get_contents($dir.'/server.log'),-8000));throw $e;
