@@ -194,7 +194,9 @@ jobs:
       - name: Verify existing project-to-building linking
         run: php office-independent/tests/OfficeProjectExistingBuildingLinkContractTest.php
       - name: Verify private native Calc Access review contract
-        run: python3 scripts/ci/test_calc_access_preview.py
+        run: |
+          python3 scripts/ci/test_calc_access_preview.py
+          python3 scripts/ci/test_calc_access_archive.py
       - name: Verify Calc housing quantity read contract
         run: |
           php office-independent/tests/OfficeCalcHousingQuantityReaderTest.php
