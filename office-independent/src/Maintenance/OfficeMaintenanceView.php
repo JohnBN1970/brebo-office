@@ -389,7 +389,7 @@ final class OfficeMaintenanceView
         foreach($d['defects'] as $r){
             if($r['element_id']!==$part)continue;$found=true;
             $h.='<article class="mjop-part-defect"><h4>'.self::h($r['description']).'</h4><p>'.self::h($r['severity'].' / '.$r['intensity'].' · '.OfficeMaintenanceReport::num($r['extent_percent'],2).'% · '.OfficeMaintenanceReport::riskLabel($r['risk'])).'</p><p><strong>'.self::h(OfficeMaintenancePolicyView::summary($d,$r)).'</strong> · Technisch uiterlijk '.self::h($r['latest_year']??'niet bepaald').'</p>';
-            if(!empty($r['photo_document_id'])){$photo=self::h(self::url($c,['view'=>'inspection_photo','photo_id'=>$r['photo_document_id']]));$h.='<a href="'.$photo.'"><img class="mjop-part-photo" loading="lazy" src="'.$photo.'" alt="'.self::h($r['photo_caption']?:'Gekoppelde inspectiefoto').'"></a>';}
+            if(!empty($r['photo_document_id'])){$photo=self::h(self::url($c,['view'=>'inspection_photo','photo_id'=>$r['photo_document_id']]));$h.='<a href="'.$photo.'"><img class="mjop-part-photo" loading="lazy" src="'.$photo.'" alt="'.self::h(($r['photo_caption']??'')?:'Gekoppelde inspectiefoto').'"></a>';}
             if($c['can_manage'])$h.='<div class="mjop-row-actions"><a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>'defect:'.$r['id']])).'#mjop-editor">Gebrek bewerken</a><a href="'.self::h(self::url($c,['tab'=>'inspection','edit'=>'new-measure-for-defect:'.$r['id']])).'#mjop-editor">+ Gekoppelde maatregel</a></div>';
             $h.='</article>';
         }
