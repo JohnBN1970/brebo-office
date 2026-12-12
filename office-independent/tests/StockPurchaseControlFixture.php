@@ -93,6 +93,7 @@ function stockPurchaseControlFixture(PDO $db):void
 
         $a=StockPurchaseControl::approve($db,13,$auto,30,'Exacte materiaalregel gecontroleerd',$hash);
         stockExpect($a['approved']===true&&strlen($a['order_sha256'])===64,'Independent approval saved with exact hash');
+        stockReject(fn()=>StockPurchaseControl::confirmDelivery($db,13,$auto,10,50000,0,'2027-03-19','Concept is geen order',$hash),'Draft cannot promise supply');
         $afterApproval=StockPurchaseControl::review($db,13,$auto,10);
         stockExpect($afterApproval['approval_matches']&&$afterApproval['can_issue']&&!$afterApproval['can_approve'],'Approved content can be issued only by an award actor');
         stockReject(fn()=>$issue->issue(13,$auto,10,'Bewijs',str_repeat('0',64)),'Issue requires exact reviewed hash');
@@ -126,7 +127,30 @@ function stockPurchaseControlFixture(PDO $db):void
         $r=$db->query("SELECT approved_by,issued_by,issue_evidence FROM office_stock_purchase_approvals WHERE order_id=$auto")->fetch(PDO::FETCH_ASSOC);
         stockExpect((int)$r['approved_by']===30&&(int)$r['issued_by']===10&&$r['issue_evidence']==='Bestelbonbewijs','Separate reviewer and issuer provenance persisted');
         $orderLine=(int)$db->query("SELECT id FROM office_work_budget_purchase_order_lines WHERE order_id=$auto")->fetchColumn();
+        $current=StockPurchaseControl::review($db,13,$auto,10)['delivery'];
+        stockExpect($current['state']==='unconfirmed'&&$current['open_milli']===50000&&$current['revision']===0,'Issued order is not a confirmed delivery');
+        stockReject(fn()=>StockPurchaseControl::confirmDelivery($db,13,$auto,32,50000,0,'2027-03-19','Geen recht',$hash),'Delivery requires existing procurement authority');
+        stockReject(fn()=>StockPurchaseControl::confirmDelivery($db,18,$auto,10,50000,0,'2027-03-19','Verkeerd project',$hash),'Cross-project delivery rejected');
+        stockReject(fn()=>StockPurchaseControl::confirmDelivery($db,13,$auto,10,50000,0,'2027-02-30','Ongeldige datum',$hash),'Impossible calendar date rejected');
+        stockReject(fn()=>StockPurchaseControl::confirmDelivery($db,13,$auto,10,50000,0,'2027-03-19','Oude inhoud',str_repeat('0',64)),'Exact order hash required for delivery confirmation');
+        stockReject(fn()=>StockPurchaseControl::confirmDelivery($db,13,$auto,10,49000,0,'2027-03-19','Onjuist restant',$hash),'Partial confirmation cannot masquerade as full balance');
+        $confirmed=StockPurchaseControl::confirmDelivery($db,13,$auto,10,50000,0,'2027-03-19','Leverancier bevestiging L1',$hash);
+        stockExpect($confirmed['state']==='confirmed'&&$confirmed['expected_on']==='2027-03-19'&&$confirmed['revision']===1,'Actual supplier confirmation linked to canonical open order');
+        stockReject(fn()=>StockPurchaseControl::confirmDelivery($db,13,$auto,10,50000,0,'2027-03-25','Verouderd',$hash),'Stale revision cannot change confirmation');
         $delivery=$receipt->receive(13,$orderLine,10,1000,stockKey('approved-delivery'));
+        $current=StockPurchaseControl::review($db,13,$auto,10)['delivery'];
+        stockExpect($current['open_milli']===49000&&$current['received_milli']===1000&&$current['expected_on']==='2027-03-19','Existing partial receipt reduces remaining confirmed balance');
+        stockReject(fn()=>StockPurchaseControl::confirmDelivery($db,13,$auto,10,50000,1,'2027-03-25','Oud openstaand saldo',$hash),'Receipt since review blocks outdated delivery confirmation');
+        $revoked=StockPurchaseControl::confirmDelivery($db,13,$auto,10,49000,1,null,'Leverancier trekt datum in',$hash);
+        stockExpect($revoked['state']==='unconfirmed'&&$revoked['expected_on']===null&&$revoked['revision']===2,'Revoked supplier date is unknown, not zero');
+        $db->exec("CREATE TRIGGER fixture_fail_delivery_confirmation BEFORE INSERT ON office_stock_delivery_confirmations FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture delivery audit failure'");
+        $failed=false;
+        try{StockPurchaseControl::confirmDelivery($db,13,$auto,10,49000,2,'2027-03-25','Nieuwe bevestiging',$hash);}catch(PDOException $e){$failed=true;}
+        $db->exec('DROP TRIGGER fixture_fail_delivery_confirmation');
+        stockExpect($failed&&StockPurchaseControl::review($db,13,$auto,10)['delivery']['revision']===2,'Confirmation failure preserves prior evidence');
+        $confirmed=StockPurchaseControl::confirmDelivery($db,13,$auto,10,49000,2,'2027-03-25','Leverancier bevestiging L2',$hash);
+        stockExpect($confirmed['revision']===3&&$confirmed['expected_on']==='2027-03-25','Revised confirmation replaces forecast, preserves history');
+        stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_delivery_confirmations WHERE order_line_id=$orderLine")->fetchColumn()===3,'All confirmation changes append-only');
         stockExpect($delivery['created']===true,'Existing partial receipt writer remains usable');
         stockExpect((int)$db->query("SELECT COUNT(*) FROM office_work_budget_purchase_orders WHERE project_id=13")->fetchColumn()===2,'No extra purchase order; existing prior order and generated order only');
         stockExpect((int)$db->query("SELECT COUNT(*) FROM office_procurement_orders WHERE project_id=13")->fetchColumn()===0,'No second financial commitment through governance record');
