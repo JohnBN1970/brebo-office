@@ -107,10 +107,48 @@ try {
     if (!is_string($scenarioId) || !preg_match('/^[a-zA-Z0-9_-]{1,64}$/D', $scenarioId)) $respondError(400, 'Ongeldig scenario.');
     $scope = OfficeMaintenanceActions::scope($method === 'POST' ? ($_POST['scope'] ?? $_GET['scope'] ?? null) : ($_GET['scope'] ?? null));
     require_once $src . 'Maintenance/OfficeMaintenanceAi.php';
+    require_once $src . 'Maintenance/OfficeMaintenanceReportApproval.php';
     $photoProposal = null;
     $textEditor = null;
     $error = '';
     $notice = ($_GET['saved'] ?? '') === '1' ? 'Wijzigingen opgeslagen.' : '';
+    // Approval has its own existing central handler and review permission.
+    // Read-only building members with explicit reports.review may review, but
+    // must not gain access to any maintenance mutation route.
+    $approvalId=$_GET['approval_report']??null;
+    $approvalService=null;
+    $approvalContext=null;
+    if($tab==='reports'&&\Brebo\Office\Maintenance\OfficeMaintenanceReportApproval::configured()){
+        $approvalService=new \Brebo\Office\Maintenance\OfficeMaintenanceReportApproval($db);
+    }
+    if($approvalId!==null){
+        if($tab!=='reports'||isset($_GET['report'])||isset($_GET['view'])
+            ||!is_string($approvalId)||!preg_match('/^MJOP-[0-9]{8}-[a-f0-9]{16}$/D',$approvalId))
+            $respondError(400,'Kies een geldige vastgelegde rapportversie.');
+        if($approvalService===null||!$approvalService->available())$respondError(404,'Rapportgoedkeuring is nog niet vrijgegeven.');
+        $approvalUrl='/office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'reports','approval_report'=>$approvalId,'approval_revision'=>$_GET['approval_revision']??'']);
+        if($method==='POST'){
+            if((int)($_SERVER['CONTENT_LENGTH']??0)>64000)$respondError(413,'Het beoordelingsformulier is te groot.');
+            if(isset($_POST['action']))$respondError(400,'Gebruik het afzonderlijke rapportbeoordelingsformulier.');
+            [$code,$result]=$approvalService->handle($actor,$buildingId,$approvalId,$_POST,$csrf);
+            if($code!==200){
+                $message=match($code){403=>'Beoordeling niet toegestaan. Controleer rechten en onafhankelijkheid.',
+                    409=>'Rapportversie, bron of status is gewijzigd. Open een actueel rapport.',
+                    404=>'Rapportgoedkeuring is nog niet vrijgegeven.',
+                    400=>'Ongeldige beoordelingsgegevens.',default=>'Rapportgoedkeuring is tijdelijk niet beschikbaar.'};
+                $respondError($code,$message);
+            }
+            if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);exit;}
+            header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'reports','approval_report'=>$approvalId,'approval_revision'=>$result['revision']]),true,303);exit;
+        }
+        $approvalRevision=filter_var($_GET['approval_revision']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!is_int($approvalRevision))$respondError(400,'Kies de vastgelegde rapportrevisie.');
+        try{$approvalContext=$approvalService->context($actor,$buildingId,$approvalId,$approvalRevision);}
+        catch(RuntimeException $e){
+            $code=match($e->getMessage()){'approval_access_denied','report_context_access_denied'=>403,'maintenance_pdf_archive_required','report_revision_changed'=>409,default=>503};
+            $respondError($code,$code===409?'Alleen een vastgelegde, ongewijzigde PDF kan worden beoordeeld.':($code===403?'Geen toegang tot rapportgoedkeuring.':'Rapportgoedkeuring is tijdelijk niet beschikbaar.'));
+        }
+    }
     if ($method === 'POST') {
         if (!$canManage || $csrf === '' || !is_string($_POST['csrf_token'] ?? null) || !hash_equals($csrf, $_POST['csrf_token'])) $respondError(403, 'Opslaan niet toegestaan. Herlaad het formulier en controleer de toegangsrechten.');
         if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 2100000) $respondError(413, 'Het formulier is te groot.');
@@ -314,6 +352,8 @@ try {
         'source_elements'=>[], 'zones'=>[], 'photos'=>[], 'reports'=>$repository->reports($actor,$buildingId),
         'history'=>$repository->history($actor,$buildingId), 'error'=>$error, 'notice'=>$notice,
         'pdf_archive_enabled'=>\Brebo\Office\Maintenance\OfficeMaintenanceReportArchive::enabled(),
+        'approval_enabled'=>$approvalService!==null&&$approvalService->available(),
+        'approval_context'=>$approvalContext,
         'cluster_candidate'=>is_string($_GET['cluster_candidate']??null)&&preg_match('/^[a-f0-9]{24}$/D',$_GET['cluster_candidate'])?$_GET['cluster_candidate']:'',
         'part'=>in_array($part,array_column($state['dossier']['elements'],'id'),true)?$part:'',
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
