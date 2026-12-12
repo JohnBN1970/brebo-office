@@ -54,6 +54,12 @@ final class OfficeReportApprovalStore
         return $row['draft_json'];
     }
 
+    private function assertExpectedSnapshot(string $type,string $snapshot,?string $expected):void
+    {
+        if($type==='building'&&($expected===null||!hash_equals(hash('sha256',$snapshot),$expected)))
+            throw new \RuntimeException('report_revision_changed');
+    }
+
     private function manifestWithoutPhotos(
         string $snapshot
     ): void {
@@ -103,12 +109,14 @@ final class OfficeReportApprovalStore
         string $id,
         string $report,
         int $revision,
-        string $actor
+        string $actor,
+        ?string $expectedSnapshotHash=null
     ):array {
         $snapshot=$this->snapshot(
             $type,$id,$report,$revision,$actor
         );
 
+        $this->assertExpectedSnapshot($type,$snapshot,$expectedSnapshotHash);
         $approval=OfficeReportApproval::submit(
             $actor,$revision,$snapshot
         );
@@ -161,11 +169,13 @@ final class OfficeReportApprovalStore
         int $revision,
         string $reviewer,
         bool $approved,
-        string $comment=''
+        string $comment='',
+        ?string $expectedSnapshotHash=null
     ):array {
         $snapshot=$this->snapshot(
             $type,$id,$report,$revision,$reviewer
         );
+        $this->assertExpectedSnapshot($type,$snapshot,$expectedSnapshotHash);
 
         $query=$this->pdo->prepare(
             'SELECT *
