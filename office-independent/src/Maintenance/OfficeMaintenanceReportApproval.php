@@ -11,13 +11,18 @@ use Brebo\Office\Documents\OfficeReportApprovalView;
 use Brebo\Office\Documents\OfficeReportBuildingApprovalSchema;
 use Brebo\Office\Documents\OfficeReportCentralAccess;
 use Brebo\Office\Documents\OfficeReportContextGate;
+use Brebo\Office\Documents\OfficeReportBuildingIssuanceSchema;
+use Brebo\Office\Documents\OfficeReportIssuanceService;
+use Brebo\Office\Documents\OfficeReportIssuanceStore;
+use Brebo\Office\Documents\OfficeReportIssuanceHandler;
+use Brebo\Office\Documents\OfficePrivateFileStorage;
 use PDO;
 use RuntimeException;
 
 require_once __DIR__.'/OfficeMaintenanceReportApprovalSource.php';
 foreach(['OfficeReportContextGate','OfficeReportCentralAccess','OfficeReportApprovalAuthorization','OfficeReportApproval',
     'OfficeReportApprovalStore','OfficeReportApprovalService','OfficeReportApprovalHandler','OfficeReportApprovalStatus',
-    'OfficeReportApprovalView','OfficeReportBuildingApprovalSchema'] as $name)
+    'OfficeReportApprovalView','OfficeReportBuildingApprovalSchema','OfficeReportBuildingIssuanceSchema','OfficeReportIssuanceService','OfficeReportIssuanceHandler'] as $name)
     require_once dirname(__DIR__).'/Documents/'.$name.'.php';
 
 /** Building-specific presentation and source adapter only. All decisions are
@@ -63,6 +68,21 @@ final class OfficeMaintenanceReportApproval
         }catch(\Throwable $e){return false;}
     }
 
+    private function issuanceSchemaReady():bool
+    {
+        try{return OfficeReportBuildingIssuanceSchema::ready($this->db);}
+        catch(\Throwable $e){return false;}
+    }
+
+    private function issuanceAvailable():bool
+    {
+        foreach(['OFFICE_TEST_REPORT_ISSUANCE_ENABLED','OFFICE_TEST_REPORT_ISSUANCE_SCHEMA_VERIFIED',
+            'OFFICE_TEST_BUILDING_REPORT_ISSUANCE_ENABLED','OFFICE_TEST_BUILDING_REPORT_ISSUANCE_SCHEMA_VERIFIED'] as $flag)
+            if(getenv($flag)!=='enabled')return false;
+        $administration=getenv('OFFICE_TEST_REPORT_ADMINISTRATION_CODE');
+        return is_string($administration)&&preg_match('/^[A-Z0-9_-]{1,40}$/D',$administration)===1&&$this->issuanceSchemaReady();
+    }
+
     public function context(int $actor,int $building,string $report,int $revision):array
     {
         if(!$this->available())throw new RuntimeException('report_approval_disabled');
@@ -71,12 +91,21 @@ final class OfficeMaintenanceReportApproval
         $approval=(new OfficeReportApprovalStatus($this->db,$this->gate))->read((string)$actor,'building',(string)$building,$report,$revision);
         if(($approval['status']??'draft')!=='draft'&&!hash_equals((string)($approval['snapshot_hash']??''),$source['sha256']))
             throw new RuntimeException('report_revision_changed');
+        if($this->issuanceSchemaReady()){
+            $receipt=(new OfficeReportIssuanceStore($this->db))->readBuilding($building,$report,$revision,false);
+            if($receipt!==null){
+                if($approval['status']!=='approved')throw new RuntimeException('report_not_approved');
+                OfficeReportIssuanceService::requireBuildingReceipt($receipt,$source);
+                $approval=array_replace($approval,$receipt,['status'=>'issued']);
+            }
+        }
         $approval['expected_snapshot_hash']=$source['sha256'];
         $current=$source['current_revision']===$revision;
         $can=fn(string $permission):bool=>($this->central)((string)$actor,$permission,'building',(string)$building);
         $permissions=['submit'=>$current&&$can('report.submit'),
             'review'=>$current&&$source['author']!==(string)$actor
-                &&(string)($approval['submitted_by']??'')!==(string)$actor&&$can('report.review')];
+                &&(string)($approval['submitted_by']??'')!==(string)$actor&&$can('report.review'),
+            'issue'=>$current&&$can('report.issue'),'issuance_enabled'=>$this->issuanceAvailable()];
         return ['report'=>$report,'revision'=>$revision,'current'=>$current,'author'=>$source['author'],
             'pdf_hash'=>$source['archive']['sha256'],'snapshot_hash'=>$source['sha256'],
             'approval'=>$approval,'permissions'=>$permissions];
@@ -85,6 +114,14 @@ final class OfficeMaintenanceReportApproval
     public function handle(int $actor,int $building,string $report,array $post,string $csrf):array
     {
         if(!$this->available())return [404,['error'=>'report_approval_disabled']];
+        if(($post['approval_action']??null)==='issue'){
+            if(!$this->issuanceAvailable())return [404,['error'=>'report_issuance_disabled']];
+            $service=new OfficeReportIssuanceService($this->db,$this->auth,
+                new OfficePrivateFileStorage((string)(getenv('OFFICE_DOCUMENT_STORAGE_ROOT')?:'')),
+                static fn(string $id):string=>(string)getenv('OFFICE_TEST_REPORT_ADMINISTRATION_CODE'),
+                static fn()=>throw new RuntimeException('unexpected_report_regeneration'));
+            return (new OfficeReportIssuanceHandler($service))->handle((string)$actor,'building',(string)$building,$report,$post,$csrf);
+        }
         return (new OfficeReportApprovalHandler(new OfficeReportApprovalService($this->db,$this->auth)))
             ->handle((string)$actor,'building',(string)$building,$report,$post,$csrf);
     }
@@ -102,7 +139,8 @@ final class OfficeMaintenanceReportApproval
             .'<p>PDF SHA-256: <span class="mjop-report-hash">'.$e($data['pdf_hash']).'</span></p>'
             .'<p>Bron SHA-256: <span class="mjop-report-hash">'.$e($data['snapshot_hash']).'</span></p>';
         if(!$data['current'])$html.='<p role="status" class="mjop-note">Historische bronrevisie; geen nieuwe beoordeling of uitgifte. Maak een rapport van de actuele dossierrevisie.</p>';
+        if(($a['status']??'')==='issued')$html.='<p class="mjop-note">Uitgegeven op '.$e($a['issued_at']).' door operator '.$e($a['issued_by']).'. Het centrale R-nummer is gekoppeld aan exact dezelfde PDF en niet achteraf in de inhoud gestempeld. Nog geen verzendbewijs.</p>';
         return $html.OfficeReportApprovalView::render($a,$data['permissions'],$url,$csrf)
-            .'<p class="mjop-note">Goedkeuring is intern en betreft deze versie. Externe uitgifte en verzending zijn nog niet aangesloten.</p></div>';
+            .'<p class="mjop-note">Goedkeuring en uitgifte gelden voor deze exacte versie. Uitgifte verzendt geen e-mail. Externe verzending is nog niet aangesloten.</p></div>';
     }
 }
