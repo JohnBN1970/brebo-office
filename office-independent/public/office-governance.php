@@ -90,6 +90,18 @@ if($method==='GET' && is_int($requestedProject) && !isset($_GET['building_id']))
         $markerRepo=new \Brebo\Office\Governance\Infrastructure\OfficeRestpointMarkerRepository($db,$store,\Closure::fromCallable($resolver));
     }
     $records=[];$record=null;$csrf='';$canWrite=false;$choices=[];
+    $stockReady=false;$stockList=null;$stockReview=null;$stockNotice='';$stockPage=0;
+    $stockAction=in_array($_POST['action']??null,['approve_stock_order','issue_stock_order','confirm_stock_delivery'],true);
+    if($module==='procurement'&&getenv('OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED')==='enabled'){
+        require_once dirname(__DIR__).'/src/WorkingBudget/StockPurchaseControl.php';
+        require_once dirname(__DIR__).'/src/WorkingBudget/PurchaseOrderIssueService.php';
+        require_once dirname(__DIR__).'/src/Resources/OfficeStockWorkspace.php';
+        if(\Brebo\Office\WorkingBudget\StockPurchaseControl::enabled()){
+            try{\Brebo\Office\Resources\OfficeStockWorkspace::verifySchema($db);$stockReady=true;}
+            catch(Throwable $error){$stockNotice='Materiaalbestelbonnen: voorraadschema niet geverifieerd.';}
+        }
+    }
+    if($stockAction&&!$stockReady){http_response_code(403);exit('Materiaalbestelbonnen niet vrijgegeven.');}
     if (is_int($project)&&is_int($building)) {
         $records=$service->read($operator->operatorId,$module,$project,$building);
         $choices=$store->choices($operator->operatorId,$module,$project,$building);
@@ -113,6 +125,31 @@ if($method==='GET' && is_int($requestedProject) && !isset($_GET['building_id']))
         }
         if ($method==='POST') {
             if (!$canWrite || !\Brebo\Office\Governance\OfficeGovernanceCsrf::verify($_POST['csrf']??null,$operator->sessionId,$module,$project,$building,$secret,time())) {http_response_code(403);exit('Ongeldige formulierbeveiliging.');}
+            if($stockAction){
+                $orderId=filter_var($_POST['stock_order_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $actor=filter_var($operator->operatorId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $hash=($_POST['action']==='confirm_stock_delivery'?($_POST['delivery_order_hash']??null):($_POST['reviewed_hash']??null));$evidence=$_POST['stock_evidence']??null;
+                if(!is_int($orderId)||!is_int($actor)||!is_string($hash)||!is_string($evidence))throw new InvalidArgumentException('Ongeldige beoordeling.');
+                if($_POST['action']==='approve_stock_order'){
+                    \Brebo\Office\WorkingBudget\StockPurchaseControl::approve($db,$project,$orderId,$actor,$evidence,$hash);
+                }elseif($_POST['action']==='confirm_stock_delivery'){
+                    $open=\Brebo\Office\Resources\OfficeStockWorkspace::integer($_POST['delivery_open']??null,true);
+                    $revision=\Brebo\Office\Resources\OfficeStockWorkspace::integer($_POST['delivery_revision']??null);
+                    $operation=$_POST['delivery_operation']??null;$date=$_POST['delivery_date']??null;
+                    if(!in_array($operation,['confirm','revoke'],true)||!is_string($date)
+                        ||($operation==='confirm'&&$date==='')||($operation==='revoke'&&$date!==''))
+                        throw new InvalidArgumentException('Kies een bevestigde leverdatum of maak de datum onbekend.');
+                    \Brebo\Office\WorkingBudget\StockPurchaseControl::confirmDelivery($db,$project,$orderId,$actor,$open,$revision,
+                        $operation==='revoke'?null:$date,$evidence,$hash);
+                }else{
+                    require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
+                    $access=new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
+                    $issue=new \Brebo\Office\WorkingBudget\PurchaseOrderIssueService($db,
+                        static fn(int $p,int $a,string $action):bool=>$action==='issue_purchase_order'&&$access->canManage($a,$p));
+                    $issue->issue($project,$orderId,$actor,$evidence,$hash);
+                }
+                header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'stock_order'=>$orderId]),true,303);exit;
+            }
             $markerAction=$_POST['marker_operation']??'create';
             $markerId=null;$markerRevision=0;
             if (in_array($_POST['action']??null,['save_drawing_marker','save_photo_marker'],true)) {
@@ -159,6 +196,21 @@ if($method==='GET' && is_int($requestedProject) && !isset($_GET['building_id']))
             }
             $saved=$service->save($operator->operatorId,$module,$_POST);
             header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$saved['id']]),true,303);exit;
+        }
+        if($stockReady){
+            $actor=filter_var($operator->operatorId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $stockPage=filter_var($_GET['stock_page']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>10000]]);
+            if(!is_int($actor)||!is_int($stockPage))throw new InvalidArgumentException('Ongeldige materiaalorderselectie.');
+            try{
+                $stockList=\Brebo\Office\WorkingBudget\StockPurchaseControl::listing($db,$project,$actor,$stockPage);
+                if(isset($_GET['stock_order'])){
+                    $id=filter_var($_GET['stock_order'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                    if(!is_int($id))throw new InvalidArgumentException('Ongeldige materiaalorder.');
+                    $stockReview=\Brebo\Office\WorkingBudget\StockPurchaseControl::review($db,$project,$id,$actor);
+                }
+            }catch(DomainException $error){
+                $stockNotice='Materiaalbestelbon niet beschikbaar voor deze scope of bron niet actueel. Controleer de bestaande registratie.';
+            }
         }
         if (isset($_GET['id'])) {
             $id=filter_var($_GET['id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -345,6 +397,69 @@ header('Content-Type: text/html; charset=utf-8');
 <nav class="tabs" aria-label="Projectbeheersing"><?php foreach($moduleLinks as $key=>$route): ?><?php if(!isset($projectOverview[$key])) continue; ?><a class="<?= $key===$module?'current':'' ?>" href="<?= $e('/office-test/'.$route.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building])) ?>"><?= $e($titles[$key]) ?></a><?php endforeach; ?></nav>
 <div class="kpis"><div class="kpi"><small>Registraties</small><strong><?= count($records) ?></strong></div><div class="kpi"><small>Openstaand</small><strong><?= $activeCount ?></strong></div><div class="kpi <?= $late?'warn':'' ?>"><small>Termijn verstreken</small><strong><?= $late ?></strong></div><?php if($module!=='procurement'): ?><div class="kpi <?= $urgent?'danger':'' ?>"><small><?= $module==='quality'?'Vrijgaveblokkades':'Hoge risico’s (15+)' ?></small><strong><?= $urgent ?></strong></div><?php else: ?><div class="kpi"><small>Verstrekte opdrachten excl. btw</small><strong>€ <?= $e(number_format($amount/100,2,',','.')) ?></strong></div><?php endif; ?></div>
 <p><a href="/office-test/projecten/detail?id=<?= $e($project) ?>">Terug naar project</a> · Gebouw <?= $e($building) ?></p>
+<?php if($module==='procurement'&&($stockReady||$stockNotice!=='')): ?>
+<section><h2>Materiaalbestelbonnen vanuit Resources</h2>
+<p>Projectbrede voorraadtekorten. Dezelfde bestaande materiaalbestelbon wordt beoordeeld; geen tweede registratie. Deze werkvoorraad wordt nog niet bij het bestaande verplichtingentotaal opgeteld.</p>
+<?php if($stockNotice!==''): ?><p role="status"><?= $e($stockNotice) ?></p><?php endif; ?>
+<?php if($stockList!==null): ?>
+<table><thead><tr><th>Bestelbon</th><th>Status</th><th>Beoordelaar</th></tr></thead><tbody>
+<?php foreach($stockList['rows'] as $stockOrder): ?>
+<tr><td><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'stock_order'=>$stockOrder['id'],'stock_page'=>$stockPage])) ?>">Materiaalbestelbon <?= $e($stockOrder['id']) ?></a></td><td><?= $e(match($stockOrder['status']){'draft'=>$stockOrder['approved_by']===null?'Ter beoordeling':'Goedgekeurd (hercontrole bij verstrekking)','issued'=>'Opdracht geregistreerd','cancelled'=>'Geannuleerd',default=>'Controle vereist'}) ?></td><td><?= $stockOrder['approved_by']===null?'—':$e($stockOrder['approved_by']) ?></td></tr>
+<?php endforeach; ?></tbody></table>
+<?php if($stockList['rows']===[]): ?><p>Geen voorraadgestuurde materiaalbestelbonnen.</p><?php endif; ?>
+<nav aria-label="Materiaalbestelbonnen paginering"><?php if($stockPage>0): ?><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'stock_page'=>$stockPage-1])) ?>">Vorige</a> <?php endif; ?><?php if($stockList['more']): ?><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'stock_page'=>$stockPage+1])) ?>">Volgende</a><?php endif; ?></nav>
+<?php endif; ?>
+<?php if($stockReview!==null):
+$sr=$stockReview;
+$qty=static fn(mixed $n):string=>is_int($n)&&$n>=0?\Brebo\Office\Resources\OfficeStockWorkspace::format($n):'Onbekend';
+$money=static fn(int $n):string=>intdiv($n,100).','.str_pad((string)($n%100),2,'0',STR_PAD_LEFT);
+?>
+<h3>Materiaalbestelbon <?= $e($sr['order_id']) ?> — inhoud beoordelen</h3>
+<dl>
+<dt>Leverancier</dt><dd><?= $e($sr['supplier_name']) ?> (<?= $e($sr['supplier_relation_id']) ?>)</dd>
+<dt>Artikel</dt><dd><?= $e($sr['article_code'].' · '.$sr['specification']) ?></dd>
+<dt>Werkbegroting / regel</dt><dd><?= $e($sr['baseline_id'].' / '.$sr['baseline_line_id']) ?></dd>
+<dt>Benodigd</dt><dd><?= $e($qty($sr['source']['budget_milli']).' '.$sr['unit']) ?></dd>
+<dt>Nieuw gereserveerd</dt><dd><?= $e($qty($sr['source']['new_reservation_milli']).' '.$sr['unit']) ?></dd>
+<dt>Bestaande orderdekking</dt><dd><?= $e($qty($sr['source']['existing_order_coverage_milli']).' '.$sr['unit']) ?></dd>
+<dt>Netto tekort bij generatie</dt><dd><?= $e($qty($sr['source']['shortage_milli']).' '.$sr['unit']) ?></dd>
+<dt>Te bestellen</dt><dd><?= $e($qty($sr['quantity_milli']).' '.$sr['unit']) ?></dd>
+<dt>Verpakking / afrondingsoverschot</dt><dd><?= $e($qty($sr['source']['pack_milli']).' / '.$qty($sr['source']['rounding_surplus_milli']).' '.$sr['unit']) ?></dd>
+<dt>Prijs per basiseenheid excl. btw</dt><dd>€ <?= $e($money($sr['unit_price_cents'])) ?></dd>
+<dt>Prijsbron</dt><dd><?= $e($sr['source']['price_source_ref']??'Onbekend') ?></dd>
+<dt>Voorraadscope</dt><dd><?= $e($sr['source']['scope_ref']??'Onbekend') ?></dd>
+<dt>Opsteller</dt><dd><?= $e($sr['maker']) ?></dd>
+<dt>Broncontrole</dt><dd><code><?= $e($sr['hash']) ?></code></dd>
+</dl>
+<?php if($sr['conflict']): ?><p role="alert">Bestaande inkoopregistraties vereisen afstemming. Goedkeuren en verstrekken geblokkeerd.</p><?php endif; ?>
+<?php if($sr['approval']!==null): ?><p>Beoordeling: <?= $e($sr['approval']['approved_by']) ?> · <?= $e($sr['approval']['approved_at']) ?> · <?= $e($sr['approval']['reason']) ?>. <?= $sr['approval_matches']?'Bron komt overeen.':'Bron gewijzigd: controle vereist.' ?></p><?php endif; ?>
+<?php if($sr['approval']!==null&&$sr['approval']['issued_by']!==null): ?><p>Verstrekking geregistreerd: <?= $e($sr['approval']['issued_by']) ?> · <?= $e($sr['approval']['issued_at']) ?> · <?= $e($sr['approval']['issue_evidence']) ?></p><?php endif; ?>
+<?php if($sr['delivery']!==null): $delivery=$sr['delivery']; ?>
+<h3>Leveringsplanning</h3>
+<p>Ontvangen: <?= $e($qty($delivery['received_milli']).' '.$sr['unit']) ?> · Nog te leveren: <?= $e($qty($delivery['open_milli']).' '.$sr['unit']) ?>.</p>
+<p><?= $e(match($delivery['state']){'confirmed'=>'Bevestigde leverdatum: '.$delivery['expected_on'],'complete'=>'Volledig ontvangen','review_required'=>'Leverbevestiging vereist broncontrole',default=>'Leverdatum nog niet bevestigd'}) ?></p>
+<?php if($delivery['last_evidence']!==null): ?><p>Laatste bevestigingsreferentie: <?= $e($delivery['last_evidence']) ?> · <?= $e($delivery['last_recorded_at']) ?> · medewerker <?= $e($delivery['last_actor']) ?></p><?php endif; ?>
+<?php if($canWrite&&$sr['can_confirm_delivery']): ?>
+<form class="office-dossier-form" method="post" action="<?= $e($path) ?>">
+<?php foreach(['action'=>'confirm_stock_delivery','csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'stock_order_id'=>$sr['order_id'],
+'delivery_order_hash'=>$sr['hash'],'delivery_open'=>$delivery['open_milli'],'delivery_revision'=>$delivery['revision']] as $k=>$value): ?>
+<input type="hidden" name="<?= $e($k) ?>" value="<?= $e($value) ?>">
+<?php endforeach; ?>
+<label>Levering<select name="delivery_operation"><option value="confirm">Datum voor volledig resterend aantal bevestigen</option><option value="revoke">Bevestiging intrekken / datum onbekend</option></select></label>
+<label>Leverdatum<input type="date" name="delivery_date" value="<?= $e($delivery['expected_on']??'') ?>"></label>
+<label>Referentie leveranciersbevestiging of reden intrekking<input name="stock_evidence" required maxlength="500"></label>
+<p>Gebruik uitsluitend een bevestigde datum voor de gehele openstaande hoeveelheid. Bij verschillende deelleverdatums de datum onbekend laten totdat de restantplanning is bevestigd. Dit is geen ontvangstboeking.</p>
+<button>Leverdatum registreren</button></form>
+<?php endif; endif; ?>
+<?php if($canWrite&&($sr['can_approve']||$sr['can_issue'])): ?>
+<form class="office-dossier-form" method="post" action="<?= $e($path) ?>">
+<?php foreach(['action'=>$sr['can_approve']?'approve_stock_order':'issue_stock_order','csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'stock_order_id'=>$sr['order_id'],'reviewed_hash'=>$sr['hash']] as $k=>$value): ?>
+<input type="hidden" name="<?= $e($k) ?>" value="<?= $e($value) ?>">
+<?php endforeach; ?>
+<label><?= $sr['can_approve']?'Reden onafhankelijke goedkeuring':'Referentie daadwerkelijke opdrachtverstrekking (geen verzending vanuit dit scherm)' ?><input name="stock_evidence" required maxlength="500"></label>
+<button><?= $sr['can_approve']?'Materiaalbestelbon goedkeuren':'Verstrekking registreren' ?></button></form>
+<?php endif; ?>
+<?php endif; ?></section><?php endif; ?>
 <section><h2>Dossieroverzicht</h2><nav class="tabs" aria-label="Dossierfilter"><?php foreach(['all'=>'Alles','open'=>'Openstaand','overdue'=>'Te laat','closed'=>'Afgerond'] as $key=>$label): ?><a class="<?= $filterStatus===$key?'current':'' ?>" href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'status'=>$key])) ?>"><?= $e($label) ?> (<?= $key==='all'?count($records):($key==='open'?$activeCount:($key==='overdue'?$late:count($records)-$activeCount)) ?>)</a><?php endforeach; ?></nav><table><thead><tr><th>Onderwerp</th><th>Status</th><th>Eigenaar</th><th>Termijn</th></tr></thead><tbody>
 <?php foreach(array_slice($visibleRecords,0,200) as $r): ?><tr><td><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$r['id']])) ?>"><?= $e($r['title']) ?></a><?php if($module==='quality' && ($r['payload']['record_kind']??'quality')==='restpunt'): ?> · Restpunt<?php endif; ?></td><td><?= $e($statusLabels[$r['status']]??$r['status']) ?></td><td><?= $e($display('owner',$r['payload']['owner'])) ?></td><td><?= $e($r['payload']['due_date']) ?></td></tr><?php endforeach; ?>
 </tbody></table><?php if($visibleRecords===[]): ?><p>Geen registraties voor dit filter.</p><?php endif; ?><p>Gesorteerd op termijn (eerstvolgende bovenaan). Maximaal 200 resultaten per filter.</p></section>

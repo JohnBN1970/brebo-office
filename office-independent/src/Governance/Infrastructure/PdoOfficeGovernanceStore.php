@@ -104,6 +104,10 @@ final class PdoOfficeGovernanceStore implements OfficeGovernanceStore
                 default => null,
             };
             if ($extra!==null && !$this->allowed($actor,$module,$extra,$r['project_id'],$r['building_id'])) throw new \DomainException('Mandaat ontbreekt.');
+            if ($module==='procurement' && getenv('OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED')==='enabled') {
+                require_once dirname(__DIR__,2).'/WorkingBudget/StockPurchaseControl.php';
+                \Brebo\Office\WorkingBudget\StockPurchaseControl::guardLegacyWrite($this->db,$r['project_id'],$r['status']);
+            }
             $oldCommand=$this->rows('SELECT fingerprint,result_json FROM office_governance_commands WHERE operator_id=? AND command_key=?',[$actor,$command]);
             if ($oldCommand!==[]) {
                 if (!hash_equals($oldCommand[0]['fingerprint'],$fingerprint)) throw new \DomainException('Opdrachtcode eerder gebruikt voor andere inhoud.');

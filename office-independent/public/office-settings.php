@@ -246,6 +246,7 @@ th{font-size:13px;color:#60748a}.tag{display:inline-block;border-radius:20px;bac
 <div class="grid">
 <section class="card"><h2>Algemeen</h2><p class="muted">Organisatie en gebruikers</p><a href="/office-test/instellingen/organisatie/projectrechten">Organisatie en projectrechten ›</a></section>
 <?php if (getenv('OFFICE_CRM_RELATION_TYPES_SCHEMA_VERIFIED')==='enabled'): ?><section class="card"><h2>Relatietypen</h2><p class="muted">Centrale CRM-relatietypen</p><a href="/office-test/instellingen/organisatie/relatietypen">Relatietypen beheren ›</a></section><?php endif; ?>
+<?php if (getenv('OFFICE_TEST_STOCK_ENABLED')==='enabled' && getenv('OFFICE_TEST_STOCK_SCHEMA_VERIFIED')==='enabled'): ?><section class="card"><h2>Voorraad</h2><p class="muted">Magazijnen, artikelen, voorraadbeleid en rechten</p><a href="/office-test/instellingen/voorraad">Voorraad beheren ›</a></section><?php endif; ?>
 <section class="card"><h2>Financieel</h2><p class="muted">Standaardvaluta en bedragnotatie</p><a href="/office-test/instellingen/organisatie/financieel">Financiële instellingen ›</a></section>
 <section class="card"><h2>Beveiliging</h2><p class="muted">Rollen, rechten en goedkeuring</p><a href="/office-test/instellingen/organisatie/projectrechten">Projectrechten ›</a></section>
 <section class="card"><h2>Kanalen</h2><p class="muted">E-mail en communicatie</p><a href="/office-test/instellingen/email">E-mailinstellingen ›</a></section>
