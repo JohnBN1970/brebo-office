@@ -101,7 +101,14 @@ $stale=$clock::read($db,'reader',[['id'=>7]],new DateTimeImmutable('2026-11-17 1
 $staleByPerson=array_column($stale['rows'],null,'person_id');
 if($staleByPerson[1]['status']!=='review'||$staleByPerson[1]['session_seconds']!==0)throw new RuntimeException('Stale open evidence was counted as labour');
 $markup=$clock::render('fixtureNonce',7);
-if(!str_contains($markup,'live_project=7')||!str_contains($markup,'nonce="fixtureNonce"')||!str_contains($markup,'Netto werktijd loopt mee'))throw new RuntimeException('Live view scope/nonce/provisional label missing');
+if(!str_contains($markup,'live_project=7')||!str_contains($markup,'nonce="fixtureNonce"')||!str_contains($markup,'Netto uren zijn voorlopig.'))throw new RuntimeException('Live view scope/nonce/provisional label missing');
+$summaryStart=strpos($markup,'<table class="inzet-live-summary">');
+$detailsStart=strpos($markup,'<details class="inzet-live-details">');
+if($summaryStart===false||$detailsStart===false||$summaryStart>=$detailsStart||str_contains($markup,'<details open'))throw new RuntimeException('Live summary must precede collapsed details');
+$compact=substr($markup,$summaryStart,$detailsStart-$summaryStart);
+if(substr_count($compact,'<th ')!==2||!str_contains($compact,'>Project</th>')||!str_contains($compact,'>Netto uren</th>')||str_contains($compact,'Medewerker'))throw new RuntimeException('Compact live view must show only project and net hours');
+foreach(['data-clock-summary','data-clock-rows','data-clock-updated','inzet-live-status-text','stale?\'neutral\'','\'orange\'','\'green\'','\'red\'','summary.replaceChildren(compact)','summary.replaceChildren();','setInterval(poll,15000)'] as $contract)if(!str_contains($markup,$contract))throw new RuntimeException('Live clock presentation contract missing: '.$contract);
+if(!str_contains($markup,'09:30–09:45')||!str_contains($markup,'Netto vandaag')||!str_contains($markup,'Aanwezig sinds'))throw new RuntimeException('Live details lost original information');
 echo "ONSITE_LIVE_CLOCK_PASS\n";
 
 require_once __DIR__.'/../src/Inzet/OfficeInzetStandardTime.php';

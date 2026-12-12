@@ -96,16 +96,20 @@ final class OfficeInzetLiveClock
     {
         $e=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         $url='/office-test/projecten?view=inzet&live_clock=1'.($project===null?'':'&live_project='.$project);
-        $html='<section class="project-panel inzet-live-panel" data-onsite-clock-url="'.$e($url).'"><h3>OnSite · lopende klokregistraties</h3>'
-            .'<p>Bruto kloktijd blijft intact. Netto werktijd loopt mee onder aftrek van verstreken standaardpauzes (09:30–09:45, 12:00–12:30, 14:30–14:45). Dit is voorlopig; de normdag wordt pas bij beoordeling geboekt.</p>'
-            .'<p data-clock-status role="status">Klokbron ophalen…</p><div class="project-table-scroll"><table><thead><tr>'
-            .'<th>Medewerker</th><th>Project</th><th>Status</th><th>Aanwezig sinds</th><th>Lopende bruto klok</th><th>Bruto vandaag</th><th>Standaardpauze</th><th>Netto vandaag</th></tr></thead><tbody data-clock-rows></tbody></table></div>'
+        $html='<section class="project-panel inzet-live-panel" data-onsite-clock-url="'.$e($url).'"><h3>OnSite</h3>'
+            .'<p data-clock-status role="status">Klokbron ophalen…</p>'
+            .'<table class="inzet-live-summary"><thead><tr><th scope="col">Project</th><th scope="col">Netto uren</th></tr></thead><tbody data-clock-summary></tbody></table>'
+            .'<details class="inzet-live-details"><summary>Details</summary>'
+            .'<p>Netto uren zijn voorlopig. Standaardpauzes: 09:30–09:45, 12:00–12:30 en 14:30–14:45. De normdag wordt pas bij beoordeling geboekt; bruto kloktijd blijft intact.</p>'
+            .'<p data-clock-updated></p><div class="project-table-scroll"><table><thead><tr>'
+            .'<th>Medewerker</th><th>Project</th><th>Status</th><th>Aanwezig sinds</th><th>Lopende bruto klok</th><th>Bruto vandaag</th><th>Standaardpauze</th><th>Netto vandaag</th></tr></thead><tbody data-clock-rows></tbody></table></div></details>'
             .'<noscript>Live weergave vereist JavaScript.</noscript></section>';
         $script=<<<'JS'
 (function(){
   const root=document.querySelector('[data-onsite-clock-url]');
   if(!root)return;
   const tbody=root.querySelector('[data-clock-rows]'),note=root.querySelector('[data-clock-status]');
+  const summary=root.querySelector('[data-clock-summary]'),updated=root.querySelector('[data-clock-updated]');
   let sample=null,received=0,busy=false;
   const duration=value=>{
     const s=Math.max(0,Math.floor(value));
@@ -115,8 +119,10 @@ final class OfficeInzetLiveClock
     if(!sample)return;
     const age=Math.max(0,(performance.now()-received)/1000);
     const stale=age>35;
-    note.textContent=stale?'Verbinding niet actueel; klok stilgezet.':'Gecontroleerd '+new Date(sample.as_of*1000).toLocaleTimeString('nl-NL',{timeZone:'Europe/Brussels'})+' · '+sample.rows.length+' medewerker-projectcombinaties';
-    const fragment=document.createDocumentFragment(), personRows=new Map();
+    note.textContent=stale?'Verbinding niet actueel; klok stilgezet.':'';
+    note.hidden=!stale;
+    updated.textContent='Gecontroleerd '+new Date(sample.as_of*1000).toLocaleTimeString('nl-NL',{timeZone:'Europe/Brussels'})+' · '+sample.rows.length+' registratieregels';
+    const fragment=document.createDocumentFragment(), compact=document.createDocumentFragment(), personRows=new Map();
     for(const row of sample.rows){
       const tr=document.createElement('tr');
       const delta=row.status==='active'?Math.min(age,35,Math.max(0,row.tick_until-sample.as_of)):0;
@@ -133,11 +139,28 @@ final class OfficeInzetLiveClock
       const values=[row.name,row.project,state,row.start_label||'—',clock,total,review?'—':duration(pause),net];
       for(const value of values){const td=document.createElement('td');td.textContent=String(value);tr.append(td);}
       fragment.append(tr);
+      // Presentation only: use the same validated net duration and status as details.
+      const tone=stale?'neutral':review||row.status==='active'&&inBreak?'orange':row.status==='active'?'green':'red';
+      const symbol=stale?'○':review?'!':row.status==='active'?(inBreak?'Ⅱ':'●'):'■';
+      const compactRow=document.createElement('tr'), projectCell=document.createElement('td'), hoursCell=document.createElement('td');
+      projectCell.textContent=row.project;
+      const chip=document.createElement('span');
+      chip.className='inzet-live-hours inzet-live-'+tone;
+      const accessibleState=stale?'Laatste stand; verbinding niet actueel':state;
+      chip.title=accessibleState;
+      const icon=document.createElement('span');icon.setAttribute('aria-hidden','true');icon.textContent=symbol;
+      const label=document.createElement('span');label.className='inzet-live-status-text';label.textContent=accessibleState+': ';
+      chip.append(icon,label,document.createTextNode(net));
+      hoursCell.append(chip);compactRow.append(projectCell,hoursCell);compact.append(compactRow);
       const list=personRows.get(row.person_id)||[];
       list.push(row.project+': '+state+' · '+net+' netto ('+total+' bruto)');personRows.set(row.person_id,list);
     }
-    if(!sample.rows.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=8;td.textContent='Geen zichtbare aanwezigheid vandaag.';tr.append(td);fragment.append(tr);}
+    if(!sample.rows.length){
+      const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=8;td.textContent='Geen zichtbare aanwezigheid vandaag.';tr.append(td);fragment.append(tr);
+      const empty=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=2;cell.textContent='Geen registraties vandaag.';empty.append(cell);compact.append(empty);
+    }
     tbody.replaceChildren(fragment);
+    summary.replaceChildren(compact);
     for(const cell of document.querySelectorAll('[data-onsite-live-person]')){
       if(cell.dataset.onsiteLiveDate!==sample.date){cell.textContent='';continue;}
       cell.textContent=(personRows.get(Number(cell.dataset.onsiteLivePerson))||[]).join(' | ');
@@ -153,7 +176,8 @@ final class OfficeInzetLiveClock
       if(!Number.isFinite(data.as_of)||typeof data.date!=='string'||!Array.isArray(data.rows))throw Error('clock');
       sample=data;received=performance.now();render();
     }catch(error){
-      sample=null;tbody.replaceChildren();
+      sample=null;tbody.replaceChildren();summary.replaceChildren();
+      note.hidden=false;updated.textContent='';
       note.textContent='OnSite-klokbron niet beschikbaar. Geen geschatte uren.';
       for(const cell of document.querySelectorAll('[data-onsite-live-person]'))cell.textContent='';
     }finally{busy=false;}
