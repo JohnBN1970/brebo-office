@@ -41,9 +41,13 @@ final class OfficeMaintenanceActions
             }
             // The dossier revision retains archived evidence; remove only the active reference.
             if($type==='scenarios'){
-                unset($dossier['dmjop_energy'][$id],$dossier['dmjop_assets'][$id]);
+                unset($dossier['dmjop_energy'][$id],$dossier['dmjop_assets'][$id],$dossier['dmjop_funding'][$id]);
             }
             if($type==='measures'){
+                foreach($dossier['dmjop_funding']??[] as $scenario=>$records){
+                    unset($dossier['dmjop_funding'][$scenario][$id]);
+                    if($dossier['dmjop_funding'][$scenario]===[])unset($dossier['dmjop_funding'][$scenario]);
+                }
                 foreach($dossier['dmjop_assets']??[] as $scenario=>$assets){
                     unset($dossier['dmjop_assets'][$scenario][$id]);
                     if($dossier['dmjop_assets'][$scenario]===[])unset($dossier['dmjop_assets'][$scenario]);
@@ -56,6 +60,18 @@ final class OfficeMaintenanceActions
         if($action==='save_measure')foreach(['unit_cost_euros','vat_percent'] as $field){
             if(array_key_exists($field,$post['entity'])&&(!is_scalar($post['entity'][$field])||trim((string)$post['entity'][$field])===''))
                 throw new InvalidArgumentException('Vul de eenheidsraming en het btw-tarief bewust in; gebruik nul alleen wanneer dit werkelijk van toepassing is.');
+        }
+        if($action==='save_dmjop_funding'){
+            $raw=$post['entity'];
+            foreach(['regular','eligible','cap','awarded','received'] as $name)$raw[$name.'_cents']=self::hundredths($raw[$name.'_euros']??null);
+            $method=$raw['calculation_method']??null;
+            if($method==='fixed')$raw['fixed_cents']=self::hundredths($raw['fixed_euros']??null);
+            if($method==='percentage')$raw['rate_bps']=self::hundredths($raw['rate_percent']??null);
+            if($method==='unit'){
+                $raw['unit_rate_cents']=self::hundredths($raw['unit_rate_euros']??null);
+                $raw['eligible_quantity_hundredths']=self::hundredths($raw['eligible_quantity']??null);
+            }
+            return OfficeMaintenanceInput::validate(OfficeMaintenanceSubsidies::save(OfficeMaintenanceInput::validate($dossier),$raw));
         }
         if($action==='save_dmjop_energy'){
             $raw=$post['entity'];

@@ -36,10 +36,17 @@ final class OfficeMaintenanceDmjop
      */
     public static function sourceHash(array $d,string $scenarioId):string
     {
-        $scenario=array_column($d['scenarios'],null,'id')[$scenarioId]??null;
+        $scenarios=array_column($d['scenarios'],null,'id');
+        $scenario=$scenarios[$scenarioId]??null;
         if($scenario===null)throw new InvalidArgumentException('Onbekend DMJOP-scenario.');
-        return hash('sha256',json_encode([$d['settings'],$d['elements'],$d['defects'],$d['measures'],
-            $d['cost_factors'],$d['maintenance_policy']['active']??null,$scenario],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+        $source=[$d['settings'],$d['elements'],$d['defects'],$d['measures'],
+            $d['cost_factors'],$d['maintenance_policy']['active']??null,$scenario];
+        // Optimization eligibility and savings depend on the technical basis,
+        // not only the selected alternative. Bind that live dependency even
+        // when a stored cluster has already become inactive. Older cluster
+        // evidence deliberately requires re-review; ordinary hashes stay intact.
+        if(is_array($scenario['optimization']??null))$source[]=['cluster_basis'=>$scenarios['basis']??null];
+        return hash('sha256',json_encode($source,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
     }
 
     public static function energy(mixed $raw):array
@@ -149,7 +156,7 @@ final class OfficeMaintenanceDmjop
             $assets[]=['measure_id'=>$id,'name'=>$names[$id],'status'=>$active?'assessed':'stale','evidence'=>$record,
                 'schedule'=>$active?self::depreciation($record):null];
         }
-        return ['energy'=>$energy,'assets'=>$assets];
+        return ['energy'=>$energy,'assets'=>$assets,'funding'=>OfficeMaintenanceSubsidies::project($d,$scenario)];
     }
 
     /** Full-year, straight-line policy, explicitly selected by the client.

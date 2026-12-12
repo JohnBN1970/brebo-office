@@ -101,7 +101,7 @@ try {
     $csrf = is_string($secret) && strlen($secret) >= 32 && strlen($operator->sessionId) === 64
         ? hash_hmac('sha256', 'maintenance:' . $buildingId, $operator->sessionId . $secret) : '';
     $tab = $_GET['tab'] ?? 'overview';
-    if (!is_string($tab) || !in_array($tab, ['overview','policy','inspection','defects','measures','planning','scenarios','factors','allocation','capitalisation','dmjop','reports'], true)) $respondError(400, 'Onbekend onderdeel.');
+    if (!is_string($tab) || !in_array($tab, ['overview','policy','inspection','defects','measures','planning','scenarios','factors','allocation','capitalisation','dmjop','subsidies','reports'], true)) $respondError(400, 'Onbekend onderdeel.');
     $part = is_string($_GET['part']??null)&&preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/D',$_GET['part'])?$_GET['part']:'';
     $scenarioId = $method === 'POST' ? ($_POST['scenario_id'] ?? $_GET['scenario_id'] ?? 'basis') : ($_GET['scenario_id'] ?? 'basis');
     if (!is_string($scenarioId) || !preg_match('/^[a-zA-Z0-9_-]{1,64}$/D', $scenarioId)) $respondError(400, 'Ongeldig scenario.');
