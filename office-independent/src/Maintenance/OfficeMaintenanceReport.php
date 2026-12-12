@@ -310,6 +310,11 @@ final class OfficeMaintenanceReport
                 }else $financial.=' Clustervoordelen betreffen het volledige cluster; het totaal voor deze deel-/periodeselectie is geen afzonderlijke clusterbesparing.';
             }
         }
+        if(($p['dmjop']??null)!==null){
+            $energy=$p['dmjop']['energy']??null;
+            $financial.=$energy!==null&&$energy['status']==='assessed'?' De gecombineerde energieberekening voor '.$energy['evidence']['model_year'].' geeft '.self::num($energy['saving_percent'],2).'% energiebesparing ten opzichte van de nulmeting (± '.self::num($energy['uncertainty_percentage_points'],2).' procentpunt).':' Er is geen actuele gecombineerde energiebesparing vastgesteld.';
+            if(($p['dmjop']['assets']??[])!==[])$financial.=' De afzonderlijke afschrijvingsstaat is geen onderhoudsuitgave of reservering.';
+        }
         $actions=[];
         if($risk['critical']>0||$risk['high']>0)$actions[]='beoordeel de hoge en kritieke risico’s met voorrang';
         if($confirmed<$count||$count===0)$actions[]='vul de ontbrekende inspectiegegevens aan';
@@ -360,6 +365,33 @@ final class OfficeMaintenanceReport
         return $html;
     }
 
+    /** Read exclusively from frozen plan data; no reassessment during report rendering. */
+    public static function dmjopRows(?array $data):array
+    {
+        if($data===null)return [];
+        $e=$data['energy']??null;$rows=[];
+        if($e===null)$rows[]=['Energieprestatie','Niet vastgesteld (geen gecombineerde berekening).'];
+        elseif($e['status']!=='assessed')$rows[]=['Energieprestatie','Herbeoordeling vereist: scenario of bron gewijzigd.'];
+        else{
+            $r=$e['evidence'];
+            $rows[]=['Energiebesparing',self::num($e['saving_percent'],2).' % (onzekerheidsmarge ± '.self::num($e['uncertainty_percentage_points'],2).' procentpunt)'];
+            $rows[]=['Resterend energieverbruik',self::num($e['remaining_percent'],2).' % van de nulmeting'];
+            $rows[]=['Nulmeting en modeljaar',$r['baseline_year'].' / '.$r['model_year'].' · '.$r['baseline_source'].' / '.$r['model_source']];
+            $rows[]=['Afbakening en methodiek',$r['boundary'].' · '.$r['method']];
+            $rows[]=['Samenhang maatregelen',$r['interaction']];
+        }
+        foreach($data['assets']??[] as $a){$r=$a['evidence'];$rows[]=['Afschrijving · '.$a['name'],$a['status']==='assessed'?'Lineair, volledig jaar vanaf '.$r['start_year'].' · grondslag '.self::money($r['acquisition_cents'],1).' · restwaarde '.self::money($r['residual_cents'],1).' · economisch '.$r['economic_life_years'].' jaar · technisch '.$r['technical_life_years'].' jaar · bron '.$r['source']:'Herbeoordeling vereist: scenario of bron gewijzigd.'];}
+        return $rows;
+    }
+
+    private static function exactEuro(int $cents):string{return '€ '.number_format($cents/100,2,',','.');}
+
+    public static function dmjopAssetRows(?array $data):array
+    {
+        $rows=[];foreach($data['assets']??[] as $a)foreach($a['schedule']['years']??[] as $y)$rows[]=[$a['name'],$y['year'],self::exactEuro($y['opening_cents']),self::exactEuro($y['depreciation_cents']),self::exactEuro($y['closing_cents'])];
+        return $rows;
+    }
+
     public static function html(array $snapshot):string
     {
         $rounding=(int)($snapshot['dossier']['settings']['estimate_rounding_euros']??100);$money=static fn(mixed $value):string=>self::money($value,$rounding);
@@ -388,6 +420,7 @@ final class OfficeMaintenanceReport
         $wholeBuilding=($plan['fund_scope']??'whole_building')==='whole_building';
         if($wholeBuilding){$h.='<section class="mjop-report-section"><p class="mjop-eyebrow">07 / KAPITALISATIE</p><h2>Reservefonds & financieringsruimte</h2><p>Gemiddelde onderhoudskosten en benodigde jaarlijkse reservering zijn verschillende bedragen. De benodigde vaste storting houdt rekening met de timing van iedere onderhoudsuitgave.</p>'.self::fundChart($plan);$rows=[];foreach($plan['years'] as $r)$rows[]=[$r['year'],$money($r['opening_balance_cents']),$money($r['contribution_cents']),$money($r['interest_cents']),$money($r['total_cents']),$money($r['closing_balance_cents'])];$h.=self::table(['Jaar','Beginreserve','Storting','Rente','Onderhoud','Eindreserve'],$rows).'</section>';}
         $h.='<section class="mjop-report-section"><p class="mjop-eyebrow">RAMING / FACTOREN</p><h2>Opbouw van de onderhoudsraming</h2><p>Basisraming × scenariofactor × toepasselijke factoren; daarna indexering naar uitvoeringsjaar en eenmaal btw. De tabel toont de raming op vast prijspeil, vóór indexering en btw. Herhaalde maatregelen staan één keer in deze opbouw. Een streepje betekent dat de basis vóór factoren niet in deze historische versie is vastgelegd.</p>'.self::table(['Factor','Toepassing','Vermenigvuldiging','Status','Onderbouwing'],self::factorRows($d,$plan),'Geen afzonderlijke factoren ingesteld.').self::table(['Maatregel / ramingsbron','Basisraming','Gecombineerde factor','Na factoren'],self::factorBreakdownRows($d,$plan)).'</section>';
+        if(($plan['dmjop']??null)!==null)$h.='<section class="mjop-report-section"><h2>DMJOP · Verduurzaming en afschrijving</h2>'.self::table(['Onderwerp','Vastlegging'],self::dmjopRows($plan['dmjop'])).self::table(['Maatregel','Jaar','Beginboekwaarde','Afschrijving','Eindboekwaarde'],self::dmjopAssetRows($plan['dmjop'])).'<p>Afschrijving staat los van onderhoudsuitgaven en reservefonds. Energieprestatie betreft het volledige gebouw en is geen gegarandeerd verbruik.</p></section>';
         $h.='<section class="mjop-report-section"><p class="mjop-eyebrow">'.($wholeBuilding?'08':'07').' / VERANTWOORDING</p><h2>Uitgangspunten & herleidbaarheid</h2>'.self::narrativeHtml($snapshot,'conclusion','Conclusie en vervolgadvies').self::table(['Onderwerp','Uitgangspunt'],self::assumptions($snapshot)).'<p class="mjop-note">NEN 2767 onderbouwt de technische conditieregistratie. De onderhoudsstrategie, financiële aannames en verdeelsleutels zijn afzonderlijke beleidskeuzes. Een rapportvastlegging is geen NEN-certificaat.</p></section><footer class="mjop-report-footer">BREBO Bouw en Advies B.V. · CompanyControl · '.self::h($snapshot['report_id']??'Concept').'</footer></main></body></html>';
         return $h;
     }
@@ -468,6 +501,7 @@ final class OfficeMaintenanceReport
             $write('Benodigde vaste jaarstorting: '.self::contribution($summary['required_annual_contribution_cents'],$rounding),13,true);$write('Deze storting waarborgt het ingestelde minimumsaldo op ieder jaarultimo. Het onderstaande fonds volgt het daadwerkelijk ingestelde stortingspad.');self::pdfFundChart($pdf,$plan,42,$y,511,175);$y+=210;$rows=[];foreach($plan['years'] as $r)$rows[]=[$r['year'],$money($r['opening_balance_cents']),$money($r['contribution_cents']),$money($r['interest_cents']),$money($r['total_cents']),$money($r['closing_balance_cents'])];$table(['Jaar','Beginreserve','Storting','Rente','Onderhoud','Eindreserve'],$rows,[35,99,94,79,99,105]);
         }
         $newPage('Raming / Factoren en opbouw');$write('Onderbouwde onderhoudsramingen',15,true);$write('Basisraming × scenariofactor × toepasselijke factoren. Indexering naar uitvoeringsjaar en btw worden daarna eenmaal toegepast. De bedragen hieronder zijn op vast prijspeil, vóór indexering en btw; herhaalde maatregelen staan één keer vermeld. Een streepje betekent dat de basis vóór factoren niet in deze historische versie is vastgelegd.');$factorRows=self::factorRows($d,$plan);if($factorRows===[])$write('Geen afzonderlijke factoren ingesteld.');else$table(['Factor','Toepassing','Factor','Status','Onderbouwing'],$factorRows,[90,122,82,75,142]);$table(['Maatregel / ramingsbron','Basisraming','Factor','Na factoren'],self::factorBreakdownRows($d,$plan),[236,95,85,95]);
+        if(($plan['dmjop']??null)!==null){$newPage('DMJOP / Verduurzaming en afschrijving');$table(['Onderwerp','Vastlegging'],self::dmjopRows($plan['dmjop']),[157,354]);$assetRows=self::dmjopAssetRows($plan['dmjop']);if($assetRows!==[])$table(['Maatregel','Jaar','Beginboekwaarde','Afschrijving','Eindboekwaarde'],$assetRows,[175,42,98,98,98]);$write('Afschrijving staat los van onderhoudsuitgaven en reservefonds. Energieprestatie betreft het volledige gebouw en is geen gegarandeerd verbruik.');}
         $newPage(($wholeBuilding?'08':'07').' / Uitgangspunten en herleidbaarheid');$paragraph('conclusion','Conclusie en vervolgadvies');$table(['Onderwerp','Uitgangspunt'],self::assumptions($snapshot),[157,354]);$write('NEN 2767 onderbouwt de technische conditieregistratie. Onderhoudsstrategie, financiële aannames en verdeelsleutels zijn afzonderlijke beleidskeuzes. Vastlegging van dit rapport is geen NEN-certificaat.',9);
         return $pdf->render();
     }
