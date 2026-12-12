@@ -16,7 +16,7 @@ final class PurchaseOrderIssueService
 {
     public function __construct(private readonly PDO $db, private readonly \Closure $authorizeProject) {}
 
-    public function issue(int $projectId, int $orderId, int $actorId, ?string $evidence=null): array
+    public function issue(int $projectId, int $orderId, int $actorId, ?string $evidence=null, ?string $reviewedHash=null): array
     {
         if ($projectId < 1 || $orderId < 1 || $actorId < 1) {
             throw new \InvalidArgumentException('Invalid purchase order issue request.');
@@ -42,7 +42,7 @@ final class PurchaseOrderIssueService
                 throw new DomainException('Purchase order not found for project.');
             }
             if (StockPurchaseControl::requiresControl($this->db,$orderId,(string)$order['order_ref'])) {
-                StockPurchaseControl::authorizeIssue($this->db,$projectId,$orderId,$actorId,$evidence);
+                StockPurchaseControl::authorizeIssue($this->db,$projectId,$orderId,$actorId,$evidence,$reviewedHash);
             }
             if ($order['status'] === 'issued') {
                 $this->db->commit();
