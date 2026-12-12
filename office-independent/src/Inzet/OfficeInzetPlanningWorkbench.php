@@ -78,15 +78,16 @@ final class OfficeInzetPlanningWorkbench {
         $dayStart = $monday->modify('+' . $offset . ' days');
         $date = $dayStart->format('Y-m-d');
         $dayEnd = $dayStart->modify('+1 day');
-        $dayMinutes = 0;
+        $daySeconds = 0;
         foreach ($shiftsByDay[$date] ?? [] as $dayShift) {
           if (in_array($dayShift['status'],['cancelled','canceled'],true)) continue;
           $shiftStart = (new \DateTimeImmutable($dayShift['starts_at'], new \DateTimeZone('UTC')))->setTimezone($dayStart->getTimezone());
           $shiftEnd = (new \DateTimeImmutable($dayShift['ends_at'], new \DateTimeZone('UTC')))->setTimezone($dayStart->getTimezone());
           $overlapStart = max($shiftStart->getTimestamp(), $dayStart->getTimestamp());
           $overlapEnd = min($shiftEnd->getTimestamp(), $dayEnd->getTimestamp());
-          if ($overlapEnd > $overlapStart) $dayMinutes += (int)round(($overlapEnd - $overlapStart) / 60);
+          if ($overlapEnd > $overlapStart) $daySeconds += $overlapEnd - $overlapStart;
         }
+        $dayMinutes=(int)round($daySeconds/60);
         $weekMinutes += $dayMinutes;
         $personId=str_starts_with((string)$personKey,'person:')?(int)substr((string)$personKey,7):0;
         $actualMinutes=$personId>0?($approvedMinutes[$personId][$date]??null):null;
@@ -99,16 +100,16 @@ final class OfficeInzetPlanningWorkbench {
         $percent=$capacity>0?(int)round($dayMinutes*100/$capacity):($dayMinutes>0?100:0);
         $barWidth = min(100, $percent);
         $difference = $actualMinutes === null ? null : $actualMinutes - $dayMinutes;
-        // Neutral until approved actuals exist. A capacity overload is always red.
+        // A missing approved source is never treated as zero actual hours.
         $over=$dayMinutes>$capacity||($actualMinutes!==null&&$actualMinutes>$capacity)||$absenceConflict;
         $severity = $over ? 'red'
-          : ($difference === null ? ($calendar!==null&&$capacity>0&&$dayMinutes>0&&$percent>=90?'orange':'neutral')
+          : ($difference === null ? ($calendar!==null&&$capacity>0&&$dayMinutes>0 ? ($percent>=90?'orange':($calendarSnapshot['availability']!==null?'green':'neutral')) : 'neutral')
           : (abs($difference) <= 30 ? 'green' : (abs($difference) <= 60 ? 'orange' : 'red')));
         $palette = [
           'neutral'=>['#2563eb','#eff6ff','Nog geen OnSite-vergelijking'],
-          'green'=>['#15803d','#f0fdf4','Binnen 30 minuten afwijking'],
+          'green'=>['#15803d','#f0fdf4',$difference===null?'Binnen dagreferentie; nog niet vergeleken':'Binnen 30 minuten afwijking'],
           'orange'=>['#c2410c','#fff7ed',$difference===null?'Capaciteit bijna volledig benut':'Afwijking 31 tot 60 minuten'],
-          'red'=>['#b91c1c','#fef2f2',$absenceConflict?'Conflict met verlof of niet-beschikbaarheid':($over?'Overbezetting boven 100%':'Afwijking groter dan 60 minuten')],
+          'red'=>['#b91c1c','#fef2f2',$absenceConflict?'Conflict met verlof of niet-beschikbaarheid':($over?($capacity===0?'Inzet op niet-beschikbare dag':'Overbezetting boven 100%'):'Afwijking groter dan 60 minuten')],
         ];
         [$barColor,$cellColor,$statusLabel] = $palette[$severity];
         $html .= '<td class="inzet-status-' . $severity . '" style="vertical-align:top;min-width:105px;background:' . $cellColor . '">'

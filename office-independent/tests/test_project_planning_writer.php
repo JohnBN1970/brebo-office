@@ -87,3 +87,22 @@ try {
     }
 }
 echo "PROJECT_PLANNING_WRITER_INTEGRATION_OK\n";
+
+require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanReader.php';
+$db->exec("ATTACH DATABASE ':memory:' AS information_schema");
+$db->exec('CREATE TABLE information_schema.TABLES(TABLE_SCHEMA TEXT,TABLE_NAME TEXT)');
+$db->sqliteCreateFunction('DATABASE',static fn()=>'office_fixture');
+$db->exec("INSERT INTO information_schema.TABLES VALUES ('office_fixture','office_project_plan_activities'),('office_fixture','office_project_wbs_nodes'),('office_fixture','office_project_plan_items'),('office_fixture','office_inzet_shifts')");
+$db->exec('CREATE TABLE office_project_plan_items(id INTEGER,project_id INTEGER,title TEXT,planned_start TEXT,planned_end TEXT,status TEXT,critical_note TEXT)');
+$db->exec("INSERT INTO office_project_plan_items VALUES (1,4,'Verouderde planning','2025-01-01','2025-01-02','planned',''),(2,5,'Bestaande planning','2027-02-01','2027-02-02','planned',''),(3,99,'Onbevoegd','2027-02-01','2027-02-02','planned','')");
+$db->exec('CREATE TABLE office_inzet_shifts(id INTEGER,project_id INTEGER,person_id INTEGER,starts_at TEXT,ends_at TEXT,status TEXT)');
+$db->exec("INSERT INTO office_inzet_shifts VALUES (1,4,3,'2027-01-04 07:00:00','2027-01-04 11:00:00','planned'),(2,4,3,'2027-01-05 07:00:00','2027-01-05 15:00:00','cancelled'),(3,99,3,'2027-01-05 07:00:00','2027-01-05 15:00:00','planned')");
+putenv('OFFICE_TEST_INZET_SHIFTS_ENABLED=enabled');
+putenv('OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED=enabled');
+$projection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4],['id'=>5]]);
+if(count($projection)!==2||$projection[0]['planning_source']!=='wbs'||$projection[0]['planned_start']!=='2027-01-04'
+  ||$projection[0]['planned_end']!=='2027-01-05'||$projection[0]['wbs_planned_minutes']!==720
+  ||$projection[0]['project_assigned_minutes']!==240||$projection[0]['planning_missing_dates']!==1
+  ||$projection[1]['planning_source']!=='legacy'||$projection[1]['project_assigned_minutes']!==0
+  ||str_contains(json_encode($projection),'Verouderde planning')||str_contains(json_encode($projection),'Onbevoegd'))throw new RuntimeException('Canonical WBS/legacy/assigned scope incorrect');
+echo "PROJECT_PORTFOLIO_WBS_AND_LABOR_SOURCE_PASS\n";

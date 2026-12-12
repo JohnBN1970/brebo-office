@@ -147,8 +147,13 @@ final class OfficeInzetWeekSnapshot
                 }
             }
         }
-        foreach($totals as &$dates) foreach($dates as &$seconds) $seconds=(int)round($seconds/60);
-        unset($dates,$seconds);
+        ksort($totals,SORT_NUMERIC);
+        foreach($totals as &$dates) {
+            ksort($dates);
+            foreach($dates as &$seconds)$seconds=(int)round($seconds/60);
+            unset($seconds);
+        }
+        unset($dates);
         return $totals;
     }
     public static function total(?array $source): ?int

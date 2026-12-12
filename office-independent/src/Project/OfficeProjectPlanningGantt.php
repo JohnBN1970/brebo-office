@@ -15,6 +15,7 @@ final class OfficeProjectPlanningGantt
         $escape = static fn(mixed $v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $scheduled = [];
         foreach ($activities as $activity) {
+            if(($activity['status']??'')==='cancelled')continue;
             $start = (string)($activity['starts_at'] ?? '');
             $end = (string)($activity['ends_at'] ?? '');
             if ($start === '' || $end === '') continue;

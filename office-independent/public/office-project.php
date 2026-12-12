@@ -1960,6 +1960,14 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
       $planningHtml .= '</ul>';
       require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningGantt.php';
       $planningHtml .= \Brebo\Office\Project\OfficeProjectPlanningGantt::render($planningActivities);
+      try {
+        require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanReader.php';
+        $planningSummary=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>(int)$projectId]]);
+        $planningLabor=\Brebo\Office\Project\OfficeProjectPlanReader::laborLabel($planningSummary[0]);
+        if($planningLabor!=='')$planningHtml.='<p class="project-muted">'.$escape($planningLabor).'</p>';
+      } catch(\Throwable $planningLaborError) {
+        $planningHtml.='<p class="project-muted">Arbeidsplanningbron tijdelijk niet beschikbaar.</p>';
+      }
       $planningFormStart = '<form class="office-dossier-form" method="post" action="'.$escape($projectUrl.'&tab=planning').'">'
         .'<input type="hidden" name="csrf" value="'.$escape($csrfToken).'">';
       $planningFields = static function (array $activity = []) use ($escape): string {

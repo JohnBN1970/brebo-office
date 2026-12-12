@@ -19,7 +19,21 @@ final class OfficeInzetDashboard
         $html.='<div class="inzet-dash-head"><div><h2>Arbeid &amp; Inzet</h2><p>Week '.$e($monday->format('W / o')).' · '.$e($monday->format('d-m')).' t/m '.$e($monday->modify('+6 days')->format('d-m')).' · zichtbare projecten</p></div><nav aria-label="Weeknavigatie"><a href="'.$e($link('overzicht',$monday->modify('-7 days'))).'">← Vorige</a> <a href="/office-test/projecten?view=inzet&amp;tab=overzicht">Huidige week</a> <a href="'.$e($link('overzicht',$monday->modify('+7 days'))).'">Volgende →</a></nav></div>';
         $people=[];
         foreach(['planned','registered','approved'] as $source) foreach(array_keys($week[$source]??[]) as $id) if((int)$id>0)$people[(int)$id]=true;
+        $capacity=null;$rest=null;
+        if($week['team']!==null&&$week['availability']!==null) {
+            $capacity=0;$rest=$week['planned']===null?null:0;
+            foreach($week['team'] as $person) {
+                for($i=0;$i<7;$i++) {
+                    $day=$monday->modify('+'.$i.' days');
+                    $ref=OfficeInzetCalendar::day($day,$week['availability'][$person]??[],$week['closed_holidays'])['capacity'];
+                    $capacity+=$ref;
+                    if($rest!==null)$rest+=max(0,$ref-($week['planned'][$person][$day->format('Y-m-d')]??0));
+                }
+            }
+        }
         $cards=[
+            ['Beschikbare dagreferentie',$format($capacity),'Actieve zichtbare teamleden; geen contracturen'],
+            ['Restreferentie team',$format($rest),'Per medewerker en dag; excl. gedeeltelijk verlof'],
             ['Geplande uren',$format(OfficeInzetWeekSnapshot::total($week['planned'])),'Arbeidsplanning'],
             ['Geregistreerde uren',$format(OfficeInzetWeekSnapshot::total($week['registered'])),'Afgeronde OnSite-sessies'],
             ['Goedgekeurde uren',$format(OfficeInzetWeekSnapshot::total($week['approved'])),'Urencontrole / afzonderlijke beslissing'],
