@@ -4,21 +4,17 @@ declare(strict_types=1);
 namespace Brebo\Office\Calculation;
 
 use DomainException;
+require_once __DIR__.'/OfficeCalcUnitCatalog.php';
 
 /** Convert only established physical equivalents without rounding canonical amounts. */
 final class OfficeCalcWorksheetUnitConversion
 {
-    private const UNITS = [
-        'mm'=>['length','1'], 'cm'=>['length','10'], 'm'=>['length','1000'], 'm¹'=>['length','1000'], 'm1'=>['length','1000'],
-        'kg'=>['mass','1'], 'ton'=>['mass','1000'], 't'=>['mass','1000'],
-        'liter'=>['volume','1'], 'l'=>['volume','1'], 'm³'=>['volume','1000'], 'm3'=>['volume','1000'],
-        'm²'=>['area','1'], 'm2'=>['area','1'],
-    ];
+
 
     public static function convert(string $from,string $to,string $quantity,array $componentCosts): array
     {
-        $source=self::UNITS[$from]??null;
-        $target=self::UNITS[$to]??null;
+        $source=OfficeCalcUnitCatalog::physical($from);
+        $target=OfficeCalcUnitCatalog::physical($to);
         if($source===null||$target===null||$source[0]!==$target[0]){
             throw new DomainException('Voor deze eenheidswisseling is een gecontroleerde maatvoering of conversiefactor nodig.');
         }
@@ -27,8 +23,21 @@ final class OfficeCalcWorksheetUnitConversion
             ||bccomp(bcmul($converted,$target[1],8),bcmul($quantity,$source[1],8),8)!==0){
             throw new DomainException('De nieuwe hoeveelheid past niet exact binnen de beschikbare precisie.');
         }
+        return self::toQuantity($quantity,$converted,$componentCosts);
+    }
+
+    /** Reprice only to a separately established physical quantity. */
+    public static function toQuantity(string $quantity,string $target,array $componentCosts):array
+    {
+        if(!preg_match('/^[0-9]{1,6}(?:\.[0-9]{1,4})?$/D',$quantity)||bccomp($quantity,'0',4)<=0
+            ||!preg_match('/^[0-9]{1,6}(?:\.[0-9]{1,8})?$/D',$target)||bccomp($target,'0',8)<=0)
+            throw new DomainException('Ongeldige exacte hoeveelheid voor eenheidsomzetting.');
+        $converted=bcadd($target,'0',4);
+        if(bccomp($converted,$target,8)!==0||bccomp($converted,'0',4)<=0)
+            throw new DomainException('De nieuwe hoeveelheid past niet exact binnen de beschikbare precisie.');
         $costs=[];
         foreach($componentCosts as $kind=>$value){
+            if(!is_string($value)||!preg_match('/^[0-9]{1,8}(?:\.[0-9]{1,4})?$/D',$value))throw new DomainException('Ongeldige kostencomponent.');
             $total=bcmul($quantity,$value,8);
             $cost=bcdiv($total,$converted,4);
             if(!preg_match('/^[0-9]{1,8}\.[0-9]{4}$/D',$cost)||bccomp(bcmul($converted,$cost,8),$total,8)!==0){

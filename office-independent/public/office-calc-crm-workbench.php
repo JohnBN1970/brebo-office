@@ -112,6 +112,8 @@ try {
     $writeAuthorized=true;
     require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProfileRepository.php';
     $printProfileRepository=new \Brebo\Office\Calculation\OfficeCalcPrintProfileRepository($db);
+    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcUnitCatalog.php';
+    $unitCatalog=new \Brebo\Office\Calculation\OfficeCalcUnitCatalog($db);
     require __DIR__.'/office-calc-document-bootstrap.php';
     require __DIR__.'/office-calc-ai-bootstrap.php';
     $csrf=$_COOKIE['office_project_csrf']??null;
@@ -124,6 +126,17 @@ try {
         $submitted=$_POST['csrf']??null;
         if (!is_string($submitted)||!hash_equals($csrf,$submitted)) $deny(403,'CSRF_MISMATCH');
         $action=(string)($_POST['action']??'save_line');
+        if($action==='save_company_unit'){
+            if(!$collaborationEnabled||!$unitCatalog->canManage((string)$actor))$deny(403,'UNIT_CATALOG_ADMIN');
+            foreach(['unit_code','unit_label','unit_reason','expected_unit_revision'] as $name)
+                if(!is_string($_POST[$name]??null))$deny(400,'UNIT_CATALOG_INPUT');
+            $expected=filter_var($_POST['expected_unit_revision'],FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+            if(!is_int($expected))$deny(400,'UNIT_CATALOG_INPUT');
+            try{$saved=$unitCatalog->save((string)$actor,$_POST['unit_code'],$expected,$_POST['unit_label'],
+                ($_POST['unit_active']??'')==='1',$_POST['unit_reason']);}
+            catch(DomainException $e){http_response_code(409);exit(htmlspecialchars($e->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));}
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&manage_unit='.rawurlencode($saved['code']).'#calc-unit-management',true,303);exit;
+        }
         if($action==='save_company_print_profile'){
             if(!$collaborationEnabled||!$printProfileRepository->canManage((string)$actor))$deny(403,'PRINT_PROFILE_ADMIN');
             foreach(['profile_key','profile_label','profile_reason','expected_profile_revision'] as $name)
@@ -849,7 +862,8 @@ $unitField=static function(string $formId,string $value) use ($h):string {
     return '<input form="'.$h($formId).'" class="calc-inline-input" name="unit" list="calc-worksheet-units" maxlength="32" value="'.$h($value).'" required aria-label="Eenheid">';
 };
 echo '<datalist id="calc-worksheet-units">';
-foreach(['st','m¹','m²','m³','mm','cm','kg','ton','liter','uur','dag','week','post','set','woning','pakket'] as $unitOption)echo '<option value="'.$h($unitOption).'"></option>';
+try{$worksheetUnitOptions=$unitCatalog->options();}catch(Throwable){$worksheetUnitOptions=$unitCatalog::standard();}
+foreach($worksheetUnitOptions as $unitOption=>$unitLabel)echo '<option value="'.$h($unitOption).'" label="'.$h($unitLabel).'"></option>';
 echo '</datalist>';
 echo '<div class="gridlayout"><section class="panel"><div class="grid-toolbar"><strong>Calculatieregels</strong> <span class="calc-grid-hint">Hoofdstukken, paragrafen en recepten inklappen; instellingen via de regel.</span></div><div class="table-scroll"><table><thead><tr><th>Nr.</th><th>Omschrijving</th><th>Kostensoort</th><th class="numeric">Hoeveelheid</th><th>Eenheid</th><th class="numeric">Verliesfactor %</th><th class="numeric">Norm</th><th class="numeric">Uren</th><th title="Discipline">Disc.</th><th class="numeric">Tarief</th><th class="numeric">Loon</th><th class="numeric">Materiaal</th><th class="numeric">Materieel</th><th class="numeric">Overig</th><th class="numeric">Ond.aann.</th><th class="numeric">Kosten/eh</th><th class="numeric">Subtotaal</th><th>Prijsbron</th><th>Btw</th><th>Controle</th><th>Actie</th></tr></thead><tbody>';
 
@@ -952,7 +966,24 @@ foreach($gridEntries as $gridEntry) {
             echo '</select></td>';
         }
         echo '<td><input form="'.$formId.'" class="calc-inline-input" type="number" name="quantity" min="0.0001" step="0.0001" value="'.$h($net).'" required></td>';
-        echo '<td>'.$unitField($formId,(string)($line['unit']??'st')).'</td>';
+        echo '<td>'.$unitField($formId,(string)($line['unit']??'st'));
+        if($documentTakeoff!==null&&($line['building_element_id']??null)!==null&&($line['unit']??null)==='st'
+            &&!str_starts_with((string)$line['line_id'],'rcp-')){
+            $geometryUrl=$workbenchUrl.'?draft_id='.$draft.'&edit_line_id='.rawurlencode($line['line_id']);
+            echo '<details'.(isset($_GET['geometry_basis'])?' open':'').'><summary>Omrekenvoorstel</summary><a href="'.$h($geometryUrl.'&geometry_basis=area').'">Oppervlakte m²</a> · <a href="'.$h($geometryUrl.'&geometry_basis=perimeter').'">Omtrek m¹</a>';
+            if(is_string($_GET['geometry_basis']??null)){
+                try{
+                    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcMeasuredConversion.php';
+                    $proposal=\Brebo\Office\Calculation\OfficeCalcMeasuredConversion::forLine($db,$documentTakeoff,$actor,$draft,$line,$_GET['geometry_basis']);
+                    echo '<p data-calc-measured-conversion="verified"><strong>'.$h($proposal['quantity'].' '.$proposal['unit']).'</strong> · bronrevisie '.$proposal['element_revision'].' · oorspronkelijke '.$h($proposal['original_quantity']).' st.</p><dl>';
+                    foreach($proposal['components'] as $kind=>$price)echo '<dt>'.$h($typeLabels[$kind]).' / '.$h($proposal['unit']).'</dt><dd>€ '.$h($price).'</dd>';
+                    if($proposal['labor']!==null)echo '<dt>Arbeidsuren</dt><dd>'.$h($proposal['labor']['hours']).'</dd><dt>Norm</dt><dd>'.$h($proposal['labor']['norm']).'</dd>';
+                    echo '</dl><p>Alle bedragen per kostensoort blijven gelijk. Voorstel, niets opgeslagen.</p>';
+                }catch(Throwable){echo '<p role="status">Geen exact omrekenvoorstel beschikbaar: controleer rechten, bronrevisie, maatvoering en precisie. Niets gewijzigd.</p>';}
+            }
+            echo '</details>';
+        }
+        echo '</td>';
         echo '<td><input form="'.$formId.'" class="calc-inline-input calc-inline-factor" type="number" name="material_loss_percent" min="0" max="100" step="0.01" value="'.$h($lossValue).'" placeholder="0" aria-label="Materiaalverlies (%)">';
         if($componentEdit)echo '<input form="'.$formId.'" type="hidden" name="component_adjustment_mode" value="1">';
         echo '</td>';
@@ -1111,6 +1142,7 @@ if($collaborationEnabled){
 }else echo '<p>Afdrukprofielen zijn beschikbaar in de gezamenlijke werkbank.</p>';
 echo '</section></div><div id="panel-management" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-management" hidden>';
 require __DIR__.'/office-calc-management-panel.php';
+require __DIR__.'/office-calc-unit-management-panel.php';
 echo '</div></div></div><script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-workbench.js" defer></script>';
 if ($collaborationEnabled) {
     echo '<script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-grid.js" defer></script>';

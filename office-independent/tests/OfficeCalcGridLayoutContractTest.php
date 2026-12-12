@@ -133,3 +133,34 @@ if($hiddenModel['direct_total']!==$printModel['direct_total']||$hiddenModel['opt
     array_column($hiddenModel['sections'],'direct')!==array_column($printModel['sections'],'direct'))
     throw new RuntimeException('Visibility changed printed subtotals or direct and option totals');
 echo "NATIVE_CALC_GRID_CONTRACT=PASS\\n";
+
+
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcMeasuredConversion.php';
+use Brebo\Office\Calculation\{OfficeCalcUnitCatalog as UnitCatalog,OfficeCalcMeasuredConversion as MeasuredConversion};
+if(UnitCatalog::physical('m1')!==UnitCatalog::physical('m¹')||UnitCatalog::physical('pakket')!==null||UnitCatalog::physical('montagepakket')!==null)
+    throw new RuntimeException('Fixed physical factors and custom units must stay distinct');
+$geometry=['source_reference'=>'office-doc:1:'.str_repeat('a',64).':takeoff:'.str_repeat('b',32).':row:0',
+    'width_m'=>'1.2','height_m'=>'1.5','area_m2'=>'18.00000000','perimeter_m'=>'54.00000000'];
+$element=['id'=>5,'building_id'=>8,'revision'=>2,'housing_type_id'=>null,'unit'=>'st','quantity'=>'10.0000','source_reference'=>$geometry['source_reference']];
+$line=['line_id'=>'reviewed','unit'=>'st','price_source_type'=>'manual','rule_type'=>'normal','building_element_id'=>5,'source_building_id'=>8,
+    'building_element_revision'=>2,'quantity_source_ref'=>'building_element:5:2','quantity_decimal'=>'10.0000',
+    'cost_components'=>['labor'=>'90','material'=>'18','equipment'=>'0','subcontract'=>'0','other'=>'0'],
+    'labor_driver'=>'hours','labor_hours'=>'18','labor_hourly_rate'=>'50'];
+$area=MeasuredConversion::preview($line,$element,$geometry,'area');
+if($area['quantity']!=='18.0000'||$area['components']['material']!=='10.0000'||$area['components']['labor']!=='50.0000'||$area['labor']['hours']!=='18.0000'||$area['labor']['norm']!=='1.0000'||$area['writes_performed'])
+    throw new RuntimeException('Area total, five costs and labor must reconcile');
+$perimeterLine=array_replace($line,['labor_driver'=>null,'cost_components'=>['labor'=>'0','material'=>'54','equipment'=>'0','subcontract'=>'0','other'=>'0']]);
+$perimeter=MeasuredConversion::preview($perimeterLine,$element,$geometry,'perimeter');
+if($perimeter['quantity']!=='54.0000'||$perimeter['components']['material']!=='10.0000'||$perimeter['unit']!=='m¹')throw new RuntimeException('Perimeter used twice or confused with width');
+foreach([
+ [$line,array_replace($element,['revision'=>3]),$geometry,'area'],
+ [$line,$element,array_replace($geometry,['area_m2'=>'180.00000000']),'area'],
+ [$line,$element,array_replace($geometry,['width_m'=>null]),'area'],
+ [$line,$element,$geometry,'width'],
+ [$line,$element,$geometry,'perimeter'],
+ [array_replace($line,['quantity_decimal'=>'9']),$element,$geometry,'area'],
+] as [$badLine,$badElement,$badGeometry,$badBasis]){
+    $blocked=false;try{MeasuredConversion::preview($badLine,$badElement,$badGeometry,$badBasis);}catch(DomainException){$blocked=true;}
+    if(!$blocked)throw new RuntimeException('Unproven measured conversion accepted');
+}
+echo "OFFICE_CALC_CENTRAL_UNITS_MEASURED_CONVERSION=PASS\n";

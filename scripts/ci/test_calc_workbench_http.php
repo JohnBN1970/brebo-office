@@ -75,6 +75,10 @@ $printProfileSchema=OfficeCalcWorkbenchSchemaPlan::source($office,'print_profile
 foreach($printProfileSchema['statements'] as $statement)$db->exec($statement);
 OfficeCalcWorkbenchSchemaPlan::verify($db,'print_profiles');
 $db->prepare('INSERT INTO office_development_migrations(migration_id,checksum) VALUES(?,?)')->execute([$printProfileSchema['id'],$printProfileSchema['checksum']]);
+require_once $root.'/scripts/deployment/office_test_calc_units_migration.php';
+officeTestMigrateCalcUnits($db,$office);
+officeTestMigrateCalcUnits($db,$office);
+calcCheck((int)$db->query("SELECT COUNT(*) FROM office_development_migrations WHERE migration_id='calc-unit-catalog-20261212-v1'")->fetchColumn()===1,'unit_catalog_migration_idempotent');
 $db->exec('CREATE TABLE office_test_site_administrators(operator_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
 $sql = preg_replace('/^--[^\n]*$/m', '', file_get_contents($office.'/deployment/vps/sql/office-calc-collaboration-REVIEW.sql'));
 foreach (explode(';', $sql) as $statement) if (trim($statement)!=='') $db->exec($statement);
@@ -126,7 +130,7 @@ $env = array_merge(getenv(), [
     'OFFICE_CALC_DRAFT_MATERIALS_ENABLED'=>'enabled',
     'OFFICE_CALC_BUILDING_CONTEXT_ENABLED'=>'enabled',
     'OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED'=>'enabled',
-    'OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_QUOTATIONS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_NATIVE_PROJECTS_ENABLED'=>'enabled','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'enabled',
@@ -699,6 +703,54 @@ try {
     $cleared=$readAdjusted();
     calcCheck($status===303&&$cleared['calc_labor_hours']==='25.0000'&&$cleared['material_unit_cost']==='450.0000'
         &&!str_contains((string)$cleared['source_details'],'_office_component_adjustment_v1'),'explicit_clear_restores_base_values');
+    $unitInput=['action'=>'save_company_unit','unit_code'=>'montagepakket','unit_label'=>'FICTIEF Montagepakket','unit_reason'=>'FICTIEVE keuze','unit_active'=>'1','expected_unit_revision'=>'0'];
+    $unitFinancial=$financialState();
+    [$status]=$send('editor',$workbench,$form('editor')+$unitInput);
+    calcCheck($status===403,'unit_editor_cannot_manage_company_list');
+    [$status]=$send('owner',$workbench,array_replace($form('owner')+$unitInput,['csrf'=>str_repeat('0',64)]));
+    calcCheck($status===403,'unit_admin_csrf_required');
+    [$status]=$send('owner',$workbench,$form('owner')+$unitInput);
+    calcCheck($status===303&&$financialState()===$unitFinancial,'unit_created_without_calculation_changes');
+    [$status,$unitPage]=$send('editor',$workbench);
+    calcCheck($status===200&&str_contains($unitPage,'value="montagepakket" label="FICTIEF Montagepakket"'),'active_company_unit_available_to_editors');
+    [$status]=$send('owner',$workbench,$form('owner')+array_replace($unitInput,['unit_code'=>'m2']));
+    calcCheck($status===409,'standard_alias_cannot_be_overwritten');
+    $customLine=array_replace($worksheet,['description'=>'FICTIEF eigen eenheid','unit'=>'montagepakket']);
+    [$status]=$send('owner',$workbench,$form('owner')+$customLine);
+    $custom=$db->query("SELECT * FROM calculation_lines WHERE description='FICTIEF eigen eenheid'")->fetch(PDO::FETCH_ASSOC);
+    calcCheck($status===303&&$custom['unit']==='montagepakket','active_custom_unit_saves_exact_literal');
+    $disable=array_replace($unitInput,['expected_unit_revision'=>'1','unit_active'=>'0','unit_reason'=>'FICTIEF uitfaseren']);
+    [$status]=$send('owner',$workbench,$form('owner')+$disable);
+    calcCheck($status===303,'unit_deactivated_by_revision');
+    [$status]=$send('owner',$workbench,$form('owner')+$disable);
+    calcCheck($status===409,'unit_stale_revision_rejected');
+    [$status,$unitPage]=$send('owner',$workbench.'&manage_unit=montagepakket');
+    calcCheck($status===200&&!str_contains($unitPage,'value="montagepakket" label=')&&str_contains($unitPage,'FICTIEF uitfaseren'),'inactive_choice_removed_and_history_retained');
+    $beforeInvalid=$financialState();
+    [$status]=$send('owner',$workbench,$form('owner')+array_replace($customLine,['description'=>'FICTIEF inactief nieuw']));
+    calcCheck($status===422&&$financialState()===$beforeInvalid,'inactive_custom_unit_blocks_new_row');
+    [$status]=$send('owner',$workbench,$form('owner')+array_replace($customLine,['description'=>'FICTIEF vrije nieuw','unit'=>'unknown_test']));
+    calcCheck($status===422&&$financialState()===$beforeInvalid,'unknown_custom_unit_blocks_new_row');
+    [$status]=$send('owner',$workbench,$form('owner')+array_replace($customLine,['line_id'=>substr($custom['code'],2),'worksheet_entry'=>'1','description'=>'FICTIEF historische eenheid']));
+    calcCheck($status===303&&$db->query("SELECT unit FROM calculation_lines WHERE id=".$custom['id'])->fetchColumn()==='montagepakket','inactive_existing_literal_retained');
+    // Current reviewed element is 18 pieces, width 1.2, height 1.5.
+    $sourceLine=['action'=>'save_line','line_id'=>'geometry-unit-source','cost_type'=>'material','description'=>'FICTIEF meetomrekening',
+        'unit'=>'st','quantity'=>'18','unit_price_eur'=>'18','component_labor'=>'0','component_material'=>'18','component_equipment'=>'0',
+        'component_subcontract'=>'0','component_other'=>'0','building_element_id'=>(string)$documentElement['id'],
+        'building_element_revision'=>'2','source_building_id'=>'4','reason'=>'FICTIEVE exacte gebouwbron'];
+    [$status]=$send('owner',$workbench,$form('owner')+$sourceLine);
+    calcCheck($status===303,'measured_conversion_fixture_linked_to_current_reviewed_element');
+    $beforeGeometryConversion=$financialState();
+    $geometryUrl=$workbench.'&edit_line_id=geometry-unit-source&geometry_basis=area';
+    [$status,$geo]=$send('owner',$geometryUrl);
+    calcCheck($status===200&&str_contains($geo,'data-calc-measured-conversion="verified"')&&str_contains($geo,'32.4000 m²')
+        &&str_contains($geo,'10.0000')&&$financialState()===$beforeGeometryConversion,'reviewed_area_conversion_preserves_component_total_without_writes');
+    [$status,$geo]=$send('editor',$geometryUrl);
+    calcCheck($status===200&&!str_contains($geo,'data-calc-measured-conversion="verified"')&&$financialState()===$beforeGeometryConversion,'measured_conversion_requires_document_and_building_acl');
+    $db->prepare('UPDATE office_building_elements SET revision=revision+1 WHERE id=?')->execute([$documentElement['id']]);
+    [$status,$geo]=$send('owner',$geometryUrl);
+    calcCheck($status===200&&!str_contains($geo,'data-calc-measured-conversion="verified"')&&$financialState()===$beforeGeometryConversion,'stale_measured_conversion_blocked_without_writes');
+    $db->prepare('UPDATE office_building_elements SET revision=2 WHERE id=?')->execute([$documentElement['id']]);
     $db->exec("UPDATE office_crm_opportunities SET revision=2 WHERE id=11");
     [$status,$page]=$send('owner',$workbench);calcCheck($status===200 && str_contains($page,'Deal gewijzigd'),'changed_deal_keeps_workbench_access');
     [$status]=$send('owner',$workbench,$form('owner')+['action'=>'review_deal_revision','deal_revision'=>'2']);calcCheck($status===303,'deal_revision_reviewed');
