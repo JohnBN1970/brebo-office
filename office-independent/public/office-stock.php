@@ -178,12 +178,18 @@ $states=['missing_assignment'=>'Nog koppelen','invalid_material'=>'Materiaaliden
 ?>
 <p>Werkbegroting <?= $h($planningData['baseline_id']) ?> · versie <?= $h($planningData['baseline_version']) ?>. <?= $planningData['schedule_complete']?'Alle materiaalregels gepland.':'Nog niet alle materiaalregels zijn ingepland.' ?></p>
 <p class="stock-muted">Leverancierslevertijden, veiligheidsmarge, technische vrijgave en voorraad-/orderdekking worden afzonderlijk gecontroleerd. Dit scherm plaatst geen bestelling.</p>
-<div class="stock-table"><table><thead><tr><th>Materiaalregel</th><th>Hoeveelheid</th><th>Activiteit</th><th>Benodigd op</th><th>Status</th></tr></thead><tbody>
+<div class="stock-table"><table><thead><tr><th>Materiaalregel</th><th>Hoeveelheid</th><th>Activiteit</th><th>Benodigd op</th><th>Bestellingen / leverdata</th><th>Status</th></tr></thead><tbody>
 <?php foreach(array_slice($planningData['rows'],$planningPage*50,50) as $r): ?>
 <tr><td><?= $h($r['material']['article_code']??'Onbekend') ?><small><?= $h($r['material']['specification']??'Identiteit controleren') ?> · regel <?= $h($r['baseline_line_id']) ?></small></td>
 <td><?= $fmt($r['material']['quantity_milli']??null) ?> <?= $h($r['material']['unit']??'') ?></td>
 <td><?= $h($r['activity_code']??'—') ?> <small><?= $h($r['activity_title']??'') ?></small></td>
 <td><?= $h($r['needed_on']??'Onbekend') ?></td>
+<td><?php if(!$r['delivery_scope_complete']): ?>Leveringsbron niet volledig geverifieerd.
+<?php elseif($r['deliveries']===[]): ?>Geen actuele materiaalbestelbon.
+<?php else: foreach($r['deliveries'] as $supply): ?>
+<div>Bon <?= $h($supply['order_id']) ?> · <?= $fmt($supply['open_milli']) ?> <?= $h($r['material']['unit']??'') ?> open
+<small><?= $h(match($supply['risk']){'draft_not_committed'=>'Concept (niet verstrekt)','received'=>'Volledig ontvangen, geen voorraadbewijs','date_unconfirmed'=>'Leverdatum onbekend / hercontrole','delivery_overdue'=>'Leverdatum verstreken: '.$supply['expected_on'],'need_date_unknown'=>'Bevestigd '.$supply['expected_on'].'; benodigddatum onbekend','after_needed_date'=>'Te laat voor planning: '.$supply['expected_on'],default=>'Bevestigd '.$supply['expected_on']}) ?></small></div>
+<?php endforeach; endif; ?></td>
 <td><?= $h($states[$r['state']]??'Controle vereist') ?>
 <?php if($r['has_existing_purchase']||$r['has_existing_stock_allocation']): ?><small>Bestaande inkoop / voorraaddekking: niet automatisch wijzigen.</small><?php endif; ?>
 <?php if($planningData['can_assign']&&$r['material']!==null&&$planningData['activities']!==[]): ?>
