@@ -617,4 +617,38 @@ $st=OfficeMaintenancePlan::build($modified,'duurzaam')['dmjop'];
 mjopExpect($st['energy']['status']==='stale'&&$st['assets'][0]['schedule']===null,'Changed source requires review of energy and depreciation evidence.');
 $md=OfficeMaintenanceActions::apply($ed,['action'=>'save_policy','entity'=>array_replace($policyFixture,['plan_type'=>'mjop'])]);
 mjopExpect(OfficeMaintenancePlan::build($md,'duurzaam')['dmjop']===null&&isset($md['dmjop_energy']['duurzaam']),'MJOP hides but does not erase DMJOP evidence.');
+// RVO directory is a source pointer; assessments explicitly separate grants and tax deductions.
+$sc=\Brebo\Office\Maintenance\OfficeMaintenanceSubsidies::class;
+mjopExpect(count($sc::catalog())===6&&$sc::catalog()['eia']['type']==='tax'&&$sc::catalog()['svve_advice']['type']==='advice','Separate EIA and DMJOP advice catalog entries.');
+$grant=['scenario_id'=>'duurzaam','measure_id'=>'m1','source_hash'=>$dc::sourceHash($ed,'duurzaam'),'scheme'=>'svve',
+    'rule_year'=>2027,'reviewed_on'=>'2026-01-01','deadline'=>'2030-12-31','source_url'=>$sc::catalog()['svve']['url'],
+    'source_revision'=>'Fictieve fixture, geen echte tarieven','eligibility'=>'Fictief beoordeelde voorwaarden',
+    'combination'=>'Geen andere regeling opgevoerd','regular_source'=>'Fictieve reguliere prijs zelfde jaar en btw',
+    'calculation_source'=>'Fictieve procentuele grondslag','timing_reason'=>'Termijn beoordeeld; technische planning ongewijzigd',
+    'regular_euros'=>'700','eligible_euros'=>'1000','calculation_method'=>'percentage','cap_euros'=>'400','rate_percent'=>'30',
+    'status'=>'potential','awarded_euros'=>'0','received_euros'=>'0'];
+$gd=OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_funding','entity'=>$grant]);
+$gp=OfficeMaintenancePlan::build($gd,'duurzaam');$gt=$gp['dmjop']['funding']['totals'];
+mjopExpect($gt['gross_cents']===100000&&$gt['regular_cents']===70000&&$gt['extra_cents']===30000,'Investment grounded in first scenario execution; comparable alternative explicit.');
+mjopExpect($gt['potential_cents']===30000&&$gt['awarded_cents']===0&&$gt['net_awarded_cents']===100000&&$gt['net_extra_conditional_cents']===0,'Potential amount only appears in conditional net view.');
+mjopExpect($gp['summary']===$ep['summary']&&$gp['years']===$ep['years']&&$gp['dmjop']['assets']===$ep['dmjop']['assets'],'Grant does not change maintenance, reserve or depreciation.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,['awarded_euros'=>'100'])]),'Potential funding cannot become awarded without evidence.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,['source_url'=>'https://www.rvo.nl.attacker.invalid/fake'])]),'Only official RVO sources accepted.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,['eligible_euros'=>'1001'])]),'Eligible amount cannot exceed actual planned investment.');
+$unit=OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,['calculation_method'=>'unit','unit_rate_euros'=>'100.01','eligible_quantity'=>'1.25','unit_label'=>'m2'])]);
+mjopExpect(OfficeMaintenancePlan::build($unit,'duurzaam')['dmjop']['funding']['totals']['potential_cents']===12501,'Unit rate calculation rounds once to cents.');
+$awarded=array_replace($grant,['status'=>'awarded','awarded_euros'=>'250','received_euros'=>'100','application_ref'=>'CI aanvraag A','decision_ref'=>'CI beschikking A','receipt_ref'=>'CI betaling A']);
+$approved=OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>$awarded]);
+$t=OfficeMaintenancePlan::build($approved,'duurzaam')['dmjop']['funding']['totals'];
+mjopExpect($t['awarded_cents']===25000&&$t['received_cents']===10000&&$t['potential_cents']===0&&$t['net_awarded_cents']===75000&&$t['net_extra_awarded_cents']===5000,'Partial receipt is not deducted twice.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($approved,['action'=>'save_dmjop_funding','entity'=>array_replace($awarded,['decision_ref'=>''])]),'Award requires official decision reference.');
+$tax=array_replace($grant,['scheme'=>'eia','source_url'=>$sc::catalog()['eia']['url'],'calculation_method'=>'fixed','fixed_euros'=>'200','status'=>'awarded','awarded_euros'=>'200','application_ref'=>'CI melding','decision_ref'=>'CI EIA verklaring']);
+$taxd=OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_funding','entity'=>$tax]);
+$t=OfficeMaintenancePlan::build($taxd,'duurzaam')['dmjop']['funding']['totals'];
+mjopExpect($t['tax_declared_deduction_cents']===20000&&$t['awarded_cents']===0&&$t['net_awarded_cents']===100000,'EIA declaration never becomes grant cash or reduces investment.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($taxd,['action'=>'save_dmjop_funding','entity'=>array_replace($tax,['status'=>'received','received_euros'=>'200','receipt_ref'=>'CI'])]),'EIA cannot be received as cash subsidy.');
+$old=$approved;$old['measures'][0]['unit_cost_cents']++;
+$t=OfficeMaintenancePlan::build($old,'duurzaam')['dmjop']['funding']['totals'];
+mjopExpect($t['stale_count']===1&&$t['assessed_count']===0&&$t['awarded_cents']===0,'Changed investment source excludes outdated assessment; history remains.');
+mjopExpect(OfficeMaintenancePlan::build($approved,'duurzaam',['year'=>2027])['dmjop']===null,'No whole-building subsidy totals in filtered scope.');
 echo 'OFFICE_MAINTENANCE_PLAN_PASS checks='.$checks.PHP_EOL;
