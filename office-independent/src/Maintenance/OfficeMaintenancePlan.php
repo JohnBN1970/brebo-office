@@ -264,6 +264,7 @@ final class OfficeMaintenancePlan
             'period'=>['from'=>$periodFrom, 'to'=>$periodTo, 'years'=>$period, 'filtered'=>$periodFiltered, 'label'=>$periodLabel],
             'fund_scope'=>$wholeBuilding ? 'whole_building' : 'partial_costs_only',
             'optimization_active'=>$optimizationActive,
+            'dmjop'=>$wholeBuilding?OfficeMaintenanceDmjop::scenarioData($dossier,$scenarioId):null,
             'cost_factor_summary'=>[
                 'factors'=>$dossier['cost_factors'],
                 'applied_factor_ids'=>array_values(array_column(array_filter($dossier['cost_factors'], static fn(array $f): bool=>isset($appliedFactorIds[$f['id']])), 'id')),
@@ -289,7 +290,7 @@ final class OfficeMaintenancePlan
         $out = [];
         foreach ($dossier['scenarios'] as $scenario) {
             $plan = self::build($dossier, $scenario['id'], $scope);
-            $out[] = ['id'=>$scenario['id'], 'name'=>$scenario['name'], 'mode'=>$scenario['mode'], 'summary'=>$plan['summary'], 'warnings'=>$plan['warnings']];
+            $out[] = ['id'=>$scenario['id'], 'name'=>$scenario['name'], 'mode'=>$scenario['mode'], 'summary'=>$plan['summary'], 'warnings'=>$plan['warnings'], 'dmjop'=>$plan['dmjop']];
         }
         return $out;
     }
