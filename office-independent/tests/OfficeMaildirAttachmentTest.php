@@ -74,6 +74,7 @@ foreach ([
   "filename*1=last.txt",
   "filename*00=first",
   "filename*=UTF-8''valid.txt; filename*0=ambiguous.txt",
+  "filename*0=\"unterminated; filename*1=.txt",
 ] as $malformed) {
   $reject(fn()=> $parser->normalize($head."Content-Type: text/plain\r\nContent-Disposition: inline; ".$malformed."\r\n\r\nprivate fixture attachment",$address),'Malformed continued filename did not fail closed');
 }
