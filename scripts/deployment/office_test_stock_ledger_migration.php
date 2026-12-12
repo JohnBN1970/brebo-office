@@ -13,6 +13,7 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         'office_stock_positions'=>['id','location_id','catalogue_article_id','article_key','article_code','specification','unit','physical_milli','reserved_milli','revision','created_by','created_at'],
         'office_stock_reservations'=>['position_id','baseline_line_id','project_id','held_milli'],
         'office_stock_events'=>['id','position_id','baseline_line_id','project_id','actor_id','event_type','request_key','request_sha256','reason','result_json','created_at'],
+        'office_stock_procurement_actions'=>['request_key','request_sha256','project_id','baseline_line_id','actor_id','order_id','result_json','created_at'],
     ];
     $dependencies=[
         'office_calc_work_budget_lines'=>['id','baseline_id','cost_type','quantity'],
@@ -82,6 +83,8 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         ['office_stock_positions','uq_stock_position_catalogue',['location_id','catalogue_article_id']],
         ['office_stock_reservations','PRIMARY',['position_id','baseline_line_id']],
         ['office_stock_events','uq_stock_event_request',['request_key']],
+        ['office_stock_procurement_actions','PRIMARY',['request_key']],
+        ['office_stock_procurement_actions','uq_stock_procurement_order',['order_id']],
     ];
     $index=$db->prepare('SELECT COLUMN_NAME FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=? AND NON_UNIQUE=0 ORDER BY SEQ_IN_INDEX');
@@ -97,6 +100,8 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         ['office_stock_reservations','baseline_line_id','office_calc_work_budget_lines','id'],
         ['office_stock_events','position_id','office_stock_positions','id'],
         ['office_stock_events','baseline_line_id','office_calc_work_budget_lines','id'],
+        ['office_stock_procurement_actions','baseline_line_id','office_calc_work_budget_lines','id'],
+        ['office_stock_procurement_actions','order_id','office_work_budget_purchase_orders','id'],
     ] as $key) {
         $foreign->execute($key);
         if ((int)$foreign->fetchColumn()!==1) throw new RuntimeException('STOCK_LEDGER_FK_UNVERIFIED='.implode(':',$key));
