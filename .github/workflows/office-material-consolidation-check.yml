@@ -6,6 +6,8 @@ on:
       - 'office-independent/schema/office-canonical-material-catalog.sql'
       - 'office-independent/deployment/vps/material-catalog-migrate.php'
       - 'office-independent/tests/MaterialImportHttpTest.php'
+      - 'office-independent/public/office-materials.php'
+      - 'office-independent/src/Intake/OfficeNavigation.php'
       - 'office-independent/src/Materials/**'
       - 'office-independent/src/WorkingBudget/StockLedgerService.php'
       - 'office-independent/src/WorkingBudget/StockPurchaseControl.php'

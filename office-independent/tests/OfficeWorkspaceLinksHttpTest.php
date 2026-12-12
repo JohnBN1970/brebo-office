@@ -18,15 +18,26 @@ $db->exec("CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active I
   INSERT INTO office_buildings VALUES(11,'Gedeeld <gebouw>','Teststraat 11','1234 AB','Testplaats',1),(12,'Verborgen gebouw','Teststraat 12','1234 AB','Testplaats',1),(13,'Registergebouw','Teststraat 13','1234 AB','Testplaats',1);
   INSERT INTO office_project_buildings VALUES(101,11),(102,11),(102,12),(102,13);
   INSERT INTO office_building_register_grants VALUES(13,17);");
+// Fictitious Mail fixture. Neither SMTP nor any real mailbox is used.
+$db->exec("CREATE TABLE office_mail_mailboxes(id INTEGER PRIMARY KEY,address TEXT,label TEXT,mailbox_type TEXT,active INTEGER,owner_operator_id TEXT);
+  CREATE TABLE office_mail_mailbox_access(mailbox_id INTEGER,operator_id TEXT,can_read INTEGER);
+  CREATE TABLE office_mail_messages(id INTEGER PRIMARY KEY,mailbox_id INTEGER,sender TEXT,recipient TEXT,subject TEXT,received_at TEXT,body_text TEXT,classification_status TEXT);
+  CREATE TABLE office_mail_board_routes(message_id INTEGER PRIMARY KEY,module_key TEXT,suggested_module TEXT,suggestion_reason TEXT);
+  CREATE TABLE office_mail_attachments(id INTEGER PRIMARY KEY,message_id INTEGER,filename TEXT,content_type TEXT,byte_size INTEGER,sha256 TEXT,private_storage_key TEXT);
+  INSERT INTO office_mail_mailboxes VALUES(1,'inbox@example.invalid','Verzamelbox','functional',1,NULL),(2,'priv@example.invalid','Verborgen account','personal',1,'18');
+  INSERT INTO office_mail_mailbox_access VALUES(1,'17',1);
+  INSERT INTO office_mail_messages VALUES(71,1,'supplier@example.invalid','inbox@example.invalid','Factuur <proef>','2026-12-12 10:00:00','Fictieve factuurtekst & controle.','new'),(72,2,'other@example.invalid','priv@example.invalid','Verborgen privemail','2026-12-12 10:01:00','Verborgen inhoud.','new');
+  INSERT INTO office_mail_board_routes VALUES(71,'nieuw','finance','Fictief voorstel');");
 $token=bin2hex(random_bytes(32));
 $q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 $q->execute([hash('sha256',$token),'17',gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=realpath(__DIR__.'/..');
 $router='<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH); '
-  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php","/office-test/projecten"=>"office-projects.php"]; '
+  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php","/office-test/projecten"=>"office-projects.php","/office-test/email"=>"office-email.php"]; '
   .'if(!isset($routes[$path])){http_response_code(404);exit;} '
   .'if($path==="/office-test/projecten"){putenv("OFFICE_TEST_INZET_SHIFTS_ENABLED=enabled");putenv("OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_TEST_INZET_SHIFT_FORM_PREVIEW=enabled");putenv("OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED=disabled");putenv("OFFICE_ONSITE_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_INZET_CLOSED_HOLIDAYS=");} '
   .'if($path==="/office-test/calculatie/start"){putenv("OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED=enabled");putenv("OFFICE_CALC_CRM_SCHEMA_VERIFIED=enabled");putenv("OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED=enabled");} '
+  .'if($path==="/office-test/email"){putenv("OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_CSRF_SECRET=fictitious-local-fixture-key-32-chars");putenv("OFFICE_MAIL_STATES_SCHEMA_VERIFIED=disabled");putenv("OFFICE_MAIL_DRAFTS_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_MAIL_CONTEXT_LINKS_ENABLED=disabled");putenv("OFFICE_MAIL_OUTBOUND_ENABLED=disabled");putenv("OFFICE_MAIL_TRANSPORT_ENABLED=disabled");putenv("OFFICE_TEST_CRM_ENABLED=disabled");putenv("OFFICE_NATIVE_PROJECTS_ENABLED=disabled");} '
   .'require '.var_export($root.'/src/Intake/OfficeNavigation.php',true).'; '
   .'\\Brebo\\Office\\Intake\\OfficeNavigation::register(); '
   .'require '.var_export($root.'/public/',true).'.$routes[$path];';
@@ -75,6 +86,21 @@ try{
   $must(str_contains($home,'Toegestaan &lt;project&gt;')&&!str_contains($home,'Verborgen projectnaam'),'Home project visibility or escaping failed');
   foreach(['/office-test/gebouwen','/office-test/calculatie','/office-test/crm/relaties']as$url)$must(str_contains($home,'href="'.$url.'"'),'Home lost existing entrypoint '.$url);
   foreach(['/office-test/crm/bedrijven','/office-test/calculatie-offertes','/office-test/informatie']as$url)$must(!str_contains($home,'href="'.$url.'"'),'Home advertises an unavailable destination');
+
+  [$mailStatus,$mailInbox]=$request('/office-test/email',$token);
+  $must($mailStatus===200&&str_contains($mailInbox,'office-mail-page')&&str_contains($mailInbox,'Factuur &lt;proef&gt;'),'Authorized native Mail inbox fixture missing');
+  $must(!str_contains($mailInbox,'Verborgen privemail')&&!str_contains($mailInbox,'Verborgen account')&&!str_contains($mailInbox,'<style>'),'Mailbox ACL or external CSS contract failed');
+  [$mailStatus,$mailReader]=$request('/office-test/email?inspect_mail=71',$token);
+  $must($mailStatus===200&&str_contains($mailReader,'Fictieve factuurtekst &amp; controle.')&&str_contains($mailReader,'mail-reading'),'Authorized native Mail reader fixture missing');
+  [$mailStatus,$privateReader]=$request('/office-test/email?inspect_mail=72',$token);
+  $must($mailStatus===200&&!str_contains($privateReader,'Verborgen inhoud.')&&!str_contains($privateReader,'Verborgen privemail'),'Private direct selection leaked');
+  if(($argv[1]??null)==='--fixtures'&&isset($argv[2])){
+    if(!is_dir($argv[2])&&!mkdir($argv[2],0700,true))throw new RuntimeException('Cannot create mail browser fixture directory');
+    foreach(['mail-inbox'=>$mailInbox,'mail-reader'=>$mailReader] as $name=>$html){
+      $fixture=str_replace('</head>','<!-- COMPANYCONTROL TEST FIXTURE: isolated authorized Mail --></head>',$html);
+      $must(file_put_contents($argv[2].'/'.$name.'.html',$fixture)!==false,'Cannot write Mail browser fixture');
+    }
+  }
 
   [$status,$building]=$request('/office-test/gebouwen?id=11',$token);
   $must($status===200&&str_contains($building,'</html>'),'Authorized building did not render completely');
