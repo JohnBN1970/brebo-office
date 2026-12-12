@@ -8,6 +8,7 @@ use PDO;
 use Throwable;
 
 require_once __DIR__.'/MaterialIdentityReadModel.php';
+require_once __DIR__.'/PurchaseOrderService.php';
 
 /**
  * Central physical stock/reservation ledger. Quantities are exact thousandths.
@@ -123,54 +124,173 @@ final class StockLedgerService
      */
     public function reserveAvailable(int $actor,int $project,int $line,int $position,string $key): array
     {
+        return $this->transaction(fn()=> $this->reserveWithinTransaction($actor,$project,$line,$position,$key));
+    }
+
+    private function reserveWithinTransaction(int $actor,int $project,int $line,int $position,string $key): array
+    {
+        if (!$this->db->inTransaction()) throw new DomainException('Stock transaction required.');
         self::key($key);
         $request=self::digest(['reserve',$actor,$project,$line,$position]);
-        return $this->transaction(function() use ($actor,$project,$line,$position,$key,$request): array {
+        $source=$this->lockLine($actor,$project,$line,'reserve_material');
+        $row=$this->lockPosition($actor,$position,'reserve');
+        $this->matchLine($row,$source);
+        $prior=$this->replay($key,$request);
+        if ($prior!==null) return $prior;
+        $before=self::state($row);
+        if ($before['physical_milli']===null) throw new DomainException('Stock has not been physically counted.');
+        $baseline=self::positive($source['baseline_id']);
+        $latest=$this->one('SELECT b.id FROM office_calc_work_budget_baselines b
+            JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id
+            WHERE t.office_project_id=? AND b.locked_at IS NOT NULL
+            ORDER BY b.version_number DESC,b.id DESC LIMIT 1 FOR UPDATE',[$project]);
+        if ($latest===null || self::positive($latest['id'])!==$baseline) {
+            throw new DomainException('Only the current locked budget can reserve stock.');
+        }
+        $this->rejectPreviousCoverage($project,$baseline);
+        $quantity=MaterialIdentityReadModel::exactMilli((string)($source['quantity_decimal']??$source['quantity']));
+        if ($quantity===null) throw new DomainException('Budget material quantity cannot be represented exactly.');
+        $existing=$this->query('SELECT position_id,project_id,held_milli FROM office_stock_reservations
+            WHERE baseline_line_id=? FOR UPDATE',[$line])->fetchAll(PDO::FETCH_ASSOC);
+        $held=0;$atPosition=0;
+        foreach ($existing as $reservation) {
+            if (self::positive($reservation['project_id'])!==$project) throw new DomainException('Reservation project mismatch.');
+            $n=self::num($reservation['held_milli']);
+            $held=self::add($held,$n);
+            if (self::positive($reservation['position_id'])===$position) $atPosition=$n;
+        }
+        $orders=$this->query('SELECT l.quantity_milli,o.project_id FROM office_work_budget_purchase_order_lines l
+            JOIN office_work_budget_purchase_orders o ON o.id=l.order_id
+            WHERE l.baseline_line_id=? AND o.status IN (\'draft\',\'issued\') FOR UPDATE',[$line])->fetchAll(PDO::FETCH_ASSOC);
+        $ordered=0;
+        foreach ($orders as $order) {
+            if (self::positive($order['project_id'])!==$project) throw new DomainException('Purchase coverage project mismatch.');
+            $ordered=self::add($ordered,self::num($order['quantity_milli']));
+        }
+        $covered=self::add($ordered,$held);
+        $uncovered=max(0,$quantity-$covered);
+        $add=min($before['available_milli'],$uncovered);
+        if ($add>0) $this->setReservation($position,$line,$project,self::add($atPosition,$add));
+        $after=$this->saveBalance($row,$before['physical_milli'],self::add($before['reserved_milli'],$add));
+        return $this->event($position,$line,$project,$actor,'reserve',$key,$request,'Vrijgegeven materiaalbehoefte',
+            ['before'=>$before,'after'=>$after,'budget_milli'=>$quantity,
+            'existing_order_coverage_milli'=>$ordered,'previous_reservation_milli'=>$held,
+            'new_reservation_milli'=>$add,'uncovered_milli'=>$uncovered-$add,
+            'overcovered_milli'=>max(0,$covered-$quantity)]);
+    }
+
+    /**
+     * Atomic single released budget-line procurement, using every location
+     * in the reviewed complete eligible stock scope. No browser-supplied
+     * catalogue, location, price or supplier data is trusted.
+     *
+     * resolveScope(project,line,actor,identity) must return the server-reviewed
+     * canonical catalogue_article_id, complete=true, nonempty location_ids
+     * and scope_ref. An unknown position/count is NOT proof of no stock.
+     * resolveOffer(article,project,line,actor,shortage) must return a reviewed
+     * supplier relation, exact base-unit price, approved package and price ref.
+     * Neither callback may commit or mutate business data.
+     * Runtime adapters, general replenishment and grouping are separate gates.
+     */
+    public function reserveAndDraftForLine(
+        int $actor,int $project,int $line,string $key,
+        Closure $resolveScope,Closure $resolveOffer
+    ): array {
+        self::key($key);
+        $request=self::digest(['stock-procurement',$actor,$project,$line]);
+        return $this->transaction(function() use ($actor,$project,$line,$key,$request,$resolveScope,$resolveOffer): array {
             $source=$this->lockLine($actor,$project,$line,'reserve_material');
-            $row=$this->lockPosition($actor,$position,'reserve');
-            $this->matchLine($row,$source);
-            $prior=$this->replay($key,$request);
-            if ($prior!==null) return $prior;
-            $before=self::state($row);
-            if ($before['physical_milli']===null) throw new DomainException('Stock has not been physically counted.');
-            $baseline=self::positive($source['baseline_id']);
-            $latest=$this->one('SELECT b.id FROM office_calc_work_budget_baselines b
-                JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id
-                WHERE t.office_project_id=? AND b.locked_at IS NOT NULL
-                ORDER BY b.version_number DESC,b.id DESC LIMIT 1 FOR UPDATE',[$project]);
-            if ($latest===null || self::positive($latest['id'])!==$baseline) {
-                throw new DomainException('Only the current locked budget can reserve stock.');
+            if (($this->authorizeProject)($project,$actor,'create_purchase_order',$line)!==true) {
+                throw new DomainException('Purchase order access denied.');
             }
-            $this->rejectPreviousCoverage($project,$baseline);
-            $quantity=MaterialIdentityReadModel::exactMilli((string)($source['quantity_decimal']??$source['quantity']));
-            if ($quantity===null) throw new DomainException('Budget material quantity cannot be represented exactly.');
-            $existing=$this->query('SELECT position_id,project_id,held_milli FROM office_stock_reservations
-                WHERE baseline_line_id=? FOR UPDATE',[$line])->fetchAll(PDO::FETCH_ASSOC);
-            $held=0;$atPosition=0;
-            foreach ($existing as $reservation) {
-                if (self::positive($reservation['project_id'])!==$project) throw new DomainException('Reservation project mismatch.');
-                $n=self::num($reservation['held_milli']);
-                $held=self::add($held,$n);
-                if (self::positive($reservation['position_id'])===$position) $atPosition=$n;
+            $prior=$this->one('SELECT request_sha256,result_json FROM office_stock_procurement_actions WHERE request_key=? FOR UPDATE',[$key]);
+            if ($prior!==null) {
+                if (!hash_equals((string)$prior['request_sha256'],$request)) throw new DomainException('Procurement request key already used.');
+                $result=json_decode((string)$prior['result_json'],true,512,JSON_THROW_ON_ERROR);
+                if (!is_array($result)||!is_array($result['allocations']??null)) throw new DomainException('Invalid procurement action history.');
+                foreach ($result['allocations'] as $allocation) $this->stockAcl($actor,self::positive($allocation['location_id']??null),'reserve');
+                return $result;
             }
-            $orders=$this->query('SELECT l.quantity_milli,o.project_id FROM office_work_budget_purchase_order_lines l
-                JOIN office_work_budget_purchase_orders o ON o.id=l.order_id
-                WHERE l.baseline_line_id=? AND o.status IN (\'draft\',\'issued\') FOR UPDATE',[$line])->fetchAll(PDO::FETCH_ASSOC);
-            $ordered=0;
-            foreach ($orders as $order) {
-                if (self::positive($order['project_id'])!==$project) throw new DomainException('Purchase coverage project mismatch.');
-                $ordered=self::add($ordered,self::num($order['quantity_milli']));
+            $identity=self::identity(['article_code'=>$source['stock_code'],'specification'=>$source['stock_spec'],'unit'=>$source['stock_unit']]);
+            $articleKey=self::digest($identity);
+            $scope=$resolveScope($project,$line,$actor,array_combine(['article_code','specification','unit'],$identity));
+            if (!is_array($scope)||($scope['complete']??null)!==true||!is_array($scope['location_ids']??null)
+                ||!array_is_list($scope['location_ids'])||$scope['location_ids']===[]||!is_string($scope['scope_ref']??null)) {
+                throw new DomainException('Complete reviewed eligible stock scope required.');
             }
-            $covered=self::add($ordered,$held);
-            $uncovered=max(0,$quantity-$covered);
-            $add=min($before['available_milli'],$uncovered);
-            if ($add>0) $this->setReservation($position,$line,$project,self::add($atPosition,$add));
-            $after=$this->saveBalance($row,$before['physical_milli'],self::add($before['reserved_milli'],$add));
-            return $this->event($position,$line,$project,$actor,'reserve',$key,$request,'Vrijgegeven materiaalbehoefte',
-                ['before'=>$before,'after'=>$after,'budget_milli'=>$quantity,
-                'existing_order_coverage_milli'=>$ordered,'previous_reservation_milli'=>$held,
-                'new_reservation_milli'=>$add,'uncovered_milli'=>$uncovered-$add,
-                'overcovered_milli'=>max(0,$covered-$quantity)]);
+            $scopeRef=self::label($scope['scope_ref'],190);
+            $article=self::positive($scope['catalogue_article_id']??null);
+            $resolved=($this->resolveCatalogueArticle)($article,$actor);
+            if (!is_array($resolved)||($resolved['catalogue_article_id']??null)!==$article
+                ||!hash_equals($articleKey,self::digest(self::identity($resolved)))) {
+                throw new DomainException('Reviewed catalogue article does not match project material.');
+            }
+            $locations=[];
+            foreach ($scope['location_ids'] as $location) {
+                if (!is_int($location)||$location<1||isset($locations[$location])) throw new DomainException('Invalid or duplicate stock scope location.');
+                $locations[$location]=$location;
+            }
+            ksort($locations,SORT_NUMERIC);
+            $positions=[];
+            // Lock each eligible location before looking up its exact position.
+            // Registration of a position uses the same location lock.
+            foreach ($locations as $location) {
+                $this->stockAcl($actor,$location,'reserve');
+                $site=$this->one('SELECT active FROM office_stock_locations WHERE id=? FOR UPDATE',[$location]);
+                if ($site===null||self::num($site['active'])!==1) throw new DomainException('Eligible stock location unavailable.');
+                $position=$this->one('SELECT id FROM office_stock_positions WHERE location_id=? AND catalogue_article_id=? AND article_key=? FOR UPDATE',
+                    [$location,$article,$articleKey]);
+                if ($position===null) throw new DomainException('Eligible location has no verified stock position.');
+                $positionId=self::positive($position['id']);
+                $row=$this->lockPosition($actor,$positionId,'reserve');
+                if ($row['physical_milli']===null) throw new DomainException('Eligible location has not been physically counted.');
+                $positions[$location]=$positionId;
+            }
+
+            $allocations=[];$newReserved=0;$last=null;
+            foreach ($positions as $location=>$position) {
+                $last=$this->reserveWithinTransaction($actor,$project,$line,$position,
+                    self::digest(['stock-procurement-location',$key,$position]));
+                $allocated=self::num($last['new_reservation_milli']);
+                $newReserved=self::add($newReserved,$allocated);
+                $allocations[]=['location_id'=>$location,'position_id'=>$position,'new_reservation_milli'=>$allocated];
+            }
+            if ($last===null) throw new DomainException('No verified stock position.');
+            $shortage=self::num($last['uncovered_milli']);
+            $draft=null;$orderId=null;
+            if ($shortage>0) {
+                $offer=$resolveOffer($article,$project,$line,$actor,$shortage);
+                if (!is_array($offer)||($offer['reviewed']??null)!==true
+                    ||($offer['catalogue_article_id']??null)!==$article||($offer['price_basis']??null)!=='base_unit'
+                    ||!is_string($offer['price_source_ref']??null)) {
+                    throw new DomainException('Reviewed exact supplier and price mapping required.');
+                }
+                $supplier=self::positive($offer['supplier_relation_id']??null);
+                $price=self::positive($offer['unit_price_cents']??null);
+                $pack=self::positive($offer['pack_milli']??null);
+                $priceRef=self::label($offer['price_source_ref'],190);
+                $remainder=$shortage%$pack;
+                $surplus=$remainder===0?0:$pack-$remainder;
+                $purchase=self::add($shortage,$surplus);
+                $orders=new PurchaseOrderService($this->db,
+                    fn(int $p,int $a,string $action): bool=>($this->authorizeProject)($p,$a,$action,$line)===true);
+                $orderId=$orders->createDraftWithinTransaction($project,$actor,$supplier,'STOCK-'.$key,[
+                    ['baseline_line_id'=>$line,'quantity_milli'=>$purchase,'unit_price_cents'=>$price],
+                ]);
+                $draft=['order_id'=>$orderId,'status'=>'draft','supplier_relation_id'=>$supplier,'quantity_milli'=>$purchase,
+                    'rounding_surplus_milli'=>$surplus,'pack_milli'=>$pack,'unit_price_cents'=>$price,'price_source_ref'=>$priceRef];
+            }
+            $result=[
+                'project_id'=>$project,'baseline_line_id'=>$line,'catalogue_article_id'=>$article,
+                'scope_ref'=>$scopeRef,'allocations'=>$allocations,'new_reservation_milli'=>$newReserved,
+                'budget_milli'=>$last['budget_milli'],'existing_order_coverage_milli'=>$last['existing_order_coverage_milli'],
+                'shortage_before_draft_milli'=>$shortage,'overcovered_before_draft_milli'=>$last['overcovered_milli'],'draft'=>$draft,
+            ];
+            $this->query('INSERT INTO office_stock_procurement_actions
+                (request_key,request_sha256,project_id,baseline_line_id,actor_id,order_id,result_json)
+                VALUES(?,?,?,?,?,?,?)',[$key,$request,$project,$line,$actor,$orderId,
+                    json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
+            return $result;
         });
     }
 
