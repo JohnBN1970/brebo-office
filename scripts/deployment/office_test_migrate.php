@@ -390,6 +390,14 @@ require_once $candidate.'/src/Maintenance/OfficeMaintenanceSchema.php';
 \Brebo\Office\Maintenance\OfficeMaintenanceSchema::migrate($db);
 echo "OFFICE_TEST_MAINTENANCE_SCHEMA_PASS\n";
 
+// The central report approval schema must already be present. Explicit opt-in
+// only; no automatic grants or runtime feature activation from this migration.
+if(($config['OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED']??'')==='enabled'){
+    require_once $candidate.'/src/Documents/OfficeReportBuildingApprovalSchema.php';
+    \Brebo\Office\Documents\OfficeReportBuildingApprovalSchema::migrate($db);
+    echo "OFFICE_TEST_BUILDING_REPORT_APPROVAL_SCHEMA_PASS\n";
+}
+
 // Additive Marketing revisions use this installer and the same checksum ledger.
 // The VPS deployer does not call this runner: its privileged schema gate remains.
 require_once __DIR__.'/office_test_marketing_content_migration.php';
