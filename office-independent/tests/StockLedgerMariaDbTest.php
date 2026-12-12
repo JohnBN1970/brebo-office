@@ -92,6 +92,11 @@ $db->exec('CREATE TABLE office_calc_crm_acceptance_transfers(id BIGINT UNSIGNED 
 $db->exec('CREATE TABLE office_calc_work_budget_baselines(id BIGINT UNSIGNED PRIMARY KEY,acceptance_transfer_id BIGINT UNSIGNED NOT NULL,locked_at DATETIME NULL,version_number INT NOT NULL) ENGINE=InnoDB');
 $db->exec('CREATE TABLE office_calc_work_budget_lines(id BIGINT UNSIGNED PRIMARY KEY,baseline_id BIGINT UNSIGNED NOT NULL,cost_type VARCHAR(30) NOT NULL,quantity DECIMAL(18,3) NOT NULL,quantity_decimal DECIMAL(20,4) NULL) ENGINE=InnoDB');
 $db->exec('CREATE TABLE office_development_migrations(migration_id VARCHAR(190) PRIMARY KEY,checksum CHAR(64) NOT NULL) ENGINE=InnoDB');
+$db->exec('CREATE TABLE office_projects(id BIGINT UNSIGNED PRIMARY KEY,title VARCHAR(190)) ENGINE=InnoDB');
+$db->exec('CREATE TABLE office_project_wbs_nodes(id BIGINT UNSIGNED PRIMARY KEY,project_id BIGINT UNSIGNED NOT NULL,code VARCHAR(64) NOT NULL,title VARCHAR(255) NOT NULL,UNIQUE KEY uq_fixture_wbs_project(project_id,id)) ENGINE=InnoDB');
+$planningSchema=file_get_contents(dirname(__DIR__).'/schema/office-project-planning.sql');
+if(!is_string($planningSchema))throw new RuntimeException('Canonical planning schema unavailable.');
+foreach(array_filter(array_map('trim',explode(';',preg_replace('/--[^\n]*/','',$planningSchema)))) as $statement)$db->exec($statement);
 foreach (['office-work-budget-material-identity.sql','office-work-budget-procurement.sql'] as $file) {
     $sql=file_get_contents(dirname(__DIR__).'/deployment/hostinger/sql/'.$file);
     if (!is_string($sql)) throw new RuntimeException('Existing procurement schema unavailable.');
@@ -416,3 +421,7 @@ $beforeControl=$checks;
 require_once __DIR__.'/StockPurchaseControlFixture.php';
 stockPurchaseControlFixture($db);
 echo "OFFICE_STOCK_PURCHASE_CONTROL_AND_HTTP_CHECKS=".($checks-$beforeControl)."\n";
+$beforePlanning=$checks;
+require_once __DIR__.'/StockMaterialPlanningFixture.php';
+stockMaterialPlanningFixture($db);
+echo "OFFICE_STOCK_MATERIAL_PLANNING_CHECKS=".($checks-$beforePlanning)."\n";
