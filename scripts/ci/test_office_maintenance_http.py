@@ -963,6 +963,57 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                    "Editing the dossier rewrote the issued report")
             demand(b"Fictieve MJOP HTTP-proef" in request(2, query={"report": report_id, "format": "html"}, accept="text/html")[2],
                    "Issued report renders the current dossier instead of its snapshot")
+            # Versioned client policy: real route, real ACL/revision and persisted assessment.
+            profile = {"name": "Fictief DMJOP <beleid>", "plan_type": "dmjop",
+                       "starts": dict(zip(("safety","structure","heritage","use","damage","complaints","appearance"),
+                                          (1,1,3,3,4,5,7))), "pri": [1,2,2,3,3,3,4,4,4]}
+            before_policy = controls()
+            status, _, page = request(query={"tab": "policy"}, accept="text/html")
+            demand(status == 200 and page.count(b'data-mjop-policy-range') == 7
+                   and page.count(b'data-ri-level=') == 21, "Nine-point policy block editor not rendered")
+            demand(request(2, query={"tab": "policy"}, data={**before_policy, "action":"save_policy", "entity":profile})[0] == 403,
+                   "Reader can write policy")
+            invalid = {**profile, "starts": {**profile["starts"], "safety": 8}}
+            demand(request(query={"tab":"policy"}, data={**before_policy, "action":"save_policy", "entity":invalid})[0] == 422,
+                   "Triplet outside nine-point scale accepted")
+            demand(controls()["revision"] == before_policy["revision"], "Rejected policy changed revision")
+            current = save("save_policy", profile)
+            profile_hash = current["dossier"]["maintenance_policy"]["active"]
+            demand(current["dossier"]["maintenance_policy"]["profiles"][profile_hash] == profile, "Policy not persisted exactly")
+            demand(current["plan"]["summary"]["total_cents"] == 145200, "Policy silently changed existing cost plan")
+            demand(request(query={"tab":"policy"}, data={**before_policy, "action":"save_policy", "entity":profile})[0] == 409,
+                   "Stale policy revision accepted")
+            status, _, page = request(2, query={"tab":"policy"}, accept="text/html")
+            demand(status == 200 and b"Fictief DMJOP &lt;beleid&gt;" in page and b'value="save_policy"' not in page,
+                   "Read-only policy leaks a write form or raw markup")
+            effects = {k:"none" for k in profile["starts"]}
+            effects["structure"]="medium"
+            effects["appearance"]="low"
+            current = save("save_defect", {"id":defect, "assessment_apply":True, "assessment_profile":profile_hash,
+                                           "risk_effects":effects, "ri_override":4, "pri_override":1,
+                                           "assessment_reason":"Fictieve gemotiveerde afwijking"})
+            saved_assessment = current["dossier"]["defects"][0]["policy_assessment"]
+            demand(saved_assessment["computed_ri"] == 2 and saved_assessment["computed_pri"] == 2
+                   and saved_assessment["ri"] == 4 and saved_assessment["pri"] == 1,
+                   "Server-side RI/PRI result or override lost")
+            demand(b"RI 4" in request(2, query={"tab":"inspection"}, accept="text/html")[2], "RI not visible to inspector")
+            old = controls()
+            demand(request(data={**old, "action":"save_defect", "entity":{"id":defect,"assessment_apply":True,
+                "assessment_profile":profile_hash,"risk_effects":effects,"pri_override":4,"assessment_reason":""}})[0] == 422,
+                   "Unmotivated override accepted")
+            revised = {**profile, "starts":{**profile["starts"],"structure":7}}
+            current = save("save_policy",revised)
+            demand(current["dossier"]["defects"][0]["policy_assessment"] == saved_assessment,
+                   "Policy revision silently rewrites inspected data")
+            demand(b"herbeoordeling nodig" in request(2, query={"tab":"inspection"}, accept="text/html")[2],
+                   "Earlier policy not marked for explicit reassessment")
+            current = save("save_policy",{"template_id":profile_hash})
+            demand(current["dossier"]["maintenance_policy"]["active"] == profile_hash
+                   and len(current["dossier"]["maintenance_policy"]["profiles"]) == 2,
+                   "Saved profile cannot be reused")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers WHERE building_id=20").fetchone()[0] == 0,
+                   "Building policy crossed dossier boundary")
+            print("MAINTENANCE_VERSIONED_RI_PRI_HTTP=PASS")
             revision = db.execute("SELECT revision FROM office_maintenance_dossiers WHERE building_id=10").fetchone()[0]
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_revisions WHERE building_id=10").fetchone()[0] == revision,
                    "Audit trail does not cover every accepted change")
