@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Brebo\Office\Resources\OfficeStockWorkspace as Stock;
+use Brebo\Office\WorkingBudget\ProjectMaterialSchedule;
 
 require_once dirname(__DIR__).'/src/Resources/OfficeStockWorkspace.php';
 
@@ -53,6 +54,15 @@ try {
     if($settings?!$workspace->isAdmin():!Stock::allows($db,$actor,'read')){http_response_code(403);exit('Geen toegang tot dit voorraadscherm.');}
     Stock::verifySchema($db);
     $csrf=hash_hmac('sha256','stock:'.$path.':'.$operator->sessionId,$secret);
+    require_once dirname(__DIR__).'/src/WorkingBudget/ProjectMaterialSchedule.php';
+    $planningEnabled=!$settings&&ProjectMaterialSchedule::enabled();
+    $planningView=$planningEnabled&&($val($_GET,'view')==='planning'||($method==='POST'&&($_POST['action']??null)==='assign_planning'));
+    $planningProject=null;$planningData=null;$planningNotice='';$planningProjects=['rows'=>[],'more'=>false];
+    if($planningView){
+        $materialSchedule=new ProjectMaterialSchedule($db);
+        $selection=$method==='POST'?($_POST['planning_project']??null):($_GET['planning_project']??null);
+        $planningProject=$selection===null||$selection===''?null:Stock::integer($selection,true);
+    }
     $position=isset($_GET['position'])?Stock::integer($_GET['position'],true):null;
     $search=$val($_GET,'q');$page=Stock::integer($_GET['page']??'0');
     if($method==='POST'){
@@ -77,6 +87,16 @@ try {
                             $flag($_POST,'expected_read'),$flag($_POST,'expected_count'),$val($_POST,'reason'));$position=null;break;
                     default:http_response_code(403);exit('Operationele acties horen onder Resources.');
                 }
+            } elseif($action==='assign_planning'){
+                if(!$planningEnabled||!$planningView||$planningProject===null){http_response_code(403);exit('Materiaalplanning niet vrijgegeven.');}
+                $access=new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
+                if(!$access->canManage($actor,$planningProject)){http_response_code(403);exit('Geen recht om materiaal aan planning te koppelen.');}
+                $binding=$val($_POST,'activity_binding');
+                if(!preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',$binding,$match))throw new DomainException('Selecteer een actuele activiteit.');
+                $materialSchedule->assign($planningProject,$actor,Stock::integer($_POST['baseline_line']??null,true),
+                    Stock::integer($match[1],true),Stock::integer($match[2],true),
+                    Stock::integer($_POST['assignment_revision']??null),$val($_POST,'reason'));
+                header('Location: '.$url($path,['view'=>'planning','planning_project'=>$planningProject,'saved'=>'1']),true,303);exit;
             } else {
                 if($action!=='count'||!$workspace->canCount()){http_response_code(403);exit('Deze actie is niet toegestaan onder Resources.');}
                 $position=Stock::integer($_POST['position']??null,true);
@@ -87,7 +107,17 @@ try {
             header('Location: '.$url($path,$params),true,303);exit;
         }catch(DomainException|InvalidArgumentException $e){http_response_code(422);$notice='Wijziging niet opgeslagen. '.$e->getMessage();}
     }
-    $result=$workspace->positions($settings,$search,$page);
+    if($planningView){
+        $planningProjects=$materialSchedule->projects($actor);
+        if($planningProject!==null){
+            $access=new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
+            if(!$access->canRead($actor,$planningProject)){http_response_code(403);exit('Geen toegang tot projectplanning.');}
+            try{$planningData=$materialSchedule->forProject($planningProject);}
+            catch(DomainException $e){$planningNotice='Materiaalplanning niet beschikbaar: actuele vergrendelde begroting of bron ontbreekt.';}
+        }
+    }
+    $result=$planningView?['rows'=>[],'more'=>false]:$workspace->positions($settings,$search,$page);
+    if($planningView)$position=null;
     $detail=$position===null?[]:$workspace->positions($settings,'',0,$position)['rows'];
     if($position!==null&&count($detail)!==1){http_response_code(404);exit('Voorraadpositie niet gevonden.');}
     $row=$detail[0]??null;
@@ -126,6 +156,46 @@ header('Content-Type: text/html; charset=utf-8');
 <p><?= $settings?'Inrichten van magazijnen, bestaande artikelen, voorraadbeleid en voorraadrechten.':'Fysieke voorraad, gereserveerde aantallen en vrije beschikbaarheid per artikel en locatie.' ?></p>
 </header>
 <?php if($notice!==''):?><p class="stock-notice" role="alert"><?= $h($notice) ?></p><?php elseif(($_GET['saved']??'')==='1'):?><p role="status">Wijziging opgeslagen.</p><?php endif; ?>
+<?php if($planningEnabled): ?>
+<nav aria-label="Resources voorraad"><a href="<?= $h($path) ?>" <?= !$planningView?'aria-current="page"':'' ?>>Voorraadoverzicht</a> · <a href="<?= $h($url($path,['view'=>'planning'])) ?>" <?= $planningView?'aria-current="page"':'' ?>>Materiaalplanning</a></nav>
+<?php endif; ?>
+<?php if($planningView): ?>
+<section class="stock-panel">
+<h2>Materiaalplanning per project</h2>
+<p>De actuele planning bepaalt de benodigddatum; de vergrendelde werkbegroting bepaalt de hoeveelheid. Geen dubbele hoeveelheden of automatische inkoop op basis van een conceptplanning.</p>
+<form class="stock-search" method="get" action="<?= $h($path) ?>">
+<?= $hidden('view','planning') ?>
+<label>Project<select name="planning_project" required><option value="">Selecteer project</option>
+<?php foreach($planningProjects['rows'] as $p): ?><option value="<?= $h($p['id']) ?>" <?= $planningProject===(int)$p['id']?'selected':'' ?>><?= $h($p['title']) ?></option><?php endforeach; ?>
+</select></label><button>Openen</button></form>
+<?php if($planningProjects['more']): ?><p>Maximaal 500 projecten getoond. Selecteer een project binnen de beschikbare lijst.</p><?php endif; ?>
+<?php if($planningNotice!==''): ?><p role="status"><?= $h($planningNotice) ?></p><?php endif; ?>
+<?php if($planningData!==null): 
+$states=['missing_assignment'=>'Nog koppelen','invalid_material'=>'Materiaalidentiteit of hoeveelheid controleren','invalid_assignment'=>'Koppeling controleren','closed_activity'=>'Activiteit afgesloten','invalid_activity'=>'Activiteit controleren','missing_dates'=>'Datum ontbreekt','review_required'=>'Planning gewijzigd: herbeoordelen','draft_planning'=>'Conceptplanning','scheduled'=>'Gepland'];
+?>
+<p>Werkbegroting <?= $h($planningData['baseline_id']) ?> · versie <?= $h($planningData['baseline_version']) ?>. <?= $planningData['schedule_complete']?'Alle materiaalregels gepland.':'Nog niet alle materiaalregels zijn ingepland.' ?></p>
+<p class="stock-muted">Leverancierslevertijden, veiligheidsmarge, technische vrijgave en voorraad-/orderdekking worden afzonderlijk gecontroleerd. Dit scherm plaatst geen bestelling.</p>
+<div class="stock-table"><table><thead><tr><th>Materiaalregel</th><th>Hoeveelheid</th><th>Activiteit</th><th>Benodigd op</th><th>Status</th></tr></thead><tbody>
+<?php foreach($planningData['rows'] as $r): ?>
+<tr><td><?= $h($r['material']['article_code']??'Onbekend') ?><small><?= $h($r['material']['specification']??'Identiteit controleren') ?> · regel <?= $h($r['baseline_line_id']) ?></small></td>
+<td><?= $fmt($r['material']['quantity_milli']??null) ?> <?= $h($r['material']['unit']??'') ?></td>
+<td><?= $h($r['activity_code']??'—') ?> <small><?= $h($r['activity_title']??'') ?></small></td>
+<td><?= $h($r['needed_on']??'Onbekend') ?></td>
+<td><?= $h($states[$r['state']]??'Controle vereist') ?>
+<?php if($r['has_existing_purchase']||$r['has_existing_stock_allocation']): ?><small>Bestaande inkoop / voorraaddekking: niet automatisch wijzigen.</small><?php endif; ?>
+<?php if($planningData['can_assign']&&$r['material']!==null&&$planningData['activities']!==[]): ?>
+<details><summary>Koppelen / herbeoordelen</summary>
+<?= $form('assign_planning').$hidden('planning_project',$planningProject).$hidden('baseline_line',$r['baseline_line_id']).$hidden('assignment_revision',$r['assignment_revision']) ?>
+<label>Activiteit<select name="activity_binding" required><option value="">Selecteer actuele activiteit</option>
+<?php foreach($planningData['activities'] as $a): ?><option value="<?= $h($a['id'].':'.$a['revision']) ?>" <?= $r['activity_id']===(int)$a['id']?'selected':'' ?>><?= $h($a['code'].' · '.$a['title'].' · '.($a['starts_at']??'Geen datum')) ?></option><?php endforeach; ?>
+</select></label><label>Reden / controle<input name="reason" maxlength="500" required></label><button>Koppeling opslaan</button></form></details>
+<?php endif; ?></td></tr>
+<?php endforeach; ?></tbody></table></div>
+<?php if($planningData['rows']===[]): ?><p>Geen materiaalregels in de huidige werkbegroting.</p><?php endif; ?>
+<?php if($planningData['activity_limit']): ?><p>Maximaal 500 actieve activiteiten getoond.</p><?php endif; ?>
+<?php endif; ?>
+</section>
+<?php else: ?>
 <?php if($settings):?>
 <div class="stock-grid">
 <section class="stock-panel"><h2>Magazijnen en locaties</h2>
@@ -198,4 +268,5 @@ header('Content-Type: text/html; charset=utf-8');
 <?php endforeach;?>
 </section>
 <?php endif;?>
+<?php endif; ?>
 </main></body></html>
