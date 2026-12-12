@@ -194,6 +194,22 @@ class UploadInventoryTests(unittest.TestCase):
         self.assertEqual(dossier["source_folder"],"A")
         self.assertEqual(dossier["file_count"],1)
         self.assertEqual(dossier["role_counts"],{"aanvraag":1})
+        doc_args=(j["id"],manifest,proposal,second["record_hash"])
+        prepared=self.php("echo json_encode($s->withAddressDecision('7',$argv[3],$argv[4],$argv[5],2,$argv[6],static fn($context)=>$context['documents'],true));",*doc_args)
+        self.assertEqual(len(prepared),1)
+        self.assertNotIn("path",prepared[0])
+        self.assertEqual(prepared[0]["sha256"],hashlib.sha256(raw).hexdigest())
+        selected=self.php("echo json_encode($s->withAddressDecision('7',$argv[3],$argv[4],$argv[5],2,$argv[6],static fn($context)=>hash_file('sha256',$context['document']['path']),true,$argv[7]));",*doc_args,prepared[0]["id"])
+        self.assertEqual(selected,prepared[0]["sha256"])
+        bad="try{$s->withAddressDecision('7',$argv[3],$argv[4],$argv[5],2,$argv[6],static fn($x)=>throw new RuntimeException('called'),true,$argv[7]);echo json_encode(false);}catch(DomainException $ex){echo json_encode(true);}"
+        self.assertTrue(self.php(bad,*doc_args,"0"*64))
+        path=self.root/j["id"]/"document-stage"/prepared[0]["sha256"]
+        path.chmod(0o600)
+        path.write_bytes(b"x"*len(raw))
+        self.assertTrue(self.php(bad,*doc_args,prepared[0]["id"]))
+        path.write_bytes(raw)
+        path.chmod(0o400)
+
         denied=self.php("try{$s->withAddressDecision('7',$argv[3],$argv[4],$argv[5],1,$argv[6],static fn($x)=>throw new RuntimeException('called'));echo json_encode(false);}catch(DomainException $ex){echo json_encode(true);}",
                         j["id"],manifest,proposal,first["record_hash"])
         self.assertTrue(denied)

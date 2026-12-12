@@ -1,6 +1,6 @@
 """Bounded private preparation of exact original project files, never canonical import."""
 import hashlib
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import os
 import re
 import tempfile
@@ -71,7 +71,7 @@ def prepare(directory, archive_hash, rows, referenced):
                     bulk.error("calc_archive_document_stage_changed")
                 if digest not in cached:
                     with tempfile.TemporaryDirectory(prefix="document-copy-", dir=directory / "inventory-work" / "staging") as temp:
-                        path = bulk.Path(temp) / "original"
+                        path = Path(temp) / "original"
                         with opener() as content:
                             if bulk.copy_member(content, path, size) != digest:
                                 bulk.error("calc_archive_document_stage_changed")
