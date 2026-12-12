@@ -3,6 +3,10 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'office-independent/schema/office-canonical-material-catalog.sql'
+      - 'office-independent/deployment/vps/material-catalog-migrate.php'
+      - 'office-independent/tests/MaterialImportHttpTest.php'
+      - 'office-independent/src/Materials/**'
       - 'office-independent/src/WorkingBudget/StockLedgerService.php'
       - 'office-independent/src/WorkingBudget/StockPurchaseControl.php'
       - 'office-independent/src/WorkingBudget/PurchaseOrderService.php'
@@ -66,7 +70,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_mysql, mbstring
+          extensions: pdo_mysql, mbstring, bcmath, curl
           coverage: none
       - name: PHP syntax checks
         run: |
@@ -116,6 +120,15 @@ jobs:
           OFFICE_STOCK_CI_USER: root
           OFFICE_STOCK_CI_PASSWORD: stock_fixture_root
         run: php office-independent/tests/StockLedgerMariaDbTest.php
+      - name: Verify canonical catalogue migration and authenticated material import
+        env:
+          MATERIAL_TEST_DATABASE: office_material_import_test
+          MATERIAL_TEST_PASSWORD: stock_fixture_root
+        run: |
+          set -euo pipefail
+          php -l office-independent/deployment/vps/material-catalog-migrate.php
+          php -r '$db=new PDO("mysql:host=127.0.0.1;port=3306","root",getenv("MATERIAL_TEST_PASSWORD"),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$db->exec("CREATE DATABASE office_material_import_test CHARACTER SET utf8mb4");'
+          php office-independent/tests/MaterialImportHttpTest.php
       - name: Verify additive migration only
         run: |
           set -euo pipefail
