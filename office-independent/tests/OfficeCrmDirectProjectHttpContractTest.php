@@ -3,7 +3,9 @@ declare(strict_types=1);
 $page=file_get_contents(dirname(__DIR__).'/public/office-crm-opportunity-transition.php');
 $service=file_get_contents(dirname(__DIR__).'/src/Crm/OfficeCrmDirectProjectAcceptance.php');
 $adapter=file_get_contents(dirname(__DIR__).'/src/Crm/OfficeCrmNativeProjectAdapter.php');
-if ($page===false || $service===false || $adapter===false) throw new RuntimeException('CRM direct project sources missing');
+$writer=file_get_contents(dirname(__DIR__).'/src/Project/OfficeNativeProjectWriter.php');
+if ($page===false || $service===false || $adapter===false || $writer===false) throw new RuntimeException('CRM direct project sources missing');
+if (!str_contains($adapter,'OfficeNativeProjectWriter::create')) throw new RuntimeException('CRM must reuse native project writer');
 foreach ([
     'OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_ENABLED',
     'OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_SCHEMA_VERIFIED',
@@ -22,7 +24,7 @@ foreach (["g.module='projects'","g.permission='create'","a.active=1",'new Office
     if (!str_contains($service,$token)) throw new RuntimeException('Missing project handoff service invariant: '.$token);
 }
 foreach (["'status'=>'preparation'",'office_project_memberships','inTransaction()'] as $token) {
-    if (!str_contains($adapter,$token)) throw new RuntimeException('Missing native adapter invariant: '.$token);
+    if (!str_contains($writer,$token)) throw new RuntimeException('Missing native writer invariant: '.$token);
 }
 // The won Deal screenshot must not show an unexplained missing project button.
 // A successful root schema preflight does not grant individual actor permissions.
