@@ -99,6 +99,31 @@ final class OfficeFtdHoursSnapshot
         return $whole*3600+(int)substr($product,0,-$scale);
     }
 
+    /** Accumulate all source decimals exactly, including fractional seconds.
+     * Each input has already passed seconds()' decimal/range validation.
+     * Keep the whole hours and fractional digits separate to avoid float or
+     * extension-dependent arithmetic and reject a total over 24 immediately.
+     * @param array{0:int,1:string} $total
+     * @return array{0:int,1:string}
+     */
+    private static function addDayHours(array $total,string $decimal): array
+    {
+        [$whole,$fraction]=array_pad(explode('.',$decimal,2),2,'');
+        $fraction=rtrim($fraction,'0');
+        $width=max(strlen($total[1]),strlen($fraction));
+        $left=str_pad($total[1],$width,'0');
+        $right=str_pad($fraction,$width,'0');
+        $carry=0;$digits='';
+        for ($i=$width-1;$i>=0;$i--) {
+            $sum=(ord($left[$i])-48)+(ord($right[$i])-48)+$carry;
+            $digits=($sum%10).$digits;$carry=intdiv($sum,10);
+        }
+        $hours=$total[0]+(int)$whole+$carry;
+        $digits=rtrim($digits,'0');
+        self::need($hours<24||($hours===24&&$digits===''));
+        return [$hours,$digits];
+    }
+
     private static function map(array $rows,string $kind,string $instance): array
     {
         $normalized=[];
@@ -174,9 +199,8 @@ final class OfficeFtdHoursSnapshot
             self::need(is_string($row['content_sha256'])&&hash_equals(self::digest($content),$row['content_sha256']));
             $ids[$id]=$generations[$gen]=$natural[$key]=true;
             $seconds=self::seconds($row['written_hours_decimal']);
-            if ($seconds!==null) {
-                $dk=$person.':'.$day;$dayTotals[$dk]=($dayTotals[$dk]??0)+$seconds;self::need($dayTotals[$dk]<=86400);
-            }
+            $dk=$person.':'.$day;
+            $dayTotals[$dk]=self::addDayHours($dayTotals[$dk]??[0,''],$row['written_hours_decimal']);
             $projectKey="ftd\0".OfficeFtdProjectImportPreview::sourceKey($instance,$work,$row['project_generation']);
             $personKey="ftd\0".OfficeFtdProjectImportPreview::sourceKey($instance,$person,$row['person_generation']);
             $rows[]=$row+['source_instance'=>$instance,'office_project_id'=>$maps['project'][$projectKey]??null,

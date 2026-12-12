@@ -41,6 +41,22 @@ check(Ftd::seconds('5.125')===18450&&Ftd::seconds('0.0001')===null&&Ftd::seconds
 reject(fn()=>Ftd::seconds('24.01'));
 $precise=$read($sign([array_replace($row,['written_hours_decimal'=>'0.3333333333333333'])]));
 check($precise['rows'][0]['written_seconds']===null,'Subsecond rounded');
+$dayPair=static fn(string $a,string $b)=>[
+    array_replace($row,['written_hours_decimal'=>$a]),
+    array_replace($row,['source_id'=>32,'source_generation'=>302,'project_id'=>12,'project_generation'=>102,'written_hours_decimal'=>$b])
+];
+reject(fn()=>$read($sign($dayPair('23.9999','8.0'))));
+reject(fn()=>$read($sign(array_reverse($dayPair('23.9999','8.0')))));
+$boundary=$read($sign($dayPair('23.9999','0.0001')));
+check(count($boundary['rows'])===2,'Exact 24-hour boundary rejected');
+check(Ftd::compare($boundary['rows'][0],86400,true,true,true,0)['state']==='precision_review','Fractional second incorrectly green');
+$longFraction='0.'.str_repeat('0',80).'1';
+reject(fn()=>$read($sign($dayPair('24.0',$longFraction))));
+$almost24='23.'.str_repeat('9',81);
+check(count($read($sign($dayPair($almost24,$longFraction)))['rows'])===2,'Long decimal carry failed');
+reject(fn()=>$read($sign($dayPair($almost24,'0.'.str_repeat('0',80).'2'))));
+check(count($read($sign($dayPair('8.0','16.0')))['rows'])===2,'Integer boundary rejected');
+reject(fn()=>$read($sign($dayPair('8.0','16.0001'))));
 check(!$read($v,$projects,[])['mapping_complete'],'Unmapped employee silently accepted');
 check(!$read($v,[$projects[0]],$people)['mapping_complete'],'Partial scope silently accepted');
 check(!$read($v,$projects,$people,$now+1000)['fresh'],'Stale snapshot marked fresh');
