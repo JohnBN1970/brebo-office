@@ -97,9 +97,10 @@ try {$clock::read($db,'1',[['id'=>7]],new DateTimeImmutable('2026-11-17 10:02:00
 catch(DomainException $expected){}
 $q->execute(['stale-in',1,'7','z','in','2026-11-16T05:00:00Z']);
 $stale=$clock::read($db,'reader',[['id'=>7]],new DateTimeImmutable('2026-11-17 10:02:00',$tz));
-if($stale['rows'][0]['status']!=='review'||$stale['rows'][0]['session_seconds']!==0)throw new RuntimeException('Stale open evidence was counted as labour');
+$staleByPerson=array_column($stale['rows'],null,'person_id');
+if($staleByPerson[1]['status']!=='review'||$staleByPerson[1]['session_seconds']!==0)throw new RuntimeException('Stale open evidence was counted as labour');
 $markup=$clock::render('fixtureNonce',7);
-if(!str_contains($markup,'live_project=7')||!str_contains($markup,'nonce="fixtureNonce"')||!str_contains($markup,'netto werktijd is daarom onbekend'))throw new RuntimeException('Live view scope/nonce/provisional label missing');
+if(!str_contains($markup,'live_project=7')||!str_contains($markup,'nonce="fixtureNonce"')||!str_contains($markup,'Netto werktijd loopt mee'))throw new RuntimeException('Live view scope/nonce/provisional label missing');
 echo "ONSITE_LIVE_CLOCK_PASS\n";
 
 require_once __DIR__.'/../src/Inzet/OfficeInzetStandardTime.php';
@@ -116,3 +117,27 @@ if($standard::measure($ts('2026-11-18 09:30:00'),$ts('2026-11-18 09:31:00'))['ne
 try {$standard::standardApproval($begin,$finish,28800);throw new RuntimeException('A second full day was accepted');}catch(DomainException $expected){}
 try {$standard::standardApproval($ts('2026-11-18 23:00:00'),$ts('2026-11-19 01:00:00'),0);throw new RuntimeException('Overnight allocation was assumed');}catch(DomainException $expected){}
 echo "ONSITE_STANDARD_DAY_AND_ORIGINAL_NET_PASS\n";
+
+require_once __DIR__.'/../src/Inzet/OfficeInzetActualTime.php';
+$actual=\Brebo\Office\Inzet\OfficeInzetActualTime::class;
+$db->exec('ALTER TABLE office_onsite_hours_decisions ADD COLUMN in_event_id TEXT');
+$db->exec('ALTER TABLE office_onsite_hours_decisions ADD COLUMN out_event_id TEXT');
+$db->exec("UPDATE office_onsite_hours_decisions SET in_event_id='sql-in',out_event_id='sql-out' WHERE person_id=3 AND work_date='2026-11-15' AND status='approved'");
+$q->execute(['norm-in',3,'7','z','in','2026-11-18T05:55:00Z']);
+$q->execute(['norm-out',3,'7','z','out','2026-11-18T15:12:00Z']);
+$db->exec("INSERT INTO office_onsite_hours_decisions(person_id,project_id,work_date,reviewed_seconds,status,in_event_id,out_event_id) VALUES(3,7,'2026-11-18',28800,'approved','norm-in','norm-out')");
+$result=$actual::forProject($db,'reader',7,'2026-11-18');
+if($result['gross_seconds']!==37020||$result['pause_seconds']!==3600||$result['net_seconds']!==33420
+ ||$result['approved_seconds']!==30600||$result['variance_seconds']!==2820||$result['entries']!==2)throw new RuntimeException('Nacalculatie used rounded or unauthorized hours');
+try {$actual::forProject($db,'1',7,'2026-11-18');throw new RuntimeException('Nacalculatie escaped project ACL');}catch(DomainException $expected){}
+$q->execute(['ambiguous-in',3,'7','z','in','2026-11-19T06:00:00Z']);
+$q->execute(['ambiguous-second-in',3,'7','z','in','2026-11-19T07:00:00Z']);
+$q->execute(['ambiguous-out',3,'7','z','out','2026-11-19T14:00:00Z']);
+$ambiguousClock=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable('2026-11-19 15:00:00',$tz));
+$ambiguousRows=array_column($ambiguousClock['rows'],null,'person_id');
+if($ambiguousRows[3]['status']!=='review'||$ambiguousRows[3]['closed_seconds']!==0)throw new RuntimeException('Disputed closed session silently became complete');
+$livePause=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable('2026-11-17 10:00:00',$tz));
+$liveRows=array_column($livePause['rows'],null,'person_id');
+// In 07:00–11:00 local, the 15 minute morning break is deducted.
+if($liveRows[3]['status']!=='review' && $liveRows[3]['active_pause_seconds']!==900)throw new RuntimeException('Live standard break not deducted');
+echo "ONSITE_ACTUAL_VS_NORM_AND_AMBIGUITY_PASS\n";

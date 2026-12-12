@@ -2374,9 +2374,16 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
       $registered=\Brebo\Office\WorkingBudget\OnSiteLaborEvidence::summarize($inzetOverview,(int)$projectId)['duration_seconds'];
     } catch (\Throwable $ignored) {}
   }
+  $actualTime=null;
+  if(getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+    try {
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetActualTime.php';
+      $actualTime=\Brebo\Office\Inzet\OfficeInzetActualTime::forProject($db,(string)$operator->operatorId,(int)$projectId,$dashboardToday);
+    } catch(\Throwable $error) {error_log('Office project actual clock hours unavailable: '.$error::class);}
+  }
   $chartContent=$dashboardView::chartGrid(
     $dashboardView::costSummary($budget,$bookedCosts,$valuedLabor,$visibleCostTotal),
-    $dashboardView::hours($registered,$approved,$projectUrl,$budgetHours,$approvedHistory,$valuedLabor['seconds']??null),
+    $dashboardView::hours($registered,$approved,$projectUrl,$budgetHours,$approvedHistory,$valuedLabor['seconds']??null,$actualTime),
     $dashboardView::finance($position,$budget,$projectUrl,$bookedCosts,$valuedLabor,$visibleCostTotal,false),
     $dashboardView::progress($overviewPlanHtml,$projectUrl,$planningStatus)
   );
@@ -2389,6 +2396,8 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
   if ($planningStatus!==null && $planningStatus['overdue']>0) $dashboardAttention[]=$planningStatus['overdue'].' actieve planningsactiviteiten voorbij de einddatum.';
   if ($budget!==null && $visibleCostTotal!==null && $visibleCostTotal>$budget) $dashboardAttention[]='Zichtbare geboekte kosten overschrijden de werkbegroting.';
   if ($budgetHours!==null && $approved!==null && function_exists('bccomp') && bccomp((string)$approved,bcmul($budgetHours,'3600',4),4)>0) $dashboardAttention[]='Goedgekeurde uren overschrijden het vastgestelde urenbudget.';
+  if($budgetHours!==null&&$actualTime!==null&&function_exists('bccomp')&&bccomp((string)$actualTime['net_seconds'],bcmul($budgetHours,'3600',4),4)>0)
+    $dashboardAttention[]='Netto klokuren in de nacalculatie overschrijden het vastgestelde urenbudget.';
   if (($bookedCosts['manual_labor_entries']??0)>0 || ($bookedCosts['legacy_hours_entries']??0)>0) $dashboardAttention[]='Arbeidsboekingen uit verschillende kostenbronnen reconciliëren.';
   $attentionBlock=$dashboardAttention===[]?'<p class="project-muted">Geen signalen in de beschikbare bronnen.</p>':'<ul>';
   foreach ($dashboardAttention as $item) $attentionBlock.='<li>'.$escape($item).'</li>';

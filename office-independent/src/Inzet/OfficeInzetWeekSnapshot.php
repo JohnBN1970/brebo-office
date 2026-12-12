@@ -14,7 +14,7 @@ final class OfficeInzetWeekSnapshot
         require_once __DIR__.'/OfficeInzetCalendar.php';
         $monday=OfficeInzetCalendar::monday($year,$week);
         $ids=array_values(array_unique(array_filter(array_map(static fn($p)=>(int)($p['id']??0),$projects),static fn($id)=>$id>0)));
-        $data=['year'=>$year,'week'=>$week,'monday'=>$monday,'planned'=>null,'registered'=>null,'approved'=>null,
+        $data=['year'=>$year,'week'=>$week,'monday'=>$monday,'planned'=>null,'registered'=>null,'actual_net'=>null,'approved'=>null,
             'names'=>[],'team'=>null,'availability'=>null,'closed_holidays'=>null,'warnings'=>[]];
         $read=static function(string $label,callable $fn) use (&$data) {
             try { return $fn(); }
@@ -38,20 +38,32 @@ final class OfficeInzetWeekSnapshot
             });
         }
         if (getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
-            $data['registered']=$read('OnSite-registraties',static function()use($db,$actor,$ids,$monday){
+            $registered=$read('OnSite-registraties',static function()use($db,$actor,$ids,$monday){
                 require_once dirname(__DIR__).'/Project/OfficeNativeProjectAccess.php';
                 require_once __DIR__.'/OfficeInzetHoursOverview.php';
                 $check=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='office_onsite_event_inbox'");
                 if ((int)$check->fetchColumn()!==1) throw new \RuntimeException('OnSite inbox ontbreekt');
-                $sessions=[];
+                $sessions=[];$netAvailable=true;
+                require_once __DIR__.'/OfficeInzetActualTime.php';
                 $repo=new OfficeInzetHoursOverview($db);
                 foreach ($ids as $id) {
                     $result=$repo->forProject($actor,$id);
                     if (!$result['available']) throw new \RuntimeException('OnSite-bron onbeschikbaar');
-                    foreach ($result['sessions'] as $s) $sessions[]=$s;
+                    $ambiguous=OfficeInzetActualTime::disputed($result);
+                    foreach ($result['sessions'] as $s) {
+                        $sessions[]=$s;
+                        $start=OfficeInzetCalendar::timestamp((string)$s['started_at']);
+                        $end=OfficeInzetCalendar::timestamp((string)$s['ended_at']);
+                        if($start<$monday->modify('+7 days')->getTimestamp()&&$end>$monday->getTimestamp()
+                           &&(isset($ambiguous[(string)$s['in_event_id']])||$end-$start>86400||$end>time()))$netAvailable=false;
+                    }
                 }
-                return self::minutes($sessions,$monday,'started_at','ended_at');
+                return ['gross'=>self::minutes($sessions,$monday,'started_at','ended_at'),
+                    'net'=>$netAvailable?self::minutes($sessions,$monday,'started_at','ended_at',false,true):null];
             });
+            $data['registered']=$registered['gross']??null;
+            $data['actual_net']=$registered['net']??null;
+            if($registered!==null&&$data['actual_net']===null)$data['warnings'][]='Netto klokuren vereisen controle.';
             if (getenv('OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED')==='enabled') {
                 $data['approved']=$read('Goedgekeurde OnSite-uren',static function()use($db,$actor,$ids,$year,$week){
                     require_once __DIR__.'/OfficeInzetApprovedWeekReadRepository.php';
@@ -128,9 +140,10 @@ final class OfficeInzetWeekSnapshot
     }
 
     /** UTC timestamps; split by local day and round only after summing seconds. */
-    public static function minutes(array $rows,DateTimeImmutable $monday,string $startKey,string $endKey,bool $includeUnassigned=false): array
+    public static function minutes(array $rows,DateTimeImmutable $monday,string $startKey,string $endKey,bool $includeUnassigned=false,bool $deductStandardBreaks=false): array
     {
         require_once __DIR__.'/OfficeInzetCalendar.php';
+        if($deductStandardBreaks)require_once __DIR__.'/OfficeInzetStandardTime.php';
         $totals=[];
         foreach ($rows as $row) {
             $person=(int)($row['person_id']??0);
@@ -140,7 +153,10 @@ final class OfficeInzetWeekSnapshot
             if ($end<=$start) continue;
             for ($offset=0;$offset<7;$offset++) {
                 $day=$monday->modify('+'.$offset.' days');
-                $seconds=max(0,min($end,$day->modify('+1 day')->getTimestamp())-max($start,$day->getTimestamp()));
+                $partStart=max($start,$day->getTimestamp());
+                $partEnd=min($end,$day->modify('+1 day')->getTimestamp());
+                $seconds=max(0,$partEnd-$partStart);
+                if($seconds>0&&$deductStandardBreaks)$seconds=OfficeInzetStandardTime::measure($partStart,$partEnd)['net_seconds'];
                 if($seconds>0) {
                     $date=$day->format('Y-m-d');
                     $totals[$person][$date]=($totals[$person][$date]??0)+$seconds;

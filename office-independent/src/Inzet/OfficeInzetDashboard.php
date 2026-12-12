@@ -35,8 +35,9 @@ final class OfficeInzetDashboard
             ['Beschikbare dagreferentie',$format($capacity),'Actieve zichtbare teamleden; geen contracturen'],
             ['Restreferentie team',$format($rest),'Per medewerker en dag; excl. gedeeltelijk verlof'],
             ['Geplande uren',$format(OfficeInzetWeekSnapshot::total($week['planned'])),'Arbeidsplanning'],
-            ['Geregistreerde uren',$format(OfficeInzetWeekSnapshot::total($week['registered'])),'Afgesloten aanwezigheid; pauzes niet automatisch afgetrokken'],
-            ['Goedgekeurde uren',$format(OfficeInzetWeekSnapshot::total($week['approved'])),'Urencontrole / afzonderlijke beslissing'],
+            ['Bruto klokuren',$format(OfficeInzetWeekSnapshot::total($week['registered'])),'Oorspronkelijke afgesloten kloktijd'],
+            ['Netto klokuren',$format(OfficeInzetWeekSnapshot::total($week['actual_net']??null)),'Standaardpauzes afgetrokken; vóór urencontrole'],
+            ['Goedgekeurde normuren',$format(OfficeInzetWeekSnapshot::total($week['approved'])),'Afzonderlijke beslissing; maximaal 8 uur standaard per dag'],
             ['Medewerkers met uren',($week['planned']===null&&$week['registered']===null&&$week['approved']===null)?'Niet beschikbaar':(string)count($people),'Unieke personen in beschikbare weekbronnen'],
         ];
         $html.='<div class="inzet-kpis">';
