@@ -20,11 +20,12 @@ import time
 
 import import_access_archive as bulk
 import import_access_preview as preview
+import prepare_archive_project_documents as project_documents
 
 CHUNK_BYTES = 8 * 1024 ** 2
 MAX_BYTES = 10 * 1024 ** 3
 MAX_JOBS = 128
-WORKER_BUFFER = 256 * 1024 ** 2
+WORKER_BUFFER = 512 * 1024 ** 2
 MAX_ADDRESS_INDEX = 8 * 1024 ** 2
 CONTRACT = "office-archive-upload-inventory-v1"
 JOB_ID = re.compile(r"[a-f0-9]{32}\Z")
@@ -223,6 +224,22 @@ def process(root, owner, job_id):
             bulk.atomic_manifest(index_path, index_data)
             with private_file(index_path) as (stream, _):
                 index_hash = bulk.stream_hash(stream)
+            prepared = project_documents.prepare(directory, archive_hash, rows, referenced)
+            # Do not publish a preparation against an altered source.
+            if exact_source(directory, job) != archive_hash:
+                fail("upload_inventory_source_changed")
+            document_index = {"contract": "office-archive-project-documents-v1",
+                              "archive_sha256": archive_hash, "manifest_sha256": manifest_hash,
+                              "job_id": job_id, "documents": prepared}
+            document_path = directory / "project-documents.json"
+            if document_path.exists() or document_path.is_symlink():
+                with private_file(document_path):
+                    pass
+            if len(json.dumps(document_index, ensure_ascii=False, indent=2).encode("utf-8")) + 1 > 1024 ** 2:
+                fail("upload_inventory_document_index_limit")
+            bulk.atomic_manifest(document_path, document_index)
+            with private_file(document_path) as (stream, _):
+                document_hash = bulk.stream_hash(stream)
             return publish(
                 "inventory_ready_with_errors" if result["unreadable_dossier_files"] else "inventory_ready",
                 archive_sha256=archive_hash, manifest_sha256=manifest_hash,
@@ -234,6 +251,7 @@ def process(root, owner, job_id):
                 candidate_preview=candidate_preview,
                 content_scanned=scanned, content_pending=len(rows) - scanned,
                 site_address_observations=len(address_observations), address_index_sha256=index_hash,
+                document_index_sha256=document_hash, prepared_documents=len(prepared),
             )
         except (preview.ReviewError, OSError, ValueError, KeyError, TypeError,
                 MemoryError, EOFError, RuntimeError, bulk.tarfile.TarError,

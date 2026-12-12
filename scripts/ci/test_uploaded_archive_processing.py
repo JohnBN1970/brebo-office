@@ -81,6 +81,28 @@ class UploadInventoryTests(unittest.TestCase):
         self.assertEqual(self.php("echo json_encode($s->list('8'));"), [])
         self.assertEqual(worker.process(self.root, "7", j["id"])["manifest_sha256"], result["manifest_sha256"])
 
+    def test_prepared_document_sources_are_bounded_and_exact(self):
+        raw=b"Projectadres: Teststraat 10\n1234 AB Teststad\n"
+        content=b"Original drawing fixture"
+        j=self.upload(self.zip([("A/Offerteaanvragen/aanvraag.txt",raw),
+                                ("A/Tekeningen/gevel.pdf",content),
+                                ("A/Tekeningen/kopie.pdf",content),
+                                ("A/Tekeningen/gevel.dwg",b"CAD"),
+                                ("B/Tekeningen/privaat.pdf",b"other")]))
+        result=worker.process(self.root,"7",j["id"])
+        self.assertEqual(result["state"],"inventory_ready")
+        folder=self.root/j["id"]
+        index=json.loads((folder/"project-documents.json").read_text())
+        self.assertEqual(result["prepared_documents"],3)
+        self.assertEqual(len(list((folder/"document-stage").iterdir())),2)
+        self.assertEqual((folder/"document-stage"/hashlib.sha256(content).hexdigest()).read_bytes(),content)
+        self.assertTrue(all(d["source_member"].startswith("A/") for d in index["documents"]))
+        self.assertEqual(worker.process(self.root,"7",j["id"])["document_index_sha256"],result["document_index_sha256"])
+        target=folder/"document-stage"/hashlib.sha256(content).hexdigest()
+        target.chmod(0o600)
+        target.write_bytes(b"changed")
+        self.assertEqual(worker.process(self.root,"7",j["id"])["state"],"blocked")
+
     def test_document_evidence_in_same_upload_scope(self):
         raw = b"Projectadres: Teststraat 10\n1234 AB Teststad\nFactuuradres: Anderelaan 2\n"
         data = self.zip([("A/Offerteaanvragen/aanvraag.txt", raw),

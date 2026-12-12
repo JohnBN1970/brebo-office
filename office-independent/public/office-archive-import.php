@@ -50,6 +50,8 @@ try {
     require_once $src.'Documents/OfficeArchiveBuildingApply.php';
     $buildingApplyEnabled=\Brebo\Office\Documents\OfficeArchiveBuildingApply::enabled();
     $projectApplyEnabled=\Brebo\Office\Documents\OfficeArchiveBuildingApply::projectEnabled();
+    require_once $src.'Documents/OfficeArchiveProjectDocumentTransfer.php';
+    $documentApplyEnabled=\Brebo\Office\Documents\OfficeArchiveProjectDocumentTransfer::enabled();
     $addressEnabled=getenv('OFFICE_TEST_ARCHIVE_ADDRESS_REVIEW_ENABLED')==='enabled'
         && getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
         && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled';
@@ -85,6 +87,38 @@ try {
                     ||!is_string($offset)||!preg_match('/^\d{1,4}$/D',$offset)) $reply(['ok'=>false,'error'=>'invalid_request'],400);
                 $reply(['ok'=>true,'page'=>$store->addressProposals($actor,$id,$manifest,(int)$offset)]);
             }
+        } elseif (in_array($action,['archive_document_list','archive_document_transfer'],true)) {
+            if (!$documentApplyEnabled) $reply(['ok'=>false,'error'=>'archive_document_not_enabled'],503);
+            $manifest=$_GET['manifest']??null;$proposal=$_GET['proposal']??null;
+            $raw=file_get_contents('php://input',false,null,0,4097);
+            if (!is_string($manifest)||!preg_match('/^[a-f0-9]{64}$/D',$manifest)
+                ||!is_string($proposal)||!preg_match('/^[a-f0-9]{64}$/D',$proposal)
+                ||!is_string($raw)||strlen($raw)>4096) $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $input=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+            if (!is_array($input)||!is_int($input['revision']??null)
+                ||!is_string($input['record_hash']??null)||!preg_match('/^[a-f0-9]{64}$/D',$input['record_hash'])
+                ||!is_string($input['project_id']??null)||!preg_match('/^[1-9][0-9]{0,18}$/D',$input['project_id'])
+                ||!is_string($input['fingerprint']??null)||!preg_match('/^[a-f0-9]{64}$/D',$input['fingerprint']))
+                $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $document=null;
+            if ($action==='archive_document_transfer') {
+                $document=$input['document_id']??null;
+                if (($input['confirmed']??null)!==true||!is_string($document)||!preg_match('/^[a-f0-9]{64}$/D',$document))
+                    $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            }
+            $service=new \Brebo\Office\Documents\OfficeArchiveBuildingApply($db);
+            $result=$store->withAddressDecision($actor,$id,$manifest,$proposal,$input['revision'],$input['record_hash'],
+                static function(array $context)use($service,$db,$actor,$input,$document) {
+                    return $service->projectContext((int)$actor,$context,$input['project_id'],$input['fingerprint'],
+                        static function(int $project)use($context,$db,$actor,$document) {
+                            if ($document===null) return ['state'=>'prepared_documents','documents'=>$context['documents'],
+                                'total'=>$context['dossier']['file_count']];
+                            $transfer=new \Brebo\Office\Documents\OfficeArchiveProjectDocumentTransfer($db,
+                                new \Brebo\Office\Documents\OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT')));
+                            return $transfer->transfer((int)$actor,$project,$context);
+                        });
+                },true,$document);
+            $reply(['ok'=>true,'result'=>$result]);
         } elseif (in_array($action,['archive_project_review','archive_project_confirm'],true)) {
             if (!$projectApplyEnabled) $reply(['ok'=>false,'error'=>'archive_project_not_enabled'],503);
             $manifest=$_GET['manifest']??null;$proposal=$_GET['proposal']??null;
@@ -230,6 +264,7 @@ let jobs=[];
 const addressEnabled=<?= $addressEnabled?'true':'false' ?>;
 const buildingApplyEnabled=<?= $buildingApplyEnabled?'true':'false' ?>;
 const projectApplyEnabled=<?= $projectApplyEnabled?'true':'false' ?>;
+const documentApplyEnabled=<?= $documentApplyEnabled?'true':'false' ?>;
 const addressTarget=document.getElementById("address_result");
 let addressEpoch=0;
 function showInventory(){
@@ -332,7 +367,40 @@ async function loadAddresses(job,offset){
                             if(!r.projects.length||r.match_limit_reached){const p=document.createElement("p");p.textContent=r.match_limit_reached?"Te veel kandidaten; handmatige beoordeling vereist.":"Geen toegankelijk project bij dit gebouw. Nieuw historisch project vereist een afzonderlijke beoordeling.";projectOutput.append(p)}
                             for(const project of r.projects){
                                 const line=document.createElement("p");line.textContent=project.code+" · "+project.title+" · "+project.status+" ";
-                                if(project.id===r.associated_project_id)line.append(document.createTextNode(" — bevestigd"));
+                                if(project.id===r.associated_project_id){
+                                    line.append(document.createTextNode(" — bevestigd"));
+                                    if(project.can_confirm){
+                                        const docs=document.createElement("button");docs.type="button";docs.textContent=documentApplyEnabled?"Documenten beoordelen":"Documentoverdracht nog niet vrijgegeven";docs.disabled=!documentApplyEnabled;
+                                        const list=document.createElement("div");
+                                        docs.addEventListener("click",async()=>{
+                                            if(epoch!==addressEpoch||sel.value!==job.id)return;
+                                            docs.disabled=true;list.textContent="Voorbereide bronbestanden ophalen…";
+                                            const payload={...sourceDecision,project_id:project.id,fingerprint:project.fingerprint};
+                                            try{
+                                                const answer=await request("archive_document_list",query,JSON.stringify(payload));
+                                                if(epoch!==addressEpoch||sel.value!==job.id)return;
+                                                list.replaceChildren();
+                                                const count=document.createElement("p");count.textContent=answer.result.documents.length+" van "+answer.result.total+" bestanden voorbereid; overige bestanden blijven in het archief en vragen vervolgverwerking.";list.append(count);
+                                                for(const doc of answer.result.documents){
+                                                    const entry=document.createElement("p");entry.textContent=doc.source_member+" · "+doc.suggested_role+" · "+Math.ceil(doc.bytes/1024)+" KiB ";
+                                                    const add=document.createElement("button");add.type="button";add.textContent="Origineel overdragen";
+                                                    add.addEventListener("click",async()=>{
+                                                        if(epoch!==addressEpoch||sel.value!==job.id||!confirm("Dit exacte bronbestand zichtbaar maken in het gekoppelde projectdossier?"))return;
+                                                        add.disabled=true;
+                                                        try{
+                                                            const saved=await request("archive_document_transfer",query,JSON.stringify({...payload,document_id:doc.id,confirmed:true}));
+                                                            if(epoch!==addressEpoch||sel.value!==job.id)return;
+                                                            add.textContent=saved.result.state==="already_transferred"?"Al overgedragen":"Overgedragen";
+                                                        }catch(e){if(epoch===addressEpoch){entry.append(document.createTextNode(" Niet overgedragen: "+e.message));add.disabled=false}}
+                                                    });
+                                                    entry.append(add);list.append(entry);
+                                                }
+                                            }catch(e){if(epoch===addressEpoch)list.textContent="Documenten niet beschikbaar: "+e.message}
+                                            finally{docs.disabled=!documentApplyEnabled}
+                                        });
+                                        line.append(docs,list);
+                                    }
+                                }
                                 else if(project.can_confirm&&!r.association_exists&&!r.match_limit_reached){
                                     const choose=document.createElement("button");choose.type="button";choose.textContent="Dossier aan dit project verbinden";
                                     choose.addEventListener("click",async()=>{
@@ -341,7 +409,7 @@ async function loadAddresses(job,offset){
                                         try{
                                             const answer=await request("archive_project_confirm",query,JSON.stringify({...sourceDecision,project_id:project.id,fingerprint:project.fingerprint,confirmed:true}));
                                             if(epoch!==addressEpoch||sel.value!==job.id)return;
-                                            projectOutput.replaceChildren(document.createTextNode(answer.result.state==="already_associated"?"Dossier was al verbonden.":"Dossier verbonden met "+project.code+"."));
+                                            projectOutput.replaceChildren(document.createTextNode(answer.result.state==="already_associated"?"Dossier was al verbonden.":"Dossier verbonden met "+project.code+". Open Projectdossier beoordelen opnieuw om documenten te selecteren."));
                                         }catch(e){if(epoch===addressEpoch)line.append(document.createTextNode(" Niet bevestigd: "+e.message))}
                                         finally{choose.disabled=false}
                                     });

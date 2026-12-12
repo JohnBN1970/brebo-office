@@ -17,8 +17,8 @@ final class OfficeArchiveUpload
     public const SCOPE_BYTES = 50 * 1024 ** 3;
     public const RESERVE_BYTES = 5 * 1024 ** 3;
     public const CHUNK_BYTES = 8 * 1024 ** 2;
-    private const INVENTORY_BUFFER = 256 * 1024 ** 2;
-    private const INVENTORY_JOB_RESERVE = 86 * 1024 ** 2;
+    private const INVENTORY_BUFFER = 512 * 1024 ** 2;
+    private const INVENTORY_JOB_RESERVE = 215 * 1024 ** 2;
     private const DECISION_LIMIT = 12 * 1024 ** 2;
     private const MAX_DECISIONS = 6000;
     private const MAX_JOBS = 128;
@@ -210,6 +210,12 @@ final class OfficeArchiveUpload
                 $out['content_scanned']=$r['content_scanned']??0;
                 $out['content_pending']=$r['content_pending']??$out['files'];
                 $out['site_address_observations']=$r['site_address_observations']??0;
+                $out['document_index_sha256']=$r['document_index_sha256']??null;
+                $out['prepared_documents']=$r['prepared_documents']??0;
+                if (($out['document_index_sha256']!==null&&(!is_string($out['document_index_sha256'])||!preg_match('/^[a-f0-9]{64}$/D',$out['document_index_sha256'])))
+                    ||!is_int($out['prepared_documents'])||$out['prepared_documents']<0||$out['prepared_documents']>128
+                    ||$out['prepared_documents']>$out['files'])
+                    throw new RuntimeException('invalid_inventory');
                 $out['address_index_sha256']=$r['address_index_sha256']??null;
                 if ($out['address_index_sha256']!==null && (!is_string($out['address_index_sha256']) || !preg_match('/^[a-f0-9]{64}$/D',$out['address_index_sha256']))) throw new RuntimeException('invalid_inventory');
                 foreach (['content_scanned','content_pending','site_address_observations'] as $key)
@@ -475,10 +481,10 @@ final class OfficeArchiveUpload
      * not a second file write, must make canonical execution retry-safe.
      */
     public function withAddressDecision(string $owner,string $id,string $manifest,string $proposal,
-        int $revision,string $recordHash,Closure $apply): mixed
+        int $revision,string $recordHash,Closure $apply,bool $includeDocuments=false,?string $documentId=null): mixed
     {
         $this->owner($owner);
-        return $this->inventoryLocked(function() use($owner,$id,$manifest,$proposal,$revision,$recordHash,$apply) {
+        return $this->inventoryLocked(function() use($owner,$id,$manifest,$proposal,$revision,$recordHash,$apply,$includeDocuments,$documentId) {
             $found=null;
             $snapshot=$this->addressRowsUnlocked($owner,$id,$manifest,true);
             foreach ($snapshot['rows'] as $row)
@@ -493,9 +499,59 @@ final class OfficeArchiveUpload
             if (!in_array($summary['state'],['inventory_ready','inventory_ready_with_errors'],true)
                 ||!hash_equals($summary['manifest_sha256'],$manifest))
                 throw new DomainException('address_review_snapshot_changed');
-            return $apply(['archive_sha256'=>$summary['archive_sha256'],'evidence'=>$found,'record'=>$record,
-                'dossier'=>$this->dossierSummary($snapshot,$found)]);
+            $context=['archive_sha256'=>$summary['archive_sha256'],'evidence'=>$found,'record'=>$record,
+                'dossier'=>$this->dossierSummary($snapshot,$found)];
+            if ($includeDocuments) {
+                $context['documents']=$this->preparedDocuments($id,$summary,$found['candidate_id']??null);
+                if ($documentId!==null) {
+                    $selected=null;
+                    foreach ($context['documents'] as $doc) if ($doc['id']===$documentId) {$selected=$doc;break;}
+                    if ($selected===null) throw new DomainException('archive_document_not_prepared');
+                    $dir=$this->root.'/'.$id.'/document-stage';
+                    $this->privateDirectory($dir);
+                    $path=$dir.'/'.$selected['sha256'];
+                    $this->privateFile($path);
+                    if (filesize($path)!==$selected['bytes']||!hash_equals($selected['sha256'],(string)hash_file('sha256',$path)))
+                        throw new DomainException('archive_document_source_changed');
+                    $this->capacity($this->all(),$selected['bytes']);
+                    $context['document']=$selected+['path'=>$path];
+                }
+            } elseif ($documentId!==null) throw new DomainException('archive_document_not_prepared');
+            return $apply($context);
         });
+    }
+
+    private function preparedDocuments(string $id,array $summary,?string $candidate): array
+    {
+        if ($candidate===null||!is_string($summary['document_index_sha256']??null))
+            throw new DomainException('archive_document_inventory_required');
+        $path=$this->root.'/'.$id.'/project-documents.json';
+        $this->privateFile($path);
+        $raw=file_get_contents($path,false,null,0,1024**2+1);
+        if (!is_string($raw)||strlen($raw)>1024**2||!hash_equals($summary['document_index_sha256'],hash('sha256',$raw)))
+            throw new DomainException('archive_document_source_changed');
+        $data=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+        $docs=$data['documents']??null;
+        if (($data['contract']??null)!=='office-archive-project-documents-v1'||($data['job_id']??null)!==$id
+            ||($data['archive_sha256']??null)!==$summary['archive_sha256']||($data['manifest_sha256']??null)!==$summary['manifest_sha256']
+            ||!is_array($docs)||!array_is_list($docs)||count($docs)!==$summary['prepared_documents'])
+            throw new RuntimeException('archive_document_index_invalid');
+        $result=[];$seen=[];
+        foreach ($docs as $doc) {
+            if (!is_array($doc)) throw new RuntimeException('archive_document_index_invalid');
+            foreach (['id','sha256','candidate_id'] as $key)
+                if (!is_string($doc[$key]??null)||!preg_match('/^[a-f0-9]{64}$/D',$doc[$key]))
+                    throw new RuntimeException('archive_document_index_invalid');
+            if (isset($seen[$doc['id']])||!is_string($doc['source_member']??null)||strlen($doc['source_member'])>4096
+                ||!is_string($doc['filename']??null)||strlen($doc['filename'])>255||$doc['filename']!==basename($doc['source_member'])
+                ||!is_int($doc['bytes']??null)||$doc['bytes']<1||$doc['bytes']>25*1024**2
+                ||!is_string($doc['suggested_role']??null)||!preg_match('/^[a-z_]{1,48}$/D',$doc['suggested_role'])
+                ||!hash_equals(hash('sha256',$summary['archive_sha256']."\0".$doc['source_member']),$doc['id']))
+                throw new RuntimeException('archive_document_index_invalid');
+            $seen[$doc['id']]=true;
+            if ($doc['candidate_id']===$candidate) $result[]=$doc;
+        }
+        return $result;
     }
 
     public function addressProposals(string $owner,string $id,string $manifest,int $offset): array

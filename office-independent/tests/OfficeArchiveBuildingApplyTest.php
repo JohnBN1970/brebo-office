@@ -115,6 +115,13 @@ check($associated['state']==='associated'&&$associated['project_id']==='10'&&!$a
 check($apply->projectContext(7,$c,'10',$p['projects'][0]['fingerprint'])['state']==='already_associated','idempotent association');
 reject(fn()=>$apply->projectContext(7,$c,'11',$p['projects'][1]['fingerprint']),'archive_project_already_associated');
 check(countRows($db,'office_projects')===5&&countRows($db,'office_project_buildings')===4&&countRows($db,'office_building_audit_events')===3,'no new project or link and one receipt');
+$callback=static fn(int $project):array=>['state'=>'fixture','project'=>$project];
+check($apply->projectContext(7,$c,'10',$p['projects'][0]['fingerprint'],$callback)===['state'=>'fixture','project'=>10],'document callback only in confirmed project transaction');
+reject(fn()=>$apply->projectContext(7,$c,'11',$p['projects'][1]['fingerprint'],$callback),'archive_project_already_associated');
+$changedContext=$c;$changedContext['evidence']['candidate_id']=hash('sha256','different-folder');
+$changedContext['dossier']['candidate_id']=$changedContext['evidence']['candidate_id'];
+$other=$apply->projectContext(7,$changedContext);
+reject(fn()=>$apply->projectContext(7,$changedContext,'10',$other['projects'][0]['fingerprint'],$callback),'archive_document_project_required');
 $prior=$apply->projectContext(7,$c);
 check($prior['associated_project_id']==='10','read back association');
 $db->exec('DELETE FROM office_project_memberships WHERE project_id=10 AND operator_id=7;');

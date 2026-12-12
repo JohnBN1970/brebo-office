@@ -139,7 +139,7 @@ final class OfficeArchiveBuildingApply
      * building to a new project. Project membership and existing building link
      * remain authoritative. One reviewed dossier may select one existing project.
      */
-    public function projectContext(int $actor,array $context,?string $projectId=null,?string $expected=null): array
+    public function projectContext(int $actor,array $context,?string $projectId=null,?string $expected=null,?\Closure $documentTransfer=null): array
     {
         if (!self::projectEnabled()||$this->db->inTransaction()) throw new DomainException('archive_project_not_enabled');
         if (($projectId===null)!==($expected===null)||($projectId!==null
@@ -191,6 +191,7 @@ final class OfficeArchiveBuildingApply
                     throw new DomainException('archive_project_receipt_conflict');
             }
             if ($projectId===null) {
+                if ($documentTransfer!==null) throw new DomainException('archive_document_project_required');
                 $visiblePrior=null;
                 foreach ($projects as $p) if ($prior!==null&&$p['id']===$prior['project_id']) $visiblePrior=$p['id'];
                 $this->db->commit();
@@ -203,9 +204,17 @@ final class OfficeArchiveBuildingApply
                 throw new DomainException('archive_project_selection_changed_or_forbidden');
             if ($prior!==null) {
                 if ($prior['project_id']!==$projectId) throw new DomainException('archive_project_already_associated');
+                if ($documentTransfer!==null) {
+                    if (($prior['building_receipt_key']??null)!==$origin['key']||($prior['decision_hash']??null)!==$origin['decision_hash'])
+                        throw new DomainException('archive_document_association_changed');
+                    $result=$documentTransfer((int)$projectId);
+                    $this->db->commit();
+                    return $result;
+                }
                 $this->db->commit();
                 return ['state'=>'already_associated','project_id'=>$projectId,'documents_linked'=>false];
             }
+            if ($documentTransfer!==null) throw new DomainException('archive_document_project_required');
             $association=['key'=>$key,'archive_sha256'=>$origin['archive_sha256'],
                 'candidate_id'=>$candidate,'manifest_sha256'=>$origin['manifest_sha256'],
                 'project_id'=>$projectId,'building_id'=>$buildingId,'building_receipt_key'=>$origin['key'],

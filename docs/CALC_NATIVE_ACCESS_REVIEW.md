@@ -407,3 +407,51 @@ blijven vereist. Nieuw historisch project, relatie-identiteit en
 daadwerkelijke documentoverdracht blijven open; de volgende stap moet
 de bestaande documentregistratie en private originele bronopslag
 gebruiken in plaats van een tweede documentregister.
+
+
+## Eerste gecontroleerde documentoverdracht
+
+De offline inventarisatiewerker bereidt binnen reeds herkende adresgebonden
+dossiers maximaal 128 bronvoorkomens en 128 MiB unieke originele bytes voor
+(25 MiB per bestand). PDF, JPEG, PNG, TXT, DOCX, XLSX, PPTX en EML zijn
+kandidaten op extensie; server-side MIME-validatie vóór overdracht blijft
+verplicht. Geen macrobestanden, CAD, .calc, geneste archieven of onbeperkte
+extractie. Bronleden worden niet als bestemmingspaden gebruikt: uitsluitend
+private SHA-256-bestanden, opnieuw gecontroleerd op bytes, grootte, eigenaar,
+rechten en hash. Gehashte afzonderlijke documentindex is gebonden aan de
+exacte upload, het archief en manifest; eerdere adresbesluiten veranderen
+niet. Buiten deze eerste begrensde pass blijven bestanden in het oorspronkelijke
+archief. De beheerder ziet het verschil tussen voorbereid en totaal. Een
+volgende selectieve voorbereidingspass moet nog worden gebouwd.
+
+De nieuwe afzonderlijke standaard uitgeschakelde flag
+`OFFICE_TEST_ARCHIVE_DOCUMENT_TRANSFER_ENABLED=enabled` vereist alle
+bestaande project-/gebouw-/testgrenzen en bestaande
+`OFFICE_DOCUMENT_STORAGE_ROOT`. Onder dezelfde bronlock en bestaande
+projecttransactie kan de beheerder uitsluitend een eerder bevestigd
+projectdossier en de exact bijbehorende opgeslagen gebouwbeslissing
+selecteren. Rechten, huidige projectfingerprint, bronversie en
+canoniek associatiereceipt opnieuw controleren. Beoordelaar kiest één
+voorbereid document, bevestigt expliciet via CSRF-POST, en de server
+verifieert het oorspronkelijke bestand opnieuw. Via bestaande
+OfficePrivateFileStorage en OfficeDocumentRegistry wordt de originele
+inhoud één keer opgeslagen per SHA-256; documentregistratie, bronreceipt
+en exclusieve projectcontext zijn één transactie. Identieke herhaling
+geeft hetzelfde document; andere mapvoorkomens behouden hun eigen
+documentidentiteit en delen de originele bytes. Geen cross-project
+bronhergebruik of verruiming van bestaande contextrechten. De huidige
+projectdossierlijst toont geregistreerde stukken. Geen documenttekst of
+fysieke padnaam in de API-uitvoer; bronpad alleen in eigenaar-review.
+Een DB-rollback kan, zoals bij de bestaande documentregistratie,
+een niet-geregistreerd immutabel origineel laten staan; gecontroleerde
+opruiming is nog niet ingericht. 215 MiB jobreserve en 512 MiB globale
+werkbuffer naast bestaande vrije reserve; actuele VPS-capaciteit
+en documentopslag moeten nog worden gecontroleerd.
+
+CI: nieuwe offline staging-/duplicaat-/tamperproef, projecttransactiegrens
+en uitgebreide bestaande geïsoleerde MariaDB-documentregistratieproef
+voor bytevast teruglezen, retry, contextscheiding, rechten, deduplicatie,
+rollback en bronwijziging. Geen echte documenten in Git; nog geen
+serveractivering of liveacceptatie. Nieuwe relaties/projecten en
+volledige documentformaten, vervolgpass, automatische worker en
+AI-kennisopbouw blijven open.
