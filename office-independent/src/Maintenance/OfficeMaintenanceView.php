@@ -704,6 +704,15 @@ final class OfficeMaintenanceView
 
     private static function reports(array $c):string
     {
+        if(is_array($c['approval_context']??null)){
+            require_once __DIR__.'/OfficeMaintenanceReportApproval.php';
+            $a=$c['approval_context'];
+            $url=self::url($c,['tab'=>'reports','approval_report'=>$a['report'],'approval_revision'=>$a['revision']]);
+            $pdf=self::url($c,['tab'=>'reports','report'=>$a['report'],'format'=>'pdf']);
+            return self::panel('Onafhankelijke rapportgoedkeuring',
+                '<p><a href="'.self::h(self::url($c,['tab'=>'reports'])).'">Terug naar rapportages</a></p>'
+                .OfficeMaintenanceReportApproval::render($a,$url,$pdf,$c['csrf']??''));
+        }
         $d=$c['dossier'];$zones=[];$disc=[];foreach($d['elements'] as $e){if(($e['zone']??'')!=='')$zones[$e['zone']]=$e['zone'];if(($e['discipline']??'')!=='')$disc[$e['discipline']]=$e['discipline'];}
         $keys=self::options($d['allocation_keys'],'name','Alle verdeelsleutels');
         $scope=self::scope($c);
@@ -792,8 +801,8 @@ final class OfficeMaintenanceView
                 .'naar Twinq vertaald. Alleen 9% en 21% btw worden ondersteund. '
                 .'Ontbrekende NL-SfB-codes en eenheidsramingen blokkeren de export totdat ze zijn gecontroleerd.').'</details>';
         }
-        $reports=$c['reports']??[];$rows=[];foreach($reports as $r){$id=$r['report_id']??$r['id'];$rows[]=[(string)$id,$r['created_at']??$r['generated_at']??'','Revisie '.($r['dossier_revision']??$r['revision']??''),$r['scenario_id']??'',$id];}
-        $h.='<section class="mjop-panel"><h2>Vastgelegde rapporten</h2><p class="mjop-note">'.(($c['pdf_archive_enabled']??false)?'Nieuwe rapportvastleggingen krijgen ook een bevroren PDF in het gebouwendossier.':'PDF-archivering is nog niet ingeschakeld. De bestaande momentopnamen blijven beschikbaar.').' Vastleggen is geen externe goedkeuring of verzending.</p>';if($rows===[])$h.='<p class="mjop-empty">Nog geen rapportversie vastgelegd.</p>';else{$h.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Referentie</th><th>Datum</th><th>Bron</th><th>Scenario</th><th>Openen</th></tr></thead><tbody>';foreach($rows as $r){$id=array_pop($r);$h.='<tr>';foreach($r as $v)$h.='<td>'.self::h($v).'</td>';$h.='<td><a href="'.self::h(self::url($c,['report'=>$id,'format'=>'html'])).'">Bekijken</a> · <a href="'.self::h(self::url($c,['report'=>$id,'format'=>'pdf'])).'">PDF</a></td></tr>';}$h.='</tbody></table></div>';}$h.='</section>';
+        $reports=$c['reports']??[];$rows=[];foreach($reports as $r){$id=$r['report_id']??$r['id'];$rows[]=[(string)$id,$r['created_at']??$r['generated_at']??'','Revisie '.($r['dossier_revision']??$r['revision']??''),$r['scenario_id']??'',$r['dossier_revision']??$r['revision']??0,$id];}
+        $h.='<section class="mjop-panel"><h2>Vastgelegde rapporten</h2><p class="mjop-note">'.(($c['pdf_archive_enabled']??false)?'Nieuwe rapportvastleggingen krijgen ook een bevroren PDF in het gebouwendossier.':'PDF-archivering is nog niet ingeschakeld. De bestaande momentopnamen blijven beschikbaar.').' Vastleggen is geen externe goedkeuring of verzending.</p>';if($rows===[])$h.='<p class="mjop-empty">Nog geen rapportversie vastgelegd.</p>';else{$h.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Referentie</th><th>Datum</th><th>Bron</th><th>Scenario</th><th>Openen</th></tr></thead><tbody>';foreach($rows as $r){$id=array_pop($r);$revision=array_pop($r);$h.='<tr>';foreach($r as $v)$h.='<td>'.self::h($v).'</td>';$h.='<td><a href="'.self::h(self::url($c,['report'=>$id,'format'=>'html'])).'">Bekijken</a> · <a href="'.self::h(self::url($c,['report'=>$id,'format'=>'pdf'])).'">PDF</a>'.(($c['approval_enabled']??false)?' · <a href="'.self::h(self::url($c,['tab'=>'reports','approval_report'=>$id,'approval_revision'=>$revision])).'">Beoordeling</a>':'').'</td></tr>';}$h.='</tbody></table></div>';}$h.='</section>';
         $rows=[];foreach($c['history']??[] as $r)$rows[]=[$r['revision']??'',$r['created_at']??$r['recorded_at']??'',$r['action']??'',$r['actor_operator_id']??$r['actor_id']??$r['operator_id']??$r['created_by_operator_id']??''];return $h.'<details class="mjop-editor"><summary>Wijzigingshistorie</summary>'.OfficeMaintenanceReport::table(['Revisie','Datum','Wijziging','Gebruiker'],$rows).'</details>';
     }
 }
