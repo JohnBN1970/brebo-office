@@ -39,6 +39,11 @@ final class OfficeCalcExecutionSnapshot
                 $physical=self::exactFour(bcmul($effective,$recipe['package_size'],8));$physicalUnit=$recipe['unit'];
                 if ($physical===null) $physicalReason='package_quantity_precision';
             }
+            $componentAdjustment=OfficeCalcComponentAdjustments::read($raw);
+            if($componentAdjustment!==null){
+                $physical=$componentAdjustment['material_gross_quantity'];
+                $physicalReason=null;
+            }
             $hours=self::decimal($raw['calc_labor_hours']??null);
             $laborApplicable=$primary==='labor'||in_array('labor',$types,true);
             $laborInput=['cost_type'=>$laborApplicable?'labor':'other','included'=>$projection['included'],
@@ -57,6 +62,10 @@ final class OfficeCalcExecutionSnapshot
                     'rate_code'=>self::text($raw['calc_labor_rate_code']??null,32),'norm_source'=>$recipe['norm_source']??null],
                 'price_source'=>self::price($raw,$details),'recipe'=>$recipe,
             ];
+            if($componentAdjustment!==null){
+                $row['component_adjustment']=$componentAdjustment;
+                $row['net_quantity']=$componentAdjustment['net_quantity'];
+            }
             $rows[]=$row;
             if (!$projection['included'] || bccomp($effective,'0',4)===0) continue;
             foreach ($projection['unit_costs'] as $type=>$cost) if (bccomp($cost,'0',4)!==0) $links[$id.'-'.$type]=$id;
@@ -101,7 +110,7 @@ final class OfficeCalcExecutionSnapshot
             $labor[]=$input;$byId[$row['source_row_id']]=$row;
         }
         if (($snapshot['labor_summary']??null)!==OfficeCalcProjectLaborTotal::summarize($labor)) throw new DomainException('Vastgelegd urentotaal komt niet overeen.');
-        $expectedLinks=[];
+        $expectedLinks=[];$adjustedCosts=[];
         foreach ($financialLines as $line) {
             $id=$line['line_id']??null;$type=$line['cost_type']??null;
             if (!is_string($id) || !is_string($type) || !array_key_exists($type,self::COSTS)
@@ -112,6 +121,27 @@ final class OfficeCalcExecutionSnapshot
                 || self::decimal($line['quantity_decimal']??null)!==$source['effective_quantity']
                 || ($line['description']??null)!==$source['description']) throw new DomainException('Uitvoeringsbron verschilt van de vastgelegde kostenregel.');
             $expectedLinks[$id]=$match[1];
+            if(array_key_exists('component_adjustment',$source))
+                $adjustedCosts[$match[1]][$type]=(string)($line['unit_cost_decimal']??'');
+        }
+        // Optional evidence on newer snapshots: verify material gross quantity
+        // and adjusted labor against exactly the bound financial components.
+        require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
+        foreach($byId as $id=>$row){
+            if(!array_key_exists('component_adjustment',$row))continue;
+            $m=$row['component_adjustment'];
+            if(!is_array($m)||$row['rule_type']!=='normal'||!$row['included']
+                ||$row['price_source']['type']!=='manual'||$row['recipe']!==null
+                ||$row['canonical_unit']!==$row['unit']||$row['contract_quantity']!==$row['effective_quantity']
+                ||$row['physical_quantity']!==($m['material_gross_quantity']??null)||$row['net_quantity']!==($m['net_quantity']??null))
+                throw new DomainException('Vastgelegde componentgrondslag wijkt af van de uitvoering.');
+            $raw=['quantity'=>$row['contract_quantity'],'unit'=>$row['unit'],'price_source_type'=>'manual',
+                'calc_net_quantity'=>$row['net_quantity'],'source_details'=>json_encode([OfficeCalcComponentAdjustments::KEY=>$m],JSON_THROW_ON_ERROR),
+                'calc_labor_norm'=>$row['labor']['norm'],'calc_labor_hours'=>$row['labor']['hours_contract'],
+                'calc_labor_hourly_rate'=>$row['labor']['hourly_rate'],'calc_labor_driver'=>$row['labor']['driver'],
+                'calc_labor_rate_code'=>$row['labor']['rate_code']];
+            foreach(self::COSTS as $type=>$column)$raw[$column]=$adjustedCosts[$id][$type]??'0';
+            OfficeCalcComponentAdjustments::read($raw);
         }
         if ($snapshot['financial_line_sources']!==$expectedLinks) throw new DomainException('De uitvoeringsbron is niet exact aan de financiële regels gekoppeld.');
         return $snapshot;

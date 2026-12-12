@@ -65,12 +65,12 @@ function bindCalcWorkbench(){
     if(!type)continue;
     const update=()=>{
       if(loss){
-        const allowed=field("combined_entry")?.value==="1"||type.value==="material";
+        const allowed=field("component_adjustment_mode")?.value==="1"||field("combined_entry")?.value==="1"||type.value==="material";
         if(!allowed)loss.value="";
         loss.disabled=!allowed;
       }
       if(extra){
-        const allowed=type.value==="labor";
+        const allowed=field("component_adjustment_mode")?.value==="1"||type.value==="labor";
         if(!allowed)extra.value="";
         extra.disabled=!allowed;
       }
@@ -94,10 +94,14 @@ function bindCalcWorkbench(){
         if(field("labor_driver")?.value==="hours"&&hours.value.trim()!=="")values[0]=Number(hours.value)*Number(rate.value)/quantity;
         else if(norm.value.trim()!=="")values[0]=Number(norm.value)*Number(rate.value);
       }
+      if(field("component_adjustment_mode")?.value==="1"){
+        values[1]*=1+Number(field("material_loss_percent")?.value||0)/100;
+        if(quantity>0&&rate?.value?.trim())values[0]+=Number(field("extra_labor_hours")?.value||0)*Number(rate.value)/quantity;
+      }
       const amount=values.reduce((sum,value)=>sum+value,0);
       total.value=Number.isFinite(amount)?amount.toLocaleString("nl-NL",{minimumFractionDigits:2,maximumFractionDigits:4}):"";
     };
-    for(const input of [...amounts,field("quantity"),field("labor_hourly_rate"),field("labor_norm"),field("labor_hours")])input?.addEventListener("input",()=>queueMicrotask(preview));
+    for(const input of [...amounts,field("quantity"),field("labor_hourly_rate"),field("labor_norm"),field("labor_hours"),field("material_loss_percent"),field("extra_labor_hours")])input?.addEventListener("input",()=>queueMicrotask(preview));
     field("labor_rate_code")?.addEventListener("change",()=>queueMicrotask(preview));
     preview();
   }

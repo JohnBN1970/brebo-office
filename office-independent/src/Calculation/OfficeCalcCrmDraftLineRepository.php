@@ -58,7 +58,7 @@ final class OfficeCalcCrmDraftLineRepository
 
     public function save(int $draftId,int $actorId,string $lineId,string $costType,
         string $description,int $quantity,int $unitCostCents,?string $activityRef,
-        callable $canManageOpportunity,?string $expectedRevision=null,string $reason='Calculatieregel gewijzigd',?string $exactQuantity=null,?string $exactUnitCost=null,?string $unit=null,?array $priceSource=null,?array $quantityAdjustment=null,?array $labor=null,?array $costComponents=null,?int $buildingElementId=null,?int $buildingElementRevision=null,?int $sourceBuildingId=null,?\Closure $afterSave=null,?int $newHeadingId=null): void
+        callable $canManageOpportunity,?string $expectedRevision=null,string $reason='Calculatieregel gewijzigd',?string $exactQuantity=null,?string $exactUnitCost=null,?string $unit=null,?array $priceSource=null,?array $quantityAdjustment=null,?array $labor=null,?array $costComponents=null,?int $buildingElementId=null,?int $buildingElementRevision=null,?int $sourceBuildingId=null,?\Closure $afterSave=null,?int $newHeadingId=null,?array $componentAdjustment=null): void
     {
         if ($draftId<1 || $actorId<1 || !preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$lineId)
             || !isset(self::TYPES[$costType]) || trim($description)==='' || mb_strlen($description)>500
@@ -148,6 +148,31 @@ final class OfficeCalcCrmDraftLineRepository
             $existingRow=$q->fetch(PDO::FETCH_ASSOC);$existing=$existingRow===false?false:$existingRow['id'];
             if ($existing === false && str_starts_with($lineId, 'rcp-')) throw new DomainException('Gebruik de receptbediening om een receptregel toe te voegen.');
             $existingRecipe = is_array($existingRow) ? self::recipeMetadata($existingRow) : null;
+            require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
+            $oldComponentAdjustment=is_array($existingRow)?OfficeCalcComponentAdjustments::read($existingRow):null;
+            if($oldComponentAdjustment!==null&&$componentAdjustment===null)
+                throw new DomainException('Bewerk deze componentcorrectie via het werkblad; bronwaarden mogen niet stil verdwijnen.');
+            if($componentAdjustment!==null){
+                $oldDetails=is_array($existingRow)?json_decode((string)($existingRow['source_details']??''),true):[];
+                require_once __DIR__.'/OfficeCalcLineRules.php';
+                if(!OfficeCalcComponentAdjustments::enabled()||$costComponents===null||$priceSource!==null
+                    ||$exactQuantity===null||$unit===null||trim($unit)===''||$buildingElementId!==null
+                    ||$existingRecipe!==null||str_starts_with($lineId,'rcp-')
+                    ||($quantityAdjustment['material_loss_percent']??null)!==null||($quantityAdjustment['extra_labor_hours']??null)!==null
+                    ||(is_array($existingRow)&&(
+                        ($existingRow['price_source_type']??'manual')!=='manual'
+                        ||trim((string)($existingRow['calc_quantity_source_ref']??''))!==''
+                        ||($existingRow['calc_material_loss_percent']??null)!==null||($existingRow['calc_extra_labor_hours']??null)!==null
+                        ||(string)$existingRow['unit']!==$unit||OfficeCalcLineRules::metadata($existingRow)['type']!=='normal'
+                        ||(is_array($oldDetails)&&array_diff(array_keys($oldDetails),[OfficeCalcComponentAdjustments::KEY,OfficeCalcLineRules::KEY])!==[])
+                    )))
+                    throw new DomainException('Componentcorrecties zijn alleen beschikbaar op normale handmatige regels zonder gekoppelde bron.');
+                if(is_array($existingRow)&&getenv('OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED')==='enabled'){
+                    $linked=$this->db->prepare('SELECT 1 FROM office_calc_line_building_sources WHERE calculation_line_id=?');
+                    $linked->execute([(int)$existing]);
+                    if($linked->fetchColumn())throw new DomainException('Bewerk de gekoppelde bouwdeelbron via het recept.');
+                }
+            }
             if (is_array($existingRecipe['input']['dwelling_application'] ?? null))
                 throw new DomainException('Deze regel hoort bij concrete woningen. Bewerk aantallen, prijzen en afwijkingen via het woningrecept.');
             if ($existingRecipe !== null && ((string)$existingRow['code'] !== self::TYPES[$costType].':'.$lineId
@@ -313,6 +338,19 @@ final class OfficeCalcCrmDraftLineRepository
                     (string)$storedQuantity, $unit ?? (string)$existingRow['unit'], (string)$value, $priceSource, $costs, $actorId);
             }
             if (is_array($existingRow)) $this->preserveLineProperties($version, $savedLineRowId, $existingRow, true);
+            if($componentAdjustment!==null){
+                $q=$this->db->prepare('SELECT * FROM calculation_lines WHERE id=? AND version_id=?');
+                $q->execute([$savedLineRowId,$version]);$saved=$q->fetch(PDO::FETCH_ASSOC);
+                if(!$saved)throw new DomainException('Calculatieregel ontbreekt.');
+                $details=json_decode((string)($saved['source_details']??''),true)?:[];
+                unset($details[OfficeCalcComponentAdjustments::KEY]);
+                if($componentAdjustment!==[])$details[OfficeCalcComponentAdjustments::KEY]=$componentAdjustment;
+                $saved['source_details']=json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+                if($componentAdjustment!==[]&&OfficeCalcComponentAdjustments::read($saved)!==$componentAdjustment)
+                    throw new DomainException('Componentcorrectie sluit niet aan op de opgeslagen regel.');
+                $this->db->prepare('UPDATE calculation_lines SET source_details=? WHERE id=? AND version_id=?')
+                    ->execute([$details===[]?null:$saved['source_details'],$savedLineRowId,$version]);
+            }
             $this->refreshDirectCost($version);
             if($collaboration!==null)$collaboration->record($draftId,$actorId,$existing===false?'line_created':'line_saved',$reason,$before,$collaboration->state($draftId));
             // Trusted application callback only; shares this PDO transaction.
@@ -851,6 +889,8 @@ final class OfficeCalcCrmDraftLineRepository
                 $merged['distribution'][$field]=$input['distribution_'.$field];
             }
             $properties=OfficeCalcLineRules::normalize($merged);
+            require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
+            if(OfficeCalcComponentAdjustments::read($row)!==null&&$properties['type']!=='normal')throw new DomainException('Verwijder eerst de componentcorrecties voordat je het regeltype wijzigt.');
             $priorFinancial=$previous;$nextFinancial=$properties;
             unset($priorFinancial['reviewed'],$nextFinancial['reviewed'],$priorFinancial['print_visibility'],$nextFinancial['print_visibility']);
             if(!array_key_exists('reviewed',$input)&&$priorFinancial!==$nextFinancial)$properties['reviewed']=false;
@@ -1029,7 +1069,9 @@ final class OfficeCalcCrmDraftLineRepository
             $type=array_search($prefix,self::TYPES,true);
             if ($type===false || substr($code,1,1)!==':') continue;
             $ruleProjection=OfficeCalcLineRules::project($row);
+            require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
             $results[]=[
+                'component_adjustment'=>OfficeCalcComponentAdjustments::read($row),
                 'line_id'=>substr($code,2),
                 'heading_id'=>isset($headingLinks[(int)$row['id']])?(int)$headingLinks[(int)$row['id']]['id']:null,
                 'heading_code'=>(string)($headingLinks[(int)$row['id']]['heading_code']??''),

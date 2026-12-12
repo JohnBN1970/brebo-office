@@ -676,6 +676,28 @@ try {
     calcCheck($status===422&&str_contains($reason,'gecontroleerde maatvoering of conversiefactor')
         &&$converted===$db->query("SELECT * FROM calculation_lines WHERE description='FICTIEF vijf kosten in één regel'")->fetch(PDO::FETCH_ASSOC),
         'unknown_unit_conversion_does_not_write');
+    $adjustedWorksheet=array_replace($worksheet,['description'=>'FICTIEF afzonderlijke componentcorrecties','component_adjustment_mode'=>'1',
+        'material_loss_percent'=>'10','extra_labor_hours'=>'5']);
+    $beforeAdjusted=(string)$db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn();
+    [$status]=$send('owner',$workbench,$form('owner')+$adjustedWorksheet);
+    $readAdjusted=static fn()=>$db->query("SELECT * FROM calculation_lines WHERE description='FICTIEF afzonderlijke componentcorrecties'")->fetch(PDO::FETCH_ASSOC);
+    $adjusted=$readAdjusted();
+    calcCheck($status===303&&$adjusted['quantity']==='10.0000'&&$adjusted['material_unit_cost']==='495.0000'
+        &&$adjusted['labour_unit_cost']==='150.0000'&&$adjusted['calc_labor_hours']==='30.0000'
+        &&$adjusted['equipment_unit_cost']==='25.0000'&&$adjusted['subcontracting_unit_cost']==='5.0000'&&$adjusted['other_unit_cost']==='10.0000'
+        &&bccomp(bcsub((string)$db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn(),$beforeAdjusted,8),'6850',8)===0,
+        'mixed_material_loss_extra_hours_only_own_components');
+    $editAdjusted=array_replace($adjustedWorksheet,['line_id'=>substr($adjusted['code'],2),'worksheet_entry'=>'1','labor_hours'=>'25']);
+    [$status]=$send('owner',$workbench,$form('owner')+$editAdjusted);
+    calcCheck($status===303&&$readAdjusted()===$adjusted,'mixed_adjustment_repeat_does_not_compound');
+    [$status]=$send('owner',$workbench,$form('owner')+array_replace($editAdjusted,['component_adjustment_mode'=>'0','material_loss_percent'=>'','extra_labor_hours'=>'']));
+    calcCheck($status===422&&$readAdjusted()===$adjusted,'missing_explicit_component_mode_cannot_erase_evidence');
+    [$status]=$send('owner',$workbench,$form('owner')+array_replace($editAdjusted,['quantity'=>'3','extra_labor_hours'=>'1']));
+    calcCheck($status===422&&$readAdjusted()===$adjusted,'inexact_component_adjustment_does_not_write');
+    [$status]=$send('owner',$workbench,$form('owner')+array_replace($editAdjusted,['material_loss_percent'=>'','extra_labor_hours'=>'']));
+    $cleared=$readAdjusted();
+    calcCheck($status===303&&$cleared['calc_labor_hours']==='25.0000'&&$cleared['material_unit_cost']==='450.0000'
+        &&!str_contains((string)$cleared['source_details'],'_office_component_adjustment_v1'),'explicit_clear_restores_base_values');
     $db->exec("UPDATE office_crm_opportunities SET revision=2 WHERE id=11");
     [$status,$page]=$send('owner',$workbench);calcCheck($status===200 && str_contains($page,'Deal gewijzigd'),'changed_deal_keeps_workbench_access');
     [$status]=$send('owner',$workbench,$form('owner')+['action'=>'review_deal_revision','deal_revision'=>'2']);calcCheck($status===303,'deal_revision_reviewed');

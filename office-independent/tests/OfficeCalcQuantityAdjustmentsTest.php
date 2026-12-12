@@ -26,3 +26,40 @@ try {Adjustments::snapshot('109.0000','100','8',null,'material');}
 catch (DomainException) {$rejected=true;}
 if(!$rejected)throw new RuntimeException('Mismatch accepted');
 echo "CALC_QUANTITY_ADJUSTMENTS=PASS\n";
+
+
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcComponentAdjustments.php';
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExecutionSnapshot.php';
+use Brebo\Office\Calculation\{OfficeCalcComponentAdjustments as Components,OfficeCalcExecutionSnapshot,OfficeCalcLineRules};
+$check=static function(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);};
+$reject=static function(callable $fn):void{try{$fn();}catch(DomainException){return;}throw new RuntimeException('Invalid component correction accepted');};
+$base=['labor'=>'125','material'=>'450','equipment'=>'25','subcontract'=>'5','other'=>'10'];
+$norm=['driver'=>'norm','input'=>'2.5','hourly_rate'=>'50','rate_code'=>'MONTAGE'];
+$adjusted=Components::apply('10',$base,$norm,'10','5');
+$check($adjusted['components']===['labor'=>'150.0000','material'=>'495.0000','equipment'=>'25.0000','subcontract'=>'5.0000','other'=>'10.0000']
+    &&$adjusted['labor']['hours']==='30.0000'&&$adjusted['metadata']['base_labor']['hours']==='25.0000'
+    &&$adjusted['metadata']['material_gross_quantity']==='11.0000','Separate components and exact base quantities');
+$row=['id'=>501,'code'=>'L:combined','description'=>'Fictieve activiteit','quantity'=>'10.0000','unit'=>'m','price_source_type'=>'manual',
+    'calc_net_quantity'=>'10.0000','calc_labor_norm'=>'3.0000','calc_labor_hours'=>'30.0000','calc_labor_driver'=>'hours','calc_labor_hourly_rate'=>'50.0000',
+    'source_details'=>json_encode([Components::KEY=>$adjusted['metadata']])];
+foreach(Components::COLUMNS as $kind=>$column)$row[$column]=$adjusted['components'][$kind];
+$check(Components::read($row)===$adjusted['metadata']&&OfficeCalcLineRules::project($row)['direct_total']==='6850.00000000','Canonical cost reconciliation');
+$again=Components::apply('10',$base,$norm,'10','5');
+$check($again===$adjusted,'Repeated save does not compound loss or hours');
+$hash=str_repeat('a',64);
+$snapshot=OfficeCalcExecutionSnapshot::build([$row],$hash);
+$check($snapshot['rows'][0]['physical_quantity']==='11.0000'&&$snapshot['rows'][0]['effective_quantity']==='10.0000'
+    &&$snapshot['rows'][0]['labor']['hours']==='30.0000','Physical material gross, financial net and hours separated');
+$financial=[];
+foreach($adjusted['components'] as $type=>$price)$financial[]=['line_id'=>'501-'.$type,'cost_type'=>$type,'unit_cost_decimal'=>$price,'quantity_decimal'=>'10.0000','description'=>'Fictieve activiteit'];
+$check(OfficeCalcExecutionSnapshot::validate($snapshot,$financial,$hash)===$snapshot,'Accepted execution evidence reconciles exact component prices');
+$bad=$snapshot;$bad['rows'][0]['physical_quantity']='10.0000';
+$reject(fn()=>OfficeCalcExecutionSnapshot::validate($bad,$financial,$hash));
+$bad=$financial;$bad[1]['unit_cost_decimal']='450.0000';
+$reject(fn()=>OfficeCalcExecutionSnapshot::validate($snapshot,$bad,$hash));
+$reject(fn()=>Components::read(array_replace($row,['material_unit_cost'=>'450.0000'])));
+$reject(fn()=>Components::apply('10',$base,null,'10','5'));
+$reject(fn()=>Components::apply('3',$base,$norm,'0','1'));
+$reject(fn()=>Components::apply('1.2345',$base,null,'0.01','0'));
+$reject(fn()=>Components::apply('10',$base,$norm,'101','0'));
+echo "CALC_COMPONENT_ADJUSTMENTS=PASS\n";
