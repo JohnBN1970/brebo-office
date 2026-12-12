@@ -7,7 +7,9 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: no-referrer');
-header("Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+$liveClockNonce=base64_encode(random_bytes(18));
+$liveClockCsp=getenv('OFFICE_BASE_PATH')==='/office-test'?" script-src 'nonce-{$liveClockNonce}'; connect-src 'self';":"";
+header("Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline';".$liveClockCsp." form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 if (!in_array(($_SERVER['REQUEST_METHOD'] ?? ''), ['GET', 'POST'], true)) {
   header('Allow: GET, POST');
   http_response_code(405);
@@ -2599,4 +2601,9 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
           }
         })()
       : '')
+  . ($simpleWorkspace&&in_array($activeTab,['overzicht','arbeid-inzet','planning'],true)&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled'
+      ? (static function()use($liveClockNonce,$projectId):string {
+          require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+          return \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce,(int)$projectId);
+        })() : '')
   . '</section></main></div></body></html>';

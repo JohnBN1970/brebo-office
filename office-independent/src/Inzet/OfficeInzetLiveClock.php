@@ -1,0 +1,158 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Inzet;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use PDO;
+
+/** Provisional presence from the authenticated native OnSite inbox.
+ * No labour approval, payment or inferred break. */
+final class OfficeInzetLiveClock
+{
+    public static function read(PDO $db,string $operator,array $projects,?DateTimeImmutable $now=null): array
+    {
+        require_once dirname(__DIR__).'/Project/OfficeNativeProjectAccess.php';
+        require_once __DIR__.'/OfficeInzetHoursOverview.php';
+        require_once __DIR__.'/OfficeInzetCalendar.php';
+        $now=($now??new DateTimeImmutable('now'))->setTimezone(new DateTimeZone('Europe/Brussels'));
+        $asOf=$now->getTimestamp();
+        $day=$now->setTime(0,0)->getTimestamp();
+        $until=$now->setTime(0,0)->modify('+1 day')->getTimestamp();
+        if(count($projects)>100)throw new \RuntimeException('Te brede klokscope');
+        $check=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='office_onsite_event_inbox'");
+        if((int)$check->fetchColumn()!==1)throw new \RuntimeException('OnSite inbox niet beschikbaar');
+        $repo=new OfficeInzetHoursOverview($db);
+        $rows=[];$seen=[];$opens=[];
+        foreach($projects as $project) {
+            $id=(int)($project['id']??0);
+            if($id<1||isset($seen[$id]))continue;
+            $seen[$id]=true;
+            $evidence=$repo->forProject($operator,$id);
+            if(!$evidence['available']||!array_key_exists('active',$evidence))throw new \RuntimeException('Geen native klokbron');
+            $title=(string)($project['title']??('Project #'.$id));
+            $row=static fn(int $person):array=>['person_id'=>$person,'project_id'=>$id,'project'=>$title,'closed_seconds'=>0,'active_since'=>null,
+                    'active_today_seconds'=>0,'session_seconds'=>0,'tick_until'=>0,'status'=>'closed','start_label'=>''];
+            foreach($evidence['sessions'] as $session) {
+                $person=(int)$session['person_id'];
+                if($person<1)continue;
+                $start=OfficeInzetCalendar::timestamp((string)$session['started_at']);
+                $end=OfficeInzetCalendar::timestamp((string)$session['ended_at']);
+                if($end<=$day||$start>$asOf)continue;
+                $key=$person.':'.$id;
+                $rows[$key]??=$row($person);
+                if($end>$asOf||$end-$start>86400||$end<=$start) {
+                    $rows[$key]['status']='review';continue;
+                }
+                $rows[$key]['closed_seconds']+=max(0,min($end,$until)-max($start,$day));
+            }
+            $ambiguous=[];
+            foreach($evidence['exceptions'] as $exception) {
+                if(isset($exception['open_event_id']))$ambiguous[(string)$exception['open_event_id']]=true;
+            }
+            foreach($evidence['active'] as $entry) {
+                $person=(int)$entry['person_id'];
+                if($person<1)continue;
+                $key=$person.':'.$id;$rows[$key]??=$row($person);
+                $opens[$person][]=$key;
+                $start=OfficeInzetCalendar::timestamp((string)$entry['entered_at']);
+                $rows[$key]['start_label']=(new DateTimeImmutable('@'.$start))->setTimezone($now->getTimezone())->format('d-m H:i');
+                if($start>$asOf||$asOf-$start>=86400||isset($ambiguous[(string)$entry['arrival_event_id']])||$rows[$key]['status']==='review') {
+                    $rows[$key]['status']='review';continue;
+                }
+                $rows[$key]['status']='active';
+                $rows[$key]['active_since']=$start;
+                $rows[$key]['session_seconds']=$asOf-$start;
+                $rows[$key]['active_today_seconds']=max(0,$asOf-max($start,$day));
+                $rows[$key]['tick_until']=min($start+86400,$until);
+            }
+        }
+        // Never add two active clocks for the same person in the visible scope.
+        foreach($opens as $keys)if(count($keys)>1)foreach($keys as $key) {
+            $rows[$key]['status']='review';$rows[$key]['active_since']=null;
+            $rows[$key]['active_today_seconds']=0;$rows[$key]['session_seconds']=0;
+        }
+        if(count($rows)>1000)throw new \RuntimeException('Klokscope onvolledig');
+        $names=[];
+        $ids=array_values(array_unique(array_column($rows,'person_id')));
+        if($ids!==[]) {
+            $q=$db->prepare('SELECT id,display_name,personnel_number FROM office_inzet_people WHERE id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
+            $q->execute($ids);
+            foreach($q->fetchAll(PDO::FETCH_ASSOC) as $p)$names[(int)$p['id']]=(string)$p['display_name'].(!empty($p['personnel_number'])?' · '.$p['personnel_number']:'');
+        }
+        foreach($rows as &$entry)$entry['name']=$names[$entry['person_id']]??('Medewerker #'.$entry['person_id']);
+        unset($entry);
+        $rows=array_values($rows);
+        usort($rows,static fn($a,$b)=>strcmp($a['name'],$b['name'])?:($a['project_id']<=>$b['project_id']));
+        return ['as_of'=>$asOf,'date'=>$now->format('Y-m-d'),'rows'=>$rows,'breaks_available'=>false];
+    }
+
+    /** Same-origin read-only refresh. Never reload or overwrite an editable form. */
+    public static function render(string $nonce,?int $project=null): string
+    {
+        $e=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $url='/office-test/projecten?view=inzet&live_clock=1'.($project===null?'':'&live_project='.$project);
+        $html='<section class="project-panel inzet-live-panel" data-onsite-clock-url="'.$e($url).'"><h3>OnSite · lopende klokregistraties</h3>'
+            .'<p>Bruto aanwezigheid vandaag in de zichtbare projectscope. Werkelijke pauzes zijn nog niet geregistreerd in de native OnSite-bron; netto werktijd is daarom onbekend. Geen definitieve urenboeking.</p>'
+            .'<p data-clock-status role="status">Klokbron ophalen…</p><div class="project-table-scroll"><table><thead><tr>'
+            .'<th>Medewerker</th><th>Project</th><th>Status</th><th>Aanwezig sinds</th><th>Lopende klok</th><th>Aanwezigheid vandaag</th></tr></thead><tbody data-clock-rows></tbody></table></div>'
+            .'<noscript>Live weergave vereist JavaScript.</noscript></section>';
+        $script=<<<'JS'
+(function(){
+  const root=document.querySelector('[data-onsite-clock-url]');
+  if(!root)return;
+  const tbody=root.querySelector('[data-clock-rows]'),note=root.querySelector('[data-clock-status]');
+  let sample=null,received=0,busy=false;
+  const duration=value=>{
+    const s=Math.max(0,Math.floor(value));
+    return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':');
+  };
+  function render(){
+    if(!sample)return;
+    const age=Math.max(0,(performance.now()-received)/1000);
+    const stale=age>35;
+    note.textContent=stale?'Verbinding niet actueel; klok stilgezet.':'Gecontroleerd '+new Date(sample.as_of*1000).toLocaleTimeString('nl-NL',{timeZone:'Europe/Brussels'})+' · '+sample.rows.length+' medewerker-projectcombinaties';
+    const fragment=document.createDocumentFragment(), personRows=new Map();
+    for(const row of sample.rows){
+      const tr=document.createElement('tr');
+      const delta=row.status==='active'?Math.min(age,35,Math.max(0,row.tick_until-sample.as_of)):0;
+      const review=row.status==='review'||(row.status==='active'&&sample.as_of+delta>=row.tick_until);
+      const clock=review?'Controle nodig':row.status==='active'?duration(row.session_seconds+delta):'—';
+      const total=review?'Onvolledig':duration(row.closed_seconds+row.active_today_seconds+delta);
+      const state=review?'Controle nodig':row.status==='active'?(stale?'Laatste stand':'Ingeklokt'):'Uitgeklokt';
+      const values=[row.name,row.project,state,row.start_label||'—',clock,total];
+      for(const value of values){const td=document.createElement('td');td.textContent=String(value);tr.append(td);}
+      fragment.append(tr);
+      const list=personRows.get(row.person_id)||[];
+      list.push(row.project+': '+state+' · '+total+' bruto');personRows.set(row.person_id,list);
+    }
+    if(!sample.rows.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=6;td.textContent='Geen zichtbare aanwezigheid vandaag.';tr.append(td);fragment.append(tr);}
+    tbody.replaceChildren(fragment);
+    for(const cell of document.querySelectorAll('[data-onsite-live-person]')){
+      if(cell.dataset.onsiteLiveDate!==sample.date){cell.textContent='';continue;}
+      cell.textContent=(personRows.get(Number(cell.dataset.onsiteLivePerson))||[]).join(' | ');
+    }
+  }
+  async function poll(){
+    if(busy||document.hidden)return;
+    busy=true;
+    try{
+      const response=await fetch(root.dataset.onsiteClockUrl,{credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'}});
+      if(!response.ok||!(response.headers.get('content-type')||'').includes('application/json'))throw Error('clock');
+      const data=await response.json();
+      if(!Number.isFinite(data.as_of)||typeof data.date!=='string'||!Array.isArray(data.rows))throw Error('clock');
+      sample=data;received=performance.now();render();
+    }catch(error){
+      sample=null;tbody.replaceChildren();
+      note.textContent='OnSite-klokbron niet beschikbaar. Geen geschatte uren.';
+      for(const cell of document.querySelectorAll('[data-onsite-live-person]'))cell.textContent='';
+    }finally{busy=false;}
+  }
+  poll();setInterval(render,1000);setInterval(poll,15000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
+})();
+JS;
+        return $html.'<script nonce="'.$e($nonce).'">'.$script.'</script>';
+    }
+}

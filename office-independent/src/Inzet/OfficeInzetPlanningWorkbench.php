@@ -123,6 +123,7 @@ final class OfficeInzetPlanningWorkbench {
           if($calendar['absence']!=='')$html.='<small class="inzet-layout-4">'.$escape($calendar['absence']).($calendar['full_absence']?'':' · deel van dag').'</small>';
           if($capacity!==480)$html.='<small class="inzet-layout-4">Dagreferentie: '.($capacity===null?'Niet beschikbaar':number_format($capacity/60,2,',','.').' u').'</small>';
         }
+        if($calendarSnapshot!==null&&$personId>0)$html.='<small class="inzet-layout-4" data-onsite-live-person="'.$personId.'" data-onsite-live-date="'.$escape($date).'"></small>';
         if($registered!==null) $html.='<small class="inzet-layout-4">OnSite geregistreerd: '.number_format($registered/60,2,',','.').' u</small>';
         if($registered!==null&&$actualMinutes===null&&$approvedMinutes!==null)$html.='<small class="inzet-layout-4">Geen goedgekeurde uren op deze dag</small>';
         if ($actualMinutes !== null) {

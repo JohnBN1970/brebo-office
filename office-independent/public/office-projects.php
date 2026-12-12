@@ -7,7 +7,9 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+$liveClockNonce=base64_encode(random_bytes(18));
+$liveClockCsp=getenv('OFFICE_BASE_PATH')==='/office-test'?" script-src 'nonce-{$liveClockNonce}'; connect-src 'self';":"";
+header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline';".$liveClockCsp." form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
   header('Allow: GET');
   http_response_code(405);
@@ -66,6 +68,29 @@ try {
   );
   $statement->execute([':operator_id' => $operator->operatorId]);
   $projects = $statement->fetchAll(PDO::FETCH_ASSOC);
+  if (($_GET['live_clock']??'')==='1') {
+    if(!\Brebo\Office\Intake\OfficeMount::isTest()||getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')!=='enabled') {
+      http_response_code(404);exit;
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+      if(isset($_GET['live_project'])) {
+        $liveId=filter_var($_GET['live_project'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
+        if(!is_int($liveId)||!(new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canRead((string)$operator->operatorId,$liveId)) {
+          http_response_code(404);echo '{"error":"not_available"}';exit;
+        }
+        $liveProject=$db->prepare('SELECT id,title FROM office_projects WHERE id=? LIMIT 1');
+        $liveProject->execute([$liveId]);
+        $projects=$liveProject->fetchAll(PDO::FETCH_ASSOC);
+      }
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+      echo json_encode(\Brebo\Office\Inzet\OfficeInzetLiveClock::read($db,(string)$operator->operatorId,$projects),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+    } catch(Throwable $liveError) {
+      http_response_code(503);echo '{"error":"clock_unavailable"}';
+    }
+    exit;
+  }
   if (($_GET['view'] ?? '') !== 'inzet') {
     require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanReader.php';
     $projects = \Brebo\Office\Project\OfficeProjectPlanReader::enrich($db, $projects);
@@ -199,6 +224,11 @@ if ($inzetView) {
     }
     $snapshot=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,(string)$operator->operatorId,$projects,$dashboardYear,$dashboardWeek);
     echo \Brebo\Office\Inzet\OfficeInzetDashboard::render($projects,null,$snapshot);
+  }
+
+  if(in_array($activeInzetTab,['overzicht','planning'],true)&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+    echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
   }
 
   // INZET_TABS_V2 - tabinhoud.
@@ -599,6 +629,11 @@ if ($inzetView) {
 
 }
 if (!$inzetView) {
+  if(($ganttView||$kanbanView)&&\Brebo\Office\Intake\OfficeMount::isTest()
+    &&($_GET['demo']??'')!=='1'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+    echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
+  }
 if (!$inzetView) {
   echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Planschema</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Planbord</a></nav>';
 }

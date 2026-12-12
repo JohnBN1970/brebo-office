@@ -81,3 +81,23 @@ putenv('OFFICE_TEST_INZET_CLOSED_HOLIDAYS=invalid');
 $invalidCalendar=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,'reader',[['id'=>7]],2026,46,[]);
 if($invalidCalendar['closed_holidays']!==null)throw new RuntimeException('Invalid calendar became an empty verified policy');
 echo "ONSITE_MANUAL_BREAK_AND_CALENDAR_PASS\n";
+
+require_once __DIR__.'/../src/Inzet/OfficeInzetLiveClock.php';
+$clock=\Brebo\Office\Inzet\OfficeInzetLiveClock::class;
+$tz=new DateTimeZone('UTC');
+$q->execute(['live-in',3,'7','z','in','2026-11-17T06:00:00Z']);
+$t1=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable('2026-11-17 10:00:00',$tz));
+$t2=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable('2026-11-17 10:00:20',$tz));
+if(count($t1['rows'])!==1||$t1['rows'][0]['status']!=='active'||$t1['rows'][0]['session_seconds']!==14400
+  ||$t2['rows'][0]['session_seconds']!==14420||$t1['breaks_available']!==false)throw new RuntimeException('Live presence does not advance independently of approvals');
+$q->execute(['live-out',3,'7','z','out','2026-11-17T10:01:00Z']);
+$t3=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable('2026-11-17 10:02:00',$tz));
+if($t3['rows'][0]['status']!=='closed'||$t3['rows'][0]['closed_seconds']!==14460||$t3['rows'][0]['session_seconds']!==0)throw new RuntimeException('Live clock did not stop at recorded departure');
+try {$clock::read($db,'1',[['id'=>7]],new DateTimeImmutable('2026-11-17 10:02:00',$tz));throw new RuntimeException('Live clock leaked outside ACL');}
+catch(DomainException $expected){}
+$q->execute(['stale-in',1,'7','z','in','2026-11-16T05:00:00Z']);
+$stale=$clock::read($db,'reader',[['id'=>7]],new DateTimeImmutable('2026-11-17 10:02:00',$tz));
+if($stale['rows'][0]['status']!=='review'||$stale['rows'][0]['session_seconds']!==0)throw new RuntimeException('Stale open evidence was counted as labour');
+$markup=$clock::render('fixtureNonce',7);
+if(!str_contains($markup,'live_project=7')||!str_contains($markup,'nonce="fixtureNonce"')||!str_contains($markup,'netto werktijd is daarom onbekend'))throw new RuntimeException('Live view scope/nonce/provisional label missing');
+echo "ONSITE_LIVE_CLOCK_PASS\n";
