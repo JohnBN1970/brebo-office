@@ -143,7 +143,7 @@ try {
       }
       // Attachment download: session-authenticated, access-controlled and never a public file URL.
       $downloadId = filter_var($_GET['download_attachment'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-      if (is_int($downloadId)) {
+      if (is_int($downloadId) && !$mailAiRequested) {
         $downloadStmt = $db->prepare("SELECT att.filename,att.content_type,att.byte_size,att.sha256,att.private_storage_key
           FROM office_mail_attachments att
           JOIN office_mail_messages m ON m.id=att.message_id

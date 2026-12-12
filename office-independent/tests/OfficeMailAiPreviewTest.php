@@ -46,7 +46,7 @@ try {
     $provider=static function(array $p)use(&$providerCalls,$must):array{
         ++$providerCalls;
         $must($p['business_review_confirmed']===true&&hash_equals(hash('sha256',$p['sourceText']),$p['sourceSha256']),'Unbound request');
-        $must(!isset($p['sender'],$p['recipient'],$p['private_storage_key'])&&!str_contains($p['sourceText'],'private fixture'),'Private metadata in payload');
+        $must(array_intersect(['sender','recipient','private_storage_key'],array_keys($p))===[]&&!str_contains($p['sourceText'],'private fixture'),'Private metadata in payload');
         $source=array_intersect_key($p,array_flip(['actorId','messageId','sourceSha256','attachmentSha256','sourceTruncated']));
         return ['humanReviewRequired'=>true,'suggestedTools'=>[],'source'=>$source,'text'=>'Fictieve factuur <ter controle>',
             'mailObservation'=>['intent'=>'invoice','summary'=>'Fictieve factuur <ter controle>','evidence'=>'Factuurnummer 123456','confidence'=>0.9,'human_review_required'=>true]];
@@ -74,6 +74,12 @@ try {
     $pdf=$preview->preview('7',71,11,true);
     $must($providerCalls===2&&$extractCalls===1&&$pdf['source']['attachmentSha256']===$stored['sha256'],'Selected PDF not source bound');
     $must($pdf['invoice']['amount_inc_vat']['value']==='242.00'&&$pdf['invoice']['vat_amount']['value']==='42.00','Invoice body amount replaced selected PDF source');
+    $before=$providerCalls;
+    $unavailablePdf=new OfficeMailAiPreview($db,$provider,static fn()=>['status'=>'provider_unavailable']);
+    $deny(fn()=>$unavailablePdf->preview('7',71,11,true),'Unavailable PDF silently fell back to email');
+    $emptyPdf=new OfficeMailAiPreview($db,$provider,static fn()=>['status'=>'extracted','text'=>' ']);
+    $deny(fn()=>$emptyPdf->preview('7',71,11,true),'Empty PDF silently fell back to email');
+    $must($providerCalls===$before,'Failed PDF triggered AI provider');
     $bad=new OfficeMailAiPreview($db,static function($p)use($provider){$r=$provider($p);$r['source']['messageId']='76';return $r;},$extract);
     $deny(fn()=>$bad->preview('7',71,null,true),'Wrong source binding accepted');
     $badEvidence=new OfficeMailAiPreview($db,static function($p)use($provider){$r=$provider($p);$r['mailObservation']['evidence']='invented';return $r;});

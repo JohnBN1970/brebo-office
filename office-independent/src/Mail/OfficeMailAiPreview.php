@@ -100,9 +100,10 @@ final class OfficeMailAiPreview
         $propose=$this->propose ?? static fn(array $p):array=>OfficeAiProposalClient::proposeMailRead($p);
         $response=$propose($payload);
         $this->assertUnchanged($actor,$messageId,$message,$attachmentId,$attachment);
+        if (!is_array($response)) throw new RuntimeException('mail_ai_invalid_proposal');
         $observation=$response['mailObservation']??null;
         $bound=$response['source']??null;
-        if (!is_array($response) || !is_array($observation) || count($observation)!==5
+        if (!is_array($observation) || count($observation)!==5
             || !is_array($bound) || count($bound)!==count($source)
             || ($response['humanReviewRequired']??null)!==true || ($response['suggestedTools']??null)!==[]
             || ($observation['human_review_required']??null)!==true
