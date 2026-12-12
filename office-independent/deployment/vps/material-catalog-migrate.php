@@ -16,12 +16,24 @@ function materialCatalogMigrate(PDO $db,string $release,bool $apply):string {
     }
     $tables=['brebo_supplier','brebo_catalog_import','brebo_article','brebo_supplier_article','brebo_article_price','brebo_material_import_reviews'];
     $q=$db->prepare('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
+    $migrationId='canonical-material-catalog-20261212-v1';
+    $checksum=hash('sha256',implode("\n",$sql));
+    $lookup=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+    $lookup->execute([$migrationId]);$previous=$lookup->fetchColumn();
     $present=[];
     foreach($tables as $table){$q->execute([$table]);$engine=$q->fetchColumn();if($engine!==false)$present[$table]=$engine;}
-    if($present!==[])throw new RuntimeException('EXISTING_OR_PARTIAL_CATALOG_REQUIRES_RECONCILIATION');
+    if($previous!==false&&!hash_equals((string)$previous,$checksum))throw new RuntimeException('CATALOG_CHECKSUM_CHANGED');
+    if($present!==[]||$previous!==false)throw new RuntimeException('EXISTING_OR_PARTIAL_CATALOG_REQUIRES_RECONCILIATION');
     if(!$apply)return 'PENDING_EMPTY_TARGET';
     // The caller must take a verified backup and reconcile the original SALES source before apply.
-    foreach($sql as $batch)$db->exec($batch);
+    if((int)$db->query("SELECT GET_LOCK('office_test_canonical_material_catalog',0)")->fetchColumn()!==1)throw new RuntimeException('CATALOG_LOCK_UNAVAILABLE');
+    try {
+    $lookup->execute([$migrationId]);if($lookup->fetchColumn()!==false)throw new RuntimeException('CATALOG_ALREADY_REGISTERED');
+    foreach($tables as $table){$q->execute([$table]);if($q->fetchColumn()!==false)throw new RuntimeException('CATALOG_CHANGED_SINCE_PLAN');}
+    foreach($sql as $batch)foreach(array_filter(array_map('trim',explode(';',$batch))) as $statement)$db->exec($statement);
     foreach($tables as $table){$q->execute([$table]);if($q->fetchColumn()!=='InnoDB')throw new RuntimeException('SCHEMA_INSTALL_INCOMPLETE');}
+    $record=$db->prepare('INSERT INTO office_development_migrations(migration_id,checksum) VALUES(?,?)');
+    $record->execute([$migrationId,$checksum]);
     return 'CREATED_REQUIRES_VERIFICATION_AND_ACTIVATION';
+    } finally {$db->query("SELECT RELEASE_LOCK('office_test_canonical_material_catalog')");}
 }
