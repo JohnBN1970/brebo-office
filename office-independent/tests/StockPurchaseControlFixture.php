@@ -135,8 +135,12 @@ function stockPurchaseControlFixture(PDO $db):void
         $cancel=$legacyInput(18,'legacy-cancel');
         $cancel['id']=$legacy18['id'];$cancel['revision']=$legacy18['revision'];$cancel['status']='cancelled';
         stockExpect($governance->save('10','procurement',$cancel)['status']==='cancelled','Legacy cancellation remains possible');
-        stockExpect(StockPurchaseControl::approve($db,18,$auto18,30,'Conflict opgeheven',$hash18)['approved']===true,'Approval proceeds only after legacy conflict is resolved');
+        stockExpect(StockPurchaseControl::review($db,18,$auto18,30)['can_approve']===true,'Approval proceeds only after legacy conflict is resolved');
         echo "OFFICE_STOCK_PURCHASE_CONTROL=PASS\n";
+        $beforeHttp=$GLOBALS['checks'];
+        require_once __DIR__.'/StockPurchaseReviewHttpFixture.php';
+        stockPurchaseReviewHttpFixture($db,$auto18,$auto);
+        echo "OFFICE_STOCK_PURCHASE_REVIEW_HTTP_CHECKS=".($GLOBALS['checks']-$beforeHttp)."\n";
     }finally{
         foreach($prior as $key=>$value)putenv($value===false?$key:$key.'='.$value);
     }
