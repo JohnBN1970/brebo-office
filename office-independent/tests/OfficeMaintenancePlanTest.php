@@ -637,6 +637,18 @@ mjopInvalid(fn()=>OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_fun
 mjopInvalid(fn()=>OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,['eligible_euros'=>'1001'])]),'Eligible amount cannot exceed actual planned investment.');
 $unit=OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,['calculation_method'=>'unit','unit_rate_euros'=>'100.01','eligible_quantity'=>'1.25','unit_label'=>'m2'])]);
 mjopExpect(OfficeMaintenancePlan::build($unit,'duurzaam')['dmjop']['funding']['totals']['potential_cents']===12501,'Unit rate calculation rounds once to cents.');
+// An actual scheme ceiling can exceed the assessed measure's eligible cost.
+foreach([
+    ['calculation_method'=>'percentage','rate_percent'=>'30','expected'=>30000],
+    ['calculation_method'=>'fixed','fixed_euros'=>'1500','expected'=>100000],
+    ['calculation_method'=>'unit','unit_rate_euros'=>'1200','eligible_quantity'=>'1.25','unit_label'=>'m2','expected'=>100000],
+] as $case){
+    $largeCap=OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,$case,['cap_euros'=>'2000'])]);
+    $funding=OfficeMaintenancePlan::build($largeCap,'duurzaam')['dmjop']['funding'];
+    mjopExpect($funding['rows'][0]['evidence']['cap_cents']===200000&&$funding['totals']['potential_cents']===$case['expected'],
+        'Source ceiling above eligible cost is preserved; estimate remains bounded: '.$case['calculation_method']);
+}
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>array_replace($grant,['cap_euros'=>'0'])]),'Zero scheme maximum remains invalid.');
 $awarded=array_replace($grant,['status'=>'awarded','awarded_euros'=>'250','received_euros'=>'100','application_ref'=>'CI aanvraag A','decision_ref'=>'CI beschikking A','receipt_ref'=>'CI betaling A']);
 $approved=OfficeMaintenanceActions::apply($gd,['action'=>'save_dmjop_funding','entity'=>$awarded]);
 $t=OfficeMaintenancePlan::build($approved,'duurzaam')['dmjop']['funding']['totals'];
@@ -651,4 +663,38 @@ $old=$approved;$old['measures'][0]['unit_cost_cents']++;
 $t=OfficeMaintenancePlan::build($old,'duurzaam')['dmjop']['funding']['totals'];
 mjopExpect($t['stale_count']===1&&$t['assessed_count']===0&&$t['awarded_cents']===0,'Changed investment source excludes outdated assessment; history remains.');
 mjopExpect(OfficeMaintenancePlan::build($approved,'duurzaam',['year'=>2027])['dmjop']===null,'No whole-building subsidy totals in filtered scope.');
+// An optimized scenario's execution costs depend on the live technical basis.
+// Reproduce the review finding: the selected cluster stays byte-identical while
+// a basis-only year shift disables savings and changes first-execution costs.
+$clusterDm=OfficeMaintenanceActions::apply($cl,['action'=>'save_policy','entity'=>$policyFixture]);
+$clusterDm=OfficeMaintenanceActions::apply($clusterDm,['action'=>'save_optimization','entity'=>$rawCluster]);
+$clusterScenario=end($clusterDm['scenarios']);$clusterId=$clusterScenario['id'];
+$clusterHash=$dc::sourceHash($clusterDm,$clusterId);
+$clusterGrant=array_replace($grant,['scenario_id'=>$clusterId,'source_hash'=>$clusterHash]);
+$clusterDm=OfficeMaintenanceActions::apply($clusterDm,['action'=>'save_dmjop_funding','entity'=>$clusterGrant]);
+$clusterDm=OfficeMaintenanceActions::apply($clusterDm,['action'=>'save_dmjop_energy','entity'=>array_replace($er,['scenario_id'=>$clusterId,'source_hash'=>$clusterHash])]);
+$clusterDm=OfficeMaintenanceActions::apply($clusterDm,['action'=>'save_dmjop_asset','entity'=>array_replace($asset,['scenario_id'=>$clusterId,'source_hash'=>$clusterHash,'start_year'=>2028])]);
+$clusterPlan=OfficeMaintenancePlan::build($clusterDm,$clusterId);
+$firstCost=static function(array $plan):int{
+    foreach($plan['occurrences'] as $row)if($row['measure_id']==='m1')return $row['total_cents'];
+    throw new RuntimeException('Expected cluster first execution');
+};
+mjopExpect($clusterPlan['optimization_active']&&$firstCost($clusterPlan)===2050000&&$clusterPlan['dmjop']['funding']['totals']['gross_cents']===2050000,'Current cluster assessment uses discounted first execution.');
+mjopExpect($clusterPlan['dmjop']['energy']['status']==='assessed'&&$clusterPlan['dmjop']['assets'][0]['status']==='assessed','Current cluster energy and depreciation evidence available.');
+$changedBasis=$clusterDm;
+foreach($changedBasis['scenarios'] as &$row)if($row['id']==='basis')$row['year_shift']=1;
+unset($row);
+mjopExpect(array_column($changedBasis['scenarios'],null,'id')[$clusterId]===array_column($clusterDm['scenarios'],null,'id')[$clusterId],'Only technical basis changes, selected scenario remains identical.');
+mjopExpect($dc::sourceHash($changedBasis,$clusterId)!==$clusterHash,'Cluster evidence fingerprint includes live basis dependency.');
+$changedPlan=OfficeMaintenancePlan::build($changedBasis,$clusterId);
+$changedFunding=$changedPlan['dmjop']['funding'];
+mjopExpect(!$changedPlan['optimization_active']&&$firstCost($changedPlan)===2400000,'Basis change disables savings and restores undiscounted first cost.');
+mjopExpect($changedFunding['totals']['stale_count']===1&&$changedFunding['totals']['assessed_count']===0&&$changedFunding['totals']['gross_cents']===0&&$changedFunding['totals']['potential_cents']===0,'Old cluster assessment excluded from investment and grant totals.');
+mjopExpect($changedFunding['rows'][0]['evidence']['gross_cents']===2050000&&!$changedFunding['rows'][0]['current'],'Historical funding remains visible without reinterpretation.');
+mjopExpect($changedPlan['dmjop']['energy']['status']==='stale'&&$changedPlan['dmjop']['assets'][0]['schedule']===null,'Same dependency invalidates cluster energy and depreciation evidence.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($changedBasis,['action'=>'save_dmjop_funding','entity'=>$clusterGrant]),'An assessment form opened before the basis change cannot overwrite current evidence.');
+$ordinaryHash=$dc::sourceHash($ed,'duurzaam');$ordinaryBasis=$ed;
+foreach($ordinaryBasis['scenarios'] as &$row)if($row['id']==='basis')$row['year_shift']=1;
+unset($row);
+mjopExpect($dc::sourceHash($ordinaryBasis,'duurzaam')===$ordinaryHash,'Ordinary independent alternative retains its existing source hash.');
 echo 'OFFICE_MAINTENANCE_PLAN_PASS checks='.$checks.PHP_EOL;
