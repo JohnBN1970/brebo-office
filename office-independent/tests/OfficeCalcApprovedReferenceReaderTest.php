@@ -40,6 +40,32 @@ $article=json_encode(['contract'=>'office-material-price-v1','supplier_article_i
 $insert=$db->prepare('INSERT INTO calculation_lines VALUES(?,?,1,\'item\',?,\'Kozijnen\',\'st\',?,?,?,?,?,?,?,?,?,?)');
 $insert->execute([701,601,'M:local-current','17','82.5','2.1','3.2','4.3','5.4','1.5','25.5','55',$article]);
 foreach ([2,3,4] as $source) $insert->execute([700+$source,600+$source,'M:local-reference','16','65','2','3','4','5','1.25','20','52',$article]);
+// An exact approved reference with versioned recipe metadata. Historical amounts remain unchanged.
+$libraryMetadata=['instance_id'=>'fixture','name'=>'FICTIEF herbruikbaar recept',
+    'source'=>['id'=>991,'building_id'=>88,'housing_type_id'=>17,'revision'=>3,'quantity'=>'16','unit'=>'st'],
+    'input'=>['recipe_instance_id'=>'fixture','recipe_name'=>'FICTIEF herbruikbaar recept','recipe_quantity'=>'16','width_m'=>'','height_m'=>'',
+        'lines'=>[['key'=>'cost','description'=>'FICTIEF kozijn','cost_type'=>'material','unit'=>'st','basis'=>'source','parent_line_key'=>null,'factor'=>'1.0000','unit_cost'=>'2.0000','cost_components'=>['labor'=>'65.0000','material'=>'2.0000','equipment'=>'3.0000','subcontract'=>'4.0000','other'=>'5.0000'],'norm_source'=>'FICTIEF norm revisie 3','rate_code'=>'','loss_pct'=>'0','package_size'=>'0','price_basis'=>'consumption_unit','manual_quantity'=>'','supplier_article_id'=>'41','price_id'=>'100']]],
+    'price_snapshots'=>[],'rate_snapshots'=>[],'reviewed_by'=>8,'reviewed_at'=>'2026-12-11T00:00:00Z'];
+$libraryMetadata['snapshot_hash']=hash('sha256',json_encode($libraryMetadata,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+$libraryDetails=json_decode($article,true,64,JSON_THROW_ON_ERROR);
+$libraryDetails['_office_recipe_v1']=$libraryMetadata;
+$db->prepare("UPDATE calculation_lines SET code='M:rcp-fixture-cost',source_details=? WHERE id=704")->execute([json_encode($libraryDetails,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
+// Separate normal single-component reference; remains inaccessible to actor 7 until the explicit grant test.
+$normalMetadata=$libraryMetadata;unset($normalMetadata['snapshot_hash']);$normalMetadata['reviewed_by']=10;
+$normalMetadata['input']['lines'][0]['unit_cost']='79.0000';unset($normalMetadata['input']['lines'][0]['cost_components']);
+$normalMetadata['snapshot_hash']=hash('sha256',json_encode($normalMetadata,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+$normalDetails=$libraryDetails;$normalDetails['_office_recipe_v1']=$normalMetadata;
+$db->prepare("UPDATE calculation_lines SET code='M:rcp-fixture-cost',labour_unit_cost='0',material_unit_cost='79',equipment_unit_cost='0',subcontracting_unit_cost='0',other_unit_cost='0',calc_labor_norm=NULL,calc_labor_hours=NULL,calc_labor_hourly_rate=NULL,source_details=? WHERE id=703")->execute([json_encode($normalDetails,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
+// A second independent recipe in the same historical housing type, forming a full typed reference group.
+$secondMeta=$normalMetadata;unset($secondMeta['snapshot_hash']);
+$secondMeta['instance_id']='paint';$secondMeta['name']='FICTIEF schilderwerk';
+$secondMeta['source']['id']=992;$secondMeta['source']['quantity']='32';$secondMeta['source']['unit']='m²';
+$secondMeta['input']['recipe_instance_id']='paint';$secondMeta['input']['recipe_name']='FICTIEF schilderwerk';$secondMeta['input']['recipe_quantity']='32';
+$secondMeta['input']['lines'][0]=array_replace($secondMeta['input']['lines'][0],['description'=>'Schilderwerk','unit'=>'m²','basis'=>'area_m2','factor'=>'1.0000','unit_cost'=>'5.0000','supplier_article_id'=>'','price_id'=>'']);
+$secondMeta['snapshot_hash']=hash('sha256',json_encode($secondMeta,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+$secondDetails=json_encode(['_office_recipe_v1'=>$secondMeta],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+$db->prepare("INSERT INTO calculation_lines VALUES(705,603,2,'item','M:rcp-paint-cost','Schilderwerk','m²','32','0','5','0','0','0',NULL,NULL,NULL,?)")->execute([$secondDetails]);
+$db->exec("UPDATE calculation_versions SET direct_cost='1424.00000000' WHERE id=603");
 $audit=new OfficeCalcDraftCollaboration($db);
 $quotes=[];$events=[];
 foreach ([2=>8,3=>10,4=>8] as $source=>$owner) {
@@ -135,6 +161,33 @@ $duplicate=$model['to']['state'];$duplicate['lines'][]=$duplicate['lines'][0];$d
 $diff=OfficeCalcDraftComparison::compareStates($model['from']['state'],$duplicate);
 $expect($diff['counts']['changed']===0&&$diff['counts']['added']===2,'Repeated article sources are ambiguous and cannot be paired');
 
+require_once __DIR__.'/../src/Calculation/OfficeCalcApprovedRecipeLibrary.php';
+$libraryPoint=$read('approved:'.$q4.':1');
+$libraryBefore=$db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+$library=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($libraryPoint['from']);
+$expect(count($library['recipes'])===1&&$library['unavailable_count']===0,'Exactly approved reference provides one complete recipe');
+$candidate=$library['recipes'][0];
+$expect($candidate['recipe_snapshot_hash']===$libraryMetadata['snapshot_hash']&&$candidate['reference_source_hash']===$libraryPoint['from']['reference']['source_hash'],'Both historical source hashes are retained');
+$expect($candidate['historical_direct_cost']==='1264.00000000'&&$candidate['historical_component_totals']['labor']==='1040.00000000','Historical mixed financial components reconcile exactly');
+$expect($candidate['lines'][0]['factor']==='1.0000'&&$candidate['lines'][0]['norm_source']==='FICTIEF norm revisie 3'&&$candidate['lines'][0]['historical']['price_id']==='100','Formula, norm and historical price version remain distinct');
+$expect(!isset($candidate['source'],$candidate['dwelling_application'],$candidate['recipe_quantity'])&&count($candidate['review_notes'])===2,'Project identity and absolute quantity are not offered as reusable inputs; mixed costs and quantity are flagged');
+$expect($libraryBefore===$db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),'Recipe library reads without changing source or target');
+$reject(fn()=>\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($libraryPoint['to']),'Own unapproved current draft is not an approved recipe source');
+$corrupt=$libraryPoint['from'];$details=json_decode($corrupt['state']['lines'][0]['source_details'],true);$details['_office_recipe_v1']['input']['lines'][0]['factor']='2.0000';$corrupt['state']['lines'][0]['source_details']=json_encode($details);
+$invalid=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($corrupt);
+$expect($invalid['recipes']===[]&&$invalid['unavailable_count']===1,'Changed recipe payload without matching version hash is excluded');
+$comparison=$libraryPoint;$draft=1;$workbenchUrl='/office-test/calculatie/samenwerken';
+$h=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+ob_start();require __DIR__.'/../public/office-calc-approved-recipe-library-panel.php';$libraryHtml=ob_get_clean();
+$expect(str_contains($libraryHtml,'FICTIEF herbruikbaar recept')&&str_contains($libraryHtml,'FICTIEF norm revisie 3')&&str_contains($libraryHtml,'alleen-lezen'),'Existing workbench library renders historical recipe and norm');
+$expect(!str_contains($libraryHtml,'save_building_recipe')&&!str_contains($libraryHtml,'name="element_id"'),'Library preview cannot mutate a new project');
+$reject(fn()=>\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::editorInput($candidate),'Mixed components cannot silently disappear on transfer');
+$normal=$candidate;
+foreach($normal['lines'][0]['historical']['unit_costs'] as $kind=>$cost)if($kind!=='material')$normal['lines'][0]['historical']['unit_costs'][$kind]='0.0000';
+$seed=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::editorInput($normal);
+$expect($seed['recipe_quantity']===''&&$seed['width_m']===''&&$seed['height_m']===''&&!isset($seed['dwelling_application']),'New editor does not reuse historical geometry, quantities or dwellings');
+$expect($seed['lines'][0]['unit_cost']===''&&$seed['lines'][0]['supplier_article_id']===''&&$seed['lines'][0]['price_id']===''&&$seed['lines'][0]['rate_code']==='','All target prices must be explicitly selected anew');
+$expect($seed['lines'][0]['factor']==='1.0000'&&$seed['library_origin']['recipe_hash']===$normal['recipe_snapshot_hash']&&$seed['recipe_instance_id']!==$normal['instance_id'],'Formula and immutable origin are carried into a new instance');
 $comparisonModel=$model;$comparison=$comparisonModel;$comparisonError='';$draft=1;$workbenchUrl='/office-test/calculatie/samenwerken';
 $h=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');$_GET=[];
 ob_start();require __DIR__.'/../public/office-calc-crm-comparison-panel.php';$html=ob_get_clean();
@@ -152,4 +205,157 @@ $reject(fn()=>$read('approved:'.$q4.':1'),'Project scope must match the exact tr
 putenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED=disabled');
 $expect($comparison->read(1,7,$rights)['references_available']===false,'Optional reference gate does not break existing own-draft comparison');
 $reject(fn()=>$read($reference),'A direct selector cannot bypass disabled source schema gates');
+
+// Integrated transfer: exact independently approved historical quote -> new native dwelling scope -> current catalogue -> canonical lines and audit.
+putenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED=enabled');
+putenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED=disabled');
+foreach(['OFFICE_CALC_DRAFT_MATERIALS_ENABLED','OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED',
+    'OFFICE_CRM_DEAL_BUILDINGS_SCHEMA_VERIFIED','OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED',
+    'OFFICE_TEST_BUILDING_DWELLINGS_SCHEMA_VERIFIED','OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED'] as $flag)putenv($flag.'=enabled');
+foreach(['OFFICE_CALC_LABOR_SCHEMA_VERIFIED','OFFICE_CALC_LABOR_RATE_CODE_SCHEMA_VERIFIED','OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED'] as $flag)putenv($flag.'=disabled');
+foreach(['OfficeCalcCrmDraftLineRepository','OfficeCalcDraftPriceSourceSchema','OfficeCalcDwellingSource','OfficeCalcDraftMaterialSource'] as $class)
+    require_once __DIR__.'/../src/Calculation/'.$class.'.php';
+foreach(['MaterialCatalogReadModel','OfficeMaterialAccess'] as $class)require_once __DIR__.'/../src/Materials/'.$class.'.php';
+$db->exec('ALTER TABLE calculation_lines ADD COLUMN parent_id INTEGER NULL');
+foreach(\Brebo\Office\Calculation\OfficeCalcDraftPriceSourceSchema::columns() as $name=>$definition)
+    if($name!=='source_details')$db->exec('ALTER TABLE calculation_lines ADD COLUMN '.$name.($name==='price_source_type'?" TEXT NOT NULL DEFAULT 'manual'":' TEXT NULL'));
+foreach([
+    'office_buildings(id INTEGER PRIMARY KEY,building_name TEXT,active INTEGER)',
+    'office_building_elements(id INTEGER PRIMARY KEY,building_id INTEGER,revision INTEGER,quantity TEXT,unit TEXT,description TEXT,classification_code TEXT,housing_type_id INTEGER)',
+    'office_housing_types(id INTEGER PRIMARY KEY,building_id INTEGER,code TEXT,name TEXT)',
+    'office_crm_deal_buildings(opportunity_id INTEGER,building_id INTEGER)',
+    'office_building_register_grants(building_id INTEGER,operator_id INTEGER)',
+    'office_building_dwellings(id INTEGER PRIMARY KEY,building_id INTEGER,housing_type_id INTEGER,dwelling_code TEXT,house_number TEXT,floor_label TEXT,active INTEGER)',
+    'office_calc_line_building_sources(calculation_line_id INTEGER PRIMARY KEY,building_id INTEGER,building_element_id INTEGER,building_element_revision INTEGER)',
+    'office_module_permissions(operator_id TEXT,module TEXT,permission TEXT)',
+    'brebo_supplier(id INTEGER PRIMARY KEY,name TEXT,active INTEGER)',
+    'brebo_article(id INTEGER PRIMARY KEY,description TEXT,base_unit TEXT,active INTEGER)',
+    'brebo_supplier_article(id INTEGER PRIMARY KEY,supplier_id INTEGER,article_id INTEGER,supplier_article_no TEXT,use_unit TEXT,active INTEGER)',
+    'brebo_catalog_import(id INTEGER PRIMARY KEY,status TEXT)',
+    'brebo_article_price(id INTEGER PRIMARY KEY,supplier_article_id INTEGER,catalog_import_id INTEGER,currency TEXT,quantity_from NUMERIC,valid_from TEXT,valid_until TEXT,net_price TEXT)',
+    'brebo_material_import_reviews(catalog_import_id INTEGER PRIMARY KEY,actor_id TEXT,reviewed_at INTEGER)'
+] as $schema)$db->exec('CREATE TABLE '.$schema);
+$db->exec("INSERT INTO office_buildings VALUES(4,'FICTIEF nieuw blok',1);
+    INSERT INTO office_housing_types VALUES(401,4,'B','FICTIEF nieuw type B'),(402,4,'C','FICTIEF type C');
+    INSERT INTO office_crm_deal_buildings VALUES(11,4);
+    INSERT INTO office_building_register_grants VALUES(4,7);
+    INSERT INTO office_building_elements VALUES(19,4,2,'40','st','Kozijnen type B','31',401),(20,4,1,'10','m','Ander meettype','31',402);
+    INSERT INTO office_building_dwellings VALUES(7001,4,401,'B01','1','0',1),(7002,4,401,'B02','2','0',1),(7003,4,402,'C01','3','0',1);
+    INSERT INTO office_module_permissions VALUES('7','materials','read');
+    INSERT INTO brebo_supplier VALUES(1,'FICTIEF leverancier',1);
+    INSERT INTO brebo_article VALUES(1,'Kozijn','st',1);
+    INSERT INTO brebo_supplier_article VALUES(41,1,1,'FRAME','st',1);
+    INSERT INTO brebo_catalog_import VALUES(1,'actief');
+    INSERT INTO brebo_article_price VALUES(501,41,1,'EUR',1,'2020-01-01',NULL,'83.0000');
+    INSERT INTO brebo_material_import_reviews VALUES(1,'7',1700000000)");
+$normalSelector='approved:'.$q3.':1';
+$reject(fn()=>$read($normalSelector),'A normal reusable recipe does not bypass independent source access');
+$db->exec('INSERT INTO office_calc_crm_draft_collaborators VALUES(3,7,10)');
+$normalPoint=$read($normalSelector)['from'];
+$normalCandidate=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::select($normalPoint,'fixture');
+$expect($normalCandidate['historical_direct_cost']==='1264.00000000'&&$normalCandidate['lines'][0]['historical']['unit_costs']['material']==='79.0000','Approved historical price remains 79');
+$expect(\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::applicationBlockers($normalCandidate)===[],'Normal recipe can be transferred');
+$new=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::editorInput($normalCandidate);
+$new['library_origin']['confirmed']='1';
+$new['lines'][0]['supplier_article_id']='41';$new['lines'][0]['price_id']='501';$new['lines'][0]['unit_cost']='999';
+$dwellingReader=new \Brebo\Office\Calculation\OfficeCalcDwellingSource($db);
+$choices=$dwellingReader->choicesForElement(1,7,19,$rights);
+$new['dwelling_application']=['mode'=>'selection','source_hash'=>$choices['source_hash'],'quantity_per_dwelling'=>'2','objects'=>[
+    7001=>['selected'=>'1','quantity'=>''],7002=>['selected'=>'1','quantity'=>'3','reason'=>'FICTIEF adresafwijking']
+]];
+$repo=new \Brebo\Office\Calculation\OfficeCalcCrmDraftLineRepository($db);
+$materials=new \Brebo\Office\Calculation\OfficeCalcDraftMaterialSource(new \Brebo\Office\Materials\MaterialCatalogReadModel($db),new \Brebo\Office\Materials\OfficeMaterialAccess($db));
+$targetToken=static fn():string=>$audit->token($audit->state(1));
+$initial=$targetToken();
+$sourceRows=$db->query('SELECT * FROM calculation_lines WHERE version_id=603')->fetchAll(PDO::FETCH_ASSOC);
+$sourceQuotes=$db->query('SELECT * FROM office_quotation_versions ORDER BY quotation_id,version')->fetchAll(PDO::FETCH_ASSOC);
+$bad=$new;$bad['library_origin']['recipe_hash']=str_repeat('f',64);
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,19,2,$bad,$rights,$initial,$materials),'Forged recipe revision rejected');
+$bad=$new;unset($bad['library_origin']['confirmed']);
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,19,2,$bad,$rights,$initial,$materials),'Missing new-scope confirmation rejected');
+$bad=$new;$bad['lines'][0]['unit']='m';
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,19,2,$bad,$rights,$initial,$materials),'Different pricing unit rejected');
+$bad=$new;$bad['dwelling_application']['objects'][7003]=['selected'=>'1'];
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,19,2,$bad,$rights,$initial,$materials),'Different housing type rejected');
+$bad=$new;$bad['lines'][0]['price_id']='100';
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,19,2,$bad,$rights,$initial,$materials),'Historical price id cannot be used as current catalogue price');
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,20,1,$new,$rights,$initial,$materials),'Different building source unit rejected');
+$db->exec('DELETE FROM office_calc_crm_draft_collaborators WHERE draft_id=3 AND operator_id=7');
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,19,2,$new,$rights,$initial,$materials),'Source access revoked after preview rejects write');
+$expect($targetToken()===$initial&&!$db->inTransaction(),'All rejected transfers preserve target rows and audit');
+$db->exec('INSERT INTO office_calc_crm_draft_collaborators VALUES(3,7,10)');
+$instance=$repo->saveBuildingRecipe(1,7,19,2,$new,$rights,$initial,$materials);
+$q=$db->prepare('SELECT * FROM calculation_lines WHERE version_id=601 AND code=?');$q->execute(['M:rcp-'.$instance.'-cost']);$newRow=$q->fetch(PDO::FETCH_ASSOC);
+$expect(is_array($newRow)&&bccomp((string)$newRow['quantity'],'5',4)===0&&bccomp((string)$newRow['material_unit_cost'],'83',4)===0,'Target uses five elements across two new dwellings and authoritative current price 83, not 16 or browser 999');
+$meta=json_decode($newRow['source_details'],true,64,JSON_THROW_ON_ERROR)['_office_recipe_v1'];
+$origin=$meta['library_origin'];
+$expect($origin['selector']===$normalSelector&&$origin['recipe_hash']===$normalCandidate['recipe_snapshot_hash']&&$origin['source_hash']===$normalCandidate['reference_source_hash'],'Verified source identity persisted in canonical recipe metadata');
+$expect($meta['source']['housing_type_id']===401&&array_keys($meta['input']['dwelling_application']['objects'])===[7001,7002],'Only current native housing type and selected dwellings persisted');
+$expect((int)$meta['price_snapshots']['cost']['price_id']===501,'New immutable catalogue price selection persisted');
+$expect($db->query('SELECT * FROM calculation_lines WHERE version_id=603')->fetchAll(PDO::FETCH_ASSOC)===$sourceRows&&$db->query('SELECT * FROM office_quotation_versions ORDER BY quotation_id,version')->fetchAll(PDO::FETCH_ASSOC)===$sourceQuotes,'Historical approved quotation and source rows unchanged');
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,19,2,$new,$rights,$targetToken(),$materials),'An already imported instance cannot be imported again');
+$edit=$new;unset($edit['library_origin']);$edit['lines'][0]['factor']='2';
+$db->exec('DELETE FROM office_calc_crm_draft_collaborators WHERE draft_id=3 AND operator_id=7');
+$repo->saveBuildingRecipe(1,7,19,2,$edit,$rights,$targetToken(),$materials);
+$q->execute(['M:rcp-'.$instance.'-cost']);$editedRow=$q->fetch(PDO::FETCH_ASSOC);
+$edited=json_decode($editedRow['source_details'],true,64,JSON_THROW_ON_ERROR)['_office_recipe_v1'];
+$expect($edited['library_origin']===$origin&&bccomp((string)$editedRow['quantity'],'10',4)===0,'Normal later target edit retains immutable origin without reading a revoked source');
+echo "OFFICE_CALC_APPROVED_RECIPE_TRANSFER=PASS\n";
+
+
+// Complete package: two verified recipes on one new native type, shared new dwelling scope and atomic rollback.
+$db->exec("INSERT INTO office_calc_crm_draft_collaborators VALUES(3,7,10);
+    INSERT INTO office_housing_types VALUES(403,4,'D','FICTIEF doeltype D');
+    INSERT INTO office_building_elements VALUES(21,4,1,'10','st','Kozijnen type D','31',403),(22,4,2,'20','m²','Schilderwerk type D','41',403);
+    INSERT INTO office_building_dwellings VALUES(7004,4,403,'D01','4','0',1),(7005,4,403,'D02','5','0',1)");
+$packagePoint=$read($normalSelector)['from'];
+$packageLibrary=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($packagePoint);
+$packages=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::housingPackages($packageLibrary);
+$expect(count($packages['packages'])===1,'Only exact same source building/type is grouped');
+$package=$packages['packages'][0];
+$expect(count($package['recipes'])===2&&$package['blockers']===[]&&$package['historical_direct_cost']==='1424.00000000','Two recipes with reconciled historical cost and no implicit unit/home conversion');
+$broken=$packageLibrary;$broken['unavailable_count']=1;
+$expect(\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::housingPackages($broken)['packages'][0]['blockers']!==[],'Incomplete historical source blocks whole package');
+$separate=$packageLibrary;$separate['recipes'][1]['source_building_id']=999;
+$expect(count(\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::housingPackages($separate)['packages'])===2,'Never group same type code across distinct buildings');
+$choices21=$dwellingReader->choicesForElement(1,7,21,$rights);$choices22=$dwellingReader->choicesForElement(1,7,22,$rights);
+$request=['selector'=>$normalSelector,'package_hash'=>$package['package_hash'],'confirmed'=>'1','complete'=>'1',
+    'target_building_id'=>'4','target_housing_type_id'=>'403','dwelling_ids'=>['7004','7005'],'members'=>[
+        'fixture'=>['element'=>'21:1:'.$choices21['source_hash'],'quantity_per_dwelling'=>'2','prices'=>['cost'=>['source'=>'article:41:501','manual'=>'999']]],
+        'paint'=>['element'=>'22:2:'.$choices22['source_hash'],'quantity_per_dwelling'=>'6','prices'=>['cost'=>['source'=>'manual','manual'=>'6']]]
+    ]];
+$packageBefore=$targetToken();
+$packageSource=$db->query('SELECT * FROM calculation_lines WHERE version_id=603 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+$bad=$request;$bad['members']['paint']['prices']['cost']['manual']='';
+$reject(fn()=>$repo->applyApprovedHousingPackage(1,7,$bad,$rights,$packageBefore,$materials),'Second member invalid price must roll back first member and audit');
+$expect($targetToken()===$packageBefore&&!$db->inTransaction(),'Failed package is atomic');
+$bad=$request;$bad['members']['paint']['element']='19:2:'.$choices['source_hash'];
+$reject(fn()=>$repo->applyApprovedHousingPackage(1,7,$bad,$rights,$packageBefore,$materials),'Cannot mix target housing types');
+$bad=$request;unset($bad['members']['paint']);
+$reject(fn()=>$repo->applyApprovedHousingPackage(1,7,$bad,$rights,$packageBefore,$materials),'Partial package cannot be applied');
+$bad=$request;$bad['dwelling_ids'][]='7001';
+$reject(fn()=>$repo->applyApprovedHousingPackage(1,7,$bad,$rights,$packageBefore,$materials),'Foreign dwelling fails the shared package scope');
+$bad=$request;$bad['package_hash']=str_repeat('a',64);
+$reject(fn()=>$repo->applyApprovedHousingPackage(1,7,$bad,$rights,$packageBefore,$materials),'Changed package hash rejected');
+$db->exec('DELETE FROM office_calc_crm_draft_collaborators WHERE draft_id=3 AND operator_id=7');
+$reject(fn()=>$repo->applyApprovedHousingPackage(1,7,$request,$rights,$packageBefore,$materials),'Revoked package source permission rejected');
+$db->exec('INSERT INTO office_calc_crm_draft_collaborators VALUES(3,7,10)');
+$expect($targetToken()===$packageBefore,'Denied package attempts preserve target');
+$result=$repo->applyApprovedHousingPackage(1,7,$request,$rights,$packageBefore,$materials);
+$expect(count($result['instances'])===2&&$result['instances'][0]!==$result['instances'][1],'Entire package creates distinct canonical recipe instances');
+$packRows=[];$packTotal='0.00000000';
+foreach($result['instances'] as $id){
+    $q->execute(['M:rcp-'.$id.'-cost']);$row=$q->fetch(PDO::FETCH_ASSOC);
+    $meta=json_decode($row['source_details'],true,64,JSON_THROW_ON_ERROR)['_office_recipe_v1'];
+    $po=$meta['housing_package_origin'];
+    $expect($po['application_id']===$result['application_id']&&$po['package_hash']===$package['package_hash']&&$po['member_count']===2&&$po['target_housing_type_id']===403,'Same immutable package origin in every canonical recipe');
+    $expect(array_keys($meta['input']['dwelling_application']['objects'])===[7004,7005],'Only new shared dwellings stored');
+    $packRows[$meta['library_origin']['instance_id']]=$row;
+    $packTotal=bcadd($packTotal,bcmul((string)$row['quantity'],(string)$row['material_unit_cost'],8),8);
+}
+$expect($packTotal==='404.00000000'&&bccomp((string)$packRows['fixture']['quantity'],'4',4)===0&&bccomp((string)$packRows['paint']['quantity'],'12',4)===0,'Mixed disciplines: four window units x 83 plus twelve square metres of painting x 6 = 404, without multiplying historic quantities');
+$expect($db->query('SELECT * FROM calculation_lines WHERE version_id=603 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)===$packageSource,'Source recipe rows remain unchanged');
+try{$repo->applyApprovedHousingPackage(1,7,$request,$rights,$packageBefore,$materials);throw new RuntimeException('Stale package retry must fail');}catch(DomainException){}
+echo "OFFICE_CALC_APPROVED_HOUSING_PACKAGE=PASS\n";
+
 echo "OFFICE_CALC_APPROVED_REFERENCE=PASS\n";

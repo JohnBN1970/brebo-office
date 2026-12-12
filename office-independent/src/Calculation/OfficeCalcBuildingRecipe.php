@@ -4,7 +4,7 @@ namespace Brebo\Office\Calculation;
 
 use DomainException;
 
-require_once __DIR__.'/OfficeCalcWindowMaterialTakeoff.php';
+require_once __DIR__.'/OfficeCalcRectangularGeometry.php';
 require_once __DIR__.'/OfficeCalcMaterialPricePreview.php';
 require_once __DIR__.'/OfficeCalcRoleLaborPricing.php';
 require_once __DIR__.'/OfficeCalcDwellingApplication.php';
@@ -48,19 +48,13 @@ final class OfficeCalcBuildingRecipe
         $height = trim((string)($input['height_m'] ?? ''));
         if (($width === '') !== ($height === '')) throw new DomainException('Vul zowel breedte als hoogte in.');
         $geometry = null;
-        $basisValues = ['source' => $quantity];
-        if (in_array(mb_strtolower($unit), ['st','stuk','stuks','pcs'], true)) $basisValues['item'] = $quantity;
+        $basisValues = OfficeCalcRectangularGeometry::sourceBases($unit,$quantity);
         if ($width !== '') {
             if (!isset($basisValues['item']) || bccomp($quantity, bcadd($quantity, '0', 0), 4) !== 0)
                 throw new DomainException('Maatvoering vereist een geheel aantal bouwdelen in stuks.');
             $width = self::number($width, 'breedte', true);
             $height = self::number($height, 'hoogte', true);
-            $geometry = OfficeCalcWindowMaterialTakeoff::preview(
-                ['code' => 'recept', 'discipline' => 'kozijnen', 'width_m' => $width, 'height_m' => $height],
-                [['housing_type_id' => max(1, (int)($source['housing_type_id'] ?? 0)),
-                    'homes' => max(1, (int)$quantity), 'items_per_home' => bccomp($quantity,'0',4)===0 ? 0 : 1]],
-                []
-            )['geometry'];
+            $geometry = OfficeCalcRectangularGeometry::calculate($width,$height,$quantity);
             $basisValues['perimeter_m'] = $geometry['perimeter_total_m'];
             $basisValues['area_m2'] = $geometry['area_total_m2'];
         }

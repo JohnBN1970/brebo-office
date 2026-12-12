@@ -55,4 +55,14 @@ $assert($coverage['equal'] && $coverage['rows'][0]['measured']==='5.0000','Addit
 $subset['dwelling_application']['objects'][7002]['quantity']='4';
 $conflict=OfficeCalcQuantityControl::recipeCoverage($rows,[$result,OfficeCalcBuildingRecipe::calculate($subset,$source)]);
 $assert(!$conflict['complete']&&$conflict['rows'][0]['measured']===null,'Conflicting same-home physical quantities must remain unknown');
+// An area-based discipline also uses the existing native dwelling allocation, not an item-count conversion.
+$paintSource=array_replace($source,['quantity'=>'120','unit'=>'m²']);
+$paint=$input;$paint['recipe_instance_id']='paint';$paint['recipe_name']='Schilderwerk per woning';
+$paint['dwelling_application']['quantity_per_dwelling']='24';
+$paint['dwelling_application']['objects']=[7001=>$object(7001),7002=>$object(7002,'30')];
+$paint['lines']=[['key'=>'work','description'=>'Schilderwerk','cost_type'=>'labor','unit'=>'uur','basis'=>'area_m2','factor'=>'0.25','unit_cost'=>'40']];
+$painted=OfficeCalcBuildingRecipe::calculate($paint,$paintSource);
+$assert($painted['quantity']==='54.0000'&&$painted['labor_hours']==='13.5000'&&$painted['direct_cost']==='540.00000000'
+    &&$painted['geometry']===null,'Area source and dwelling override remain square metres; no window count inferred');
+
 echo "OFFICE_CALC_DWELLING_APPLICATION_PASS\n";

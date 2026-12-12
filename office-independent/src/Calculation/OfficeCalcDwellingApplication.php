@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace Brebo\Office\Calculation;
 
 use DomainException;
-require_once __DIR__.'/OfficeCalcWindowMaterialTakeoff.php';
+require_once __DIR__.'/OfficeCalcRectangularGeometry.php';
 
 /** Quantity allocation inside the existing recipe kernel; never a financial engine or dwelling store. */
 final class OfficeCalcDwellingApplication
@@ -33,13 +33,11 @@ final class OfficeCalcDwellingApplication
             $override=$object['quantity']??null;
             $override=$override===null||$override===''?null:OfficeCalcBuildingRecipe::number($override,'afwijkend woningaantal');
             $q=$override??$base; $quantity=bcadd($quantity,$q,4);
-            $basis=['source'=>$q];
-            if (in_array($unit,['st','stuk','stuks','pcs'],true)) $basis['item']=$q;
+            $basis=OfficeCalcRectangularGeometry::sourceBases($unit,$q);
             if ($width!==''||$height!=='') {
                 if (!isset($basis['item'])||bccomp($q,bcadd($q,'0',0),4)!==0) throw new DomainException('Maatvoering vereist per woning een geheel aantal bouwdelen.');
-                $geometry=OfficeCalcWindowMaterialTakeoff::preview(['code'=>'woning','discipline'=>'kozijnen',
-                    'width_m'=>OfficeCalcBuildingRecipe::number($width,'breedte',true),'height_m'=>OfficeCalcBuildingRecipe::number($height,'hoogte',true)],
-                    [['housing_type_id'=>$snapshot['housing_type_id'],'homes'=>1,'items_per_home'=>(int)$q]],[])['geometry'];
+                $geometry=OfficeCalcRectangularGeometry::calculate(OfficeCalcBuildingRecipe::number($width,'breedte',true),
+                    OfficeCalcBuildingRecipe::number($height,'hoogte',true),$q);
                 $basis['perimeter_m']=$geometry['perimeter_total_m'];
                 // Preserve the same eight-decimal area as the native type kernel
                 // until the complete selected scope is known.
