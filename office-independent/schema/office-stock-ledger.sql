@@ -1,0 +1,62 @@
+CREATE TABLE IF NOT EXISTS office_stock_locations (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  code VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  name VARCHAR(190) NOT NULL,
+  active TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  created_by BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_stock_location_code (code),
+  CHECK (active IN (0,1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_positions (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  location_id BIGINT UNSIGNED NOT NULL,
+  catalogue_article_id BIGINT UNSIGNED NOT NULL,
+  article_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  article_code VARCHAR(191) NOT NULL,
+  specification VARCHAR(500) NOT NULL,
+  unit VARCHAR(32) NOT NULL,
+  physical_milli BIGINT UNSIGNED NULL,
+  reserved_milli BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  created_by BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_stock_position_identity (location_id,article_key),
+  UNIQUE KEY uq_stock_position_catalogue (location_id,catalogue_article_id),
+  CONSTRAINT fk_stock_position_location FOREIGN KEY (location_id) REFERENCES office_stock_locations(id),
+  CHECK ((physical_milli IS NULL AND reserved_milli=0) OR (physical_milli IS NOT NULL AND reserved_milli<=physical_milli))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_reservations (
+  position_id BIGINT UNSIGNED NOT NULL,
+  baseline_line_id BIGINT UNSIGNED NOT NULL,
+  project_id BIGINT UNSIGNED NOT NULL,
+  held_milli BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (position_id,baseline_line_id),
+  KEY ix_stock_reservation_line (baseline_line_id,position_id),
+  KEY ix_stock_reservation_project (project_id,baseline_line_id),
+  CONSTRAINT fk_stock_reservation_position FOREIGN KEY (position_id) REFERENCES office_stock_positions(id),
+  CONSTRAINT fk_stock_reservation_budget FOREIGN KEY (baseline_line_id) REFERENCES office_calc_work_budget_lines(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_events (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  position_id BIGINT UNSIGNED NOT NULL,
+  baseline_line_id BIGINT UNSIGNED NULL,
+  project_id BIGINT UNSIGNED NULL,
+  actor_id BIGINT UNSIGNED NOT NULL,
+  event_type ENUM('count','reserve','release') NOT NULL,
+  request_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  request_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  reason VARCHAR(500) NOT NULL,
+  result_json LONGTEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_stock_event_request (request_key),
+  KEY ix_stock_event_position (position_id,id),
+  CONSTRAINT fk_stock_event_position FOREIGN KEY (position_id) REFERENCES office_stock_positions(id),
+  CONSTRAINT fk_stock_event_budget FOREIGN KEY (baseline_line_id) REFERENCES office_calc_work_budget_lines(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
