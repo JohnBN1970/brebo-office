@@ -425,3 +425,9 @@ if (getenv('OFFICE_TEST_STOCK_SCHEMA_INSTALL') === 'enabled') {
     require_once __DIR__.'/office_test_stock_ledger_migration.php';
     officeTestMigrateStockLedger($db, $candidate);
 }
+
+// Private FTD source evidence: install only after explicit isolated test-DB approval.
+if (getenv('OFFICE_TEST_FTD_HOURS_SNAPSHOT_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_ftd_hours_snapshot_migration.php';
+    officeTestMigrateFtdHoursSnapshots($db, $candidate);
+}
