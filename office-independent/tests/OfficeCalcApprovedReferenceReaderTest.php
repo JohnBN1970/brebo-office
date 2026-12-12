@@ -44,7 +44,7 @@ foreach ([2,3,4] as $source) $insert->execute([700+$source,600+$source,'M:local-
 $libraryMetadata=['instance_id'=>'fixture','name'=>'FICTIEF herbruikbaar recept',
     'source'=>['id'=>991,'building_id'=>88,'housing_type_id'=>17,'revision'=>3,'quantity'=>'16','unit'=>'st'],
     'input'=>['recipe_instance_id'=>'fixture','recipe_name'=>'FICTIEF herbruikbaar recept','recipe_quantity'=>'16','width_m'=>'','height_m'=>'',
-        'lines'=>[['key'=>'cost','description'=>'FICTIEF kozijn','cost_type'=>'material','unit'=>'st','basis'=>'source','parent_line_key'=>null,'factor'=>'1.0000','norm_source'=>'FICTIEF norm revisie 3','rate_code'=>'','loss_pct'=>'0','package_size'=>'0','price_basis'=>'consumption_unit','manual_quantity'=>'','supplier_article_id'=>'41','price_id'=>'100']]],
+        'lines'=>[['key'=>'cost','description'=>'FICTIEF kozijn','cost_type'=>'material','unit'=>'st','basis'=>'source','parent_line_key'=>null,'factor'=>'1.0000','unit_cost'=>'2.0000','cost_components'=>['labor'=>'65.0000','material'=>'2.0000','equipment'=>'3.0000','subcontract'=>'4.0000','other'=>'5.0000'],'norm_source'=>'FICTIEF norm revisie 3','rate_code'=>'','loss_pct'=>'0','package_size'=>'0','price_basis'=>'consumption_unit','manual_quantity'=>'','supplier_article_id'=>'41','price_id'=>'100']]],
     'price_snapshots'=>[],'rate_snapshots'=>[],'reviewed_by'=>8,'reviewed_at'=>'2026-12-11T00:00:00Z'];
 $libraryMetadata['snapshot_hash']=hash('sha256',json_encode($libraryMetadata,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
 $libraryDetails=json_decode($article,true,64,JSON_THROW_ON_ERROR);
@@ -52,6 +52,7 @@ $libraryDetails['_office_recipe_v1']=$libraryMetadata;
 $db->prepare("UPDATE calculation_lines SET code='M:rcp-fixture-cost',source_details=? WHERE id=704")->execute([json_encode($libraryDetails,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
 // Separate normal single-component reference; remains inaccessible to actor 7 until the explicit grant test.
 $normalMetadata=$libraryMetadata;unset($normalMetadata['snapshot_hash']);$normalMetadata['reviewed_by']=10;
+$normalMetadata['input']['lines'][0]['unit_cost']='79.0000';unset($normalMetadata['input']['lines'][0]['cost_components']);
 $normalMetadata['snapshot_hash']=hash('sha256',json_encode($normalMetadata,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
 $normalDetails=$libraryDetails;$normalDetails['_office_recipe_v1']=$normalMetadata;
 $db->prepare("UPDATE calculation_lines SET code='M:rcp-fixture-cost',labour_unit_cost='0',material_unit_cost='79',equipment_unit_cost='0',subcontracting_unit_cost='0',other_unit_cost='0',calc_labor_norm=NULL,calc_labor_hours=NULL,calc_labor_hourly_rate=NULL,source_details=? WHERE id=703")->execute([json_encode($normalDetails,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
