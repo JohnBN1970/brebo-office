@@ -82,6 +82,30 @@ try {
                     ||!is_string($offset)||!preg_match('/^\d{1,4}$/D',$offset)) $reply(['ok'=>false,'error'=>'invalid_request'],400);
                 $reply(['ok'=>true,'page'=>$store->addressProposals($actor,$id,$manifest,(int)$offset)]);
             }
+        } elseif ($action === 'address_decide') {
+            if (!$addressEnabled) $reply(['ok'=>false,'error'=>'address_review_not_enabled'],503);
+            $manifest=$_GET['manifest']??null;$proposal=$_GET['proposal']??null;
+            if (!is_string($manifest)||!preg_match('/^[a-f0-9]{64}$/D',$manifest)
+                ||!is_string($proposal)||!preg_match('/^[a-f0-9]{64}$/D',$proposal)) $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $raw=file_get_contents('php://input',false,null,0,4097);
+            if (!is_string($raw)||strlen($raw)>4096) $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $input=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+            if (!is_array($input)||!is_string($input['choice']??null)||!is_string($input['reason']??null)
+                ||!is_int($input['revision']??null)||!is_bool($input['confirmed']??null)||$input['confirmed']!==true
+                ||(($input['building_id']??null)!==null&&!is_string($input['building_id']))
+                ||(($input['review_fingerprint']??null)!==null&&!is_string($input['review_fingerprint'])))
+                $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            require_once $src.'Documents/OfficeArchiveAddressReview.php';
+            $evidence=$store->addressProposal($actor,$id,$manifest,$proposal);
+            $service=new \Brebo\Office\Documents\OfficeArchiveAddressReview($db);
+            $needsReview=in_array($input['choice'],['existing_candidate','new_candidate'],true);
+            $review=$needsReview?$service->review((int)$actor,$evidence):null;
+            $decision=$service::decision($input['choice'],$input['building_id']??null,$input['reason'],
+                $input['review_fingerprint']??null,$review);
+            // Recheck active site administrator after any external address call.
+            if (!(new OfficeTestSiteAdministratorAccess($db))->isAuthorized($actor,true)) $reply(['ok'=>false,'error'=>'forbidden'],403);
+            $saved=$store->saveAddressDecision($actor,$id,$manifest,$evidence,$input['revision'],$decision);
+            $reply(['ok'=>true,'decision'=>$saved]);
         } elseif ($action === 'address_verify') {
             if (!$addressEnabled) $reply(['ok'=>false,'error'=>'address_review_not_enabled'],503);
             $manifest=$_GET['manifest']??null;$proposal=$_GET['proposal']??null;
@@ -93,7 +117,7 @@ try {
             // Do not publish a result against a replaced or reprocessed source snapshot.
             if ($store->addressProposal($actor,$id,$manifest,$proposal)!==$evidence)
                 $reply(['ok'=>false,'error'=>'address_review_snapshot_changed'],409);
-            $reply(['ok'=>true,'review'=>$review]);
+            $reply(['ok'=>true,'review'=>$review,'review_fingerprint'=>\Brebo\Office\Documents\OfficeArchiveAddressReview::fingerprint($review)]);
         } elseif ($action === 'begin') {
             $raw = file_get_contents('php://input', false, null, 0, 4097);
             if (!is_string($raw) || strlen($raw) > 4096) $reply(['ok'=>false,'error'=>'invalid_request'],400);
@@ -213,13 +237,44 @@ async function loadAddresses(job,offset){
         addressTarget.replaceChildren();
         const page=result.page;
         const heading=document.createElement("h3");heading.textContent="Projectadresvoorstellen · "+(page.offset+1)+"–"+Math.min(page.offset+page.rows.length,page.total)+" van "+page.total;addressTarget.append(heading);
-        const info=document.createElement("p");info.textContent="Alleen een volledig, enkelvoudig adres wordt bij de gekozen officiële Nederlandse of Vlaamse adresdienst gecontroleerd. De controle maakt geen gebouw aan en toont uitsluitend toegankelijke bestaande kandidaten.";addressTarget.append(info);
+        const counts=page.decision_counts;
+        const summary=document.createElement("p");summary.textContent="Open: "+counts.unreviewed+" · Bestaand gebouw voorgesteld: "+counts.existing_candidate+" · Nieuw gebouw voorgesteld: "+counts.new_candidate+" · Handmatige review: "+counts.manual_review+" · Geen projectadres: "+counts.not_project_address;addressTarget.append(summary);
+        const info=document.createElement("p");info.textContent="Een opgeslagen besluit is een voorstel voor latere verwerking. Het maakt of koppelt nog geen gebouw. Bij een bestaand of nieuw gebouw wordt de officiële adrescontrole herhaald. Alleen toegankelijke bestaande kandidaten zijn zichtbaar.";addressTarget.append(info);
         for(const row of page.rows){
             const section=document.createElement("section");section.style.borderTop="1px solid #dfe6ee";section.style.padding="12px 0";
             const title=document.createElement("strong");title.textContent=row.value;section.append(title);
             const source=document.createElement("p");source.textContent=(row.candidate_name||"Nog geen dossier")+" · "+row.source_member+" · "+row.locator.kind+" "+row.locator.number+", regel "+row.locator.line;section.append(source);
             const button=document.createElement("button");button.type="button";button.textContent=addressEnabled?"Adres en gebouwen controleren":"Adrescontrole nog niet vrijgegeven";button.disabled=!addressEnabled;
             const output=document.createElement("div");output.setAttribute("role","status");
+            const decisionLabels={existing_candidate:"Bestaand gebouw voorgesteld",new_candidate:"Nieuw gebouw voorgesteld",manual_review:"Handmatig beoordelen",not_project_address:"Geen projectadres"};
+            let revision=row.decision?.revision||0;
+            const saved=document.createElement("p");
+            saved.textContent=row.decision?(decisionLabels[row.decision.choice]+" · revisie "+revision+" · "+row.decision.reason):"Nog geen besluit opgeslagen.";
+            section.append(saved);
+            const reason=document.createElement("textarea");reason.rows=2;reason.maxLength=150;reason.placeholder="Toelichting (verplicht bij nieuw, handmatig of afwijzen)";reason.disabled=!addressEnabled;
+            const reasonLabel=document.createElement("label");reasonLabel.textContent="Motivering";reasonLabel.append(reason);section.append(reasonLabel);
+            let saving=false;
+            const decisionButtons=[];
+            function makeDecision(label,choice,buildingId=null,fingerprint=null){
+                const control=document.createElement("button");control.type="button";control.textContent=label;control.disabled=!addressEnabled;
+                decisionButtons.push(control);
+                control.addEventListener("click",async()=>{
+                    if(saving||epoch!==addressEpoch||sel.value!==job.id)return;
+                    if(!confirm("Beoordelingsbesluit opslaan? Er wordt nog niets in het gebouwregister gewijzigd."))return;
+                    saving=true;button.disabled=true;decisionButtons.forEach(b=>b.disabled=true);
+                    try{
+                        const answer=await request("address_decide",{id:job.id,manifest:job.inventory.manifest_sha256,proposal:row.id},
+                            JSON.stringify({choice,building_id:buildingId,review_fingerprint:fingerprint,revision,reason:reason.value,confirmed:true}));
+                        if(epoch!==addressEpoch||sel.value!==job.id)return;
+                        revision=answer.decision.revision;
+                        saved.textContent=decisionLabels[answer.decision.choice]+" · revisie "+revision+" · "+answer.decision.reason;
+                        await loadAddresses(job,offset);
+                    }catch(e){if(epoch===addressEpoch)saved.textContent="Besluit niet opgeslagen: "+e.message+". Vernieuw indien nodig de adresvoorstellen."}
+                    finally{saving=false;button.disabled=!addressEnabled;decisionButtons.forEach(b=>b.disabled=!addressEnabled)}
+                });
+                return control;
+            }
+            section.append(makeDecision("Handmatig beoordelen","manual_review"),makeDecision("Geen projectadres","not_project_address"));
             button.addEventListener("click",async()=>{
                 if(!confirm("Het herkende adres controleren bij de officiële adresdienst? Er wordt geen document verzonden en geen gebouw aangemaakt."))return;
                 button.disabled=true;output.textContent="Adres controleren…";
@@ -232,9 +287,9 @@ async function loadAddresses(job,offset){
                     status.textContent=states[r.state]||"Officieel adres geverifieerd; gebouwidentiteit nog niet bevestigd.";output.append(status);
                     if(r.state==="official_address_verified"){
                         const p=document.createElement("p");p.textContent=r.address.street_address+", "+r.address.postal_code+" "+r.address.city+" · "+(r.address.source==="nl"?"BAG/PDOK":"Vlaams adresregister");output.append(p);
-                        if(!r.matches.length){const n=document.createElement("p");n.textContent="Geen toegankelijke gebouwmatch gevonden. Centrale controle blijft vereist vóór nieuwe aanmaak.";output.append(n)}
+                        if(!r.matches.length){const n=document.createElement("p");n.textContent="Geen toegankelijke gebouwmatch gevonden. Centrale controle blijft vereist vóór nieuwe aanmaak.";output.append(n);if(!r.match_limit_reached)output.append(makeDecision("Nieuw gebouw voorstellen","new_candidate",null,answer.review_fingerprint))}
                         for(const match of r.matches){
-                            const line=document.createElement("p");const link=document.createElement("a");link.href="/office-test/gebouwen?id="+encodeURIComponent(match.id);link.textContent=match.name;line.append(link,document.createTextNode(" · "+match.street_address+" · "+({same_bag_address:"zelfde BAG-adres",same_address_components:"zelfde adres",address_conflict:"adresconflict"})[match.basis]+" — beoordelen"));output.append(line);
+                            const line=document.createElement("p");const link=document.createElement("a");link.href="/office-test/gebouwen?id="+encodeURIComponent(match.id);link.textContent=match.name;line.append(link,document.createTextNode(" · "+match.street_address+" · "+({same_bag_address:"zelfde BAG-adres",same_address_components:"zelfde adres",address_conflict:"adresconflict"})[match.basis]+" — beoordelen"));if(match.basis!=="address_conflict"&&!r.match_limit_reached)line.append(makeDecision("Bestaand gebouw voorstellen","existing_candidate",match.id,answer.review_fingerprint));output.append(line);
                         }
                         if(r.match_limit_reached){const p=document.createElement("p");p.textContent="Meer kandidaten aanwezig; handmatige beoordeling vereist.";output.append(p)}
                     }

@@ -18,7 +18,9 @@ final class OfficeArchiveUpload
     public const RESERVE_BYTES = 5 * 1024 ** 3;
     public const CHUNK_BYTES = 8 * 1024 ** 2;
     private const INVENTORY_BUFFER = 256 * 1024 ** 2;
-    private const INVENTORY_JOB_RESERVE = 73 * 1024 ** 2;
+    private const INVENTORY_JOB_RESERVE = 86 * 1024 ** 2;
+    private const DECISION_LIMIT = 12 * 1024 ** 2;
+    private const MAX_DECISIONS = 6000;
     private const MAX_JOBS = 128;
     private const MAX_OPEN_PER_OWNER = 8;
     private string $root;
@@ -275,10 +277,8 @@ final class OfficeArchiveUpload
     }
 
     /** Snapshot-bound, owner-scoped address evidence. Never take address text from POST. */
-    private function addressRows(string $owner,string $id,string $manifest): array
+    private function addressRowsUnlocked(string $owner,string $id,string $manifest): array
     {
-        $this->owner($owner);
-        return $this->locked(function() use ($owner,$id,$manifest) {
             $job=$this->own($owner,$id);
             $summary=$this->inventorySummary($job);
             if (!in_array($summary['state'],['inventory_ready','inventory_ready_with_errors'],true)
@@ -312,14 +312,152 @@ final class OfficeArchiveUpload
                 $seen[$row['id']]=true;
             }
             return $rows;
+    }
+
+    private function addressRows(string $owner,string $id,string $manifest): array
+    {
+        $this->owner($owner);
+        return $this->locked(fn()=>$this->addressRowsUnlocked($owner,$id,$manifest));
+    }
+
+    /** Serialize decision publication with the offline worker; order is worker lock then upload lock. */
+    private function inventoryLocked(Closure $operation): mixed
+    {
+        $path=$this->root.'/.inventory-worker.lock';
+        $this->privateFile($path);
+        $lock=fopen($path,'r+b');
+        if ($lock===false) throw new RuntimeException('address_review_lock_unavailable');
+        try {
+            if (!flock($lock,LOCK_EX|LOCK_NB)) throw new DomainException('address_review_inventory_busy');
+            return $this->locked($operation);
+        } finally {flock($lock,LOCK_UN);fclose($lock);}
+    }
+
+    private static function decisionHash(array $record): string
+    {
+        return hash('sha256',json_encode($record,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION));
+    }
+
+    /** Private append-only decision history, never a second building register. */
+    private function readDecisions(string $owner,string $id): array
+    {
+        $path=$this->root.'/'.$id.'/address-decisions.json';
+        clearstatcache(true,$path);
+        if (!file_exists($path)&&!is_link($path)) return ['records'=>[],'latest'=>[]];
+        $this->privateFile($path);
+        $raw=file_get_contents($path,false,null,0,self::DECISION_LIMIT+1);
+        if (!is_string($raw)||strlen($raw)>self::DECISION_LIMIT) throw new RuntimeException('address_decisions_invalid');
+        $data=json_decode($raw,true,20,JSON_THROW_ON_ERROR);
+        $records=$data['records']??null;
+        if (($data['contract']??null)!=='office-archive-address-decisions-v1'||($data['job_id']??null)!==$id
+            ||($data['owner']??null)!==$owner||!is_array($records)||!array_is_list($records)||count($records)>self::MAX_DECISIONS)
+            throw new RuntimeException('address_decisions_invalid');
+        $latest=[];
+        foreach ($records as $record) {
+            if (!is_array($record)||($record['owner']??null)!==$owner||($record['job_id']??null)!==$id
+                ||!is_int($record['revision']??null)||!is_int($record['recorded_at']??null)
+                ||($record['canonical_records_created']??null)!==false
+                ||($record['import_authorized']??null)!==false
+                ||!is_array($record['decision']??null)
+                ||!in_array($record['decision']['choice']??null,['existing_candidate','new_candidate','manual_review','not_project_address'],true))
+                throw new RuntimeException('address_decisions_invalid');
+            foreach (['proposal_id','manifest_sha256','source_sha256','evidence_sha256','record_hash'] as $key)
+                if (!is_string($record[$key]??null)||!preg_match('/^[a-f0-9]{64}$/D',$record[$key]))
+                    throw new RuntimeException('address_decisions_invalid');
+            $hash=$record['record_hash'];
+            unset($record['record_hash']);
+            $key=$record['manifest_sha256'].':'.$record['proposal_id'];
+            $previous=$latest[$key]??null;
+            if (!hash_equals(self::decisionHash($record),$hash)
+                ||$record['revision']!==($previous['revision']??0)+1
+                ||($record['previous_hash']??null)!==($previous['record_hash']??null))
+                throw new RuntimeException('address_decisions_invalid');
+            $record['record_hash']=$hash;
+            $latest[$key]=$record;
+        }
+        return ['records'=>$records,'latest'=>$latest];
+    }
+
+    private static function decisionSummary(?array $record): ?array
+    {
+        if ($record===null) return null;
+        // Never leak previously matched building IDs, names or private register
+        // details from saved decisions after access may have been revoked.
+        return ['revision'=>$record['revision'],'choice'=>$record['decision']['choice'],
+            'reason'=>$record['decision']['reason'],'recorded_at'=>$record['recorded_at'],
+            'record_hash'=>$record['record_hash'],'import_authorized'=>false];
+    }
+
+    private function writeDecisions(string $owner,string $id,array $records): void
+    {
+        $bytes=json_encode(['contract'=>'office-archive-address-decisions-v1','job_id'=>$id,'owner'=>$owner,
+            'records'=>$records],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION);
+        if (count($records)>self::MAX_DECISIONS||strlen($bytes)>self::DECISION_LIMIT)
+            throw new DomainException('address_decision_history_limit');
+        $this->capacity($this->all(),strlen($bytes)+4096);
+        $dir=$this->root.'/'.$id;
+        $tmp=tempnam($dir,'.decision-');
+        if ($tmp===false) throw new RuntimeException('address_decision_storage_unavailable');
+        try {
+            if (!chmod($tmp,0600)) throw new RuntimeException('address_decision_storage_unavailable');
+            $handle=fopen($tmp,'wb');
+            if ($handle===false) throw new RuntimeException('address_decision_storage_unavailable');
+            try {
+                if (fwrite($handle,$bytes)!==strlen($bytes)||!fflush($handle)||!fsync($handle))
+                    throw new RuntimeException('address_decision_storage_unavailable');
+            } finally {fclose($handle);}
+            if (!rename($tmp,$dir.'/address-decisions.json')) throw new RuntimeException('address_decision_storage_unavailable');
+        } finally {if (is_file($tmp)) @unlink($tmp);}
+    }
+
+    /** The caller supplies only a server-built, freshly checked decision, not a browser payload. */
+    public function saveAddressDecision(string $owner,string $id,string $manifest,array $evidence,int $expectedRevision,array $decision): array
+    {
+        $this->owner($owner);
+        if ($expectedRevision<0||$expectedRevision>=self::MAX_DECISIONS) throw new DomainException('address_decision_revision_invalid');
+        return $this->inventoryLocked(function() use($owner,$id,$manifest,$evidence,$expectedRevision,$decision) {
+            $found=null;
+            foreach ($this->addressRowsUnlocked($owner,$id,$manifest) as $row)
+                if ($row['id']===($evidence['id']??null)) {$found=$row;break;}
+            if ($found===null||$found!==$evidence) throw new DomainException('address_review_snapshot_changed');
+            $ledger=$this->readDecisions($owner,$id);
+            $previous=$ledger['latest'][$manifest.':'.$found['id']]??null;
+            $revision=$previous['revision']??0;
+            if ($previous!==null&&$revision===$expectedRevision+1
+                &&$previous['decision']===$decision
+                &&$previous['evidence_sha256']===self::decisionHash($found))
+                return self::decisionSummary($previous);
+            if ($revision!==$expectedRevision) throw new DomainException('address_decision_revision_conflict');
+            $record=['owner'=>$owner,'job_id'=>$id,'manifest_sha256'=>$manifest,'proposal_id'=>$found['id'],
+                'source_sha256'=>$found['source_sha256'],'evidence_sha256'=>self::decisionHash($found),
+                'candidate_id'=>$found['candidate_id']??null,'revision'=>$revision+1,
+                'previous_hash'=>$previous['record_hash']??null,'recorded_at'=>time(),'decision'=>$decision,
+                'import_authorized'=>false,'canonical_records_created'=>false];
+            $record['record_hash']=self::decisionHash($record);
+            $ledger['records'][]=$record;
+            $this->writeDecisions($owner,$id,$ledger['records']);
+            return self::decisionSummary($record);
         });
     }
 
     public function addressProposals(string $owner,string $id,string $manifest,int $offset): array
     {
         if ($offset<0||$offset>3000) throw new DomainException('address_review_offset_invalid');
-        $rows=$this->addressRows($owner,$id,$manifest);
-        return ['total'=>count($rows),'offset'=>$offset,'rows'=>array_slice($rows,$offset,25)];
+        $this->owner($owner);
+        return $this->locked(function() use($owner,$id,$manifest,$offset) {
+            $rows=$this->addressRowsUnlocked($owner,$id,$manifest);
+            $ledger=$this->readDecisions($owner,$id);
+            $counts=['unreviewed'=>0,'existing_candidate'=>0,'new_candidate'=>0,'manual_review'=>0,'not_project_address'=>0];
+            $page=[];
+            foreach ($rows as $i=>$row) {
+                $record=$ledger['latest'][$manifest.':'.$row['id']]??null;
+                if ($record!==null&&$record['evidence_sha256']!==self::decisionHash($row))
+                    throw new DomainException('address_review_snapshot_changed');
+                $counts[$record['decision']['choice']??'unreviewed']++;
+                if ($i>=$offset&&$i<$offset+25) $page[]=$row+['decision'=>self::decisionSummary($record)];
+            }
+            return ['total'=>count($rows),'offset'=>$offset,'rows'=>$page,'decision_counts'=>$counts];
+        });
     }
 
     public function addressProposal(string $owner,string $id,string $manifest,string $proposal): array

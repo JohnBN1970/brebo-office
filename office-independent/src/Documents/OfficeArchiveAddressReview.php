@@ -62,6 +62,51 @@ final class OfficeArchiveAddressReview
             && self::normal((string)($a['city']??''))===self::normal((string)($b['city']??''));
     }
 
+    /** Snapshot of the live comparison, not a permission token. Recompute before saving. */
+    public static function fingerprint(array $review): string
+    {
+        return hash('sha256',json_encode($review,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION));
+    }
+
+    /** Only the server's fresh comparison may supply an existing candidate or official address. */
+    public static function decision(string $choice,?string $buildingId,string $reason,?string $expected,?array $review): array
+    {
+        $reason=trim($reason);
+        if (!in_array($choice,['existing_candidate','new_candidate','manual_review','not_project_address'],true)
+            ||strlen($reason)>600||!mb_check_encoding($reason,'UTF-8')||preg_match('/[\x00-\x1f\x7f]/',$reason))
+            throw new \DomainException('address_decision_invalid');
+        $out=['choice'=>$choice,'reason'=>$reason,'building_id'=>null,'match_basis'=>null,
+            'target_fingerprint'=>null,'official_address'=>null,'review_fingerprint'=>null];
+        if (in_array($choice,['manual_review','not_project_address'],true)) {
+            if ($buildingId!==null||$expected!==null||$reason==='') throw new \DomainException('address_decision_invalid');
+            return $out;
+        }
+        if ($review===null||($review['state']??null)!=='official_address_verified'
+            ||!is_string($expected)||!hash_equals(self::fingerprint($review),$expected)
+            ||($review['match_limit_reached']??true)!==false)
+            throw new \DomainException('address_decision_reverify_required');
+        $out['official_address']=$review['address'];
+        $out['review_fingerprint']=$expected;
+        if ($choice==='new_candidate') {
+            if ($buildingId!==null||$review['matches']!==[]||$reason==='')
+                throw new \DomainException('address_decision_existing_or_unresolved');
+            // No accessible match is NOT proof that the canonical register is empty.
+            return $out;
+        }
+        if (!is_string($buildingId)||!preg_match('/^[1-9][0-9]{0,18}$/D',$buildingId))
+            throw new \DomainException('address_decision_invalid');
+        foreach ($review['matches'] as $match) {
+            if ($match['id']!==$buildingId) continue;
+            if (!in_array($match['basis'],['same_bag_address','same_address_components'],true))
+                throw new \DomainException('address_decision_conflict');
+            $out['building_id']=$buildingId;
+            $out['match_basis']=$match['basis'];
+            $out['target_fingerprint']=self::fingerprint($match);
+            return $out;
+        }
+        throw new \DomainException('address_decision_candidate_unavailable');
+    }
+
     public function review(int $actor,array $proposal): array
     {
         if ($actor<1) throw new \DomainException('address_review_forbidden');

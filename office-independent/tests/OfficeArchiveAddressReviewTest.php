@@ -62,4 +62,25 @@ $r=(new Review($db,$lookup,static function($url)use($be,&$beCalls){++$beCalls;ch
 check($r['state']==='official_address_verified'&&$r['address']['source']==='be'&&$r['address']['bag_id']===null,'Flemish address no BAG');
 check($beCalls===2&&array_column($r['matches'],'id')===['5'],'Flemish exact visible match');
 check((int)$db->query('SELECT COUNT(*) FROM office_buildings')->fetchColumn()===6,'read only');
+$r=$review->review(7,['value'=>'Teststraat 10 1234 AB Teststad']);
+$fingerprint=Review::fingerprint($r);
+$existing=Review::decision('existing_candidate','1','Zelfde werkgebouw',$fingerprint,$r);
+check($existing['building_id']==='1'&&$existing['match_basis']==='same_bag_address','explicit existing candidate');
+$reject=static function(callable $fn,string $code):void {
+    try {$fn();}catch(DomainException $e){check($e->getMessage()===$code,$code);return;}
+    throw new RuntimeException('Expected '.$code);
+};
+$reject(fn()=>Review::decision('existing_candidate','2','',$fingerprint,$r),'address_decision_candidate_unavailable');
+$reject(fn()=>Review::decision('existing_candidate','4','',$fingerprint,$r),'address_decision_conflict');
+$reject(fn()=>Review::decision('new_candidate',null,'Nieuwe locatie',$fingerprint,$r),'address_decision_existing_or_unresolved');
+$reject(fn()=>Review::decision('existing_candidate','1','',str_repeat('0',64),$r),'address_decision_reverify_required');
+$reject(fn()=>Review::decision('manual_review',null,'',null,null),'address_decision_invalid');
+check(Review::decision('manual_review',null,'Nader onderzoeken',null,null)['official_address']===null,'manual does not need external lookup');
+$db->exec('DELETE FROM office_building_register_grants WHERE operator_id=7; DELETE FROM office_project_memberships WHERE operator_id=7;');
+$empty=$review->review(7,['value'=>'Teststraat 10 1234 AB Teststad']);
+check($empty['matches']===[],'revoked access means no visible matches');
+$reject(fn()=>Review::decision('existing_candidate','1','',$fingerprint,$empty),'address_decision_reverify_required');
+$new=Review::decision('new_candidate',null,'Nog geen toegankelijke match',Review::fingerprint($empty),$empty);
+check($new['building_id']===null&&$new['official_address']['bag_id']===$doc['nummeraanduiding_id'],'new proposal, not creation');
+check((int)$db->query('SELECT COUNT(*) FROM office_buildings')->fetchColumn()===6,'decision does not change canonical data');
 echo "OFFICE_ARCHIVE_ADDRESS_REVIEW_PASS checks=$checks\n";

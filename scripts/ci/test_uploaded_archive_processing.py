@@ -115,7 +115,7 @@ class UploadInventoryTests(unittest.TestCase):
         proposal = page["rows"][0]
         self.assertEqual(proposal["source_sha256"], hashlib.sha256(raw).hexdigest())
         self.assertEqual(self.php("echo json_encode($s->addressProposal('7',$argv[3],$argv[4],$argv[5]));",
-                                  j["id"], result["manifest_sha256"], proposal["id"]), proposal)
+                                  j["id"], result["manifest_sha256"], proposal["id"]), {k:v for k,v in proposal.items() if k != "decision"})
         for owner, manifest in [("8", result["manifest_sha256"]), ("7", "0"*64)]:
             denied = self.php("try{$s->addressProposals($argv[3],$argv[4],$argv[5],0);echo json_encode(false);}catch(DomainException $e){echo json_encode(true);}",
                               owner, j["id"], manifest)
@@ -124,6 +124,66 @@ class UploadInventoryTests(unittest.TestCase):
         index.write_bytes(index.read_bytes()+b" ")
         self.assertTrue(self.php("try{$s->addressProposals('7',$argv[3],$argv[4],0);echo json_encode(false);}catch(DomainException $e){echo json_encode(true);}",
                                  j["id"], result["manifest_sha256"]))
+
+    def test_address_decision_history_and_scope(self):
+        raw = b"Projectadres: Teststraat 10\n1234 AB Teststad\n"
+        j = self.upload(self.zip([("A/Offerteaanvragen/aanvraag.txt",raw)]))
+        result = worker.process(self.root,"7",j["id"])
+        manifest=result["manifest_sha256"]
+        args=(j["id"],manifest)
+        page=self.php("echo json_encode($s->addressProposals('7',$argv[3],$argv[4],0));",*args)
+        proposal=page["rows"][0]["id"]
+        self.assertIsNone(page["rows"][0]["decision"])
+        review_path=REPO/"office-independent/src/Documents/OfficeArchiveAddressReview.php"
+        command=(
+            "require $argv[5];$e=$s->addressProposal('7',$argv[3],$argv[4],$argv[6]);"
+            "$d=\\Brebo\\Office\\Documents\\OfficeArchiveAddressReview::decision($argv[7],null,$argv[8],null,null);"
+            "try{echo json_encode($s->saveAddressDecision('7',$argv[3],$argv[4],$e,(int)$argv[9],$d));}"
+            "catch(DomainException $ex){echo json_encode(['error'=>$ex->getMessage()]);}")
+        def decide(choice,reason,revision):
+            return self.php(command,*args,str(review_path),proposal,choice,reason,str(revision))
+        first=decide("manual_review","Meerdere woonblokken mogelijk",0)
+        self.assertEqual(first["revision"],1)
+        self.assertFalse(first["import_authorized"])
+        self.assertEqual(decide("manual_review","Meerdere woonblokken mogelijk",0),first)
+        self.assertEqual(decide("not_project_address","Geen werklocatie",0)["error"],"address_decision_revision_conflict")
+        with worker.locked(self.root/worker.WORKER_LOCK,create=True):
+            self.assertEqual(decide("not_project_address","Geen werklocatie",1)["error"],"address_review_inventory_busy")
+        second=decide("not_project_address","Geen werklocatie",1)
+        self.assertEqual(second["revision"],2)
+        ledger=self.root/j["id"]/"address-decisions.json"
+        records=json.loads(ledger.read_text())["records"]
+        self.assertEqual(len(records),2)
+        self.assertEqual(records[1]["previous_hash"],records[0]["record_hash"])
+        self.assertEqual(records[0]["source_sha256"],hashlib.sha256(raw).hexdigest())
+        self.assertFalse(records[1]["canonical_records_created"])
+        page=self.php("echo json_encode($s->addressProposals('7',$argv[3],$argv[4],0));",*args)
+        self.assertEqual(page["decision_counts"]["not_project_address"],1)
+        self.assertEqual(page["rows"][0]["decision"],second)
+        self.assertNotIn("building_id",page["rows"][0]["decision"])
+        self.assertEqual(worker.process(self.root,"7",j["id"])["manifest_sha256"],manifest)
+        self.assertEqual(decide("not_project_address","Geen werklocatie",1),second)
+        self.assertEqual(len(json.loads(ledger.read_text())["records"]),2)
+        # A new extraction version keeps the history but cannot inherit its authority.
+        status_path=self.root/j["id"]/"inventory-status.json"
+        index_path=self.root/j["id"]/"address-proposals.json"
+        status=json.loads(status_path.read_text())
+        index=json.loads(index_path.read_text())
+        changed="a"*64 if manifest!="a"*64 else "b"*64
+        index["manifest_sha256"]=changed
+        bulk.atomic_manifest(index_path,index)
+        status["manifest_sha256"]=changed
+        status["address_index_sha256"]=hashlib.sha256(index_path.read_bytes()).hexdigest()
+        bulk.atomic_manifest(status_path,status)
+        changed_page=self.php("echo json_encode($s->addressProposals('7',$argv[3],$argv[4],0));",j["id"],changed)
+        self.assertIsNone(changed_page["rows"][0]["decision"])
+        self.assertEqual(changed_page["decision_counts"]["unreviewed"],1)
+        self.assertEqual(len(json.loads(ledger.read_text())["records"]),2)
+        # A changed ledger is not silently treated as an empty review.
+        tampered=json.loads(ledger.read_text())
+        tampered["records"][0]["decision"]["reason"]="gewijzigd"
+        bulk.atomic_manifest(ledger,tampered)
+        self.assertTrue(self.php("try{$s->addressProposals('7',$argv[3],$argv[4],0);echo json_encode(false);}catch(RuntimeException $e){echo json_encode(true);}",j["id"],changed))
 
     def test_wrong_owner_and_changed_bytes(self):
         j = self.upload(self.zip([("a.calc", b"fixture")]))

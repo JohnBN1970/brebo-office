@@ -279,3 +279,41 @@ Er wordt niets canoniek opgeslagen of gekoppeld. De vergelijking is
 voorlopig een live read-only resultaat; besluitopslag en atomaire
 canonieke verwerking volgen. Echte API-toegang en Office-test-praktijk
 nog te verifiëren; synthetische tests gebruiken fictieve adresresponses.
+
+
+## Blijvende adresbeoordeling (voorbereiding op gecontroleerde import)
+
+De geautoriseerde beoordelaar kan per bronaanwijzing kiezen: bestaand
+gebouw voorstellen, nieuw gebouw voorstellen, handmatig beoordelen of
+geen projectadres. Een nieuwe/match-beslissing vergt een opnieuw
+uitgevoerde officiële vergelijking die exact overeenkomt met de eerder
+getoonde vergelijking; conflicten en niet-toegankelijke kandidaten
+worden niet als bestaand doel aanvaard. Geen zichtbare match is geen
+bewijs dat het register geen gebouw bevat. Nieuw is daarom uitsluitend
+een voorstel, met verplichte motivering. Handmatige review/afwijzing
+vereist ook een motivering en maakt geen externe request.
+
+Per ontvangen upload is een afgeschermde besluitgeschiedenis beschikbaar:
+bronhash, exacte manifest- en aanwijzingshash, dossiercontext, actor,
+tijd, revisie, vorige recordhash, gekozen doel en officiële
+adressnapshot (indien van toepassing). Atomaire privéopslag,
+optimistische revisiecontrole, veilige herhaling en dezelfde
+worker→upload-lockvolgorde voorkomen dubbele writes en gelijktijdige
+bronvervanging. Maximaal 6.000 historie-events en 12 MiB ledger;
+86 MiB totale inventaris-/besluitreserve per upload. Geen oude
+beslissing overschrijven of verwijderen. Na nieuwe manifestversie
+blijven eerdere besluiten bewaard maar worden niet automatisch
+overgenomen. De getoonde besluitstatus bevat geen historische
+gebouwidentificatie die na intrekking van leesrechten kan lekken.
+De schermtellingen zijn gebaseerd op de huidige bronversie.
+
+Deze fase registreert een reviewbesluit, geen goedkeuring voor
+canonieke uitvoering. Voor daadwerkelijke koppeling of aanmaak moet
+Office onder de bestaande mutatiegrenzen opnieuw autoriseren, de bron
+en geselecteerde objectrevisie verifiëren, de volledige centrale
+duplicatencontrole en dossier-/adrescontext toetsen, en transactioneel
+via bestaande gebouw-, CRM-, project- en documentservices verwerken.
+Geen nieuwe canonieke tabel, automatische statusovergang, facturatie
+of importautorisatie. CI-fixtures voor positieve/negatieve
+adresbesluiten, herhaling, revisieconflict, workerlock, gewijzigde
+bronversie, ingetrokken ACL en beschadigde geschiedenis.
