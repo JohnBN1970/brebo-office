@@ -126,7 +126,10 @@ final class StockLedgerService
      */
     public function reserveAvailable(int $actor,int $project,int $line,int $position,string $key): array
     {
-        return $this->transaction(fn()=> $this->reserveWithinTransaction($actor,$project,$line,$position,$key));
+        return $this->transaction(function()use($actor,$project,$line,$position,$key):array{
+            if (StockPurchaseControl::enabled()) StockPurchaseControl::lockProject($this->db,$project);
+            return $this->reserveWithinTransaction($actor,$project,$line,$position,$key);
+        });
     }
 
     private function reserveWithinTransaction(int $actor,int $project,int $line,int $position,string $key): array
