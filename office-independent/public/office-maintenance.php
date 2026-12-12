@@ -296,6 +296,21 @@ try {
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
         'submitted'=>$method === 'POST' && $error !== '' ? $_POST : [],
     ];
+    if($method==='GET'&&$context['can_manage']&&!$jsonRequested
+        &&!isset($_GET['view'])&&!isset($_GET['report'])&&in_array($tab,['inspection','defects','measures'],true)&&$context['edit']===''){
+        $context['reference_library']=['available'=>false,'message'=>'Bronbibliotheken nog niet privé geactiveerd. Handmatige registratie blijft beschikbaar.'];
+        if(getenv('OFFICE_TEST_MJOP_REFERENCE_ENABLED')==='enabled'){
+            require_once $src.'Maintenance/OfficeMaintenanceReferenceLibrary.php';
+            try{
+                $library=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::load((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT'));
+                $context['reference_library']=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::workspace($library,$state['dossier'],$tab,$_GET);
+                $context['reference_defaults']=$context['reference_library']['draft'];
+            }catch(Throwable $e){
+                error_log('MJOP reference library: '.get_class($e));
+                $context['reference_library']=['available'=>false,'message'=>'Bronbibliotheek of selectie niet beschikbaar. Controleer de private import en kies opnieuw.'];
+            }
+        }
+    }
     if($tab==='reports'&&$canManage&&$csrf!==''&&($textEditor!==null||($method==='GET'&&($context['edit']??'')==='report-text'))){
         require_once $src.'Maintenance/OfficeMaintenanceReportTextAi.php';
         $snapshot=$repository->preview($actor,$buildingId,$scenarioId,$scope);
