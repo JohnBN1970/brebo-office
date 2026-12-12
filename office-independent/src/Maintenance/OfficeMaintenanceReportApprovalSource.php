@@ -14,7 +14,7 @@ final class OfficeMaintenanceReportApprovalSource
 {
     public function __construct(private readonly PDO $db){}
 
-    public function read(int $actor,int $building,string $report,int $revision,bool $lock=false):array
+    public function read(int $actor,int $building,string $report,int $revision,bool $lock=false,bool $includeBytes=false):array
     {
         if(!preg_match('/^MJOP-[0-9]{8}-[a-f0-9]{16}$/D',$report)||$revision<1)
             throw new \InvalidArgumentException('invalid_approval_request');
@@ -43,8 +43,10 @@ final class OfficeMaintenanceReportApprovalSource
             throw new RuntimeException('report_revision_changed');
         if($lock&&(int)$row['current_revision']!==$revision)throw new RuntimeException('report_revision_changed');
         if(!isset($snapshot['pdf_archive']))throw new RuntimeException('maintenance_pdf_archive_required');
-        (new OfficeMaintenanceReportArchive($this->db))->read($actor,$building,$snapshot);
-        return ['snapshot'=>$row['snapshot'],'sha256'=>$row['sha256'],'author'=>(string)$row['created_by_operator_id'],
+        $bytes=(new OfficeMaintenanceReportArchive($this->db))->read($actor,$building,$snapshot);
+        $source=['snapshot'=>$row['snapshot'],'sha256'=>$row['sha256'],'author'=>(string)$row['created_by_operator_id'],
             'building_id'=>$building,'report_id'=>$report,'revision'=>$revision,'current_revision'=>(int)$row['current_revision'],'archive'=>$snapshot['pdf_archive']];
+        if($includeBytes)$source['pdf_bytes']=$bytes;
+        return $source;
     }
 }

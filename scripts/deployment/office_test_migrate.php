@@ -403,6 +403,12 @@ if(($config['OFFICE_TEST_BUILDING_REPORT_ISSUANCE_ENABLED']??'')==='enabled'){
     echo "OFFICE_TEST_BUILDING_REPORT_ISSUANCE_SCHEMA_PASS\n";
 }
 
+if(($config['OFFICE_TEST_BUILDING_REPORT_MAIL_ENABLED']??'')==='enabled'){
+    require_once $candidate.'/src/Mail/OfficeMailBuildingReportEvidence.php';
+    \Brebo\Office\Mail\OfficeMailBuildingReportEvidence::migrate($db);
+    echo "OFFICE_TEST_BUILDING_REPORT_MAIL_SCHEMA_PASS\n";
+}
+
 // Additive Marketing revisions use this installer and the same checksum ledger.
 // The VPS deployer does not call this runner: its privileged schema gate remains.
 require_once __DIR__.'/office_test_marketing_content_migration.php';
