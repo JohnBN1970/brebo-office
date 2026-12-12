@@ -60,3 +60,19 @@ CREATE TABLE IF NOT EXISTS office_stock_events (
   CONSTRAINT fk_stock_event_position FOREIGN KEY (position_id) REFERENCES office_stock_positions(id),
   CONSTRAINT fk_stock_event_budget FOREIGN KEY (baseline_line_id) REFERENCES office_calc_work_budget_lines(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_procurement_actions (
+  request_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  request_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  project_id BIGINT UNSIGNED NOT NULL,
+  baseline_line_id BIGINT UNSIGNED NOT NULL,
+  actor_id BIGINT UNSIGNED NOT NULL,
+  order_id BIGINT UNSIGNED NULL,
+  result_json LONGTEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (request_key),
+  UNIQUE KEY uq_stock_procurement_order (order_id),
+  KEY ix_stock_procurement_line (baseline_line_id),
+  CONSTRAINT fk_stock_procurement_budget FOREIGN KEY (baseline_line_id) REFERENCES office_calc_work_budget_lines(id),
+  CONSTRAINT fk_stock_procurement_order FOREIGN KEY (order_id) REFERENCES office_work_budget_purchase_orders(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
