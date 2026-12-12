@@ -412,3 +412,7 @@ $beforeHttp=$checks;
 require_once __DIR__.'/OfficeStockWorkspaceHttpFixture.php';
 stockWorkspaceHttpTest($db);
 echo "OFFICE_STOCK_WORKSPACE_HTTP_CHECKS=".($checks-$beforeHttp)."\n";
+$beforeControl=$checks;
+require_once __DIR__.'/StockPurchaseControlFixture.php';
+stockPurchaseControlFixture($db);
+echo "OFFICE_STOCK_PURCHASE_CONTROL_CHECKS=".($checks-$beforeControl)."\n";
