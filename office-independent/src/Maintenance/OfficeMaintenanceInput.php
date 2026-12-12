@@ -7,6 +7,7 @@ use InvalidArgumentException;
 require_once __DIR__.'/OfficeMaintenancePolicy.php';
 require_once __DIR__.'/OfficeMaintenanceOptimization.php';
 require_once __DIR__.'/OfficeMaintenanceDmjop.php';
+require_once __DIR__.'/OfficeMaintenanceSubsidies.php';
 
 /** Typed, versioned inspection input. No licensed NEN catalogue or scoring matrix is embedded. */
 final class OfficeMaintenanceInput
@@ -214,6 +215,7 @@ final class OfficeMaintenanceInput
         }
         if (isset($dossier['dmjop_energy'])) $out['dmjop_energy']=OfficeMaintenanceDmjop::validate($dossier['dmjop_energy'],$out);
         if (isset($dossier['dmjop_assets'])) $out['dmjop_assets']=OfficeMaintenanceDmjop::assets($dossier['dmjop_assets'],$out);
+        if (isset($dossier['dmjop_funding'])) $out['dmjop_funding']=OfficeMaintenanceSubsidies::validate($dossier['dmjop_funding'],$out);
         if (strlen(json_encode($out, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)) > 4000000) self::fail('Het onderhoudsdossier is te groot.');
         return $out;
     }
