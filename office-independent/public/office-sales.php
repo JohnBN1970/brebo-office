@@ -104,7 +104,14 @@ try {
   }
   $search=is_string($_GET['q']??null)?trim(substr($_GET['q'],0,150)):'';
   $statusFilter=is_string($_GET['status']??null)?$_GET['status']:'';
-  $html=\Brebo\Office\Sales\OfficeSalesView::render($service->list(),$invoice,$service->customers(),$service->projects(),$id===null?[]:$service->history($id),$csrf,$canWrite,$canSend,$today,$error,$new,getenv('OFFICE_SALES_REMINDERS_ENABLED')==='enabled',$id===null?[]:$service->receipts($id),$scriptNonce,$draftPreview,$termSelector?$service->termChoices():[],$termSelector,$search,$statusFilter);
+  $terms=[];
+  if ($termSelector) {
+    if (!$canWrite) throw new DomainException('Termijnfacturatie niet toegestaan.');
+    $termProject=isset($_GET['project_id']) ? filter_var($_GET['project_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) : null;
+    if ($termProject===false) throw new DomainException('Ongeldig project.');
+    $terms=$service->termChoices($termProject);
+  }
+  $html=\Brebo\Office\Sales\OfficeSalesView::render($service->list(),$invoice,$service->customers(),$service->projects(),$id===null?[]:$service->history($id),$csrf,$canWrite,$canSend,$today,$error,$new,getenv('OFFICE_SALES_REMINDERS_ENABLED')==='enabled',$id===null?[]:$service->receipts($id),$scriptNonce,$draftPreview,$terms,$termSelector,$search,$statusFilter);
   header('Content-Type: text/html; charset=utf-8'); echo $html;
 } catch (DomainException $e) { http_response_code(403); exit('Geen toegang tot deze verkoopfactuur.'); }
   catch (Throwable $e) { http_response_code(503); exit('Verkoopfacturen zijn tijdelijk niet beschikbaar.'); }

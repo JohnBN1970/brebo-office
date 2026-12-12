@@ -68,4 +68,17 @@ $reject(fn()=>Rules::allocations([$rows[4]],[['id'=>11],['id'=>12,'parent_headin
 $reject(fn()=>Rules::allocations([$rows[4]],[['id'=>11,'depth'=>0],['id'=>12,'depth'=>1]],[]),'Root group accepted as target');
 $noBasis=$make('distributed',5,['distribution'=>['basis'=>'direct_cost','targets'=>[11,12]]]);
 $reject(fn()=>Rules::allocations([$noBasis],$headings,[]),'Zero distribution basis accepted');
+// Visibility is independent of every financial rule and of the reviewed mark.
+foreach(Rules::TYPES as $i=>$type){
+    $before=Rules::project($rows[$i]);
+    $expect($before['print_visibility']==='profile','Legacy visibility default changed');
+    foreach(array_keys(Rules::PRINT_VISIBILITY) as $visibility){
+        $after=Rules::project($make($type,$i+1,['print_visibility'=>$visibility]));
+        $expect($after['print_visibility']===$visibility,'Print visibility not preserved');
+        unset($after['print_visibility']);
+        $baseline=$before;unset($baseline['print_visibility']);
+        $expect($after===$baseline,'Print visibility changed financial rule output');
+    }
+}
+foreach(['offerte','customer',[],1] as $visibility)$reject(fn()=>Rules::normalize(['print_visibility'=>$visibility]),'Unknown or customer visibility accepted');
 echo "OFFICE_CALC_LINE_RULES=PASS\n";

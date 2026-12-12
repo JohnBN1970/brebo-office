@@ -515,4 +515,106 @@ foreach ([0,2,10,99,101,1001,-1,1.5,true,'NaN'] as $invalidChoice) {
     mjopInvalid(fn()=>OfficeMaintenanceInput::validate($roundingChoice), 'Only exact permitted estimate rounding steps are accepted.');
 }
 
+
+/* Client policy: immutable adjacent triplets, explicit assessment and independent overrides. */
+$policyClass=\Brebo\Office\Maintenance\OfficeMaintenancePolicy::class;
+$policyFixture=$policyClass::example();
+$policyFixture['name']='Fictief beleidsprofiel';
+$policyFixture['plan_type']='dmjop';
+$pd=mjopFixture();
+$pd=OfficeMaintenanceActions::apply($pd,['action'=>'save_policy','entity'=>$policyFixture]);
+$hash=$pd['maintenance_policy']['active'];
+mjopExpect($pd['maintenance_policy']['profiles'][$hash]['plan_type']==='dmjop','Plan type stored through existing action.');
+$effects=array_fill_keys(array_keys($policyClass::ASPECTS),'none');
+$effects['appearance']='low';$effects['structure']='medium';
+$pd=OfficeMaintenanceActions::apply($pd,['action'=>'save_defect','entity'=>['id'=>'d1','assessment_apply'=>'1','assessment_profile'=>$hash,'risk_effects'=>$effects,'ri_override'=>'4','pri_override'=>'1','assessment_reason'=>'Testmotivatie']]);
+$assessment=$pd['defects'][0]['policy_assessment'];
+mjopExpect($assessment['computed_ri']===2&&$assessment['computed_pri']===2&&$assessment['ri']===4&&$assessment['pri']===1,'Computed RI/PRI and independent manual decision.');
+mjopExpect($pd['defects'][0]['risk']==='high','Existing safety assessment unchanged.');
+mjopExpect(OfficeMaintenanceInput::validate($pd)===$pd,'Policy and assessment survive canonical validation.');
+$policyFixture['starts']['structure']=7;
+$changed=OfficeMaintenanceActions::apply($pd,['action'=>'save_policy','entity'=>$policyFixture]);
+mjopExpect($changed['maintenance_policy']['active']!==$hash&&count($changed['maintenance_policy']['profiles'])===2,'New profile is immutable new revision.');
+mjopExpect($changed['defects'][0]['policy_assessment']===$assessment,'Policy change never rewrites older assessment.');
+$reselected=OfficeMaintenanceActions::apply($changed,['action'=>'save_policy','entity'=>['template_id'=>$hash]]);
+mjopExpect($reselected['maintenance_policy']['active']===$hash,'Saved template can be reapplied.');
+$import=OfficeMaintenanceActions::apply(mjopFixture(),['action'=>'save_policy','entity'=>['template_json'=>json_encode($policyFixture,JSON_THROW_ON_ERROR)]]);
+mjopExpect($import['maintenance_policy']['active']===$changed['maintenance_policy']['active'],'Portable template retains exact content fingerprint.');
+$invalid=$policyFixture;$invalid['starts']['structure']=8;
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($pd,['action'=>'save_policy','entity'=>$invalid]),'Three plots cannot leave 1–9 scale.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($pd,['action'=>'save_defect','entity'=>['id'=>'d1','assessment_apply'=>'1','assessment_profile'=>$hash,'risk_effects'=>$effects,'ri_override'=>'9','assessment_reason'=>'']]),'Override requires justification.');
+$incomplete=$effects;unset($incomplete['use']);
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($pd,['action'=>'save_defect','entity'=>['id'=>'d1','assessment_apply'=>'1','assessment_profile'=>$hash,'risk_effects'=>$incomplete]]),'Incomplete effects never get fabricated RI.');
+$ignored=OfficeMaintenanceActions::apply($pd,['action'=>'save_defect','entity'=>['id'=>'d1','description'=>'Andere tekst','risk_effects'=>$effects,'policy_assessment'=>'fake']]);
+mjopExpect($ignored['defects'][0]['policy_assessment']===$assessment,'Ordinary edits cannot overwrite RI/PRI without explicit confirmation.');
+require_once dirname(__DIR__).'/src/Maintenance/OfficeMaintenancePolicyView.php';
+$policyHtml=\Brebo\Office\Maintenance\OfficeMaintenancePolicyView::editor($changed,true);
+mjopExpect(substr_count($policyHtml,'data-mjop-policy-range')===7&&substr_count($policyHtml,'data-ri-level=')===21,'Seven adjacent draggable three-point rows rendered.');
+mjopExpect(str_contains(\Brebo\Office\Maintenance\OfficeMaintenancePolicyView::summary($changed,$changed['defects'][0]),'herbeoordeling nodig'),'Earlier version visibly flagged.');
+
+
+// Explicit year policy and exact first-execution clustering.
+$yd=mjopFixture();
+$pf=$policyFixture;$pf['name']='Test termijnbeleid';$pf['starts']['structure']=1;
+$pf['year_rules']=['source'=>'Fictief vastgesteld beleid','condition'=>[10,8,5,3,1,0],'ri'=>[0,1,2,3,4,5,6,7,8],'pri'=>[0,2,4,6]];
+$yd=OfficeMaintenanceActions::apply($yd,['action'=>'save_policy','entity'=>$pf]);
+$yh=$yd['maintenance_policy']['active'];
+$yd=OfficeMaintenanceActions::apply($yd,['action'=>'save_defect','entity'=>['id'=>'d1','assessment_apply'=>'1','assessment_profile'=>$yh,'risk_effects'=>$effects]]);
+$adviceClass=\Brebo\Office\Maintenance\OfficeMaintenanceScheduleAdvice::class;
+$ya=$adviceClass::proposal($yd,$yd['measures'][0]);
+mjopExpect($ya['condition']===4&&$ya['ri']===2&&$ya['pri']===2&&$ya['advised_year']===2027,'Shortest explicit policy period from inspection date.');
+$yd=OfficeMaintenanceActions::apply($yd,['action'=>'save_year_advice','entity'=>['measure_id'=>'m1','source_hash'=>$ya['source_hash'],'accepted_year'=>2027]]);
+mjopExpect($adviceClass::current($yd,$yd['measures'][0]),'Accepted year tied to exact source.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($yd,['action'=>'save_year_advice','entity'=>['measure_id'=>'m1','source_hash'=>$ya['source_hash'],'accepted_year'=>2030,'reason'=>'test']]),'Cannot exceed technical deadline.');
+$cl=mjopFixture();$cl['elements'][0]['zone']='Oost';
+$cl['settings']['horizon']=6;
+$cl['measures'][0]['first_year']=2028;$cl['measures'][0]['cycle_years']=3;$cl['measures'][0]['unit_cost_cents']=2400000;
+$cl['measures'][]=array_replace($cl['measures'][0],['id'=>'m2','description'=>'Voegwerk','unit_cost_cents'=>1600000,'first_year'=>2029,'cycle_years'=>3]);
+$rawCluster=['name'=>'Fictief gevelcluster','year'=>2028,'source'=>'Fictieve afzonderlijke en gecombineerde offertes','reason'=>'Een jaar vervroegen om steiger en bouwplaats te delen.','cycle_reason'=>'Vervroegde cyclus beoordeeld; volgende onderhoudsjaren zichtbaar.',
+    'combined_scaffold_euros'=>'7000','combined_site_euros'=>'3000','members'=>[
+        ['measure_id'=>'m1','scaffold_euros'=>'6000','site_euros'=>'2500'],['measure_id'=>'m2','scaffold_euros'=>'6000','site_euros'=>'2500']]];
+$cl=OfficeMaintenanceInput::validate($cl);
+$bp=OfficeMaintenancePlan::build($cl);
+$candidates=\Brebo\Office\Maintenance\OfficeMaintenanceOptimization::candidates($cl);
+mjopExpect(count($candidates)===1&&$candidates[0]['year']===2028&&$candidates[0]['measure_ids']===['m1','m2'],'Automatic opportunity is grounded in same zone and earlier year.');
+$opt=OfficeMaintenanceActions::apply($cl,['action'=>'save_optimization','entity'=>$rawCluster]);
+$cs=end($opt['scenarios']);$op=OfficeMaintenancePlan::build($opt,$cs['id']);
+mjopExpect($cs['optimization']['saving_cents']===700000&&$op['optimization_active'],'Exact direct savings and active scenario.');
+mjopExpect(OfficeMaintenancePlan::build($opt)['summary']===$bp['summary'],'Technical baseline not altered.');
+mjopExpect($bp['summary']['total_cents']-$op['summary']['total_cents']===700000,'First-execution savings applied once; recurrent costs retained.');
+mjopExpect(array_column(array_filter($op['occurrences'],static fn($x)=>$x['measure_id']==='m2'),'year')===[2028,2031],'Cluster year and unchanged recurring interval.');
+$share=OfficeMaintenancePlan::build($opt,$cs['id'],['allocation_key_id'=>'k1','member_id'=>'a']);
+mjopExpect($share['summary']['total_cents']===(int)round($op['summary']['total_cents']*.6),'Cluster cost allocation still reconciles.');
+$stale=$opt;$stale['measures'][0]['unit_cost_cents']++;
+$stalePlan=OfficeMaintenancePlan::build($stale,$cs['id']);
+mjopExpect(!$stalePlan['optimization_active']&&in_array('optimization_stale',array_column($stalePlan['warnings'],'code'),true),'Changed source invalidates active savings.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($cl,['action'=>'save_optimization','entity'=>array_replace($rawCluster,['year'=>2030])]),'Cluster cannot exceed technical deadline.');
+$bad=$rawCluster;$bad['members'][1]['measure_id']='m1';
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($cl,['action'=>'save_optimization','entity'=>$bad]),'No duplicate savings for the same measure.');
+$critical=$cl;$critical['defects'][0]['risk']='critical';
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($critical,['action'=>'save_optimization','entity'=>$rawCluster]),'Critical safety is not optimized.');
+
+// DMJOP evidence is scenario-bound, never changes maintenance cash flow.
+$ed=OfficeMaintenanceActions::apply(mjopFixture(),['action'=>'save_policy','entity'=>$policyFixture]);
+$dc=\Brebo\Office\Maintenance\OfficeMaintenanceDmjop::class;
+$prior=OfficeMaintenancePlan::build($ed,'duurzaam');
+$er=['scenario_id'=>'duurzaam','source_hash'=>$dc::sourceHash($ed,'duurzaam'),'baseline_year'=>2026,'model_year'=>2028,'baseline_kwh'=>100000,'modeled_kwh'=>88000,'baseline_source'=>'Fictieve jaarmeting','model_source'=>'Fictieve modelberekening','boundary'=>'Gelijke gebouwgrens en gebruik','method'=>'Beoordeeld gecombineerd model','interaction'=>'Dak en glas gelijktijdig gemodelleerd','uncertainty_percent'=>'3.25'];
+$ed=OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_energy','entity'=>$er]);
+$ep=OfficeMaintenancePlan::build($ed,'duurzaam');
+mjopExpect($ep['dmjop']['energy']['saving_percent']===12.0&&$ep['dmjop']['energy']['uncertainty_percentage_points']===3.25,'Source-backed energy saving is percentage of baseline.');
+mjopExpect($ep['summary']===$prior['summary']&&$ep['years']===$prior['years'],'Energy evidence does not alter costs or reserves.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_energy','entity'=>array_replace($er,['baseline_kwh'=>0])]),'Reject missing denominator.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_energy','entity'=>array_replace($er,['interaction'=>''])]),'Require combined interactions.');
+$asset=['scenario_id'=>'duurzaam','measure_id'=>'m1','source_hash'=>$dc::sourceHash($ed,'duurzaam'),'method'=>'straight_line','start_year'=>2027,'acquisition_euros'=>'27000.01','residual_euros'=>'0','economic_life_years'=>25,'technical_life_years'=>30,'source'=>'Fictief vastgesteld beleid'];
+$ed=OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_asset','entity'=>$asset]);
+$ep=OfficeMaintenancePlan::build($ed,'duurzaam');$rows=$ep['dmjop']['assets'][0]['schedule']['years'];
+mjopExpect(array_sum(array_column($rows,'depreciation_cents'))===2700001&&end($rows)['closing_cents']===0,'Exact cents reconcile across depreciation lifetime.');
+mjopExpect($ep['summary']===$prior['summary']&&$ep['years']===$prior['years'],'Depreciation remains outside cash and reserve calculations.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_asset','entity'=>array_replace($asset,['start_year'=>2028])]),'Asset acquisition follows scenario first execution.');
+mjopExpect(OfficeMaintenancePlan::build($ed,'duurzaam',['year'=>2027])['dmjop']===null,'Building-wide evidence cannot be presented as a filtered cost result.');
+$modified=$ed;$modified['measures'][0]['unit_cost_cents']++;
+$st=OfficeMaintenancePlan::build($modified,'duurzaam')['dmjop'];
+mjopExpect($st['energy']['status']==='stale'&&$st['assets'][0]['schedule']===null,'Changed source requires review of energy and depreciation evidence.');
+$md=OfficeMaintenanceActions::apply($ed,['action'=>'save_policy','entity'=>array_replace($policyFixture,['plan_type'=>'mjop'])]);
+mjopExpect(OfficeMaintenancePlan::build($md,'duurzaam')['dmjop']===null&&isset($md['dmjop_energy']['duurzaam']),'MJOP hides but does not erase DMJOP evidence.');
 echo 'OFFICE_MAINTENANCE_PLAN_PASS checks='.$checks.PHP_EOL;

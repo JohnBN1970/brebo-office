@@ -42,12 +42,12 @@ final class MaterialCatalogReadModel
     }
 
     /** @return list<array<string,mixed>> One current EUR base price per supplier article. */
-    public function search(string $search,?int $supplierId,string $date,int $page=0):array
+    public function search(string $search,?int $supplierId,string $date,int $page=0,bool $reviewedOnly=false):array
     {
         $parsed=\DateTimeImmutable::createFromFormat('!Y-m-d',$date);
         if(!$parsed||$parsed->format('Y-m-d')!==$date)throw new \InvalidArgumentException('Invalid price date');
         $page=max(0,min(100000,$page));$search=mb_substr(trim($search),0,120);$values=[$date,$date,$date,$date];
-        $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,a.description,sa.use_unit AS unit,p.net_price,p.valid_from,r.actor_id,r.reviewed_at
+        $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,a.description,sa.use_unit AS unit,p.id AS price_id,p.net_price,p.valid_from,r.actor_id,r.reviewed_at
             FROM '.$this->table('brebo_supplier_article').' sa
             JOIN '.$this->table('brebo_supplier').' s ON s.id=sa.supplier_id
             JOIN '.$this->table('brebo_article').' a ON a.id=sa.article_id
@@ -63,6 +63,7 @@ final class MaterialCatalogReadModel
                   AND ni.status=\'actief\' AND newer.valid_from<=?
                   AND (newer.valid_until IS NULL OR newer.valid_until=\'\' OR newer.valid_until>=?)
                   AND (newer.valid_from>p.valid_from OR(newer.valid_from=p.valid_from AND newer.id>p.id)))';
+        if($reviewedOnly)$sql.=' AND r.catalog_import_id IS NOT NULL AND p.net_price>0';
         if($supplierId!==null){$sql.=' AND sa.supplier_id=?';$values[]=$supplierId;}
         // LOCATE avoids wildcard interpretation of a literal article code or search term.
         if($search!==''){$sql.=' AND (LOCATE(?,a.description)>0 OR LOCATE(?,sa.supplier_article_no)>0 OR LOCATE(?,s.name)>0)';array_push($values,$search,$search,$search);}

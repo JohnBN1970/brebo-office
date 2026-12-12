@@ -38,6 +38,11 @@ CREATE TABLE office_crm_external_identities(relation_id INTEGER,provider_code TE
 CREATE TABLE office_project_contracts(id INTEGER PRIMARY KEY,office_project_id INTEGER,contract_number TEXT,contract_amount TEXT,currency TEXT,status TEXT);INSERT INTO office_project_contracts VALUES(100,10,'C-100','10000.00','EUR','signed'),(200,20,'C-200','5000.00','EUR','signed');
 CREATE TABLE office_project_terms(id INTEGER PRIMARY KEY,contract_id INTEGER,term_number INTEGER,description TEXT,percentage TEXT,amount TEXT,status TEXT,due_date TEXT);INSERT INTO office_project_terms VALUES(101,100,1,'Eerste termijn','20.0000','2000.00','planned','2026-11-21'),(102,100,2,'Tweede termijn','30.0000','3000.00','planned','2026-12-21'),(103,100,3,'Slottermijn','50.0000','5000.00','planned','2026-12-31'),(201,200,1,'Ander project','100.0000','5000.00','planned','2026-11-21');");
 $one=new Sales($db,'1');$two=new Sales($db,'2');billingCheck(count($one->termChoices())===3,'Only authorized unclaimed terms');billingDenied(fn()=>$one->sourceTerm(201));
+billingDenied(fn()=>$one->termChoices(20));
+$db->exec("INSERT INTO office_project_memberships VALUES (1,20,'read')");
+billingCheck(count($one->termChoices())===4 && array_map('intval',array_column($one->termChoices(20),'id'))===[201]
+    && count($one->termChoices(10))===3,'Project scope filters terms even when both projects are accessible');
+$db->exec('DELETE FROM office_project_memberships WHERE operator_id=1 AND project_id=20');
 $draft=$one->termDraft(101,'2026-11-07');billingCheck($draft['net_cents']===200000&&$draft['term_percent_units']===200000,'Term uses contract percentage');
 billingCheck($draft['reference']==='','New term invoice leaves customer reference empty');
 $input=['relation_id'=>4,'office_project_id'=>10,'source_term_id'=>101,'term_percent'=>'20','price_mode'=>'excl','invoice_date'=>'2026-11-07','due_date'=>'2026-11-21','reference'=>'C-100','lines'=>json_decode($draft['lines_json'],true),'labor_amount'=>'800','g_percent'=>'25','g_iban'=>''];

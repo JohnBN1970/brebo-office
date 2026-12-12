@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 $root=dirname(__DIR__);
 foreach (['Inzet/OfficeInzetSchema','Inzet/OnSiteDeviceTokenSchema','Inzet/OnSiteDeviceTokenRepository',
-    'Inzet/OnSiteWorkPackageRepository','Documents/OfficeDocumentRegistry'] as $name) require_once $root.'/src/'.$name.'.php';
+    'Inzet/OnSiteWorkPackageRepository','Documents/OfficeDocumentRegistry',
+    'Project/OfficeProjectBreakdownWriter'] as $name) require_once $root.'/src/'.$name.'.php';
 
 use Brebo\Office\Inzet\OfficeInzetSchema;
 use Brebo\Office\Inzet\OnSiteDeviceTokenSchema;
@@ -107,10 +108,16 @@ $reject(fn()=>$repo->authorizedDocument($tokens[101],10,11,1,1),'old release dow
 $db->exec("INSERT INTO office_document_contexts(document_id,context_type,context_id,relation_role) VALUES(1,'building','8','supporting')");
 $check($repo->forDevice($tokens[102])[0]['documents']===[],'document context changes fail closed');
 $reject(fn()=>$repo->authorizedDocument($tokens[102],10,11,2,1),'changed context download denied');
-$db->exec('UPDATE office_project_wbs_nodes SET revision=2 WHERE id=11');
+$writer=new \Brebo\Office\Project\OfficeProjectBreakdownWriter($db);
+$reject(fn()=>$writer->updatePackage(10,21,1,1,'Ander project','Fixture'),'cross-project WBS edit');
+$writer->updatePackage(10,11,1,1,'Kozijnen','Fixture');
+$check(count($repo->forDevice($tokens[102]))===1,'unchanged WBS preserves existing release');
+$writer->updatePackage(10,11,1,1,'Kozijnen – gewijzigd','Nieuwe instructiecontext');
+$reject(fn()=>$writer->updatePackage(10,11,1,1,'Verouderde invoer','Fixture'),'stale WBS edit');
 $check($repo->forDevice($tokens[102])===[],'changed WBS requires new release');
 $reject(fn()=>$repo->release(1,10,11,1,2,'Stale WBS',[102],[]),'stale WBS revision');
 $check($repo->release(1,10,11,2,2,'Actueel',[102],[4=>'product_sheet'])===3,'new WBS revision');
+$check($repo->forDevice($tokens[102])[0]['title']==='Kozijnen – gewijzigd','released WBS shows the current title');
 $db->exec('DELETE FROM office_inzet_project_team WHERE project_id=10 AND person_id=102');
 $check($repo->forDevice($tokens[102])===[],'removed team access denied');
 $db->exec('UPDATE office_onsite_device_tokens SET revoked_at=UTC_TIMESTAMP() WHERE person_id=102');

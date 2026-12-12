@@ -146,17 +146,9 @@ final class OfficeProjectDashboardSources
         self::date($today);
         require_once dirname(__DIR__).'/Finance/OfficeFinanceAccess.php';
         if (!(new \Brebo\Office\Finance\OfficeFinanceAccess($this->db,$this->actor))->allows()) throw new \DomainException('Geen Finance-recht.');
-        $q=$this->db->prepare("SELECT COUNT(*) AS entries,COALESCE(SUM(c.amount_cents),0) AS cents,
-            COALESCE(SUM(c.approved_seconds),0) AS seconds,
-            COALESCE(SUM(CASE WHEN h.id IS NULL OR h.project_id<>c.project_id
-              OR h.person_id<>c.person_id OR h.work_date<>c.work_date OR h.approved_seconds<>c.approved_seconds
-              OR c.approved_seconds<=0 OR c.approved_seconds>86400 OR c.amount_cents<=0 THEN 1 ELSE 0 END),0) AS invalid
-            FROM office_inzet_actual_labour_costs c LEFT JOIN office_inzet_approved_hours h ON h.id=c.approved_hours_id
-            WHERE c.project_id=? AND c.work_date<=?");
-        $q->execute([$projectId,$today]);
-        $row=$q->fetch(PDO::FETCH_ASSOC);
-        if(!is_array($row)||self::countValue($row['invalid'])!==0) throw new \DomainException('Arbeidskosten en goedkeuring sluiten niet aan.');
-        return ['entries'=>self::countValue($row['entries']),'cents'=>self::countValue($row['cents']),'seconds'=>self::countValue($row['seconds'])];
+        require_once dirname(__DIR__).'/Inzet/OfficeActualLabourCostProjectReader.php';
+        $totals=(new \Brebo\Office\Inzet\OfficeActualLabourCostProjectReader($this->db))->forProject($projectId,$today);
+        return ['entries'=>$totals['entries'],'cents'=>$totals['actual_cost_cents'],'seconds'=>$totals['approved_seconds']];
     }
 
     /** No duplicate labour cost or inferred completion of the full cost ledger. */

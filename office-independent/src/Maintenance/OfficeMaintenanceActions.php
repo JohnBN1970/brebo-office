@@ -39,11 +39,64 @@ final class OfficeMaintenanceActions
                 }
                 unset($scenario);
             }
+            // The dossier revision retains archived evidence; remove only the active reference.
+            if($type==='scenarios'){
+                unset($dossier['dmjop_energy'][$id],$dossier['dmjop_assets'][$id]);
+            }
+            if($type==='measures'){
+                foreach($dossier['dmjop_assets']??[] as $scenario=>$assets){
+                    unset($dossier['dmjop_assets'][$scenario][$id]);
+                    if($dossier['dmjop_assets'][$scenario]===[])unset($dossier['dmjop_assets'][$scenario]);
+                }
+            }
             // Validation rejects removal while dependent measures, defects or keys still exist.
             return OfficeMaintenanceInput::validate($dossier);
         }
         if (!is_array($post['entity'] ?? null)) throw new InvalidArgumentException('Formuliergegevens ontbreken.');
-        $entity = self::typed($post['entity']);
+        if($action==='save_measure')foreach(['unit_cost_euros','vat_percent'] as $field){
+            if(array_key_exists($field,$post['entity'])&&(!is_scalar($post['entity'][$field])||trim((string)$post['entity'][$field])===''))
+                throw new InvalidArgumentException('Vul de eenheidsraming en het btw-tarief bewust in; gebruik nul alleen wanneer dit werkelijk van toepassing is.');
+        }
+        if($action==='save_dmjop_energy'){
+            $raw=$post['entity'];
+            $raw['uncertainty_bps']=self::hundredths($raw['uncertainty_percent']??null);
+            return OfficeMaintenanceInput::validate(OfficeMaintenanceDmjop::save(OfficeMaintenanceInput::validate($dossier),$raw));
+        }
+        if($action==='save_dmjop_asset'){
+            $raw=$post['entity'];
+            $raw['acquisition_cents']=self::hundredths($raw['acquisition_euros']??null);
+            $raw['residual_cents']=self::hundredths($raw['residual_euros']??null);
+            return OfficeMaintenanceInput::validate(OfficeMaintenanceDmjop::saveAsset(OfficeMaintenanceInput::validate($dossier),$raw));
+        }
+        if ($action === 'save_policy') {
+            $dossier['maintenance_policy']=OfficeMaintenancePolicy::save($dossier['maintenance_policy']??null,$post['entity']);
+            return OfficeMaintenanceInput::validate($dossier);
+        }
+        if($action==='save_year_advice')return OfficeMaintenanceInput::validate(OfficeMaintenanceScheduleAdvice::accept(OfficeMaintenanceInput::validate($dossier),$post['entity']));
+        if($action==='save_optimization'){
+            $dossier=OfficeMaintenanceInput::validate($dossier);
+            $o=OfficeMaintenanceOptimization::create($dossier,$post['entity']);
+            if(count($dossier['scenarios'])>=20)throw new DomainException('Archiveer eerst een ongebruikt scenario.');
+            $dossier['scenarios'][]=['id'=>'cluster-'.bin2hex(random_bytes(8)),'name'=>$o['name'],'mode'=>'custom','description'=>$o['reason'],
+                'annual_budget_cents'=>0,'year_shift'=>0,'measure_overrides'=>[],'optimization'=>$o];
+            return OfficeMaintenanceInput::validate($dossier);
+        }
+        $raw=$post['entity'];
+        unset($raw['year_advice'],$raw['optimization']);
+        $apply=$raw['assessment_apply']??null;
+        $effects=$raw['risk_effects']??null;
+        $profile=$raw['assessment_profile']??null;
+        $ri=$raw['ri_override']??null;
+        $pri=$raw['pri_override']??null;
+        $reason=$raw['assessment_reason']??'';
+        // Never accept client-computed assessment output or silently change an old assessment.
+        foreach(['assessment_apply','risk_effects','assessment_profile','ri_override','pri_override','assessment_reason','policy_assessment'] as $field)unset($raw[$field]);
+        $entity = self::typed($raw);
+        if($action==='save_defect' && self::boolean($apply)){
+            $policy=$dossier['maintenance_policy']??null;
+            if(!is_array($policy)||!is_string($profile)||$profile!==$policy['active'])throw new DomainException('Het actieve beleidsprofiel is gewijzigd. Open de inspectie opnieuw.');
+            $entity['policy_assessment']=OfficeMaintenancePolicy::assessment(['profile_hash'=>$profile,'effects'=>$effects,'ri_override'=>$ri,'pri_override'=>$pri,'reason'=>$reason],$policy);
+        }
         if ($action === 'save_settings') {
             unset($entity['id']);
             $entity['include_vat'] = self::boolean($post['entity']['include_vat'] ?? false);
@@ -97,6 +150,7 @@ final class OfficeMaintenanceActions
             $found = false;
             foreach ($dossier[$collection] as &$item) {
                 if ($item['id'] !== $id) continue;
+                if($collection==='scenarios'&&isset($item['optimization']))throw new DomainException('Een vastgelegd clusterscenario blijft herleidbaar. Archiveer het of maak een nieuw clusterscenario.');
                 $item = array_replace($item, $entity);
                 $found = true;
                 break;

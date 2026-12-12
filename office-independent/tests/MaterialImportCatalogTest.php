@@ -36,6 +36,18 @@ $again=$publisher->publish('alice',1,$source,[$row],1001);catalogueExpect($again
 $db->exec("INSERT INTO office_module_permissions VALUES('bob','materials','read'),('bob','materials','import')");
 $new=array_replace($row,['price'=>'0.55']);$publisher->publish('bob',1,['sha256'=>str_repeat('b',64),'reference'=>'office:document:124'],[$new],1002);catalogueExpect((int)$db->query('SELECT COUNT(*) FROM brebo_article')->fetchColumn()===1,'existing supplier article reused');catalogueExpect((int)$db->query('SELECT COUNT(*) FROM brebo_article_price')->fetchColumn()===2,'price history retained');
 $other=array_replace($row,['supplier'=>'Leverancier B']);$publisher->publish('alice',2,$source,[$other],1003);catalogueExpect((int)$db->query('SELECT COUNT(*) FROM brebo_article')->fetchColumn()===2,'same code other supplier stays distinct');
+$lengths=$publisher->publish('alice',1,$source,[
+    array_replace($row,['article_code'=>'L4000','unit'=>'m','price'=>'20','price_quantity'=>'1','source_price_unit'=>'handelslengte','use_per_price_unit'=>'4']),
+    array_replace($row,['article_code'=>'L5000','unit'=>'m','price'=>'44','price_quantity'=>'2','source_price_unit'=>'handelslengte','use_per_price_unit'=>'5']),
+],1004);
+$prices=$db->query("SELECT sa.supplier_article_no,p.net_price FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_article_no LIKE 'L%' ORDER BY sa.supplier_article_no")->fetchAll(PDO::FETCH_KEY_PAIR);
+catalogueExpect($prices===['L4000'=>'5.0000','L5000'=>'4.4000'],'normalize each supplier variant per metre');
+$q=$db->prepare('SELECT reviewed_rows_json FROM brebo_material_import_reviews WHERE catalog_import_id=?');
+$q->execute([$lengths['import_id']]);
+$reviewed=json_decode($q->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+$q->closeCursor();
+catalogueExpect($reviewed[1]['source_price']==='44.000000'&&$reviewed[1]['price_basis_use_quantity']==='10.000000000000'&&$reviewed[1]['source_price_unit']==='handelslengte','preserve price basis and conversion in existing review');
+catalogueReject(fn()=>$publisher->publish('alice',1,$source,[array_replace($row,['source_price_unit'=>'doos'])],1004));
 $before=(int)$db->query('SELECT COUNT(*) FROM brebo_catalog_import')->fetchColumn();
 $mismatch=array_replace($row,['unit'=>'doos']);catalogueReject(fn()=>$publisher->publish('alice',1,['sha256'=>str_repeat('c',64),'reference'=>'office:document:125'],[$mismatch],1004));catalogueExpect((int)$db->query('SELECT COUNT(*) FROM brebo_catalog_import')->fetchColumn()===$before,'unit mismatch rolls back');
 $db->exec('DROP TABLE brebo_material_import_reviews');catalogueReject(fn()=>$publisher->publish('alice',1,['sha256'=>str_repeat('d',64),'reference'=>'office:document:126'],[$row],1005));catalogueExpect((int)$db->query('SELECT COUNT(*) FROM brebo_catalog_import')->fetchColumn()===$before,'audit failure rolls back');

@@ -109,4 +109,19 @@ $decoded=\Brebo\Office\Calculation\OfficeCalcPrintProfileRepository::decode(['pr
 if($mask!==10||$decoded['columns']['material']!==true||$decoded['columns']['labor']!==false||$decoded['id']!=='company-'.str_repeat('a',32).'-v2')throw new RuntimeException('Company print profile defaults differ');
 $rejected=false;try{\Brebo\Office\Calculation\OfficeCalcPrintProfileRepository::columnMask(['direct']);}catch(DomainException){$rejected=true;}
 if(!$rejected)throw new RuntimeException('Mandatory financial total may not be hidden through persisted column settings');
+$detail=\Brebo\Office\Calculation\OfficeCalcPrintProjection::PROFILES['detail-v1'];
+foreach([
+    [['rule_type'=>'normal'],$detail,true],
+    [['rule_type'=>'normal','print_visibility'=>'hide'],$detail,false],
+    [['rule_type'=>'note'],$detail,false],
+    [['rule_type'=>'note','print_visibility'=>'show'],$detail,true],
+    [['rule_type'=>'note'],array_replace($detail,['notes'=>true]),true],
+    [['rule_type'=>'note','print_visibility'=>'hide'],array_replace($detail,['notes'=>true]),false],
+] as [$row,$preset,$wanted])if(\Brebo\Office\Calculation\OfficeCalcPrintProjection::defaultLineVisible($row,$preset)!==$wanted)
+    throw new RuntimeException('Persisted visibility does not override the internal profile default');
+$hiddenLines=$printLines;$hiddenLines[0]['print_visibility']='hide';$hiddenLines[4]['print_visibility']='show';
+$hiddenModel=\Brebo\Office\Calculation\OfficeCalcPrintProjection::project($hiddenLines,$printHeadings,$groups,'190.22345678');
+if($hiddenModel['direct_total']!==$printModel['direct_total']||$hiddenModel['options_total']!==$printModel['options_total']||
+    array_column($hiddenModel['sections'],'direct')!==array_column($printModel['sections'],'direct'))
+    throw new RuntimeException('Visibility changed printed subtotals or direct and option totals');
 echo "NATIVE_CALC_GRID_CONTRACT=PASS\\n";
