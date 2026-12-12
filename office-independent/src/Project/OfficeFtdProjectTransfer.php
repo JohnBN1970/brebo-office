@@ -16,6 +16,12 @@ final class OfficeFtdProjectTransfer
 {
     public function __construct(private readonly PDO $db) {}
 
+    public static function allowsRuntimeDatabase(mixed $database): bool
+    {
+        return OfficeMount::isTest() && in_array($database,
+            ['brebo_office_test','u213420663_office_test'],true);
+    }
+
     private function lock(): string
     {
         return $this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
@@ -38,7 +44,8 @@ final class OfficeFtdProjectTransfer
     {
         $this->authorize($actor);
         $permission=$manageOnly?"='manage'":" IN ('read','manage')";
-        $q=$this->db->prepare("SELECT DISTINCT p.id,p.code,p.title,p.status FROM office_projects p
+        $code=OfficeNativeProjectWriter::hasCodeColumn($this->db)?"NULLIF(TRIM(p.code),'')":"NULL";
+        $q=$this->db->prepare("SELECT DISTINCT p.id,".$code." AS code,p.title,p.status FROM office_projects p
             JOIN office_project_memberships m ON m.project_id=p.id
             JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
             WHERE m.operator_id=? AND m.permission".$permission." ORDER BY p.id LIMIT 10001");
@@ -124,9 +131,10 @@ final class OfficeFtdProjectTransfer
                     throw new \DomainException('Nieuwe projectaanmaak vereist een actief, nieuw bronproject en aanmaakrecht.');
                 $code='FTD-'.substr(hash('sha256',$row['source_project_key']),0,24);
                 // Do not disclose hidden project identities; prevent duplicate creation.
+                $hasCode=OfficeNativeProjectWriter::hasCodeColumn($this->db);
                 $duplicate=$this->db->prepare('SELECT id FROM office_projects
-                    WHERE LOWER(TRIM(title))=LOWER(TRIM(?)) OR code=? LIMIT 1'.$this->lock());
-                $duplicate->execute([$row['name'],$code]);
+                    WHERE (LOWER(TRIM(title))=LOWER(TRIM(?))'.($hasCode?' OR code=?':'').') LIMIT 1'.$this->lock());
+                $duplicate->execute($hasCode?[$row['name'],$code]:[$row['name']]);
                 if($duplicate->fetchColumn()!==false)
                     throw new \DomainException('Mogelijk bestaand project: controleer de projectidentiteit.');
                 $project=OfficeNativeProjectWriter::create($this->db,$actor,$row['name'],$code,

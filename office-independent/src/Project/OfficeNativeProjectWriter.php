@@ -65,6 +65,12 @@ final class OfficeNativeProjectWriter
         return $projectId;
     }
 
+    /** The canonical project code is optional on the existing minimal VPS schema. */
+    public static function hasCodeColumn(PDO $db): bool
+    {
+        return isset(self::projectColumns($db)['code']);
+    }
+
     /** @return array<string,array{required:bool,auto:bool,max:int}> */
     private static function projectColumns(PDO $db): array
     {

@@ -19,12 +19,12 @@ doelproject en eenmalige beoordeelde koppeling; geen financiële gegevens.
 3. Pas na bewezen schema: configureer OFFICE_TEST_FTD_SOURCE_INSTANCE,
    OFFICE_TEST_FTD_IMPORT_ROOT, OFFICE_TEST_FTD_IMPORT_CSRF_KEY (server-only),
    OFFICE_TEST_FTD_PROJECT_MAPPING_SCHEMA_VERIFIED=enabled en
-   OFFICE_TEST_FTD_IMPORT_ENABLED=enabled. Native projectflags blijven vereist.
+   OFFICE_TEST_FTD_IMPORT_ENABLED=enabled. Native projectflags blijven vereist. De runtime accepteert uitsluitend de twee bestaande geïsoleerde Office-test-databases en geen productie.
 4. Open Instellingen → FTD-projectoverdracht. Alleen actieve sitebeheerder;
    doelprojecten blijven beperkt tot bestaande projectlidmaatschappen.
    Koppel expliciet met beheerrecht en reden; nieuwe projecten vereisen
    projects/create en komen uitsluitend in voorbereiding. De deterministische
-   FTD-projectcode is geen G-/opdrachtnummer en creëert geen geaccepteerde Deal.
+   FTD-projectcode wordt alleen opgeslagen wanneer het canonieke schema een codekolom heeft; anders toont de werkplek de bestaande Office-ID. Dit is geen G-/opdrachtnummer en creëert geen geaccepteerde Deal.
    Klantreferentie is zichtbaar maar geen automatische CRM-koppeling.
    Historische en hergebruikte bron-ID's worden niet automatisch aangemaakt.
    Een bestaande koppeling kan niet via deze functie worden omgezet.

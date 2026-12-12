@@ -27,6 +27,7 @@ foreach(['WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInter
 require_once $src.'Project/OfficeFtdProjectTransfer.php';
 $route='/office-test/instellingen/integraties/ftd';
 $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+$projectLabel=static fn(array $p):string=>($p['code']??('Office-ID '.$p['id'])).' · '.$p['title'];
 $positive=static function(mixed $v):int {
     if(!is_string($v)||!preg_match('/^[1-9][0-9]{0,18}$/D',$v)||(string)(int)$v!==$v)
         throw new DomainException('Ongeldige projectidentiteit.');
@@ -36,7 +37,7 @@ $error=null;$result=null;$preview=null;$targets=[];$csrf='';$canCreate=false;$sh
 try {
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',
         getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
-    if($db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test') throw new RuntimeException('Wrong database');
+    if(!OfficeFtdProjectTransfer::allowsRuntimeDatabase($db->query('SELECT DATABASE()')->fetchColumn())) throw new RuntimeException('Wrong database');
     $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
     if($operator===null) {header('Location: '.OfficeMount::route('inloggen'),true,302);exit;}
     if(!(new OfficeTestSiteAdministratorAccess($db))->isAuthorized($operator->operatorId,true)) {http_response_code(403);exit;}
@@ -105,15 +106,15 @@ $page=filter_var($_GET['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>
 <p><?php foreach($preview['counts'] as $state=>$count): ?><?= $h($labels[$state]??$state) ?>: <?= $h($count) ?> · <?php endforeach; ?></p>
 <?php if(!$preview['customer_source_available']): ?><p>Klantbron niet beschikbaar; geen klantgegevens aanvullen op basis van aannames.</p><?php endif; ?>
 </section>
-<datalist id="ftd-targets"><?php foreach($targets as $target): ?><option value="<?= $h($target['id']) ?>" label="<?= $h($target['code'].' · '.$target['title']) ?>"></option><?php endforeach; ?></datalist>
+<datalist id="ftd-targets"><?php foreach($targets as $target): ?><option value="<?= $h($target['id']) ?>" label="<?= $h($projectLabel($target)) ?>"></option><?php endforeach; ?></datalist>
 <?php foreach(array_slice($preview['projects'],($page-1)*20,20) as $row): ?>
 <section class="card"><h2><?= $h($row['name']) ?></h2>
 <p><?= $h($labels[$row['state']]??$row['state']) ?> · FTD <?= $h($row['source_id']) ?> / <?= $h($row['source_generation']) ?><?= $row['archived']?' · Gearchiveerd':'' ?></p>
 <?php if($row['customer']!==null): ?><p>FTD-klant: <?= $h($row['customer']['name']) ?><?= $row['customer']['archived']?' (gearchiveerd)':'' ?> · alleen bronreferentie</p><?php endif; ?>
-<?php if($row['office_project']!==null): ?><p>Office: <?= $h($row['office_project']['code'].' · '.$row['office_project']['title']) ?></p>
+<?php if($row['office_project']!==null): ?><p>Office: <?= $h($projectLabel($row['office_project'])) ?></p>
 <?php elseif($row['state']==='mapping_target_unavailable'): ?><p>Geen wijziging mogelijk zonder controle van de bestaande koppeling.</p>
 <?php else: ?>
-<?php if($row['candidates']!==[]): ?><p>Mogelijke bestaande projecten:</p><ul><?php foreach($row['candidates'] as $candidate): ?><li><?= $h($candidate['code'].' · '.$candidate['title'].' (ID '.$candidate['id'].')') ?></li><?php endforeach; ?></ul><?php endif; ?>
+<?php if($row['candidates']!==[]): ?><p>Mogelijke bestaande projecten:</p><ul><?php foreach($row['candidates'] as $candidate): ?><li><?= $h($projectLabel($candidate).($candidate['code']===null?'':' (ID '.$candidate['id'].')')) ?></li><?php endforeach; ?></ul><?php endif; ?>
 <form method="post" action="<?= $route ?>">
 <input type="hidden" name="csrf" value="<?= $h($csrf) ?>"><input type="hidden" name="source_sha256" value="<?= $h($sha) ?>">
 <input type="hidden" name="source_id" value="<?= $h($row['source_id']) ?>"><input type="hidden" name="generation" value="<?= $h($row['source_generation']) ?>">
