@@ -74,4 +74,8 @@ if (!is_int($copy)||!is_int($load)||!is_int($preflight)||!is_int($reportMigrate)
 if (str_contains($script,'require_once $release')||str_contains($script,'require $release')) {
     throw new RuntimeException('Root helper may not include directly from deploy-writable release');
 }
+$activationDoc=file_get_contents(__DIR__.'/../../docs/OFFICE_MAINTENANCE_ACTIVATION.md');
+if (!is_string($activationDoc) || !str_contains($activationDoc,'EXPECTED_BLOB="'.sha1('blob '.strlen($script)."\0".$script).'"')) {
+    throw new RuntimeException('Root helper documentation pin is stale');
+}
 echo "MJOP_VPS_SCHEMA_ACTIVATION_CONTRACT=PASS\nMJOP_VPS_REPORT_CHAIN_ACTIVATION_CONTRACT=PASS\n";
