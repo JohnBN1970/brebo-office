@@ -197,6 +197,7 @@ final class MaterialSupplyPlanner
         ksort($dated,SORT_STRING);
         $balance=$openingFree;
         $firstPressure=$mode==='min_max'&&$balance<$min?$asOf:null;
+        $continuousPressure=$firstPressure;
         $timeline=[];
         foreach($dated as $date=>$events){
             // Day-bucket forecast: known arrivals credited on their day.
@@ -206,10 +207,11 @@ final class MaterialSupplyPlanner
             $balance-=$events['demand'];
             $below=$mode==='min_max'&&$balance<$min;
             if($below&&$firstPressure===null)$firstPressure=$date;
+            if($below){$continuousPressure??=$date;}else{$continuousPressure=null;}
             $timeline[]=['on'=>$date,'incoming_milli'=>$events['incoming'],'planned_allocation_milli'=>$events['demand'],
                 'projected_free_milli'=>$balance,'below_minimum'=>$below];
         }
-        $replenishNeed=$replenish>0?($firstPressure??$horizon):null;
+        $replenishNeed=$replenish>0?($continuousPressure??$horizon):null;
         $replenishDelivery=$replenishNeed===null?null:self::orderBy($replenishNeed,$safety);
         $replenishBy=$replenishDelivery===null?null:self::orderBy($replenishDelivery,$lead);
         $replenishReview=$replenishBy===null?null:self::orderBy($replenishBy,$review);
@@ -228,7 +230,7 @@ final class MaterialSupplyPlanner
             'dedicated_surplus_milli'=>$dedicatedSurplus,
             'min_max_replenishment_milli'=>$replenish,
             'low_stock_by_horizon'=>$mode === 'min_max' && $byHorizon < $min,
-            'first_minimum_pressure_on'=>$firstPressure,'dated_free_stock'=>$timeline,
+            'first_minimum_pressure_on'=>$firstPressure,'persistent_minimum_pressure_on'=>$continuousPressure,'dated_free_stock'=>$timeline,
             'replenishment_needed_on'=>$replenishNeed,'replenishment_delivery_by'=>$replenishDelivery,
             'replenishment_review_by'=>$replenishReview,'replenishment_review_due'=>$replenishReview!==null&&$replenishReview<=$asOf,
             'replenishment_order_by'=>$replenishBy,
