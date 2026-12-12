@@ -2,8 +2,7 @@
 declare(strict_types=1);
 
 // Existing authenticated Calc workspace; read-only, no new endpoint.
-if(!isset($recipeGroups,$actor,$draft,$workbenchUrl,$h,$method) || !is_array($recipeGroups)
-    || $documentTakeoff===null||$materialSource===null||$catalog===null) return;
+if(!isset($recipeGroups,$actor,$draft,$workbenchUrl,$h,$method,$documentTakeoff,$materialSource,$catalog) || !is_array($recipeGroups)) return;
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcReviewedCuttingPreview.php';
 use Brebo\Office\Calculation\OfficeCalcReviewedCuttingPreview as CuttingPreview;
 $cutSelection=is_string($_GET['cut_recipe']??null)?$_GET['cut_recipe']:'';
@@ -11,7 +10,7 @@ $cutSearch=is_string($_GET['cut_q']??null)?mb_substr(trim($_GET['cut_q']),0,120)
 $cutOptions=[];
 foreach($recipeGroups as $group)foreach($group['lines'] as $line){
     $key=$group['instance_id'].':'.$line['key'];
-    try{CuttingPreview::select($recipeGroups,$key);$cutOptions[$key]=$group['name'].' · '.$line['description'];}
+    try{CuttingPreview::select([$group],$key);$cutOptions[$key]=$group['name'].' · '.$line['description'];}
     catch(DomainException){}
 }
 echo '<details class="calc-section" id="calc-cutting"'.($cutSelection!==''?' open':'').'><summary>Zaagvoorstel uit gecontroleerde maatvoering</summary><section class="panel">';

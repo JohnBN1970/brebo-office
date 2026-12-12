@@ -110,7 +110,11 @@ try {
         array_replace($article,['article_code'=>'OTHER','stock_profile_key'=>'other-profile'])],1000);
     $materialSource=new \Brebo\Office\Calculation\OfficeCalcDraftMaterialSource(new \Brebo\Office\Materials\MaterialCatalogReadModel($db),
         new \Brebo\Office\Materials\OfficeMaterialAccess($db));
-    $price=$materialSource->choose('7',1,1,'2026-12-12');
+    $articleIds=$db->query("SELECT sa.supplier_article_no,sa.id,p.id AS price_id FROM brebo_supplier_article sa JOIN brebo_article_price p ON p.supplier_article_id=sa.id")->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+    $anchorId=(int)$articleIds['P4000']['id'];$anchorPrice=(int)$articleIds['P4000']['price_id'];
+    $alternativeId=(int)$articleIds['P6000']['id'];$alternativePrice=(int)$articleIds['P6000']['price_id'];
+    $otherId=(int)$articleIds['OTHER']['id'];$otherPrice=(int)$articleIds['OTHER']['price_id'];
+    $price=$materialSource->choose('7',$anchorId,$anchorPrice,'2026-12-12');
     $source=['id'=>$element['element_id'],'building_id'=>4,'revision'=>1,'housing_type_id'=>null,'quantity'=>'17.0000','unit'=>'st',
         'source_kind'=>'drawing','source_reference'=>$geometry['source_reference']];
     $group=\Brebo\Office\Calculation\OfficeCalcBuildingRecipe::calculate([
@@ -120,17 +124,17 @@ try {
     $group['requires_recalculation']=false;$group['snapshot_hash']='fixture';
     $group['lines'][0]+= ['requires_recalculation'=>false,'actual_quantity'=>null,'included'=>true,'rule_type'=>'normal'];
     $group['canonical_lines']=[['line_id'=>'rcp-test-wood','source_building_id'=>4,'building_element_id'=>$element['element_id'],'building_element_revision'=>1,
-        'price_source_type'=>'article','source_reference'=>'sales:price:1','cost_components'=>$group['lines'][0]['cost_components'],'direct_total'=>$group['lines'][0]['cost_total']]];
+        'price_source_type'=>'article','source_reference'=>'sales:price:'.$anchorPrice,'cost_components'=>$group['lines'][0]['cost_components'],'direct_total'=>$group['lines'][0]['cost_total']]];
     $resolve=static fn(array $groups):array=>\Brebo\Office\Calculation\OfficeCalcReviewedCuttingPreview::resolve($service,$materialSource,7,1,$groups,'test:wood','2026-12-12');
     $resolved=$resolve([$group]);
     $parameters=['kerf_mm'=>3,'end_trim_mm'=>5,'min_reusable_mm'=>300,'max_handling_mm'=>6500];
     $cut=static fn(array $r,array $variants=[],?string $token=null,bool $confirmed=true):array=>\Brebo\Office\Calculation\OfficeCalcReviewedCuttingPreview::propose($materialSource,7,$r,$variants,$parameters,'2026-12-12',$token??$r['token'],$confirmed);
-    $result=$cut($resolved,['2:2']);
+    $result=$cut($resolved,[$alternativeId.':'.$alternativePrice]);
     $assert($result['prepared']['net_quantity_m']==='91.8000'&&$result['budgeted']['required_quantity']===$group['lines'][0]['required_quantity']
         &&$result['budgeted_material_cents']==='50490'&&$result['cutting_plan']['chosen']['net_mm']===91800,'Real document-to-catalogue cutting preview reconciles budget');
-    $assert($result['cutting_plan']['chosen']['variant']['price_id']===2&&$result['cutting_plan']['global_optimum_proven']===false,'Compare reviewed compatible article variants');
-    $reject(fn()=>$cut($resolved,['3:3']),'Incompatible profile used');
-    $reject(fn()=>$cut($resolved,['2:1']),'Forged price revision used');
+    $assert($result['cutting_plan']['chosen']['variant']['price_id']===$alternativePrice&&$result['cutting_plan']['global_optimum_proven']===false,'Compare reviewed compatible article variants');
+    $reject(fn()=>$cut($resolved,[$otherId.':'.$otherPrice]),'Incompatible profile used');
+    $reject(fn()=>$cut($resolved,[$alternativeId.':'.$anchorPrice]),'Forged price revision used');
     $reject(fn()=>$cut($resolved,[],'invalid-token'),'Stale selection used');
     $reject(fn()=>$cut($resolved,[],null,false),'Unconfirmed straight geometry used');
     $reject(fn()=>$resolve([array_replace($group,['quantity_override'=>'18.0000'])]),'Scope override used');
