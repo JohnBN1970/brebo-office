@@ -151,6 +151,82 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(bulk.MAX_ARCHIVE, 10 * 1024 ** 3)
         self.assertEqual(bulk.MAX_WORKSPACE, 50 * 1024 ** 3)
 
+
+    def test_inventory_all_documents_and_project_folders(self):
+        path = self.zip("dossiers.zip", [
+            ("Archief/2022/Project Noord/01 Offerteaanvragen/aanvraag.pdf", b"fixture request"),
+            ("Archief/2022/Project Noord/02 Tekeningen/gevel.dwg", b"fixture drawing"),
+            ("Archief/2022/Project Noord/03 Calculaties/begroting.calc", self.first),
+            ("Archief/2022/Project Noord/04 Offertes/offerte.pdf", b"fixture offer"),
+            ("Archief/2022/Project Noord/05 Opdracht/contract.pdf", b"fixture contract"),
+            ("Archief/2022/Project Noord/overig/onbekend.dat", b"unknown"),
+            ("Archief/2023/Project Zuid/02 Tekeningen/gevel.dwg", b"fixture drawing"),
+            ("Archief/2023/Project Zuid/03 Calculaties/raming.calc", self.second),
+            ("Archief/2023/Project Zuid/Offertes/offerteaanvraag.pdf", b"conflict"),
+            ("Archief/2023/Project Zuid/overig/nested.zip", b"not expanded"),
+            ("Archief/2023/Tekeningen/zonder-project.pdf", b"unassigned"),
+            ("los.pdf", b"unassigned")
+        ])
+        result = self.run_archive(path)
+        inventory = result["dossier_inventory"]
+        self.assertEqual(len(inventory["files"]), 12)
+        self.assertEqual(len(inventory["project_candidates"]), 2)
+        self.assertEqual(inventory["unassigned_file_count"], 2)
+        groups = {g["suggested_name"]: g for g in inventory["project_candidates"]}
+        self.assertEqual(groups["Project Noord"]["role_counts"]["aanvraag"], 1)
+        self.assertEqual(groups["Project Noord"]["role_counts"]["opdracht"], 1)
+        self.assertEqual(groups["Project Noord"]["file_count"], 6)
+        self.assertEqual(groups["Project Zuid"]["file_count"], 4)
+        self.assertEqual(groups["Project Noord"]["verified_building_ids"], [])
+        self.assertIsNone(groups["Project Noord"]["verified_project_id"])
+        self.assertIn("verify_project_stage_from_documents", groups["Project Noord"]["proposed_checks"])
+        drawings = [f for f in inventory["files"] if f["member"].endswith("gevel.dwg")]
+        self.assertEqual(drawings[0]["sha256"], drawings[1]["sha256"])
+        self.assertNotEqual(drawings[0]["candidate_id"], drawings[1]["candidate_id"])
+        self.assertEqual(drawings[0]["identical_content_occurrences"], 2)
+        conflict = next(f for f in inventory["files"] if f["member"].endswith("offerteaanvraag.pdf"))
+        self.assertEqual(conflict["classification_status"], "conflicting_hints")
+        self.assertEqual(conflict["suggested_role"], "onbekend")
+        nested = next(f for f in inventory["files"] if f["member"].endswith("nested.zip"))
+        self.assertTrue(nested["nested_archive"])
+        self.assertFalse(inventory["document_content_inspected"])
+        self.assertFalse(inventory["canonical_records_created"])
+        self.assertFalse(inventory["documents_linked"])
+        self.assertIn("Archief/2022/Project Noord/02 Tekeningen", inventory["directories"])
+
+    def test_inventory_only_without_reader_and_preserves_full_review(self):
+        path = self.tar("complete.tar.gz", [
+            ("Werk A/Calculaties/a.calc", self.first),
+            ("Werk A/Tekeningen/plattegrond.pdf", b"fixture drawing"),
+            ("Werk A/Offerteaanvragen/aanvraag.docx", b"fixture request")
+        ])
+        reviewed = self.run_archive(path)
+        def missing():
+            raise AssertionError("inventory must not need a native Access reader")
+        inventory_only = bulk.review_archive(path, self.workspace, missing, inventory_only=True)
+        self.assertEqual(inventory_only["status"], "inventory_review_required")
+        self.assertEqual(inventory_only["mode"], "inventory_only")
+        self.assertEqual(inventory_only["calc_files"], 1)
+        self.assertEqual(inventory_only["dossier_inventory"], reviewed["dossier_inventory"])
+        self.assertEqual(inventory_only["counts"]["reviewed"], 0)
+        digest = reviewed["archive"]["sha256"]
+        self.assertEqual(json.loads((self.workspace / "batches" / (digest + ".json")).read_text()), reviewed)
+        self.assertTrue((self.workspace / "batches" / (digest + ".inventory.json")).exists())
+        self.assertFalse(inventory_only["canonical_import_performed"])
+
+    def test_empty_and_unknown_folders_do_not_create_records(self):
+        path = self.root / "folders.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("Archief/2020/Lege map/", b"")
+            archive.writestr("Archief/2020/diversen/tekst.txt", b"private fixture")
+            archive.writestr("Archief/2020/los.calc", self.first)
+        result = bulk.review_archive(path, self.workspace, inventory_only=True)
+        inventory = result["dossier_inventory"]
+        self.assertIn("Archief/2020/Lege map", inventory["directories"])
+        self.assertEqual(inventory["project_candidates"], [])
+        self.assertEqual(inventory["unassigned_file_count"], 2)
+        self.assertFalse(inventory["canonical_records_created"])
+
     def test_no_reader_is_batch_blocker(self):
         path = self.zip("a.zip", [("a.calc", self.first)])
         def missing():

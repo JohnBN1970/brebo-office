@@ -77,3 +77,56 @@ verhoging van PHP/nginx-uploadlimieten, geen webrootopslag en geen
 rechtstreekse AI-providerupload. Eerst echte VPS-capaciteit vaststellen.
 Deze batch implementeert de **offline archiefverwerking**, niet de
 webupload, native mapping of vrijgave van kennis.
+
+
+## Integraal historisch dossier — mapcontext en documenten
+
+De opdrachtgever wil ook offerteaanvragen, tekeningen, bestekken, offertes,
+opdrachten en andere documenten uit dezelfde ZIP/TAR benutten om complete
+historische dossiers te reconstrueren. De archiefreview inventariseert nu
+alle reguliere bestanden en de oorspronkelijke mapboom, niet alleen .calc.
+Iedere leesbare bron krijgt een SHA-256; identieke inhoud kan binnen de batch
+worden herkend zonder afzonderlijke dossiercontexten samen te voegen.
+De originele archiefbron moet beschikbaar blijven: niet-Calc-documenten
+worden nog niet apart opgeslagen of in Office gekoppeld. Geneste archieven
+worden gemarkeerd, niet recursief uitgepakt.
+
+    python3 scripts/calc/import_access_archive.py "/private/projecten.zip" \
+      --workspace "$HOME/calc-bulk-review" --inventory-only
+
+De inventarisatiemodus werkt ook zonder MDB Tools en bewaart een afzonderlijk
+privémanifest, zonder eerdere volledige Calc-review te overschrijven.
+Mapnamen, bestandsnamen en extensies leveren uitsluitend classificatie- en
+projectgroeperingsvoorstellen. Onbekende en tegenstrijdige aanwijzingen
+blijven ter beoordeling; jaartallen en generieke archiefmappen zijn geen
+projectidentiteit. Geen inhoudelijke documentinterpretatie, BAG-adres,
+gebouwidentiteit, relatie, opdrachtstatus of calculatiegoedkeuring afleiden
+uit bestandsnamen. Echte inhoudsanalyse is een vervolgstap.
+
+Beoogde logische structuur per dossier (digitale links in Office, niet
+fysiek hernoemen of verplaatsen van de bron):
+
+- Aanvraag en correspondentie (CRM / Deal / historische status).
+- Gebouwen, adres-/blokgegevens, tekeningen, bestekken en inspecties.
+- Calculaties, offertes en aantoonbare opdrachtbevestigingen.
+- Werkvoorbereiding, planning, inkoop en uitvoering.
+- Rapportage, oplevering, garanties en financiële documenten.
+
+De volgende inhoudelijke beoordelingslaag moet adres-/gebouwvoorstellen uit
+documenten met paginaverwijzing en bronrevisie vergelijken met bestaande
+gebouwrecords (BAG/PDOK of Belgische adresbron), relaties en CRM-/projectdata.
+Eén project kan meerdere gebouwen betreffen en één gebouw meerdere
+projecten. Bij exact geverifieerde identiteit bestaande records koppelen;
+bij unieke nieuwe identiteit gecontroleerd laten aanmaken via bestaande
+OfficeBuildingCreateService, CRM-/projectservices en
+OfficeProjectDocumentService. Bij conflict, gebrek aan rechten of
+ontbrekende gegevens een beoordelingspunt aanmaken. Geen automatisch
+actief project, nieuwe factuur, opdracht of kennisgoedkeuring uit een
+historische map. Eerst dry-run met aantallen, onderbouwing, doublures,
+nieuwe/te koppelen records en onzekerheden; expliciete batchbevestiging,
+revisie-/ACL-/hashcontrole, idempotentie en audit voor daadwerkelijke
+canonieke verwerking. Geen parallel gebouw- of documentregister.
+
+De nieuwe dossierinventaris is alleen-lezen en gebruikt geen AI-provider.
+De echte documentinhoud, automatische gebouwherkenning en het
+goedgekeurd aanmaken/koppelen zijn nog niet gerealiseerd.

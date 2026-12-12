@@ -21,6 +21,7 @@ import tempfile
 import zipfile
 
 import import_access_preview as preview
+import import_project_archive_inventory as dossier
 
 GIB = 1024 ** 3
 MAX_ARCHIVE = 10 * GIB
@@ -121,6 +122,22 @@ def copy_member(stream, destination, expected):
     return digest.hexdigest()
 
 
+def hash_member(stream, expected):
+    digest = hashlib.sha256()
+    length = 0
+    while True:
+        block = stream.read(min(CHUNK, expected - length + 1))
+        if not block:
+            break
+        length += len(block)
+        if length > expected:
+            error("calc_archive_member_size_mismatch")
+        digest.update(block)
+    if length != expected:
+        error("calc_archive_member_size_mismatch")
+    return digest.hexdigest()
+
+
 def verify_cache(directory, digest):
     """Reuse only an intact, privately stored review of these exact source bytes."""
     private_directory(directory)
@@ -208,7 +225,7 @@ def members(stream):
                 yield name, entry.size, lambda e=entry: archive.extractfile(e), True
 
 
-def review_archive(source, workspace, reader_factory=preview.MdbReader):
+def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inventory_only=False):
     source, workspace = Path(source), Path(workspace)
     if workspace.is_symlink() or workspace.resolve().is_relative_to(preview.REPO):
         error("calc_archive_private_workspace_required")
@@ -228,10 +245,12 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader):
         staging = private_directory(root / "staging", create=True)
         used = workspace_bytes(root)
         # Missing reader is a batch blocker, not thousands of false file errors.
-        reader_factory()
+        if not inventory_only:
+            reader_factory()
         with archive_file(source) as (stream, initial):
             archive_hash = stream_hash(stream)
             records = []
+            inventory_entries = []
             seen = set()
             count = calc_count = expanded = 0
             for name, size, opener, regular in members(stream):
@@ -244,13 +263,29 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader):
                 expanded += size
                 if size < 0 or expanded > MAX_EXPANDED:
                     error("calc_archive_expansion_limit")
-                if not regular or PurePosixPath(name).suffix.lower() != ".calc":
+                inventory_entry = {"member": name, "bytes": size, "kind": "file" if regular else "directory",
+                                   "sha256": None, "integrity_status": "not_read"}
+                inventory_entries.append(inventory_entry)
+                if not regular:
+                    inventory_entry["integrity_status"] = "directory"
                     continue
-                calc_count += 1
-                if calc_count > MAX_CALC:
-                    error("calc_archive_calc_count_limit")
+                is_calc = PurePosixPath(name).suffix.lower() == ".calc"
+                if is_calc:
+                    calc_count += 1
+                    if calc_count > MAX_CALC:
+                        error("calc_archive_calc_count_limit")
+                if inventory_only or not is_calc:
+                    try:
+                        with opener() as content:
+                            inventory_entry["sha256"] = hash_member(content, size)
+                        inventory_entry["integrity_status"] = "hashed"
+                    except (preview.ReviewError, zipfile.BadZipFile, RuntimeError,
+                            NotImplementedError, EOFError):
+                        inventory_entry["integrity_status"] = "unreadable"
+                    continue
                 record = {"member": name, "bytes": size}
                 if not 24 <= size <= preview.MAX_SOURCE:
+                    inventory_entry['integrity_status'] = 'calc_size_blocked'
                     records.append({**record, "status": "blocked", "reason": "calc_source_size_or_type"})
                     continue
                 # Stage at most one source, not a fully extracted archive.
@@ -263,8 +298,11 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader):
                             digest = copy_member(content, staged, size)
                     except (preview.ReviewError, zipfile.BadZipFile, RuntimeError,
                             NotImplementedError, EOFError):
+                        inventory_entry['integrity_status'] = 'unreadable'
                         records.append({**record, "status": "blocked", "reason": "calc_archive_member_unreadable"})
                         continue
+                    inventory_entry['sha256'] = digest
+                    inventory_entry['integrity_status'] = 'hashed'
                     record["sha256"] = digest
                     destination = cache / digest
                     if destination.exists() or destination.is_symlink():
@@ -290,15 +328,23 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader):
                 error("calc_archive_source_changed")
         counts = {key: sum(record["status"] == key for record in records)
                   for key in ("reviewed", "already_reviewed", "blocked")}
+        inventory = dossier.build_inventory(archive_hash, inventory_entries)
+        unreadable = sum(row["integrity_status"] == "unreadable" for row in inventory["files"])
         result = {"contract": CONTRACT,
-                  "status": "review_completed_with_errors" if counts["blocked"] else "mapping_review_required",
+                  "status": ("inventory_review_required" if inventory_only else
+                             "review_completed_with_errors" if counts["blocked"] or unreadable else
+                             "mapping_review_required"),
+                  "mode": "inventory_only" if inventory_only else "calc_review_and_inventory",
+                  "dossier_inventory": inventory,
+                  "unreadable_dossier_files": unreadable,
                   "archive": {"sha256": archive_hash, "bytes": initial.st_size},
                   "entries": count, "calc_files": calc_count, "expanded_bytes": expanded,
                   "counts": counts, "members": records,
                   "canonical_import_performed": False, "knowledge_approved": False,
                   "totals_reconciled": False}
         require_capacity(root, used, len(json.dumps(result, ensure_ascii=False).encode()) * 2 + 4096)
-        atomic_manifest(batches / (archive_hash + ".json"), result)
+        suffix = ".inventory.json" if inventory_only else ".json"
+        atomic_manifest(batches / (archive_hash + suffix), result)
         return result
 
 
@@ -307,6 +353,8 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument("--workspace", type=Path, required=True,
                         help="Existing 0700 private directory outside the repository")
+    parser.add_argument("--inventory-only", action="store_true",
+                        help="Inventory all dossier files and folder hints without a native MDB reader")
     args = parser.parse_args()
     if os.geteuid() == 0:
         print("CALC_ACCESS_ARCHIVE_BLOCKED: nonroot_required", file=sys.stderr)
@@ -315,7 +363,7 @@ def main():
     try:
         resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3,) * 2)
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        result = review_archive(args.archive, args.workspace)
+        result = review_archive(args.archive, args.workspace, inventory_only=args.inventory_only)
     except preview.ReviewError as exc:
         print("CALC_ACCESS_ARCHIVE_BLOCKED: " + str(exc), file=sys.stderr)
         return 2
@@ -324,11 +372,17 @@ def main():
         print("CALC_ACCESS_ARCHIVE_BLOCKED: invalid_archive_or_workspace", file=sys.stderr)
         return 2
     counts = result["counts"]
+    inventory = result["dossier_inventory"]
+    print("OFFICE_DOSSIER_INVENTORY: "
+          f"files={len(inventory['files'])} candidates={len(inventory['project_candidates'])} "
+          f"unassigned={inventory['unassigned_file_count']} review=REQUIRED")
+    if args.inventory_only:
+        return 3 if result["unreadable_dossier_files"] else 0
     print("CALC_ACCESS_ARCHIVE_REVIEW: "
           f"files={result['calc_files']} reviewed={counts['reviewed']} "
           f"already_reviewed={counts['already_reviewed']} blocked={counts['blocked']} "
           "mapping=REQUIRED")
-    return 3 if counts["blocked"] else 0
+    return 3 if counts["blocked"] or result["unreadable_dossier_files"] else 0
 
 
 if __name__ == "__main__":
