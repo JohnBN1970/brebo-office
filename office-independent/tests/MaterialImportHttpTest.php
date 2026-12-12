@@ -10,6 +10,7 @@ foreach([
  'CREATE TABLE office_module_permissions(operator_id VARCHAR(128),module VARCHAR(32),permission VARCHAR(32))'
 
 ]as$sql)$db->exec($sql);
+$db->exec('CREATE TABLE office_development_migrations(migration_id VARCHAR(191) PRIMARY KEY,checksum CHAR(64) NOT NULL) ENGINE=InnoDB');
 require_once __DIR__.'/../deployment/vps/material-catalog-migrate.php';
 if(materialCatalogMigrate($db,dirname(__DIR__),false)!=='PENDING_EMPTY_TARGET')throw new RuntimeException('Expected empty target plan');
 if((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='brebo_supplier'")->fetchColumn()!==0)throw new RuntimeException('Plan wrote schema');
@@ -20,6 +21,7 @@ try {
 } catch(RuntimeException $e) {
  if($e->getMessage()!=='EXISTING_OR_PARTIAL_CATALOG_REQUIRES_RECONCILIATION')throw $e;
 }
+if((int)$db->query("SELECT COUNT(*) FROM office_development_migrations WHERE migration_id='canonical-material-catalog-20261212-v1'")->fetchColumn()!==1)throw new RuntimeException('Missing migration ledger');
 echo "MATERIAL_CATALOG_MIGRATION=PASS\n";
 require_once __DIR__.'/../src/Documents/OfficeDocumentRegistry.php';
 foreach(\Brebo\Office\Documents\OfficeDocumentRegistry::schema()as$sql)$db->exec($sql);
