@@ -9,6 +9,8 @@ on:
       - 'office-independent/src/WorkingBudget/PurchaseOrderIssueService.php'
       - 'office-independent/src/Governance/Infrastructure/PdoOfficeGovernanceStore.php'
       - 'office-independent/tests/StockPurchaseControlFixture.php'
+      - 'office-independent/tests/StockPurchaseReviewHttpFixture.php'
+      - 'office-independent/public/office-governance.php'
       - 'office-independent/src/Resources/OfficeStockWorkspace.php'
       - 'office-independent/public/office-stock.php'
       - 'office-independent/resources/office-stock.css'
@@ -74,6 +76,8 @@ jobs:
           php -l office-independent/deployment/hostinger/office-test-index.php
           php -l office-independent/src/WorkingBudget/StockPurchaseControl.php
           php -l office-independent/tests/StockPurchaseControlFixture.php
+          php -l office-independent/tests/StockPurchaseReviewHttpFixture.php
+          php -l office-independent/public/office-governance.php
           php -l office-independent/src/WorkingBudget/PurchaseOrderIssueService.php
           php -l office-independent/src/Governance/Infrastructure/PdoOfficeGovernanceStore.php
           php -l office-independent/src/WorkingBudget/StockLedgerService.php
