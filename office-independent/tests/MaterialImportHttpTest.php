@@ -7,17 +7,14 @@ $db=new PDO($dsn,'root',getenv('MATERIAL_TEST_PASSWORD')?:'',[PDO::ATTR_ERRMODE=
 foreach([
  'CREATE TABLE office_operator_accounts(id VARCHAR(128) PRIMARY KEY,username VARCHAR(190),can_edit_crm TINYINT,active TINYINT)',
  'CREATE TABLE office_operator_sessions(token_hash CHAR(64) PRIMARY KEY,operator_id VARCHAR(128),expires_at DATETIME,revoked_at DATETIME NULL)',
- 'CREATE TABLE office_module_permissions(operator_id VARCHAR(128),module VARCHAR(32),permission VARCHAR(32))',
- 'CREATE TABLE brebo_supplier(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,name VARCHAR(255),active TINYINT)',
- 'CREATE TABLE brebo_article(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,code VARCHAR(64) UNIQUE,description VARCHAR(512),search_text TEXT,base_unit VARCHAR(16),cost_category VARCHAR(32),active TINYINT,created INT,changed INT)',
- 'CREATE TABLE brebo_supplier_article(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,article_id INT,supplier_id INT,supplier_article_no VARCHAR(128),order_unit VARCHAR(16),use_unit VARCHAR(16),conversion_factor DECIMAL(18,6),minimum_order DECIMAL(18,4),active TINYINT,UNIQUE KEY supplier_code(supplier_id,supplier_article_no))',
- 'CREATE TABLE brebo_catalog_import(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,supplier_id INT,standard VARCHAR(32),source_name VARCHAR(255),source_hash CHAR(64) UNIQUE,price_date VARCHAR(10),status VARCHAR(32),record_count INT,created INT)',
- 'CREATE TABLE brebo_article_price(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,supplier_article_id INT,catalog_import_id INT,valid_from VARCHAR(10),valid_until VARCHAR(10) NULL,quantity_from DECIMAL(18,4),net_price DECIMAL(18,4),currency CHAR(3))'
+ 'CREATE TABLE office_module_permissions(operator_id VARCHAR(128),module VARCHAR(32),permission VARCHAR(32))'
+
 ]as$sql)$db->exec($sql);
+$db->exec(file_get_contents(__DIR__.'/../schema/office-canonical-material-catalog.sql'));
 $db->exec(file_get_contents(__DIR__.'/../deployment/hostinger/sql/material-import-review-ledger.sql'));
 require_once __DIR__.'/../src/Documents/OfficeDocumentRegistry.php';
 foreach(\Brebo\Office\Documents\OfficeDocumentRegistry::schema()as$sql)$db->exec($sql);
-$db->exec("INSERT INTO office_operator_accounts VALUES('alice','alice-test',0,1),('bob','bob-test',0,1); INSERT INTO office_module_permissions VALUES('alice','materials','read'),('alice','materials','import'),('bob','materials','read'); INSERT INTO brebo_supplier(name,active)VALUES('Leverancier A',1)");
+$db->exec("INSERT INTO office_operator_accounts VALUES('alice','alice-test',0,1),('bob','bob-test',0,1); INSERT INTO office_module_permissions VALUES('alice','materials','read'),('alice','materials','import'),('bob','materials','read'); INSERT INTO brebo_supplier(code,name,active)VALUES('CI-A','Leverancier A',1)");
 $alice=str_repeat('a',64);$bob=str_repeat('b',64);$q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 foreach(['alice'=>$alice,'bob'=>$bob]as$id=>$token)$q->execute([hash('sha256',$token),$id,gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=sys_get_temp_dir().'/office-material-http-'.bin2hex(random_bytes(8));mkdir($root,0700);mkdir($root.'/public',0700);mkdir($root.'/storage',0700);
