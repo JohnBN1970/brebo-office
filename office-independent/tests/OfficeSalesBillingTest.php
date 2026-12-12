@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/src/Sales/OfficeSalesSchema.php';
 require dirname(__DIR__).'/src/Sales/OfficeSalesService.php';
-require dirname(__DIR__).'/src/Sales/OfficeSalesPdf.php';
+require_once dirname(__DIR__).'/src/Sales/OfficeSalesPdf.php';
 require dirname(__DIR__).'/src/Sales/OfficeSalesView.php';
 use Brebo\Office\Sales\OfficeSalesBilling as Billing;
 use Brebo\Office\Sales\OfficeSalesService as Sales;

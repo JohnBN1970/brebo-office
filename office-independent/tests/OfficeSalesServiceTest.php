@@ -100,6 +100,11 @@ $archivedHtml=OfficeSalesView::render([$archived],$archived,[],[],[],'CSRF',true
 check(str_contains($archivedHtml,'geen betaalverzoek')&&!str_contains($archivedHtml,'name="action" value="invoice"')&&!str_contains($archivedHtml,'id="sales-draft"'),'Archived concept is read-only without payment request');
 // Legacy PDF is explicitly a reconstruction; no silent archive on a read.
 check($one->pdf($paidId)['archived']===false,'Legacy reconstruction not an issued archive');
+putenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED=enabled');
+$blocked=$one->save($input);
+denied(fn()=>$one->prepare($blocked,1,'invoice','klant@example.com','Factuur',['21'=>'99'],'2026-11-07'));
+check($one->get($blocked)['status']==='draft','Missing required archive blocks before transport');
+putenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED');
 $db->exec(\Brebo\Office\Sales\OfficeSalesIssuedDocument::schema(true));
 $documentId=$one->save($input);
 $documentDelivery=$one->prepare($documentId,1,'invoice','klant@example.com','Factuur',['21'=>'99'],'2026-11-07');
@@ -113,10 +118,4 @@ $db->exec("UPDATE office_finance_sales_issued_document SET sha256='broken' WHERE
 denied(fn()=>$one->pdf($documentId));
 $db->exec("DELETE FROM office_finance_sales_issued_document WHERE invoice_id=$documentId");
 denied(fn()=>$one->pdf($documentId));
-$db->exec('DROP TABLE office_finance_sales_issued_document');
-putenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED=enabled');
-$blocked=$one->save($input);
-denied(fn()=>$one->prepare($blocked,1,'invoice','klant@example.com','Factuur',['21'=>'99'],'2026-11-07'));
-check($one->get($blocked)['status']==='draft','Missing required archive blocks before transport');
-putenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED');
 echo "OFFICE_SALES_SERVICE_OK\n";
