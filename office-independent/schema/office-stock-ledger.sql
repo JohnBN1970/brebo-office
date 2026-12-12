@@ -165,3 +165,19 @@ CREATE TABLE IF NOT EXISTS office_stock_material_plan_events (
   UNIQUE KEY uq_stock_material_plan_revision (baseline_line_id,revision),
   CONSTRAINT fk_stock_material_plan_event_budget FOREIGN KEY (baseline_line_id) REFERENCES office_calc_work_budget_lines(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_delivery_confirmations (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  order_line_id BIGINT UNSIGNED NOT NULL,
+  order_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  revision BIGINT UNSIGNED NOT NULL,
+  open_milli BIGINT UNSIGNED NOT NULL,
+  expected_on DATE NULL,
+  evidence VARCHAR(500) NOT NULL,
+  actor_id BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_stock_delivery_revision (order_line_id,revision),
+  CONSTRAINT fk_stock_delivery_order_line FOREIGN KEY (order_line_id) REFERENCES office_work_budget_purchase_order_lines(id),
+  CHECK (revision>0 AND open_milli>0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
