@@ -25,6 +25,10 @@ final class OfficeProjectTrafficLight {
     if (in_array($status, ['gereed','completed','afgevoerd','vervallen'], true)) {
       return ['color'=>'gray','label'=>'Afgesloten','reason'=>'Project is afgesloten'];
     }
+    if(($project['planning_source']??'')==='wbs'
+      && ((int)($project['planning_draft_count']??0)>0||(int)($project['planning_missing_dates']??0)>0)) {
+      return ['color'=>'orange','label'=>'Concept / onvolledig','reason'=>'WBS-planning bevat conceptactiviteiten of ontbrekende datums'];
+    }
     $items = $project['plan_items'] ?? [];
     if ($items !== [] && count(array_filter($items, static fn(array $p): bool => !in_array(strtolower(trim((string)($p['status'] ?? ''))), ['ontrack','op schema','done','gereed','planned','gepland'], true))) === 0) {
       return ['color'=>'green','label'=>'Op schema','reason'=>'Geen geregistreerde knelpunten in de planning'];

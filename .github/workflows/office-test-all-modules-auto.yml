@@ -187,6 +187,15 @@ jobs:
           set -euo pipefail
           php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_ONSITE_REPORT_TEST_USER"), getenv("OFFICE_ONSITE_REPORT_TEST_PASSWORD")); $db->exec("CREATE DATABASE onsite_project_reports_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
           php office-independent/tests/OfficeOnSiteProjectReportsMariaDbTest.php
+      - name: Verify physical stock, audit and concurrent reservations on isolated MariaDB
+        env:
+          OFFICE_STOCK_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_stock_ledger_ci;charset=utf8mb4
+          OFFICE_STOCK_CI_USER: root
+          OFFICE_STOCK_CI_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_STOCK_CI_USER"), getenv("OFFICE_STOCK_CI_PASSWORD")); $db->exec("CREATE DATABASE office_stock_ledger_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/StockLedgerMariaDbTest.php
       - name: Verify canonical Calc building truth reader
         run: php office-independent/tests/OfficeCalcBuildingTruthReaderTest.php
       - name: Verify canonical native building columns

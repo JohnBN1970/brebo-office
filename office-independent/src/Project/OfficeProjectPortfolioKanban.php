@@ -5,6 +5,7 @@ namespace Brebo\Office\Project;
 /** Read-only native project Kanban: only authorized project rows from caller. */
 final class OfficeProjectPortfolioKanban {
   public static function render(array $projects, string $base): string {
+    require_once __DIR__.'/OfficeProjectPlanReader.php';
     $e = static fn(mixed $v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $groups = [];
     foreach ($projects as $project) {
@@ -29,6 +30,8 @@ final class OfficeProjectPortfolioKanban {
         $html .= '<div style="margin-top:10px">'.OfficeProjectTrafficLight::render($project).'</div>';
         if (isset($project['project_leader']) && trim((string)$project['project_leader']) !== '') $html .= '<div class="office-kanban-meta">Projectleider: '.$e($project['project_leader']).'</div>';
         if (isset($project['planned_end']) && trim((string)$project['planned_end']) !== '') $html .= '<div class="office-kanban-meta">Geplande einddatum: '.$e($project['planned_end']).'</div>';
+        $labor=OfficeProjectPlanReader::laborLabel($project);
+        if($labor!=='')$html.='<div class="office-kanban-meta">'.$e($labor).'</div>';
         $html .= '</article>';
       }
       $html .= '</section>';

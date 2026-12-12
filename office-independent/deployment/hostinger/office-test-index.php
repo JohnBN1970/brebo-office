@@ -72,6 +72,7 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test'
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 $maintenanceAssets = [
   '/office-test/assets/office-maintenance.css' => ['office-maintenance.css','text/css'],
+  '/office-test/assets/office-stock.css' => ['office-stock.css','text/css'],
   '/office-test/assets/office-maintenance.js' => ['office-maintenance.js','application/javascript'],
 ];
 if (is_string($path) && isset($maintenanceAssets[$path])) {
@@ -99,6 +100,8 @@ if (isset($calculationAssets[$path]) && in_array($_SERVER['REQUEST_METHOD'] ?? '
 
 $routes = [
   '/office-test/materialen' => 'office-materials.php',
+  '/office-test/resources/voorraad' => 'office-stock.php',
+  '/office-test/instellingen/voorraad' => 'office-stock.php',
   '/office-test/onderhoud' => 'office-maintenance.php',
   '/office-test/beheer/ai-kennis' => 'office-ai-knowledge.php',
   '/office-test/calculatie' => 'office-calc-crm-workbench.php',

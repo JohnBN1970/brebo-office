@@ -21,6 +21,7 @@ import tempfile
 import time
 from urllib.parse import urlencode, urlsplit, parse_qs
 import xml.etree.ElementTree as ET
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -138,6 +139,37 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
     photo_path = photo_root / photo_key
     photo_path.parent.mkdir(parents=True)
     photo_path.write_bytes(photo_bytes)
+    # Entirely fictitious XLSX reference catalogues in the private storage fixture.
+    library_root = photo_root / "mjop-reference"
+    library_root.mkdir()
+    def reference_xlsx(filename, rows):
+        ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        ET.register_namespace("", ns)
+        root = ET.Element(f"{{{ns}}}worksheet")
+        sheet = ET.SubElement(root, f"{{{ns}}}sheetData")
+        for nr, values in enumerate(rows, 1):
+            row = ET.SubElement(sheet, f"{{{ns}}}row", r=str(nr))
+            for col, value in values.items():
+                cell = ET.SubElement(row, f"{{{ns}}}c", r=f"{col}{nr}", t="inlineStr")
+                inline = ET.SubElement(cell, f"{{{ns}}}is")
+                ET.SubElement(inline, f"{{{ns}}}t").text = value
+        with ZipFile(library_root / filename, "w") as archive:
+            archive.writestr("xl/worksheets/sheet1.xml", ET.tostring(root, encoding="utf-8"))
+    reference_xlsx("building-parts.xlsx", [
+        {"A": "BuildingPartCodeLibraryItem"},
+        {"A": "Code", "B": "Description:nl", "F": "DefectLibraryCategoryCodes"},
+        {"A": "21", "B": "CI bronbouwdeel <script>", "F": '["CI.1"]'},
+        {"A": "47", "B": "CI ander bronbouwdeel", "F": '["CI.2"]'}])
+    reference_xlsx("defects.xlsx", [
+        {"A": "Category", "F": "Defect"},
+        {"A": "Code", "B": "Description:nl", "F": "Code", "G": "Description:nl", "O": "Severity", "P": "Intensity", "Q": "ExtentPercentage"},
+        {"A": "CI.1", "B": "CI categorie", "F": "CI-BRON-D", "G": "CI brongebrek", "O": "2"},
+        {"A": "CI.2", "B": "CI andere categorie", "F": "CI-VERKEERD-D", "G": "CI ander brongebrek", "O": "3"}])
+    reference_xlsx("activities.xlsx", [
+        {"A": "Activity"},
+        {"A": "BuildingPartCode", "B": "Code", "C": "Description:nl", "G": "Cycle", "H": "Unit", "I": "Rate", "J": "VATRate"},
+        {"A": "21", "B": "CI-BRON-M", "C": "CI bronactiviteit", "G": "8", "H": "m2", "I": "12.34", "J": "3"},
+        {"A": "00.21", "B": "CI-LOS-M", "C": "CI afwijkende bronactiviteit", "I": "20", "J": "2"}])
     database = temp / "fixture.sqlite"
     db = sqlite3.connect(database)
     db.executescript("""
@@ -195,7 +227,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED="enabled",
                OFFICE_CRM_AUTH_MODE="session_only", OFFICE_CRM_SESSION_MODE="enabled",
                OFFICE_LOGIN_ENABLED="enabled", OFFICE_CL204_CSRF_SECRET=secrets.token_hex(32),
-               OFFICE_DOCUMENT_STORAGE_ROOT=str(photo_root),
+               OFFICE_DOCUMENT_STORAGE_ROOT=str(photo_root), OFFICE_TEST_MJOP_REFERENCE_ENABLED="enabled",
                OFFICE_INTAKE_PDO_DSN=f"sqlite:{database}", OFFICE_INTAKE_DB_USER="", OFFICE_INTAKE_DB_PASSWORD="",
                OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED="disabled",
                OFFICE_TEST_AI_KNOWLEDGE_ENABLED="enabled", OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED="enabled",
@@ -384,6 +416,41 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                                 "reference_quantity": 100, "risk": "high", "latest_year": 2027, "photo_document_id": 100,
                                 "photo_caption": "Fictieve foto voor de technische controle"})
             defect = persisted()["defects"][0]["id"]
+
+            # Source choices are read-only previews using real building/defect context.
+            saved_before_reference = persisted()
+            revision_before_reference = controls()["revision"]
+            status, _, body = request(query={"tab": "inspection", "reference_pick": "21"}, accept="text/html")
+            demand(status == 200 and b"Bouwdelenbibliotheek" in body and b'CI bronbouwdeel &lt;script&gt;' in body
+                   and b'name="entity[classification]" value="21"' in body and b'name="entity[code]" value=""' in body
+                   and b'CI bronbouwdeel <script>' not in body, "Building part source preview is missing or unsafe")
+            status, _, body = request(query={"tab": "defects", "reference_element": element, "reference_pick": "CI-BRON-D"}, accept="text/html")
+            demand(status == 200 and b"CI brongebrek" in body and b"CI-VERKEERD-D" not in body
+                   and b'name="entity[code]" value="CI-BRON-D"' in body
+                   and b'name="entity[extent_percent]" value=""' in body, "Defect category filter or unassessed fields incorrect")
+            status, _, body = request(query={"tab": "defects", "reference_element": element, "reference_pick": "CI-VERKEERD-D"}, accept="text/html")
+            demand(status == 200 and b"Bronbibliotheek of selectie niet beschikbaar" in body
+                   and b'name="entity[code]" value="CI-VERKEERD-D"' not in body, "Unrelated defect copied")
+            measure_query = {"tab": "measures", "reference_element": element, "reference_defect": defect, "reference_pick": "CI-BRON-M"}
+            status, _, body = request(query=measure_query, accept="text/html")
+            demand(status == 200 and b"CI bronactiviteit" in body and b"CI-LOS-M" not in body
+                   and b'name="entity[unit_cost_euros]" value=""' in body and b'name="entity[vat_percent]" value=""' in body
+                   and b'name="entity[first_year]" value=""' in body and b'name="entity[cycle_years]" value="8"' in body
+                   and ('value="' + defect + '" selected').encode() in body, "Activity source preview invents values or drops defect")
+            status, _, body = request(2, query=measure_query, accept="text/html")
+            demand(status == 200 and b"Activiteitenbibliotheek" not in body and b"CI bronactiviteit" not in body, "Read-only operator receives source selection")
+            status, _, body = request(query={"tab": "inspection", "edit": "new-measure-for-defect:" + defect}, accept="text/html")
+            demand(status == 200 and b"Kies uit de bronbibliotheek" in body and ("reference_defect=" + defect).encode() in body,
+                   "Existing matrix editor cannot open contextual library")
+            demand(b"Conditie, risico en prioriteit" in body and b"Prioriteitenlijst op geregistreerd risico" in body,
+                   "Condition-risk overview missing")
+            status, _, _ = request(data={**controls(), "action": "save_measure", "entity": {"element_id": element, "defect_id": defect,
+                "description": "CI lege raming", "kind": "herstel", "quantity": 1, "unit": "m2", "unit_cost_euros": "",
+                "vat_percent": "", "first_year": 2027, "cycle_years": 8}})
+            demand(status == 422, "Blank measure cost or VAT accepted as zero")
+            demand(persisted() == saved_before_reference and controls()["revision"] == revision_before_reference,
+                   "Reference previews or rejected blank cost modified dossier")
+            print("OFFICE_MJOP_REFERENCE_HTTP_PASS")
 
             # Source-backed advice is a preview only, through the real authenticated inspection endpoint.
             rule_id = "b" * 32
@@ -896,6 +963,225 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                    "Editing the dossier rewrote the issued report")
             demand(b"Fictieve MJOP HTTP-proef" in request(2, query={"report": report_id, "format": "html"}, accept="text/html")[2],
                    "Issued report renders the current dossier instead of its snapshot")
+            # Versioned client policy: real route, real ACL/revision and persisted assessment.
+            profile = {"name": "Fictief DMJOP <beleid>", "plan_type": "dmjop",
+                       "starts": dict(zip(("safety","structure","heritage","use","damage","complaints","appearance"),
+                                          (1,1,3,3,4,5,7))), "pri": [1,2,2,3,3,3,4,4,4]}
+            before_policy = controls()
+            before_policy_plan = data_state()["plan"]
+            status, _, page = request(query={"tab": "policy"}, accept="text/html")
+            demand(status == 200 and page.count(b'data-mjop-policy-range') == 7
+                   and page.count(b'data-ri-level=') == 21, "Nine-point policy block editor not rendered")
+            demand(request(2, query={"tab": "policy"}, data={**before_policy, "action":"save_policy", "entity":profile})[0] == 403,
+                   "Reader can write policy")
+            invalid = {**profile, "starts": {**profile["starts"], "safety": 8}}
+            demand(request(query={"tab":"policy"}, data={**before_policy, "action":"save_policy", "entity":invalid})[0] == 422,
+                   "Triplet outside nine-point scale accepted")
+            demand(controls()["revision"] == before_policy["revision"], "Rejected policy changed revision")
+            current = save("save_policy", profile)
+            profile_hash = current["dossier"]["maintenance_policy"]["active"]
+            demand(current["dossier"]["maintenance_policy"]["profiles"][profile_hash] == profile, "Policy not persisted exactly")
+            demand(all(current["plan"][key] == before_policy_plan[key] for key in ("summary","years","occurrences","allocations","allocation_years")),
+                   "Policy silently changed existing cost plan")
+            demand(request(query={"tab":"policy"}, data={**before_policy, "action":"save_policy", "entity":profile})[0] == 409,
+                   "Stale policy revision accepted")
+            status, _, page = request(2, query={"tab":"policy"}, accept="text/html")
+            demand(status == 200 and b"Fictief DMJOP &lt;beleid&gt;" in page and b'value="save_policy"' not in page,
+                   "Read-only policy leaks a write form or raw markup")
+            effects = {k:"none" for k in profile["starts"]}
+            effects["structure"]="medium"
+            effects["appearance"]="low"
+            current = save("save_defect", {"id":defect, "assessment_apply":True, "assessment_profile":profile_hash,
+                                           "risk_effects":effects, "ri_override":4, "pri_override":1,
+                                           "assessment_reason":"Fictieve gemotiveerde afwijking"})
+            saved_assessment = current["dossier"]["defects"][0]["policy_assessment"]
+            demand(saved_assessment["computed_ri"] == 2 and saved_assessment["computed_pri"] == 2
+                   and saved_assessment["ri"] == 4 and saved_assessment["pri"] == 1,
+                   "Server-side RI/PRI result or override lost")
+            status, _, page = request(2, query={"tab":"inspection", "part":element}, accept="text/html")
+            demand(status == 200 and b"RI 4" in page and b"data-mjop-part-workspace" in page
+                   and ('data-mjop-selected-part="'+element+'"').encode() in page
+                   and b"Gebreken, foto" in page and b"Maatregelen en planjaren" in page,
+                   "Selected integrated read-only inspection does not display linked records")
+            demand(b"Gebrek bewerken" not in page, "Reader gains edit action in integrated inspection")
+            status, _, page = request(2, query={"view":"report","format":"html"}, accept="text/html")
+            demand(status == 200 and b"RI/PRI" in page and b"Fictief DMJOP &lt;beleid&gt;" in page
+                   and b"Fictieve gemotiveerde afwijking" in page,
+                   "Report does not preserve the policy and manual risk explanation")
+            old = controls()
+            demand(request(data={**old, "action":"save_defect", "entity":{"id":defect,"assessment_apply":True,
+                "assessment_profile":profile_hash,"risk_effects":effects,"pri_override":4,"assessment_reason":""}})[0] == 422,
+                   "Unmotivated override accepted")
+            revised = {**profile, "starts":{**profile["starts"],"structure":7}}
+            current = save("save_policy",revised)
+            demand(current["dossier"]["defects"][0]["policy_assessment"] == saved_assessment,
+                   "Policy revision silently rewrites inspected data")
+            demand(b"herbeoordeling nodig" in request(2, query={"tab":"inspection"}, accept="text/html")[2],
+                   "Earlier policy not marked for explicit reassessment")
+            current = save("save_policy",{"template_id":profile_hash})
+            demand(current["dossier"]["maintenance_policy"]["active"] == profile_hash
+                   and len(current["dossier"]["maintenance_policy"]["profiles"]) == 2,
+                   "Saved profile cannot be reused")
+            demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers WHERE building_id=20").fetchone()[0] == 0,
+                   "Building policy crossed dossier boundary")
+            print("MAINTENANCE_VERSIONED_RI_PRI_HTTP=PASS")
+            # Policy-backed technical advice and exact one-time cost savings.
+            rules = {"source":"Fictief vastgesteld beleid", "condition":[10,8,5,3,1,0],
+                     "ri":[0,1,2,3,4,5,6,7,8], "pri":[0,2,4,6]}
+            current = save("save_policy",{**profile,"year_rules":rules})
+            year_hash = current["dossier"]["maintenance_policy"]["active"]
+            current = save("save_defect",{"id":defect,"assessment_apply":True,
+                                           "assessment_profile":year_hash,"risk_effects":effects})
+            status, _, page = request(query={"tab":"planning"},accept="text/html")
+            demand(status==200 and b"Onderbouwde technische planjaren" in page and b"Adviesjaar 2027" in page,
+                   "Policy-based advice missing from planning")
+            import re
+            signature = re.search(rb'name="entity\[source_hash\]" value="([a-f0-9]{64})"',page)
+            demand(signature is not None,"Technical advice lacks source signature")
+            record = {"measure_id":measure,"source_hash":signature.group(1).decode(),"accepted_year":2027}
+            fields = controls()
+            demand(request(2, query={"tab":"planning"}, data={**fields,"action":"save_year_advice","entity":record})[0]==403,
+                   "Reader can accept technical plan year")
+            demand(request(query={"tab":"planning"},data={**fields,"action":"save_year_advice","entity":{**record,"accepted_year":2028,"reason":"test"}})[0]==422,
+                   "Technical advice exceeds mandatory deadline")
+            current = save("save_year_advice",record)
+            demand(current["dossier"]["measures"][0]["year_advice"]["accepted_year"]==2027
+                   and current["dossier"]["measures"][0]["first_year"]==2027,"Accepted advice lost")
+            current = save("save_measure",{"element_id":element,"description":"Fictief schilderwerk cluster",
+                           "kind":"preventief","quantity":1,"unit":"post","unit_cost_euros":"1000",
+                           "vat_percent":"21","first_year":2028,"latest_year":2028,
+                           "source":"Fictieve tweede raming","allocation_key_id":allocation})
+            second_measure = current["dossier"]["measures"][-1]["id"]
+            original_total = current["plan"]["summary"]["total_cents"]
+            status, _, page = request(query={"tab":"planning"},accept="text/html")
+            demand(status==200 and b"Automatisch gevonden combinatiekansen" in page
+                   and b"Fictief schilderwerk cluster" in page, "Grounded combination opportunity missing")
+            cluster = {"name":"CI gevelcluster","year":2027,"source":"Fictieve kostenoffertes",
+                       "reason":"Schilderwerk vervroegen en steiger delen.","cycle_reason":"Eenmalig; restlevensduur beoordeeld.",
+                       "combined_scaffold_euros":"150","combined_site_euros":"50","members":[
+                           {"measure_id":measure,"scaffold_euros":"200","site_euros":"50"},
+                           {"measure_id":second_measure,"scaffold_euros":"200","site_euros":"50"}]}
+            fields = controls()
+            demand(request(query={"tab":"planning"},data={**fields,"action":"save_optimization","entity":{**cluster,"year":2028}})[0]==422,
+                   "Cluster delays mandatory measure")
+            demand(request(2,query={"tab":"planning"},data={**fields,"action":"save_optimization","entity":cluster})[0]==403,
+                   "Reader can approve cluster")
+            current = save("save_optimization",cluster)
+            chosen = current["dossier"]["scenarios"][-1]
+            demand(chosen["optimization"]["saving_cents"]==30000
+                   and current["plan"]["summary"]["total_cents"]==original_total,"Cluster rewrites baseline or arithmetic")
+            status, _, body = request(2,query={"scenario_id":chosen["id"],"view":"data"})
+            result = json.loads(body)["plan"]
+            demand(status==200 and result["optimization_active"] and result["summary"]["total_cents"]<original_total,
+                   "Combined scenario not calculated by existing planning engine")
+            status, _, page = request(2,query={"scenario_id":chosen["id"],"view":"report","format":"html"},accept="text/html")
+            demand(status==200 and b"Planjaarmotivatie en clusterbesluiten" in page
+                   and b"Fictieve kostenoffertes" in page and b"Schilderwerk vervroegen" in page,
+                   "Cluster rationale and savings absent from report")
+            current = save("save_measure",{"id":second_measure,"unit_cost_euros":"1100"})
+            status, _, body = request(2,query={"scenario_id":chosen["id"],"view":"data"})
+            result = json.loads(body)["plan"]
+            demand(status==200 and not result["optimization_active"]
+                   and "optimization_stale" in [w["code"] for w in result["warnings"]],
+                   "Source change does not disable outdated savings")
+            print("MAINTENANCE_TECHNICAL_YEAR_AND_CLUSTER_HTTP=PASS")
+            # DMJOP uses the same building dossier, permissions and immutable revisions.
+            scenario = "duurzaam"
+            query = {"tab":"dmjop","scenario_id":scenario}
+            status, _, page = request(query=query, accept="text/html")
+            demand(status==200 and b"Gecombineerde energiebeoordeling" in page and b"Investering en afschrijving" in page,
+                   "DMJOP workbench forms absent")
+            signature = re.search(rb'name="entity\[source_hash\]" value="([a-f0-9]{64})"',page)
+            demand(signature is not None,"DMJOP source fingerprint missing")
+            before = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            energy = {"scenario_id":scenario,"source_hash":signature.group(1).decode(),
+                      "baseline_year":2026,"model_year":2027,"baseline_kwh":100000,"modeled_kwh":88000,
+                      "baseline_source":"Fictieve nulmeting","model_source":"Fictief gecombineerd model",
+                      "boundary":"Zelfde gebouwgrens","method":"Fictieve berekening","interaction":"Samen gemodelleerd",
+                      "uncertainty_percent":"3.25"}
+            fields = controls()
+            demand(request(2, query=query,data={**fields,"action":"save_dmjop_energy","entity":energy})[0]==403,
+                   "Reader can save energy")
+            demand(request(query=query,data={**fields,"action":"save_dmjop_energy","entity":{**energy,"source_hash":"0"*64}})[0]==422,
+                   "Unknown energy fingerprint accepted")
+            current = save("save_dmjop_energy",energy)
+            after = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            demand(after["dmjop"]["energy"]["saving_percent"]==12 and after["dmjop"]["energy"]["uncertainty_percentage_points"]==3.25,
+                   "Energy percentage or uncertainty not reconciled")
+            demand(all(after[key]==before[key] for key in ("summary","years","occurrences","allocations","allocation_years")),
+                   "Energy registration changed underlying maintenance plan")
+            demand(request(query=query,data={**fields,"action":"save_dmjop_energy","entity":energy})[0]==409,
+                   "Old DMJOP revision accepted")
+            first = min(row["year"] for row in after["occurrences"] if row["measure_id"]==measure)
+            asset = {"scenario_id":scenario,"source_hash":energy["source_hash"],"measure_id":measure,
+                     "method":"straight_line","start_year":first,"acquisition_euros":"27000.01","residual_euros":"0",
+                     "economic_life_years":25,"technical_life_years":30,"source":"Fictief afschrijvingsbeleid"}
+            current = save("save_dmjop_asset",asset)
+            after = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            schedule = after["dmjop"]["assets"][0]["schedule"]["years"]
+            demand(sum(row["depreciation_cents"] for row in schedule)==2700001 and schedule[-1]["closing_cents"]==0,
+                   "Depreciation cents fail to reconcile")
+            demand(all(after[key]==before[key] for key in ("summary","years","occurrences","allocations","allocation_years")),
+                   "Depreciation changes underlying maintenance costs")
+            status, _, page = request(2,query=query,accept="text/html")
+            demand(status==200 and b"12,00 %" in page and b"Fictief afschrijvingsbeleid" in page
+                   and b'value="save_dmjop_energy"' not in page and b'value="save_dmjop_asset"' not in page,
+                   "Reader cannot see DMJOP evidence or sees edit controls")
+            for fmt, accept in (("html","text/html"),("pdf","application/pdf")):
+                status, _, body = request(2,query={"scenario_id":scenario,"view":"report","format":fmt},accept=accept)
+                demand(status==200 and b"Fictief gecombineerd model" in body and b"Fictief afschrijvingsbeleid" in body,
+                       "DMJOP evidence missing from "+fmt)
+            print("MAINTENANCE_DMJOP_ENERGY_DEPRECIATION_HTTP=PASS")
+            # Funding directory and explicit first-execution investment: no reserve adjustment.
+            query = {"tab":"subsidies","scenario_id":scenario}
+            status, _, page = request(query=query, accept="text/html")
+            demand(status==200 and b"SVVE" in page and b"DUMAVA" in page and b"EIA" in page
+                   and b"Subsidie en investeringsvergelijking vastleggen" in page,
+                   "RVO directory or investment form missing")
+            signature = re.search(rb'name="entity\[source_hash\]" value="([a-f0-9]{64})"',page)
+            demand(signature is not None,"Funding source fingerprint absent")
+            original = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            first = min((o for o in original["occurrences"] if o["measure_id"]==measure),key=lambda o:o["year"])
+            gross = first["total_cents"]
+            demand(gross>0,"Funding fixture needs positive planned cost")
+            from datetime import date
+            grant = {"scenario_id":scenario,"measure_id":measure,"source_hash":signature.group(1).decode(),
+                     "scheme":"svve","rule_year":first["year"],"reviewed_on":date.today().isoformat(),
+                     "deadline":"2030-12-31","source_url":"https://www.rvo.nl/subsidies-financiering/svve/verduurzamingsmaatregelen",
+                     "source_revision":"CI fictieve bronrevisie","eligibility":"Fictieve toets",
+                     "combination":"Geen andere regeling","regular_source":"Fictieve zelfde prijsbasis",
+                     "calculation_source":"Fictieve vaste raming","timing_reason":"Fictieve aanvraagplanning",
+                     "regular_euros":"0","eligible_euros":f"{gross/100:.2f}","cap_euros":f"{gross*2/100:.2f}",
+                     "calculation_method":"fixed","fixed_euros":f"{gross*1.5/100:.2f}","status":"potential",
+                     "awarded_euros":"0","received_euros":"0"}
+            fields = controls()
+            demand(request(2, query=query,data={**fields,"action":"save_dmjop_funding","entity":grant})[0]==403,
+                   "Reader can save funding")
+            demand(request(query=query,data={**fields,"action":"save_dmjop_funding","entity":{**grant,"awarded_euros":"1"}})[0]==422,
+                   "Potential funding accepted as award")
+            current = save("save_dmjop_funding",grant)
+            funded = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            demand(funded["dmjop"]["funding"]["rows"][0]["evidence"]["cap_cents"]==gross*2,
+                   "Actual scheme maximum above eligible costs was rejected or changed")
+            totals = funded["dmjop"]["funding"]["totals"]
+            demand(totals["potential_cents"]==gross and totals["net_awarded_cents"]==gross and totals["net_conditional_cents"]==0,
+                   "Potential funding not separated from approved net investment")
+            demand(all(funded[key]==original[key] for key in ("summary","years","occurrences","allocations","allocation_years")),
+                   "Funding changes underlying maintenance and reserve")
+            demand(request(query=query,data={**fields,"action":"save_dmjop_funding","entity":grant})[0]==409,
+                   "Stale funding revision accepted")
+            approved = {**grant,"status":"awarded","awarded_euros":f"{gross/100:.2f}",
+                        "application_ref":"CI aanvraag","decision_ref":"CI beschikking"}
+            current = save("save_dmjop_funding",approved)
+            for fmt, accept in (("html","text/html"),("pdf","application/pdf")):
+                status, _, body = request(2,query={"scenario_id":scenario,"view":"report","format":fmt},accept=accept)
+                demand(status==200 and b"CI beschikking" in body and b"Fictieve aanvraagplanning" in body,
+                       "Funding evidence missing from "+fmt)
+            status, _, page = request(2,query=query,accept="text/html")
+            demand(status==200 and b"CI beschikking" in page and b'value="save_dmjop_funding"' not in page,
+                   "Reader funding presentation or permissions incorrect")
+            print("MAINTENANCE_RVO_FUNDING_HTTP=PASS")
+
             revision = db.execute("SELECT revision FROM office_maintenance_dossiers WHERE building_id=10").fetchone()[0]
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_revisions WHERE building_id=10").fetchone()[0] == revision,
                    "Audit trail does not cover every accepted change")

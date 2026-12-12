@@ -101,15 +101,62 @@ try {
     $csrf = is_string($secret) && strlen($secret) >= 32 && strlen($operator->sessionId) === 64
         ? hash_hmac('sha256', 'maintenance:' . $buildingId, $operator->sessionId . $secret) : '';
     $tab = $_GET['tab'] ?? 'overview';
-    if (!is_string($tab) || !in_array($tab, ['overview','inspection','defects','measures','planning','scenarios','factors','allocation','capitalisation','reports'], true)) $respondError(400, 'Onbekend onderdeel.');
+    if (!is_string($tab) || !in_array($tab, ['overview','policy','inspection','defects','measures','planning','scenarios','factors','allocation','capitalisation','dmjop','subsidies','reports'], true)) $respondError(400, 'Onbekend onderdeel.');
+    $part = is_string($_GET['part']??null)&&preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/D',$_GET['part'])?$_GET['part']:'';
     $scenarioId = $method === 'POST' ? ($_POST['scenario_id'] ?? $_GET['scenario_id'] ?? 'basis') : ($_GET['scenario_id'] ?? 'basis');
     if (!is_string($scenarioId) || !preg_match('/^[a-zA-Z0-9_-]{1,64}$/D', $scenarioId)) $respondError(400, 'Ongeldig scenario.');
     $scope = OfficeMaintenanceActions::scope($method === 'POST' ? ($_POST['scope'] ?? $_GET['scope'] ?? null) : ($_GET['scope'] ?? null));
     require_once $src . 'Maintenance/OfficeMaintenanceAi.php';
+    require_once $src . 'Maintenance/OfficeMaintenanceReportApproval.php';
     $photoProposal = null;
     $textEditor = null;
     $error = '';
     $notice = ($_GET['saved'] ?? '') === '1' ? 'Wijzigingen opgeslagen.' : '';
+    // Approval has its own existing central handler and review permission.
+    // Read-only building members with explicit reports.review may review, but
+    // must not gain access to any maintenance mutation route.
+    $approvalId=$_GET['approval_report']??null;
+    $approvalService=null;
+    $approvalContext=null;
+    if($tab==='reports'&&\Brebo\Office\Maintenance\OfficeMaintenanceReportApproval::configured()){
+        $approvalService=new \Brebo\Office\Maintenance\OfficeMaintenanceReportApproval($db);
+    }
+    if($approvalId!==null){
+        if($tab!=='reports'||isset($_GET['report'])||isset($_GET['view'])
+            ||!is_string($approvalId)||!preg_match('/^MJOP-[0-9]{8}-[a-f0-9]{16}$/D',$approvalId))
+            $respondError(400,'Kies een geldige vastgelegde rapportversie.');
+        if($approvalService===null||!$approvalService->available())$respondError(404,'Rapportgoedkeuring is nog niet vrijgegeven.');
+        if($method==='POST'){
+            if((int)($_SERVER['CONTENT_LENGTH']??0)>64000)$respondError(413,'Het beoordelingsformulier is te groot.');
+            if(isset($_POST['action']))$respondError(400,'Gebruik het afzonderlijke rapportbeoordelingsformulier.');
+            [$code,$result]=$approvalService->handle($actor,$buildingId,$approvalId,$_POST,$csrf);
+            if($code!==200){
+                if(($_POST['approval_action']??null)==='send_report'){
+                    $message=match($code){
+                        400=>'Controleer ontvangstadres, bevestiging en verzendgegevens.',
+                        403=>'Verzending niet toegestaan. Controleer gebouw-, rapport- en mailboxrechten.',
+                        404=>'Rapportverzending is nog niet vrijgegeven.',
+                        409=>'Verzending geblokkeerd: rapport gewijzigd, niet uitgegeven, te groot of al geregistreerd.',
+                        default=>'Verzending niet bevestigd. Controleer de verzendregistratie voordat verdere actie wordt ondernomen.'};
+                    $respondError($code,$message);
+                }
+                $message=match($code){403=>'Beoordeling niet toegestaan. Controleer rechten en onafhankelijkheid.',
+                    409=>'Rapportversie, bron of status is gewijzigd. Open een actueel rapport.',
+                    404=>'Rapportgoedkeuring is nog niet vrijgegeven.',
+                    400=>'Ongeldige beoordelingsgegevens.',default=>'Rapportgoedkeuring is tijdelijk niet beschikbaar.'};
+                $respondError($code,$message);
+            }
+            if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);exit;}
+            header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'reports','approval_report'=>$approvalId,'approval_revision'=>$result['revision']]),true,303);exit;
+        }
+        $approvalRevision=filter_var($_GET['approval_revision']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!is_int($approvalRevision))$respondError(400,'Kies de vastgelegde rapportrevisie.');
+        try{$approvalContext=$approvalService->context($actor,$buildingId,$approvalId,$approvalRevision);}
+        catch(RuntimeException $e){
+            $code=match($e->getMessage()){'approval_access_denied','report_context_access_denied'=>403,'maintenance_pdf_archive_required','report_revision_changed'=>409,default=>503};
+            $respondError($code,$code===409?'Alleen een vastgelegde, ongewijzigde PDF kan worden beoordeeld.':($code===403?'Geen toegang tot rapportgoedkeuring.':'Rapportgoedkeuring is tijdelijk niet beschikbaar.'));
+        }
+    }
     if ($method === 'POST') {
         if (!$canManage || $csrf === '' || !is_string($_POST['csrf_token'] ?? null) || !hash_equals($csrf, $_POST['csrf_token'])) $respondError(403, 'Opslaan niet toegestaan. Herlaad het formulier en controleer de toegangsrechten.');
         if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 2100000) $respondError(413, 'Het formulier is te groot.');
@@ -233,13 +280,24 @@ try {
                 }
                 $dossier = OfficeMaintenanceActions::apply($state['dossier'], $_POST);
                 $revision = $repository->save($actor, $buildingId, $dossier, $revision, $action);
+                if($action==='save_optimization'){$newScenario=end($dossier['scenarios']);$scenarioId=$newScenario['id'];$tab='planning';}
+                if($action==='save_year_advice')$tab='planning';
+                $partCollections=['save_element'=>'elements','save_defect'=>'defects','save_measure'=>'measures'];
+                if(isset($partCollections[$action])){
+                    $items=$dossier[$partCollections[$action]];
+                    $savedId=$_POST['entity']['id']??'';
+                    $saved=$savedId===''?end($items):null;
+                    if($savedId!=='')foreach($items as $item)if($item['id']===$savedId){$saved=$item;break;}
+                    if(is_array($saved))$part=$action==='save_element'?$saved['id']:$saved['element_id'];
+                }
+                if(!in_array($part,array_column($dossier['elements'],'id'),true))$part='';
             }
             if($textEditor===null){
                 if ($jsonRequested) {
                     header('Content-Type: application/json; charset=utf-8');
                     echo json_encode(['saved'=>true,'revision'=>$revision], JSON_THROW_ON_ERROR); exit;
                 }
-                header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1']), true, 303); exit;
+                header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1','part'=>$part]), true, 303); exit;
             }
         } catch (InvalidArgumentException|DomainException $e) {
             $status = str_starts_with($e->getMessage(), 'Revisieconflict') ? 409 : 422;
@@ -256,8 +314,16 @@ try {
         if ($method !== 'GET') $respondError(405, 'Open het rapport opnieuw.');
         require_once $src . 'Maintenance/OfficeMaintenanceReport.php';
         if (isset($_GET['report']) && !is_string($_GET['report'])) $respondError(400, 'Ongeldig rapport.');
-        $snapshot = isset($_GET['report']) ? $repository->report($actor, $buildingId, $_GET['report']) : $repository->preview($actor, $buildingId, $scenarioId, $scope);
         $format = $_GET['format'] ?? 'html';
+        if($format==='pdf'&&isset($_GET['report'])){
+            $bytes=$repository->reportPdf($actor,$buildingId,$_GET['report']);
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="'.$_GET['report'].'.pdf"');
+            header('Content-Length: '.strlen($bytes));
+            echo $bytes;
+            exit;
+        }
+        $snapshot = isset($_GET['report']) ? $repository->report($actor, $buildingId, $_GET['report']) : $repository->preview($actor, $buildingId, $scenarioId, $scope);
         if ($format === 'pdf') {
             $bytes = OfficeMaintenanceReport::pdf($snapshot);
             header('Content-Type: application/pdf');
@@ -293,9 +359,29 @@ try {
         'photo_proposal'=>$photoProposal,
         'source_elements'=>[], 'zones'=>[], 'photos'=>[], 'reports'=>$repository->reports($actor,$buildingId),
         'history'=>$repository->history($actor,$buildingId), 'error'=>$error, 'notice'=>$notice,
+        'pdf_archive_enabled'=>\Brebo\Office\Maintenance\OfficeMaintenanceReportArchive::enabled(),
+        'approval_enabled'=>$approvalService!==null&&$approvalService->canRead($actor,$buildingId),
+        'approval_context'=>$approvalContext,
+        'cluster_candidate'=>is_string($_GET['cluster_candidate']??null)&&preg_match('/^[a-f0-9]{24}$/D',$_GET['cluster_candidate'])?$_GET['cluster_candidate']:'',
+        'part'=>in_array($part,array_column($state['dossier']['elements'],'id'),true)?$part:'',
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
         'submitted'=>$method === 'POST' && $error !== '' ? $_POST : [],
     ];
+    if($method==='GET'&&$context['can_manage']&&!$jsonRequested
+        &&!isset($_GET['view'])&&!isset($_GET['report'])&&in_array($tab,['inspection','defects','measures'],true)&&$context['edit']===''){
+        $context['reference_library']=['available'=>false,'message'=>'Bronbibliotheken nog niet privé geactiveerd. Handmatige registratie blijft beschikbaar.'];
+        if(getenv('OFFICE_TEST_MJOP_REFERENCE_ENABLED')==='enabled'){
+            require_once $src.'Maintenance/OfficeMaintenanceReferenceLibrary.php';
+            try{
+                $library=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::load((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT'));
+                $context['reference_library']=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::workspace($library,$state['dossier'],$tab,$_GET);
+                $context['reference_defaults']=$context['reference_library']['draft'];
+            }catch(Throwable $e){
+                error_log('MJOP reference library: '.get_class($e));
+                $context['reference_library']=['available'=>false,'message'=>'Bronbibliotheek of selectie niet beschikbaar. Controleer de private import en kies opnieuw.'];
+            }
+        }
+    }
     if($tab==='reports'&&$canManage&&$csrf!==''&&($textEditor!==null||($method==='GET'&&($context['edit']??'')==='report-text'))){
         require_once $src.'Maintenance/OfficeMaintenanceReportTextAi.php';
         $snapshot=$repository->preview($actor,$buildingId,$scenarioId,$scope);

@@ -23,9 +23,15 @@ final class OfficeReportApprovalStore
         string $type,
         string $id,
         string $report,
-        int $revision
+        int $revision,
+        string $actor
     ):string {
         $this->requireTransaction();
+        if($type==='building'){
+            require_once dirname(__DIR__).'/Maintenance/OfficeMaintenanceReportApprovalSource.php';
+            return (new \Brebo\Office\Maintenance\OfficeMaintenanceReportApprovalSource($this->pdo))
+                ->read((int)$actor,(int)$id,$report,$revision,true)['snapshot'];
+        }
 
         $query=$this->pdo->prepare(
             'SELECT revision,draft_json
@@ -46,6 +52,12 @@ final class OfficeReportApprovalStore
         }
 
         return $row['draft_json'];
+    }
+
+    private function assertExpectedSnapshot(string $type,string $snapshot,?string $expected):void
+    {
+        if($type==='building'&&($expected===null||!hash_equals(hash('sha256',$snapshot),$expected)))
+            throw new \RuntimeException('report_revision_changed');
     }
 
     private function manifestWithoutPhotos(
@@ -97,12 +109,14 @@ final class OfficeReportApprovalStore
         string $id,
         string $report,
         int $revision,
-        string $actor
+        string $actor,
+        ?string $expectedSnapshotHash=null
     ):array {
         $snapshot=$this->snapshot(
-            $type,$id,$report,$revision
+            $type,$id,$report,$revision,$actor
         );
 
+        $this->assertExpectedSnapshot($type,$snapshot,$expectedSnapshotHash);
         $approval=OfficeReportApproval::submit(
             $actor,$revision,$snapshot
         );
@@ -117,12 +131,18 @@ final class OfficeReportApprovalStore
              VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))'
         );
 
-        $query->execute([
-            $type,$id,$report,$revision,
-            $approval['status'],
-            $approval['snapshot_hash'],
-            $actor
-        ]);
+        try{
+            $query->execute([
+                $type,$id,$report,$revision,$approval['status'],$approval['snapshot_hash'],$actor
+            ]);
+        }catch(\PDOException $e){
+            if($type==='building'&&(string)$e->getCode()==='23000')throw new \RuntimeException('approval_conflict',0,$e);
+            throw $e;
+        }
+
+        // Building snapshots already contain verified, immutable PDF bytes by
+        // digest and captured photo bytes. The snapshot hash binds both.
+        if($type==='building')return $approval;
 
         if (getenv('OFFICE_TEST_REPORT_MANIFEST_ENABLED')==='enabled') {
             $manifest=$this->manifest(
@@ -149,11 +169,13 @@ final class OfficeReportApprovalStore
         int $revision,
         string $reviewer,
         bool $approved,
-        string $comment=''
+        string $comment='',
+        ?string $expectedSnapshotHash=null
     ):array {
         $snapshot=$this->snapshot(
-            $type,$id,$report,$revision
+            $type,$id,$report,$revision,$reviewer
         );
+        $this->assertExpectedSnapshot($type,$snapshot,$expectedSnapshotHash);
 
         $query=$this->pdo->prepare(
             'SELECT *
@@ -177,6 +199,12 @@ final class OfficeReportApprovalStore
 
         require_once __DIR__.'/OfficeReportApprovalAuthorization.php';
 
+        if($type==='building'){
+            // snapshot() has already verified the recorded author against the
+            // immutable report row, current dossier and archived PDF.
+            $data=json_decode($snapshot,true,64,JSON_THROW_ON_ERROR);
+            OfficeReportApprovalAuthorization::requireIndependentReviewer($reviewer,$data['generated_by'],(string)$row['submitted_by']);
+        }else{
         $authors=$this->pdo->prepare(
             'SELECT DISTINCT actor_id
              FROM office_report_draft_revisions
@@ -196,7 +224,9 @@ final class OfficeReportApprovalStore
             );
         }
 
-        if ($approved) {
+        }
+
+        if ($approved && $type!=='building') {
             if (getenv('OFFICE_TEST_REPORT_MANIFEST_ENABLED')==='enabled') {
                 $saved=(new OfficeReportApprovalManifestStore(
                     $this->pdo

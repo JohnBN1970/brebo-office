@@ -4,6 +4,10 @@ declare(strict_types=1);
 namespace Brebo\Office\Maintenance;
 
 use InvalidArgumentException;
+require_once __DIR__.'/OfficeMaintenancePolicy.php';
+require_once __DIR__.'/OfficeMaintenanceOptimization.php';
+require_once __DIR__.'/OfficeMaintenanceDmjop.php';
+require_once __DIR__.'/OfficeMaintenanceSubsidies.php';
 
 /** Typed, versioned inspection input. No licensed NEN catalogue or scoring matrix is embedded. */
 final class OfficeMaintenanceInput
@@ -59,6 +63,7 @@ final class OfficeMaintenanceInput
             'norm_part2'=>self::string($settings['norm_part2'], 'normeditie deel 2', 100, true),
             'classification_version'=>self::string($settings['classification_version'], 'classificatieversie', 100),
         ], 'elements'=>[], 'defects'=>[], 'measures'=>[], 'allocation_keys'=>[], 'scenarios'=>[], 'cost_factors'=>[]];
+        if (array_key_exists('maintenance_policy',$dossier)) $out['maintenance_policy']=OfficeMaintenancePolicy::validate($dossier['maintenance_policy']);
         $elements = [];
         $codes = [];
         $sources = [];
@@ -120,6 +125,10 @@ final class OfficeMaintenanceInput
                 || abs($defect['extent_percent'] - 100 * $defect['observed_quantity'] / $defect['reference_quantity']) > 0.011)) {
                 self::fail('Omvangpercentage en referentiehoeveelheid komen niet overeen.');
             }
+            if (isset($row['policy_assessment'])) {
+                if (!isset($out['maintenance_policy'])) self::fail('Risicobeoordeling zonder beleidsprofiel.');
+                $defect['policy_assessment']=OfficeMaintenancePolicy::assessment($row['policy_assessment'],$out['maintenance_policy']);
+            }
             $defects[$id] = $defect;
             $out['defects'][] = $defect;
         }
@@ -158,6 +167,7 @@ final class OfficeMaintenanceInput
                 'source'=>self::string($row['source'] ?? '', 'kostenbron', 500),
                 'notes'=>self::string($row['notes'] ?? '', 'maatregeltoelichting', 4000)];
             if ($measure['quantity'] * $measure['unit_cost_cents'] > self::MAX_CENTS) self::fail('Het basisbedrag van een maatregel is te groot.');
+            if(isset($row['year_advice']))$measure['year_advice']=OfficeMaintenanceScheduleAdvice::recorded($row['year_advice']);
             $measures[$id] = $measure;
             $out['measures'][] = $measure;
         }
@@ -179,6 +189,7 @@ final class OfficeMaintenanceInput
                 'annual_budget_cents'=>self::integer($row['annual_budget_cents'] ?? 0, 'jaarbudget', 0, self::MAX_CENTS),
                 'year_shift'=>self::integer($row['year_shift'] ?? 0, 'jaarverschuiving', -20, 20),
                 'measure_overrides'=>array_values($overrides)];
+            if(isset($row['optimization'])){if($id==='basis')self::fail('De technische basis mag niet worden geoptimaliseerd.');$scenario['optimization']=OfficeMaintenanceOptimization::validate($row['optimization']);}
             $scenarios[$id] = $scenario;
             $out['scenarios'][] = $scenario;
         }
@@ -202,6 +213,9 @@ final class OfficeMaintenanceInput
             $costFactors[$id] = $factor;
             $out['cost_factors'][] = $factor;
         }
+        if (isset($dossier['dmjop_energy'])) $out['dmjop_energy']=OfficeMaintenanceDmjop::validate($dossier['dmjop_energy'],$out);
+        if (isset($dossier['dmjop_assets'])) $out['dmjop_assets']=OfficeMaintenanceDmjop::assets($dossier['dmjop_assets'],$out);
+        if (isset($dossier['dmjop_funding'])) $out['dmjop_funding']=OfficeMaintenanceSubsidies::validate($dossier['dmjop_funding'],$out);
         if (strlen(json_encode($out, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)) > 4000000) self::fail('Het onderhoudsdossier is te groot.');
         return $out;
     }

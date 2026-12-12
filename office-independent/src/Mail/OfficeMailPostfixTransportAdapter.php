@@ -41,8 +41,15 @@ final class OfficeMailPostfixTransportAdapter {
       'subject'=>$draft['subject'],
       'text'=>$draft['body'],
     ];
-    if (array_key_exists('quotation_pdf',$message)) {
-      $pdf=$message['quotation_pdf'];
+    if(array_key_exists('quotation_pdf',$message)&&array_key_exists('report_pdf',$message))
+      throw new RuntimeException('Multiple PDF attachments not permitted');
+    if(array_key_exists('report_pdf',$message)){
+      require_once __DIR__.'/OfficeMailIssuedBuildingReportSource.php';
+      if(!OfficeMailIssuedBuildingReportSource::enabled())throw new RuntimeException('Report PDF dispatch disabled');
+    }
+    $attachmentKey=array_key_exists('report_pdf',$message)?'report_pdf':'quotation_pdf';
+    if (array_key_exists($attachmentKey,$message)) {
+      $pdf=$message[$attachmentKey];
       if (!is_array($pdf) || !isset($pdf['bytes'],$pdf['filename'],$pdf['sha256'])
           || !is_string($pdf['bytes']) || !is_string($pdf['filename'])
           || !is_string($pdf['sha256'])
@@ -50,7 +57,7 @@ final class OfficeMailPostfixTransportAdapter {
           || !hash_equals(hash('sha256',$pdf['bytes']),$pdf['sha256'])) {
         throw new RuntimeException('Quotation PDF integrity verification failed');
       }
-      $payload['quotation_pdf']=$pdf;
+      $payload[$attachmentKey]=$pdf;
     }
     $reference = $this->transport->send($payload);
     if ($reference === '') throw new RuntimeException('Transportbevestiging ontbreekt.');
