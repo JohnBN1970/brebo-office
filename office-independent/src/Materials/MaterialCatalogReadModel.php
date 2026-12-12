@@ -41,6 +41,36 @@ final class MaterialCatalogReadModel
         return is_array($row)?$row:null;
     }
 
+    /** Current reviewed linear stock attributes from the exact selected price receipt. */
+    public function currentLinearStock(int $supplierArticleId,int $priceId,string $date):?array
+    {
+        require_once __DIR__.'/MaterialLinearStock.php';
+        $article=$this->currentArticle($supplierArticleId,$date);
+        if($article===null||(int)$article['price_id']!==$priceId||!MaterialLinearStock::isMetre($article['unit']))return null;
+        $q=$this->db->prepare('SELECT source_sha256,reviewed_rows_json FROM '.$this->table('brebo_material_import_reviews').' WHERE catalog_import_id=?');
+        $q->execute([(int)$article['import_id']]);
+        $receipt=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$receipt||!preg_match('/^[a-f0-9]{64}$/D',(string)$receipt['source_sha256']))return null;
+        $rows=json_decode((string)$receipt['reviewed_rows_json'],true,512,JSON_THROW_ON_ERROR);
+        if(!is_array($rows))throw new \DomainException('Ongeldige materiaalreview.');
+        $matches=array_values(array_filter($rows,static fn(mixed $row):bool=>is_array($row)
+            &&($row['article_code']??null)===$article['article_code']
+            &&is_string($row['supplier']??null)&&mb_strtolower(trim($row['supplier']))===mb_strtolower(trim((string)$article['supplier']))
+            &&($row['price_date']??null)===$article['valid_from']&&($row['currency']??null)==='EUR'
+            &&MaterialLinearStock::isMetre($row['unit']??null)
+            &&is_string($row['net_price']??null)&&preg_match('/^[0-9]{1,15}(?:\.[0-9]{1,4})?$/D',$row['net_price'])===1
+            &&bccomp($row['net_price'],(string)$article['net_price'],4)===0));
+        if(count($matches)!==1)return null;
+        $stock=MaterialLinearStock::fromReviewedRow($matches[0]);
+        if($stock===null)return null;
+        return $stock+['supplier_article_id'=>$supplierArticleId,'price_id'=>$priceId,
+            'supplier'=>(string)$article['supplier'],'article_code'=>(string)$article['article_code'],
+            'description'=>(string)$article['description'],'source_price_date'=>(string)$article['valid_from'],
+            'source_reference'=>'sales:price:'.$priceId,'length_source_ref'=>'office:material-import:'.$article['import_id'].':article:'.$supplierArticleId,
+            'length_source_revision'=>(int)$article['import_id'],'source_sha256'=>$receipt['source_sha256'],
+            'currency'=>'EUR','approved'=>true];
+    }
+
     /** @return list<array<string,mixed>> One current EUR base price per supplier article. */
     public function search(string $search,?int $supplierId,string $date,int $page=0,bool $reviewedOnly=false):array
     {
