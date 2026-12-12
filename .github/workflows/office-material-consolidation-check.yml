@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - 'office-independent/src/WorkingBudget/StockLedgerService.php'
+      - 'office-independent/src/WorkingBudget/StockPurchaseControl.php'
+      - 'office-independent/src/WorkingBudget/PurchaseOrderService.php'
+      - 'office-independent/src/WorkingBudget/PurchaseOrderIssueService.php'
+      - 'office-independent/src/Governance/Infrastructure/PdoOfficeGovernanceStore.php'
+      - 'office-independent/tests/StockPurchaseControlFixture.php'
       - 'office-independent/src/Resources/OfficeStockWorkspace.php'
       - 'office-independent/public/office-stock.php'
       - 'office-independent/resources/office-stock.css'
@@ -67,6 +72,10 @@ jobs:
           php -l office-independent/public/office-settings.php
           php -l office-independent/public/index.php
           php -l office-independent/deployment/hostinger/office-test-index.php
+          php -l office-independent/src/WorkingBudget/StockPurchaseControl.php
+          php -l office-independent/tests/StockPurchaseControlFixture.php
+          php -l office-independent/src/WorkingBudget/PurchaseOrderIssueService.php
+          php -l office-independent/src/Governance/Infrastructure/PdoOfficeGovernanceStore.php
           php -l office-independent/src/WorkingBudget/StockLedgerService.php
           php -l office-independent/tests/StockLedgerMariaDbTest.php
           php -l scripts/deployment/office_test_stock_ledger_migration.php
