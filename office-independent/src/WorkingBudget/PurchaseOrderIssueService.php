@@ -27,11 +27,12 @@ final class PurchaseOrderIssueService
         if ($this->db->inTransaction()) throw new DomainException('Issue service owns transaction.');
         $this->db->beginTransaction();
         try {
+            if (StockPurchaseControl::enabled()) StockPurchaseControl::lockProject($this->db,$projectId);
             // Read only the reference first; stock transitions lock project before order.
             $peek=$this->db->prepare('SELECT order_ref FROM office_work_budget_purchase_orders WHERE id=? AND project_id=?');
             $peek->execute([$orderId,$projectId]);
             $reference=$peek->fetchColumn();
-            if($reference!==false&&StockPurchaseControl::stockReference((string)$reference)) StockPurchaseControl::lockProject($this->db,$projectId);
+            if($reference!==false&&StockPurchaseControl::stockReference((string)$reference)&&!StockPurchaseControl::enabled()) throw new DomainException('Stock procurement control is not enabled.');
             $select = $this->db->prepare(
                 'SELECT id, project_id, status, order_ref FROM office_work_budget_purchase_orders WHERE id = ? FOR UPDATE'
             );
@@ -40,7 +41,7 @@ final class PurchaseOrderIssueService
             if (!is_array($order) || (int)$order['project_id'] !== $projectId) {
                 throw new DomainException('Purchase order not found for project.');
             }
-            if (StockPurchaseControl::stockReference((string)$order['order_ref'])) {
+            if (StockPurchaseControl::requiresControl($this->db,$orderId,(string)$order['order_ref'])) {
                 StockPurchaseControl::authorizeIssue($this->db,$projectId,$orderId,$actorId,$evidence);
             }
             if ($order['status'] === 'issued') {
