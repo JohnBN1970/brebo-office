@@ -153,12 +153,12 @@ final class OfficeProjectDashboardView
         if($values===[]&&$actual!==null)$values[]=['label'=>'Netto','value'=>$actual['net_seconds']];
         elseif($values===[]&&$approved!==null)$values[]=['label'=>'Goedgekeurd','value'=>$approved];
         if($values!==[])$html.=self::limitColumns('hours',$actual!==null?'Nacalculatie netto klokuren versus totaalbudget':'Cumulatief goedgekeurde uren versus totaalbudget',$values,$budget===null?null:(float)$budget*3600,static fn($v)=>number_format($v/3600,2,',','.').' uur','Urenbudget');
+        if($values===[])$html.='<p class="project-chart-empty">Geen gecontroleerd urentotaal beschikbaar voor vergelijking.</p>';
         if($actual!==null) {
             $html.='<p class="project-muted">Bruto kloktijd: '.self::e($format($actual['gross_seconds'])).' · standaardpauzes: '.self::e($format($actual['pause_seconds']))
                 .' · netto beoordeelde kloktijd: '.self::e($format($actual['net_seconds'])).' · normgoedkeuring: '.self::e($format($actual['approved_seconds']))
                 .' · afwijking: '.($actual['variance_seconds']>0?'+':'').self::e($format($actual['variance_seconds'])).'. Bron: oorspronkelijke IN/OUT-paren, '.$actual['entries'].' beoordeelde registraties, vaste beleidsversie '.self::e($actual['policy']).'.</p>';
         }
-        else $html.='<p class="project-chart-empty">Geen goedgekeurd urentotaal beschikbaar voor vergelijking.</p>';
         if($history!==null){
             $html.='<p class="project-muted">Peildatum '.self::e($history['as_of']).' · '.(int)$history['entries'].' goedgekeurde urenboekingen.</p>';
             if($history['months']!==[]){

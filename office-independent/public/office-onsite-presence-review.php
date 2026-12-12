@@ -179,6 +179,8 @@ try {
    return $local>=$weekStart && $local<$weekEnd;
  }));
  $weekly=[];
+ $ambiguous=[];
+ foreach($review['exceptions']??[] as $exception)if(isset($exception['open_event_id']))$ambiguous[(string)$exception['open_event_id']]=true;
  foreach ($review['intervals'] as $interval) {
    $start=$interval['entered_at']??null;
    if (!is_string($start)) continue;
@@ -187,16 +189,16 @@ try {
    if ($local<$weekStart || $local>=$weekEnd) continue;
    $person=(string)($interval['person_id']??'');
    if ($person==='') continue;
-   if (!isset($weekly[$person])) $weekly[$person]=['registered'=>0,'standard_pause'=>0,'actual_net'=>0,'actual_approved'=>0,'approved'=>0,'rejected'=>0,'not_approved'=>0,'pending'=>0,'variance'=>0];
+   if (!isset($weekly[$person])) $weekly[$person]=['registered'=>0,'standard_pause'=>0,'actual_net'=>0,'actual_approved'=>0,'approved'=>0,'rejected'=>0,'not_approved'=>0,'pending'=>0,'variance'=>0,'net_incomplete'=>false,'approved_incomplete'=>false];
    $duration=max(0,(int)($interval['elapsed_seconds']??0));
    $weekly[$person]['registered']+=$duration;
    $measurement=null;
-   if($duration>0&&$duration<=86400) {
+   if($duration>0&&$duration<=86400&&!isset($ambiguous[(string)$interval['arrival_event_id']])) {
      $finish=(new DateTimeImmutable((string)$interval['left_at'],new DateTimeZone('UTC')))->getTimestamp();
      $measurement=\Brebo\Office\Inzet\OfficeInzetStandardTime::measure($local->getTimestamp(),$finish);
      $weekly[$person]['standard_pause']+=$measurement['pause_seconds'];
      $weekly[$person]['actual_net']+=$measurement['net_seconds'];
-   }
+   } else $weekly[$person]['net_incomplete']=true;
    $status=$interval['review_status']??'pending';
    if ($status==='approved') {
      $approved=max(0,min($duration,(int)($interval['reviewed_seconds']??0)));
@@ -204,9 +206,9 @@ try {
      if($measurement!==null) {
        $weekly[$person]['actual_approved']+=$measurement['net_seconds'];
        $weekly[$person]['variance']+=$measurement['net_seconds']-$approved;
-     }
-     // Approved presence may be shorter than registered presence: the difference
-     // is explicitly not payable and must not enter actual labour cost posting.
+     } else $weekly[$person]['approved_incomplete']=true;
+     // Gross minus approved includes standard breaks and norm differences.
+     // It is not a measure of actual productivity or an observed break duration.
      $weekly[$person]['not_approved']+=$duration-$approved;
    } elseif ($status==='rejected') {
      $weekly[$person]['rejected']+=$duration;
@@ -237,7 +239,7 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
  .'<table><thead><tr><th>Medewerker</th><th>Bruto kloktijd</th><th>Standaardpauze</th><th>Netto kloktijd</th><th>Goedgekeurde normuren</th><th>Nacalculatie (beoordeeld)</th><th>Verschil netto/norm</th><th>Afgekeurd</th><th>Niet goedgekeurd</th><th>Te beoordelen</th></tr></thead><tbody>'
  .implode('',array_map(static function(string $person,array $values) use ($escape):string {
    $format=static fn(int $seconds):string=>sprintf('%d:%02d',intdiv($seconds,3600),intdiv($seconds%3600,60));
-   return '<tr><td>'.$escape($person).'</td><td>'.$format($values['registered']).'</td><td>'.$format($values['standard_pause']).'</td><td>'.$format($values['actual_net']).'</td><td>'.$format($values['approved']).'</td><td>'.$format($values['actual_approved']).'</td><td>'.($values['variance']<0?'-':($values['variance']>0?'+':'')).$format(abs($values['variance'])).'</td><td>'.$format($values['rejected']).'</td><td>'.$format($values['not_approved']).'</td><td>'.$format($values['pending']).'</td></tr>';
+   return '<tr><td>'.$escape($person).'</td><td>'.$format($values['registered']).'</td><td>'.($values['net_incomplete']?'Controle nodig':$format($values['standard_pause'])).'</td><td>'.($values['net_incomplete']?'Controle nodig':$format($values['actual_net'])).'</td><td>'.$format($values['approved']).'</td><td>'.($values['approved_incomplete']?'Controle nodig':$format($values['actual_approved'])).'</td><td>'.($values['approved_incomplete']?'Controle nodig':(($values['variance']<0?'-':($values['variance']>0?'+':'')).$format(abs($values['variance'])))).'</td><td>'.$format($values['rejected']).'</td><td>'.$format($values['not_approved']).'</td><td>'.$format($values['pending']).'</td></tr>';
  },array_keys($weekly),array_values($weekly)))
  .'</tbody></table>'
  .\Brebo\Office\Inzet\OnSitePresenceReviewView::render($review)

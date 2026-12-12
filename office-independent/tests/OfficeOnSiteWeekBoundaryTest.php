@@ -89,7 +89,8 @@ $q->execute(['live-in',3,'7','z','in','2026-11-17T06:00:00Z']);
 $t1=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable('2026-11-17 10:00:00',$tz));
 $t2=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable('2026-11-17 10:00:20',$tz));
 if(count($t1['rows'])!==1||$t1['rows'][0]['status']!=='active'||$t1['rows'][0]['session_seconds']!==14400
-  ||$t2['rows'][0]['session_seconds']!==14420||$t1['breaks_available']!==false)throw new RuntimeException('Live presence does not advance independently of approvals');
+  ||$t2['rows'][0]['session_seconds']!==14420||$t1['breaks_available']!==false
+  ||$t1['rows'][0]['active_pause_seconds']!==900||$t2['rows'][0]['active_pause_seconds']!==900)throw new RuntimeException('Live presence does not advance independently of approvals');
 $q->execute(['live-out',3,'7','z','out','2026-11-17T10:01:00Z']);
 $t3=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable('2026-11-17 10:02:00',$tz));
 if($t3['rows'][0]['status']!=='closed'||$t3['rows'][0]['closed_seconds']!==14460||$t3['rows'][0]['session_seconds']!==0)throw new RuntimeException('Live clock did not stop at recorded departure');
@@ -127,8 +128,8 @@ $q->execute(['norm-in',3,'7','z','in','2026-11-18T05:55:00Z']);
 $q->execute(['norm-out',3,'7','z','out','2026-11-18T15:12:00Z']);
 $db->exec("INSERT INTO office_onsite_hours_decisions(person_id,project_id,work_date,reviewed_seconds,status,in_event_id,out_event_id) VALUES(3,7,'2026-11-18',28800,'approved','norm-in','norm-out')");
 $result=$actual::forProject($db,'reader',7,'2026-11-18');
-if($result['gross_seconds']!==37020||$result['pause_seconds']!==3600||$result['net_seconds']!==33420
- ||$result['approved_seconds']!==30600||$result['variance_seconds']!==2820||$result['entries']!==2)throw new RuntimeException('Nacalculatie used rounded or unauthorized hours');
+if($result['gross_seconds']!==37020||$result['pause_seconds']!==4500||$result['net_seconds']!==32520
+ ||$result['approved_seconds']!==30600||$result['variance_seconds']!==1920||$result['entries']!==2)throw new RuntimeException('Nacalculatie used rounded or unauthorized hours');
 try {$actual::forProject($db,'1',7,'2026-11-18');throw new RuntimeException('Nacalculatie escaped project ACL');}catch(DomainException $expected){}
 $q->execute(['ambiguous-in',3,'7','z','in','2026-11-19T06:00:00Z']);
 $q->execute(['ambiguous-second-in',3,'7','z','in','2026-11-19T07:00:00Z']);
@@ -136,8 +137,4 @@ $q->execute(['ambiguous-out',3,'7','z','out','2026-11-19T14:00:00Z']);
 $ambiguousClock=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable('2026-11-19 15:00:00',$tz));
 $ambiguousRows=array_column($ambiguousClock['rows'],null,'person_id');
 if($ambiguousRows[3]['status']!=='review'||$ambiguousRows[3]['closed_seconds']!==0)throw new RuntimeException('Disputed closed session silently became complete');
-$livePause=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable('2026-11-17 10:00:00',$tz));
-$liveRows=array_column($livePause['rows'],null,'person_id');
-// In 07:00–11:00 local, the 15 minute morning break is deducted.
-if($liveRows[3]['status']!=='review' && $liveRows[3]['active_pause_seconds']!==900)throw new RuntimeException('Live standard break not deducted');
 echo "ONSITE_ACTUAL_VS_NORM_AND_AMBIGUITY_PASS\n";
