@@ -36,13 +36,29 @@ function stockFixtureService(PDO $db): StockLedgerService
     );
 }
 function stockKey(string $label): string {return hash('sha256','fixture-stock-'.$label);}
+function stockFixtureScope(array $locations,int $article=1): Closure
+{
+    return static fn(int $project,int $line,int $actor,array $identity): array=>[
+        'catalogue_article_id'=>$article,'complete'=>true,'location_ids'=>$locations,'scope_ref'=>'FIXTURE-SCOPE-1',
+    ];
+}
+function stockFixtureOffer(): Closure
+{
+    return static fn(int $article,int $project,int $line,int $actor,int $shortage): array=>[
+        'reviewed'=>true,'catalogue_article_id'=>$article,'supplier_relation_id'=>88,
+        'price_basis'=>'base_unit','unit_price_cents'=>500,'pack_milli'=>10000,'price_source_ref'=>'FIXTURE-APPROVED-PRICE-1',
+    ];
+}
 
 // Separate processes with independent PDO connections contend for actual row locks.
-if (($argv[1]??'')==='--worker') {
+if (in_array($argv[1]??'',['--worker','--procure'],true)) {
     $db=stockFixtureConnection();$service=stockFixtureService($db);
     for ($i=0;$i<4;++$i) {
         try {
-            $r=$service->reserveAvailable(10,(int)$argv[2],(int)$argv[3],(int)$argv[4],stockKey($argv[5]));
+            $r=$argv[1]==='--procure'
+                ?$service->reserveAndDraftForLine(10,(int)$argv[2],(int)$argv[3],stockKey($argv[6]),
+                    stockFixtureScope([(int)$argv[4],(int)$argv[5]]),stockFixtureOffer())
+                :$service->reserveAvailable(10,(int)$argv[2],(int)$argv[3],(int)$argv[4],stockKey($argv[5]));
             echo json_encode($r,JSON_THROW_ON_ERROR);
             exit(0);
         } catch (PDOException $e) {
@@ -179,7 +195,7 @@ stockExpect($stock->snapshot(10,$pos2)===$before,'Failed audit rolls back stock 
 stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_reservations WHERE baseline_line_id=3')->fetchColumn()===0,'Failed audit rolls back reservation');
 
 // Different projects competing for the same scarce physical stock.
-function stockRace(PDO $db,int $lockPosition,array $jobs): array
+function stockRace(PDO $db,int $lockPosition,array $jobs,string $mode='--worker'): array
 {
     $processes=[];$results=[];
     $db->beginTransaction();
@@ -187,7 +203,7 @@ function stockRace(PDO $db,int $lockPosition,array $jobs): array
         $q=$db->prepare('SELECT id FROM office_stock_positions WHERE id=? FOR UPDATE');
         $q->execute([$lockPosition]);$q->fetchColumn();$q->closeCursor();
         foreach ($jobs as $job) {
-            $cmd=[PHP_BINARY,__FILE__,'--worker',...array_map('strval',$job)];
+            $cmd=[PHP_BINARY,__FILE__,$mode,...array_map('strval',$job)];
             $process=proc_open($cmd,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
             if (!is_resource($process)) throw new RuntimeException('Could not launch stock contention worker.');
             fclose($pipes[0]);$processes[]=[$process,$pipes];
@@ -225,6 +241,88 @@ $stock->recordCount(10,$b,50000,0,stockKey('count-b'),'Openingstelling B');
 $same=stockRace($db,$a,[[10,10,$a,'same-a'],[10,10,$b,'same-b']]);
 stockExpect(array_sum(array_column($same,'new_reservation_milli'))===40000,'Concurrent same budget line at different locations cannot double allocate');
 stockExpect((int)$db->query('SELECT SUM(held_milli) FROM office_stock_reservations WHERE baseline_line_id=10')->fetchColumn()===40000,'Persisted allocations match source requirement');
+
+// The same physical ledger and EXISTING purchase order register participate
+// in one transaction. Explicit reviewed scope must cover every eligible site.
+foreach ([13=>'101.0000',14=>'20.0000',15=>'100.0000',16=>'100.0000',17=>'100.0000',18=>'100.0000'] as $id=>$quantity) {
+    $source->execute([$id,$id]);$baseline->execute([$id,$id,'2026-12-01 09:00:00',1]);
+    $line->execute([$id,$id,'material','0.000',$quantity]);$identity->execute([$id,'KIT-01','300 ml','st']);
+}
+$locC=$stock->registerLocation(10,'AUTO-C','Auto voorraad C');
+$locD=$stock->registerLocation(10,'AUTO-D','Auto voorraad D');
+$locE=$stock->registerLocation(10,'AUTO-E','Auto voorraad E');
+$c=$stock->registerPosition(10,$locC,1);$d=$stock->registerPosition(10,$locD,1);
+$e=$stock->registerPosition(10,$locE,1);
+$stock->recordCount(10,$c,30000,0,stockKey('count-c'),'Openingstelling C');
+$stock->recordCount(10,$d,20000,0,stockKey('count-d'),'Openingstelling D');
+$autoScope=stockFixtureScope([$locD,$locC]);$offer=stockFixtureOffer();
+$priorOrder=$po->createDraft(13,10,88,'FIXTURE-PRIOR',[['baseline_line_id'=>13,'quantity_milli'=>10000,'unit_price_cents'=>500]]);
+$issue->issue(13,$priorOrder,10);
+$auto=$stock->reserveAndDraftForLine(10,13,13,stockKey('auto'),$autoScope,$offer);
+stockExpect($auto['new_reservation_milli']===50000&&$auto['shortage_before_draft_milli']===41000,'All reviewed eligible physical locations used before purchase');
+stockExpect($auto['allocations'][0]['location_id']===$locC&&$auto['allocations'][1]['location_id']===$locD,'Stable sorted scope lock order');
+stockExpect($auto['draft']['quantity_milli']===50000&&$auto['draft']['rounding_surplus_milli']===9000,'Only net shortage rounded to reviewed pack');
+$q=$db->prepare('SELECT o.status,o.supplier_relation_id,l.baseline_line_id,l.quantity_milli,l.unit_price_cents
+    FROM office_work_budget_purchase_orders o JOIN office_work_budget_purchase_order_lines l ON l.order_id=o.id WHERE o.id=?');
+$q->execute([$auto['draft']['order_id']]);$orderRow=$q->fetch(PDO::FETCH_ASSOC);
+stockExpect($orderRow!==false&&$orderRow['status']==='draft'&&(int)$orderRow['supplier_relation_id']===88
+    &&(int)$orderRow['baseline_line_id']===13&&(int)$orderRow['quantity_milli']===50000&&(int)$orderRow['unit_price_cents']===500,
+    'Auto draft persisted through existing purchase service, exact project line/price and not issued');
+stockExpect($auto===$stock->reserveAndDraftForLine(10,13,13,stockKey('auto'),
+    static fn()=>throw new RuntimeException('Scope must not be resolved on replay'),
+    static fn()=>throw new RuntimeException('Offer must not be resolved on replay')),'Exact action replay does not buy twice');
+$recalculated=$stock->reserveAndDraftForLine(10,13,13,stockKey('auto-recalc'),$autoScope,
+    static fn()=>throw new RuntimeException('No offer necessary when draft already covers demand'));
+stockExpect($recalculated['draft']===null&&$recalculated['shortage_before_draft_milli']===0&&$recalculated['new_reservation_milli']===0,
+    'New request key still does not duplicate reservations or existing order coverage');
+stockExpect((int)$db->query('SELECT COUNT(*) FROM office_work_budget_purchase_orders WHERE project_id=13')->fetchColumn()===2,'One existing and one automatic order only');
+stockReject(fn()=>$stock->reserveAndDraftForLine(10,14,14,stockKey('auto'),$autoScope,$offer),'Action key cannot be reused for another project line');
+stockReject(fn()=>$stock->reserveAndDraftForLine(11,13,13,stockKey('auto'),$autoScope,$offer),'Action replay does not bypass project authorization');
+stockReject(fn()=>$po->createDraftWithinTransaction(13,10,88,'OUTSIDE-TX',[['baseline_line_id'=>13,'quantity_milli'=>1000,'unit_price_cents'=>500]]),'Shared purchase writer requires an owning transaction');
+
+$stock->recordCount(10,$e,30000,0,stockKey('count-e'),'Openingstelling E');
+$full=$stock->reserveAndDraftForLine(10,14,14,stockKey('full'),stockFixtureScope([$locE]),
+    static fn()=>throw new RuntimeException('No supplier required when stock suffices'));
+stockExpect($full['draft']===null&&$full['new_reservation_milli']===20000&&$full['shortage_before_draft_milli']===0,'Full stock means no purchase draft');
+
+$locF=$stock->registerLocation(10,'AUTO-F','Auto voorraad F');
+$f=$stock->registerPosition(10,$locF,1); // intentionally unknown
+$beforeE=$stock->snapshot(10,$e);
+stockReject(fn()=>$stock->reserveAndDraftForLine(10,15,15,stockKey('unknown-scope'),stockFixtureScope([$locE,$locF]),$offer),
+    'Unknown eligible physical balance blocks automatic order');
+stockReject(fn()=>$stock->reserveAndDraftForLine(10,15,15,stockKey('no-position'),stockFixtureScope([$locE,$locF],3),$offer),
+    'Different reviewed article rejected');
+stockReject(fn()=>$stock->reserveAndDraftForLine(10,15,15,stockKey('incomplete'),
+    static fn()=>['catalogue_article_id'=>1,'complete'=>false,'location_ids'=>[$locE],'scope_ref'=>'fixture'], $offer),
+    'Incomplete warehouse scope is not a basis for purchasing');
+stockReject(fn()=>$stock->reserveAndDraftForLine(10,15,15,stockKey('duplicate-location'),stockFixtureScope([$locE,$locE]),$offer),
+    'Duplicate eligible locations rejected');
+stockReject(fn()=>$stock->reserveAndDraftForLine(10,15,15,stockKey('missing-offer'),stockFixtureScope([$locE]),static fn()=>null),
+    'No approved supplier/price means no silent purchase');
+stockExpect($stock->snapshot(10,$e)===$beforeE,'Unknown stock or missing price leaves prior reservations and counts unchanged');
+stockExpect((int)$db->query('SELECT COUNT(*) FROM office_work_budget_purchase_orders WHERE project_id=15')->fetchColumn()===0,'No order for unresolved stock or supplier');
+stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_reservations WHERE baseline_line_id=15')->fetchColumn()===0,'No partial reservation after failed combined action');
+
+$db->exec("CREATE TRIGGER fixture_fail_stock_order BEFORE INSERT ON office_work_budget_purchase_orders FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture order failure'");
+$orderFailed=false;
+try {$stock->reserveAndDraftForLine(10,16,16,stockKey('order-failure'),stockFixtureScope([$locE]),$offer);}catch(PDOException $err){$orderFailed=true;}
+$db->exec('DROP TRIGGER fixture_fail_stock_order');
+stockExpect($orderFailed&&$stock->snapshot(10,$e)===$beforeE,'Existing order service failure rolls back stock reservation');
+$db->exec("CREATE TRIGGER fixture_fail_procure_audit BEFORE INSERT ON office_stock_procurement_actions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture procurement audit failure'");
+$auditFailed=false;
+try {$stock->reserveAndDraftForLine(10,17,17,stockKey('action-failure'),stockFixtureScope([$locE]),$offer);}catch(PDOException $err){$auditFailed=true;}
+$db->exec('DROP TRIGGER fixture_fail_procure_audit');
+stockExpect($auditFailed&&$stock->snapshot(10,$e)===$beforeE,'Failed combined audit rolls back physical reservation');
+stockExpect((int)$db->query('SELECT COUNT(*) FROM office_work_budget_purchase_orders WHERE project_id IN (16,17)')->fetchColumn()===0,'Failed order or audit leaves no draft');
+stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_reservations WHERE baseline_line_id IN (16,17)')->fetchColumn()===0,'Failed combined actions leave no allocations');
+
+$stock->recordCount(10,$f,0,0,stockKey('count-f'),'Getelde nulvoorraad F');
+$raceAuto=stockRace($db,$e,[[18,18,$locE,$locF,'auto-race-one'],[18,18,$locE,$locF,'auto-race-two']],'--procure');
+stockExpect(array_sum(array_column($raceAuto,'new_reservation_milli'))===10000,'Concurrent auto actions reserve stock once');
+stockExpect(count(array_filter(array_column($raceAuto,'draft')))===1,'Concurrent auto actions create exactly one order');
+stockExpect((int)$db->query('SELECT COUNT(*) FROM office_work_budget_purchase_orders WHERE project_id=18')->fetchColumn()===1,'Existing order ledger confirms no double order');
+stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_procurement_actions WHERE project_id=18')->fetchColumn()===2,'Both distinct requests have their own audit result');
+stockExpect((int)$db->query('SELECT COUNT(*) FROM office_work_budget_purchase_orders WHERE project_id IN (13,14,15,16,17,18) AND status=\'issued\'')->fetchColumn()===1,'Automatic orders are never issued');
 
 stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_events WHERE request_key='".stockKey('project1')."'")->fetchColumn()===1,'Single immutable event for repeated request');
 stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_positions p WHERE p.reserved_milli<>(SELECT COALESCE(SUM(r.held_milli),0) FROM office_stock_reservations r WHERE r.position_id=p.id)')->fetchColumn()===0,'All balances reconcile to persisted reservations');
