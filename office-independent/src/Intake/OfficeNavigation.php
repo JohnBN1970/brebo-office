@@ -165,7 +165,7 @@ final class OfficeNavigation {
         // Gantt and Kanban are views of the portfolio, not separate modules.
         // One project-led entry; planning, OnSite and review remain available
         // inside the existing Inzet workbench without duplicate sidebar links.
-        ['Arbeid & Inzet','/office-test/projecten?view=inzet&tab=planning']
+        ['Arbeid & Inzet','/office-test/projecten?view=inzet']
       ]:[]],
       ['Resources','resources',$projectsAvailable?[['Personeel','/office-test/personeel/medewerkers']]:[]],
       ['Finance','bedrijfsvoering',array_merge(self::financeVisible()?[

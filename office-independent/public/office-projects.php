@@ -7,7 +7,9 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+$liveClockNonce=base64_encode(random_bytes(18));
+$liveClockCsp=getenv('OFFICE_BASE_PATH')==='/office-test'?" script-src 'nonce-{$liveClockNonce}'; connect-src 'self';":"";
+header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline';".$liveClockCsp." form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
   header('Allow: GET');
   http_response_code(405);
@@ -66,6 +68,29 @@ try {
   );
   $statement->execute([':operator_id' => $operator->operatorId]);
   $projects = $statement->fetchAll(PDO::FETCH_ASSOC);
+  if (($_GET['live_clock']??'')==='1') {
+    if(!\Brebo\Office\Intake\OfficeMount::isTest()||getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')!=='enabled') {
+      http_response_code(404);exit;
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+      if(isset($_GET['live_project'])) {
+        $liveId=filter_var($_GET['live_project'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
+        if(!is_int($liveId)||!(new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canRead((string)$operator->operatorId,$liveId)) {
+          http_response_code(404);echo '{"error":"not_available"}';exit;
+        }
+        $liveProject=$db->prepare('SELECT id,title FROM office_projects WHERE id=? LIMIT 1');
+        $liveProject->execute([$liveId]);
+        $projects=$liveProject->fetchAll(PDO::FETCH_ASSOC);
+      }
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+      echo json_encode(\Brebo\Office\Inzet\OfficeInzetLiveClock::read($db,(string)$operator->operatorId,$projects),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+    } catch(Throwable $liveError) {
+      http_response_code(503);echo '{"error":"clock_unavailable"}';
+    }
+    exit;
+  }
   if (($_GET['view'] ?? '') !== 'inzet') {
     require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanReader.php';
     $projects = \Brebo\Office\Project\OfficeProjectPlanReader::enrich($db, $projects);
@@ -118,7 +143,7 @@ html,body {
     max-width:100%;
   }
 }
-' . ( !$inzetView ? \Brebo\Office\Project\OfficeProjectPortfolioView::styles() : '' ) . '</style></head><body><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($base . '/') . '">Overzicht</a><a class="office-side-item' . ($inzetView ? '' : '') . '" ' . ($inzetView ? '' : 'aria-current="page"') . ' href="' . $escape($base . '/projecten') . '">Projecten</a><a class="office-side-item" ' . ($inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten?view=inzet') . '">Inzet</a></nav></aside><main><nav class="office-tabs" aria-label="Module"><a class="office-tab" ' . (!$inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten') . '">Projecten</a><a class="office-tab" ' . ($inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten?view=inzet') . '">Inzet</a></nav>' . '<section><h1>' . ($inzetView ? 'Inzet' : 'Projecten') . '</h1><p>' . ($inzetView ? 'Projecten waarvoor je toegang hebt. Selecteer een project om de projectinzet te bekijken. Weekplanning is beschikbaar wanneer de testgegevens zijn vrijgegeven; urenregistratie volgt later.' : 'Projecten waarvoor je toegang hebt.') . '</p>';
+' . ( !$inzetView ? \Brebo\Office\Project\OfficeProjectPortfolioView::styles() : '' ) . '</style></head><body><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($base . '/') . '">Overzicht</a><a class="office-side-item' . ($inzetView ? '' : '') . '" ' . ($inzetView ? '' : 'aria-current="page"') . ' href="' . $escape($base . '/projecten') . '">Projecten</a><a class="office-side-item" ' . ($inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten?view=inzet') . '">Inzet</a></nav></aside><main>' . '<section><h1>' . ($inzetView ? 'Inzet' : 'Projecten') . '</h1><p>' . ($inzetView ? 'Arbeidsplanning, OnSite-registraties en urencontrole voor de projecten waarvoor je toegang hebt.' : 'Projecten waarvoor je toegang hebt.') . '</p>';
 if ($inzetView) {
   require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetDashboard.php';
   // Dashboard wordt na de tabselectie weergegeven.
@@ -150,11 +175,11 @@ if ($inzetView) {
 
   // INZET_TABS_V1 - Navigatie, bestaande werkstromen blijven intact.
   $inzetTabs = [
-    'overzicht' => 'Overzicht',
-    'planning' => 'Planning',
+    'overzicht' => 'Dashboard',
+    'planning' => 'Arbeidsplanning',
     'medewerkers' => 'Medewerkers',
     'onsite' => 'OnSite',
-    'controle' => 'Controle',
+    'controle' => 'Urencontrole',
     'leveranciers' => 'Leveranciers',
   ];
   $activeInzetTab = (string) ($_GET['tab'] ?? 'overzicht');
@@ -185,7 +210,25 @@ if ($inzetView) {
   echo '</nav>';
 
   if ($activeInzetTab === 'overzicht') {
-    echo \Brebo\Office\Inzet\OfficeInzetDashboard::render($projects);
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetWeekSnapshot.php';
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetCalendar.php';
+    $now=new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels'));
+    $dashboardYear=(int)$now->format('o');$dashboardWeek=(int)$now->format('W');
+    $requestedYear=filter_var($_GET['year']??null,FILTER_VALIDATE_INT);
+    $requestedWeek=filter_var($_GET['week']??null,FILTER_VALIDATE_INT);
+    if(is_int($requestedYear)&&is_int($requestedWeek)) {
+      try {
+        \Brebo\Office\Inzet\OfficeInzetCalendar::monday($requestedYear,$requestedWeek);
+        $dashboardYear=$requestedYear;$dashboardWeek=$requestedWeek;
+      } catch (InvalidArgumentException $ignored) {}
+    }
+    $snapshot=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,(string)$operator->operatorId,$projects,$dashboardYear,$dashboardWeek);
+    echo \Brebo\Office\Inzet\OfficeInzetDashboard::render($projects,null,$snapshot);
+  }
+
+  if(in_array($activeInzetTab,['overzicht','planning'],true)&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+    echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
   }
 
   // INZET_TABS_V2 - tabinhoud.
@@ -444,8 +487,8 @@ if ($inzetView) {
     && getenv('OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED') === 'enabled') {
     try {
       require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetWeekShiftReadRepository.php';
-      $year = (int)gmdate('o');
-      $week = (int)gmdate('W');
+      $localNow=new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels'));
+      $year=(int)$localNow->format('o');$week=(int)$localNow->format('W');
       $requestedYear = filter_var($_GET['year'] ?? null, FILTER_VALIDATE_INT);
       $requestedWeek = filter_var($_GET['week'] ?? null, FILTER_VALIDATE_INT);
       if ($requestedYear !== false && $requestedWeek !== false && $requestedYear >= 2020 && $requestedYear <= 2100 && $requestedWeek >= 1 && $requestedWeek <= 53) {
@@ -475,15 +518,12 @@ if ($inzetView) {
           $cancelManageIds = array_map('intval',$cancelStmt->fetchAll(PDO::FETCH_COLUMN));
         }
       }
-      $approvedWeek = null;
-      if (getenv('OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED') === 'enabled'
-        && getenv('OFFICE_TEST_ONSITE_SCHEMA_VERIFIED') === 'enabled') {
-        require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetApprovedWeekReadRepository.php';
-        $approvedWeek = (new \Brebo\Office\Inzet\OfficeInzetApprovedWeekReadRepository($db))
-          ->listWeek($operator->operatorId, $ids, $year, $week);
-      }
+      // Shared snapshot owns OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED and OFFICE_ONSITE_SCHEMA_VERIFIED.
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetWeekSnapshot.php';
+      $weekSnapshot=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,(string)$operator->operatorId,$projects,$year,$week,$shifts);
+      if($weekSnapshot['warnings']!==[]) echo '<p role="status">'.$escape(implode(' ',$weekSnapshot['warnings'])).'</p>';
       echo \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek(
-        $shifts, $ids, $year, $week, $projectNames, $cancelManageIds, $cancelToken, getenv('OFFICE_TEST_INZET_SHIFT_RESCHEDULE_ENABLED') === 'enabled', $approvedWeek
+        $shifts, $ids, $year, $week, $projectNames, $cancelManageIds, $cancelToken, getenv('OFFICE_TEST_INZET_SHIFT_RESCHEDULE_ENABLED') === 'enabled', $weekSnapshot['approved'], $weekSnapshot['registered'], $weekSnapshot['names'], $weekSnapshot
       );
       $updatedShift = filter_var($_GET['shift_updated'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
       if (getenv('OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED') === 'enabled'
@@ -588,9 +628,14 @@ if ($inzetView) {
   }
 
 }
-if (!$inzetView || $activeInzetTab === 'overzicht') {
 if (!$inzetView) {
-  echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Gantt</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Kanban</a></nav>';
+  if(($ganttView||$kanbanView)&&\Brebo\Office\Intake\OfficeMount::isTest()
+    &&($_GET['demo']??'')!=='1'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+    echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
+  }
+if (!$inzetView) {
+  echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Planschema</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Planbord</a></nav>';
 }
 if ($kanbanView) {
   require_once dirname(__DIR__) . '/src/Project/OfficeProjectTrafficLight.php';
@@ -617,7 +662,7 @@ if ($kanbanView) {
   $ganttUrl = static fn(bool $critical): string => $base . '/projecten?' . http_build_query(
     ['view'=>'gantt','sort'=>$sort,'group'=>$group] + ($demo ? ['demo'=>'1'] : []) + ($critical ? ['filter'=>'kritiek'] : [])
   );
-  echo '<nav aria-label="Gantt filters" style="display:flex;gap:12px;margin:12px 0">'
+  echo '<nav aria-label="Planschema filters" style="display:flex;gap:12px;margin:12px 0">'
     . '<a href="' . $escape($ganttUrl(false)) . '"' . (!$criticalOnly ? ' aria-current="page"' : '') . '>Alle projecten</a>'
     . '<a href="' . $escape($ganttUrl(true)) . '"' . ($criticalOnly ? ' aria-current="page"' : '') . '>Alleen kritiek</a></nav>';
   $visibleProjects = $criticalOnly

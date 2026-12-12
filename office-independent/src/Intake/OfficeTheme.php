@@ -27,6 +27,24 @@ html[data-office-theme=night] .office-ui .fd-panel svg text{fill:var(--office-mu
 
 .office-ui .office-app-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.office-ui .office-app-controls{margin-left:auto;gap:8px;flex-wrap:wrap}.office-ui .office-role-preview{white-space:nowrap;gap:6px}.office-ui .office-role-preview select{width:auto;min-width:120px;max-width:180px;color:var(--office-ink,#18334c);background:var(--office-surface,#fff)}.office-ui .office-role-preview select option{color:var(--office-ink,#18334c);background:var(--office-surface,#fff)}.office-ui #office-role-preview-status{max-width:145px}.office-ui .office-account-panel{color:var(--office-ink,#18334c)}
 
+/* Compact Inzet management dashboard */
+.office-ui .inzet-dash-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.office-ui .inzet-dash-head h2,.office-ui .inzet-dash-head p{margin:0}
+.office-ui .inzet-dash-head p,.office-ui .inzet-source-note{font-size:12px;color:var(--office-muted)}
+.office-ui .inzet-dashboard .inzet-kpis{grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:12px}
+.office-ui .inzet-dashboard .inzet-kpi{padding:14px;border-top:3px solid var(--office-blue);background:var(--office-surface,#fff)}
+.office-ui .inzet-dashboard .inzet-kpi strong{font-size:clamp(16px,2vw,24px)}
+.office-ui .inzet-dash-grid,.office-ui .inzet-dash-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.office-ui .inzet-dash-panel{border:1px solid var(--office-line);background:var(--office-surface,#fff);border-radius:12px;padding:14px;margin:12px 0;min-width:0}
+.office-ui .inzet-dash-panel h3,.office-ui .inzet-chart h4{margin:0 0 10px;font-size:15px}
+.office-ui .inzet-dash-action{display:block;border:1px solid var(--office-line);border-left:3px solid var(--office-blue);border-radius:6px;padding:9px 10px;margin:8px 0;text-decoration:none}
+.office-ui .inzet-agenda-day{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;border-bottom:1px solid var(--office-line);padding:8px 0}
+.office-ui .inzet-chart{min-width:0;padding:10px;border:1px solid var(--office-line);border-radius:8px}
+.office-ui .inzet-chart-row{display:grid;grid-template-columns:24px minmax(40px,1fr) 65px;align-items:center;gap:8px;margin:5px 0;font-size:12px}
+.office-ui .inzet-chart-row meter{width:100%;accent-color:var(--office-blue)}
+.office-ui .inzet-chart-row strong{text-align:right;font-variant-numeric:tabular-nums}
+@media(min-width:1500px){.office-ui .inzet-dash-charts{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:700px){.office-ui .inzet-dash-grid,.office-ui .inzet-dash-charts{grid-template-columns:1fr}}
 /* Inzet worklist layout */
 .inzet-week .inzet-layout-1, .inzet-planning .inzet-layout-1 { display:flex;gap:16px;flex-wrap:wrap;margin:12px 0; }
 .inzet-week .inzet-layout-2, .inzet-planning .inzet-layout-2 { overflow-x:auto; }
