@@ -104,17 +104,21 @@ final class StockPurchaseControl
     /** Use the established Inkoop module mandates, project membership, and
      * linked building scope. An unscoped material order requires all buildings.
      */
-    private static function context(PDO $db,int $project,int $actor,string $permission):void
+    private static function allowed(PDO $db,int $project,int $actor,string $permission):bool
     {
         $store=new PdoOfficeGovernanceStore($db);
         $buildings=self::query($db,'SELECT building_id FROM office_project_buildings WHERE project_id=? ORDER BY building_id FOR UPDATE',[$project])->fetchAll(PDO::FETCH_COLUMN);
-        if($buildings===[])throw new DomainException('Verified procurement building scope required.');
+        if($actor<1||$buildings===[])return false;
         foreach($buildings as $building) {
-            if(!$store->allowed((string)$actor,'procurement','write',$project,(int)$building)
-                ||!$store->allowed((string)$actor,'procurement',$permission,$project,(int)$building)) {
-                throw new DomainException('Procurement mandate missing.');
-            }
+            if(($permission!=='read'&&!$store->allowed((string)$actor,'procurement','write',$project,(int)$building))
+                ||!$store->allowed((string)$actor,'procurement',$permission,$project,(int)$building))return false;
         }
+        return true;
+    }
+
+    private static function context(PDO $db,int $project,int $actor,string $permission):void
+    {
+        if(!self::allowed($db,$project,$actor,$permission))throw new DomainException('Procurement mandate missing.');
     }
 
     /**
@@ -162,11 +166,79 @@ final class StockPurchaseControl
             'line'=>array_map(static fn($v)=>$v===null?null:(string)$v,$l),
             'origin'=>$origin['result_json'],'maker'=>(string)$origin['actor_id'],
         ],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
-        return ['status'=>$o['status'],'hash'=>$hash,'maker'=>(int)$origin['actor_id']];
+        return ['status'=>$o['status'],'hash'=>$hash,'maker'=>(int)$origin['actor_id'],
+            'order_id'=>$order,'project_id'=>$project,'order_ref'=>$o['order_ref'],
+            'supplier_relation_id'=>(int)$o['supplier_relation_id'],'baseline_id'=>(int)$l['baseline_id'],
+            'baseline_line_id'=>(int)$l['baseline_line_id'],'article_code'=>$l['article_code'],
+            'specification'=>$l['specification'],'unit'=>$l['unit'],
+            'quantity_milli'=>(int)$l['quantity_milli'],'unit_price_cents'=>(int)$l['unit_price_cents'],
+            'building_id'=>$l['building_id']===null?null:(int)$l['building_id'],
+            'zone_id'=>$l['zone_id']===null?null:(int)$l['zone_id'],
+            'source'=>['scope_ref'=>$data['scope_ref']??null,'budget_milli'=>$data['budget_milli']??null,
+                'new_reservation_milli'=>$data['new_reservation_milli']??null,
+                'existing_order_coverage_milli'=>$data['existing_order_coverage_milli']??null,
+                'shortage_milli'=>$data['shortage_before_draft_milli']??null,
+                'pack_milli'=>$draft['pack_milli']??null,'rounding_surplus_milli'=>$draft['rounding_surplus_milli']??null,
+                'price_source_ref'=>$draft['price_source_ref']??null]];
+    }
+
+    /**
+     * Read canonical material orders once per project; separate from historical
+     * governance records and never counted again as a financial commitment.
+     * Visibility requires the existing procurement read mandate over all linked
+     * buildings (including orders without an explicit building allocation).
+     */
+    public static function listing(PDO $db,int $project,int $actor,int $page=0):array
+    {
+        if($db->inTransaction()||$page<0||$page>10000)throw new DomainException('Invalid stock order listing.');
+        $db->beginTransaction();
+        try{
+            self::lockProject($db,$project);
+            self::context($db,$project,$actor,'read');
+            $rows=self::query($db,"SELECT o.id,o.order_ref,o.status,o.supplier_relation_id,
+                a.approved_by,a.issued_by FROM office_work_budget_purchase_orders o
+                LEFT JOIN office_stock_procurement_actions p ON p.order_id=o.id
+                LEFT JOIN office_stock_purchase_approvals a ON a.order_id=o.id
+                WHERE o.project_id=? AND (p.order_id IS NOT NULL OR UPPER(o.order_ref) LIKE 'STOCK-%')
+                ORDER BY o.id DESC LIMIT 51 OFFSET ".($page*50),[$project])->fetchAll(PDO::FETCH_ASSOC);
+            $more=count($rows)>50;if($more)array_pop($rows);
+            $db->commit();return ['rows'=>$rows,'more'=>$more];
+        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+
+    /** Exact source evidence shown before an independent approval or award. */
+    public static function review(PDO $db,int $project,int $order,int $actor):array
+    {
+        if($order<1||$db->inTransaction())throw new DomainException('Invalid stock order review.');
+        $db->beginTransaction();
+        try{
+            self::lockProject($db,$project);
+            self::context($db,$project,$actor,'read');
+            $s=self::snapshot($db,$project,$order);
+            $s['supplier_name']=self::query($db,'SELECT display_name FROM office_crm_relations WHERE id=?',[$s['supplier_relation_id']])->fetchColumn();
+            $s['approval']=self::query($db,'SELECT order_sha256,approved_by,reason,approved_at,issued_by,issue_evidence,issued_at
+                FROM office_stock_purchase_approvals WHERE order_id=? FOR UPDATE',[$order])->fetch(PDO::FETCH_ASSOC)?:null;
+            $s['conflict']=self::query($db,"SELECT id FROM office_procurement_orders WHERE project_id=? AND status<>'cancelled' LIMIT 1 FOR UPDATE",[$project])->fetchColumn()!==false;
+            $s['approval_matches']=$s['approval']!==null&&hash_equals($s['approval']['order_sha256'],$s['hash'])
+                &&(int)$s['approval']['approved_by']!==$s['maker'];
+            $s['can_approve']=!$s['conflict']&&$s['status']==='draft'&&$s['approval']===null&&$actor!==$s['maker']
+                &&self::allowed($db,$project,$actor,'approve');
+            $s['can_issue']=!$s['conflict']&&$s['status']==='draft'&&$s['approval_matches']
+                &&$s['approval']['issued_by']===null&&self::allowed($db,$project,$actor,'award')
+                &&self::allowed($db,$project,(int)$s['approval']['approved_by'],'approve');
+            $db->commit();return $s;
+        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+
+    private static function requireReviewedHash(array $snapshot,?string $reviewedHash):void
+    {
+        if(!is_string($reviewedHash)||!preg_match('/^[a-f0-9]{64}$/D',$reviewedHash)
+            ||!hash_equals($snapshot['hash'],$reviewedHash))throw new DomainException('Order changed since review; reopen exact order.');
+
     }
 
     /** One immutable approval for the exact generated draft, by a different actor. */
-    public static function approve(PDO $db,int $project,int $order,int $actor,string $reason):array
+    public static function approve(PDO $db,int $project,int $order,int $actor,string $reason,?string $reviewedHash=null):array
     {
         if($actor<1||$order<1||$db->inTransaction())throw new DomainException('Independent purchase approval transaction required.');
         $reason=self::label($reason);
@@ -176,6 +248,7 @@ final class StockPurchaseControl
             self::context($db,$project,$actor,'approve');
             self::requireNoLegacyConflict($db,$project);
             $s=self::snapshot($db,$project,$order);
+            self::requireReviewedHash($s,$reviewedHash);
             if($s['maker']===$actor)throw new DomainException('An independent procurement reviewer is required.');
             $prior=self::query($db,'SELECT * FROM office_stock_purchase_approvals WHERE order_id=? FOR UPDATE',[$order])->fetch(PDO::FETCH_ASSOC);
             if($prior){
@@ -189,12 +262,13 @@ final class StockPurchaseControl
     }
 
     /** Inside the canonical issue transaction; no network or supplier action. */
-    public static function authorizeIssue(PDO $db,int $project,int $order,int $actor,?string $evidence):void
+    public static function authorizeIssue(PDO $db,int $project,int $order,int $actor,?string $evidence,?string $reviewedHash=null):void
     {
         self::lockProject($db,$project);
         self::context($db,$project,$actor,'award');
         self::requireNoLegacyConflict($db,$project);
         $s=self::snapshot($db,$project,$order);
+        self::requireReviewedHash($s,$reviewedHash);
         $a=self::query($db,'SELECT * FROM office_stock_purchase_approvals WHERE order_id=? FOR UPDATE',[$order])->fetch(PDO::FETCH_ASSOC);
         if(!$a||$s['maker']===(int)$a['approved_by']||!hash_equals($a['order_sha256'],$s['hash']))throw new DomainException('Independent approval of exact order required.');
         if($s['status']==='issued'){
