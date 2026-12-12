@@ -108,9 +108,17 @@ final class OfficeMaintenanceSubsidies
         $scenarios=array_column($d['scenarios'],null,'id');$measures=array_column($d['measures'],null,'id');$out=[];
         foreach($raw as $scenario=>$rows){
             if(!is_string($scenario)||$scenario==='basis'||!isset($scenarios[$scenario])||!is_array($rows)||count($rows)>50)self::fail('Onbekend alternatief scenario.');
+            $refs=[];
             foreach($rows as $id=>$row){
                 if(!is_string($id)||!isset($measures[$id]))self::fail('Onbekende gekoppelde maatregel.');
-                $out[$scenario][$id]=self::record($row);
+                $record=self::record($row);
+                foreach(['application_ref','decision_ref','receipt_ref'] as $field){
+                    if($record[$field]==='')continue;
+                    $key=$field.':'.mb_strtolower($record[$field],'UTF-8');
+                    if(isset($refs[$key]))self::fail('Een aanvraag, beschikking of ontvangstbewijs mag niet dubbel worden opgevoerd. Meerdere maatregelen per beschikking vereisen een afzonderlijke toerekening.');
+                    $refs[$key]=true;
+                }
+                $out[$scenario][$id]=$record;
             }
         }
         return $out;
@@ -132,6 +140,9 @@ final class OfficeMaintenanceSubsidies
             'execution_year'=>$first['year'],'gross_cents'=>$first['total_cents'],'include_vat'=>$d['settings']['include_vat']]));
         if($r['reviewed_on']>date('Y-m-d'))self::fail('De bronpeildatum kan niet in de toekomst liggen.');
         if($r['status']==='potential'&&$r['deadline']<$r['reviewed_on'])self::fail('De aanvraagtermijn is al verstreken op de bronpeildatum.');
+        $old=$d['dmjop_funding'][$scenario][$id]??null;
+        if($old!==null&&in_array($old['status'],['applied','awarded','received'],true)&&$old['scheme']!==$r['scheme'])
+            self::fail('Een bestaande aanvraag of beschikking eerst afhandelen voordat een andere regeling wordt gekozen.');
         $d['dmjop_funding'][$scenario][$id]=$r;
         return $d;
     }
