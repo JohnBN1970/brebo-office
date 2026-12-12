@@ -457,4 +457,13 @@ $approvalContext['can_manage']=true;
 $check(str_contains(OfficeMaintenanceView::render($approvalContext),'Definitief uitgeven'),'Approved building report exposes central issue action only with grant and flag.');
 $approvalContext['approval_context']['permissions']['issuance_enabled']=false;
 $check(!str_contains(OfficeMaintenanceView::render($approvalContext),'value="issue"'),'Building issuance feature gate hides action.');
+$approvalContext['approval_context']['approval']['status']='issued';
+$approvalContext['approval_context']['approval']['report_number']='R2026-000001';
+$approvalContext['approval_context']['mail']=['enabled'=>true,'mailboxes'=>[['id'=>1,'address'=>'office@example.test','label'=>'Office']],
+    'history'=>[['id'=>2,'recipient'=>'client@example.test','subject'=>'CI','status'=>'unknown','updated_at'=>'2026-12-12 02:00:00','transport_reference'=>null]]];
+$mailPage=OfficeMaintenanceView::render($approvalContext);
+$check(str_contains($mailPage,'name="confirm_recipient"')&&str_contains($mailPage,'name="confirm_send"')&&str_contains($mailPage,'R2026-000001.pdf'),'Issued report mail binds identity and explicitly confirms recipient.');
+$check(str_contains($mailPage,'Uitkomst onbekend')&&!str_contains($mailPage,'value="issue"'),'Unknown mail status is separate from definitive issuance.');
+$approvalContext['approval_context']['current']=false;
+$check(!str_contains(OfficeMaintenanceView::render($approvalContext),'name="confirm_send"'),'Historical source cannot expose send form.');
 echo "OfficeMaintenanceReportTest PASS ($count checks)\n";
