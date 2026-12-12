@@ -55,6 +55,8 @@ final class OfficeMaintenanceDmjop
             'baseline_source'=>self::text($raw['baseline_source']??null,500),
             'model_source'=>self::text($raw['model_source']??null,500),
             'method'=>self::text($raw['method']??null,2000),
+            'boundary'=>self::text($raw['boundary']??null,500),
+            'interaction'=>self::text($raw['interaction']??null,2000),
             'uncertainty_bps'=>self::integer($raw['uncertainty_bps']??null,0,10000)];
     }
 
@@ -97,6 +99,57 @@ final class OfficeMaintenanceDmjop
         $remaining=100.0*$e['modeled_kwh']/$e['baseline_kwh'];
         return ['status'=>'assessed','evidence'=>$e,'saving_percent'=>round(100.0-$remaining,2),
             'remaining_percent'=>round($remaining,2),'uncertainty_percentage_points'=>$e['uncertainty_bps']/100];
+    }
+
+    /** Separate scenario-specific asset register. Never a second expense in MJOP. */
+    public static function assets(mixed $raw,array $d):array
+    {
+        if(!is_array($raw)||count($raw)>20)throw new InvalidArgumentException('Ongeldige afschrijvingsregistratie.');
+        $scenarios=array_column($d['scenarios'],null,'id');
+        $measures=array_column($d['measures'],null,'id');
+        $out=[];
+        foreach($raw as $scenario=>$assets){
+            if(!is_string($scenario)||$scenario==='basis'||!isset($scenarios[$scenario])||!is_array($assets)||count($assets)>50)
+                throw new InvalidArgumentException('Kies een bestaand alternatief scenario.');
+            foreach($assets as $id=>$row){
+                if(!is_string($id)||!isset($measures[$id])||!is_array($row)||!is_string($row['source_hash']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_hash']))
+                    throw new InvalidArgumentException('Ongeldige gekoppelde investering of bron.');
+                $record=self::depreciation($row);
+                unset($record['years'],$record['depreciable_cents']);
+                $out[$scenario][$id]=$record+['source_hash'=>$row['source_hash']];
+            }
+        }
+        return $out;
+    }
+
+    public static function saveAsset(array $d,array $raw):array
+    {
+        if(!self::isDmjop($d))throw new InvalidArgumentException('Activeer eerst een DMJOP-beleidsprofiel.');
+        $scenario=$raw['scenario_id']??null;$id=$raw['measure_id']??null;
+        if(!is_string($scenario)||$scenario==='basis'||!is_string($id)||!in_array($id,array_column($d['measures'],'id'),true))
+            throw new InvalidArgumentException('Selecteer een bestaande investering en alternatief scenario.');
+        $hash=self::sourceHash($d,$scenario);
+        if(($raw['source_hash']??null)!==$hash)throw new InvalidArgumentException('Het scenario is gewijzigd. Open de werkbank opnieuw.');
+        $plan=OfficeMaintenancePlan::build($d,$scenario);
+        $first=null;foreach($plan['occurrences'] as $row)if($row['measure_id']===$id)$first=min($first??$row['year'],$row['year']);
+        $record=self::depreciation($raw);
+        if($first===null||$record['start_year']!==$first)throw new InvalidArgumentException('Afschrijving begint in het eerste geplande uitvoeringsjaar van deze maatregel.');
+        unset($record['years'],$record['depreciable_cents']);
+        $d['dmjop_assets'][$scenario][$id]=$record+['source_hash'=>$hash];
+        return $d;
+    }
+
+    public static function scenarioData(array $d,string $scenario):?array
+    {
+        if(!self::isDmjop($d))return null;
+        $energy=self::projection($d,$scenario);
+        $assets=[];$names=array_column($d['measures'],'description','id');
+        foreach($d['dmjop_assets'][$scenario]??[] as $id=>$record){
+            $active=hash_equals($record['source_hash'],self::sourceHash($d,$scenario));
+            $assets[]=['measure_id'=>$id,'name'=>$names[$id],'status'=>$active?'assessed':'stale','evidence'=>$record,
+                'schedule'=>$active?self::depreciation($record):null];
+        }
+        return ['energy'=>$energy,'assets'=>$assets];
     }
 
     /** Full-year, straight-line policy, explicitly selected by the client.
