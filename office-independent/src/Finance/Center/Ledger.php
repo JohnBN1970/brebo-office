@@ -4,6 +4,7 @@ namespace Brebo\Office\Finance\Center;
 use PDO;
 use Brebo\Office\Finance\OfficeFinanceAccess;
 require_once __DIR__.'/Amounts.php';
+require_once __DIR__.'/PurchaseHourEvidence.php';
 final class Ledger {
   public function __construct(private readonly PDO $db,public readonly string $actor){}
   public function authorize(bool $write=false): void{$a=new OfficeFinanceAccess($this->db,$this->actor);if(!$a->allows()||($write&&!$a->allows('draft_edit')))throw new \DomainException('Geen Finance-recht voor deze actie.');}
@@ -53,14 +54,16 @@ final class Ledger {
     $q->execute([$p['key'],$p['document_key']??null,$p['kind'],$p['source_id']??null,$p['reference'],$p['date'],$p['due']??null,$this->actor,$net,$vat,$net+$vat,$p['g_cents']??0,$p['cash_due']??1,Amounts::hash($p['snapshot']),json_encode($p['snapshot'],JSON_THROW_ON_ERROR),gmdate('c')]);$id=(int)$this->db->lastInsertId();
     $q=$this->db->prepare('INSERT INTO office_finance_posting_lines(posting_id,office_project_id,category,net_cents,vat_cents,gross_cents,description) VALUES(?,?,?,?,?,?,?)');foreach($lines as $l)$q->execute([$id,$l['project'],$l['category'],$l['net_cents'],$l['vat_cents'],$l['net_cents']+$l['vat_cents'],$l['description']]);$this->audit('cost_booked',$id,['source_kind'=>$p['kind'],'source_id'=>$p['source_id']??null]);return $id;
   }
-  public function bookPurchase(int $id,string $expectedHash,string $today,string $gAmount='0'): int{
+  public function bookPurchase(int $id,string $expectedHash,string $today,string $gAmount='0',array $approvedHours=[]): int{
     $this->authorize(true);$today=Amounts::date($today);$this->db->beginTransaction();try{
       $i=$this->purchase($id,true);if(!hash_equals(Amounts::hash($i),$expectedHash))throw new \DomainException('Concept gewijzigd; controleer opnieuw.');if($i['currency']!=='EUR')throw new \DomainException('Alleen EUR-facturen worden ondersteund.');
       $date=Amounts::date($i['invoice_date']);$due=Amounts::date($i['due_date']);if($date>$today||$due<$date)throw new \DomainException('Controleer factuur- en vervaldatum.');Amounts::text($i['supplier_name']);Amounts::text($i['invoice_number']);
       $lines=[];$net=0;$vat=0;foreach($i['lines'] as $l){$n=Amounts::cents($l['net_amount']);$v=Amounts::cents($l['vat_amount']);$net+=$n;$vat+=$v;$lines[]=['project'=>(int)$l['office_project_id'],'category'=>'direct','net_cents'=>$n,'vat_cents'=>$v,'description'=>Amounts::text($l['description'],1000)];}
       $g=Amounts::cents($gAmount);if($net!==Amounts::cents($i['subtotal'])||$vat!==Amounts::cents($i['vat_total'])||$net+$vat!==Amounts::cents($i['total'])||$g>$net+$vat)throw new \DomainException('Factuurkop, regels en betaalverdeling sluiten niet aan.');
       $dup=$this->db->prepare("SELECT 1 FROM office_finance_postings WHERE source_kind='purchase' AND document_ref=? AND status='booked' LIMIT 1");$reference=Amounts::text($i['supplier_name'].' / '.$i['invoice_number']);$dup->execute([$reference]);if($dup->fetchColumn())throw new \DomainException('Deze leveranciersfactuur is al geboekt.');
-      $posting=$this->insert(['key'=>'purchase:'.$id,'kind'=>'purchase','document_key'=>Amounts::hash([strtolower((string)($i['supplier_id']?:$i['supplier_name'])),strtolower((string)$i['invoice_number'])]),'source_id'=>$id,'reference'=>$reference,'date'=>$date,'due'=>$due,'g_cents'=>$g,'snapshot'=>$i],$lines);
+      $evidence=PurchaseHourEvidence::forActor($this->db,$this->actor);$hours=$evidence->verify($i,$approvedHours);
+      $snapshot=$i;if($hours)$snapshot['approved_hour_evidence']=$hours;
+      $posting=$this->insert(['key'=>'purchase:'.$id,'kind'=>'purchase','document_key'=>Amounts::hash([strtolower((string)($i['supplier_id']?:$i['supplier_name'])),strtolower((string)$i['invoice_number'])]),'source_id'=>$id,'reference'=>$reference,'date'=>$date,'due'=>$due,'g_cents'=>$g,'snapshot'=>$snapshot],$lines);$evidence->record($posting,$hours);
       $q=$this->db->prepare("UPDATE office_finance_invoices SET status='booked' WHERE id=? AND status='draft'");$q->execute([$id]);if($q->rowCount()!==1)throw new \DomainException('Concept gewijzigd.');$this->db->prepare('INSERT INTO office_finance_invoice_events(invoice_id,event_type,operator_id,event_data) VALUES(?,?,?,?)')->execute([$id,'finance_booked',$this->actor,json_encode(['posting_id'=>$posting,'source_hash'=>$expectedHash],JSON_THROW_ON_ERROR)]);$this->db->commit();return $posting;
     }catch(\Throwable $e){$this->db->rollBack();throw $e;}
   }
@@ -84,7 +87,7 @@ final class Ledger {
       WHERE h.approved_seconds>0 AND h.approved_seconds<=86400
       AND EXISTS (SELECT 1 FROM office_project_memberships m
         WHERE m.project_id=h.project_id AND m.operator_id=? AND m.permission IN ('read','manage'))
-      AND NOT EXISTS (SELECT 1 FROM office_inzet_actual_labour_costs c WHERE c.approved_hours_id=h.id)
+      AND NOT EXISTS (SELECT 1 FROM office_inzet_actual_labour_costs c WHERE c.approved_hours_id=h.id)".PurchaseHourEvidence::uncovered($this->db,'h.id')."
       ORDER BY h.id DESC";
     $q=$this->db->prepare($sql);$q->execute([$this->actor]);return $q->fetchAll(PDO::FETCH_ASSOC);
   }
@@ -111,6 +114,6 @@ final class Ledger {
   public function sales(): \Brebo\Office\Sales\OfficeSalesService {return new \Brebo\Office\Sales\OfficeSalesService($this->db,$this->actor);}
   public function reverse(int $id,int $revision,string $reason): void{
     $this->authorize(true);$reason=Amounts::text($reason);$this->db->beginTransaction();try{$p=$this->get($id,true);if($p['status']!=='booked'||(int)$p['revision']!==$revision||(int)$p['paid_cents']!==0)throw new \DomainException('Alleen een onbetaalde actuele boeking kan worden tegengeboekt.');
-      $this->db->prepare("UPDATE office_finance_postings SET status='reversed',document_key=NULL,source_key=?,revision=revision+1 WHERE id=?")->execute([$p['source_key'].':reversed:'.$id,$id]);if($p['source_kind']==='purchase'){$this->db->prepare("UPDATE office_finance_invoices SET status='draft' WHERE id=? AND status='booked'")->execute([$p['source_id']]);$this->db->prepare('INSERT INTO office_finance_invoice_events(invoice_id,event_type,operator_id,event_data) VALUES(?,?,?,?)')->execute([$p['source_id'],'finance_reversed',$this->actor,json_encode(['posting_id'=>$id,'reason'=>$reason],JSON_THROW_ON_ERROR)]);}$this->audit('cost_reversed',$id,['reason'=>$reason]);$this->db->commit();}catch(\Throwable $e){$this->db->rollBack();throw $e;}
+      $this->db->prepare("UPDATE office_finance_postings SET status='reversed',document_key=NULL,source_key=?,revision=revision+1 WHERE id=?")->execute([$p['source_key'].':reversed:'.$id,$id]);if($p['source_kind']==='purchase'){PurchaseHourEvidence::forActor($this->db,$this->actor)->release($id);$this->db->prepare("UPDATE office_finance_invoices SET status='draft' WHERE id=? AND status='booked'")->execute([$p['source_id']]);$this->db->prepare('INSERT INTO office_finance_invoice_events(invoice_id,event_type,operator_id,event_data) VALUES(?,?,?,?)')->execute([$p['source_id'],'finance_reversed',$this->actor,json_encode(['posting_id'=>$id,'reason'=>$reason],JSON_THROW_ON_ERROR)]);}$this->audit('cost_reversed',$id,['reason'=>$reason]);$this->db->commit();}catch(\Throwable $e){$this->db->rollBack();throw $e;}
   }
 }

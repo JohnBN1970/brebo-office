@@ -229,3 +229,37 @@ ok($otherSources->planning(20,$day)['active']===1,'Other project has own activit
 $planHtml=$view::progress('<p>Fixture plan</p>',$base,$planStatus);
 ok(str_contains($planHtml,'1 / 4')&&str_contains($planHtml,'geen gewogen fysieke uitvoeringspercentages')&&!str_contains($planHtml,'style='),'Planning graph uses actual counts and no invented physical percentage');
 echo "PROJECT_DASHBOARD_CANONICAL_SOURCES_PASS\n";
+
+// Optional evidence from the purchase booking, not a financial input to approval.
+$db->exec(\Brebo\Office\Finance\Center\PurchaseHourEvidence::schema(!$mysql));
+$db->exec("ALTER TABLE office_inzet_people ADD COLUMN display_name VARCHAR(200)");
+$db->exec("UPDATE office_inzet_people SET display_name='Testmedewerker' WHERE id=7");
+$db->exec("INSERT INTO office_finance_invoices VALUES
+    (91,'s91','Inhuur BV','INHUUR-91','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1'),
+    (92,'s91','Inhuur BV','INHUUR-92','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1')");
+$db->exec("INSERT INTO office_finance_invoice_lines VALUES
+    (91,91,1,'Inhuur','1','60','60.00','12.60',10),(92,92,1,'Inhuur','1','60','60.00','12.60',10)");
+$evidence=\Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,'1');
+$invoice=$l->purchase(91);
+$option=array_values(array_filter($evidence->choices($invoice),static fn($r)=>(int)$r['id']===1))[0];
+$token=$option['token'];
+ok($option['display_name']==='Testmedewerker' && count($evidence->choices($invoice,'2026-W45'))===1 && $evidence->choices($invoice,'2026-W44')===[],'Week filter only shows approved hours for selected project and week');
+$amountBefore=$report->read($day);
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',['1:'.str_repeat('f',64)]));
+ok($l->purchase(91)['status']==='draft','Stale hour evidence does not book the invoice');
+rejects(fn()=>(new Ledger($db,'2'))->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+$linked=$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]);
+$after=$report->read($day);
+ok((int)$l->get($linked)['gross_cents']===7260,'Link cannot change the supplier amount');
+ok($after['direct_cents']===$amountBefore['direct_cents']+6000
+    &&$after['labor_cents']===$amountBefore['labor_cents']-6000,'Booked invoice replaces only the linked labour valuation in Finance');
+ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===0
+    &&$budgetLabour->forProject(10,'2026-11-17')['actual_cost_cents']===6000
+    &&$sources->approvedHours(10,$day)['seconds']===$hours['seconds'],'Cost is counted once while approved hours and pre-booking dates remain intact');
+rejects(fn()=>$l->bookPurchase(92,Amounts::hash($l->purchase(92)),$day,'0',[$token]));
+ok($l->purchase(92)['status']==='draft','Same hours cannot cover another active invoice');
+$l->reverse($linked,1,'Synthetic correction');
+ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===6000
+    &&count(json_decode($l->get($linked)['snapshot_json'],true)['approved_hour_evidence'])===1,
+    'Reversal releases active evidence without erasing the original record');
+echo "PURCHASE_HOUR_EVIDENCE_PASS\n";
