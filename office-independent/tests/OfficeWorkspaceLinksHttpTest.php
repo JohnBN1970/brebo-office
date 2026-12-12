@@ -23,8 +23,9 @@ $q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 $q->execute([hash('sha256',$token),'17',gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=realpath(__DIR__.'/..');
 $router='<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH); '
-  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php"]; '
+  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php","/office-test/projecten"=>"office-projects.php"]; '
   .'if(!isset($routes[$path])){http_response_code(404);exit;} '
+  .'if($path==="/office-test/projecten"){putenv("OFFICE_TEST_INZET_SHIFTS_ENABLED=enabled");putenv("OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_TEST_INZET_SHIFT_FORM_PREVIEW=enabled");putenv("OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED=disabled");putenv("OFFICE_ONSITE_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_INZET_CLOSED_HOLIDAYS=");} '
   .'if($path==="/office-test/calculatie/start"){putenv("OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED=enabled");putenv("OFFICE_CALC_CRM_SCHEMA_VERIFIED=enabled");putenv("OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED=enabled");} '
   .'require '.var_export($root.'/src/Intake/OfficeNavigation.php',true).'; '
   .'\\Brebo\\Office\\Intake\\OfficeNavigation::register(); '
@@ -205,7 +206,32 @@ try{
   $must($status===302,'Inactive account retained register access');
   [$status]=$request('/office-test/documenten',$token);
   $must($status===302,'Inactive account retained document access');
-  echo "Office workspace HTTP links, scope isolation and source availability OK\n";
+  // Separate authorized fixture, created only after the existing access cases.
+  $db->exec("INSERT INTO office_operator_accounts VALUES(19,1,1);
+    INSERT INTO office_projects VALUES(103,'FICT-103','Weekproject','active');
+    INSERT INTO office_project_memberships VALUES(19,103,'manage');
+    CREATE TABLE office_inzet_people(id INTEGER PRIMARY KEY,display_name TEXT,personnel_number TEXT,active INTEGER);
+    CREATE TABLE office_inzet_project_team(project_id INTEGER,person_id INTEGER);
+    CREATE TABLE office_inzet_shifts(id INTEGER PRIMARY KEY,project_id INTEGER,person_id INTEGER,starts_at TEXT,ends_at TEXT,status TEXT);
+    CREATE TABLE office_inzet_availability(person_id INTEGER,starts_at TEXT,ends_at TEXT,availability_kind TEXT);
+    INSERT INTO office_inzet_people VALUES(701,'Testmedewerker','TEST-701',1),(702,'Verborgen medewerker','TEST-702',1);
+    INSERT INTO office_inzet_project_team VALUES(103,701),(102,702);
+    INSERT INTO office_inzet_shifts VALUES(1,103,701,'2026-12-07 06:00:00','2026-12-07 10:00:00','planned'),
+      (2,103,701,'2026-12-08 06:00:00','2026-12-08 14:00:00','planned'),
+      (3,103,701,'2026-12-09 06:00:00','2026-12-09 16:00:00','planned'),
+      (4,102,702,'2026-12-07 06:00:00','2026-12-07 14:00:00','planned');");
+  $inzetToken=bin2hex(random_bytes(32));
+  $q->execute([hash('sha256',$inzetToken),'19',gmdate('Y-m-d H:i:s',time()+3600)]);
+  [$status,$inzet]=$request('/office-test/projecten?view=inzet&tab=planning&year=2026&week=50',$inzetToken);
+  $must($status===200&&str_contains($inzet,'Weekplanning 2026-W50')&&str_contains($inzet,'TEST-701'),'Native Inzet week route not populated');
+  $must(!str_contains($inzet,'Verborgen medewerker')&&!str_contains($inzet,'TEST-702'),'Inzet fixture leaked inaccessible employee');
+  $must(strpos($inzet,'class="inzet-week"')<strpos($inzet,'<details class="inzet-planning"'),'Week roster must be before collapsed project teams');
+  foreach(['inzet-status-green','inzet-status-orange','inzet-status-red','inzet-status-neutral'] as $state)$must(str_contains($inzet,$state),'Inzet status fixture missing '.$state);
+  if(($argv[1]??null)==='--fixtures'&&isset($argv[2])) {
+    $fixture=str_replace('</head>','<!-- COMPANYCONTROL TEST FIXTURE: isolated authorized Inzet roster --></head>',$inzet);
+    $must(file_put_contents($argv[2].'/inzet-planning.html',$fixture)!==false,'Cannot write Inzet browser fixture');
+  }
+  echo "Office workspace HTTP links, scope isolation, Inzet layout and source availability OK\n";
 }finally{
   proc_terminate($process);proc_close($process);
   foreach(glob($dir.'/*')?:[]as$file)unlink($file);

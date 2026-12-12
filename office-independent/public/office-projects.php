@@ -195,16 +195,13 @@ if ($inzetView) {
     $activeInzetTab = 'planning';
   }
 
-  echo '<nav aria-label="Inzet navigatie" style="display:flex;gap:8px;flex-wrap:wrap;margin:20px 0">';
+  echo '<nav aria-label="Inzet navigatie" class="inzet-tabs">';
   foreach ($inzetTabs as $tabKey => $tabLabel) {
     $tabUrl = $base . '/projecten?' . http_build_query([
       'view' => 'inzet',
       'tab' => $tabKey,
     ]);
-    $tabStyle = $activeInzetTab === $tabKey
-      ? 'background:#175a91;color:white;'
-      : 'background:#f8fafc;color:#175a91;';
-    echo '<a href="' . $escape($tabUrl) . '" style="padding:10px 16px;border:1px solid #dbe1e8;border-radius:8px;text-decoration:none;' . $tabStyle . '">'
+    echo '<a href="' . $escape($tabUrl) . '"' . ($activeInzetTab === $tabKey ? ' aria-current="page"' : '') . '>'
       . $escape($tabLabel) . '</a>';
   }
   echo '</nav>';
@@ -226,7 +223,7 @@ if ($inzetView) {
     echo \Brebo\Office\Inzet\OfficeInzetDashboard::render($projects,null,$snapshot);
   }
 
-  if(in_array($activeInzetTab,['overzicht','planning'],true)&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+  if($activeInzetTab==='overzicht'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
     require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
     echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
   }
@@ -343,7 +340,7 @@ if ($inzetView) {
     echo '<p>Personeelsbeheer is momenteel niet beschikbaar.</p>';
   }
 
-  if ($activeInzetTab === 'planning') echo \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::render($projects, $base, $projectTeams);
+
   // Test-only personnel editor: select exclusively from the server-authorized
   // project team; never accept a client-supplied employee list.
   if ($activeInzetTab === 'medewerkers'
@@ -588,7 +585,7 @@ if ($inzetView) {
               break;
             }
           }
-          echo '<form method="get" action="/office-test/projecten" aria-label="Project voor dienst kiezen">'
+          echo '<form method="get" action="/office-test/projecten" class="inzet-shift-picker" aria-label="Project voor dienst kiezen">'
             . '<input type="hidden" name="view" value="inzet">'
             . '<input type="hidden" name="tab" value="planning">'
             . '<input type="hidden" name="year" value="' . (int)$year . '">'
@@ -627,6 +624,14 @@ if ($inzetView) {
     }
   }
 
+  if($activeInzetTab==='planning') {
+    // Primary work surface first; the live clock remains independent of shift readiness.
+    if(getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+      echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
+    }
+    echo \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::render($projects,$base,$projectTeams);
+  }
 }
 if (!$inzetView) {
   if(($ganttView||$kanbanView)&&\Brebo\Office\Intake\OfficeMount::isTest()

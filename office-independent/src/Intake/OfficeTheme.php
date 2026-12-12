@@ -45,18 +45,58 @@ html[data-office-theme=night] .office-ui .fd-panel svg text{fill:var(--office-mu
 .office-ui .inzet-chart-row strong{text-align:right;font-variant-numeric:tabular-nums}
 @media(min-width:1500px){.office-ui .inzet-dash-charts{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){.office-ui .inzet-dash-grid,.office-ui .inzet-dash-charts{grid-template-columns:1fr}}
-/* Inzet worklist layout */
-.inzet-week .inzet-layout-1, .inzet-planning .inzet-layout-1 { display:flex;gap:16px;flex-wrap:wrap;margin:12px 0; }
-.inzet-week .inzet-layout-2, .inzet-planning .inzet-layout-2 { overflow-x:auto; }
-.inzet-week .inzet-layout-3, .inzet-planning .inzet-layout-3 { min-width:840px;width:100%;border-collapse:collapse; }
-.inzet-week .inzet-layout-4, .inzet-planning .inzet-layout-4 { display:block; }
-.inzet-week .inzet-layout-5, .inzet-planning .inzet-layout-5 { text-align:left;white-space:nowrap; }
-.inzet-week .inzet-layout-6, .inzet-planning .inzet-layout-6 { height:9px;background:#e5e7eb;border-radius:5px;overflow:hidden; }
-.inzet-week .inzet-layout-7, .inzet-planning .inzet-layout-7 { padding:8px;margin:3px 0;border:1px solid #cddceb;border-radius:8px;background:#f3f7fc; }
-.inzet-week .inzet-layout-8, .inzet-planning .inzet-layout-8 { display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:18px 0; }
-.inzet-week .inzet-layout-9, .inzet-planning .inzet-layout-9 { border:1px solid #dbe1e8;border-radius:12px;padding:18px;background:#f8fafc; }
-.inzet-week .inzet-layout-10, .inzet-planning .inzet-layout-10 { display:block;color:#57677b; }
-.inzet-week .inzet-layout-11, .inzet-planning .inzet-layout-11 { margin:8px 0; }
+/* Inzet worklist layout: scoped to the roster, not the global table theme. */
+.office-ui :is(.inzet-week,.inzet-planning,.inzet-new-shift,.inzet-live-panel,.inzet-shift-picker) { min-width:0;max-width:100%;margin:12px 0;padding:14px;border:1px solid var(--office-line,#dbe1e8);border-radius:10px;background:var(--office-surface,#fff);color:var(--office-ink,#14243c); }
+.office-ui .inzet-tabs { display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 16px; }
+.office-ui .inzet-tabs a { display:inline-flex;align-items:center;padding:8px 12px;border:1px solid var(--office-line,#dbe1e8);border-radius:7px;background:var(--office-raised,#f7f9fc);color:var(--office-ink,#14243c);text-decoration:none;font-weight:600; }
+.office-ui .inzet-tabs a[aria-current=page] { background:#1769a6;color:#fff;border-color:#1769a6; }
+html[data-office-theme=night] .office-ui .inzet-tabs a[aria-current=page] { background:#23466f;color:#fff;border-color:#80b6ff; }
+.office-ui :is(.inzet-week,.inzet-live-panel,.inzet-new-shift) :is(h2,h3) { margin:0 0 8px;font-size:17px; }
+.office-ui :is(.inzet-week,.inzet-planning,.inzet-live-panel,.inzet-new-shift) p { margin:6px 0 10px;color:var(--office-muted,#64748b);font-size:13px; }
+.office-ui .inzet-week .inzet-layout-1 { display:flex;gap:14px;flex-wrap:wrap;margin:8px 0 12px; }
+.office-ui .inzet-week .inzet-layout-2,.office-ui .inzet-live-panel .project-table-scroll { max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain; }
+.office-ui .inzet-week .inzet-layout-3 { display:table;min-width:860px;width:100%;table-layout:fixed;border-collapse:collapse; }
+.office-ui .inzet-week :is(th,td) { padding:8px;vertical-align:top;border:1px solid var(--office-line,#dbe1e8);font-size:12px;overflow-wrap:anywhere; }
+.office-ui .inzet-week thead th:first-child { width:150px; }
+.office-ui .inzet-week .inzet-layout-5 { text-align:left;white-space:normal; }
+.office-ui .inzet-week :is(th,td[colspan]) { background:var(--office-raised,#f7f9fc);color:var(--office-ink,#14243c); }
+.office-ui .inzet-week small { color:var(--office-muted,#64748b);font-size:11px;line-height:1.45; }
+.office-ui .inzet-week .inzet-layout-4 { display:block;margin-top:3px; }
+.office-ui .inzet-week .inzet-layout-4:empty { display:none; }
+.office-ui .inzet-week .inzet-layout-6 { height:7px;background:var(--office-line,#e2e8f0);border-radius:5px;overflow:hidden;margin:6px 0; }
+.office-ui .inzet-week .inzet-capacity-fill { height:100%;background:var(--inzet-status-bar); }
+.office-ui .inzet-week td.inzet-status-neutral { --inzet-status-bg:var(--office-surface,#fff);--inzet-status-ink:var(--office-muted,#64748b);--inzet-status-bar:#2563eb; }
+.office-ui .inzet-week td.inzet-status-green { --inzet-status-bg:#edf9f0;--inzet-status-ink:#146339;--inzet-status-bar:#15803d; }
+.office-ui .inzet-week td.inzet-status-orange { --inzet-status-bg:#fff4e5;--inzet-status-ink:#92400e;--inzet-status-bar:#c2410c; }
+.office-ui .inzet-week td.inzet-status-red { --inzet-status-bg:#fef2f2;--inzet-status-ink:#a21c1c;--inzet-status-bar:#b91c1c; }
+html[data-office-theme=night] .office-ui .inzet-week td.inzet-status-neutral { --inzet-status-bar:#80b6ff; }
+html[data-office-theme=night] .office-ui .inzet-week td.inzet-status-green { --inzet-status-bg:#182d25;--inzet-status-ink:#a0e9b9;--inzet-status-bar:#45b978; }
+html[data-office-theme=night] .office-ui .inzet-week td.inzet-status-orange { --inzet-status-bg:#33291d;--inzet-status-ink:#ffd18e;--inzet-status-bar:#e9a23b; }
+html[data-office-theme=night] .office-ui .inzet-week td.inzet-status-red { --inzet-status-bg:#382329;--inzet-status-ink:#ffb6bf;--inzet-status-bar:#f36d7d; }
+.office-ui .inzet-week td[class*="inzet-status-"],html[data-office-theme=night] .office-ui .inzet-week tbody tr:hover td[class*="inzet-status-"] { background:var(--inzet-status-bg);color:var(--office-ink,#14243c); }
+.office-ui .inzet-week .inzet-status-label { display:block;color:var(--inzet-status-ink);font-weight:600; }
+.office-ui .inzet-week .inzet-layout-7 { padding:6px;margin:6px 0 0;border:1px solid var(--office-line,#dbe1e8);border-radius:6px;background:var(--office-raised,#f7f9fc);color:var(--office-ink,#14243c); }
+.office-ui .inzet-week .inzet-layout-7 :is(button,input) { max-width:100%;min-width:0; }
+.office-ui .inzet-planning > summary { cursor:pointer;font-weight:700;color:var(--office-ink,#14243c); }
+.office-ui .inzet-planning > summary span { margin-left:8px;color:var(--office-muted,#64748b);font-weight:400;font-size:12px; }
+.office-ui .inzet-planning .inzet-layout-8 { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px;margin:10px 0 0;align-items:start; }
+.office-ui .inzet-planning .inzet-layout-9 { border:1px solid var(--office-line,#dbe1e8);border-radius:8px;padding:12px;background:var(--office-raised,#f7f9fc);color:var(--office-ink,#14243c);overflow-wrap:anywhere; }
+.office-ui .inzet-planning .inzet-layout-10 { display:block;color:var(--office-muted,#64748b); }
+.office-ui .inzet-planning .inzet-layout-11 { margin:4px 0; }
+.office-ui .inzet-planning .inzet-project-team { margin:10px 0 0;padding:10px 0 0;border:0;border-top:1px solid var(--office-line,#dbe1e8);border-radius:0;background:transparent;color:inherit; }
+.office-ui .inzet-project-team h2 { font-size:14px;margin:0 0 4px; }
+.office-ui .inzet-team-members { display:grid;gap:6px; }
+.office-ui .inzet-team-member { display:flex;align-items:baseline;gap:6px 10px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--office-line,#dbe1e8);border-radius:6px;background:var(--office-surface,#fff);color:var(--office-ink,#14243c); }
+.office-ui :is(.inzet-team-number,.inzet-team-warning,.inzet-team-edit) { font-size:12px;overflow-wrap:anywhere; }
+.office-ui .inzet-team-number { color:var(--office-muted,#64748b); }
+.office-ui .inzet-team-warning { color:#92400e; }
+html[data-office-theme=night] .office-ui .inzet-team-warning { color:#ffd18e; }
+.office-ui .inzet-shift-picker { display:flex;gap:8px;flex-wrap:wrap;align-items:center; }
+.office-ui .inzet-shift-picker select { min-width:0;width:auto;max-width:100%;flex:1 1 200px; }
+.office-ui .inzet-new-shift form { display:flex;gap:8px;align-items:end;flex-wrap:wrap; }
+.office-ui .inzet-new-shift form :is(select,input:not([type=hidden])) { max-width:100%;min-width:0;width:auto; }
+.office-ui .inzet-live-panel table { min-width:780px;display:table; }
+@media(max-width:700px){.office-ui :is(.inzet-week,.inzet-planning,.inzet-new-shift,.inzet-live-panel,.inzet-shift-picker){padding:10px}.office-ui .inzet-new-shift form{display:grid}.office-ui .inzet-new-shift form :is(select,input:not([type=hidden])){width:100%}}
 .inzet-review-summary { font-size: .875rem; margin: .5rem 0 1rem; }
 </style>';
   }

@@ -124,3 +124,9 @@ if($calendar::day($christmas,[],null)['capacity']!==null)throw new RuntimeExcept
 $unknownRoster=\Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek([], [17],2026,52,[],[],null,false,null,null,$week['names'],$week);
 if(!str_contains($unknownRoster,'Dagreferentie niet beschikbaar')||str_contains($unknownRoster,'inzet-status-green'))throw new RuntimeException('Unknown calendar rendered as verified capacity');
 echo "INZET_UNKNOWN_CALENDAR_PASS\n";
+
+if(str_contains($traffic,'background:#f0fdf4')||str_contains($traffic,'background:#fff7ed')||str_contains($redTraffic,'background:#fef2f2')
+ ||!str_contains($traffic,'class="inzet-status-label"')||!str_contains($traffic,'class="inzet-capacity-fill"'))throw new RuntimeException('Roster must use shared theme status colors');
+$controller=file_get_contents(dirname(__DIR__).'/public/office-projects.php');
+if(strpos($controller,'OfficeInzetPlanningWorkbench::renderWeek(')>=strpos($controller,'OfficeInzetPlanningWorkbench::render($projects,$base,$projectTeams)'))throw new RuntimeException('Roster must precede project teams');
+echo "INZET_THEME_AND_ROSTER_PRIORITY_PASS\n";
