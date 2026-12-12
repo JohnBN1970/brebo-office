@@ -5,6 +5,7 @@ declare(strict_types=1);
 if(!isset($db,$operatorId,$projectId,$node,$nodeId,$h))return;
 require_once dirname(__DIR__).'/src/WorkingBudget/OfficeProjectMaterialPreparation.php';
 echo '<details class="project-panel"><summary><strong>Materiaal- en zaagvoorbereiding uit werkbegroting</strong></summary>';
+$prep=null;
 try{
     $prep=(new \Brebo\Office\WorkingBudget\OfficeProjectMaterialPreparation($db))->forWorkPackage($operatorId,$projectId,$nodeId,(int)$node['revision']);
     if($prep===null){
@@ -26,7 +27,7 @@ try{
             echo '</td></tr>';
         }
         if($prep['materials']===[])echo '<tr><td colspan="6">Geen opgenomen materiaalregels in de geaccepteerde uitvoeringsgrondslag.</td></tr>';
-        echo '</tbody></table><p>Voeg na technische controle de definitieve stuk-/zaaglijst als bestaand projectdocument toe en geef die gericht vrij via de werkinstructie en bijlagen hieronder. Alleen de geselecteerde medewerkers ontvangen de vrijgegeven revisie.</p>';
+        echo '</tbody></table><p>Voeg na technische controle de definitieve stuk-/zaaglijst als afzonderlijk projectdocument toe en selecteer de exacte bronregel en het document bij Technische beoordeling hieronder. Toewijzing geldt voor één volledige materiaalregel; geen verdeling over meerdere werkpakketten. Alleen de geselecteerde medewerkers ontvangen de vrijgegeven revisie.</p>';
     }
 }catch(Throwable $e){echo '<p role="status">De geaccepteerde materiaalgrondslag is niet beschikbaar. De bestaande handmatige werkpakketvrijgave blijft beschikbaar.</p>';}
 echo '</details>';

@@ -73,10 +73,23 @@ try {
             if (!is_string($category)||!isset($categories[$category])) throw new InvalidArgumentException('invalid_category');
             $documents[$id($docId)]=$category;
         }
+        $technical=null;
+        $technicalRow=$_POST['technical_row']??'';$technicalDoc=$_POST['technical_document']??'';$technicalConfirm=$_POST['technical_confirm']??'';
+        if(!is_string($technicalRow)||!is_string($technicalDoc)||!is_string($technicalConfirm))throw new InvalidArgumentException('invalid_technical_review');
+        if($technicalRow!==''||$technicalDoc!==''||$technicalConfirm!==''){
+            if($technicalConfirm!=='yes'||!preg_match('/^([1-9][0-9]{0,18}):([1-9][0-9]{0,18}):([a-f0-9]{64})$/D',$technicalRow,$source)
+                ||!preg_match('/^([1-9][0-9]{0,18}):([a-f0-9]{64})$/D',$technicalDoc,$file))
+                throw new DomainException('technical_review_invalid');
+            $docId=$id($file[1]);
+            if(isset($documents[$docId])&&$documents[$docId]!=='instruction')throw new DomainException('technical_review_document_category');
+            $documents[$docId]='instruction';
+            $technical=['confirmed'=>true,'baseline_id'=>$id($source[1]),'source_row_id'=>$source[2],
+                'source_sha256'=>$source[3],'document_id'=>$docId,'document_sha256'=>$file[2]];
+        }
         // Every revision is an explicit, complete release. The service rechecks
         // live membership, document context and revision inside its transaction.
         $repo->release($operatorId,$projectId,$nodeId,$id($_POST['wbs_revision']??null),
-            $id($_POST['release_revision']??null,true),$instructions,$recipients,$documents);
+            $id($_POST['release_revision']??null,true),$instructions,$recipients,$documents,$technical);
         header('Location: /office-test/projecten/werkpakketten?id='.$projectId.'&node='.$nodeId.'&saved=1',true,303);
         exit;
     }
@@ -98,6 +111,21 @@ try {
         if ($current>0 && (int)$node['wbs_revision']!==(int)$node['revision']) echo '<p role="alert">Het werkpakket is gewijzigd. De oude vrijgave is niet meer beschikbaar in OnSite.</p>';
         echo '<form class="office-dossier-form project-package-release-form" method="post" action="'.$h($url.'&node='.$nodeId).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="release"><input type="hidden" name="wbs_revision" value="'.$h($node['revision']).'"><input type="hidden" name="release_revision" value="'.$current.'">';
         echo '<div class="project-package-release-grid"><div class="project-package-release-main"><h3>Werkinstructies</h3><label>Werkinstructie <textarea name="instructions" rows="8" maxlength="16000">'.$h($node['instructions']??'').'</textarea></label>';
+        if(is_array($prep??null)&&$prep['materials']!==[]){
+            echo '<fieldset><legend>Technische beoordeling en toewijzing stuk-/zaaglijst (optioneel)</legend><p>Selecteer één volledige geaccepteerde materiaalregel en een specifiek, afzonderlijk projectdocument. Controleer het bestand vooraf in het dossier. Office verifieert de bronidentiteit en toewijzing, niet de technische juistheid van het bestand. Een volgende vrijgaverevisie vereist opnieuw beoordeling.</p>';
+            echo '<label>Materiaalregel uit werkbegroting<select name="technical_row"><option value="">Geen technische toewijzing</option>';
+            foreach($prep['materials'] as $material){
+                if($material['physical_quantity']===null||$material['unit']===null||bccomp($material['physical_quantity'],'0',4)<=0)continue;
+                $value=$prep['baseline_id'].':'.$material['source_row_id'].':'.$prep['source_sha256'];
+                echo '<option value="'.$h($value).'">'.$h($material['description'].' · '.$material['physical_quantity'].' '.$material['unit'].' · bron #'.$material['source_row_id']).'</option>';
+            }
+            echo '</select></label><label>Gecontroleerd document (wordt vrijgegeven als werkinstructie)<select name="technical_document"><option value="">Geen</option>';
+            foreach($view['documents'] as $doc){
+                if(!in_array($doc['mime_type'],\Brebo\Office\Inzet\OnSiteTechnicalDocumentReview::MIMES,true))continue;
+                echo '<option value="'.$h($doc['id'].':'.$doc['sha256']).'">'.$h($doc['title'].' · '.substr($doc['sha256'],0,12)).'</option>';
+            }
+            echo '</select></label><label><input type="checkbox" name="technical_confirm" value="yes"> Het exacte bestand is technisch gecontroleerd (maatvoering, materiaal, bewerkingen en uitvoerbaarheid); deze volledige materiaalregel is aan dit werkpakket toegewezen. Geen automatische bestelling.</label></fieldset>';
+        }
         echo '</div><div class="project-package-release-side"><fieldset><legend>Toegewezen medewerkers</legend>';
         if ($view['people']===[]) echo '<p>Geen actieve projectmedewerkers toegewezen.</p>';
         foreach ($view['people'] as $person) {
@@ -125,6 +153,7 @@ try {
     echo '</main></body></html>';
 } catch (InvalidArgumentException $e) { $fail(422,'Ongeldige werkpakketgegevens.'); }
 catch (DomainException $e) {
+    if(str_starts_with($e->getMessage(),'technical_review_'))$fail(409,'Technische vrijgave geweigerd. Controleer de actuele werkbegroting, volledige materiaaltoewijzing, exact document, ontvangers en herbeoordeling. Open het pakket opnieuw.');
     $fail($e->getMessage()==='package_manage_denied'?403:409,'Geen toegang of gewijzigde werkpakketgegevens. Open het pakket opnieuw.');
 } catch (Throwable $e) {
     error_log('Office work package release failed: '.$e::class);
