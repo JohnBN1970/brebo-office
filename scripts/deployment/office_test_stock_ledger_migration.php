@@ -20,6 +20,7 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         'office_stock_purchase_approvals'=>['order_id','order_sha256','approved_by','reason','approved_at','issued_by','issue_evidence','issued_at'],
         'office_stock_material_plan_assignments'=>['baseline_line_id','project_id','activity_id','activity_revision','revision','updated_by','updated_at'],
         'office_stock_material_plan_events'=>['id','baseline_line_id','project_id','actor_id','revision','before_json','after_json','reason','created_at'],
+        'office_stock_delivery_confirmations'=>['id','order_line_id','order_sha256','revision','open_milli','expected_on','evidence','actor_id','created_at'],
     ];
     $dependencies=[
         'office_calc_work_budget_lines'=>['id','baseline_id','cost_type','quantity'],
@@ -98,6 +99,7 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         ['office_stock_purchase_approvals','PRIMARY',['order_id']],
         ['office_stock_material_plan_assignments','PRIMARY',['baseline_line_id']],
         ['office_stock_material_plan_events','uq_stock_material_plan_revision',['baseline_line_id','revision']],
+        ['office_stock_delivery_confirmations','uq_stock_delivery_revision',['order_line_id','revision']],
     ];
     $index=$db->prepare('SELECT COLUMN_NAME FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=? AND NON_UNIQUE=0 ORDER BY SEQ_IN_INDEX');
@@ -124,6 +126,7 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         ['office_stock_material_plan_assignments','project_id','office_project_plan_activities','project_id'],
         ['office_stock_material_plan_assignments','activity_id','office_project_plan_activities','id'],
         ['office_stock_material_plan_events','baseline_line_id','office_calc_work_budget_lines','id'],
+        ['office_stock_delivery_confirmations','order_line_id','office_work_budget_purchase_order_lines','id'],
     ] as $key) {
         $foreign->execute($key);
         if ((int)$foreign->fetchColumn()!==1) throw new RuntimeException('STOCK_LEDGER_FK_UNVERIFIED='.implode(':',$key));
