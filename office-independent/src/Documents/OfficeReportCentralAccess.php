@@ -17,7 +17,7 @@ final class OfficeReportCentralAccess
         string $type,
         string $id
     ):bool {
-        if ($type!=='project'
+        if ((!in_array($type,['project','building'],true) || ($type==='building' && getenv('OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED')!=='enabled'))
             || !preg_match('/^[1-9][0-9]*$/D',$actor)
             || !preg_match('/^[1-9][0-9]*$/D',$id)) {
             return false;
@@ -34,15 +34,14 @@ final class OfficeReportCentralAccess
             return false;
         }
 
-        $projects=new OfficeNativeProjectAccess($this->pdo);
-
-        if (!$projects->canRead((int)$actor,(int)$id)) {
-            return false;
-        }
-
-        if ($grant!=='review'
-            && !$projects->canManage((int)$actor,(int)$id)) {
-            return false;
+        if($type==='building'){
+            require_once dirname(__DIR__).'/Maintenance/OfficeMaintenanceAccess.php';
+            $buildings=new \Brebo\Office\Maintenance\OfficeMaintenanceAccess($this->pdo);
+            if($buildings->building((int)$actor,(int)$id,$grant!=='review')===null)return false;
+        }else{
+            $projects=new OfficeNativeProjectAccess($this->pdo);
+            if (!$projects->canRead((int)$actor,(int)$id)) return false;
+            if ($grant!=='review' && !$projects->canManage((int)$actor,(int)$id)) return false;
         }
 
         $query=$this->pdo->prepare(
