@@ -43,6 +43,7 @@ try {
     file_put_contents($root.'/'.$id.'/archive.bin','oops',FILE_APPEND);
     $j=$s->chunk('1',$id,Upload::CHUNK_BYTES,$tail,hash('sha256',$tail));
     check($j['state']==='received_unverified'&&$j['offset']===$size,'received only');
+    check($j['inventory']['state']==='awaiting_inventory','complete bytes do not imply processed inventory');
     check(hash_file('sha256',$root.'/'.$id.'/archive.bin')===hash('sha256',$part.$tail),'exact bytes');
     denied(fn()=>$s->cancel('1',$id),'upload_already_received');
     $pending=$s->begin('1','pending.zip',10);
@@ -58,7 +59,7 @@ try {
     catch (RuntimeException $e) { check($e->getMessage()==='upload_storage_not_private','private permissions'); }
     chmod($root,0700);
     $page=file_get_contents(__DIR__.'/../public/office-archive-import.php');
-    foreach (['OfficeMount::isTest()','OfficeTestSiteAdministratorAccess','SELECT DATABASE()','brebo_office_test','OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED','HTTP_X_CSRF_TOKEN','hash_equals($csrf','received_unverified','crypto.subtle.digest','Cache-Control: no-store'] as $required)
+    foreach (['OfficeMount::isTest()','OfficeTestSiteAdministratorAccess','SELECT DATABASE()','brebo_office_test','OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED','HTTP_X_CSRF_TOKEN','hash_equals($csrf','awaiting_inventory','inventory_ready','crypto.subtle.digest','Cache-Control: no-store'] as $required)
         check(str_contains($page,$required),'route contract '.$required);
     foreach (['shell_exec(','proc_open(','INSERT INTO office_','exec('] as $forbidden)
         check(!str_contains($page,$forbidden),'route side effect '.$forbidden);
