@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Brebo\Office\Maintenance;
 
 use InvalidArgumentException;
+require_once __DIR__.'/OfficeMaintenancePolicy.php';
 
 /** Typed, versioned inspection input. No licensed NEN catalogue or scoring matrix is embedded. */
 final class OfficeMaintenanceInput
@@ -59,6 +60,7 @@ final class OfficeMaintenanceInput
             'norm_part2'=>self::string($settings['norm_part2'], 'normeditie deel 2', 100, true),
             'classification_version'=>self::string($settings['classification_version'], 'classificatieversie', 100),
         ], 'elements'=>[], 'defects'=>[], 'measures'=>[], 'allocation_keys'=>[], 'scenarios'=>[], 'cost_factors'=>[]];
+        if (array_key_exists('maintenance_policy',$dossier)) $out['maintenance_policy']=OfficeMaintenancePolicy::validate($dossier['maintenance_policy']);
         $elements = [];
         $codes = [];
         $sources = [];
@@ -119,6 +121,10 @@ final class OfficeMaintenanceInput
             if ($defect['observed_quantity'] !== null && ($defect['observed_quantity'] > $defect['reference_quantity']
                 || abs($defect['extent_percent'] - 100 * $defect['observed_quantity'] / $defect['reference_quantity']) > 0.011)) {
                 self::fail('Omvangpercentage en referentiehoeveelheid komen niet overeen.');
+            }
+            if (isset($row['policy_assessment'])) {
+                if (!isset($out['maintenance_policy'])) self::fail('Risicobeoordeling zonder beleidsprofiel.');
+                $defect['policy_assessment']=OfficeMaintenancePolicy::assessment($row['policy_assessment'],$out['maintenance_policy']);
             }
             $defects[$id] = $defect;
             $out['defects'][] = $defect;

@@ -203,3 +203,18 @@ html[data-office-theme=night] .mjop-workbench .mjop-year-matrix :is(thead th,the
 .mjop-app-actions .office-theme-picker button span{display:grid;place-items:center}
 @media(max-width:700px){.mjop-app-header{align-items:flex-start;gap:8px}.mjop-app-actions{gap:4px 8px}.mjop-app-actions>a{padding:5px 0}.mjop-standalone .mjop-workbench{padding:12px 10px 24px}}
 @media print{.mjop-app-header{display:none!important}}
+
+/* Client policy matrix; accessible native range remains available without JS. */
+.mjop-policy-scroll{overflow-x:auto;margin:1rem 0}
+.mjop-policy-matrix{min-width:660px}
+.mjop-policy-row{display:grid;grid-template-columns:minmax(220px,2fr) minmax(360px,4fr);gap:12px;align-items:center;margin:8px 0}
+.mjop-policy-scale{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px;text-align:center;align-items:center}
+.mjop-policy-scale>span{display:grid;place-items:center;min-height:34px;border:1px solid currentColor;border-radius:4px;font-weight:600;opacity:.65}
+.mjop-policy-scale>span[data-ri-level]{opacity:1;border-color:transparent;color:#fff}
+.mjop-policy-scale>span[data-ri-level="0"]{background:#b91c1c}
+.mjop-policy-scale>span[data-ri-level="1"]{background:#facc15;color:#292524}
+.mjop-policy-scale>span[data-ri-level="2"]{background:#15803d}
+.mjop-policy-track{cursor:grab;touch-action:pan-y}
+.mjop-policy-track:active{cursor:grabbing}
+.mjop-policy-track input[type=range]{width:100%;margin:4px 0 0}
+.mjop-policy-scale select{min-width:0;width:100%;padding:5px 2px}

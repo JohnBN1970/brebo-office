@@ -47,7 +47,25 @@ final class OfficeMaintenanceActions
             if(array_key_exists($field,$post['entity'])&&(!is_scalar($post['entity'][$field])||trim((string)$post['entity'][$field])===''))
                 throw new InvalidArgumentException('Vul de eenheidsraming en het btw-tarief bewust in; gebruik nul alleen wanneer dit werkelijk van toepassing is.');
         }
-        $entity = self::typed($post['entity']);
+        if ($action === 'save_policy') {
+            $dossier['maintenance_policy']=OfficeMaintenancePolicy::save($dossier['maintenance_policy']??null,$post['entity']);
+            return OfficeMaintenanceInput::validate($dossier);
+        }
+        $raw=$post['entity'];
+        $apply=$raw['assessment_apply']??null;
+        $effects=$raw['risk_effects']??null;
+        $profile=$raw['assessment_profile']??null;
+        $ri=$raw['ri_override']??null;
+        $pri=$raw['pri_override']??null;
+        $reason=$raw['assessment_reason']??'';
+        // Never accept client-computed assessment output or silently change an old assessment.
+        foreach(['assessment_apply','risk_effects','assessment_profile','ri_override','pri_override','assessment_reason','policy_assessment'] as $field)unset($raw[$field]);
+        $entity = self::typed($raw);
+        if($action==='save_defect' && self::boolean($apply)){
+            $policy=$dossier['maintenance_policy']??null;
+            if(!is_array($policy)||!is_string($profile)||$profile!==$policy['active'])throw new DomainException('Het actieve beleidsprofiel is gewijzigd. Open de inspectie opnieuw.');
+            $entity['policy_assessment']=OfficeMaintenancePolicy::assessment(['profile_hash'=>$profile,'effects'=>$effects,'ri_override'=>$ri,'pri_override'=>$pri,'reason'=>$reason],$policy);
+        }
         if ($action === 'save_settings') {
             unset($entity['id']);
             $entity['include_vat'] = self::boolean($post['entity']['include_vat'] ?? false);
