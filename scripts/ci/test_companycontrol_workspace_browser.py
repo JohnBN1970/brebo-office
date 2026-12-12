@@ -34,7 +34,7 @@ FIXTURES = (
     "marketing", "marketing-empty", "marketing-unavailable",
     "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
     "project-dashboard", "project-dashboard-hours", "project-dashboard-progress",
-    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start", "inzet-planning", "inzet-dashboard",
+    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start", "inzet-planning", "inzet-dashboard", "mail-inbox", "mail-reader",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
@@ -142,8 +142,9 @@ window.addEventListener('load', () => setTimeout(() => {
   const isProjectWorkspace = config.fixture.startsWith('project-');
   const isCalcStart = config.fixture === 'calc-start';
   const isInzet = config.fixture.startsWith('inzet-');
+  const isMail = config.fixture.startsWith('mail-');
   const isMarketingResults = ['marketing','marketing-empty','marketing-unavailable'].includes(config.fixture);
-  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : ((isCalcStart || isInzet) ? '.office-shell > main' : 'main.office-dashboard-page')));
+  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : ((isCalcStart || isInzet || isMail) ? '.office-shell > main' : 'main.office-dashboard-page')));
   check(!!main && visible(main), 'Main workspace missing or hidden');
   if (isMarketing) check(document.querySelectorAll('main.office-marketing-page').length === 1, 'Marketing main duplicated');
   check(document.body.classList.contains('office-ui'), 'Shared workspace body theme missing');
@@ -197,7 +198,7 @@ window.addEventListener('load', () => setTimeout(() => {
   const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
   check(documentWidth <= innerWidth + 2, 'Document overflows by ' + (documentWidth - innerWidth) + 'px');
   const cards = [...document.querySelectorAll(isMarketing && !isMarketingResults ? '.mk-panel,.mk-kpi' : '.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi,.office-work-budget__kpi,.project-workspace-tile,.project-handover-metric')].filter(visible);
-  if (!isCalcStart && !isInzet) check(cards.length > 0, 'No visible dashboard cards');
+  if (!isCalcStart && !isInzet && !isMail) check(cards.length > 0, 'No visible dashboard cards');
   if (isProjectWorkspace) {
     const primary = document.querySelector('nav.project-workspace-nav[aria-label="Projectdossier onderdelen"]');
     const work = document.querySelector('nav.project-workspace-nav[aria-label="Werkonderdelen"]');
@@ -420,6 +421,19 @@ window.addEventListener('load', () => setTimeout(() => {
     if(teams){teams.open=true;check(visible(teams.querySelector('.inzet-team-member')),'Authorized project team cannot be expanded');}
   }
 
+  if (isMail) {
+    check(document.body.classList.contains('office-mail-page'), 'Native mail scope missing');
+    const panel = document.querySelector(config.fixture === 'mail-inbox' ? '.mail-inbox-panel' : '.mail-reading');
+    check(visible(panel), 'Native mail panel missing');
+    check(visible(document.querySelector('.mail-toolbar')), 'Mail search toolbar missing');
+    if (config.fixture === 'mail-inbox') {
+      check(visible(document.querySelector('.mail-folder-nav')) && visible(document.querySelector('.mail-inbox-item')), 'Mail navigation or stored message missing');
+      check(document.querySelector('.mail-inbox-item')?.textContent.includes('Factuur <proef>'), 'Mail subject lost');
+    } else {
+      check(document.querySelector('.mail-body')?.textContent.includes('Fictieve factuurtekst & controle.'), 'Stored reader text lost');
+      check(visible(document.querySelector('.mail-attachments')), 'Attachment section missing');
+    }
+  }
   // Contrast of the real computed colors on opaque card surfaces. Financial
   // figures are large text; labels and source notes must meet normal text contrast.
   const rgb = color => (color.match(/[\d.]+/g) || []).map(Number);
@@ -432,7 +446,7 @@ window.addEventListener('load', () => setTimeout(() => {
     }
     return 'rgb(255,255,255)';
   };
-  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small,.inzet-tabs a,.inzet-week h2,.inzet-week p,.inzet-week th,.inzet-week small,.inzet-week .inzet-layout-7 strong,.inzet-planning summary,.inzet-planning p,.inzet-planning h3 a,.inzet-planning small,.inzet-project-team h2,.inzet-team-member strong,.inzet-team-edit,.inzet-kpi span,.inzet-kpi strong,.inzet-kpi small,.inzet-dash-panel h3,.inzet-dash-action,.inzet-dash-panel p,.inzet-chart h4,.inzet-source-note')].filter(visible);
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small,.inzet-tabs a,.inzet-week h2,.inzet-week p,.inzet-week th,.inzet-week small,.inzet-week .inzet-layout-7 strong,.inzet-planning summary,.inzet-planning p,.inzet-planning h3 a,.inzet-planning small,.inzet-project-team h2,.inzet-team-member strong,.inzet-team-edit,.inzet-kpi span,.inzet-kpi strong,.inzet-kpi small,.inzet-dash-panel h3,.inzet-dash-action,.inzet-dash-panel p,.inzet-chart h4,.inzet-source-note,.mail-toolbar label,.mail-toolbar a,.mail-toolbar .muted,.mail-folder-nav summary,.mail-folder-nav a,.mail-folder-nav small,.mail-inbox-heading strong,.mail-inbox-heading small,.mail-inbox-filters label,.mail-inbox-item strong,.mail-inbox-item span,.mail-inbox-meta,.mail-pagination span,.mail-feature-note,.mail-reading h2,.mail-reading p,.mail-body,.mail-attachments h3,.mail-attachments p,.mail-reader-tools button')].filter(visible);
   for (const target of contrastTargets) {
     const style = getComputedStyle(target);
     const a = luminance(style.color), b = luminance(background(target));
