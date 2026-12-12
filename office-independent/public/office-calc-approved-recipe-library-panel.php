@@ -31,6 +31,11 @@ if(isset($libraryReference['reference'])){
         foreach($library['recipes'] as $candidate){
             echo '<details class="calc-section"><summary>'.$h($candidate['name']).' · '.count($candidate['lines']).' regels · historische directe kosten '.$h($libraryReference['reference']['currency']).' '.$h($candidate['historical_direct_cost']).'</summary>';
             echo '<p>Bronmeeteenheid '.$h($candidate['source_unit']).' · receptversie <code>'.$h(substr($candidate['recipe_snapshot_hash'],0,12)).'</code>. Geen actuele prijs of nieuw projectaantal.</p>';
+            $blockers=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::applicationBlockers($candidate);
+            if($blockers===[]){
+                $applyUrl=$workbenchUrl.'?'.http_build_query(['draft_id'=>$draft,'recipe_id'=>'new','compare_from'=>$candidate['reference_selector'],'compare_to'=>'current','library_recipe'=>$candidate['instance_id']],'','&',PHP_QUERY_RFC3986).'#calc-recipes';
+                echo '<p><a href="'.$h($applyUrl).'">Toepassen op nieuw bouwdeel / woningtype</a></p>';
+            }else foreach($blockers as $blocker)echo '<p class="muted">Overname nog geblokkeerd: '.$h($blocker).'</p>';
             if($candidate['review_notes']!==[]){echo '<ul>';foreach($candidate['review_notes'] as $note)echo '<li>'.$h($note).'</li>';echo '</ul>';}
             echo '<div class="calc-scroll"><table><thead><tr><th>Werkzaamheid</th><th>Norm en meetbasis</th><th>Bron</th><th>Verlies / verpakking</th><th>Historische hoeveelheid</th>';
             foreach($libraryCostLabels as $label)echo '<th>'.$h($label).' / eenheid</th>';

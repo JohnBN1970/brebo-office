@@ -58,6 +58,83 @@ final class OfficeCalcApprovedRecipeLibrary
         return ['recipes'=>$recipes,'unavailable_count'=>$invalid];
     }
 
+
+    /** First application slice: never silently drop mixed components or special rule semantics. */
+    public static function applicationBlockers(array $recipe): array
+    {
+        $reasons=[];
+        foreach($recipe['lines'] as $line){
+            if($line['historical']['rule_type']!=='normal')$reasons['rule']='Bijzondere regeltypes eerst afzonderlijk beoordelen.';
+            foreach($line['historical']['unit_costs'] as $kind=>$cost){
+                if($kind!==$line['cost_type']&&bccomp($cost,'0',4)!==0)$reasons['mixed']='Gemengde kosten vereisen een editor voor alle vijf kostencomponenten.';
+            }
+            if($line['basis']==='line'&&!is_string($line['parent_line_key']))$reasons['parent']='Bronregel ontbreekt.';
+        }
+        return array_values($reasons);
+    }
+
+    /** Lookup only in a server-resolved authorized reference, never from browser-supplied prices. */
+    public static function select(array $point,string $instance): array
+    {
+        foreach(self::fromVerifiedReference($point)['recipes'] as $candidate){
+            if($candidate['instance_id']===$instance)return $candidate;
+        }
+        throw new DomainException('Dit recept is niet beschikbaar binnen de gekozen goedgekeurde offerteversie.');
+    }
+
+    /** New editor seed. Prices, quantities, dimensions and dwelling identities must be explicitly chosen anew. */
+    public static function editorInput(array $recipe): array
+    {
+        if(self::applicationBlockers($recipe)!==[])throw new DomainException('Dit recept kan nog niet veilig worden overgenomen.');
+        $lines=[];
+        foreach($recipe['lines'] as $line){
+            $copy=array_intersect_key($line,array_flip(['key','description','cost_type','unit','basis','parent_line_key','factor','norm_source','loss_pct','package_size','price_basis']));
+            $copy+=['manual_quantity'=>'','unit_cost'=>'','supplier_article_id'=>'','price_id'=>'','rate_code'=>''];
+            $lines[]=$copy;
+        }
+        return ['recipe_instance_id'=>bin2hex(random_bytes(8)),'recipe_name'=>$recipe['name'],
+            'recipe_quantity'=>'','width_m'=>'','height_m'=>'','lines'=>$lines,
+            'library_origin'=>['selector'=>$recipe['reference_selector'],'instance_id'=>$recipe['instance_id'],
+                'recipe_hash'=>$recipe['recipe_snapshot_hash'],'source_hash'=>$recipe['reference_source_hash']]];
+    }
+
+    /** Re-resolve the exact approved source inside the existing target write transaction. */
+    public static function verifyApplication(\PDO $db,int $draft,int $actor,callable $rights,array $request,array $source,array $input): array
+    {
+        if(!$db->inTransaction())throw new DomainException('Receptovername vereist een calculatietransactie.');
+        foreach(['selector','instance_id','recipe_hash','source_hash'] as $field){
+            if(!is_string($request[$field]??null))throw new DomainException('De bibliotheekbron is onvolledig.');
+        }
+        if(($request['confirmed']??null)!=='1')throw new DomainException('Bevestig het nieuwe bouwdeel, de normen, hoeveelheden en prijzen.');
+        require_once __DIR__.'/OfficeCalcApprovedReferenceReader.php';
+        $point=(new OfficeCalcApprovedReferenceReader($db))->read($draft,$actor,$rights,$request['selector']);
+        $candidate=self::select($point,$request['instance_id']);
+        if(!hash_equals($candidate['recipe_snapshot_hash'],$request['recipe_hash'])
+            ||!hash_equals($candidate['reference_source_hash'],$request['source_hash']))
+            throw new DomainException('De goedgekeurde receptbron is gewijzigd. Open de bibliotheek opnieuw.');
+        if(self::applicationBlockers($candidate)!==[])throw new DomainException('Dit recept kan nog niet veilig worden overgenomen.');
+        if(($source['unit']??null)!==$candidate['source_unit'])throw new DomainException('De bronmeeteenheid van het nieuwe bouwdeel moet exact overeenkomen.');
+        // Keep all originating work lines and their cost/measurement identity on the initial transfer.
+        // Rates, factors, geometry and physical quantities remain user-reviewable, then normal recipe editing applies.
+        $expected=array_column($candidate['lines'],null,'key');$seen=[];
+        if(!is_array($input['lines']??null))throw new DomainException('Receptregels ontbreken.');
+        foreach($input['lines'] as $line){
+            $key=is_array($line)?($line['key']??null):null;
+            if(!is_string($key)||!isset($expected[$key])||isset($seen[$key])||isset($line['cost_components']))
+                throw new DomainException('Behoud bij overname alle bronregels en wijzig gemengde kosten pas in het werkblad.');
+            foreach(['cost_type','unit','price_basis'] as $field){
+                if(($line[$field]??null)!==$expected[$key][$field])
+                    throw new DomainException('De kosten- of prijseenheid wijkt af van de bronregel. Pas deze na overname bewust aan.');
+            }
+            $seen[$key]=true;
+        }
+        if(count($seen)!==count($expected))throw new DomainException('Niet alle bronregels zijn opgenomen.');
+        // Only immutable source identity, not a second store of historical prices or dwelling addresses.
+        return ['selector'=>$candidate['reference_selector'],'instance_id'=>$candidate['instance_id'],
+            'recipe_hash'=>$candidate['recipe_snapshot_hash'],'source_hash'=>$candidate['reference_source_hash'],
+            'applied_by'=>$actor,'applied_at'=>gmdate('c')];
+    }
+
     private static function recipe(string $id,array $metadata,array $rows,string $selector,string $sourceHash): array
     {
         $snapshot=$metadata['snapshot_hash']??null;

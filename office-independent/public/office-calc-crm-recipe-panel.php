@@ -13,19 +13,44 @@ foreach($recipeGroups as $group)if($group['instance_id']===$requestedRecipe){$re
 $recipeSubmitted=(($_POST['action']??'')==='save_building_recipe'&&($actionError!==''||$conflict!==''))
     ||in_array($_POST['action']??'',['review_recipe_dwellings','review_recipe_geometry'],true);
 if($recipeSubmitted)$recipeEditor=$_POST;
-if($requestedRecipe==='new'&&$recipeEditor===null)$recipeEditor=[
+$libraryCandidate=null;$libraryError='';$libraryRequested=isset($_GET['library_recipe'])||($recipeSubmitted&&isset($_POST['library_origin']));
+if($libraryRequested){
+    try{
+        require_once dirname(__DIR__).'/src/Calculation/OfficeCalcApprovedRecipeLibrary.php';
+        $point=$comparison['from']??[];
+        $id=$recipeSubmitted?($_POST['library_origin']['instance_id']??null):($_GET['library_recipe']??null);
+        if(!is_string($id))throw new DomainException('Kies een geldig bibliotheekrecept.');
+        $libraryCandidate=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::select($point,$id);
+        if($recipeSubmitted){
+            $origin=$_POST['library_origin'];
+            if(!is_array($origin)||($origin['selector']??null)!==$libraryCandidate['reference_selector']
+                ||($origin['recipe_hash']??null)!==$libraryCandidate['recipe_snapshot_hash']
+                ||($origin['source_hash']??null)!==$libraryCandidate['reference_source_hash'])
+                throw new DomainException('De gekozen receptbron kan niet opnieuw worden gecontroleerd.');
+        }else{
+            if($requestedRecipe!=='new')throw new DomainException('Gebruik een nieuw recept voor overname.');
+            $recipeEditor=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::editorInput($libraryCandidate);
+        }
+    }catch(DomainException $error){$libraryError=$error->getMessage();$recipeEditor=null;$libraryCandidate=null;}
+}
+if($requestedRecipe==='new'&&$recipeEditor===null&&!$libraryRequested)$recipeEditor=[
     'recipe_instance_id'=>bin2hex(random_bytes(8)),'recipe_name'=>'','recipe_quantity'=>'','width_m'=>'','height_m'=>'',
     'lines'=>[['key'=>'montage','description'=>'Montage','cost_type'=>'labor','unit'=>'uur','basis'=>'source','factor'=>'','unit_cost'=>'','norm_source'=>'']],
 ];
-$recipeOpen=$recipeEditor!==null||$recipeGroups!==[];
+$recipeOpen=$recipeEditor!==null||$recipeGroups!==[]||$libraryRequested||isset($_GET['compare_from']);
 $recipeDwellingSourceStates=[];
 echo '<details id="calc-recipes" class="calc-section calc-recipe-panel"'.($recipeOpen?' open':'').'><summary>Bouwdeelrecepten · '.count($recipeGroups).'</summary><section class="panel">';
 echo '<p>Een recept bundelt werkzaamheden voor een bestaand bouwdeel. Aantal, maatvoering en normen rekenen alle gekoppelde regels door. Bewerkbare aannames en gekozen prijsbronnen blijven bij deze calculatie bewaard.</p>';
 echo '<p class="calc-context-links"><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id=new#calc-recipes">Recept toevoegen</a><a href="/office-test/materialen" target="_blank" rel="noopener">Materialenprijslijst en import</a></p>';
 require __DIR__.'/office-calc-approved-recipe-library-panel.php';
+if($libraryError!=='')echo '<p class="calc-alert" role="alert">'.$recipeEscape($libraryError).'</p>';
 foreach($recipeGroups as $group){
     echo '<details class="calc-section"><summary>'.$recipeEscape($group['name']).' · '.$recipeEscape($group['quantity']).' '.$recipeEscape($group['source']['unit']??'').' · € '.number_format((float)$group['direct_cost'],2,',','.').'</summary><section class="panel">';
     echo '<p class="muted">Bouwdeel #'.(int)$group['source']['id'].' · bronrevisie '.(int)$group['source']['revision'].' · bronhoeveelheid '.$recipeEscape($group['source_quantity']).' '.$recipeEscape($group['source']['unit']).'.</p>';
+    if(is_array($group['library_origin']??null)){
+        $origin=$group['library_origin'];
+        echo '<p class="muted">Herkomst bibliotheek: '.$recipeEscape($origin['selector']).' · recept '.$recipeEscape($origin['instance_id']).' · revisie '.$recipeEscape(substr((string)$origin['recipe_hash'],0,12)).'.</p>';
+    }
     $currentElement=$recipeElements[(int)$group['source']['id']]??null;
     if($currentElement===null || (int)$currentElement['revision']!==(int)$group['source']['revision'])echo '<p class="calc-alert" role="status">De gebouwbron is gewijzigd of niet meer gekoppeld. Het opgeslagen recept blijft behouden. Controleer het bouwdeel en herbereken het recept bewust.</p>';
     if($group['quantity_override']!==null)echo '<p class="calc-status calc-status-warning">Hoeveelheid in calculatie: '.$recipeEscape($group['quantity']).'. De gebouwbron is behouden.</p>';
@@ -56,6 +81,17 @@ foreach($recipeGroups as $group){
     echo '</tbody></table></div><p class="calc-recipe-summary"><strong>'.$recipeEscape($group['labor_hours']).' arbeidsuren</strong><strong>Directe kosten € '.number_format((float)$group['direct_cost'],2,',','.').'</strong><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id='.rawurlencode($group['instance_id']).'#calc-recipes">Recept bewerken en herberekenen</a></p></section></details>';
 }
 if($recipeEditor!==null){
+    if($libraryCandidate!==null){
+        $recipeElements=array_filter($recipeElements,static fn(array $entry):bool=>(string)$entry['unit']===$libraryCandidate['source_unit']);
+        echo '<h3>Overname uit bibliotheek: '.$recipeEscape($libraryCandidate['name']).'</h3><p>Kies een bouwdeel van het nieuwe woningtype met dezelfde bronmeeteenheid. Controleer maatvoering, normen en aantallen. De oude prijzen zijn alleen vergelijkingsinformatie; selecteer nieuwe catalogusprijzen of voer een nieuw tarief in. Bij de eerste overname blijven alle bronregels en prijseenheden behouden.</p>';
+        foreach($libraryCandidate['review_notes'] as $note)echo '<p class="muted">'.$recipeEscape($note).'</p>';
+        echo '<div class="calc-scroll"><table><thead><tr><th>Bronregel</th><th>Historische prijs / eenheid</th><th>Prijsbron / datum</th></tr></thead><tbody>';
+        foreach($libraryCandidate['lines'] as $historicalLine){
+            $old=$historicalLine['historical'];
+            echo '<tr><td>'.$recipeEscape($historicalLine['description']).'</td><td>€ '.$recipeEscape($old['unit_costs'][$historicalLine['cost_type']]).' / '.$recipeEscape($old['unit']).'</td><td>'.$recipeEscape($old['price_reference']).' '.$recipeEscape($old['price_date']).'</td></tr>';
+        }
+        echo '</tbody></table></div>';
+    }
     if($recipeElements===[]){
         echo '<p class="calc-alert" role="status">Koppel eerst een gebouw met bouwdelen aan deze Deal. Daarna kan het recept aan de juiste hoeveelheid en bronrevisie worden verbonden.</p>';
     }else{
@@ -68,7 +104,7 @@ if($recipeEditor!==null){
                 $recipeDocumentGeometry=$documentTakeoff->reviewedGeometry($actor,$draft,(int)$recipeElements[$selectedElement]['source_building_id'],$selectedElement);
                 if($recipeDocumentGeometry!==null){
                     $recipeDocumentNotice='Maatvoering uit een gecontroleerde documentreview'.($recipeDocumentGeometry['source_page']!==null?' · pagina '.(int)$recipeDocumentGeometry['source_page']:'').'.';
-                    if(($recipeEditingGroup===null&&!$recipeSubmitted)||($_POST['action']??'')==='review_recipe_geometry'){
+                    if(($recipeEditingGroup===null&&!$recipeSubmitted&&$libraryCandidate===null)||($_POST['action']??'')==='review_recipe_geometry'){
                         $dimensions=[];
                         foreach(['width_m','height_m'] as $dimension){
                             $value=(string)($recipeDocumentGeometry[$dimension]??'');
@@ -95,7 +131,14 @@ if($recipeEditor!==null){
         $inputField=static function(string $name,string $label,mixed $value,bool $required=false,string $hint='')use($recipeEscape):string{
             return '<label>'.$recipeEscape($label).'<input name="'.$name.'" value="'.$recipeEscape($value).'" inputmode="decimal" maxlength="20"'.($required?' required':'').' placeholder="'.$recipeEscape($hint).'"></label>';
         };
-        echo '<h3>'.($recipeEditingGroup!==null?'Recept wijzigen':'Nieuw recept').'</h3><form id="calc-recipe-form" method="post" action="'.$workbenchUrl.'" data-max-input-vars="'.max(0,(int)ini_get('max_input_vars')).'">';
+        $recipeAction=$workbenchUrl;
+        if($libraryCandidate!==null)$recipeAction.='?'.http_build_query(['compare_from'=>$libraryCandidate['reference_selector'],'compare_to'=>'current','recipe_id'=>'new','library_recipe'=>$libraryCandidate['instance_id']],'','&',PHP_QUERY_RFC3986);
+        echo '<h3>'.($recipeEditingGroup!==null?'Recept wijzigen':'Nieuw recept').'</h3><form id="calc-recipe-form" method="post" action="'.$recipeEscape($recipeAction).'" data-max-input-vars="'.max(0,(int)ini_get('max_input_vars')).'">';
+        if($libraryCandidate!==null){
+            foreach(['selector','instance_id','recipe_hash','source_hash'] as $field)
+                echo '<input type="hidden" name="library_origin['.$field.']" value="'.$recipeEscape($recipeEditor['library_origin'][$field]??'').'">';
+            echo '<label><input type="checkbox" name="library_origin[confirmed]" value="1" required> Ik controleer dit nieuwe bouwdeel, de woningselectie, normen, maatvoering en nieuwe prijzen.</label>';
+        }
         echo '<input type="hidden" name="action" value="save_building_recipe"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="recipe_instance_id" value="'.$recipeEscape($recipeEditor['recipe_instance_id']??'').'"><input type="hidden" name="element_revision" value="'.$selectedRevision.'">';
         echo '<div class="calc-recipe-fields"><label>Gebouw en bouwdeel<select data-recipe-element'.($recipeEditingGroup!==null?' disabled':' name="element_id" required').'>';
         foreach($recipeElements as $id=>$entry)echo '<option value="'.$id.'" data-revision="'.(int)$entry['revision'].'" data-quantity="'.$recipeEscape($entry['quantity']).'" data-unit="'.$recipeEscape($entry['unit']).'"'.($id===$selectedElement?' selected':'').'>'.$recipeEscape($entry['source_building_name'].' · '.$entry['element_code'].' · '.$entry['description']).'</option>';
@@ -111,7 +154,7 @@ if($recipeEditor!==null){
         echo '<p class="muted">Factor is verbruik per meetbasis; bij arbeid is dit uur per meetbasis. Gebruik omtrek of oppervlakte alleen bij een geheel aantal elementen met breedte en hoogte. Laat een handmatige hoeveelheid leeg om de formule te gebruiken.</p>';
         if($materialSource!==null)echo '<div class="calc-recipe-fields"><label>Zoek een gecontroleerd materiaal<input id="calc-recipe-material-query" type="search" value="'.$recipeEscape($materialQuery).'" maxlength="120" placeholder="Artikelcode, leverancier of omschrijving"></label><div><button type="button" id="calc-recipe-material-search" class="calc-secondary-button">Prijslijst zoeken</button><span id="calc-recipe-material-status" role="status"></span></div></div>';
         $editorLines=is_array($recipeEditor['lines']??null)?array_values($recipeEditor['lines']):[];
-        $renderRecipeLine=static function(array $line,string $index)use($recipeEscape,$inputField,$typeLabels,$materialRows,$materialSource,$laborRates,$editorLines,$recipeBasisLabels):void{
+        $renderRecipeLine=static function(array $line,string $index)use($recipeEscape,$inputField,$typeLabels,$materialRows,$materialSource,$laborRates,$editorLines,$recipeBasisLabels,$libraryCandidate):void{
             $prefix='lines['.$index.']';
             $options=static function(array $choices,mixed $selected)use($recipeEscape):string{$html='';foreach($choices as $value=>$label)$html.='<option value="'.$recipeEscape($value).'"'.((string)$value===(string)$selected?' selected':'').'>'.$recipeEscape($label).'</option>';return $html;};
             echo '<tr class="calc-recipe-line"><td><input type="hidden" name="'.$prefix.'[key]" value="'.$recipeEscape($line['key']??'').'"><label>Omschrijving<input name="'.$prefix.'[description]" maxlength="500" required value="'.$recipeEscape($line['description']??'').'"></label><details><summary>Bron, verpakking en afwijking</summary><div class="calc-recipe-meta">';
@@ -136,7 +179,7 @@ if($recipeEditor!==null){
             echo '</details></td><td><label>Kostensoort<select name="'.$prefix.'[cost_type]">'.$options($typeLabels,$line['cost_type']??'material').'</select></label></td><td><label>Meetbasis<select name="'.$prefix.'[basis]">'.$options($recipeBasisLabels,$line['basis']??'source').'</select></label><label data-recipe-parent-label'.(($line['basis']??'')==='line'?'':' hidden').'>Bronregel<select name="'.$prefix.'[parent_line_key]" data-recipe-parent><option value="">Kies bronregel</option>';
             foreach($editorLines as $candidate)if(is_array($candidate)&&($candidate['key']??'')!==($line['key']??''))echo '<option value="'.$recipeEscape($candidate['key']??'').'"'.(($line['parent_line_key']??'')===($candidate['key']??null)?' selected':'').'>'.$recipeEscape($candidate['description']??'').'</option>';
             echo '</select></label></td>';
-            echo '<td>'.$inputField($prefix.'[factor]','Factor / norm',$line['factor']??'',true).'</td><td><label>Eenheid<input name="'.$prefix.'[unit]" maxlength="32" required value="'.$recipeEscape($line['unit']??'st').'"></label></td><td>'.$inputField($prefix.'[unit_cost]','Prijs / tarief (€)',$line['unit_cost']??'',true).'</td><td><button type="button" draggable="true" class="calc-recipe-drag calc-secondary-button" aria-label="Regel verslepen">Versleep</button><button type="button" class="calc-recipe-up calc-secondary-button" aria-label="Regel omhoog">Omhoog</button><button type="button" class="calc-recipe-down calc-secondary-button" aria-label="Regel omlaag">Omlaag</button><button type="button" class="calc-recipe-remove calc-danger-button">Regel verwijderen</button></td></tr>';
+            echo '<td>'.$inputField($prefix.'[factor]','Factor / norm',$line['factor']??'',true).'</td><td><label>Eenheid<input name="'.$prefix.'[unit]" maxlength="32" required value="'.$recipeEscape($line['unit']??'st').'"></label></td><td>'.$inputField($prefix.'[unit_cost]','Prijs / tarief (€)',$line['unit_cost']??'',$libraryCandidate===null,'Prijs of actuele catalogus/tariefcode').'</td><td><button type="button" draggable="true" class="calc-recipe-drag calc-secondary-button" aria-label="Regel verslepen">Versleep</button><button type="button" class="calc-recipe-up calc-secondary-button" aria-label="Regel omhoog">Omhoog</button><button type="button" class="calc-recipe-down calc-secondary-button" aria-label="Regel omlaag">Omlaag</button><button type="button" class="calc-recipe-remove calc-danger-button">Regel verwijderen</button></td></tr>';
         };
         echo '<div class="calc-scroll"><table><thead><tr><th>Werkzaamheid en bron</th><th>Kosten</th><th>Basis</th><th>Verbruik</th><th>Eenheid</th><th>Prijs</th><th>Actie</th></tr></thead><tbody id="calc-recipe-lines">';
         $editorLines=is_array($recipeEditor['lines']??null)?array_values($recipeEditor['lines']):[];
@@ -146,7 +189,7 @@ if($recipeEditor!==null){
         echo '</template><div class="calc-form-actions"><button type="button" id="calc-recipe-add" class="calc-secondary-button">Receptregel toevoegen</button>';
         if($recipeEditingGroup!==null)echo '<label><input type="checkbox" name="refresh_prices" value="1"> Gekozen catalogusprijzen en tariefcodes opnieuw controleren</label>';
         echo '<input type="hidden" name="dwelling_application[form_complete]" value="'.($recipeDwellingCanComplete?'1':'0').'">';
-        echo '<button type="submit">Recept opslaan en doorrekenen</button><a href="'.$workbenchUrl.'?draft_id='.$draft.'#calc-recipes">Sluiten</a></div><p class="muted">De opgeslagen prijzen blijven gelden totdat actualiseren uitdrukkelijk is gekozen. Verpakkingsafronding wordt apart getoond; de inkoopkosten tellen één keer mee.</p></form>';
+        echo '<button type="submit">'.($libraryCandidate!==null?'Bibliotheekrecept toepassen en doorrekenen':'Recept opslaan en doorrekenen').'</button><a href="'.$workbenchUrl.'?draft_id='.$draft.'#calc-recipes">Sluiten</a></div><p class="muted">De opgeslagen prijzen blijven gelden totdat actualiseren uitdrukkelijk is gekozen. Verpakkingsafronding wordt apart getoond; de inkoopkosten tellen één keer mee.</p></form>';
     }
 }
 echo '</section></details>';

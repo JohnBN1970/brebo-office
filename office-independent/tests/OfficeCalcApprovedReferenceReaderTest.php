@@ -165,6 +165,13 @@ $h=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QUOTES|EN
 ob_start();require __DIR__.'/../public/office-calc-approved-recipe-library-panel.php';$libraryHtml=ob_get_clean();
 $expect(str_contains($libraryHtml,'FICTIEF herbruikbaar recept')&&str_contains($libraryHtml,'FICTIEF norm revisie 3')&&str_contains($libraryHtml,'alleen-lezen'),'Existing workbench library renders historical recipe and norm');
 $expect(!str_contains($libraryHtml,'save_building_recipe')&&!str_contains($libraryHtml,'name="element_id"'),'Library preview cannot mutate a new project');
+$reject(fn()=>\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::editorInput($candidate),'Mixed components cannot silently disappear on transfer');
+$normal=$candidate;
+foreach($normal['lines'][0]['historical']['unit_costs'] as $kind=>$cost)if($kind!=='material')$normal['lines'][0]['historical']['unit_costs'][$kind]='0.0000';
+$seed=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::editorInput($normal);
+$expect($seed['recipe_quantity']===''&&$seed['width_m']===''&&$seed['height_m']===''&&!isset($seed['dwelling_application']),'New editor does not reuse historical geometry, quantities or dwellings');
+$expect($seed['lines'][0]['unit_cost']===''&&$seed['lines'][0]['supplier_article_id']===''&&$seed['lines'][0]['price_id']===''&&$seed['lines'][0]['rate_code']==='','All target prices must be explicitly selected anew');
+$expect($seed['lines'][0]['factor']==='1.0000'&&$seed['library_origin']['recipe_hash']===$normal['recipe_snapshot_hash']&&$seed['recipe_instance_id']!==$normal['instance_id'],'Formula and immutable origin are carried into a new instance');
 $comparisonModel=$model;$comparison=$comparisonModel;$comparisonError='';$draft=1;$workbenchUrl='/office-test/calculatie/samenwerken';
 $h=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');$_GET=[];
 ob_start();require __DIR__.'/../public/office-calc-crm-comparison-panel.php';$html=ob_get_clean();

@@ -526,6 +526,13 @@ final class OfficeCalcCrmDraftLineRepository
             if ($rows !== [] && ($previous === null || (int)($previous['source']['id'] ?? 0) !== $element
                 || (int)($previous['source']['building_id'] ?? 0) !== $source['building_id']))
                 throw new DomainException('Dit receptnummer hoort bij een ander bouwdeel.');
+            $libraryOrigin=$previous['library_origin']??null;
+            if(array_key_exists('library_origin',$input)){
+                if($rows!==[]||!is_array($input['library_origin']))
+                    throw new DomainException('Een bibliotheekrecept kan alleen als nieuw recept worden toegepast.');
+                require_once __DIR__.'/OfficeCalcApprovedRecipeLibrary.php';
+                $libraryOrigin=OfficeCalcApprovedRecipeLibrary::verifyApplication($this->db,$draft,$actor,$rights,$input['library_origin'],$source,$input);
+            }
             $dwellingRequest = array_key_exists('dwelling_application', $input) ? $input['dwelling_application']
                 : ($previous['input']['dwelling_application'] ?? null);
             if ($dwellingRequest === null && is_array($previous['input']['dwelling_application'] ?? null))
@@ -586,6 +593,7 @@ final class OfficeCalcCrmDraftLineRepository
             $metadata = ['instance_id' => $instance, 'name' => $projection['name'], 'source' => $source,
                 'input' => $projection['input'], 'price_snapshots' => $priceSnapshots, 'rate_snapshots' => $rateSnapshots,
                 'reviewed_by' => $actor, 'reviewed_at' => gmdate('c')];
+            if($libraryOrigin!==null)$metadata['library_origin']=$libraryOrigin;
             $metadata['snapshot_hash'] = hash('sha256', json_encode($metadata, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
             $existing = [];
             foreach ($rows as $row) $existing[substr((string)$row['code'], strlen('X:rcp-'.$instance.'-'))] = $row;
@@ -672,6 +680,7 @@ final class OfficeCalcCrmDraftLineRepository
                 foreach (($metadata['price_snapshots'] ?? []) as $key => $snapshot) $prices[$key] = $snapshot['source'];
                 $group = OfficeCalcBuildingRecipe::calculate($metadata['input'], $metadata['source'], $prices);
                 $group['snapshot_hash'] = (string)($metadata['snapshot_hash'] ?? '');
+                $group['library_origin'] = $metadata['library_origin'] ?? null;
                 $group['canonical_lines'] = [];
                 $group['direct_cost'] = '0.00000000';
                 $group['labor_hours'] = '0.0000';
