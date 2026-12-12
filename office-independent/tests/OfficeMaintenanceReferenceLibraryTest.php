@@ -44,6 +44,19 @@ $deny(fn()=>Library::compile(array_replace($books,['defects'=>array_replace($def
 $deny(fn()=>Library::compile(array_replace($books,['activities'=>array_replace($activities,['A1'=>'Wrong'])]),$hashes),'Reject wrong workbook');
 $deny(fn()=>Library::workspace($catalogue,$dossier,'measures',['reference_q'=>['invalid']]),'Reject array query');
 
+// Later source rows remain reachable without guessing a prefix.
+$large=$catalogue;$large['parts']=[];
+for($i=0;$i<95;$i++){
+    $code=(string)(2100+$i);
+    $large['parts'][$code]=['code'=>$code,'description'=>'Testbouwdeel '.$code,'row'=>$i+3,'categories'=>[]];
+}
+$large['counts']['parts']=95;
+$p=Library::workspace($large,$dossier,'inspection',['reference_page'=>'2']);
+$check($p['matching']===95&&$p['page']===2&&$p['pages']===3&&count($p['rows'])===40&&$p['rows'][0]['code']==='2140','Second page of reference results reachable');
+$p=Library::workspace($large,$dossier,'inspection',['reference_page'=>'3','reference_pick'=>'2194']);
+$check(count($p['rows'])===15&&$p['draft']['classification']==='2194','Later code reachable and selected with original provenance');
+$deny(fn()=>Library::workspace($large,$dossier,'inspection',['reference_page'=>['2']]),'Invalid page rejected');
+
 // Actual ZIP/XLSX fixture: private fixed names, no source data committed.
 $root=sys_get_temp_dir().'/mjop-reference-ci-'.bin2hex(random_bytes(6));mkdir($root,0700);mkdir($root.'/mjop-reference',0700);
 $write=static function(string $file,array $cells,bool $formula=false):void{

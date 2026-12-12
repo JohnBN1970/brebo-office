@@ -421,11 +421,13 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             saved_before_reference = persisted()
             revision_before_reference = controls()["revision"]
             status, _, body = request(query={"tab": "inspection", "reference_pick": "21"}, accept="text/html")
-            demand(status == 200 and b"Bouwdelenbibliotheek" in body and b'CI bronbouwdeel &lt;script&gt;' in body
+            demand(status == 200 and b"data-mjop-catalogue-search" in body and body.count(b"data-mjop-step=") == 3
+                   and b"Bouwdelenbibliotheek" in body and b'CI bronbouwdeel &lt;script&gt;' in body
                    and b'name="entity[classification]" value="21"' in body and b'name="entity[code]" value=""' in body
                    and b'CI bronbouwdeel <script>' not in body, "Building part source preview is missing or unsafe")
             status, _, body = request(query={"tab": "defects", "reference_element": element, "reference_pick": "CI-BRON-D"}, accept="text/html")
-            demand(status == 200 and b"CI brongebrek" in body and b"CI-VERKEERD-D" not in body
+            demand(status == 200 and b'data-mjop-step="defects" open' in body and b"data-mjop-catalogue-search" in body
+                   and b"CI brongebrek" in body and b"CI-VERKEERD-D" not in body
                    and b'name="entity[code]" value="CI-BRON-D"' in body
                    and b'name="entity[extent_percent]" value=""' in body, "Defect category filter or unassessed fields incorrect")
             status, _, body = request(query={"tab": "defects", "reference_element": element, "reference_pick": "CI-VERKEERD-D"}, accept="text/html")
@@ -433,7 +435,8 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                    and b'name="entity[code]" value="CI-VERKEERD-D"' not in body, "Unrelated defect copied")
             measure_query = {"tab": "measures", "reference_element": element, "reference_defect": defect, "reference_pick": "CI-BRON-M"}
             status, _, body = request(query=measure_query, accept="text/html")
-            demand(status == 200 and b"CI bronactiviteit" in body and b"CI-LOS-M" not in body
+            demand(status == 200 and b'data-mjop-step="measures" open' in body and b"data-mjop-catalogue-search" in body
+                   and b"CI bronactiviteit" in body and b"CI-LOS-M" not in body
                    and b'name="entity[unit_cost_euros]" value=""' in body and b'name="entity[vat_percent]" value=""' in body
                    and b'name="entity[first_year]" value=""' in body and b'name="entity[cycle_years]" value="8"' in body
                    and ('value="' + defect + '" selected').encode() in body, "Activity source preview invents values or drops defect")
