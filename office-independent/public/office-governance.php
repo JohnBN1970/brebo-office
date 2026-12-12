@@ -91,7 +91,7 @@ if($method==='GET' && is_int($requestedProject) && !isset($_GET['building_id']))
     }
     $records=[];$record=null;$csrf='';$canWrite=false;$choices=[];
     $stockReady=false;$stockList=null;$stockReview=null;$stockNotice='';$stockPage=0;
-    $stockAction=in_array($_POST['action']??null,['approve_stock_order','issue_stock_order'],true);
+    $stockAction=in_array($_POST['action']??null,['approve_stock_order','issue_stock_order','confirm_stock_delivery'],true);
     if($module==='procurement'&&getenv('OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED')==='enabled'){
         require_once dirname(__DIR__).'/src/WorkingBudget/StockPurchaseControl.php';
         require_once dirname(__DIR__).'/src/WorkingBudget/PurchaseOrderIssueService.php';
@@ -128,10 +128,19 @@ if($method==='GET' && is_int($requestedProject) && !isset($_GET['building_id']))
             if($stockAction){
                 $orderId=filter_var($_POST['stock_order_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
                 $actor=filter_var($operator->operatorId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-                $hash=$_POST['reviewed_hash']??null;$evidence=$_POST['stock_evidence']??null;
+                $hash=($_POST['action']==='confirm_stock_delivery'?($_POST['delivery_order_hash']??null):($_POST['reviewed_hash']??null));$evidence=$_POST['stock_evidence']??null;
                 if(!is_int($orderId)||!is_int($actor)||!is_string($hash)||!is_string($evidence))throw new InvalidArgumentException('Ongeldige beoordeling.');
                 if($_POST['action']==='approve_stock_order'){
                     \Brebo\Office\WorkingBudget\StockPurchaseControl::approve($db,$project,$orderId,$actor,$evidence,$hash);
+                }elseif($_POST['action']==='confirm_stock_delivery'){
+                    $open=\Brebo\Office\Resources\OfficeStockWorkspace::integer($_POST['delivery_open']??null,true);
+                    $revision=\Brebo\Office\Resources\OfficeStockWorkspace::integer($_POST['delivery_revision']??null);
+                    $operation=$_POST['delivery_operation']??null;$date=$_POST['delivery_date']??null;
+                    if(!in_array($operation,['confirm','revoke'],true)||!is_string($date)
+                        ||($operation==='confirm'&&$date==='')||($operation==='revoke'&&$date!==''))
+                        throw new InvalidArgumentException('Kies een bevestigde leverdatum of maak de datum onbekend.');
+                    \Brebo\Office\WorkingBudget\StockPurchaseControl::confirmDelivery($db,$project,$orderId,$actor,$open,$revision,
+                        $operation==='revoke'?null:$date,$evidence,$hash);
                 }else{
                     require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
                     $access=new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
@@ -425,6 +434,23 @@ $money=static fn(int $n):string=>intdiv($n,100).','.str_pad((string)($n%100),2,'
 <?php if($sr['conflict']): ?><p role="alert">Bestaande inkoopregistraties vereisen afstemming. Goedkeuren en verstrekken geblokkeerd.</p><?php endif; ?>
 <?php if($sr['approval']!==null): ?><p>Beoordeling: <?= $e($sr['approval']['approved_by']) ?> · <?= $e($sr['approval']['approved_at']) ?> · <?= $e($sr['approval']['reason']) ?>. <?= $sr['approval_matches']?'Bron komt overeen.':'Bron gewijzigd: controle vereist.' ?></p><?php endif; ?>
 <?php if($sr['approval']!==null&&$sr['approval']['issued_by']!==null): ?><p>Verstrekking geregistreerd: <?= $e($sr['approval']['issued_by']) ?> · <?= $e($sr['approval']['issued_at']) ?> · <?= $e($sr['approval']['issue_evidence']) ?></p><?php endif; ?>
+<?php if($sr['delivery']!==null): $delivery=$sr['delivery']; ?>
+<h3>Leveringsplanning</h3>
+<p>Ontvangen: <?= $e($qty($delivery['received_milli']).' '.$sr['unit']) ?> · Nog te leveren: <?= $e($qty($delivery['open_milli']).' '.$sr['unit']) ?>.</p>
+<p><?= $e(match($delivery['state']){'confirmed'=>'Bevestigde leverdatum: '.$delivery['expected_on'],'complete'=>'Volledig ontvangen','review_required'=>'Leverbevestiging vereist broncontrole',default=>'Leverdatum nog niet bevestigd'}) ?></p>
+<?php if($delivery['last_evidence']!==null): ?><p>Laatste bevestigingsreferentie: <?= $e($delivery['last_evidence']) ?> · <?= $e($delivery['last_recorded_at']) ?> · medewerker <?= $e($delivery['last_actor']) ?></p><?php endif; ?>
+<?php if($canWrite&&$sr['can_confirm_delivery']): ?>
+<form class="office-dossier-form" method="post" action="<?= $e($path) ?>">
+<?php foreach(['action'=>'confirm_stock_delivery','csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'stock_order_id'=>$sr['order_id'],
+'delivery_order_hash'=>$sr['hash'],'delivery_open'=>$delivery['open_milli'],'delivery_revision'=>$delivery['revision']] as $k=>$value): ?>
+<input type="hidden" name="<?= $e($k) ?>" value="<?= $e($value) ?>">
+<?php endforeach; ?>
+<label>Levering<select name="delivery_operation"><option value="confirm">Datum voor volledig resterend aantal bevestigen</option><option value="revoke">Bevestiging intrekken / datum onbekend</option></select></label>
+<label>Leverdatum<input type="date" name="delivery_date" value="<?= $e($delivery['expected_on']??'') ?>"></label>
+<label>Referentie leveranciersbevestiging of reden intrekking<input name="stock_evidence" required maxlength="500"></label>
+<p>Gebruik uitsluitend een bevestigde datum voor de gehele openstaande hoeveelheid. Bij verschillende deelleverdatums de datum onbekend laten totdat de restantplanning is bevestigd. Dit is geen ontvangstboeking.</p>
+<button>Leverdatum registreren</button></form>
+<?php endif; endif; ?>
 <?php if($canWrite&&($sr['can_approve']||$sr['can_issue'])): ?>
 <form class="office-dossier-form" method="post" action="<?= $e($path) ?>">
 <?php foreach(['action'=>$sr['can_approve']?'approve_stock_order':'issue_stock_order','csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'stock_order_id'=>$sr['order_id'],'reviewed_hash'=>$sr['hash']] as $k=>$value): ?>
