@@ -408,3 +408,7 @@ stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_events WHERE requ
 stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_positions p WHERE p.reserved_milli<>((SELECT COALESCE(SUM(r.held_milli),0) FROM office_stock_reservations r WHERE r.position_id=p.id)+(SELECT COALESCE(SUM(a.held_milli),0) FROM office_stock_receipt_allocations a WHERE a.position_id=p.id))')->fetchColumn()===0,'All balances reconcile to persisted reservations');
 stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_positions WHERE reserved_milli>physical_milli')->fetchColumn()===0,'No overallocated physical position');
 echo "OFFICE_STOCK_LEDGER_MARIADB=PASS checks=".$checks."\n";
+$beforeHttp=$checks;
+require_once __DIR__.'/OfficeStockWorkspaceHttpFixture.php';
+stockWorkspaceHttpTest($db);
+echo "OFFICE_STOCK_WORKSPACE_HTTP_CHECKS=".($checks-$beforeHttp)."\n";
