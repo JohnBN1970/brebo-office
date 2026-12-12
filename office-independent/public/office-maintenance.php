@@ -131,6 +131,15 @@ try {
             if(isset($_POST['action']))$respondError(400,'Gebruik het afzonderlijke rapportbeoordelingsformulier.');
             [$code,$result]=$approvalService->handle($actor,$buildingId,$approvalId,$_POST,$csrf);
             if($code!==200){
+                if(($_POST['approval_action']??null)==='send_report'){
+                    $message=match($code){
+                        400=>'Controleer ontvangstadres, bevestiging en verzendgegevens.',
+                        403=>'Verzending niet toegestaan. Controleer gebouw-, rapport- en mailboxrechten.',
+                        404=>'Rapportverzending is nog niet vrijgegeven.',
+                        409=>'Verzending geblokkeerd: rapport gewijzigd, niet uitgegeven, te groot of al geregistreerd.',
+                        default=>'Verzending niet bevestigd. Controleer de verzendregistratie voordat verdere actie wordt ondernomen.'};
+                    $respondError($code,$message);
+                }
                 $message=match($code){403=>'Beoordeling niet toegestaan. Controleer rechten en onafhankelijkheid.',
                     409=>'Rapportversie, bron of status is gewijzigd. Open een actueel rapport.',
                     404=>'Rapportgoedkeuring is nog niet vrijgegeven.',

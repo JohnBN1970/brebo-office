@@ -238,3 +238,6 @@ html[data-office-theme=night] .mjop-workbench .mjop-year-matrix :is(thead th,the
 
 /* Central approval controls, building report context. */
 .mjop-approval-detail .report-approval{margin-top:24px;padding-top:18px;border-top:1px solid var(--mjop-line)}.mjop-approval-detail .report-approval form{display:inline-flex;vertical-align:top;gap:12px;align-items:flex-end;margin:6px 12px 6px 0;max-width:100%;flex-wrap:wrap}.mjop-approval-detail .report-approval label{display:grid;gap:4px;max-width:100%}.mjop-approval-detail .report-approval textarea{width:min(440px,100%);min-height:84px;font:inherit;border:1px solid var(--mjop-line);border-radius:6px;padding:8px;color:var(--mjop-ink);background:var(--mjop-paper)}.mjop-approval-detail .report-approval button{font:inherit;padding:9px 16px;border:1px solid var(--mjop-teal);border-radius:6px;background:var(--mjop-teal);color:white;cursor:pointer}.mjop-approval-detail .report-approval button:focus-visible{outline:2px solid var(--mjop-ink);outline-offset:3px}
+
+/* Explicit issued-report mail; reuse existing form, fields and table. */
+.mjop-report-mail{margin-top:24px;padding-top:18px;border-top:1px solid var(--mjop-line)}.mjop-report-mail form{margin-top:16px}.mjop-report-mail .mjop-table-wrap{margin:12px 0}.mjop-report-mail .mjop-check{margin:14px 0}
