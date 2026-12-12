@@ -968,6 +968,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                        "starts": dict(zip(("safety","structure","heritage","use","damage","complaints","appearance"),
                                           (1,1,3,3,4,5,7))), "pri": [1,2,2,3,3,3,4,4,4]}
             before_policy = controls()
+            before_policy_plan = data_state()["plan"]
             status, _, page = request(query={"tab": "policy"}, accept="text/html")
             demand(status == 200 and page.count(b'data-mjop-policy-range') == 7
                    and page.count(b'data-ri-level=') == 21, "Nine-point policy block editor not rendered")
@@ -980,7 +981,8 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             current = save("save_policy", profile)
             profile_hash = current["dossier"]["maintenance_policy"]["active"]
             demand(current["dossier"]["maintenance_policy"]["profiles"][profile_hash] == profile, "Policy not persisted exactly")
-            demand(current["plan"]["summary"]["total_cents"] == 145200, "Policy silently changed existing cost plan")
+            demand(all(current["plan"][key] == before_policy_plan[key] for key in ("summary","years","occurrences","allocations","allocation_years")),
+                   "Policy silently changed existing cost plan")
             demand(request(query={"tab":"policy"}, data={**before_policy, "action":"save_policy", "entity":profile})[0] == 409,
                    "Stale policy revision accepted")
             status, _, page = request(2, query={"tab":"policy"}, accept="text/html")
