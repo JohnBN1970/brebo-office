@@ -11,6 +11,7 @@ use Brebo\Office\Project\OfficeNativeProjectAccess;
 
 require_once dirname(__DIR__).'/Project/OfficeNativeProjectAccess.php';
 require_once __DIR__.'/MaterialIdentityReadModel.php';
+require_once __DIR__.'/StockPurchaseControl.php';
 
 /** Planning owns dates; the locked budget owns quantities; Resources owns stock.
  * A reviewed whole-line assignment is only a planning link, not a technical
@@ -199,6 +200,14 @@ final class ProjectMaterialSchedule
                 LEFT JOIN office_project_wbs_nodes w ON w.id=a.wbs_node_id AND w.project_id=a.project_id
                 WHERE l.baseline_id=? AND l.cost_type='material' ORDER BY l.id LIMIT 5001",[$baseline['id']])->fetchAll(PDO::FETCH_ASSOC);
             if(count($rows)>5000)throw new DomainException('Material schedule exceeds reviewed scope limit.');
+            $deliveries=['complete'=>false,'by_line'=>[]];
+            if(StockPurchaseControl::enabled()){
+                require_once dirname(__DIR__).'/Resources/OfficeStockWorkspace.php';
+                if(\Brebo\Office\Resources\OfficeStockWorkspace::allows($this->db,$actor,'read')){
+                    $deliveries=StockPurchaseControl::planningDeliveriesWithinTransaction($this->db,$project,$actor,$baseline['id']);
+                }
+            }
+            $asOf=(new DateTimeImmutable('today',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
             $out=[];$complete=true;
             foreach($rows as $row){
                 $identity=self::identity($row);$date=null;$state='missing_assignment';
@@ -216,6 +225,19 @@ final class ProjectMaterialSchedule
                     }
                 }
                 if($state!=='scheduled')$complete=false;
+                $supply=$deliveries['by_line'][self::number($row['id'],true)]??[];
+                foreach($supply as &$delivery){
+                    $delivery['risk']=match(true){
+                        $delivery['state']==='draft'=>'draft_not_committed',
+                        $delivery['state']==='complete'=>'received',
+                        $delivery['state']!=='confirmed'=>'date_unconfirmed',
+                        $delivery['expected_on']<$asOf=>'delivery_overdue',
+                        $date===null=>'need_date_unknown',
+                        $delivery['expected_on']>$date=>'after_needed_date',
+                        default=>'expected_by_need'
+                    };
+                }
+                unset($delivery);
                 $out[]=['baseline_line_id'=>self::number($row['id'],true),'material'=>$identity,
                     'activity_id'=>$assignment?self::number($row['activity_id'],true):null,
                     'activity_code'=>$row['activity_code'],'activity_title'=>$row['activity_title'],
@@ -225,6 +247,7 @@ final class ProjectMaterialSchedule
                     'needed_on'=>$date,'state'=>$state,'revision_changed'=>$changed,
                     'has_existing_purchase'=>self::number($row['has_purchase'])===1,
                     'has_existing_stock_allocation'=>self::number($row['has_stock'])===1,
+                    'deliveries'=>$supply,'delivery_scope_complete'=>$deliveries['complete'],
                     'technical_release_verified'=>false,'automatic_purchase_allowed'=>false];
             }
             usort($out,static fn(array $a,array $b):int=>[$a['needed_on']??'9999-12-31',$a['baseline_line_id']]<=>[$b['needed_on']??'9999-12-31',$b['baseline_line_id']]);
@@ -235,7 +258,7 @@ final class ProjectMaterialSchedule
             $activityLimit=count($activities)>500;if($activityLimit)array_pop($activities);
             return ['project_id'=>$project,'baseline_id'=>$baseline['id'],'baseline_version'=>$baseline['version'],
                 'schedule_complete'=>$complete&&$out!==[],'automatic_purchase_allowed'=>false,'rows'=>$out,
-                'activities'=>$activities,'activity_limit'=>$activityLimit,
+                'activities'=>$activities,'activity_limit'=>$activityLimit,'delivery_scope_complete'=>$deliveries['complete'],
                 'can_assign'=>(new OfficeNativeProjectAccess($this->db))->canManage($actor,$project)];
         });
     }
