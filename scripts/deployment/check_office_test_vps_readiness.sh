@@ -108,6 +108,20 @@ if [ "${1:-}" != "" ]; then
   fi
   echo "VPS_ACTIVE_RELEASE_SHA_MATCH=PASS"
 fi
+# Read-only dependency probe of the private worker in the exact release.
+# No DB access, data parsing, storage creation or feature activation.
+worker="$release/runtime/archive-worker/process_uploaded_archive.php"
+if test -f "$worker" && test ! -L "$worker"; then
+  if php "$worker" --check-runtime; then
+    echo "VPS_ARCHIVE_WORKER_DEPENDENCIES=PASS"
+  else
+    echo "VPS_ARCHIVE_WORKER_DEPENDENCIES=NOT_READY"
+  fi
+else
+  echo "::error::VPS_ARCHIVE_WORKER_RELEASE_FILE_MISSING"
+  exit 1
+fi
+echo "VPS_ARCHIVE_WORKER_STORAGE_FPM_SCHEDULER_AND_AUTHENTICATED_ACCEPTANCE=NOT_VERIFIED"
 for var in OFFICE_VPS_TEST_ROUTER_ENABLED OFFICE_NATIVE_PROJECTS_ENABLED OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED; do
   # The deploy SSH session is not the PHP-FPM worker; report only that the gate
   # is controlled by the pool, not a misleading SSH environment value.

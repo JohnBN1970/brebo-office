@@ -3,6 +3,31 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'office-independent/src/WorkingBudget/StockLedgerService.php'
+      - 'office-independent/src/WorkingBudget/StockPurchaseControl.php'
+      - 'office-independent/src/WorkingBudget/PurchaseOrderService.php'
+      - 'office-independent/src/WorkingBudget/PurchaseOrderIssueService.php'
+      - 'office-independent/src/Governance/Infrastructure/PdoOfficeGovernanceStore.php'
+      - 'office-independent/tests/StockPurchaseControlFixture.php'
+      - 'office-independent/tests/StockPurchaseReviewHttpFixture.php'
+      - 'office-independent/public/office-governance.php'
+      - 'office-independent/src/Resources/OfficeStockWorkspace.php'
+      - 'office-independent/public/office-stock.php'
+      - 'office-independent/resources/office-stock.css'
+      - 'office-independent/tests/OfficeStockWorkspaceHttpFixture.php'
+      - 'office-independent/src/Intake/OfficeNavigation.php'
+      - 'office-independent/public/office-settings.php'
+      - 'office-independent/public/index.php'
+      - 'office-independent/deployment/hostinger/office-test-index.php'
+      - 'office-independent/tests/StockLedgerMariaDbTest.php'
+      - 'office-independent/schema/office-stock-ledger.sql'
+      - 'scripts/deployment/office_test_stock_ledger_migration.php'
+      - 'office-independent/src/WorkingBudget/MaterialSupplyPlanner.php'
+      - 'office-independent/src/WorkingBudget/ProjectMaterialSchedule.php'
+      - 'office-independent/tests/StockMaterialPlanningFixture.php'
+      - 'office-independent/src/Project/OfficeProjectPlanningWriter.php'
+      - 'office-independent/schema/office-project-planning.sql'
+      - 'office-independent/tests/MaterialSupplyPlannerTest.php'
       - 'office-independent/src/WorkingBudget/MaterialConsolidation.php'
       - 'office-independent/src/WorkingBudget/MaterialIdentityReadModel.php'
       - 'office-independent/src/WorkingBudget/LockedBaselineLines.php'
@@ -23,11 +48,49 @@ permissions:
 jobs:
   contracts:
     runs-on: ubuntu-latest
+    services:
+      stock-db:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: stock_fixture_root
+          MARIADB_DATABASE: office_stock_ledger_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
     steps:
       - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, mbstring
+          coverage: none
       - name: PHP syntax checks
         run: |
           set -euo pipefail
+          php -l office-independent/src/Resources/OfficeStockWorkspace.php
+          php -l office-independent/public/office-stock.php
+          php -l office-independent/tests/OfficeStockWorkspaceHttpFixture.php
+          php -l office-independent/src/Intake/OfficeNavigation.php
+          php -l office-independent/public/office-settings.php
+          php -l office-independent/public/index.php
+          php -l office-independent/deployment/hostinger/office-test-index.php
+          php -l office-independent/src/WorkingBudget/StockPurchaseControl.php
+          php -l office-independent/tests/StockPurchaseControlFixture.php
+          php -l office-independent/tests/StockPurchaseReviewHttpFixture.php
+          php -l office-independent/public/office-governance.php
+          php -l office-independent/src/WorkingBudget/PurchaseOrderIssueService.php
+          php -l office-independent/src/Governance/Infrastructure/PdoOfficeGovernanceStore.php
+          php -l office-independent/src/WorkingBudget/StockLedgerService.php
+          php -l office-independent/tests/StockLedgerMariaDbTest.php
+          php -l scripts/deployment/office_test_stock_ledger_migration.php
+          php -l office-independent/src/WorkingBudget/MaterialSupplyPlanner.php
+          php -l office-independent/src/WorkingBudget/ProjectMaterialSchedule.php
+          php -l office-independent/tests/StockMaterialPlanningFixture.php
+          php -l office-independent/tests/MaterialSupplyPlannerTest.php
           php -l office-independent/src/WorkingBudget/MaterialConsolidation.php
           php -l office-independent/src/WorkingBudget/MaterialIdentityReadModel.php
           php -l office-independent/src/WorkingBudget/LockedBaselineLines.php
@@ -43,15 +106,22 @@ jobs:
           php -l office-independent/deployment/hostinger/preflight-material-procurement.php
       - name: Material consolidation regression tests
         run: |
+          php office-independent/tests/MaterialSupplyPlannerTest.php
           php office-independent/tests/MaterialConsolidationTest.php
           php office-independent/tests/MaterialProcurementProjectionTest.php
           php office-independent/tests/MaterialProcurementPanelTest.php
+      - name: Verify physical stock, audit and concurrent reservations on disposable MariaDB
+        env:
+          OFFICE_STOCK_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_stock_ledger_ci;charset=utf8mb4
+          OFFICE_STOCK_CI_USER: root
+          OFFICE_STOCK_CI_PASSWORD: stock_fixture_root
+        run: php office-independent/tests/StockLedgerMariaDbTest.php
       - name: Verify additive migration only
         run: |
           set -euo pipefail
           grep -Fq 'CREATE TABLE IF NOT EXISTS office_work_budget_material_identity' office-independent/deployment/hostinger/sql/office-work-budget-material-identity.sql
           grep -Fq 'CREATE TABLE IF NOT EXISTS office_work_budget_receipts' office-independent/deployment/hostinger/sql/office-work-budget-procurement.sql
-          if grep -Ei '(^|[[:space:]])(DROP|TRUNCATE|DELETE|UPDATE|ALTER)[[:space:]]' office-independent/deployment/hostinger/sql/office-work-budget-material-identity.sql office-independent/deployment/hostinger/sql/office-work-budget-procurement.sql; then
+          if grep -Ei '(^|[[:space:]])(DROP|TRUNCATE|DELETE|UPDATE|ALTER)[[:space:]]' office-independent/deployment/hostinger/sql/office-work-budget-material-identity.sql office-independent/deployment/hostinger/sql/office-work-budget-procurement.sql office-independent/schema/office-stock-ledger.sql; then
             echo 'Destructive migration operation rejected' >&2
             exit 1
           fi

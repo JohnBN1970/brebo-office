@@ -187,12 +187,38 @@ jobs:
           set -euo pipefail
           php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_ONSITE_REPORT_TEST_USER"), getenv("OFFICE_ONSITE_REPORT_TEST_PASSWORD")); $db->exec("CREATE DATABASE onsite_project_reports_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
           php office-independent/tests/OfficeOnSiteProjectReportsMariaDbTest.php
+      - name: Verify physical stock, audit and concurrent reservations on isolated MariaDB
+        env:
+          OFFICE_STOCK_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_stock_ledger_ci;charset=utf8mb4
+          OFFICE_STOCK_CI_USER: root
+          OFFICE_STOCK_CI_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_STOCK_CI_USER"), getenv("OFFICE_STOCK_CI_PASSWORD")); $db->exec("CREATE DATABASE office_stock_ledger_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/StockLedgerMariaDbTest.php
       - name: Verify canonical Calc building truth reader
         run: php office-independent/tests/OfficeCalcBuildingTruthReaderTest.php
       - name: Verify canonical native building columns
         run: php office-independent/tests/OfficeCanonicalBuildingColumnsContractTest.php
       - name: Verify existing project-to-building linking
         run: php office-independent/tests/OfficeProjectExistingBuildingLinkContractTest.php
+      - name: Verify private native Calc Access review contract
+        run: |
+          python3 scripts/ci/test_calc_access_preview.py
+          python3 scripts/ci/test_calc_access_archive.py
+          php office-independent/tests/OfficeArchiveUploadTest.php
+          php -l scripts/calc/process_uploaded_archive.php
+          python3 scripts/ci/test_uploaded_archive_processing.py
+          python3 scripts/ci/test_project_document_evidence.py
+          php office-independent/tests/OfficeArchiveAddressReviewTest.php
+          php office-independent/tests/OfficeArchiveBuildingApplyTest.php
+          # Runner Python and the fixed VPS worker entrypoint must both
+          # execute the raw metadata guards and decoder/worker regressions.
+          python3 --version
+          /usr/bin/python3 --version
+          /usr/bin/python3 scripts/ci/test_calc_access_archive.py
+          /usr/bin/python3 scripts/ci/test_uploaded_archive_processing.py
+          python3 scripts/ci/test_archive_worker_release.py
       - name: Verify Calc housing quantity read contract
         run: |
           php office-independent/tests/OfficeCalcHousingQuantityReaderTest.php
