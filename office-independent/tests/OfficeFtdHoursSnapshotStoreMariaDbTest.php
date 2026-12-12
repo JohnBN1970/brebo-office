@@ -64,6 +64,43 @@ putenv('OFFICE_BASE_PATH=/office');
 rejectStore(fn()=>$read($now));putenv('OFFICE_BASE_PATH=/office-test');
 putenv('OFFICE_TEST_FTD_SNAPSHOT_SCHEMA_VERIFIED=disabled');rejectStore(fn()=>$read($now));
 putenv('OFFICE_TEST_FTD_SNAPSHOT_SCHEMA_VERIFIED=enabled');
-$db->exec("UPDATE office_ftd_hours_snapshots SET raw_envelope='tampered' WHERE revision_no=3");
-rejectStore(fn()=>$read($now));
+$t5='2026-12-12T12:00:53.000000+00:00';
+foreach([
+    ['source_id'=>42],
+    ['project_id'=>12,'project_generation'=>102],
+    ['work_date'=>'2026-12-08'],
+] as $change) {
+    rejectStore(fn()=>$receive($envelope([array_replace($row,$change)],$t5)));
+    checkStore($read($now)['revision']===3,'Conflicting historical generation advanced stream');
+}
+// Same generation + same tuple can reappear, but withdrawal review remains pending.
+$r=$receive($envelope([$row],$t5));
+checkStore($r['revision']===4&&$r['review_required'],'Historical reappearance lost review');
+$t6='2026-12-12T12:00:54.000000+00:00';
+$next=$envelope([array_replace($row,['written_hours_decimal'=>'6.0'])],$t6);
+// Both reads and writes must reject a deleted, damaged or wrongly marked *old* revision.
+foreach([
+    "DELETE FROM office_ftd_hours_snapshots WHERE revision_no=1",
+    "UPDATE office_ftd_hours_snapshots SET raw_envelope='tampered' WHERE revision_no=1",
+    "UPDATE office_ftd_hours_snapshots SET review_required=0 WHERE revision_no=2",
+    "UPDATE office_ftd_hours_streams SET review_required=0",
+    "UPDATE office_ftd_hours_snapshots SET raw_envelope='tampered' WHERE revision_no=4",
+] as $sql) {
+    // Committed corruption is required because the service owns its transaction.
+    $backup=$db->query('SELECT * FROM office_ftd_hours_snapshots ORDER BY revision_no')->fetchAll(PDO::FETCH_ASSOC);
+    $db->exec($sql);
+    rejectStore(fn()=>$read($now));
+    rejectStore(fn()=>$receive($next));
+    checkStore((int)$db->query('SELECT latest_revision FROM office_ftd_hours_streams')->fetchColumn()===4,'Damaged history advanced stream');
+    // Fixture-only restoration, never an application repair path.
+    $db->exec('DELETE FROM office_ftd_hours_snapshots');
+    $restore=$db->prepare('INSERT INTO office_ftd_hours_snapshots
+        (source_instance,iso_year,iso_week,revision_no,content_sha256,raw_sha256,source_at,received_at,review_required,raw_envelope)
+        VALUES(?,?,?,?,?,?,?,?,?,?)');
+    foreach($backup as $saved)$restore->execute(array_values($saved));
+    $db->exec('UPDATE office_ftd_hours_streams SET review_required=1');
+    checkStore($read($now)['revision']===4,'Fixture restoration failed');
+}
+$r=$receive($next);
+checkStore($r['revision']===5&&$r['review_required'],'Intact history did not accept later correction');
 echo "FTD_HOURS_SNAPSHOT_STORE_MARIADB_PASS\n";

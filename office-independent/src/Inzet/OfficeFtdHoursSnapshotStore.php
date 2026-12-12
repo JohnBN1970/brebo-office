@@ -70,10 +70,30 @@ final class OfficeFtdHoursSnapshotStore
         return $row===false?null:$row;
     }
 
+    /** Every stored generation retains the same immutable source tuple for this stream. */
+    private static function verifyIdentities(array $rows,array &$identities):void
+    {
+        foreach($rows as $row){
+            $generation=(string)$row['source_generation'];
+            $identity=[$row['source_id'],$row['person_id'],$row['person_generation'],
+                $row['project_id'],$row['project_generation'],$row['work_date']];
+            if(isset($identities[$generation])&&$identities[$generation]!==$identity)
+                throw new DomainException('Duurzame FTD-urengeneratie is tegenstrijdig met de bronhistorie.');
+            $identities[$generation]=$identity;
+        }
+    }
+
+    /** Verify every contiguous revision while the stream is locked. Read one envelope
+     * per query to avoid buffering the entire history in memory. Never skip old evidence. */
     private function latest(array $key,array $stream,array $scope,int $year,int $week,array $projects,array $people,
-        int $now,int $maxAgeSeconds):?array
+        int $now,int $maxAgeSeconds,array &$identities):?array
     {
         $rev=(int)$stream['latest_revision'];
+        $count=$this->db->prepare('SELECT COUNT(*) FROM office_ftd_hours_snapshots
+            WHERE source_instance=? AND iso_year=? AND iso_week=?');
+        $count->execute($key);
+        if((int)$count->fetchColumn()!==$rev)
+            throw new DomainException('Onvolledige FTD-bronhistorie.');
         if($rev===0){
             if($stream['source_watermark']!==null||(int)$stream['last_received_at']!==0||(int)$stream['review_required']!==0)
                 throw new DomainException('Onvolledige FTD-bronhistorie.');
@@ -81,21 +101,40 @@ final class OfficeFtdHoursSnapshotStore
         }
         $q=$this->db->prepare('SELECT content_sha256,raw_sha256,source_at,received_at,review_required,raw_envelope
             FROM office_ftd_hours_snapshots WHERE source_instance=? AND iso_year=? AND iso_week=? AND revision_no=?');
-        $q->execute([...$key,$rev]);$saved=$q->fetch(PDO::FETCH_ASSOC);
-        if($saved===false||!is_string($saved['raw_envelope'])||strlen($saved['raw_envelope'])>self::MAX_BODY
-            ||!hash_equals((string)$saved['raw_sha256'],hash('sha256',$saved['raw_envelope'])))
-            throw new DomainException('FTD-bronhistorie niet verifieerbaar.');
-        $checked=OfficeFtdHoursSnapshot::inspect($saved['raw_envelope'],$scope,$year,$week,$projects,$people,$now,$maxAgeSeconds);
+        $previousStamp=null;$previousReceived=0;$previousSha=null;$previousRaw=null;$previousReview=false;$checked=null;$saved=null;
+        for($n=1;$n<=$rev;$n++){
+            $q->execute([...$key,$n]);$saved=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+            if($saved===false||!is_string($saved['raw_envelope'])||strlen($saved['raw_envelope'])>self::MAX_BODY
+                ||!hash_equals((string)$saved['raw_sha256'],hash('sha256',$saved['raw_envelope'])))
+                throw new DomainException('FTD-bronhistorie niet verifieerbaar.');
+            $checked=OfficeFtdHoursSnapshot::inspect($saved['raw_envelope'],$scope,$year,$week,$projects,$people,$now,$maxAgeSeconds);
+            $stamp=self::timestamp($checked['snapshot_started_at']);$received=(int)$saved['received_at'];
+            if(!$checked['mapping_complete']||$checked['scope_sha256']!==$stream['scope_sha256']
+                ||!hash_equals($saved['content_sha256'],$checked['snapshot_sha256'])||$stamp!==$saved['source_at']
+                ||($previousStamp!==null&&($stamp<=$previousStamp||$checked['snapshot_sha256']===$previousSha))
+                ||$received<=0||$received<$previousReceived||$received>$now
+                ||(new DateTimeImmutable($stamp))->getTimestamp()>$received)
+                throw new DomainException('FTD-bronrevisie niet verifieerbaar.');
+            self::verifyIdentities($checked['rows'],$identities);
+            // Historical records may be stale; inspect already verified them.
+            // Recompute the review signal directly using their original evidence,
+            // not the freshness limit of a later request.
+            $changes=OfficeFtdHoursSync::reconcile($saved['raw_envelope'],$previousRaw,$scope,$year,$week,
+                $projects,$people,$received,max($maxAgeSeconds,$received-(new DateTimeImmutable($stamp))->getTimestamp()));
+            $review=$changes['changed']!==[]||$changes['withdrawal_candidates']!==[]||$changes['replacement_candidates']!==[];
+            if((int)$saved['review_required']!==(int)$review)
+                throw new DomainException('FTD-bronbeoordeling niet verifieerbaar.');
+            $previousReview=$previousReview||$review;
+            $previousStamp=$stamp;$previousReceived=$received;$previousSha=$checked['snapshot_sha256'];$previousRaw=$saved['raw_envelope'];
+        }
         $watermark=$stream['source_watermark'];
         if(!is_string($watermark)||self::timestamp($watermark)!==$watermark
-            ||!$checked['mapping_complete']||$checked['scope_sha256']!==$stream['scope_sha256']
-            ||!hash_equals($saved['content_sha256'],$checked['snapshot_sha256'])
-            ||self::timestamp($checked['snapshot_started_at'])!==$saved['source_at']
-            ||$watermark<$saved['source_at']||(new DateTimeImmutable($watermark))->getTimestamp()>$now
-            ||(int)$stream['last_received_at']<(int)$saved['received_at']||(int)$stream['last_received_at']>$now
-            ||((int)$saved['review_required']===1&&(int)$stream['review_required']!==1))
+            ||$watermark<$previousStamp||(new DateTimeImmutable($watermark))->getTimestamp()>$now
+            ||(int)$stream['last_received_at']<$previousReceived||(int)$stream['last_received_at']>$now
+            ||(new DateTimeImmutable($watermark))->getTimestamp()>(int)$stream['last_received_at']
+            ||(int)$stream['review_required']!==(int)$previousReview)
             throw new DomainException('FTD-bronwatermerk niet verifieerbaar.');
-        return ['raw'=>$saved['raw_envelope'],'checked'=>$checked];
+        return ['raw'=>$previousRaw,'checked'=>$checked];
     }
 
     public function refresh(array $scope,int $year,int $week,array $projects,array $people,int $maxAgeSeconds):array
@@ -125,7 +164,10 @@ final class OfficeFtdHoursSnapshotStore
             $stream=$this->lockStream($key);
             if($stream===null||!hash_equals($stream['scope_sha256'],$scopeSha)||!hash_equals($stream['mapping_sha256'],$mapSha))
                 throw new DomainException('FTD-bronscope of identiteitskoppeling gewijzigd; afzonderlijke beoordeling vereist.');
-            $prior=$this->latest($key,$stream,$scope,$year,$week,$projects,$people,$now,$maxAgeSeconds);
+            $identities=[];
+            $prior=$this->latest($key,$stream,$scope,$year,$week,$projects,$people,$now,$maxAgeSeconds,$identities);
+            self::verifyIdentities($checked['rows'],$identities);
+            if($now<(int)$stream['last_received_at'])throw new DomainException('FTD-ontvangsttijd is teruggelopen.');
             if($stream['source_watermark']!==null&&($stamp<$stream['source_watermark']
                 ||($stamp===$stream['source_watermark']&&!hash_equals($prior['checked']['snapshot_sha256'],$checked['snapshot_sha256']))))
                 throw new DomainException('Verouderde of tegenstrijdige FTD-momentopname.');
@@ -168,7 +210,8 @@ final class OfficeFtdHoursSnapshotStore
         try{
             $stream=$this->lockStream($key);
             if($stream===null){$this->db->commit();return null;}
-            $latest=$this->latest($key,$stream,$scope,$year,$week,$projects,$people,$now,$maxAgeSeconds);
+            $identities=[];
+            $latest=$this->latest($key,$stream,$scope,$year,$week,$projects,$people,$now,$maxAgeSeconds,$identities);
             if($latest===null||!hash_equals($stream['mapping_sha256'],self::mappingDigest($scope,$projects,$people)))
                 throw new DomainException('FTD-bronscope of identiteitskoppeling gewijzigd; afzonderlijke beoordeling vereist.');
             $result=$latest['checked'];
