@@ -412,6 +412,36 @@ stockExpect((int)$db->query("SELECT COUNT(*) FROM office_work_budget_receipts WH
 stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_events WHERE request_key='".stockKey('project1')."'")->fetchColumn()===1,'Single immutable event for repeated request');
 stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_positions p WHERE p.reserved_milli<>((SELECT COALESCE(SUM(r.held_milli),0) FROM office_stock_reservations r WHERE r.position_id=p.id)+(SELECT COALESCE(SUM(a.held_milli),0) FROM office_stock_receipt_allocations a WHERE a.position_id=p.id))')->fetchColumn()===0,'All balances reconcile to persisted reservations');
 stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_positions WHERE reserved_milli>physical_milli')->fetchColumn()===0,'No overallocated physical position');
+// Review regression: a newer unlocked revision must block fresh allocations
+// and combined procurement on the old locked budget, even with usable stock.
+// Keep existing old reservations releasable (covered above).
+$source->execute([26,26]);
+$baseline->execute([26,26,'2026-12-01 09:00:00',1]);
+$baseline->execute([27,26,null,2]);
+$line->execute([2601,26,'material','0.000','1000000.0000']);
+$identity->execute([2601,'KIT-01','300 ml','st']);
+$line->execute([2701,27,'material','0.000','1000000.0000']);
+$identity->execute([2701,'KIT-01','300 ml','st']);
+$oldStock=$stock->snapshot(10,$pos);
+$oldEvents=(int)$db->query('SELECT COUNT(*) FROM office_stock_events')->fetchColumn();
+stockReject(fn()=>$stock->reserveAvailable(10,26,2601,$pos,stockKey('review-old-locked')),
+    'Latest unlocked revision blocks new standalone reservation against older locked budget');
+stockReject(fn()=>$stock->reserveAndDraftForLine(10,26,2601,stockKey('review-old-combined'),stockFixtureScope([$main]),$offer),
+    'Latest unlocked revision blocks combined reservation and purchase concept against older locked budget');
+stockReject(fn()=>$stock->reserveAvailable(10,26,2701,$pos,stockKey('review-new-unlocked')),
+    'Unaccepted newest source cannot itself reserve stock');
+stockReject(fn()=>$stock->reserveAndDraftForLine(10,26,2701,stockKey('review-new-combined'),stockFixtureScope([$main]),$offer),
+    'Unaccepted newest source cannot itself create purchase concept');
+stockExpect($stock->snapshot(10,$pos)===$oldStock
+    &&(int)$db->query('SELECT COUNT(*) FROM office_stock_events')->fetchColumn()===$oldEvents,
+    'Rejected stale and unlocked allocations leave stock balance, revision and audit unchanged');
+stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_reservations WHERE project_id=26')->fetchColumn()===0
+    &&(int)$db->query('SELECT COUNT(*) FROM office_stock_procurement_actions WHERE project_id=26')->fetchColumn()===0
+    &&(int)$db->query('SELECT COUNT(*) FROM office_work_budget_purchase_orders WHERE project_id=26')->fetchColumn()===0,
+    'Rejected stale and unlocked procurement leaves neither reservations, actions nor draft orders');
+$db->exec("UPDATE office_calc_work_budget_baselines SET locked_at='2026-12-12 10:00:00' WHERE id=27");
+stockReject(fn()=>$stock->reserveAvailable(10,26,2601,$pos,stockKey('review-old-after-lock')),
+    'Old revision remains superseded after newest revision is locked');
 echo "OFFICE_STOCK_LEDGER_MARIADB=PASS checks=".$checks."\n";
 $beforeHttp=$checks;
 require_once __DIR__.'/OfficeStockWorkspaceHttpFixture.php';

@@ -145,11 +145,13 @@ final class StockLedgerService
         $before=self::state($row);
         if ($before['physical_milli']===null) throw new DomainException('Stock has not been physically counted.');
         $baseline=self::positive($source['baseline_id']);
-        $latest=$this->one('SELECT b.id FROM office_calc_work_budget_baselines b
+        // Select the latest revision first. An unlocked successor must block
+        // new allocation against the superseded locked revision.
+        $latest=$this->one('SELECT b.id,b.locked_at FROM office_calc_work_budget_baselines b
             JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id
-            WHERE t.office_project_id=? AND b.locked_at IS NOT NULL
+            WHERE t.office_project_id=?
             ORDER BY b.version_number DESC,b.id DESC LIMIT 1 FOR UPDATE',[$project]);
-        if ($latest===null || self::positive($latest['id'])!==$baseline) {
+        if ($latest===null || $latest['locked_at']===null || self::positive($latest['id'])!==$baseline) {
             throw new DomainException('Only the current locked budget can reserve stock.');
         }
         $this->rejectPreviousCoverage($project,$baseline);
