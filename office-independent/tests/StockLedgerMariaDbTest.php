@@ -9,6 +9,7 @@ require_once dirname(__DIR__,2).'/scripts/deployment/office_test_stock_ledger_mi
 use Brebo\Office\WorkingBudget\StockLedgerService;
 use Brebo\Office\WorkingBudget\PurchaseOrderService;
 use Brebo\Office\WorkingBudget\PurchaseOrderIssueService;
+use Brebo\Office\WorkingBudget\PurchaseReceiptService;
 
 function stockFixtureConnection(): PDO
 {
@@ -51,14 +52,16 @@ function stockFixtureOffer(): Closure
 }
 
 // Separate processes with independent PDO connections contend for actual row locks.
-if (in_array($argv[1]??'',['--worker','--procure'],true)) {
+if (in_array($argv[1]??'',['--worker','--procure','--receive'],true)) {
     $db=stockFixtureConnection();$service=stockFixtureService($db);
     for ($i=0;$i<4;++$i) {
         try {
-            $r=$argv[1]==='--procure'
+            $r=$argv[1]==='--receive'
+                ?$service->receiveToStock(10,(int)$argv[2],(int)$argv[3],(int)$argv[4],(int)$argv[5],(int)$argv[6],stockKey($argv[7]),'Pakbon fixture',static fn()=>true)
+                :($argv[1]==='--procure'
                 ?$service->reserveAndDraftForLine(10,(int)$argv[2],(int)$argv[3],stockKey($argv[6]),
                     stockFixtureScope([(int)$argv[4],(int)$argv[5]]),stockFixtureOffer())
-                :$service->reserveAvailable(10,(int)$argv[2],(int)$argv[3],(int)$argv[4],stockKey($argv[5]));
+                :$service->reserveAvailable(10,(int)$argv[2],(int)$argv[3],(int)$argv[4],stockKey($argv[5])));
             echo json_encode($r,JSON_THROW_ON_ERROR);
             exit(0);
         } catch (PDOException $e) {
@@ -324,7 +327,84 @@ stockExpect((int)$db->query('SELECT COUNT(*) FROM office_work_budget_purchase_or
 stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_procurement_actions WHERE project_id=18')->fetchColumn()===2,'Both distinct requests have their own audit result');
 stockExpect((int)$db->query('SELECT COUNT(*) FROM office_work_budget_purchase_orders WHERE project_id IN (13,14,15,16,17,18) AND status=\'issued\'')->fetchColumn()===1,'Automatic orders are never issued');
 
+// Resources custody differs from purchase receipt and actual consumption.
+foreach ([19=>'50.0000',20=>'80.0000',21=>'50.0000',22=>'40.0000'] as $id=>$quantity) {
+    $source->execute([$id,$id]);$baseline->execute([$id,$id,'2026-12-01 09:00:00',1]);
+    $line->execute([$id,$id,'material','0.000',$quantity]);$identity->execute([$id,'KIT-01','300 ml','st']);
+}
+$locG=$stock->registerLocation(10,'STOCK-G','Resources magazijn G');
+$g=$stock->registerPosition(10,$locG,1);
+$stock->recordCount(10,$g,50000,0,stockKey('count-g'),'Openingstelling G');
+$stock->reserveAvailable(10,19,19,$g,stockKey('hold-g'));
+$issuedOrdinary=$stock->issueReserved(10,19,19,$g,30000,stockKey('issue-g'),'Uitgifte aan project');
+stockExpect($issuedOrdinary['after']['physical_milli']===20000&&$issuedOrdinary['after']['reserved_milli']===20000&&$issuedOrdinary['net_issued_milli']===30000,'Issue reduces physical and held equally');
+stockExpect($issuedOrdinary===$stock->issueReserved(10,19,19,$g,30000,stockKey('issue-g'),'Uitgifte aan project'),'Issue replay');
+stockReject(fn()=>$stock->issueReserved(10,19,19,$g,21000,stockKey('excess-issue'),'Te veel'),'Cannot issue more than reserved');
+stockReject(fn()=>$stock->returnIssued(10,19,19,$g,31000,stockKey('excess-return'),'Te veel',true),'Cannot return more than issued');
+stockReject(fn()=>$stock->returnIssued(10,19,19,$g,1000,stockKey('damaged'),'Beschadigd',false),'Damaged items never enter free stock');
+stockReject(fn()=>$stock->issueReserved(11,19,19,$g,1000,stockKey('denied-issue'),'Onbevoegd'),'Issue authorization');
+$recalcIssue=$stock->reserveAvailable(10,19,19,$g,stockKey('recalc-issue'));
+stockExpect($recalcIssue['uncovered_milli']===0&&$recalcIssue['previous_issued_milli']===30000,'Issued ordinary stock remains project coverage');
+$returned=$stock->returnIssued(10,19,19,$g,10000,stockKey('return-g'),'Herbruikbaar retour',true);
+stockExpect($returned['after']['physical_milli']===30000&&$returned['after']['available_milli']===10000&&$returned['net_issued_milli']===20000,'Reusable return frees exactly the issued quantity');
+stockExpect($returned===$stock->returnIssued(10,19,19,$g,10000,stockKey('return-g'),'Herbruikbaar retour',true),'Return replay');
+
+$locH=$stock->registerLocation(10,'STOCK-H','Resources magazijn H');
+$h=$stock->registerPosition(10,$locH,1);
+$stock->recordCount(10,$h,0,0,stockKey('count-h'),'Openingstelling H');
+$delivery=static fn()=>true;
+$deliveryOrder=$po->createDraft(20,10,88,'FIXTURE-DELIVERY',[['baseline_line_id'=>20,'quantity_milli'=>80000,'unit_price_cents'=>500]]);
+$q=$db->prepare('SELECT id FROM office_work_budget_purchase_order_lines WHERE order_id=?');
+$q->execute([$deliveryOrder]);$deliveryLine=(int)$q->fetchColumn();
+stockReject(fn()=>$stock->receiveToStock(10,20,20,$deliveryLine,$h,1000,stockKey('draft-receipt'),'Conceptorder',$delivery),'Cannot receive a draft');
+$issue->issue(20,$deliveryOrder,10);
+stockReject(fn()=>$stock->receiveToStock(10,20,20,$deliveryLine,$h,1000,stockKey('denied-receipt'),'Ongecontroleerd',static fn()=>false),'Verified delivery evidence required');
+stockReject(fn()=>$stock->receiveToStock(10,21,21,$deliveryLine,$h,1000,stockKey('wrong-receipt'),'Ander project',$delivery),'Receipt cannot move another project order');
+$receipt1=$stock->receiveToStock(10,20,20,$deliveryLine,$h,30000,stockKey('receipt-one'),'Pakbon 1',$delivery);
+$receiptId=$receipt1['receipt_id'];
+stockExpect($receipt1['after']['physical_milli']===30000&&$receipt1['after']['reserved_milli']===30000&&$receipt1['after']['available_milli']===0,'Project warehouse receipt is dedicated, not free stock');
+stockExpect($receipt1===$stock->receiveToStock(10,20,20,$deliveryLine,$h,30000,stockKey('receipt-one'),'Pakbon 1',$delivery),'Receipt replay does not add stock twice');
+stockReject(fn()=>$stock->receiveToStock(10,20,20,$deliveryLine,$h,31000,stockKey('receipt-one'),'Pakbon 1',$delivery),'Changed receipt payload blocked');
+$receipt2=$stock->receiveToStock(10,20,20,$deliveryLine,$h,20000,stockKey('receipt-two'),'Pakbon 2',$delivery);
+stockExpect($receipt2['after']['physical_milli']===50000&&$receipt2['after']['available_milli']===0,'Partial receipts accumulate once');
+stockReject(fn()=>$stock->receiveToStock(10,20,20,$deliveryLine,$h,31000,stockKey('overreceipt'),'Te veel',$delivery),'Cannot receive over open order balance');
+$net=$stock->reserveAvailable(10,20,20,$h,stockKey('after-receipt'));
+stockExpect($net['existing_order_coverage_milli']===80000&&$net['new_reservation_milli']===0&&$net['uncovered_milli']===0,'Receipt reservations are not counted twice as ordinary coverage');
+$receiptIssue=$stock->issueReceipt(10,20,20,$h,$receiptId,20000,stockKey('receipt-issue'),'Naar project');
+stockExpect($receiptIssue['after']['physical_milli']===30000&&$receiptIssue['after']['reserved_milli']===30000,'Receipt issue reduces both custody balances');
+stockReject(fn()=>$stock->issueReceipt(10,20,20,$h,$receiptId,11000,stockKey('over-receipt-issue'),'Te veel'),'Cannot issue beyond receipt lot');
+$receiptReturn=$stock->returnReceipt(10,20,20,$h,$receiptId,5000,stockKey('receipt-return'),'Herbruikbaar retour',true);
+stockExpect($receiptReturn['after']['physical_milli']===35000&&$receiptReturn['after']['available_milli']===5000,'Receipt-backed return becomes free stock once');
+stockExpect($receiptReturn===$stock->returnReceipt(10,20,20,$h,$receiptId,5000,stockKey('receipt-return'),'Herbruikbaar retour',true),'Receipt-backed return replay');
+stockReject(fn()=>$stock->returnReceipt(10,20,20,$h,$receiptId,16000,stockKey('over-receipt-return'),'Te veel',true),'Return cannot exceed net receipt issue');
+$releasedReceipt=$stock->releaseReceipt(10,20,20,$h,$receipt2['receipt_id'],10000,stockKey('receipt-release'),'Niet nodig');
+stockExpect($releasedReceipt['after']['physical_milli']===35000&&$releasedReceipt['after']['available_milli']===15000,'Release unused delivery does not change physical stock');
+$otherProject=$stock->reserveAvailable(10,21,21,$h,stockKey('released-other'));
+stockExpect($otherProject['new_reservation_milli']===15000,'Only explicitly released/returned stock is available to other project');
+$netAfterReturn=$stock->reserveAvailable(10,20,20,$h,stockKey('released-coverage'));
+stockExpect($netAfterReturn['existing_order_coverage_milli']===65000&&$netAfterReturn['uncovered_milli']===15000,'Returned or released purchase coverage is no longer dedicated');
+$receiptService=new PurchaseReceiptService($db,static fn()=>true);
+$direct=$receiptService->receive(20,$deliveryLine,10,5000,stockKey('direct-receipt'));
+$beforeDirect=$stock->snapshot(10,$h);
+stockReject(fn()=>$stock->receiveToStock(10,20,20,$deliveryLine,$h,5000,stockKey('direct-receipt'),'Geen herclassificatie',$delivery),'Existing direct receipt cannot be silently reclassified');
+stockExpect($stock->snapshot(10,$h)===$beforeDirect,'Direct project delivery does not change warehouse stock');
+
+$db->exec("CREATE TRIGGER fixture_fail_receipt_audit BEFORE INSERT ON office_stock_events FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture receipt audit failure'");
+$failed=false;
+try {$stock->receiveToStock(10,20,20,$deliveryLine,$h,1000,stockKey('receipt-rollback'),'Pakbon rollback',$delivery);} catch(PDOException $err){$failed=true;}
+$db->exec('DROP TRIGGER fixture_fail_receipt_audit');
+stockExpect($failed&&$stock->snapshot(10,$h)===$beforeDirect,'Receipt audit failure rolls back warehouse balance');
+stockExpect((int)$db->query("SELECT COUNT(*) FROM office_work_budget_receipts WHERE receipt_key='".stockKey('receipt-rollback')."'")->fetchColumn()===0,'Receipt audit failure rolls back canonical receipt');
+
+$raceOrder=$po->createDraft(22,10,88,'FIXTURE-RACE-DELIVERY',[['baseline_line_id'=>22,'quantity_milli'=>40000,'unit_price_cents'=>500]]);
+$issue->issue(22,$raceOrder,10);
+$q->execute([$raceOrder]);$raceLine=(int)$q->fetchColumn();
+$raceBefore=$stock->snapshot(10,$h);
+$sameReceipt=stockRace($db,$h,[[22,22,$raceLine,$h,20000,'race-receipt'],[22,22,$raceLine,$h,20000,'race-receipt']],'--receive');
+stockExpect($sameReceipt[0]===$sameReceipt[1]&&$stock->snapshot(10,$h)['physical_milli']===$raceBefore['physical_milli']+20000,'Concurrent receipt retry adds stock once');
+stockExpect((int)$db->query("SELECT COUNT(*) FROM office_work_budget_receipts WHERE receipt_key='".stockKey('race-receipt')."'")->fetchColumn()===1,'Exactly one canonical receipt for concurrent retry');
+
 stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_events WHERE request_key='".stockKey('project1')."'")->fetchColumn()===1,'Single immutable event for repeated request');
-stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_positions p WHERE p.reserved_milli<>(SELECT COALESCE(SUM(r.held_milli),0) FROM office_stock_reservations r WHERE r.position_id=p.id)')->fetchColumn()===0,'All balances reconcile to persisted reservations');
+stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_positions p WHERE p.reserved_milli<>((SELECT COALESCE(SUM(r.held_milli),0) FROM office_stock_reservations r WHERE r.position_id=p.id)+(SELECT COALESCE(SUM(a.held_milli),0) FROM office_stock_receipt_allocations a WHERE a.position_id=p.id))')->fetchColumn()===0,'All balances reconcile to persisted reservations');
 stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_positions WHERE reserved_milli>physical_milli')->fetchColumn()===0,'No overallocated physical position');
 echo "OFFICE_STOCK_LEDGER_MARIADB=PASS checks=".$checks."\n";
