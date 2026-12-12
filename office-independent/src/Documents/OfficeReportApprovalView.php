@@ -57,16 +57,19 @@ final class OfficeReportApprovalView
             return $html.'</section>';
         }
 
+        $expected=$approval['expected_snapshot_hash']??null;
         $form=static function(
             string $action,
             string $label,
             bool $comment=false
-        ) use ($e,$url,$csrf,$revision):string {
+        ) use ($e,$url,$csrf,$revision,$expected):string {
             $out='<form method="post" action="'.$e($url).'">';
             $out.='<input type="hidden" name="csrf" value="'.$e($csrf).'">';
             $out.='<input type="hidden" name="approval_action" value="'.$e($action).'">';
             $out.='<input type="hidden" name="revision" value="'.$revision.'">';
 
+            if(is_string($expected)&&preg_match('/^[a-f0-9]{64}$/D',$expected))
+                $out.='<input type="hidden" name="snapshot_hash" value="'.$e($expected).'">';
             if ($comment) {
                 $out.='<label>Motivatie<textarea name="comment" required maxlength="4000"></textarea></label>';
             }

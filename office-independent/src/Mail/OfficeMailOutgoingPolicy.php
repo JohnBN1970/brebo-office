@@ -82,6 +82,20 @@ final class OfficeMailOutgoingPolicy {
     return $row;
   }
 
+  /** Same send grants as authorizedSender; still rechecked at dispatch. */
+  public static function sendableMailboxes(\PDO $db,string $operatorId):array {
+    if($operatorId===''||strlen($operatorId)>128||!self::schemaStatus($db)['ready'])return [];
+    $q=$db->prepare("SELECT b.id,b.address,b.label FROM office_mail_mailboxes b
+      WHERE b.active=1 AND ((b.mailbox_type='personal' AND b.owner_operator_id=?)
+        OR (b.mailbox_type='functional' AND EXISTS (SELECT 1 FROM office_mail_mailbox_access a
+          WHERE a.mailbox_id=b.id AND a.operator_id=? AND a.can_send=1)))
+      ORDER BY b.label,b.id");
+    $q->execute([$operatorId,$operatorId]);$rows=[];
+    foreach($q->fetchAll(\PDO::FETCH_ASSOC) as $row)
+      if(filter_var($row['address'],FILTER_VALIDATE_EMAIL))$rows[]=$row;
+    return $rows;
+  }
+
   /** Sending is blocked until mailbox-specific can_send ACL and delivery logging are connected. */
   public static function assertReadyToSend(): void {
     throw new \RuntimeException('Office e-mail verzenden is nog niet vrijgegeven.');

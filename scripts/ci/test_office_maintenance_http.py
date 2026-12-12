@@ -1132,6 +1132,55 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                 demand(status==200 and b"Fictief gecombineerd model" in body and b"Fictief afschrijvingsbeleid" in body,
                        "DMJOP evidence missing from "+fmt)
             print("MAINTENANCE_DMJOP_ENERGY_DEPRECIATION_HTTP=PASS")
+            # Funding directory and explicit first-execution investment: no reserve adjustment.
+            query = {"tab":"subsidies","scenario_id":scenario}
+            status, _, page = request(query=query, accept="text/html")
+            demand(status==200 and b"SVVE" in page and b"DUMAVA" in page and b"EIA" in page
+                   and b"Subsidie en investeringsvergelijking vastleggen" in page,
+                   "RVO directory or investment form missing")
+            signature = re.search(rb'name="entity\[source_hash\]" value="([a-f0-9]{64})"',page)
+            demand(signature is not None,"Funding source fingerprint absent")
+            original = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            first = min((o for o in original["occurrences"] if o["measure_id"]==measure),key=lambda o:o["year"])
+            gross = first["total_cents"]
+            demand(gross>0,"Funding fixture needs positive planned cost")
+            from datetime import date
+            grant = {"scenario_id":scenario,"measure_id":measure,"source_hash":signature.group(1).decode(),
+                     "scheme":"svve","rule_year":first["year"],"reviewed_on":date.today().isoformat(),
+                     "deadline":"2030-12-31","source_url":"https://www.rvo.nl/subsidies-financiering/svve/verduurzamingsmaatregelen",
+                     "source_revision":"CI fictieve bronrevisie","eligibility":"Fictieve toets",
+                     "combination":"Geen andere regeling","regular_source":"Fictieve zelfde prijsbasis",
+                     "calculation_source":"Fictieve vaste raming","timing_reason":"Fictieve aanvraagplanning",
+                     "regular_euros":"0","eligible_euros":f"{gross/100:.2f}","cap_euros":f"{gross*2/100:.2f}",
+                     "calculation_method":"fixed","fixed_euros":f"{gross*1.5/100:.2f}","status":"potential",
+                     "awarded_euros":"0","received_euros":"0"}
+            fields = controls()
+            demand(request(2, query=query,data={**fields,"action":"save_dmjop_funding","entity":grant})[0]==403,
+                   "Reader can save funding")
+            demand(request(query=query,data={**fields,"action":"save_dmjop_funding","entity":{**grant,"awarded_euros":"1"}})[0]==422,
+                   "Potential funding accepted as award")
+            current = save("save_dmjop_funding",grant)
+            funded = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            demand(funded["dmjop"]["funding"]["rows"][0]["evidence"]["cap_cents"]==gross*2,
+                   "Actual scheme maximum above eligible costs was rejected or changed")
+            totals = funded["dmjop"]["funding"]["totals"]
+            demand(totals["potential_cents"]==gross and totals["net_awarded_cents"]==gross and totals["net_conditional_cents"]==0,
+                   "Potential funding not separated from approved net investment")
+            demand(all(funded[key]==original[key] for key in ("summary","years","occurrences","allocations","allocation_years")),
+                   "Funding changes underlying maintenance and reserve")
+            demand(request(query=query,data={**fields,"action":"save_dmjop_funding","entity":grant})[0]==409,
+                   "Stale funding revision accepted")
+            approved = {**grant,"status":"awarded","awarded_euros":f"{gross/100:.2f}",
+                        "application_ref":"CI aanvraag","decision_ref":"CI beschikking"}
+            current = save("save_dmjop_funding",approved)
+            for fmt, accept in (("html","text/html"),("pdf","application/pdf")):
+                status, _, body = request(2,query={"scenario_id":scenario,"view":"report","format":fmt},accept=accept)
+                demand(status==200 and b"CI beschikking" in body and b"Fictieve aanvraagplanning" in body,
+                       "Funding evidence missing from "+fmt)
+            status, _, page = request(2,query=query,accept="text/html")
+            demand(status==200 and b"CI beschikking" in page and b'value="save_dmjop_funding"' not in page,
+                   "Reader funding presentation or permissions incorrect")
+            print("MAINTENANCE_RVO_FUNDING_HTTP=PASS")
 
             revision = db.execute("SELECT revision FROM office_maintenance_dossiers WHERE building_id=10").fetchone()[0]
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_revisions WHERE building_id=10").fetchone()[0] == revision,

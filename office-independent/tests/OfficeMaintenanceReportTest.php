@@ -389,4 +389,81 @@ $check(!str_contains($shortfallPortfolioPeriod,$fundingMessage)&&str_contains($s
 
 if(isset($argv[1])&&$argv[1]==='--fixture'){$dir=$argv[2]??sys_get_temp_dir();if(!is_dir($dir))mkdir($dir,0770,true);file_put_contents($dir.'/maintenance-report.pdf',$pdf);file_put_contents($dir.'/maintenance-report.html',$html);$context['tab']='overview';$context['edit']='';file_put_contents($dir.'/maintenance-workbench.html',OfficeMaintenanceView::render($context));file_put_contents($dir.'/maintenance-report-long.pdf',$longPdf);file_put_contents($dir.'/maintenance-portfolio.pdf',$portfolioPdf);file_put_contents($dir.'/maintenance-owner.pdf',$ownerPdf);file_put_contents($dir.'/maintenance-matrix-long.pdf',$matrixLongPdf);file_put_contents($dir.'/maintenance-portfolio-matrix.html',$portfolioMatrixHtml);file_put_contents($dir.'/maintenance-report-selected-period.pdf',$chosenPdf);file_put_contents($dir.'/maintenance-report-selected-period.html',$chosenHtml);file_put_contents($dir.'/maintenance-planning-selected-period.html',$chosenView);file_put_contents($dir.'/maintenance-portfolio-selected-period.pdf',$portfolioChosenPdf);file_put_contents($dir.'/maintenance-report-photo.pdf',$photoPdf);file_put_contents($dir.'/maintenance-report-photo.html',$photoHtml);file_put_contents($dir.'/maintenance-report-photo-long.pdf',$photoLongPdf);foreach($periodPdfs as $horizon=>$periodPdf)file_put_contents($dir.'/maintenance-report-'.$horizon.'-years.pdf',$periodPdf);}
 if(isset($dir)){file_put_contents($dir.'/maintenance-portfolio-unknown-period.pdf',$portfolioUnknownPdf);file_put_contents($dir.'/maintenance-portfolio-partial-coverage.pdf',$portfolioMixedPdf);file_put_contents($dir.'/maintenance-report-factors.pdf',$factorPdf);file_put_contents($dir.'/maintenance-report-factors.html',$factorHtml);file_put_contents($dir.'/maintenance-report-funding-shortfall.pdf',$shortfallPdf);file_put_contents($dir.'/maintenance-report-funding-shortfall.html',$shortfallHtml);file_put_contents($dir.'/maintenance-portfolio-funding-shortfall.pdf',$shortfallPortfolioPdf);}
+// Real page references, including landscape year matrices; no unresolved placeholders.
+$assertContents=static function(string $bytes,array $plan)use($check):void{
+    preg_match('~/Type /Pages /Kids \[(.*?)\] /Count ([0-9]+)~s',$bytes,$tree);
+    preg_match_all('~([0-9]+) 0 R~',$tree[1]??'',$kids);
+    $streams=[];
+    foreach($kids[1]??[] as $page){
+        preg_match('~(?:^|\n)'.preg_quote($page,'~').' 0 obj\n<< /Type /Page .*?/Contents ([0-9]+) 0 R >>~s',$bytes,$object);
+        $check(isset($object[1]),'Page stream identity present.');
+        preg_match('~(?:^|\n)'.preg_quote($object[1],'~').' 0 obj\n<< /Length ([0-9]+) >>\nstream\n~',$bytes,$header,PREG_OFFSET_CAPTURE);
+        $check(isset($header[0],$header[1]),'Page stream length present.');
+        $streams[]=substr($bytes,$header[0][1]+strlen($header[0][0]),(int)$header[1][0]);
+    }
+    $toc=null;foreach($streams as $stream)if(str_contains($stream,'Paginanummers volgen de werkelijke rapportopmaak')){$toc=$stream;break;}
+    $check($toc!==null&&!str_contains($toc,'(000000) Tj'),'Page references resolved in actual content stream.');
+    $headings=['management'=>'01 / Managementsamenvatting en','condition'=>'02 / Conditie en inspectiedekking','defects'=>'03 / Gebrekenregistratie',
+        'scenarios'=>'04 / Scenariovergelijking','planning'=>'05 / Maatregelen en jaarplanning','allocation'=>'06 / Verdeelsleutels en kostendragers',
+        'fund'=>'07 / Kapitalisatie en reservefonds','factors'=>'Raming / Factoren en opbouw','subsidies'=>'DMJOP / RVO-subsidies en netto investering',
+        'energy'=>'DMJOP / Verduurzaming en afschrijving','sources'=>'/ Uitgangspunten en herleidbaarheid'];
+    $previous=0;
+    foreach(OfficeMaintenanceReport::sections($plan) as $key=>$label){
+        $encoded=iconv('UTF-8','Windows-1252//TRANSLIT',$label);
+        preg_match('~\('.preg_quote($encoded,'~').'\) Tj ET\n[^\n]*522\.00 [0-9.]+ Tm \(([0-9]+)\) Tj ET~',$toc??'',$m);
+        $page=(int)($m[1]??0);
+        $check($page>$previous&&isset($streams[$page-1])&&str_contains($streams[$page-1],$headings[$key]),'Correct actual PDF target: '.$key);
+        $previous=$page;
+    }
+};
+$assertContents($pdf,$snapshot['plan']);
+$assertContents($partialPdf,$partial['plan']);
+$check(str_contains($html,'aria-label="Inhoudsopgave"')&&str_contains($html,'Managementsamenvatting')&&str_contains($html,'geen afzonderlijke externe vrijgave'),'Report navigation and approval distinction visible.');
+foreach(OfficeMaintenanceReport::sections($snapshot['plan']) as $key=>$label)$check(str_contains($html,'href="#mjop-report-'.$key.'"')&&substr_count($html,'id="mjop-report-'.$key.'"')===1,'HTML contents link has one actual target: '.$key);
+$check(!str_contains($partialHtml,'href="#mjop-report-fund"'),'Partial report does not advertise an absent fund chapter.');
+require_once dirname(__DIR__).'/src/Maintenance/OfficeMaintenanceActions.php';
+$dm=$d;
+$profile=\Brebo\Office\Maintenance\OfficeMaintenancePolicy::example();$profile['name']='CI DMJOP';$profile['plan_type']='dmjop';
+$dm=\Brebo\Office\Maintenance\OfficeMaintenanceActions::apply($dm,['action'=>'save_policy','entity'=>$profile]);
+$hash=\Brebo\Office\Maintenance\OfficeMaintenanceDmjop::sourceHash($dm,'duurzaam');
+$dm=\Brebo\Office\Maintenance\OfficeMaintenanceActions::apply($dm,['action'=>'save_dmjop_energy','entity'=>[
+    'scenario_id'=>'duurzaam','source_hash'=>$hash,'baseline_year'=>2026,'model_year'=>2028,'baseline_kwh'=>100000,'modeled_kwh'=>88000,
+    'baseline_source'=>'CI nulmeting','model_source'=>'CI model','boundary'=>'Zelfde gebouwgrens','method'=>'CI gecombineerd model',
+    'interaction'=>'Samen gemodelleerd','uncertainty_percent'=>'3.25']]);
+$dmSnapshot=array_replace($snapshot,['dossier'=>$dm,'scenario_id'=>'duurzaam','plan'=>OfficeMaintenancePlan::build($dm,'duurzaam'),'comparison'=>OfficeMaintenancePlan::compare($dm)]);
+$dmSnapshot['narrative']=OfficeMaintenanceReport::narrative($dmSnapshot);
+$dmHtml=OfficeMaintenanceReport::html($dmSnapshot);$dmPdf=OfficeMaintenanceReport::pdf($dmSnapshot);
+$check(str_contains($dmHtml,'mjop-energy-chart')&&str_contains($dmHtml,'88,00 %')&&str_contains($dmHtml,'href="#mjop-report-subsidies"'),'DMJOP chart and conditional sections use recorded evidence.');
+$check(str_contains($dmPdf,'88,00 %')&&str_contains($dmPdf,'DUURZAAM MEERJARENONDERHOUD'),'PDF shows the combined energy result and DMJOP identity.');
+$assertContents($dmPdf,$dmSnapshot['plan']);
+$check(!str_contains(OfficeMaintenanceReport::energyChart(['energy'=>['status'=>'stale']]),'<svg'),'Stale energy is unknown, not zero.');
+if(isset($dir)){file_put_contents($dir.'/maintenance-report-dmjop.pdf',$dmPdf);file_put_contents($dir.'/maintenance-report-dmjop.html',$dmHtml);}
+// Approval controls use the central form, and never turn building readers into editors.
+$approvalContext=array_replace($context,[
+    'tab'=>'reports','can_manage'=>false,'csrf'=>str_repeat('c',64),'approval_enabled'=>true,
+    'approval_context'=>['report'=>'MJOP-20261212-'.str_repeat('a',16),'revision'=>7,'current'=>true,'author'=>'1',
+        'pdf_hash'=>str_repeat('b',64),'snapshot_hash'=>str_repeat('d',64),
+        'approval'=>['status'=>'submitted','revision'=>7,'submitted_by'=>'1','expected_snapshot_hash'=>str_repeat('d',64)],
+        'permissions'=>['submit'=>false,'review'=>true]],
+]);
+$approvalPage=OfficeMaintenanceView::render($approvalContext);
+$check(str_contains($approvalPage,'Onafhankelijke rapportgoedkeuring')&&str_contains($approvalPage,'Exacte PDF openen')&&str_contains($approvalPage,'value="approve"'),'Report reader with central review grant receives review panel.');
+$check(str_contains($approvalPage,'name="snapshot_hash"')&&str_contains($approvalPage,'approval_report=')&&!str_contains($approvalPage,'value="issue_report"'),'Review form binds immutable identity and does not expose maintenance writes.');
+$approvalContext['approval_context']['permissions']=['submit'=>false,'review'=>false];
+$check(!str_contains(OfficeMaintenanceView::render($approvalContext),'value="approve"'),'Reader without review permission receives no approval action.');
+$approvalContext['approval_context']['approval']['status']='approved';
+$approvalContext['approval_context']['permissions']=['issue'=>true,'issuance_enabled'=>true];
+$approvalContext['can_manage']=true;
+$check(str_contains(OfficeMaintenanceView::render($approvalContext),'Definitief uitgeven'),'Approved building report exposes central issue action only with grant and flag.');
+$approvalContext['approval_context']['permissions']['issuance_enabled']=false;
+$check(!str_contains(OfficeMaintenanceView::render($approvalContext),'value="issue"'),'Building issuance feature gate hides action.');
+$approvalContext['approval_context']['approval']['status']='issued';
+$approvalContext['approval_context']['approval']['report_number']='R2026-000001';
+$approvalContext['approval_context']['mail']=['enabled'=>true,'mailboxes'=>[['id'=>1,'address'=>'office@example.test','label'=>'Office']],
+    'history'=>[['id'=>2,'recipient'=>'client@example.test','subject'=>'CI','status'=>'unknown','updated_at'=>'2026-12-12 02:00:00','transport_reference'=>null]]];
+$mailPage=OfficeMaintenanceView::render($approvalContext);
+$check(str_contains($mailPage,'name="confirm_recipient"')&&str_contains($mailPage,'name="confirm_send"')&&str_contains($mailPage,'R2026-000001.pdf'),'Issued report mail binds identity and explicitly confirms recipient.');
+$check(str_contains($mailPage,'Uitkomst onbekend')&&!str_contains($mailPage,'value="issue"'),'Unknown mail status is separate from definitive issuance.');
+$approvalContext['approval_context']['current']=false;
+$check(!str_contains(OfficeMaintenanceView::render($approvalContext),'name="confirm_send"'),'Historical source cannot expose send form.');
 echo "OfficeMaintenanceReportTest PASS ($count checks)\n";

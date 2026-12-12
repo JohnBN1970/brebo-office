@@ -9,6 +9,26 @@ final class OfficePdfWriter
     private string $stream='';
     private array $images=[];
     private int $pageWidth=595;
+    private array $pageMarks=[];
+    private array $pendingPageReferences=[];
+    private array $pageReferenceStreams=[];
+
+    /** References use actual pagination, including intervening landscape pages. */
+    public function markPage(string $key):void
+    {
+        if(!preg_match('/^[a-z0-9-]{1,60}$/D',$key)||isset($this->pageMarks[$key]))throw new \InvalidArgumentException('Invalid or duplicate PDF page mark.');
+        $this->pageMarks[$key]=count($this->pages)+1;
+    }
+
+    public function pageReference(float $x,float $y,string $key,float $size=11):void
+    {
+        if(!preg_match('/^[a-z0-9-]{1,60}$/D',$key))throw new \InvalidArgumentException('Invalid PDF page reference.');
+        $start=strlen($this->stream);
+        $this->text($x,$y,'000000',$size,true);
+        $offset=strpos($this->stream,'(000000) Tj',$start);
+        if($offset===false)throw new \LogicException('PDF reference placeholder missing.');
+        $this->pendingPageReferences[]=['offset'=>$offset+1,'key'=>$key];
+    }
     /** Both supported layouts have the same 842pt height; existing A4 coordinates stay unchanged. */
     public function setPageFormat(string $format):void
     {
@@ -127,12 +147,24 @@ final class OfficePdfWriter
         $resources='';foreach($this->images as $name=>$imageId)$resources.='/'.$name.' '.$imageId.' 0 R ';
         $this->objects[$id]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '.$this->pageWidth.' 842] /Resources << /Font << '.$fonts.' >> /XObject << '.$resources.' >> >> /Contents '.$streamId.' 0 R >>';
         $this->objects[$streamId]='<< /Length '.strlen($this->stream)." >>\nstream\n".$this->stream."endstream";
-        $this->pages[]=$id.' 0 R';$this->stream='';$this->images=[];
+        if($this->pendingPageReferences!==[]){
+            $this->pageReferenceStreams[$streamId]=['stream'=>$this->stream,'references'=>$this->pendingPageReferences];
+        }
+        $this->pages[]=$id.' 0 R';$this->stream='';$this->images=[];$this->pendingPageReferences=[];
     }
     public function render(): string
     {
         $this->finishPage();
         if (!$this->pages) throw new \LogicException('No PDF pages.');
+        foreach($this->pageReferenceStreams as $id=>$record){
+            $stream=$record['stream'];
+            foreach(array_reverse($record['references']) as $reference){
+                $page=$this->pageMarks[$reference['key']]??null;
+                if($page===null||$page>count($this->pages))throw new \LogicException('Unresolved PDF page reference.');
+                $stream=substr_replace($stream,(string)$page,$reference['offset'],6);
+            }
+            $this->objects[$id]='<< /Length '.strlen($stream)." >>\nstream\n".$stream."\nendstream";
+        }
         $this->objects[2]='<< /Type /Pages /Kids ['.implode(' ',$this->pages).'] /Count '.count($this->pages).' >>';
         $out="%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";$offsets=[];
         foreach($this->objects as $id=>$object){$offsets[$id]=strlen($out);$out.=$id." 0 obj\n".$object."\nendobj\n";}
