@@ -39,6 +39,16 @@ final class OfficeMaintenanceActions
                 }
                 unset($scenario);
             }
+            // The dossier revision retains archived evidence; remove only the active reference.
+            if($type==='scenarios'){
+                unset($dossier['dmjop_energy'][$id],$dossier['dmjop_assets'][$id]);
+            }
+            if($type==='measures'){
+                foreach($dossier['dmjop_assets']??[] as $scenario=>$assets){
+                    unset($dossier['dmjop_assets'][$scenario][$id]);
+                    if($dossier['dmjop_assets'][$scenario]===[])unset($dossier['dmjop_assets'][$scenario]);
+                }
+            }
             // Validation rejects removal while dependent measures, defects or keys still exist.
             return OfficeMaintenanceInput::validate($dossier);
         }
@@ -46,6 +56,17 @@ final class OfficeMaintenanceActions
         if($action==='save_measure')foreach(['unit_cost_euros','vat_percent'] as $field){
             if(array_key_exists($field,$post['entity'])&&(!is_scalar($post['entity'][$field])||trim((string)$post['entity'][$field])===''))
                 throw new InvalidArgumentException('Vul de eenheidsraming en het btw-tarief bewust in; gebruik nul alleen wanneer dit werkelijk van toepassing is.');
+        }
+        if($action==='save_dmjop_energy'){
+            $raw=$post['entity'];
+            $raw['uncertainty_bps']=self::hundredths($raw['uncertainty_percent']??null);
+            return OfficeMaintenanceInput::validate(OfficeMaintenanceDmjop::save(OfficeMaintenanceInput::validate($dossier),$raw));
+        }
+        if($action==='save_dmjop_asset'){
+            $raw=$post['entity'];
+            $raw['acquisition_cents']=self::hundredths($raw['acquisition_euros']??null);
+            $raw['residual_cents']=self::hundredths($raw['residual_euros']??null);
+            return OfficeMaintenanceInput::validate(OfficeMaintenanceDmjop::saveAsset(OfficeMaintenanceInput::validate($dossier),$raw));
         }
         if ($action === 'save_policy') {
             $dossier['maintenance_policy']=OfficeMaintenancePolicy::save($dossier['maintenance_policy']??null,$post['entity']);
