@@ -451,4 +451,10 @@ $check(str_contains($approvalPage,'Onafhankelijke rapportgoedkeuring')&&str_cont
 $check(str_contains($approvalPage,'name="snapshot_hash"')&&str_contains($approvalPage,'approval_report=')&&!str_contains($approvalPage,'value="issue_report"'),'Review form binds immutable identity and does not expose maintenance writes.');
 $approvalContext['approval_context']['permissions']=['submit'=>false,'review'=>false];
 $check(!str_contains(OfficeMaintenanceView::render($approvalContext),'value="approve"'),'Reader without review permission receives no approval action.');
+$approvalContext['approval_context']['approval']['status']='approved';
+$approvalContext['approval_context']['permissions']=['issue'=>true,'issuance_enabled'=>true];
+$approvalContext['can_manage']=true;
+$check(str_contains(OfficeMaintenanceView::render($approvalContext),'Definitief uitgeven'),'Approved building report exposes central issue action only with grant and flag.');
+$approvalContext['approval_context']['permissions']['issuance_enabled']=false;
+$check(!str_contains(OfficeMaintenanceView::render($approvalContext),'value="issue"'),'Building issuance feature gate hides action.');
 echo "OfficeMaintenanceReportTest PASS ($count checks)\n";
