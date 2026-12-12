@@ -202,9 +202,17 @@ def process(root, owner, job_id):
                                           "files": item["file_count"],
                                           "site_hints": len(hints),
                                           "first_site_hint": hints[0] if hints else None})
+            # Keep source folder summaries separate from address evidence: adding
+            # metadata must not change previously reviewed evidence fingerprints.
+            referenced = {row["candidate_id"] for row in address_index if row["candidate_id"]}
+            dossier_summaries = {item["candidate_id"]: {
+                "candidate_id": item["candidate_id"], "source_folder": item["source_folder"],
+                "suggested_name": item["suggested_name"], "file_count": item["file_count"],
+                "role_counts": item["role_counts"], "nested_candidate": item["nested_candidate"],
+            } for item in candidates if item["candidate_id"] in referenced}
             index_data = {"contract": "office-archive-address-proposals-v1", "job_id": job_id,
                           "archive_sha256": archive_hash, "manifest_sha256": manifest_hash,
-                          "observations": address_index}
+                          "observations": address_index, "dossiers": dossier_summaries}
             index_bytes = len(json.dumps(index_data, ensure_ascii=False, indent=2).encode("utf-8")) + 1
             if len(address_index) > 3000 or index_bytes > MAX_ADDRESS_INDEX:
                 fail("upload_inventory_address_index_limit")

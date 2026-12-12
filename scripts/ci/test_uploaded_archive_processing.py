@@ -167,6 +167,11 @@ class UploadInventoryTests(unittest.TestCase):
         checked=self.php("echo json_encode($s->withAddressDecision('7',$argv[3],$argv[4],$argv[5],2,$argv[6],static fn($context)=>['archive'=>$context['archive_sha256'],'source'=>$context['evidence']['source_sha256'],'revision'=>$context['record']['revision']]));",
                          j["id"],manifest,proposal,second["record_hash"])
         self.assertEqual(checked,{"archive":result["archive_sha256"],"source":hashlib.sha256(raw).hexdigest(),"revision":2})
+        dossier=self.php("echo json_encode($s->withAddressDecision('7',$argv[3],$argv[4],$argv[5],2,$argv[6],static fn($context)=>$context['dossier']));",
+                         j["id"],manifest,proposal,second["record_hash"])
+        self.assertEqual(dossier["source_folder"],"A")
+        self.assertEqual(dossier["file_count"],1)
+        self.assertEqual(dossier["role_counts"],{"aanvraag":1})
         denied=self.php("try{$s->withAddressDecision('7',$argv[3],$argv[4],$argv[5],1,$argv[6],static fn($x)=>throw new RuntimeException('called'));echo json_encode(false);}catch(DomainException $ex){echo json_encode(true);}",
                         j["id"],manifest,proposal,first["record_hash"])
         self.assertTrue(denied)

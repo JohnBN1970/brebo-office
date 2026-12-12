@@ -83,10 +83,9 @@ final class OfficeArchiveBuildingApply
         return $rows[0]??null;
     }
 
-    /** Only call from OfficeArchiveUpload::withAddressDecision, with trusted context. */
-    public function apply(int $actor,array $context): array
+    /** Stable receipt identity shared with downstream dossier association. */
+    private function origin(int $actor,array $context): array
     {
-        if (!self::enabled()||$this->db->inTransaction()) throw new DomainException('address_apply_not_enabled');
         $e=$context['evidence']??null;$record=$context['record']??null;
         if (!is_array($e)||!is_array($record)||($record['owner']??null)!==(string)$actor
             ||($record['proposal_id']??null)!==($e['id']??null)
@@ -103,10 +102,131 @@ final class OfficeArchiveBuildingApply
         if (!in_array($decision['choice']??null,['existing_candidate','new_candidate'],true))
             throw new DomainException('address_apply_not_selected');
         $key=hash('sha256','office-archive-building-v1:'.$context['archive_sha256'].':'.$e['id']);
-        $origin=['key'=>$key,'archive_sha256'=>$context['archive_sha256'],
+        return ['key'=>$key,'archive_sha256'=>$context['archive_sha256'],
             'manifest_sha256'=>$record['manifest_sha256'],'proposal_id'=>$e['id'],
             'source_sha256'=>$e['source_sha256'],'decision_hash'=>$record['record_hash'],
             'decision_revision'=>$record['revision'],'choice'=>$decision['choice']];
+    }
+
+    public static function projectEnabled(): bool
+    {
+        return self::enabled() && getenv('OFFICE_TEST_ARCHIVE_PROJECT_ASSOCIATION_ENABLED')==='enabled';
+    }
+
+    /** A committed building receipt must still match the current address and rights. */
+    private function confirmedBuilding(int $actor,array $context,array $origin): array
+    {
+        $prior=$this->existingReceipt($origin['key']);
+        if ($prior===null) throw new DomainException('archive_project_building_not_confirmed');
+        $saved=json_decode((string)$prior['after_json'],true,16,JSON_THROW_ON_ERROR);
+        if ((string)$prior['operator_id']!==(string)$actor||($saved['archive_import']??null)!==$origin)
+            throw new DomainException('address_apply_receipt_conflict');
+        $row=$this->target($actor,(string)$prior['building_id']);
+        $decision=$context['record']['decision'];$address=$decision['official_address']??null;
+        $normalize=static fn(mixed $v):string=>mb_strtolower(trim((string)preg_replace('/\s+/u',' ',(string)$v)),'UTF-8');
+        if (!is_array($address)
+            ||$normalize($address['street_address']??null)!==$normalize($row['street_address'])
+            ||strtoupper(str_replace(' ','',(string)($address['postal_code']??'')))!==strtoupper(str_replace(' ','',(string)$row['postal_code']))
+            ||$normalize($address['city']??null)!==$normalize($row['city'])
+            ||(($decision['choice']==='new_candidate'||$decision['match_basis']==='same_bag_address')
+                ?$row['bag_id']!==($address['bag_id']??null):!empty($row['bag_id'])))
+            throw new DomainException('address_apply_target_changed');
+        return $row;
+    }
+
+    /**
+     * Historical dossier association, not project creation or assignment of a
+     * building to a new project. Project membership and existing building link
+     * remain authoritative. One reviewed dossier may select one existing project.
+     */
+    public function projectContext(int $actor,array $context,?string $projectId=null,?string $expected=null): array
+    {
+        if (!self::projectEnabled()||$this->db->inTransaction()) throw new DomainException('archive_project_not_enabled');
+        if (($projectId===null)!==($expected===null)||($projectId!==null
+            &&(!preg_match('/^[1-9][0-9]{0,18}$/D',$projectId)||!preg_match('/^[a-f0-9]{64}$/D',$expected))))
+            throw new DomainException('archive_project_invalid_selection');
+        $origin=$this->origin($actor,$context);
+        $candidate=$context['evidence']['candidate_id']??null;$dossier=$context['dossier']??null;
+        if (!is_string($candidate)||!preg_match('/^[a-f0-9]{64}$/D',$candidate)
+            ||!is_array($dossier)||($dossier['candidate_id']??null)!==$candidate)
+            throw new DomainException('archive_project_dossier_review_required');
+        $key=hash('sha256','office-archive-project-v1:'.$origin['archive_sha256'].':'.$candidate);
+        $this->db->beginTransaction();
+        try {
+            $this->authorize($actor);
+            $building=$this->confirmedBuilding($actor,$context,$origin);
+            $buildingId=(string)$building['id'];
+            $lock=$this->lockSuffix();
+            $q=$this->db->prepare("SELECT p.id,p.code,p.title,p.status,m.permission
+                FROM office_projects p JOIN office_project_buildings pb ON pb.project_id=p.id
+                JOIN office_project_memberships m ON m.project_id=p.id
+                WHERE pb.building_id=? AND m.operator_id=? AND m.permission IN ('read','manage')
+                ORDER BY p.id LIMIT 51".$lock);
+            $q->execute([$buildingId,$actor]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            $limited=count($rows)>50;$projects=[];$selected=null;
+            foreach (array_slice($rows,0,50) as $p) {
+                $p['id']=(string)$p['id'];$p['can_confirm']=$p['permission']==='manage';unset($p['permission']);
+                $p['fingerprint']=OfficeArchiveAddressReview::fingerprint(['project'=>$p,'building_id'=>$buildingId,
+                    'manifest_sha256'=>$origin['manifest_sha256'],'candidate_id'=>$candidate]);
+                $projects[]=$p;
+                if ($p['id']===$projectId) $selected=$p;
+            }
+            $expr=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
+                ?"JSON_UNQUOTE(JSON_EXTRACT(after_json,'$.archive_project_key'))"
+                :"json_extract(after_json,'$.archive_project_key')";
+            $q=$this->db->prepare("SELECT building_id,context_id,after_json FROM office_building_audit_events
+                WHERE context_type='project' AND event_type='linked' AND ".$expr."=? ORDER BY id LIMIT 2".$lock);
+            $q->execute([$key]);$receipts=$q->fetchAll(PDO::FETCH_ASSOC);
+            if (count($receipts)>1) throw new DomainException('archive_project_receipt_conflict');
+            $receipt=$receipts[0]??null;
+            $prior=null;
+            if ($receipt!==null) {
+                $json=json_decode((string)$receipt['after_json'],true,16,JSON_THROW_ON_ERROR);
+                $prior=$json['archive_project']??null;
+                if (!is_array($prior)||($prior['key']??null)!==$key
+                    ||($prior['archive_sha256']??null)!==$origin['archive_sha256']
+                    ||($prior['candidate_id']??null)!==$candidate
+                    ||($prior['manifest_sha256']??null)!==$origin['manifest_sha256']
+                    ||($prior['project_id']??null)!==(string)$receipt['context_id'])
+                    throw new DomainException('archive_project_receipt_conflict');
+            }
+            if ($projectId===null) {
+                $visiblePrior=null;
+                foreach ($projects as $p) if ($prior!==null&&$p['id']===$prior['project_id']) $visiblePrior=$p['id'];
+                $this->db->commit();
+                return ['state'=>'project_candidates','building_id'=>$buildingId,'dossier'=>$dossier,
+                    'projects'=>$projects,'match_limit_reached'=>$limited,'association_exists'=>$prior!==null,
+                    'associated_project_id'=>$visiblePrior,'documents_linked'=>false];
+            }
+            if ($limited||$selected===null||!$selected['can_confirm']
+                ||!hash_equals($selected['fingerprint'],$expected))
+                throw new DomainException('archive_project_selection_changed_or_forbidden');
+            if ($prior!==null) {
+                if ($prior['project_id']!==$projectId) throw new DomainException('archive_project_already_associated');
+                $this->db->commit();
+                return ['state'=>'already_associated','project_id'=>$projectId,'documents_linked'=>false];
+            }
+            $association=['key'=>$key,'archive_sha256'=>$origin['archive_sha256'],
+                'candidate_id'=>$candidate,'manifest_sha256'=>$origin['manifest_sha256'],
+                'project_id'=>$projectId,'building_id'=>$buildingId,'building_receipt_key'=>$origin['key'],
+                'source_sha256'=>$origin['source_sha256'],'decision_hash'=>$origin['decision_hash'],
+                'project_fingerprint'=>$expected];
+            $after=['archive_project_key'=>$key,'archive_project'=>$association];
+            (new OfficeBuildingAudit($this->db))->record((int)$buildingId,$actor,'linked','project',(int)$projectId,null,$after);
+            $this->db->commit();
+            return ['state'=>'associated','project_id'=>$projectId,'documents_linked'=>false];
+        } catch (\Throwable $error) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
+    /** Only call from OfficeArchiveUpload::withAddressDecision, with trusted context. */
+    public function apply(int $actor,array $context): array
+    {
+        if (!self::enabled()||$this->db->inTransaction()) throw new DomainException('address_apply_not_enabled');
+        $origin=$this->origin($actor,$context);
+        $key=$origin['key'];$e=$context['evidence'];$decision=$context['record']['decision'];
         $this->db->beginTransaction();
         try {
             $this->authorize($actor);

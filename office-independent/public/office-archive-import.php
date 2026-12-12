@@ -49,6 +49,7 @@ try {
     $enabled = getenv('OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED') === 'enabled';
     require_once $src.'Documents/OfficeArchiveBuildingApply.php';
     $buildingApplyEnabled=\Brebo\Office\Documents\OfficeArchiveBuildingApply::enabled();
+    $projectApplyEnabled=\Brebo\Office\Documents\OfficeArchiveBuildingApply::projectEnabled();
     $addressEnabled=getenv('OFFICE_TEST_ARCHIVE_ADDRESS_REVIEW_ENABLED')==='enabled'
         && getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
         && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled';
@@ -84,6 +85,27 @@ try {
                     ||!is_string($offset)||!preg_match('/^\d{1,4}$/D',$offset)) $reply(['ok'=>false,'error'=>'invalid_request'],400);
                 $reply(['ok'=>true,'page'=>$store->addressProposals($actor,$id,$manifest,(int)$offset)]);
             }
+        } elseif (in_array($action,['archive_project_review','archive_project_confirm'],true)) {
+            if (!$projectApplyEnabled) $reply(['ok'=>false,'error'=>'archive_project_not_enabled'],503);
+            $manifest=$_GET['manifest']??null;$proposal=$_GET['proposal']??null;
+            $raw=file_get_contents('php://input',false,null,0,4097);
+            if (!is_string($manifest)||!preg_match('/^[a-f0-9]{64}$/D',$manifest)
+                ||!is_string($proposal)||!preg_match('/^[a-f0-9]{64}$/D',$proposal)
+                ||!is_string($raw)||strlen($raw)>4096) $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $input=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+            if (!is_array($input)||!is_int($input['revision']??null)
+                ||!is_string($input['record_hash']??null)||!preg_match('/^[a-f0-9]{64}$/D',$input['record_hash']))
+                $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            $project=null;$fingerprint=null;
+            if ($action==='archive_project_confirm') {
+                $project=$input['project_id']??null;$fingerprint=$input['fingerprint']??null;
+                if (($input['confirmed']??null)!==true||!is_string($project)||!preg_match('/^[1-9][0-9]{0,18}$/D',$project)
+                    ||!is_string($fingerprint)||!preg_match('/^[a-f0-9]{64}$/D',$fingerprint)) $reply(['ok'=>false,'error'=>'invalid_request'],400);
+            }
+            $service=new \Brebo\Office\Documents\OfficeArchiveBuildingApply($db);
+            $result=$store->withAddressDecision($actor,$id,$manifest,$proposal,$input['revision'],$input['record_hash'],
+                static fn(array $context)=>$service->projectContext((int)$actor,$context,$project,$fingerprint));
+            $reply(['ok'=>true,'result'=>$result]);
         } elseif ($action === 'address_apply') {
             if (!$buildingApplyEnabled) $reply(['ok'=>false,'error'=>'address_apply_not_enabled'],503);
             $manifest=$_GET['manifest']??null;$proposal=$_GET['proposal']??null;
@@ -207,6 +229,7 @@ const inventoryLabels={not_received:"onvolledig",awaiting_inventory:"wacht op in
 let jobs=[];
 const addressEnabled=<?= $addressEnabled?'true':'false' ?>;
 const buildingApplyEnabled=<?= $buildingApplyEnabled?'true':'false' ?>;
+const projectApplyEnabled=<?= $projectApplyEnabled?'true':'false' ?>;
 const addressTarget=document.getElementById("address_result");
 let addressEpoch=0;
 function showInventory(){
@@ -288,6 +311,49 @@ async function loadAddresses(job,offset){
                     finally{apply.disabled=!buildingApplyEnabled}
                 });
                 section.append(apply,receipt);
+                if(row.candidate_id){
+                    const findProject=document.createElement("button");findProject.type="button";
+                    findProject.textContent=projectApplyEnabled?"Projectdossier beoordelen":"Projectkoppeling nog niet vrijgegeven";
+                    findProject.disabled=!projectApplyEnabled;
+                    const projectOutput=document.createElement("div");projectOutput.setAttribute("role","status");
+                    const query={id:job.id,manifest:job.inventory.manifest_sha256,proposal:row.id};
+                    const sourceDecision={revision:row.decision.revision,record_hash:row.decision.record_hash};
+                    findProject.addEventListener("click",async()=>{
+                        if(epoch!==addressEpoch||sel.value!==job.id)return;
+                        findProject.disabled=true;projectOutput.textContent="Dossier en bestaande projecten controleren…";
+                        try{
+                            const response=await request("archive_project_review",query,JSON.stringify(sourceDecision));
+                            if(epoch!==addressEpoch||sel.value!==job.id)return;
+                            const r=response.result;projectOutput.replaceChildren();
+                            const heading=document.createElement("h3");heading.textContent=r.dossier.suggested_name+" — "+r.dossier.file_count+" archiefbestanden";projectOutput.append(heading);
+                            const roles=document.createElement("p");roles.textContent=Object.entries(r.dossier.role_counts).map(([role,count])=>role+": "+count).join(" · ");projectOutput.append(roles);
+                            const note=document.createElement("p");note.textContent="Documentrollen zijn nog voorstellen. Projecten hieronder zijn bestaande projecten bij het bevestigde gebouw; er wordt geen nieuwe opdracht gemaakt.";projectOutput.append(note);
+                            if(r.association_exists){const prior=document.createElement("p");prior.textContent=r.associated_project_id?"Dossier is al aan een zichtbaar project verbonden.":"Dossier is eerder verbonden; bevoegd beheer moet dit beoordelen.";projectOutput.append(prior)}
+                            if(!r.projects.length||r.match_limit_reached){const p=document.createElement("p");p.textContent=r.match_limit_reached?"Te veel kandidaten; handmatige beoordeling vereist.":"Geen toegankelijk project bij dit gebouw. Nieuw historisch project vereist een afzonderlijke beoordeling.";projectOutput.append(p)}
+                            for(const project of r.projects){
+                                const line=document.createElement("p");line.textContent=project.code+" · "+project.title+" · "+project.status+" ";
+                                if(project.id===r.associated_project_id)line.append(document.createTextNode(" — bevestigd"));
+                                else if(project.can_confirm&&!r.association_exists&&!r.match_limit_reached){
+                                    const choose=document.createElement("button");choose.type="button";choose.textContent="Dossier aan dit project verbinden";
+                                    choose.addEventListener("click",async()=>{
+                                        if(epoch!==addressEpoch||sel.value!==job.id||!confirm("Deze historische projectmap verbinden met dit bestaande project? Documenten worden nog niet overgedragen."))return;
+                                        choose.disabled=true;
+                                        try{
+                                            const answer=await request("archive_project_confirm",query,JSON.stringify({...sourceDecision,project_id:project.id,fingerprint:project.fingerprint,confirmed:true}));
+                                            if(epoch!==addressEpoch||sel.value!==job.id)return;
+                                            projectOutput.replaceChildren(document.createTextNode(answer.result.state==="already_associated"?"Dossier was al verbonden.":"Dossier verbonden met "+project.code+"."));
+                                        }catch(e){if(epoch===addressEpoch)line.append(document.createTextNode(" Niet bevestigd: "+e.message))}
+                                        finally{choose.disabled=false}
+                                    });
+                                    line.append(choose);
+                                }else if(!project.can_confirm)line.append(document.createTextNode(" — alleen lezen"));
+                                projectOutput.append(line);
+                            }
+                        }catch(e){if(epoch===addressEpoch)projectOutput.textContent="Dossier nog niet beschikbaar: "+e.message+". Bevestig eerst het gebouw; oudere inventarisaties moeten opnieuw worden verwerkt."}
+                        finally{findProject.disabled=!projectApplyEnabled}
+                    });
+                    section.append(findProject,projectOutput);
+                }
             }
             const reason=document.createElement("textarea");reason.rows=2;reason.maxLength=150;reason.placeholder="Toelichting (verplicht bij nieuw, handmatig of afwijzen)";reason.disabled=!addressEnabled;
             const reasonLabel=document.createElement("label");reasonLabel.textContent="Motivering";reasonLabel.append(reason);section.append(reasonLabel);

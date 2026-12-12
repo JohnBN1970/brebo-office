@@ -365,3 +365,45 @@ Algemene doublure-architectuur #1798 en gecombineerde MariaDB-concurrentieproef
 met overige gebouwschrijvers nog te accepteren. Geen koppeling aan CRM,
 projecten, documenten of AI-kennis in deze batch. Featureflag niet geactiveerd,
 geen echte data of externe providerverzoeken vanuit de ontwikkeltests.
+
+
+## Historisch dossier verbinden met een bestaand project
+
+Nieuwe afzonderlijke, standaard uitgeschakelde flag
+`OFFICE_TEST_ARCHIVE_PROJECT_ASSOCIATION_ENABLED=enabled` plus alle
+bestaande gebouwverwerkingsgrenzen. De werknemer is actief sitebeheerder
+met CRM-schrijfrecht en bestaande gebouwbeheergrant. Het exacte opgeslagen
+adresbesluit moet al een canoniek gebouw-auditreceipt hebben; geen
+nieuwe gebouwactie nodig om projecten op te vragen. Actuele locatie,
+BAG-identiteit waar toepasselijk en gebouwbeheerrecht worden onder
+DB-lock gecontroleerd. De worker levert bij alle adresgebonden
+dossierkandidaten een compacte gehashte map-/rolsamenvatting binnen de
+bestaande 8 MiB adresindex; oudere inventarisaties zonder deze metadata
+vragen een nieuwe worker-run. Adresaanwijzingen zelf wijzigen niet.
+Geen mapnaam als geverifieerde projectidentiteit gebruiken.
+
+Beheer toont alleen bestaande projecten bij het bevestigde gebouw met
+actuele projectlees-/beheerrechten, maximaal 50 kandidaten, plus de
+oorspronkelijke dossiernaam en aantallen per voorgestelde documentrol.
+Ook afgesloten projecten kunnen worden gekozen. Alleen manage mag
+expliciet verbinden na CSRF en verificatie van de projectfingerprint,
+het actuele bronmanifest, besluitrevisie, sitebeheer en gebouwgrant.
+Eén historische map kan aan één bestaand project verbonden worden;
+verschillende mappen kunnen hetzelfde project hebben, en een gebouw
+kan meerdere projecten hebben. Geen automatische keuze van de eerste
+match. Het bestaande gebouwauditregister legt in projectcontext een
+brongebonden associatie vast met archive-/manifest-/dossieridentiteit,
+gebouwreceipt, besluit- en projecthash. Herhaling geeft hetzelfde
+receipt, een ander project voor hetzelfde dossier wordt geblokkeerd.
+Geen projectgebouwrelatie aanmaken of projectstatus wijzigen, geen
+opdracht/factuur, geen documenten overdragen. Na intrekking van
+projectrechten wordt geen verborgen projectidentiteit getoond.
+Geen nieuwe canonieke tabellen. Testcases in de bestaande centrale
+bronpoort voor meerdere projecten op één gebouw, verborgen en read-only
+projecten, veranderde project-/gebouwgegevens, auditrollback,
+herhaling, conflict, ingetrokken rechten en onveranderde projecttabellen.
+Echte MariaDB-concurrentie, integratie, upload en ingelogde acceptatie
+blijven vereist. Nieuw historisch project, relatie-identiteit en
+daadwerkelijke documentoverdracht blijven open; de volgende stap moet
+de bestaande documentregistratie en private originele bronopslag
+gebruiken in plaats van een tweede documentregister.

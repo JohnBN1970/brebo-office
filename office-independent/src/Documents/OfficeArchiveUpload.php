@@ -277,7 +277,7 @@ final class OfficeArchiveUpload
     }
 
     /** Snapshot-bound, owner-scoped address evidence. Never take address text from POST. */
-    private function addressRowsUnlocked(string $owner,string $id,string $manifest): array
+    private function addressRowsUnlocked(string $owner,string $id,string $manifest,bool $includeDossiers=false): array
     {
             $job=$this->own($owner,$id);
             $summary=$this->inventorySummary($job);
@@ -311,7 +311,37 @@ final class OfficeArchiveUpload
                     throw new RuntimeException('address_review_index_invalid');
                 $seen[$row['id']]=true;
             }
-            return $rows;
+            return $includeDossiers?['rows'=>$rows,'dossiers'=>$data['dossiers']??[]]:$rows;
+    }
+
+    /** Source-bound, limited folder summary; never a document access grant. */
+    private function dossierSummary(array $snapshot,array $evidence): ?array
+    {
+        $id=$evidence['candidate_id']??null;
+        if ($id===null) return null;
+        $dossiers=$snapshot['dossiers'];
+        if (!is_array($dossiers)||count($dossiers)>3000) throw new RuntimeException('archive_dossier_index_invalid');
+        $d=$dossiers[$id]??null;
+        // An older inventory may be used for building review but requires
+        // a fresh inventory pass before project association.
+        if ($d===null) return null;
+        if (!is_array($d)||($d['candidate_id']??null)!==$id
+            ||!is_string($d['source_folder']??null)||strlen($d['source_folder'])>4096
+            ||!is_string($d['suggested_name']??null)||strlen($d['suggested_name'])>4096
+            ||!is_int($d['file_count']??null)||$d['file_count']<1||$d['file_count']>20000
+            ||!is_bool($d['nested_candidate']??null)
+            ||!is_array($d['role_counts']??null)||count($d['role_counts'])>32)
+            throw new RuntimeException('archive_dossier_index_invalid');
+        $total=0;
+        foreach ($d['role_counts'] as $role=>$count) {
+            if (!is_string($role)||!preg_match('/^[a-z_]{1,48}$/D',$role)
+                ||!is_int($count)||$count<1||$count>$d['file_count'])
+                throw new RuntimeException('archive_dossier_index_invalid');
+            $total+=$count;
+        }
+        if ($total!==$d['file_count']||$d['suggested_name']!==$evidence['candidate_name'])
+            throw new RuntimeException('archive_dossier_index_invalid');
+        return $d;
     }
 
     private function addressRows(string $owner,string $id,string $manifest): array
@@ -450,7 +480,8 @@ final class OfficeArchiveUpload
         $this->owner($owner);
         return $this->inventoryLocked(function() use($owner,$id,$manifest,$proposal,$revision,$recordHash,$apply) {
             $found=null;
-            foreach ($this->addressRowsUnlocked($owner,$id,$manifest) as $row)
+            $snapshot=$this->addressRowsUnlocked($owner,$id,$manifest,true);
+            foreach ($snapshot['rows'] as $row)
                 if ($row['id']===$proposal) {$found=$row;break;}
             $ledger=$this->readDecisions($owner,$id);
             $record=$ledger['latest'][$manifest.':'.$proposal]??null;
@@ -462,7 +493,8 @@ final class OfficeArchiveUpload
             if (!in_array($summary['state'],['inventory_ready','inventory_ready_with_errors'],true)
                 ||!hash_equals($summary['manifest_sha256'],$manifest))
                 throw new DomainException('address_review_snapshot_changed');
-            return $apply(['archive_sha256'=>$summary['archive_sha256'],'evidence'=>$found,'record'=>$record]);
+            return $apply(['archive_sha256'=>$summary['archive_sha256'],'evidence'=>$found,'record'=>$record,
+                'dossier'=>$this->dossierSummary($snapshot,$found)]);
         });
     }
 
