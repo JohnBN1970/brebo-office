@@ -47,6 +47,10 @@ if($libraryError!=='')echo '<p class="calc-alert" role="alert">'.$recipeEscape($
 foreach($recipeGroups as $group){
     echo '<details class="calc-section"><summary>'.$recipeEscape($group['name']).' · '.$recipeEscape($group['quantity']).' '.$recipeEscape($group['source']['unit']??'').' · € '.number_format((float)$group['direct_cost'],2,',','.').'</summary><section class="panel">';
     echo '<p class="muted">Bouwdeel #'.(int)$group['source']['id'].' · bronrevisie '.(int)$group['source']['revision'].' · bronhoeveelheid '.$recipeEscape($group['source_quantity']).' '.$recipeEscape($group['source']['unit']).'.</p>';
+    if(is_array($group['housing_package_origin']??null)){
+        $pack=$group['housing_package_origin'];
+        echo '<p class="muted">Woningtypepakket · toepassing '.$recipeEscape($pack['application_id']).' · '.(int)$pack['member_count'].' recepten · bronversie '.$recipeEscape(substr((string)$pack['package_hash'],0,12)).'.</p>';
+    }
     if(is_array($group['library_origin']??null)){
         $origin=$group['library_origin'];
         echo '<p class="muted">Herkomst bibliotheek: '.$recipeEscape($origin['selector']).' · recept '.$recipeEscape($origin['instance_id']).' · revisie '.$recipeEscape(substr((string)$origin['recipe_hash'],0,12)).'.</p>';

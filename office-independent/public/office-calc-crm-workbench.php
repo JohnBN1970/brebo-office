@@ -179,6 +179,11 @@ try {
             $repo->assignHeading($draft,$actor,(string)($_POST['line_id']??''),$headingId===''?null:(int)$headingId,$rights,(string)($_POST['expected_revision']??''));
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-headings',true,303);exit;
         }
+        if ($action==='apply_housing_recipe_package') {
+            if(!is_array($_POST['package']??null))throw new DomainException('Het woningtypepakket ontbreekt.');
+            $result=$repo->applyApprovedHousingPackage($draft,$actor,$_POST['package'],$rights,(string)($_POST['expected_revision']??''),$materialSource);
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&recipe_id='.rawurlencode($result['instances'][0]).'#calc-recipes',true,303);exit;
+        }
         if ($action==='save_building_recipe') {
             $recipeId=$repo->saveBuildingRecipe($draft,$actor,(int)($_POST['element_id']??0),(int)($_POST['element_revision']??0),$_POST,$rights,(string)($_POST['expected_revision']??''),$materialSource);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&recipe_id='.rawurlencode($recipeId).'#calc-recipes',true,303);exit;

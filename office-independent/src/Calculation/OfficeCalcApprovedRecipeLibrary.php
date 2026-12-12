@@ -59,6 +59,52 @@ final class OfficeCalcApprovedRecipeLibrary
     }
 
 
+    /** Packages contain every verifiable recipe of one native source building/type in one exact issued/approved version.
+     * Standalone and untyped costs are never inferred to belong to a dwelling type.
+     */
+    public static function housingPackages(array $library): array
+    {
+        $groups=[];$untyped=0;
+        foreach($library['recipes'] as $recipe){
+            $building=$recipe['source_building_id'];$type=$recipe['source_housing_type_id'];
+            if($building===null||$type===null){$untyped++;continue;}
+            $key=$building.':'.$type;
+            if(!isset($groups[$key]))$groups[$key]=['source_building_id'=>$building,'source_housing_type_id'=>$type,
+                'reference_selector'=>$recipe['reference_selector'],'reference_source_hash'=>$recipe['reference_source_hash'],
+                'recipes'=>[],'historical_direct_cost'=>'0.00000000',
+                'historical_component_totals'=>array_fill_keys(array_keys(OfficeCalcLineRules::COSTS),'0.00000000'),'line_count'=>0];
+            $group=&$groups[$key];$group['recipes'][]=$recipe;
+            $group['line_count']+=count($recipe['lines']);
+            $group['historical_direct_cost']=bcadd($group['historical_direct_cost'],$recipe['historical_direct_cost'],8);
+            foreach($recipe['historical_component_totals'] as $kind=>$cost)
+                $group['historical_component_totals'][$kind]=bcadd($group['historical_component_totals'][$kind],$cost,8);
+            unset($group);
+        }
+        foreach($groups as &$group){
+            usort($group['recipes'],static fn(array $a,array $b):int=>strcmp($a['instance_id'],$b['instance_id']));
+            $identity=['housing-package-v1',$group['reference_selector'],$group['reference_source_hash'],$group['source_building_id'],$group['source_housing_type_id'],
+                array_map(static fn(array $r):array=>[$r['instance_id'],$r['recipe_snapshot_hash']],$group['recipes'])];
+            $group['package_hash']=hash('sha256',json_encode($identity,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+            $blockers=[];
+            if($library['unavailable_count']>0)$blockers[]='Niet alle bronrecepten zijn controleerbaar; de woningtypescope kan onvolledig zijn.';
+            if(count($group['recipes'])<2)$blockers[]='Gebruik voor één recept de gewone receptovername.';
+            if(count($group['recipes'])>12||$group['line_count']>100)$blockers[]='Dit pakket is te groot voor één gecontroleerde formulieropslag.';
+            foreach($group['recipes'] as $recipe)foreach(self::applicationBlockers($recipe) as $reason)$blockers[]=$recipe['name'].': '.$reason;
+            $group['blockers']=array_values(array_unique($blockers));
+        }
+        unset($group);
+        return ['packages'=>array_values($groups),'untyped_recipe_count'=>$untyped];
+    }
+
+    public static function selectHousingPackage(array $point,string $hash): array
+    {
+        if(!preg_match('/^[a-f0-9]{64}$/D',$hash))throw new DomainException('Kies een geldige woningtypepakketversie.');
+        foreach(self::housingPackages(self::fromVerifiedReference($point))['packages'] as $package){
+            if(hash_equals($package['package_hash'],$hash))return $package;
+        }
+        throw new DomainException('Dit woningtypepakket hoort niet bij de gekozen goedgekeurde offerteversie.');
+    }
+
     /** First application slice: never silently drop mixed components or special rule semantics. */
     public static function applicationBlockers(array $recipe): array
     {
@@ -202,6 +248,8 @@ final class OfficeCalcApprovedRecipeLibrary
         }
         return [
             'instance_id'=>$id,'name'=>$input['recipe_name'],'source_unit'=>$source['unit'],
+            'source_building_id'=>is_int($source['building_id']??null)&&$source['building_id']>0?$source['building_id']:null,
+            'source_housing_type_id'=>is_int($source['housing_type_id']??null)&&$source['housing_type_id']>0?$source['housing_type_id']:null,
             'reference_selector'=>$selector,'reference_source_hash'=>$sourceHash,'recipe_snapshot_hash'=>$snapshot,
             'lines'=>$lines,'historical_component_totals'=>$totals,'historical_direct_cost'=>$direct,
             'review_notes'=>array_values($warnings)

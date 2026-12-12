@@ -26,6 +26,7 @@ if(isset($libraryReference['reference'])){
         echo '<p><strong>'.$h($libraryReference['label']).'</strong> · '.$h($libraryReference['reference']['approval']).'</p>';
         if($library['recipes']===[])echo '<p>Deze exacte offerteversie bevat geen volledig controleerbare bouwdeelrecepten.</p>';
         if($library['unavailable_count']>0)echo '<p class="calc-alert" role="status">Niet alle historische receptgegevens zijn volledig controleerbaar. Onvolledige recepten worden niet aangeboden.</p>';
+        require __DIR__.'/office-calc-housing-package-panel.php';
         $libraryCostLabels=['labor'=>'Arbeid','material'=>'Materiaal','equipment'=>'Materieel','subcontract'=>'Onderaanneming','other'=>'Overig'];
         $libraryBasisLabels=['source'=>'Bouwdeelhoeveelheid','item'=>'Aantal elementen','perimeter_m'=>'Omtrek (m)','area_m2'=>'Oppervlakte (m²)','line'=>'Benodigd van bronregel'];
         foreach($library['recipes'] as $candidate){
