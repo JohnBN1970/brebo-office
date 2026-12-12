@@ -10,8 +10,17 @@ foreach([
  'CREATE TABLE office_module_permissions(operator_id VARCHAR(128),module VARCHAR(32),permission VARCHAR(32))'
 
 ]as$sql)$db->exec($sql);
-$db->exec(file_get_contents(__DIR__.'/../schema/office-canonical-material-catalog.sql'));
-$db->exec(file_get_contents(__DIR__.'/../deployment/hostinger/sql/material-import-review-ledger.sql'));
+require_once __DIR__.'/../deployment/vps/material-catalog-migrate.php';
+if(materialCatalogMigrate($db,dirname(__DIR__),false)!=='PENDING_EMPTY_TARGET')throw new RuntimeException('Expected empty target plan');
+if((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='brebo_supplier'")->fetchColumn()!==0)throw new RuntimeException('Plan wrote schema');
+if(materialCatalogMigrate($db,dirname(__DIR__),true)!=='CREATED_REQUIRES_VERIFICATION_AND_ACTIVATION')throw new RuntimeException('Schema installation failed');
+try {
+ materialCatalogMigrate($db,dirname(__DIR__),true);
+ throw new LogicException('Existing target was not rejected');
+} catch(RuntimeException $e) {
+ if($e->getMessage()!=='EXISTING_OR_PARTIAL_CATALOG_REQUIRES_RECONCILIATION')throw $e;
+}
+echo "MATERIAL_CATALOG_MIGRATION=PASS\n";
 require_once __DIR__.'/../src/Documents/OfficeDocumentRegistry.php';
 foreach(\Brebo\Office\Documents\OfficeDocumentRegistry::schema()as$sql)$db->exec($sql);
 $db->exec("INSERT INTO office_operator_accounts VALUES('alice','alice-test',0,1),('bob','bob-test',0,1); INSERT INTO office_module_permissions VALUES('alice','materials','read'),('alice','materials','import'),('bob','materials','read'); INSERT INTO brebo_supplier(code,name,active)VALUES('CI-A','Leverancier A',1)");
