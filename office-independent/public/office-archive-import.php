@@ -133,12 +133,34 @@ try {
 <button id="refresh" type="button">Overzicht vernieuwen</button>
 <progress id="progress" max="1" value="0"></progress>
 <p id="upload_status" role="status" aria-live="polite">Kies een archiefbestand.</p>
+<div id="inventory_result" aria-live="polite"></div>
 <script nonce="<?= $h($nonce) ?>">
 "use strict";
 const csrf=<?= json_encode($csrf,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;
 const base="/office-test/instellingen/integraties", chunkSize=<?= OfficeArchiveUpload::CHUNK_BYTES ?>;
 const sel=document.getElementById("job"),fileInput=document.getElementById("archive"),status=document.getElementById("upload_status"),progress=document.getElementById("progress");
 const buttons=["start","cancel","refresh"].map(id=>document.getElementById(id));
+const inventoryLabels={not_received:"onvolledig",awaiting_inventory:"wacht op inventarisatie",processing:"inventarisatie gestart",blocked:"inventarisatie geblokkeerd",inventory_ready:"inventarisatie gereed",inventory_ready_with_errors:"inventarisatie met aandachtspunten",inventory_status_unavailable:"inventarisatiestatus niet beschikbaar"};
+let jobs=[];
+function showInventory(){
+    const job=jobs.find(j=>j.id===sel.value);
+    const target=document.getElementById("inventory_result");
+    target.replaceChildren();
+    if(!job)return;
+    const r=job.inventory||{};
+    const p=document.createElement("p");p.textContent=inventoryLabels[r.state]||"Inventarisatiestatus onbekend";
+    target.append(p);
+    if(r.reason){const reason=document.createElement("p");reason.textContent="Controle nodig: "+r.reason;target.append(reason)}
+    if(r.state==="processing"){const note=document.createElement("p");note.textContent="Verwerking is gestart; vernieuw het overzicht voor de laatste opgeslagen status. Bij een onderbreking is een nieuwe worker-run nodig.";target.append(note)}
+    if(!["inventory_ready","inventory_ready_with_errors"].includes(r.state))return;
+    const totals=document.createElement("p");totals.textContent=r.files+" bestanden · "+r.directories+" mappen · "+r.calc_files+" .calc · "+r.candidates+" kandidaatdossiers · "+r.unassigned+" niet toegewezen · "+r.unreadable+" onleesbaar · "+r.distinct_content+" unieke broninhouden";
+    target.append(totals);
+    const list=document.createElement("ul");
+    for(const c of r.candidate_preview){const li=document.createElement("li");li.textContent=c.name+" — "+c.files+" bestanden";list.append(li)}
+    target.append(list);
+    const note=document.createElement("p");note.textContent="Maximaal 20 mapgebaseerde voorstellen zichtbaar. Nog geen inhoudsanalyse, bevestigde adressen, aangemaakte gebouwen of goedgekeurde kennis.";target.append(note)
+}
+sel.addEventListener("change",showInventory);
 let busy=false;
 function message(s){status.textContent=s}
 function lock(value){busy=value;for(const button of buttons)button.disabled=value;sel.disabled=value;fileInput.disabled=value}
@@ -154,12 +176,14 @@ async function request(action,query={},body=null,hash=null){
 }
 async function refresh(preferred=sel.value){
     const data=await request("list");
+    jobs=data.jobs;
     sel.replaceChildren(new Option("Nieuwe upload",""));
-    for(const job of data.jobs){
+    for(const job of jobs){
         const pct=Math.floor(job.offset/job.size*100);
-        sel.add(new Option(job.name+" — "+pct+"% "+(job.state==="received_unverified"?"ontvangen, wacht op bronreview":"onvolledig"),job.id));
+        sel.add(new Option(job.name+" — "+pct+"% "+(inventoryLabels[job.inventory?.state]||"status onbekend"),job.id));
     }
     if(Array.from(sel.options).some(option=>option.value===preferred))sel.value=preferred;
+    showInventory();
 }
 async function sha(blob){
     const bytes=await blob.arrayBuffer();

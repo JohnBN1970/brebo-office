@@ -30,6 +30,7 @@ MAX_WORKSPACE = 50 * GIB
 FREE_RESERVE = 5 * GIB
 MAX_ENTRIES = 20_000
 MAX_CALC = 5_000
+MAX_INVENTORY_MANIFEST = 64 * 1024 ** 2
 CHUNK = 4 * 1024 ** 2
 CONTRACT = "office-calc-access-archive-review-v1"
 HEX = re.compile(r"[0-9a-f]{64}\Z")
@@ -76,6 +77,7 @@ def safe_name(name):
             or "\\" in name or ":" in name or name.startswith("/")
             or any(ord(c) < 32 or ord(c) == 127 for c in name)
             or any(p in (".", "..") for p in name.rstrip("/").split("/"))
+            or len(name.rstrip("/").split("/")) > 32
             or any(not p for p in name.rstrip("/").split("/"))):
         error("calc_archive_unsafe_member_name")
     return name.rstrip("/")
@@ -342,7 +344,10 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inven
                   "counts": counts, "members": records,
                   "canonical_import_performed": False, "knowledge_approved": False,
                   "totals_reconciled": False}
-        require_capacity(root, used, len(json.dumps(result, ensure_ascii=False).encode()) * 2 + 4096)
+        manifest_size = len(json.dumps(result, ensure_ascii=False, indent=2).encode()) + 1
+        if inventory_only and manifest_size > MAX_INVENTORY_MANIFEST:
+            error("calc_archive_inventory_manifest_limit")
+        require_capacity(root, used, manifest_size * 2 + 4096)
         suffix = ".inventory.json" if inventory_only else ".json"
         atomic_manifest(batches / (archive_hash + suffix), result)
         return result

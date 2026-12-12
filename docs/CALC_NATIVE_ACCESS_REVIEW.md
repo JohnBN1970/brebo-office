@@ -174,3 +174,40 @@ providerbestands-ID, versietoken, exacte bronhash, scope/rechten en audit
 zijn verplicht; pas daarna incrementele synchronisatie. Geen tweede
 documentregister, geen externe wijzigrechten en geen OAuth-geheimen in
 browser/Git/logs. Bestaande ZIP/TAR blijft eerste prioriteit.
+
+
+## Ontvangen upload naar dossierinventaris (offline worker)
+
+Een volledig ontvangen upload blijft onveranderlijk. De gecontroleerde
+CLI-route hercontroleert de bestaande sitebeheerder en eigenaarscope in
+de testdatabase, en start de vaste Python-inventarisatiewerker zonder
+shell of databasegeheimen in de childomgeving. Gebruik de bevoegde
+Office-test-CLI-context (niet root, dezelfde private opslaggebruiker,
+vertrouwde broncheckout buiten de webroot):
+
+    php scripts/calc/process_uploaded_archive.php --owner=BEHEERDER_ID --job=UPLOAD_ID
+
+De worker verifieert ieder ontvangen 8 MiB-deel en de volledige SHA-256,
+inventariseert ZIP/TAR via de bestaande inventory-only route, hercontroleert
+de bron en publiceert een privémanifest en een afzonderlijk begrensd
+statusbestand. Alleen een exact bij de upload passende status wordt in
+Beheer weergegeven, inclusief bestand-/map-/calc-aantallen, ongelezen
+bestanden, kandidaatdossiers en maximaal twintig mapvoorstellen. Geen
+MDB Tools nodig voor deze stap; geen documentinhoudsanalyse of canonieke
+wijziging. De UI kan worden vernieuwd zonder de bron opnieuw te uploaden.
+
+Eén inventarisatiewerker tegelijk per uploadroot, aparte werklock; gewone
+uploads worden niet voor de volledige duur van een inventarisatie vergrendeld.
+De ontvangstquota omvatten 65 MiB inventarisruimte per job; 256 MiB globale
+werkbuffer naast de 5 GiB vrije reserve en alle openstaande uploadreserveringen.
+Inventarismanifest maximaal 64 MiB, maximaal 32 padcomponenten, geen
+uitpakken naar archiefpaden. Een onderbroken worker kan opnieuw worden
+gestart; de UI toont de laatst opgeslagen status (processing is geen
+actieve heartbeat). Geen automatische bronverwijdering.
+
+Nog open: daadwerkelijke installatie van de private root en geautoriseerde
+CLI-runtime op VPS, scoped bodylimieten, gecontroleerde automatische
+worker-aanroep, echte ingelogde upload en verwerking, retentie en
+inhoudsanalyse / canonieke import. De worker is handmatig via CLI te
+starten, geen nieuwe timer/achtergrondproces geactiveerd. Cross-language
+CI-fixtures testen PHP upload → Python review → PHP status zonder klantdata.

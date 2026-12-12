@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Offline inventory worker for an exact, received Office archive upload.
+
+Production entry is the trusted CLI PHP authorization wrapper, not HTTP.
+No extraction of arbitrary paths, MDB dependency, external call or canonical write.
+"""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import shutil
+import stat
+import sys
+import time
+
+import import_access_archive as bulk
+import import_access_preview as preview
+
+CHUNK_BYTES = 8 * 1024 ** 2
+MAX_BYTES = 10 * 1024 ** 3
+MAX_JOBS = 128
+WORKER_BUFFER = 256 * 1024 ** 2
+CONTRACT = "office-archive-upload-inventory-v1"
+JOB_ID = re.compile(r"[a-f0-9]{32}\Z")
+OWNER = re.compile(r"[1-9][0-9]{0,18}\Z")
+HEX = re.compile(r"[a-f0-9]{64}\Z")
+WORKER_LOCK = ".inventory-worker.lock"
+
+
+def fail(code):
+    raise preview.ReviewError(code)
+
+
+@contextlib.contextmanager
+def private_file(path, *, create=False, write=False):
+    flags = (os.O_RDWR if write else os.O_RDONLY) | os.O_NOFOLLOW | os.O_NONBLOCK
+    if create:
+        flags |= os.O_CREAT
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "r+b" if write else "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            fail("upload_inventory_private_file_required")
+        yield stream, info
+
+
+@contextlib.contextmanager
+def locked(path, *, create=False):
+    with private_file(path, create=create, write=True) as (stream, _):
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail("upload_inventory_busy")
+        try:
+            yield
+        finally:
+            fcntl.flock(stream, fcntl.LOCK_UN)
+
+
+def read_job(directory):
+    bulk.private_directory(directory)
+    with private_file(directory / "upload.json") as (stream, info):
+        if info.st_size > 262144:
+            fail("upload_inventory_metadata_invalid")
+        job = json.load(stream)
+    if (not isinstance(job, dict) or job.get("id") != directory.name
+            or not isinstance(job.get("owner"), str) or not OWNER.fullmatch(job["owner"])
+            or type(job.get("size")) is not int or not 1 <= job["size"] <= MAX_BYTES
+            or type(job.get("offset")) is not int or not 0 <= job["offset"] <= job["size"]
+            or job.get("state") not in ("receiving", "received_unverified")
+            or (job["state"] == "received_unverified") != (job["offset"] == job["size"])
+            or (job["offset"] != job["size"] and job["offset"] % CHUNK_BYTES)
+            or not isinstance(job.get("hashes"), list)
+            or len(job["hashes"]) != (job["offset"] + CHUNK_BYTES - 1) // CHUNK_BYTES
+            or any(not isinstance(h, str) or not HEX.fullmatch(h) for h in job["hashes"])):
+        fail("upload_inventory_metadata_invalid")
+    return job
+
+
+def exact_source(directory, job):
+    digest = hashlib.sha256()
+    remaining = job["size"]
+    with private_file(directory / "archive.bin") as (stream, initial):
+        if initial.st_size != remaining:
+            fail("upload_inventory_source_changed")
+        for expected in job["hashes"]:
+            length = min(CHUNK_BYTES, remaining)
+            data = stream.read(length)
+            if len(data) != length or hashlib.sha256(data).hexdigest() != expected:
+                fail("upload_inventory_chunk_mismatch")
+            digest.update(data)
+            remaining -= length
+        final = os.fstat(stream.fileno())
+        if (remaining or stream.read(1) or
+                (initial.st_size, initial.st_mtime_ns, initial.st_ctime_ns) !=
+                (final.st_size, final.st_mtime_ns, final.st_ctime_ns)):
+            fail("upload_inventory_source_changed")
+    return digest.hexdigest()
+
+
+def check_capacity(root):
+    jobs = []
+    for path in root.iterdir():
+        if path.name in (".lock", WORKER_LOCK):
+            with private_file(path):
+                pass
+            continue
+        if not JOB_ID.fullmatch(path.name) or path.is_symlink() or len(jobs) >= MAX_JOBS:
+            fail("upload_inventory_storage_invalid")
+        jobs.append(read_job(path))
+    remaining = sum(job["size"] - job["offset"] for job in jobs)
+    if shutil.disk_usage(root).free < remaining + bulk.FREE_RESERVE + WORKER_BUFFER:
+        fail("upload_inventory_insufficient_space")
+
+
+def process(root, owner, job_id):
+    root = Path(root)
+    if (not root.is_absolute() or root.is_symlink()
+            or root.resolve().is_relative_to(preview.REPO)
+            or not OWNER.fullmatch(owner) or not JOB_ID.fullmatch(job_id)):
+        fail("upload_inventory_scope_invalid")
+    root = bulk.private_directory(root.resolve(strict=True))
+    directory = root / job_id
+    # Serialize inventory workers. Hold the upload lock only for admission;
+    # normal upload/list requests stay available during archive parsing.
+    with locked(root / WORKER_LOCK, create=True):
+        with locked(root / ".lock"):
+            job = read_job(directory)
+            if job["owner"] != owner or job["state"] != "received_unverified":
+                fail("upload_inventory_not_received_or_forbidden")
+            check_capacity(root)
+        report = {"contract": CONTRACT, "job_id": job_id, "owner": owner,
+                  "bytes": job["size"],
+                  "chunk_commitment": hashlib.sha256("".join(job["hashes"]).encode("ascii")).hexdigest(),
+                  "canonical_records_created": False, "knowledge_approved": False,
+                  "updated_at": int(time.time())}
+        report_path = directory / "inventory-status.json"
+        if report_path.exists() or report_path.is_symlink():
+            with private_file(report_path):
+                pass
+        def publish(state, **fields):
+            data = {**report, **fields, "state": state, "updated_at": int(time.time())}
+            bulk.atomic_manifest(report_path, data)
+            return data
+        publish("processing")
+        try:
+            archive_hash = exact_source(directory, job)
+            workspace = bulk.private_directory(directory / "inventory-work", create=True)
+            result = bulk.review_archive(directory / "archive.bin", workspace, inventory_only=True)
+            if result["archive"] != {"sha256": archive_hash, "bytes": job["size"]}:
+                fail("upload_inventory_source_changed")
+            # Verify the received bytes again before publishing the proposal.
+            if exact_source(directory, job) != archive_hash:
+                fail("upload_inventory_source_changed")
+            manifest = workspace / "batches" / (archive_hash + ".inventory.json")
+            with private_file(manifest) as (stream, info):
+                if info.st_size > bulk.MAX_INVENTORY_MANIFEST:
+                    fail("upload_inventory_manifest_limit")
+                manifest_hash = bulk.stream_hash(stream)
+            inventory = result["dossier_inventory"]
+            candidates = inventory["project_candidates"]
+            return publish(
+                "inventory_ready_with_errors" if result["unreadable_dossier_files"] else "inventory_ready",
+                archive_sha256=archive_hash, manifest_sha256=manifest_hash,
+                files=len(inventory["files"]), directories=len(inventory["directories"]),
+                calc_files=result["calc_files"], candidates=len(candidates),
+                unassigned=inventory["unassigned_file_count"],
+                unreadable=result["unreadable_dossier_files"],
+                distinct_content=inventory["distinct_hashed_content_count"],
+                candidate_preview=[{"name": item["suggested_name"][:160],
+                                    "files": item["file_count"]}
+                                   for item in candidates[:20]],
+            )
+        except (preview.ReviewError, OSError, ValueError, KeyError, TypeError,
+                MemoryError, EOFError, RuntimeError, bulk.tarfile.TarError,
+                bulk.zipfile.BadZipFile) as exc:
+            code = str(exc) if isinstance(exc, preview.ReviewError) else "upload_inventory_invalid_archive"
+            if not re.fullmatch(r"(?:upload_inventory|calc_archive)_[a-z0-9_]{1,90}", code):
+                code = "upload_inventory_invalid_archive"
+            return publish("blocked", reason=code)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Authorized offline upload inventory")
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--owner", required=True)
+    parser.add_argument("--job", required=True)
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        print("OFFICE_UPLOAD_INVENTORY_BLOCKED nonroot_required", file=sys.stderr)
+        return 2
+    os.umask(0o077)
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3,) * 2)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        result = process(args.root, args.owner, args.job)
+        print("OFFICE_UPLOAD_INVENTORY " + result["state"])
+        return 0 if result["state"] == "inventory_ready" else 3
+    except (preview.ReviewError, OSError, ValueError, KeyError, TypeError, MemoryError):
+        print("OFFICE_UPLOAD_INVENTORY_BLOCKED admission_failed", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

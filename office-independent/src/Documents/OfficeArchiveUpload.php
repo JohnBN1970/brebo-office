@@ -17,6 +17,8 @@ final class OfficeArchiveUpload
     public const SCOPE_BYTES = 50 * 1024 ** 3;
     public const RESERVE_BYTES = 5 * 1024 ** 3;
     public const CHUNK_BYTES = 8 * 1024 ** 2;
+    private const INVENTORY_BUFFER = 256 * 1024 ** 2;
+    private const INVENTORY_JOB_RESERVE = 65 * 1024 ** 2;
     private const MAX_JOBS = 128;
     private const MAX_OPEN_PER_OWNER = 8;
     private string $root;
@@ -124,7 +126,9 @@ final class OfficeArchiveUpload
         $jobs = [];
         foreach (new \FilesystemIterator($this->root, \FilesystemIterator::SKIP_DOTS) as $entry) {
             $name = $entry->getFilename();
-            if ($name === '.lock') continue;
+            if ($name === '.lock' || $name === '.inventory-worker.lock') {
+                $this->privateFile($entry->getPathname()); continue;
+            }
             if (!preg_match('/^[a-f0-9]{32}$/D', $name) || !$entry->isDir() || $entry->isLink())
                 throw new RuntimeException('upload_storage_corrupt');
             if (count($jobs) >= self::MAX_JOBS) throw new RuntimeException('upload_job_limit');
@@ -145,7 +149,7 @@ final class OfficeArchiveUpload
         $remaining = $additional;
         foreach ($jobs as $job) $remaining += $job['size'] - $job['offset'];
         $free = $this->freeSpace !== null ? ($this->freeSpace)() : disk_free_space($this->root);
-        if (!is_numeric($free) || $free < $remaining + self::RESERVE_BYTES + 2 * self::CHUNK_BYTES)
+        if (!is_numeric($free) || $free < $remaining + self::RESERVE_BYTES + self::INVENTORY_BUFFER + 2 * self::CHUNK_BYTES)
             throw new DomainException('upload_insufficient_space');
     }
 
@@ -167,8 +171,59 @@ final class OfficeArchiveUpload
         } finally { if (is_file($tmp)) @unlink($tmp); }
     }
 
+    /** Read a bounded worker summary, never grant canonical import authority. */
+    private function inventorySummary(array $job): array
+    {
+        if ($job['state'] !== 'received_unverified') return ['state'=>'not_received'];
+        $path = $this->root.'/'.$job['id'].'/inventory-status.json';
+        clearstatcache(true,$path);
+        if (!file_exists($path) && !is_link($path)) return ['state'=>'awaiting_inventory'];
+        try {
+            $this->privateFile($path);
+            if (filesize($path) > 65536) throw new RuntimeException('invalid_inventory');
+            $r = json_decode((string)file_get_contents($path),true,12,JSON_THROW_ON_ERROR);
+            if (!is_array($r) || ($r['contract']??null)!=='office-archive-upload-inventory-v1'
+                || ($r['job_id']??null)!==$job['id'] || ($r['owner']??null)!==$job['owner']
+                || ($r['bytes']??null)!==$job['size']
+                || ($r['chunk_commitment']??null)!==hash('sha256',implode('',$job['hashes']))
+                || ($r['canonical_records_created']??null)!==false || ($r['knowledge_approved']??null)!==false
+                || !is_int($r['updated_at']??null)
+                || !in_array($r['state']??null,['processing','blocked','inventory_ready','inventory_ready_with_errors'],true))
+                throw new RuntimeException('invalid_inventory');
+            $out=['state'=>$r['state'],'updated_at'=>$r['updated_at']];
+            if ($r['state']==='blocked') {
+                $out['reason']=is_string($r['reason']??null)&&preg_match('/^(?:upload_inventory|calc_archive)_[a-z0-9_]{1,90}$/D',$r['reason'])?$r['reason']:'inventory_blocked';
+            } elseif (str_starts_with($r['state'],'inventory_ready')) {
+                foreach (['archive_sha256','manifest_sha256'] as $key) {
+                    if (!is_string($r[$key]??null)||!preg_match('/^[a-f0-9]{64}$/D',$r[$key])) throw new RuntimeException('invalid_inventory');
+                    $out[$key]=$r[$key];
+                }
+                foreach (['files','directories','calc_files','candidates','unassigned','unreadable','distinct_content'] as $key) {
+                    if (!is_int($r[$key]??null)||$r[$key]<0||$r[$key]>640000) throw new RuntimeException('invalid_inventory');
+                    $out[$key]=$r[$key];
+                }
+                foreach (['calc_files','unassigned','unreadable','distinct_content','candidates'] as $key)
+                    if ($out[$key]>$out['files']) throw new RuntimeException('invalid_inventory');
+                $preview=$r['candidate_preview']??null;
+                if (!is_array($preview)||!array_is_list($preview)||count($preview)>20||count($preview)>$out['candidates'])
+                    throw new RuntimeException('invalid_inventory');
+                $out['candidate_preview']=[];
+                foreach ($preview as $candidate) {
+                    if (!is_array($candidate)||!is_string($candidate['name']??null)||strlen($candidate['name'])>640
+                        ||!is_int($candidate['files']??null)||$candidate['files']<0||$candidate['files']>$out['files'])
+                        throw new RuntimeException('invalid_inventory');
+                    $out['candidate_preview'][]=['name'=>$candidate['name'],'files'=>$candidate['files']];
+                }
+            }
+            return $out;
+        } catch (\Throwable) {
+            return ['state'=>'inventory_status_unavailable'];
+        }
+    }
+
     private function publicData(array $job, bool $hashes = false): array
     {
+        $job['inventory']=$this->inventorySummary($job);
         unset($job['owner']);
         if (!$hashes) unset($job['hashes']);
         $job['chunk_bytes'] = self::CHUNK_BYTES;
@@ -198,10 +253,10 @@ final class OfficeArchiveUpload
             throw new DomainException('upload_invalid_archive');
         return $this->locked(function () use ($owner, $name, $size) {
             $jobs = $this->all();
-            $reserved = $size;
+            $reserved = $size + self::INVENTORY_JOB_RESERVE;
             $open = 0;
             foreach ($jobs as $job) if ($job['owner'] === $owner) {
-                $reserved += $job['size'];
+                $reserved += $job['size'] + self::INVENTORY_JOB_RESERVE;
                 if ($job['state'] === 'receiving') ++$open;
             }
             if ($reserved > self::SCOPE_BYTES || $open >= self::MAX_OPEN_PER_OWNER || count($jobs) >= self::MAX_JOBS)
