@@ -22,6 +22,7 @@ $recipeDwellingSourceStates=[];
 echo '<details id="calc-recipes" class="calc-section calc-recipe-panel"'.($recipeOpen?' open':'').'><summary>Bouwdeelrecepten · '.count($recipeGroups).'</summary><section class="panel">';
 echo '<p>Een recept bundelt werkzaamheden voor een bestaand bouwdeel. Aantal, maatvoering en normen rekenen alle gekoppelde regels door. Bewerkbare aannames en gekozen prijsbronnen blijven bij deze calculatie bewaard.</p>';
 echo '<p class="calc-context-links"><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id=new#calc-recipes">Recept toevoegen</a><a href="/office-test/materialen" target="_blank" rel="noopener">Materialenprijslijst en import</a></p>';
+require __DIR__.'/office-calc-approved-recipe-library-panel.php';
 foreach($recipeGroups as $group){
     echo '<details class="calc-section"><summary>'.$recipeEscape($group['name']).' · '.$recipeEscape($group['quantity']).' '.$recipeEscape($group['source']['unit']??'').' · € '.number_format((float)$group['direct_cost'],2,',','.').'</summary><section class="panel">';
     echo '<p class="muted">Bouwdeel #'.(int)$group['source']['id'].' · bronrevisie '.(int)$group['source']['revision'].' · bronhoeveelheid '.$recipeEscape($group['source_quantity']).' '.$recipeEscape($group['source']['unit']).'.</p>';

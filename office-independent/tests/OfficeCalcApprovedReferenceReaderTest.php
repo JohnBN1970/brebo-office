@@ -40,6 +40,16 @@ $article=json_encode(['contract'=>'office-material-price-v1','supplier_article_i
 $insert=$db->prepare('INSERT INTO calculation_lines VALUES(?,?,1,\'item\',?,\'Kozijnen\',\'st\',?,?,?,?,?,?,?,?,?,?)');
 $insert->execute([701,601,'M:local-current','17','82.5','2.1','3.2','4.3','5.4','1.5','25.5','55',$article]);
 foreach ([2,3,4] as $source) $insert->execute([700+$source,600+$source,'M:local-reference','16','65','2','3','4','5','1.25','20','52',$article]);
+// An exact approved reference with versioned recipe metadata. Historical amounts remain unchanged.
+$libraryMetadata=['instance_id'=>'fixture','name'=>'FICTIEF herbruikbaar recept',
+    'source'=>['id'=>991,'building_id'=>88,'housing_type_id'=>17,'revision'=>3,'quantity'=>'16','unit'=>'st'],
+    'input'=>['recipe_instance_id'=>'fixture','recipe_name'=>'FICTIEF herbruikbaar recept','recipe_quantity'=>'16','width_m'=>'','height_m'=>'',
+        'lines'=>[['key'=>'cost','description'=>'FICTIEF kozijn','cost_type'=>'material','unit'=>'st','basis'=>'source','parent_line_key'=>null,'factor'=>'1.0000','norm_source'=>'FICTIEF norm revisie 3','rate_code'=>'','loss_pct'=>'0','package_size'=>'0','price_basis'=>'consumption_unit','manual_quantity'=>'','supplier_article_id'=>'41','price_id'=>'100']]],
+    'price_snapshots'=>[],'rate_snapshots'=>[],'reviewed_by'=>8,'reviewed_at'=>'2026-12-11T00:00:00Z'];
+$libraryMetadata['snapshot_hash']=hash('sha256',json_encode($libraryMetadata,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+$libraryDetails=json_decode($article,true,64,JSON_THROW_ON_ERROR);
+$libraryDetails['_office_recipe_v1']=$libraryMetadata;
+$db->prepare("UPDATE calculation_lines SET code='M:rcp-fixture-cost',source_details=? WHERE id=704")->execute([json_encode($libraryDetails,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
 $audit=new OfficeCalcDraftCollaboration($db);
 $quotes=[];$events=[];
 foreach ([2=>8,3=>10,4=>8] as $source=>$owner) {
@@ -135,6 +145,26 @@ $duplicate=$model['to']['state'];$duplicate['lines'][]=$duplicate['lines'][0];$d
 $diff=OfficeCalcDraftComparison::compareStates($model['from']['state'],$duplicate);
 $expect($diff['counts']['changed']===0&&$diff['counts']['added']===2,'Repeated article sources are ambiguous and cannot be paired');
 
+require_once __DIR__.'/../src/Calculation/OfficeCalcApprovedRecipeLibrary.php';
+$libraryPoint=$read('approved:'.$q4.':1');
+$libraryBefore=$db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+$library=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($libraryPoint['from']);
+$expect(count($library['recipes'])===1&&$library['unavailable_count']===0,'Exactly approved reference provides one complete recipe');
+$candidate=$library['recipes'][0];
+$expect($candidate['recipe_snapshot_hash']===$libraryMetadata['snapshot_hash']&&$candidate['reference_source_hash']===$libraryPoint['from']['reference']['source_hash'],'Both historical source hashes are retained');
+$expect($candidate['historical_direct_cost']==='1264.00000000'&&$candidate['historical_component_totals']['labor']==='1040.00000000','Historical mixed financial components reconcile exactly');
+$expect($candidate['lines'][0]['factor']==='1.0000'&&$candidate['lines'][0]['norm_source']==='FICTIEF norm revisie 3'&&$candidate['lines'][0]['historical']['price_id']==='100','Formula, norm and historical price version remain distinct');
+$expect(!isset($candidate['source'],$candidate['dwelling_application'],$candidate['recipe_quantity'])&&count($candidate['review_notes'])===2,'Project identity and absolute quantity are not offered as reusable inputs; mixed costs and quantity are flagged');
+$expect($libraryBefore===$db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),'Recipe library reads without changing source or target');
+$reject(fn()=>\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($libraryPoint['to']),'Own unapproved current draft is not an approved recipe source');
+$corrupt=$libraryPoint['from'];$details=json_decode($corrupt['state']['lines'][0]['source_details'],true);$details['_office_recipe_v1']['input']['lines'][0]['factor']='2.0000';$corrupt['state']['lines'][0]['source_details']=json_encode($details);
+$invalid=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($corrupt);
+$expect($invalid['recipes']===[]&&$invalid['unavailable_count']===1,'Changed recipe payload without matching version hash is excluded');
+$comparison=$libraryPoint;$draft=1;$workbenchUrl='/office-test/calculatie/samenwerken';
+$h=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+ob_start();require __DIR__.'/../public/office-calc-approved-recipe-library-panel.php';$libraryHtml=ob_get_clean();
+$expect(str_contains($libraryHtml,'FICTIEF herbruikbaar recept')&&str_contains($libraryHtml,'FICTIEF norm revisie 3')&&str_contains($libraryHtml,'alleen-lezen'),'Existing workbench library renders historical recipe and norm');
+$expect(!str_contains($libraryHtml,'save_building_recipe')&&!str_contains($libraryHtml,'name="element_id"'),'Library preview cannot mutate a new project');
 $comparisonModel=$model;$comparison=$comparisonModel;$comparisonError='';$draft=1;$workbenchUrl='/office-test/calculatie/samenwerken';
 $h=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');$_GET=[];
 ob_start();require __DIR__.'/../public/office-calc-crm-comparison-panel.php';$html=ob_get_clean();
