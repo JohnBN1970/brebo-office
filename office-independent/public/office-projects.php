@@ -185,7 +185,20 @@ if ($inzetView) {
   echo '</nav>';
 
   if ($activeInzetTab === 'overzicht') {
-    echo \Brebo\Office\Inzet\OfficeInzetDashboard::render($projects);
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetWeekSnapshot.php';
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetCalendar.php';
+    $now=new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels'));
+    $dashboardYear=(int)$now->format('o');$dashboardWeek=(int)$now->format('W');
+    $requestedYear=filter_var($_GET['year']??null,FILTER_VALIDATE_INT);
+    $requestedWeek=filter_var($_GET['week']??null,FILTER_VALIDATE_INT);
+    if(is_int($requestedYear)&&is_int($requestedWeek)) {
+      try {
+        \Brebo\Office\Inzet\OfficeInzetCalendar::monday($requestedYear,$requestedWeek);
+        $dashboardYear=$requestedYear;$dashboardWeek=$requestedWeek;
+      } catch (InvalidArgumentException $ignored) {}
+    }
+    $snapshot=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,(string)$operator->operatorId,$projects,$dashboardYear,$dashboardWeek);
+    echo \Brebo\Office\Inzet\OfficeInzetDashboard::render($projects,null,$snapshot);
   }
 
   // INZET_TABS_V2 - tabinhoud.
@@ -444,8 +457,8 @@ if ($inzetView) {
     && getenv('OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED') === 'enabled') {
     try {
       require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetWeekShiftReadRepository.php';
-      $year = (int)gmdate('o');
-      $week = (int)gmdate('W');
+      $localNow=new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels'));
+      $year=(int)$localNow->format('o');$week=(int)$localNow->format('W');
       $requestedYear = filter_var($_GET['year'] ?? null, FILTER_VALIDATE_INT);
       $requestedWeek = filter_var($_GET['week'] ?? null, FILTER_VALIDATE_INT);
       if ($requestedYear !== false && $requestedWeek !== false && $requestedYear >= 2020 && $requestedYear <= 2100 && $requestedWeek >= 1 && $requestedWeek <= 53) {
@@ -475,15 +488,12 @@ if ($inzetView) {
           $cancelManageIds = array_map('intval',$cancelStmt->fetchAll(PDO::FETCH_COLUMN));
         }
       }
-      $approvedWeek = null;
-      if (getenv('OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED') === 'enabled'
-        && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED') === 'enabled') {
-        require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetApprovedWeekReadRepository.php';
-        $approvedWeek = (new \Brebo\Office\Inzet\OfficeInzetApprovedWeekReadRepository($db))
-          ->listWeek($operator->operatorId, $ids, $year, $week);
-      }
+      // Shared snapshot owns OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED and OFFICE_ONSITE_SCHEMA_VERIFIED.
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetWeekSnapshot.php';
+      $weekSnapshot=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,(string)$operator->operatorId,$projects,$year,$week,$shifts);
+      if($weekSnapshot['warnings']!==[]) echo '<p role="status">'.$escape(implode(' ',$weekSnapshot['warnings'])).'</p>';
       echo \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek(
-        $shifts, $ids, $year, $week, $projectNames, $cancelManageIds, $cancelToken, getenv('OFFICE_TEST_INZET_SHIFT_RESCHEDULE_ENABLED') === 'enabled', $approvedWeek
+        $shifts, $ids, $year, $week, $projectNames, $cancelManageIds, $cancelToken, getenv('OFFICE_TEST_INZET_SHIFT_RESCHEDULE_ENABLED') === 'enabled', $weekSnapshot['approved'], $weekSnapshot['registered'], $weekSnapshot['names'], $weekSnapshot
       );
       $updatedShift = filter_var($_GET['shift_updated'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
       if (getenv('OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED') === 'enabled'
@@ -588,7 +598,7 @@ if ($inzetView) {
   }
 
 }
-if (!$inzetView || $activeInzetTab === 'overzicht') {
+if (!$inzetView) {
 if (!$inzetView) {
   echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Planschema</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Planbord</a></nav>';
 }

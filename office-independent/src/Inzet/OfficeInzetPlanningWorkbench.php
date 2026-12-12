@@ -13,7 +13,7 @@ final class OfficeInzetPlanningWorkbench {
    * @param list<array<string,mixed>> $shifts Pre-filtered by server-side project access
    * @param list<int> $authorizedProjectIds
    */
-  public static function renderWeek(array $shifts, array $authorizedProjectIds, int $year, int $week, array $projectNames = [], array $manageableProjectIds = [], ?string $cancelCsrfToken = null, bool $rescheduleEnabled = false, ?array $approvedMinutes = null, ?array $registeredMinutes = null, array $personNames = []): string {
+  public static function renderWeek(array $shifts, array $authorizedProjectIds, int $year, int $week, array $projectNames = [], array $manageableProjectIds = [], ?string $cancelCsrfToken = null, bool $rescheduleEnabled = false, ?array $approvedMinutes = null, ?array $registeredMinutes = null, array $personNames = [], ?array $calendarSnapshot = null): string {
     require_once __DIR__ . '/OfficeInzetWeekPlanning.php';
     $rows = OfficeInzetWeekPlanning::rows($shifts, $authorizedProjectIds, $year, $week);
     $escape = static fn(mixed $v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -51,7 +51,7 @@ final class OfficeInzetPlanningWorkbench {
       }
     }
     // Actual hours are visible even when the employee has no planned shift.
-    foreach (array_unique(array_merge(array_keys($approvedMinutes??[]),array_keys($registeredMinutes??[]))) as $id) {
+    foreach (array_unique(array_merge(array_keys($approvedMinutes??[]),array_keys($registeredMinutes??[]),array_keys($personNames))) as $id) {
       $id=(int)$id;
       if($id<1)continue;
       $key='person:'.$id;
@@ -60,6 +60,10 @@ final class OfficeInzetPlanningWorkbench {
     }
     if ($people===[]) return $html . '<p>Geen geautoriseerde diensten of uren in deze week.</p></section>';
     ksort($people,SORT_NATURAL);
+    if($calendarSnapshot!==null) {
+      require_once __DIR__.'/OfficeInzetCalendar.php';
+      $html.='<p>Dagreferentie: 8 uur op werkdagen. Feestdagen worden gemarkeerd; alleen ingestelde sluitingen en volledige verlofdagen verminderen de dagreferentie. Deeltijd en verlofsaldo zijn nog niet berekend.</p>';
+    }
     $html .= '<div class="inzet-layout-2"><table aria-label="Weekrooster per medewerker" class="inzet-layout-3"><thead><tr><th scope="col">Medewerker</th>';
     foreach ($days as $offset => $label) {
       $date = $monday->modify('+' . $offset . ' days');
@@ -88,26 +92,36 @@ final class OfficeInzetPlanningWorkbench {
         $actualMinutes=$personId>0?($approvedMinutes[$personId][$date]??null):null;
         $registered=$personId>0?($registeredMinutes[$personId][$date]??null):null;
         $hours = number_format($dayMinutes / 60, 2, ',', '.');
-        $percent = (int)round($dayMinutes * 100 / 480);
+        $periods=$calendarSnapshot['availability'][$personId]??[];
+        $calendar=$calendarSnapshot===null?null:OfficeInzetCalendar::day($dayStart,$periods,$calendarSnapshot['closed_holidays']);
+        $capacity=$calendar['capacity']??480;
+        $absenceConflict=$calendar!==null&&OfficeInzetCalendar::conflicts($shiftsByDay[$date]??[],$periods,$dayStart);
+        $percent=$capacity>0?(int)round($dayMinutes*100/$capacity):($dayMinutes>0?100:0);
         $barWidth = min(100, $percent);
         $difference = $actualMinutes === null ? null : $actualMinutes - $dayMinutes;
         // Neutral until approved actuals exist. A capacity overload is always red.
-        $severity = ($percent > 100 || ($actualMinutes !== null && $actualMinutes > 480)) ? 'red'
-          : ($difference === null ? 'neutral'
+        $over=$dayMinutes>$capacity||($actualMinutes!==null&&$actualMinutes>$capacity)||$absenceConflict;
+        $severity = $over ? 'red'
+          : ($difference === null ? ($calendar!==null&&$capacity>0&&$dayMinutes>0&&$percent>=90?'orange':'neutral')
           : (abs($difference) <= 30 ? 'green' : (abs($difference) <= 60 ? 'orange' : 'red')));
         $palette = [
           'neutral'=>['#2563eb','#eff6ff','Nog geen OnSite-vergelijking'],
           'green'=>['#15803d','#f0fdf4','Binnen 30 minuten afwijking'],
-          'orange'=>['#c2410c','#fff7ed','Afwijking 31 tot 60 minuten'],
-          'red'=>['#b91c1c','#fef2f2',$percent > 100 ? 'Overbezetting boven 100%' : 'Afwijking groter dan 60 minuten'],
+          'orange'=>['#c2410c','#fff7ed',$difference===null?'Capaciteit bijna volledig benut':'Afwijking 31 tot 60 minuten'],
+          'red'=>['#b91c1c','#fef2f2',$absenceConflict?'Conflict met verlof of niet-beschikbaarheid':($over?'Overbezetting boven 100%':'Afwijking groter dan 60 minuten')],
         ];
         [$barColor,$cellColor,$statusLabel] = $palette[$severity];
         $html .= '<td class="inzet-status-' . $severity . '" style="vertical-align:top;min-width:105px;background:' . $cellColor . '">'
-          . '<div class="inzet-day-capacity" aria-label="Gepland ' . $escape($hours) . ' uur, ' . $percent . '% van 8 uur">'
+          . '<div class="inzet-day-capacity" aria-label="Gepland ' . $escape($hours) . ' uur, ' . $percent . '% van dagreferentie">'
           . '<small>Gepland: ' . $escape($hours) . ' u (' . $percent . '%)</small>'
           . '<small style="display:block;color:' . $barColor . '">' . $escape($statusLabel) . '</small>'
-          . '<div class="inzet-layout-6" role="img" aria-label="' . $percent . '% van 8 uur; ' . $escape($statusLabel) . '">'
+          . '<div class="inzet-layout-6" role="img" aria-label="' . $percent . '% van dagreferentie; ' . $escape($statusLabel) . '">'
           . '<div style="height:100%;width:' . $barWidth . '%;background:' . $barColor . '"></div></div></div>';
+        if($calendar!==null) {
+          if($calendar['holiday']!=='')$html.='<small class="inzet-layout-4">'.$escape($calendar['holiday']).'</small>';
+          if($calendar['absence']!=='')$html.='<small class="inzet-layout-4">'.$escape($calendar['absence']).($calendar['full_absence']?'':' · deel van dag').'</small>';
+          if($capacity!==480)$html.='<small class="inzet-layout-4">Dagreferentie: '.number_format($capacity/60,2,',','.').' u</small>';
+        }
         if($registered!==null) $html.='<small class="inzet-layout-4">OnSite geregistreerd: '.number_format($registered/60,2,',','.').' u</small>';
         if($registered!==null&&$actualMinutes===null&&$approvedMinutes!==null)$html.='<small class="inzet-layout-4">Geen goedgekeurde uren op deze dag</small>';
         if ($actualMinutes !== null) {

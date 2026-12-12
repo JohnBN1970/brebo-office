@@ -51,3 +51,24 @@ try {
 } catch (DomainException $expected) {
 }
 echo "ONSITE_INZET_OPERATOR_IDENTITY=PASS\n";
+
+require_once __DIR__.'/../src/Inzet/OfficeInzetWeekSnapshot.php';
+$db->exec('CREATE TABLE office_inzet_people(id INTEGER PRIMARY KEY,display_name TEXT,personnel_number TEXT,active INTEGER)');
+$db->exec('CREATE TABLE office_inzet_project_team(project_id INTEGER,person_id INTEGER)');
+$db->exec('CREATE TABLE office_inzet_availability(person_id INTEGER,starts_at TEXT,ends_at TEXT,availability_kind TEXT)');
+$db->exec('CREATE TABLE office_onsite_hours_decisions(person_id INTEGER,project_id INTEGER,work_date TEXT,reviewed_seconds INTEGER,status TEXT)');
+$db->exec("INSERT INTO office_inzet_people VALUES (1,'Tester','T1',1),(3,'Test zonder dienst','T3',1),(99,'Niet toegankelijk','T99',1)");
+$db->exec("INSERT INTO office_inzet_project_team VALUES (7,1),(7,3),(8,99)");
+$db->exec("INSERT INTO office_inzet_availability VALUES (1,'2026-11-12 23:00:00','2026-11-13 23:00:00','leave'),(99,'2026-11-12 23:00:00','2026-11-13 23:00:00','leave')");
+$db->exec("INSERT INTO office_onsite_hours_decisions VALUES (3,7,'2026-11-15',1800,'approved'),(99,8,'2026-11-15',3600,'approved'),(1,7,'2026-11-15',3600,'rejected')");
+putenv('OFFICE_ONSITE_SCHEMA_VERIFIED=enabled');
+putenv('OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED=enabled');
+putenv('OFFICE_TEST_INZET_CLOSED_HOLIDAYS=');
+$week=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,'reader',[['id'=>7]],2026,46,[]);
+if($week['registered']!==[1=>['2026-11-15'=>480],3=>['2026-11-15'=>60]]
+  ||$week['approved']!==[3=>['2026-11-15'=>30]]
+  ||isset($week['names'][99])||isset($week['availability'][99])||!isset($week['availability'][1]))throw new RuntimeException('Real snapshot sources not scoped/paired correctly: '.json_encode($week));
+putenv('OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED=disabled');
+$disabled=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,'reader',[['id'=>7]],2026,46,[]);
+if($disabled['approved']!==null||$disabled['registered']!==$week['registered'])throw new RuntimeException('Registration and approval gates are not independent');
+echo "ONSITE_INZET_WEEK_SOURCE_WIRING_PASS\n";
