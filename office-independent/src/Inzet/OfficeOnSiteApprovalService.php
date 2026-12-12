@@ -118,7 +118,7 @@ final class OfficeOnSiteApprovalService
         }
     }
 
-    public function approve(int $projectId, string $inEventId, string $outEventId, string $reviewer, ?int $correctedSeconds = null): int
+    public function approve(int $projectId, string $inEventId, string $outEventId, string $reviewer, ?int $correctedSeconds = null, ?int $pauseMinutes = null, bool $standardDay = false): int
     {
         if ($projectId < 1 || $reviewer === '' || strlen($reviewer) > 128
             || $inEventId === '' || strlen($inEventId) > 100
@@ -146,9 +146,15 @@ final class OfficeOnSiteApprovalService
         $out=new DateTimeImmutable($events[$outEventId]['occurred_at_utc'],new DateTimeZone('UTC'));
         $seconds=$out->getTimestamp()-$in->getTimestamp();
         if ($seconds < 1 || $seconds > 86400) throw new \DomainException('Invalid OnSite session duration');
+        if($pauseMinutes!==null) {
+            if($correctedSeconds!==null)throw new \DomainException('Kies netto minuten of pauzeaftrek, niet beide');
+            require_once __DIR__.'/PausePolicy.php';
+            $correctedSeconds=PausePolicy::netSecondsAfterBreak($seconds,$pauseMinutes);
+        }
         if ($correctedSeconds !== null && ($correctedSeconds < 1 || $correctedSeconds > $seconds)) {
             throw new \DomainException('Approved duration must be positive and cannot exceed registered presence');
         }
+        if($standardDay && getenv('OFFICE_BASE_PATH')!=='/office-test') throw new \DomainException('Standaarddag alleen in Office-test');
         // Reconstruct the complete OnSite sequence; arbitrary event pairs cannot be approved.
         $history=$this->db->prepare("SELECT event_id,person_id,project_id,zone_id,event_kind,occurred_at_utc
             FROM office_onsite_event_inbox WHERE project_id=? AND person_id=?
@@ -157,6 +163,9 @@ final class OfficeOnSiteApprovalService
         $historyEvents=$history->fetchAll(PDO::FETCH_ASSOC);
         if (count($historyEvents)>500) throw new \DomainException('OnSite history window incomplete');
         $projected=(new OnSitePresenceIntervalProjector())->project($historyEvents);
+        foreach($projected['exceptions'] as $exception) {
+            if(($exception['open_event_id']??null)===$inEventId)throw new \DomainException('OnSite evidence requires review');
+        }
         $matched=false;
         foreach ($projected['intervals'] as $interval) {
             if ($interval['arrival_event_id']===$inEventId && $interval['departure_event_id']===$outEventId
@@ -166,10 +175,6 @@ final class OfficeOnSiteApprovalService
             }
         }
         if (!$matched) throw new \DomainException('OnSite event pair is not a verified interval');
-        $decision=(new OnSiteHoursReview())->decide([
-            'approval_status'=>'pending','in_event_id'=>$inEventId,'out_event_id'=>$outEventId,
-            'duration_seconds'=>$seconds
-        ],'approve',$correctedSeconds);
         $reference=hash('sha256',$inEventId.'|'.$outEventId);
         $personId=filter_var($events[$inEventId]['person_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if (!is_int($personId)) throw new \DomainException('Unmapped OnSite person');
@@ -182,6 +187,13 @@ final class OfficeOnSiteApprovalService
         }
         $this->db->beginTransaction();
         try {
+        // Serialize decisions across projects for the same employee. The aggregate
+        // is used only to calculate a remaining daily norm, never returned as other-project data.
+        $personLock=$this->db->prepare('SELECT id FROM office_inzet_people WHERE id=? FOR UPDATE');
+        $personLock->execute([$personId]);
+        if($personLock->fetchColumn()===false)throw new \DomainException('Medewerker ontbreekt');
+        $access->execute([$projectId,$reviewer]);
+        if(!$access->fetchColumn())throw new \DomainException('Not authorized');
         $existing=$this->db->prepare("SELECT d.decision_reference,d.reviewer_id FROM office_onsite_hours_decisions d WHERE d.in_event_id=? AND d.out_event_id=? LIMIT 1 FOR UPDATE");
         $existing->execute([$inEventId,$outEventId]);
         $previous=$existing->fetch(PDO::FETCH_ASSOC);
@@ -210,6 +222,18 @@ final class OfficeOnSiteApprovalService
             $this->db->commit();
             return (int)$booking['id'];
         }
+        if($standardDay&&$correctedSeconds===null) {
+            require_once __DIR__.'/OfficeInzetStandardTime.php';
+            $daily=$this->db->prepare("SELECT reviewed_seconds FROM office_onsite_hours_decisions
+                WHERE person_id=? AND work_date=? AND status='approved' FOR UPDATE");
+            $daily->execute([$personId,$in->setTimezone(new DateTimeZone('Europe/Brussels'))->format('Y-m-d')]);
+            $correctedSeconds=OfficeInzetStandardTime::standardApproval($in->getTimestamp(),$out->getTimestamp(),
+                array_sum(array_map('intval',$daily->fetchAll(PDO::FETCH_COLUMN))));
+        }
+        $decision=(new OnSiteHoursReview())->decide([
+            'approval_status'=>'pending','in_event_id'=>$inEventId,'out_event_id'=>$outEventId,
+            'duration_seconds'=>$seconds
+        ],'approve',$correctedSeconds);
         $insert=$this->db->prepare("INSERT INTO office_onsite_hours_decisions
             (decision_reference,in_event_id,out_event_id,project_id,person_id,work_date,status,
              reviewed_seconds,reviewer_id,decided_at)

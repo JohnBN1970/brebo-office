@@ -1,0 +1,22 @@
+/* Shared CompanyControl stock workspace, used by Resources and central Beheer. */
+.stock-workspace { min-width: 0; width: 100%; }
+.stock-heading { margin: 0 0 1.25rem; }
+.stock-heading h1 { margin: .35rem 0; }
+.stock-grid { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap:1rem; }
+.stock-panel { min-width:0; border:1px solid var(--office-border,#9ca3af55); border-radius:12px; padding:1rem; margin:0 0 1rem; }
+.stock-panel h2 { margin-top:0; font-size:1.15rem; }
+.stock-panel label { display:block; font-size:.875rem; margin:.6rem 0; }
+.stock-panel input:not([type=checkbox]):not([type=hidden]), .stock-panel select { width:100%; min-width:0; box-sizing:border-box; font:inherit; }
+.stock-panel button { margin:.25rem 0 .6rem; }
+.stock-search { display:flex; align-items:end; gap:.75rem; flex-wrap:wrap; }
+.stock-search label { flex:1 1 240px; }
+.stock-table { overflow-x:auto; }
+.stock-panel table { width:100%; border-collapse:collapse; text-align:left; font-size:.875rem; }
+.stock-panel th, .stock-panel td { padding:.65rem .5rem; border-bottom:1px solid var(--office-border,#9ca3af55); vertical-align:top; }
+.stock-panel td small { display:block; opacity:.72; max-width:32ch; overflow-wrap:anywhere; }
+.stock-panel td:nth-child(n+3) { font-variant-numeric:tabular-nums; }
+.stock-muted { opacity:.76; font-size:.875rem; }
+.stock-notice { border-left:3px solid currentColor; padding:.75rem; }
+.stock-rights { display:grid; grid-template-columns: minmax(100px,1fr) auto auto minmax(130px,1fr) auto; gap:.8rem; align-items:center; border-bottom:1px solid var(--office-border,#9ca3af55); }
+.stock-rights label { margin:.35rem 0; }
+@media(max-width:850px) { .stock-grid {grid-template-columns:1fr;} .stock-rights {grid-template-columns:1fr 1fr;} .stock-rights strong {grid-column:1/-1;} }
