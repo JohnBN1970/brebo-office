@@ -128,7 +128,12 @@ final class OfficeBuildingDocumentTakeoff
         $result=['id'=>(int)$doc['id'],'title'=>$doc['title'],'filename'=>$doc['original_filename'],'mime_type'=>$doc['mime_type'],
             'sha256'=>$doc['sha256'],'context_hash'=>hash('sha256',json_encode($contexts,JSON_THROW_ON_ERROR))];
         if ($bytes) {
-            $path=$this->storage->authorizedPath($doc['storage_key']);$content=file_get_contents($path);
+            try {
+                $path=$this->storage->authorizedPath($doc['storage_key']);
+                $content=file_get_contents($path);
+            } catch (\RuntimeException|\InvalidArgumentException $error) {
+                throw new DomainException('De oorspronkelijke documentinhoud kon niet worden gecontroleerd.',0,$error);
+            }
             if (!is_string($content)||strlen($content)!==(int)$doc['byte_size']||!hash_equals($doc['sha256'],hash('sha256',$content))) throw new DomainException('De oorspronkelijke documentinhoud kon niet worden gecontroleerd.');
             $result['bytes']=$content;
         }
