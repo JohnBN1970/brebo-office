@@ -48,18 +48,25 @@ final class OfficeMaintenanceReportApproval
 
     public function available():bool
     {
-        return self::configured()&&OfficeReportBuildingApprovalSchema::ready($this->db);
+        if(!self::configured())return false;
+        try{return OfficeReportBuildingApprovalSchema::ready($this->db);}
+        catch(\Throwable $e){error_log('Building report approval schema unavailable: '.get_class($e));return false;}
+    }
+
+    public function canRead(int $actor,int $building):bool
+    {
+        if(!$this->available())return false;
+        try{
+            $this->gate->requireAccess((string)$actor,'building',(string)$building,'read');
+            $q=$this->db->prepare("SELECT 1 FROM office_module_permissions WHERE operator_id=? AND module='reports' AND permission='read'");
+            $q->execute([$actor]);return $q->fetchColumn()!==false;
+        }catch(\Throwable $e){return false;}
     }
 
     public function context(int $actor,int $building,string $report,int $revision):array
     {
         if(!$this->available())throw new RuntimeException('report_approval_disabled');
-        $this->gate->requireAccess((string)$actor,'building',(string)$building,'read');
-        // Report status and decision metadata are restricted to the same module
-        // readers who may use the central reports workflow.
-        $q=$this->db->prepare("SELECT 1 FROM office_module_permissions WHERE operator_id=? AND module='reports' AND permission='read'");
-        $q->execute([$actor]);
-        if($q->fetchColumn()===false)throw new RuntimeException('approval_access_denied');
+        if(!$this->canRead($actor,$building))throw new RuntimeException('approval_access_denied');
         $source=(new OfficeMaintenanceReportApprovalSource($this->db))->read($actor,$building,$report,$revision);
         $approval=(new OfficeReportApprovalStatus($this->db,$this->gate))->read((string)$actor,'building',(string)$building,$report,$revision);
         if(($approval['status']??'draft')!=='draft'&&!hash_equals((string)($approval['snapshot_hash']??''),$source['sha256']))
