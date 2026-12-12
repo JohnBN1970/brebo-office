@@ -9,6 +9,38 @@ RELEASE="$BASE/releases/$SHA"
 gateway_files=(Contract/SmtpTransportInterface.php Contract/StdinCommandRunnerInterface.php
   Infrastructure/NativeStdinCommandRunner.php Infrastructure/PostfixSendmailTransport.php
   Infrastructure/QuotationPdfMimeMessage.php)
+# BEGIN VPS_ARCHIVE_WORKER_PACKAGE
+# Exact allowlist, outside public/, never a copy of the complete source cache.
+archive_worker_files=(
+  import_access_archive.py import_access_preview.py
+  import_project_archive_inventory.py import_project_document_evidence.py
+  prepare_archive_project_documents.py process_uploaded_archive.py
+  process_uploaded_archive.php
+)
+verify_archive_worker_package() (
+  local target="$1/runtime/archive-worker" file expected actual
+  test -d "$1/runtime" && test ! -L "$1/runtime" || return 1
+  test -d "$target" && test ! -L "$target" || return 1
+  shopt -s dotglob nullglob
+  local entries=("$target"/*)
+  [[ "${#entries[@]}" -eq "${#archive_worker_files[@]}" ]] || return 1
+  for file in "${archive_worker_files[@]}"; do
+    test -s "$target/$file" && test -f "$target/$file" && test ! -L "$target/$file" || return 1
+    expected="$(git -C "$REPO" rev-parse --verify "$SHA:scripts/calc/$file")" || return 1
+    actual="$(git -C "$REPO" hash-object --no-filters "$target/$file")" || return 1
+    [[ "$expected" = "$actual" ]] || return 1
+  done
+  php -l "$target/process_uploaded_archive.php" >/dev/null || return 1
+)
+install_archive_worker_package() {
+  local target="$1/runtime/archive-worker"
+  test ! -L "$1/runtime" || return 1
+  mkdir -p "$1/runtime" || return 1
+  mkdir "$target" || return 1
+  git -C "$REPO" archive "$SHA:scripts/calc" "${archive_worker_files[@]}" | tar -x -C "$target" || return 1
+  verify_archive_worker_package "$1"
+}
+# END VPS_ARCHIVE_WORKER_PACKAGE
 cd /tmp
 test "$(id -un)" = brebo-deploy
 test -d "$REPO/.git"
@@ -45,6 +77,7 @@ if [ ! -d "$RELEASE" ]; then
   for file in "${gateway_files[@]}"; do
     php -l "$gateway/$file"
   done
+  install_archive_worker_package "$STAGING"
   test -f "$STAGING/public/index.php"
   test -f "$STAGING/public/office-login.php"
   php -l "$STAGING/public/index.php"
@@ -69,6 +102,13 @@ for file in public/office-maintenance.php src/Maintenance/OfficeMaintenanceSchem
   test -r "$RELEASE/$file"
   php -l "$RELEASE/$file" > /dev/null
 done
+# Validate again on retry of the same immutable release. Never repair it
+# in place or execute unverified worker code.
+if ! verify_archive_worker_package "$RELEASE"; then
+  echo 'VPS_ARCHIVE_WORKER_RELEASE_FILES=INVALID' >&2
+  exit 1
+fi
+echo 'VPS_ARCHIVE_WORKER_RELEASE_FILES=PASS'
 echo 'VPS_MAINTENANCE_RELEASE_FILES=PASS'
 echo 'VPS_MAINTENANCE_SCHEMA_AND_AUTHENTICATED_ACCEPTANCE=NOT_VERIFIED_BY_DEPLOY'
 PREVIOUS="$(readlink -f "$BASE/current")"

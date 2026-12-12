@@ -194,13 +194,18 @@ final class OfficeMaintenanceReferenceLibrary
             foreach($dossier['defects']??[] as $defect)if($defect['id']===$defectId&&$defect['element_id']===$elementId){$found=true;break;}
             if(!$found||$element===null)throw new DomainException('Gebrek hoort niet bij het gekozen bouwdeel.');
         }
-        $matching=0;$selected=null;
+        $pageRaw=$read('reference_page',5);
+        if($pageRaw!==''&&!preg_match('/^[1-9][0-9]{0,3}$/D',$pageRaw))throw new DomainException('Ongeldige bronpagina.');
+        $page=$pageRaw===''?1:(int)$pageRaw;
+        $matches=[];$selected=null;
         foreach($allowed as $row){
             if($q!==''&&stripos($row['code'].' '.$row['description'].' '.($row['part_code']??''),$q)===false)continue;
-            ++$matching;if(count($rows)<40)$rows[]=$row;
+            $matches[]=$row;
             if($pick!==''&&$row['code']===$pick)$selected=$row;
         }
         if($pick!==''&&$selected===null)throw new DomainException('Bronregel past niet bij de gekozen selectie.');
+        $matching=count($matches);$pages=max(1,(int)ceil($matching/40));$page=min($page,$pages);
+        $rows=array_slice($matches,($page-1)*40,40);
         $draft=[];
         if($selected!==null){
             $hash=$catalogue['hashes'][$kind];
@@ -218,6 +223,6 @@ final class OfficeMaintenanceReferenceLibrary
                     .'; bron-btwcode '.($selected['vat_code']?:'onbekend').'. Toets cyclus, raming, btw en planjaar.'];
         }
         return ['available'=>true,'kind'=>$kind,'counts'=>$catalogue['counts'],'q'=>$q,'element_id'=>$elementId,
-            'part'=>$part,'defect_id'=>$defectId,'manual'=>$manual,'rows'=>$rows,'matching'=>$matching,'selected'=>$selected,'draft'=>$draft];
+            'part'=>$part,'defect_id'=>$defectId,'manual'=>$manual,'rows'=>$rows,'matching'=>$matching,'page'=>$page,'pages'=>$pages,'selected'=>$selected,'draft'=>$draft];
     }
 }

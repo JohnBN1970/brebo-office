@@ -157,3 +157,33 @@ document.querySelectorAll('[data-mjop-policy-track]').forEach(track => {
   input.addEventListener('input', refresh);
   refresh();
 });
+
+
+/* Search the authorized catalogue locally without replacing or submitting the editor. */
+document.querySelectorAll('[data-mjop-catalogue]').forEach(root => {
+  const search = root.querySelector('[data-mjop-catalogue-search]');
+  const count = root.querySelector('[data-mjop-catalogue-count]');
+  const groups = [...root.querySelectorAll('[data-mjop-catalogue-group]')];
+  if (!search || !count) return;
+  const initial = new Map(groups.map(group => [group, group.open]));
+  const rows = groups.map(group => [...group.querySelectorAll('[data-mjop-catalogue-row]')]);
+  const total = rows.reduce((sum, group) => sum + group.length, 0);
+  search.addEventListener('input', () => {
+    const phrase = search.value.trim().toLocaleLowerCase('nl');
+    const words = phrase.split(/\s+/).filter(Boolean);
+    let visible = 0;
+    groups.forEach((group, index) => {
+      let matches = 0;
+      rows[index].forEach(row => {
+        const text = row.textContent.toLocaleLowerCase('nl');
+        const show = words.every(word => text.includes(word));
+        row.hidden = !show;
+        if (show) matches++;
+      });
+      visible += matches;
+      group.hidden = matches === 0;
+      group.open = phrase ? matches > 0 : initial.get(group);
+    });
+    count.textContent = visible + ' van ' + total + ' bouwdeelcodes';
+  });
+});

@@ -84,6 +84,26 @@ class UploadInventoryTests(unittest.TestCase):
         self.assertEqual(self.php("echo json_encode($s->list('8'));"), [])
         self.assertEqual(worker.process(self.root, "7", j["id"])["manifest_sha256"], result["manifest_sha256"])
 
+    def test_pending_worker_selection_is_rechecked_under_lock(self):
+        j = self.upload(self.zip([("A/Offerteaanvragen/a.txt", b"Projectadres: Teststraat 10\n1234 AB Teststad\n")]))
+        pick = self.php("echo json_encode($s->nextPendingInventory(static fn($owner)=>$owner==='7'));")
+        self.assertEqual(pick, {"owner":"7","id":j["id"]})
+        result = worker.process(self.root, "7", j["id"], pending_only=True)
+        self.assertEqual(result["state"], "inventory_ready")
+        status = self.root/j["id"]/"inventory-status.json"
+        before = status.read_bytes()
+        self.assertEqual(worker.process(self.root,"7",j["id"],pending_only=True),{"state":"skipped_not_pending"})
+        self.assertEqual(status.read_bytes(),before)
+        self.assertIsNone(self.php("echo json_encode($s->nextPendingInventory(static fn($owner)=>true));"))
+        broken = self.upload(b"not an archive")
+        self.assertEqual(worker.process(self.root,"7",broken["id"],pending_only=True)["state"],"blocked")
+        before=(self.root/broken["id"]/"inventory-status.json").read_bytes()
+        self.assertEqual(worker.process(self.root,"7",broken["id"],pending_only=True),{"state":"skipped_not_pending"})
+        self.assertEqual((self.root/broken["id"]/"inventory-status.json").read_bytes(),before)
+        self.assertIsNone(self.php("echo json_encode($s->nextPendingInventory(static fn($owner)=>true));"))
+        # Explicit owner/job retry still exists, with the original error contract.
+        self.assertEqual(worker.process(self.root,"7",broken["id"])["state"],"blocked")
+
     def test_prepared_document_sources_are_bounded_and_exact(self):
         raw=b"Projectadres: Teststraat 10\n1234 AB Teststad\n"
         content=b"Original drawing fixture"

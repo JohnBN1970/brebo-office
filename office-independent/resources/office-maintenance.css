@@ -241,3 +241,24 @@ html[data-office-theme=night] .mjop-workbench .mjop-year-matrix :is(thead th,the
 
 /* Explicit issued-report mail; reuse existing form, fields and table. */
 .mjop-report-mail{margin-top:24px;padding-top:18px;border-top:1px solid var(--mjop-line)}.mjop-report-mail form{margin-top:16px}.mjop-report-mail .mjop-table-wrap{margin:12px 0}.mjop-report-mail .mjop-check{margin:14px 0}
+
+
+/* Inspection: permanent catalogue rail, three native accordions, no giant source table. */
+.mjop-inspection-workspace{grid-template-columns:minmax(255px,300px) minmax(0,1fr);gap:20px}
+.mjop-inspection-workspace .mjop-part-list{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;padding:16px}
+.mjop-inspection-workspace .mjop-part-list nav{max-height:200px}
+.mjop-inspection-steps{min-width:0}
+.mjop-inspection-step{padding:16px 18px;margin:0 0 12px}
+.mjop-inspection-step>summary{font-size:16px}
+.mjop-inspection-step>.mjop-panel{margin-bottom:12px}
+.mjop-catalogue{border-top:1px solid var(--mjop-line);margin-top:16px;padding-top:12px}
+.mjop-catalogue-scroll{max-height:50vh;overflow:auto;overscroll-behavior:contain}
+.mjop-catalogue-group{border-top:1px solid var(--mjop-line);padding:7px 0}
+.mjop-catalogue-group>summary{cursor:pointer;font-size:13px;font-weight:600;overflow-wrap:anywhere;padding:4px}
+.mjop-catalogue-group>summary span{font-weight:400}
+.mjop-catalogue-choice{display:grid;grid-template-columns:minmax(45px,auto) minmax(0,1fr);gap:3px 8px;padding:8px 6px;text-decoration:none;border:1px solid transparent;border-radius:6px;overflow-wrap:anywhere;font-size:12px}
+.mjop-catalogue-choice:is(:hover,:focus-visible,[aria-current=true]){border-color:var(--mjop-line);background:var(--mjop-soft)}
+.mjop-catalogue-action{grid-column:2;font-size:11px}
+.mjop-catalogue [hidden]{display:none!important}
+.mjop-reference-pages{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+@media(max-width:900px){.mjop-inspection-workspace{grid-template-columns:1fr}.mjop-inspection-workspace .mjop-part-list{position:static;max-height:none}.mjop-catalogue-scroll{max-height:40vh}}

@@ -120,12 +120,12 @@ def check_capacity(root):
         fail("upload_inventory_insufficient_space")
 
 
-def process(root, owner, job_id):
+def process(root, owner, job_id, *, pending_only=False):
     with bulk.processing_deadline():
-        return process_within_deadline(root, owner, job_id)
+        return process_within_deadline(root, owner, job_id, pending_only=pending_only)
 
 
-def process_within_deadline(root, owner, job_id):
+def process_within_deadline(root, owner, job_id, *, pending_only=False):
     root = Path(root)
     if (not root.is_absolute() or root.is_symlink()
             or root.resolve().is_relative_to(preview.REPO)
@@ -140,6 +140,14 @@ def process_within_deadline(root, owner, job_id):
             job = read_job(directory)
             if job["owner"] != owner or job["state"] != "received_unverified":
                 fail("upload_inventory_not_received_or_forbidden")
+            # CLI queue selection is only a hint. Recheck under the actual
+            # worker lock so two invocations cannot reprocess a completed job.
+            if pending_only:
+                status_path = directory / "inventory-status.json"
+                if status_path.exists() or status_path.is_symlink():
+                    with private_file(status_path):
+                        pass
+                    return {"state": "skipped_not_pending"}
             check_capacity(root)
         report = {"contract": CONTRACT, "job_id": job_id, "owner": owner,
                   "bytes": job["size"],
@@ -267,20 +275,30 @@ def process_within_deadline(root, owner, job_id):
 
 
 def main():
+    if os.geteuid() == 0:
+        print("OFFICE_UPLOAD_INVENTORY_BLOCKED nonroot_required", file=sys.stderr)
+        return 2
+    if sys.argv[1:] == ["--check-runtime"]:
+        # All worker modules have already imported. No upload or DB access.
+        if sys.version_info < (3, 9):
+            print("OFFICE_ARCHIVE_PYTHON_UNSUPPORTED", file=sys.stderr)
+            return 2
+        print("OFFICE_ARCHIVE_PYTHON=" + ".".join(str(n) for n in sys.version_info[:3]))
+        print("OFFICE_ARCHIVE_PDF_TEXT=" + ("AVAILABLE" if os.access("/usr/bin/pdftotext", os.X_OK) else "NOT_AVAILABLE"))
+        print("OFFICE_ARCHIVE_NATIVE_CALC_READER=" + ("AVAILABLE" if all(shutil.which(n, path="/usr/bin:/bin") for n in preview.TOOLS) else "NOT_AVAILABLE"))
+        return 0
     parser = argparse.ArgumentParser(description="Authorized offline upload inventory")
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--owner", required=True)
     parser.add_argument("--job", required=True)
+    parser.add_argument("--pending-only", action="store_true")
     args = parser.parse_args()
-    if os.geteuid() == 0:
-        print("OFFICE_UPLOAD_INVENTORY_BLOCKED nonroot_required", file=sys.stderr)
-        return 2
     os.umask(0o077)
     try:
         bulk.cli_resource_limits()
-        result = process(args.root, args.owner, args.job)
+        result = process(args.root, args.owner, args.job, pending_only=args.pending_only)
         print("OFFICE_UPLOAD_INVENTORY " + result["state"])
-        return 0 if result["state"] == "inventory_ready" else 3
+        return 0 if result["state"] in ("inventory_ready", "inventory_ready_with_errors", "skipped_not_pending") else 3
     except (preview.ReviewError, OSError, ValueError, KeyError, TypeError, MemoryError):
         print("OFFICE_UPLOAD_INVENTORY_BLOCKED admission_failed", file=sys.stderr)
         return 2
