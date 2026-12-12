@@ -18,6 +18,8 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         'office_stock_policies'=>['position_id','mode','min_milli','max_milli','revision','updated_by','updated_at'],
         'office_stock_settings_events'=>['id','actor_id','subject_type','subject_id','before_json','after_json','reason','created_at'],
         'office_stock_purchase_approvals'=>['order_id','order_sha256','approved_by','reason','approved_at','issued_by','issue_evidence','issued_at'],
+        'office_stock_material_plan_assignments'=>['baseline_line_id','project_id','activity_id','activity_revision','revision','updated_by','updated_at'],
+        'office_stock_material_plan_events'=>['id','baseline_line_id','project_id','actor_id','revision','before_json','after_json','reason','created_at'],
     ];
     $dependencies=[
         'office_calc_work_budget_lines'=>['id','baseline_id','cost_type','quantity'],
@@ -27,6 +29,7 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         'office_work_budget_purchase_orders'=>['id','project_id','status'],
         'office_work_budget_purchase_order_lines'=>['id','order_id','baseline_line_id','quantity_milli'],
         'office_work_budget_receipts'=>['id','order_line_id','quantity_milli','receipt_key'],
+        'office_project_plan_activities'=>['id','project_id','wbs_node_id','starts_at','ends_at','status','revision'],
         'office_development_migrations'=>['migration_id','checksum'],
     ];
     $engine=$db->prepare('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
@@ -93,6 +96,8 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         ['office_stock_receipt_allocations','PRIMARY',['receipt_id']],
         ['office_stock_policies','PRIMARY',['position_id']],
         ['office_stock_purchase_approvals','PRIMARY',['order_id']],
+        ['office_stock_material_plan_assignments','PRIMARY',['baseline_line_id']],
+        ['office_stock_material_plan_events','uq_stock_material_plan_revision',['baseline_line_id','revision']],
     ];
     $index=$db->prepare('SELECT COLUMN_NAME FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=? AND NON_UNIQUE=0 ORDER BY SEQ_IN_INDEX');
@@ -115,6 +120,10 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         ['office_stock_receipt_allocations','baseline_line_id','office_calc_work_budget_lines','id'],
         ['office_stock_policies','position_id','office_stock_positions','id'],
         ['office_stock_purchase_approvals','order_id','office_work_budget_purchase_orders','id'],
+        ['office_stock_material_plan_assignments','baseline_line_id','office_calc_work_budget_lines','id'],
+        ['office_stock_material_plan_assignments','project_id','office_project_plan_activities','project_id'],
+        ['office_stock_material_plan_assignments','activity_id','office_project_plan_activities','id'],
+        ['office_stock_material_plan_events','baseline_line_id','office_calc_work_budget_lines','id'],
     ] as $key) {
         $foreign->execute($key);
         if ((int)$foreign->fetchColumn()!==1) throw new RuntimeException('STOCK_LEDGER_FK_UNVERIFIED='.implode(':',$key));
