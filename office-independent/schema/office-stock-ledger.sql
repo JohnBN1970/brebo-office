@@ -96,3 +96,29 @@ CREATE TABLE IF NOT EXISTS office_stock_receipt_allocations (
   CONSTRAINT fk_stock_receipt_budget FOREIGN KEY (baseline_line_id) REFERENCES office_calc_work_budget_lines(id),
   CHECK (received_milli>0 AND held_milli+issued_milli+released_milli=received_milli AND returned_milli<=issued_milli)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_policies (
+  position_id BIGINT UNSIGNED NOT NULL,
+  mode ENUM('project','min_max') NOT NULL,
+  min_milli BIGINT UNSIGNED NOT NULL,
+  max_milli BIGINT UNSIGNED NOT NULL,
+  revision BIGINT UNSIGNED NOT NULL,
+  updated_by BIGINT UNSIGNED NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (position_id),
+  CONSTRAINT fk_stock_policy_position FOREIGN KEY (position_id) REFERENCES office_stock_positions(id),
+  CHECK (revision>0 AND min_milli<=max_milli AND ((mode='project' AND min_milli=0 AND max_milli=0) OR (mode='min_max' AND max_milli>0)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS office_stock_settings_events (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  actor_id BIGINT UNSIGNED NOT NULL,
+  subject_type ENUM('policy','permissions') NOT NULL,
+  subject_id BIGINT UNSIGNED NOT NULL,
+  before_json LONGTEXT NOT NULL,
+  after_json LONGTEXT NOT NULL,
+  reason VARCHAR(500) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY ix_stock_settings_subject (subject_type,subject_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
