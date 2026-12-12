@@ -94,6 +94,29 @@ $expect($r['min_max_replenishment_milli'] === 0 && $r['low_stock_by_horizon'], '
 $r = $plan($stock(0), $policy('project'), [], []);
 $expect($r['net_purchase_proposal_milli'] === 0, 'Project article not replenished without need');
 
+// Forward-looking replenishment deadlines follow actual projected free-stock pressure,
+// not the date on which a forecast is viewed. Confirmed inbound stock is counted once.
+$p=array_replace($policy('min_max',20000,50000,1000,3),['safety_days'=>1,'review_days'=>2]);
+$r=$plan($stock(40000),$p,[$demand('LATE',1,30000,'2027-01-05')]);
+$expect($r['first_minimum_pressure_on']==='2027-01-04'&&$r['replenishment_needed_on']==='2027-01-04','Future project allocation triggers dated stock pressure, not immediate refill');
+$expect($r['min_max_replenishment_milli']===40000&&$r['replenishment_order_by']==='2026-12-31'&&$r['replenishment_review_by']==='2026-12-29','Refill deadline includes explicit safety and review buffer');
+$expect(!$r['replenishment_review_due']&&$r['timing_policy_explicit'],'Future review deadline stays future');
+$r=$plan($stock(15000),$policy('min_max',20000,50000,1000,3),[$demand('LATE',1,15000,'2027-01-05')],[$incoming('REFILL',10000,'2026-12-13')]);
+$expect($r['first_minimum_pressure_on']==='2026-12-12'&&$r['persistent_minimum_pressure_on']==='2027-01-05','Temporary low stock resolved by confirmed receipt distinguished from later sustained pressure');
+$expect($r['replenishment_needed_on']==='2027-01-05'&&$r['replenishment_order_by']==='2027-01-02','Later sustained pressure determines net refill deadline');
+$r=$plan($stock(40000),$policy('min_max',20000,50000),[$demand('LATE',1,30000,'2027-01-05')],[$incoming('UNKNOWN',40000,null)]);
+$expect($r['min_max_replenishment_milli']===0&&$r['first_minimum_pressure_on']==='2027-01-05'&&$r['replenishment_order_by']===null,'Unknown receipt date flags projected pressure without ordering duplicate commitment');
+$p=array_replace($policy('project',0,0,1000,3),['safety_days'=>2,'review_days'=>2]);
+$r=$plan($stock(0),$p,[$demand('D1',1,10000,'2026-12-20')],[$incoming('P1',5000,'2026-12-19','D1')]);
+$req=$r['requirements'][0];
+$expect($req['delivery_by']==='2026-12-18'&&$req['order_by']==='2026-12-15'&&$req['review_by']==='2026-12-13','Separate need, delivery, purchase and review dates');
+$expect($req['incoming_buffer_at_risk_milli']===5000&&$req['incoming_at_risk_milli']===0,'Arrival after safety buffer is not falsely marked after execution start');
+$expect($req['purchase_shortage_milli']===5000,'Buffer warning does not create second purchase for committed quantity');
+$r=$plan($stock(0),$p,[$demand('D1',1,10000,'2026-12-19')]);
+$expect($r['requirements'][0]['review_due']&&$r['requirements'][0]['review_by']==='2026-12-12','Review due today is visible');
+$reject(fn()=> $plan($stock(0),array_replace($p,['review_days'=>-1])), 'Negative review buffer rejected');
+$reject(fn()=> $plan($stock(0),array_replace($p,['safety_days'=>3651])), 'Unbounded safety buffer rejected');
+
 // Reject unsafe or incomplete snapshots, cross-scope data and overflow.
 $reject(fn()=> $plan($identity, $policy()), 'Missing physical count must not become zero');
 $reject(fn()=> $plan($stock(1000, 2000), $policy()), 'Cannot reserve more than physical');
