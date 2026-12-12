@@ -20,6 +20,7 @@ use PDO;
 use RuntimeException;
 
 require_once __DIR__.'/OfficeMaintenanceReportApprovalSource.php';
+require_once __DIR__.'/OfficeMaintenanceReportMail.php';
 foreach(['OfficeReportContextGate','OfficeReportCentralAccess','OfficeReportApprovalAuthorization','OfficeReportApproval',
     'OfficeReportApprovalStore','OfficeReportApprovalService','OfficeReportApprovalHandler','OfficeReportApprovalStatus',
     'OfficeReportApprovalView','OfficeReportBuildingApprovalSchema','OfficeReportBuildingIssuanceSchema','OfficeReportIssuanceService','OfficeReportIssuanceHandler'] as $name)
@@ -91,6 +92,7 @@ final class OfficeMaintenanceReportApproval
         $approval=(new OfficeReportApprovalStatus($this->db,$this->gate))->read((string)$actor,'building',(string)$building,$report,$revision);
         if(($approval['status']??'draft')!=='draft'&&!hash_equals((string)($approval['snapshot_hash']??''),$source['sha256']))
             throw new RuntimeException('report_revision_changed');
+        $receipt=null;
         if($this->issuanceSchemaReady()){
             $receipt=(new OfficeReportIssuanceStore($this->db))->readBuilding($building,$report,$revision,false);
             if($receipt!==null){
@@ -108,12 +110,14 @@ final class OfficeMaintenanceReportApproval
             'issue'=>$current&&$can('report.issue'),'issuance_enabled'=>$this->issuanceAvailable()];
         return ['report'=>$report,'revision'=>$revision,'current'=>$current,'author'=>$source['author'],
             'pdf_hash'=>$source['archive']['sha256'],'snapshot_hash'=>$source['sha256'],
-            'approval'=>$approval,'permissions'=>$permissions];
+            'approval'=>$approval,'permissions'=>$permissions,
+            'mail'=>$receipt===null?[]:(new OfficeMaintenanceReportMail($this->db))->context((string)$actor,$receipt,$current)];
     }
 
     public function handle(int $actor,int $building,string $report,array $post,string $csrf):array
     {
         if(!$this->available())return [404,['error'=>'report_approval_disabled']];
+        if(($post['approval_action']??null)==='send_report')return (new OfficeMaintenanceReportMail($this->db))->handle($actor,$building,$report,$post,$csrf);
         if(($post['approval_action']??null)==='issue'){
             if(!$this->issuanceAvailable())return [404,['error'=>'report_issuance_disabled']];
             $service=new OfficeReportIssuanceService($this->db,$this->auth,
@@ -139,8 +143,9 @@ final class OfficeMaintenanceReportApproval
             .'<p>PDF SHA-256: <span class="mjop-report-hash">'.$e($data['pdf_hash']).'</span></p>'
             .'<p>Bron SHA-256: <span class="mjop-report-hash">'.$e($data['snapshot_hash']).'</span></p>';
         if(!$data['current'])$html.='<p role="status" class="mjop-note">Historische bronrevisie; geen nieuwe beoordeling of uitgifte. Maak een rapport van de actuele dossierrevisie.</p>';
-        if(($a['status']??'')==='issued')$html.='<p class="mjop-note">Uitgegeven op '.$e($a['issued_at']).' door operator '.$e($a['issued_by']).'. Het centrale R-nummer is gekoppeld aan exact dezelfde PDF en niet achteraf in de inhoud gestempeld. Nog geen verzendbewijs.</p>';
+        if(($a['status']??'')==='issued')$html.='<p class="mjop-note">Uitgegeven op '.$e($a['issued_at']).' door operator '.$e($a['issued_by']).'. Het centrale R-nummer is gekoppeld aan exact dezelfde PDF en niet achteraf in de inhoud gestempeld.</p>';
         return $html.OfficeReportApprovalView::render($a,$data['permissions'],$url,$csrf)
-            .'<p class="mjop-note">Goedkeuring en uitgifte gelden voor deze exacte versie. Uitgifte verzendt geen e-mail. Externe verzending is nog niet aangesloten.</p></div>';
+            .'<p class="mjop-note">Goedkeuring en uitgifte gelden voor deze exacte versie. Uitgifte verzendt geen e-mail.</p>'
+            .OfficeMaintenanceReportMail::render($data,$url,$csrf).'</div>';
     }
 }

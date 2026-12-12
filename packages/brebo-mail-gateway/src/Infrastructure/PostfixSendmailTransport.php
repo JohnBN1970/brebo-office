@@ -32,9 +32,12 @@ final class PostfixSendmailTransport implements SmtpTransportInterface {
       throw new RuntimeException('Ongeldig SMTP adres.');
     }
 
-    if (isset($message['quotation_pdf'])) {
+    if(array_key_exists('quotation_pdf',$message)&&array_key_exists('report_pdf',$message))
+      throw new RuntimeException('Multiple PDF attachments not permitted');
+    $attachmentKey=array_key_exists('report_pdf',$message)?'report_pdf':'quotation_pdf';
+    if (array_key_exists($attachmentKey,$message)) {
       require_once __DIR__.'/QuotationPdfMimeMessage.php';
-      $attachment=$message['quotation_pdf'];
+      $attachment=$message[$attachmentKey];
       if (!is_array($attachment) || !isset($attachment['bytes'],$attachment['filename'],$attachment['sha256'])
           || !is_string($attachment['bytes']) || !is_string($attachment['filename'])
           || !is_string($attachment['sha256'])

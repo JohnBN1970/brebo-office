@@ -88,6 +88,7 @@ $db->exec("INSERT INTO office_project_memberships VALUES (200,1,'manage'),(200,2
 foreach(OfficeDocumentRegistry::schema() as $statement)$db->exec($statement);
 
 $env=['OFFICE_BASE_PATH','OFFICE_TEST_MJOP_PDF_ARCHIVE_ENABLED','OFFICE_DOCUMENT_STORAGE_ROOT','OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED',
+    'OFFICE_MAIL_OUTBOUND_ENABLED','OFFICE_TEST_BUILDING_REPORT_MAIL_ENABLED','OFFICE_TEST_BUILDING_REPORT_MAIL_SCHEMA_VERIFIED',
     'OFFICE_TEST_REPORT_ISSUANCE_ENABLED','OFFICE_TEST_REPORT_ISSUANCE_SCHEMA_VERIFIED',
     'OFFICE_TEST_BUILDING_REPORT_ISSUANCE_ENABLED','OFFICE_TEST_BUILDING_REPORT_ISSUANCE_SCHEMA_VERIFIED','OFFICE_TEST_REPORT_ADMINISTRATION_CODE',
     'OFFICE_TEST_REPORT_APPROVAL_ENABLED','OFFICE_TEST_REPORT_APPROVAL_SCHEMA_VERIFIED',
@@ -232,6 +233,75 @@ try{
     $is::migrate($db);
     echo "MJOP_MARIADB_CENTRAL_BUILDING_ISSUANCE=PASS\n";
 
+    // Disposable mail ACL and the real existing central outbound ledger.
+    $db->exec("CREATE TABLE office_mail_mailboxes(id BIGINT UNSIGNED PRIMARY KEY,address VARCHAR(254),label VARCHAR(100),
+        mailbox_type VARCHAR(20),owner_operator_id BIGINT UNSIGNED NULL,active INTEGER NOT NULL)");
+    $db->exec("CREATE TABLE office_mail_mailbox_access(mailbox_id BIGINT UNSIGNED,operator_id BIGINT UNSIGNED,can_send INTEGER)");
+    $db->exec("INSERT INTO office_mail_mailboxes VALUES (11,'office@example.test','Persoonlijk','personal',1,1),
+        (12,'restricted@example.test','Afgeschermd','functional',NULL,1),(13,'shared@example.test','Gedeeld','functional',NULL,1)");
+    $db->exec("INSERT INTO office_mail_mailbox_access VALUES (12,1,0),(13,1,1)");
+    $db->exec(file_get_contents(dirname(__DIR__).'/sql/office_mail_outbound_deliveries.sql'));
+    $mailSchema=\Brebo\Office\Mail\OfficeMailBuildingReportEvidence::class;
+    $assert(!$mailSchema::ready($db),'mail attachment schema absent');
+    $mailSchema::migrate($db);$mailSchema::migrate($db);
+    $assert($mailSchema::ready($db),'mail evidence schema verified');
+    $mailService=new \Brebo\Office\Maintenance\OfficeMaintenanceReportMail($db);
+    $mailPost=array_replace($issue,['approval_action'=>'send_report','mailbox_id'=>'11','recipient'=>'client@example.test',
+        'confirm_recipient'=>'client@example.test','subject'=>'CI rapport','body_text'=>'CI begeleidende tekst',
+        'confirm_send'=>'1','pdf_hash'=>$archive['sha256']]);
+    $transportCalls=0;$captured=null;
+    $fake=static function(array $message)use(&$transportCalls,&$captured,$db,$archive,$issued,$bytes,$assert):string{
+        ++$transportCalls;$captured=$message;
+        $assert(!$db->inTransaction(),'no transaction held during mail transport');
+        $row=$db->query("SELECT m.status,e.document_id,e.pdf_hash FROM office_mail_outbound_deliveries m
+            JOIN office_mail_building_report_evidence e ON e.mail_delivery_id=m.id ORDER BY m.id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+        $assert($row['status']==='reserved'&&(int)$row['document_id']===$archive['document_id']&&$row['pdf_hash']===$archive['sha256'],'attachment binding durable before transport');
+        $assert($message['report_pdf']['bytes']===$bytes&&$message['report_pdf']['filename']===$issued[1]['report_number'].'.pdf'
+            &&$message['report_pdf']['sha256']===$archive['sha256']&&!isset($message['quotation_pdf']),'transport receives exact immutable issued PDF');
+        return 'ci:report-accepted';
+    };
+    $send=static fn(int $actor,array $data,?string $id=null,int $building=20,?callable $transport=null):array=>
+        $mailService->handle($actor,$building,$id??$report,$data,$csrf,$transport??$fake);
+    putenv('OFFICE_TEST_BUILDING_REPORT_MAIL_ENABLED=disabled');
+    $assert($send(1,$mailPost)[0]===404&&$transportCalls===0,'report mail default disabled');
+    foreach(['OFFICE_MAIL_OUTBOUND_ENABLED','OFFICE_TEST_BUILDING_REPORT_MAIL_ENABLED','OFFICE_TEST_BUILDING_REPORT_MAIL_SCHEMA_VERIFIED'] as $flag)putenv($flag.'=enabled');
+    $mailContext=$service->context(1,20,$report,1);
+    $assert($mailContext['mail']['enabled']&&array_column($mailContext['mail']['mailboxes'],'id')!==[]
+        &&!in_array(12,array_map('intval',array_column($mailContext['mail']['mailboxes'],'id')),true),'only send-authorized mailboxes');
+    $assert(str_contains($render($mailContext),'Rapport verzenden')&&str_contains($render($mailContext),'name="confirm_recipient"'),'explicit recipient and confirmation form');
+    $assert(!str_contains($render($service->context(2,20,$report,1)),'name="confirm_send"'),'building reader has no send action');
+    $assert($send(1,array_replace($mailPost,['csrf'=>'bad']))[0]===403,'mail CSRF required');
+    $assert($send(1,array_replace($mailPost,['confirm_send'=>'0']))[0]===400,'send confirmation required');
+    $assert($send(1,array_replace($mailPost,['confirm_recipient'=>'other@example.test']))[0]===400,'recipient confirmation mismatch');
+    $assert($send(2,$mailPost)[0]===403&&$send(3,$mailPost)[0]===403,'report issue and building access required');
+    $assert($send(1,array_replace($mailPost,['mailbox_id'=>'12']))[0]===403,'mailbox read grant is insufficient');
+    $assert($send(1,array_replace($mailPost,['pdf_hash'=>str_repeat('0',64)]))[0]===409,'wrong PDF digest blocked');
+    $assert($send(1,array_replace($mailPost,['snapshot_hash'=>str_repeat('0',64)]))[0]===409,'wrong approved snapshot blocked');
+    $unapprovedPost=array_replace($mailPost,['snapshot_hash'=>$service->context(1,20,$unapproved,1)['snapshot_hash'],
+        'pdf_hash'=>$service->context(1,20,$unapproved,1)['pdf_hash']]);
+    $assert($send(1,$unapprovedPost,$unapproved)[0]===409,'unissued report cannot send');
+    $assert($transportCalls===0&&(int)$db->query('SELECT COUNT(*) FROM office_mail_outbound_deliveries')->fetchColumn()===0,'no delivery reserved for denied preflight');
+    $sent=$send(1,$mailPost);
+    $assert($sent[0]===200&&$sent[1]['status']==='accepted'&&$transportCalls===1&&$captured['to']==='client@example.test','single simulated transport acceptance');
+    $assert($send(1,array_replace($mailPost,['recipient'=>'CLIENT@example.test','subject'=>'Other subject']))[0]===409&&$transportCalls===1,'same report and normalized recipient never sent twice');
+    $history=$service->context(1,20,$report,1)['mail']['history'];
+    $assert(count($history)===1&&$history[0]['status']==='accepted'&&$history[0]['transport_reference']==='ci:report-accepted','central accepted receipt visible in dossier');
+    $assert(!str_contains($render($service->context(2,20,$report,1)),'client@example.test'),'unauthorized reader cannot see recipient');
+    $other=array_replace($mailPost,['recipient'=>'second@example.test','confirm_recipient'=>'second@example.test']);
+    $uncertain=static function(array $message)use(&$transportCalls):string{++$transportCalls;throw new RuntimeException('simulated missing acknowledgement');};
+    $assert($send(1,$other,null,20,$uncertain)[0]===503&&$transportCalls===2,'unknown transport outcome');
+    $assert($send(1,$other)[0]===409&&$transportCalls===2,'unknown outcome never retried');
+    $history=$service->context(1,20,$report,1)['mail']['history'];
+    $assert(count($history)===2&&$history[0]['status']==='unknown'&&$history[1]['status']==='accepted','unknown and accepted states distinct');
+    putenv('OFFICE_TEST_BUILDING_REPORT_MAIL_ENABLED=disabled');
+    $assert(!$service->context(1,20,$report,1)['mail']['enabled']&&count($service->context(1,20,$report,1)['mail']['history'])===2,'history remains visible with write gate disabled');
+    putenv('OFFICE_TEST_BUILDING_REPORT_MAIL_ENABLED=enabled');
+    $db->exec("UPDATE office_development_migrations SET checksum=REPEAT('0',64) WHERE migration_id='".$mailSchema::ID."'");
+    $assert(!$mailSchema::ready($db)&&$send(1,$mailPost)[0]===404,'altered mail schema ledger disables dispatch');
+    $db->exec("DELETE FROM office_development_migrations WHERE migration_id='".$mailSchema::ID."'");
+    $mailSchema::migrate($db);
+    echo "MJOP_MARIADB_ISSUED_REPORT_MAIL=PASS\n";
+
     $rejectedReport=$repo->issue(1,20,1,'basis');
     $rejectPost=array_replace($post,['snapshot_hash'=>$service->context(1,20,$rejectedReport,1)['snapshot_hash']]);
     $assert($call(1,$rejectPost,$rejectedReport)[0]===200,'new immutable report submitted separately');
@@ -243,6 +313,8 @@ try{
     $assert($call(2,array_replace($stalePost,['approval_action'=>'approve']),$staleReport)[0]===409,'stale dossier revision cannot be newly approved');
     $assert(!$service->context(2,20,$report,1)['current'],'prior approval retained only as historical');
     $assert($call(1,$issue)[0]===409&&$service->context(2,20,$report,1)['approval']['status']==='issued','historical issuance stays readable, new issue blocked after source change');
+    $assert($send(1,array_replace($mailPost,['recipient'=>'third@example.test','confirm_recipient'=>'third@example.test']))[0]===409
+        &&$transportCalls===2&&!$service->context(1,20,$report,1)['mail']['enabled'],'changed dossier blocks new dispatch; historical receipts retained');
     putenv('OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED=disabled');
     $assert($call(2,$review)[0]===404&&!$service->available(),'building gate independently disabled');
     putenv('OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED=enabled');
