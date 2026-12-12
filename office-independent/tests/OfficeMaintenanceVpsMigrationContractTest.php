@@ -40,4 +40,38 @@ if (!is_int($posPlan) || !is_int($posVerify) || !is_int($posBackup) || !is_int($
 if (str_contains($script,'putenv(') || str_contains($script,'systemctl') || str_contains($script,'exec("mysql')) {
     throw new RuntimeException('Migration may not alter FPM flags or bypass DB boundary');
 }
-echo "MJOP_VPS_SCHEMA_ACTIVATION_CONTRACT=PASS\n";
+// Root helper loads every transitive migration dependency from a
+// hash-pinned private copy; never run it from CI or use live credentials.
+foreach ([
+    'Documents/OfficeReportBuildingApprovalSchema.php',
+    'Documents/OfficeReportBuildingIssuanceSchema.php',
+    'Mail/OfficeMailBuildingReportEvidence.php',
+] as $path) {
+    $source=file_get_contents(__DIR__.'/../src/'.$path);
+    if (!is_string($source) || !str_contains($script,"'".$path."'=>'".sha1('blob '.strlen($source)."\0".$source)."'")) {
+        throw new RuntimeException('Stale reviewed report-chain blob: '.$path);
+    }
+}
+foreach ([
+    "'--plan-report-chain'","'--apply-report-chain'","'--verify-report-chain'",
+    'CONFIRM-OFFICE-TEST-REPORT-CHAIN','REPORT_CHAIN_MAINTENANCE_SCHEMA_REQUIRED',
+    'REPORT_CHAIN_REVIEWED_SOURCE_HASH_MISMATCH','REPORT_CHAIN_PRIVATE_STAGE_UNSAFE',
+    'REPORT_CHAIN_PREREQUISITE_STRUCTURE_','REPORT_CHAIN_PREREQUISITE_UNIQUE_',
+    'REPORT_CHAIN_SCHEMA_DRIFT_','REPORT_CHAIN_ACTIVATION_LOCK_UNAVAILABLE',
+    'MJOP_REPORT_CHAIN_SCHEMA=VERIFIED','REPORT_CHAIN_POST_INSTALL_UNVERIFIED_',
+    'MJOP_RUNTIME_FLAGS=UNCHANGED','register_shutdown_function',
+] as $token) {
+    if (!str_contains($script,$token)) throw new RuntimeException('Missing report-chain safety contract: '.$token);
+}
+$copy=strpos($script,"file_put_contents(\$copy,\$bytes,LOCK_EX)");
+$load=strpos($script,"require_once \$stage.'/Mail/OfficeMailBuildingReportEvidence.php'");
+$preflight=strpos($script,'REPORT_CHAIN_SCHEMA_DRIFT_');
+$reportMigrate=strpos($script,'$class::migrate($db)');
+if (!is_int($copy)||!is_int($load)||!is_int($preflight)||!is_int($reportMigrate)
+    || !($copy<$load && $load<$preflight && $preflight<$posPlan && $posBackup<$reportMigrate)) {
+    throw new RuntimeException('Report-chain source verification and read-only preflight must precede backup/DDL');
+}
+if (str_contains($script,'require_once $release')||str_contains($script,'require $release')) {
+    throw new RuntimeException('Root helper may not include directly from deploy-writable release');
+}
+echo "MJOP_VPS_SCHEMA_ACTIVATION_CONTRACT=PASS\nMJOP_VPS_REPORT_CHAIN_ACTIVATION_CONTRACT=PASS\n";
