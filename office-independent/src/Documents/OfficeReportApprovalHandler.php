@@ -42,6 +42,9 @@ final class OfficeReportApprovalHandler
         );
 
         $comment=$post['comment']??'';
+        $expected=$type==='building'?($post['snapshot_hash']??null):null;
+        if($type==='building'&&(!is_string($expected)||!preg_match('/^[a-f0-9]{64}$/D',$expected)))
+            return [400,['error'=>'invalid_approval_request']];
 
         if ($revision===false
             || !is_string($comment)
@@ -52,11 +55,11 @@ final class OfficeReportApprovalHandler
         try {
             $result=match ($action) {
                 'submit'=>$this->service->submit(
-                    $actor,$type,$id,$report,$revision
+                    $actor,$type,$id,$report,$revision,$expected
                 ),
                 'approve','reject'=>$this->service->review(
                     $actor,$type,$id,$report,$revision,
-                    $action==='approve',$comment
+                    $action==='approve',$comment,$expected
                 )
             };
 
