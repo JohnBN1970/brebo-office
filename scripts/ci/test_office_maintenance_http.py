@@ -1085,6 +1085,54 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                    and "optimization_stale" in [w["code"] for w in result["warnings"]],
                    "Source change does not disable outdated savings")
             print("MAINTENANCE_TECHNICAL_YEAR_AND_CLUSTER_HTTP=PASS")
+            # DMJOP uses the same building dossier, permissions and immutable revisions.
+            scenario = "duurzaam"
+            query = {"tab":"dmjop","scenario_id":scenario}
+            status, _, page = request(query=query, accept="text/html")
+            demand(status==200 and b"Gecombineerde energiebeoordeling" in page and b"Investering en afschrijving" in page,
+                   "DMJOP workbench forms absent")
+            signature = re.search(rb'name="entity\[source_hash\]" value="([a-f0-9]{64})"',page)
+            demand(signature is not None,"DMJOP source fingerprint missing")
+            before = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            energy = {"scenario_id":scenario,"source_hash":signature.group(1).decode(),
+                      "baseline_year":2026,"model_year":2027,"baseline_kwh":100000,"modeled_kwh":88000,
+                      "baseline_source":"Fictieve nulmeting","model_source":"Fictief gecombineerd model",
+                      "boundary":"Zelfde gebouwgrens","method":"Fictieve berekening","interaction":"Samen gemodelleerd",
+                      "uncertainty_percent":"3.25"}
+            fields = controls()
+            demand(request(2, query=query,data={**fields,"action":"save_dmjop_energy","entity":energy})[0]==403,
+                   "Reader can save energy")
+            demand(request(query=query,data={**fields,"action":"save_dmjop_energy","entity":{**energy,"source_hash":"0"*64}})[0]==422,
+                   "Unknown energy fingerprint accepted")
+            current = save("save_dmjop_energy",energy)
+            after = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            demand(after["dmjop"]["energy"]["saving_percent"]==12 and after["dmjop"]["energy"]["uncertainty_percentage_points"]==3.25,
+                   "Energy percentage or uncertainty not reconciled")
+            demand(all(after[key]==before[key] for key in ("summary","years","occurrences","allocations","allocation_years")),
+                   "Energy registration changed underlying maintenance plan")
+            demand(request(query=query,data={**fields,"action":"save_dmjop_energy","entity":energy})[0]==409,
+                   "Old DMJOP revision accepted")
+            first = min(row["year"] for row in after["occurrences"] if row["measure_id"]==measure)
+            asset = {"scenario_id":scenario,"source_hash":energy["source_hash"],"measure_id":measure,
+                     "method":"straight_line","start_year":first,"acquisition_euros":"27000.01","residual_euros":"0",
+                     "economic_life_years":25,"technical_life_years":30,"source":"Fictief afschrijvingsbeleid"}
+            current = save("save_dmjop_asset",asset)
+            after = json.loads(request(query={"scenario_id":scenario,"view":"data"})[2])["plan"]
+            schedule = after["dmjop"]["assets"][0]["schedule"]["years"]
+            demand(sum(row["depreciation_cents"] for row in schedule)==2700001 and schedule[-1]["closing_cents"]==0,
+                   "Depreciation cents fail to reconcile")
+            demand(all(after[key]==before[key] for key in ("summary","years","occurrences","allocations","allocation_years")),
+                   "Depreciation changes underlying maintenance costs")
+            status, _, page = request(2,query=query,accept="text/html")
+            demand(status==200 and b"12,00 %" in page and b"Fictief afschrijvingsbeleid" in page
+                   and b'value="save_dmjop_energy"' not in page and b'value="save_dmjop_asset"' not in page,
+                   "Reader cannot see DMJOP evidence or sees edit controls")
+            for fmt, accept in (("html","text/html"),("pdf","application/pdf")):
+                status, _, body = request(2,query={"scenario_id":scenario,"view":"report","format":fmt},accept=accept)
+                demand(status==200 and b"Fictief gecombineerd model" in body and b"Fictief afschrijvingsbeleid" in body,
+                       "DMJOP evidence missing from "+fmt)
+            print("MAINTENANCE_DMJOP_ENERGY_DEPRECIATION_HTTP=PASS")
+
             revision = db.execute("SELECT revision FROM office_maintenance_dossiers WHERE building_id=10").fetchone()[0]
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_revisions WHERE building_id=10").fetchone()[0] == revision,
                    "Audit trail does not cover every accepted change")

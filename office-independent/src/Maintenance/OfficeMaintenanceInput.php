@@ -6,6 +6,7 @@ namespace Brebo\Office\Maintenance;
 use InvalidArgumentException;
 require_once __DIR__.'/OfficeMaintenancePolicy.php';
 require_once __DIR__.'/OfficeMaintenanceOptimization.php';
+require_once __DIR__.'/OfficeMaintenanceDmjop.php';
 
 /** Typed, versioned inspection input. No licensed NEN catalogue or scoring matrix is embedded. */
 final class OfficeMaintenanceInput
@@ -211,6 +212,8 @@ final class OfficeMaintenanceInput
             $costFactors[$id] = $factor;
             $out['cost_factors'][] = $factor;
         }
+        if (isset($dossier['dmjop_energy'])) $out['dmjop_energy']=OfficeMaintenanceDmjop::validate($dossier['dmjop_energy'],$out);
+        if (isset($dossier['dmjop_assets'])) $out['dmjop_assets']=OfficeMaintenanceDmjop::assets($dossier['dmjop_assets'],$out);
         if (strlen(json_encode($out, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)) > 4000000) self::fail('Het onderhoudsdossier is te groot.');
         return $out;
     }

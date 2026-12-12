@@ -594,4 +594,27 @@ mjopInvalid(fn()=>OfficeMaintenanceActions::apply($cl,['action'=>'save_optimizat
 $critical=$cl;$critical['defects'][0]['risk']='critical';
 mjopInvalid(fn()=>OfficeMaintenanceActions::apply($critical,['action'=>'save_optimization','entity'=>$rawCluster]),'Critical safety is not optimized.');
 
+// DMJOP evidence is scenario-bound, never changes maintenance cash flow.
+$ed=OfficeMaintenanceActions::apply(mjopFixture(),['action'=>'save_policy','entity'=>$policyFixture]);
+$dc=\Brebo\Office\Maintenance\OfficeMaintenanceDmjop::class;
+$prior=OfficeMaintenancePlan::build($ed,'duurzaam');
+$er=['scenario_id'=>'duurzaam','source_hash'=>$dc::sourceHash($ed,'duurzaam'),'baseline_year'=>2026,'model_year'=>2028,'baseline_kwh'=>100000,'modeled_kwh'=>88000,'baseline_source'=>'Fictieve jaarmeting','model_source'=>'Fictieve modelberekening','boundary'=>'Gelijke gebouwgrens en gebruik','method'=>'Beoordeeld gecombineerd model','interaction'=>'Dak en glas gelijktijdig gemodelleerd','uncertainty_percent'=>'3.25'];
+$ed=OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_energy','entity'=>$er]);
+$ep=OfficeMaintenancePlan::build($ed,'duurzaam');
+mjopExpect($ep['dmjop']['energy']['saving_percent']===12.0&&$ep['dmjop']['energy']['uncertainty_percentage_points']===3.25,'Source-backed energy saving is percentage of baseline.');
+mjopExpect($ep['summary']===$prior['summary']&&$ep['years']===$prior['years'],'Energy evidence does not alter costs or reserves.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_energy','entity'=>array_replace($er,['baseline_kwh'=>0])]),'Reject missing denominator.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_energy','entity'=>array_replace($er,['interaction'=>''])]),'Require combined interactions.');
+$asset=['scenario_id'=>'duurzaam','measure_id'=>'m1','source_hash'=>$dc::sourceHash($ed,'duurzaam'),'method'=>'straight_line','start_year'=>2027,'acquisition_euros'=>'27000.01','residual_euros'=>'0','economic_life_years'=>25,'technical_life_years'=>30,'source'=>'Fictief vastgesteld beleid'];
+$ed=OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_asset','entity'=>$asset]);
+$ep=OfficeMaintenancePlan::build($ed,'duurzaam');$rows=$ep['dmjop']['assets'][0]['schedule']['years'];
+mjopExpect(array_sum(array_column($rows,'depreciation_cents'))===2700001&&end($rows)['closing_cents']===0,'Exact cents reconcile across depreciation lifetime.');
+mjopExpect($ep['summary']===$prior['summary']&&$ep['years']===$prior['years'],'Depreciation remains outside cash and reserve calculations.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($ed,['action'=>'save_dmjop_asset','entity'=>array_replace($asset,['start_year'=>2028])]),'Asset acquisition follows scenario first execution.');
+mjopExpect(OfficeMaintenancePlan::build($ed,'duurzaam',['year'=>2027])['dmjop']===null,'Building-wide evidence cannot be presented as a filtered cost result.');
+$modified=$ed;$modified['measures'][0]['unit_cost_cents']++;
+$st=OfficeMaintenancePlan::build($modified,'duurzaam')['dmjop'];
+mjopExpect($st['energy']['status']==='stale'&&$st['assets'][0]['schedule']===null,'Changed source requires review of energy and depreciation evidence.');
+$md=OfficeMaintenanceActions::apply($ed,['action'=>'save_policy','entity'=>array_replace($policyFixture,['plan_type'=>'mjop'])]);
+mjopExpect(OfficeMaintenancePlan::build($md,'duurzaam')['dmjop']===null&&isset($md['dmjop_energy']['duurzaam']),'MJOP hides but does not erase DMJOP evidence.');
 echo 'OFFICE_MAINTENANCE_PLAN_PASS checks='.$checks.PHP_EOL;
