@@ -209,6 +209,8 @@ final class StockLedgerService
         self::key($key);
         $request=self::digest(['stock-procurement',$actor,$project,$line]);
         return $this->transaction(function() use ($actor,$project,$line,$key,$request,$resolveScope,$resolveOffer): array {
+            // Acquire the same project lock as the guarded legacy procurement writer.
+            if (StockPurchaseControl::enabled()) StockPurchaseControl::lockProject($this->db,$project);
             $source=$this->lockLine($actor,$project,$line,'reserve_material');
             if (($this->authorizeProject)($project,$actor,'create_purchase_order',$line)!==true) {
                 throw new DomainException('Purchase order access denied.');
