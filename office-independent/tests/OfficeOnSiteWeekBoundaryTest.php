@@ -101,3 +101,18 @@ if($stale['rows'][0]['status']!=='review'||$stale['rows'][0]['session_seconds']!
 $markup=$clock::render('fixtureNonce',7);
 if(!str_contains($markup,'live_project=7')||!str_contains($markup,'nonce="fixtureNonce"')||!str_contains($markup,'netto werktijd is daarom onbekend'))throw new RuntimeException('Live view scope/nonce/provisional label missing');
 echo "ONSITE_LIVE_CLOCK_PASS\n";
+
+require_once __DIR__.'/../src/Inzet/OfficeInzetStandardTime.php';
+$standard=\Brebo\Office\Inzet\OfficeInzetStandardTime::class;
+$localZone=new DateTimeZone('Europe/Brussels');
+$ts=static fn(string $s)=>(new DateTimeImmutable($s,$localZone))->getTimestamp();
+$begin=$ts('2026-11-18 06:55:00');$finish=$ts('2026-11-18 16:12:00');
+$measurement=$standard::measure($begin,$finish);
+if($measurement['gross_seconds']!==33420||$measurement['pause_seconds']!==3600||$measurement['net_seconds']!==29820
+ ||$standard::standardApproval($begin,$finish,0)!==28800)throw new RuntimeException('Normday or original net hours incorrect');
+if($standard::measure($ts('2026-11-18 09:40:00'),$ts('2026-11-18 10:00:00'))['net_seconds']!==900
+ ||$standard::standardApproval($begin,$finish,21600)!==7200)throw new RuntimeException('Partial break or shared day allocation incorrect');
+if($standard::measure($ts('2026-11-18 09:30:00'),$ts('2026-11-18 09:31:00'))['net_seconds']!==0)throw new RuntimeException('Net clock should stop during standard break');
+try {$standard::standardApproval($begin,$finish,28800);throw new RuntimeException('A second full day was accepted');}catch(DomainException $expected){}
+try {$standard::standardApproval($ts('2026-11-18 23:00:00'),$ts('2026-11-19 01:00:00'),0);throw new RuntimeException('Overnight allocation was assumed');}catch(DomainException $expected){}
+echo "ONSITE_STANDARD_DAY_AND_ORIGINAL_NET_PASS\n";
