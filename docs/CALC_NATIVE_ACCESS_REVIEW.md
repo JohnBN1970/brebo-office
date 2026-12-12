@@ -485,3 +485,24 @@ geaccepteerd; deze tijdsgrenzen kunnen een vervolgbatch vereisen.
 Synthetische regressies voor alle ondersteunde TAR-encodings, verborgen
 PAX-bytes, headeraantallen, cumulatieve/individuele metadata, trailer,
 jobdeadline en hervatten na blokkade. Geen nieuwe bron- of DB-mutaties.
+
+
+### Compatibiliteitscorrectie na herreview
+
+De eerdere `frombuf`-override werd vanaf Python 3.14 niet meer
+aangeroepen door het interne TAR-pad. De guard zit nu in de gezamenlijke
+`TarInfo._proc_member`-dispatch, vóór PAX/GNU-payloadverwerking, zowel
+bij het oudere `fromtarfile`-pad als bij het nieuwe `_fromtarfile`-pad.
+Bronpaden gecontroleerd in CPython 3.12.3 en 3.14.4. Dezelfde
+header-/metadata-/ketengrenzen blijven gehandhaafd. GNU sparse
+PAX-parsers worden eveneens geweigerd vóór mapverwerking. Beschadigde
+gzip/bzip2/xz-decodering (ook een afgeknotte trailer) wordt als
+`calc_archive_tar_decode_failed` een batchblokkade, nooit een
+ongelezen individuele bron of onafgevangen workerfout.
+De bestaande centrale CI draait de archief- en uploadworkerproeven
+zowel met runner-`python3` als met vaste `/usr/bin/python3`, de
+VPS-entrypoint. Nieuwe tests voor GNU lange bestandsnamen, corrupte
+streams, afgeknotte trailers en herstart na beschadigde XZ. De twee
+oorspronkelijke metadata-regressies blijven ongewijzigd. Geen
+versieafhankelijke versoepeling van grenzen. Nieuwe exacte-head CI
+en Codex-herreview zijn vereist vóór integratie.

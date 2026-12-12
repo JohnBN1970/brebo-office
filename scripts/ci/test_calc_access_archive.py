@@ -199,6 +199,43 @@ class ArchiveTests(unittest.TestCase):
                 bulk.review_archive(path, self.workspace, inventory_only=True)
         self.assertEqual(list((self.workspace / "batches").iterdir()), [])
 
+    def test_corrupt_compressed_tar_is_whole_archive_failure(self):
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w") as archive:
+            item = tarfile.TarInfo("A/Offerteaanvragen/a.txt")
+            item.size = 3
+            archive.addfile(item, io.BytesIO(b"abc"))
+        for suffix, invalid, encode in (
+                ("gz", b"\x1f\x8b" + b"\x00" * 64, gzip.compress),
+                ("bz2", b"BZh9" + b"\x00" * 64, bz2.compress),
+                ("xz", b"\xfd7zXZ\x00" + b"\x00" * 64, lzma.compress)):
+            with self.subTest(suffix=suffix):
+                path = self.root / ("corrupt.tar." + suffix)
+                path.write_bytes(invalid)
+                with self.assertRaisesRegex(bulk.ArchiveStreamError, "tar_decode_failed"):
+                    bulk.review_archive(path, self.workspace, inventory_only=True)
+                # A valid member followed by truncated compressed framing
+                # is not a successful inventory either.
+                path.write_bytes(encode(raw.getvalue())[:-8])
+                with self.assertRaisesRegex(bulk.ArchiveStreamError, "tar_decode_failed"):
+                    bulk.review_archive(path, self.workspace, inventory_only=True)
+        self.assertEqual(list((self.workspace / "batches").iterdir()), [])
+
+    def test_gnu_longname_before_member_processing(self):
+        raw=io.BytesIO()
+        name="Project A/Tekeningen/" + "a"*180 + ".txt"
+        with tarfile.open(fileobj=raw, mode="w", format=tarfile.GNU_FORMAT) as archive:
+            item=tarfile.TarInfo(name)
+            item.size=3
+            archive.addfile(item,io.BytesIO(b"abc"))
+        path=self.root/"longname.tar.gz"
+        path.write_bytes(gzip.compress(raw.getvalue()))
+        with patch.object(bulk,"MAX_ENTRIES",1):
+            with self.assertRaisesRegex(bulk.ArchiveBudgetExceeded,"entry_limit"):
+                bulk.review_archive(path,self.workspace,inventory_only=True)
+        result=bulk.review_archive(path,self.workspace,inventory_only=True)
+        self.assertEqual(result["dossier_inventory"]["files"][0]["member"],name)
+
     def test_wall_deadline_and_signal_restoration(self):
         old = signal.getsignal(signal.SIGALRM)
         with patch.object(bulk, "MAX_PROCESS_SECONDS", 0.03):

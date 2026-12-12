@@ -203,6 +203,12 @@ jobs:
           python3 scripts/ci/test_project_document_evidence.py
           php office-independent/tests/OfficeArchiveAddressReviewTest.php
           php office-independent/tests/OfficeArchiveBuildingApplyTest.php
+          # Runner Python and the fixed VPS worker entrypoint must both
+          # execute the raw metadata guards and decoder/worker regressions.
+          python3 --version
+          /usr/bin/python3 --version
+          /usr/bin/python3 scripts/ci/test_calc_access_archive.py
+          /usr/bin/python3 scripts/ci/test_uploaded_archive_processing.py
       - name: Verify Calc housing quantity read contract
         run: |
           php office-independent/tests/OfficeCalcHousingQuantityReaderTest.php

@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import lzma
 import os
 from pathlib import Path
 import subprocess
@@ -264,6 +265,23 @@ class UploadInventoryTests(unittest.TestCase):
         self.assertEqual(self.status(j["id"])["inventory"]["state"], "not_received")
         self.php("$s->cancel('7',$argv[3]); echo json_encode(true);",j["id"])
         self.assertFalse((self.root / j["id"]).exists())
+
+    def test_invalid_xz_reports_blocked_and_releases_global_lock(self):
+        broken=self.upload(b"\xfd7zXZ\x00"+b"\x00"*64,name="broken.tar.xz")
+        result=worker.process(self.root,"7",broken["id"])
+        self.assertEqual(result["state"],"blocked")
+        self.assertEqual(result["reason"],"calc_archive_tar_decode_failed")
+        exposed=self.status(broken["id"])["inventory"]
+        self.assertEqual(exposed["state"],"blocked")
+        self.assertEqual(exposed["reason"],"calc_archive_tar_decode_failed")
+        raw=io.BytesIO()
+        with tarfile.open(fileobj=raw,mode="w") as archive:
+            item=tarfile.TarInfo("A/Offerteaanvragen/a.txt")
+            content=b"Projectadres: Teststraat 10\n1234 AB Teststad\n"
+            item.size=len(content)
+            archive.addfile(item,io.BytesIO(content))
+        valid=self.upload(lzma.compress(raw.getvalue()),name="valid.tar.xz")
+        self.assertEqual(worker.process(self.root,"7",valid["id"])["state"],"inventory_ready")
 
     def test_whole_archive_resource_failure_blocks_and_releases_worker(self):
         raw = io.BytesIO()

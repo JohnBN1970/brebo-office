@@ -23,6 +23,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 
 import import_access_preview as preview
 import import_project_archive_inventory as dossier
@@ -50,8 +51,12 @@ def error(code):
     raise preview.ReviewError(code)
 
 
-class ArchiveBudgetExceeded(preview.ReviewError):
-    """A whole-archive resource failure; never downgrade to an unreadable member."""
+class ArchiveStreamError(preview.ReviewError):
+    """A whole-archive input failure; never downgrade to an unreadable member."""
+
+
+class ArchiveBudgetExceeded(ArchiveStreamError):
+    """Archive-wide resource exhaustion."""
 
 
 @contextlib.contextmanager
@@ -96,7 +101,12 @@ class BoundedTarStream:
             raise ArchiveBudgetExceeded("calc_archive_expansion_limit")
         # No unbounded read or allocation. tarfile's streaming reader requests
         # small blocks; our trailer drain also uses bounded chunks.
-        data = self.stream.read(min(size, CHUNK, MAX_EXPANDED - self.consumed + 1))
+        try:
+            data = self.stream.read(min(size, CHUNK, MAX_EXPANDED - self.consumed + 1))
+        except (OSError, EOFError, lzma.LZMAError, zlib.error):
+            # Decoder failures, including a bad compressed trailer, invalidate
+            # the entire stream. Do not mask the separate resource exception.
+            raise ArchiveStreamError("calc_archive_tar_decode_failed") from None
         self.consumed += len(data)
         if self.consumed > MAX_EXPANDED:
             raise ArchiveBudgetExceeded("calc_archive_expansion_limit")
@@ -131,10 +141,12 @@ def bounded_tar_info():
                       tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK}
 
     class BoundedTarInfo(tarfile.TarInfo):
-        @classmethod
-        def frombuf(cls, buf, encoding, errors):
+        def _proc_member(self, archive):
+            # The common dispatch hook is used by fromtarfile in CPython
+            # <=3.13 and _fromtarfile in 3.14; in both it runs before reading
+            # any PAX/GNU extension payload or recursively parsing headers.
             nonlocal header_count, metadata_bytes, metadata_chain
-            entry = super().frombuf(buf, encoding, errors)
+            entry = self
             header_count += 1
             if header_count > MAX_ENTRIES:
                 raise ArchiveBudgetExceeded("calc_archive_entry_limit")
@@ -151,7 +163,19 @@ def bounded_tar_info():
                 metadata_chain = 0
                 if entry.type == tarfile.GNUTYPE_SPARSE:
                     error("calc_archive_non_regular_member")
-            return entry
+            return super()._proc_member(archive)
+
+        # PAX sparse extensions can invoke additional parsers before the
+        # ordinary member iterator's issparse() check. Reject before reading
+        # sparse maps, not after their processing.
+        def _proc_gnusparse_00(self, *args, **kwargs):
+            error("calc_archive_non_regular_member")
+
+        def _proc_gnusparse_01(self, *args, **kwargs):
+            error("calc_archive_non_regular_member")
+
+        def _proc_gnusparse_10(self, *args, **kwargs):
+            error("calc_archive_non_regular_member")
 
     return BoundedTarInfo
 
@@ -412,7 +436,7 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inven
                         with opener() as content:
                             inventory_entry["sha256"] = hash_member(content, size, capture)
                         inventory_entry["integrity_status"] = "hashed"
-                    except ArchiveBudgetExceeded:
+                    except ArchiveStreamError:
                         raise
                     except (preview.ReviewError, zipfile.BadZipFile, RuntimeError,
                             NotImplementedError, EOFError):
@@ -439,7 +463,7 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inven
                     try:
                         with opener() as content:
                             digest = copy_member(content, staged, size)
-                    except ArchiveBudgetExceeded:
+                    except ArchiveStreamError:
                         raise
                     except (preview.ReviewError, zipfile.BadZipFile, RuntimeError,
                             NotImplementedError, EOFError):
@@ -458,7 +482,7 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inven
                     require_capacity(root, used + size, preview.MAX_PACKAGE)
                     try:
                         result = preview.review(staged, temporary / "review", reader_factory())
-                    except ArchiveBudgetExceeded:
+                    except ArchiveStreamError:
                         raise
                     except preview.ReviewError as exc:
                         records.append({**record, "status": "blocked", "reason": str(exc)})
