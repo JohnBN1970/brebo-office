@@ -42,7 +42,9 @@ final class MaterialSupplyPlanner
         $max = self::qty($policy['max_milli'] ?? null);
         $pack = self::qty($policy['pack_milli'] ?? null);
         $lead = self::qty($policy['lead_days'] ?? null);
-        if ($pack === 0 || $min > $max || $lead > 3650
+        $safety = array_key_exists('safety_days',$policy) ? self::qty($policy['safety_days']) : 0;
+        $review = array_key_exists('review_days',$policy) ? self::qty($policy['review_days']) : 0;
+        if ($pack === 0 || $min > $max || max($lead,$safety,$review) > 3650
             || ($mode === 'project' && ($min !== 0 || $max !== 0))) {
             throw new InvalidArgumentException('Invalid stock policy or approved order unit.');
         }
@@ -71,8 +73,9 @@ final class MaterialSupplyPlanner
                 'reserved_milli'=>$held, 'uncovered_milli'=>$quantity - $issued - $held,
                 'new_reservation_milli'=>0, 'incoming_milli'=>0,
                 'incoming_at_risk_milli'=>0, 'incoming_allocations'=>[],
-                'purchase_shortage_milli'=>0, 'order_by'=>null,
-                'order_late'=>false, 'need_overdue'=>$need < $asOf,
+                'delivery_by'=>self::orderBy($need,$safety), 'incoming_buffer_at_risk_milli'=>0,
+                'purchase_shortage_milli'=>0, 'order_by'=>null, 'review_by'=>null,
+                'order_late'=>false, 'review_due'=>false, 'need_overdue'=>$need < $asOf,
             ];
         }
         if ($claimedReservations > $reserved) {
@@ -143,8 +146,10 @@ final class MaterialSupplyPlanner
             $shortage = self::add($shortage, $demand['purchase_shortage_milli']);
             $risk = self::add($risk, $demand['incoming_at_risk_milli']);
             if ($demand['purchase_shortage_milli'] > 0) {
-                $demand['order_by'] = self::orderBy($demand['needed_on'], $lead);
+                $demand['order_by'] = self::orderBy($demand['delivery_by'], $lead);
+                $demand['review_by'] = self::orderBy($demand['order_by'],$review);
                 $demand['order_late'] = $demand['order_by'] < $asOf;
+                $demand['review_due'] = $demand['review_by'] <= $asOf;
                 $earliestPurchaseNeed = $earliestPurchaseNeed === null
                     ? $demand['needed_on'] : min($earliestPurchaseNeed, $demand['needed_on']);
             }
@@ -171,8 +176,43 @@ final class MaterialSupplyPlanner
         // bottom-up allocations. Committed general supply is included once,
         // even when late; a low date-specific position is a separate warning.
         $replenish = $mode === 'min_max' && $position < $min ? $max - $position : 0;
-        $replenishNeed = $replenish > 0 ? ($free < $min ? $asOf : $horizon) : null;
-        $replenishBy = $replenishNeed === null ? null : self::orderBy($replenishNeed, $lead);
+        // Time-phase only the unallocated physical balance and *remaining*
+        // general incoming supply. Demand already covered by its own order or
+        // held stock is not deducted again. Future allocations are forecasts,
+        // not present-day stock movements. Unknown/late incoming remains an
+        // overall commitment, but never a dated stock arrival.
+        $dated = [$asOf=>['incoming'=>0,'demand'=>0]];
+        foreach($requirements as $demand){
+            if($demand['new_reservation_milli']===0)continue;
+            $date=max($asOf,$demand['delivery_by']);
+            $dated[$date]??=['incoming'=>0,'demand'=>0];
+            $dated[$date]['demand']=self::add($dated[$date]['demand'],$demand['new_reservation_milli']);
+        }
+        foreach($supply as $order){
+            $date=$order['expected_on'];
+            if($order['demand_id']!==null||$order['remaining_milli']===0||$date===null||$date<$asOf||$date>$horizon)continue;
+            $dated[$date]??=['incoming'=>0,'demand'=>0];
+            $dated[$date]['incoming']=self::add($dated[$date]['incoming'],$order['remaining_milli']);
+        }
+        ksort($dated,SORT_STRING);
+        $balance=$openingFree;
+        $firstPressure=$mode==='min_max'&&$balance<$min?$asOf:null;
+        $timeline=[];
+        foreach($dated as $date=>$events){
+            // Day-bucket forecast: known arrivals credited on their day.
+            // Avoid arithmetic overflow and refuse an inconsistent projection.
+            $balance=self::add($balance,$events['incoming']);
+            if($events['demand']>$balance)throw new InvalidArgumentException('Dated physical allocation exceeds stock.');
+            $balance-=$events['demand'];
+            $below=$mode==='min_max'&&$balance<$min;
+            if($below&&$firstPressure===null)$firstPressure=$date;
+            $timeline[]=['on'=>$date,'incoming_milli'=>$events['incoming'],'planned_allocation_milli'=>$events['demand'],
+                'projected_free_milli'=>$balance,'below_minimum'=>$below];
+        }
+        $replenishNeed=$replenish>0?($firstPressure??$horizon):null;
+        $replenishDelivery=$replenishNeed===null?null:self::orderBy($replenishNeed,$safety);
+        $replenishBy=$replenishDelivery===null?null:self::orderBy($replenishDelivery,$lead);
+        $replenishReview=$replenishBy===null?null:self::orderBy($replenishBy,$review);
         $net = self::add($shortage, $replenish);
         $remainder = $net % $pack;
         $surplus = $remainder === 0 ? 0 : $pack - $remainder;
@@ -188,7 +228,12 @@ final class MaterialSupplyPlanner
             'dedicated_surplus_milli'=>$dedicatedSurplus,
             'min_max_replenishment_milli'=>$replenish,
             'low_stock_by_horizon'=>$mode === 'min_max' && $byHorizon < $min,
+            'first_minimum_pressure_on'=>$firstPressure,'dated_free_stock'=>$timeline,
+            'replenishment_needed_on'=>$replenishNeed,'replenishment_delivery_by'=>$replenishDelivery,
+            'replenishment_review_by'=>$replenishReview,'replenishment_review_due'=>$replenishReview!==null&&$replenishReview<=$asOf,
             'replenishment_order_by'=>$replenishBy,
+            'lead_days'=>$lead,'safety_days'=>$safety,'review_days'=>$review,'calendar'=>'calendar_days',
+            'timing_policy_explicit'=>array_key_exists('safety_days',$policy)&&array_key_exists('review_days',$policy),
             'replenishment_order_late'=>$replenishBy !== null && $replenishBy < $asOf,
             'earliest_project_purchase_need'=>$earliestPurchaseNeed,
             'net_purchase_proposal_milli'=>$net,
@@ -210,12 +255,14 @@ final class MaterialSupplyPlanner
         $demand['incoming_milli'] = self::add($demand['incoming_milli'], $qty);
         $date = $order['expected_on'];
         $atRisk = $date === null || $date < $asOf || $date > $demand['needed_on'];
+        $bufferRisk = $date === null || $date < $asOf || $date > $demand['delivery_by'];
+        if($bufferRisk)$demand['incoming_buffer_at_risk_milli']=self::add($demand['incoming_buffer_at_risk_milli'],$qty);
         if ($atRisk) {
             $demand['incoming_at_risk_milli'] = self::add($demand['incoming_at_risk_milli'], $qty);
         }
         $demand['incoming_allocations'][] = [
             'order_line_ref'=>$order['order_line_ref'], 'quantity_milli'=>$qty,
-            'expected_on'=>$date, 'at_risk'=>$atRisk,
+            'expected_on'=>$date, 'at_risk'=>$atRisk,'buffer_at_risk'=>$bufferRisk,
         ];
     }
 
