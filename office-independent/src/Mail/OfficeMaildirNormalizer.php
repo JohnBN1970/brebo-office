@@ -183,6 +183,7 @@ final class OfficeMaildirNormalizer {
         $start = $i+1;
       }
     }
+    if ($quoted) throw new InvalidArgumentException('invalid_mime_parameter_quote');
     $pieces[] = substr($header,$start);
     foreach (array_slice($pieces,1) as $piece) {
       if (!str_contains($piece,'=')) continue;
@@ -210,10 +211,10 @@ final class OfficeMaildirNormalizer {
     $sections=[];
     foreach ($params as $key=>$value) {
       if ($key===$name || $key===$name.'*') continue;
-      if (!preg_match('/^'.preg_quote($name,'/').'\*(0|[1-9][0-9]?)\*(?=$)|^'.preg_quote($name,'/').'\*(0|[1-9][0-9]?)$/D',$key,$match)) {
+      if (!preg_match('/^'.preg_quote($name,'/').'\*(0|[1-9][0-9]?)(\*)?$/D',$key,$match)) {
         throw new InvalidArgumentException('invalid_mime_filename_section');
       }
-      $index=(int)($match[1]!==''?$match[1]:($match[2]??''));
+      $index=(int)$match[1];
       if (isset($sections[$index])) throw new InvalidArgumentException('duplicate_mime_filename_section');
       $sections[$index]=[$value,str_ends_with($key,'*')];
     }
