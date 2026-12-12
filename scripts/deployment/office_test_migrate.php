@@ -140,6 +140,12 @@ $columns=$db->query("SELECT COLUMN_NAME,COLUMN_TYPE FROM information_schema.COLU
 foreach ($expectedDecimals as $column=>$type) if (strtolower($columns[$column]??'')!==$type) throw new RuntimeException('DECIMAL_SCHEMA_UNVERIFIED='.$column);
 $q=$db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id,checksum) VALUES (?,?)');$q->execute([$decimalId,$decimalHash]);
 echo "OFFICE_TEST_WORK_BUDGET_DECIMAL_SCHEMA_PASS\n";
+// Optional receipt disposition ledger; do not create or activate it for an
+// installation which has not explicitly opted into the material workflow.
+if(($config['OFFICE_TEST_MATERIAL_MOVEMENTS_ENABLED']??null)==='enabled'){
+    require_once __DIR__.'/office_test_material_movements_migration.php';
+    officeTestMigrateMaterialMovements($db,$candidate);
+}
 function budgetMigrationChecksum(PDO $db,string $id): mixed {
     $q=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');$q->execute([$id]);return $q->fetchColumn();
 }

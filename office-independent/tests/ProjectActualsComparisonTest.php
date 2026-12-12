@@ -106,3 +106,67 @@ $stored=$db->query('SELECT * FROM office_ai_knowledge_revisions')->fetch(PDO::FE
 $expect($stored['status']==='draft'&&$stored['scope_id']==='701'&&$stored['content']===$draft['content']
     &&$stored['content_sha256']===hash('sha256',$draft['content'])&&$reader->forProject(701)===$baseline,'Draft only; locked baseline unchanged');
 echo "OFFICE_PROJECT_ACTUALS_KNOWLEDGE=PASS\n";
+
+
+require_once __DIR__.'/../src/WorkingBudget/ProjectMaterialMovements.php';
+require_once __DIR__.'/../src/WorkingBudget/ProjectMaterialMovementsPanel.php';
+$db->exec("CREATE TABLE office_project_buildings(project_id INTEGER,building_id INTEGER);
+    CREATE TABLE office_work_budget_material_identity(id INTEGER PRIMARY KEY,baseline_line_id INTEGER,article_code TEXT,specification TEXT,unit TEXT,building_id INTEGER,zone_id INTEGER);
+    CREATE TABLE office_work_budget_purchase_orders(id INTEGER PRIMARY KEY,project_id INTEGER,status TEXT);
+    CREATE TABLE office_work_budget_purchase_order_lines(id INTEGER PRIMARY KEY,order_id INTEGER,baseline_line_id INTEGER,quantity_milli INTEGER);
+    CREATE TABLE office_work_budget_receipts(id INTEGER PRIMARY KEY,order_line_id INTEGER,quantity_milli INTEGER,received_at TEXT,building_id INTEGER,zone_id INTEGER);
+    CREATE TABLE office_work_budget_material_movements(id INTEGER PRIMARY KEY AUTOINCREMENT,receipt_id INTEGER,request_key TEXT UNIQUE,source_sha256 TEXT,kind TEXT,quantity_milli INTEGER,reverses_id INTEGER UNIQUE,note TEXT,created_by INTEGER,recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+$materialId=(int)$db->query("SELECT id FROM office_calc_work_budget_lines WHERE cost_type='material'")->fetchColumn();
+$db->prepare("INSERT INTO office_work_budget_material_identity VALUES(1,?,'Code A','Fictief <profiel>','m',NULL,NULL)")->execute([$materialId]);
+$db->exec("INSERT INTO office_work_budget_purchase_orders VALUES(1,701,'issued'),(2,702,'issued'),(3,701,'draft');
+    INSERT INTO office_work_budget_purchase_order_lines VALUES(1,1,$materialId,3000),(2,2,$materialId,2000),(3,3,$materialId,2000);
+    INSERT INTO office_work_budget_receipts VALUES(1,1,2000,'2026-12-11 08:00:00',NULL,NULL),(2,1,1000,'2026-12-11 09:00:00',NULL,NULL),(3,2,1000,'2026-12-11 10:00:00',NULL,NULL),(4,3,1000,'2026-12-11 11:00:00',NULL,NULL)");
+use Brebo\Office\WorkingBudget\{ProjectMaterialMovements,ProjectMaterialMovementsPanel};
+$usage=new ProjectMaterialMovements($db);
+putenv('OFFICE_BASE_PATH=/office-test');
+foreach(['OFFICE_TEST_MATERIAL_PROCUREMENT_PANEL_ENABLED','OFFICE_TEST_MATERIAL_MOVEMENTS_ENABLED','OFFICE_TEST_MATERIAL_MOVEMENTS_SCHEMA_VERIFIED'] as $flag)putenv($flag.'=enabled');
+$initial=$usage->forProject(7,701);
+$expect(count($initial['rows'])===2&&$initial['rows'][0]['consumed_milli']===null&&$initial['rows'][0]['unaccounted_milli']===2000
+    &&$initial['groups'][0]['budget_quantity']==='1.2345'&&$initial['groups'][0]['difference_quantity']===null
+    &&$initial['actual_cost_cents']===null,'Receipt is not consumption, cross-project and draft excluded, exact physical budget retained');
+$hash1=$initial['rows'][0]['source_sha256'];$hash2=$initial['rows'][1]['source_sha256'];
+$record=static fn(string $key,string $kind,?int $qty,?int $reverse=null,string $note='CI bron',int $receipt=1,?string $hash=null):int=>$usage->record(7,701,$receipt,$hash??$hash1,str_repeat($key,64),$kind,$qty,$reverse,$note);
+$reject(fn()=>ProjectMaterialMovements::quantity('1.2345'),'No silent receipt precision rounding');
+$expect(ProjectMaterialMovements::quantity('1,250')===1250,'Exact user quantity');
+$reject(fn()=>$usage->forProject(8,701),'Finance ACL');
+$reject(fn()=>$record('a','consume',100,null,'CI bron',3),'Foreign receipt');
+$reject(fn()=>$record('a','consume',100,null,'CI bron',4),'Draft receipt');
+$reject(fn()=>$record('a','consume',100,null,'CI bron',1,str_repeat('0',64)),'Changed source');
+$first=$record('a','consume',1250);
+$expect($first===$record('a','consume',1250),'Exact retry idempotent');
+$reject(fn()=>$record('a','consume',1200),'Changed retry rejected');
+$second=$record('b','return',500);
+$reject(fn()=>$record('c','consume',251),'Cannot consume returned or unreceived material');
+$after=$usage->forProject(7,701);
+$expect($after['rows'][0]['consumed_milli']===1250&&$after['rows'][0]['returned_milli']===500&&$after['rows'][0]['unaccounted_milli']===250
+    &&$after['groups'][0]['difference_quantity']==='0.0155'&&$after['groups'][0]['receipts_with_consumption']===1&&$after['groups'][0]['receipt_count']===2
+    &&!$after['complete_consumption_proven'],'Exact disposition and separate incomplete coverage, no final performance claim');
+$other=$record('c','consume',250,null,'CI bron',2,$hash2);
+$expect($usage->forProject(7,701)['groups'][0]['consumed_milli']===1500,'Multiple receipts counted once per baseline source');
+$reject(fn()=>$record('d','reverse',null,$other),'Cannot reverse another receipt');
+$reverse=$record('d','reverse',null,$first,'CI correctie');
+$expect($reverse===$record('d','reverse',null,$first,'CI correctie'),'Exact reversal replay');
+$reject(fn()=>$record('e','reverse',null,$first),'Double reversal denied');
+$expect($usage->forProject(7,701)['rows'][0]['consumed_milli']===null,'Reversed observation no longer contributes');
+$record('e','consume',1000,null,'Nieuwe controle <script>');
+$final=$usage->forProject(7,701);
+$expect($final['groups'][0]['consumed_milli']===1250&&$reader->forProject(701)===$baseline,'Current source comparison and immutable baseline');
+$html=ProjectMaterialMovementsPanel::render($final,true,str_repeat('a',64));
+$expect(str_contains($html,'Verbruik en retour')&&str_contains($html,'0.0155')&&str_contains($html,'&lt;script&gt;')
+    &&!str_contains($html,'<script>')&&str_contains($html,'Correctie vastleggen'),'Escaped view, corrected audit and actual quantity');
+$db->exec("UPDATE office_work_budget_receipts SET quantity_milli=1999 WHERE id=1");
+$reject(fn()=>$usage->forProject(7,701),'Changed receipt invalidates old movement evidence');
+$reject(fn()=>$record('f','consume',100),'Changed receipt cannot append');
+$db->exec("UPDATE office_work_budget_receipts SET quantity_milli=2000 WHERE id=1");
+$db->exec("INSERT INTO office_module_permissions VALUES(8,'finance','read')");
+$expect(count($usage->forProject(8,701)['rows'])===2,'Authorized read only');
+$reject(fn()=>$usage->record(8,701,1,$hash1,str_repeat('f',64),'consume',100,null,'CI bron'),'Project manage required for movement');
+$expect(!str_contains(ProjectMaterialMovementsPanel::render($final,false,str_repeat('a',64)),'name="material_movement"'),'No write form for reader');
+putenv('OFFICE_TEST_MATERIAL_MOVEMENTS_SCHEMA_VERIFIED=disabled');
+$reject(fn()=>$usage->forProject(7,701),'Schema gate fails closed');
+echo "OFFICE_PROJECT_MATERIAL_MOVEMENTS=PASS\n";

@@ -70,6 +70,41 @@ try {
     exit('Project niet gevonden.');
   }
   $canManage = (new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canManage((int) $operator->operatorId, $projectId);
+  // Actual material dispositions are explicit, authorized project events.
+  if (isset($_POST['material_movement'])) {
+    require_once dirname(__DIR__).'/src/WorkingBudget/ProjectMaterialMovements.php';
+    $cookie=$_COOKIE['office_project_csrf']??null;$csrf=$_POST['csrf']??null;
+    if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||!$canManage
+        ||!\Brebo\Office\Intake\OfficeMount::isTest()
+        ||!\Brebo\Office\WorkingBudget\ProjectMaterialMovements::enabled()
+        ||!hash_equals('https:'.'//'.$allowedHost,(string)($_SERVER['HTTP_ORIGIN']??''))
+        ||!is_string($cookie)||!is_string($csrf)||strlen($csrf)!==64||!ctype_xdigit($csrf)||!hash_equals($cookie,$csrf)
+        ||(int)($_SERVER['CONTENT_LENGTH']??0)>16384){
+        http_response_code(403);exit('Materiaalregistratie niet toegestaan.');
+    }
+    try{
+        $receipt=filter_var($_POST['receipt_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $kind=$_POST['kind']??null;$hash=$_POST['source_hash']??null;$key=$_POST['request_key']??null;$note=$_POST['note']??null;
+        if($_POST['material_movement']!=='record'||($_POST['confirmed']??null)!=='yes'||!is_int($receipt)
+            ||!is_string($kind)||!is_string($hash)||!is_string($key)||!is_string($note))
+            throw new \DomainException('material_movement_invalid_event');
+        $quantity=null;$reverses=null;
+        if($kind==='reverse'){
+            $reverses=filter_var($_POST['reverses_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if(!is_int($reverses))throw new \DomainException('material_movement_invalid_event');
+        }else{
+            if(!is_string($_POST['quantity']??null))throw new \DomainException('material_movement_invalid_quantity');
+            $quantity=\Brebo\Office\WorkingBudget\ProjectMaterialMovements::quantity($_POST['quantity']);
+        }
+        (new \Brebo\Office\WorkingBudget\ProjectMaterialMovements($db))->record((int)$operator->operatorId,$projectId,$receipt,$hash,$key,$kind,$quantity,$reverses,$note);
+        header('Location: /office-test/projecten/detail?id='.$projectId.'&tab=werkbegroting#materiaalverbruik',true,303);exit;
+    }catch(\DomainException $error){
+        http_response_code($error->getMessage()==='material_movement_access_denied'?403:409);
+        exit('Materiaalregistratie geweigerd. Controleer bron, resterende hoeveelheid, correctie en rechten; open het project opnieuw.');
+    }catch(\Throwable $error){
+        error_log('Office material movement unavailable: '.$error::class);http_response_code(503);exit('Materiaalregistratie tijdelijk niet beschikbaar.');
+    }
+  }
   // Project mail confirms existing context links, not a second mailbox.
   if (isset($_POST['project_mail_action'])) {
     require_once dirname(__DIR__).'/src/Mail/OfficeProjectMailDossier.php';
@@ -1899,6 +1934,19 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
                 $materialView = $materialReader->forProject((int)$projectId, (int)$operator->operatorId);
                 if ($materialView['state'] === 'ready') {
                     $workBudgetTabHtml .= \Brebo\Office\WorkingBudget\MaterialProcurementPanel::render($materialView['rows']);
+                    if($activeTab==='werkbegroting'){
+                        require_once dirname(__DIR__).'/src/WorkingBudget/ProjectMaterialMovements.php';
+                        if(\Brebo\Office\WorkingBudget\ProjectMaterialMovements::enabled()){
+                            try{
+                                require_once dirname(__DIR__).'/src/WorkingBudget/ProjectMaterialMovementsPanel.php';
+                                $movements=(new \Brebo\Office\WorkingBudget\ProjectMaterialMovements($db))->forProject((int)$operator->operatorId,$projectId);
+                                $workBudgetTabHtml.=\Brebo\Office\WorkingBudget\ProjectMaterialMovementsPanel::render($movements,$canManage,$csrfToken);
+                            }catch(\Throwable $movementError){
+                                error_log('Office material movement read unavailable: '.$movementError::class);
+                                $workBudgetTabHtml.='<p>Verbruik en retour tijdelijk niet beschikbaar; controleer de gekoppelde bronregistraties.</p>';
+                            }
+                        }else $workBudgetTabHtml.='<p>Registratie verbruik en retour nog niet vrijgegeven op Office-test.</p>';
+                    }
                     if ($materialView['unmatched'] !== []) {
                         $workBudgetTabHtml .= '<p>Materiaalregels zonder gecontroleerde artikelidentiteit: '
                             . count($materialView['unmatched']) . '. Controle vereist.</p>';

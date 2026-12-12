@@ -91,7 +91,7 @@ final class ProjectActualsComparison
             ."Begroot voor het volledige project: ".$evidence['budget_hours']." arbeidsuren. "
             ."Tot de peildatum geregistreerd in het goedgekeurde urenregister: ".$evidence['approved_seconds']." seconden in ".$evidence['approved_entries']." boekingen. "
             ."Verschil goedgekeurde seconden minus volledige begroting: ".$evidence['difference_seconds']." seconden.\n"
-            ."Dit is geen eindnacalculatie. Resterend werk, gerealiseerde productie per werkzaamheid, taaktoedeling, volledigheid van registraties en werkelijk materiaalverbruik zijn niet vastgesteld. "
+            ."Dit is geen eindnacalculatie. Resterend werk, gerealiseerde productie per werkzaamheid, taaktoedeling, volledigheid van registraties en materiaalverbruik zijn geen vastgestelde onderdelen van deze urenwaarneming. "
             ."Leid hieruit geen arbeidsnorm, materiaalverlies, prijs, rendement of automatische calculatiewijziging af. Beoordeel eerst de oorzaken en vergelijkbare productiegrondslag.\n"
             ."Geaccepteerde bron SHA-256: ".$evidence['source_sha256'].".\n"
             ."Hash van de goedgekeurde projecturensamenvatting: ".$evidence['approved_summary_sha256'].".";
@@ -119,7 +119,7 @@ final class ProjectActualsComparison
             .'<dt>Begrote arbeidskosten</dt><dd>'.$e($known($data['budget_labor_cents'])).'</dd>'
             .'<dt>Geboekte arbeidskosten uit goedgekeurde uren</dt><dd>'.$e($known($data['posted_labor_cents'])).'</dd>'
             .'<dt>Uren in geboekte arbeidskosten (uren:minuten:seconden)</dt><dd>'.$e($hours($data['posted_labor_seconds'])).'</dd>'
-            .'<dt>Werkelijk materiaalverbruik en verbruikskosten</dt><dd>Niet vastgesteld</dd></dl>'
+            .'<dt>Werkelijk materiaalverbruik en verbruikskosten</dt><dd>Verbruik per artikel en bron wordt afzonderlijk geregistreerd indien vrijgegeven; verbruikskosten niet vastgesteld.</dd></dl>'
             .'<p>Geboekte arbeidskosten kunnen onvolledig zijn; geen dubbele optelling bij Finance. Besteld en ontvangen materiaal staan apart in Materiaal &amp; Inkoop en bewijzen geen verbruik.</p>';
         if($mayPrepareKnowledge&&self::knowledgeDraft($data)!==null)
             $html.='<p><a href="/office-test/beheer/ai-kennis?'. $e(http_build_query(['project_id'=>$data['project_id'],'domain'=>'calculation','actuals'=>'1'])).'">Projectwaarneming voorbereiden voor het kennismodel</a> · alleen als concept; afzonderlijke beoordeling vereist.</p>';
