@@ -153,6 +153,16 @@ $check(str_contains($catalogueView,'data-mjop-catalogue-search')&&substr_count($
     &&!str_contains($catalogueView,'Fictief dak <script>'),'Private catalogue sidebar and three native steps, with escaped source text.');
 $check(str_contains($catalogueView,'data-mjop-step="inspection" open')&&str_contains($catalogueView,'name="entity[id]" value="gevel"')
     &&str_contains($catalogueView,'Verder naar gebreken'),'Selected physical building part remains in active inventory editor.');
+$check(strpos($catalogueView,'data-mjop-catalogue-search')<strpos($catalogueView,'In dit gebouw')
+    &&str_contains($catalogueView,'reference_pick=4701#mjop-inspection-workspace')
+    &&str_contains($catalogueView,'id="mjop-inspection-workspace"'),'Catalogue starts with search and selects at workspace top.');
+$check(strpos($catalogueView,'data-mjop-step="measures"')<strpos($catalogueView,'Volledige inspectiematrix en risico-overzicht')
+    &&substr_count($catalogueView,'<details class="mjop-editor mjop-inspection-management">')===2
+    &&substr_count($catalogueView,'name="mjop-inspection-step"')===3,'Building-wide management is closed outside the three exclusive native steps.');
+$check(str_contains($catalogueView,'name="next_step" value="defects"')&&str_contains($catalogueView,'Opslaan en naar gebreken'),'Inventory has explicit save and continue.');
+$defectStep=OfficeMaintenanceView::render(array_replace($catalogueContext,['edit'=>'new-defect:gevel']));
+$check(str_contains($defectStep,'data-mjop-step="defects" open')&&str_contains($defectStep,'name="next_step" value="measures"')
+    &&str_contains($defectStep,'Opslaan en naar maatregelen'),'Defect editor has explicit save and continue.');
 $readonlyCatalogue=OfficeMaintenanceView::render(array_replace($catalogueContext,['can_manage'=>false]));
 $check(!str_contains($readonlyCatalogue,'data-mjop-catalogue-search')&&!str_contains($readonlyCatalogue,'reference_pick=4701')&&!str_contains($readonlyCatalogue,'method="post"'),'Read-only users receive no private catalogue or authoring forms.');
 $periodInspection=OfficeMaintenancePlan::build($d,'basis',['year'=>2034]);

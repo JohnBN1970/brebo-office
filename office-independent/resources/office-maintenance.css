@@ -262,3 +262,18 @@ html[data-office-theme=night] .mjop-workbench .mjop-year-matrix :is(thead th,the
 .mjop-catalogue [hidden]{display:none!important}
 .mjop-reference-pages{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
 @media(max-width:900px){.mjop-inspection-workspace{grid-template-columns:1fr}.mjop-inspection-workspace .mjop-part-list{position:static;max-height:none}.mjop-catalogue-scroll{max-height:40vh}}
+
+
+/* Compact inspection entry: navigate to the workspace top, not deep into the editor. */
+.mjop-inspection-workspace{scroll-margin-top:12px}
+.mjop-inspection-workspace .mjop-part-list{align-self:start;min-width:0}
+.mjop-inspection-workspace .mjop-catalogue{border-top:0;margin-top:8px;padding-top:0}
+.mjop-inspection-workspace .mjop-catalogue h3{margin:0 0 10px}
+.mjop-catalogue input[type=search]{box-sizing:border-box;width:100%;min-height:42px;padding:9px 10px;border:1px solid var(--mjop-line);border-radius:7px;background:var(--mjop-paper);color:var(--mjop-ink);font:400 14px/1.45 Inter,"Segoe UI",Arial,sans-serif}
+.mjop-catalogue input[type=search]:focus{border-color:var(--mjop-teal)}
+.mjop-inspection-workspace .mjop-catalogue-scroll{max-height:min(40vh,360px)}
+.mjop-inventory-heading{border-top:1px solid var(--mjop-line);padding-top:12px;margin:16px 0 8px}
+.mjop-inspection-workspace .mjop-part-list nav{max-height:160px}
+.mjop-inspection-management{margin-top:12px;padding:12px 18px}
+.mjop-inspection-management>summary{font-size:13px;font-weight:600}
+@media(max-width:900px){.mjop-inspection-workspace .mjop-catalogue-scroll{max-height:35vh}.mjop-inspection-workspace .mjop-part-list{overflow:visible}}

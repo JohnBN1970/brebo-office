@@ -288,7 +288,17 @@ try {
                     $savedId=$_POST['entity']['id']??'';
                     $saved=$savedId===''?end($items):null;
                     if($savedId!=='')foreach($items as $item)if($item['id']===$savedId){$saved=$item;break;}
-                    if(is_array($saved))$part=$action==='save_element'?$saved['id']:$saved['element_id'];
+                    if(is_array($saved)){
+                        $part=$action==='save_element'?$saved['id']:$saved['element_id'];
+                        if(!$jsonRequested&&in_array($tab,['inspection','defects','measures'],true)){
+                            $tab=match($action){'save_element'=>'inspection','save_defect'=>'defects','save_measure'=>'measures'};
+                            if($action==='save_element'&&($_POST['next_step']??null)==='defects'){
+                                $tab='inspection';$inspectionNext=['edit'=>'new-defect:'.$part];
+                            }elseif($action==='save_defect'&&($_POST['next_step']??null)==='measures'){
+                                $tab='inspection';$inspectionNext=['edit'=>'new-measure-for-defect:'.$saved['id']];
+                            }
+                        }
+                    }
                 }
                 if(!in_array($part,array_column($dossier['elements'],'id'),true))$part='';
             }
@@ -297,7 +307,9 @@ try {
                     header('Content-Type: application/json; charset=utf-8');
                     echo json_encode(['saved'=>true,'revision'=>$revision], JSON_THROW_ON_ERROR); exit;
                 }
-                header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1','part'=>$part]), true, 303); exit;
+                $next=is_array($inspectionNext??null)&&$part!==''?$inspectionNext:[];
+                $anchor=$next!==[]?'#mjop-inspection-workspace':'';
+                header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1','part'=>$part]+$next).$anchor, true, 303); exit;
             }
         } catch (InvalidArgumentException|DomainException $e) {
             $status = str_starts_with($e->getMessage(), 'Revisieconflict') ? 409 : 422;
