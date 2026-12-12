@@ -79,3 +79,48 @@ if (!str_contains($overload,'Overbezetting boven 100%') || !str_contains($overlo
   throw new RuntimeException('Overcapacity must be red even without OnSite actuals');
 }
 echo "Office Inzet traffic-light statuses OK\n";
+
+$actualOnly=\Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek([], [17],2026,52,[],[],null,false,[55=>['2026-12-24'=>60]],[55=>['2026-12-24'=>90]],[55=>'Test zonder dienst']);
+foreach(['Test zonder dienst','OnSite geregistreerd: 1,50 u','OnSite goedgekeurd: 1,00 u','tab=planning'] as $part) {
+  if(!str_contains($actualOnly,$part))throw new RuntimeException('Actual-only row missing '.$part);
+}
+echo "INZET_ACTUAL_ONLY_PASS\n";
+
+require_once dirname(__DIR__).'/src/Inzet/OfficeInzetWeekSnapshot.php';
+require_once dirname(__DIR__).'/src/Inzet/OfficeInzetCalendar.php';
+require_once dirname(__DIR__).'/src/Inzet/OfficeInzetDashboard.php';
+$calendar=\Brebo\Office\Inzet\OfficeInzetCalendar::class;
+$snapshotClass=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::class;
+$monday=$calendar::monday(2026,52);
+$holiday=$calendar::holidays(2026);
+if($holiday['2026-04-05']['codes']!==['easter_1']||$holiday['2026-05-14']['codes']!==['ascension']
+  ||$holiday['2026-05-25']['codes']!==['pentecost_2']||$calendar::holidays(2031)['2031-04-26']['codes']!==['kings_day'])throw new RuntimeException('NL calendar dates incorrect');
+$christmas=new DateTimeImmutable('2026-12-25',new DateTimeZone('Europe/Brussels'));
+if($calendar::day($christmas,[],[])['capacity']!==480
+  ||$calendar::day($christmas,[],['christmas_1'])['capacity']!==0)throw new RuntimeException('Holiday must respect explicit company closure');
+$leave=[['starts_at'=>'2026-12-23 23:00:00','ends_at'=>'2026-12-24 23:00:00','availability_kind'=>'leave']];
+$day=new DateTimeImmutable('2026-12-24',new DateTimeZone('Europe/Brussels'));
+if($calendar::day($day,$leave,[])['capacity']!==0)throw new RuntimeException('Full local leave day did not reduce capacity reference');
+$registered=$snapshotClass::minutes([['person_id'=>55,'started_at'=>'2026-12-23T22:30:00Z','ended_at'=>'2026-12-24T00:30:00Z']],$monday,'started_at','ended_at');
+if($registered!==[55=>['2026-12-23'=>30,'2026-12-24'=>90]])throw new RuntimeException('Registered hours midnight split incorrect');
+$week=['year'=>2026,'week'=>52,'monday'=>$monday,'planned'=>[],'registered'=>$registered,'approved'=>[55=>['2026-12-24'=>60]],
+  'names'=>[55=>'Test zonder dienst'],'team'=>[55],'availability'=>[55=>$leave],
+  'closed_holidays'=>['christmas_1'],'warnings'=>[]];
+$calendarHtml=\Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek([], [17],2026,52,[],[],null,false,$week['approved'],$week['registered'],$week['names'],$week);
+foreach(['Test zonder dienst','OnSite geregistreerd: 1,50 u','OnSite goedgekeurd: 1,00 u','Vakantie / verlof','Eerste kerstdag','tab=planning'] as $part) {
+  if(!str_contains($calendarHtml,$part))throw new RuntimeException('Actual-only or calendar row missing '.$part);
+}
+$dashboard=\Brebo\Office\Inzet\OfficeInzetDashboard::render([],null,$week);
+foreach(['Werkvoorraad','Agenda · verlof en feestdagen','2,00 u','1,00 u','Test zonder dienst','Eerste kerstdag'] as $part) {
+  if(!str_contains($dashboard,$part))throw new RuntimeException('Dashboard data missing '.$part);
+}
+$week['registered']=null;$week['approved']=null;
+$unavailable=\Brebo\Office\Inzet\OfficeInzetDashboard::render([],null,$week);
+if(!str_contains($unavailable,'Niet beschikbaar')||$snapshotClass::total(null)!==null||$snapshotClass::total([])!==0)throw new RuntimeException('Unknown sources may not become zero');
+echo "INZET_ACTUAL_ONLY_CALENDAR_DASHBOARD_PASS\n";
+
+$week['closed_holidays']=null;
+if($calendar::day($christmas,[],null)['capacity']!==null)throw new RuntimeException('Unknown company calendar exposed capacity');
+$unknownRoster=\Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek([], [17],2026,52,[],[],null,false,null,null,$week['names'],$week);
+if(!str_contains($unknownRoster,'Dagreferentie niet beschikbaar')||str_contains($unknownRoster,'inzet-status-green'))throw new RuntimeException('Unknown calendar rendered as verified capacity');
+echo "INZET_UNKNOWN_CALENDAR_PASS\n";
