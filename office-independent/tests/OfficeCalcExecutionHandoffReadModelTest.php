@@ -61,6 +61,25 @@ $insert=$db->prepare('INSERT INTO office_calc_work_budget_lines(baseline_id,sour
 foreach($mapped as$line)$insert->execute([$line['line_id'],$line['cost_type'],$line['quantity'],$line['unit_cost_cents'],$line['unit_cost_cents'],$line['activity_ref'],$line['quantity_decimal'],$line['unit_cost_decimal'],$line['budget_decimal']]);
 $reader=new LockedBaselineLines($db);$baseline=$reader->forProject(701);
 $expect($baseline['execution_snapshot']===$cost['execution_snapshot']&&$baseline['lines'][0]['execution']['source_row_id']==='501','Locked baseline resolves original exact binding');
+require_once __DIR__.'/../src/WorkingBudget/OfficeProjectMaterialPreparation.php';
+$db->exec("CREATE TABLE office_project_memberships(project_id INTEGER,operator_id INTEGER,permission TEXT);
+    CREATE TABLE office_project_wbs_nodes(id INTEGER PRIMARY KEY,project_id INTEGER,revision INTEGER);
+    INSERT INTO office_operator_accounts VALUES(8,1,1),(9,0,1);
+    INSERT INTO office_project_memberships VALUES(701,7,'manage'),(701,8,'read'),(701,9,'manage'),(702,7,'manage');
+    INSERT INTO office_project_wbs_nodes VALUES(11,701,2),(12,702,1)");
+$preparation=new \Brebo\Office\WorkingBudget\OfficeProjectMaterialPreparation($db);
+$prep=$preparation->forWorkPackage(7,701,11,2);
+$expect($prep['baseline_id']===801&&$prep['material_count']===1&&$prep['materials'][0]['source_row_id']==='501'
+    &&$prep['materials'][0]['physical_quantity']==='1.2345'&&$prep['materials'][0]['article_code']==='Code A'
+    &&$prep['materials'][0]['cutting_basis']===null&&$prep['approved_for_execution']===false
+    &&$prep['scope']==='whole_project_not_allocated_to_work_package','Authorized accepted preparation uses frozen quantities without claiming allocation or cutting approval');
+$expect(!isset($prep['materials'][0]['unit_price'])&&!isset($prep['materials'][0]['price_source'])&&!isset($prep['materials'][0]['budget_cents']),'Preparation omits financial values');
+$reject(fn()=>$preparation->forWorkPackage(8,701,11,2),'Read-only operator gained preparation manager rights');
+$reject(fn()=>$preparation->forWorkPackage(9,701,11,2),'Inactive operator gained preparation access');
+$reject(fn()=>$preparation->forWorkPackage(7,701,12,1),'Cross-project node used');
+$reject(fn()=>$preparation->forWorkPackage(7,701,11,1),'Old WBS revision used');
+$expect($preparation->forWorkPackage(7,702,12,1)===null,'No accepted baseline is not an invented zero budget');
+echo "OFFICE_PROJECT_MATERIAL_PREPARATION=PASS\n";
 $view=(new ProjectBudgetReadModel($db))->forAuthorizedProject(701);
 $html=ProjectBudgetPanel::render($view);
 $expect(str_contains($html,'1,2345')&&str_contains($html,'Fysiek &lt;materiaal&gt;')&&!str_contains($html,'Fysiek <materiaal>'),'Real budget panel shows exact escaped physical evidence');
@@ -139,6 +158,7 @@ if($fixtureDirectory!==null){
 }
 $db->exec("UPDATE office_quotations SET version=99,status='draft';DELETE FROM calculation_lines");
 $expect($reader->forProject(701)===$baseline,'Current quotation header or deleted current source rows do not replace history');
+$expect($preparation->forWorkPackage(7,701,11,2)===$prep,'Project material preparation reads immutable acceptance even after deleting current Calc rows');
 $db->prepare('UPDATE office_calc_crm_acceptance_transfers SET accepted_revision=?')->execute(['quotation-'.$quotation.'-v2-'.str_repeat('a',64)]);
 $reject(fn()=>$reader->forProject(701),'Accepted hash mismatch blocks');
 $db->prepare('UPDATE office_calc_crm_acceptance_transfers SET accepted_revision=?')->execute([$reference]);

@@ -88,6 +88,7 @@ try {
     foreach ($view['nodes'] as $item) echo '<option value="'.$h($item['id']).'"'.((int)$item['id']===$nodeId?' selected':'').'>'.$h($item['code'].' — '.$item['title']).'</option>';
     echo '</select></label><button type="submit">Openen</button></form></section>';
     if ($node!==null) {
+        require __DIR__.'/office-onsite-material-preparation-panel.php';
         $current=(int)($node['release_revision']??0);
         $selected=array_map(static fn($p)=>(int)$p['person_id'],$node['recipients']);
         $selectedDocs=[];

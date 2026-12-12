@@ -7,6 +7,7 @@ use DomainException;
 require_once __DIR__.'/OfficeCalcLineRules.php';
 require_once __DIR__.'/OfficeCalcProjectLaborTotal.php';
 require_once __DIR__.'/OfficeCalcBuildingRecipe.php';
+require_once __DIR__.'/OfficeCalcAcceptedCuttingBasis.php';
 
 /** Immutable execution evidence beside, never in place of, the financial cost lines. */
 final class OfficeCalcExecutionSnapshot
@@ -57,6 +58,11 @@ final class OfficeCalcExecutionSnapshot
                     'rate_code'=>self::text($raw['calc_labor_rate_code']??null,32),'norm_source'=>$recipe['norm_source']??null],
                 'price_source'=>self::price($raw,$details),'recipe'=>$recipe,
             ];
+            $metadata=$details[OfficeCalcBuildingRecipe::METADATA_KEY]??null;
+            if(is_array($metadata)){
+                $cuttingBasis=OfficeCalcAcceptedCuttingBasis::freeze($row,$metadata,$projection['actual_quantity']);
+                if($cuttingBasis!==null)$row['cutting_basis']=$cuttingBasis;
+            }
             $rows[]=$row;
             if (!$projection['included'] || bccomp($effective,'0',4)===0) continue;
             foreach ($projection['unit_costs'] as $type=>$cost) if (bccomp($cost,'0',4)!==0) $links[$id.'-'.$type]=$id;
@@ -90,6 +96,7 @@ final class OfficeCalcExecutionSnapshot
                 ?$row['physical_quantity_reason']!==($row['unit']===null?'unit_missing':'package_quantity_precision'):$row['physical_quantity_reason']!==null))
                 throw new DomainException('Onbekende fysieke hoeveelheid mist een verklaring.');
             foreach ($row['cost_types'] as $type) if (!array_key_exists($type,self::COSTS)) throw new DomainException('Onbekende uitvoeringskostensoort.');
+            OfficeCalcAcceptedCuttingBasis::validate($row);
             if (!is_bool($row['labor']['applicable']??null)) throw new DomainException('Arbeidsgrondslag ontbreekt.');
             foreach (['norm','hours_contract','hours','hourly_rate'] as $field)
                 if (!array_key_exists($field,$row['labor']) || ($row['labor'][$field]!==null
