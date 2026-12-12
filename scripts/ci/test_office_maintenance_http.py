@@ -1025,6 +1025,66 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_dossiers WHERE building_id=20").fetchone()[0] == 0,
                    "Building policy crossed dossier boundary")
             print("MAINTENANCE_VERSIONED_RI_PRI_HTTP=PASS")
+            # Policy-backed technical advice and exact one-time cost savings.
+            rules = {"source":"Fictief vastgesteld beleid", "condition":[10,8,5,3,1,0],
+                     "ri":[0,1,2,3,4,5,6,7,8], "pri":[0,2,4,6]}
+            current = save("save_policy",{**profile,"year_rules":rules})
+            year_hash = current["dossier"]["maintenance_policy"]["active"]
+            current = save("save_defect",{"id":defect,"assessment_apply":True,
+                                           "assessment_profile":year_hash,"risk_effects":effects})
+            status, _, page = request(query={"tab":"planning"},accept="text/html")
+            demand(status==200 and b"Onderbouwde technische planjaren" in page and b"Adviesjaar 2027" in page,
+                   "Policy-based advice missing from planning")
+            import re
+            signature = re.search(rb'name="entity\[source_hash\]" value="([a-f0-9]{64})"',page)
+            demand(signature is not None,"Technical advice lacks source signature")
+            record = {"measure_id":measure,"source_hash":signature.group(1).decode(),"accepted_year":2027}
+            fields = controls()
+            demand(request(2, query={"tab":"planning"}, data={**fields,"action":"save_year_advice","entity":record})[0]==403,
+                   "Reader can accept technical plan year")
+            demand(request(query={"tab":"planning"},data={**fields,"action":"save_year_advice","entity":{**record,"accepted_year":2028,"reason":"test"}})[0]==422,
+                   "Technical advice exceeds mandatory deadline")
+            current = save("save_year_advice",record)
+            demand(current["dossier"]["measures"][0]["year_advice"]["accepted_year"]==2027
+                   and current["dossier"]["measures"][0]["first_year"]==2027,"Accepted advice lost")
+            current = save("save_measure",{"element_id":element,"description":"Fictief schilderwerk cluster",
+                           "kind":"preventief","quantity":1,"unit":"post","unit_cost_euros":"1000",
+                           "vat_percent":"21","first_year":2028,"latest_year":2028,
+                           "source":"Fictieve tweede raming","allocation_key_id":allocation})
+            second_measure = current["dossier"]["measures"][-1]["id"]
+            original_total = current["plan"]["summary"]["total_cents"]
+            status, _, page = request(query={"tab":"planning"},accept="text/html")
+            demand(status==200 and b"Automatisch gevonden combinatiekansen" in page
+                   and b"Fictief schilderwerk cluster" in page, "Grounded combination opportunity missing")
+            cluster = {"name":"CI gevelcluster","year":2027,"source":"Fictieve kostenoffertes",
+                       "reason":"Schilderwerk vervroegen en steiger delen.","cycle_reason":"Eenmalig; restlevensduur beoordeeld.",
+                       "combined_scaffold_euros":"150","combined_site_euros":"50","members":[
+                           {"measure_id":measure,"scaffold_euros":"200","site_euros":"50"},
+                           {"measure_id":second_measure,"scaffold_euros":"200","site_euros":"50"}]}
+            fields = controls()
+            demand(request(query={"tab":"planning"},data={**fields,"action":"save_optimization","entity":{**cluster,"year":2028}})[0]==422,
+                   "Cluster delays mandatory measure")
+            demand(request(2,query={"tab":"planning"},data={**fields,"action":"save_optimization","entity":cluster})[0]==403,
+                   "Reader can approve cluster")
+            current = save("save_optimization",cluster)
+            chosen = current["dossier"]["scenarios"][-1]
+            demand(chosen["optimization"]["saving_cents"]==30000
+                   and current["plan"]["summary"]["total_cents"]==original_total,"Cluster rewrites baseline or arithmetic")
+            status, _, body = request(2,query={"scenario_id":chosen["id"],"view":"data"})
+            result = json.loads(body)["plan"]
+            demand(status==200 and result["optimization_active"] and result["summary"]["total_cents"]<original_total,
+                   "Combined scenario not calculated by existing planning engine")
+            status, _, page = request(2,query={"scenario_id":chosen["id"],"view":"report","format":"html"},accept="text/html")
+            demand(status==200 and b"Planjaarmotivatie en clusterbesluiten" in page
+                   and b"Fictieve kostenoffertes" in page and b"Schilderwerk vervroegen" in page,
+                   "Cluster rationale and savings absent from report")
+            current = save("save_measure",{"id":second_measure,"unit_cost_euros":"1100"})
+            status, _, body = request(2,query={"scenario_id":chosen["id"],"view":"data"})
+            result = json.loads(body)["plan"]
+            demand(status==200 and not result["optimization_active"]
+                   and "optimization_stale" in [w["code"] for w in result["warnings"]],
+                   "Source change does not disable outdated savings")
+            print("MAINTENANCE_TECHNICAL_YEAR_AND_CLUSTER_HTTP=PASS")
             revision = db.execute("SELECT revision FROM office_maintenance_dossiers WHERE building_id=10").fetchone()[0]
             demand(db.execute("SELECT COUNT(*) FROM office_maintenance_revisions WHERE building_id=10").fetchone()[0] == revision,
                    "Audit trail does not cover every accepted change")

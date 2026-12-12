@@ -46,6 +46,10 @@ final class OfficeMaintenancePlan
             && (!isset($scope['allocation_key_id']) || isset($keyElements[$e['id']])));
         $overrides = array_column($scenario['measure_overrides'], null, 'measure_id');
         $warnings = [];
+        $optimization=$scenario['optimization']??null;
+        $optimizationActive=OfficeMaintenanceOptimization::active($dossier,$scenario);
+        $clusterRows=$optimizationActive?array_column($optimization['members'],null,'measure_id'):[];
+        if($optimization!==null&&!$optimizationActive)$warnings[]=['code'=>'optimization_stale','message'=>'Clustergrondslag gewijzigd. Clustervoordelen en jaarverschuiving worden niet toegepast; stel een nieuw scenario vast.'];
         $excluded = [];
         $all = [];
         $appliedFactorIds = [];
@@ -72,7 +76,7 @@ final class OfficeMaintenancePlan
             }
             $technicalLatest = min(array_filter([$measure['latest_year'], $defect['latest_year'] ?? null], static fn($v)=>$v !== null) ?: [$measure['first_year']]);
             if ($protected) $technicalLatest = min($technicalLatest, $risk === 'critical' ? $start : $measure['first_year']);
-            $requested = $override['year'] ?? ($measure['first_year'] + $scenario['year_shift']);
+            $requested = isset($clusterRows[$measure['id']])?$optimization['year']:($override['year'] ?? ($measure['first_year'] + $scenario['year_shift']));
             if ($scenario['mode'] === 'risk' && in_array($risk, ['critical','high'], true)) $requested = min($requested, $start + ($risk === 'critical' ? 0 : 1));
             if ($scenario['mode'] === 'sustainable' && $measure['kind'] === 'verbetering' && $override['year'] === null) $requested = min($requested, $start);
             if ($risk === 'critical') $requested = $start;
@@ -82,6 +86,7 @@ final class OfficeMaintenancePlan
             $first = max($start, min($requested, $technicalLatest));
             $latest = max($start, $technicalLatest);
             $baseBeforeFactors = self::cents($measure['quantity'] * $measure['unit_cost_cents']);
+            $cluster=$clusterRows[$measure['id']]??null;
             // Preserve the existing override arithmetic exactly for older dossiers.
             // Every additional factor is applied once, in dossier order, before
             // the one cent-rounding step and before indexation/VAT or budget use.
@@ -125,11 +130,21 @@ final class OfficeMaintenancePlan
                         $year++;
                     }
                 }
-                $cost = self::cost($baseEx, $measure['vat_bps'], $year, $settings);
+                // Shared facilities are saved only on the first combined execution.
+                $saving=$sequence===0&&$cluster!==null?$cluster['saving_cents']:0;
+                $occBaseBefore=$baseBeforeFactors-$saving;
+                $occBaseEx=$baseEx;
+                if($saving!==0){
+                    $adjusted=max(0,$measure['quantity']*$measure['unit_cost_cents']-$saving)*$override['cost_factor_bps']/10000;
+                    foreach($appliedFactors as $factor)$adjusted=$adjusted*$factor['factor_bps']/10000;
+                    $occBaseEx=self::cents($adjusted);
+                }
+                $occBase=$saving===0?$base:($settings['include_vat']?self::add($occBaseEx,self::cents($occBaseEx*$measure['vat_bps']/10000)):$occBaseEx);
+                $cost = self::cost($occBaseEx, $measure['vat_bps'], $year, $settings);
                 $yearLoads[$year] = self::add($yearLoads[$year], $cost['total_cents']);
                 // Select visible years only after allocating the full building's annual budget.
                 if ($isSelected && $year >= $periodFrom && $year <= $periodTo) {
-                    $allocations = $measure['allocation_key_id'] === null ? [] : self::allocatedComponents($baseBeforeFactors, $baseEx, $base, $cost, $keys[$measure['allocation_key_id']]['members'], $settings['include_vat']);
+                    $allocations = $measure['allocation_key_id'] === null ? [] : self::allocatedComponents($occBaseBefore, $occBaseEx, $occBase, $cost, $keys[$measure['allocation_key_id']]['members'], $settings['include_vat']);
                     $occurrence = ['measure_id'=>$measure['id'], 'element_id'=>$measure['element_id'], 'defect_id'=>$measure['defect_id'],
                         'description'=>$measure['description'], 'kind'=>$measure['kind'], 'year'=>$year, 'occurrence'=>$sequence + 1,
                         'element_name'=>$elements[$measure['element_id']]['name'], 'element_code'=>$elements[$measure['element_id']]['code'],
@@ -138,9 +153,10 @@ final class OfficeMaintenancePlan
                         'source'=>$measure['source'], 'risk'=>$risk, 'mandatory'=>$protected, 'latest_year'=>$deadline,
                         'cost_factor_bps'=>$override['cost_factor_bps'], 'scenario_cost_factor_bps'=>$override['cost_factor_bps'],
                         'combined_cost_factor'=>$combinedFactor, 'applied_cost_factors'=>$appliedFactors,
-                        'base_before_factors_cents'=>$baseBeforeFactors, 'base_ex_vat_cents'=>$baseEx, 'base_cents'=>$base,
+                        'base_before_factors_cents'=>$occBaseBefore, 'base_ex_vat_cents'=>$occBaseEx, 'base_cents'=>$occBase,
                         ...$cost, 'allocation_key_id'=>$measure['allocation_key_id'], 'allocations'=>$allocations,
                         'unallocated_cents'=>$allocations === [] ? $cost['total_cents'] : 0];
+                    if($cluster!==null&&$sequence===0)$occurrence['optimization']=['basis_year'=>$cluster['basis_year'],'price_year'=>$optimization['price_year'],'saving_cents'=>$saving,'source'=>$optimization['source'],'reason'=>$optimization['reason'],'cycle_reason'=>$optimization['cycle_reason']];
                     if (isset($scope['member_id'])) {
                         $shares = array_column($allocations, null, 'member_id');
                         $share = $shares[$scope['member_id']];
@@ -247,6 +263,7 @@ final class OfficeMaintenancePlan
         return ['scenario'=>$scenario, 'settings'=>$settings, 'scope'=>$scope, 'scope_labels'=>$scopeLabels,
             'period'=>['from'=>$periodFrom, 'to'=>$periodTo, 'years'=>$period, 'filtered'=>$periodFiltered, 'label'=>$periodLabel],
             'fund_scope'=>$wholeBuilding ? 'whole_building' : 'partial_costs_only',
+            'optimization_active'=>$optimizationActive,
             'cost_factor_summary'=>[
                 'factors'=>$dossier['cost_factors'],
                 'applied_factor_ids'=>array_values(array_column(array_filter($dossier['cost_factors'], static fn(array $f): bool=>isset($appliedFactorIds[$f['id']])), 'id')),

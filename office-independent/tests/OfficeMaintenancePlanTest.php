@@ -552,4 +552,46 @@ $policyHtml=\Brebo\Office\Maintenance\OfficeMaintenancePolicyView::editor($chang
 mjopExpect(substr_count($policyHtml,'data-mjop-policy-range')===7&&substr_count($policyHtml,'data-ri-level=')===21,'Seven adjacent draggable three-point rows rendered.');
 mjopExpect(str_contains(\Brebo\Office\Maintenance\OfficeMaintenancePolicyView::summary($changed,$changed['defects'][0]),'herbeoordeling nodig'),'Earlier version visibly flagged.');
 
+
+// Explicit year policy and exact first-execution clustering.
+$yd=mjopFixture();
+$pf=$policyFixture;$pf['name']='Test termijnbeleid';$pf['starts']['structure']=1;
+$pf['year_rules']=['source'=>'Fictief vastgesteld beleid','condition'=>[10,8,5,3,1,0],'ri'=>[0,1,2,3,4,5,6,7,8],'pri'=>[0,2,4,6]];
+$yd=OfficeMaintenanceActions::apply($yd,['action'=>'save_policy','entity'=>$pf]);
+$yh=$yd['maintenance_policy']['active'];
+$yd=OfficeMaintenanceActions::apply($yd,['action'=>'save_defect','entity'=>['id'=>'d1','assessment_apply'=>'1','assessment_profile'=>$yh,'risk_effects'=>$effects]]);
+$adviceClass=\Brebo\Office\Maintenance\OfficeMaintenanceScheduleAdvice::class;
+$ya=$adviceClass::proposal($yd,$yd['measures'][0]);
+mjopExpect($ya['condition']===4&&$ya['ri']===2&&$ya['pri']===2&&$ya['advised_year']===2027,'Shortest explicit policy period from inspection date.');
+$yd=OfficeMaintenanceActions::apply($yd,['action'=>'save_year_advice','entity'=>['measure_id'=>'m1','source_hash'=>$ya['source_hash'],'accepted_year'=>2027]]);
+mjopExpect($adviceClass::current($yd,$yd['measures'][0]),'Accepted year tied to exact source.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($yd,['action'=>'save_year_advice','entity'=>['measure_id'=>'m1','source_hash'=>$ya['source_hash'],'accepted_year'=>2030,'reason'=>'test']]),'Cannot exceed technical deadline.');
+$cl=mjopFixture();$cl['elements'][0]['zone']='Oost';
+$cl['settings']['horizon']=6;
+$cl['measures'][0]['first_year']=2028;$cl['measures'][0]['cycle_years']=3;$cl['measures'][0]['unit_cost_cents']=2400000;
+$cl['measures'][]=array_replace($cl['measures'][0],['id'=>'m2','description'=>'Voegwerk','unit_cost_cents'=>1600000,'first_year'=>2029,'cycle_years'=>3]);
+$rawCluster=['name'=>'Fictief gevelcluster','year'=>2028,'source'=>'Fictieve afzonderlijke en gecombineerde offertes','reason'=>'Een jaar vervroegen om steiger en bouwplaats te delen.','cycle_reason'=>'Vervroegde cyclus beoordeeld; volgende onderhoudsjaren zichtbaar.',
+    'combined_scaffold_euros'=>'7000','combined_site_euros'=>'3000','members'=>[
+        ['measure_id'=>'m1','scaffold_euros'=>'6000','site_euros'=>'2500'],['measure_id'=>'m2','scaffold_euros'=>'6000','site_euros'=>'2500']]];
+$cl=OfficeMaintenanceInput::validate($cl);
+$bp=OfficeMaintenancePlan::build($cl);
+$candidates=\Brebo\Office\Maintenance\OfficeMaintenanceOptimization::candidates($cl);
+mjopExpect(count($candidates)===1&&$candidates[0]['year']===2028&&$candidates[0]['measure_ids']===['m1','m2'],'Automatic opportunity is grounded in same zone and earlier year.');
+$opt=OfficeMaintenanceActions::apply($cl,['action'=>'save_optimization','entity'=>$rawCluster]);
+$cs=end($opt['scenarios']);$op=OfficeMaintenancePlan::build($opt,$cs['id']);
+mjopExpect($cs['optimization']['saving_cents']===700000&&$op['optimization_active'],'Exact direct savings and active scenario.');
+mjopExpect(OfficeMaintenancePlan::build($opt)['summary']===$bp['summary'],'Technical baseline not altered.');
+mjopExpect($bp['summary']['total_cents']-$op['summary']['total_cents']===700000,'First-execution savings applied once; recurrent costs retained.');
+mjopExpect(array_column(array_filter($op['occurrences'],static fn($x)=>$x['measure_id']==='m2'),'year')===[2028,2031],'Cluster year and unchanged recurring interval.');
+$share=OfficeMaintenancePlan::build($opt,$cs['id'],['allocation_key_id'=>'k1','member_id'=>'a']);
+mjopExpect($share['summary']['total_cents']===(int)round($op['summary']['total_cents']*.6),'Cluster cost allocation still reconciles.');
+$stale=$opt;$stale['measures'][0]['unit_cost_cents']++;
+$stalePlan=OfficeMaintenancePlan::build($stale,$cs['id']);
+mjopExpect(!$stalePlan['optimization_active']&&in_array('optimization_stale',array_column($stalePlan['warnings'],'code'),true),'Changed source invalidates active savings.');
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($cl,['action'=>'save_optimization','entity'=>array_replace($rawCluster,['year'=>2030])]),'Cluster cannot exceed technical deadline.');
+$bad=$rawCluster;$bad['members'][1]['measure_id']='m1';
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($cl,['action'=>'save_optimization','entity'=>$bad]),'No duplicate savings for the same measure.');
+$critical=$cl;$critical['defects'][0]['risk']='critical';
+mjopInvalid(fn()=>OfficeMaintenanceActions::apply($critical,['action'=>'save_optimization','entity'=>$rawCluster]),'Critical safety is not optimized.');
+
 echo 'OFFICE_MAINTENANCE_PLAN_PASS checks='.$checks.PHP_EOL;

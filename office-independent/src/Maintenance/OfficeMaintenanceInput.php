@@ -5,6 +5,7 @@ namespace Brebo\Office\Maintenance;
 
 use InvalidArgumentException;
 require_once __DIR__.'/OfficeMaintenancePolicy.php';
+require_once __DIR__.'/OfficeMaintenanceOptimization.php';
 
 /** Typed, versioned inspection input. No licensed NEN catalogue or scoring matrix is embedded. */
 final class OfficeMaintenanceInput
@@ -164,6 +165,7 @@ final class OfficeMaintenanceInput
                 'source'=>self::string($row['source'] ?? '', 'kostenbron', 500),
                 'notes'=>self::string($row['notes'] ?? '', 'maatregeltoelichting', 4000)];
             if ($measure['quantity'] * $measure['unit_cost_cents'] > self::MAX_CENTS) self::fail('Het basisbedrag van een maatregel is te groot.');
+            if(isset($row['year_advice']))$measure['year_advice']=OfficeMaintenanceScheduleAdvice::recorded($row['year_advice']);
             $measures[$id] = $measure;
             $out['measures'][] = $measure;
         }
@@ -185,6 +187,7 @@ final class OfficeMaintenanceInput
                 'annual_budget_cents'=>self::integer($row['annual_budget_cents'] ?? 0, 'jaarbudget', 0, self::MAX_CENTS),
                 'year_shift'=>self::integer($row['year_shift'] ?? 0, 'jaarverschuiving', -20, 20),
                 'measure_overrides'=>array_values($overrides)];
+            if(isset($row['optimization'])){if($id==='basis')self::fail('De technische basis mag niet worden geoptimaliseerd.');$scenario['optimization']=OfficeMaintenanceOptimization::validate($row['optimization']);}
             $scenarios[$id] = $scenario;
             $out['scenarios'][] = $scenario;
         }
