@@ -51,7 +51,17 @@ final class OfficeMaintenanceActions
             $dossier['maintenance_policy']=OfficeMaintenancePolicy::save($dossier['maintenance_policy']??null,$post['entity']);
             return OfficeMaintenanceInput::validate($dossier);
         }
+        if($action==='save_year_advice')return OfficeMaintenanceInput::validate(OfficeMaintenanceScheduleAdvice::accept(OfficeMaintenanceInput::validate($dossier),$post['entity']));
+        if($action==='save_optimization'){
+            $dossier=OfficeMaintenanceInput::validate($dossier);
+            $o=OfficeMaintenanceOptimization::create($dossier,$post['entity']);
+            if(count($dossier['scenarios'])>=20)throw new DomainException('Archiveer eerst een ongebruikt scenario.');
+            $dossier['scenarios'][]=['id'=>'cluster-'.bin2hex(random_bytes(8)),'name'=>$o['name'],'mode'=>'custom','description'=>$o['reason'],
+                'annual_budget_cents'=>0,'year_shift'=>0,'measure_overrides'=>[],'optimization'=>$o];
+            return OfficeMaintenanceInput::validate($dossier);
+        }
         $raw=$post['entity'];
+        unset($raw['year_advice'],$raw['optimization']);
         $apply=$raw['assessment_apply']??null;
         $effects=$raw['risk_effects']??null;
         $profile=$raw['assessment_profile']??null;

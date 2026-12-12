@@ -483,6 +483,40 @@ final class OfficeMaintenanceView
         $e=array_replace($c['reference_defaults']??[],$c['matrix_defaults']??[],self::current($c,'measures'));$f=self::form($c,'save_measure',$e['id']??'').'<div class="mjop-form-grid">'.self::select('Bouwdeel','element_id',self::options($d['elements']),$e['element_id']??'','required').self::select('Gekoppeld gebrek','defect_id',self::options($d['defects'],'description','Geen gebrek: preventief / verbetering'),$e['defect_id']??'').self::textarea('Maatregelomschrijving','description',$e['description']??'').self::select('Soort maatregel','kind',[''=>'Kies maatregelsoort','herstel'=>'Herstel','vervanging'=>'Vervanging','preventief'=>'Preventief onderhoud','verbetering'=>'Verbetering'],$e['kind']??'herstel','required').self::input('Hoeveelheid','quantity',$e['quantity']??1,'number','required min="0" step="0.0001"').self::input('Eenheid','unit',$e['unit']??'st','text','required maxlength="30"').self::input('Eenheidsraming exclusief btw (€)','unit_cost_euros',self::amount($e,'unit_cost_cents',0),'number','required min="0" step="any"').self::input('Btw-tarief (%)','vat_percent',self::amount($e,'vat_bps',2100),'number','required min="0" max="100" step="0.01"').self::input('Eerste uitvoeringsjaar','first_year',$e['first_year']??$d['settings']['start_year'],'number','required min="1900" max="2260"').self::input('Cyclus in jaren (0 = eenmalig)','cycle_years',$e['cycle_years']??0,'number','required min="0" max="100"').self::input('Technisch uiterlijk jaar','latest_year',$e['latest_year']??'','number','min="1900" max="2260"').self::select('Verdeelsleutel','allocation_key_id',self::options($d['allocation_keys'],'name','Nog niet toegerekend'),$e['allocation_key_id']??'').self::input('Ramingsbron / kengetal / prijspeil','source',$e['source']??'','text','maxlength="500"').self::textarea('Toelichting en afbakening','notes',$e['notes']??'').'</div>'.self::check('Verplichte maatregel: niet uitschakelen of later plannen','mandatory',(bool)($e['mandatory']??false)).self::submit(($e['id']??'')===''?'Maatregel toevoegen':'Maatregel bijwerken');return $h.'<section class="mjop-panel" id="mjop-editor"><h2>'.(($e['id']??'')===''?'Maatregel toevoegen':'Maatregel bewerken').'</h2>'.$f.'</section>';
     }
 
+    private static function optimizationWorkspace(array $c):string
+    {
+        $d=$c['dossier'];$plan=$c['plan'];$rounding=(int)$d['settings']['estimate_rounding_euros'];$rows=[];$forms='';
+        foreach($d['measures'] as $m){
+            $p=OfficeMaintenanceScheduleAdvice::proposal($d,$m);$record=$m['year_advice']??null;
+            $rows[]=[$m['description'],$m['first_year'],$p['advised_year']??'—',$p['latest_year']??$m['latest_year']??'—',
+                $record===null?($p===null?'Nog geen complete beleids-/inspectiegrondslag':'Concept'): (OfficeMaintenanceScheduleAdvice::current($d,$m)?'Vastgelegd':'Herbeoordeling nodig'),
+                $p['explanation']??'Handmatig technisch advies blijft leidend.'];
+            if($p!==null&&$c['can_manage']){
+                $forms.='<details class="mjop-editor"><summary>'.self::h($m['description']).' – advies '.$p['advised_year'].'</summary><p>'.self::h($p['explanation']).'</p>'.self::form($c,'save_year_advice')
+                    .'<input type="hidden" name="entity[measure_id]" value="'.self::h($m['id']).'"><input type="hidden" name="entity[source_hash]" value="'.self::h($p['source_hash']).'">'
+                    .self::input('Technisch adviesjaar vastleggen','accepted_year',$p['advised_year'],'number','min="1900" max="2260" required')
+                    .self::textarea('Motivatie bij afwijking','reason','').self::submit('Technisch planjaar bevestigen').'</details>';
+            }
+        }
+        $h=self::panel('Onderbouwde technische planjaren',OfficeMaintenanceReport::table(['Maatregel','Huidig basisjaar','Beleidsadvies','Uiterlijk','Status','Onderbouwing'],$rows).$forms,
+            'Het advies is een voorstel uit vooraf vastgelegde beleidstermijnen, bevestigde conditie en actuele RI/PRI. De inspecteur bevestigt het jaar. De technische basis blijft bij optimalisatie ongewijzigd.');
+        $o=$plan['scenario']['optimization']??null;
+        if($o!==null){
+            $active=$plan['optimization_active']??false;
+            $h.=self::panel('Clusterbesluit','<p>'.self::h($o['reason']).'</p><p>'.self::h($o['cycle_reason']).'</p><p>Bron: '.self::h($o['source']).' · prijspeil '.$o['price_year'].'</p><p><strong>'.($active?'Directe uitvoeringsbesparing vóór factoren, index en btw: '.self::h(OfficeMaintenanceReport::money($o['saving_cents'],1)):'Niet actief – bron gewijzigd').'</strong></p><p class="mjop-note">Een clusterbedrag betreft het gehele gebouwcluster, niet een gefilterde periode of kostendrager. Vergelijk ook de scenariojaarlasten en herhalingen.</p>');
+        }
+        if(!$c['can_manage']||count($d['measures'])<2)return $h;
+        $options=self::options($d['measures'],'description','Geen maatregel');
+        $f=self::form($c,'save_optimization').'<div class="mjop-form-grid">'.self::input('Naam clusterscenario','name','','text','required maxlength="150"').self::input('Gezamenlijk uitvoeringsjaar','year',$d['settings']['start_year'],'number','required min="1900" max="2260"').self::input('Ramingsbron gedeelde kosten','source','','text','required maxlength="500"').'</div>';
+        $f.='<p class="mjop-note">Selecteer 2–6 maatregelen uit dezelfde uitvoeringszone. Vul uitsluitend de steiger- en bouwplaatskosten in die aantoonbaar al in de bestaande afzonderlijke ramingen zitten. Geef per regel nul op wanneer een kostenpost niet geldt. Besparing wordt alleen bij de eerste gecombineerde uitvoering verwerkt.</p><div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Maatregel</th><th>Afzonderlijke steigerkosten (€)</th><th>Afzonderlijke bouwplaatskosten (€)</th></tr></thead><tbody>';
+        for($i=0;$i<6;$i++){
+            $pre='entity[members]['.$i.']';$f.='<tr><td><select aria-label="Maatregel '.($i+1).'" name="'.$pre.'[measure_id]">';foreach($options as $id=>$label)$f.='<option value="'.self::h($id).'">'.self::h($label).'</option>';
+            $f.='</select></td><td><input aria-label="Afzonderlijke steigerkosten '.($i+1).'" type="number" min="0" step="0.01" name="'.$pre.'[scaffold_euros]" value="0"></td><td><input aria-label="Afzonderlijke bouwplaatskosten '.($i+1).'" type="number" min="0" step="0.01" name="'.$pre.'[site_euros]" value="0"></td></tr>';
+        }
+        $f.='</tbody></table></div><div class="mjop-form-grid">'.self::input('Gecombineerde steigerkosten (€)','combined_scaffold_euros','','number','required min="0" step="0.01"').self::input('Gecombineerde bouwplaatskosten (€)','combined_site_euros','','number','required min="0" step="0.01"').self::textarea('Motivatie, bereikbaarheid en technisch verantwoord verschuiven','reason','').self::textarea('Gevolgen voor restlevensduur en toekomstige onderhoudscycli','cycle_reason','').'</div>'.self::submit('Bevestig afzonderlijk optimalisatiescenario');
+        return $h.self::panel('Maatregelen clusteren',$f,'Het technisch basisscenario wordt niet aangepast. Kritieke of achterstallige maatregelen worden geweigerd. De huidige versie maakt één cluster per alternatief scenario.');
+    }
+
     private static function planning(array $c):string
     {
         $p=$c['plan'];
@@ -490,6 +524,7 @@ final class OfficeMaintenanceView
         $f='<form class="mjop-form" method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'"><input type="hidden" name="tab" value="planning"><input type="hidden" name="scenario_id" value="'.self::h($c['scenario_id']??'basis').'">'.self::hiddenScope($c,['year','year_from','year_to']).self::periodFields((int)$c['dossier']['settings']['start_year'],(int)$c['dossier']['settings']['start_year']+(int)$c['dossier']['settings']['horizon']-1,self::scope($c),self::url($c,['tab'=>'overview']).'#mjop-plan-settings').'<div class="mjop-form-actions"><button class="mjop-button" type="submit">Periode toepassen</button><span>De selectie verandert het opgeslagen onderhoudsplan niet.</span></div></form>';
         $h=self::panel('Tijdlijn instellen',$f).OfficeMaintenanceReport::warnings($p['warnings']??[]);
         $h.=OfficeMaintenancePlanningBoard::render($matrix,$c);
+        $h.='<details class="mjop-editor"><summary>Technisch planjaaradvies en optimalisatie</summary>'.self::optimizationWorkspace($c).'</details>';
         $h.=self::panel('Jaarplanning',OfficeMaintenanceReport::costChart($p['years'],'Onderhoudsraming per jaar',(int)($c['dossier']['settings']['estimate_rounding_euros']??100)));
         $rows=[];
         foreach($p['years'] as $r)$rows[]=[$r['year'],self::money($r['base_cents'],$c),self::money($r['indexed_cents'],$c),self::money($r['vat_cents'],$c),self::money($r['total_cents'],$c),self::money($r['budget_excess_cents'],$c)];

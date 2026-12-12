@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Brebo\Office\Maintenance;
 
 use InvalidArgumentException;
+require_once __DIR__.'/OfficeMaintenanceScheduleAdvice.php';
 
 /** Client policy, not a normative condition-scoring table. Immutable versions in existing building dossier. */
 final class OfficeMaintenancePolicy
@@ -41,6 +42,7 @@ final class OfficeMaintenancePolicy
         $out=['name'=>self::label($raw['name']??null,180,true),'plan_type'=>$raw['plan_type'],'starts'=>[],'pri'=>[]];
         foreach(self::ASPECTS as $key=>$label)$out['starts'][$key]=self::integer($starts[$key]??null,1,7);
         foreach($pri as $n)$out['pri'][]=self::integer($n,1,4);
+        $rules=OfficeMaintenanceScheduleAdvice::rules($raw['year_rules']??null);if($rules!==null)$out['year_rules']=$rules;
         return $out;
     }
     public static function fingerprint(array $profile): string

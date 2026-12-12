@@ -30,7 +30,14 @@ final class OfficeMaintenancePolicyView
         $h.='<div class="mjop-policy-row"><strong>PRI 1–4</strong><div class="mjop-policy-scale">';
         foreach($profile['pri'] as $i=>$value)$h.='<select aria-label="PRI voor RI '.($i+1).'" name="entity[pri]['.$i.']"'.(!$manage?' disabled':'').'>'.self::options([1=>'1',2=>'2',3=>'3',4=>'4'],$value).'</select>';
         $h.='</div></div></div></div><p class="mjop-note">H = hoog, G = gemiddeld, L = laag. 1 = hoogste RI-prioriteit; 9 = laagste. PRI-indeling is onafhankelijk aanpasbaar. Alle opgeslagen profielen blijven als versies in dit dossier beschikbaar.</p>';
-        return $h;
+        $rules=$profile['year_rules']??[];
+        $h.='<details class="mjop-editor"'.($rules!==[]?' open':'').'><summary>Planjaarregels vooraf vastleggen</summary><p class="mjop-note">Aantal jaren na inspectiedatum; de kortste van conditie-, RI- en PRI-termijn begrenst het advies. Technische uiterste jaren en veiligheid gaan voor. Leeg laten als er nog geen onderbouwde beleidsregel is. Geen voorgeschreven NEN-planjaren.</p><label class="mjop-field"><span>Bron / beleidsbesluit</span><input name="entity[year_rules][source]" maxlength="500" value="'.self::h($rules['source']??'').'"'.(!$manage?' disabled':'').'></label>';
+        foreach(['condition'=>[6,'Conditie'],'ri'=>[9,'RI'],'pri'=>[4,'PRI']] as $key=>[$count,$label]){
+            $h.='<div class="mjop-form-grid">';
+            for($i=0;$i<$count;$i++)$h.='<label class="mjop-field"><span>'.$label.' '.($i+1).' (jaren)</span><input type="number" min="0" max="60" step="1" name="entity[year_rules]['.$key.']['.$i.']" value="'.self::h($rules[$key][$i]??'').'"'.(!$manage?' disabled':'').'></label>';
+            $h.='</div>';
+        }
+        return $h.'</details>';
     }
     public static function assessmentFields(array $d,array $defect): string
     {
