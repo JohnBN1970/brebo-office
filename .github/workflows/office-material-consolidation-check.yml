@@ -4,6 +4,14 @@ on:
   pull_request:
     paths:
       - 'office-independent/src/WorkingBudget/StockLedgerService.php'
+      - 'office-independent/src/Resources/OfficeStockWorkspace.php'
+      - 'office-independent/public/office-stock.php'
+      - 'office-independent/resources/office-stock.css'
+      - 'office-independent/tests/OfficeStockWorkspaceHttpFixture.php'
+      - 'office-independent/src/Intake/OfficeNavigation.php'
+      - 'office-independent/public/office-settings.php'
+      - 'office-independent/public/index.php'
+      - 'office-independent/deployment/hostinger/office-test-index.php'
       - 'office-independent/tests/StockLedgerMariaDbTest.php'
       - 'office-independent/schema/office-stock-ledger.sql'
       - 'scripts/deployment/office_test_stock_ledger_migration.php'
@@ -52,6 +60,13 @@ jobs:
       - name: PHP syntax checks
         run: |
           set -euo pipefail
+          php -l office-independent/src/Resources/OfficeStockWorkspace.php
+          php -l office-independent/public/office-stock.php
+          php -l office-independent/tests/OfficeStockWorkspaceHttpFixture.php
+          php -l office-independent/src/Intake/OfficeNavigation.php
+          php -l office-independent/public/office-settings.php
+          php -l office-independent/public/index.php
+          php -l office-independent/deployment/hostinger/office-test-index.php
           php -l office-independent/src/WorkingBudget/StockLedgerService.php
           php -l office-independent/tests/StockLedgerMariaDbTest.php
           php -l scripts/deployment/office_test_stock_ledger_migration.php
