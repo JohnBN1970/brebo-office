@@ -53,4 +53,24 @@ final class OfficeProjectBreakdownWriter
             if (!$check->fetchColumn()) throw new \DomainException('Categorie en risico moeten bij hetzelfde project horen.');
         }
     }
+
+    public function updatePackage(int $projectId, int $nodeId, int $revision, int $operatorId, string $title, string $description): void
+    {
+        $title = trim($title);
+        $description = trim($description);
+        if (min($projectId, $nodeId, $revision, $operatorId) < 1
+            || !preg_match('/\A.{1,200}\z/us', $title) || strlen($description) > 64000 || !preg_match('//u', $description)) {
+            throw new \InvalidArgumentException('Ongeldige werkpakketgegevens.');
+        }
+        $current = $this->db->prepare('SELECT title,description FROM office_project_wbs_nodes WHERE project_id=? AND id=? AND revision=?');
+        $current->execute([$projectId, $nodeId, $revision]);
+        $node = $current->fetch(PDO::FETCH_ASSOC);
+        if (!$node) throw new \DomainException('Werkpakket gewijzigd of niet beschikbaar.');
+        if ($node['title'] === $title && (string)$node['description'] === $description) return;
+
+        $update = $this->db->prepare('UPDATE office_project_wbs_nodes SET title=?,description=?,updated_by=?,revision=revision+1
+            WHERE project_id=? AND id=? AND revision=?');
+        $update->execute([$title, $description, $operatorId, $projectId, $nodeId, $revision]);
+        if ($update->rowCount() !== 1) throw new \DomainException('Werkpakket gewijzigd of niet beschikbaar.');
+    }
 }

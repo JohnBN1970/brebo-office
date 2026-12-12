@@ -847,7 +847,7 @@ final class OfficeCalcCrmDraftLineRepository
             }
             $properties=OfficeCalcLineRules::normalize($merged);
             $priorFinancial=$previous;$nextFinancial=$properties;
-            unset($priorFinancial['reviewed'],$nextFinancial['reviewed']);
+            unset($priorFinancial['reviewed'],$nextFinancial['reviewed'],$priorFinancial['print_visibility'],$nextFinancial['print_visibility']);
             if(!array_key_exists('reviewed',$input)&&$priorFinancial!==$nextFinancial)$properties['reviewed']=false;
             $recipe=self::recipeMetadata($row);
             if($properties['actual_quantity']!==null&&is_array($recipe['input']['dwelling_application']??null))
@@ -864,8 +864,9 @@ final class OfficeCalcCrmDraftLineRepository
             if(strlen($encoded)>65000)throw new DomainException('De regel bevat te veel brongegevens.');
             $q=$this->db->prepare('UPDATE calculation_lines SET source_details=? WHERE id=? AND version_id=?');
             $q->execute([$encoded,$row['id'],$version]);
-            $this->refreshDirectCost($version);
-            $audit->record($draft,$actor,'line_saved','Regeleigenschappen: '.OfficeCalcLineRules::LABELS[$properties['type']].' · btw '.$properties['vat_percent'].'%'.($properties['reviewed']?' · gecontroleerd':''),$before,$audit->state($draft));
+            // Presentation-only changes retain the financial review and do not rewrite stored financial totals.
+            if($priorFinancial!==$nextFinancial||$previous['print_visibility']===$properties['print_visibility'])$this->refreshDirectCost($version);
+            $audit->record($draft,$actor,'line_saved','Regeleigenschappen: '.OfficeCalcLineRules::LABELS[$properties['type']].' · btw '.$properties['vat_percent'].'%'.($properties['reviewed']?' · gecontroleerd':'').' · Afdruk: '.OfficeCalcLineRules::PRINT_VISIBILITY[$properties['print_visibility']],$before,$audit->state($draft));
             $this->db->commit();
         } catch(Throwable $error) {if($this->db->inTransaction())$this->db->rollBack();throw $error;}
     }
@@ -1045,6 +1046,7 @@ final class OfficeCalcCrmDraftLineRepository
                 'vat_total'=>$ruleProjection['vat_total'],
                 'reviewed'=>$ruleProjection['reviewed'],
                 'distribution'=>$ruleProjection['distribution'],
+                'print_visibility'=>$ruleProjection['print_visibility'],
                 'description'=>$row['description'],
                 'quantity'=>(int)$row['quantity'],
                 'quantity_decimal'=>(string)$row['quantity'],

@@ -71,6 +71,38 @@ if($snapshot['status']!==200||$snapshot['body']['employee']!==['id'=>'101','disp
 $other=$bootstrapService->bootstrap($tokens[103],static fn($id)=>[],static fn($id)=>$bootstrapRepo->workspace($id,true));
 if($other['body']['projects']!==[['id'=>'20','name'=>'Fixture B','zones'=>[]]])throw new RuntimeException('workspace_project_isolation_failed');
 echo "ONSITE_CANONICAL_WORKSPACE_PASS\n";
+
+ // Native zones use existing Office building/project/team assignments, not a Drupal projection.
+$db->exec('CREATE TEMPORARY TABLE office_buildings(id BIGINT UNSIGNED PRIMARY KEY,active TINYINT NOT NULL)');
+$db->exec('CREATE TEMPORARY TABLE office_project_buildings(project_id BIGINT UNSIGNED NOT NULL,building_id BIGINT UNSIGNED NOT NULL)');
+$db->exec('CREATE TEMPORARY TABLE office_building_zones(id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED NOT NULL,zone_name VARCHAR(160),latitude DECIMAL(10,7),longitude DECIMAL(10,7),radius_metres DECIMAL(9,2),active TINYINT NOT NULL)');
+$db->exec('INSERT INTO office_buildings VALUES(1,1),(2,1),(3,0)');
+$db->exec('INSERT INTO office_project_buildings VALUES(10,1),(20,2),(10,3)');
+$db->exec("INSERT INTO office_building_zones VALUES(11,1,'Entry',51.5,4.3,100,1),(12,1,'Inactive zone',51.5,4.3,100,0),(13,2,'Other team',51.5,4.3,100,1),(14,3,'Inactive building',51.5,4.3,100,1),(15,1,'Oversized',51.5,4.3,1500,1),(16,1,'Invalid latitude',91,4.3,100,1)");
+$nativeLoad=static fn($id)=>$bootstrapRepo->forEmployee($id,true);
+$workspaceLoad=static fn($id)=>$bootstrapRepo->workspace($id,true);
+$native=$bootstrapService->bootstrap($tokens[101],$nativeLoad,$workspaceLoad);
+if($native['status']!==200 || $native['body']['employee']['display_name']!=='Fixture A'
+    ||count($native['body']['projects'])!==1 ||$native['body']['projects'][0]['id']!=='10'
+    ||array_column($native['body']['projects'][0]['zones'],'id')!==['11'])throw new RuntimeException('native_bootstrap_scope_failed');
+$nativeOther=$bootstrapService->bootstrap($tokens[103],$nativeLoad,$workspaceLoad);
+if($nativeOther['status']!==200||array_column($nativeOther['body']['projects'][0]['zones'],'id')!==['13'])throw new RuntimeException('native_other_team_failed');
+if($bootstrapService->bootstrap($tokens[104],$nativeLoad,$workspaceLoad)['status']!==401
+  ||$bootstrapService->bootstrap(str_repeat('Z',43),$nativeLoad,$workspaceLoad)['status']!==401)throw new RuntimeException('native_device_guard_failed');
+$db->exec('UPDATE office_onsite_device_tokens SET revoked_at=UTC_TIMESTAMP() WHERE person_id=102');
+if($bootstrapService->bootstrap($tokens[102],$nativeLoad,$workspaceLoad)['status']!==401)throw new RuntimeException('native_revocation_guard_failed');
+$db->exec('UPDATE office_onsite_device_tokens SET revoked_at=NULL WHERE person_id=102');
+$db->exec('DELETE FROM office_project_buildings WHERE project_id=20');
+$withoutZone=$bootstrapService->bootstrap($tokens[103],$nativeLoad,$workspaceLoad);
+if($withoutZone['status']!==200||$withoutZone['body']['projects']!==[['id'=>'20','name'=>'Fixture B','zones'=>[]]])throw new RuntimeException('native_project_without_zones_failed');
+foreach(['office_building_zones','office_project_buildings','office_buildings'] as $table)$db->exec('DROP TEMPORARY TABLE '.$table);
+$endpoint=file_get_contents($root.'/public/onsite-bootstrap.php');
+if(!str_contains($endpoint,'$repository->forEmployee($employeeId, $nativeBuildingZones)')
+  ||!str_contains($endpoint,'OFFICE_ONSITE_NATIVE_BUILDING_ZONES_VERIFIED')
+  ||!str_contains($endpoint,'OFFICE_NATIVE_BUILDING_ZONES_SCHEMA_VERIFIED')
+  ||!str_contains($endpoint,'OFFICE_ONSITE_ZONE_SYNC_VERIFIED'))throw new RuntimeException('native_bootstrap_route_contract_failed');
+echo "ONSITE_NATIVE_BOOTSTRAP_SCOPE_PASS\n";
+
 $packages=new OnSiteWorkPackageRepository($db);
 $packages->release(1,10,11,1,0,'Fixture',[101],[]);
 $folder=sys_get_temp_dir().'/onsite-report-fixture-'.bin2hex(random_bytes(12));

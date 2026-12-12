@@ -7,31 +7,40 @@ $db=new PDO($dsn,'root',getenv('MATERIAL_TEST_PASSWORD')?:'',[PDO::ATTR_ERRMODE=
 foreach([
  'CREATE TABLE office_operator_accounts(id VARCHAR(128) PRIMARY KEY,username VARCHAR(190),can_edit_crm TINYINT,active TINYINT)',
  'CREATE TABLE office_operator_sessions(token_hash CHAR(64) PRIMARY KEY,operator_id VARCHAR(128),expires_at DATETIME,revoked_at DATETIME NULL)',
- 'CREATE TABLE office_module_permissions(operator_id VARCHAR(128),module VARCHAR(32),permission VARCHAR(32))',
- 'CREATE TABLE brebo_supplier(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,name VARCHAR(255),active TINYINT)',
- 'CREATE TABLE brebo_article(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,code VARCHAR(64) UNIQUE,description VARCHAR(512),search_text TEXT,base_unit VARCHAR(16),cost_category VARCHAR(32),active TINYINT,created INT,changed INT)',
- 'CREATE TABLE brebo_supplier_article(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,article_id INT,supplier_id INT,supplier_article_no VARCHAR(128),order_unit VARCHAR(16),use_unit VARCHAR(16),conversion_factor DECIMAL(18,6),minimum_order DECIMAL(18,4),active TINYINT,UNIQUE KEY supplier_code(supplier_id,supplier_article_no))',
- 'CREATE TABLE brebo_catalog_import(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,supplier_id INT,standard VARCHAR(32),source_name VARCHAR(255),source_hash CHAR(64) UNIQUE,price_date VARCHAR(10),status VARCHAR(32),record_count INT,created INT)',
- 'CREATE TABLE brebo_article_price(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,supplier_article_id INT,catalog_import_id INT,valid_from VARCHAR(10),valid_until VARCHAR(10) NULL,quantity_from DECIMAL(18,4),net_price DECIMAL(18,4),currency CHAR(3))'
+ 'CREATE TABLE office_module_permissions(operator_id VARCHAR(128),module VARCHAR(32),permission VARCHAR(32))'
+
 ]as$sql)$db->exec($sql);
-$db->exec(file_get_contents(__DIR__.'/../deployment/hostinger/sql/material-import-review-ledger.sql'));
+$db->exec('CREATE TABLE office_development_migrations(migration_id VARCHAR(191) PRIMARY KEY,checksum CHAR(64) NOT NULL) ENGINE=InnoDB');
+require_once __DIR__.'/../deployment/vps/material-catalog-migrate.php';
+if(materialCatalogMigrate($db,dirname(__DIR__),false)!=='PENDING_EMPTY_TARGET')throw new RuntimeException('Expected empty target plan');
+if((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='brebo_supplier'")->fetchColumn()!==0)throw new RuntimeException('Plan wrote schema');
+if(materialCatalogMigrate($db,dirname(__DIR__),true)!=='CREATED_REQUIRES_VERIFICATION_AND_ACTIVATION')throw new RuntimeException('Schema installation failed');
+try {
+ materialCatalogMigrate($db,dirname(__DIR__),true);
+ throw new LogicException('Existing target was not rejected');
+} catch(RuntimeException $e) {
+ if($e->getMessage()!=='EXISTING_OR_PARTIAL_CATALOG_REQUIRES_RECONCILIATION')throw $e;
+}
+if((int)$db->query("SELECT COUNT(*) FROM office_development_migrations WHERE migration_id='canonical-material-catalog-20261212-v1'")->fetchColumn()!==1)throw new RuntimeException('Missing migration ledger');
+echo "MATERIAL_CATALOG_MIGRATION=PASS\n";
 require_once __DIR__.'/../src/Documents/OfficeDocumentRegistry.php';
 foreach(\Brebo\Office\Documents\OfficeDocumentRegistry::schema()as$sql)$db->exec($sql);
-$db->exec("INSERT INTO office_operator_accounts VALUES('alice','alice-test',0,1),('bob','bob-test',0,1); INSERT INTO office_module_permissions VALUES('alice','materials','read'),('alice','materials','import'),('bob','materials','read'); INSERT INTO brebo_supplier(name,active)VALUES('Leverancier A',1)");
+$db->exec("INSERT INTO office_operator_accounts VALUES('alice','alice-test',0,1),('bob','bob-test',0,1); INSERT INTO office_module_permissions VALUES('alice','materials','read'),('alice','materials','import'),('bob','materials','read'); INSERT INTO brebo_supplier(code,name,active)VALUES('CI-A','Leverancier A',1)");
 $alice=str_repeat('a',64);$bob=str_repeat('b',64);$q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 foreach(['alice'=>$alice,'bob'=>$bob]as$id=>$token)$q->execute([hash('sha256',$token),$id,gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=sys_get_temp_dir().'/office-material-http-'.bin2hex(random_bytes(8));mkdir($root,0700);mkdir($root.'/public',0700);mkdir($root.'/storage',0700);
 $page=realpath(__DIR__.'/../public/office-materials.php');
-file_put_contents($root.'/public/router.php',"<?php \$_SERVER['HTTPS']='on'; require ".var_export($page,true).";");
-$env=getenv();foreach(['OFFICE_BASE_PATH'=>'/office-test','OFFICE_MATERIALS_ENABLED'=>'enabled','OFFICE_PUBLIC_HOST'=>'office-materials.test','OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>'root','OFFICE_INTAKE_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>$dsn,'OFFICE_MATERIALS_CANONICAL_DB_USER'=>'root','OFFICE_MATERIALS_CANONICAL_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_DOCUMENT_STORAGE_ROOT'=>$root.'/storage']as$key=>$value)$env[$key]=$value;
+$nav=realpath(__DIR__.'/../src/Intake/OfficeNavigation.php');
+file_put_contents($root.'/public/router.php',"<?php \$_SERVER['HTTPS']='on'; require ".var_export($nav,true)."; \\Brebo\\Office\\Intake\\OfficeNavigation::register(); require ".var_export($page,true).";");
+$env=getenv();foreach(['OFFICE_BASE_PATH'=>'/office-test','OFFICE_MATERIALS_ENABLED'=>'enabled','OFFICE_TEST_NAV_V2_ENABLED'=>'enabled','OFFICE_PUBLIC_HOST'=>'office-materials.test','OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>'root','OFFICE_INTAKE_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>$dsn,'OFFICE_MATERIALS_CANONICAL_DB_USER'=>'root','OFFICE_MATERIALS_CANONICAL_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_DOCUMENT_STORAGE_ROOT'=>$root.'/storage']as$key=>$value)$env[$key]=$value;
 putenv('OFFICE_BASE_PATH=/office-test');require_once __DIR__.'/../src/Intake/OfficeMount.php';$sessionName=\Brebo\Office\Intake\OfficeMount::cookieName('session');
 $port=random_int(18000,22000);$pipes=[];$process=proc_open([PHP_BINARY,'-S','127.0.0.1:'.$port,'-t',$root.'/public',$root.'/public/router.php'],[['pipe','r'],['file',$root.'/server.log','a'],['file',$root.'/server.log','a']],$pipes,null,$env);
 if(!is_resource($process))throw new RuntimeException('PHP test server could not start');
 $cookies=[];
-$request=static function(?string $token,array $post=[])use($port,$sessionName,&$cookies):array{
+$request=static function(?string $token,array $post=[],string $query='')use($port,$sessionName,&$cookies):array{
  $headers=['Host: office-materials.test'];$jar=$cookies;if($token!==null)$jar[$sessionName]=$token;
  if($jar!==[])$headers[]='Cookie: '.implode('; ',array_map(static fn(string $k,string $v):string=>$k.'='.$v,array_keys($jar),array_values($jar)));
- $curl=curl_init('http://127.0.0.1:'.$port.'/office-test/materialen');
+ $curl=curl_init('http://127.0.0.1:'.$port.'/office-test/materialen'.$query);
  curl_setopt_array($curl,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>10,CURLOPT_HTTPHEADER=>$headers,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_HEADERFUNCTION=>static function($handle,string $line)use(&$cookies):int{if(preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i',$line,$m))$cookies[$m[1]]=$m[2];return strlen($line);}]);
  if($post!==[])curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>http_build_query($post)]);
  $body=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);curl_close($curl);return ['status'=>$status,'body'=>(string)$body];
@@ -42,6 +51,10 @@ try{
  for($i=0;$i<100;$i++){if($request(null)['status']>0)break;usleep(100000);}
  $expect($request(null)['status']===302,'anonymous request must redirect to Office login');
  $first=$request($alice);$expect($first['status']===200,'authorized import screen');$csrf=$hidden($first['body'],'csrf');
+ $expect(str_contains($first['body'],'data-office-theme="brebo-2026"')&&str_contains($first['body'],'office-global-nav-v2')&&str_contains($first['body'],'Resources / Materialen en prijzen'),'materials uses the registered shared Office shell');
+ $expect(!str_contains($first['body'],'<style>'),'no private inline stylesheet');
+ $supplierPage=$request($alice,[],'?view=suppliers');$expect($supplierPage['status']===200&&str_contains($supplierPage['body'],'CI-A')&&str_contains($supplierPage['body'],'Leverancier A'),'canonical supplier directory');
+ $supplierEmpty=$request($alice,[],'?view=suppliers&supplier_q=not-found');$expect($supplierEmpty['status']===200&&str_contains($supplierEmpty['body'],'Geen leveranciers gevonden.'),'supplier search before pagination');
  $expect($request($alice,['action'=>'preview','csrf'=>'wrong'])['status']===403,'invalid CSRF rejected');
  $preview=$request($alice,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>"Leverancier;Artikelcode;Omschrijving;Prijs;Eenheid\nLeverancier A;000123;Schroeven;45,00;st"]);
  $expect($preview['status']===200&&str_contains($preview['body'],'000123'),'text becomes editable review');$review=$hidden($preview['body'],'review_token');
@@ -52,7 +65,15 @@ try{
  $expect((string)$db->query('SELECT actor_id FROM brebo_material_import_reviews')->fetchColumn()==='alice','authenticated author persisted');
  $expect((int)$db->query('SELECT COUNT(*) FROM office_document_originals')->fetchColumn()===1,'one immutable original');
  $repeated=$request($alice,$publish);$expect($repeated['status']===422,'consumed review cannot be resubmitted');$expect((int)$db->query('SELECT COUNT(*) FROM brebo_article_price')->fetchColumn()===1,'HTTP retry cannot duplicate prices');
- $bobPage=$request($bob);$expect($bobPage['status']===200,'read-only user can open screen');$expect($request($bob,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>'x'])['status']===403,'read-only user cannot import');
+ $variant=$request($alice,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>"Leverancier;Artikelcode;Omschrijving;Prijs;Eenheid;Bronprijseenheid;Gebruikseenheden per prijseenheid\nLeverancier A;H4000;Fictief profiel;18,00;m;handelslengte;4"]);
+ $expect($variant['status']===200&&str_contains($variant['body'],'value="handelslengte"'),'supplier price basis available for review');
+ $variantPost=$publish;
+ $variantPost['review_token']=$hidden($variant['body'],'review_token');
+ $variantPost['rows'][0]=array_replace($publish['rows'][0],['article_code'=>'H4000','description'=>'Fictief profiel','price'=>'18,00','price_quantity'=>'1','unit'=>'m','discount_percentage'=>'0','source_price_unit'=>'handelslengte','use_per_price_unit'=>'4']);
+ $result=$request($alice,$variantPost);
+ $expect($result['status']===200&&str_contains($result['body'],'Materialen en prijsversies opgeslagen'),'reviewed trade length published via HTTP');
+ $expect((string)$db->query('SELECT net_price FROM brebo_article_price ORDER BY id DESC LIMIT 1')->fetchColumn()==='4.5000','source price per length converted per metre');
+ $bobPage=$request($bob);$expect($bobPage['status']===200,'read-only user can open screen');$expect($request($bob,[],'?view=suppliers')['status']===200,'read-only user can view existing suppliers');$expect($request($bob,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>'x'])['status']===403,'read-only user cannot import');
  echo "MATERIAL_HTTP_MYSQL=PASS\n";
 }finally{
  proc_terminate($process);proc_close($process);

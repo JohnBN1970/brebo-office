@@ -61,6 +61,42 @@ final class OnSiteNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func testVoiceReportEntrancesReachProjectBoundReport() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--onsite-menu-preview", "-AppleLanguages", "(nl)", "-AppleLocale", "nl_NL"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Vandaag"].waitForExistence(timeout: 15))
+        let voiceLinks = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "onsite.voice-report.today."))
+        let voice = voiceLinks.firstMatch
+        for _ in 0..<4 {
+            if voice.exists && voice.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
+        voice.tap()
+        XCTAssertTrue(app.navigationBars["Inspreken"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Sluiten"].exists)
+        app.buttons["Sluiten"].tap()
+        XCTAssertTrue(app.navigationBars["Melding doorgeven"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["onsite.report.voice"].exists)
+        XCTAssertTrue(app.buttons["onsite.report.send"].exists)
+        app.tabBars.buttons["Projecten"].tap()
+        app.staticTexts["Voorbeeldproject"].tap()
+        XCTAssertTrue(app.navigationBars["Project"].waitForExistence(timeout: 5))
+        let projectVoice = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "onsite.voice-report.project.")).firstMatch
+        for _ in 0..<4 {
+            if projectVoice.exists && projectVoice.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(projectVoice.waitForExistence(timeout: 5))
+        projectVoice.tap()
+        XCTAssertTrue(app.navigationBars["Inspreken"].waitForExistence(timeout: 8))
+        app.buttons["Sluiten"].tap()
+        XCTAssertTrue(app.navigationBars["Melding doorgeven"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["onsite.report.send"].exists)
+    }
+
+    @MainActor
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIApplication().screenshot())
         attachment.name = name

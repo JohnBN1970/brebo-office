@@ -363,6 +363,15 @@ struct OnSiteAPIClient {
             throw OnSiteAPIError.invalidResponse
         }
 
+        if path == "/api/onsite/v1/activate" {
+            // An invitation rejection is not the revocation of a device credential.
+            if http.statusCode == 401 {
+                throw OnSiteAPIError.server("Office heeft de activatiecode geweigerd. Gebruik de nieuwste, nog geldige uitnodiging.")
+            }
+            if http.statusCode == 400 {
+                throw OnSiteAPIError.server("De activatiecode is ongeldig. Kopieer de volledige persoonlijke uitnodiging.")
+            }
+        }
         if http.statusCode == 401 { throw OnSiteAPIError.unauthorized }
         guard 200..<300 ~= http.statusCode else {
             let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]

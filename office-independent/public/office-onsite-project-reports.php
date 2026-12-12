@@ -77,7 +77,7 @@ try{
         if(!$stillAuthorized)$fail(403,'Geen toegang tot deze melding.');
     }else $rows=$repo->forManager($operatorId,$project);
     echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OnSite projectmeldingen</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page"><main><section>';
-    echo '<p><a href="/office-test/projecten/detail?id='.$project.'&amp;tab=arbeid-inzet">Terug naar project</a></p><h1>OnSite projectmeldingen</h1><p class="project-muted">Project '.$project.' · ontvangen berichten van medewerkers. Beoordelen is geen bestel-, kwaliteits- of opleveringsgoedkeuring.</p>';
+    echo '<p><a href="/office-test/projecten/detail?id='.$project.'&amp;tab=dossier">Terug naar projectdossier</a></p><h1>OnSite projectmeldingen</h1><p class="project-muted">Project '.$project.' · ontvangen berichten van medewerkers. Beoordelen is geen bestel-, kwaliteits- of opleveringsgoedkeuring.</p>';
     if(($_GET['saved']??'')==='1')echo '<p role="status">Beoordeling vastgelegd.</p>';
     if($rows===[])echo '<p>Geen meldingen ontvangen.</p>';
     foreach($rows as $row){

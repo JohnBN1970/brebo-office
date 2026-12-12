@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** Shared, read-only contract for the registered Calc migrations and privileged VPS preflight. */
 final class OfficeCalcWorkbenchSchemaPlan
 {
-    public const FLAGS = ['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED','OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED','OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED'];
+    public const FLAGS = ['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED','OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED','OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED','OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED'];
     private const SOURCES = [
         'commercial'=>['id'=>'calc-commercial-20261209-v1','files'=>[
             'deployment/vps/sql/office-calc-commercial-20261209.sql'=>'37797e5820a5686485f1f357a4e2d7c9c831e34a12c3782f53da0b7df2eda1ac']],
@@ -15,8 +15,10 @@ final class OfficeCalcWorkbenchSchemaPlan
             'schema/20261210_calc_ai_proposals.sql'=>'f843b78e2c3b28eccb2cda492aab878aeeac8252acc6b60fdea0101fe0171f6d']],
         'commercial_method'=>['id'=>'calc-commercial-method-20261210-v1','files'=>[
             'deployment/vps/sql/office-calc-commercial-method-20261210.sql'=>'2a00ac433417bd2edac76f6a5ba4e20c0edf47e26aaa9a6e9c104d2cac634e8f']],
+        'print_profiles'=>['id'=>'calc-print-profiles-20261211-v1','files'=>[
+            'deployment/vps/sql/office-calc-print-profiles-20261211.sql'=>'1a40c0f3ebd520d3c413ca1d5d2267f3d634bc4f613361c3b6879a9e15d3da7f']],
     ];
-    private const TABLES = ['calculation_versions','calculation_lines','office_operator_accounts','office_development_migrations',
+    private const TABLES = ['office_calc_print_profile_revisions','calculation_versions','calculation_lines','office_operator_accounts','office_development_migrations',
         'office_calc_recipe_commercial_overrides','office_calc_version_headings','office_calc_heading_line_links',
         'office_calc_ai_proposals','office_calc_ai_proposal_events','office_calc_line_commercial_overrides'];
 
@@ -64,7 +66,7 @@ final class OfficeCalcWorkbenchSchemaPlan
 
     private static function type(string $type): string
     {
-        return preg_replace('/\b(bigint|int)\([0-9]+\)/','$1',strtolower($type));
+        return preg_replace('/\b(bigint|tinyint|int)\([0-9]+\)/','$1',strtolower($type));
     }
 
     /** Pure metadata classification: missing additive objects are distinct from incompatible existing objects. */
@@ -72,12 +74,26 @@ final class OfficeCalcWorkbenchSchemaPlan
     {
         if (!isset(self::SOURCES[$feature])) throw new RuntimeException('CALC_MIGRATION_FEATURE_UNKNOWN');
         $errors=[];$actions=[];
-        foreach ($feature==='ai_proposals'?[]:['calculation_versions','calculation_lines','office_operator_accounts'] as $table) {
+        foreach ($feature==='ai_proposals'?[]:($feature==='print_profiles'?['office_operator_accounts']:['calculation_versions','calculation_lines','office_operator_accounts']) as $table) {
             if (($schema['tables'][$table]??'')!=='InnoDB') $errors[]='PREREQUISITE_TABLE_'.$table;
             if (($schema['columns'][$table]['id']??null)!==['type'=>'bigint unsigned','nullable'=>'NO']) $errors[]='PREREQUISITE_ID_'.$table;
             if (($schema['indexes'][$table.'.PRIMARY']??null)!==['unique'=>true,'columns'=>['id']]) $errors[]='PREREQUISITE_PRIMARY_'.$table;
         }
-        if ($feature==='commercial') {
+        if ($feature==='print_profiles') {
+            $table='office_calc_print_profile_revisions';
+            $definitions=[$table=>[
+                'profile_key'=>['char(32)','NO'],'revision'=>['int unsigned','NO'],'label'=>['varchar(100)','NO'],
+                'show_details'=>['tinyint unsigned','NO'],'columns_mask'=>['int unsigned','NO'],'show_notes'=>['tinyint unsigned','NO'],
+                'created_by'=>['bigint unsigned','NO'],'reason'=>['varchar(255)','NO'],'created_at'=>['datetime','NO']]];
+            $additive=[];
+            $indexes=[$table.'.PRIMARY'=>['unique'=>true,'columns'=>['profile_key','revision']]];
+            $foreign=[$table.'.created_by'=>'office_operator_accounts.id'];
+            if(isset($schema['tables'][$table])){
+                if(($schema['collations'][$table]['profile_key']??null)!=='ascii_bin')$errors[]='PRINT_PROFILE_KEY_COLLATION';
+                if(!in_array($schema['delete_rules'][$table.'.created_by']??null,['RESTRICT','NO ACTION'],true))$errors[]='PRINT_PROFILE_HISTORY_DELETE_RULE';
+                if(array_diff(array_keys($schema['columns'][$table]??[]),array_keys($definitions[$table]))!==[])$errors[]='PRINT_PROFILE_EXPERIMENTAL_COLUMNS';
+            }
+        } elseif ($feature==='commercial') {
             $definitions=[
                 'calculation_versions'=>['general_cost_pct'=>['decimal(10,4)','NO'],'risk_pct'=>['decimal(10,4)','NO'],'profit_pct'=>['decimal(10,4)','NO'],
                     'commercial_adjustment'=>['decimal(18,4)','NO'],'sales_price'=>['decimal(22,8)','YES']],

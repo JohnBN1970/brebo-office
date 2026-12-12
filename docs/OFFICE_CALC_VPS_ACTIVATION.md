@@ -27,7 +27,7 @@ Voer pas na de geslaagde merge, source gate en VPS-uitrol uit op de bevoegde VPS
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat "/srv/brebo/office-test/current/.office-source-sha")" = "$CALC_SHA"
     CALC_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-migrate.php"
-    EXPECTED_BLOB="de0bd012695f69fcd89865eeea8a83e70d8f67d4"
+    EXPECTED_BLOB="943b6212414f67ba91e8e06c377f72788b4e3b22"
     test "$(git hash-object "$CALC_SOURCE")" = "$EXPECTED_BLOB"
     sudo install -o root -g root -m 0700 "$CALC_SOURCE" /usr/local/sbin/office-test-calc-migrate.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-migrate.php)" = "$EXPECTED_BLOB"
@@ -71,7 +71,7 @@ De in issue #2338 toegevoegde CLI gebruikt een **root-owned beoordeelde kopie** 
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$CALC_SHA"
     FLAG_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-activate-flags.php"
-    FLAG_BLOB="03d3e5b79093cf3ccdcc44e94cf3202ee77bdfd6"
+    FLAG_BLOB="80e2c3b3f767cccff388c8e5d4cea4f4c7ea10"
     test "$(git hash-object "$FLAG_SOURCE")" = "$FLAG_BLOB"
     sudo install -o root -g root -m 0700 "$FLAG_SOURCE" /usr/local/sbin/office-test-calc-activate-flags.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-activate-flags.php)" = "$FLAG_BLOB"
@@ -107,3 +107,11 @@ De commerciële eindcorrectie blijft een aparte éénmalige aanpassing. Per wijz
 Vervolgens moet het vijfde schemaflag worden geactiveerd met de vernieuwde, beoordeelde root-owned `calc-activate-flags.php` (bronblob `03d3e5b79093cf3ccdcc44e94cf3202ee77bdfd6`). Deze weigert ontbrekende schema's of expliciet disabled, maakt een private pool-back-up, valideert PHP-FPM-syntaxis en probeert herstel bij reloadfouten. Volg de bestaande `--plan`, `--apply`, `--verify` stappen hierboven; de vier eerder geactiveerde flags blijven ingeschakeld.
 
 **Vrijgave blijft afhankelijk van ingelogde Office-test-acceptatie** voor centrale methode, afzonderlijke percentages, recept en losse regel, revisieconflict, offertevernieuwing, PDF, acceptatie, projectoverdracht en vergrendelde werkbegroting. Productie, externe AI-activering, e-mail en betalingen blijven buiten scope.
+
+## Aanvulling: bedrijfsbrede Calc-afdrukprofielen (11 december 2026)
+
+De additieve migratie `calc-print-profiles-20261211-v1` (SHA256 `1a40c0f3ebd520d3c413ca1d5d2267f3d634bc4f613361c3b6879a9e15d3da7f`) voegt alleen `office_calc_print_profile_revisions` toe. De bestaande centrale Calc VPS-plan-, back-up-, apply- en verify-route bevat deze migratie. Geen aanpassing aan calculatieregels of uitgiftes. Het zesde schemaflag `OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED` blijft uit totdat tabel en registratie gecontroleerd zijn; de standaardprofielen blijven zonder dit flag beschikbaar. De oudere blobpinnen in de gedateerde toelichting hierboven zijn vervangen door de actuele pins in de installatiecommando's.
+
+Na groene PR, merge en bewezen actieve VPS-release: volg de bestaande root-only installatiecommando's met de actuele gecontroleerde release-SHA, migrator-blob `943b6212414f67ba91e8e06c377f72788b4e3b22` en activator-blob `80e2c3b3f767cccff388c8e5d4cea4f4c7ea10`. Controleer eerst `--plan`: alle bestaande migraties READY; print_profiles PENDING of READY. Alleen bij correct plan `--apply` met de bestaande expliciete bevestiging, gevolgd door `--verify`. Daarna pas de bijgewerkte flags-CLI. Geen handmatige DDL uit de webapp en geen uitvoering van ongeverifieerde bestanden als root. Shared-hosting en productie blijven buiten deze vrijgave.
+
+Praktijkacceptatie in Office-test met fictieve gegevens: bevoegde sitebeheerder maakt in Calc > Beheer een bedrijfssjabloon met kolomkeuzes, regeldetails en interne notities. Een andere bevoegde calculator gebruikt het sjabloon; deze mag geen sjabloon wijzigen zonder sitebeheerrecht. Een nieuwe revisie laat de oude versie intact. Controleer CSRF, verouderde revisie, concepttoegang, standaardprofielen bij uitgeschakeld schemaflag en ongewijzigde directe kosten en calculatie-audit. Oude sjabloonversie toont de oude indeling op de actuele berekening, niet een historische uitgifte. Klantoffertes, persistente regelbestemmingen en verkoopprijstoerekening vallen buiten deze batch.

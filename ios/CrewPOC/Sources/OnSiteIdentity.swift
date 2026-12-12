@@ -22,6 +22,41 @@ struct OnSiteLanguage: RawRepresentable, Codable, Equatable, Hashable {
     }
 }
 
+/// Parse only the exact Office-test invitation contract; never navigate to pasted URLs.
+enum OnSiteTestActivationLink {
+    static func token(from input: String) -> String? {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        func valid(_ token: String) -> String? {
+            guard token.utf8.count == 43,
+                  token.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) ||
+                      (48...57).contains($0) || $0 == 45 || $0 == 95 }) else { return nil }
+            return token
+        }
+        if let token = valid(value) { return token }
+        guard let url = URLComponents(string: value),
+              url.user == nil, url.password == nil, url.port == nil else { return nil }
+        if url.scheme?.lowercased() == "brebo-onsite", url.host?.lowercased() == "activate",
+           (url.path.isEmpty || url.path == "/"), url.fragment == nil,
+           let items = url.queryItems, items.count == 1, items[0].name == "token",
+           let token = items[0].value {
+            return valid(token)
+        }
+        if url.scheme?.lowercased() == "https",
+           url.host?.lowercased() == "office-test.brebobv.nl",
+           url.path == "/office-test/inzet/onsite/activatie-uitgeven", url.query == nil,
+           let fragment = url.fragment, fragment.hasPrefix("activation=") {
+            return valid(String(fragment.dropFirst("activation=".count)))
+        }
+        return nil
+    }
+
+    /// Keep a pending invitation reachable if startup bootstrap changes the visible screen.
+    static func needsReplacementConfirmation(input: String, state: OnSiteLinkState, submitting: Bool) -> Bool {
+        guard !submitting, case .linked = state else { return false }
+        return token(from: input) != nil
+    }
+}
+
 enum OnSiteLinkState: Equatable {
     case unlinked
     case requestingCode
@@ -42,9 +77,9 @@ final class OnSiteIdentityStore: ObservableObject {
     private let defaults: UserDefaults
     private let deviceToken: () -> String?
     private let clearDeviceToken: () -> Void
-    private var activationInProgress = false
+    @Published private(set) var activationInProgress = false
     private var redeemedActivationToken: String?
-    private var refreshing = false
+    private var refreshingTokens = Set<String>()
     private var linkedCredentialKey: String?
     private var cacheKey: String { Self.bootstrapCacheKey(for: deviceToken() ?? "unlinked") }
     static func bootstrapCacheKey(for token: String) -> String {
@@ -102,15 +137,17 @@ final class OnSiteIdentityStore: ObservableObject {
                         displayName: bootstrap.employee.displayName, language: officeLanguage)
     }
 
-    func activate(activationToken: String) async {
+    @discardableResult
+    func activate(activationToken: String) async -> Bool {
         let token = activationToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty, !activationInProgress else { return }
-        if redeemedActivationToken == token, deviceToken() != nil {
-            await refreshBootstrap()
-            return
-        }
+        guard !token.isEmpty, !activationInProgress else { return false }
         activationInProgress = true
         defer { activationInProgress = false }
+        if redeemedActivationToken == token, deviceToken() != nil {
+            await refreshBootstrap()
+            if case .linked = state { return true }
+            return false
+        }
 
         errorMessage = nil
         do {
@@ -118,11 +155,16 @@ final class OnSiteIdentityStore: ObservableObject {
             try OnSiteSecureStore.saveDeviceToken(activated.deviceToken)
             defaults.removeObject(forKey: cacheKey)
             assignedProjects = []
+            officeApprovals = nil
+            linkedCredentialKey = nil
             state = .unlinked
             redeemedActivationToken = token
             await refreshBootstrap()
+            if case .linked = state { return true }
+            return false
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -178,9 +220,9 @@ final class OnSiteIdentityStore: ObservableObject {
     }
 
     func refreshBootstrap() async {
-        guard !refreshing, let token = deviceToken() else { return }
-        refreshing = true
-        defer { refreshing = false }
+        // A refresh for an old credential must not block bootstrap for a new one.
+        guard let token = deviceToken(), refreshingTokens.insert(token).inserted else { return }
+        defer { refreshingTokens.remove(token) }
         do {
             let bootstrap = try await apiClient.bootstrap(deviceToken: token)
             // Do not apply an old request after reset or a new activation.
@@ -196,6 +238,7 @@ final class OnSiteIdentityStore: ObservableObject {
             errorMessage = "Dit apparaat is niet meer gekoppeld."
         } catch {
             // Preserve cached identity and zones on network/server failures.
+            guard token == deviceToken() else { return }
             errorMessage = error.localizedDescription
         }
     }

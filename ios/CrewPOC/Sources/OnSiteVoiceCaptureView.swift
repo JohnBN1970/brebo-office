@@ -42,9 +42,19 @@ struct OnSiteVoiceCaptureView: View {
             } header: {
                 Text("Spraakopname")
             } footer: {
-                Text("Maximaal 30 seconden. Alleen na jouw bevestiging wordt de opname via de beveiligde Office-taalservice verwerkt. Controleer het transcript en de vertaling.")
+                if projectId != nil && onUse != nil && OnSiteConfiguration.isOfficeTest {
+                    Text("Maximaal 30 seconden. Opnemen is nog niet verzenden. Laat na toestemming de tekst herkennen, gebruik de oorspronkelijke tekst in je melding en druk daarna op Verzend naar CompanyControl.")
+                } else {
+                    Text("Maximaal 30 seconden. Dit is een lokale opname, geen projectmelding. De opname wordt niet naar Office verzonden.")
+                }
             }
             if processing { ProgressView("Taal herkennen en vertalen") }
+            if projectId != nil && onUse != nil && OnSiteConfiguration.isOfficeTest {
+                Section("Verzending") {
+                    Text("Alleen de gecontroleerde tekst gaat als projectmelding naar CompanyControl. De tijdelijke audio-opname wordt niet aan de melding gekoppeld.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if let processingError { Text(processingError).foregroundStyle(.secondary) }
             if let result {
                 Section("Herkenning") {
@@ -83,7 +93,12 @@ struct OnSiteVoiceCaptureView: View {
             guard request == generation, OnSiteSecureStore.deviceToken() == token, !Task.isCancelled else { return }
             result = preview; processingError = nil
         } catch {
-            if request == generation { processingError = "Taalservice niet beschikbaar of opname te kort. De lokale opname is niet als projectmelding verzonden." }
+            guard request == generation, OnSiteSecureStore.deviceToken() == token else { return }
+            if let failure = error as? OnSiteReportHTTPFailure, failure.status == 503 {
+                processingError = "De Office-taalservice is niet beschikbaar of nog niet vrijgegeven. De opname is niet verzonden als projectmelding. Sluit dit scherm om de tekst te schrijven of via het iPhone-toetsenbord te dicteren."
+            } else {
+                processingError = "De opname kon niet worden verwerkt. Er is geen projectmelding verzonden. Controleer de opname of gebruik het berichtveld."
+            }
         }
     }
 }

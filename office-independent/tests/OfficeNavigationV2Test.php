@@ -27,7 +27,7 @@ if(!str_contains($nav,'/office-test/projecten?view=inzet')){fwrite(STDERR,"Missi
 if(!str_contains($nav,'href="/office-test/gebouwen"')){fwrite(STDERR,"Buildings overview link missing".PHP_EOL);exit(1);}
 if(!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Gebouwen</summary>~sU',OfficeNavigation::mainV2('/office-test/gebouwen'))){fwrite(STDERR,"Buildings navigation not selected".PHP_EOL);exit(1);}
 if (!str_contains($nav, 'Personeel') || !str_contains($nav, 'Arbeid &amp; Inzet')) { fwrite(STDERR, "Personnel and project Inzet links missing\n"); exit(1); }
-if (!str_contains($nav, '/office-test/personeel/medewerkers') || !str_contains($nav, 'tab=planning')) { fwrite(STDERR, "Personnel or planning destination missing\n"); exit(1); }
+if (!str_contains($nav, '/office-test/personeel/medewerkers') || !str_contains($nav, 'href="/office-test/projecten?view=inzet"')) { fwrite(STDERR, "Personnel or planning destination missing\n"); exit(1); }
 if (str_contains($nav, 'tab=onsite') || str_contains($nav, 'tab=controle') || substr_count($nav, 'view=inzet') !== 1) { fwrite(STDERR, "Duplicate Inzet navigation entries\n"); exit(1); }
 // MJOP owns one menu destination and stays selected while using its own tabs.
 $_GET=['building_id'=>'17','tab'=>'inspection'];
@@ -374,3 +374,8 @@ foreach ($navigationUrls[1] as $url) {
     || $url==='/office-test/inspectie' || $url==='/office-test/mijn-dashboard?view=builder') throw new RuntimeException('Context action in main menu: '.$url);
 }
 echo "OfficeNavigationV2Test OK".PHP_EOL;
+
+$portfolioPage=file_get_contents(dirname(__DIR__).'/public/office-projects.php');
+if(str_contains($portfolioPage,'<nav class="office-tabs" aria-label="Module">')
+  ||!str_contains($portfolioPage,'>Planschema</a>')||!str_contains($portfolioPage,'>Planbord</a>'))throw new RuntimeException('Duplicate Projecten/Inzet module tabs or old planning names');
+echo "INZET_CANONICAL_MENU_AND_LABELS_PASS\n";

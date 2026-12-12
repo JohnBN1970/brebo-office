@@ -6,6 +6,8 @@ use DomainException;
 use PDO;
 use Throwable;
 
+require_once __DIR__.'/StockPurchaseControl.php';
+
 /**
  * Explicitly issues a draft purchase order after project authorization.
  * Idempotent on repeated issue of the same order; never modifies line prices.
@@ -14,7 +16,7 @@ final class PurchaseOrderIssueService
 {
     public function __construct(private readonly PDO $db, private readonly \Closure $authorizeProject) {}
 
-    public function issue(int $projectId, int $orderId, int $actorId): array
+    public function issue(int $projectId, int $orderId, int $actorId, ?string $evidence=null, ?string $reviewedHash=null): array
     {
         if ($projectId < 1 || $orderId < 1 || $actorId < 1) {
             throw new \InvalidArgumentException('Invalid purchase order issue request.');
@@ -25,13 +27,22 @@ final class PurchaseOrderIssueService
         if ($this->db->inTransaction()) throw new DomainException('Issue service owns transaction.');
         $this->db->beginTransaction();
         try {
+            if (StockPurchaseControl::enabled()) StockPurchaseControl::lockProject($this->db,$projectId);
+            // Read only the reference first; stock transitions lock project before order.
+            $peek=$this->db->prepare('SELECT order_ref FROM office_work_budget_purchase_orders WHERE id=? AND project_id=?');
+            $peek->execute([$orderId,$projectId]);
+            $reference=$peek->fetchColumn();
+            if($reference!==false&&StockPurchaseControl::stockReference((string)$reference)&&!StockPurchaseControl::enabled()) throw new DomainException('Stock procurement control is not enabled.');
             $select = $this->db->prepare(
-                'SELECT id, project_id, status FROM office_work_budget_purchase_orders WHERE id = ? FOR UPDATE'
+                'SELECT id, project_id, status, order_ref FROM office_work_budget_purchase_orders WHERE id = ? FOR UPDATE'
             );
             $select->execute([$orderId]);
             $order = $select->fetch(PDO::FETCH_ASSOC);
             if (!is_array($order) || (int)$order['project_id'] !== $projectId) {
                 throw new DomainException('Purchase order not found for project.');
+            }
+            if (StockPurchaseControl::requiresControl($this->db,$orderId,(string)$order['order_ref'])) {
+                StockPurchaseControl::authorizeIssue($this->db,$projectId,$orderId,$actorId,$evidence,$reviewedHash);
             }
             if ($order['status'] === 'issued') {
                 $this->db->commit();

@@ -12,6 +12,8 @@ final class OfficeNavigation {
     'projecten'=>['Projecten','/projecten'],
     'gebouwen'=>['Gebouwen','/gebouwen'],
     'personeel'=>['Personeel','/projecten?view=inzet'],
+    'materialen'=>['Materialen en prijzen','/materialen'],
+    'voorraad'=>['Voorraad','/resources/voorraad'],
     'calculatie-offertes'=>['Calculatie & Offertes','/calculatie'],
     'finance'=>['Finance','/finance'],
     'kwaliteit'=>['Kwaliteit','/kwaliteit'],
@@ -28,6 +30,8 @@ final class OfficeNavigation {
     if(str_starts_with($path,'/office-test/rapportagestudio')||($path==='/office-test/documenten'&&($_GET['view']??'')==='reports'))return 'rapporten';
     if(str_starts_with($path,'/office-test/documenten')||str_starts_with($path,'/office-test/email')||str_starts_with($path,'/office-test/mail'))return 'informatie';
     if(str_starts_with($path,'/office-test/gebouwen')||str_starts_with($path,'/office-test/inspectie')||str_starts_with($path,'/office-test/onderhoud'))return 'gebouwen';
+    if($path==='/office-test/materialen')return 'materialen';
+    if($path==='/office-test/resources/voorraad')return 'voorraad';
     if(str_starts_with($path,'/office-test/inzet/')||str_starts_with($path,'/office-test/personeel'))return 'personeel';
     if(str_starts_with($path,'/office-test/projecten'))return 'projecten';
     return 'bedrijf';
@@ -37,6 +41,8 @@ final class OfficeNavigation {
     foreach(self::AREAS as$key=>[$label,$path]){
       if(in_array($key,['kwaliteit','risicos','inkoop'],true)&&!self::governanceVisible())continue;
       if($key==='finance'&&!self::financeVisible())continue;
+      if($key==='materialen'&&!self::materialsVisible())continue;
+      if($key==='voorraad'&&!self::stockVisible())continue;
       if($key==='calculatie-offertes'&&!self::calculationVisible())continue;
       if($key==='rapporten'&&!self::reportStudioVisible())continue;
       if(!self::routeAvailable('/office-test'.$path))continue;
@@ -76,6 +82,45 @@ final class OfficeNavigation {
     } catch (\Throwable $e) {
       return false;
     }
+  }
+  public static function materialsVisible():bool {
+    if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_MATERIALS_ENABLED')!=='enabled'
+        ||getenv('OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED')!=='enabled'||!self::routeAvailable('/office-test/materialen'))return false;
+    try{
+      foreach(['OfficeMount.php','WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInterface.php',
+          'WebsiteOfficeCrmSessionRepository.php','WebsiteOfficeCrmCookieSessionProvider.php'] as $file)require_once __DIR__.'/'.$file;
+      require_once dirname(__DIR__).'/Materials/OfficeMaterialAccess.php';
+      $dsn=getenv('OFFICE_INTAKE_PDO_DSN');if(!is_string($dsn)||!str_starts_with($dsn,'mysql:'))return false;
+      $db=new \PDO($dsn,getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION]);
+      $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
+      return $operator!==null&&(new \Brebo\Office\Materials\OfficeMaterialAccess($db))->allows($operator->operatorId,'read');
+    }catch(\Throwable $e){return false;}
+  }
+  public static function stockVisible():bool {
+    if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_STOCK_ENABLED')!=='enabled'
+        ||getenv('OFFICE_TEST_STOCK_SCHEMA_VERIFIED')!=='enabled'||!self::routeAvailable('/office-test/resources/voorraad'))return false;
+    try{
+      foreach(['OfficeMount.php','WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInterface.php',
+          'WebsiteOfficeCrmSessionRepository.php','WebsiteOfficeCrmCookieSessionProvider.php'] as $file)require_once __DIR__.'/'.$file;
+      require_once dirname(__DIR__).'/Resources/OfficeStockWorkspace.php';
+      $dsn=getenv('OFFICE_INTAKE_PDO_DSN');if(!is_string($dsn)||!str_starts_with($dsn,'mysql:'))return false;
+      $db=new \PDO($dsn,getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION]);
+      if(!in_array($db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','u213420663_office_test'],true))return false;
+      $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
+      if($operator===null)return false;
+      $actor=\Brebo\Office\Resources\OfficeStockWorkspace::integer($operator->operatorId,true);
+      if(!\Brebo\Office\Resources\OfficeStockWorkspace::allows($db,$actor,'read'))return false;
+      \Brebo\Office\Resources\OfficeStockWorkspace::verifySchema($db);
+      return true;
+    }catch(\Throwable $e){return false;}
+  }
+  public static function knowledgeVisible():bool {
+    return getenv('OFFICE_BASE_PATH')==='/office-test'
+      && getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')==='enabled'
+      && getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')==='enabled'
+      && getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
+      && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled'
+      && self::routeAvailable('/office-test/beheer/ai-kennis');
   }
   public static function governanceVisible():bool {
     return getenv('OFFICE_BASE_PATH')==='/office-test'
@@ -157,9 +202,9 @@ final class OfficeNavigation {
         // Gantt and Kanban are views of the portfolio, not separate modules.
         // One project-led entry; planning, OnSite and review remain available
         // inside the existing Inzet workbench without duplicate sidebar links.
-        ['Arbeid & Inzet','/office-test/projecten?view=inzet&tab=planning']
+        ['Arbeid & Inzet','/office-test/projecten?view=inzet']
       ]:[]],
-      ['Resources','resources',$projectsAvailable?[['Personeel','/office-test/personeel/medewerkers']]:[]],
+      ['Resources','resources',array_merge($projectsAvailable?[['Personeel','/office-test/personeel/medewerkers']]:[],self::materialsVisible()?[['Materialen en prijzen','/office-test/materialen']]:[],self::stockVisible()?[['Voorraad','/office-test/resources/voorraad']]:[])],
       ['Finance','bedrijfsvoering',array_merge(self::financeVisible()?[
         ['Finance overzicht','/office-test/finance'],
         ...(getenv('OFFICE_SALES_ENABLED')==='enabled'?[['Verkoopfacturen','/office-test/finance/verkoop']]:[]),
@@ -169,7 +214,7 @@ final class OfficeNavigation {
       ]:[],self::governanceVisible()?[['Inkoop','/office-test/inkoop']]:[])],
       ['Werkbanken','werkbanken',$workbenchLinks],
       ['Documenten & communicatie','informatie',$informationLinks],
-      ['Kennis & kwaliteit','kennis',self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[]],
+      ['Kennis & kwaliteit','kennis',array_merge(self::knowledgeVisible()?[['AI & Kennismodel','/office-test/beheer/ai-kennis']]:[],self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[])],
     ];
     $selected='werkplek';
     if(str_starts_with($path,'/office-test/calculatie')||str_starts_with($path,'/office-test/calc-')
@@ -183,10 +228,10 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/marketing'))$selected='marketing';
     elseif(str_starts_with($path,'/office-test/inzet/')||str_starts_with($path,'/office-test/projecten'))$selected='projecten';
     elseif(str_starts_with($path,'/office-test/gebouwen'))$selected='gebouwen';
-    elseif(str_starts_with($path,'/office-test/personeel'))$selected='resources';
+    elseif(str_starts_with($path,'/office-test/personeel')||in_array($path,['/office-test/materialen','/office-test/resources/voorraad'],true))$selected='resources';
     elseif(str_starts_with($path,'/office-test/inkoop')||str_starts_with($path,'/office-test/finance'))$selected='bedrijfsvoering';
     elseif(str_starts_with($path,'/office-test/informatie'))$selected='informatie';
-    elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos'))$selected='kennis';
+    elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos')||$path==='/office-test/beheer/ai-kennis')$selected='kennis';
     // Select the canonical overview while the user is in one of its own tabs or actions.
     // Normalize only the navigation comparison; do not alter request parameters.
     $activePath=$path;
@@ -361,6 +406,8 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/crm/verkoopkansen'))$module='Deals';
     elseif(str_starts_with($path,'/office-test/inzet/')||($path==='/office-test/projecten'&&($query['view']??'')==='inzet'))$module='Inzet';
     elseif($path==='/office-test/mijn-dashboard')$module='Mijn dashboard';
+    elseif($path==='/office-test/beheer/ai-kennis')$module='AI & Kennismodel';
+    elseif($path==='/office-test/instellingen/voorraad')$module='Voorraadbeheer';
     // Test-only role preview: presentation context, never an authorization identity.
     // The real Office operator and project ACL continue to govern every request.
     require_once dirname(__DIR__).'/Approval/OfficeTestRolePermissionPolicy.php';

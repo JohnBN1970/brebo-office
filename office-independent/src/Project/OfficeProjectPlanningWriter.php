@@ -16,6 +16,52 @@ final class OfficeProjectPlanningWriter
 {
     public function __construct(private PDO $db) {}
 
+    public function createDraft(int $projectId, int $nodeId, int $actorId, bool $canManageProject, string $code, array $values): int
+    {
+        if (!$canManageProject || $projectId <= 0 || $nodeId <= 0 || $actorId <= 0) {
+            throw new DomainException('Geen bevoegdheid of ongeldig werkpakket');
+        }
+        if (!preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/', $code)) {
+            throw new DomainException('Ongeldige activiteitcode');
+        }
+        $draft = [
+            'project_id' => $projectId, 'wbs_node_id' => $nodeId, 'code' => $code,
+            'title' => $values['title'], 'starts_at' => $values['starts_at'], 'ends_at' => $values['ends_at'],
+            'planned_minutes' => $values['planned_minutes'], 'status' => 'draft', 'revision' => 1,
+        ];
+        OfficeProjectPlanningPolicy::assertActivity($draft);
+
+        $this->db->beginTransaction();
+        try {
+            $insert = $this->db->prepare(
+                'INSERT INTO office_project_plan_activities '
+                . '(project_id,wbs_node_id,code,title,starts_at,ends_at,planned_minutes,status,revision,created_by,updated_by) '
+                . 'SELECT project_id,id,?,?,?,?,?,\'draft\',1,?,? FROM office_project_wbs_nodes WHERE project_id=? AND id=?'
+            );
+            try {
+                $insert->execute([
+                    $code, $draft['title'], $draft['starts_at'], $draft['ends_at'], $draft['planned_minutes'],
+                    $actorId, $actorId, $projectId, $nodeId,
+                ]);
+            } catch (\PDOException $error) {
+                if (($error->errorInfo[1] ?? null) === 1062) {
+                    throw new DomainException('Deze activiteitcode bestaat al in dit project.', 0, $error);
+                }
+                throw $error;
+            }
+            if ($insert->rowCount() !== 1) {
+                throw new DomainException('Werkpakket niet beschikbaar in dit project');
+            }
+            $activityId = (int)$this->db->lastInsertId();
+            $this->recordEvent($projectId, $activityId, 0, $actorId, 'draft_created', [], $draft);
+            $this->db->commit();
+            return $activityId;
+        } catch (Throwable $error) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
     /** Update a draft activity with optimistic revision locking.
      * @param array<string,mixed> $values
      */
@@ -102,22 +148,26 @@ final class OfficeProjectPlanningWriter
             $before = array_intersect_key($current, array_flip($fields));
             $after = array_intersect_key($next, array_flip($fields));
             $after['revision'] = $expectedRevision + 1;
-            $event = $this->db->prepare(
-                'INSERT INTO office_project_plan_events ' .
-                '(project_id,activity_id,revision_before,revision_after,actor_user_id,event_type,before_json,after_json) ' .
-                'VALUES (?,?,?,?,?,?,?,?)'
-            );
-            $event->execute([
-                $projectId, $activityId, $expectedRevision, $expectedRevision+1,
-                $actorId, 'draft_updated',
-                json_encode($before, JSON_THROW_ON_ERROR),
-                json_encode($after, JSON_THROW_ON_ERROR),
-            ]);
+            $this->recordEvent($projectId, $activityId, $expectedRevision, $actorId, 'draft_updated', $before, $after);
             $this->db->commit();
             return $expectedRevision+1;
         } catch (Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
             throw $e;
         }
+    }
+
+    private function recordEvent(int $projectId, int $activityId, int $revision, int $actorId, string $type, array $before, array $after): void
+    {
+        $event = $this->db->prepare(
+            'INSERT INTO office_project_plan_events '
+            . '(project_id,activity_id,revision_before,revision_after,actor_user_id,event_type,before_json,after_json) '
+            . 'VALUES (?,?,?,?,?,?,?,?)'
+        );
+        $event->execute([
+            $projectId, $activityId, $revision, $revision + 1, $actorId, $type,
+            json_encode($before, JSON_THROW_ON_ERROR),
+            json_encode($after, JSON_THROW_ON_ERROR),
+        ]);
     }
 }

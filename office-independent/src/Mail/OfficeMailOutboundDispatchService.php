@@ -17,6 +17,63 @@ final class OfficeMailOutboundDispatchService {
     private readonly OfficeMailOutboundDeliveryRepository $ledger
   ) {}
 
+  /** Explicit issued report path, using the same authorized sender, central
+   * ledger and transport as ordinary mail. Reserve and bind attachment before
+   * transport. Any uncertain outcome blocks retry of this report/recipient. */
+  public function dispatchBuildingReport(
+    string $operatorId,int $mailboxId,string $recipient,string $subject,string $body,
+    int $building,string $report,int $revision,string $snapshotHash,string $pdfHash,
+    callable $transportSend
+  ):array {
+    require_once __DIR__.'/OfficeMailIssuedBuildingReportSource.php';
+    $source=new OfficeMailIssuedBuildingReportSource($this->db);
+    if(!$source->available())throw new RuntimeException('report_mail_disabled');
+    if($this->db->inTransaction())throw new RuntimeException('report_mail_transaction_required');
+    // Match the existing transport's case-normalized address.
+    $recipient=mb_strtolower(trim($recipient));
+    $draft=OfficeMailOutgoingPolicy::validateDraft($recipient,$subject,$body);
+    $this->db->beginTransaction();
+    try {
+      $verified=$source->verify($operatorId,$building,$report,$revision,$snapshotHash,$pdfHash,true);
+      try{$preflight=OfficeMailSendPreflight::check($this->db,$operatorId,$mailboxId,$recipient,$subject,$body);}
+      catch(RuntimeException $e){throw new RuntimeException('report_mail_sender_denied',0,$e);}
+      $key=hash('sha256','maintenance-report-mail-v1|'.$building.'|'.$report.'|'.$revision.'|'.$recipient);
+      try{$delivery=$this->ledger->reserve($key,$mailboxId,$operatorId,$draft);}
+      catch(RuntimeException $e){
+        if($e->getPrevious() instanceof \PDOException&&(string)$e->getPrevious()->getCode()==='23000')
+          throw new RuntimeException('report_mail_already_reserved',0,$e);
+        throw $e;
+      }
+      (new OfficeMailBuildingReportEvidence($this->db))->record($delivery,$verified['receipt']);
+      $this->db->commit();
+    }catch(Throwable $e){
+      if($this->db->inTransaction())$this->db->rollBack();
+      throw $e;
+    }
+    try {
+      // Do not hold SQL locks across external transport. Recheck permissions,
+      // source identity and bytes immediately before the single transport call.
+      $fresh=$source->verify($operatorId,$building,$report,$revision,$snapshotHash,$pdfHash,false);
+      if($fresh['receipt']!==$verified['receipt']||$fresh['pdf']!==$verified['pdf'])
+        throw new RuntimeException('report_revision_changed');
+      $sender=OfficeMailOutgoingPolicy::authorizedSender($this->db,$operatorId,$mailboxId);
+      if($sender['address']!==$preflight['from']||!OfficeMailIssuedBuildingReportSource::enabled())
+        throw new RuntimeException('report_mail_sender_changed');
+      $reference=$transportSend(['from'=>$preflight['from'],'to'=>$preflight['to'],
+        'subject'=>$preflight['subject'],'text'=>$preflight['text'],'report_pdf'=>$fresh['pdf']]);
+      if(!is_string($reference)||trim($reference)===''||strlen($reference)>255)
+        throw new RuntimeException('report_mail_transport_unconfirmed');
+      $this->ledger->markAccepted($delivery,$reference);
+      return ['revision'=>$revision,'delivery_id'=>$delivery,'status'=>'accepted','reference'=>$reference];
+    }catch(Throwable $e){
+      // A transport may have accepted the message even if its acknowledgement
+      // or database write failed. The reserved/unknown record is never retried.
+      try{$this->ledger->markUnknown($delivery);}
+      catch(Throwable $ledgerError){error_log('report_mail_unknown_status_failed: '.$ledgerError::class);}
+      throw new RuntimeException('report_mail_outcome_unknown',0,$e);
+    }
+  }
+
   /**
    * @param callable(array):string $transportSend
    * @return array{delivery_id:int,status:string,reference:string}

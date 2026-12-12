@@ -222,6 +222,8 @@ final class OnSiteReportDelivery: ObservableObject {
                 if [400,401,403,404,409,413,415,422].contains(failure.status) {
                     try OnSiteReportOutbox.block(item.payload, token: token, status: failure.status)
                     status = "Office heeft de melding niet aanvaard (\(failure.status)). Controleer de toewijzing of verwijder de melding."
+                } else if failure.status == 503 {
+                    status = "Meldingenservice in Office niet beschikbaar. Melding veilig bewaard; nog niet ontvangen. Probeer opnieuw na vrijgave."
                 } else { status = "Nog niet ontvangen. Veilig bewaard voor opnieuw verzenden." }
             } catch {
                 if OnSiteSecureStore.deviceToken() == token { status = "Nog niet ontvangen. Veilig bewaard voor opnieuw verzenden." }
@@ -238,6 +240,7 @@ final class OnSiteReportDelivery: ObservableObject {
 struct OnSiteReportView: View {
     let projects: [OnSiteBootstrapProject]
     var package: OnSiteWorkPackage? = nil
+    var startWithVoice = false
     @ObservedObject private var delivery = OnSiteReportDelivery.shared
     @State private var project = ""
     @State private var kind = OnSiteReportKind.progress
@@ -247,6 +250,8 @@ struct OnSiteReportView: View {
     @State private var photos: [Data] = []
     @State private var camera = false
     @State private var voice = false
+    @State private var initialVoicePresented = false
+    @State private var speechDraftReady = false
     @State private var discardConfirm = false
     @State private var error: String?
     @State private var receipts: [OnSiteReportReceipt] = []
@@ -281,7 +286,15 @@ struct OnSiteReportView: View {
                 }
                 Section("Bericht") {
                     TextField("Schrijf of dicteer een bericht", text: $text, axis: .vertical).lineLimit(4...9)
-                    Button { voice = true } label: { Label("Inspreken en vertalen", systemImage: "mic.circle") }.disabled(package == nil && project.isEmpty)
+                    Button { voice = true } label: { Label("Inspreken en vertalen", systemImage: "mic.circle") }
+                        .disabled(package == nil && project.isEmpty)
+                        .accessibilityIdentifier("onsite.report.voice")
+                    if speechDraftReady {
+                        Label("Spraaktekst klaar. Controleer en verzend de melding hieronder.", systemImage: "text.bubble")
+                            .font(.callout)
+                    }
+                    Text("Je kunt ook de dicteermicrofoon van het iPhone-toetsenbord gebruiken in het berichtveld.")
+                        .font(.caption).foregroundStyle(.secondary)
                     TextField("Taalcode (optioneel)", text: $language).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Text("Gebruik iedere taal. Laat de taalcode leeg als deze onbekend is. Controleer AI-transcripties altijd.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -330,6 +343,11 @@ struct OnSiteReportView: View {
         .task {
             if project.isEmpty { project = package?.projectId ?? projects.first?.id ?? "" }
             delivery.refresh()
+            if startWithVoice && !initialVoicePresented && !delivery.pending && !delivery.busy
+                && !(package?.projectId ?? project).isEmpty {
+                initialVoicePresented = true
+                voice = true
+            }
             await loadReceipts()
         }
         .sheet(isPresented: $voice) {
@@ -339,6 +357,7 @@ struct OnSiteReportView: View {
                         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         text = empty ? source : text + "\n" + source
                         language = empty ? (detected ?? "") : ""
+                        speechDraftReady = true
                         voice = false
                     })
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Sluiten") { voice = false } } }
@@ -362,7 +381,7 @@ struct OnSiteReportView: View {
                 kind: kind, original: text, language: language, material: material, photos: photos)
             error = nil
             if await delivery.enqueue(payload) {
-                text = ""; photos = []; material = OnSiteReportMaterial(); language = ""
+                text = ""; photos = []; material = OnSiteReportMaterial(); language = ""; speechDraftReady = false
             }
             await loadReceipts()
         } catch { self.error = error.localizedDescription }

@@ -104,10 +104,17 @@ struct OnSiteWorkspaceView: View {
                     }
                 }
             }
-            Section("Inspreken") {
+            Section(OnSiteConfiguration.isOfficeTest ? "Spraakmelding naar CompanyControl" : "Inspreken (lokale opname)") {
                 ForEach(projects) { project in
-                    NavigationLink { OnSiteVoiceCaptureView(projectName: project.name) } label: {
-                        Label(project.name, systemImage: "mic.circle")
+                    if OnSiteConfiguration.isOfficeTest {
+                        NavigationLink { OnSiteReportView(projects: [project], startWithVoice: true) } label: {
+                            Label(project.name, systemImage: "mic.circle")
+                        }
+                        .accessibilityIdentifier("onsite.voice-report.today.\(project.id)")
+                    } else {
+                        NavigationLink { OnSiteVoiceCaptureView(projectName: project.name) } label: {
+                            Label(project.name, systemImage: "mic.circle")
+                        }
                     }
                 }
             }
@@ -289,9 +296,10 @@ struct OnSiteProjectDetailView: View {
                     NavigationLink { OnSiteReportView(projects: [project]) } label: {
                         Label("Melding, foto of materiaal", systemImage: "paperplane")
                     }
-                    NavigationLink { OnSiteVoiceCaptureView(projectName: project.name) } label: {
-                        Label("Inspreken (lokale opname)", systemImage: "mic")
+                    NavigationLink { OnSiteReportView(projects: [project], startWithVoice: true) } label: {
+                        Label("Spraakmelding naar CompanyControl", systemImage: "mic")
                     }
+                    .accessibilityIdentifier("onsite.voice-report.project.\(project.id)")
                 }
             }
             if project.zones.isEmpty {

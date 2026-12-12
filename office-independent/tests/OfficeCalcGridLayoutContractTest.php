@@ -62,7 +62,7 @@ foreach(['calc-rule-dialog','data-calc-rule-dialog','data-calc-rule-close','calc
 foreach(['calc-lines-expand','calc-lines-collapse','calc-line-toggle','calc-line-detail','calc-line-costs'] as $obsolete)if(str_contains($source,$obsolete))throw new RuntimeException('Obsolete line expansion: '.$obsolete);
 if(!str_contains($scripts,'dialog.showModal()'))throw new RuntimeException('Rule dialog binding missing');
 foreach(['class="calc-standalone"','class="calc-return"','Terug naar CompanyControl','<!--calc-standalone-controls-->','d.opportunity_id FROM office_calc_crm_drafts'] as $contract)if(!str_contains($source,$contract))throw new RuntimeException('Standalone Calc regression: '.$contract);
-foreach(['data','hours','tail','structure','recipes','sources','quantities','history','print'] as $sheet){
+foreach(['data','hours','tail','structure','recipes','sources','quantities','history','print','management'] as $sheet){
  if(!str_contains($source,'data-calc-tab="'.$sheet.'"')||!str_contains($source,'id="panel-'.$sheet.'"'))throw new RuntimeException('Calc sheet missing: '.$sheet);
 }
 $repositorySource=file_get_contents(dirname(__DIR__).'/src/Calculation/OfficeCalcCrmDraftLineRepository.php');
@@ -103,4 +103,25 @@ foreach([[$printLines,'190.22345679'],[array_merge($printLines,[$printLines[0]])
     try{\Brebo\Office\Calculation\OfficeCalcPrintProjection::project($invalid,$printHeadings,$groups,$total);}catch(DomainException){$blocked=true;}
     if(!$blocked)throw new RuntimeException('Print accepted conflicting canonical totals or duplicate rows');
 }
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProfileRepository.php';
+$mask=\Brebo\Office\Calculation\OfficeCalcPrintProfileRepository::columnMask(['material','hours','material']);
+$decoded=\Brebo\Office\Calculation\OfficeCalcPrintProfileRepository::decode(['profile_key'=>str_repeat('a',32),'revision'=>2,'label'=>'Fictief','columns_mask'=>$mask,'show_details'=>1,'show_notes'=>0,'created_by'=>7,'reason'=>'Test','created_at'=>'2026-12-11 00:00:00']);
+if($mask!==10||$decoded['columns']['material']!==true||$decoded['columns']['labor']!==false||$decoded['id']!=='company-'.str_repeat('a',32).'-v2')throw new RuntimeException('Company print profile defaults differ');
+$rejected=false;try{\Brebo\Office\Calculation\OfficeCalcPrintProfileRepository::columnMask(['direct']);}catch(DomainException){$rejected=true;}
+if(!$rejected)throw new RuntimeException('Mandatory financial total may not be hidden through persisted column settings');
+$detail=\Brebo\Office\Calculation\OfficeCalcPrintProjection::PROFILES['detail-v1'];
+foreach([
+    [['rule_type'=>'normal'],$detail,true],
+    [['rule_type'=>'normal','print_visibility'=>'hide'],$detail,false],
+    [['rule_type'=>'note'],$detail,false],
+    [['rule_type'=>'note','print_visibility'=>'show'],$detail,true],
+    [['rule_type'=>'note'],array_replace($detail,['notes'=>true]),true],
+    [['rule_type'=>'note','print_visibility'=>'hide'],array_replace($detail,['notes'=>true]),false],
+] as [$row,$preset,$wanted])if(\Brebo\Office\Calculation\OfficeCalcPrintProjection::defaultLineVisible($row,$preset)!==$wanted)
+    throw new RuntimeException('Persisted visibility does not override the internal profile default');
+$hiddenLines=$printLines;$hiddenLines[0]['print_visibility']='hide';$hiddenLines[4]['print_visibility']='show';
+$hiddenModel=\Brebo\Office\Calculation\OfficeCalcPrintProjection::project($hiddenLines,$printHeadings,$groups,'190.22345678');
+if($hiddenModel['direct_total']!==$printModel['direct_total']||$hiddenModel['options_total']!==$printModel['options_total']||
+    array_column($hiddenModel['sections'],'direct')!==array_column($printModel['sections'],'direct'))
+    throw new RuntimeException('Visibility changed printed subtotals or direct and option totals');
 echo "NATIVE_CALC_GRID_CONTRACT=PASS\\n";

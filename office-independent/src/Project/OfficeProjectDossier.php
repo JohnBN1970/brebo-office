@@ -163,8 +163,10 @@ final class OfficeProjectDossier
             ->authorizedDownload($actor,$project,$id);
     }
 
-    /** Category links only change the existing authorized register filter. */
-    public static function categoryNavigation(int $project,string $tab,string $selected='',string $search=''): string
+    /** Document cards filter the register; the optional OnSite card opens its owning inbox.
+     * The caller must enforce the same project rights, environment and release gates as that inbox.
+     */
+    public static function categoryNavigation(int $project,string $tab,string $selected='',string $search='',bool $onsiteReportsAvailable=false): string
     {
         $allowed=self::forTab($tab);
         if (!in_array($tab,['dossier','vgm'],true)) return '';
@@ -195,7 +197,25 @@ final class OfficeProjectDossier
             $html.='<a class="project-category-card"'.($key===$selected?' aria-current="page"':'').' href="'.$e($url).'">'
               .'<svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'.$icons[$key].'"/></svg><span>'.$e($label).'</span></a>';
         }
+        if ($tab==='dossier' && $onsiteReportsAvailable && $project>0) {
+            $url='/office-test/projecten/onsite-meldingen?id='.$project;
+            $html.='<a class="project-category-card" href="'.$e($url).'">'
+              .'<svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H9l-6 4z M7 9h10 M7 13h7"/></svg><span>OnSite-meldingen</span></a>';
+        }
         return $html.'</nav>';
+    }
+
+    /** Explain the separate sources without exposing any report content or granting access. */
+    public static function speechNotice(int $project,string $selected,bool $onsiteReportsAvailable,bool $canManageTest): string
+    {
+        if ($selected!=='spraak') return '';
+        $html='<p class="project-muted">Hier staan de opgeslagen audiobestanden. OnSite verstuurt de gecontroleerde tekst van een spraakmelding, niet de tijdelijke opname.';
+        if ($onsiteReportsAvailable && $project>0) {
+            $html.=' <a href="/office-test/projecten/onsite-meldingen?id='.$project.'">Bekijk ontvangen OnSite-meldingen</a>.';
+        } elseif ($canManageTest) {
+            $html.=' De OnSite-meldingenservice is nog niet vrijgegeven of beschikbaar.';
+        }
+        return $html.'</p>';
     }
 
     public static function render(int $project,string $tab,string $csrf,bool $write,array $rows,string $category='',string $search=''): string

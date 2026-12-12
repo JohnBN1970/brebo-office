@@ -96,28 +96,25 @@ if($fixtureDirectory!==null){
     $kpis='<div class="project-metrics project-dashboard-kpis">';
     foreach(['Opdrachtsom'=>'€ 25.000,00','Werkbegroting'=>'€ 20.000,00','Verwacht resultaat'=>'—','Geboekte kosten'=>'€ 15.247,93','Gefactureerd'=>'€ 15.000,00','Activiteiten afgerond'=>'1 / 4'] as $label=>$value) $kpis.=$dashboard::metric($label,$value);
     $kpis.='</div>';
-    $dashboardPage=$shell($heading.$workspace::navigation($base,'overzicht',$available)
-        .$dashboard::layout($kpis,$dashboard::chart('finance',$base,$dashboard::finance($position,2000000,$base,['purchase_cents'=>1024793,'manual_cents'=>0,'manual_labor_entries'=>0,'legacy_hours_entries'=>0],['cents'=>500000],1524793)),
-          '<p>01-10-2026 t/m 18-12-2026</p>','<p>Werkvoorbereiding controleren</p>',
-          '<p><a href="/office-test/gebouwen?id=71">Fictief gebouw</a></p>','<p>Fictief projectteam</p>'));
-    $dashboardPage=\Brebo\Office\Intake\OfficeNavigation::decorate($dashboardPage,'/office-test/projecten',['tab'=>'overzicht'],200,'text/html');
-    if(file_put_contents($fixtureDirectory.'/project-dashboard.html',$annotation.$dashboardPage)===false)throw new RuntimeException('Cannot save project dashboard fixture');
     $hourHistory=['as_of'=>'2026-12-10','entries'=>2,'seconds'=>9000,'months'=>[
         ['period'=>'2026-11','seconds'=>5400,'cumulative_seconds'=>5400],
         ['period'=>'2026-12','seconds'=>3600,'cumulative_seconds'=>9000],
     ]];
     $planStatus=['as_of'=>'2026-12-10','counts'=>['draft'=>1,'planned'=>1,'ready'=>1,'in_progress'=>1,'done'=>1,'cancelled'=>1],
         'active'=>4,'overdue'=>1,'undated'=>1];
-    foreach([
-        'hours'=>$dashboard::hours(10800,9000,$base,$budgetHours,$hourHistory,5400),
-        'progress'=>$dashboard::progress('<p>Fictieve planning</p>',$base,$planStatus),
-    ] as $mode=>$graph) {
+    foreach(['project-dashboard','project-dashboard-hours','project-dashboard-progress'] as $fixtureName){
+        $over=$fixtureName==='project-dashboard-hours';
+        $chart=$dashboard::chartGrid(
+            $dashboard::costSummary($over?1000000:2000000,['purchase_cents'=>1024793,'manual_cents'=>0,'manual_labor_entries'=>0,'legacy_hours_entries'=>0],['cents'=>500000],1524793),
+            $dashboard::hours(10800,9000,$base,$over?'2.0000':$budgetHours,$hourHistory,5400),
+            $dashboard::finance($position,null,$base,null,null,null,false),
+            $dashboard::progress('<p>Fictieve planning</p>',$base,$planStatus)
+        );
         $page=$shell($heading.$workspace::navigation($base,'overzicht',$available)
-            .$dashboard::layout($kpis,$dashboard::chart($mode,$base,$graph),
-                '<p>01-10-2026 t/m 18-12-2026</p>','<p>Werkvoorbereiding controleren</p>',
+            .$dashboard::layout($kpis,$chart,'<p>01-10-2026 t/m 18-12-2026</p>','<p>Werkvoorbereiding controleren</p>',
                 '<p><a href="/office-test/gebouwen?id=71">Fictief gebouw</a></p>','<p>Fictief projectteam</p>'));
-        $page=\Brebo\Office\Intake\OfficeNavigation::decorate($page,'/office-test/projecten',['tab'=>'overzicht','chart'=>$mode],200,'text/html');
-        if(file_put_contents($fixtureDirectory.'/project-dashboard-'.$mode.'.html',$annotation.$page)===false)throw new RuntimeException('Cannot save project dashboard '.$mode.' fixture');
+        $page=\Brebo\Office\Intake\OfficeNavigation::decorate($page,'/office-test/projecten',['tab'=>'overzicht'],200,'text/html');
+        if(file_put_contents($fixtureDirectory.'/'.$fixtureName.'.html',$annotation.$page)===false)throw new RuntimeException('Cannot save project dashboard fixture');
     }
     // Same production heading/navigation and count renderer, isolated fixture (not live HTTP).
     $handover=$shell($heading.$workspace::navigation($base,'oplevering',$available)

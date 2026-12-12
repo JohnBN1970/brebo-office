@@ -34,7 +34,7 @@ FIXTURES = (
     "marketing", "marketing-empty", "marketing-unavailable",
     "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
     "project-dashboard", "project-dashboard-hours", "project-dashboard-progress",
-    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start",
+    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start", "inzet-planning", "inzet-dashboard", "mail-inbox", "mail-reader",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
@@ -141,8 +141,10 @@ window.addEventListener('load', () => setTimeout(() => {
   const isExecution = config.fixture === 'project-execution';
   const isProjectWorkspace = config.fixture.startsWith('project-');
   const isCalcStart = config.fixture === 'calc-start';
+  const isInzet = config.fixture.startsWith('inzet-');
+  const isMail = config.fixture.startsWith('mail-');
   const isMarketingResults = ['marketing','marketing-empty','marketing-unavailable'].includes(config.fixture);
-  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : (isCalcStart ? '.office-shell > main' : 'main.office-dashboard-page')));
+  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : ((isCalcStart || isInzet || isMail) ? '.office-shell > main' : 'main.office-dashboard-page')));
   check(!!main && visible(main), 'Main workspace missing or hidden');
   if (isMarketing) check(document.querySelectorAll('main.office-marketing-page').length === 1, 'Marketing main duplicated');
   check(document.body.classList.contains('office-ui'), 'Shared workspace body theme missing');
@@ -196,7 +198,7 @@ window.addEventListener('load', () => setTimeout(() => {
   const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
   check(documentWidth <= innerWidth + 2, 'Document overflows by ' + (documentWidth - innerWidth) + 'px');
   const cards = [...document.querySelectorAll(isMarketing && !isMarketingResults ? '.mk-panel,.mk-kpi' : '.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi,.office-work-budget__kpi,.project-workspace-tile,.project-handover-metric')].filter(visible);
-  if (!isCalcStart) check(cards.length > 0, 'No visible dashboard cards');
+  if (!isCalcStart && !isInzet && !isMail) check(cards.length > 0, 'No visible dashboard cards');
   if (isProjectWorkspace) {
     const primary = document.querySelector('nav.project-workspace-nav[aria-label="Projectdossier onderdelen"]');
     const work = document.querySelector('nav.project-workspace-nav[aria-label="Werkonderdelen"]');
@@ -214,29 +216,30 @@ window.addEventListener('load', () => setTimeout(() => {
       const headings=[...(dashboard?.querySelectorAll('.project-dashboard-grid > article > h3')||[])].map(h=>h.textContent);
       check(JSON.stringify(headings)===JSON.stringify(['Planning & uitvoering','Aandachtspunten','Gebouwen','Projectteam']),'Dashboard four cards missing or in wrong order');
       check(dashboard?.querySelectorAll('.project-dashboard-kpis .project-metric').length===6,'Dashboard six KPIs missing');
-      const tabs=dashboard?.querySelector('.project-chart-tabs');
-      const mode=config.fixture.endsWith('-hours')?'Uren':config.fixture.endsWith('-progress')?'Voortgang':'Financieel';
-      check(tabs?.querySelectorAll('a').length===3 && tabs?.querySelector('[aria-current=page]')?.textContent===mode,'Graph views not available');
-      if(mode==='Financieel') {
-        const graph=dashboard?.querySelector('.project-cost-chart');
-        check(visible(graph) && graph?.querySelectorAll('rect.project-chart-paid').length===3 && graph?.querySelectorAll('rect.project-chart-open').length===3 && !!graph?.querySelector('polyline.project-chart-total'),'Stacked chart or total line missing');
-        check(dashboard?.querySelector('.project-chart-totals')?.textContent.includes('€ 7.500,00') && dashboard?.querySelector('.project-chart-totals')?.textContent.includes('€ 4.900,00'),'Paid/open values not rendered');
-        const costs=dashboard?.querySelector('.project-chart-budget');
-        check(visible(costs) && costs?.textContent.includes('€ 15.247,93') && costs?.querySelectorAll('progress').length===2,'Separate net budget and recorded cost comparison missing');
-      } else if(mode==='Uren') {
-        const metrics=dashboard?.querySelector('.project-chart-totals');
-        check(metrics?.textContent.includes('10,00 uur') && metrics?.textContent.includes('2,50 uur') && metrics?.textContent.includes('1,50 uur'),'Approved, budgeted and valued hours not separated');
-        check(dashboard?.querySelectorAll('#project-chart progress').length===2,'Hour comparison bars missing');
-      } else {
-        check(dashboard?.querySelector('.project-chart-totals')?.textContent.includes('1 / 4'),'Canonical planning counts missing');
-        check(dashboard?.querySelectorAll('#project-chart progress').length===4,'Planning status bars missing');
+      const chartGrid=dashboard?.querySelector('.project-chart-grid');
+      check(chartGrid?.querySelectorAll('.project-chart-card').length===4 && !dashboard?.querySelector('.project-chart-tabs'),'Four simultaneous dashboard charts missing');
+      check(chartGrid && getComputedStyle(chartGrid).gridTemplateColumns.split(' ').length===(config.width>850?2:1),'Chart grid not responsive');
+      const graph=dashboard?.querySelector('.project-cost-chart');
+      check(visible(graph) && graph?.querySelectorAll('rect.project-chart-paid').length===3 && graph?.querySelectorAll('rect.project-chart-open').length===3 && !graph?.querySelector('polyline'),'Gross payment columns missing or misleading line');
+      check(dashboard?.textContent.includes('€ 7.500,00') && dashboard?.textContent.includes('€ 4.900,00'),'Paid/open values not rendered');
+      const costs=dashboard?.querySelector('.project-chart-budget');
+      check(visible(costs) && costs?.textContent.includes('€ 15.247,93') && !!costs?.querySelector('line.project-chart-limit'),'Net cost budget chart missing');
+      const limits=[...(chartGrid?.querySelectorAll('.project-limit-chart:has(line.project-chart-limit)')||[])];
+      const planning=chartGrid?.querySelector('svg[aria-labelledby^="project-limit-planning-title"]');
+      check(visible(planning) && planning?.querySelectorAll('rect.project-chart-neutral').length===4 && !planning?.querySelector('line.project-chart-limit'),'Planning columns must use counts without invented budget');
+      check(limits.length===2 && limits.every(svg=>visible(svg) && svg.querySelector('line.project-chart-limit')),'Cost and hours limit charts missing');
+      const over=config.fixture.endsWith('-hours');
+      check(limits.every(svg=>!!svg.querySelector('rect.project-chart-excess')===over),'Red segment does not match actual excess');
+      if(over) for(const svg of limits){
+        const red=svg.querySelector('rect.project-chart-excess');
+        const line=svg.querySelector('line.project-chart-limit');
+        check(Math.abs(Number(red.getAttribute('y'))+Number(red.getAttribute('height'))-Number(line.getAttribute('y1')))<0.001,'Red segment must begin exactly at budget limit');
       }
-      if(mode!=='Voortgang') {
-        const detail=dashboard?.querySelector('.project-chart-details');
-        detail?.querySelector('summary')?.click();
-        check(detail?.open && visible(detail?.querySelector('table')),'Exact amounts table cannot open');
-        detail?.querySelector('summary')?.click();
-      }
+      check(dashboard?.textContent.includes('2,50 uur') && dashboard?.textContent.includes('1,50 uur') && dashboard?.textContent.includes('1 / 4'),'Hours and planning source values missing');
+      const detail=dashboard?.querySelector('.project-chart-details');
+      detail?.querySelector('summary')?.click();
+      check(detail?.open && visible(detail?.querySelector('table')),'Exact amounts table cannot open');
+      detail?.querySelector('summary')?.click();
       const grid=dashboard?.querySelector('.project-dashboard-grid');
       check(!!grid && getComputedStyle(grid).display==='grid' && getComputedStyle(grid).gridTemplateColumns.split(' ').length===(config.width>650?2:1),'Dashboard card grid not responsive');
       check(!dashboard?.querySelector('[style]'),'Dashboard uses inline CSS');
@@ -397,6 +400,40 @@ window.addEventListener('load', () => setTimeout(() => {
   check(!/\b(?:undefined|NaN|Fatal error|Uncaught|Warning:)\b/.test(main?.innerText || ''), 'Undefined or runtime diagnostic text displayed');
   check(window.__workspaceRuntimeErrors.length === 0, 'JavaScript errors: ' + window.__workspaceRuntimeErrors.join('; '));
 
+  if (config.fixture==='inzet-dashboard') {
+    const cards=main.querySelector('.inzet-kpis');
+    const grid=main.querySelector('.inzet-dash-grid');
+    check(cards?.querySelectorAll('.inzet-kpi').length===7 && getComputedStyle(cards).display==='grid','Central Inzet dashboard KPI grid missing');
+    check(!!grid && getComputedStyle(grid).display==='grid','Central Inzet dashboard worklist grid missing');
+    check(main.querySelector('.inzet-tabs [aria-current=page]')?.textContent==='Dashboard','Active dashboard tab missing');
+    for(const panel of main.querySelectorAll('.inzet-kpi,.inzet-dash-panel'))check(panel.scrollWidth<=panel.clientWidth+2,'Inzet dashboard panel overflows');
+  }
+  if (config.fixture==='inzet-planning') {
+    const roster=main.querySelector('.inzet-week');
+    const teams=main.querySelector('details.inzet-planning');
+    check(visible(roster) && !!teams && !teams.open, 'Roster missing or project teams not collapsed');
+    check(!!roster && !!teams && !!(roster.compareDocumentPosition(teams)&Node.DOCUMENT_POSITION_FOLLOWING),'Roster must precede project teams');
+    check(main.querySelector('.inzet-tabs [aria-current=page]')?.textContent==='Arbeidsplanning','Active Inzet tab not accessible');
+    const scroll=roster?.querySelector('.inzet-layout-2');
+    check(!!scroll && getComputedStyle(scroll).overflowX==='auto' && scroll.getBoundingClientRect().right<=innerWidth+1,'Roster not contained in its own scroll region');
+    if(config.width<=760)check(scroll?.scrollWidth>scroll?.clientWidth,'Mobile roster lost horizontal scrolling');
+    for(const state of ['green','orange','red','neutral'])check(!!roster?.querySelector('td.inzet-status-'+state),'Missing status '+state);
+    if(teams){teams.open=true;check(visible(teams.querySelector('.inzet-team-member')),'Authorized project team cannot be expanded');}
+  }
+
+  if (isMail) {
+    check(document.body.classList.contains('office-mail-page'), 'Native mail scope missing');
+    const panel = document.querySelector(config.fixture === 'mail-inbox' ? '.mail-inbox-panel' : '.mail-reading');
+    check(visible(panel), 'Native mail panel missing');
+    check(visible(document.querySelector('.mail-toolbar')), 'Mail search toolbar missing');
+    if (config.fixture === 'mail-inbox') {
+      check(visible(document.querySelector('.mail-folder-nav')) && visible(document.querySelector('.mail-inbox-item')), 'Mail navigation or stored message missing');
+      check(document.querySelector('.mail-inbox-item')?.textContent.includes('Factuur <proef>'), 'Mail subject lost');
+    } else {
+      check(document.querySelector('.mail-body')?.textContent.includes('Fictieve factuurtekst & controle.'), 'Stored reader text lost');
+      check(visible(document.querySelector('.mail-attachments')), 'Attachment section missing');
+    }
+  }
   // Contrast of the real computed colors on opaque card surfaces. Financial
   // figures are large text; labels and source notes must meet normal text contrast.
   const rgb = color => (color.match(/[\d.]+/g) || []).map(Number);
@@ -409,7 +446,7 @@ window.addEventListener('load', () => setTimeout(() => {
     }
     return 'rgb(255,255,255)';
   };
-  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small')].filter(visible);
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small,.inzet-tabs a,.inzet-week h2,.inzet-week p,.inzet-week th,.inzet-week small,.inzet-week .inzet-layout-7 strong,.inzet-planning summary,.inzet-planning p,.inzet-planning h3 a,.inzet-planning small,.inzet-project-team h2,.inzet-team-member strong,.inzet-team-edit,.inzet-kpi span,.inzet-kpi strong,.inzet-kpi small,.inzet-dash-panel h3,.inzet-dash-action,.inzet-dash-panel p,.inzet-chart h4,.inzet-source-note,.mail-toolbar label,.mail-toolbar a,.mail-toolbar .muted,.mail-folder-nav summary,.mail-folder-nav a,.mail-folder-nav small,.mail-inbox-heading strong,.mail-inbox-heading small,.mail-inbox-filters label,.mail-inbox-item strong,.mail-inbox-item span,.mail-inbox-meta,.mail-pagination span,.mail-feature-note,.mail-reading h2,.mail-reading p,.mail-body,.mail-attachments h3,.mail-attachments p,.mail-reader-tools button')].filter(visible);
   for (const target of contrastTargets) {
     const style = getComputedStyle(target);
     const a = luminance(style.color), b = luminance(background(target));

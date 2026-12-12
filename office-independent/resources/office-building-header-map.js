@@ -22,10 +22,11 @@
   const form = section.querySelector('[data-zone-form]');
   const x = Number(map.dataset.x), y = Number(map.dataset.y), R = 6378137;
   const rad = Math.PI / 180;
+  const [minLat,maxLat,minLon,maxLon] = map.dataset.country === 'be' ? [50.55,51.6,2.45,6.5] : [50.7,53.8,3,7.4];
   let scale = 1;
   const project = (lat, lon) => [R * lon * rad, R * Math.log(Math.tan(Math.PI / 4 + lat * rad / 2))];
   const draw = (circle, lat, lon, radius) => {
-    if (![lat, lon, radius].every(Number.isFinite) || lat < 50.7 || lat > 53.8 || lon < 3 || lon > 7.4 || radius <= 0) {
+    if (![lat, lon, radius].every(Number.isFinite) || lat < minLat || lat > maxLat || lon < minLon || lon > maxLon || radius <= 0) {
       circle.setAttribute('visibility', 'hidden'); return;
     }
     const [px, py] = project(lat, lon);
@@ -65,7 +66,7 @@
       const py = y - ((event.clientY - rect.top) / rect.height - .5) * 250 * scale;
       const lon = px / R / rad;
       const lat = (2 * Math.atan(Math.exp(py / R)) - Math.PI / 2) / rad;
-      if (lat < 50.7 || lat > 53.8 || lon < 3 || lon > 7.4) return;
+      if (lat < minLat || lat > maxLat || lon < minLon || lon > maxLon) return;
       form.elements.latitude.value = lat.toFixed(7);
       form.elements.longitude.value = lon.toFixed(7);
       drafting = true;
