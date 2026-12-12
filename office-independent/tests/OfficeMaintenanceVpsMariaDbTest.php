@@ -87,7 +87,9 @@ $db->exec("INSERT INTO office_project_buildings VALUES (100,10),(200,20)");
 $db->exec("INSERT INTO office_project_memberships VALUES (200,1,'manage'),(200,2,'read'),(100,3,'read')");
 foreach(OfficeDocumentRegistry::schema() as $statement)$db->exec($statement);
 
-$env=['OFFICE_BASE_PATH','OFFICE_TEST_MJOP_PDF_ARCHIVE_ENABLED','OFFICE_DOCUMENT_STORAGE_ROOT','OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED'];
+$env=['OFFICE_BASE_PATH','OFFICE_TEST_MJOP_PDF_ARCHIVE_ENABLED','OFFICE_DOCUMENT_STORAGE_ROOT','OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED',
+    'OFFICE_TEST_REPORT_APPROVAL_ENABLED','OFFICE_TEST_REPORT_APPROVAL_SCHEMA_VERIFIED',
+    'OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED','OFFICE_TEST_BUILDING_REPORT_APPROVAL_SCHEMA_VERIFIED'];
 $old=[];foreach($env as $name)$old[$name]=getenv($name);
 $root=sys_get_temp_dir().'/mjop-archive-ci-'.bin2hex(random_bytes(8));mkdir($root,0700);
 try{
@@ -122,6 +124,75 @@ try{
     $assert($blocked&&(int)$db->query('SELECT COUNT(*) FROM office_maintenance_reports')->fetchColumn()===$before
         &&(int)$db->query('SELECT COUNT(*) FROM office_documents')->fetchColumn()===$docBefore,'storage failure rolls back report and registry');
     echo "MJOP_MARIADB_IMMUTABLE_PDF_ARCHIVE=PASS\n";
+
+    // Existing central report approval schema, additive context migration,
+    // immutable PDF and exact snapshot digest; no additional decision table.
+    putenv('OFFICE_DOCUMENT_STORAGE_ROOT='.$root);
+    require_once dirname(__DIR__).'/src/Maintenance/OfficeMaintenanceReportApproval.php';
+    $schema=\Brebo\Office\Documents\OfficeReportBuildingApprovalSchema::class;
+    $db->exec(file_get_contents(dirname(__DIR__).'/sql/20261207_report_approvals.sql'));
+    $db->exec("INSERT INTO office_report_approvals (context_type,context_id,report_id,revision,status,snapshot_hash,submitted_by,submitted_at)
+        VALUES ('project','12','CI-PROJECT',1,'submitted',REPEAT('a',64),'1',UTC_TIMESTAMP(6))");
+    $assert(!$schema::ready($db),'original project schema does not authorize buildings');
+    $schema::migrate($db);$schema::migrate($db);
+    $assert($schema::ready($db),'verified migration ledger and extended context constraint');
+    $assert((int)$db->query("SELECT COUNT(*) FROM office_report_approvals WHERE context_type='project' AND report_id='CI-PROJECT'")->fetchColumn()===1,'existing project submission unchanged');
+    $blocked=false;try{$db->exec("INSERT INTO office_report_approvals(context_type,context_id,report_id,revision,status,snapshot_hash,submitted_by,submitted_at)
+        VALUES ('unknown','20','CI-BAD',1,'submitted',REPEAT('a',64),'1',UTC_TIMESTAMP(6))");}catch(PDOException $e){$blocked=true;}
+    $assert($blocked,'unknown contexts still refused by SQL');
+    $db->exec("CREATE TABLE office_module_permissions (operator_id BIGINT UNSIGNED NOT NULL,module VARCHAR(32) NOT NULL,permission VARCHAR(32) NOT NULL)");
+    $db->exec("INSERT INTO office_module_permissions VALUES (1,'reports','read'),(1,'reports','submit'),(1,'reports','review'),
+        (2,'reports','read'),(2,'reports','review'),(3,'reports','read'),(3,'reports','review')");
+    foreach(array_slice($env,-4) as $flag)putenv($flag.'=enabled');
+    $service=new \Brebo\Office\Maintenance\OfficeMaintenanceReportApproval($db);
+    $assert($service->available()&&$service->canRead(1,20)&&!$service->canRead(3,20),'central permissions and building membership combined');
+    $context=$service->context(1,20,$report,1);
+    $assert($context['pdf_hash']===$archive['sha256']&&$context['approval']['status']==='draft'&&$context['permissions']['submit'],'submitter sees exact archive');
+    $csrf=bin2hex(random_bytes(32));
+    $post=['csrf'=>$csrf,'approval_action'=>'submit','revision'=>'1','snapshot_hash'=>$context['snapshot_hash']];
+    $render=static fn(array $data):string=>\Brebo\Office\Maintenance\OfficeMaintenanceReportApproval::render($data,'/office-test/onderhoud?building_id=20','/office-test/onderhoud?report='.$report,$csrf);
+    $html=$render($context);
+    $assert(str_contains($html,'Exacte PDF openen')&&str_contains($html,$archive['sha256'])&&str_contains($html,'name="snapshot_hash"')&&str_contains($html,'Indienen ter beoordeling'),'review form exposes immutable report digest and PDF');
+    $call=static fn(int $actor,array $data,?string $id=null,int $building=20):array=>$service->handle($actor,$building,$id??$report,$data,$csrf);
+    $assert($call(1,array_replace($post,['csrf'=>'invalid']))[0]===403,'approval CSRF required');
+    $assert($call(1,array_replace($post,['snapshot_hash'=>str_repeat('0',64)]))[0]===409,'unseen snapshot digest refused');
+    $assert($call(2,$post)[0]===403,'read-only reviewer may not submit');
+    $assert($call(3,$post)[0]===403,'unrelated building reviewer denied');
+    $assert($call(1,$post,$legacy)[0]===409,'historical snapshot-only report cannot be submitted');
+    $assert($call(1,$post)[0]===200&&$call(1,$post)[0]===409,'central submission recorded once');
+    $review=array_replace($post,['approval_action'=>'approve']);
+    $assert($call(1,$review)[0]===403,'author cannot approve own report even with review permission');
+    $reviewContext=$service->context(2,20,$report,1);
+    $assert($reviewContext['permissions']['review']&&!$reviewContext['permissions']['submit']&&str_contains($render($reviewContext),'Goedkeuren'),'independent building reader with review grant sees review action');
+    $assert(!str_contains($render($service->context(1,20,$report,1)),'value="approve"'),'self-review control hidden');
+    $assert($call(2,array_replace($review,['approval_action'=>'reject']))[0]===400,'rejection requires motivation');
+    file_put_contents($path,'altered');clearstatcache(true,$path);
+    $assert($call(2,$review)[0]===503,'changed archived PDF blocks review');
+    file_put_contents($path,$bytes);clearstatcache(true,$path);
+    $approved=$call(2,$review);
+    $assert($approved[0]===200&&$approved[1]['status']==='approved'&&$approved[1]['reviewed_by']==='2','independent approval of exact immutable archive');
+    $assert($call(2,$review)[0]===409,'second review blocked');
+    $assert($repo->reportPdf(2,20,$report)===$bytes,'approval does not regenerate PDF');
+    $assert((int)$db->query("SELECT COUNT(*) FROM office_report_approvals WHERE context_type='building' AND status='approved'")->fetchColumn()===1,'existing central decision table holds approval');
+    $rejectedReport=$repo->issue(1,20,1,'basis');
+    $rejectPost=array_replace($post,['snapshot_hash'=>$service->context(1,20,$rejectedReport,1)['snapshot_hash']]);
+    $assert($call(1,$rejectPost,$rejectedReport)[0]===200,'new immutable report submitted separately');
+    $assert($call(2,array_replace($rejectPost,['approval_action'=>'reject','comment'=>'Nieuwe inspectie nodig']),$rejectedReport)[0]===200,'reasoned independent rejection');
+    $staleReport=$repo->issue(1,20,1,'basis');
+    $stalePost=array_replace($post,['snapshot_hash'=>$service->context(1,20,$staleReport,1)['snapshot_hash']]);
+    $assert($call(1,$stalePost,$staleReport)[0]===200,'submission before dossier update');
+    $assert($repo->save(1,20,$d,1,'save_settings')===2,'new dossier revision');
+    $assert($call(2,array_replace($stalePost,['approval_action'=>'approve']),$staleReport)[0]===409,'stale dossier revision cannot be newly approved');
+    $assert(!$service->context(2,20,$report,1)['current'],'prior approval retained only as historical');
+    putenv('OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED=disabled');
+    $assert($call(2,$review)[0]===404&&!$service->available(),'building gate independently disabled');
+    putenv('OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED=enabled');
+    $db->exec("UPDATE office_development_migrations SET checksum=REPEAT('0',64) WHERE migration_id='".$schema::ID."'");
+    $assert(!$service->available()&&$call(2,$review)[0]===404,'altered schema ledger disables approval');
+    $blocked=false;try{$schema::migrate($db);}catch(RuntimeException $e){$blocked=str_contains($e->getMessage(),'CHECKSUM_CHANGED');}
+    $assert($blocked,'changed migration checksum fails closed');
+    $assert(!$db->inTransaction(),'no approval transaction left open');
+    echo "MJOP_MARIADB_CENTRAL_BUILDING_APPROVAL=PASS\n";
 }finally{
     foreach($old as $name=>$value)putenv($value===false?$name:$name.'='.$value);
     $items=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);

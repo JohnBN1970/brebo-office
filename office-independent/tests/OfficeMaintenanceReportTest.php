@@ -438,4 +438,17 @@ $check(str_contains($dmPdf,'88,00 %')&&str_contains($dmPdf,'DUURZAAM MEERJARENON
 $assertContents($dmPdf,$dmSnapshot['plan']);
 $check(!str_contains(OfficeMaintenanceReport::energyChart(['energy'=>['status'=>'stale']]),'<svg'),'Stale energy is unknown, not zero.');
 if(isset($dir)){file_put_contents($dir.'/maintenance-report-dmjop.pdf',$dmPdf);file_put_contents($dir.'/maintenance-report-dmjop.html',$dmHtml);}
+// Approval controls use the central form, and never turn building readers into editors.
+$approvalContext=array_replace($context,[
+    'tab'=>'reports','can_manage'=>false,'csrf'=>str_repeat('c',64),'approval_enabled'=>true,
+    'approval_context'=>['report'=>'MJOP-20261212-'.str_repeat('a',16),'revision'=>7,'current'=>true,'author'=>'1',
+        'pdf_hash'=>str_repeat('b',64),'snapshot_hash'=>str_repeat('d',64),
+        'approval'=>['status'=>'submitted','revision'=>7,'submitted_by'=>'1','expected_snapshot_hash'=>str_repeat('d',64)],
+        'permissions'=>['submit'=>false,'review'=>true]],
+]);
+$approvalPage=OfficeMaintenanceView::render($approvalContext);
+$check(str_contains($approvalPage,'Onafhankelijke rapportgoedkeuring')&&str_contains($approvalPage,'Exacte PDF openen')&&str_contains($approvalPage,'value="approve"'),'Report reader with central review grant receives review panel.');
+$check(str_contains($approvalPage,'name="snapshot_hash"')&&str_contains($approvalPage,'approval_report=')&&!str_contains($approvalPage,'value="issue_report"'),'Review form binds immutable identity and does not expose maintenance writes.');
+$approvalContext['approval_context']['permissions']=['submit'=>false,'review'=>false];
+$check(!str_contains(OfficeMaintenanceView::render($approvalContext),'value="approve"'),'Reader without review permission receives no approval action.');
 echo "OfficeMaintenanceReportTest PASS ($count checks)\n";
