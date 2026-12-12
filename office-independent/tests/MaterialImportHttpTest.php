@@ -28,10 +28,10 @@ putenv('OFFICE_BASE_PATH=/office-test');require_once __DIR__.'/../src/Intake/Off
 $port=random_int(18000,22000);$pipes=[];$process=proc_open([PHP_BINARY,'-S','127.0.0.1:'.$port,'-t',$root.'/public',$root.'/public/router.php'],[['pipe','r'],['file',$root.'/server.log','a'],['file',$root.'/server.log','a']],$pipes,null,$env);
 if(!is_resource($process))throw new RuntimeException('PHP test server could not start');
 $cookies=[];
-$request=static function(?string $token,array $post=[])use($port,$sessionName,&$cookies):array{
+$request=static function(?string $token,array $post=[],string $query='')use($port,$sessionName,&$cookies):array{
  $headers=['Host: office-materials.test'];$jar=$cookies;if($token!==null)$jar[$sessionName]=$token;
  if($jar!==[])$headers[]='Cookie: '.implode('; ',array_map(static fn(string $k,string $v):string=>$k.'='.$v,array_keys($jar),array_values($jar)));
- $curl=curl_init('http://127.0.0.1:'.$port.'/office-test/materialen');
+ $curl=curl_init('http://127.0.0.1:'.$port.'/office-test/materialen'.($query===''?'':'?'.$query));
  curl_setopt_array($curl,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>10,CURLOPT_HTTPHEADER=>$headers,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_HEADERFUNCTION=>static function($handle,string $line)use(&$cookies):int{if(preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i',$line,$m))$cookies[$m[1]]=$m[2];return strlen($line);}]);
  if($post!==[])curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>http_build_query($post)]);
  $body=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);curl_close($curl);return ['status'=>$status,'body'=>(string)$body];
@@ -56,10 +56,17 @@ try{
  $expect($variant['status']===200&&str_contains($variant['body'],'value="handelslengte"'),'supplier price basis available for review');
  $variantPost=$publish;
  $variantPost['review_token']=$hidden($variant['body'],'review_token');
- $variantPost['rows'][0]=array_replace($publish['rows'][0],['article_code'=>'H4000','description'=>'Fictief profiel','price'=>'18,00','price_quantity'=>'1','unit'=>'m','discount_percentage'=>'0','source_price_unit'=>'handelslengte','use_per_price_unit'=>'4']);
+ $variantPost['rows'][0]=array_replace($publish['rows'][0],['article_code'=>'H4000','description'=>'Fictief profiel','price'=>'18,00','price_quantity'=>'1','unit'=>'m','discount_percentage'=>'0','source_price_unit'=>'handelslengte','use_per_price_unit'=>'4','stock_profile_key'=>'wood-44x69','stock_length_mm'=>'4000','stock_pack_size'=>'1','stock_price_basis'=>'handelslengte']);
  $result=$request($alice,$variantPost);
  $expect($result['status']===200&&str_contains($result['body'],'Materialen en prijsversies opgeslagen'),'reviewed trade length published via HTTP');
  $expect((string)$db->query('SELECT net_price FROM brebo_article_price ORDER BY id DESC LIMIT 1')->fetchColumn()==='4.5000','source price per length converted per metre');
+ $ids=$db->query("SELECT sa.id,p.id AS price_id FROM brebo_supplier_article sa JOIN brebo_article_price p ON p.supplier_article_id=sa.id WHERE sa.supplier_article_no='H4000'")->fetch(PDO::FETCH_ASSOC);
+ $details=$request($alice,[],http_build_query(['stock_article'=>$ids['id'],'stock_price'=>$ids['price_id']]));
+ $expect($details['status']===200&&str_contains($details['body'],'4000 mm')&&str_contains($details['body'],'18.0000')&&str_contains($details['body'],'wood-44x69'),'reviewed stock variant can be read after persistence');
+ $readOnly=$request($bob,[],http_build_query(['stock_article'=>$ids['id'],'stock_price'=>$ids['price_id']]));
+ $expect($readOnly['status']===200&&str_contains($readOnly['body'],'4000 mm'),'existing material read ACL permits technical variant');
+ $bad=$request($bob,[],http_build_query(['stock_article'=>$ids['id'],'stock_price'=>1]));
+ $expect($bad['status']===200&&str_contains($bad['body'],'Geen actuele beoordeelde handelslengte'),'mismatched price fails closed');
  $bobPage=$request($bob);$expect($bobPage['status']===200,'read-only user can open screen');$expect($request($bob,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>'x'])['status']===403,'read-only user cannot import');
  echo "MATERIAL_HTTP_MYSQL=PASS\n";
 }finally{

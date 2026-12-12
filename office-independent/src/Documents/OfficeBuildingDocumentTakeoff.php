@@ -300,7 +300,8 @@ final class OfficeBuildingDocumentTakeoff
         foreach ($data['elements']??[] as $row) if (($row['element_id']??null)===$element&&($row['element_revision']??null)===(int)$current['revision']
             &&($row['source_reference']??'')===$current['source_reference']&&bccomp($row['quantity'],(string)$current['quantity'],4)===0)
             return ['width_m'=>$row['width_m'],'height_m'=>$row['height_m'],'area_m2'=>$row['area_m2'],'perimeter_m'=>$row['perimeter_m'],
-                'source_reference'=>$current['source_reference'],'document_id'=>(int)$match[1],'source_page'=>$row['source']['source_page']??null,'reviewed_by'=>$row['reviewed_by']];
+                'source_reference'=>$current['source_reference'],'document_id'=>(int)$match[1],'source_page'=>$row['source']['source_page']??null,'reviewed_by'=>$row['reviewed_by'],
+                'element_revision'=>(int)$current['revision'],'quantity'=>(string)$current['quantity']];
         return null;
     }
 }

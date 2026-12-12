@@ -6,6 +6,10 @@ namespace Brebo\Office\Materials;
 final class MaterialImportRows
 {
     private const ALIASES = [
+        'stock_profile_key'=>['zaagprofielcode','profielcode','stockprofilekey'],
+        'stock_length_mm'=>['handelslengtemm','stocklengthmm'],
+        'stock_pack_size'=>['stuksperverpakking','stockpacksize'],
+        'stock_price_basis'=>['zaagprijsbasis','stockpricebasis'],
         'supplier'=>['leverancier','supplier','fabrikant','vendor'],
         'article_code'=>['artikelcode','artikelnummer','artikelnr','artnr','artcode','productcode','sku','supplierarticlecode','supplierstradeitemid'],
         'description'=>['omschrijving','artikelomschrijving','beschrijving','description','product','artikel'],
@@ -120,10 +124,14 @@ final class MaterialImportRows
         $date=(string)($row['price_date']??'');
         $parsed=\DateTimeImmutable::createFromFormat('!Y-m-d',$date);
         if(!$parsed||$parsed->format('Y-m-d')!==$date)throw new \InvalidArgumentException('Geldige prijsdatum vereist.');
-        return ['supplier'=>$row['supplier'],'article_code'=>$row['article_code'],'description'=>$row['description'],
+        $normalized=['supplier'=>$row['supplier'],'article_code'=>$row['article_code'],'description'=>$row['description'],
             'unit'=>$row['unit'],'net_price'=>$net,'currency'=>$currency,'price_date'=>$date,
             'source_price'=>$price,'price_quantity'=>$basis,'discount_percentage'=>$discount,
             'source_row'=>(string)($row['source_row']??''),'source_fragment'=>(string)($row['source_fragment']??'')]+$conversion;
+        require_once __DIR__.'/MaterialLinearStock.php';
+        $stock=MaterialLinearStock::normalize($row,$normalized);
+        if($stock!==null)$normalized['linear_stock']=$stock;
+        return $normalized;
     }
 
     public function decimal(string $raw,string $format='auto'):string
