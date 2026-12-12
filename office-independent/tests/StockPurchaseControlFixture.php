@@ -58,10 +58,25 @@ function stockPurchaseControlFixture(PDO $db):void
         putenv('OFFICE_TEST_STOCK_SCHEMA_VERIFIED=enabled');
         putenv('OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED=enabled');
 
-        stockReject(fn()=>$issue->issue(13,$auto,10,'Bestelbonbewijs'),'Draft cannot be issued without approval');
-        stockReject(fn()=>StockPurchaseControl::approve($db,13,$auto,10,'Zelf'),'Maker cannot approve even with mandate');
-        stockReject(fn()=>StockPurchaseControl::approve($db,13,$auto,31,'Geen mandaat'),'Existing procurement approve mandate required');
-        stockReject(fn()=>StockPurchaseControl::approve($db,18,$auto18,30,'Overlap'),'Existing legacy procurement blocks approval');
+        $view=StockPurchaseControl::review($db,13,$auto,30);
+        $hash=$view['hash'];
+        $view18=StockPurchaseControl::review($db,18,$auto18,30);
+        $hash18=$view18['hash'];
+        stockExpect($view['can_approve']===true&&$view['can_issue']===false&&$view['article_code']==='KIT-01'
+            &&$view['quantity_milli']===50000&&$view['supplier_name']==='Fixture Leverancier','Exact canonical order displayed to independent reviewer');
+        stockExpect($view18['conflict']===true&&!$view18['can_approve'],'Legacy source conflict visible without enabling action');
+        stockExpect(!StockPurchaseControl::review($db,13,$auto,10)['can_approve'],'Maker may view, not approve');
+        stockExpect(!StockPurchaseControl::review($db,13,$auto,31)['can_approve'],'Unprivileged reviewer sees no approval action');
+        stockReject(fn()=>StockPurchaseControl::review($db,13,$auto,32),'No read access to order evidence');
+        stockReject(fn()=>StockPurchaseControl::review($db,18,$auto,30),'Cross-project material order cannot be opened');
+        stockExpect(count(StockPurchaseControl::listing($db,13,30)['rows'])===1,'Only canonical generated order listed once, not legacy manual order');
+        stockReject(fn()=>StockPurchaseControl::listing($db,13,32),'Listing requires native procurement read permission');
+        stockReject(fn()=>StockPurchaseControl::approve($db,13,$auto,30,'Geen hash'),'Review hash is mandatory');
+        stockReject(fn()=>StockPurchaseControl::approve($db,13,$auto,30,'Verouderde hash',str_repeat('0',64)),'Stale review hash blocked');
+        stockReject(fn()=>$issue->issue(13,$auto,10,'Bestelbonbewijs',$hash),'Draft cannot be issued without approval');
+        stockReject(fn()=>StockPurchaseControl::approve($db,13,$auto,10,'Zelf',$hash),'Maker cannot approve even with mandate');
+        stockReject(fn()=>StockPurchaseControl::approve($db,13,$auto,31,'Geen mandaat',$hash),'Existing procurement approve mandate required');
+        stockReject(fn()=>StockPurchaseControl::approve($db,18,$auto18,30,'Overlap',$hash18),'Existing legacy procurement blocks approval');
         stockReject(fn()=>$governance->save('10','procurement',$legacyInput(13,'duplicate-route')),'Existing Inkoop writer blocks second procurement route');
         stockExpect((int)$db->query('SELECT COUNT(*) FROM office_procurement_orders WHERE project_id=13')->fetchColumn()===0,'No mirrored governance order created');
         stockReject(fn()=>$orders->createDraft(13,10,88,'OTHER-MANUAL',[['baseline_line_id'=>13,'quantity_milli'=>1000,'unit_price_cents'=>500]]),'Alternate manual material draft is blocked');
@@ -77,35 +92,38 @@ function stockPurchaseControlFixture(PDO $db):void
         stockExpect($stock->snapshot(10,$pos)===$before,'Legacy overlap rolls back reservation');
         stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_procurement_actions WHERE project_id=15')->fetchColumn()===0,'No procurement action after conflict');
 
-        $a=StockPurchaseControl::approve($db,13,$auto,30,'Exacte materiaalregel gecontroleerd');
+        $a=StockPurchaseControl::approve($db,13,$auto,30,'Exacte materiaalregel gecontroleerd',$hash);
         stockExpect($a['approved']===true&&strlen($a['order_sha256'])===64,'Independent approval saved with exact hash');
-        $retry=StockPurchaseControl::approve($db,13,$auto,30,'Exacte materiaalregel gecontroleerd');
+        $afterApproval=StockPurchaseControl::review($db,13,$auto,10);
+        stockExpect($afterApproval['approval_matches']&&$afterApproval['can_issue']&&!$afterApproval['can_approve'],'Approved content can be issued only by an award actor');
+        stockReject(fn()=>$issue->issue(13,$auto,10,'Bewijs',str_repeat('0',64)),'Issue requires exact reviewed hash');
+        $retry=StockPurchaseControl::approve($db,13,$auto,30,'Exacte materiaalregel gecontroleerd',$hash);
         stockExpect($retry['approved']===false&&$retry['order_sha256']===$a['order_sha256'],'Approval retry does not duplicate evidence');
-        stockReject(fn()=>StockPurchaseControl::approve($db,13,$auto,30,'Andere reden'),'Immutable review reason cannot be replaced');
-        stockReject(fn()=>$issue->issue(13,$auto,31,'Bewijs'),'Existing award mandate required');
-        stockReject(fn()=>$issue->issue(13,$auto,10),'Explicit issue evidence required');
+        stockReject(fn()=>StockPurchaseControl::approve($db,13,$auto,30,'Andere reden',$hash),'Immutable review reason cannot be replaced');
+        stockReject(fn()=>$issue->issue(13,$auto,31,'Bewijs',$hash),'Existing award mandate required');
+        stockReject(fn()=>$issue->issue(13,$auto,10,null,$hash),'Explicit issue evidence required');
         $db->exec("UPDATE office_work_budget_purchase_order_lines SET unit_price_cents=unit_price_cents+1 WHERE order_id=$auto");
-        stockReject(fn()=>$issue->issue(13,$auto,10,'Bewijs'),'Changed price invalidates approval');
+        stockReject(fn()=>$issue->issue(13,$auto,10,'Bewijs',$hash),'Changed price invalidates approval');
         $db->exec("UPDATE office_work_budget_purchase_order_lines SET unit_price_cents=unit_price_cents-1 WHERE order_id=$auto");
         $db->exec("UPDATE office_work_budget_purchase_orders SET order_ref='CHANGED-REF' WHERE id=$auto");
-        stockReject(fn()=>$issue->issue(13,$auto,10,'Bewijs'),'Changed reference cannot bypass automatic provenance');
+        stockReject(fn()=>$issue->issue(13,$auto,10,'Bewijs',$hash),'Changed reference cannot bypass automatic provenance');
         $q=$db->prepare("UPDATE office_work_budget_purchase_orders SET order_ref=? WHERE id=?");$q->execute(['STOCK-'.stockKey('auto'),$auto]);
         $db->exec("DELETE FROM office_module_permissions WHERE operator_id='30' AND module='procurement' AND permission='approve'");
-        stockReject(fn()=>$issue->issue(13,$auto,10,'Bewijs'),'Reviewer mandate must still be valid before issue');
+        stockReject(fn()=>$issue->issue(13,$auto,10,'Bewijs',$hash),'Reviewer mandate must still be valid before issue');
         $db->exec("INSERT INTO office_module_permissions VALUES('30','procurement','approve')");
         $db->exec("UPDATE office_crm_relations SET status='inactive' WHERE id=88");
-        stockReject(fn()=>$issue->issue(13,$auto,10,'Bewijs'),'Inactive supplier blocks issue');
+        stockReject(fn()=>$issue->issue(13,$auto,10,'Bewijs',$hash),'Inactive supplier blocks issue');
         $db->exec("UPDATE office_crm_relations SET status='active' WHERE id=88");
         $db->exec("CREATE TRIGGER fixture_fail_stock_issue BEFORE UPDATE ON office_work_budget_purchase_orders FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture issue failure'");
         $failed=false;
-        try{$issue->issue(13,$auto,10,'Bestelbonbewijs');}catch(PDOException $e){$failed=true;}
+        try{$issue->issue(13,$auto,10,'Bestelbonbewijs',$hash);}catch(PDOException $e){$failed=true;}
         $db->exec('DROP TRIGGER fixture_fail_stock_issue');
         stockExpect($failed&&$db->query("SELECT issued_by FROM office_stock_purchase_approvals WHERE order_id=$auto")->fetchColumn()===null,
             'Failed issue rolls back approval issue evidence');
         stockExpect($db->query("SELECT status FROM office_work_budget_purchase_orders WHERE id=$auto")->fetchColumn()==='draft','Failed issue leaves draft');
-        stockExpect($issue->issue(13,$auto,10,'Bestelbonbewijs')['issued']===true,'Existing order issued after four-eyes review');
-        stockExpect($issue->issue(13,$auto,10,'Bestelbonbewijs')['issued']===false,'Issue is idempotent');
-        stockReject(fn()=>$issue->issue(13,$auto,10,'Andere bewijsreferentie'),'Issue evidence cannot be replaced');
+        stockExpect($issue->issue(13,$auto,10,'Bestelbonbewijs',$hash)['issued']===true,'Existing order issued after four-eyes review');
+        stockExpect($issue->issue(13,$auto,10,'Bestelbonbewijs',$hash)['issued']===false,'Issue is idempotent');
+        stockReject(fn()=>$issue->issue(13,$auto,10,'Andere bewijsreferentie',$hash),'Issue evidence cannot be replaced');
         $r=$db->query("SELECT approved_by,issued_by,issue_evidence FROM office_stock_purchase_approvals WHERE order_id=$auto")->fetch(PDO::FETCH_ASSOC);
         stockExpect((int)$r['approved_by']===30&&(int)$r['issued_by']===10&&$r['issue_evidence']==='Bestelbonbewijs','Separate reviewer and issuer provenance persisted');
         $orderLine=(int)$db->query("SELECT id FROM office_work_budget_purchase_order_lines WHERE order_id=$auto")->fetchColumn();
@@ -117,7 +135,7 @@ function stockPurchaseControlFixture(PDO $db):void
         $cancel=$legacyInput(18,'legacy-cancel');
         $cancel['id']=$legacy18['id'];$cancel['revision']=$legacy18['revision'];$cancel['status']='cancelled';
         stockExpect($governance->save('10','procurement',$cancel)['status']==='cancelled','Legacy cancellation remains possible');
-        stockExpect(StockPurchaseControl::approve($db,18,$auto18,30,'Conflict opgeheven')['approved']===true,'Approval proceeds only after legacy conflict is resolved');
+        stockExpect(StockPurchaseControl::approve($db,18,$auto18,30,'Conflict opgeheven',$hash18)['approved']===true,'Approval proceeds only after legacy conflict is resolved');
         echo "OFFICE_STOCK_PURCHASE_CONTROL=PASS\n";
     }finally{
         foreach($prior as $key=>$value)putenv($value===false?$key:$key.'='.$value);
