@@ -98,7 +98,9 @@ final class OfficeReportIssuanceService
 
     public static function requireBuildingReceipt(array $receipt,array $source):void
     {
-        if(($receipt['project_id']??null)!==''||(int)($receipt['document_id']??0)!==$source['archive']['document_id']
+        if(($receipt['project_id']??null)!==''||(int)($receipt['building_id']??0)!==$source['building_id']
+            ||($receipt['report_id']??null)!==$source['report_id']||(int)($receipt['revision']??0)!==$source['revision']
+            ||(int)($receipt['document_id']??0)!==$source['archive']['document_id']
             ||!hash_equals((string)($receipt['pdf_hash']??''),$source['archive']['sha256'])
             ||!hash_equals((string)($receipt['snapshot_hash']??''),$source['sha256'])
             ||!hash_equals((string)($receipt['manifest_hash']??''),self::buildingManifestHash($source))
