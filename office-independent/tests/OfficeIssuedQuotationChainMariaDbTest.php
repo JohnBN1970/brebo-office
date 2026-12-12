@@ -368,6 +368,7 @@ try {
 
     require_once $office.'/src/Sales/OfficeSalesSchema.php';
     require_once $office.'/src/Sales/OfficeSalesService.php';
+    require_once $office.'/src/Finance/OfficeFinanceAccess.php';
     require_once $office.'/src/Finance/OfficeFinanceSalesOverview.php';
     foreach (\Brebo\Office\Sales\OfficeSalesSchema::statements() as $statement) $db->exec($statement);
     $db->exec("INSERT INTO office_module_permissions VALUES (7,'finance','read'),(7,'finance','draft_edit')");
