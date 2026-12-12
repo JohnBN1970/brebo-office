@@ -217,7 +217,6 @@ final class OfficeSalesService {
           if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){$lock=$this->db->prepare('SELECT id FROM office_project_contracts WHERE id=? FOR UPDATE');$lock->execute([$row['source_contract_id']]);}
           $term=$this->sourceTerm((int)$row['source_term_id'],true);
           if(json_encode($term,JSON_THROW_ON_ERROR)!==$row['source_snapshot'])throw new \DomainException('De brontermijn is gewijzigd; controleer en sla het concept opnieuw op.');
-          if(!in_array($term['contract_status'],['signed','accepted','approved','active','confirmed'],true))throw new \DomainException('Het contract is nog niet vrijgegeven voor verzending.');
           $summary=$this->contractSummary($term,$id,(int)$row['net_cents'],(int)$row['gross_cents'],$row['term_percent_units']===null?null:(int)$row['term_percent_units']);
           if(!$summary['coverage_complete'])throw new \DomainException('Koppel eerdere gefactureerde termijnen voordat deze termijn wordt verzonden.');
           $this->db->prepare('UPDATE office_finance_sales_context SET summary_json=? WHERE invoice_id=?')->execute([json_encode($summary,JSON_THROW_ON_ERROR),$id]);
