@@ -73,7 +73,7 @@ final class OfficeMaintenanceSubsidies
         $calculated=match($method){
             'fixed'=>$fixed,
             'percentage'=>intdiv($eligible*$bps+5000,10000),
-            'unit'=>min(self::MAX,(int)round($rate*($units/100),0,PHP_ROUND_HALF_UP)),
+            'unit'=>$rate>intdiv($cap*100,$units)?$cap:intdiv($rate*$units+50,100),
         };
         $estimate=min($calculated,$cap,$eligible);
         if($estimate<=0)self::fail('De onderbouwde berekening moet een positief bedrag geven.');
