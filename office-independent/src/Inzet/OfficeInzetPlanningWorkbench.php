@@ -117,7 +117,7 @@ final class OfficeInzetPlanningWorkbench {
           . '<small>Gepland: ' . $escape($hours) . ' u (' . ($percent===null?'referentie onbekend':$percent.'%') . ')</small>'
           . '<small class="inzet-status-label">' . $escape($statusLabel) . '</small>'
           . '<div class="inzet-layout-6" role="img" aria-label="' . ($percent===null?'dagreferentie onbekend':$percent.'% van dagreferentie') . '; ' . $escape($statusLabel) . '">'
-          . '<div class="inzet-capacity-fill" style="width:' . $barWidth . '%"></div></div></div>';
+          . '<progress class="inzet-capacity-fill" max="100" value="' . $barWidth . '" aria-label="' . $escape($statusLabel) . '"></progress></div></div>';
         if($calendar!==null) {
           if($calendar['holiday']!=='')$html.='<small class="inzet-layout-4">'.$escape($calendar['holiday']).'</small>';
           if($calendar['absence']!=='')$html.='<small class="inzet-layout-4">'.$escape($calendar['absence']).($calendar['full_absence']?'':' · deel van dag').'</small>';

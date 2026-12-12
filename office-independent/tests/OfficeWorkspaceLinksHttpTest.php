@@ -224,10 +224,17 @@ try{
   $q->execute([hash('sha256',$inzetToken),'19',gmdate('Y-m-d H:i:s',time()+3600)]);
   [$status,$inzet]=$request('/office-test/projecten?view=inzet&tab=planning&year=2026&week=50',$inzetToken);
   $must($status===200&&str_contains($inzet,'Weekplanning 2026-W50')&&str_contains($inzet,'TEST-701'),'Native Inzet week route not populated');
+  $must(!preg_match('/<style\b/i',$inzet)&&substr_count($inzet,'href="/office-test/assets/office-theme.css"')===1,'Inzet must not emit a legacy local stylesheet');
+  $must(!preg_match('/style="[^"]*background\s*:/i',$inzet),'Inzet planning retained fixed inline surface colors');
   $must(!str_contains($inzet,'Verborgen medewerker')&&!str_contains($inzet,'TEST-702'),'Inzet fixture leaked inaccessible employee');
   $must(strpos($inzet,'class="inzet-week"')<strpos($inzet,'<details class="inzet-planning"'),'Week roster must be before collapsed project teams');
   foreach(['inzet-status-green','inzet-status-orange','inzet-status-red','inzet-status-neutral'] as $state)$must(str_contains($inzet,$state),'Inzet status fixture missing '.$state);
+  [$status,$inzetDashboard]=$request('/office-test/projecten?view=inzet&tab=overzicht&year=2026&week=50',$inzetToken);
+  $must($status===200&&str_contains($inzetDashboard,'class="inzet-dash-grid"')&&str_contains($inzetDashboard,'Geplande uren'),'Real Inzet dashboard fixture missing');
+  $must(!preg_match('/<style\b/i',$inzetDashboard)&&substr_count($inzetDashboard,'href="/office-test/assets/office-theme.css"')===1,'Dashboard retained a parallel theme');
   if(($argv[1]??null)==='--fixtures'&&isset($argv[2])) {
+    $fixture=str_replace('</head>','<!-- COMPANYCONTROL TEST FIXTURE: isolated authorized Inzet dashboard --></head>',$inzetDashboard);
+    $must(file_put_contents($argv[2].'/inzet-dashboard.html',$fixture)!==false,'Cannot write Inzet dashboard browser fixture');
     $fixture=str_replace('</head>','<!-- COMPANYCONTROL TEST FIXTURE: isolated authorized Inzet roster --></head>',$inzet);
     $must(file_put_contents($argv[2].'/inzet-planning.html',$fixture)!==false,'Cannot write Inzet browser fixture');
   }

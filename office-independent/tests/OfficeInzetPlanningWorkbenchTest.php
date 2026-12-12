@@ -130,3 +130,10 @@ if(str_contains($traffic,'background:#f0fdf4')||str_contains($traffic,'backgroun
 $controller=file_get_contents(dirname(__DIR__).'/public/office-projects.php');
 if(strpos($controller,'OfficeInzetPlanningWorkbench::renderWeek(')>=strpos($controller,'OfficeInzetPlanningWorkbench::render($projects,$base,$projectTeams)'))throw new RuntimeException('Roster must precede project teams');
 echo "INZET_THEME_AND_ROSTER_PRIORITY_PASS\n";
+
+require_once dirname(__DIR__).'/src/Intake/OfficeTheme.php';
+$canonical=file_get_contents(dirname(__DIR__).'/resources/office-theme.css');
+if(\Brebo\Office\Intake\OfficeTheme::styles()!=='<style data-office-theme="brebo-2026">'.$canonical.'</style>')throw new RuntimeException('Theme compatibility renderer diverged from central CSS');
+if(!str_contains($canonical,'.inzet-dash-grid')||!str_contains($canonical,'.inzet-workspace')||!str_contains($canonical,'.inzet-status-label'))throw new RuntimeException('Native Inzet presentation rules missing from actual browser stylesheet');
+if(str_contains($traffic,'style=')||str_contains($redTraffic,'style='))throw new RuntimeException('Roster retained local inline styles');
+echo "INZET_SINGLE_CENTRAL_CSS_PASS\n";
