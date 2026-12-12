@@ -28,6 +28,7 @@ final class OfficeReportIssuanceStore
         int $revision
     ): ?array {
         $this->requireTransaction();
+        if(!preg_match('/^[1-9][0-9]{0,30}$/D',$project))throw new InvalidArgumentException('invalid_issuance_context');
 
         $q=$this->db->prepare(
             'SELECT * FROM office_report_issuances
