@@ -14,7 +14,6 @@ function stockPurchaseControlFixture(PDO $db):void
 {
     if($db->query('SELECT DATABASE()')->fetchColumn()!=='office_stock_ledger_ci')throw new RuntimeException('Wrong fixture database.');
     require_once dirname(__DIR__).'/src/WorkingBudget/StockPurchaseControl.php';
-    $db->exec('CREATE TABLE office_projects(id BIGINT UNSIGNED PRIMARY KEY,title VARCHAR(190)) ENGINE=InnoDB');
     $db->exec('CREATE TABLE office_buildings(id BIGINT UNSIGNED PRIMARY KEY,building_name VARCHAR(190)) ENGINE=InnoDB');
     $db->exec('CREATE TABLE office_project_buildings(project_id BIGINT UNSIGNED NOT NULL,building_id BIGINT UNSIGNED NOT NULL,PRIMARY KEY(project_id,building_id)) ENGINE=InnoDB');
     $db->exec('CREATE TABLE office_project_memberships(project_id BIGINT UNSIGNED NOT NULL,operator_id BIGINT UNSIGNED NOT NULL,permission VARCHAR(32),PRIMARY KEY(project_id,operator_id)) ENGINE=InnoDB');
