@@ -32,18 +32,18 @@ final class OfficeInzetProjectTeamView {
     $html .= '<p><strong>' . count($validPeople) . ' medewerkers</strong>'
       . ($missingCount > 0 ? ' · ' . $missingCount . ' profiel(en) aanvullen' : ' · Personeelsnummers compleet')
       . '</p>';
-    $html .= '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px">';
+    $html .= '<div class="inzet-team-members">';
     foreach ($validPeople as $id => $person) {
       $name = trim((string)($person['display_name'] ?? ''));
       $number = trim((string)($person['personnel_number'] ?? ''));
       $hasNumber = $number !== '';
-      $html .= '<article aria-label="Medewerker" style="padding:16px;border:1px solid #dbe1e8;border-radius:12px;background:#f8fafc">'
+      $html .= '<article aria-label="Medewerker" class="inzet-team-member">'
         . '<strong>' . $escape($name !== '' ? $name : 'Medewerker #' . $id) . '</strong>'
-        . '<small style="display:block;color:#57677b;margin-top:6px">'
+        . '<small class="inzet-team-number">'
         . $escape($hasNumber ? $number : 'Personeelsnummer niet ingevuld')
         . '</small>'
-        . (!$hasNumber ? '<small style="display:block;margin-top:6px;color:#915b00">Profiel aanvullen vereist</small>' : '')
-        . ($editUrlPrefix !== null ? '<a style="display:block;margin-top:10px" href="' . $escape($editUrlPrefix . $id) . '">Personeelsnummer wijzigen</a>' : '')
+        . (!$hasNumber ? '<small class="inzet-team-warning">Profiel aanvullen vereist</small>' : '')
+        . ($editUrlPrefix !== null ? '<a class="inzet-team-edit" href="' . $escape($editUrlPrefix . $id) . '">Personeelsnummer wijzigen</a>' : '')
         . '</article>';
     }
     $html .= '</div>';

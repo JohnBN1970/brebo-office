@@ -34,7 +34,7 @@ FIXTURES = (
     "marketing", "marketing-empty", "marketing-unavailable",
     "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
     "project-dashboard", "project-dashboard-hours", "project-dashboard-progress",
-    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start",
+    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start", "inzet-planning", "inzet-dashboard",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
@@ -141,8 +141,9 @@ window.addEventListener('load', () => setTimeout(() => {
   const isExecution = config.fixture === 'project-execution';
   const isProjectWorkspace = config.fixture.startsWith('project-');
   const isCalcStart = config.fixture === 'calc-start';
+  const isInzet = config.fixture.startsWith('inzet-');
   const isMarketingResults = ['marketing','marketing-empty','marketing-unavailable'].includes(config.fixture);
-  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : (isCalcStart ? '.office-shell > main' : 'main.office-dashboard-page')));
+  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : ((isCalcStart || isInzet) ? '.office-shell > main' : 'main.office-dashboard-page')));
   check(!!main && visible(main), 'Main workspace missing or hidden');
   if (isMarketing) check(document.querySelectorAll('main.office-marketing-page').length === 1, 'Marketing main duplicated');
   check(document.body.classList.contains('office-ui'), 'Shared workspace body theme missing');
@@ -196,7 +197,7 @@ window.addEventListener('load', () => setTimeout(() => {
   const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
   check(documentWidth <= innerWidth + 2, 'Document overflows by ' + (documentWidth - innerWidth) + 'px');
   const cards = [...document.querySelectorAll(isMarketing && !isMarketingResults ? '.mk-panel,.mk-kpi' : '.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi,.office-work-budget__kpi,.project-workspace-tile,.project-handover-metric')].filter(visible);
-  if (!isCalcStart) check(cards.length > 0, 'No visible dashboard cards');
+  if (!isCalcStart && !isInzet) check(cards.length > 0, 'No visible dashboard cards');
   if (isProjectWorkspace) {
     const primary = document.querySelector('nav.project-workspace-nav[aria-label="Projectdossier onderdelen"]');
     const work = document.querySelector('nav.project-workspace-nav[aria-label="Werkonderdelen"]');
@@ -398,6 +399,27 @@ window.addEventListener('load', () => setTimeout(() => {
   check(!/\b(?:undefined|NaN|Fatal error|Uncaught|Warning:)\b/.test(main?.innerText || ''), 'Undefined or runtime diagnostic text displayed');
   check(window.__workspaceRuntimeErrors.length === 0, 'JavaScript errors: ' + window.__workspaceRuntimeErrors.join('; '));
 
+  if (config.fixture==='inzet-dashboard') {
+    const cards=main.querySelector('.inzet-kpis');
+    const grid=main.querySelector('.inzet-dash-grid');
+    check(cards?.querySelectorAll('.inzet-kpi').length===7 && getComputedStyle(cards).display==='grid','Central Inzet dashboard KPI grid missing');
+    check(!!grid && getComputedStyle(grid).display==='grid','Central Inzet dashboard worklist grid missing');
+    check(main.querySelector('.inzet-tabs [aria-current=page]')?.textContent==='Dashboard','Active dashboard tab missing');
+    for(const panel of main.querySelectorAll('.inzet-kpi,.inzet-dash-panel'))check(panel.scrollWidth<=panel.clientWidth+2,'Inzet dashboard panel overflows');
+  }
+  if (config.fixture==='inzet-planning') {
+    const roster=main.querySelector('.inzet-week');
+    const teams=main.querySelector('details.inzet-planning');
+    check(visible(roster) && !!teams && !teams.open, 'Roster missing or project teams not collapsed');
+    check(!!roster && !!teams && !!(roster.compareDocumentPosition(teams)&Node.DOCUMENT_POSITION_FOLLOWING),'Roster must precede project teams');
+    check(main.querySelector('.inzet-tabs [aria-current=page]')?.textContent==='Arbeidsplanning','Active Inzet tab not accessible');
+    const scroll=roster?.querySelector('.inzet-layout-2');
+    check(!!scroll && getComputedStyle(scroll).overflowX==='auto' && scroll.getBoundingClientRect().right<=innerWidth+1,'Roster not contained in its own scroll region');
+    if(config.width<=760)check(scroll?.scrollWidth>scroll?.clientWidth,'Mobile roster lost horizontal scrolling');
+    for(const state of ['green','orange','red','neutral'])check(!!roster?.querySelector('td.inzet-status-'+state),'Missing status '+state);
+    if(teams){teams.open=true;check(visible(teams.querySelector('.inzet-team-member')),'Authorized project team cannot be expanded');}
+  }
+
   // Contrast of the real computed colors on opaque card surfaces. Financial
   // figures are large text; labels and source notes must meet normal text contrast.
   const rgb = color => (color.match(/[\d.]+/g) || []).map(Number);
@@ -410,7 +432,7 @@ window.addEventListener('load', () => setTimeout(() => {
     }
     return 'rgb(255,255,255)';
   };
-  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small')].filter(visible);
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small,.inzet-tabs a,.inzet-week h2,.inzet-week p,.inzet-week th,.inzet-week small,.inzet-week .inzet-layout-7 strong,.inzet-planning summary,.inzet-planning p,.inzet-planning h3 a,.inzet-planning small,.inzet-project-team h2,.inzet-team-member strong,.inzet-team-edit,.inzet-kpi span,.inzet-kpi strong,.inzet-kpi small,.inzet-dash-panel h3,.inzet-dash-action,.inzet-dash-panel p,.inzet-chart h4,.inzet-source-note')].filter(visible);
   for (const target of contrastTargets) {
     const style = getComputedStyle(target);
     const a = luminance(style.color), b = luminance(background(target));
