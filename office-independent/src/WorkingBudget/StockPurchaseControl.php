@@ -155,10 +155,10 @@ final class StockPurchaseControl
             ||($draft['quantity_milli']??null)!==(int)$l['quantity_milli']||($draft['unit_price_cents']??null)!==(int)$l['unit_price_cents']) {
             throw new DomainException('Order no longer matches automatic source.');
         }
-        $latest=self::query($db,'SELECT b.id FROM office_calc_work_budget_baselines b
+        $latest=self::query($db,'SELECT b.id,b.locked_at FROM office_calc_work_budget_baselines b
             JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id
-            WHERE t.office_project_id=? AND b.locked_at IS NOT NULL ORDER BY b.version_number DESC,b.id DESC LIMIT 1 FOR UPDATE',[$project])->fetchColumn();
-        if($latest===false||(int)$latest!==(int)$l['baseline_id'])throw new DomainException('Budget revision changed; reconcile order.');
+            WHERE t.office_project_id=? ORDER BY b.version_number DESC,b.id DESC LIMIT 1 FOR UPDATE',[$project])->fetch(PDO::FETCH_ASSOC);
+        if(!$latest||$latest['locked_at']===null||(int)$latest['id']!==(int)$l['baseline_id'])throw new DomainException('Budget revision changed; reconcile order.');
         if(!(new PdoOfficeGovernanceStore($db))->supplierExists((int)$o['supplier_relation_id']))throw new DomainException('Active CRM supplier required.');
         // PDO numeric representations differ; compare stable string values.
         $hash=hash('sha256',json_encode([
@@ -169,7 +169,7 @@ final class StockPurchaseControl
         return ['status'=>$o['status'],'hash'=>$hash,'maker'=>(int)$origin['actor_id'],
             'order_id'=>$order,'project_id'=>$project,'order_ref'=>$o['order_ref'],
             'supplier_relation_id'=>(int)$o['supplier_relation_id'],'baseline_id'=>(int)$l['baseline_id'],
-            'baseline_line_id'=>(int)$l['baseline_line_id'],'article_code'=>$l['article_code'],
+            'baseline_line_id'=>(int)$l['baseline_line_id'],'order_line_id'=>(int)$l['id'],'article_code'=>$l['article_code'],
             'specification'=>$l['specification'],'unit'=>$l['unit'],
             'quantity_milli'=>(int)$l['quantity_milli'],'unit_price_cents'=>(int)$l['unit_price_cents'],
             'building_id'=>$l['building_id']===null?null:(int)$l['building_id'],
@@ -226,8 +226,128 @@ final class StockPurchaseControl
             $s['can_issue']=!$s['conflict']&&$s['status']==='draft'&&$s['approval_matches']
                 &&$s['approval']['issued_by']===null&&self::allowed($db,$project,$actor,'award')
                 &&self::allowed($db,$project,(int)$s['approval']['approved_by'],'approve');
+            $s['delivery']=null;$s['can_confirm_delivery']=false;
+            if($s['status']==='issued'){
+                $s['delivery']=self::deliveryState($db,$s);
+                $s['can_confirm_delivery']=$s['delivery']['open_milli']>0
+                    &&$s['delivery']['issued_verified']&&self::allowed($db,$project,$actor,'write');
+            }
             $db->commit();return $s;
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+
+    private static function nonNegative(mixed $n):int
+    {
+        if((!is_int($n)&&!is_string($n))||!preg_match('/^(0|[1-9][0-9]*)$/D',(string)$n)
+            ||($v=filter_var($n,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]))===false)
+            throw new DomainException('Invalid canonical delivery quantity.');
+        return $v;
+    }
+
+    private static function openBalance(PDO $db,int $line,int $ordered):int
+    {
+        $open=$ordered;
+        foreach(self::query($db,'SELECT quantity_milli FROM office_work_budget_receipts WHERE order_line_id=? ORDER BY id FOR UPDATE',[$line])->fetchAll(PDO::FETCH_COLUMN) as $raw){
+            $q=self::nonNegative($raw);
+            if($q===0||$q>$open)throw new DomainException('Canonical receipts do not reconcile.');
+            $open-=$q;
+        }
+        return $open;
+    }
+
+    /** Evidence records a supplier promise, not physical receipt. Partial receipt
+     * reduces the open quantity through the existing receipt ledger; a reviewed
+     * date for the whole remaining balance continues to cover its remainder.
+     */
+    private static function deliveryState(PDO $db,array $s):array
+    {
+        $line=$s['order_line_id'];
+        $open=self::openBalance($db,$line,$s['quantity_milli']);
+        $approval=self::query($db,'SELECT order_sha256,approved_by,issued_by,issue_evidence,issued_at
+            FROM office_stock_purchase_approvals WHERE order_id=? FOR UPDATE',[$s['order_id']])->fetch(PDO::FETCH_ASSOC);
+        $verified=$s['status']==='issued'&&$approval&&hash_equals($approval['order_sha256'],$s['hash'])
+            &&(int)$approval['approved_by']!==$s['maker']&&$approval['issued_by']!==null
+            &&$approval['issue_evidence']!==null&&$approval['issued_at']!==null;
+        $event=self::query($db,'SELECT revision,order_sha256,open_milli,expected_on,evidence,actor_id,created_at
+            FROM office_stock_delivery_confirmations WHERE order_line_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE',[$line])->fetch(PDO::FETCH_ASSOC)?:null;
+        $date=null;$state=$open===0?'complete':'unconfirmed';
+        if($open>0&&(!$verified||($event!==null&&(!hash_equals($event['order_sha256'],$s['hash'])
+            ||self::nonNegative($event['open_milli'])<$open))))$state='review_required';
+        elseif($open>0&&$event!==null&&$event['expected_on']!==null){
+            $date=$event['expected_on'];$state='confirmed';
+        }
+        return ['open_milli'=>$open,'received_milli'=>$s['quantity_milli']-$open,'expected_on'=>$date,
+            'state'=>$state,'revision'=>$event===null?0:self::nonNegative($event['revision']),
+            'issued_verified'=>(bool)$verified,'last_evidence'=>$event===null?null:$event['evidence'],
+            'last_actor'=>$event===null?null:(int)$event['actor_id'],'last_recorded_at'=>$event===null?null:$event['created_at']];
+    }
+
+    /** Record/revoke the supplier-confirmed date for the whole outstanding line.
+     * No invented supplier promise, no dispatch, no stock or order mutation.
+     */
+    public static function confirmDelivery(PDO $db,int $project,int $order,int $actor,
+        int $expectedOpen,int $expectedRevision,?string $expectedOn,string $evidence,?string $reviewedHash):array
+    {
+        if($actor<1||$order<1||$expectedOpen<1||$expectedRevision<0||$expectedRevision===PHP_INT_MAX||$db->inTransaction())
+            throw new DomainException('Invalid delivery confirmation.');
+        $evidence=self::label($evidence);
+        if($expectedOn!==null&&(!preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/D',$expectedOn,$m)
+            ||!checkdate((int)$m[2],(int)$m[3],(int)$m[1])))throw new DomainException('Invalid supplier-confirmed date.');
+        $db->beginTransaction();
+        try{
+            self::lockProject($db,$project);self::context($db,$project,$actor,'write');
+            $s=self::snapshot($db,$project,$order);self::requireReviewedHash($s,$reviewedHash);
+            $state=self::deliveryState($db,$s);
+            if(!$state['issued_verified']||$state['open_milli']!==$expectedOpen||$state['revision']!==$expectedRevision)
+                throw new DomainException('Delivery balance or confirmation changed; reopen order.');
+            if($expectedOn!==null){
+                $issued=self::query($db,'SELECT issued_at FROM office_work_budget_purchase_orders WHERE id=?',[$order])->fetchColumn();
+                if(!is_string($issued)||$expectedOn<substr($issued,0,10))throw new DomainException('Delivery date precedes order issue.');
+            }
+            self::query($db,'INSERT INTO office_stock_delivery_confirmations
+                (order_line_id,order_sha256,revision,open_milli,expected_on,evidence,actor_id) VALUES(?,?,?,?,?,?,?)',
+                [$s['order_line_id'],$s['hash'],$expectedRevision+1,$expectedOpen,$expectedOn,$evidence,$actor]);
+            $result=self::deliveryState($db,$s);
+            $db->commit();return $result;
+        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+
+    /** Operational dates/quantities only, under existing Resources + native
+     * project access. No supplier price or approval evidence leaves Inkoop.
+     * Legacy/manual orders remain undated, never assumed confirmed.
+     */
+    public static function planningDeliveriesWithinTransaction(PDO $db,int $project,int $actor,int $baseline):array
+    {
+        self::lockProject($db,$project);
+        require_once dirname(__DIR__).'/Project/OfficeNativeProjectAccess.php';
+        require_once dirname(__DIR__).'/Resources/OfficeStockWorkspace.php';
+        if(!(new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canRead($actor,$project)
+            ||!\Brebo\Office\Resources\OfficeStockWorkspace::allows($db,$actor,'read'))throw new DomainException('Material delivery planning access denied.');
+        $rows=self::query($db,"SELECT o.id AS order_id,o.order_ref,o.status,l.id AS order_line_id,l.baseline_line_id,l.quantity_milli,
+            a.order_id AS automatic_order FROM office_work_budget_purchase_orders o
+            JOIN office_work_budget_purchase_order_lines l ON l.order_id=o.id
+            JOIN office_calc_work_budget_lines b ON b.id=l.baseline_line_id
+            LEFT JOIN office_stock_procurement_actions a ON a.order_id=o.id
+            WHERE o.project_id=? AND b.baseline_id=? AND b.cost_type='material' AND o.status IN ('draft','issued')
+            ORDER BY l.id LIMIT 501 FOR UPDATE",[$project,$baseline])->fetchAll(PDO::FETCH_ASSOC);
+        if(count($rows)>500)return ['complete'=>false,'by_line'=>[]];
+        $by=[];
+        foreach($rows as $r){
+            $ordered=self::nonNegative($r['quantity_milli']);
+            $open=self::openBalance($db,(int)$r['order_line_id'],$ordered);
+            $date=null;$state=$r['status']==='draft'?'draft':($open===0?'complete':'unconfirmed');
+            if($r['status']==='issued'&&$open>0&&($r['automatic_order']!==null||self::stockReference($r['order_ref']))){
+                try{
+                    $s=self::snapshot($db,$project,(int)$r['order_id']);
+                    if($s['order_line_id']!==(int)$r['order_line_id'])throw new DomainException('Order line mismatch.');
+                    $delivery=self::deliveryState($db,$s);
+                    $state=$delivery['state'];$date=$delivery['expected_on'];
+                }catch(DomainException){$state='review_required';}
+            }
+            $by[(int)$r['baseline_line_id']][]=['order_line_id'=>(int)$r['order_line_id'],'order_id'=>(int)$r['order_id'],
+                'open_milli'=>$open,'state'=>$state,'expected_on'=>$date];
+        }
+        return ['complete'=>true,'by_line'=>$by];
     }
 
     private static function requireReviewedHash(array $snapshot,?string $reviewedHash):void
