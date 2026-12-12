@@ -55,6 +55,28 @@ $reject(fn()=> $parser->normalize($many,$address),'Too many attachments accepted
 $deep="Content-Type: text/plain\r\n\r\nx";
 for($i=0;$i<22;$i++)$deep="Content-Type: multipart/mixed; boundary=b$i\r\n\r\n--b$i\r\n".$deep."\r\n--b$i--\r\n";
 $reject(fn()=> $parser->normalize($head.$deep,$address),'MIME nesting limit absent');
+// Real Zoho-style RFC 2231 continued parameters, including a split UTF-8
+// character, out-of-order sections and a literal semicolon inside a quote.
+$continued=$parser->normalize($head."Content-Type: application/pdf\r\nContent-Disposition: attachment; filename*1*=%A9%20December.pdf;\r\n filename*0*=UTF-8''Factuur%20%C3\r\nContent-Transfer-Encoding: base64\r\n\r\n".base64_encode($pdf),$address);
+$must($continued['attachments'][0]===['filename'=>'Factuur é December.pdf','content_type'=>'application/pdf','bytes'=>$pdf],'RFC2231 split UTF8 filename lost');
+$inline=$parser->normalize($head."Content-Type: text/plain; name*0=\"werk;\"; name*1=\"bon.txt\"\r\nContent-Disposition: inline\r\n\r\n".$attachmentText,$address);
+$must($inline['text']===''&&$inline['attachments'][0]['filename']==='werk;bon.txt'&&$inline['attachments'][0]['bytes']===$attachmentText,'Continued inline name leaked attachment into message body');
+$mixed=$parser->normalize($head."Content-Type: text/plain\r\nContent-Disposition: inline; filename*0*=ISO-8859-1''caf%E9; filename*1=.txt\r\n\r\nx",$address);
+$must($mixed['text']===''&&$mixed['attachments'][0]['filename']==='café.txt','Mixed encoded and unencoded filename sections');
+$quoted=$parser->normalize($head."Content-Type: text/plain; name=\"x; filename*1=not-a-parameter.txt\"\r\n\r\nx",$address);
+$must($quoted['text']===''&&$quoted['attachments'][0]['filename']==='x; filename*1=not-a-parameter.txt','Quoted semicolon interpreted as parameter');
+foreach ([
+  "filename*0=first; filename*2=last.txt",
+  "filename*0=first; filename*0*=UTF-8''second",
+  "filename*0=first; filename*0=second",
+  "filename*0*=UTF-8''bad%ZZ; filename*1=.txt",
+  "filename*0*=UTF-8''bad%C3; filename*1=.txt",
+  "filename*1=last.txt",
+  "filename*00=first",
+  "filename*=UTF-8''valid.txt; filename*0=ambiguous.txt",
+] as $malformed) {
+  $reject(fn()=> $parser->normalize($head."Content-Type: text/plain\r\nContent-Disposition: inline; ".$malformed."\r\n\r\nprivate fixture attachment",$address),'Malformed continued filename did not fail closed');
+}
 echo "OFFICE_MAILDIR_MIME_PASS checks=$checks\n";
 
 // Only an explicitly provisioned disposable CI database; all fixtures are
