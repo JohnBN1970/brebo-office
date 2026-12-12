@@ -31,6 +31,12 @@ final class StockPurchaseControl
         return str_starts_with(strtoupper($reference),'STOCK-');
     }
 
+    public static function requiresControl(PDO $db,int $order,string $reference):bool
+    {
+        return self::stockReference($reference)||(self::enabled()&&self::query($db,
+            'SELECT order_id FROM office_stock_procurement_actions WHERE order_id=? FOR UPDATE',[$order])->fetchColumn()!==false);
+    }
+
     private static function query(PDO $db,string $sql,array $args=[]):\PDOStatement
     {
         $q=$db->prepare($sql);$q->execute($args);return $q;
@@ -60,8 +66,8 @@ final class StockPurchaseControl
         if(!self::enabled())return;
         self::lockProject($db,$project);
         if(in_array($status,['cancelled','received'],true))return;
-        if(self::query($db,"SELECT id FROM office_work_budget_purchase_orders
-            WHERE project_id=? AND status IN ('draft','issued') AND UPPER(order_ref) LIKE 'STOCK-%' LIMIT 1 FOR UPDATE",[$project])->fetchColumn()!==false) {
+        if(self::query($db,"SELECT o.id FROM office_work_budget_purchase_orders o
+            WHERE o.project_id=? AND o.status IN ('draft','issued') AND (UPPER(o.order_ref) LIKE 'STOCK-%' OR EXISTS(SELECT 1 FROM office_stock_procurement_actions a WHERE a.order_id=o.id)) LIMIT 1 FOR UPDATE",[$project])->fetchColumn()!==false) {
             throw new DomainException('Project has a stock-generated material order. Reconcile procurement sources first.');
         }
     }
@@ -78,8 +84,8 @@ final class StockPurchaseControl
             self::requireNoLegacyConflict($db,$project);
             return;
         }
-        if(self::query($db,"SELECT id FROM office_work_budget_purchase_orders
-            WHERE project_id=? AND status IN ('draft','issued') AND UPPER(order_ref) LIKE 'STOCK-%' LIMIT 1 FOR UPDATE",[$project])->fetchColumn()!==false
+        if(self::query($db,"SELECT o.id FROM office_work_budget_purchase_orders o
+            WHERE o.project_id=? AND o.status IN ('draft','issued') AND (UPPER(o.order_ref) LIKE 'STOCK-%' OR EXISTS(SELECT 1 FROM office_stock_procurement_actions a WHERE a.order_id=o.id)) LIMIT 1 FOR UPDATE",[$project])->fetchColumn()!==false
             ||self::query($db,"SELECT baseline_line_id FROM office_stock_reservations
             WHERE project_id=? AND (held_milli>0 OR issued_milli>0) LIMIT 1 FOR UPDATE",[$project])->fetchColumn()!==false) {
             throw new DomainException('Manual material purchase requires stock reconciliation.');
@@ -193,6 +199,7 @@ final class StockPurchaseControl
         if(!$a||$s['maker']===(int)$a['approved_by']||!hash_equals($a['order_sha256'],$s['hash']))throw new DomainException('Independent approval of exact order required.');
         if($s['status']==='issued'){
             if($a['issued_by']===null||$a['issue_evidence']===null||$a['issued_at']===null)throw new DomainException('Issued order evidence missing.');
+            if($evidence!==null&&self::label($evidence)!==$a['issue_evidence'])throw new DomainException('Issue evidence cannot be replaced.');
             return;
         }
         // Verify current reviewer mandate at the point of award as well.
