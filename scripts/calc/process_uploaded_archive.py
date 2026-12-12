@@ -10,7 +10,7 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import resource
 import shutil
@@ -152,7 +152,8 @@ def process(root, owner, job_id):
         try:
             archive_hash = exact_source(directory, job)
             workspace = bulk.private_directory(directory / "inventory-work", create=True)
-            result = bulk.review_archive(directory / "archive.bin", workspace, inventory_only=True)
+            result = bulk.review_archive(directory / "archive.bin", workspace, inventory_only=True,
+                                         inspect_documents=True)
             if result["archive"] != {"sha256": archive_hash, "bytes": job["size"]}:
                 fail("upload_inventory_source_changed")
             # Verify the received bytes again before publishing the proposal.
@@ -165,6 +166,34 @@ def process(root, owner, job_id):
                 manifest_hash = bulk.stream_hash(stream)
             inventory = result["dossier_inventory"]
             candidates = inventory["project_candidates"]
+            rows = inventory["files"]
+            scanned = sum(row.get("content_inspected", False) for row in rows)
+            # Counts are source observations, not building counts. Duplicate
+            # content in a dossier is one address observation, not new proof.
+            address_observations = set()
+            grouped = {}
+            for row in rows:
+                for finding in row.get("document_evidence", {}).get("findings", []):
+                    if finding["field"] != "site_address":
+                        continue
+                    loc = finding["locator"]
+                    key = (row["candidate_id"], row["sha256"], loc["kind"],
+                           loc["number"], loc["line"], finding["value"])
+                    if key in address_observations:
+                        continue
+                    address_observations.add(key)
+                    if row["candidate_id"]:
+                        grouped.setdefault(row["candidate_id"], []).append({
+                            "value": finding["value"][:200],
+                            "source_name": PurePosixPath(row["member"]).name[:160],
+                            "locator": loc})
+            candidate_preview = []
+            for item in candidates[:20]:
+                hints = grouped.get(item["candidate_id"], [])
+                candidate_preview.append({"name": item["suggested_name"][:160],
+                                          "files": item["file_count"],
+                                          "site_hints": len(hints),
+                                          "first_site_hint": hints[0] if hints else None})
             return publish(
                 "inventory_ready_with_errors" if result["unreadable_dossier_files"] else "inventory_ready",
                 archive_sha256=archive_hash, manifest_sha256=manifest_hash,
@@ -173,9 +202,9 @@ def process(root, owner, job_id):
                 unassigned=inventory["unassigned_file_count"],
                 unreadable=result["unreadable_dossier_files"],
                 distinct_content=inventory["distinct_hashed_content_count"],
-                candidate_preview=[{"name": item["suggested_name"][:160],
-                                    "files": item["file_count"]}
-                                   for item in candidates[:20]],
+                candidate_preview=candidate_preview,
+                content_scanned=scanned, content_pending=len(rows) - scanned,
+                site_address_observations=len(address_observations),
             )
         except (preview.ReviewError, OSError, ValueError, KeyError, TypeError,
                 MemoryError, EOFError, RuntimeError, bulk.tarfile.TarError,

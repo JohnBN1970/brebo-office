@@ -204,6 +204,15 @@ final class OfficeArchiveUpload
                 }
                 foreach (['calc_files','unassigned','unreadable','distinct_content','candidates'] as $key)
                     if ($out[$key]>$out['files']) throw new RuntimeException('invalid_inventory');
+                // Old inventory manifests remain usable as folder-only results.
+                $out['content_scanned']=$r['content_scanned']??0;
+                $out['content_pending']=$r['content_pending']??$out['files'];
+                $out['site_address_observations']=$r['site_address_observations']??0;
+                foreach (['content_scanned','content_pending','site_address_observations'] as $key)
+                    if (!is_int($out[$key])||$out[$key]<0||$out[$key]>240000) throw new RuntimeException('invalid_inventory');
+                if ($out['content_scanned']+$out['content_pending']!==$out['files']
+                    ||$out['site_address_observations']>$out['content_scanned']*12)
+                    throw new RuntimeException('invalid_inventory');
                 $preview=$r['candidate_preview']??null;
                 if (!is_array($preview)||!array_is_list($preview)||count($preview)>20||count($preview)>$out['candidates'])
                     throw new RuntimeException('invalid_inventory');
@@ -212,7 +221,24 @@ final class OfficeArchiveUpload
                     if (!is_array($candidate)||!is_string($candidate['name']??null)||strlen($candidate['name'])>640
                         ||!is_int($candidate['files']??null)||$candidate['files']<0||$candidate['files']>$out['files'])
                         throw new RuntimeException('invalid_inventory');
-                    $out['candidate_preview'][]=['name'=>$candidate['name'],'files'=>$candidate['files']];
+                    $count=$candidate['site_hints']??0;
+                    $hint=$candidate['first_site_hint']??null;
+                    if (!is_int($count)||$count<0||$count>$out['site_address_observations']
+                        ||($count===0)!==($hint===null)) throw new RuntimeException('invalid_inventory');
+                    $cleanHint=null;
+                    if ($hint!==null) {
+                        $loc=$hint['locator']??null;
+                        if (!is_array($hint)||!is_string($hint['value']??null)||strlen($hint['value'])>800
+                            ||!is_string($hint['source_name']??null)||strlen($hint['source_name'])>640
+                            ||!is_array($loc)||!in_array($loc['kind']??null,['page','paragraph','text'],true)
+                            ||!is_int($loc['number']??null)||$loc['number']<1||$loc['number']>10000
+                            ||!is_int($loc['line']??null)||$loc['line']<1||$loc['line']>1000000)
+                            throw new RuntimeException('invalid_inventory');
+                        $cleanHint=['value'=>$hint['value'],'source_name'=>$hint['source_name'],
+                            'locator'=>['kind'=>$loc['kind'],'number'=>$loc['number'],'line'=>$loc['line']]];
+                    }
+                    $out['candidate_preview'][]=['name'=>$candidate['name'],'files'=>$candidate['files'],
+                        'site_hints'=>$count,'first_site_hint'=>$cleanHint];
                 }
             }
             return $out;

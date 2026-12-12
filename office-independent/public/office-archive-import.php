@@ -155,10 +155,23 @@ function showInventory(){
     if(!["inventory_ready","inventory_ready_with_errors"].includes(r.state))return;
     const totals=document.createElement("p");totals.textContent=r.files+" bestanden · "+r.directories+" mappen · "+r.calc_files+" .calc · "+r.candidates+" kandidaatdossiers · "+r.unassigned+" niet toegewezen · "+r.unreadable+" onleesbaar · "+r.distinct_content+" unieke broninhouden";
     target.append(totals);
+    const evidence=document.createElement("p");
+    evidence.textContent=r.content_scanned+" documenten met beperkte tekstcontrole · "+r.content_pending+" inhoud nog te beoordelen · "+r.site_address_observations+" expliciete adresaanwijzingen (geen geverifieerde gebouwen)";
+    target.append(evidence);
     const list=document.createElement("ul");
-    for(const c of r.candidate_preview){const li=document.createElement("li");li.textContent=c.name+" — "+c.files+" bestanden";list.append(li)}
+    for(const c of r.candidate_preview){
+        const li=document.createElement("li");li.textContent=c.name+" — "+c.files+" bestanden · "+c.site_hints+" adresaanwijzingen";
+        if(c.first_site_hint){
+            const hint=c.first_site_hint,where=hint.locator;
+            const source=document.createElement("p");
+            const labels={page:"pagina",paragraph:"alinea",text:"tekst"};
+            source.textContent="Adresvoorstel: "+hint.value+" | "+hint.source_name+", "+labels[where.kind]+" "+where.number+", regel "+where.line;
+            li.append(source);
+        }
+        list.append(li);
+    }
     target.append(list);
-    const note=document.createElement("p");note.textContent="Maximaal 20 mapgebaseerde voorstellen zichtbaar. Nog geen inhoudsanalyse, bevestigde adressen, aangemaakte gebouwen of goedgekeurde kennis.";target.append(note)
+    const note=document.createElement("p");note.textContent="Maximaal 20 mapgebaseerde voorstellen. Tekstherkenning is begrensd; scans, CAD, foto's en overige bronnen vragen vervolgcontrole. Geen BAG-bevestiging, gebouw-/projectaanmaak of kennisvrijgave.";target.append(note)
 }
 sel.addEventListener("change",showInventory);
 let busy=false;

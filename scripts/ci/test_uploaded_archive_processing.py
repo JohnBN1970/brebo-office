@@ -81,6 +81,32 @@ class UploadInventoryTests(unittest.TestCase):
         self.assertEqual(self.php("echo json_encode($s->list('8'));"), [])
         self.assertEqual(worker.process(self.root, "7", j["id"])["manifest_sha256"], result["manifest_sha256"])
 
+    def test_document_evidence_in_same_upload_scope(self):
+        raw = b"Projectadres: Teststraat 10\n1234 AB Teststad\nFactuuradres: Anderelaan 2\n"
+        data = self.zip([("A/Offerteaanvragen/aanvraag.txt", raw),
+                         ("A/Offerteaanvragen/kopie.txt", raw),
+                         ("B/Offerteaanvragen/aanvraag.txt", raw),
+                         ("B/Tekeningen/gevel.dwg", b"fixture")])
+        j = self.upload(data)
+        result = worker.process(self.root, "7", j["id"])
+        self.assertEqual(result["content_scanned"], 3)
+        self.assertEqual(result["content_pending"], 1)
+        self.assertEqual(result["site_address_observations"], 2)
+        exposed = self.status(j["id"])["inventory"]
+        self.assertEqual(exposed["content_scanned"], 3)
+        self.assertEqual(exposed["site_address_observations"], 2)
+        self.assertTrue(all(c["site_hints"] == 1 for c in exposed["candidate_preview"]))
+        hint = exposed["candidate_preview"][0]["first_site_hint"]
+        self.assertIn("Teststraat", hint["value"])
+        self.assertNotIn("Anderelaan", hint["value"])
+        self.assertIn("source_name", hint)
+        manifest = self.root / j["id"] / "inventory-work/batches" / (result["archive_sha256"] + ".inventory.json")
+        inventory = json.loads(manifest.read_text())["dossier_inventory"]
+        self.assertTrue(inventory["document_content_inspected"])
+        sources = [f for f in inventory["files"] if f["member"].endswith(".txt")]
+        self.assertTrue(all(f["document_evidence"]["source_sha256"] == f["sha256"] for f in sources))
+        self.assertFalse(inventory["canonical_records_created"])
+
     def test_wrong_owner_and_changed_bytes(self):
         j = self.upload(self.zip([("a.calc", b"fixture")]))
         with self.assertRaisesRegex(preview.ReviewError, "not_received_or_forbidden"):

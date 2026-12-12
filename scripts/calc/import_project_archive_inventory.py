@@ -113,6 +113,8 @@ def build_inventory(archive_hash, entries):
         else:
             folders = path.parts[:-1]
             record = {**entry, **classify(entry)}
+            if record.get("document_evidence", {}).get("state") == "text_scanned":
+                record["content_inspected"] = True
             files.append(record)
             candidate = candidate_folder(folders)
             if candidate:
@@ -167,6 +169,7 @@ def build_inventory(archive_hash, entries):
             "directories": sorted(directories), "files": files,
             "project_candidates": list(groups.values()), "unassigned_file_count": unassigned,
             "distinct_hashed_content_count": len(hashes),
-            "classification_requires_review": True, "document_content_inspected": False,
+            "classification_requires_review": True,
+            "document_content_inspected": any(record["content_inspected"] for record in files),
             "canonical_records_created": False, "documents_linked": False,
             "source_archive_must_be_retained": True}

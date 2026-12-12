@@ -22,6 +22,7 @@ import zipfile
 
 import import_access_preview as preview
 import import_project_archive_inventory as dossier
+import import_project_document_evidence as document_evidence
 
 GIB = 1024 ** 3
 MAX_ARCHIVE = 10 * GIB
@@ -124,7 +125,7 @@ def copy_member(stream, destination, expected):
     return digest.hexdigest()
 
 
-def hash_member(stream, expected):
+def hash_member(stream, expected, capture=None):
     digest = hashlib.sha256()
     length = 0
     while True:
@@ -135,6 +136,8 @@ def hash_member(stream, expected):
         if length > expected:
             error("calc_archive_member_size_mismatch")
         digest.update(block)
+        if capture is not None:
+            capture.extend(block)
     if length != expected:
         error("calc_archive_member_size_mismatch")
     return digest.hexdigest()
@@ -227,7 +230,9 @@ def members(stream):
                 yield name, entry.size, lambda e=entry: archive.extractfile(e), True
 
 
-def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inventory_only=False):
+def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inventory_only=False, inspect_documents=False):
+    if inspect_documents and not inventory_only:
+        error("calc_archive_document_analysis_requires_inventory_mode")
     source, workspace = Path(source), Path(workspace)
     if workspace.is_symlink() or workspace.resolve().is_relative_to(preview.REPO):
         error("calc_archive_private_workspace_required")
@@ -245,6 +250,7 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inven
         cache = private_directory(root / "reviews", create=True)
         batches = private_directory(root / "batches", create=True)
         staging = private_directory(root / "staging", create=True)
+        scanner = document_evidence.Scanner(staging) if inspect_documents else None
         used = workspace_bytes(root)
         # Missing reader is a batch blocker, not thousands of false file errors.
         if not inventory_only:
@@ -277,13 +283,22 @@ def review_archive(source, workspace, reader_factory=preview.MdbReader, *, inven
                     if calc_count > MAX_CALC:
                         error("calc_archive_calc_count_limit")
                 if inventory_only or not is_calc:
+                    plan, capture = scanner.plan(name, size) if scanner else (None, None)
                     try:
                         with opener() as content:
-                            inventory_entry["sha256"] = hash_member(content, size)
+                            inventory_entry["sha256"] = hash_member(content, size, capture)
                         inventory_entry["integrity_status"] = "hashed"
                     except (preview.ReviewError, zipfile.BadZipFile, RuntimeError,
                             NotImplementedError, EOFError):
                         inventory_entry["integrity_status"] = "unreadable"
+                    if scanner:
+                        if inventory_entry["integrity_status"] == "hashed":
+                            inventory_entry["document_evidence"] = scanner.inspect(
+                                name, inventory_entry["sha256"], plan, capture)
+                        else:
+                            inventory_entry["document_evidence"] = {
+                                "state": "archive_member_unreadable", "source_sha256": None,
+                                "review_required": True, "coverage": "none", "findings": []}
                     continue
                 record = {"member": name, "bytes": size}
                 if not 24 <= size <= preview.MAX_SOURCE:
@@ -360,6 +375,8 @@ def main():
                         help="Existing 0700 private directory outside the repository")
     parser.add_argument("--inventory-only", action="store_true",
                         help="Inventory all dossier files and folder hints without a native MDB reader")
+    parser.add_argument("--inspect-documents", action="store_true",
+                        help="Bounded local text evidence; requires --inventory-only")
     args = parser.parse_args()
     if os.geteuid() == 0:
         print("CALC_ACCESS_ARCHIVE_BLOCKED: nonroot_required", file=sys.stderr)
@@ -368,7 +385,8 @@ def main():
     try:
         resource.setrlimit(resource.RLIMIT_AS, (1024 ** 3,) * 2)
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        result = review_archive(args.archive, args.workspace, inventory_only=args.inventory_only)
+        result = review_archive(args.archive, args.workspace, inventory_only=args.inventory_only,
+                                inspect_documents=args.inspect_documents)
     except preview.ReviewError as exc:
         print("CALC_ACCESS_ARCHIVE_BLOCKED: " + str(exc), file=sys.stderr)
         return 2

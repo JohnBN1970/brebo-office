@@ -211,3 +211,41 @@ worker-aanroep, echte ingelogde upload en verwerking, retentie en
 inhoudsanalyse / canonieke import. De worker is handmatig via CLI te
 starten, geen nieuwe timer/achtergrondproces geactiveerd. Cross-language
 CI-fixtures testen PHP upload → Python review → PHP status zonder klantdata.
+
+
+## Eerste lokale documentinhoud — brongebonden aanwijzingen
+
+De ontvangen-uploadworker activeert nu beperkte, lokale tekstherkenning
+in dezelfde gehashte inventarispass. Ook offline mogelijk met
+`--inventory-only --inspect-documents`. Herkenning is geen AI-goedkeuring.
+PDF: vaste lokale `/usr/bin/pdftotext` indien aanwezig, maximaal eerste
+20 pagina's, 12 seconden subprocesslimiet, geheugen-/CPU-/outputgrenzen,
+geen shell, lege invoer en minimale omgeving. DOCX: uitsluitend begrensde
+`word/document.xml`, geen relaties, macro's, DTD's of externe entiteiten.
+TXT: strikte UTF-8. Maximaal 250 documenten en 256 MiB geplande invoer per
+batch, 16 MiB per bron, begrensde tekst en maximaal 12 aanwijzingen per
+document. De resterende bronnen blijven zichtbaar als niet onderzocht;
+een vervolgpass en OCR/CAD/beeldherkenning zijn nog niet gerealiseerd.
+Een ontbrekende parser of onleesbaar/beeld-PDF wordt niet als gelezen
+document geregistreerd.
+
+Expliciet gelabelde project-/werk-/objectadressen, afzonderlijke
+factuuradressen, projectnummer/-naam, opdrachtgever en documentkoppen
+worden als conceptaanwijzingen bewaard met exact bronhash, archiefpad
+en pagina-/alinea-/regelverwijzing. Losse NL-postcodes zijn uitsluitend
+ongeclassificeerde aanwijzingen; geen automatische projectadresaanname.
+Belgische adressen kunnen via expliciete labels worden voorgesteld,
+maar er is nog geen landspecifieke postcode- of adresverificatie.
+Herhaalde identieke inhoud binnen een dossier telt niet dubbel voor
+dezelfde adresaanwijzing; verschillende dossiercontexten blijven apart.
+Beheer toont aantallen tekstgecontroleerd/nog te beoordelen en bij
+maximaal 20 dossierkandidaten de eerste adresaanwijzing met bronlocator.
+Volledige evidence blijft in het private manifest. Geen nieuwe
+gebouwrecords, relaties, Deal-statussen, kennis of facturen.
+
+Deze lokale parsers moeten vóór live verwerking van onbetrouwbare
+klantdocumenten in een afgeschermde, niet-root worker-runtime met
+beperkte filesystemrechten en netwerktoegang worden geaccepteerd.
+Geen providerverzending of OCR geactiveerd. BAG/Belgische broncontrole,
+matching aan de bestaande gebouw-/relatie-/projectregistraties,
+menselijke review en canonieke opslag blijven volgende stappen.

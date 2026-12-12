@@ -200,6 +200,7 @@ jobs:
           php office-independent/tests/OfficeArchiveUploadTest.php
           php -l scripts/calc/process_uploaded_archive.php
           python3 scripts/ci/test_uploaded_archive_processing.py
+          python3 scripts/ci/test_project_document_evidence.py
       - name: Verify Calc housing quantity read contract
         run: |
           php office-independent/tests/OfficeCalcHousingQuantityReaderTest.php
