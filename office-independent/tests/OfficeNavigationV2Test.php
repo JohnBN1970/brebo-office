@@ -29,6 +29,15 @@ if(!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Gebouwen</summ
 if (!str_contains($nav, 'Personeel') || !str_contains($nav, 'Arbeid &amp; Inzet')) { fwrite(STDERR, "Personnel and project Inzet links missing\n"); exit(1); }
 if (!str_contains($nav, '/office-test/personeel/medewerkers') || !str_contains($nav, 'href="/office-test/projecten?view=inzet"')) { fwrite(STDERR, "Personnel or planning destination missing\n"); exit(1); }
 if (str_contains($nav, 'tab=onsite') || str_contains($nav, 'tab=controle') || substr_count($nav, 'view=inzet') !== 1) { fwrite(STDERR, "Duplicate Inzet navigation entries\n"); exit(1); }
+// Inzet checks employees, while the independent CRM supplier filter remains covered below.
+$inzetRoute = file_get_contents(dirname(__DIR__).'/public/office-projects.php');
+if (!str_contains($inzetRoute, "'controle' => 'Urencontrole'")
+  || !str_contains($inzetRoute, "'leveranciers' ? 'controle'")
+  || str_contains($inzetRoute, "'leveranciers' =>")
+  || str_contains($inzetRoute, 'OnSiteSupplierWeekReadRepository')
+  || str_contains($inzetRoute, 'Leveranciersweekstaten')) {
+  throw new RuntimeException('Inzet must not expose supplier weeks, including through an old tab URL');
+}
 // MJOP owns one menu destination and stays selected while using its own tabs.
 $_GET=['building_id'=>'17','tab'=>'inspection'];
 $mjopNav=OfficeNavigation::mainV2('/office-test/onderhoud');
