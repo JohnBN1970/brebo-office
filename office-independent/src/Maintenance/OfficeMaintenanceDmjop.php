@@ -149,7 +149,7 @@ final class OfficeMaintenanceDmjop
             $assets[]=['measure_id'=>$id,'name'=>$names[$id],'status'=>$active?'assessed':'stale','evidence'=>$record,
                 'schedule'=>$active?self::depreciation($record):null];
         }
-        return ['energy'=>$energy,'assets'=>$assets];
+        return ['energy'=>$energy,'assets'=>$assets,'funding'=>OfficeMaintenanceSubsidies::project($d,$scenario)];
     }
 
     /** Full-year, straight-line policy, explicitly selected by the client.
