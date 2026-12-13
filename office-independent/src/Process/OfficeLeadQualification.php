@@ -3,126 +3,112 @@ declare(strict_types=1);
 namespace Brebo\Office\Process;
 
 use InvalidArgumentException;
+use PDO;
+use DomainException;
 
-/**
- * Question-driven lead qualification in the existing FR-201 supplement.
- * Answers are operator declarations, not proof of registry, credit, document
- * or CL-204 verification. No external requests or new task/data stores.
- */
+/** Short internal qualification; detailed questions belong to Deal. */
 final class OfficeLeadQualification
 {
-    private const ANSWERS = ['unknown'=>'Nog onbekend','yes'=>'Ja','no'=>'Nee'];
-    private const CREDIT = ['unknown'=>'Niet beoordeeld','pending'=>'Aangevraagd','positive'=>'Positief volgens vastgelegde beoordeling','review'=>'Nader beoordelen','negative'=>'Negatief'];
-    private const SURVEY = ['unknown'=>'Nog niet ingepland','planned'=>'Ingepland','reported'=>'Opname gerapporteerd'];
-
-    /** @return array<string,array{label:string,options:array<string,string>}> */
+    // Match the existing Deal category codes. No second stored service master.
+    public const SERVICES=[
+        'montage'=>'Montage','kozijnen'=>'Kozijnen leveren en/of plaatsen','glas'=>'Glas leveren en/of plaatsen',
+        'inspectie'=>'Inspectie / opname / onderzoek','advies'=>'Advies','onderhoud'=>'Onderhoud / renovatie',
+        'mjop'=>'MJOP / DMJOP','projectmanagement'=>'Projectmanagement / directievoering / toezicht',
+    ];
+    private const ANSWERS=['unknown'=>'Nog onbekend','yes'=>'Ja','no'=>'Nee'];
     public static function questions(): array
     {
-        $questions = [
-            'qual_company'=>'Bedrijfs- of klantgegevens gecontroleerd in Relaties?',
-            'qual_scope'=>'Is de klantvraag en voorlopige scope duidelijk?',
-            'qual_credit'=>'Is een creditcheck noodzakelijk?',
-            'qual_drawings'=>'Zijn er tekeningen aanwezig?',
-            'qual_photos'=>'Zijn er foto’s aanwezig?',
-            'qual_measurements'=>'Is betrouwbare maatvoering beschikbaar?',
-            'qual_survey'=>'Is een opname noodzakelijk?',
-            'qual_budget'=>'Is het budget bekend?',
-            'qual_planning'=>'Is de gewenste planning bekend?',
-            'qual_decider'=>'Is de beslisser bekend?',
+        return [
+            'qual_company'=>['label'=>'Klantgegevens gecontroleerd in Relaties?','options'=>self::ANSWERS],
+            'qual_scope'=>['label'=>'Globale klantvraag duidelijk?','options'=>self::ANSWERS],
+            'qual_credit'=>['label'=>'Creditcheck noodzakelijk? (intern)','options'=>self::ANSWERS],
+            'qual_credit_result'=>['label'=>'Stand creditcheck (intern)','options'=>[
+                'unknown'=>'Nog niet beoordeeld','pending'=>'Aangevraagd','positive'=>'Positieve beoordeling vastgelegd',
+                'review'=>'Nader beoordelen','negative'=>'Negatief',
+            ]],
+            'qual_budget'=>['label'=>'Indicatief budget bekend?','options'=>self::ANSWERS],
+            'qual_planning'=>['label'=>'Gewenste planning bekend?','options'=>self::ANSWERS],
         ];
-        $fields=[];
-        foreach ($questions as $key=>$label) $fields[$key]=['label'=>$label,'options'=>self::ANSWERS];
-        $fields['qual_credit_result']=['label'=>'Resultaat creditcheck','options'=>self::CREDIT];
-        $fields['qual_survey_status']=['label'=>'Stand van opname','options'=>self::SURVEY];
-        return $fields;
     }
-
-    /** @return array<string,string> */
     public static function details(): array
     {
         return [
-            'qual_credit_ref'=>'Creditcheck: referentie van beoordeeld bewijs (geen gevoelige rapportinhoud)',
-            'qual_drawing_ref'=>'Tekeningen: bestaande dossier- of bronverwijzing',
-            'qual_photo_ref'=>'Foto’s: bestaande dossier- of bronverwijzing',
-            'qual_survey_ref'=>'Opname: bestaande CL-204- of dossierverwijzing',
-            'qual_decider_ref'=>'Beslisser: CRM-contactverwijzing of naam',
-            'qual_followup_date'=>'Uiterste datum eerstvolgende opvolging',
+            'qual_credit_ref'=>'Interne referentie creditbeoordeling (geen rapportinhoud)',
+            'qual_followup_date'=>'Eerstvolgende opvolgdatum',
         ];
     }
-
     public static function accepts(string $key): bool
     {
-        return isset(self::questions()[$key]) || isset(self::details()[$key]);
+        return $key==='qual_services'||isset(self::questions()[$key])||isset(self::details()[$key]);
     }
-
-    /** Validate untrusted POST before the existing revision/audit write. */
-    public static function validateValue(string $key,string $value): void
+    public static function encodeServices(array $values): string
     {
-        $question=self::questions()[$key]??null;
-        if ($question!==null && !array_key_exists($keyValue=trim($value),$question['options'])) {
-            throw new InvalidArgumentException('Ongeldig kwalificatieantwoord');
-        }
-        if ($key==='qual_followup_date' && $value!=='') {
-            if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D',$value,$m)
-                || (int)$m[1]<1900 || !checkdate((int)$m[2],(int)$m[3],(int)$m[1])) {
-                throw new InvalidArgumentException('Ongeldige opvolgdatum');
-            }
-        }
-        if (isset(self::details()[$key]) && strlen($value)>2000) {
-            throw new InvalidArgumentException('Kwalificatieverwijzing te lang');
-        }
+        if (count($values)>count(self::SERVICES)+1) throw new InvalidArgumentException('Te veel diensten');
+        foreach ($values as $v) if (!is_string($v)||($v!==''&&!isset(self::SERVICES[$v]))) throw new InvalidArgumentException('Onbekende dienst');
+        return implode(',',array_intersect(array_keys(self::SERVICES),$values));
     }
-
+    public static function services(array $data): array
+    {
+        $raw=$data['qual_services']??'';
+        return is_string($raw)?array_values(array_intersect(array_keys(self::SERVICES),explode(',',$raw))):[];
+    }
+    public static function normalize(string $key,mixed $value): string
+    {
+        if ($key==='qual_services'&&is_array($value)) return self::encodeServices($value);
+        if (!is_string($value)||!self::accepts($key)) throw new InvalidArgumentException('Ongeldig kwalificatieveld');
+        $value=trim($value);
+        if ($key==='qual_services') {
+            if ($value!==''&&self::encodeServices(explode(',',$value))!==$value) throw new InvalidArgumentException('Ongeldige dienstselectie');
+        } elseif (isset(self::questions()[$key])&&!isset(self::questions()[$key]['options'][$value])) {
+            throw new InvalidArgumentException('Ongeldig kwalificatieantwoord');
+        } elseif ($key==='qual_followup_date'&&$value!=='') {
+            if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D',$value,$m)||(int)$m[1]<1900||!checkdate((int)$m[2],(int)$m[3],(int)$m[1])) throw new InvalidArgumentException('Ongeldige opvolgdatum');
+        }
+        if (strlen($value)>2000) throw new InvalidArgumentException('Kwalificatieveld te lang');
+        return $value;
+    }
     public static function answer(array $data,string $key): string
     {
         $value=$data[$key]??'unknown';
-        return is_string($value) && isset(self::questions()[$key]['options'][$value]) ? $value : 'unknown';
+        return is_string($value)&&isset(self::questions()[$key]['options'][$value])?$value:'unknown';
     }
-
-    private static function present(array $data,string $key): bool
+    public static function present(array $data,string $key): bool
     {
-        return is_string($data[$key]??null) && trim($data[$key])!=='';
+        return is_string($data[$key]??null)&&trim($data[$key])!=='';
     }
-
-    public static function surveyRequired(array $data): bool
-    {
-        return self::answer($data,'qual_survey')==='yes'
-            || self::answer($data,'qual_drawings')==='no'
-            || self::answer($data,'qual_measurements')==='no';
-    }
-
-    /** @return list<array{code:string,label:string,priority:string}> */
+    /** Derived attention list, not a financial approval or new persisted task. */
     public static function actions(array $data): array
     {
         $actions=[];
-        $add=static function(string $code,string $label,string $priority='opvolgen') use (&$actions): void {
-            $actions[]=['code'=>$code,'label'=>$label,'priority'=>$priority];
-        };
-        $a=static fn(string $key): string=>self::answer($data,$key);
-        $p=static fn(string $key): bool=>self::present($data,$key);
-        if ($a('qual_company')!=='yes') $add('company','Bedrijfs- of klantgegevens ophalen, koppelen en controleren','kwalificatie');
-        if ($a('qual_scope')!=='yes' || !$p('scope')) $add('scope','Klantvraag en voorlopige scope vastleggen','kwalificatie');
-        if ($a('qual_credit')==='unknown') $add('credit_decide','Noodzaak creditcheck bepalen','kwalificatie');
-        if ($a('qual_credit')==='yes') {
-            $result=$a('qual_credit_result');
-            if ($result==='negative' || $result==='review') $add('credit_review','Creditrisico beoordelen; geen commerciële vrijgave claimen','controle');
-            elseif ($result!=='positive' || !$p('qual_credit_ref')) $add('credit_check','Creditcheck uitvoeren en beoordeeld bewijs registreren','controle');
+        if (self::services($data)===[]) $actions['service']='Gevraagde dienstverlening vaststellen';
+        if (self::answer($data,'qual_company')!=='yes') $actions['company']='Klantgegevens ophalen en controleren';
+        if (self::answer($data,'qual_scope')!=='yes') $actions['scope']='Globale klantvraag bespreken';
+        $credit=self::answer($data,'qual_credit');
+        if ($credit==='unknown') $actions['credit_decide']='Noodzaak creditcheck bepalen';
+        if ($credit==='yes') {
+            $result=self::answer($data,'qual_credit_result');
+            if (in_array($result,['negative','review'],true)) $actions['credit_review']='Creditrisico beoordelen vóór commerciële verplichtingen';
+            elseif ($result!=='positive'||!self::present($data,'qual_credit_ref')) $actions['credit_check']='Creditcheck uitvoeren en beoordeeld bewijs vastleggen vóór commerciële verplichtingen';
         }
-        if ($a('qual_drawings')==='unknown') $add('drawings_ask','Beschikbaarheid tekeningen vaststellen');
-        elseif ($a('qual_drawings')==='yes' && !$p('qual_drawing_ref')) $add('drawings_add','Tekeningen toevoegen via bestaande dossierroute en verwijzing registreren');
-        if ($a('qual_photos')==='unknown') $add('photos_ask','Beschikbaarheid foto’s vaststellen');
-        elseif ($a('qual_photos')==='yes' && !$p('qual_photo_ref')) $add('photos_add','Foto’s toevoegen via bestaande dossierroute en verwijzing registreren');
-        elseif ($a('qual_photos')==='no') $add('photos_collect','Foto’s opvragen of tijdens opname maken');
-        if ($a('qual_measurements')==='unknown') $add('measurements','Beschikbaarheid betrouwbare maatvoering vaststellen');
-        elseif ($a('qual_measurements')==='yes' && !$p('quantities')) $add('quantities','Beschikbare hoeveelheden en afmetingen vastleggen');
-        if (self::surveyRequired($data)) {
-            if ($a('qual_survey_status')==='reported' && $p('qual_survey_ref')) $add('survey_verify','Verplichte opname: CL-204-bewijs en scope controleren','controle');
-            elseif ($a('qual_survey_status')==='planned') $add('survey_execute','Verplichte opname uitvoeren, inclusief maatvoering en foto’s','verplicht');
-            else $add('survey_plan','Verplichte opname inplannen','verplicht');
-        } elseif ($a('qual_survey')==='unknown') $add('survey_decide','Noodzaak opname beoordelen');
-        if ($a('qual_budget')!=='yes' || !$p('budget')) $add('budget','Budget bespreken en bewaken');
-        if ($a('qual_planning')!=='yes' || !$p('planning')) $add('planning','Gewenste planning en termijnen opvragen');
-        if ($a('qual_decider')!=='yes' || !$p('qual_decider_ref')) $add('decider','Beslisser en bevoegdheid achterhalen');
+        if (self::answer($data,'qual_budget')!=='yes'||!self::present($data,'budget')) $actions['budget']='Indicatief budget bespreken (geen automatische blokkade)';
+        if (self::answer($data,'qual_planning')!=='yes'||!self::present($data,'planning')) $actions['planning']='Gewenste planning bespreken';
         return $actions;
+    }
+
+    /** Caller holds the lead lock and creates the Deal in the same transaction. */
+    public static function seedDealCategories(PDO $db,int $leadId,int $dealId,string $actor): void
+    {
+        if (getenv('OFFICE_TEST_FR201_SCHEMA_VERIFIED')!=='enabled') return;
+        if (!$db->inTransaction()||$leadId<1||$dealId<1||$actor==='') throw new DomainException('Ongeldige dienstenoverdracht');
+        $q=$db->prepare('SELECT data_json FROM office_crm_lead_fr201 WHERE lead_id=? FOR UPDATE');
+        $q->execute([$leadId]);$raw=$q->fetchColumn();
+        if ($raw===false) return;
+        $data=json_decode((string)$raw,true,512,JSON_THROW_ON_ERROR);
+        if (!is_array($data)) throw new DomainException('Lead-aanvulling ongeldig');
+        $services=self::services($data);
+        if ($services===[]) return; // historical leads unchanged
+        if (getenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED')!=='enabled') throw new DomainException('Gekozen diensten kunnen nog niet naar Deal worden overgedragen.');
+        $q=$db->prepare('INSERT INTO office_crm_deal_categories (opportunity_id,category_code,assigned_by) VALUES (?,?,?)');
+        foreach ($services as $service) $q->execute([$dealId,$service,$actor]);
     }
 }
