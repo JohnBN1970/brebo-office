@@ -31,6 +31,7 @@ foreach (['WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInte
 require_once $src.'/Approval/OfficeTestSiteAdministratorAccess.php';
 require_once $src.'/Approval/OfficeDevelopmentRequest.php';
 require_once $src.'/Approval/OfficeInnovationIdea.php';
+require_once $src.'/Approval/OfficeInnovationIdeaRepository.php';
 try {
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',
         getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',
@@ -51,8 +52,8 @@ if ($method==='POST') {
     try {
         if ($action==='submit') {
             $payload=OfficeInnovationIdea::submitPayload($_POST,$operator->operatorId,$operator->sessionId,$origin);
-            $receipt=OfficeInnovationIdea::call($payload);
-            if (($receipt['id']??null)!==$payload['id']) throw new RuntimeException('Geen ontvangstbevestiging.');
+            $receipt=(new OfficeInnovationIdeaRepository($db))->create($operator->operatorId,$payload);
+            if (($receipt['id']??null)!==$payload['idea_uuid']) throw new RuntimeException('Geen ontvangstbevestiging.');
             if (($receipt['duplicate']??false)===true) {
                 if (!is_array($receipt['matches']??null)||count($receipt['matches'])<1||count($receipt['matches'])>5) {
                     throw new RuntimeException('Geen geldige duplicaatcontrole.');
@@ -66,8 +67,8 @@ if ($method==='POST') {
             }
         } elseif ($action==='transition') {
             $payload=OfficeInnovationIdea::transitionPayload($_POST,$operator->operatorId,$operator->sessionId,$origin,$admin);
-            $receipt=OfficeInnovationIdea::call($payload);
-            if (($receipt['idea_id']??null)!==$payload['idea_id']
+            $receipt=(new OfficeInnovationIdeaRepository($db))->transition($operator->operatorId,$payload);
+            if (($receipt['idea_id']??null)!==$payload['idea_uuid']
                 ||($receipt['status']??null)!==$payload['status']) throw new RuntimeException('Besluit niet bevestigd.');
             header('Location: /office-test/ideeenbus?updated='.$payload['idea_id'],true,303);exit;
         } else {
@@ -84,7 +85,8 @@ if ($method==='POST') {
     }
 }
 try {
-    $result=OfficeInnovationIdea::call(OfficeInnovationIdea::listPayload($operator->operatorId,$admin));
+    $result=(new OfficeInnovationIdeaRepository($db))->listForOperator($operator->operatorId);
+    $admin=(bool)($result['admin']??false);
     if (!is_array($result['ideas']??null)) throw new RuntimeException('Geen ideeenoverzicht.');
     $ideas=$result['ideas'];
 } catch (Throwable $e) {http_response_code(503);exit('Het afgeschermde ideeënregister is niet bereikbaar. Er is niets gewijzigd.');}
