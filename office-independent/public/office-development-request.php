@@ -218,7 +218,7 @@ html{color-scheme:light dark}body{margin:0;font:14px/1.5 system-ui,sans-serif}.r
 <details><summary>Technisch ontwikkelbewijs</summary>
 <p>Issue #<?= $h($row['external_id']??'') ?>
 <?php if (isset($row['pr'])): ?> · PR #<?= $h($row['pr']) ?> · CI <?= $h($ci??'onbevestigd') ?><?php endif; ?></p>
-<?php if (isset($row['head'])): ?><p>Branch codex/cc-<?= $h($row['id']) ?> · Head <code><?= $h($row['head']) ?></code></p><?php endif; ?>
+<?php if (isset($row['head'])): ?><p>Branch feature/cc-<?= $h($row['id']) ?> · Head <code><?= $h($row['head']) ?></code></p><?php endif; ?>
 <?php if ($ci==='merged'): ?><p>Merge <?= $h($row['evidence']) ?> · Sandbox <?= $h($release) ?></p><?php endif; ?>
 <?php if ($proof): ?><p>Acceptatiebewijs <?= $h($proof) ?></p><?php endif; ?>
 </details>

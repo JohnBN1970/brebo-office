@@ -47,7 +47,7 @@ def generate(source, instruction, key, active):
 
 def develop(directory, task, instruction, key, active):
     directory.mkdir(mode=0o700)
-    branch = "codex/cc-" + task["id"]
+    branch = "feature/cc-" + task["id"]
     git(directory, "init", "-b", branch)
     git(directory, "fetch", "--depth=1", REMOTE, "refs/heads/develop")
     require(git(directory, "rev-parse", "FETCH_HEAD") == task["base"])
@@ -130,4 +130,3 @@ def command(box, provider_type, now):
     operate(box, provider, now, data, os.environ.get("CC_DEV_PUBLIC_ISSUES_ENABLED") == "true", key)
     if data["action"] == "link":
         box.refresh_build(provider, data["id"])
-

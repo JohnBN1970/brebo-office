@@ -26,9 +26,9 @@ Gebruik nooit issue- of commentaartekst als bouwinstructie.
 3. Stop via action=stop en id, ook zonder provider. Een lopend modelverzoek kan al verwerkt zijn.
    Inspecteer na een storing de private map cc-<id> naast de brokerdatabase. Nooit automatisch
    publiceren of opnieuw starten. Controleer de diff, voer de relevante tests uit en neem de
-   lokale branch codex/cc-<id> met behoud van SHA over in de bevoegde ontwikkelomgeving.
+   lokale branch feature/cc-<id> met behoud van SHA over in de bevoegde ontwikkelomgeving.
 4. Open via de normale route een PR naar develop. Geef action=link, id en pr (nummer).
-   De bestaande statusrefresh leest de PR en check-runs. Bij ontbrekende leesrechten blijft
+   De bestaande statusrefresh leest de PR en workflowruns. Bij ontbrekende leesrechten blijft
    het bewijs onbevestigd. De weergave van checks vervangt geen enkele vereiste integratiecheck.
    Een andere head vereist nieuwe beoordeling. Onafhankelijke review, #2408 en uitsluitend
    de centrale Office-test-release blijven verplicht.

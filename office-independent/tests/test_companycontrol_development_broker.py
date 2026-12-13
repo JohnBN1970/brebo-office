@@ -250,7 +250,7 @@ class BrokerTest(unittest.TestCase):
         provider.visibility = lambda: "public"
         head = "b" * 40
         result = {"status": "completed", "conclusion": "success", "head_sha": head}
-        branch = {"repo": {"full_name": broker.REPO}, "sha": head, "ref": "codex/cc-" + rid}
+        branch = {"repo": {"full_name": broker.REPO}, "sha": head, "ref": "feature/cc-" + rid}
         def read(path):
             if path == "/issues/42":
                 return {"number": 42, "html_url": "https://github.com/" + broker.REPO + path,
@@ -258,8 +258,14 @@ class BrokerTest(unittest.TestCase):
             if path == "/pulls/51":
                 return dict(number=51, head=branch, base=dict(branch, ref="develop"),
                             merged=False, state="open", draft=False)
-            self.assertEqual(path, "/commits/" + head + "/check-runs?per_page=100")
-            return dict(total_count=1, check_runs=[result])
+            self.assertEqual(path, "/actions/runs?head_sha=" + head + "&per_page=100")
+            runs = [dict(result, event=event, head_branch=branch["ref"], head_repository=branch["repo"],
+                         path=".github/workflows/" + name + ".yml")
+                    for event in ("push", "pull_request") for name in (
+                        "office-test-all-modules-auto", "office-test-source-gate", "office-deal-regression",
+                        "crm-baseline-workflow", "crm-award-mariadb", "office-mail-provisioning-smoke",
+                        "office-project-portfolio-attention-contract")]
+            return dict(total_count=len(runs), workflow_runs=runs)
         provider.request = read
         base = "a"*40
         def run(action, key=None, public=True):

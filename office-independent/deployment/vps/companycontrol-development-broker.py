@@ -335,7 +335,7 @@ class GitHubProvider:
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     def request(self, suffix="", payload=None):
-        valid_read = payload is None and (suffix == "" or re.fullmatch(r"/(?:(?:issues|pulls)/[1-9][0-9]{0,18}|commits/[a-f0-9]{40}/check-runs\?per_page=100)", suffix))
+        valid_read = payload is None and (suffix == "" or re.fullmatch(r"/(?:(?:issues|pulls)/[1-9][0-9]{0,18}|actions/runs\?head_sha=[a-f0-9]{40}&per_page=100)", suffix))
         valid_create = suffix == "/issues" and isinstance(payload, dict) and set(payload) == {"title", "body"}
         if not valid_read and not valid_create:
             raise ValueError("invalid endpoint")
@@ -346,8 +346,9 @@ class GitHubProvider:
                      "User-Agent": "CompanyControl-Sandbox-Issue-Bridge"},
         )
         with self.opener.open(request, timeout=12) as result:
-            data = result.read(262145)
-            if len(data) > 262144:
+            limit = 2097152 if suffix.startswith("/actions/runs?") else 262144
+            data = result.read(limit + 1)
+            if len(data) > limit:
                 raise ValueError("unexpected response size")
             return json.loads(data)
 
@@ -373,7 +374,7 @@ class GitHubProvider:
         pr = self.request("/pulls/" + str(build["pr"]))
         if (pr["number"] != build["pr"] or pr["head"]["repo"]["full_name"] != REPO
                 or pr["base"]["repo"]["full_name"] != REPO or pr["base"]["ref"] != "develop"
-                or pr["head"]["ref"] != "codex/cc-" + build["id"]
+                or pr["head"]["ref"] != "feature/cc-" + build["id"]
                 or pr["head"]["sha"] != build["head"]):
             raise ValueError("unverified head")
         if pr["merged"] is True:
@@ -382,16 +383,25 @@ class GitHubProvider:
             return "merged:" + pr["merge_commit_sha"]
         if pr["state"] != "open":
             return "failed"
-        data = self.request("/commits/" + build["head"] + "/check-runs?per_page=100")
-        runs = data["check_runs"]
+        data = self.request("/actions/runs?head_sha=" + build["head"] + "&per_page=100")
+        runs = data["workflow_runs"]
         if len(runs) != data["total_count"] or any(r["head_sha"] != build["head"] for r in runs):
             raise ValueError("incomplete checks")
+        runs = [r for r in runs if r["event"] in ("push", "pull_request")
+                and r["head_branch"] == pr["head"]["ref"] and r["head_repository"]["full_name"] == REPO]
         if any(r["status"] == "completed" and r["conclusion"] not in ("success", "skipped", "neutral")
                for r in runs):
             return "failed"
         if not runs or any(r["status"] != "completed" for r in runs):
             return "testing" if runs else "unknown"
-        if pr["draft"] or not any(r["conclusion"] == "success" for r in runs):
+        required = {("pull_request", ".github/workflows/" + name + ".yml") for name in (
+            "office-test-all-modules-auto", "office-test-source-gate", "office-deal-regression",
+            "crm-baseline-workflow", "crm-award-mariadb", "office-mail-provisioning-smoke",
+            "office-project-portfolio-attention-contract")}
+        required.add(("push", ".github/workflows/office-test-all-modules-auto.yml"))
+        if not required.issubset({(r["event"], r["path"]) for r in runs if r["conclusion"] == "success"}):
+            return "unknown"
+        if pr["draft"]:
             return "draft"
         return "review"
 
