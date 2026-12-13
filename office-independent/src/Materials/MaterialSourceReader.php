@@ -96,7 +96,8 @@ final class MaterialSourceReader
                 }
                 $formula=false;
                 for($i=0;$i<$zip->numFiles;$i++)if(preg_match('~^xl/worksheets/sheet[0-9]+\.xml$~',(string)$zip->getNameIndex($i))){
-                    $content=$zip->getFromIndex($i);$this->xml((string)$content);if(preg_match('/<f(?:\s|>)/',(string)$content))$formula=true;
+                    $content=$zip->getFromIndex($i);$xml=$this->xml((string)$content);
+                    if($xml->xpath('//*[local-name()="f"]'))$formula=true;
                 }
             }finally{$zip->close();}
             require_once dirname(__DIR__).'/Inzet/OnSiteXlsxCellReader.php';

@@ -437,6 +437,7 @@ function genericMailPublicationHttpFixture(PDO $db,array $tokens,Closure $reques
             &&count($rows)===3&&$rows[0]['net_price']==='0.5500','exact approved source/identity/rows recorded');
         $again=$request($actor,$write);
         $expect($again['status']===200&&str_contains($again['body'],'Deze bron was al gepubliceerd.')&&$snapshot()===$after,'exact publication replay idempotent');
+        $expect($request($actor,array_replace($write,['publication_sha256'=>str_repeat('0',64)]))['status']===422&&$snapshot()===$after,'arbitrary replay fingerprint rejected');
         $repack=$read(135,'prijzen.csv');$repacked=$request($actor,$compare($repack));
         $expect($request($actor,$post($repack,$repacked))['status']===200&&$snapshot()===$after,'same source bytes repacked do not duplicate price version');
         $different=$request($actor,$compare($repack,['price_date'=>'2026-12-14']));
@@ -445,6 +446,8 @@ function genericMailPublicationHttpFixture(PDO $db,array $tokens,Closure $reques
         $db->exec("UPDATE office_mail_mailbox_access SET can_read=0 WHERE mailbox_id=21 AND operator_id=21");
         try{$expect($request($actor,$nextPost)['status']===403,'publication cannot outlive mailbox access');}
         finally{$db->exec("UPDATE office_mail_mailbox_access SET can_read=1 WHERE mailbox_id=21 AND operator_id=21");}
+        $expect($request($actor,$compare($new))['status']===422,'revoked source token stays invalid after permission returns');
+        $new=$read(136);
         $back=$request($actor,$compare($new,['price_date'=>'2026-11-14']));
         $expect($request($actor,$post($new,$back))['status']===422&&$snapshot()===$after,'backdating over newer price blocked');
         $next=$request($actor,$compare($new,['price_date'=>'2026-12-14']));

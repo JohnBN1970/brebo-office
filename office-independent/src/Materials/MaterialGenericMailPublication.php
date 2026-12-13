@@ -114,6 +114,10 @@ final class MaterialGenericMailPublication
                             ||($data['kind']??'')!=='mail_catalogue_approved'
                             ||!is_string($data['publication']['intent_sha256']??null)||!hash_equals($data['publication']['intent_sha256'],$intent))
                             throw new DomainException('Deze bron is eerder gebruikt met een andere selectie of identiteit. Afzonderlijke correctiereview vereist.');
+                        $priorPlan=$data['publication']['comparison_sha256']??null;
+                        if(!is_string($priorPlan)||(!hash_equals($priorPlan,$expected)
+                            &&!hash_equals($comparison->compare($actor,$supplierId,$proposal,$settings)['sha256'],$expected)))
+                            throw new DomainException('Bevestig de eerdere goedgekeurde of actuele vergelijking opnieuw.');
                         return ['status'=>'already_imported','import_id'=>(int)$old['id'],'records'=>(int)$old['record_count']];
                     }
                     $plan=$comparison->compare($actor,$supplierId,$proposal,$settings);
