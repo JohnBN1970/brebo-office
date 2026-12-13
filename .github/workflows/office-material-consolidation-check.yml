@@ -18,6 +18,9 @@ on:
       - 'office-independent/tests/StockPurchaseReviewHttpFixture.php'
       - 'office-independent/public/office-governance.php'
       - 'office-independent/src/Resources/OfficeStockWorkspace.php'
+      - 'office-independent/src/Resources/OfficeStockLotMetadata.php'
+      - 'office-independent/schema/office-stock-lot-metadata.sql'
+      - 'office-independent/deployment/vps/stock-lot-metadata-migrate.php'
       - 'office-independent/public/office-stock.php'
       - 'office-independent/resources/office-stock.css'
       - 'office-independent/tests/OfficeStockWorkspaceHttpFixture.php'
@@ -78,6 +81,8 @@ jobs:
         run: |
           set -euo pipefail
           php -l office-independent/src/Resources/OfficeStockWorkspace.php
+          php -l office-independent/src/Resources/OfficeStockLotMetadata.php
+          php -l office-independent/deployment/vps/stock-lot-metadata-migrate.php
           php -l office-independent/public/office-stock.php
           php -l office-independent/tests/OfficeStockWorkspaceHttpFixture.php
           php -l office-independent/src/Intake/OfficeNavigation.php
