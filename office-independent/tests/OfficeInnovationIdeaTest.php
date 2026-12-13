@@ -22,9 +22,9 @@ ideaVerify(Idea::listPayload('19',false)===['action'=>'idea_list','actor'=>'19',
     'owner-scoped list payload');
 ideaDenied(fn()=>Idea::submitPayload($base,'19',$session,'https://office.brebobv.nl'),'production origin denied');
 ideaDenied(fn()=>Idea::submitPayload($base,'0',$session,$origin),'invalid actor denied');
-ideaDenied(fn()=>Idea::submitPayload($base+['category'=>'unknown'],'19',$session,$origin),'unknown category denied');
+ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['category'=>'unknown']),'19',$session,$origin),'unknown category denied');
 ideaDenied(fn()=>Idea::submitPayload($base+['title'=>"Injected\nline"],'19',$session,$origin),'control characters denied');
-ideaDenied(fn()=>Idea::submitPayload($base+['csrf'=>str_repeat('0',64)],'19',$session,$origin),'csrf mismatch denied');
+ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['csrf'=>str_repeat('0',64)]),'19',$session,$origin),'csrf mismatch denied');
 ideaVerify(Idea::submitPayload($base+['allow_duplicate'=>'yes'],'19',$session,$origin)['allow_duplicate']===true,
     'explicit duplicate confirmation');
 $transition=['event_id'=>$event,'csrf'=>Idea::csrf($session,$event),'idea_id'=>$id,'status'=>'screening',
@@ -35,8 +35,8 @@ ideaVerify($review['admin']===true&&$review['expected_revision']===1&&$review['s
 ideaDenied(fn()=>Idea::transitionPayload($transition,'19',$session,$origin,false),'non-admin cannot decide');
 ideaDenied(fn()=>Idea::transitionPayload($transition,'19',$session,'https://office.brebobv.nl',true),
     'production origin denied');
-ideaDenied(fn()=>Idea::transitionPayload($transition+['status'=>'approved'],'19',$session,$origin,true),
+ideaDenied(fn()=>Idea::transitionPayload(array_replace($transition,['status'=>'approved']),'19',$session,$origin,true),
     'decision requires reason');
-ideaDenied(fn()=>Idea::transitionPayload($transition+['event_id'=>'../bad'],'19',$session,$origin,true),
+ideaDenied(fn()=>Idea::transitionPayload(array_replace($transition,['event_id'=>'../bad']),'19',$session,$origin,true),
     'invalid event identifier denied');
 echo "OFFICE_INNOVATION_IDEA_PASS\n";
