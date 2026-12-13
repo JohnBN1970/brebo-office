@@ -34,13 +34,13 @@ FIXTURES = (
     "marketing", "marketing-empty", "marketing-unavailable",
     "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
     "project-dashboard", "project-dashboard-hours", "project-dashboard-progress",
-    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start", "inzet-planning", "inzet-dashboard", "mail-inbox", "mail-reader",
+    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start", "inzet-planning", "inzet-dashboard", "mail-inbox", "mail-reader", "sales-invoice",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
     for name in (
         "office-dashboard.css", "office-finance-dashboard.css", "office-navigation.css",
-        "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css", "office-marketing-editor.js", "office-project.css",
+        "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css", "office-marketing-editor.js", "office-project.css", "office-sales.css",
     )
 }
 VERSIONED_ASSETS = {
@@ -108,6 +108,12 @@ def inline_assets(source: str) -> str:
         tag = match.group(0)
         attribute = "src" if re.match(r"<img\b", tag, re.I) else "href"
         source = re.search(r"\b" + attribute + r'=["\']([^"\']+)["\']', tag)
+        if source and re.search(r'\bclass=["\']brand-logo["\']', tag) and source[1].startswith("data:image/png;base64,"):
+            # Native invoice renderer already embeds the repository's BREBO logo.
+            data = base64.b64decode(source[1].split(",", 1)[1], validate=True)
+            if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise AssertionError("Invalid native BREBO PNG")
+            return tag
         if source is None or source[1] not in IMAGE_ASSETS:
             raise AssertionError(f"Unknown fixture image: {tag}")
         path, mime = IMAGE_ASSETS[source[1]]
@@ -143,8 +149,9 @@ window.addEventListener('load', () => setTimeout(() => {
   const isCalcStart = config.fixture === 'calc-start';
   const isInzet = config.fixture.startsWith('inzet-');
   const isMail = config.fixture.startsWith('mail-');
+  const isSales = config.fixture === 'sales-invoice';
   const isMarketingResults = ['marketing','marketing-empty','marketing-unavailable'].includes(config.fixture);
-  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : ((isCalcStart || isInzet || isMail) ? '.office-shell > main' : 'main.office-dashboard-page')));
+  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : ((isCalcStart || isInzet || isMail || isSales) ? '.office-shell > main' : 'main.office-dashboard-page')));
   check(!!main && visible(main), 'Main workspace missing or hidden');
   if (isMarketing) check(document.querySelectorAll('main.office-marketing-page').length === 1, 'Marketing main duplicated');
   check(document.body.classList.contains('office-ui'), 'Shared workspace body theme missing');
@@ -198,7 +205,7 @@ window.addEventListener('load', () => setTimeout(() => {
   const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
   check(documentWidth <= innerWidth + 2, 'Document overflows by ' + (documentWidth - innerWidth) + 'px');
   const cards = [...document.querySelectorAll(isMarketing && !isMarketingResults ? '.mk-panel,.mk-kpi' : '.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi,.office-work-budget__kpi,.project-workspace-tile,.project-handover-metric')].filter(visible);
-  if (!isCalcStart && !isInzet && !isMail) check(cards.length > 0, 'No visible dashboard cards');
+  if (!isCalcStart && !isInzet && !isMail && !isSales) check(cards.length > 0, 'No visible dashboard cards');
   if (isProjectWorkspace) {
     const primary = document.querySelector('nav.project-workspace-nav[aria-label="Projectdossier onderdelen"]');
     const work = document.querySelector('nav.project-workspace-nav[aria-label="Werkonderdelen"]');
@@ -293,9 +300,11 @@ window.addEventListener('load', () => setTimeout(() => {
   const controls = [...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(visible);
   for (const control of controls) {
     const labels = [...(control.labels || [])].filter(visible);
-    check(labels.some(label => label.textContent.trim().length > 0), 'Visible control has no visible label: ' + name(control));
+    check(labels.some(label => label.textContent.trim().length > 0) || (isSales && !!control.getAttribute('aria-label')?.trim()), 'Visible control has no visible label: ' + name(control));
     const bounds = control.getBoundingClientRect();
-    check(bounds.left >= -1 && bounds.right <= innerWidth + 1, 'Control extends outside viewport: ' + name(control));
+    const salesScroll = isSales && control.closest('.invoice-paper .scroll');
+    const contained = salesScroll && salesScroll.scrollWidth > salesScroll.clientWidth + 2 && salesScroll.getBoundingClientRect().right <= innerWidth + 1 && getComputedStyle(salesScroll).overflowX === 'auto';
+    check(contained || (bounds.left >= -1 && bounds.right <= innerWidth + 1), 'Control extends outside viewport: ' + name(control));
     // A native single-line input scrolls long values internally. Its own box and
     // line height must still fit; wrapped textarea content must not overflow.
     const singleLine = control.matches('input:not([type=checkbox]):not([type=radio])');
@@ -312,6 +321,27 @@ window.addEventListener('load', () => setTimeout(() => {
     check(main?.textContent.includes('Nul voor deze selectie'), 'Known zero lacks its label');
   }
   if (config.fixture === 'builder') check(!!document.querySelector('[data-data-state=unavailable]'), 'Missing source state lost');
+  if (isSales) {
+    const paper = main?.querySelector('.invoice-paper');
+    const region = paper?.querySelector('.scroll');
+    const style = paper && getComputedStyle(paper);
+    check(visible(paper) && style.backgroundImage.includes('radial-gradient') && style.backgroundImage.includes('linear-gradient'), 'Soft BREBO paper gradient missing in active theme');
+    check(style?.backgroundColor === 'rgb(255, 255, 255)', 'Paper has lost the light readable base');
+    check(visible(main?.querySelector('.invoice-sidebar .sales-financial-status')) && visible(main?.querySelector('.sales-moneybird')), 'Financial status or Moneybird flag missing');
+    check(region?.tabIndex === 0 && region?.getAttribute('aria-label') === 'Factuurregels', 'Invoice table needs a named keyboard scroll region');
+    check(region && region.getBoundingClientRect().right <= innerWidth + 1, 'Invoice table escapes the paper');
+    if (config.width >= 1440) {
+      check(region && region.scrollWidth <= region.clientWidth + 2, 'Desktop invoice lines still require horizontal scrolling');
+    } else if (region && region.scrollWidth > region.clientWidth + 2) {
+      region.scrollLeft = region.scrollWidth;
+      check(region.scrollLeft > 0, 'Narrow invoice columns cannot be reached');
+      region.scrollLeft = 0;
+    }
+    check(document.querySelector('#sales-gross')?.textContent === '€ 3.025,00', 'Term amount changed in visual update');
+    const moneybird = main?.querySelector('.sales-moneybird');
+    moneybird?.querySelector('summary')?.click();
+    check(moneybird?.open && moneybird.textContent.includes('Nog niet verzonden'), 'Moneybird explanation does not open');
+  }
   if (config.fixture === 'finance') {
     check(document.querySelectorAll('.fd').length === 1, 'Duplicate financial overview');
     check(visible(document.querySelector('svg.fd-donut')), 'Native invoice data did not render a debtor chart');
@@ -528,6 +558,13 @@ def main() -> None:
             if result.returncode:
                 raise RuntimeError(f"Native view fixture generation failed ({route_test}):\n{result.stdout}\n{result.stderr}")
             print(result.stdout.strip())
+        result = subprocess.run(
+            [php, str(ROOT / "office-independent/tests/OfficeSalesBillingTest.php"), "--workspace-fixture", str(fixtures / "sales-invoice.html")],
+            cwd=ROOT, capture_output=True, text=True, timeout=60,
+        )
+        if result.returncode:
+            raise RuntimeError(f"Native sales fixture generation failed:\n{result.stdout}\n{result.stderr}")
+        print(result.stdout.strip())
         for fixture in FIXTURES:
             source = (fixtures / f"{fixture}.html").read_text()
             if "COMPANYCONTROL TEST FIXTURE" not in source or "office-shell" not in source:
