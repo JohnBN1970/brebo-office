@@ -182,6 +182,8 @@ class Outbox:
                 created TEXT NOT NULL, updated TEXT NOT NULL,
                 UNIQUE(id,release,review_seq)
             )""")
+            if "source_consent" not in {row[1] for row in db.execute("PRAGMA table_info(development_plans)")}:
+                db.execute("ALTER TABLE development_plans ADD COLUMN source_consent INTEGER NOT NULL DEFAULT 0")
             db.execute("CREATE INDEX IF NOT EXISTS development_plans_queue ON development_plans(state,seq)")
 
     @staticmethod
@@ -200,12 +202,12 @@ class Outbox:
     def request_plan(self, data):
         # Explicit consent for analysis only. The socket never runs the SDK.
         if not self.sdk_release_enabled or set(data) != {
-            "action", "id", "actor", "release", "authorize_analysis"
+            "action", "id", "actor", "release", "authorize_analysis", "authorize_source_analysis"
         }:
             raise ValueError("planning unavailable")
         rid, actor, release = (data[k] for k in ("id", "actor", "release"))
         if not valid(r"[a-f0-9]{32}", rid) or not valid(r"[1-9][0-9]{0,19}", actor) \
-                or not valid(r"[a-f0-9]{40}", release) or data["authorize_analysis"] is not True:
+                or not valid(r"[a-f0-9]{40}", release) or data["authorize_analysis"] is not True or data["authorize_source_analysis"] is not True:
             raise ValueError("invalid planning authorization")
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -221,8 +223,8 @@ class Outbox:
                           (rid,)).fetchone():
                 raise ValueError("planning already queued or claimed")
             stamp = now()
-            cur = db.execute("""INSERT INTO development_plans(id,actor,issue,release,review_seq,state,created,updated)
-                VALUES (?,?,?,?,?,'queued',?,?)""", (rid, actor, row["external_id"], release, revision, stamp, stamp))
+            cur = db.execute("""INSERT INTO development_plans(id,actor,issue,release,review_seq,state,created,updated,source_consent)
+                VALUES (?,?,?,?,?,'queued',?,?,1)""", (rid, actor, row["external_id"], release, revision, stamp, stamp))
             return {"ok": True, "id": rid, "plan_seq": cur.lastrowid, "plan_state": "queued"}
 
     def approve_plan(self, data):
@@ -401,7 +403,7 @@ class Outbox:
                 LEFT JOIN development_plans p ON p.seq=(SELECT MAX(seq) FROM development_plans WHERE id=r.id)
                 WHERE r.actor=? AND (? IS NULL OR r.page_key=?)
                 ORDER BY r.created DESC,r.id DESC LIMIT 15""", (actor,page,page))
-            return {"ok": True, "requests": [dict(row) | {"sdk_release_enabled": self.sdk_release_enabled, "sdk_plan_enabled": self.sdk_release_enabled} for row in rows]}
+            return {"ok": True, "requests": [dict(row) | {"sdk_release_enabled": self.sdk_release_enabled, "sdk_plan_enabled": self.sdk_release_enabled, "sdk_source_plan_enabled": self.sdk_release_enabled} for row in rows]}
 
     def claim(self):
         # A crash in sending is not automatically retried; external creation may have succeeded.
