@@ -140,6 +140,11 @@ class Outbox:
                 db.execute("ALTER TABLE requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'improvement'")
             db.execute("CREATE INDEX IF NOT EXISTS request_actor ON requests(actor,created)")
             db.execute("CREATE INDEX IF NOT EXISTS request_actor_page ON requests(actor,page_key,created)")
+            db.execute("""CREATE TABLE IF NOT EXISTS builds (
+                id TEXT PRIMARY KEY, issue INTEGER UNIQUE NOT NULL, phase TEXT NOT NULL,
+                scope TEXT NOT NULL, base TEXT NOT NULL, head TEXT, pr INTEGER,
+                ci TEXT, checked TEXT, evidence TEXT, updated TEXT NOT NULL
+            )""")
             # Additive, isolated read projection. The external tracker stays authoritative.
             db.execute("""CREATE TABLE IF NOT EXISTS tracker_status (
                 request_id TEXT PRIMARY KEY, external_id INTEGER NOT NULL,
@@ -198,9 +203,11 @@ class Outbox:
         with self.db() as db:
             rows = db.execute("""SELECT r.id,r.module,r.title,r.description,r.state,r.created,r.updated,
                     r.page_key,r.kind,r.external_id,r.detail,t.state AS tracker_state,t.checked_at AS tracker_checked_at,
-                    t.observed_at AS tracker_observed_at
+                    t.observed_at AS tracker_observed_at,
+                    b.phase,b.head,b.pr,b.ci,b.checked,b.evidence,b.updated AS build_updated
                 FROM requests r LEFT JOIN tracker_status t
                   ON t.request_id=r.id AND t.external_id=r.external_id
+                LEFT JOIN builds b ON b.id=r.id AND b.issue=r.external_id
                 WHERE r.actor=? AND (? IS NULL OR r.page_key=?)
                 ORDER BY r.created DESC,r.id DESC LIMIT 15""", (actor,page,page))
             return {"ok": True, "requests": [dict(row) for row in rows]}
@@ -259,7 +266,23 @@ class Outbox:
                 ON CONFLICT(request_id) DO UPDATE SET external_id=excluded.external_id,
                   state=excluded.state,checked_at=excluded.checked_at,observed_at=excluded.observed_at""",
                 (state, now(), observed, row["id"], row["external_id"]))
+        if observed:
+            self.refresh_build(provider, row["id"])
         return state
+
+    def refresh_build(self, provider, key):
+        with self.db() as db:
+            build = db.execute("SELECT * FROM builds WHERE id=?", (key,)).fetchone()
+        if not build or not build["pr"] or build["phase"] == "stopped":
+            return
+        try:
+            ci = provider.check_build(build)
+        except Exception:
+            ci = "unknown"
+        ci, _, evidence = ci.partition(":")
+        with self.db() as db:
+            db.execute("UPDATE builds SET ci=?,evidence=?,checked=? WHERE id=? AND head=? AND pr=? AND phase=?",
+                       (ci, evidence, now(), key, build["head"], build["pr"], build["phase"]))
 
     def dispatch_one(self, provider, allow_public=False):
         row = self.claim()
@@ -312,7 +335,7 @@ class GitHubProvider:
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     def request(self, suffix="", payload=None):
-        valid_read = payload is None and (suffix == "" or re.fullmatch(r"/issues/[1-9][0-9]{0,18}", suffix))
+        valid_read = payload is None and (suffix == "" or re.fullmatch(r"/(?:(?:issues|pulls)/[1-9][0-9]{0,18}|actions/runs\?head_sha=[a-f0-9]{40}&per_page=100)", suffix))
         valid_create = suffix == "/issues" and isinstance(payload, dict) and set(payload) == {"title", "body"}
         if not valid_read and not valid_create:
             raise ValueError("invalid endpoint")
@@ -323,8 +346,9 @@ class GitHubProvider:
                      "User-Agent": "CompanyControl-Sandbox-Issue-Bridge"},
         )
         with self.opener.open(request, timeout=12) as result:
-            data = result.read(262145)
-            if len(data) > 262144:
+            limit = 2097152 if suffix.startswith("/actions/runs?") else 262144
+            data = result.read(limit + 1)
+            if len(data) > limit:
                 raise ValueError("unexpected response size")
             return json.loads(data)
 
@@ -345,6 +369,41 @@ class GitHubProvider:
             raise ValueError("unexpected receipt")
         return number
 
+
+    def check_build(self, build):
+        pr = self.request("/pulls/" + str(build["pr"]))
+        if (pr["number"] != build["pr"] or pr["head"]["repo"]["full_name"] != REPO
+                or pr["base"]["repo"]["full_name"] != REPO or pr["base"]["ref"] != "develop"
+                or pr["head"]["ref"] != "feature/cc-" + build["id"]
+                or pr["head"]["sha"] != build["head"]):
+            raise ValueError("unverified head")
+        if pr["merged"] is True:
+            if not valid(r"[a-f0-9]{40}", pr["merge_commit_sha"]):
+                raise ValueError("unverified merge")
+            return "merged:" + pr["merge_commit_sha"]
+        if pr["state"] != "open":
+            return "failed"
+        data = self.request("/actions/runs?head_sha=" + build["head"] + "&per_page=100")
+        runs = data["workflow_runs"]
+        if len(runs) != data["total_count"] or any(r["head_sha"] != build["head"] for r in runs):
+            raise ValueError("incomplete checks")
+        runs = [r for r in runs if r["event"] in ("push", "pull_request")
+                and r["head_branch"] == pr["head"]["ref"] and r["head_repository"]["full_name"] == REPO]
+        if any(r["status"] == "completed" and r["conclusion"] not in ("success", "skipped", "neutral")
+               for r in runs):
+            return "failed"
+        if not runs or any(r["status"] != "completed" for r in runs):
+            return "testing" if runs else "unknown"
+        required = {("pull_request", ".github/workflows/" + name + ".yml") for name in (
+            "office-test-all-modules-auto", "office-test-source-gate", "office-deal-regression",
+            "crm-baseline-workflow", "crm-award-mariadb", "office-mail-provisioning-smoke",
+            "office-project-portfolio-attention-contract")}
+        required.add(("push", ".github/workflows/office-test-all-modules-auto.yml"))
+        if not required.issubset({(r["event"], r["path"]) for r in runs if r["conclusion"] == "success"}):
+            return "unknown"
+        if pr["draft"]:
+            return "draft"
+        return "review"
 
     def issue_state(self, number, request_id):
         if type(number) is not int or not 1 <= number <= 9999999999999999999 or not valid(r"[a-f0-9]{32}", request_id):
@@ -394,7 +453,7 @@ def trusted_directory(path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("serve", "dispatch-one"))
+    parser.add_argument("command", choices=("serve", "dispatch-one", "build"))
     args = parser.parse_args()
     if os.getuid() == 0 or pwd.getpwuid(os.getuid()).pw_name != "brebo-office-test-development":
         raise SystemExit("Dedicated sandbox service account required")
@@ -409,6 +468,14 @@ def main():
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise SystemExit("Unsafe state file")
     outbox = Outbox(STATE)
+    if args.command == "build":
+        # Explicit operator command only. Never reachable from the socket or timer.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("build", pathlib.Path(__file__).with_name("codex") / "build.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.command(outbox, GitHubProvider, now)
+        return
     if args.command == "dispatch-one":
         dispatch_enabled = os.environ.get("CC_DEV_ISSUES_DISPATCH_ENABLED") == "true"
         status_enabled = os.environ.get("CC_DEV_ISSUES_STATUS_ENABLED") == "true"
