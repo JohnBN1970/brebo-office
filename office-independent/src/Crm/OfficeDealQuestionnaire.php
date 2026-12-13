@@ -86,7 +86,8 @@ final class OfficeDealQuestionnaire
     /** Validate all known answer types independently of visibility, then restrict writes to active questions. */
     public static function validate(array $categories,array $data,array $changes): void
     {
-        $fields=self::fields($categories,$data);
+        // Existing visible answers may be saved while a controlling answer hides them.
+        $fields=array_replace(self::fields($categories,$data),self::fields($categories,array_replace($data,$changes)));
         foreach ($changes as $key=>$value) {
             if (!str_starts_with($key,'q_')) continue;
             $field=$fields[$key]??null;
