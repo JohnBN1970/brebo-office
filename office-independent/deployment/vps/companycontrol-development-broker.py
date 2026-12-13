@@ -100,8 +100,8 @@ class Outbox:
         if not valid(r"[1-9][0-9]{0,19}", actor):
             raise ValueError("invalid actor")
         with self.db() as db:
-            rows = db.execute("""SELECT id,module,title,state,created,updated,external_id,detail
-                FROM requests WHERE actor=? ORDER BY created DESC,id DESC LIMIT 50""", (actor,))
+            rows = db.execute("""SELECT id,module,title,description,state,created,updated,external_id,detail
+                FROM requests WHERE actor=? ORDER BY created DESC,id DESC LIMIT 15""", (actor,))
             return {"ok": True, "requests": [dict(row) for row in rows]}
 
     def claim(self):
@@ -227,7 +227,7 @@ class Handler(socketserver.StreamRequestHandler):
 
 def trusted_directory(path):
     info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o002:
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise RuntimeError("unsafe service directory")
 
 
@@ -239,8 +239,14 @@ def main():
         raise SystemExit("Dedicated sandbox service account required")
     os.umask(0o077)
     trusted_directory(STATE.parent)
-    if STATE.is_symlink() or STATE.exists() and not STATE.is_file():
+    if STATE.parent.stat().st_mode & 0o077:
+        raise SystemExit("State directory is not private")
+    if STATE.is_symlink():
         raise SystemExit("Unsafe state file")
+    if STATE.exists():
+        info = STATE.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise SystemExit("Unsafe state file")
     outbox = Outbox(STATE)
     if args.command == "dispatch-one":
         if os.environ.get("CC_DEV_ISSUES_DISPATCH_ENABLED") != "true":
@@ -251,7 +257,7 @@ def main():
         return
     trusted_directory(SOCKET.parent)
     peer = os.environ.get("CC_DEV_FPM_PEER_USER", "")
-    if not peer or peer in ("root", "www-data", "brebo-office-test-development"):
+    if not peer or peer in ("root", "www-data", "brebo-deploy", "brebo-office-test-development"):
         raise SystemExit("Dedicated verified sandbox FPM identity required")
     peer_uid = pwd.getpwnam(peer).pw_uid
     if peer_uid == 0 or peer_uid == os.getuid():
