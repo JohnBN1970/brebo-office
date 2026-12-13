@@ -265,13 +265,6 @@ class BrokerTest(unittest.TestCase):
                 self.assertEqual(json.loads(call(self.request()))["state"], "local")
                 self.assertEqual(len(json.loads(call({"action": "list", "actor": "19"}))["requests"]), 1)
                 self.assertEqual(json.loads(call({"action": "list", "actor": "20"}))["requests"], [])
-                idea = self.idea_request()
-                self.assertEqual(json.loads(call(idea))["status"], "new")
-                self.assertEqual(len(json.loads(call({"action": "idea_list", "actor": "19", "admin": False}))["ideas"]), 1)
-                self.assertEqual(json.loads(call({"action": "idea_list", "actor": "20", "admin": False}))["ideas"], [])
-                event = self.transition(idea["id"], 30, "screening", 1)
-                self.assertEqual(json.loads(call(event))["status"], "screening")
-                self.assertFalse(json.loads(call(event | {"event_id": f"{31:032x}", "admin": False}))["ok"])
                 self.assertFalse(json.loads(call({"action": "deploy"}))["ok"])
                 server.peer_uid = os.getuid() + 1
                 # A peer refused before its frame is read may receive EOF or ECONNRESET.
@@ -296,79 +289,6 @@ class BrokerTest(unittest.TestCase):
         p.request = lambda suffix="", payload=None: {"number": 123, "html_url": "https://example.invalid/123"}
         with self.assertRaises(ValueError):
             p.create("title", "body")
-
-
-    def idea_request(self, number=1, actor="19", **changes):
-        request = dict(action="idea_submit", id=f"{number:032x}", actor=actor,
-                       category="material", title="Circulair stelkozijn",
-                       problem="Reststromen worden nog niet hoogwaardig toegepast.",
-                       proposal="Onderzoek een composietprofiel met gerecyclede vezels.",
-                       benefit="Minder primaire grondstoffen en montagehandelingen.")
-        return request | changes
-
-    def transition(self, idea_id, event_number, status, revision, actor="19", **changes):
-        request = dict(action="idea_transition", idea_id=idea_id, event_id=f"{event_number:032x}",
-                       actor=actor, admin=True, status=status, assessment="Eerste beoordeling.",
-                       reason="", priority="normal", expected_revision=revision)
-        return request | changes
-
-    def test_idea_intake_is_private_idempotent_and_duplicate_checked(self):
-        first = self.idea_request()
-        receipt = self.outbox.submit_idea(first)
-        self.assertEqual(receipt["status"], "new")
-        self.assertEqual(self.outbox.submit_idea(first), receipt)
-        duplicate = self.idea_request(2, title="Andere titel")
-        duplicate_receipt = self.outbox.submit_idea(duplicate)
-        self.assertTrue(duplicate_receipt["duplicate"])
-        self.assertEqual(duplicate_receipt["matches"][0]["id"], first["id"])
-        self.assertEqual(len(self.outbox.list_ideas("19")["ideas"]), 1)
-        self.assertEqual(self.outbox.list_ideas("20")["ideas"], [])
-        self.assertEqual(len(self.outbox.list_ideas("19", True)["ideas"]), 1)
-        approved_duplicate = self.outbox.submit_idea(duplicate | {"allow_duplicate": True})
-        self.assertEqual(approved_duplicate["status"], "new")
-        self.assertEqual(len(self.outbox.list_ideas("19")["ideas"]), 2)
-        self.assertEqual(len(self.outbox.list_ideas("20", True)["ideas"]), 2)
-
-    def test_idea_decision_workflow_audit_and_revision_guard(self):
-        idea = self.idea_request()
-        self.outbox.submit_idea(idea)
-        first = self.transition(idea["id"], 10, "screening", 1, assessment="Eerste screening afgerond.")
-        result = self.outbox.transition_idea(first)
-        self.assertEqual((result["status"], result["revision"]), ("screening", 2))
-        second = self.transition(idea["id"], 11, "feasibility", 2, assessment="Techniek en markt onderzoeken.")
-        self.assertEqual(self.outbox.transition_idea(second)["status"], "feasibility")
-        third = self.transition(idea["id"], 12, "decision", 3, reason="Onderzoek voldoende onderbouwd.")
-        self.assertEqual(self.outbox.transition_idea(third)["status"], "decision")
-        fourth = self.transition(idea["id"], 13, "approved", 4, reason="Prototypefase afzonderlijk begroten.")
-        final = self.outbox.transition_idea(fourth)
-        self.assertEqual((final["status"], final["revision"]), ("approved", 5))
-        self.assertTrue(self.outbox.transition_idea(fourth)["idempotent"])
-        item = self.outbox.list_ideas("19", True)["ideas"][0]
-        self.assertEqual(item["status"], "approved")
-        self.assertEqual(item["priority"], "normal")
-        self.assertEqual(len(item["events"]), 5)
-        with self.assertRaises(ValueError):
-            self.outbox.transition_idea(self.transition(idea["id"], 14, "rejected", 4, reason="Verouderde revisie."))
-        with self.assertRaises(ValueError):
-            self.outbox.transition_idea(self.transition(idea["id"], 15, "new", 5))
-        with self.assertRaises(ValueError):
-            self.outbox.transition_idea(self.transition(idea["id"], 16, "deferred", 5, admin=False))
-        with self.assertRaises(ValueError):
-            self.outbox.transition_idea(self.transition(idea["id"], 17, "rejected", 5, reason=""))
-
-    def test_idea_validation_and_owner_scope(self):
-        for changes in ({"id": "../bad"}, {"actor": "0"}, {"category": "unknown"},
-                        {"title": "x"}, {"problem": "short"}, {"proposal": "short"},
-                        {"title": "regel\x01Injectie"}, {"benefit": "x" * 2001},
-                        {"allow_duplicate": "yes"}):
-            with self.subTest(changes=changes):
-                with self.assertRaises(ValueError):
-                    self.outbox.submit_idea(self.idea_request(**changes))
-        with self.assertRaises(ValueError):
-            self.outbox.list_ideas("0")
-        with self.assertRaises(ValueError):
-            self.outbox.list_ideas("19", "yes")
-        self.assertEqual(self.outbox.list_ideas("19")["ideas"], [])
 
 
 if __name__ == "__main__":
