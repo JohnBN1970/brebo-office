@@ -1,0 +1,93 @@
+<?php
+declare(strict_types=1);
+use Brebo\Office\Approval\OfficeInnovationIdea as Idea;
+use Brebo\Office\Approval\OfficeInnovationIdeaSchema as Schema;
+$root=dirname(__DIR__);
+require_once $root.'/src/Approval/OfficeInnovationIdea.php';
+require_once $root.'/src/Approval/OfficeInnovationIdeaSchema.php';
+function ideaVerify(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);}
+function ideaDenied(callable $fn,string $label):void{try{$fn();}catch(InvalidArgumentException $e){return;}throw new RuntimeException($label);}
+$session=str_repeat('a',64);$id=str_repeat('b',32);$event=str_repeat('c',32);
+$origin='https://office-test.brebobv.nl';
+$base=['request_id'=>$id,'csrf'=>Idea::csrf($session,$id),'category'=>'material','title'=>'Circulair stelkozijn',
+    'problem'=>'Reststromen worden nog niet hoogwaardig toegepast.',
+    'proposal'=>'Onderzoek een composietprofiel met gerecyclede vezels.','benefit'=>'Minder primaire grondstoffen.'];
+$payload=Idea::submitPayload($base,'19',$session,$origin);
+ideaVerify($payload['idea_uuid']===$id&&$payload['created_by_operator_id']===19
+    &&$payload['category']==='material'&&$payload['allow_duplicate']===false,'normalized Office idea payload');
+ideaVerify(!isset($payload['delivery'],$payload['release'],$payload['sessionId'],$payload['csrf']),
+    'no external dispatch or session data');
+ideaDenied(fn()=>Idea::submitPayload($base,'19',$session,'https://office.brebobv.nl'),'production origin denied');
+ideaDenied(fn()=>Idea::submitPayload($base,'0',$session,$origin),'invalid actor denied');
+ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['category'=>'unknown']),'19',$session,$origin),'unknown category denied');
+ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['title'=>"Injected\x01line"]),'19',$session,$origin),'control characters denied');
+ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['csrf'=>str_repeat('0',64)]),'19',$session,$origin),'csrf mismatch denied');
+ideaVerify(Idea::submitPayload($base+['allow_duplicate'=>'yes'],'19',$session,$origin)['allow_duplicate']===true,
+    'explicit duplicate confirmation');
+$transition=['event_id'=>$event,'csrf'=>Idea::csrf($session,$event),'idea_id'=>$id,'status'=>'screening',
+    'priority'=>'high','expected_revision'=>'1','assessment'=>'Eerste screening.','reason'=>''];
+$review=Idea::transitionPayload($transition,'19',$session,$origin,true);
+ideaVerify($review['actor_operator_id']===19&&$review['expected_revision']===1
+    &&$review['status']==='screening'&&$review['idea_uuid']===$id,'admin review payload');
+ideaDenied(fn()=>Idea::transitionPayload($transition,'19',$session,$origin,false),'non-admin cannot decide');
+ideaDenied(fn()=>Idea::transitionPayload($transition,'19',$session,'https://office.brebobv.nl',true),'production origin denied');
+ideaDenied(fn()=>Idea::transitionPayload(array_replace($transition,['status'=>'approved']),'19',$session,$origin,true),
+    'decision requires reason');
+ideaDenied(fn()=>Idea::transitionPayload(array_replace($transition,['event_id'=>'../bad']),'19',$session,$origin,true),
+    'invalid event identifier denied');
+$statements=Schema::statements();
+ideaVerify(count($statements)===2,'two additive Office-owned tables');
+ideaVerify(array_keys(Schema::COLUMNS)===['office_innovation_ideas','office_innovation_idea_events'],'canonical schema tables');
+foreach($statements as $statement) ideaVerify(str_starts_with($statement,'CREATE TABLE IF NOT EXISTS office_innovation_')
+    &&str_contains($statement,'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'),'InnoDB additive schema');
+ideaVerify(str_contains($statements[1],'uq_innovation_event_uuid')
+    &&str_contains($statements[1],'uq_innovation_idea_revision')
+    &&str_contains($statements[1],'ON DELETE RESTRICT'),'append-only event integrity');
+
+$handler=file_get_contents($root.'/public/office-innovation-ideas.php');
+foreach(['OfficeMount::isTest()','office-test.brebobv.nl','brebo_office_test',
+    'OFFICE_TEST_INNOVATION_IDEAS_ENABLED','OfficeTestSiteAdministratorAccess','HTTP_ORIGIN',
+    'Cache-Control: no-store','htmlspecialchars','OfficeInnovationIdeaRepository'] as $gate) {
+    ideaVerify(str_contains($handler,$gate),'route security gate '.$gate);
+}
+ideaVerify(str_contains($handler,'->listForOperator($operator->operatorId,$requestedPage)'),'owner-scoped Office repository list');
+ideaVerify(str_contains($handler,'->create($operator->operatorId,$payload)'),'native Office DB create');
+ideaVerify(str_contains($handler,'->transition($operator->operatorId,$payload)'),'native Office DB decision');
+ideaVerify(!str_contains($handler,'OfficeDevelopmentRequest::call'),'no broker as business-data store');
+ideaVerify(!preg_match('/\b(?:exec|shell_exec|system|proc_open|passthru)\s*\(/',$handler),
+    'no shell execution in idea route');
+$repository=file_get_contents($root.'/src/Approval/OfficeInnovationIdeaRepository.php');
+foreach(['OfficeTestSiteAdministratorAccess','beginTransaction','FOR UPDATE','office_innovation_ideas',
+    'office_innovation_idea_events','expected_revision','event_uuid=?','OfficeInnovationIdeaSchema::ready'] as $gate) {
+    ideaVerify(str_contains($repository,$gate),'repository contract '.$gate);
+}
+ideaVerify(!str_contains($handler,'<style>')&&str_contains($handler,'/office-test/assets/office-development-panel.css'),'central scoped stylesheet');
+ideaVerify(str_contains(file_get_contents($root.'/resources/office-development-panel.css'),'.office-innovation-page .idea-board'),'central board stylesheet present');
+ideaVerify(!preg_match('/(?:^|[{},])\s*\.idea-/m',file_get_contents($root.'/resources/office-development-panel.css')),'idea styles scoped to their page');
+ideaVerify(str_contains($repository,'PAGE_SIZE = 20')&&str_contains($repository,'GROUP BY status')&&str_contains($repository,'OFFSET '),'bounded paginated list with complete scoped counts');
+ideaVerify(str_contains($handler,'Volgende pagina')&&str_contains($handler,'Vorige pagina'),'list navigation');
+$index=file_get_contents($root.'/public/index.php');
+ideaVerify(str_contains($index,"'/office-test/ideeenbus' => 'office-innovation-ideas.php'")
+    &&str_contains($index,'OFFICE_TEST_INNOVATION_IDEAS_ENABLED'),'feature-gated route registration');
+$navigation=file_get_contents($root.'/src/Intake/OfficeNavigation.php');
+ideaVerify(str_contains($navigation,'innovationVisible')
+    &&str_contains($navigation,"['Ideeënbus','/office-test/ideeenbus']"),'gated innovation navigation');
+$migration=file_get_contents(dirname(__DIR__,2).'/scripts/deployment/office_test_migrate.php');
+ideaVerify(str_contains($migration,'OFFICE_TEST_INNOVATION_IDEAS_SCHEMA_INSTALL')
+    &&str_contains($migration,'OfficeInnovationIdeaSchema::ready'),'central schema migration and verification');
+$deployment=dirname(__DIR__,2).'/scripts/deployment';
+$acceptance=file_get_contents($deployment.'/office_test_acceptance.php');
+$helper=file_get_contents($deployment.'/office_test_innovation_idea_acceptance.php');
+ideaVerify(str_contains($acceptance,"require_once __DIR__.'/office_test_innovation_idea_acceptance.php';")
+    &&str_contains($acceptance,'officeTestInnovationIdeaAcceptance($db,$active,$fixture)')
+    &&!str_contains($acceptance,'/scripts/deployment/office_test_innovation_idea_acceptance.php'),
+    'acceptance helper loaded from deployment package, not the active release');
+foreach(['OfficeInnovationIdea','OfficeInnovationIdeaSchema','OfficeInnovationIdeaRepository'] as $class){
+    ideaVerify(str_contains($helper,'$active.\'/src/Approval/'.$class.'.php\''),
+        'acceptance uses active installed class '.$class);
+}
+require_once $deployment.'/office_test_innovation_idea_acceptance.php';
+$parameters=(new ReflectionFunction('officeTestInnovationIdeaAcceptance'))->getParameters();
+ideaVerify(array_map(static fn(ReflectionParameter $p):string=>$p->getName(),$parameters)===['db','active','fixture'],
+    'helper can load and receives verified active release root');
+echo "OFFICE_INNOVATION_IDEA_PASS\n";
