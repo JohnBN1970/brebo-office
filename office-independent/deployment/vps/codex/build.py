@@ -82,6 +82,19 @@ def operate(box, provider, now, data, public=False, key=None):
     require(visibility == "private" or (public and visibility == "public" and row["delivery"] == "public-consent"))
     state = provider.issue_state(row["external_id"], rid)
     require(state == "open")
+    if action == "link":
+        with box.db() as db:
+            task = db.execute("SELECT * FROM builds WHERE id=? AND issue=?", (rid, row["external_id"])).fetchone()
+        require(task and task["phase"] == "built" and type(data["pr"]) is int and data["pr"] > 0)
+        provider.check_build(dict(task) | {"pr": data["pr"]})
+        with box.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT * FROM requests WHERE id=? AND state='submitted'", (rid,)).fetchone()
+            require(current and dict(current) == dict(row))
+            require(db.execute("""UPDATE builds SET pr=?,phase='linked',updated=?
+                WHERE id=? AND issue=? AND phase='built' AND head=? AND base=? AND scope=?""",
+                (data["pr"], now(), rid, task["issue"], task["head"], task["base"], task["scope"])).rowcount == 1)
+        return
     with box.db() as db:
         db.execute("BEGIN IMMEDIATE")
         if action == "assess":
@@ -93,11 +106,6 @@ def operate(box, provider, now, data, public=False, key=None):
             return
         task = db.execute("SELECT * FROM builds WHERE id=? AND issue=?", (rid, row["external_id"])).fetchone()
         require(task)
-        if action == "link":
-            require(task["phase"] == "built" and type(data["pr"]) is int and data["pr"] > 0)
-            provider.check_build(dict(task) | {"pr": data["pr"]})
-            db.execute("UPDATE builds SET pr=?,phase='linked',updated=? WHERE id=?", (data["pr"], now(), rid))
-            return
         require(action == "start" and task["phase"] in ("assessed", "waiting")
                 and data["scope"] == task["scope"] and data["base"] == task["base"]
                 and data["authorize_sdk"] is True and isinstance(data["instruction"], str)
