@@ -237,6 +237,8 @@ class Outbox:
                     (r["actor"], r["module"], r["page_key"], r["kind"]))
                 for row in recent:
                     if comparison_text(row["title"]) == title or comparison_text(row["description"]) == description:
+                        matches.append({"id": row["id"], "title": row["title"], "state": row["state"]})
+                        if len(matches) == 5:
                             break
                 if matches:
                     return {"ok": True, "id": r["id"], "duplicate": True, "matches": matches}
