@@ -31,10 +31,13 @@ check(OfficeMount::cookieName('session')==='office_session','unchanged productio
 $handler=file_get_contents($root.'/public/office-development-center.php');
 foreach (["office-test.brebobv.nl","OFFICE_VPS_TEST_ROUTER_ENABLED","brebo_office_test","OfficeTestSiteAdministratorAccess","OfficeTestModuleAcceptanceRepository","Cache-Control: no-store","referrerpolicy=\"no-referrer\"","Vrijgeven naar productie · geblokkeerd"] as $gate) check(str_contains($handler,$gate),'handler gate '.$gate);
 check(!preg_match('/\b(?:exec|shell_exec|system|proc_open|passthru)\s*\(/',$handler),'no deploy commands');
-check(!str_contains($handler,'->record('),'no acceptance writes');
+check(str_contains($handler,'$acceptance->record(')&&str_contains($handler,'HTTP_ORIGIN')&&str_contains($handler,'hash_equals')&&str_contains($handler,'$postedRelease!==$release'),'existing ledger with origin, release and CSRF guards');
+check(str_contains($handler,'id="beoordelen"')&&str_contains($handler,'Beoordeling opslaan'),'inline module assessment');
 foreach ([
     ['GET','/office','office-test.brebobv.nl','on','enabled','enabled',404],
-    ['POST','/office-test','office-test.brebobv.nl','on','enabled','enabled',405],
+    ['DELETE','/office-test','office-test.brebobv.nl','on','enabled','enabled',405],
+    ['POST','/office','office-test.brebobv.nl','on','enabled','enabled',404],
+    ['POST','/office-test','office.brebobv.nl','on','enabled','enabled',404],
     ['GET','/office-test','ccsb.brebobv.nl','on','enabled','enabled',404],
     ['GET','/office-test','office.brebobv.nl','on','enabled','enabled',404],
     ['GET','/office-test','office-test.brebobv.nl','off','enabled','enabled',404],
