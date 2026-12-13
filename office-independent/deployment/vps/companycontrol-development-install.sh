@@ -79,6 +79,7 @@ preflight(){
   blob "$root/releases/$expected/deployment/vps/codex/build.py" "$build_blob"
 }
 verify_installed(){
+  local verify_timer="${1:-yes}"
   release
   blob "$broker_file" "$broker_blob"
   blob "$build_file" "$build_blob"
@@ -86,7 +87,7 @@ verify_installed(){
   grep -Fxq 'TimeoutStartSec=600' "$drop" || fail DISPATCH_TIMEOUT_NOT_VERIFIED
   local c; c=$(systemctl show -p LoadCredential --value "$dispatch")
   [[ "$c" == *github-issues-token:* && "$c" == *"codex-api-key:$key"* ]] || fail DISPATCH_CREDENTIAL_CONFIGURATION_NOT_CONFIRMED
-  python3 - "$config" "$state/requests.sqlite3" <<'PY'
+  python3 - "$config" "$state/requests.sqlite3" <<'PY' || fail AUTHORIZATION_CONFIGURATION_NOT_VERIFIED
 import pathlib, re, sqlite3, sys
 config = pathlib.Path(sys.argv[1])
 for name in ('serve.env', 'dispatch.env'):
@@ -102,9 +103,11 @@ with sqlite3.connect(p.resolve().as_uri()+'?mode=ro', uri=True) as db:
         raise SystemExit('BLOCKED=AUTHORIZATION_SCHEMA_NOT_VERIFIED')
 PY
   systemctl is-active --quiet "$broker" || fail BROKER_START_FAILED
-  systemctl is-active --quiet "$timer" || fail TIMER_START_FAILED
   [[ -S "$socket" ]] || fail SOCKET_START_FAILED
-  printf 'ACTIVE_SANDBOX_SHA=%s\nBROKER_SERVICE=PASS\nAUTHORIZATION_SCHEMA=PASS\nDISPATCH_TIMER=PASS\nSDK_CREDENTIAL_CONFIGURATION=PASS\nFUNCTIONAL_ACCEPTANCE=OPEN\nPRODUCTION=UNTOUCHED\n' "$expected"
+  if [[ "$verify_timer" == yes ]]; then
+    systemctl is-active --quiet "$timer" || fail TIMER_START_FAILED
+    printf 'ACTIVE_SANDBOX_SHA=%s\nBROKER_SERVICE=PASS\nAUTHORIZATION_SCHEMA=PASS\nDISPATCH_TIMER=PASS\nSDK_CREDENTIAL_CONFIGURATION=PASS\nFUNCTIONAL_ACCEPTANCE=OPEN\nPRODUCTION=UNTOUCHED\n' "$expected"
+  fi
 }
 if [[ "$mode" == --apply ]]; then
   exec 9>/run/lock/companycontrol-sandbox-phase27.lock
@@ -177,6 +180,8 @@ with sqlite3.connect(src.resolve().as_uri()+'?mode=ro', uri=True) as db, sqlite3
     db.backup(target)
     if target.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
         raise SystemExit('BLOCKED=BACKUP_INTEGRITY_CHECK')
+    if target.execute("SELECT 1 FROM builds WHERE phase IN ('release-queued','release-claimed','running') LIMIT 1").fetchone():
+        raise SystemExit('BLOCKED=EXISTING_BUILD_REQUIRES_RECONCILIATION')
 PY
 python3 - "$backup" <<'PY'
 import pathlib, re, sys
@@ -206,6 +211,7 @@ for _ in $(seq 1 50); do
 done
 [[ -S "$socket" && $(stat -c '%u:%g:%a' "$socket") == "$socket_identity" ]] || fail SOCKET_IDENTITY_CHANGED
 # Verify flags, schema, credential and socket before scheduling any authorized work.
+verify_installed no
 systemctl start "$timer"
 verify_installed
 committed=1
