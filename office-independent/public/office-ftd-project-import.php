@@ -6,6 +6,7 @@ use Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider;
 use Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository;
 use Brebo\Office\Approval\OfficeTestSiteAdministratorAccess;
 use Brebo\Office\Project\OfficeFtdProjectTransfer;
+use Brebo\Office\Inzet\OfficeFtdWeekSource;
 
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
@@ -34,6 +35,8 @@ $positive=static function(mixed $v):int {
     return (int)$v;
 };
 $error=null;$result=null;$preview=null;$targets=[];$csrf='';$canCreate=false;$sha='';
+$refreshForm=null;$refreshMessage=null;
+$refreshEnabled=getenv('OFFICE_TEST_FTD_WEEK_REFRESH_ENABLED')==='enabled';
 try {
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',
         getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
@@ -66,6 +69,22 @@ try {
     $sha=hash('sha256',$json);
     $csrf=hash_hmac('sha256','ftd-project-import:'.$operator->sessionId.':'.$sha,$secret);
     $service=new OfficeFtdProjectTransfer($db);
+    if($method==='POST'&&($_POST['action']??null)==='refresh_hours') {
+        if(!$refreshEnabled){http_response_code(404);exit;}
+        require_once $src.'Inzet/OfficeFtdWeekSource.php';
+        $year=$positive($_POST['year']??null);$week=$positive($_POST['week']??null);
+        $fingerprint=$_POST['scope_fingerprint']??null;$token=$_POST['csrf']??null;
+        $origin=$_SERVER['HTTP_ORIGIN']??null;
+        if(!is_string($fingerprint)||!preg_match('/^[a-f0-9]{64}$/D',$fingerprint)||!is_string($token)
+            ||!hash_equals(OfficeFtdWeekSource::refreshToken($secret,$operator->sessionId,$year,$week,$fingerprint),$token)
+            ||($origin!==null&&$origin!=='https://'.$host)||($_POST['confirmed']??null)!=='yes'){
+            http_response_code(403);exit('Verversing niet bevestigd of formulier gewijzigd.');
+        }
+        $ids=array_column($service->projects($actor,true),'id');
+        $receipt=OfficeFtdWeekSource::refresh($db,$operator->operatorId,$ids,$year,$week,$fingerprint);
+        error_log('[FTD source refresh] operator='.$actor.' period='.$year.'-W'.$week.' revision='.$receipt['revision']);
+        header('Location: '.$route.'?hours_refreshed=1&year='.$year.'&week='.$week,true,303);exit;
+    }
     if($method==='POST') {
         $submitted=$_POST['csrf']??null;$fingerprint=$_POST['source_sha256']??null;
         $origin=$_SERVER['HTTP_ORIGIN']??null;
@@ -83,6 +102,22 @@ try {
     $preview=$service->preview($actor,$json,$instance);
     $targets=$service->projects($actor,true);
     $canCreate=$service->canCreate($actor);
+    if($refreshEnabled){
+        require_once $src.'Inzet/OfficeFtdWeekSource.php';
+        $date=new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels'));
+        $year=filter_var($_GET['year']??$date->format('o'),FILTER_VALIDATE_INT);
+        $week=filter_var($_GET['week']??$date->format('W'),FILTER_VALIDATE_INT);
+        try{
+            if(!is_int($year)||!is_int($week))throw new DomainException('Ongeldige week.');
+            $fingerprint=OfficeFtdWeekSource::prepareRefresh($db,$operator->operatorId,array_column($targets,'id'),$year,$week,time());
+            $refreshForm=['year'=>$year,'week'=>$week,'fingerprint'=>$fingerprint,
+                'token'=>OfficeFtdWeekSource::refreshToken($secret,$operator->sessionId,$year,$week,$fingerprint)];
+            if(($_GET['hours_refreshed']??null)==='1')$refreshMessage='Verversing aangevraagd. Controleer het actuele bronbewijs in de weekplanning.';
+        }catch(Throwable $e){
+            error_log('FTD week refresh preparation unavailable: '.get_class($e));
+            $refreshMessage='Urenbron nog niet vrijgegeven voor deze week. Controleer koppelingen, scope en bronversheid.';
+        }
+    }
 } catch(DomainException|InvalidArgumentException|JsonException $e) {
     $error=$e instanceof DomainException?$e->getMessage():'FTD-export of koppeling is ongeldig.';
     http_response_code(422);
@@ -102,6 +137,26 @@ $page=filter_var($_GET['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>
 <?php if($error!==null): ?><p role="alert"><?= $h($error) ?></p><p><a href="<?= $route ?>">Opnieuw openen</a></p><?php endif; ?>
 <?php if($result!==null): ?><p role="status"><?= $h($result) ?></p><?php endif; ?>
 <?php if($preview!==null): ?>
+<?php if($refreshEnabled): ?>
+<section class="card"><h2>FTD-urenbron verversen</h2>
+<p>Alleen de private bronmomentopname wordt bijgewerkt. Geen uren goedkeuren, boeken of verwijderen.</p>
+<form method="get" action="<?= $route ?>"><label>ISO-jaar <input type="number" name="year" min="2020" max="2100" value="<?= $h($year??'') ?>" required></label>
+<label>Week <input type="number" name="week" min="1" max="53" value="<?= $h($week??'') ?>" required></label>
+<button type="submit">Week controleren</button></form>
+<?php if($refreshMessage!==null): ?><p role="status"><?= $h($refreshMessage) ?></p><?php endif; ?>
+<?php if($refreshForm!==null): ?>
+<form method="post" action="<?= $route ?>">
+<input type="hidden" name="action" value="refresh_hours">
+<input type="hidden" name="year" value="<?= $h($refreshForm['year']) ?>">
+<input type="hidden" name="week" value="<?= $h($refreshForm['week']) ?>">
+<input type="hidden" name="scope_fingerprint" value="<?= $h($refreshForm['fingerprint']) ?>">
+<input type="hidden" name="csrf" value="<?= $h($refreshForm['token']) ?>">
+<label><input type="checkbox" name="confirmed" value="yes" required> Bevestig verversing van de gecontroleerde volledige weekscope.</label>
+<button type="submit">Urenbron verversen</button>
+</form>
+<p><a href="/office-test/projecten?view=inzet&amp;tab=planning&amp;year=<?= $h($refreshForm['year']) ?>&amp;week=<?= $h($refreshForm['week']) ?>">Open weekplanning</a></p>
+<?php endif; ?></section>
+<?php endif; ?>
 <section class="card"><h2>Broninventaris</h2><p><?= $h($preview['project_count']) ?> projecten · export <?= $h($preview['exported_at']) ?></p>
 <p><?php foreach($preview['counts'] as $state=>$count): ?><?= $h($labels[$state]??$state) ?>: <?= $h($count) ?> · <?php endforeach; ?></p>
 <?php if(!$preview['customer_source_available']): ?><p>Klantbron niet beschikbaar; geen klantgegevens aanvullen op basis van aannames.</p><?php endif; ?>

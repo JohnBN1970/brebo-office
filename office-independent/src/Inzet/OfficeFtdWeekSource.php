@@ -18,8 +18,8 @@ require_once __DIR__.'/OfficeFtdPersonLinkStore.php';
 require_once __DIR__.'/OfficeFtdHoursSnapshotStore.php';
 require_once __DIR__.'/OfficeFtdWeekComparison.php';
 
-/** Read-side composition for the existing week snapshot. No HTTP feed refresh,
- * writes, new identities, grants, or raw source data returned to the view.
+/** Authorized composition of stored FTD evidence and the existing week snapshot.
+ * Refresh is a separate explicit action; no feed calls on GET, no financial writes.
  */
 final class OfficeFtdWeekSource
 {
@@ -45,7 +45,8 @@ final class OfficeFtdWeekSource
     {
         $configured=getenv('OFFICE_TEST_FTD_IMPORT_ROOT');
         $root=is_string($configured)?realpath($configured):false;
-        $web=realpath((string)($_SERVER['DOCUMENT_ROOT']??''));
+        $doc=$_SERVER['DOCUMENT_ROOT']??null;
+        $web=is_string($doc)&&$doc!==''?realpath($doc):false;
         $release=realpath(dirname(__DIR__,3));
         self::need(is_string($root)&&is_dir($root)&&is_string($web)&&is_string($release)
             &&self::outside($root,$web)&&self::outside($root,$release)&&((int)fileperms($root)&0027)===0);
@@ -55,10 +56,10 @@ final class OfficeFtdWeekSource
     private static function privateJson(string $root,string $name,int $max):string
     {
         $path=$root.'/'.$name;
-        clearstatcache(true,$path);$before=lstat($path);
+        clearstatcache(true,$path);$before=@lstat($path);
         self::need(is_array($before)&&($before['mode']&0170000)===0100000
             &&($before['mode']&0027)===0&&$before['size']<=$max);
-        $handle=fopen($path,'rb');self::need(is_resource($handle));
+        $handle=@fopen($path,'rb');self::need(is_resource($handle));
         try{
             $actual=fstat($handle);
             self::need(is_array($actual)&&($actual['mode']&0170000)===0100000
@@ -82,15 +83,12 @@ final class OfficeFtdWeekSource
             &&$parsed->getTimestamp()<=$now&&$now-$parsed->getTimestamp()<=$maxAge;
     }
 
-    /** All source scope must be managed and visible to the authenticated actor.
-     * Partial permissions never yield a partial "green" comparison.
-     * $nativeEvidence comes from the existing authorized week snapshot, not HTTP input.
-     */
-    public static function read(PDO $db,string $actor,array $visibleProjectIds,int $year,int $week,
-        array $nativeEvidence,int $now):?array
+    /** Only the configured complete scope, authorized active mappings and private inventories. */
+    private static function context(PDO $db,string $actor,array $visibleProjectIds,int $year,int $week,int $now):array
     {
-        if(!OfficeMount::isTest()||getenv('OFFICE_TEST_FTD_WEEK_READ_ENABLED')!=='enabled')return null;
-        if(!(new OfficeTestSiteAdministratorAccess($db))->isAuthorized($actor,true))return null;
+        self::need(OfficeMount::isTest()&&getenv('OFFICE_TEST_FTD_WEEK_READ_ENABLED')==='enabled'
+            &&(new OfficeTestSiteAdministratorAccess($db))->isAuthorized($actor,true));
+        OfficeInzetCalendar::monday($year,$week);
         self::need(preg_match('/^[1-9][0-9]*$/D',$actor)===1&&(string)(int)$actor===$actor
             &&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
             &&$db->getAttribute(PDO::ATTR_ERRMODE)===PDO::ERRMODE_EXCEPTION&&!$db->inTransaction()
@@ -160,8 +158,6 @@ final class OfficeFtdWeekSource
                 &&($row['office_person']['id']??null)===$mapped[$key]['office_person_id'])$eligible[$key]=true;
         }
         self::need(count($eligible)===count($wanted));
-        $snapshot=(new OfficeFtdHoursSnapshotStore($db))->current($scope,$year,$week,$projects,array_values($mapped),$now,$maxAge);
-
         // Recheck the authorized active mapping projection immediately before return.
         foreach($pairs as $p=>$expected){
             $current=[];
@@ -173,7 +169,70 @@ final class OfficeFtdWeekSource
             }
             sort($expected,SORT_NUMERIC);sort($current,SORT_NUMERIC);self::need($current===$expected);
         }
-        $scopedEvidence=array_intersect_key($nativeEvidence,$pairs);
-        return OfficeFtdWeekComparison::project($snapshot,$scopedEvidence,$pairs,$year,$week,$now,$tolerance);
+        foreach($pairs as $p=>&$peopleIds)sort($peopleIds,SORT_NUMERIC);
+        unset($peopleIds);ksort($pairs,SORT_NUMERIC);ksort($mapped,SORT_STRING);
+        $people=array_values($mapped);
+        $fingerprint=OfficeFtdHoursSnapshot::digest(['scope'=>$scope,'projects'=>$projects,'people'=>$people,
+            'pairs'=>$pairs,'project_export'=>hash('sha256',$projectJson),'person_export'=>hash('sha256',$personJson),
+            'year'=>$year,'week'=>$week,'max_age'=>$maxAge,'tolerance'=>$tolerance]);
+        return compact('scope','projects','people','pairs','maxAge','tolerance','fingerprint');
+    }
+
+    /** All source scope must be managed and visible to the authenticated actor.
+     * Partial permissions never yield a partial "green" comparison.
+     * $nativeEvidence comes from the existing authorized week snapshot, not HTTP input.
+     */
+    public static function read(PDO $db,string $actor,array $visibleProjectIds,int $year,int $week,
+        array $nativeEvidence,int $now):?array
+    {
+        if(!OfficeMount::isTest()||getenv('OFFICE_TEST_FTD_WEEK_READ_ENABLED')!=='enabled')return null;
+        if(!(new OfficeTestSiteAdministratorAccess($db))->isAuthorized($actor,true))return null;
+        $c=self::context($db,$actor,$visibleProjectIds,$year,$week,$now);
+        $snapshot=(new OfficeFtdHoursSnapshotStore($db))->current($c['scope'],$year,$week,$c['projects'],$c['people'],$now,$c['maxAge']);
+        $after=self::context($db,$actor,$visibleProjectIds,$year,$week,$now);
+        self::need(hash_equals($c['fingerprint'],$after['fingerprint']));
+        return OfficeFtdWeekComparison::project($snapshot,array_intersect_key($nativeEvidence,$c['pairs']),
+            $c['pairs'],$year,$week,$now,$c['tolerance']);
+    }
+
+    /** A GET may prepare a confirmation, but must never request the feed or store evidence. */
+    public static function prepareRefresh(PDO $db,string $actor,array $visibleProjectIds,int $year,int $week,int $now):string
+    {
+        self::need(getenv('OFFICE_TEST_FTD_WEEK_REFRESH_ENABLED')==='enabled'
+            &&getenv('OFFICE_TEST_FTD_HOURS_FEED_ENABLED')==='enabled');
+        return self::context($db,$actor,$visibleProjectIds,$year,$week,$now)['fingerprint'];
+    }
+
+    /** Bound to the authenticated session by the calling POST handler. Only fixed,
+     * configured HTTPS endpoint; recheck source evidence and authority after the network request.
+     * Store performs its own transaction/revision/watermark checks.
+     */
+    public static function refresh(PDO $db,string $actor,array $visibleProjectIds,int $year,int $week,string $expectedFingerprint):array
+    {
+        $now=time();
+        self::need(preg_match('/^[a-f0-9]{64}$/D',$expectedFingerprint)===1);
+        $fingerprint=self::prepareRefresh($db,$actor,$visibleProjectIds,$year,$week,$now);
+        self::need(hash_equals($fingerprint,$expectedFingerprint));
+        $raw=OfficeFtdHoursHttpClient::fetch($year,$week);
+        $now=time();
+        $c=self::context($db,$actor,$visibleProjectIds,$year,$week,$now);
+        self::need(getenv('OFFICE_TEST_FTD_WEEK_REFRESH_ENABLED')==='enabled'
+            &&getenv('OFFICE_TEST_FTD_HOURS_FEED_ENABLED')==='enabled'
+            &&hash_equals($expectedFingerprint,$c['fingerprint']));
+        $checked=OfficeFtdHoursSnapshot::inspect($raw,$c['scope'],$year,$week,$c['projects'],$c['people'],$now,$c['maxAge']);
+        self::need($checked['fresh']&&$checked['mapping_complete']);
+        foreach($checked['rows'] as $row){
+            self::need(in_array($row['office_person_id'],$c['pairs'][$row['office_project_id']]??[],true));
+        }
+        // Raw response never reaches a browser or a log. This only records source evidence.
+        return (new OfficeFtdHoursSnapshotStore($db))->receive($raw,$c['scope'],$year,$week,$c['projects'],$c['people'],$now,$c['maxAge']);
+    }
+
+    /** Domain-separated CSRF token for a single verified week and scope confirmation. */
+    public static function refreshToken(string $secret,string $session,int $year,int $week,string $fingerprint):string
+    {
+        self::need(strlen($secret)>=32&&$session!==''&&preg_match('/^[a-f0-9]{64}$/D',$fingerprint)===1);
+        OfficeInzetCalendar::monday($year,$week);
+        return hash_hmac('sha256',json_encode(['ftd-week-refresh-v1',$session,$year,$week,$fingerprint],JSON_THROW_ON_ERROR),$secret);
     }
 }

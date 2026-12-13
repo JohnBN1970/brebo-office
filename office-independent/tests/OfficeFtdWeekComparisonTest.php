@@ -69,4 +69,12 @@ checkWeek(OfficeFtdWeekSource::inventoryFresh('2026-12-13T23:59:00+00:00',$now,6
 checkWeek(!OfficeFtdWeekSource::inventoryFresh('2026-12-13T23:58:00+00:00',$now,60),'Expired inventory accepted');
 checkWeek(!OfficeFtdWeekSource::inventoryFresh('2026-02-31T12:00:00+00:00',$now,604800),'Invalid date accepted');
 checkWeek(!OfficeFtdWeekSource::inventoryFresh('2026-12-14T00:00:01+00:00',$now,60),'Future inventory accepted');
+$fingerprint=str_repeat('a',64);
+$secret=str_repeat('s',32);
+$token=OfficeFtdWeekSource::refreshToken($secret,'session-a',2026,50,$fingerprint);
+checkWeek($token!==OfficeFtdWeekSource::refreshToken($secret,'session-b',2026,50,$fingerprint)
+    &&$token!==OfficeFtdWeekSource::refreshToken($secret,'session-a',2026,51,$fingerprint)
+    &&$token!==OfficeFtdWeekSource::refreshToken($secret,'session-a',2026,50,str_repeat('b',64)),'Refresh token not bound');
+rejectWeek(fn()=>OfficeFtdWeekSource::refreshToken('short','session-a',2026,50,$fingerprint));
+rejectWeek(fn()=>OfficeFtdWeekSource::refreshToken($secret,'session-a',2026,50,'invalid'));
 echo "FTD_WEEK_COMPARISON_PASS\n";
