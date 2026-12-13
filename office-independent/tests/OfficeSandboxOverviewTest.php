@@ -81,6 +81,12 @@ check(str_contains($repoSource,'GROUP BY module_key,test_key')&&str_contains($re
 check(str_contains($handler,"['action'=>'list','actor'=>")&&str_contains($handler,'Mijn ontwikkelwachtrij')&&str_contains($handler,'Actuele opdrachten niet beschikbaar.'),'actor-scoped queue with unavailable state');
 check(str_contains($handler,'Vrijgeven voor ontwikkeling')&&str_contains($handler,'cc-development-release-v1:')&&str_contains($handler,"'action'=>'release-for-development'")&&str_contains($handler,"'sdk_ack'")&&str_contains($handler,'Vrijgave geregistreerd'),'explicit queued authorization, not direct SDK execution');
 check(str_contains($handler,'cc-request-review-v1:')&&str_contains($handler,"'action'=>'review'")&&str_contains($handler,'Besluit vastleggen')&&str_contains($handler,'Het start geen Codex-opdracht'),'internal decision route, not execution');
+$aiPlanStart=strpos($handler,'<h3>AI-ontwikkelvoorstel</h3>');
+$technicalStart=strpos($handler,'Technische beheeropties (alleen indien nodig)');
+check($aiPlanStart!==false&&$technicalStart!==false&&$aiPlanStart<$technicalStart,'AI-first, technical fallback secondary');
+check(str_contains($handler,'cc-ai-plan-v1:')&&str_contains($handler,'Laat AI de opdracht beoordelen')&&str_contains($handler,'Akkoord en vrijgeven voor ontwikkeling')&&str_contains($handler,"'authorize_analysis'=>true")&&str_contains($handler,"'plan_seq'=>(int)"),'separate exact proposal approval and data consent');
+$planForm=substr($handler,$aiPlanStart,$technicalStart-$aiPlanStart);
+check(!str_contains($planForm,'name="scope"')&&!str_contains($planForm,'name="instruction"')&&!str_contains($planForm,'name="notes"'),'no manual technical fields for AI plan');
 $requestView=file_get_contents($root.'/public/office-development-request.php');
 check(str_contains($requestView,"'release-queued','release-claimed'=>1")&&str_contains($requestView,'Vrijgave geregistreerd')&&str_contains($requestView,'Codex is nog niet gestart')&&str_contains($requestView,'Extern trackerbewijs nog niet actueel bevestigd'),'request detail distinguishes local release from confirmed execution');
 echo "OFFICE_SANDBOX_RELEASE_EVIDENCE_PASS\n";
