@@ -50,7 +50,7 @@ foreach(['OfficeMount::isTest()','office-test.brebobv.nl','brebo_office_test',
     'Cache-Control: no-store','htmlspecialchars','OfficeInnovationIdeaRepository'] as $gate) {
     ideaVerify(str_contains($handler,$gate),'route security gate '.$gate);
 }
-ideaVerify(str_contains($handler,'->listForOperator($operator->operatorId)'),'owner-scoped Office repository list');
+ideaVerify(str_contains($handler,'->listForOperator($operator->operatorId,$requestedPage)'),'owner-scoped Office repository list');
 ideaVerify(str_contains($handler,'->create($operator->operatorId,$payload)'),'native Office DB create');
 ideaVerify(str_contains($handler,'->transition($operator->operatorId,$payload)'),'native Office DB decision');
 ideaVerify(!str_contains($handler,'OfficeDevelopmentRequest::call'),'no broker as business-data store');
@@ -58,9 +58,13 @@ ideaVerify(!preg_match('/\b(?:exec|shell_exec|system|proc_open|passthru)\s*\(/',
     'no shell execution in idea route');
 $repository=file_get_contents($root.'/src/Approval/OfficeInnovationIdeaRepository.php');
 foreach(['OfficeTestSiteAdministratorAccess','beginTransaction','FOR UPDATE','office_innovation_ideas',
-    'office_innovation_idea_events','expected_revision','uq_innovation'] as $gate) {
+    'office_innovation_idea_events','expected_revision','event_uuid=?','OfficeInnovationIdeaSchema::ready'] as $gate) {
     ideaVerify(str_contains($repository,$gate),'repository contract '.$gate);
 }
+ideaVerify(!str_contains($handler,'<style>')&&str_contains($handler,'/office-test/assets/office-development-panel.css'),'central scoped stylesheet');
+ideaVerify(str_contains(file_get_contents($root.'/resources/office-development-panel.css'),'.office-innovation-page .idea-board'),'central board stylesheet present');
+ideaVerify(str_contains($repository,'PAGE_SIZE = 20')&&str_contains($repository,'GROUP BY status')&&str_contains($repository,'OFFSET '),'bounded paginated list with complete scoped counts');
+ideaVerify(str_contains($handler,'Volgende pagina')&&str_contains($handler,'Vorige pagina'),'list navigation');
 $index=file_get_contents($root.'/public/index.php');
 ideaVerify(str_contains($index,"'/office-test/ideeenbus' => 'office-innovation-ideas.php'")
     &&str_contains($index,'OFFICE_TEST_INNOVATION_IDEAS_ENABLED'),'feature-gated route registration');

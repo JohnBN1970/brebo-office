@@ -13,7 +13,7 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('X-Robots-Tag: noindex, nofollow');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 $method=$_SERVER['REQUEST_METHOD']??'';
 if (!in_array($method,['GET','POST'],true)) {header('Allow: GET, POST');http_response_code(405);exit;}
 $src=dirname(__DIR__).'/src';
@@ -44,6 +44,7 @@ try {
     $admin=(new OfficeTestSiteAdministratorAccess($db))->isAuthorized($operator->operatorId,true);
 } catch (Throwable $e) {http_response_code(503);exit('Ideeënbus tijdelijk niet beschikbaar.');}
 
+$requestedPage=filter_var($_GET['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: 1;
 $draft=[];$formError=null;$duplicateMatches=[];$notice=null;
 if ($method==='POST') {
     $origin=$_SERVER['HTTP_ORIGIN']??'';
@@ -69,7 +70,7 @@ if ($method==='POST') {
             $receipt=(new OfficeInnovationIdeaRepository($db))->transition($operator->operatorId,$payload);
             if (($receipt['idea_id']??null)!==$payload['idea_uuid']
                 ||($receipt['status']??null)!==$payload['status']) throw new RuntimeException('Besluit niet bevestigd.');
-            header('Location: /office-test/ideeenbus?updated='.$payload['idea_uuid'],true,303);exit;
+            header('Location: /office-test/ideeenbus?page='.$requestedPage.'&updated='.$payload['idea_uuid'],true,303);exit;
         } else {
             throw new InvalidArgumentException('Ongeldige actie.');
         }
@@ -84,10 +85,11 @@ if ($method==='POST') {
     }
 }
 try {
-    $result=(new OfficeInnovationIdeaRepository($db))->listForOperator($operator->operatorId);
+    $result=(new OfficeInnovationIdeaRepository($db))->listForOperator($operator->operatorId,$requestedPage);
     $admin=(bool)($result['admin']??false);
     if (!is_array($result['ideas']??null)) throw new RuntimeException('Geen ideeenoverzicht.');
     $ideas=$result['ideas'];
+    $counts=$result['counts'];$page=$result['page'];$pages=$result['pages'];$total=$result['total'];
 } catch (Throwable $e) {http_response_code(503);exit('Het afgeschermde ideeënregister is niet bereikbaar. Er is niets gewijzigd.');}
 
 $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
@@ -97,32 +99,13 @@ $priorities=OfficeInnovationIdea::PRIORITIES;
 $grouped=[];foreach($states as $key=>$label)$grouped[$key]=[];
 foreach($ideas as $idea){if(isset($grouped[$idea['status']??'']))$grouped[$idea['status']][]=$idea;}
 $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessionId,$id);
-$counts=[];foreach($grouped as $key=>$rows)$counts[$key]=count($rows);
+
 ?>
 <!doctype html>
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ideeënbus · CompanyControl</title>
-<style>
-:root{color-scheme:light dark}body{margin:0;font:14px/1.5 system-ui,sans-serif;color:CanvasText;background:Canvas}
-.idea-wrap{max-width:1440px;margin:0 auto;padding:20px}.idea-hero,.idea-panel,.idea-card{border:1px solid GrayText;border-radius:12px;background:Canvas;padding:18px;margin:0 0 16px}
-.idea-hero{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;border-left:5px solid #27855b}
-.idea-kicker{font-size:.75rem;letter-spacing:.1em;font-weight:750}.idea-muted{opacity:.75}.idea-actions{display:flex;gap:10px;flex-wrap:wrap}
-.idea-button{display:inline-block;padding:9px 13px;border:1px solid GrayText;border-radius:8px;color:LinkText;background:Canvas;font:inherit;font-weight:650;text-decoration:none;cursor:pointer}
-.idea-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
-.idea-field{display:block;margin:12px 0}.idea-field label{display:block;font-weight:650;margin-bottom:5px}
-.idea-field input,.idea-field textarea,.idea-field select{box-sizing:border-box;width:100%;padding:10px;border:1px solid GrayText;border-radius:7px;background:Canvas;color:CanvasText;font:inherit}
-.idea-field textarea{min-height:90px}.idea-board{display:grid;grid-template-columns:repeat(8,minmax(230px,1fr));gap:12px;overflow-x:auto;padding-bottom:8px}
-.idea-column{min-width:230px;border:1px solid GrayText;border-radius:10px;padding:10px;background:color-mix(in srgb,Canvas 94%,GrayText 6%)}
-.idea-column h2{font-size:.95rem;margin:4px 0 12px}.idea-count{display:inline-block;border:1px solid GrayText;border-radius:20px;padding:1px 8px;margin-left:5px;font-size:.8rem}
-.idea-card{padding:13px;margin:0 0 10px}.idea-card h3{margin:5px 0 8px;font-size:1rem}.idea-card p{overflow-wrap:anywhere}
-.idea-card details{margin:8px 0}.idea-card summary{cursor:pointer;font-weight:650}
-.idea-card pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:6px 0}
-.idea-history{border-top:1px solid GrayText;margin-top:10px;padding-top:8px}.idea-history li{margin:6px 0}
-.idea-alert{padding:12px;border:1px solid #b7791f;border-radius:8px;margin:12px 0}.idea-empty{padding:14px;border:1px dashed GrayText;border-radius:8px}
-.idea-kpis{display:flex;gap:18px;flex-wrap:wrap}.idea-kpis strong{display:block;font-size:1.35rem}
-@media(max-width:700px){.idea-wrap{padding:12px}.idea-board{grid-template-columns:repeat(8,minmax(230px,1fr))}}
-</style></head>
-<body><main class="idea-wrap">
+<link rel="stylesheet" href="/office-test/assets/office-development-panel.css"></head>
+<body class="office-innovation-page"><main class="idea-wrap">
 <section class="idea-hero"><div><span class="idea-kicker">COMPANYCONTROL · INNOVATIE</span><h1>Ideeënbus</h1>
 <p>Leg een idee of bedrijfsverbetering vast. Eerst onderzoeken en onderbouwen; pas na een gemotiveerd besluit wordt het een innovatieproject.</p>
 <p class="idea-muted">Ideeën zijn intern en standaard vertrouwelijk. Geen automatische ontwikkeling, externe verzending of investering.</p></div>
@@ -146,12 +129,17 @@ $counts=[];foreach($grouped as $key=>$rows)$counts[$key]=count($rows);
 <button class="idea-button" type="submit">Idee intern registreren</button>
 </form></section>
 
+<nav class="idea-panel idea-pagination" aria-label="Ideeën doorbladeren">
+<span><?= $h($total) ?> ideeën · pagina <?= $h($page) ?> van <?= $h($pages) ?></span>
+<?php if($page>1): ?><a class="idea-button" href="/office-test/ideeenbus?page=<?= $h($page-1) ?>">Vorige pagina</a><?php endif; ?>
+<?php if($page<$pages): ?><a class="idea-button" href="/office-test/ideeenbus?page=<?= $h($page+1) ?>">Volgende pagina</a><?php endif; ?>
+</nav>
 <?php if($admin): ?>
-<section class="idea-panel"><h2>Innovatieboard</h2><p class="idea-muted">Alle ideeën · alleen bevoegde sitebeheerders kunnen beoordelen en de status wijzigen. Een goedgekeurd idee is nog geen opdracht of investeringsakkoord.</p>
+<section class="idea-panel"><h2>Innovatieboard</h2><p class="idea-muted">Alle ideeën · de aantallen gelden voor het gehele register; kaarten tonen de huidige pagina, nieuwste eerst. Alleen bevoegde sitebeheerders kunnen beoordelen en de status wijzigen. Een goedgekeurd idee is nog geen opdracht of investeringsakkoord.</p>
 <div class="idea-kpis"><?php foreach($states as $key=>$label): ?><div><small><?= $h($label) ?></small><strong><?= $h($counts[$key]??0) ?></strong></div><?php endforeach; ?></div></section>
 <div class="idea-board">
 <?php foreach($states as $state=>$label): ?><section class="idea-column"><h2><?= $h($label) ?><span class="idea-count"><?= $h($counts[$state]??0) ?></span></h2>
-<?php if(($grouped[$state]??[])===[]): ?><p class="idea-muted">Nog geen ideeën.</p><?php endif; ?>
+<?php if(($grouped[$state]??[])===[]): ?><p class="idea-muted"><?= ($counts[$state]??0)>0?'Geen kaarten op deze pagina.':'Nog geen ideeën.' ?></p><?php endif; ?>
 <?php foreach($grouped[$state]??[] as $idea): ?><article class="idea-card">
 <p class="idea-muted"><?= $h($categories[$idea['category']]??'Overig') ?> · <?= $h($priorities[$idea['priority']]??'Normaal') ?> · <?= $h($idea['created']??'') ?></p>
 <h3><?= $h($idea['title']) ?></h3>
@@ -159,7 +147,7 @@ $counts=[];foreach($grouped as $key=>$rows)$counts[$key]=count($rows);
 <details><summary>Oplossing en opbrengst</summary><p><?= $h($idea['proposal']) ?></p><?php if(($idea['benefit']??'')!==''): ?><p><strong>Beoogde opbrengst:</strong> <?= $h($idea['benefit']) ?></p><?php endif; ?></details>
 <?php if(($idea['assessment']??'')!==''): ?><details><summary>Haalbaarheidsbeoordeling</summary><pre><?= $h($idea['assessment']) ?></pre><?php if(($idea['decision_reason']??'')!==''): ?><p><strong>Besluitreden:</strong> <?= $h($idea['decision_reason']) ?></p><?php endif; ?></details><?php endif; ?>
 <details class="idea-history"><summary>Besluitgeschiedenis</summary><ul><?php foreach($idea['events']??[] as $event): ?><li><?= $h($event['created']??'') ?> · <?= $h($states[$event['to_status']]??$event['to_status']) ?><?php if(($event['reason']??'')!==''): ?> · <?= $h($event['reason']) ?><?php endif; ?></li><?php endforeach; ?></ul></details>
-<form method="post" action="/office-test/ideeenbus">
+<form method="post" action="/office-test/ideeenbus?page=<?= $h($page) ?>">
 <?php $eventId=bin2hex(random_bytes(16)); ?>
 <input type="hidden" name="form_action" value="transition"><input type="hidden" name="idea_id" value="<?= $h($idea['id']) ?>">
 <input type="hidden" name="event_id" value="<?= $h($eventId) ?>"><input type="hidden" name="csrf" value="<?= $h(OfficeInnovationIdea::csrf($operator->sessionId,$eventId)) ?>">

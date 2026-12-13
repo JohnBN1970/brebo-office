@@ -36,6 +36,7 @@ function officeTestInnovationIdeaAcceptance(PDO $db, array $fixture): void
         'title'=>'FICTIEF acceptatie-idee '.$uuid,'problem'=>'FICTIEF probleem: test gecontroleerde materiaalreststromen.',
         'proposal'=>'FICTIEF voorstel: onderzoek een herbruikbare composietprofielreceptuur.',
         'expected_benefit'=>'FICTIEVE opbrengst: minder primaire grondstoffen.','allow_duplicate'=>false];
+    $fixtureIds=[$uuid,$duplicateUuid];
     try {
         $created=$repo->create($creator,$idea);
         if (($created['status']??null)!=='new'||($created['revision']??null)!==1) {
@@ -81,10 +82,32 @@ function officeTestInnovationIdeaAcceptance(PDO $db, array $fixture): void
         } catch (DomainException $expected) {
             if ($expected->getMessage()==='INNOVATION_IDEA_NONADMIN_REVIEW_ACCEPTED') throw $expected;
         }
+        $largeIds=[];
+        $before=$repo->listForOperator($creator)['total'];
+        for($i=0;$i<25;$i++){
+            $testId=bin2hex(random_bytes(16));
+            $fixtureIds[]=$testId;
+            $largeIds[]=$testId;
+            $repo->create($creator,array_replace($idea,[
+                'idea_uuid'=>$testId,'title'=>'FICTIEF paginatest '.$testId,
+                'problem'=>str_repeat('p',4000),'proposal'=>str_repeat('v',4000),
+                'expected_benefit'=>str_repeat('o',2000),'allow_duplicate'=>true
+            ]));
+        }
+        $first=$repo->listForOperator($creator,1);
+        $second=$repo->listForOperator($creator,2);
+        $oversized=$repo->listForOperator($creator,PHP_INT_MAX);
+        if(count($first['ideas'])!==20||count($second['ideas'])>20
+            ||$first['total']!==$before+25||$first['pages']<2
+            ||$oversized['page']!==$oversized['pages']
+            ||array_intersect(array_column($first['ideas'],'id'),array_column($second['ideas'],'id'))!==[]
+            ||array_diff($largeIds,array_merge(array_column($first['ideas'],'id'),array_column($second['ideas'],'id')))!==[]){
+            throw new RuntimeException('INNOVATION_IDEA_PAGINATION_FAILED');
+        }
         echo "OFFICE_TEST_INNOVATION_IDEA_ACCEPTANCE_PASS\n";
     } finally {
-        $find=$db->prepare('SELECT id FROM office_innovation_ideas WHERE idea_uuid IN (?,?)');
-        $find->execute([$uuid,$duplicateUuid]);
+        $find=$db->prepare('SELECT id FROM office_innovation_ideas WHERE idea_uuid IN ('.implode(',',array_fill(0,count($fixtureIds),'?')).')');
+        $find->execute($fixtureIds);
         $ids=array_map('intval',$find->fetchAll(PDO::FETCH_COLUMN));
         if ($ids!==[]) {
             $marks=implode(',',array_fill(0,count($ids),'?'));

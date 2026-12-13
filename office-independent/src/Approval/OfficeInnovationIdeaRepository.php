@@ -91,20 +91,33 @@ final class OfficeInnovationIdeaRepository
         }
     }
 
-    public function listForOperator(string $operatorId): array
+    public const PAGE_SIZE = 20;
+
+    public function listForOperator(string $operatorId, int $requestedPage = 1): array
     {
         $this->requireSchema();
         if (!preg_match('/\A[1-9][0-9]{0,19}\z/D',$operatorId)) throw new DomainException('Ongeldige gebruiker.');
         $admin=$this->admin($operatorId);
+        $scope=$admin?'':' WHERE created_by_operator_id=?';
+        $params=$admin?[]:[(int)$operatorId];
+        $counter=$this->db->prepare('SELECT status,COUNT(*) AS total FROM office_innovation_ideas'.$scope.' GROUP BY status');
+        $counter->execute($params);
+        $counts=array_fill_keys(array_keys(OfficeInnovationIdea::STATES),0);
+        $total=0;
+        foreach($counter->fetchAll(PDO::FETCH_ASSOC) as $row){
+            if (!array_key_exists($row['status'],$counts)) throw new RuntimeException('Onbekende ideestatus.');
+            $counts[$row['status']]=(int)$row['total'];
+            $total+=(int)$row['total'];
+        }
+        $pages=max(1,(int)ceil($total/self::PAGE_SIZE));
+        $page=min(max(1,$requestedPage),$pages);
+        $offset=($page-1)*self::PAGE_SIZE;
         $sql='SELECT id AS record_id,idea_uuid AS id,created_by_operator_id AS actor,category,title,problem,proposal,
             expected_benefit AS benefit,status,priority,assessment,decision_reason,revision,
-            created_at AS created,updated_at AS updated FROM office_innovation_ideas';
-        if (!$admin) $sql.=' WHERE created_by_operator_id=?';
-        $sql.=" ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'screening' THEN 1
-            WHEN 'feasibility' THEN 2 WHEN 'sandbox' THEN 3 WHEN 'decision' THEN 4 ELSE 5 END,
-            FIELD(priority,'high','normal','low'),created_at DESC,id DESC LIMIT 200";
+            created_at AS created,updated_at AS updated FROM office_innovation_ideas'.$scope
+            .' ORDER BY created_at DESC,id DESC LIMIT '.self::PAGE_SIZE.' OFFSET '.$offset;
         $q=$this->db->prepare($sql);
-        $q->execute($admin?[]:[(int)$operatorId]);
+        $q->execute($params);
         $ideas=$q->fetchAll(PDO::FETCH_ASSOC);
         $history=$this->db->prepare('SELECT operator_id AS actor,from_status,to_status,assessment,reason,priority,revision,created_at AS created
             FROM office_innovation_idea_events WHERE idea_id=? ORDER BY revision DESC LIMIT 10');
@@ -113,7 +126,7 @@ final class OfficeInnovationIdeaRepository
             $idea['events']=$history->fetchAll(PDO::FETCH_ASSOC);
         }
         unset($idea);
-        return ['ideas'=>$ideas,'admin'=>$admin];
+        return ['ideas'=>$ideas,'admin'=>$admin,'counts'=>$counts,'total'=>$total,'page'=>$page,'pages'=>$pages];
     }
 
     public function transition(string $operatorId, array $payload): array
