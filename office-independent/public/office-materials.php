@@ -7,7 +7,7 @@ if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_MATERIALS_ENABLED
 if(!is_string(getenv('OFFICE_PUBLIC_HOST'))||!hash_equals((string)getenv('OFFICE_PUBLIC_HOST'),(string)($_SERVER['HTTP_HOST']??''))||empty($_SERVER['HTTPS'])||$_SERVER['HTTPS']==='off'){http_response_code(403);exit;}
 try{
  foreach(['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider']as$class)require_once dirname(__DIR__).'/src/Intake/'.$class.'.php';
- foreach(['MaterialCatalogReadModel','MaterialImportRows','MaterialSourceReader','MaterialCatalogStore','PdoMaterialCatalogStore','MaterialCatalogPublisher','MaterialCatalogConnection','OfficeMaterialAccess','MaterialInvoiceSource','MaterialManagedExtraction','MaterialDocumentSource','MaterialSupplierRegistry']as$class)require_once dirname(__DIR__).'/src/Materials/'.$class.'.php';
+ foreach(['MaterialCatalogReadModel','MaterialImportRows','MaterialSourceReader','MaterialCatalogStore','PdoMaterialCatalogStore','MaterialCatalogPublisher','MaterialCatalogConnection','OfficeMaterialAccess','MaterialInvoiceSource','MaterialManagedExtraction','MaterialDocumentSource','MaterialSupplierRegistry','MaterialMailCatalogueSource']as$class)require_once dirname(__DIR__).'/src/Materials/'.$class.'.php';
  require_once dirname(__DIR__).'/src/Finance/OfficeFinanceAccess.php';
  foreach(['OfficePrivateFileStorage','OfficeDocumentRegistry','OfficeDocumentAccessGate']as$class)require_once dirname(__DIR__).'/src/Documents/'.$class.'.php';
  require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
@@ -53,6 +53,7 @@ try{
   if(is_array($pending)&&$pending['actor_id']===$operator->operatorId&&$pending['expires']>=time())$proposal=$pending['proposal'];
   else{$reviewToken='';$message='De materiaalreview is verlopen.';}
  }
+ if(($_GET['view']??'')==='mail_catalogues'&&($_SERVER['REQUEST_METHOD']??'')!=='GET'){header('Allow: GET');http_response_code(405);exit;}
  if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
   if(!$canImport){http_response_code(403);exit('Geen recht om materialen te importeren.');}
   $access->requireImport($operator->operatorId);
@@ -140,6 +141,26 @@ try{
    }else throw new DomainException('Onbekende materiaalactie.');
   }catch(DomainException|InvalidArgumentException|OutOfBoundsException $error){http_response_code(422);$message=$error->getMessage();if(isset($review))$proposal=$review['proposal'];}
  }
+ $mailAvailable=$nativeCatalog&&$nativeReady&&$canImport&&getenv('OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED')==='enabled'
+  &&preg_match('/^[1-9][0-9]{0,18}$/D',$operator->operatorId)===1;
+ $mailView=($_GET['view']??'')==='mail_catalogues'&&$reviewToken==='';
+ if($mailView&&!$mailAvailable){http_response_code(403);exit('Geen toegang tot zakelijke materiaalbronnen.');}
+ if($mailView&&($_SERVER['REQUEST_METHOD']??'')!=='GET'){header('Allow: GET');http_response_code(405);exit;}
+ $mailCandidates=[];$mailPreview=null;$mailError='';
+ if($mailView){
+  try{
+   $mailSource=new \Brebo\Office\Materials\MaterialMailCatalogueSource($db);
+   $mailCandidates=$mailSource->candidates($operator->operatorId);
+   if(isset($_GET['attachment_id'])){
+    $attachment=filter_var($_GET['attachment_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $entry=$_GET['entry']??null;
+    $mailPage=filter_var($_GET['mail_page']??'0',FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>199]]);
+    if(!is_int($attachment)||!is_int($mailPage)||($entry!==null&&(!is_string($entry)||strlen($entry)>512)))throw new DomainException('Ongeldige bronselectie.');
+    $mailPreview=$mailSource->read($operator->operatorId,$attachment,$entry,$mailPage);
+   }
+  }catch(DomainException|InvalidArgumentException $error){http_response_code(422);$mailError=$error->getMessage();}
+  catch(Throwable $error){http_response_code(503);$mailError='De zakelijke bron is niet beschikbaar. Controleer de private bijlagenopslag en het mailschema.';}
+ }
  $supplierView=(($_GET['view']??'')==='suppliers'||($_POST['action']??'')==='supplier_bind')&&$reviewToken==='';
  $crmSearch=is_string($_GET['crm_q']??null)?mb_substr(trim($_GET['crm_q']),0,120):'';
  $crmCandidates=$supplierView&&$canManage?$registry->candidates($crmSearch):[];
@@ -167,9 +188,40 @@ header('Content-Type: text/html; charset=utf-8');
 <!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Materialen en prijzen · CompanyControl</title>
 <link rel="stylesheet" href="/office-test/assets/office-stock.css">
 </head><body><main class="stock-workspace material-workspace"><header class="stock-heading"><p>Resources / Materialen en prijzen</p><h1>Materialen en prijzen</h1><p>Controleer leveranciersartikelen uit prijslijsten, offertes en inkoopfacturen.</p></header>
-<nav class="office-tabs" aria-label="Materiaalonderdelen"><a href="/office-test/materialen"<?=$supplierView?'':' aria-current="page"'?>>Materialen en prijzen</a><a href="/office-test/materialen?view=suppliers"<?=$supplierView?' aria-current="page"':''?>>Leveranciers</a></nav>
+<nav class="office-tabs" aria-label="Materiaalonderdelen"><a href="/office-test/materialen"<?=$supplierView||$mailView?'':' aria-current="page"'?>>Materialen en prijzen</a><a href="/office-test/materialen?view=suppliers"<?=$supplierView?' aria-current="page"':''?>>Leveranciers</a><?php if($mailAvailable):?><a href="/office-test/materialen?view=mail_catalogues"<?=$mailView?' aria-current="page"':''?>>Ontvangen prijslijsten</a><?php endif?></nav>
 <?php if($message!==''):?><p class="stock-notice" role="status"><?=$h($message)?></p><?php elseif(($_GET['saved']??'')==='1'&&$supplierView):?><p class="stock-notice" role="status">Leverancierskoppeling opgeslagen.</p><?php endif?>
-<?php if($supplierView):?>
+<?php if($mailView):?>
+<section class="stock-panel"><h2>Ontvangen prijslijsten</h2><p class="muted">Originele zakelijke mailbijlagen, zonder downloaden of opnieuw uploaden. De broncontrole publiceert geen artikelen of prijzen. ZIP en gzip worden begrensd uitgelezen; kies bij meerdere bestanden het gewenste onderdeel.</p>
+<?php if($mailError!==''):?><p class="material-warning" role="alert"><?=$h($mailError)?></p><?php endif?>
+<div class="table"><table><thead><tr><th>Ontvangen</th><th>Onderwerp</th><th>Bestand</th><th>Bytes</th><th>Actie</th></tr></thead><tbody>
+<?php foreach($mailCandidates as$candidate):?><tr><td><?=$h($candidate['received_at'])?></td><td><?=$h($candidate['subject'])?></td><td><?=$h($candidate['filename'])?></td><td><?=$h($candidate['byte_size'])?></td><td><a href="?<?=$h(http_build_query(['view'=>'mail_catalogues','attachment_id'=>$candidate['id']]))?>">Bron controleren</a></td></tr><?php endforeach?>
+<?php if($mailCandidates===[]):?><tr><td colspan="5">Geen toegankelijke zakelijke XML-, ZIP- of gzip-bijlagen gevonden.</td></tr><?php endif?>
+</tbody></table></div><p class="muted">Maximaal 50 recente passende bijlagen; selectie vereist mailbox- en materiaalimportrecht.</p></section>
+<?php if(is_array($mailPreview)):$archive=$mailPreview['archive'];$baseQuery=['view'=>'mail_catalogues','attachment_id'=>$mailPreview['attachment_id']];?>
+<section class="stock-panel"><h2><?=$h($mailPreview['filename'])?></h2>
+<p>Bronintegriteit gecontroleerd. <?=$h($archive['format'])?> · <?=$h($archive['archive_bytes'])?> bytes origineel · <?=$h($archive['expanded_bytes'])?> bytes uitgepakt.</p>
+<?php if($archive['status']==='selection_required'):?><h3>Kies het bronbestand</h3><div class="table"><table><thead><tr><th>Archiefbestand</th><th>Bytes</th><th>Actie</th></tr></thead><tbody>
+<?php foreach($archive['entries']as$entry):?><tr><td><?=$h($entry['name'])?></td><td><?=$h($entry['size'])?></td><td><a href="?<?=$h(http_build_query($baseQuery+['entry'=>$entry['name']]))?>">Controleren</a></td></tr><?php endforeach?>
+</tbody></table></div>
+<?php else:?><p>Bestand: <?=$h($archive['entry'])?></p><details><summary>Bronvingerafdrukken</summary><p>Archief: <?=$h($archive['archive_sha256'])?></p><p>Bestand: <?=$h($archive['entry_sha256'])?></p></details>
+<?php if(isset($mailPreview['unsupported'])):?><p class="material-warning"><?=$h($mailPreview['unsupported'])?></p><?php endif?>
+<?php if(isset($mailPreview['catalogue'])):$catalogue=$mailPreview['catalogue'];$meta=$catalogue['metadata'];$counts=$catalogue['summary'];$pageNumber=$catalogue['page'];$pages=(int)ceil($counts['articles']/$catalogue['page_size']);?>
+<h3>SALES-catalogus · broncontrole</h3>
+<p>Leverancier uit XML: <strong><?=$h(implode(' / ',$meta['supplier_name'])?:'Onbekend')?></strong> · GLN: <?=$h(implode(' / ',$meta['supplier_gln'])?:'Onbekend')?> · Catalogusnummer: <?=$h(implode(' / ',$meta['catalogue_number'])?:'Onbekend')?> · Bronstartdatum: <?=$h(implode(' / ',$meta['catalogue_start'])?:'Onbekend')?></p>
+<div class="table"><table><thead><tr><th>Artikelregels</th><th>Prijsregels</th><th>Nettoprijzen</th><th>GTIN-velden</th><th>Ontbrekende identiteit</th><th>Dubbele codes</th><th>Meerdere prijzen</th><th>Ontbrekende nettoprijzen</th></tr></thead><tbody><tr>
+<?php foreach(['articles','price_records','net_prices','gtin_records','missing_identity','duplicate_article_codes','multiple_prices','missing_net_price']as$key):?><td><?=$h($counts[$key])?></td><?php endforeach?>
+</tr></tbody></table></div>
+<?php foreach($catalogue['issues']as$issue):?><p class="material-warning"><?=$h($issue)?></p><?php endforeach?>
+<p class="material-warning">Alle prijswaarden zijn letterlijk uit de bron. Leveranciersidentiteit, prijsbasis, staffels, geldigheid en eenheidsomrekening zijn nog niet vrijgegeven voor publicatie. Er wordt niets automatisch geboekt of gewijzigd.</p>
+<p>Pagina <?=$pageNumber+1?> van <?=$pages?> <?php foreach(['Vorige'=>$pageNumber-1,'Volgende'=>$pageNumber+1]as$label=>$target):if($target<0||$target>=$pages)continue;?><a href="?<?=$h(http_build_query($baseQuery+['entry'=>$archive['entry'],'mail_page'=>$target]))?>"><?=$label?></a> <?php endforeach?></p>
+<div class="table"><table><thead><tr><th>Bronregel</th><th>Artikelcode</th><th>Omschrijving</th><th>GTIN</th><th>Besteleenheid</th><th>Gebruikseenheid</th><th>Omrekenfactor uit bron</th><th>Minimumorder</th><th>Nettoprijs uit bron</th><th>Prijsdatum uit bron</th><th>Bronvelden</th></tr></thead><tbody>
+<?php foreach($catalogue['rows']as$row):?><tr>
+<?php foreach(['line','code','description','gtin','order_unit','use_unit','conversion','minimum_order','net_price','price_date']as$field):?><td><?=$h($row[$field]===''?'—':$row[$field])?></td><?php endforeach?>
+<td><details><summary><?=$h($row['price_count'])?> prijsregel(s), bronvelden</summary><?php if($row['raw_truncated']):?><p>Voorbeeld begrensd; origineel blijft behouden.</p><?php endif?><dl><?php foreach($row['raw_fields']as$field):?><dt><?=$h($field['path'])?></dt><dd><?=$h($field['value'])?></dd><?php endforeach?></dl></details></td>
+</tr><?php endforeach?>
+</tbody></table></div>
+<?php endif;endif?></section><?php endif?>
+<?php elseif($supplierView):?>
 <section class="stock-panel"><h2>Leveranciers</h2><p class="muted">Bestaande leveranciers uit de centrale artikelbron. Artikel- en leveranciersidentiteiten blijven behouden.</p>
 <form method="get" class="stock-search"><input type="hidden" name="view" value="suppliers"><label>Naam, code of vestiging<input name="supplier_q" maxlength="120" value="<?=$h($supplierSearch)?>"></label><button type="submit">Zoeken</button></form>
 <div class="table"><table><thead><tr><th>Code</th><th>Leverancier</th><th>Vestiging</th><th>Status</th><?php if($nativeReady&&$nativeCatalog):?><th>CRM-leverancier</th><?php endif?></tr></thead><tbody><?php foreach($supplierRows as$supplier):$binding=$bindings[$supplier['id']]??null;?><tr><td><?=$h($supplier['code'])?></td><td><?=$h($supplier['name'])?></td><td><?=$h($supplier['branch']??'—')?></td><td><?=(int)$supplier['active']===1?'Actief':'Inactief'?></td><?php if($nativeReady&&$nativeCatalog):?><td><?=$binding?$h($binding['display_name'].' (#'.$binding['id'].')'):'Nog niet gekoppeld'?></td><?php endif?></tr><?php endforeach?><?php if($supplierRows===[]):?><tr><td colspan="<?=$nativeReady&&$nativeCatalog?5:4?>">Geen leveranciers gevonden.</td></tr><?php endif?></tbody></table></div>
