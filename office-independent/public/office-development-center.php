@@ -82,7 +82,7 @@ $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTI
 <a class="sandbox-button" href="<?= $h(OfficeSandboxOverview::LIVE_URL) ?>" rel="noreferrer noopener" referrerpolicy="no-referrer">Terug naar productie</a>
 </section>
 <div class="sandbox-actions">
-<section class="sandbox-card"><h2>1. Ontwikkelen</h2><p>Beschrijf de gewenste werking in gewone taal. De automatische registratie van nieuwe ontwikkelopdrachten wordt nog aangesloten.</p><span class="sandbox-disabled">Nieuwe ontwikkelopdracht · nog niet beschikbaar</span></section>
+<section class="sandbox-card"><h2>1. Ontwikkelen</h2><p>Beschrijf de gewenste werking in gewone taal. Registreer intern of geef afzonderlijk toestemming voor overdracht naar het ontwikkelteam.</p><?php if (getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')==='enabled'): ?><a class="sandbox-button" href="/office-test/instellingen/ontwikkelen/opdracht">Nieuwe ontwikkelopdracht</a><?php else: ?><span class="sandbox-disabled">Nieuwe ontwikkelopdracht · aansluiting nog niet geactiveerd</span><?php endif; ?></section>
 <section class="sandbox-card"><h2>2. Testen en verbeteren</h2><p>Open de bestaande functionele beoordelingen. Geef akkoord of leg een opmerking vast.</p><a class="sandbox-button" href="/office-test/instellingen/acceptatie">Beoordelen</a></section>
 <section class="sandbox-card"><h2>3. Publiceren</h2><p>Controleer wat nog nodig is om deze versie veilig vrij te geven.</p><a class="sandbox-button" href="#releasevoorbereiding">Release voorbereiden</a></section>
 </div>
@@ -123,7 +123,7 @@ $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTI
 <details class="sandbox-detail"><summary>Technisch beheer en release-informatie</summary>
 <p>Actieve sandboxversie: <code><?= $h($release??'Niet bevestigd') ?></code></p>
 <?php if ($evidence!==null): ?><p>Controle-identiteit: <code><?= $h($evidence['evidence_sha256']) ?></code></p><?php endif; ?>
-<p>Actieve productieversie, ontwikkelopdrachten, CI en releasehistorie: nog niet gekoppeld. Publicatie en rollback blijven geblokkeerd totdat de releaseprocedure is gecontroleerd en vrijgegeven.</p>
+<p>Actieve productieversie, technische ontwikkelvoortgang, CI en releasehistorie: nog niet gekoppeld. Publicatie en rollback blijven geblokkeerd totdat de releaseprocedure is gecontroleerd en vrijgegeven.</p>
 <a href="/office-test/instellingen/systeemdiagnostiek">Systeemdiagnostiek openen</a>
 </details>
 </main></body></html>
