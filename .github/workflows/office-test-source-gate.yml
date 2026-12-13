@@ -99,6 +99,10 @@ jobs:
           php -l office-independent/src/Approval/OfficeDevelopmentRequest.php
           php office-independent/tests/OfficeDevelopmentRequestTest.php
           python3 office-independent/tests/test_companycontrol_development_broker.py
+          php -l office-independent/src/Approval/OfficeDevelopmentContext.php
+          node --check office-independent/resources/office-theme.js
+          node office-independent/tests/OfficeDevelopmentPanelTest.js
+          test -s office-independent/resources/office-development-panel.css
           grep -Fq "'/office-test/instellingen/ontwikkelen/opdracht' => 'office-development-request.php'" office-independent/public/index.php
           php -l office-independent/public/office-test-module-acceptance.php
           php -l office-independent/src/Approval/OfficeTestModuleAcceptanceRepository.php
