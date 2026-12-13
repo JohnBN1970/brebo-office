@@ -44,8 +44,13 @@ final class OfficeDevelopmentRequest
         if ($mode==='public-consent'&&($input['public_ack']??null)!=='yes') {
             throw new \InvalidArgumentException('Bevestig afzonderlijk dat deze tekst openbaar mag worden.');
         }
-        return ['action'=>'submit','id'=>$id,'actor'=>$actor,'release'=>$release,'module'=>$module,
+        $payload=['action'=>'submit','id'=>$id,'actor'=>$actor,'release'=>$release,'module'=>$module,
             'title'=>$title,'description'=>$description,'delivery'=>$mode,'page_key'=>$page,'kind'=>$kind];
+        if (array_key_exists('allow_duplicate',$input)) {
+            if ($input['allow_duplicate']!=='yes') throw new \InvalidArgumentException('Ongeldige bevestiging van een vergelijkbare opdracht.');
+            $payload['allow_duplicate']=true;
+        }
+        return $payload;
     }
 
     public static function call(array $request): array
