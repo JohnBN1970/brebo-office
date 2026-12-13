@@ -173,6 +173,22 @@ final class MaterialSupplierProfileService
         return array_replace($proposal,$mapped);
     }
 
+    /** Validate the entire selected table against the current mapping.
+     * This pure validation does not require the optional profile schema. */
+    public static function validateReviewedTable(array $proposal,string $scope):void
+    {
+        if(!empty($proposal['unmapped_tables']))throw new DomainException('Niet alle werkbladen zijn eenduidig beoordeeld.');
+        foreach($proposal['issues']??[]as$warning)if(is_string($warning)&&str_starts_with($warning,'Excel bevat formules:'))
+            throw new DomainException('Excel-formulewaarden moeten eerst in een gecontroleerde waardebron worden vastgelegd.');
+        $table=self::table($proposal);$first=$proposal['profile_first_data_row']??null;
+        if(!is_int($first))throw new DomainException('Controleer eerst de kopregel en veldkoppeling.');
+        $layout=self::layout($table,$first,self::kind($scope));
+        $mapping=self::mapping($proposal['mapping']??[],$layout['columns']);
+        $mapped=self::mapped($proposal,$table,$first,$mapping,$layout['columns']);
+        if(array_values($mapped['rows'])!=array_values($proposal['rows']??[]))
+            throw new DomainException('De huidige selectie komt niet volledig overeen met de veldkoppeling.');
+    }
+
     /** Apply only after an explicit supplier/document-kind choice and exact
      * layout match. Return no previous source text or previous price/date. */
     public function suggest(string $actor,int $supplierId,array $proposal,string $scope):array
