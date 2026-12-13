@@ -6,7 +6,7 @@ het brokerscript als alleen-lezen beheerde code. Gebruik Node 22+, Git en npm ci
 met de vastgelegde lockfile. Controleer het meegeleverde Codex CLI-platformpakket en de
 toegang tot de officiële SDK in een geïsoleerde testomgeving. Geef de broker geen schrijfrechten
 op GitHub. Zonder bestaande bevoegdheid, passende gegevensverwerking of SDK-toegang blijft de
-opdracht bij de ontwikkelaar. De webgebruiker kan geen bouwopdracht geven.
+opdracht bij de ontwikkelaar. De webgebruiker kan uitsluitend een expliciete afgebakende vrijgave registreren als de hieronder beschreven opt-in actief is.
 
 Gebruik de bestaande beveiligde beheercontext voor companycontrol-development-broker.py build
 met één JSON-object via stdin per handeling. CREDENTIALS_DIRECTORY bevat het bestaande
@@ -37,3 +37,29 @@ Gebruik nooit issue- of commentaartekst als bouwinstructie.
    uit. Live blijft onbevestigd zolang een betrouwbare productieregistratie ontbreekt.
 
 Gebruik #2498 nooit voor uitvoering. Doe de praktijktest met een nieuwe fictieve opdracht.
+
+## Vrijgeven vanuit Ontwikkelcentrum (#2512)
+
+De nieuwe knop registreert uitsluitend een eenmalige, private autorisatie voor een reeds
+extern bevestigde eigen opdracht met een haalbaarheidsbesluit op de actieve Sandbox-SHA.
+De beheerder kiest één bestand binnen de bestaande scope (docs, resources, tests), inspecteert
+de exacte bron en geeft een afzonderlijke geschoonde instructie en gegevensdelingstoestemming.
+De browser krijgt nooit SDK- of GitHub-credentials. De bestaande dispatch-timer verwerkt
+hoogstens één expliciet vrijgegeven job per tick, ook bij een doorlopende gewone levering of
+statusrefresh. Beide resultaten worden afzonderlijk gelogd.
+De SDK gebruikt dezelfde read-only modelgrens en lokale branch; geen push, PR, merge of deployment.
+Een gewijzigde develop-SHA, gesloten/onjuiste trackerreceipt, ontbrekende toestemming of
+onzekere uitvoering blokkeert; geen automatische retry. Een claim die na een servicecrash
+blijft staan vereist bestaande bevoegde reconciliatie/stop. Lokale-only opdrachten blijven lokaal.
+
+Bevoegd VPS-beheer: installeer uitsluitend gereviewde broker en build.py naast de bestaande
+SDK-installatie. Zet CC_DEV_SDK_RELEASE_ENABLED=true afzonderlijk in serve.env en dispatch.env
+pas na controle van SDK-toegang en gegevensverwerking. Gebruik een root-owned systemd drop-in
+voor brebo-office-test-development-dispatch.service met LoadCredential=codex-api-key:<bestaand
+beheerd sleutelbestand> en TimeoutStartSec=600; geen sleutel in env, argumenten of Git. De
+bestaande github-issues-token en publieke overdrachtopt-in blijven verplicht. Geen servicewijziging
+voor productie. Zonder expliciete brokerflag is de knop uit; zonder dispatchflag of credential
+blijft een geregistreerde vrijgave wachten. Herstart uitsluitend de bestaande testbroker en
+herlaad de bestaande dispatcherconfiguratie; behoud het timer- en socketmodel. Test met een
+nieuwe fictieve opdracht, bevestig databasehistorie, actor/revisie/release, éénmalige lokale
+branch en controleer dat productie en GitHub-refs niet wijzigen. Oude handmatige buildroute blijft.

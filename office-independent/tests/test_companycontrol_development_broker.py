@@ -84,6 +84,106 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(self.outbox.listing("20")["requests"],[])
         self.assertEqual(self.outbox.dispatch_one(Provider()),"idle")
 
+    def test_explicit_development_release_and_worker(self):
+        spec = importlib.util.spec_from_file_location("build", ROOT / "deployment/vps/codex/build.py")
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        provider = Provider("public")
+        provider.issue_state = lambda number, rid: "open"
+        r = self.request(mode="public-consent")
+        self.outbox.submit(r)
+        self.assertEqual(self.outbox.dispatch_one(provider, True), "submitted")
+        review = dict(action="review", id=r["id"], actor="19", release="a"*40,
+                      decision="feasible", notes="Afgebakende wijziging.", expected=0)
+        seq = self.outbox.review(review)["review_seq"]
+        data = dict(action="release-for-development", id=r["id"], actor="19", release="a"*40,
+                    expected=seq, scope="docs/example.md", instruction="Verbeter fictieve tekst.", authorize_sdk=True)
+        with self.assertRaises(ValueError):
+            self.outbox.release_for_development(data)
+        self.outbox.sdk_release_enabled = True
+        for changes in ({"actor":"20"}, {"expected":seq+1}, {"release":"b"*40},
+                        {"scope":"office-independent/public/index.php"}, {"scope":"docs/../secret.md"},
+                        {"authorize_sdk":False}, {"instruction":"@private"}, {"instruction":" "}):
+            with self.assertRaises(ValueError):
+                self.outbox.release_for_development(data | changes)
+        receipt = self.outbox.release_for_development(data)
+        self.assertEqual(receipt["phase"], "release-queued")
+        self.assertEqual(self.outbox.release_for_development(data), receipt)
+        with self.assertRaises(ValueError):
+            self.outbox.release_for_development(data | {"instruction":"Andere opdracht."})
+        with self.assertRaises(ValueError):
+            self.outbox.review(review | {"expected":seq, "decision":"rejected"})
+        self.assertEqual(self.outbox.listing("20")["requests"], [])
+        self.assertNotIn("instruction", self.outbox.listing("19")["requests"][0])
+        self.assertEqual(build.run_authorized(self.outbox, provider, broker.now, True, None), "idle")
+        calls = []
+        def synthetic(directory, task, instruction, key, active):
+            self.assertTrue(active())
+            self.assertEqual(task["base"], "a"*40)
+            calls.append((task["scope"], instruction))
+            return "b"*40
+        build.develop = synthetic
+        # Simulate the review finding: many continuously eligible tracker rows,
+        # plus a new submission. Neither may suppress the authorized worker.
+        for n in range(2, 12):
+            other = self.request(n, mode="public-consent", actor="20",
+                title="Fictieve aanvraag "+str(n), description="Fictieve beschrijving "+str(n))
+            self.outbox.submit(other)
+            provider.create = lambda title, body, number=n: 40+number+1
+            if n < 11:
+                self.assertEqual(self.outbox.dispatch_one(provider, True), "submitted")
+        worker = lambda: build.run_authorized(self.outbox, provider, broker.now, True, "test-key")
+        # A status refresh is actually due and returns non-idle. The build
+        # must nevertheless be consumed exactly once, in the same cycle.
+        self.assertEqual(broker.dispatch_cycle(self.outbox, provider, True, False, True, worker),
+                         ("open", "build-built"))
+        self.assertEqual(broker.dispatch_cycle(self.outbox, provider, True, True, True, worker),
+                         ("submitted", "idle"))
+        self.assertEqual(broker.dispatch_cycle(self.outbox, provider, True, True, True, worker),
+                         ("open", "idle"))
+        self.assertEqual(calls, [("docs/example.md", "Verbeter fictieve tekst.")])
+        self.assertEqual(self.outbox.listing("19")["requests"][0]["phase"], "built")
+        self.assertEqual(self.outbox.release_for_development(data)["phase"], "built")
+
+    def test_dispatch_cycle_never_runs_sdk_without_opt_in(self):
+        class BusyOutbox:
+            def dispatch_one(self, provider, public):
+                return "idle"
+            def refresh_one(self, provider, public):
+                return "open"
+        outbox = BusyOutbox()
+        self.assertEqual(broker.dispatch_cycle(outbox, Provider(), True, True, True), ("open", "idle"))
+        calls = []
+        def worker():
+            calls.append(1)
+            return "build-built"
+        for _ in range(120):
+            self.assertEqual(broker.dispatch_cycle(outbox, Provider(), True, True, True, worker),
+                             ("open", "build-built"))
+        self.assertEqual(len(calls), 120)
+
+    def test_development_release_blocks_local_and_uncertain_worker(self):
+        spec = importlib.util.spec_from_file_location("build", ROOT / "deployment/vps/codex/build.py")
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        self.outbox.sdk_release_enabled = True
+        provider = Provider("public")
+        provider.issue_state = lambda number, rid: "open"
+        for number, mode in ((1,"local"),(2,"public-consent")):
+            r = self.request(number, mode=mode, title="Voorbeeld "+str(number), description="Fictieve tekst "+str(number))
+            self.outbox.submit(r)
+            seq = self.outbox.review(dict(action="review", id=r["id"], actor="19", release="a"*40,
+                decision="feasible", notes="Afgebakend.", expected=0))["review_seq"]
+            data = dict(action="release-for-development", id=r["id"], actor="19", release="a"*40,
+                expected=seq, scope="docs/example.md", instruction="Fictieve opdracht.", authorize_sdk=True)
+            with self.assertRaises(ValueError):
+                self.outbox.release_for_development(data)
+        self.assertEqual(self.outbox.dispatch_one(provider, True), "submitted")
+        self.outbox.release_for_development(data)
+        self.assertEqual(build.run_authorized(self.outbox, provider, broker.now, False, "test-key"), "build-attention")
+        self.assertEqual(build.run_authorized(self.outbox, provider, broker.now, True, "test-key"), "idle")
+        self.assertEqual(self.outbox.listing("19")["requests"][0]["phase"], "attention")
+
     def test_static_catalog_matches_php(self):
         php = ROOT / "src/Approval/OfficeDevelopmentContext.php"
         code = 'require '+json.dumps(str(php))+'; echo json_encode(\\Brebo\\Office\\Approval\\OfficeDevelopmentContext::PAGES);'

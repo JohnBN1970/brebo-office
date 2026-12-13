@@ -84,6 +84,12 @@ def valid(pattern, value):
     return isinstance(value, str) and re.fullmatch(pattern, value) is not None
 
 
+def valid_scope(scope):
+    return isinstance(scope, str) and 1 <= len(scope) <= 240 and "//" not in scope and re.fullmatch(
+        r"(?:docs/[\w/-]+\.md|office-independent/(?:resources/[\w/-]+\.(?:css|js)|tests/[\w/-]+Test\.(?:php|js)))",
+        scope, re.ASCII) is not None
+
+
 def normalize(request):
     base = {"action", "id", "actor", "release", "module", "title", "description", "delivery"}
     if not isinstance(request, dict) or set(request) not in (base, base | {"page_key", "kind"}, base | {"page_key", "kind", "allow_duplicate"}) \
@@ -121,8 +127,9 @@ def comparison_text(value):
 class Outbox:
     """Transport receipts only; external tracker is authoritative after delivery."""
 
-    def __init__(self, path):
+    def __init__(self, path, sdk_release_enabled=False):
         self.path = str(path)
+        self.sdk_release_enabled = sdk_release_enabled
         with self.db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS requests (
                 id TEXT PRIMARY KEY, actor TEXT NOT NULL, release TEXT NOT NULL,
@@ -157,6 +164,54 @@ class Outbox:
                 notes TEXT NOT NULL, created TEXT NOT NULL
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS request_reviews_latest ON request_reviews(request_id,seq)")
+            db.execute("""CREATE TABLE IF NOT EXISTS build_authorizations (
+                id TEXT PRIMARY KEY, actor TEXT NOT NULL, review_seq INTEGER NOT NULL,
+                release TEXT NOT NULL, scope TEXT NOT NULL, instruction TEXT NOT NULL,
+                created TEXT NOT NULL
+            )""")
+
+    def release_for_development(self, data):
+        # The socket only persists an explicitly authorized bounded job.
+        if not self.sdk_release_enabled or set(data) != {
+            "action", "id", "actor", "release", "expected", "scope", "instruction", "authorize_sdk"
+        }:
+            raise ValueError("development release unavailable")
+        rid, actor, release, expected, scope, instruction = (data[k] for k in
+            ("id", "actor", "release", "expected", "scope", "instruction"))
+        if not valid(r"[a-f0-9]{32}", rid) or not valid(r"[1-9][0-9]{0,19}", actor) \
+           or not valid(r"[a-f0-9]{40}", release) or type(expected) is not int or expected < 1 \
+           or not valid_scope(scope) or not isinstance(instruction, str) \
+           or not 1 <= len(instruction.encode("utf-8")) <= 2000 or instruction != instruction.strip() \
+           or re.search(r"[\x00-\x09\x0b-\x1f\x7f]", instruction) or "@" in instruction \
+           or data["authorize_sdk"] is not True:
+            raise ValueError("invalid development authorization")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM requests WHERE id=? AND actor=?", (rid, actor)).fetchone()
+            if not row or row["state"] != "submitted" or row["delivery"] not in ("private", "public-consent") \
+               or type(row["external_id"]) is not int or row["external_id"] < 1 or row["external_id"] == 2498:
+                raise ValueError("verified external delivery required")
+            review = db.execute("SELECT * FROM request_reviews WHERE request_id=? ORDER BY seq DESC LIMIT 1", (rid,)).fetchone()
+            if not review or (review["seq"], review["actor"], review["release"], review["decision"]) != (
+                expected, actor, release, "feasible"
+            ):
+                raise ValueError("current feasible decision required")
+            existing = db.execute("SELECT * FROM build_authorizations WHERE id=?", (rid,)).fetchone()
+            task = db.execute("SELECT * FROM builds WHERE id=?", (rid,)).fetchone()
+            values = (actor, expected, release, scope, instruction)
+            if existing:
+                if not task or tuple(existing[k] for k in ("actor", "review_seq", "release", "scope", "instruction")) != values \
+                   or (task["base"], task["scope"], task["issue"]) != (release, scope, row["external_id"]):
+                    raise ValueError("authorization already exists")
+                return {"ok": True, "id": rid, "phase": task["phase"]}
+            if task:
+                raise ValueError("build already exists")
+            stamp = now()
+            db.execute("INSERT INTO build_authorizations(id,actor,review_seq,release,scope,instruction,created) VALUES (?,?,?,?,?,?,?)",
+                       (rid,) + values + (stamp,))
+            db.execute("INSERT INTO builds(id,issue,phase,scope,base,updated) VALUES (?,?,'release-queued',?,?,?)",
+                       (rid, row["external_id"], scope, release, stamp))
+            return {"ok": True, "id": rid, "phase": "release-queued"}
 
     def review(self, data):
         # A local intake decision is NOT a build authorization. This socket
@@ -236,7 +291,7 @@ class Outbox:
             raise ValueError("invalid actor or screen")
         with self.db() as db:
             rows = db.execute("""SELECT r.id,r.module,r.title,r.description,r.state,r.created,r.updated,
-                    r.page_key,r.kind,r.external_id,r.detail,t.state AS tracker_state,t.checked_at AS tracker_checked_at,
+                    r.page_key,r.kind,r.external_id,r.detail,r.delivery,t.state AS tracker_state,t.checked_at AS tracker_checked_at,
                     t.observed_at AS tracker_observed_at,
                     b.phase,b.head,b.pr,b.ci,b.checked,b.evidence,b.updated AS build_updated,
                     v.seq AS review_seq,v.decision AS review_decision,v.notes AS review_notes,v.created AS review_created,v.release AS review_release
@@ -246,7 +301,7 @@ class Outbox:
                 LEFT JOIN request_reviews v ON v.seq=(SELECT MAX(seq) FROM request_reviews WHERE request_id=r.id)
                 WHERE r.actor=? AND (? IS NULL OR r.page_key=?)
                 ORDER BY r.created DESC,r.id DESC LIMIT 15""", (actor,page,page))
-            return {"ok": True, "requests": [dict(row) for row in rows]}
+            return {"ok": True, "requests": [dict(row) | {"sdk_release_enabled": self.sdk_release_enabled} for row in rows]}
 
     def claim(self):
         # A crash in sending is not automatically retried; external creation may have succeeded.
@@ -478,6 +533,8 @@ class Handler(socketserver.StreamRequestHandler):
                 response = self.server.outbox.listing(r["actor"], r.get("page_key"))
             elif isinstance(r, dict) and r.get("action") == "review":
                 response = self.server.outbox.review(r)
+            elif isinstance(r, dict) and r.get("action") == "release-for-development":
+                response = self.server.outbox.release_for_development(r)
         except Exception:
             pass
         self.wfile.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
@@ -487,6 +544,16 @@ def trusted_directory(path):
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise RuntimeError("unsafe service directory")
+
+
+def dispatch_cycle(outbox, provider, allow_public, dispatch_enabled, status_enabled, run_build=None):
+    """Bound each tick to the existing issue work plus at most one explicit build."""
+    result = outbox.dispatch_one(provider, allow_public) if dispatch_enabled else "idle"
+    if result == "idle" and status_enabled:
+        result = outbox.refresh_one(provider, allow_public)
+    # Continuous status refresh (or an intake backlog) must not starve builds.
+    sdk_result = run_build() if run_build is not None else "idle"
+    return result, sdk_result
 
 
 def main():
@@ -505,7 +572,8 @@ def main():
         info = STATE.stat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise SystemExit("Unsafe state file")
-    outbox = Outbox(STATE)
+    sdk_enabled = os.environ.get("CC_DEV_SDK_RELEASE_ENABLED") == "true"
+    outbox = Outbox(STATE, sdk_release_enabled=sdk_enabled)
     if args.command == "build":
         # Explicit operator command only. Never reachable from the socket or timer.
         import importlib.util
@@ -517,16 +585,29 @@ def main():
     if args.command == "dispatch-one":
         dispatch_enabled = os.environ.get("CC_DEV_ISSUES_DISPATCH_ENABLED") == "true"
         status_enabled = os.environ.get("CC_DEV_ISSUES_STATUS_ENABLED") == "true"
-        if not dispatch_enabled and not status_enabled:
-            raise SystemExit("External delivery and status reads disabled")
+        if not dispatch_enabled and not status_enabled and not sdk_enabled:
+            raise SystemExit("External delivery, status reads and SDK releases disabled")
         credentials = pathlib.Path(os.environ["CREDENTIALS_DIRECTORY"]) / "github-issues-token"
         token = credentials.read_text(encoding="ascii").strip()
         provider = GitHubProvider(token)
         allow_public = os.environ.get("CC_DEV_PUBLIC_ISSUES_ENABLED") == "true"
-        result = outbox.dispatch_one(provider, allow_public) if dispatch_enabled else "idle"
-        if result == "idle" and status_enabled:
-            result = outbox.refresh_one(provider, allow_public)
+        def run_build():
+            secret = pathlib.Path(os.environ["CREDENTIALS_DIRECTORY"]) / "codex-api-key"
+            # Missing key never consumes a queued authorization.
+            key = secret.read_text().strip() if secret.is_file() else ""
+            if not key:
+                return "sdk-credential-unavailable"
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("build", pathlib.Path(__file__).with_name("codex") / "build.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module.run_authorized(outbox, provider, now, allow_public, key)
+
+        result, sdk_result = dispatch_cycle(outbox, provider, allow_public, dispatch_enabled,
+                                             status_enabled, run_build if sdk_enabled else None)
         print(result)
+        if sdk_result != "idle":
+            print(sdk_result)
         return
     trusted_directory(SOCKET.parent)
     peer = os.environ.get("CC_DEV_FPM_PEER_USER", "")

@@ -79,7 +79,9 @@ check(str_contains($handler,"latestForCatalog(")&&str_contains($handler,"?export
 $repoSource=file_get_contents($root.'/src/Approval/OfficeTestModuleAcceptanceRepository.php');
 check(str_contains($repoSource,'GROUP BY module_key,test_key')&&str_contains($repoSource,"'retest'"),'latest snapshot query follows existing policy');
 check(str_contains($handler,"['action'=>'list','actor'=>")&&str_contains($handler,'Mijn ontwikkelwachtrij')&&str_contains($handler,'Actuele opdrachten niet beschikbaar.'),'actor-scoped queue with unavailable state');
-check(str_contains($handler,'Codex-start · afzonderlijke beheerautorisatie vereist'),'no browser build authorization');
+check(str_contains($handler,'Vrijgeven voor ontwikkeling')&&str_contains($handler,'cc-development-release-v1:')&&str_contains($handler,"'action'=>'release-for-development'")&&str_contains($handler,"'sdk_ack'")&&str_contains($handler,'Vrijgave geregistreerd'),'explicit queued authorization, not direct SDK execution');
 check(str_contains($handler,'cc-request-review-v1:')&&str_contains($handler,"'action'=>'review'")&&str_contains($handler,'Besluit vastleggen')&&str_contains($handler,'Het start geen Codex-opdracht'),'internal decision route, not execution');
+$requestView=file_get_contents($root.'/public/office-development-request.php');
+check(str_contains($requestView,"'release-queued','release-claimed'=>1")&&str_contains($requestView,'Vrijgave geregistreerd')&&str_contains($requestView,'Codex is nog niet gestart')&&str_contains($requestView,'Extern trackerbewijs nog niet actueel bevestigd'),'request detail distinguishes local release from confirmed execution');
 echo "OFFICE_SANDBOX_RELEASE_EVIDENCE_PASS\n";
 echo "OFFICE_SANDBOX_OVERVIEW_PASS\n";
