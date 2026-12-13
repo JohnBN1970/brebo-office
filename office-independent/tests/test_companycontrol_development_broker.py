@@ -184,6 +184,24 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(build.run_authorized(self.outbox, provider, broker.now, True, "test-key"), "idle")
         self.assertEqual(self.outbox.listing("19")["requests"][0]["phase"], "attention")
 
+    def test_development_installer_invocation_boundary(self):
+        installer = ROOT / "deployment/vps/companycontrol-development-install.sh"
+        subprocess.run(["bash", "-n", str(installer)], check=True)
+        for args, reason in (
+            ([], "INVALID_MODE"),
+            (["--apply", "a"*40, "wrong"], "CONFIRMATION_REQUIRED"),
+            (["--plan", "not-a-sha"], "INVALID_RELEASE_SHA"),
+            (["--verify", "a"*40, "extra"], "INVALID_ARGUMENTS"),
+        ):
+            result = subprocess.run(["bash", str(installer), *args], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("BLOCKED="+reason, result.stderr)
+        if os.geteuid() != 0:
+            result = subprocess.run(["bash", str(installer), "--plan", "a"*40],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("BLOCKED=ROOT_REQUIRED", result.stderr)
+
     def test_static_catalog_matches_php(self):
         php = ROOT / "src/Approval/OfficeDevelopmentContext.php"
         code = 'require '+json.dumps(str(php))+'; echo json_encode(\\Brebo\\Office\\Approval\\OfficeDevelopmentContext::PAGES);'
