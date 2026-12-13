@@ -31,7 +31,8 @@ final class OfficeInnovationIdeaRepository
 
     private static function compareText(string $value): string
     {
-        $value=mb_strtolower(trim($value),'UTF-8');
+        $value=trim($value);
+        $value=function_exists('mb_strtolower')?mb_strtolower($value,'UTF-8'):strtolower($value);
         $value=preg_replace('/\s+/u',' ',$value)??$value;
         return trim($value);
     }
@@ -125,7 +126,9 @@ final class OfficeInnovationIdeaRepository
             || !preg_match('/\A[a-f0-9]{32}\z/D',(string)($payload['event_uuid']??''))
             || !isset(OfficeInnovationIdea::STATES[$payload['status']??''])
             || !isset(OfficeInnovationIdea::PRIORITIES[$payload['priority']??''])
-            || !is_int($payload['expected_revision']??null) || $payload['expected_revision']<1) {
+            || !is_int($payload['expected_revision']??null) || $payload['expected_revision']<1
+            || !is_string($payload['assessment']??null) || strlen($payload['assessment'])>4000
+            || !is_string($payload['reason']??null) || strlen($payload['reason'])>2000) {
             throw new DomainException('Ongeldige beoordelingsgegevens.');
         }
         $this->db->beginTransaction();
