@@ -41,6 +41,7 @@ $cssAssets = [
   'companycontrol-logo.png' => 'resources/companycontrol-logo.png',
   'companycontrol-mark.svg' => 'resources/companycontrol-mark.svg',
   'office-theme.js' => 'resources/office-theme.js',
+  'office-development-panel.css' => 'resources/office-development-panel.css',
   'office-calculation.css' => 'resources/office-calculation.css',
   'office-calc-workbench.js' => 'public/office-calc-workbench.js',
   'office-calc-grid.js' => 'public/office-calc-grid.js',
@@ -276,7 +277,7 @@ if (!is_string($path) || !isset($routes[$path])) {
   exit('Testpagina niet gevonden.');
 }
 // Decorate HTML pages with the shared Office navigation while preserving page-owned module tabs.
-if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true) && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen', '/office-test/crm/aanvragen/stijl.css', '/office-test/inzet/onsite/activatie-uitgeven'], true)
+if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true) && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen', '/office-test/crm/aanvragen/stijl.css', '/office-test/inzet/onsite/activatie-uitgeven', '/office-test/instellingen/ontwikkelen/opdracht'], true)
     && !($path === '/office-test/onderhoud' && (isset($_GET['report']) || ($_GET['view'] ?? '') === 'report'))) {
   require_once $private . '/src/Intake/OfficeNavigation.php';
   \Brebo\Office\Intake\OfficeNavigation::register();
