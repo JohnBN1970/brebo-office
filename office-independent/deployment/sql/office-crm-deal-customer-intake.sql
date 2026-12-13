@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS office_crm_deal_customer_intake (
  invitation_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  session_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
  scope_revision INT UNSIGNED NOT NULL,
+ deal_revision BIGINT UNSIGNED NOT NULL,
  categories_json TEXT NOT NULL,
  questions_json LONGTEXT NOT NULL,
  draft_json LONGTEXT NOT NULL,
