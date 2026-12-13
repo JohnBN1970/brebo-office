@@ -1,0 +1,11 @@
+# FTD medewerkerskoppeling — read-only preview
+
+Contract ftd-person-export/v1 uit FTD #84: broninstantie, exportmoment, exact aantal, ID/generation/naam/archiefstatus. CompanyControl is de personeelsmaster. Dezelfde broninstantie en identiteitskey als de project- en urenketen. Een naam dient uitsluitend als kandidaat, ook bij exact één match. Alleen expliciet geverifieerde koppelingen naar een beschikbare actieve Office-persoon uit een vooraf geautoriseerde personeelslijst kunnen in een actuele inventaris in aanmerking komen voor de actieve afnamescope. Dit is geen recht op een project of verlof-/ureninzage. De preview schrijft niets en geeft geen login, projectteam of OnSite-activering.
+
+De volgende stap moet bestaande project-/personeels-ACL's en bevoegde beheerder gebruiken, private exporthash controleren, geverifieerde één-op-één bronidentiteit en audit duurzaam opslaan, en bestaande actieve medewerkers/teamtoewijzing hercontroleren voordat uren worden gelezen. Geen automatische medewerkercreatie of heractivering, geen live export naar Git. Geen productie.
+
+Contracttests: OfficeFtdPersonImportPreviewTest.php, bestaande centrale bronpoort.
+
+## Duurzame geverifieerde koppeling
+
+`OfficeFtdPersonLinkStore` gebruikt de bestaande site-admin- én project-manage-rechten en bestaande teamleden. Een expliciete bevestiging bevat het actuele private bronbestand (door de vertrouwde servercaller geleverd), exact dezelfde bronhash als de preview, bron-ID/generatie, bestaand actief Office-persoons-ID, beoordelingsproject en reden. Transactie, bestaande ACL's, uniek bron- en doel-ID, audit en idempotente herhaling; geen herlink, automatische naam-match, medewerkercreatie, teamtoewijzing of toegangsverlening. Een gearchiveerde bron of hergebruikte ID wordt niet langs deze actieve linkroute verwerkt. Het interne leesmodel beperkt de mapping tot bestaande actieve medewerkers in het beheerde project; de bevoegde caller moet ook de FTD-inventarisversheid en archiefstatus controleren voordat de feed-scope wordt samengesteld. Nog geen webscherm, scheduler of live bron. Test-DB-only migratie `ftd-person-links-20261212-v1`, bestaande migratieledger, `OFFICE_TEST_FTD_PERSON_LINK_SCHEMA_INSTALL=enabled` alleen na bevoegd akkoord. VPS aparte preflight/backup; pas na bewezen schema `OFFICE_TEST_FTD_PERSON_LINK_SCHEMA_VERIFIED=enabled`. Geen productie.
