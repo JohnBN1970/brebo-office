@@ -58,8 +58,12 @@ final class MaterialSalesMailReview
 
     private function load(string $actor,int $attachment,?string $entry):array
     {
-        $raw=[];
-        $preview=(new MaterialMailCatalogueSource($this->db))->read($actor,$attachment,$entry,0,static function(array $row)use(&$raw):void{$raw[]=$row;});
+        $raw=[];$sourceBytes=0;
+        $preview=(new MaterialMailCatalogueSource($this->db))->read($actor,$attachment,$entry,0,static function(array $row)use(&$raw,&$sourceBytes):void{
+            $sourceBytes+=strlen(self::json($row));
+            if($sourceBytes>self::MAX_JSON)throw new DomainException('Catalogusbron overschrijdt de veilige reviewgrens.');
+            $raw[]=$row;
+        });
         if(!isset($preview['catalogue'])||$preview['archive']['status']!=='read')throw new DomainException('Selecteer eerst één SALES XML-bestand.');
         $meta=$preview['catalogue']['metadata'];
         if($meta['root']!=='PriceCatalogue')throw new DomainException('De bron is geen SALES PriceCatalogue.');
@@ -99,11 +103,11 @@ final class MaterialSalesMailReview
         // GLN relationship creation. A later source cannot change a proven GLN.
         $previous=$this->query("SELECT ci.id,ci.supplier_id,ci.source_hash,r.source_json
             FROM brebo_catalog_import ci JOIN brebo_material_import_reviews r ON r.catalog_import_id=ci.id
-            WHERE ci.standard=? AND ci.status='actief' ORDER BY ci.id DESC LIMIT 10001",[MaterialSalesPricePlan::STANDARD])->fetchAll(PDO::FETCH_ASSOC);
-        if(count($previous)>10000)throw new DomainException('Te veel eerdere SALES-versies voor deze review.');
-        $latestDate=null;$sameImport=null;$priorId=0;
+            WHERE ci.standard=? AND ci.status='actief' ORDER BY ci.id DESC LIMIT 10001",[MaterialSalesPricePlan::STANDARD]);
+        $latestDate=null;$sameImport=null;$priorId=0;$priorFactors=[];$historyCount=0;
         $importHash=hash('sha256','office-sales005-v1:'.$supplier['id'].':'.$source['xml_sha256']);
-        foreach($previous as$p){
+        while($p=$previous->fetch(PDO::FETCH_ASSOC)){
+            if(++$historyCount>10000)throw new DomainException('Te veel eerdere SALES-versies voor deze review.');
             $old=json_decode($p['source_json'],true,32,JSON_THROW_ON_ERROR);
             $m=$old['metadata']??null;
             if(!is_array($m)||!is_string($m['supplier_gln']??null)||!is_string($m['catalogue_date']??null))throw new DomainException('Eerdere SALES-identiteit vereist controle.');
@@ -111,9 +115,16 @@ final class MaterialSalesMailReview
                 if(!hash_equals($m['supplier_gln'],$metadata['supplier_gln']))throw new DomainException('GLN wijkt af van de eerder goedgekeurde leverancier.');
                 $latestDate=$latestDate===null?$m['catalogue_date']:max($latestDate,$m['catalogue_date']);
                 $priorId=max($priorId,(int)$p['id']);
+                $factors=$old['article_factors']??[];
+                if(!is_array($factors))throw new DomainException('Eerdere gebruikseenheden vereisen controle.');
+                foreach($factors as$key=>$factor){
+                    if(!is_string($key)||!str_starts_with($key,'#')||!is_string($factor))throw new DomainException('Eerdere gebruikseenheden vereisen controle.');
+                    if(!isset($priorFactors[$key]))$priorFactors[$key]=$factor;
+                }
                 if(hash_equals((string)$p['source_hash'],$importHash))$sameImport=(int)$p['id'];
             }elseif(hash_equals($m['supplier_gln'],$metadata['supplier_gln']))throw new DomainException('GLN is al gebruikt bij een andere catalogusleverancier.');
         }
+        $previous->closeCursor();
         if($sameImport!==null)return ['status'=>'already_imported','import_id'=>$sameImport,'supplier'=>$supplier,'source'=>$source];
         if($latestDate!==null&&$metadata['catalogue_date']<$latestDate)throw new DomainException('Oudere catalogusversie kan een nieuwere goedgekeurde versie niet vervangen.');
         $articles=$this->query("SELECT sa.id,sa.supplier_article_no,sa.gtin,sa.order_unit,sa.use_unit,sa.conversion_factor,sa.minimum_order,
@@ -145,6 +156,7 @@ final class MaterialSalesMailReview
                         &&MaterialSalesPricePlan::unit($existing['order_unit'])===$row['order_unit']
                         &&MaterialSalesPricePlan::unit($existing['use_unit'])===$row['use_unit']
                         &&bccomp((string)$existing['conversion_factor'],$row['factor_a'],6)===0
+                        &&bccomp($priorFactors[$key]??'1.000000',$row['factor_b'],6)===0
                         &&bccomp((string)$existing['minimum_order'],$row['minimum_order'],4)===0
                         &&($existing['gtin']??null)===$row['gtin']&&($existing['product_group']??null)===$row['product_group']
                         &&($existing['product_url']??null)===$row['product_url']&&$existing['description']===$row['description'];
@@ -195,6 +207,7 @@ final class MaterialSalesMailReview
         if($this->db->inTransaction())throw new DomainException('Cataloguspublicatie vereist een eigen transactie.');
         if((int)$this->query("SELECT GET_LOCK('office_test_sales_catalogue_publication',5)")->fetchColumn()!==1)throw new DomainException('Cataloguspublicatie is bezet.');
         try{
+            $this->db->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
             $this->db->beginTransaction();
             $s=$this->supplier($actor,$supplier,true);
             // Lock current active actor and both grants, then the original
@@ -213,8 +226,10 @@ final class MaterialSalesMailReview
             $reference='office:mail-sales:'.$source['xml_sha256'];
             $this->query('INSERT INTO brebo_catalog_import(supplier_id,standard,source_name,source_hash,price_date,status,record_count,created) VALUES(?,?,?,?,?,?,?,?)',
                 [$supplier,MaterialSalesPricePlan::STANDARD,$reference,$plan['import_hash'],$source['metadata']['catalogue_date'],'actief',$priceCount,$now]);
-            $import=(int)$this->db->lastInsertId();$created=0;$reviewRows=[];
+            $import=(int)$this->db->lastInsertId();$created=0;$reviewRows=[];$reviewBytes=0;$articleFactors=[];
             foreach($rows as$row){
+                $articleFactors['#'.strtolower($row['code'])]=$row['factor_b'];
+                $articleSource=$row['source'];unset($articleSource['prices']);
                 if($row['existing']===null){
                     $code='MAT-'.substr(hash('sha256',$supplier."\0".$row['code']),0,40);
                     $this->query('INSERT INTO brebo_article(code,description,search_text,base_unit,cost_category,active,created,changed) VALUES(?,?,?,?,?,1,?,?)',
@@ -227,14 +242,18 @@ final class MaterialSalesMailReview
                 foreach($row['prices']as$p){
                     $this->query('INSERT INTO brebo_article_price(supplier_article_id,catalog_import_id,valid_from,valid_until,quantity_from,net_price,gross_price,currency,vat_rate) VALUES(?,?,?,?,?,?,?,?,?)',
                         [$supplierArticle,$import,$p['from'],$p['until'],$p['quantity_from'],$p['net_price'],$p['gross_price'],$p['currency'],$p['vat_rate']]);
-                    $reviewRows[]=['supplier'=>$s['name'],'article_code'=>$row['code'],'description'=>$row['description'],'unit'=>$row['use_unit'],
+                    $reviewRow=['supplier'=>$s['name'],'article_code'=>$row['code'],'description'=>$row['description'],'unit'=>$row['use_unit'],
                         'net_price'=>$p['net_price'],'price_date'=>$p['from'],'currency'=>$p['currency'],'source_price'=>$p['raw']['net'],
                         'price_quantity'=>$p['raw']['basis'],'discount_percentage'=>'0','source_row'=>(string)$row['line'],
-                        'source_price_unit'=>$p['price_unit'],'sales_source'=>$row['source'],'sales_price'=>$p,'price_id'=>(int)$this->db->lastInsertId()];
+                        'source_price_unit'=>$p['price_unit'],'sales_source'=>$articleSource,'sales_price'=>$p,'price_id'=>(int)$this->db->lastInsertId()];
+                    $reviewBytes+=strlen(self::json($reviewRow))+1;
+                    if($reviewBytes>self::MAX_JSON)throw new DomainException('Catalogusreview overschrijdt de veilige opslaggrens.');
+                    $reviewRows[]=$reviewRow;
                 }
             }
             $source['supplier']=$s;$source['plan_sha256']=$plan['sha256'];$source['comparison_sha256']=$plan['comparison_sha256'];
-            $source['review_counts']=$plan['counts'];$source['reason']=$reason;
+            $source['review_counts']=$plan['counts'];$source['reason']=$reason;$source['article_factors']=$articleFactors;
+            if(strlen(self::json($source))>self::MAX_JSON)throw new DomainException('Catalogusprovenance overschrijdt de veilige opslaggrens.');
             $reviewJson=self::json($reviewRows);
             if(strlen($reviewJson)>self::MAX_JSON)throw new DomainException('Catalogusreview overschrijdt de veilige opslaggrens.');
             $this->query('INSERT INTO brebo_material_import_reviews(catalog_import_id,actor_id,source_sha256,source_reference,source_json,reviewed_rows_json,reviewed_at) VALUES(?,?,?,?,?,?,?)',
