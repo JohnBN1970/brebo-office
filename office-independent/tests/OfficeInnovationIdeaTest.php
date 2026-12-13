@@ -23,7 +23,7 @@ ideaVerify(Idea::listPayload('19',false)===['action'=>'idea_list','actor'=>'19',
 ideaDenied(fn()=>Idea::submitPayload($base,'19',$session,'https://office.brebobv.nl'),'production origin denied');
 ideaDenied(fn()=>Idea::submitPayload($base,'0',$session,$origin),'invalid actor denied');
 ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['category'=>'unknown']),'19',$session,$origin),'unknown category denied');
-ideaDenied(fn()=>Idea::submitPayload($base+['title'=>"Injected\nline"],'19',$session,$origin),'control characters denied');
+ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['title'=>"Injected\\x01line"]),'19',$session,$origin),'control characters denied');
 ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['csrf'=>str_repeat('0',64)]),'19',$session,$origin),'csrf mismatch denied');
 ideaVerify(Idea::submitPayload($base+['allow_duplicate'=>'yes'],'19',$session,$origin)['allow_duplicate']===true,
     'explicit duplicate confirmation');
