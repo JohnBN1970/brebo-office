@@ -64,7 +64,10 @@ html[data-office-theme=day] body.office-innovation-page{color-scheme:light}
 .office-innovation-page.office-ui .idea-submit-panel>summary{color:var(--office-blue)}
 .office-innovation-page.office-ui .idea-save-confirmation{background:color-mix(in srgb,var(--office-surface) 90%,#27855b 10%);color:var(--office-ink)}
 .office-innovation-page.office-ui .idea-save-neutral,.office-innovation-page.office-ui .idea-archive-entry,.office-innovation-page.office-ui .idea-history,.office-innovation-page.office-ui .idea-research-archive,.office-innovation-page.office-ui .idea-count{border-color:var(--office-line)}
-.office-innovation-page .idea-businesscase{border-top:1px solid var(--office-line,GrayText);padding-top:10px}
+.office-innovation-page .idea-businesscase{border:1px solid var(--office-line,GrayText);border-left:4px solid var(--office-blue,LinkText);border-radius:8px;padding:14px;margin:16px 0;scroll-margin-top:24px}
+.office-innovation-page .idea-businesscase-action{margin:8px 0}
+.office-innovation-page.office-ui .idea-businesscase-action{background:#17639e;color:#fff;border-color:#17639e}
+html[data-office-theme=night] .office-innovation-page.office-ui .idea-businesscase-action{background:#80b6ff;color:#14243c;border-color:#80b6ff}
 .office-innovation-report{margin:0;background:#fff;color:#24354a;color-scheme:light}
 .office-innovation-report .idea-report-toolbar{max-width:210mm;margin:16px auto;padding:12px 18px;font:14px/1.5 system-ui,sans-serif;border:1px solid #b8c5d3;border-radius:8px;box-sizing:border-box}
 .office-innovation-report .idea-report-toolbar a{display:inline-block;color:#1769a6;margin:4px 12px 4px 0}
