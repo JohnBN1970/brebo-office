@@ -278,7 +278,7 @@ class Outbox:
                 matches = []
                 title = comparison_text(r["title"])
                 problem = comparison_text(r["problem"])
-                recent = db.execute("""SELECT id,title,status FROM innovation_ideas
+                recent = db.execute("""SELECT id,title,problem,status FROM innovation_ideas
                     WHERE actor=? AND category=? ORDER BY created DESC,id DESC LIMIT 100""",
                     (r["actor"], r["category"]))
                 for row in recent:
@@ -352,15 +352,15 @@ class Outbox:
                 raise ValueError("idea not found")
             if row["revision"] != raw["expected_revision"]:
                 raise ValueError("idea revision conflict")
-            if raw["status"] not in IDEA_TRANSITIONS[row["status"]]:
+            if raw["status"] != row["status"] and raw["status"] not in IDEA_TRANSITIONS[row["status"]]:
                 raise ValueError("invalid idea status transition")
             revision = row["revision"] + 1
             stamp = now()
-            db.execute("""UPDATE innovation_ideas SET status=?,priority=?,assessment=?,decision_reason=?,
+            changed = db.execute("""UPDATE innovation_ideas SET status=?,priority=?,assessment=?,decision_reason=?,
                 revision=?,updated=? WHERE id=? AND revision=?""",
                 (raw["status"], raw["priority"], raw["assessment"], raw["reason"], revision, stamp,
-                 raw["idea_id"], raw["expected_revision"]))
-            if db.total_changes < 1:
+                 raw["idea_id"], raw["expected_revision"])).rowcount
+            if changed != 1:
                 raise ValueError("idea revision conflict")
             db.execute("""INSERT INTO innovation_idea_events
                 (event_id,idea_id,actor,from_status,to_status,assessment,reason,priority,revision,created)
