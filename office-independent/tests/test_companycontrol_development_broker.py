@@ -4,6 +4,8 @@ import os
 import socket
 import socketserver
 import threading
+import subprocess
+import sqlite3
 import pathlib
 import tempfile
 import unittest
@@ -61,6 +63,59 @@ class BrokerTest(unittest.TestCase):
         provider = Provider()
         self.assertEqual(self.outbox.dispatch_one(provider), "idle")
         self.assertEqual(provider.calls, [])
+
+    def test_static_catalog_matches_php(self):
+        php = ROOT / "src/Approval/OfficeDevelopmentContext.php"
+        code = 'require '+json.dumps(str(php))+'; echo json_encode(\\Brebo\\Office\\Approval\\OfficeDevelopmentContext::PAGES);'
+        catalog = json.loads(subprocess.check_output(["php", "-r", code]))
+        self.assertEqual({key: tuple(value[:2]) for key, value in catalog.items()}, broker.PAGES)
+
+    def test_page_scoped_requests_and_context_mismatch(self):
+        a = self.request(1, page_key="deals", kind="fault")
+        b = self.request(2, page_key="lead-detail", kind="feature")
+        self.outbox.submit(a)
+        self.outbox.submit(b)
+        self.assertEqual(self.outbox.submit(a)["state"], "local")
+        self.assertEqual([x["id"] for x in self.outbox.listing("19", "deals")["requests"]], [a["id"]])
+        self.assertEqual(self.outbox.listing("19", "deals")["requests"][0]["kind"], "fault")
+        self.assertEqual(self.outbox.listing("20", "deals")["requests"], [])
+        self.assertEqual(len(self.outbox.listing("19")["requests"]), 2)
+        for changes in ({"page_key": "calc", "kind": "fault"},
+                        {"page_key": "deals?customer_id=123", "kind": "fault"},
+                        {"page_key": "deals", "kind": "deploy"}):
+            with self.assertRaises(ValueError):
+                self.outbox.submit(self.request(3, **changes))
+        with self.assertRaises(ValueError):
+            self.outbox.submit(a | {"kind": "feature"})
+        with self.assertRaises(ValueError):
+            self.outbox.listing("19", "../production")
+        self.outbox.submit(self.request(3, "private", page_key="deals", kind="fault"))
+        p = Provider()
+        self.assertEqual(self.outbox.dispatch_one(p), "submitted")
+        self.assertIn("Scherm: Deals (deals)", p.calls[0][1])
+        self.assertIn("Type: Fout melden", p.calls[0][1])
+        self.assertNotIn("/office-test/", p.calls[0][1])
+
+    def test_legacy_receipt_schema_upgrade(self):
+        path = pathlib.Path(self.temp.name) / "legacy.sqlite3"
+        with sqlite3.connect(path) as db:
+            db.execute("""CREATE TABLE requests (
+                id TEXT PRIMARY KEY, actor TEXT NOT NULL, release TEXT NOT NULL,
+                module TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+                delivery TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL,
+                updated TEXT NOT NULL, external_id INTEGER, detail TEXT NOT NULL DEFAULT ''
+            )""")
+            r = self.request()
+            db.execute("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                       tuple(r[k] for k in ("id","actor","release","module","title","description","delivery")) +
+                       ("local","2026-01-01","2026-01-01",None,""))
+        upgraded = broker.Outbox(path)
+        row = upgraded.listing("19")["requests"][0]
+        self.assertEqual(row["page_key"], "")
+        self.assertEqual(row["kind"], "improvement")
+        self.assertEqual(upgraded.submit(r)["state"], "local")
+        self.assertEqual(upgraded.listing("19","deals")["requests"], [])
+        self.assertEqual(len(broker.Outbox(path).listing("19")["requests"]),1)
 
     def test_public_deny_by_default(self):
         self.outbox.submit(self.request(1, "private"))
