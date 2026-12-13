@@ -17,6 +17,7 @@ No browser or Python package installation is performed here.
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from html import escape, unescape
 from html.parser import HTMLParser
@@ -504,6 +505,43 @@ window.addEventListener('message', event => {{
 </script></body></html>'''
 
 
+def render_case(browser: str, work: Path, artifacts: Path | None, source: str,
+                fixture: str, width: int, theme: str) -> tuple[dict | None, list[str]]:
+    case = f"{fixture}-{width}-{theme}"
+    page = work / f"{case}.html"
+    page.write_text(page_for(source, fixture, width, theme))
+    wrapper = work / f"{case}-viewport.html"
+    wrapper.write_text(wrapper_for(page, width, theme))
+    command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+               "--force-device-scale-factor=1", f"--window-size={max(500, width)},1200",
+               "--virtual-time-budget=1500", "--dump-dom", "--user-data-dir=" + str(work / f"profile-{case}")]
+    if os.getuid() == 0:
+        command.append("--no-sandbox")
+    if artifacts:
+        command.append("--screenshot=" + str(artifacts / f"{case}.png"))
+    command.append(wrapper.as_uri())
+    try:
+        rendered = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired as error:
+        failure = f"{case}: Chromium timed out after 60s"
+        if artifacts:
+            (artifacts / f"{case}.log").write_text(str(error.stderr or ""))
+        return None, [failure]
+    parser = ResultParser()
+    parser.feed(rendered.stdout)
+    try:
+        report = json.loads(parser.result)
+    except (ValueError, TypeError):
+        failure = f"{case}: browser returned no valid layout result (exit {rendered.returncode})"
+        if artifacts:
+            (artifacts / f"{case}.log").write_text(rendered.stderr)
+            (artifacts / f"{case}-failed-dom.html").write_text(rendered.stdout)
+        return None, [failure]
+    if rendered.returncode:
+        report["failures"].append(f"Chromium exited with {rendered.returncode}")
+    return report, [f"{case}: {failure}" for failure in report["failures"]]
+
+
 def main() -> None:
     browser = os.environ.get("OFFICE_WORKSPACE_BROWSER") or shutil.which("google-chrome") or shutil.which("chromium")
     if not browser:
@@ -528,48 +566,35 @@ def main() -> None:
             if result.returncode:
                 raise RuntimeError(f"Native view fixture generation failed ({route_test}):\n{result.stdout}\n{result.stderr}")
             print(result.stdout.strip())
+        cases = []
         for fixture in FIXTURES:
             source = (fixtures / f"{fixture}.html").read_text()
             if "COMPANYCONTROL TEST FIXTURE" not in source or "office-shell" not in source:
                 raise AssertionError(f"Unannotated or undecorated native view fixture: {fixture}")
             for width in (1440, 390):
                 for theme in ("day", "night"):
-                    case = f"{fixture}-{width}-{theme}"
-                    page = work / f"{case}.html"
-                    page.write_text(page_for(source, fixture, width, theme))
-                    wrapper = work / f"{case}-viewport.html"
-                    wrapper.write_text(wrapper_for(page, width, theme))
-                    command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
-                               "--force-device-scale-factor=1", f"--window-size={max(500, width)},1200",
-                               "--virtual-time-budget=1500", "--dump-dom", "--user-data-dir=" + str(work / f"profile-{case}")]
-                    if os.getuid() == 0:
-                        command.append("--no-sandbox")
-                    if artifacts:
-                        command.append("--screenshot=" + str(artifacts / f"{case}.png"))
-                    command.append(wrapper.as_uri())
-                    try:
-                        rendered = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
-                    except subprocess.TimeoutExpired as error:
-                        failures.append(f"{case}: Chromium timed out after 60s")
-                        if artifacts:
-                            (artifacts / f"{case}.log").write_text(str(error.stderr or ""))
-                        continue
-                    parser = ResultParser()
-                    parser.feed(rendered.stdout)
-                    try:
-                        report = json.loads(parser.result)
-                    except (ValueError, TypeError):
-                        failures.append(f"{case}: browser returned no valid layout result (exit {rendered.returncode})")
-                        if artifacts:
-                            (artifacts / f"{case}.log").write_text(rendered.stderr)
-                            (artifacts / f"{case}-failed-dom.html").write_text(rendered.stdout)
-                        continue
-                    if rendered.returncode:
-                        report["failures"].append(f"Chromium exited with {rendered.returncode}")
-                    reports.append(report)
-                    failures.extend(f"{case}: {failure}" for failure in report["failures"])
-                    print(f"WORKSPACE_BROWSER {case}: {'FAIL' if report['failures'] else 'PASS'}; "
-                          f"viewport={report['viewport']} document={report['documentWidth']} cards={report['cardCount']}")
+                    cases.append((source, fixture, width, theme))
+        # Fixture generation stays serial; only isolated Chromium profiles run
+        # concurrently. Collect in original order for stable evidence.
+        workers = int(os.environ.get("OFFICE_WORKSPACE_BROWSER_WORKERS", "1"))
+        if not 1 <= workers <= 2:
+            raise ValueError("OFFICE_WORKSPACE_BROWSER_WORKERS must be 1 or 2")
+        if len({(fixture, width, theme) for _, fixture, width, theme in cases}) != len(cases):
+            raise AssertionError("Duplicate browser case")
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(render_case, browser, work, artifacts, *case) for case in cases]
+            for (source, fixture, width, theme), future in zip(cases, futures):
+                report, errors = future.result()
+                failures.extend(errors)
+                case = f"{fixture}-{width}-{theme}"
+                if report is None:
+                    print(f"WORKSPACE_BROWSER {case}: FAIL")
+                    continue
+                reports.append(report)
+                print(f"WORKSPACE_BROWSER {case}: {'FAIL' if errors else 'PASS'}; "
+                      f"viewport={report['viewport']} document={report['documentWidth']} cards={report['cardCount']}")
+        if len(reports) != len(cases):
+            failures.append(f"Expected {len(cases)} browser reports, received {len(reports)}")
         if artifacts:
             (artifacts / "workspace-browser-report.json").write_text(json.dumps({
                 "source": "Isolated PHP HTTP handlers, native project budget read-model render and shared navigation; fictitious data only",
