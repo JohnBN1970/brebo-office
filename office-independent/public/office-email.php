@@ -655,7 +655,7 @@ header('Content-Type: text/html; charset=utf-8');
 <p class="muted"><?= htmlspecialchars((string)$openedMessage['received_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
 <hr>
 <div class="mail-reader-tools"><button type="button" id="mail-print">Bericht afdrukken</button><button type="button" id="mail-copy-body">Berichttekst kopiëren</button><span id="mail-reader-feedback" role="status" aria-live="polite"></span></div>
-<div class="mail-body"><?= htmlspecialchars((string)($openedMessage['body_text'] ?: 'Geen platte berichttekst beschikbaar.'),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div>
+
 <?php if ($mailStatesEnabled && $mailView === 'inbox'): ?>
 <form method="post" action="/office-test/email" class="mail-state-actions">
 <input type="hidden" name="action" value="mail_state">
@@ -715,7 +715,7 @@ if ($attachment['content_type']!=='application/pdf'||(int)$attachment['byte_size
 <?php if ($mailAiError): ?><p role="status">Geen AI-voorstel ontvangen. Controleer de bron, AI- en documentconfiguratie.</p><?php endif; ?>
 <?php if ($mailAiResult!==null&&$selectedMailId===$mailAiMessageId):
 $intentLabels=['new_enquiry'=>'Nieuwe aanvraag (CRM)','quote_request'=>'Offerteaanvraag (CRM)','quote_acceptance'=>'Offerteacceptatie controleren','direct_order'=>'Opdracht controleren','project_correspondence'=>'Projectcorrespondentie','invoice'=>'Factuur (FinanceCenter)','inspection_request'=>'Inspectieaanvraag','other'=>'Handmatig beoordelen'];
-$invoiceLabels=['invoice_number'=>'Factuurnummer','amount_inc_vat'=>'Totaal inclusief btw','vat_amount'=>'Btw-bedrag'];
+$invoiceLabels=['supplier'=>'Leverancier','invoice_number'=>'Factuurnummer','invoice_date'=>'Factuurdatum','amount_ex_vat'=>'Totaal exclusief btw','vat_amount'=>'Btw-bedrag','amount_inc_vat'=>'Totaal inclusief btw','iban'=>'IBAN (controleer onafhankelijk)'];
 ?>
 <h4>Voorstel — menselijke beoordeling verplicht</h4>
 <p><strong><?= htmlspecialchars($intentLabels[$mailAiResult['commercial']['intent']]??'Handmatig beoordelen',ENT_QUOTES,'UTF-8') ?></strong></p>
@@ -726,14 +726,28 @@ $invoiceLabels=['invoice_number'=>'Factuurnummer','amount_inc_vat'=>'Totaal incl
 <h4>Uitgelezen factuurvelden (concept)</h4>
 <?php if ($mailAiResult['invoice']===[]): ?><p>Geen voldoende betrouwbare factuurvelden gevonden. Controleer het origineel.</p>
 <?php else: ?><dl><?php foreach ($invoiceLabels as $key=>$label): if (!isset($mailAiResult['invoice'][$key])) continue; ?>
-<dt><?= htmlspecialchars($label,ENT_QUOTES,'UTF-8') ?></dt><dd><?= htmlspecialchars((string)$mailAiResult['invoice'][$key]['value'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></dd>
+<dt><?= htmlspecialchars($label,ENT_QUOTES,'UTF-8') ?></dt><dd><?= htmlspecialchars((string)$mailAiResult['invoice'][$key]['value'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?><?php if (isset($mailAiResult['invoice'][$key]['evidence'])): ?><small>Bron: <?= htmlspecialchars($mailAiResult['invoice'][$key]['evidence'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif; ?></dd>
 <?php endforeach; ?></dl><?php endif; ?>
+<?php foreach ($mailAiResult['invoice_warnings']??[] as $warning): ?><p role="status"><?= htmlspecialchars($warning,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p><?php endforeach; ?>
 <?php endif; ?>
 <p class="muted">Dit is een tijdelijk leesvoorstel. Er is geen dossier of factuur aangemaakt; het originele bericht blijft ongewijzigd.</p>
 <?php endif; ?>
 <?php endif; ?>
 </section>
 <?php endif; ?>
+<?php
+require_once dirname(__DIR__).'/src/Mail/OfficeMailReadingView.php';
+$mailReading=\Brebo\Office\Mail\OfficeMailReadingView::parts((string)($openedMessage['body_text'] ?: 'Geen platte berichttekst beschikbaar.'));
+?>
+<section class="mail-attachments mail-message-content" aria-label="Berichttekst">
+<h3>Berichttekst</h3>
+<div class="mail-body"><?= htmlspecialchars($mailReading['head'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div>
+<?php if ($mailReading['rest']!==''): ?>
+<details class="mail-body-more"><summary>Volledige berichttekst, handtekening en doorgestuurd bericht</summary>
+<div class="mail-body"><?= htmlspecialchars($mailReading['rest'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div>
+</details>
+<?php endif; ?>
+</section>
 <div class="mail-reply-actions">
 <button type="button" class="mail-compose-open" data-action="reply">Beantwoorden</button>
 <button type="button" class="mail-compose-open" data-action="forward">Doorsturen</button>
@@ -974,13 +988,17 @@ $folderLabels=['inbox'=>'Postvak IN','unread'=>'Ongelezen','drafts'=>'Concepten'
 (() => {
  const printButton=document.getElementById('mail-print');
  if(printButton)printButton.addEventListener('click',()=>window.print());
+ const printDetails=Array.from(document.querySelectorAll('.mail-body-more'));
+ let previouslyClosed=[];
+ window.addEventListener('beforeprint',()=>{previouslyClosed=printDetails.filter(d=>!d.open);previouslyClosed.forEach(d=>d.open=true);});
+ window.addEventListener('afterprint',()=>{previouslyClosed.forEach(d=>d.open=false);previouslyClosed=[];});
  const copyBodyButton=document.getElementById('mail-copy-body');
  if(copyBodyButton)copyBodyButton.addEventListener('click',async()=>{
-   const body=document.querySelector('.mail-body');
+   const source=document.getElementById('mail-compose-source');
    const feedback=document.getElementById('mail-reader-feedback');
-   if(!body)return;
+   if(!source)return;
    try{
-     await navigator.clipboard.writeText(body.innerText);
+     await navigator.clipboard.writeText(JSON.parse(source.textContent).body);
      if(feedback)feedback.textContent='Berichttekst gekopieerd.';
    }catch(e){
      if(feedback)feedback.textContent='Kopiëren niet toegestaan door de browser.';

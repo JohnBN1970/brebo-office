@@ -98,6 +98,11 @@ if (isset($calculationAssets[$path]) && in_array($_SERVER['REQUEST_METHOD'] ?? '
   exit;
 }
 
+// Explicit test-only route; handler repeats host, DB and feature gates.
+if ($path === '/office-test/api/customer-intake/v1/request') {
+  require $private . '/public/office-deal-customer-intake-api.php';
+  exit;
+}
 $routes = [
   '/office-test/materialen' => 'office-materials.php',
   '/office-test/resources/voorraad' => 'office-stock.php',
