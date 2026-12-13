@@ -32,3 +32,14 @@ De bronquarantaine is geen garantie dat oudere refs of historische reruns niet m
 Gebruik de bestaande centrale ontwikkelstraat; geen module-specifieke productie-deploypipelines. Git blijft de bron voor applicatiecode. De ontwikkelinterface is provider-onafhankelijk; GitHub blijft voorlopig de technische integratieomgeving. Eigen broncodehosting is een afzonderlijke latere migratie.
 
 De uiteindelijke publicatieknop blijft uitgeschakeld totdat deze voorwaarden aantoonbaar zijn ingevuld. De eerste daadwerkelijke live-release vereist afzonderlijke expliciete toestemming.
+
+
+## Uitvoerbare beleidsproef (nog geen releasegateway)
+
+`scripts/deployment/companycontrol_release_policy.py` bevat een zuivere, provider-neutrale beslisfunctie voor een Office-only kandidaat. De centrale CI gebruikt uitsluitend fictieve manifesten, observaties en twee fictieve goedkeurders. De componentlijst volgt het huidige VPS-bronpakket: Office, finance-core, mail-core, geselecteerde mail-gatewaycode en archive-worker. Een gekoppelde website-release is bewust niet ondersteund.
+
+De proef bindt de kandidaat, release-tag, livebasisversie, componenthashes, pakkethash, acceptatiehash, opgenomen batches en hashes van migratie-, configuratie-, compatibiliteits-, back-up- en herstelplannen aan één manifestidentiteit. Alle tien bewijsvoorwaarden moeten bevestigd zijn; gewijzigde versies/hashes, ontbrekend of ouder dan vijf minuten runtimebewijs, een dubbele of concurrerende aanvraag, zelfgoedkeuring, onjuiste rollen en een gewijzigde of verlopen goedkeuring blokkeren het plan. De proef geeft zelfs bij volledig groene fixture-invoer altijd `publication_allowed=false` en `actions_executed=0`.
+
+De invoer van deze functie is nadrukkelijk **niet** een vertrouwensgrens. Een toekomstige afzonderlijke, bevoegde verifier moet echte identiteiten, rechten, handtekeningen, Git/tagbescherming, bronintegriteit, CI/review, functionele acceptatie, daadwerkelijke runtime, planinhoud en actuele back-up/rollback-bewijzen onafhankelijk vaststellen. Het manifest maakt nog geen daadwerkelijk pakket, de fixture bewijst geen productiecompatibiliteit. De tijdgrenzen in de proef (5 minuten voor observaties, 60 minuten voor goedkeuring) zijn voorlopige veiligheidsdefaults en worden bij de echte gateway beoordeeld. De werkelijke gateway moet een exclusief en duurzaam idempotentieslot nemen, vlak vóór activering opnieuw verifiëren en status/audit teruggeven. Geen browserinvoer rechtstreeks als geverifieerd bewijs gebruiken.
+
+Er is geen server-, database-, shell-, netwerk- of deploymentaanroep in de beleidsfunctie. Geen liveknop, releasecredential of activering in deze batch.
