@@ -45,3 +45,11 @@ html[data-office-theme=night] .office-improve-panel .office-improve-header{borde
 .office-innovation-page .idea-dossier-review textarea{resize:vertical}
 .office-innovation-page .idea-dossier-review #review-assessment{min-height:320px;line-height:1.55}
 @media(max-width:900px){.office-innovation-page .idea-dossier-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Persisted review status is distinct from the existing unsaved amber concept. */
+.office-innovation-page .idea-save-confirmation{border:2px solid #27855b;border-radius:8px;padding:12px;margin:12px 0;background:color-mix(in srgb,Canvas 91%,#27855b 9%);scroll-margin-top:24px}
+.office-innovation-page .idea-save-neutral{border:1px solid GrayText;border-radius:8px;padding:12px;margin:12px 0}
+.office-innovation-page .idea-save-confirmation p,.office-innovation-page .idea-save-neutral p{margin:5px 0 0}
+.office-innovation-page .idea-saved-tag{display:inline-block;border:1px solid #27855b;border-radius:10px;padding:1px 6px;font-size:.8rem;margin-left:4px}
+.office-innovation-page .idea-research-archive{border-top:1px solid GrayText;padding-top:10px}
+.office-innovation-page .idea-archive-entry{border:1px solid GrayText;border-radius:8px;padding:8px}

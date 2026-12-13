@@ -26,6 +26,12 @@ export default defineConfig({
             if(payload && typeof payload==="object" && "tools" in payload){
               const p=payload as {tools:unknown;tool_choice?:string;max_tool_calls?:number;max_output_tokens?:number};
               const selected=JSON.parse(userText);
+              const prompt=extractPromptText(payload,0);
+              const criteria=["1. Techniek","2. Alternatieven en markt","3. Kosten en businesscase","4. Regelgeving en certificering",
+                "5. Intellectueel eigendom","6. Subsidies","7. Milieu en circulariteit","8. Partners en capaciteit",
+                "9. Risico en tegenbewijs","10. Kleinste toetsbare proef"];
+              if(!criteria.every(label=>prompt.includes(label))||!prompt.includes("nog te onderzoeken")||!prompt.includes("markdownlinks"))
+                return Response.json({error:"incomplete fixed public criteria or citation guidance"},{status:400});
               if(JSON.stringify(p.tools)!==JSON.stringify([{type:"web_search",external_web_access:true}])||
                 p.tool_choice!=="required"||p.max_tool_calls!==2||!p.max_output_tokens||p.max_output_tokens>2000||
                 Object.keys(selected).join(",")!=="category,question,criterion"||
@@ -82,9 +88,11 @@ export default defineConfig({
   ],
 });
 
-function extractUserText(value: unknown): string {
+function extractUserText(value: unknown): string {return extractPromptText(value,1);}
+
+function extractPromptText(value: unknown,index:number): string {
   if (!value || typeof value !== "object" || !("input" in value) || !Array.isArray(value.input)) return "";
-  const user = value.input[1];
+  const user = value.input[index];
   if (!user || typeof user !== "object" || !("content" in user) || !Array.isArray(user.content)) return "";
   const item = user.content[0];
   return item && typeof item === "object" && "text" in item && typeof item.text === "string"

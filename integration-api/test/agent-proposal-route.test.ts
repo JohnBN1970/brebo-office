@@ -176,6 +176,14 @@ describe("signed bounded innovation public-source research",()=>{
         segments:[{text:"Fictieve bronbevinding",citations:[1]},{text:". Tegenbewijs en vervolgproef nog te beoordelen.",citations:[]}]}}});
     expect((await worker.fetch(await request(input,id),flags)).status).toBe(409);
   });
+  it("provides all ten fixed public criteria for the bounded overview",async()=>{
+    const input={...await data("Fictieve brede openbare scan"),criterion:"overview"};
+    const guard=env.USAGE_GUARD.getByName("innovation-overview-"+crypto.randomUUID());
+    const isolated={...flags,USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    const response=await worker.fetch(await request(input),isolated);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({proposal:{source:{criterion:"overview"},innovationWebResearch:{status:"sources_found"}}});
+  });
   it("rejects foreign context, invalid source/offset and lack of an actual search; discards uncited prose",async()=>{
     const input=await data();
     for(const bad of [{...input,criterion:"unknown"},{...input,public_scope_confirmed:false},{...input,ideaId:"1"},{...input,question:"Fictief gewijzigd"}]){
