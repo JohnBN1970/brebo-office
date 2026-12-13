@@ -78,5 +78,7 @@ foreach ([['not-a-sha',$case,$records],[$release,[],$records],[$release,['CRM'=>
 check(str_contains($handler,"latestForCatalog(")&&str_contains($handler,"?export=release-evidence")&&str_contains($handler,"Content-Disposition: attachment"),'authorized read-only evidence export');
 $repoSource=file_get_contents($root.'/src/Approval/OfficeTestModuleAcceptanceRepository.php');
 check(str_contains($repoSource,'GROUP BY module_key,test_key')&&str_contains($repoSource,"'retest'"),'latest snapshot query follows existing policy');
+check(str_contains($handler,"['action'=>'list','actor'=>")&&str_contains($handler,'Mijn ontwikkelwachtrij')&&str_contains($handler,'Actuele opdrachten niet beschikbaar.'),'actor-scoped queue with unavailable state');
+check(str_contains($handler,'Codex-start · afzonderlijke beheerautorisatie vereist'),'no browser build authorization');
 echo "OFFICE_SANDBOX_RELEASE_EVIDENCE_PASS\n";
 echo "OFFICE_SANDBOX_OVERVIEW_PASS\n";

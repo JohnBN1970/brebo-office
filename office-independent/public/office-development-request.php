@@ -175,10 +175,10 @@ html{color-scheme:light dark}body{margin:0;font:14px/1.5 system-ui,sans-serif}.r
 <section class="request-card"><h2>Mijn opdrachten op dit scherm</h2><p class="request-muted">De voortgang wordt afzonderlijk bijgewerkt. Je concept blijft staan.</p>
 <p id="office-development-status-message" role="status">Voortgang wordt geladen.</p><iframe id="office-development-status" title="Actuele ontwikkelvoortgang" src="<?= $h($statusUrl) ?>" sandbox="allow-same-origin" referrerpolicy="no-referrer" style="width:100%;height:520px;border:0"></iframe></section>
 <?php else: ?>
-<section class="request-card" id="development-status-content"><h2><?= $panel?'Mijn opdrachten op dit scherm':'Mijn ontwikkelopdrachten' ?></h2><p class="request-muted">De laatste 15 opdrachten. Controleer of je verbetering hier al staat. Overdrachtsstatus is geen bewijs dat een ontwikkeling is gestart of gereed is.</p>
+<section class="request-card" id="development-status-content"><?php if (!$statusOnly): ?><h2>Mijn ontwikkelopdrachten</h2><?php endif; ?><p class="request-muted">De laatste 15 opdrachten. Controleer of je verbetering hier al staat. Overdrachtsstatus is geen bewijs dat een ontwikkeling is gestart of gereed is.</p>
 <?php if (!$requests): ?><p>Er zijn nog geen opdrachten geregistreerd.</p><?php endif; ?>
 <?php foreach ($requests as $row): ?>
-<article data-request-id="<?= $h($row['id']??'') ?>"><p class="request-muted"><?= $h($row['module']??'') ?> · <?= $h(OfficeDevelopmentContext::PAGES[$row['page_key']??''][1]??'Algemeen') ?> · <?= $h(OfficeDevelopmentContext::KINDS[$row['kind']??'']??'Verbetering') ?> · <?= $h($states[$row['state']??'']??'Onbekend') ?></p>
+<article id="opdracht-<?= $h($row['id']??'') ?>" data-request-id="<?= $h($row['id']??'') ?>"><p class="request-muted"><?= $h($row['module']??'') ?> · <?= $h(OfficeDevelopmentContext::PAGES[$row['page_key']??''][1]??'Algemeen') ?> · <?= $h(OfficeDevelopmentContext::KINDS[$row['kind']??'']??'Verbetering') ?> · <?= $h($states[$row['state']??'']??'Onbekend') ?></p>
 <h3><?= $h($row['title']??'') ?></h3>
 <?php if (($row['state']??'')==='submitted'):
     $tracker=$row['tracker_state']??'unverified';

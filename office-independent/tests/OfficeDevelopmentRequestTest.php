@@ -83,4 +83,5 @@ foreach ([
     verify($exit===0&&$out==='STATUS='.$expected&&$err==='','denial before database');
 }
 verify(str_contains($source,'$statusOnly')&&str_contains($source,'id="office-development-status"')&&str_contains($source,'$method!==\'GET\''),'separate status frame and read-only route');
+verify(substr_count($source,'Mijn opdrachten op dit scherm')===1&&str_contains($source,'id="opdracht-'),'single status heading and stable dossier anchor');
 echo "OFFICE_DEVELOPMENT_REQUEST_PASS\n";

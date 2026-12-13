@@ -86,6 +86,16 @@ if (isset($_GET['export'])) {
     exit;
 }
 $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+// Reuse the actor-scoped broker projection. Do not expose other users' private
+// requests or any build command through the ordinary FPM socket.
+$queue=null;
+if ($release!==null&&getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')==='enabled') {
+    try {
+        require_once $src.'/Approval/OfficeDevelopmentRequest.php';
+        $result=\Brebo\Office\Approval\OfficeDevelopmentRequest::call(['action'=>'list','actor'=>$operator->operatorId]);
+        if (is_array($result['requests']??null)&&count($result['requests'])<=15) $queue=$result['requests'];
+    } catch (Throwable $e) { /* unavailable is not an empty queue */ }
+}
 ?>
 <!doctype html>
 <html lang="nl">
@@ -109,6 +119,39 @@ $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTI
 <section class="sandbox-card"><h2>3. Innovatie</h2><p>Leg product-, materiaal-, proces- en bedrijfsverbeteringen vast en volg de beoordeling.</p><?php if (getenv('OFFICE_TEST_INNOVATION_IDEAS_ENABLED')==='enabled'): ?><a class="sandbox-button" href="/office-test/ideeenbus">Ideeënbus openen</a><?php else: ?><span class="sandbox-disabled">Ideeënbus · aansluiting nog niet geactiveerd</span><?php endif; ?></section>
 <section class="sandbox-card"><h2>4. Publiceren</h2><p>Controleer wat nog nodig is om deze versie veilig vrij te geven.</p><a class="sandbox-button" href="#releasevoorbereiding">Release voorbereiden</a></section>
 </div>
+<section class="sandbox-card" id="ontwikkelwachtrij">
+<h2>Mijn ontwikkelwachtrij</h2><p class="sandbox-muted">Laatste 15 eigen opdrachten, vanuit alle schermen. Dit overzicht is geen vrijgave voor AI-uitvoering of productie.</p>
+<?php if ($queue===null): ?><p role="status">Actuele opdrachten niet beschikbaar.</p>
+<?php elseif (!$queue): ?><p>Nog geen opdrachten geregistreerd.</p>
+<?php else:
+    $groups=['received'=>[],'assessment'=>[],'development'=>[],'review'=>[],'attention'=>[]];
+    foreach ($queue as $item) {
+        $phase=$item['phase']??null;$state=$item['state']??null;$ci=$item['ci']??null;
+        $group=match(true) {
+            in_array($state,['blocked','uncertain','sending'],true),in_array($phase,['attention','stopped'],true),$ci==='failed'=>'attention',
+            $phase==='linked'&&in_array($ci,['review','merged'],true)=>'review',
+            in_array($phase,['running','built','linked'],true)=>'development',
+            in_array($phase,['assessed','waiting'],true)=>'assessment',
+            default=>'received',
+        };
+        $groups[$group][]=$item;
+    }
+?>
+<div class="sandbox-actions">
+<?php foreach (['received'=>'Ontvangen','assessment'=>'Beoordeling geregistreerd','development'=>'Ontwikkeling geregistreerd','review'=>'Review of integratie gemeld','attention'=>'Aandacht vereist'] as $key=>$label): ?>
+<div><small><?= $h($label) ?></small><h3><?= count($groups[$key]) ?></h3></div>
+<?php endforeach; ?>
+</div>
+<p class="sandbox-muted">Laatst geregistreerde fase; actuele CI en vrijgave zijn niet in deze telling bevestigd.</p>
+<?php foreach ($groups as $group=>$items): foreach ($items as $item): ?>
+<details style="border-top:1px solid #8794a2;padding:10px 0"><summary><?= $h($item['title']??'') ?> · <?= $h($item['module']??'') ?></summary>
+<p><?= nl2br($h($item['description']??'')) ?></p>
+<p class="sandbox-muted">Registratie: <?= $h($item['created']??'') ?> · Fase: <?= $h($item['phase']??'nog niet beoordeeld') ?><?php if (isset($item['external_id'])): ?> · Issue #<?= $h($item['external_id']) ?><?php endif; ?></p>
+<p><a href="/office-test/instellingen/ontwikkelen/opdracht#opdracht-<?= $h($item['id']??'') ?>">Open opdracht en technisch bewijs</a></p>
+</details>
+<?php endforeach; endforeach; endif; ?>
+<p><a class="sandbox-button" href="/office-test/instellingen/ontwikkelen/opdracht">Opdrachtenoverzicht</a> <span class="sandbox-disabled">Codex-start · afzonderlijke beheerautorisatie vereist</span></p>
+</section>
 <section class="sandbox-table" id="functionele-beoordeling"><h2>Functionele beoordeling</h2>
 <p class="sandbox-muted">Alleen geregistreerde beoordelingen van de actieve sandboxversie tellen mee. Dit overzicht is geen ontwikkelplanning of technische releasegoedkeuring.</p>
 <?php if ($overview===null): ?>
