@@ -43,6 +43,26 @@ $evidence=null;
 $catalog=require $src.'/Approval/office-test-module-acceptance-catalog.php';
 $module=$_GET['module']??null;
 if ($module!==null&&(!is_string($module)||!isset($catalog[$module]))) {http_response_code(400);exit('Onbekende module.');}
+if ($method==='POST'&&($_POST['action']??null)==='release-for-development') {
+    if (isset($_GET['export'])||$module!==null||getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')!=='enabled'
+        ||($_SERVER['HTTP_ORIGIN']??'')!=='https://office-test.brebobv.nl') {http_response_code(400);exit('Ongeldige ontwikkelvrijgave.');}
+    $id=$_POST['request_id']??null;$expected=$_POST['expected']??null;$token=$_POST['csrf']??null;
+    $scope=$_POST['scope']??null;$instruction=$_POST['instruction']??null;
+    if ($release===null||($_POST['release']??null)!==$release) {http_response_code(409);exit('Sandboxversie gewijzigd.');}
+    if (!is_string($id)||!preg_match('/\A[a-f0-9]{32}\z/D',$id)||!is_string($expected)||!preg_match('/\A[1-9][0-9]{0,14}\z/D',$expected)
+        ||!is_string($token)||!hash_equals(hash_hmac('sha256','cc-development-release-v1:'.$release.':'.$id.':'.$expected,$operator->sessionId),$token)
+        ||!is_string($scope)||strlen($scope)>240||!is_string($instruction)||trim($instruction)===''||strlen($instruction)>2000
+        ||($_POST['sdk_ack']??null)!=='yes') {http_response_code(422);exit('Controleer bronbestand, geschoonde instructie en expliciete SDK-toestemming.');}
+    try {
+        require_once $src.'/Approval/OfficeDevelopmentRequest.php';
+        if (OfficeSandboxOverview::release(dirname(__DIR__))!==$release) {http_response_code(409);exit('Sandboxversie gewijzigd.');}
+        $receipt=\Brebo\Office\Approval\OfficeDevelopmentRequest::call(['action'=>'release-for-development','id'=>$id,'actor'=>$operator->operatorId,
+            'release'=>$release,'expected'=>(int)$expected,'scope'=>trim($scope),
+            'instruction'=>trim(str_replace(["\r\n","\r"],"\n",$instruction)),'authorize_sdk'=>true]);
+        if (($receipt['id']??null)!==$id||!is_string($receipt['phase']??null)) throw new RuntimeException('Geen bevestiging.');
+    } catch (Throwable $e) {http_response_code(409);exit('Vrijgave niet bevestigd. Controleer het overzicht, haalbaarheidsbesluit en de ontwikkelservice.');}
+    header('Location: /office-test/instellingen/ontwikkelen#ontwikkelwachtrij',true,303);exit;
+}
 if ($method==='POST'&&($_POST['action']??null)==='request-review') {
     if (isset($_GET['export'])||$module!==null||getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')!=='enabled'
         ||($_SERVER['HTTP_ORIGIN']??'')!=='https://office-test.brebobv.nl') {http_response_code(400);exit('Ongeldige opdrachtbeoordeling.');}
@@ -140,7 +160,7 @@ if ($release!==null&&getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')==='enabl
 <section class="sandbox-card"><h2>4. Publiceren</h2><p>Controleer wat nog nodig is om deze versie veilig vrij te geven.</p><a class="sandbox-button" href="#releasevoorbereiding">Release voorbereiden</a></section>
 </div>
 <section class="sandbox-card" id="ontwikkelwachtrij">
-<h2>Mijn ontwikkelwachtrij</h2><p class="sandbox-muted">Laatste 15 eigen opdrachten, vanuit alle schermen. Dit overzicht is geen vrijgave voor AI-uitvoering of productie.</p>
+<h2>Mijn ontwikkelwachtrij</h2><p class="sandbox-muted">Laatste 15 eigen opdrachten, vanuit alle schermen. Een haalbaarheidsbesluit start niets. Alleen afzonderlijk vrijgegeven, afgebakende opdrachten gaan naar de ontwikkelservice; nooit naar productie.</p>
 <?php if ($queue===null): ?><p role="status">Actuele opdrachten niet beschikbaar.</p>
 <?php elseif (!$queue): ?><p>Nog geen opdrachten geregistreerd.</p>
 <?php else:
@@ -150,7 +170,7 @@ if ($release!==null&&getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')==='enabl
         $group=match(true) {
             in_array($state,['blocked','uncertain','sending'],true),in_array($phase,['attention','stopped'],true),$ci==='failed'=>'attention',
             $phase==='linked'&&in_array($ci,['review','merged'],true)=>'review',
-            in_array($phase,['running','built','linked'],true)=>'development',
+            in_array($phase,['release-queued','release-claimed','running','built','linked'],true)=>'development',
             in_array($phase,['assessed','waiting'],true),$decision==='feasible'=>'assessment',
             in_array($decision,['rejected','information'],true)=>'attention',
             default=>'received',
@@ -186,9 +206,29 @@ if ($release!==null&&getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')==='enabl
 <p class="sandbox-muted">Dit besluit blijft intern. Het start geen Codex-opdracht en wijzigt geen extern issue.</p>
 </form>
 <?php elseif (!array_key_exists('review_seq',$item)): ?><p class="sandbox-muted">Beoordelingsbediening vereist de bijgewerkte lokale ontwikkelservice.</p><?php endif; ?>
+<?php if (($item['sdk_release_enabled']??false)===true&&($item['phase']??null)===null
+    &&($item['review_decision']??null)==='feasible'&&($item['review_release']??null)===$release
+    &&($item['state']??null)==='submitted'&&in_array($item['delivery']??null,['private','public-consent'],true)
+    &&isset($item['external_id'])&&(int)$item['external_id']!==2498):
+    $seq=(string)$item['review_seq'];
+    $startToken=hash_hmac('sha256','cc-development-release-v1:'.$release.':'.$item['id'].':'.$seq,$operator->sessionId);
+?>
+<form method="post" action="/office-test/instellingen/ontwikkelen" style="border-top:1px solid #8794a2;padding:12px 0">
+<input type="hidden" name="action" value="release-for-development"><input type="hidden" name="request_id" value="<?= $h($item['id']) ?>">
+<input type="hidden" name="release" value="<?= $h($release) ?>"><input type="hidden" name="expected" value="<?= $h($seq) ?>"><input type="hidden" name="csrf" value="<?= $h($startToken) ?>">
+<label style="display:block">Beoordeeld bronbestand (één bestaand document, CSS/JS of testbestand)<input name="scope" required maxlength="240" style="display:block;width:100%;box-sizing:border-box" placeholder="docs/voorbeeld.md"></label>
+<label style="display:block;margin:10px 0">Geschoonde bouwinstructie<textarea name="instruction" required maxlength="2000" style="display:block;width:100%;box-sizing:border-box"></textarea></label>
+<label><input type="checkbox" name="sdk_ack" value="yes" required> Ik heb de bron op deze versie gecontroleerd en geef expliciet toestemming om uitsluitend die bron en deze instructie aan Codex te verstrekken.</label>
+<p><button class="sandbox-button" type="submit">Vrijgeven voor ontwikkeling</button></p>
+<p class="sandbox-muted">De ontwikkelservice verwerkt de vrijgave afzonderlijk. Geen automatische publicatie, merge of productie. Een gewijzigde ontwikkelbasis blokkeert de bouw.</p>
+</form>
+<?php elseif (($item['phase']??null)==='release-queued'): ?><p role="status">Vrijgave geregistreerd · wacht op de ontwikkelservice. Dit is nog geen gestarte Codex-opdracht.</p>
+<?php elseif (($item['phase']??null)==='release-claimed'): ?><p role="status">Vrijgave opgehaald · uitvoering nog niet bevestigd. Geen automatische herstart.</p>
+<?php elseif (($item['review_decision']??null)==='feasible'&&($item['phase']??null)===null): ?><p class="sandbox-muted">Vrijgave vereist een actuele haalbaarheidsbeoordeling, bevestigde externe overdracht en geactiveerde ontwikkelservice.</p>
+<?php endif; ?>
 </details>
 <?php endforeach; endforeach; endif; ?>
-<p><a class="sandbox-button" href="/office-test/instellingen/ontwikkelen/opdracht">Opdrachtenoverzicht</a> <span class="sandbox-disabled">Codex-start · afzonderlijke beheerautorisatie vereist</span></p>
+<p><a class="sandbox-button" href="/office-test/instellingen/ontwikkelen/opdracht">Opdrachtenoverzicht</a> <span class="sandbox-disabled">Codex-start · alleen via afzonderlijke, afgebakende vrijgave</span></p>
 </section>
 <section class="sandbox-table" id="functionele-beoordeling"><h2>Functionele beoordeling</h2>
 <p class="sandbox-muted">Alleen geregistreerde beoordelingen van de actieve sandboxversie tellen mee. Dit overzicht is geen ontwikkelplanning of technische releasegoedkeuring.</p>
