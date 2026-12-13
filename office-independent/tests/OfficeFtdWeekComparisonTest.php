@@ -51,4 +51,22 @@ checkWeek($r['totals']['written_seconds']===null&&$r['totals']['difference_secon
 rejectWeek(fn()=>$read($snapshot([$claim,$claim]),[51=>$evidence([$eight])]));
 rejectWeek(fn()=>$read($snapshot([array_replace($claim,['office_person_id'=>62])]),[51=>$evidence([$eight])]));
 rejectWeek(fn()=>$read($snapshot([array_replace($claim,['written_seconds'=>18000])]),[51=>$evidence([$eight])]));
+require_once dirname(__DIR__).'/src/Inzet/OfficeInzetPlanningWorkbench.php';
+require_once dirname(__DIR__).'/src/Inzet/OfficeFtdWeekSource.php';
+use Brebo\Office\Inzet\OfficeInzetPlanningWorkbench;
+use Brebo\Office\Inzet\OfficeFtdWeekSource;
+$r=$read($snapshot([$claim]),[51=>$evidence([$five])]);
+$render=OfficeInzetPlanningWorkbench::renderWeek([], [51,52],2026,50,[51=>'Project A',52=>'Project B'],
+    [],null,false,null,null,[61=>'Testmedewerker'],['availability'=>[],'closed_holidays'=>[],
+    'actual_net'=>[],'ftd_comparison'=>$r]);
+checkWeek(str_contains($render,'FTD geschreven: 8,0 u')&&str_contains($render,'ROOD · Buiten ingestelde marge')
+    &&str_contains($render,'+3:00:00')&&str_contains($render,'geen Office-goedkeuring'),'Week display missing comparison');
+$render=OfficeInzetPlanningWorkbench::renderWeek([], [52],2026,50,[51=>'Verborgen',52=>'Project B'],
+    [],null,false,null,null,[61=>'Testmedewerker'],['availability'=>[],'closed_holidays'=>[],
+    'actual_net'=>[],'ftd_comparison'=>$r]);
+checkWeek(!str_contains($render,'FTD geschreven:')&&!str_contains($render,'Verborgen'),'Hidden project displayed');
+checkWeek(OfficeFtdWeekSource::inventoryFresh('2026-12-13T23:59:00+00:00',$now,60),'Fresh inventory rejected');
+checkWeek(!OfficeFtdWeekSource::inventoryFresh('2026-12-13T23:58:00+00:00',$now,60),'Expired inventory accepted');
+checkWeek(!OfficeFtdWeekSource::inventoryFresh('2026-02-31T12:00:00+00:00',$now,604800),'Invalid date accepted');
+checkWeek(!OfficeFtdWeekSource::inventoryFresh('2026-12-14T00:00:01+00:00',$now,60),'Future inventory accepted');
 echo "FTD_WEEK_COMPARISON_PASS\n";
