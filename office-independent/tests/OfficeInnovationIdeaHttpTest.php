@@ -251,6 +251,18 @@ try{
     $eventsBefore=(int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn();
     [$code]=$request(72,$scenarioForm);$must($code===403,'nonadmin_scenario_denied');
     [$code]=$request(73,array_replace($scenarioForm,['annual_cost'=>'']));$must($code===422,'missing_scenario_input_denied');
+    $doc=new DOMDocument();$previous=libxml_use_internal_errors(true);$doc->loadHTML('<?xml encoding="UTF-8" ?>'.$archiveHtml);
+    libxml_clear_errors();libxml_use_internal_errors($previous);
+    $xpath=new DOMXPath($doc);
+    $must($xpath->query('//section[@id="businesscase"]//textarea[@name="assumptions" and not(@required)]')->length===1
+        &&$xpath->query('//a[@href="#businesscase"]')->length===1,'scenario_visible_and_notes_optional');
+    $emptyScenario=array_replace($scenarioForm,['assumptions'=>'']);
+    [$code,$emptyHtml]=$request(73,$emptyScenario);
+    $must($code===200&&str_contains($emptyHtml,'Nog niet onderbouwd: geen grondslag of bronnen opgegeven.')
+        &&str_contains($emptyHtml,'EUR 18.000,00')&&str_contains($emptyHtml,'data-save-state="draft"'),'scenario_empty_notes_calculates_without_inventing_basis');
+    unset($emptyScenario['assumptions']);
+    [$code,$emptyHtml]=$request(73,$emptyScenario);
+    $must($code===200&&str_contains($emptyHtml,'Nog niet onderbouwd: geen grondslag of bronnen opgegeven.'),'scenario_omitted_optional_notes_calculates');
     [$code,$scenarioHtml]=$request(73,$scenarioForm);
     $must($code===200&&str_contains($scenarioHtml,'Businesscaseconcept berekend')&&str_contains($scenarioHtml,'data-save-state="draft"')
         &&str_contains($scenarioHtml,'EUR 18.000,00'),'local_scenario_preview');
@@ -295,6 +307,20 @@ try{
     $must((int)$savedScenario['revision']===17&&$savedScenario['assessment']===$scenarioNote,'scenario_survives_later_review');
     [$code,$reportHtml]=$request(73,null,$detailQuery.'&revision=18&view=feasibility-report');
     $must($code===200&&str_contains($reportHtml,'EUR 18.000,00')&&str_contains($reportHtml,'FICTIEF latere beoordeling na scenario.'),'later_report_preserves_scenario_and_current_review');
+    // An unsubstantiated scenario can also be saved deliberately; the report retains the warning.
+    [$code,$latestHtml]=$request(73,null,$detailQuery);
+    $optionalForm=$form($latestHtml,'businesscase_preview')+['investment'=>'12000','annual_benefit'=>'8000','annual_cost'=>'2000','horizon'=>'5'];
+    [$code,$optionalHtml]=$request(73,$optionalForm);
+    $must($code===200&&str_contains($optionalHtml,'Nog niet onderbouwd:'),'optional_scenario_preview_for_save');
+    $doc=new DOMDocument();$previous=libxml_use_internal_errors(true);$doc->loadHTML('<?xml encoding="UTF-8" ?>'.$optionalHtml);
+    libxml_clear_errors();libxml_use_internal_errors($previous);
+    $xpath=new DOMXPath($doc);
+    $optionalNote=$xpath->query('//textarea[@name="assessment"]')->item(0)->textContent;
+    [$code]=$request(73,$form($optionalHtml,'transition')+['status'=>'feasibility','priority'=>'normal','assessment'=>$optionalNote,'reason'=>'']);
+    $must($code===303,'optional_scenario_explicit_save');
+    [$code,$optionalReport]=$request(73,null,$detailQuery.'&revision=19&view=feasibility-report');
+    $must($code===200&&str_contains($optionalReport,'Nog niet onderbouwd: geen grondslag of bronnen opgegeven.')
+        &&str_contains($optionalReport,'EUR 18.000,00'),'optional_scenario_report_preserves_unknown_basis');
     echo "OFFICE_INNOVATION_IDEA_HTTP=PASS checks=".$checks."\n";
 }finally{
     if(is_resource($process)){proc_terminate($process);proc_close($process);}

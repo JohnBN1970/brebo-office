@@ -269,6 +269,9 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <a class="idea-button" href="<?= $h($boardUrl) ?>">Terug naar innovatieboard</a>
 <h2><?= $h($idea['title']) ?></h2>
 <p class="idea-muted"><?= $h($states[$state]??'Onbekend') ?> · <?= $h($categories[$idea['category']]??'Overig') ?> · <?= $h($priorities[$idea['priority']]??'Normaal') ?> · <?= $h($idea['created']??'') ?></p>
+<?php if(in_array($state,OfficeInnovationFeasibility::STATES,true)): ?>
+<div class="idea-actions"><a class="idea-button idea-businesscase-action" href="#businesscase">Businesscase berekenen</a></div>
+<?php endif; ?>
 <?php if(!$researchArchiveUnavailable&&!$businessCaseUnavailable&&((int)$idea['revision']===1||$savedReview!==null)): ?>
 <div class="idea-actions"><a class="idea-button" href="<?= $h($detailUrl.'&revision='.$idea['revision'].'&view=feasibility-report') ?>">Haalbaarheidsrapport bekijken</a>
 <a class="idea-button" href="<?= $h($detailUrl.'&revision='.$idea['revision'].'&view=feasibility-pdf') ?>">Concept-PDF</a>
@@ -325,7 +328,7 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <?php else: ?><p class="idea-muted">Openbaar bronnenonderzoek is nog niet afzonderlijk vrijgegeven.</p><?php endif; ?>
 <?php else: ?><p class="idea-muted">Externe AI is nog niet vrijgegeven. De interne onderzoeksopzet werkt zonder AI-provider.</p><?php endif; ?>
 </form></details>
-<details class="idea-businesscase"><summary>Businesscase berekenen</summary>
+<section class="idea-businesscase" id="businesscase" aria-labelledby="businesscase-heading"><h3 id="businesscase-heading">Businesscase berekenen</h3>
 <p class="idea-muted">Lokaal rekenvoorbeeld op basis van handmatige invoer. Vul elk bedrag bewust in; 0 is een echte aanname, niet onbekend. Geen AI, automatische opslag of investeringsbesluit.</p>
 <?php $scenarioId=bin2hex(random_bytes(16)); ?>
 <form method="post" action="<?= $h($detailUrl) ?>">
@@ -340,9 +343,9 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <div class="idea-field"><label for="scenario-cost">Jaarlijkse extra exploitatiekosten (EUR)</label><input id="scenario-cost" name="annual_cost" inputmode="decimal" maxlength="11" required></div>
 <div class="idea-field"><label for="scenario-horizon">Looptijd (1–20 jaar)</label><input id="scenario-horizon" name="horizon" type="number" min="1" max="20" required></div>
 </div>
-<div class="idea-field"><label for="scenario-assumptions">Grondslag, bronnen en onzekerheden</label><textarea id="scenario-assumptions" name="assumptions" maxlength="1000" required></textarea></div>
-<button class="idea-button" type="submit">Businesscaseconcept berekenen</button>
-</form></details>
+<div class="idea-field"><label for="scenario-assumptions">Grondslag, bronnen en onzekerheden (optioneel)</label><textarea id="scenario-assumptions" name="assumptions" maxlength="1000" placeholder="Toelichting kan ook later worden toegevoegd."></textarea><p class="idea-muted">Zonder toelichting wordt de berekening aangeduid als nog niet onderbouwd.</p></div>
+<button class="idea-button idea-businesscase-action" type="submit">Businesscase berekenen</button>
+</form></section>
 <?php endif; ?>
 <?php $previewForIdea=$feasibilityPreview!==null&&$feasibilityPreview['idea_id']===$idea['id']&&$feasibilityPreview['revision']===(int)$idea['revision']; ?>
 <?php if($previewForIdea): ?><div class="idea-alert" role="status"><strong><?= $feasibilityPreview['mode']==='businesscase'?'Businesscaseconcept berekend — nog niet opgeslagen.':'Onderzoeksconcept voorbereid — nog niet opgeslagen.' ?></strong><p><?= $feasibilityPreview['mode']==='businesscase'?'Controleer de invoer, berekening, grondslag en onzekerheden.':'Controleer en vul feiten, bronnen, peildata, tegenbewijs en toetscriteria aan.' ?> Onderstaande beoordeling is alleen een bewerkbaar concept. De huidige opgeslagen beoordeling blijft ongewijzigd tot je bewust opslaat.</p><?php if(($idea['assessment']??'')!==''): ?><details><summary>Huidige opgeslagen beoordeling (behouden in historie)</summary><pre><?= $h($idea['assessment']) ?></pre></details><?php endif; ?></div><?php endif; ?>

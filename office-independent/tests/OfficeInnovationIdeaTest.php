@@ -202,9 +202,17 @@ ideaDenied(fn()=>$businessClass::calculate(array_replace($scenarioInput,['assump
 $scenario=$businessClass::calculate(array_replace($scenarioInput,['annual_benefit'=>'1000']));
 ideaVerify($scenario['annual_net']===-100000&&$scenario['net_over_horizon']===-1700000&&$scenario['payback_years']===null,'negative flow no payback');
 ideaVerify($businessClass::calculate(array_replace($scenarioInput,['investment'=>'0']))['payback_years']===null,'zero investment no payback ratio');
-foreach([['annual_cost'=>''],['investment'=>'-1'],['investment'=>'1e5'],['investment'=>'100000000'],['annual_benefit'=>'1,234'],['horizon'=>'21'],['assumptions'=>'']] as $bad){
+foreach([['annual_cost'=>''],['investment'=>'-1'],['investment'=>'1e5'],['investment'=>'100000000'],['annual_benefit'=>'1,234'],['horizon'=>'21'],['assumptions'=>null],['assumptions'=>[]],['assumptions'=>str_repeat('a',1001)]] as $bad){
     ideaDenied(fn()=>$businessClass::calculate(array_replace($scenarioInput,$bad)),'invalid scenario input denied');
 }
+foreach([''," \r\n ",'OK'] as $optional){
+    $optionalInput=array_replace($scenarioInput,['assumptions'=>$optional]);
+    $optionalResult=$businessClass::calculate($optionalInput);
+    ideaVerify($optionalResult['assumptions']===trim($optional)&&$optionalResult['net_over_horizon']===1800000,'optional short or empty note does not block arithmetic');
+    if(trim($optional)==='')ideaVerify(str_contains($businessClass::note($optionalInput,4),'Nog niet onderbouwd: geen grondslag of bronnen opgegeven.'),'empty note explicitly unsubstantiated');
+}
+$missingNote=$scenarioInput;unset($missingNote['assumptions']);
+ideaVerify($businessClass::calculate($missingNote)['annual_net']===600000&&str_contains($businessClass::note($missingNote,4),'Nog niet onderbouwd:'),'omitted optional note accepted');
 $scenarioNote=$businessClass::note($scenarioInput,4);
 ideaVerify(str_starts_with($scenarioNote,Idea::BUSINESSCASE_HEADER."\n")&&str_contains($scenarioNote,'EUR 18.000,00')&&strlen($scenarioNote)<=4000,'scenario note uses existing bounded review contract');
 $sample=['revision'=>5,'title'=>'Fictief haalbaarheidsidee','category'=>'process','status'=>'feasibility','priority'=>'normal',

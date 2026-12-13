@@ -31,12 +31,12 @@ final class OfficeInnovationBusinessCase
         $benefit=self::cents($input['annual_benefit']??null);
         $cost=self::cents($input['annual_cost']??null);
         $years=$input['horizon']??null;
-        $assumptions=$input['assumptions']??null;
+        $assumptions=array_key_exists('assumptions',$input)?$input['assumptions']:'';
         if(is_string($assumptions))$assumptions=str_replace(["\r\n","\r"],"\n",$assumptions);
         if(!is_string($years)||!preg_match('/\A(?:[1-9]|1[0-9]|20)\z/D',$years)
-            ||!is_string($assumptions)||strlen(trim($assumptions))<10||strlen($assumptions)>1000
+            ||!is_string($assumptions)||strlen($assumptions)>1000
             ||!preg_match('//u',$assumptions)||preg_match('/[\x00-\x08\x0b-\x1f\x7f]/',$assumptions)){
-            throw new InvalidArgumentException('Kies 1 tot 20 jaar en beschrijf de herkomst en onzekerheid van de invoer.');
+            throw new InvalidArgumentException('Kies 1 tot 20 jaar. Een eventuele toelichting mag maximaal 1000 bytes bevatten en geen ongeldige tekens.');
         }
         // Bounds keep all monetary arithmetic in exact 64-bit cents.
         $annual=$benefit-$cost;
@@ -62,7 +62,7 @@ final class OfficeInnovationBusinessCase
             ."Horizon: ".$r['horizon']." jaar\n"
             ."Cumulatief saldo (jaarnetto × horizon min investering): ".self::euros($r['net_over_horizon'])."\n"
             ."Eenvoudige terugverdientijd (investering gedeeld door jaarnetto): ".$payback."\n\n"
-            ."Handmatig opgegeven grondslag en onzekerheden:\n".$r['assumptions']."\n\n"
+            ."Handmatig opgegeven grondslag en onzekerheden:\n".($r['assumptions']===''?'Nog niet onderbouwd: geen grondslag of bronnen opgegeven.':$r['assumptions'])."\n\n"
             ."Toets de volumes, prijzen, kosten, tijdpad en gevoeligheden onafhankelijk. Dit is een scenario, geen investeringsbegroting, gegarandeerd rendement of GO-besluit.";
     }
 
