@@ -439,6 +439,8 @@ officeTestMigrateMarketingContent($db, $candidate);
 // Office-test installer; the VPS requires its separate approved DB preflight.
 require_once __DIR__.'/office_test_deal_intake_migration.php';
 officeTestMigrateDealIntake($db, $candidate);
+require_once __DIR__.'/office_test_deal_customer_intake_migration.php';
+officeTestMigrateDealCustomerIntake($db, $candidate);
 
 // Stock reservations require the independently verified procurement parents.
 // Install only through the existing isolated test installer after explicit approval.
