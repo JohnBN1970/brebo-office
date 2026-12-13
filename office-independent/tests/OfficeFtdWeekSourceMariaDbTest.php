@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__).'/src/Inzet/OfficeFtdWeekSource.php';
 require_once dirname(__DIR__).'/src/Inzet/OfficeInzetWeekSnapshot.php';
+require_once dirname(__DIR__).'/src/Inzet/OfficeInzetHoursOverview.php';
 require_once dirname(__DIR__).'/src/Inzet/OfficeInzetPlanningWorkbench.php';
 require_once dirname(__DIR__,2).'/scripts/deployment/office_test_ftd_project_link_migration.php';
 require_once dirname(__DIR__,2).'/scripts/deployment/office_test_ftd_person_link_migration.php';
