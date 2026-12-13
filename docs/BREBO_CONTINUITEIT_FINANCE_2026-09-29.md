@@ -251,3 +251,19 @@ De organisatiebrede liquiditeitsprojectie gebruikt nu `ProjectReferenceGatewayIn
 Leveranciersresolutie en Moneybird-masterdata-mutaties lopen nu via `SupplierOrganizationGatewayInterface`. `MoneybirdSupplierResolver` kent geen Drupal entities meer. De tijdelijke `DrupalSupplierOrganizationGateway` bevat als enige de huidige node-opslag en bewaakt dezelfde harde regel: bestaande niet-lege BREBO-velden worden nooit stilletjes door Moneybird overschreven; alleen lege velden mogen worden verrijkt.
 
 De financiële fasepoorten gebruiken nu `FinancialPhaseGateRepositoryInterface`. `FinancialPhaseGateManager` kent geen Drupal databaseverbinding of tabellen meer; blokkades, vier-ogen-uitzonderingen en auditpersistente opslag zitten achter `DatabaseFinancialPhaseGateRepository`. Gate-policy, exception-dekking, vervaldatumcontrole, requester/approver-scheiding en fail-closed gedrag blijven inhoudelijk ongewijzigd.
+
+
+## Hervatpunt gecontroleerd op 9 december 2026 — historische Finance-ontkoppelslag
+
+Dit is een verificatie van de afgeronde legacy Finance-reeks tot en met PR #1066 (4 oktober 2026), geen verklaring dat dit de nieuwste Office-release is. De latere Office-native ontwikkelketen en actuele centrale pipeline hebben voorrang; lees de actuele develop, AGENTS.md en open PR's vóór verdere wijzigingen.
+
+- #1061: PayablesWorkQueueBuilder achter repository.
+- #1062: ProjectFinancialClosureManager achter repository; afsluitblockers en forecast/source-state controle behouden.
+- #1063: FinancialEuroTraceFindingSynchronizer achter repository.
+- #1064: ControlFindingManager achter repository; bewijs, vier-ogen en audit blijven domeinregels.
+- #1065: PurchaseInvoiceCodingManager achter repository; projectcodering, orderregels, match-reset en audit. Merge 1b21dd7dcc73334049c95a4857fb263587f3cf2b; deploy #1150 groen.
+- #1066: ReceivablesDunningManager achter repository voor database en KeyValue; configuratieafhankelijkheid resteert. Callers en unit-test aangepast. Merge 3b6a7539d766d7ecbf9706bd0349dfe19efea527; drie PR-workflows groen; deploy #1151, Finance Operational Acceptance #374, Finance Real Render Smoke #364 en Project Operational Acceptance #374 groen.
+
+### Hervatregel voor deze deelketen
+
+Inventariseer eerst de actuele resterende directe Drupal-afhankelijkheden; oude code-searchresultaten zijn niet betrouwbaar als actuele lijst. Controleer overlap met de Office-native Finance-implementatie en voorkom dubbel werk. Indien nog relevant: ChangeOrderManager (inclusief transactionele clientgoedkeuring en omzetmutatie), BillingControlManager, PurchaseInvoiceIntakeDestination en overige directe Connection-afhankelijkheden. Werk in samenhangende batches met contract, adapter, domeinregels, regressietests en bestaande centrale pipeline. Geen nieuwe parallelle pipeline. Geen productie-uitrol op basis van deze historische status; volg de actuele vrijgavegrenzen. Finance pas gereed verklaren na actuele end-to-end acceptatie. De Calc-publicatieafwijking uit een andere chat behoort niet tot deze Finance-hervatpositie.
