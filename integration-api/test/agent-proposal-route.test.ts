@@ -127,7 +127,8 @@ describe("signed innovation research proposals",()=>{
   it("requires signed opt-in and returns only a complete unverified proposal",async()=>{
     const data=await idea();
     expect((await worker.fetch(await request(data),enabled)).status).toBe(404);
-    expect((await worker.fetch(await request(data),{...flags,OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED:""})).status).toBe(404);
+    const privacyDisabled={...flags,OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED:""};
+    expect((await worker.fetch(await request(data),privacyDisabled)).status).toBe(404);
     expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(data),headers:{"Content-Type":"application/json"}}),flags)).status).toBe(401);
     const id=crypto.randomUUID();
     const response=await worker.fetch(await request(data,id),flags);
