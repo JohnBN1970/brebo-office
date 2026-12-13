@@ -11,8 +11,8 @@ concurrency:
   group: office-test-central-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  validate:
-    name: Office-test source gate
+  core:
+    name: Office-test core regression
     runs-on: ubuntu-latest
     services:
       report-db:
@@ -54,15 +54,6 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: integration-api/package-lock.json
-      - name: Verify Calc and Marketing AI proposal and Integration API contracts
-        working-directory: integration-api
-        run: |
-          set -euo pipefail
-          npm ci
-          npm run typecheck
-          npm run test
-          npx vitest run --config vitest.marketing.config.ts
-          npm run deploy:dry-run
       - name: Verify Hostinger deployment shell syntax
         run: bash -n scripts/deployment/deploy_office_test.sh
       - name: Verify VPS deployment shell syntax
@@ -486,18 +477,6 @@ jobs:
           php office-independent/tests/OfficeMailAiPreviewTest.php
           php office-independent/tests/OfficeWorkspaceLinksHttpTest.php
           SALES_JSDOM_MODULE="$RUNNER_TEMP/sales-dom/node_modules/jsdom" node office-independent/tests/OfficeDashboardDomTest.cjs
-      - name: Verify CompanyControl workspace readability in Chromium
-        env:
-          OFFICE_WORKSPACE_BROWSER_ARTIFACTS: ${{ runner.temp }}/companycontrol-workspace-browser
-        run: python3 scripts/ci/test_companycontrol_workspace_browser.py
-      - name: Preserve CompanyControl browser evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: companycontrol-workspace-browser
-          path: ${{ runner.temp }}/companycontrol-workspace-browser
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Validate CRM project handoff against both persisted mapping paths
         run: php office-independent/tests/OfficeCrmProjectHandoffTest.php
       - name: Validate native CRM direct project adapter
@@ -518,6 +497,66 @@ jobs:
           python3 -m py_compile office-independent/deployment/hostinger/mount-project-detail-v3.py
           for file in office-independent/tests/test_project_kickstart_*.php office-independent/tests/test_project_execution_start_gate.php; do php "$file"; done
           python3 office-independent/tests/test_project_kickstart_mount.py
+  integration_api:
+    name: Office-test AI and API regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: integration-api/package-lock.json
+      - name: Verify Calc and Marketing AI proposal and Integration API contracts
+        working-directory: integration-api
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run typecheck
+          npm run test
+          npx vitest run --config vitest.marketing.config.ts
+          npm run deploy:dry-run
+
+  workspace_browser:
+    name: Office-test workspace browser regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, bcmath, curl, zip, simplexml, gd
+          coverage: none
+      - name: Verify CompanyControl workspace readability in Chromium
+        env:
+          OFFICE_WORKSPACE_BROWSER_ARTIFACTS: ${{ runner.temp }}/companycontrol-workspace-browser
+        run: python3 scripts/ci/test_companycontrol_workspace_browser.py
+      - name: Preserve CompanyControl browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: companycontrol-workspace-browser
+          path: ${{ runner.temp }}/companycontrol-workspace-browser
+          if-no-files-found: ignore
+          retention-days: 7
+
+  validate:
+    name: Office-test source gate
+    runs-on: ubuntu-latest
+    needs: [core, integration_api, workspace_browser]
+    if: always()
+    steps:
+      - name: Require every regression group to succeed
+        env:
+          CORE: ${{ needs.core.result }}
+          API: ${{ needs.integration_api.result }}
+          BROWSER: ${{ needs.workspace_browser.result }}
+        run: |
+          set -euo pipefail
+          test "$CORE" = success
+          test "$API" = success
+          test "$BROWSER" = success
+          echo OFFICE_SOURCE_GATE_PASS
   inventory:
     name: Office-test deployment and acceptance
     environment: office-test
