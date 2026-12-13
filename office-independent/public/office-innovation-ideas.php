@@ -110,7 +110,7 @@ $counts=[];foreach($grouped as $key=>$rows)$counts[$key]=count($rows);
 .idea-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
 .idea-field{display:block;margin:12px 0}.idea-field label{display:block;font-weight:650;margin-bottom:5px}
 .idea-field input,.idea-field textarea,.idea-field select{box-sizing:border-box;width:100%;padding:10px;border:1px solid GrayText;border-radius:7px;background:Canvas;color:CanvasText;font:inherit}
-.idea-field textarea{min-height:90px}.idea-board{display:grid;grid-template-columns:repeat(4,minmax(230px,1fr));gap:12px;overflow-x:auto;padding-bottom:8px}
+.idea-field textarea{min-height:90px}.idea-board{display:grid;grid-template-columns:repeat(8,minmax(230px,1fr));gap:12px;overflow-x:auto;padding-bottom:8px}
 .idea-column{min-width:230px;border:1px solid GrayText;border-radius:10px;padding:10px;background:color-mix(in srgb,Canvas 94%,GrayText 6%)}
 .idea-column h2{font-size:.95rem;margin:4px 0 12px}.idea-count{display:inline-block;border:1px solid GrayText;border-radius:20px;padding:1px 8px;margin-left:5px;font-size:.8rem}
 .idea-card{padding:13px;margin:0 0 10px}.idea-card h3{margin:5px 0 8px;font-size:1rem}.idea-card p{overflow-wrap:anywhere}
@@ -172,7 +172,7 @@ $counts=[];foreach($grouped as $key=>$rows)$counts[$key]=count($rows);
 <?php else: ?>
 <section class="idea-panel"><h2>Mijn ideeën</h2><p class="idea-muted">Alleen jouw eigen inzendingen zijn zichtbaar. De directiebeoordeling en eventuele vervolgstappen worden hier bijgewerkt zodra die zijn vastgelegd.</p>
 <?php if($ideas===[]): ?><p class="idea-empty">Je hebt nog geen ideeën ingediend.</p><?php endif; ?>
-<?php foreach($ideas as $idea): ?><article class="idea-card"><p class="idea-muted"><?= $h($categories[$idea['category']]??'Overig') ?> · <?= $h($idea['created']??'') ?></p><h3><?= $h($idea['title']) ?></h3><p><strong>Status:</strong> <?= $h($states[$idea['status']]??'Onbekend') ?></p><details><summary>Details</summary><p><?= $h($idea['problem']) ?></p><p><?= $h($idea['proposal']) ?></p><?php if(($idea['benefit']??'')!==''): ?><p><?= $h($idea['benefit']) ?></p><?php endif; ?></details></article><?php endforeach; ?>
+<?php foreach($ideas as $idea): ?><article class="idea-card"><p class="idea-muted"><?= $h($categories[$idea['category']]??'Overig') ?> · <?= $h($idea['created']??'') ?></p><h3><?= $h($idea['title']) ?></h3><p><strong>Status:</strong> <?= $h($states[$idea['status']]??'Onbekend') ?></p><details><summary>Details en beoordeling</summary><p><?= $h($idea['problem']) ?></p><p><?= $h($idea['proposal']) ?></p><?php if(($idea['benefit']??'')!==''): ?><p><strong>Beoogde opbrengst:</strong> <?= $h($idea['benefit']) ?></p><?php endif; ?><?php if(($idea['assessment']??'')!==''): ?><p><strong>Beoordeling:</strong> <?= $h($idea['assessment']) ?></p><?php endif; ?><?php if(($idea['decision_reason']??'')!==''): ?><p><strong>Besluitreden:</strong> <?= $h($idea['decision_reason']) ?></p><?php endif; ?></details></article><?php endforeach; ?>
 </section>
 <?php endif; ?>
 <section class="idea-panel"><strong>Volgende ontwikkelfase</strong><p>AI-haalbaarheidsonderzoek, bronverificatie, subsidieonderzoek, businesscase, documentbijlagen en koppeling aan een goedgekeurd innovatieproject worden afzonderlijk ontwikkeld. Er wordt nu nog geen AI-beoordeling of GO-besluit gesimuleerd.</p></section>
