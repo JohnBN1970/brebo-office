@@ -94,6 +94,7 @@ $routes = [
   '/office-test/instellingen/blauwdrukken' => 'office-blueprint-approval-settings.php',
   '/office-test/instellingen/systeemdiagnostiek' => 'office-system-diagnostics.php',
   '/office-test/instellingen/acceptatie' => 'office-test-module-acceptance.php',
+  '/office-test/instellingen/ontwikkelen' => 'office-development-center.php',
   '/office-test/instellingen' => 'office-settings.php',
   '/office-test/instellingen/email' => 'office-settings.php',
   '/office-test/instellingen/integraties' => 'office-archive-import.php',
