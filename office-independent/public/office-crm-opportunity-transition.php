@@ -1153,6 +1153,12 @@ if ($tab==='overzicht') {
                 if ($editable) echo '<label>'.$h($label).'<textarea name="intake['.$h($key).']" maxlength="10000" rows="3">'.$h($value).'</textarea></label>';
                 else echo '<p><strong>'.$h($label).'</strong>: '.(is_string($value)&&trim($value)!==''?nl2br($h($value),false):'<em>Niet ingevuld</em>').'</p>';
             }
+            if (getenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED')==='enabled') {
+                require_once dirname(__DIR__).'/src/Crm/OfficeDealQuestionnaire.php';
+                $categoryQuery=$db->prepare('SELECT category_code FROM office_crm_deal_categories WHERE opportunity_id=? ORDER BY category_code');
+                $categoryQuery->execute([$id]);
+                echo \Brebo\Office\Crm\OfficeDealQuestionnaire::render($categoryQuery->fetchAll(PDO::FETCH_COLUMN),$saved['data'],$editable);
+            }
             if ($editable) echo '<label>Waarom worden de gegevens aangepast?<input name="intake_reason" maxlength="500" required></label><button type="submit">Aanvullingen opslaan</button></form>';
         } catch (\Throwable $e) {echo '<p>Deal-aanvullingen tijdelijk niet beschikbaar.</p>';}
     } else {
