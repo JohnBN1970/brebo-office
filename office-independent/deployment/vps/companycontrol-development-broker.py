@@ -15,6 +15,7 @@ import stat
 import struct
 import urllib.error
 import urllib.request
+import unicodedata
 
 SOCKET = pathlib.Path("/run/brebo-office-test-development/requests.sock")
 STATE = pathlib.Path("/var/lib/brebo-office-test-development/requests.sqlite3")
@@ -85,10 +86,12 @@ def valid(pattern, value):
 
 def normalize(request):
     base = {"action", "id", "actor", "release", "module", "title", "description", "delivery"}
-    if not isinstance(request, dict) or set(request) not in (base, base | {"page_key", "kind"}) \
+    if not isinstance(request, dict) or set(request) not in (base, base | {"page_key", "kind"}, base | {"page_key", "kind", "allow_duplicate"}) \
        or request["action"] != "submit":
         raise ValueError("invalid request")
-    request = {"page_key": "", "kind": "improvement"} | request
+    request = {"page_key": "", "kind": "improvement", "allow_duplicate": False} | request
+    if type(request["allow_duplicate"]) is not bool:
+        raise ValueError("invalid duplicate confirmation")
     page, kind = request["page_key"], request["kind"]
     if not isinstance(page, str) or not isinstance(kind, str) or kind not in KINDS \
        or (page and (page not in PAGES or PAGES[page][0] != request["module"])):
@@ -108,6 +111,11 @@ def normalize(request):
         if request["delivery"] != "local" and "@" in value:
             raise ValueError("mentions not allowed")
     return request
+
+
+def comparison_text(value):
+    """Conservative local comparison, not semantic AI or an external search."""
+    return " ".join(unicodedata.normalize("NFC", value).casefold().split())
 
 
 class Outbox:
@@ -159,6 +167,24 @@ class Outbox:
                 if tuple(prior[k] for k in fields) != values:
                     raise ValueError("request identifier already in use")
                 return {"ok": True, "id": r["id"], "state": prior["state"]}
+            # Ask before creating a similar request. Only the same authenticated
+            # owner's recent requests for this module/screen/category are consulted.
+            # Do not silently merge a local-only and externally approved request.
+            if not r["allow_duplicate"]:
+                matches = []
+                title = comparison_text(r["title"])
+                description = comparison_text(r["description"])
+                recent = db.execute("""SELECT id,title,description,state FROM requests
+                    WHERE actor=? AND module=? AND page_key=? AND kind=?
+                    ORDER BY created DESC,id DESC LIMIT 100""",
+                    (r["actor"], r["module"], r["page_key"], r["kind"]))
+                for row in recent:
+                    if comparison_text(row["title"]) == title or comparison_text(row["description"]) == description:
+                        matches.append({"id": row["id"], "title": row["title"], "state": row["state"]})
+                        if len(matches) == 5:
+                            break
+                if matches:
+                    return {"ok": True, "id": r["id"], "duplicate": True, "matches": matches}
             state = "local" if r["delivery"] == "local" else "queued"
             stamp = now()
             db.execute("""INSERT INTO requests(id,actor,release,module,title,description,delivery,page_key,kind,state,created,updated)
