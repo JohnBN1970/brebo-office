@@ -7,6 +7,7 @@ use Brebo\Office\Materials\MaterialSalesCataloguePreview;
 require_once __DIR__.'/../src/Documents/OfficeCompressedSource.php';
 require_once __DIR__.'/../src/Documents/OfficePrivateFileStorage.php';
 require_once __DIR__.'/../src/Materials/MaterialSalesCataloguePreview.php';
+require_once __DIR__.'/../src/Materials/MaterialSalesPricePlan.php';
 
 function mailCatalogueZip(array $entries):string
 {
@@ -31,6 +32,16 @@ function mailCatalogueXml(int $count=3125):string
     for($i=1;$i<=$count;$i++){
         $code=sprintf('CI-%06d',$i);
         $xml.='<TradeItemLine><TradeItemIdentification><SuppliersTradeItemId>'.$code.'</SuppliersTradeItemId><GTIN>1234567890128</GTIN></TradeItemIdentification><MultiLanguageTradeItemDescription><TradeItemDescription><Description>Fictief materiaal &lt;script&gt;</Description></TradeItemDescription></MultiLanguageTradeItemDescription><OrderConditions><OrderUoM>PCE</OrderUoM><PriceToOrderUnitFactor>100</PriceToOrderUnitFactor><MinimumOrderQuantity>2</MinimumOrderQuantity></OrderConditions><UseUnitInformation><UseUnitUoM>PCE</UseUnitUoM></UseUnitInformation><PriceInformation><NetPrice>18.2500</NetPrice><GrossPrice>22.08</GrossPrice><StartDatePriceInformation>2026-12-02</StartDatePriceInformation><MinimumQuantity>100</MinimumQuantity></PriceInformation></TradeItemLine>';
+    }
+    return $xml.'</PriceCatalogue>';
+}
+
+function salesPublishXml(string $date,array $prices,string $gln='1234567890128',string $factorB='100',string $minimumQuantity='1'):string
+{
+    $xml='<?xml version="1.0" encoding="UTF-8"?><PriceCatalogue xmlns="urn:fixture:sales005"><Header><PriceCatalogueNumber>CI-'.$date.'</PriceCatalogueNumber><StartDate>'.$date.'</StartDate><Supplier><Name>Leverancier B</Name><GLN>'.$gln.'</GLN></Supplier></Header>';
+    foreach($prices as$i=>$net){
+        $code=sprintf('SALE-%06d',$i);
+        $xml.='<TradeItemLine><TradeItemIdentification><SuppliersTradeItemId>'.$code.'</SuppliersTradeItemId><GTIN>1234567890128</GTIN></TradeItemIdentification><MultiLanguageTradeItemDescription><TradeItemDescription><Description>Fictieve verkoopbron '.$i.'</Description></TradeItemDescription></MultiLanguageTradeItemDescription><OrderConditions><OrderUoM>PCE</OrderUoM><PriceToOrderUnitFactor>100</PriceToOrderUnitFactor><MinimumOrderQuantity>2</MinimumOrderQuantity></OrderConditions><UseUnitInformation><UseUnitUoM>PCE</UseUnitUoM><QuantityOfUseUnits>'.$factorB.'</QuantityOfUseUnits></UseUnitInformation><PriceInformation><NetPrice>'.$net.'</NetPrice><GrossPrice>25.00</GrossPrice><NumberOfUnitsInPriceBasis>100</NumberOfUnitsInPriceBasis><PriceBasisUoM>PCE</PriceBasisUoM><Currency>EUR</Currency><StartDatePriceInformation>'.$date.'</StartDatePriceInformation><MinimumQuantity>'.$minimumQuantity.'</MinimumQuantity></PriceInformation></TradeItemLine>';
     }
     return $xml.'</PriceCatalogue>';
 }
@@ -103,6 +114,21 @@ function mailCatalogueFixture(PDO $db,string $root):array
     $add(106,24,'disabled-ci.zip',$archive);
     $add(107,21,'tampered-ci.zip',$archive);
     $db->exec("UPDATE office_mail_attachments SET sha256=REPEAT('0',64) WHERE id=107");
+    $basis=\Brebo\Office\Materials\MaterialSalesPricePlan::class;
+    $check($basis::perUse('20','3.6','6','1')==='12.0000','official insulation example');
+    $check($basis::perUse('2','200','200','100')==='0.0200','official screw example');
+    $check($basis::perUse('1','1','1','32')==='0.0313','exact half-up at four decimals');
+    $deny(static fn()=>$basis::perUse('1','1','0','1'),'zero conversion blocked');
+    $deny(static fn()=>$basis::gln('1234567890123'),'GLN checksum');
+    $first=salesPublishXml('2026-12-02',array_fill(1,3125,'18.25'));
+    $update=salesPublishXml('2026-12-03',[1=>'20.25',2=>'16.25',3=>'18.25',3126=>'25.00']);
+    $add(108,21,'sales-first.zip',mailCatalogueZip(['sales.xml'=>$first]));
+    $add(109,21,'sales-update.zip',mailCatalogueZip(['sales.xml'=>$update]));
+    $add(110,21,'sales-old.xml',salesPublishXml('2026-12-01',[1=>'10.00']));
+    $add(111,21,'sales-quantity.xml',salesPublishXml('2026-12-04',[1=>'20.00'],'1234567890128','100','5'));
+    $add(112,21,'sales-gln.xml',salesPublishXml('2026-12-04',[1=>'20.00'],'1234567890135'));
+    $add(113,21,'sales-first-repacked.xml',$first);
+    $add(114,21,'sales-factor-change.xml',salesPublishXml('2026-12-04',[1=>'20.00'],'1234567890128','50'));
     echo "OFFICE_COMPRESSED_CATALOGUE_CONTRACT=PASS\n";
     return $tokens;
 }
@@ -132,4 +158,59 @@ function mailCatalogueHttpFixture(PDO $db,array $tokens,Closure $request,Closure
     $expect($request($tokens['21'],[],$query,'https://office-materials.test',true)['status']===403,'source release gate');
     $expect($snapshot()===$before,'no catalogue, documents or attachment writes from preview');
     echo "MATERIAL_MAIL_CATALOGUE_HTTP=PASS\n";
+}
+
+
+function salesPublishHttpFixture(PDO $db,array $tokens,Closure $request,Closure $expect,Closure $hidden):void
+{
+    $actor=$tokens['21'];$query='?view=mail_catalogues';$supplier=2;
+    $snapshot=static fn():array=>$db->query("SELECT (SELECT COUNT(*) FROM brebo_article) articles,(SELECT COUNT(*) FROM brebo_supplier_article) supplier_articles,(SELECT COUNT(*) FROM brebo_article_price) prices,(SELECT COUNT(*) FROM brebo_catalog_import) imports,(SELECT COUNT(*) FROM brebo_material_import_reviews) reviews")->fetch(PDO::FETCH_ASSOC);
+    $plan=static function(int $id,int $supplier=2)use($request,$actor,$query):array{return $request($actor,[],$query.'&attachment_id='.$id.'&sales_supplier_id='.$supplier);};
+    $makePost=static function(array $response,int $attachment,string $entry='sales.xml')use($hidden,$supplier):array{
+        return ['action'=>'sales_publish','csrf'=>$hidden($response['body'],'csrf'),'supplier_id'=>(string)$supplier,
+            'attachment_id'=>(string)$attachment,'entry'=>$entry,'plan_sha256'=>$hidden($response['body'],'plan_sha256'),'reason'=>'CI reviewed full source','confirm'=>'1'];
+    };
+    $before=$snapshot();
+    $blocked=$plan(101);
+    $expect($blocked['status']===200&&str_contains($blocked['body'],'Geblokkeerde regels')&&!str_contains($blocked['body'],'Volledige prijsversie goedkeuren'),'incomplete source cannot be published');
+    $first=$plan(108);
+    $expect($first['status']===200&&str_contains($first['body'],'Publiceer 3125 artikelregels')&&str_contains($first['body'],'0.1825'),'full 3125-row normalized comparison');
+    $expect($snapshot()===$before,'price comparison is read only');
+    $post=$makePost($first,108);
+    $expect($request($actor,$post,$query,'https://other.test')['status']===403,'sales origin guard');
+    $expect($request($actor,array_replace($post,['csrf'=>'wrong']),$query)['status']===403,'sales CSRF guard');
+    $expect($request($actor,$post,$query,'https://office-materials.test',false,true)['status']===403,'publication opt-in gate');
+    $expect($request($tokens['22'],$post,$query)['status']===422,'sales source mailbox right required');
+    $expect($request($actor,array_replace($post,['plan_sha256'=>str_repeat('0',64)]),$query)['status']===422,'stale review hash blocked');
+    $expect($snapshot()===$before,'rejected publication leaves all canonical tables unchanged');
+    $saved=$request($actor,$post,$query);
+    $expect($saved['status']===303,'whole catalogue published atomically');
+    $after=$snapshot();
+    $expect((int)$after['articles']-(int)$before['articles']===3125&&(int)$after['prices']-(int)$before['prices']===3125
+        &&(int)$after['imports']-(int)$before['imports']===1&&(int)$after['reviews']-(int)$before['reviews']===1,'one version with all 3125 prices');
+    $expect((string)$db->query("SELECT p.net_price FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_id=2 AND sa.supplier_article_no='SALE-000001'")->fetchColumn()==='0.1825','per-use price stored exactly');
+    $expect((string)$db->query("SELECT gtin FROM brebo_supplier_article WHERE supplier_id=2 AND supplier_article_no='SALE-000001'")->fetchColumn()==='1234567890128','supplier GTIN stored');
+    $expect($request($actor,$post,$query)['status']===303&&$snapshot()===$after,'idempotent retry');
+    $repacked=$plan(113);
+    $expect($repacked['status']===200&&str_contains($repacked['body'],'al gepubliceerd')&&$snapshot()===$after,'same XML in another transport deduplicated');
+    $second=$plan(109);
+    $expect($second['status']===200&&str_contains($second['body'],'Publiceer 4 artikelregels')&&str_contains($second['body'],'0.2025')
+        &&str_contains($second['body'],'0.1625')&&str_contains($second['body'],'3122'),'update comparison including absent articles');
+    $post2=$makePost($second,109);
+    $db->exec("CREATE TRIGGER fixture_fail_sales_price BEFORE INSERT ON brebo_article_price FOR EACH ROW BEGIN IF NEW.net_price=0.1625 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI forced publication failure'; END IF; END");
+    try{
+        $expect($request($actor,$post2,$query)['status']===503,'failure after first insertion surfaced');
+        $expect($snapshot()===$after,'failed multi-price publication rolled back in full');
+    }finally{$db->exec('DROP TRIGGER fixture_fail_sales_price');}
+    $expect($request($actor,$post2,$query)['status']===303,'second reviewed version published');
+    $updated=$snapshot();
+    $expect((int)$updated['articles']-(int)$after['articles']===1&&(int)$updated['prices']-(int)$after['prices']===4,'new article and four appended prices only');
+    $expect((int)$db->query('SELECT COUNT(*) FROM brebo_supplier_article WHERE supplier_id=2 AND active=1')->fetchColumn()===3126,'missing articles not deactivated');
+    $expect((int)$db->query("SELECT COUNT(*) FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_id=2 AND sa.supplier_article_no='SALE-000001' AND p.net_price=0.1825")->fetchColumn()===1,'old price retained');
+    $expect($plan(110)['status']===422,'old catalogue cannot supersede newer version');
+    $tier=$plan(111);$expect($tier['status']===200&&str_contains($tier['body'],'Staffelprijs')&&!str_contains($tier['body'],'Volledige prijsversie goedkeuren'),'unverified tier quantity basis blocks publication');
+    $expect($plan(112)['status']===422,'supplier GLN change blocked');
+    $factor=$plan(114);$expect($factor['status']===200&&str_contains($factor['body'],'Geblokkeerde regels')&&!str_contains($factor['body'],'Volledige prijsversie goedkeuren'),'changed unit factors blocked');
+    $expect($snapshot()===$updated,'all blocked sources leave canonical history unchanged');
+    echo "MATERIAL_SALES_VERSION_PUBLICATION_HTTP=PASS\n";
 }
