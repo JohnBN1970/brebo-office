@@ -95,6 +95,7 @@ $routes = [
   '/office-test/instellingen/systeemdiagnostiek' => 'office-system-diagnostics.php',
   '/office-test/instellingen/acceptatie' => 'office-test-module-acceptance.php',
   '/office-test/instellingen/ontwikkelen' => 'office-development-center.php',
+  '/office-test/instellingen/ontwikkelen/opdracht' => 'office-development-request.php',
   '/office-test/instellingen' => 'office-settings.php',
   '/office-test/instellingen/email' => 'office-settings.php',
   '/office-test/instellingen/integraties' => 'office-archive-import.php',
