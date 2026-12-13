@@ -89,7 +89,7 @@ class BrokerTest(unittest.TestCase):
             self.outbox.submit(a | {"kind": "feature"})
         with self.assertRaises(ValueError):
             self.outbox.listing("19", "../production")
-        self.outbox.submit(self.request(3, "private", page_key="deals", kind="fault"))
+        self.outbox.submit(self.request(3, "private", page_key="deals", kind="fault", allow_duplicate=True))
         p = Provider()
         self.assertEqual(self.outbox.dispatch_one(p), "submitted")
         self.assertIn("Scherm: Deals (deals)", p.calls[0][1])
@@ -117,9 +117,33 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(upgraded.listing("19","deals")["requests"], [])
         self.assertEqual(len(broker.Outbox(path).listing("19")["requests"]),1)
 
+    def test_duplicate_warning_before_storage_and_explicit_confirmation(self):
+        first = self.request(1, page_key="deals", kind="fault")
+        second = self.request(2, "private", page_key="deals", kind="fault",
+                              title="BETER   OVERZICHT", description="Een andere fictieve omschrijving.")
+        self.assertEqual(self.outbox.submit(first)["state"], "local")
+        receipt = self.outbox.submit(second)
+        self.assertTrue(receipt["duplicate"])
+        self.assertEqual(receipt["id"], second["id"])
+        self.assertEqual(receipt["matches"], [{"id": first["id"], "title": first["title"], "state": "local"}])
+        self.assertEqual(len(self.outbox.listing("19")["requests"]), 1)
+        p = Provider()
+        self.assertEqual(self.outbox.dispatch_one(p), "idle")
+        # No cross-owner disclosure or cross-screen false duplicate.
+        self.assertEqual(self.outbox.submit(second | {"actor": "20"})["state"], "queued")
+        third = self.request(3, page_key="lead-detail", kind="fault")
+        self.assertEqual(self.outbox.submit(third)["state"], "local")
+        fourth = self.request(4, page_key="deals", kind="fault", title="Nieuwe titel")
+        self.assertTrue(self.outbox.submit(fourth)["duplicate"])
+        with self.assertRaises(ValueError):
+            self.outbox.submit(fourth | {"allow_duplicate": "yes"})
+        self.assertEqual(self.outbox.submit(fourth | {"allow_duplicate": True})["state"], "local")
+        self.assertEqual(self.outbox.submit(fourth)["state"], "local")
+        self.assertEqual(len(self.outbox.listing("19", "deals")["requests"]), 2)
+
     def test_public_deny_by_default(self):
         self.outbox.submit(self.request(1, "private"))
-        self.outbox.submit(self.request(2, "public-consent"))
+        self.outbox.submit(self.request(2, "public-consent", title="Andere opdracht", description="Een andere fictieve opdracht."))
         p = Provider("public")
         self.assertEqual(self.outbox.dispatch_one(p, True), "blocked")
         self.assertEqual(self.outbox.dispatch_one(p, False), "blocked")
@@ -128,7 +152,7 @@ class BrokerTest(unittest.TestCase):
 
     def test_explicit_delivery_and_no_actor_metadata(self):
         self.outbox.submit(self.request(1, "private"))
-        self.outbox.submit(self.request(2, "public-consent"))
+        self.outbox.submit(self.request(2, "public-consent", page_key="", kind="improvement", allow_duplicate=True))
         p = Provider("private")
         self.assertEqual(self.outbox.dispatch_one(p), "submitted")
         q = Provider("public")
@@ -150,8 +174,8 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(self.outbox.dispatch_one(p), "uncertain")
         self.assertEqual(self.outbox.dispatch_one(p), "idle")
         self.assertEqual(len(p.calls), 1)
-        self.outbox.submit(self.request(2, "private"))
-        self.outbox.submit(self.request(3, "private"))
+        self.outbox.submit(self.request(2, "private", title="Tweede opdracht", description="Tweede fictieve omschrijving."))
+        self.outbox.submit(self.request(3, "private", title="Derde opdracht", description="Derde fictieve omschrijving."))
         self.assertIsNotNone(self.outbox.claim())
         self.assertIsNone(self.outbox.claim())
         self.assertEqual(broker.Outbox(self.path).dispatch_one(p), "idle")
