@@ -41,6 +41,17 @@ if(!is_string($installer)||!is_string($supplierHelper)||!str_contains($installer
     ||!str_contains($installer,"'supplier-events'=>materialSupplierEventsMigrate")
     ||strpos($installer,'gzip -t "$backup"')>=strpos($installer,'php "$stage/run.php" --apply'))
     throw new RuntimeException('Supplier migration missing privileged backup-gated installer');
+require_once __DIR__.'/../deployment/vps/material-supplier-profiles-migrate.php';
+if(materialSupplierProfilesMigrate($db,dirname(__DIR__),false)!=='PENDING_SUPPLIER_PROFILES')throw new RuntimeException('Expected profile migration plan');
+if((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_material_supplier_profile_revisions'")->fetchColumn()!==0)throw new RuntimeException('Profile plan wrote schema');
+if(materialSupplierProfilesMigrate($db,dirname(__DIR__),true)!=='CREATED_REQUIRES_ACTIVATION')throw new RuntimeException('Profile migration failed');
+if(materialSupplierProfilesMigrate($db,dirname(__DIR__),true)!=='ALREADY_REGISTERED')throw new RuntimeException('Profile migration not idempotent');
+$profileHelper=file_get_contents(dirname(__DIR__).'/deployment/vps/material-supplier-profiles-migrate.php');
+if(!is_string($profileHelper)||!str_contains($installer,sha1('blob '.strlen($profileHelper)."\0".$profileHelper))
+    ||!str_contains($installer,'--plan-supplier-profiles|--apply-supplier-profiles')
+    ||!str_contains($installer,'CONFIRM-OFFICE-TEST-MATERIAL-SUPPLIER-PROFILES')
+    ||!str_contains($installer,"'supplier-profiles'=>materialSupplierProfilesMigrate"))throw new RuntimeException('Profile migration missing privileged backup-gated installer');
+echo "MATERIAL_SUPPLIER_PROFILE_MIGRATION=PASS\n";
 require_once __DIR__.'/../src/Documents/OfficeDocumentRegistry.php';
 foreach(\Brebo\Office\Documents\OfficeDocumentRegistry::schema()as$sql)$db->exec($sql);
 $db->exec("INSERT INTO office_operator_accounts VALUES('alice','alice-test',0,1),('bob','bob-test',0,1),('charlie','charlie-test',0,1); INSERT INTO office_module_permissions VALUES('alice','materials','read'),('alice','materials','import'),('bob','materials','read'),('charlie','materials','read'),('charlie','materials','import'); INSERT INTO brebo_supplier(code,name,active)VALUES('CI-A','Leverancier A',1)");
@@ -52,7 +63,7 @@ $mailCatalogueTokens=mailCatalogueFixture($db,$root);
 $page=realpath(__DIR__.'/../public/office-materials.php');
 $nav=realpath(__DIR__.'/../src/Intake/OfficeNavigation.php');
 file_put_contents($root.'/public/router.php',"<?php \$_SERVER['HTTPS']='on'; if((\$_SERVER['HTTP_X_CI_SOURCE_UNRECONCILED']??'')==='1')putenv('OFFICE_TEST_MATERIAL_SOURCE_RECONCILED=disabled'); if((\$_SERVER['HTTP_X_CI_SALES_DISABLED']??'')==='1')putenv('OFFICE_TEST_MATERIAL_SALES_PUBLICATION_ENABLED=disabled'); require ".var_export($nav,true)."; \\Brebo\\Office\\Intake\\OfficeNavigation::register(); require ".var_export($page,true).";");
-$env=getenv();unset($env['BREBO_DOCUMENT_EXTRACTION_ENDPOINT'],$env['DOCUMENT_EXTRACTION_TOKEN']);foreach(['OFFICE_BASE_PATH'=>'/office-test','OFFICE_MATERIALS_ENABLED'=>'enabled','OFFICE_TEST_MATERIAL_SOURCE_RECONCILED'=>'enabled','OFFICE_TEST_MATERIAL_SUPPLIER_MANAGEMENT_ENABLED'=>'enabled','OFFICE_TEST_NAV_V2_ENABLED'=>'enabled','OFFICE_PUBLIC_HOST'=>'office-materials.test','OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>'root','OFFICE_INTAKE_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>$dsn,'OFFICE_MATERIALS_CANONICAL_DB_USER'=>'root','OFFICE_MATERIALS_CANONICAL_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_DOCUMENT_STORAGE_ROOT'=>$root.'/storage','OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT'=>$root.'/mail-storage','OFFICE_TEST_MATERIAL_SALES_PUBLICATION_ENABLED'=>'enabled']as$key=>$value)$env[$key]=$value;
+$env=getenv();unset($env['BREBO_DOCUMENT_EXTRACTION_ENDPOINT'],$env['DOCUMENT_EXTRACTION_TOKEN']);foreach(['OFFICE_BASE_PATH'=>'/office-test','OFFICE_MATERIALS_ENABLED'=>'enabled','OFFICE_TEST_MATERIAL_SOURCE_RECONCILED'=>'enabled','OFFICE_TEST_MATERIAL_SUPPLIER_MANAGEMENT_ENABLED'=>'enabled','OFFICE_TEST_NAV_V2_ENABLED'=>'enabled','OFFICE_PUBLIC_HOST'=>'office-materials.test','OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>'root','OFFICE_INTAKE_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>$dsn,'OFFICE_MATERIALS_CANONICAL_DB_USER'=>'root','OFFICE_MATERIALS_CANONICAL_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_DOCUMENT_STORAGE_ROOT'=>$root.'/storage','OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT'=>$root.'/mail-storage','OFFICE_TEST_MATERIAL_SALES_PUBLICATION_ENABLED'=>'enabled','OFFICE_TEST_MATERIAL_SUPPLIER_PROFILES_ENABLED'=>'enabled']as$key=>$value)$env[$key]=$value;
 putenv('OFFICE_BASE_PATH=/office-test');require_once __DIR__.'/../src/Intake/OfficeMount.php';$sessionName=\Brebo\Office\Intake\OfficeMount::cookieName('session');
 $port=random_int(18000,22000);$pipes=[];$process=proc_open([PHP_BINARY,'-S','127.0.0.1:'.$port,'-t',$root.'/public',$root.'/public/router.php'],[['pipe','r'],['file',$root.'/server.log','a'],['file',$root.'/server.log','a']],$pipes,null,$env);
 if(!is_resource($process))throw new RuntimeException('PHP test server could not start');
@@ -120,6 +131,7 @@ try{
  $bobPage=$request($bob);$expect($bobPage['status']===200,'read-only user can open screen');$expect($request($bob,[],'?view=suppliers')['status']===200,'read-only user can view existing suppliers');$expect($request($bob,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>'x'])['status']===403,'read-only user cannot import');
  mailCatalogueHttpFixture($db,$mailCatalogueTokens,$request,$expect);
  genericMailCatalogueHttpFixture($db,$mailCatalogueTokens,$request,$expect,$hidden);
+ supplierProfilesHttpFixture($db,$mailCatalogueTokens,$request,$expect,$hidden);
  salesPublishHttpFixture($db,$mailCatalogueTokens,$request,$expect,$hidden);
  echo "MATERIAL_HTTP_MYSQL=PASS\n";
 }catch(Throwable $e){
