@@ -88,6 +88,11 @@ if ($path === '/') {
   header('Location: /office-test/', true, 302);
   exit;
 }
+// Explicit test-only route; handler repeats host, DB and feature gates.
+if ($path === '/office-test/api/customer-intake/v1/request') {
+  require $private . '/public/office-deal-customer-intake-api.php';
+  exit;
+}
 $routes = [
   '/office-test/procesformulieren' => 'office-process-forms.php',
   '/office-test/instellingen/organisatie/projectrechten' => 'office-project-permission-settings.php',

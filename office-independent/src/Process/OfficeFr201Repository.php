@@ -38,11 +38,16 @@ final class OfficeFr201Repository
             throw new InvalidArgumentException('Missing identity, revision or change reason');
         }
         require_once __DIR__.'/OfficeFr201Intake.php';
+        require_once __DIR__.'/OfficeLeadQualification.php';
         $allowed = OfficeFr201Intake::fields();
         // CRM master facts must be edited in CRM, not silently overridden here.
         $masterFields = ['channel','source_reference','contact_name','contact_email','customer_question','relation_id','owner_user_id','received_at'];
         $data = [];
         foreach ($values as $key => $value) {
+            if (is_string($key) && OfficeLeadQualification::accepts($key)) {
+                $data[$key] = OfficeLeadQualification::normalize($key,$value);
+                continue;
+            }
             if (!array_key_exists($key, $allowed) || in_array($key, $masterFields, true)
                 || !is_string($value) || mb_strlen($value, 'UTF-8') > 10000) {
                 throw new InvalidArgumentException('Invalid FR-201 field');
@@ -51,6 +56,11 @@ final class OfficeFr201Repository
         }
         $this->db->beginTransaction();
         try {
+            // Serialize with the existing lead conversion and recheck current ownership.
+            $lead=$this->db->prepare("SELECT owner_operator_id FROM office_crm_leads WHERE id=? AND status='active' AND converted_opportunity_id IS NULL FOR UPDATE");
+            $lead->execute([$leadId]);
+            $owner=$lead->fetchColumn();
+            if ($owner===false || !hash_equals($actor,(string)$owner)) throw new RuntimeException('Lead niet meer bewerkbaar');
             // Merge partial updates with the locked stored supplement.
             // Missing browser fields must never erase earlier intake facts.
             $locked=$this->db->prepare('SELECT revision,data_json FROM office_crm_lead_fr201 WHERE lead_id=? FOR UPDATE');
