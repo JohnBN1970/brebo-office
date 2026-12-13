@@ -80,6 +80,7 @@ final class MaterialSalesCataloguePreview
             }
             foreach(libxml_get_errors()as$error)if($error->level>=LIBXML_ERR_ERROR)throw new DomainException('XML-bron is niet volledig of ongeldig.');
             if($summary['articles']===0)throw new DomainException('Geen SALES-artikelregels aangetroffen; andere XML vraagt een eigen veldkoppeling.');
+            if($page*self::PAGE_SIZE >= $summary['articles'])throw new DomainException('Deze cataloguspagina bestaat niet.');
             $issues=[];
             if(count($metadata['supplier_name'])!==1)$issues[]='Leveranciersnaam ontbreekt of is niet eenduidig.';
             if(count($metadata['supplier_gln'])!==1)$issues[]='GLN ontbreekt of is niet eenduidig; bevestig leverancier via CRM.';

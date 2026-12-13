@@ -47,10 +47,12 @@ $db->exec("INSERT INTO office_operator_accounts VALUES('alice','alice-test',0,1)
 $alice=str_repeat('a',64);$bob=str_repeat('b',64);$charlie=str_repeat('c',64);$q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 foreach(['alice'=>$alice,'bob'=>$bob,'charlie'=>$charlie]as$id=>$token)$q->execute([hash('sha256',$token),$id,gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=sys_get_temp_dir().'/office-material-http-'.bin2hex(random_bytes(8));mkdir($root,0700);mkdir($root.'/public',0700);mkdir($root.'/storage',0700);
+require_once __DIR__.'/MaterialMailCatalogueFixture.php';
+$mailCatalogueTokens=mailCatalogueFixture($db,$root);
 $page=realpath(__DIR__.'/../public/office-materials.php');
 $nav=realpath(__DIR__.'/../src/Intake/OfficeNavigation.php');
 file_put_contents($root.'/public/router.php',"<?php \$_SERVER['HTTPS']='on'; if((\$_SERVER['HTTP_X_CI_SOURCE_UNRECONCILED']??'')==='1')putenv('OFFICE_TEST_MATERIAL_SOURCE_RECONCILED=disabled'); require ".var_export($nav,true)."; \\Brebo\\Office\\Intake\\OfficeNavigation::register(); require ".var_export($page,true).";");
-$env=getenv();foreach(['OFFICE_BASE_PATH'=>'/office-test','OFFICE_MATERIALS_ENABLED'=>'enabled','OFFICE_TEST_MATERIAL_SOURCE_RECONCILED'=>'enabled','OFFICE_TEST_MATERIAL_SUPPLIER_MANAGEMENT_ENABLED'=>'enabled','OFFICE_TEST_NAV_V2_ENABLED'=>'enabled','OFFICE_PUBLIC_HOST'=>'office-materials.test','OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>'root','OFFICE_INTAKE_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>$dsn,'OFFICE_MATERIALS_CANONICAL_DB_USER'=>'root','OFFICE_MATERIALS_CANONICAL_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_DOCUMENT_STORAGE_ROOT'=>$root.'/storage']as$key=>$value)$env[$key]=$value;
+$env=getenv();foreach(['OFFICE_BASE_PATH'=>'/office-test','OFFICE_MATERIALS_ENABLED'=>'enabled','OFFICE_TEST_MATERIAL_SOURCE_RECONCILED'=>'enabled','OFFICE_TEST_MATERIAL_SUPPLIER_MANAGEMENT_ENABLED'=>'enabled','OFFICE_TEST_NAV_V2_ENABLED'=>'enabled','OFFICE_PUBLIC_HOST'=>'office-materials.test','OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>'root','OFFICE_INTAKE_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>$dsn,'OFFICE_MATERIALS_CANONICAL_DB_USER'=>'root','OFFICE_MATERIALS_CANONICAL_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_DOCUMENT_STORAGE_ROOT'=>$root.'/storage','OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT'=>$root.'/mail-storage']as$key=>$value)$env[$key]=$value;
 putenv('OFFICE_BASE_PATH=/office-test');require_once __DIR__.'/../src/Intake/OfficeMount.php';$sessionName=\Brebo\Office\Intake\OfficeMount::cookieName('session');
 $port=random_int(18000,22000);$pipes=[];$process=proc_open([PHP_BINARY,'-S','127.0.0.1:'.$port,'-t',$root.'/public',$root.'/public/router.php'],[['pipe','r'],['file',$root.'/server.log','a'],['file',$root.'/server.log','a']],$pipes,null,$env);
 if(!is_resource($process))throw new RuntimeException('PHP test server could not start');
@@ -110,6 +112,7 @@ try{
  $expect($result['status']===200&&str_contains($result['body'],'Materialen en prijsversies opgeslagen'),'reviewed trade length published via HTTP');
  $expect((string)$db->query('SELECT net_price FROM brebo_article_price ORDER BY id DESC LIMIT 1')->fetchColumn()==='4.5000','source price per length converted per metre');
  $bobPage=$request($bob);$expect($bobPage['status']===200,'read-only user can open screen');$expect($request($bob,[],'?view=suppliers')['status']===200,'read-only user can view existing suppliers');$expect($request($bob,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>'x'])['status']===403,'read-only user cannot import');
+ mailCatalogueHttpFixture($db,$mailCatalogueTokens,$request,$expect);
  echo "MATERIAL_HTTP_MYSQL=PASS\n";
 }finally{
  proc_terminate($process);proc_close($process);
