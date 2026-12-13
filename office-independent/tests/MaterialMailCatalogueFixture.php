@@ -236,5 +236,13 @@ function salesPublishHttpFixture(PDO $db,array $tokens,Closure $request,Closure 
     $expect($plan(119)['status']===422,'unknown mutation code blocked');
     $setPlan=$plan(120);$expect($setPlan['status']===200&&str_contains($setPlan['body'],'2.0000')&&str_contains($setPlan['body'],'Volledige prijsversie goedkeuren'),'valid set with identical UoM codes and different conversion factors');
     $expect($snapshot()===$updated,'all blocked sources and new preview leave canonical history unchanged');
+    // The main catalogue must still render after both large-source approvals,
+    // not merely the lighter mail view. The approved price is the newest one.
+    $catalogue=$request($actor,[],'?catalog_supplier=2');
+    $expect($catalogue['status']===200&&str_contains($catalogue['body'],'SALE-000001'),'current catalogue responds after two price versions');
+    $current=$request($actor,[],'?catalog_supplier=2&q=SALE-000001');
+    $expect($current['status']===200&&str_contains($current['body'],'SALE-000001')&&str_contains($current['body'],'0,2025')
+        &&!str_contains($current['body'],'0,1825'),'current catalogue displays the latest approved price');
+    $expect($snapshot()===$updated,'catalogue reads leave history unchanged');
     echo "MATERIAL_SALES_VERSION_PUBLICATION_HTTP=PASS\n";
 }
