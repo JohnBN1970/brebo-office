@@ -23,7 +23,7 @@ ideaVerify(Idea::listPayload('19',false)===['action'=>'idea_list','actor'=>'19',
 ideaDenied(fn()=>Idea::submitPayload($base,'19',$session,'https://office.brebobv.nl'),'production origin denied');
 ideaDenied(fn()=>Idea::submitPayload($base,'0',$session,$origin),'invalid actor denied');
 ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['category'=>'unknown']),'19',$session,$origin),'unknown category denied');
-ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['title'=>"Injected\\x01line"]),'19',$session,$origin),'control characters denied');
+ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['title'=>"Injected\x01line"]),'19',$session,$origin),'control characters denied');
 ideaDenied(fn()=>Idea::submitPayload(array_replace($base,['csrf'=>str_repeat('0',64)]),'19',$session,$origin),'csrf mismatch denied');
 ideaVerify(Idea::submitPayload($base+['allow_duplicate'=>'yes'],'19',$session,$origin)['allow_duplicate']===true,
     'explicit duplicate confirmation');
@@ -39,4 +39,24 @@ ideaDenied(fn()=>Idea::transitionPayload(array_replace($transition,['status'=>'a
     'decision requires reason');
 ideaDenied(fn()=>Idea::transitionPayload(array_replace($transition,['event_id'=>'../bad']),'19',$session,$origin,true),
     'invalid event identifier denied');
+
+$handler=file_get_contents($root.'/public/office-innovation-ideas.php');
+foreach (['OfficeMount::isTest()', 'office-test.brebobv.nl', 'brebo_office_test',
+    'OFFICE_TEST_INNOVATION_IDEAS_ENABLED', 'OfficeTestSiteAdministratorAccess',
+    'HTTP_ORIGIN', 'Cache-Control: no-store', 'htmlspecialchars'] as $gate) {
+    ideaVerify(str_contains($handler,$gate),'route security gate '.$gate);
+}
+ideaVerify(str_contains($handler,'OfficeInnovationIdea::listPayload($operator->operatorId,$admin)'),
+    'non-admin users receive owner-scoped list');
+ideaVerify(str_contains($handler,'Geen automatische ontwikkeling, externe verzending of investering'),
+    'no automatic execution or public dispatch');
+ideaVerify(!preg_match('/\\b(?:exec|shell_exec|system|proc_open|passthru)\\s*\\(/',$handler),
+    'no shell execution in idea route');
+$index=file_get_contents($root.'/public/index.php');
+ideaVerify(str_contains($index,"'/office-test/ideeenbus' => 'office-innovation-ideas.php'") &&
+    str_contains($index,"OFFICE_TEST_INNOVATION_IDEAS_ENABLED"),'feature-gated route registration');
+$navigation=file_get_contents($root.'/src/Intake/OfficeNavigation.php');
+ideaVerify(str_contains($navigation,'innovationVisible') && str_contains($navigation,"['Ideeënbus','/office-test/ideeenbus']"),
+    'gated innovation navigation');
+
 echo "OFFICE_INNOVATION_IDEA_PASS\n";
