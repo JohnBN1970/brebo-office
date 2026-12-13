@@ -20,3 +20,12 @@
 .stock-rights { display:grid; grid-template-columns: minmax(100px,1fr) auto auto minmax(130px,1fr) auto; gap:.8rem; align-items:center; border-bottom:1px solid var(--office-border,#9ca3af55); }
 .stock-rights label { margin:.35rem 0; }
 @media(max-width:850px) { .stock-grid {grid-template-columns:1fr;} .stock-rights {grid-template-columns:1fr 1fr;} .stock-rights strong {grid-column:1/-1;} }
+
+/* Materials uses the same workspace primitives; only module-specific layout lives here. */
+.material-workspace .material-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:0 1rem; }
+.material-workspace textarea { display:block; width:100%; }
+.material-workspace .table { max-width:100%; overflow-x:auto; }
+.material-workspace .table td input:not([type=checkbox]) { min-width:7rem; }
+.material-workspace .table td.source { min-width:12rem; max-width:24rem; overflow-wrap:anywhere; }
+.material-workspace .material-warning { border-left:3px solid currentColor; padding-left:.5rem; }
+.material-workspace .muted { font-size:.875rem; }

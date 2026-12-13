@@ -43,4 +43,7 @@ putenv('OFFICE_BASE_PATH=/office-test');$keys=array_keys(OfficeFinanceView::QUEU
 $html=OfficeFinanceView::render($data,'dashboard');foreach(['Openstaande verkoopfacturen','€ 300,00','€ 947,00','€ 463,00','€ 700,00','Conceptfacturen','Naar verkoopfacturen','Brutomarge','Niet beschikbaar'] as $expected)overviewCheck(str_contains($html,$expected),'Missing overview evidence: '.$expected);
 overviewCheck(!str_contains($html,'Geboekte verkoopfacturen uit BREBO nog niet aangesloten.'),'No stale sales placeholder');
 putenv('OFFICE_BASE_PATH=/office');overviewCheck(!str_contains(OfficeFinanceView::render($data,'dashboard'),'Openstaande verkoopfacturen'),'Native overview never added to production');
+$db->exec("UPDATE office_project_contracts SET status='draft' WHERE id=100");
+$draftContract=Overview::read($db,'1',10,'2026-11-07');
+overviewCheck($draftContract['unbilled_net_cents']===null && $draftContract['draft_contract_count']===1,'Draft contracts surface pending review without an apparent zero balance');
 echo "OFFICE_FINANCE_SALES_OVERVIEW_OK\n";
