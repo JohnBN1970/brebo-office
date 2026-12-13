@@ -5,6 +5,8 @@ on:
     paths:
       - 'office-independent/schema/office-canonical-material-catalog.sql'
       - 'office-independent/schema/office-material-supplier-events.sql'
+      - 'office-independent/schema/office-material-supplier-profiles.sql'
+      - 'office-independent/deployment/vps/material-supplier-profiles-migrate.php'
       - 'office-independent/deployment/vps/material-supplier-events-migrate.php'
       - 'office-independent/deployment/hostinger/inventory-legacy-material-source.php'
       - 'office-independent/deployment/vps/material-catalog-migrate.php'
@@ -147,6 +149,8 @@ jobs:
           set -euo pipefail
           php -l office-independent/deployment/vps/material-catalog-migrate.php
           php -l office-independent/deployment/vps/material-supplier-events-migrate.php
+          php -l office-independent/deployment/vps/material-supplier-profiles-migrate.php
+          php -l office-independent/src/Materials/MaterialSupplierProfileService.php
           php -l office-independent/deployment/hostinger/inventory-legacy-material-source.php
           php -l office-independent/src/Materials/MaterialSupplierRegistry.php
           php -l office-independent/src/Documents/OfficeCompressedSource.php
