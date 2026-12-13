@@ -59,6 +59,8 @@ function testDealCustomerIntake(PDO $db,string $sourceRoot): void
     $payload=['action'=>'exchange','invitation_token'=>$issued['token'],'verified_email'=>'klant@example.invalid'];
     $reject(static fn()=> $send($payload,$now,null,str_repeat('y',48)),'invalid HMAC');
     $reject(static fn()=> $send(array_replace($payload,['verified_email'=>'ander@example.invalid']),$now),'wrong recipient');
+    $assert($intake->invitationForDispatch(30,$issued['token'],4,$now)['recipient']==='klant@example.invalid','dispatch bound to original recipient');
+    $reject(static fn()=> $intake->invitationForDispatch(40,$issued['token'],4,$now),'wrong deal dispatch denied');
     $preflight=['action'=>'recipient_check','invitation_token'=>$issued['token'],'email'=>'klant@example.invalid'];
     $reject(static fn()=> $send(array_replace($preflight,['email'=>'ander@example.invalid']),$now),'recipient check rejects wrong address');
     $assert($send($preflight,$now)===['eligible'=>true],'recipient check does not consume invitation');
@@ -93,6 +95,24 @@ function testDealCustomerIntake(PDO $db,string $sourceRoot): void
     $reject(static fn()=> $send(['action'=>'view','session'=>$session],$now),'revoked session');
     $assert(count($intake->proposals(30,4))===1,'revocation preserves submitted proposal');
 
+    putenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED=enabled');
+    $reject(static fn()=> $intake->review(40,$issued['invitation_id'],4,$now,'accepted',['q_mjop_depth'],'Andere Deal'),'cross-deal review');
+    $reject(static fn()=> $intake->review(30,$issued['invitation_id'],6,$now,'accepted',['q_mjop_depth'],'Geen recht'),'read-only review denied');
+    $reject(static fn()=> $intake->review(30,$issued['invitation_id'],4,$now,'accepted',['qual_credit_ref'],'Onbekend veld'),'private fields cannot be reviewed');
+    $review=$intake->review(30,$issued['invitation_id'],4,$now,'accepted',['q_mjop_depth'],'Gecontroleerd met opdrachtgever');
+    $canonical=(new \Brebo\Office\Crm\OfficeCrmDealIntake($db))->load(30);
+    $assert($review['accepted_intake_revision']===2&&$canonical['data']['q_mjop_depth']==='detailed'&&$canonical['data']['scope']==='INTERNAL_SCOPE','selective acceptance preserves existing scope');
+    $assert(!isset($canonical['data']['q_mjop_sustainability']),'unselected answer not copied');
+    $assert($intake->proposals(30,4)[0]['review_decision']==='accepted','review history persisted');
+    $reject(static fn()=> $intake->review(30,$issued['invitation_id'],4,$now,'accepted',['q_mjop_depth'],'Dubbel'),'review one time');
+    $assert((int)$db->query('SELECT COUNT(*) FROM office_crm_deal_intake_events WHERE opportunity_id=30')->fetchColumn()===1,'canonical review audit event');
+    $outdated=$intake->issue(30,101,4,$now);
+    $outdatedSession=$send(['action'=>'exchange','invitation_token'=>$outdated['token'],'verified_email'=>'klant@example.invalid'],$now)['session'];
+    $send(['action'=>'save','session'=>$outdatedSession,'revision'=>0,'answers'=>['q_mjop_sustainability'=>'no']],$now);
+    $send(['action'=>'submit','session'=>$outdatedSession,'revision'=>1],$now);
+    $db->exec('UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=30');
+    $reject(static fn()=> $intake->review(30,$outdated['invitation_id'],4,$now,'accepted',['q_mjop_sustainability'],'Oude scope'),'outdated proposal cannot overwrite newer Deal');
+    $assert($intake->review(30,$outdated['invitation_id'],4,$now,'rejected',[],'Scope gewijzigd')['decision']==='rejected','outdated proposal can be rejected');
     $expiring=$intake->issue(30,101,4,$now);
     $reject(static fn()=> $send(['action'=>'exchange','invitation_token'=>$expiring['token'],'verified_email'=>'klant@example.invalid'],$expiring['expires_at']),'expired invitation');
     $changed=$intake->issue(30,101,4,$now);
@@ -100,7 +120,7 @@ function testDealCustomerIntake(PDO $db,string $sourceRoot): void
     $reject(static fn()=> $send(['action'=>'exchange','invitation_token'=>$changed['token'],'verified_email'=>'klant@example.invalid'],$now),'changed recipient invalidates invite');
     $db->exec("UPDATE office_crm_contact_people SET email='klant@example.invalid' WHERE id=101");
     $stale=$intake->issue(30,101,4,$now);
-    $db->exec('UPDATE office_crm_deal_intake SET revision=2 WHERE opportunity_id=30');
+    $db->exec('UPDATE office_crm_deal_intake SET revision=revision+1 WHERE opportunity_id=30');
     $reject(static fn()=> $send(['action'=>'exchange','invitation_token'=>$stale['token'],'verified_email'=>'klant@example.invalid'],$now),'changed Deal intake invalidates invite');
     $scope=$intake->issue(30,101,4,$now);
     $activeScope=$send(['action'=>'exchange','invitation_token'=>$scope['token'],'verified_email'=>'klant@example.invalid'],$now)['session'];
