@@ -76,6 +76,47 @@ PAGES = {
 }
 
 
+IDEA_CATEGORIES = {
+    "product": "Productinnovatie", "material": "Materiaalinnovatie",
+    "process": "Procesinnovatie", "software": "Softwareontwikkeling",
+    "sustainability": "Duurzaamheid", "commercial": "Commerciële innovatie",
+    "cost": "Kostenbesparing", "safety": "Veiligheid", "other": "Overig",
+}
+IDEA_STATES = {
+    "new": "Nieuw", "screening": "Eerste screening", "feasibility": "Haalbaarheid onderzoeken",
+    "sandbox": "Proef / prototype", "decision": "Besluitvorming",
+    "approved": "Goedgekeurd voor vervolg", "deferred": "Uitgesteld", "rejected": "Afgewezen",
+}
+IDEA_TRANSITIONS = {
+    "new": {"screening", "deferred", "rejected"},
+    "screening": {"feasibility", "deferred", "rejected"},
+    "feasibility": {"sandbox", "decision", "deferred", "rejected"},
+    "sandbox": {"decision", "deferred", "rejected"},
+    "decision": {"approved", "deferred", "rejected", "feasibility"},
+    "deferred": {"feasibility", "rejected"},
+    "approved": set(), "rejected": set(),
+}
+
+
+def normalize_idea(request):
+    base = {"action", "id", "actor", "category", "title", "problem", "proposal", "benefit"}
+    if not isinstance(request, dict) or set(request) not in (base, base | {"allow_duplicate"}) \
+       or request["action"] != "idea_submit":
+        raise ValueError("invalid idea request")
+    if not valid(r"[a-f0-9]{32}", request["id"]) or not valid(r"[1-9][0-9]{0,19}", request["actor"]) \
+       or request["category"] not in IDEA_CATEGORIES:
+        raise ValueError("invalid idea identity")
+    if "allow_duplicate" in request and type(request["allow_duplicate"]) is not bool:
+        raise ValueError("invalid duplicate confirmation")
+    for field, minimum, maximum in (("title", 3, 160), ("problem", 10, 4000),
+                                    ("proposal", 10, 4000), ("benefit", 0, 2000)):
+        value = request[field]
+        if not isinstance(value, str) or not minimum <= len(value.encode("utf-8")) <= maximum \
+           or re.search(r"[\\x00-\\x08\\x0b-\\x1f\\x7f]", value) or value != value.strip():
+            raise ValueError("invalid idea text")
+    return {"allow_duplicate": False} | request
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
@@ -145,6 +186,22 @@ class Outbox:
                 request_id TEXT PRIMARY KEY, external_id INTEGER NOT NULL,
                 state TEXT NOT NULL, checked_at TEXT NOT NULL, observed_at TEXT
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS innovation_ideas (
+                id TEXT PRIMARY KEY, actor TEXT NOT NULL, category TEXT NOT NULL,
+                title TEXT NOT NULL, problem TEXT NOT NULL, proposal TEXT NOT NULL, benefit TEXT NOT NULL,
+                status TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'normal',
+                assessment TEXT NOT NULL DEFAULT '', decision_reason TEXT NOT NULL DEFAULT '',
+                revision INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL, updated TEXT NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS innovation_idea_events (
+                event_id TEXT PRIMARY KEY, idea_id TEXT NOT NULL, actor TEXT NOT NULL,
+                from_status TEXT NOT NULL, to_status TEXT NOT NULL, assessment TEXT NOT NULL,
+                reason TEXT NOT NULL, priority TEXT NOT NULL, revision INTEGER NOT NULL,
+                created TEXT NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS innovation_ideas_actor_created ON innovation_ideas(actor,created)")
+            db.execute("CREATE INDEX IF NOT EXISTS innovation_ideas_status_created ON innovation_ideas(status,created)")
+            db.execute("CREATE INDEX IF NOT EXISTS innovation_events_idea_created ON innovation_idea_events(idea_id,created)")
 
     @contextlib.contextmanager
     def db(self):
@@ -204,6 +261,113 @@ class Outbox:
                 WHERE r.actor=? AND (? IS NULL OR r.page_key=?)
                 ORDER BY r.created DESC,r.id DESC LIMIT 15""", (actor,page,page))
             return {"ok": True, "requests": [dict(row) for row in rows]}
+
+
+    def submit_idea(self, raw):
+        r = normalize_idea(raw)
+        fields = ("id", "actor", "category", "title", "problem", "proposal", "benefit")
+        values = tuple(r[k] for k in fields)
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute("SELECT * FROM innovation_ideas WHERE id=?", (r["id"],)).fetchone()
+            if prior is not None:
+                if tuple(prior[k] for k in fields) != values:
+                    raise ValueError("idea identifier already in use")
+                return {"ok": True, "id": r["id"], "status": prior["status"], "revision": prior["revision"]}
+            if not r["allow_duplicate"]:
+                matches = []
+                title = comparison_text(r["title"])
+                problem = comparison_text(r["problem"])
+                recent = db.execute("""SELECT id,title,status FROM innovation_ideas
+                    WHERE actor=? AND category=? ORDER BY created DESC,id DESC LIMIT 100""",
+                    (r["actor"], r["category"]))
+                for row in recent:
+                    if comparison_text(row["title"]) == title or comparison_text(row["title"]) == title \
+                       or comparison_text(row["id"]) == r["id"]:
+                        matches.append({"id": row["id"], "title": row["title"], "status": row["status"]})
+                    if len(matches) == 5:
+                        break
+                if matches:
+                    return {"ok": True, "id": r["id"], "duplicate": True, "matches": matches}
+            stamp = now()
+            db.execute("""INSERT INTO innovation_ideas
+                (id,actor,category,title,problem,proposal,benefit,status,priority,revision,created,updated)
+                VALUES (?,?,?,?,?,?,?,'new','normal',1,?,?)""", values + (stamp, stamp))
+            db.execute("""INSERT INTO innovation_idea_events
+                (event_id,idea_id,actor,from_status,to_status,assessment,reason,priority,revision,created)
+                VALUES (?,?,?,'','new','','','normal',1,?)""", (r["id"], r["id"], r["actor"], stamp))
+            return {"ok": True, "id": r["id"], "status": "new", "revision": 1}
+
+    def list_ideas(self, actor, admin=False):
+        if not valid(r"[1-9][0-9]{0,19}", actor) or type(admin) is not bool:
+            raise ValueError("invalid idea reader")
+        with self.db() as db:
+            if admin:
+                rows = db.execute("""SELECT * FROM innovation_ideas
+                    ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'screening' THEN 1
+                    WHEN 'feasibility' THEN 2 WHEN 'sandbox' THEN 3 WHEN 'decision' THEN 4 ELSE 5 END,
+                    created DESC,id DESC LIMIT 200""")
+            else:
+                rows = db.execute("""SELECT * FROM innovation_ideas WHERE actor=?
+                    ORDER BY created DESC,id DESC LIMIT 100""", (actor,))
+            ideas = []
+            for row in rows:
+                item = dict(row)
+                events = db.execute("""SELECT actor,from_status,to_status,assessment,reason,priority,revision,created
+                    FROM innovation_idea_events WHERE idea_id=? ORDER BY created DESC,event_id DESC LIMIT 10""",
+                    (item["id"],))
+                item["events"] = [dict(event) for event in events]
+                ideas.append(item)
+            return {"ok": True, "ideas": ideas}
+
+    def transition_idea(self, raw):
+        required = {"action", "idea_id", "event_id", "actor", "admin", "status",
+                    "assessment", "reason", "priority", "expected_revision"}
+        if not isinstance(raw, dict) or set(raw) != required or raw["action"] != "idea_transition" \
+           or raw["admin"] is not True or not valid(r"[a-f0-9]{32}", raw["idea_id"]) \
+           or not valid(r"[a-f0-9]{32}", raw["event_id"]) or not valid(r"[1-9][0-9]{0,19}", raw["actor"]) \
+           or raw["status"] not in IDEA_STATES or raw["priority"] not in ("low", "normal", "high") \
+           or type(raw["expected_revision"]) is not int or raw["expected_revision"] < 1:
+            raise ValueError("invalid idea transition")
+        for field, maximum in (("assessment", 4000), ("reason", 2000)):
+            value = raw[field]
+            if not isinstance(value, str) or len(value.encode("utf-8")) > maximum \
+               or re.search(r"[\\x00-\\x08\\x0b-\\x1f\\x7f]", value) or value != value.strip():
+                raise ValueError("invalid idea review text")
+        if raw["status"] in ("decision", "approved", "deferred", "rejected") and len(raw["reason"].strip()) < 5:
+            raise ValueError("decision reason required")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            prior_event = db.execute("SELECT * FROM innovation_idea_events WHERE event_id=?", (raw["event_id"],)).fetchone()
+            if prior_event is not None:
+                same = (prior_event["idea_id"] == raw["idea_id"] and prior_event["actor"] == raw["actor"]
+                        and prior_event["to_status"] == raw["status"] and prior_event["assessment"] == raw["assessment"]
+                        and prior_event["reason"] == raw["reason"] and prior_event["priority"] == raw["priority"])
+                if not same:
+                    raise ValueError("idea event identifier already used")
+                return {"ok": True, "idea_id": raw["idea_id"], "status": prior_event["to_status"],
+                        "revision": prior_event["revision"], "idempotent": True}
+            row = db.execute("SELECT * FROM innovation_ideas WHERE id=?", (raw["idea_id"],)).fetchone()
+            if row is None:
+                raise ValueError("idea not found")
+            if row["revision"] != raw["expected_revision"]:
+                raise ValueError("idea revision conflict")
+            if raw["status"] not in IDEA_TRANSITIONS[row["status"]]:
+                raise ValueError("invalid idea status transition")
+            revision = row["revision"] + 1
+            stamp = now()
+            db.execute("""UPDATE innovation_ideas SET status=?,priority=?,assessment=?,decision_reason=?,
+                revision=?,updated=? WHERE id=? AND revision=?""",
+                (raw["status"], raw["priority"], raw["assessment"], raw["reason"], revision, stamp,
+                 raw["idea_id"], raw["expected_revision"]))
+            if db.total_changes < 1:
+                raise ValueError("idea revision conflict")
+            db.execute("""INSERT INTO innovation_idea_events
+                (event_id,idea_id,actor,from_status,to_status,assessment,reason,priority,revision,created)
+                VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (raw["event_id"], raw["idea_id"], raw["actor"], row["status"], raw["status"],
+                 raw["assessment"], raw["reason"], raw["priority"], revision, stamp))
+            return {"ok": True, "idea_id": raw["idea_id"], "status": raw["status"], "revision": revision}
 
     def claim(self):
         # A crash in sending is not automatically retried; external creation may have succeeded.
@@ -381,6 +545,12 @@ class Handler(socketserver.StreamRequestHandler):
                 response = self.server.outbox.submit(r)
             elif isinstance(r, dict) and set(r) in ({"action", "actor"}, {"action", "actor", "page_key"}) and r["action"] == "list":
                 response = self.server.outbox.listing(r["actor"], r.get("page_key"))
+            elif isinstance(r, dict) and r.get("action") == "idea_submit":
+                response = self.server.outbox.submit_idea(r)
+            elif isinstance(r, dict) and set(r) in ({"action", "actor"}, {"action", "actor", "admin"}) and r["action"] == "idea_list":
+                response = self.server.outbox.list_ideas(r["actor"], r.get("admin", False))
+            elif isinstance(r, dict) and r.get("action") == "idea_transition":
+                response = self.server.outbox.transition_idea(r)
         except Exception:
             pass
         self.wfile.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
