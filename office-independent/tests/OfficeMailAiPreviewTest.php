@@ -150,15 +150,17 @@ try {
     $must(str_contains($mailView,'class="mail-invoice-fields"')&&str_contains($mailView,'Niet vastgesteld — controleer origineel')&&!str_contains($mailView,"if (!isset(\$mailAiResult['invoice'][\$key])) continue;"),'Missing invoice field hidden in review UI');
     // Real synthetic invoice has side-by-side headers, not label/value on one line.
     $columnSource="Leverancier".str_repeat(' ',58)."Factuurnummer\n"
-        ."Voorbeeld Bouwmaterialen Test BV".str_repeat(' ',38).$number."\n"
+        ."Voorbeeld Bouwmaterialen Test BV".str_repeat(' ',37).$number."\n"
         ."Fictieve leverancier - uitsluitend voor acceptatietest\n";
     $labelled=\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($columnSource);
     $must(($labelled['value']??null)===$number&&str_contains($columnSource,$labelled['evidence']),'Aligned PDF columns lost');
     $markdown="| Leverancier | Factuurnummer | Factuurdatum |\n| --- | --- | --- |\n| Test BV | F-123 | 13-12-2026 |";
     $must((\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($markdown)['value']??null)==='F-123','Structured table column lost');
     foreach([
-        str_replace(str_repeat(' ',38).$number,str_repeat(' ',37).$number,$columnSource),
+        str_replace(str_repeat(' ',37).$number,str_repeat(' ',36).$number,$columnSource),
         "Factuurnummer   Factuurdatum\n\f\nF-123          13-12-2026",
+        "Leverancier   Factuurnummer\nINV-123",
+        "Leverancier   Factuurnummer\n              INV-123",
         $markdown."\n| Other BV | F-124 | 13-12-2026 |",
         "Leverancier   Factuurnummer\nTest BV       INV-123\nOther BV      INV-456",
         "Proformafactuurnummer: F-123",

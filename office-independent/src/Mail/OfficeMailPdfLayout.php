@@ -30,7 +30,7 @@ final class OfficeMailPdfLayout
                 '/usr/bin/prlimit','--as=536870912','--fsize='.self::MAX_TEXT,'--cpu=6','--',
                 '/usr/bin/pdftotext','-layout','-enc','UTF-8',$input,$output];
             $process=@proc_open($command,[0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file','/dev/null','w']],
-                $pipes,$dir,['PATH'=>'/usr/bin:/bin','LANG'=>'C.UTF-8','HOME'=>$dir]);
+                $pipes,$dir,['PATH'=>'/usr/bin:/bin','LANG'=>'C.UTF-8','HOME'=>'/nonexistent','XDG_CACHE_HOME'=>'/nonexistent']);
             if(!is_resource($process))return null;
             if(proc_close($process)!==0||is_link($output)||!is_file($output))return null;
             clearstatcache(true,$output);

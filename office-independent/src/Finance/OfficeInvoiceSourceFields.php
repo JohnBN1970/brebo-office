@@ -69,10 +69,11 @@ final class OfficeInvoiceSourceFields
         $label='(?:factuurnummer|factuur\h+nr\.?|invoice\h+(?:number|no\.?|#)|rechnungsnummer)';
         // Multiple labels are ambiguous, even if only one has a parseable value.
         if(preg_match_all('/'.$label.'/iu',$source)!==1)return null;
-        $column=self::columnInvoiceNumber($source,$label);
-        $direct=self::adjacentInvoiceNumber($source,$label);
-        if($column!==null&&$direct!==null&&$column['value']!==$direct['value'])return null;
-        return $column??$direct;
+        $columnHeader=false;
+        $column=self::columnInvoiceNumber($source,$label,$columnHeader);
+        // A recognized but ambiguous table must not fall through to a different cell.
+        if($columnHeader)return $column;
+        return self::adjacentInvoiceNumber($source,$label);
     }
 
     private static function adjacentInvoiceNumber(string $source,string $label): ?array
@@ -88,7 +89,7 @@ final class OfficeInvoiceSourceFields
     }
 
     /** Preserve column association; do not jump over another row or page to find a number. */
-    private static function columnInvoiceNumber(string $source,string $label): ?array
+    private static function columnInvoiceNumber(string $source,string $label,bool &$columnHeader): ?array
     {
         $lines=explode("\n",$source);
         $header='(?:'.$label.'|leverancier|supplier|factuurdatum|invoice\h+date|rechnungsdatum|ordernummer|order\h+number|klantnummer|customer\h+number|factuur\h+aan|bill\h+to|vervaldatum|due\h+date)';
@@ -114,6 +115,8 @@ final class OfficeInvoiceSourceFields
             $cells=$table($line);
             if(count($cells)>=2&&count($cells)<=8&&count(array_filter($cells,$isHeader))===count($cells)){
                 $index=array_search(true,array_map($isLabel,$cells),true);
+                if($index===false)continue;
+                $columnHeader=true;
                 $separator=$table($lines[$i+1]??'');
                 $values=$table($lines[$i+2]??'');
                 if($index===false||count($separator)!==count($cells)||count($values)!==count($cells)
@@ -126,6 +129,7 @@ final class OfficeInvoiceSourceFields
             if(count($heads)<2||count($heads)>8||count(array_filter($heads,$isHeader))!==count($heads))continue;
             $index=array_search(true,array_map($isLabel,$heads),true);
             if($index===false)continue;
+            $columnHeader=true;
             $j=$i+1;
             if(isset($lines[$j])&&trim($lines[$j]," \t\r")==='')++$j;
             $values=$columns($lines[$j]??'');
