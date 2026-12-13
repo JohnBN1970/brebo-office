@@ -1,4 +1,9 @@
 import importlib.util
+import json
+import os
+import socket
+import socketserver
+import threading
 import pathlib
 import tempfile
 import unittest
@@ -105,6 +110,31 @@ class BrokerTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.outbox.submit(self.request(mode="private", **changes))
         self.assertEqual(self.outbox.listing("19")["requests"], [])
+
+    def test_unix_socket_wire_and_peer_boundary(self):
+        path = str(pathlib.Path(self.temp.name) / "broker.sock")
+        with socketserver.UnixStreamServer(path, broker.Handler) as server:
+            server.peer_uid = os.getuid()
+            server.outbox = self.outbox
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            def call(request):
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                    conn.settimeout(4)
+                    conn.connect(path)
+                    conn.sendall(json.dumps(request).encode() + b"\n")
+                    with conn.makefile("rb") as stream:
+                        return stream.readline()
+            try:
+                self.assertEqual(json.loads(call(self.request()))["state"], "local")
+                self.assertEqual(len(json.loads(call({"action": "list", "actor": "19"}))["requests"]), 1)
+                self.assertEqual(json.loads(call({"action": "list", "actor": "20"}))["requests"], [])
+                self.assertFalse(json.loads(call({"action": "deploy"}))["ok"])
+                server.peer_uid = os.getuid() + 1
+                self.assertEqual(call({"action": "list", "actor": "19"}), b"")
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def test_github_fixed_endpoint_and_receipt(self):
         p = broker.GitHubProvider("test-token")
