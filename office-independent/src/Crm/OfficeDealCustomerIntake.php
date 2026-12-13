@@ -7,7 +7,7 @@ use DomainException;
 require_once __DIR__.'/OfficeDealCustomerQuestionPolicy.php';
 
 /** Office-owned invitation and customer proposal lifecycle.
- * No HTTP exposure. Operator methods require an authorized Office controller;
+ * Operator methods require an authorized Office controller;
  * external methods are called only by the authenticated, replay-protected gateway.
  * Submitted answers are never written to the canonical Deal intake automatically.
  */
@@ -32,8 +32,8 @@ final class OfficeDealCustomerIntake
             $q=$this->db->prepare('UPDATE '.self::TABLE.' SET revoked_at=?,revoked_by=? WHERE opportunity_id=? AND revoked_at IS NULL AND submitted_at IS NULL');
             $q->execute([$now,$actor,$dealId]);
             $token=bin2hex(random_bytes(32));
-            $q=$this->db->prepare('INSERT INTO '.self::TABLE.' (opportunity_id,relation_id,contact_id,email_hash,invitation_hash,scope_revision,categories_json,questions_json,draft_json,draft_revision,issued_by,issued_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?)');
-            $q->execute([$dealId,(int)$deal['relation_id'],$contactId,self::emailHash($email),self::hashToken($token),$current['revision'],self::json($current['categories']),self::json($snapshot),'{}',$actor,$now,$now+self::TTL]);
+            $q=$this->db->prepare('INSERT INTO '.self::TABLE.' (opportunity_id,relation_id,contact_id,email_hash,invitation_hash,scope_revision,deal_revision,categories_json,questions_json,draft_json,draft_revision,issued_by,issued_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,?)');
+            $q->execute([$dealId,(int)$deal['relation_id'],$contactId,self::emailHash($email),self::hashToken($token),$current['revision'],(int)$deal['revision'],self::json($current['categories']),self::json($snapshot),'{}',$actor,$now,$now+self::TTL]);
             return ['invitation_id'=>(int)$this->db->lastInsertId(),'recipient'=>$email,'token'=>$token,'expires_at'=>$now+self::TTL];
         });
     }
@@ -116,7 +116,7 @@ final class OfficeDealCustomerIntake
         return $this->transaction(function() use ($dealId,$actor):array {
             $this->lockDeal($dealId,false);
             $this->assertOperator($actor);
-            $q=$this->db->prepare('SELECT id,contact_id,scope_revision,categories_json,questions_json,draft_json,draft_revision,issued_at,submitted_at,revoked_at FROM '.self::TABLE.' WHERE opportunity_id=? AND submitted_at IS NOT NULL ORDER BY submitted_at DESC,id DESC LIMIT 100');
+            $q=$this->db->prepare('SELECT id,contact_id,scope_revision,deal_revision,categories_json,questions_json,draft_json,draft_revision,issued_at,submitted_at,revoked_at FROM '.self::TABLE.' WHERE opportunity_id=? AND submitted_at IS NOT NULL ORDER BY submitted_at DESC,id DESC LIMIT 100');
             $q->execute([$dealId]);
             return $q->fetchAll(PDO::FETCH_ASSOC);
         });
@@ -141,7 +141,7 @@ final class OfficeDealCustomerIntake
             $email=$this->contactEmail((int)$row['relation_id'],(int)$row['contact_id']);
             if (!hash_equals($row['email_hash'],self::emailHash($email))) throw self::unavailable();
             $current=$this->lockScope((int)$deal['id']);
-            if ($current['revision']!==(int)$row['scope_revision']
+            if ((int)$deal['revision']!==(int)$row['deal_revision']||$current['revision']!==(int)$row['scope_revision']
                 ||$current['categories']!==self::decode($row['categories_json'])) throw self::unavailable();
             return $action($row);
         });
@@ -149,7 +149,7 @@ final class OfficeDealCustomerIntake
 
     private function lockDeal(int $id,bool $open=true): array
     {
-        $q=$this->db->prepare('SELECT id,relation_id,status,stage FROM office_crm_opportunities WHERE id=? FOR UPDATE');
+        $q=$this->db->prepare('SELECT id,relation_id,status,stage,revision FROM office_crm_opportunities WHERE id=? FOR UPDATE');
         $q->execute([$id]);$row=$q->fetch(PDO::FETCH_ASSOC);
         if (!$row||($open&&($row['status']!=='open'||in_array($row['stage'],['won','lost'],true)))) throw self::unavailable();
         return $row;
