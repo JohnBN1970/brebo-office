@@ -63,14 +63,14 @@ if ($method==='POST') {
                 http_response_code(409);
             } else {
                 if (($receipt['status']??null)!=='new') throw new RuntimeException('Registratie niet bevestigd.');
-                header('Location: /office-test/ideeenbus?saved='.$payload['id'],true,303);exit;
+                header('Location: /office-test/ideeenbus?saved='.$payload['idea_uuid'],true,303);exit;
             }
         } elseif ($action==='transition') {
             $payload=OfficeInnovationIdea::transitionPayload($_POST,$operator->operatorId,$operator->sessionId,$origin,$admin);
             $receipt=(new OfficeInnovationIdeaRepository($db))->transition($operator->operatorId,$payload);
             if (($receipt['idea_id']??null)!==$payload['idea_uuid']
                 ||($receipt['status']??null)!==$payload['status']) throw new RuntimeException('Besluit niet bevestigd.');
-            header('Location: /office-test/ideeenbus?updated='.$payload['idea_id'],true,303);exit;
+            header('Location: /office-test/ideeenbus?updated='.$payload['idea_uuid'],true,303);exit;
         } else {
             throw new InvalidArgumentException('Ongeldige actie.');
         }
