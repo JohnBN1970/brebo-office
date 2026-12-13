@@ -17,7 +17,7 @@ final class OfficeTheme {
     }
     return $html.'</div>';
   }
-  public static function accountControls(): string {
+  public static function accountControls(bool $developmentOnly=false): string {
     if (getenv('OFFICE_LOGIN_ENABLED') !== 'enabled') return '';
     $operator = null;
     $admin = false;
@@ -35,13 +35,28 @@ final class OfficeTheme {
         }
       }
     } catch (\Throwable $e) { $admin = false; $developmentAdmin = false; }
-    if ($operator === null) return '<a href="/office-test/inloggen">Inloggen</a>';
+    if ($operator === null) return $developmentOnly?'':'<a href="/office-test/inloggen">Inloggen</a>';
     $gear = $admin ? '<a href="/office-test/instellingen" aria-label="Instellingen" title="Instellingen">⚙</a>' : '';
     $development = $developmentAdmin ? '<a class="office-sandbox-center-link" href="/office-test/instellingen/ontwikkelen">Ontwikkelcentrum</a>' : '';
-    return $development.$gear.'<details class="office-account-menu"><summary aria-label="Profiel" title="Profiel"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9" r="3"/><path d="M5 19c1-7 13-7 14 0"/></svg></summary><div class="office-account-panel"><a href="/office-test/mijn-account">Mijn account</a><span>Ingelogd</span><form method="post" action="/office-test/uitloggen"><button type="submit">Uitloggen</button></form></div></details>';
+    $improve='';
+    if ($developmentAdmin && ($_SERVER['HTTPS']??'')==='on'
+        && getenv('OFFICE_CRM_SESSION_MODE')==='enabled'
+        && getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')==='enabled') {
+      try {
+        require_once dirname(__DIR__).'/Approval/OfficeDevelopmentContext.php';
+        require_once dirname(__DIR__).'/Approval/OfficeSandboxOverview.php';
+        $release=\Brebo\Office\Approval\OfficeSandboxOverview::release(dirname(__DIR__,2));
+        $path=parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH);
+        if ($release!==null&&is_string($path)) {
+          $improve=\Brebo\Office\Approval\OfficeDevelopmentContext::control($path,$operator->sessionId,$release);
+        }
+      } catch (\Throwable $e) { /* unavailable context: hide the control */ }
+    }
+    if ($developmentOnly) return $improve;
+    return $improve.$development.$gear.'<details class="office-account-menu"><summary aria-label="Profiel" title="Profiel"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9" r="3"/><path d="M5 19c1-7 13-7 14 0"/></svg></summary><div class="office-account-panel"><a href="/office-test/mijn-account">Mijn account</a><span>Ingelogd</span><form method="post" action="/office-test/uitloggen"><button type="submit">Uitloggen</button></form></div></details>';
   }
   /** Add only the exact shared script hash; preserve all other CSP directives. */
-  public static function policy(string $policy): string {
+  public static function policy(string $policy,bool $improvementPanel=false): string {
     // Allow same-origin assets on decorated Office pages without adding unsafe-inline.
     // Preserve explicit restrictions on all unrelated resource types.
     foreach (['style-src','style-src-elem','script-src','script-src-elem','img-src'] as $directive) {
@@ -53,6 +68,22 @@ final class OfficeTheme {
         },$policy);
       } elseif (in_array($directive,['style-src','script-src','img-src'],true)) {
         $policy.='; '.$directive." 'self'";
+      }
+    }
+    if ($improvementPanel) {
+      // Only the fixed, same-origin panel endpoint may be framed. Preserve all unrelated CSP sources.
+      $source='https://office-test.brebobv.nl/office-test/instellingen/ontwikkelen/opdracht';
+      $pattern='/(?:^|;\s*)frame-src\s+([^;]*)/';
+      if (preg_match($pattern,$policy)) {
+        $policy=preg_replace_callback($pattern,static function($m)use($source){
+          if(str_contains($m[1],$source))return $m[0];
+          return str_replace("'none'",'', $m[0]).' '.$source;
+        },$policy);
+      } else {
+        $fallback='';
+        if(preg_match('/(?:^|;\s*)child-src\s+([^;]*)/',$policy,$match)
+          ||preg_match('/(?:^|;\s*)default-src\s+([^;]*)/',$policy,$match))$fallback=trim(str_replace("'none'",'', $match[1]));
+        $policy.='; frame-src '.($fallback!==''?$fallback.' ':'').$source;
       }
     }
     // Retain the exact shared-script hash for existing inline consumers.
