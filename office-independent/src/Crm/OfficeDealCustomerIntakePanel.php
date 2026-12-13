@@ -172,9 +172,21 @@ final class OfficeDealCustomerIntakePanel
         $html.='<h3>Uitnodigingen</h3>';
         $invitations=$service->invitations($id,$actor);
         if ($invitations===[]) $html.='<p>Nog geen uitnodigingen.</p>';
+        $deliveryLookup=null;
+        try {
+            require_once dirname(__DIR__).'/Mail/OfficeMailOutboundDeliveryRepository.php';
+            if ((new \Brebo\Office\Mail\OfficeMailOutboundDeliveryRepository($db))->schemaReady()) $deliveryLookup=$db->prepare('SELECT status FROM office_mail_outbound_deliveries WHERE idempotency_key=?');
+        } catch (\Throwable) { /* Mail status is optional; do not claim delivery without evidence. */ }
         foreach ($invitations as $row) {
+            $delivery=false;
+            if ($deliveryLookup!==null) {
+                try { $deliveryLookup->execute([self::deliveryKey((int)$row['id'])]);$delivery=$deliveryLookup->fetchColumn(); } catch (\Throwable) {}
+            }
             $status=$row['revoked_at']!==null?'Ingetrokken':($row['submitted_at']!==null?'Ingediend':((int)$row['expires_at']<=$now?'Verlopen':($row['token_used_at']!==null?'E-mail bevestigd':'Voorbereid')));
             $html.='<div class="contact-row"><strong>Uitnodiging #'.(int)$row['id'].' · '.self::h($status).'</strong><p>Contact #'.(int)$row['contact_id'].' · geldig t/m '.self::h(date('d-m-Y H:i',(int)$row['expires_at'])).'</p>';
+            if ($delivery==='accepted') $html.='<p>Office-mailtransport: geaccepteerd.</p>';
+            elseif (in_array($delivery,['reserved','unknown'],true)) $html.='<p>Office-mailtransport: in behandeling of uitkomst onzeker. Controleer het verzendregister; niet automatisch opnieuw versturen.</p>';
+            else $html.='<p>Geen bevestigde Office-mailverzending.</p>';
             if ($row['revoked_at']===null&&(int)$row['expires_at']>$now) $html.=$form.'<input type="hidden" name="invitation_id" value="'.(int)$row['id'].'"><button name="action" value="customer_intake_revoke">Intrekken</button></form>';
             $html.='</div>';
         }
