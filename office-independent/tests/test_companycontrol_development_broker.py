@@ -328,6 +328,70 @@ class BrokerTest(unittest.TestCase):
             run("assess")
 
 
+    def test_link_provider_does_not_lock_outbox_and_rechecks_state(self):
+        spec = importlib.util.spec_from_file_location("build", ROOT / "deployment/vps/codex/build.py")
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        request = self.request(mode="private")
+        rid = request["id"]
+        self.outbox.submit(request)
+        provider = Provider()
+        self.outbox.dispatch_one(provider)
+        provider.issue_state = lambda number, request_id: "open"
+        base = "a" * 40
+        head = "b" * 40
+        with self.outbox.db() as db:
+            db.execute("INSERT INTO builds(id,issue,phase,scope,base,head,updated) VALUES (?,42,'built',?,?,?,?)",
+                       (rid, "docs/example.md", base, head, broker.now()))
+        data = dict(action="link", id=rid, pr=51)
+        entered = threading.Event()
+        release = threading.Event()
+        errors = []
+
+        def validate(task):
+            self.assertEqual(task["head"], head)
+            entered.set()
+            if not release.wait(8):
+                raise AssertionError("provider fixture timed out")
+
+        provider.check_build = validate
+
+        def link():
+            try:
+                build.operate(self.outbox, provider, broker.now, data)
+            except Exception as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=link, daemon=True)
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(5))
+            # Both operations must complete while the provider remains blocked.
+            self.assertEqual(self.outbox.submit(self.request(2, title="Andere opdracht"))["state"], "local")
+            build.operate(self.outbox, None, broker.now, dict(action="stop", id=rid))
+        finally:
+            release.set()
+            worker.join(10)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], ValueError)
+        with self.outbox.db() as db:
+            task = db.execute("SELECT phase,pr FROM builds WHERE id=?", (rid,)).fetchone()
+            self.assertEqual(tuple(task), ("stopped", None))
+            db.execute("UPDATE builds SET phase='built' WHERE id=?", (rid,))
+
+        def change_head(task):
+            with self.outbox.db() as db:
+                db.execute("UPDATE builds SET head=? WHERE id=?", ("c" * 40, rid))
+
+        provider.check_build = change_head
+        with self.assertRaises(ValueError):
+            build.operate(self.outbox, provider, broker.now, data)
+        with self.outbox.db() as db:
+            task = db.execute("SELECT phase,pr,head FROM builds WHERE id=?", (rid,)).fetchone()
+            self.assertEqual(tuple(task), ("built", None, "c" * 40))
+
+
     def test_validation(self):
         for changes in ({"actor": "0"}, {"id": "../test"}, {"release": "develop"},
                         {"module": "other"}, {"title": "bad\nline"}, {"delivery": "deploy"},
