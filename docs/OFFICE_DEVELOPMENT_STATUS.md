@@ -2,7 +2,7 @@
 
 **Bijgewerkt 10 dec 2026.** Dit is het centrale bouwstatusoverzicht voor alle ontwikkelkanalen. GitHub en de actieve Office-test-release blijven leidend. De hoofdactiviteit is nu functioneel afbouwen en verbinden; de uitgevoerde sanering en concrete herstelpunten blijven hieronder traceerbaar.
 
-**13 december 2026 · [#2499](https://github.com/JohnBN1970/brebo-office/issues/2499)** — Sandbox-broker met expliciete beheerstart, SDK-adapter, eigen Git-branch en private voortgang in ontwikkeling. Lokale fictieve Git-ketentest met gesimuleerde SDK en tracker geslaagd. Werkelijke SDK-bevoegdheid, onafhankelijke review, centrale integratie en ingelogde Sandbox-proef staan open. Geen productieactivering.
+**13 december 2026 · [#2499](https://github.com/JohnBN1970/brebo-office/issues/2499)** — Sandbox-broker met expliciete beheerstart, SDK-adapter, eigen Git-branch en private voortgang in ontwikkeling. Lokale fictieve Git-ketentest met gesimuleerde SDK en tracker geslaagd. Afzonderlijke proef met officiële SDK 0.177.4, CLI 0.177.1 en een lokale fictieve modelrespons geslaagd. [Concept-PR #2500](https://github.com/JohnBN1970/brebo-office/pull/2500). Werkelijke SDK-bevoegdheid, onafhankelijke review, centrale integratie en ingelogde Sandbox-proef staan open. Geen productieactivering.
 
 ## Bouwstatus per onderdeel
 

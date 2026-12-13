@@ -21,6 +21,9 @@ const result = await thread.run(JSON.stringify({
   outputSchema: { type: 'object', additionalProperties: false,
     properties: { content: { type: 'string' } }, required: ['content'] }
 });
-if (result.items.some(item => !['reasoning', 'agent_message'].includes(item.type)))
+// The SDK also reports recoverable transport warnings as error items.
+// Failed turns reject run(). Require a final message and reject every tool item.
+if (!result.items.some(item => item.type === 'agent_message' && item.text === result.finalResponse)
+    || result.items.some(item => !['reasoning', 'agent_message', 'error'].includes(item.type)))
   throw new Error('Unexpected tool use');
 process.stdout.write(result.finalResponse);
