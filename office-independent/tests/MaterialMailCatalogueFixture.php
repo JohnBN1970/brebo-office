@@ -158,6 +158,15 @@ function mailCatalogueFixture(PDO $db,string $root):array
     $add(129,21,'prijsvergelijking-blokkade-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;45,00;kg;100;10\nNIEUW;Plaat;12,00;m2;1;0\nnieuw;Plaat;12,00;m2;1;0");
     $add(130,21,'onbekende-indeling-ci.csv',"Ref;Naamregel;Bedrag;Maatstaf\nNIEUW;Plaat;12,00;m2");
     $add(131,21,'onbekende-indeling-volgend-ci.csv',"Ref;Naamregel;Bedrag;Maatstaf\nNIEUW;Plaat;13,00;m2");
+    $pub="Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;55,00;st;100;0\nH4000;Fictief profiel;4,25;m;1;0\nPUB-CI-0001;Fictieve plaat;m2;1;0";
+    // Explicit correct numeric price; use identical bytes for repacked source.
+    $pub=str_replace('Fictieve plaat;m2;1;0','Fictieve plaat;18,25;m2;1;0',$pub);
+    $add(134,21,'gecontroleerde-prijslijst-ci.csv',$pub);
+    $add(135,21,'gecontroleerde-prijslijst-herpakt.zip',mailCatalogueZip(['prijzen.csv'=>$pub]));
+    $add(136,21,'gecontroleerde-volgende-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;60,00;st;100;0");
+    $add(137,21,'gecontroleerde-rollback-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;65,00;st;100;0\nZZ-ROLLBACK-CI;Fictief;99,99;st;1;0");
+    $add(138,21,'gecontroleerde-afwijkende-identiteit-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Andere schroeven;70,00;st;100;0");
+    $add(139,21,'gecontroleerde-verpakking-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\nPACK-CI;Fictieve schroeven;30,00;st;100;0");
     echo "OFFICE_COMPRESSED_CATALOGUE_CONTRACT=PASS\n";
     return $tokens;
 }
@@ -363,6 +372,92 @@ function supplierProfilesHttpFixture(PDO $db,array $tokens,Closure $request,Clos
         $expect($snapshot()===$before,'profile approval and reuse create no article, price, import or document writes');
     }finally{$db->exec("DELETE FROM office_test_site_administrators WHERE operator_id='21'");}
     echo "MATERIAL_SUPPLIER_PROFILE_HTTP=PASS\n";
+}
+
+function genericMailPublicationHttpFixture(PDO $db,array $tokens,Closure $request,Closure $expect,Closure $hidden):void
+{
+    $actor=$tokens['21'];$query='?view=mail_catalogues';
+    $snapshot=static fn():array=>$db->query("SELECT (SELECT COUNT(*) FROM brebo_article) articles,(SELECT COUNT(*) FROM brebo_supplier_article) supplier_articles,(SELECT COUNT(*) FROM brebo_article_price) prices,(SELECT COUNT(*) FROM brebo_catalog_import) imports,(SELECT COUNT(*) FROM brebo_material_import_reviews) reviews,(SELECT COUNT(*) FROM office_document_originals) originals")->fetch(PDO::FETCH_ASSOC);
+    $before=$snapshot();
+    $read=static function(int $id,string $entry='')use($actor,$request,$query,$expect,$hidden):array{
+        $source=$request($actor,[],$query.'&attachment_id='.$id.($entry!==''?'&entry='.rawurlencode($entry):''));
+        $expect($source['status']===200,'publication source selection');
+        $post=['action'=>'preview','source_mode'=>'mail_attachment','csrf'=>$hidden($source['body'],'csrf'),'attachment_id'=>(string)$id,
+            'entry'=>$hidden($source['body'],'entry'),'archive_sha256'=>$hidden($source['body'],'archive_sha256'),'entry_sha256'=>$hidden($source['body'],'entry_sha256'),'confirm_business_source'=>'1'];
+        $preview=$request($actor,$post);
+        $expect($preview['status']===200,'publication source recognized');
+        return ['csrf'=>$post['csrf'],'review_token'=>$hidden($preview['body'],'review_token')];
+    };
+    $compare=static fn(array $review,array $extra=[]):array=>array_replace($review,[
+        'action'=>'compare_mail_prices','supplier_id'=>'1','source_scope'=>'complete_catalogue','price_date'=>'2026-12-13','currency'=>'EUR','number_format'=>'nl','price_kind'=>'gross_before_discount',
+        'default_price_quantity'=>'','default_discount'=>'','price_is_ex_vat'=>'1','confirm_semantics'=>'1'], $extra);
+    $post=static fn(array $review,array $response):array=>$review+['action'=>'publish_mail_catalogue','publication_sha256'=>$hidden($response['body'],'publication_sha256'),'publication_reason'=>'CI reviewed entire source and price meaning','confirm_catalogue_publication'=>'1'];
+    $review=$read(134);
+    $db->exec("INSERT INTO office_test_site_administrators(operator_id) VALUES('21')");
+    try{
+        $plan=$request($actor,$compare($review));
+        $expect($plan['status']===200&&str_contains($plan['body'],'Gecontroleerde prijsversie publiceren')&&str_contains($plan['body'],'0.5500')&&str_contains($plan['body'],'18.2500'),'full eligible publication proposal');
+        $write=$post($review,$plan);
+        $expect($request($actor,$write,'','https://other.test')['status']===403,'publication origin guard');
+        $expect($request($actor,array_replace($write,['csrf'=>'wrong']))['status']===403,'publication CSRF guard');
+        $expect($request($actor,$write,'','https://office-materials.test',false,false,true)['status']===403,'publication feature flag default boundary');
+        $expect($request($actor,array_replace($write,['confirm_catalogue_publication'=>'0']))['status']===422,'explicit publication approval required');
+        $expect($request($actor,array_replace($write,['publication_sha256'=>str_repeat('0',64)]))['status']===422,'stale comparison blocked');
+        $db->exec("DELETE FROM office_test_site_administrators WHERE operator_id='21'");
+        try{$expect($request($actor,$write)['status']===403,'publication requires privileged supplier management');}
+        finally{$db->exec("INSERT INTO office_test_site_administrators(operator_id) VALUES('21')");}
+        $offer=$request($actor,$compare($review,['source_scope'=>'offer']));
+        $expect($offer['status']===200&&!str_contains($offer['body'],'name="publication_sha256"')&&str_contains($offer['body'],'Offertes en facturen blijven prijsbewijs'),'offer cannot replace catalogue');
+        $expect($request($actor,$write)['status']===422,'forged publication of offer blocked');
+        $invoice=$request($actor,$compare($review,['source_scope'=>'invoice']));
+        $expect($invoice['status']===200&&!str_contains($invoice['body'],'name="publication_sha256"'),'invoice remains evidence');
+        $expect($request($actor,$write)['status']===422,'forged publication of invoice blocked');
+        $bad=$read(138);$blocked=$request($actor,$compare($bad));
+        $expect($blocked['status']===200&&str_contains($blocked['body'],'Gewijzigde artikelomschrijving vereist afzonderlijke identiteitscontrole.')&&!str_contains($blocked['body'],'name="publication_sha256"'),'changed description blocks publication');
+        $pack=$read(139);$blocked=$request($actor,$compare($pack));
+        $expect($blocked['status']===200&&str_contains($blocked['body'],'Nieuw artikel met afwijkende prijs- of verpakkingseenheid')&&!str_contains($blocked['body'],'name="publication_sha256"'),'new pack identity not invented');
+        $plan=$request($actor,$compare($review));$write=$post($review,$plan);
+        $expect($snapshot()===$before,'all rejected publications are read-only');
+        $old=$db->query("SELECT p.id,p.net_price FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_id=1 AND sa.supplier_article_no='000123' ORDER BY p.id")->fetchAll(PDO::FETCH_ASSOC);
+        $done=$request($actor,$write);
+        $expect($done['status']===200&&str_contains($done['body'],'Nieuwe prijsversie gepubliceerd. 3 regel(s)'),'whole selected catalogue published');
+        $after=$snapshot();
+        $expect((int)$after['articles']===(int)$before['articles']+1&&(int)$after['supplier_articles']===(int)$before['supplier_articles']+1
+            &&(int)$after['prices']===(int)$before['prices']+3&&(int)$after['imports']===(int)$before['imports']+1
+            &&(int)$after['reviews']===(int)$before['reviews']+1&&$after['originals']===$before['originals'],'one version with exact counts; no source copies');
+        foreach($old as$row){
+            $q=$db->prepare('SELECT net_price FROM brebo_article_price WHERE id=?');$q->execute([$row['id']]);
+            $expect($q->fetchColumn()===$row['net_price'],'previous price version unchanged');
+        }
+        $record=$db->query("SELECT r.source_json,r.reviewed_rows_json,ci.record_count FROM brebo_material_import_reviews r JOIN brebo_catalog_import ci ON ci.id=r.catalog_import_id ORDER BY r.id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+        $source=json_decode($record['source_json'],true,32,JSON_THROW_ON_ERROR);
+        $rows=json_decode($record['reviewed_rows_json'],true,32,JSON_THROW_ON_ERROR);
+        $expect($source['kind']==='mail_catalogue_approved'&&$source['publication']['comparison_sha256']===$write['publication_sha256']
+            &&$source['publication']['relation_id']===11&&$source['publication']['reason']===$write['publication_reason']
+            &&count($rows)===3&&$rows[0]['net_price']==='0.5500','exact approved source/identity/rows recorded');
+        $again=$request($actor,$write);
+        $expect($again['status']===200&&str_contains($again['body'],'Deze bron was al gepubliceerd.')&&$snapshot()===$after,'exact publication replay idempotent');
+        $repack=$read(135,'prijzen.csv');$repacked=$request($actor,$compare($repack));
+        $expect($request($actor,$post($repack,$repacked))['status']===200&&$snapshot()===$after,'same source bytes repacked do not duplicate price version');
+        $different=$request($actor,$compare($repack,['price_date'=>'2026-12-14']));
+        $expect($request($actor,$post($repack,$different))['status']===422&&$snapshot()===$after,'same source with changed intent requires separate correction');
+        $new=$read(136);$next=$request($actor,$compare($new,['price_date'=>'2026-12-14']));$nextPost=$post($new,$next);
+        $db->exec("UPDATE office_mail_mailbox_access SET can_read=0 WHERE mailbox_id=21 AND operator_id=21");
+        try{$expect($request($actor,$nextPost)['status']===403,'publication cannot outlive mailbox access');}
+        finally{$db->exec("UPDATE office_mail_mailbox_access SET can_read=1 WHERE mailbox_id=21 AND operator_id=21");}
+        $back=$request($actor,$compare($new,['price_date'=>'2026-11-14']));
+        $expect($request($actor,$post($new,$back))['status']===422&&$snapshot()===$after,'backdating over newer price blocked');
+        $next=$request($actor,$compare($new,['price_date'=>'2026-12-14']));
+        $expect($request($actor,$post($new,$next))['status']===200,'distinct later source creates new version');
+        $afterNext=$snapshot();
+        $fail=$read(137);$failPlan=$request($actor,$compare($fail,['price_date'=>'2026-12-15']));$failPost=$post($fail,$failPlan);
+        // Force a real DB error after an earlier row has been written.
+        $db->exec("CREATE TRIGGER ci_material_generic_rollback BEFORE INSERT ON brebo_article_price FOR EACH ROW BEGIN IF NEW.net_price=99.9900 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI publication rollback'; END IF; END");
+        try{$expect($request($actor,$failPost)['status']!==200&&$snapshot()===$afterNext,'whole version rolls back on a later row failure');}
+        finally{$db->exec('DROP TRIGGER ci_material_generic_rollback');}
+        $expect($request($actor,$failPost)['status']===200,'failed transaction can be safely retried');
+    }finally{$db->exec("DELETE FROM office_test_site_administrators WHERE operator_id='21'");}
+    echo "MATERIAL_GENERIC_MAIL_PUBLICATION_HTTP=PASS\n";
 }
 
 function salesPublishHttpFixture(PDO $db,array $tokens,Closure $request,Closure $expect,Closure $hidden):void
