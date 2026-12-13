@@ -4,11 +4,11 @@ declare(strict_types=1);
 use Brebo\Office\Approval\OfficeInnovationIdeaRepository;
 use Brebo\Office\Approval\OfficeInnovationIdeaSchema;
 
-function officeTestInnovationIdeaAcceptance(PDO $db, array $fixture): void
+function officeTestInnovationIdeaAcceptance(PDO $db, string $active, array $fixture): void
 {
-    require_once dirname(__DIR__,2).'/office-independent/src/Approval/OfficeInnovationIdea.php';
-    require_once dirname(__DIR__,2).'/office-independent/src/Approval/OfficeInnovationIdeaSchema.php';
-    require_once dirname(__DIR__,2).'/office-independent/src/Approval/OfficeInnovationIdeaRepository.php';
+    require_once $active.'/src/Approval/OfficeInnovationIdea.php';
+    require_once $active.'/src/Approval/OfficeInnovationIdeaSchema.php';
+    require_once $active.'/src/Approval/OfficeInnovationIdeaRepository.php';
     if (!OfficeInnovationIdeaSchema::ready($db)) throw new RuntimeException('INNOVATION_IDEA_SCHEMA_NOT_READY');
     $ledger=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
     $ledger->execute([OfficeInnovationIdeaSchema::MIGRATION]);

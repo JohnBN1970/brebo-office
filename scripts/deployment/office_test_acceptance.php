@@ -62,8 +62,8 @@ function postTest(CurlHandle $h,string $url,PDO $db,int $project,string $action,
 try {
     require_once $active.'/src/Approval/OfficeInnovationIdeaSchema.php';
     if (\Brebo\Office\Approval\OfficeInnovationIdeaSchema::ready($db)) {
-        require_once $active.'/scripts/deployment/office_test_innovation_idea_acceptance.php';
-        officeTestInnovationIdeaAcceptance($db,$fixture);
+        require_once __DIR__.'/office_test_innovation_idea_acceptance.php';
+        officeTestInnovationIdeaAcceptance($db,$active,$fixture);
     } elseif (($config['OFFICE_TEST_INNOVATION_IDEAS_ENABLED']??'')==='enabled') {
         throw new RuntimeException('INNOVATION_IDEA_SCHEMA_NOT_READY_WHILE_FEATURE_ENABLED');
     }

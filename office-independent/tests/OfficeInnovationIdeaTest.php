@@ -75,4 +75,19 @@ ideaVerify(str_contains($navigation,'innovationVisible')
 $migration=file_get_contents(dirname(__DIR__,2).'/scripts/deployment/office_test_migrate.php');
 ideaVerify(str_contains($migration,'OFFICE_TEST_INNOVATION_IDEAS_SCHEMA_INSTALL')
     &&str_contains($migration,'OfficeInnovationIdeaSchema::ready'),'central schema migration and verification');
+$deployment=dirname(__DIR__,2).'/scripts/deployment';
+$acceptance=file_get_contents($deployment.'/office_test_acceptance.php');
+$helper=file_get_contents($deployment.'/office_test_innovation_idea_acceptance.php');
+ideaVerify(str_contains($acceptance,"require_once __DIR__.'/office_test_innovation_idea_acceptance.php';")
+    &&str_contains($acceptance,'officeTestInnovationIdeaAcceptance($db,$active,$fixture)')
+    &&!str_contains($acceptance,'/scripts/deployment/office_test_innovation_idea_acceptance.php'),
+    'acceptance helper loaded from deployment package, not the active release');
+foreach(['OfficeInnovationIdea','OfficeInnovationIdeaSchema','OfficeInnovationIdeaRepository'] as $class){
+    ideaVerify(str_contains($helper,'$active.\'/src/Approval/'.$class.'.php\''),
+        'acceptance uses active installed class '.$class);
+}
+require_once $deployment.'/office_test_innovation_idea_acceptance.php';
+$parameters=(new ReflectionFunction('officeTestInnovationIdeaAcceptance'))->getParameters();
+ideaVerify(array_map(static fn(ReflectionParameter $p):string=>$p->getName(),$parameters)===['db','active','fixture'],
+    'helper can load and receives verified active release root');
 echo "OFFICE_INNOVATION_IDEA_PASS\n";
