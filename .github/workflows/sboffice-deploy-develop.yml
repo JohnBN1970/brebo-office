@@ -1,7 +1,7 @@
 name: Deploy BREBO Office Production
 
 on:
-  # Explicit one-click production deployment; never deploy automatically.
+  # Retained historical manual entry point; all deployment jobs are disabled.
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,9 @@ concurrency:
 
 jobs:
   deploy:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' }}
+    # Legacy Drupal archive route is quarantined pending a verified immutable production release gateway.
+    # Never deploy the latest develop or re-enable this job via a variable, dispatch input or branch.
+    if: ${{ false }}
     environment: production
     name: Deploy develop to BREBO Office production
     runs-on: ubuntu-latest
