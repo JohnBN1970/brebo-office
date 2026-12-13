@@ -5,6 +5,7 @@ namespace Brebo\Office\Finance;
 /** Validate literal AI candidates against only the selected financial source. */
 final class OfficeInvoiceSourceFields
 {
+    public const PDF_PAGE_BREAK='[PDF-paginagrens]';
     private const FIELDS=['supplier','invoice_number','invoice_date','amount_ex_vat','vat_amount','amount_inc_vat','iban'];
     private const MONEY=['amount_ex_vat','vat_amount','amount_inc_vat'];
 
@@ -24,6 +25,7 @@ final class OfficeInvoiceSourceFields
             if(trim($value)!==$value||$value===''||strlen($value)>480||strlen($evidence)>880
                 ||!mb_check_encoding($value,'UTF-8')||!mb_check_encoding($evidence,'UTF-8')
                 ||!str_contains($source,$evidence)||!str_contains($evidence,$value)
+                ||str_contains($evidence,self::PDF_PAGE_BREAK)||str_contains($evidence,"\f")
                 ||preg_match('/[\x00-\x1f\x7f]/u',$value))continue;
             if(in_array($key,self::MONEY,true)||$key==='invoice_number'){
                 if(!preg_match('/(?<![\p{L}\d.,+-])'.preg_quote($value,'/').'(?![\p{L}\d.,+-])/u',$evidence)
@@ -64,27 +66,94 @@ final class OfficeInvoiceSourceFields
     }
 
     /** A literal label/value pair only; never infer a number from a filename or order reference. */
-    private static function labelledInvoiceNumber(string $source): ?array
+    public static function labelledInvoiceNumber(string $source): ?array
     {
         $label='(?:factuurnummer|factuur\h+nr\.?|invoice\h+(?:number|no\.?|#)|rechnungsnummer)';
         // Multiple labels are ambiguous, even if only one has a parseable value.
         if(preg_match_all('/'.$label.'/iu',$source)!==1)return null;
+        $columnHeader=false;
+        $column=self::columnInvoiceNumber($source,$label,$columnHeader);
+        // A recognized but ambiguous table must not fall through to a different cell.
+        if($columnHeader)return $column;
+        return self::adjacentInvoiceNumber($source,$label);
+    }
+
+    private static function adjacentInvoiceNumber(string $source,string $label): ?array
+    {
         $pattern='/(?:(?<![\p{L}\d._\/-])|(?<=Factuur)|(?<=Invoice))'.$label
-            .'(?:(?:\h*[:#|]\h*|\h+|\h*\R\h*)(?<separated>[\p{L}\d][\p{L}\d._\/-]{0,79}?)'
+            .'(?:(?:\h*[:#|]\h*|\h+|\h*\r?\n\h*)(?<separated>[\p{L}\d][\p{L}\d._\/-]{0,79}?)'
             .'|(?<joined>(?-i:[\p{Lu}\d])[\p{L}\d._\/-]{0,79}?))'
-            .'(?=\h*(?:\||\R|\z|(?:factuurdatum|invoice\h+date|rechnungsdatum)\h*[:|]?\h*\d{1,4}[-\/.]\d))/iu';
+            .'(?=\h*(?:\||\r?\n|\z|(?:factuurdatum|invoice\h+date|rechnungsdatum)\h*[:|]?\h*\d{1,4}[-\/.]\d))/iu';
         if(preg_match_all($pattern,$source,$matches,PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL)!==1)return null;
         $match=$matches[0];
         $value=$match['separated']??$match['joined'];
-        // With flattened PDF text a subsequent label may be stuck to the number.
-        // The fallback deliberately accepts a narrower shape than AI candidates:
-        // optional uppercase prefix segments followed by digits and numeric segments.
-        // No letter may follow the first digit. Thus even an unknown next field
-        // cannot be silently consumed as an alphabetic suffix.
-        if(!is_string($value)||strlen($match[0])>880
+        return self::numberProposal($value,$match[0]);
+    }
+
+    /** Preserve column association; do not jump over another row or page to find a number. */
+    private static function columnInvoiceNumber(string $source,string $label,bool &$columnHeader): ?array
+    {
+        $lines=explode("\n",$source);
+        $header='(?:'.$label.'|leverancier|supplier|factuurdatum|invoice\h+date|rechnungsdatum|ordernummer|order\h+number|klantnummer|customer\h+number|factuur\h+aan|bill\h+to|vervaldatum|due\h+date)';
+        $isHeader=static fn(string $s):bool=>preg_match('/\A'.$header.'\h*:?\z/iu',trim($s))===1;
+        $isLabel=static fn(string $s):bool=>preg_match('/\A'.$label.'\h*:?\z/iu',trim($s))===1;
+        $table=static function(string $line):array {
+            $line=trim($line," \t\r");
+            if(!str_starts_with($line,'|')||!str_ends_with($line,'|')||str_contains($line,'\\')||str_contains($line,"\f"))return [];
+            return array_map('trim',explode('|',substr($line,1,-1)));
+        };
+        $columns=static function(string $line):array {
+            if(str_contains($line,"\t")||str_contains($line,"\f"))return [];
+            $parts=preg_split('/ {2,}/u',rtrim($line," \r"),-1,PREG_SPLIT_NO_EMPTY|PREG_SPLIT_OFFSET_CAPTURE);
+            $result=[];
+            foreach($parts?:[] as [$cell,$offset]){
+                $leading=strlen($cell)-strlen(ltrim($cell,' '));
+                if(trim($cell)!=='')$result[]=[trim($cell),mb_strlen(substr($line,0,$offset+$leading),'UTF-8')];
+            }
+            return $result;
+        };
+        foreach($lines as $i=>$line){
+            if(!preg_match('/'.$label.'/iu',$line))continue;
+            $cells=$table($line);
+            if(count($cells)>=2&&count($cells)<=8&&count(array_filter($cells,$isHeader))===count($cells)){
+                $index=array_search(true,array_map($isLabel,$cells),true);
+                if($index===false)continue;
+                $columnHeader=true;
+                $separator=$table($lines[$i+1]??'');
+                $values=$table($lines[$i+2]??'');
+                if($index===false||count($separator)!==count($cells)||count($values)!==count($cells)
+                    ||count(array_filter($separator,static fn($s)=>preg_match('/\A:?-{3,}:?\z/D',$s)===1))!==count($cells)
+                    ||$table($lines[$i+3]??'')!==[])return null;
+                return self::numberProposal($values[$index],implode("\n",array_slice($lines,$i,3)));
+            }
+            $positions=$columns($line);
+            $heads=array_column($positions,0);
+            if(count($heads)<2||count($heads)>8||count(array_filter($heads,$isHeader))!==count($heads))continue;
+            $index=array_search(true,array_map($isLabel,$heads),true);
+            if($index===false)continue;
+            $columnHeader=true;
+            $j=$i+1;
+            if(isset($lines[$j])&&trim($lines[$j]," \t\r")==='')++$j;
+            $values=$columns($lines[$j]??'');
+            if(count($values)!==count($positions)||$values[$index][1]!==$positions[$index][1])return null;
+            // Another value at the same column is ambiguous; do not pick the first.
+            $next=$columns($lines[$j+1]??'');
+            foreach($next as [$value,$offset]){
+                if($offset===$positions[$index][1]&&self::numberProposal($value,$value)!==null)return null;
+            }
+            return self::numberProposal($values[$index][0],implode("\n",array_slice($lines,$i,$j-$i+1)));
+        }
+        return null;
+    }
+
+    private static function numberProposal(mixed $value,string $evidence): ?array
+    {
+        // Conservative fallback shape: no letters after the first digit.
+        // Do not swallow joined next-field names or fabricate complex references.
+        if(!is_string($value)||strlen($value)>80||strlen($evidence)>880
             ||!preg_match('/\A(?:[A-Z]+(?:[-._\/][A-Z]+)*[-._\/]?)?[0-9]+(?:[-._\/][0-9]+)*\z/D',$value)
             ||preg_match('/(?:FACTUURDATUM|FACTUURNUMMER|ORDERNUMMER|ORDERNUMBER|BESTELNUMMER|INVOICEDATE|INVOICENUMBER|RECHNUNGSDATUM|RECHNUNGSNUMMER|TOTAAL|TOTAL|BEDRAG|AMOUNT|LEVERANCIER|SUPPLIER|IBAN|BTW|VAT)/',$value))return null;
-        return ['value'=>$value,'confidence'=>'review','evidence'=>$match[0]];
+        return ['value'=>$value,'confidence'=>'review','evidence'=>$evidence];
     }
 
     private static function amount(string $raw): ?string
