@@ -154,6 +154,7 @@ jobs:
           php -l office-independent/src/Materials/MaterialMailCatalogueSource.php
           php -l office-independent/src/Materials/MaterialSalesPricePlan.php
           php -l office-independent/src/Materials/MaterialSalesMailReview.php
+          php -l office-independent/src/Materials/MaterialGenericPriceComparison.php
           php -l office-independent/tests/MaterialMailCatalogueFixture.php
           php -l office-independent/public/office-materials.php
           php -r '$db=new PDO("mysql:host=127.0.0.1;port=3306","root",getenv("MATERIAL_TEST_PASSWORD"),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$db->exec("CREATE DATABASE office_material_import_test CHARACTER SET utf8mb4");'
