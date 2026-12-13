@@ -16,7 +16,7 @@ final class OfficeInnovationIdeaSchema
             'expected_benefit','status','priority','assessment','decision_reason','revision','created_at','updated_at'
         ],
         'office_innovation_idea_events'=>[
-            'id','idea_id','revision','action','from_status','to_status','assessment','reason',
+            'id','event_uuid','idea_id','revision','action','from_status','to_status','assessment','reason',
             'priority','operator_id','created_at'
         ],
     ];
@@ -47,6 +47,7 @@ final class OfficeInnovationIdeaSchema
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS office_innovation_idea_events (
                 id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                event_uuid CHAR(32) NOT NULL,
                 idea_id BIGINT UNSIGNED NOT NULL,
                 revision INT UNSIGNED NOT NULL,
                 action VARCHAR(24) NOT NULL,
@@ -58,6 +59,7 @@ final class OfficeInnovationIdeaSchema
                 operator_id BIGINT UNSIGNED NOT NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (id),
+                UNIQUE KEY uq_innovation_event_uuid (event_uuid),
                 UNIQUE KEY uq_innovation_idea_revision (idea_id,revision),
                 KEY idx_innovation_idea_events (idea_id,created_at),
                 CONSTRAINT fk_innovation_idea_event FOREIGN KEY (idea_id)
@@ -87,6 +89,10 @@ final class OfficeInnovationIdeaSchema
                 WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_innovation_idea_events'
                   AND INDEX_NAME='uq_innovation_idea_revision' AND NON_UNIQUE=0 ORDER BY SEQ_IN_INDEX")->fetchAll(PDO::FETCH_COLUMN);
             if ($history!==['idea_id','revision']) return false;
+            $eventUnique=$db->query("SELECT COLUMN_NAME FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_innovation_idea_events'
+                  AND INDEX_NAME='uq_innovation_event_uuid' AND NON_UNIQUE=0 ORDER BY SEQ_IN_INDEX")->fetchAll(PDO::FETCH_COLUMN);
+            if ($eventUnique!==['event_uuid']) return false;
             $fk=$db->query("SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
                 WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_innovation_idea_events'
                   AND COLUMN_NAME='idea_id' AND REFERENCED_TABLE_NAME='office_innovation_ideas'
