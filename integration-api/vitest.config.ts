@@ -26,6 +26,8 @@ export default defineConfig({
             const agent = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_agent_proposal";
             const vision = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_maintenance_photo_observation";
             const editorial = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_maintenance_text";
+            const mailRead = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_mail_read";
+            if(mailRead){const selected=JSON.parse(userText);if(Object.keys(selected).join(",")!=="sourceText,sourceTruncated"||typeof selected.sourceText!=="string"||typeof selected.sourceTruncated!=="boolean")return Response.json({error:"unexpected mail context"},{status:400});}
             if(editorial){const selected=JSON.parse(userText);if(Object.keys(selected).join(",")!=="text"||typeof selected.text!=="string")return Response.json({error:"unexpected context"},{status:400});}
             if (vision && (!JSON.stringify(payload).includes('"type":"input_image"') || !JSON.stringify(payload).includes("data:image/jpeg;base64,"))) {
               return Response.json({ error: "missing photo" }, { status: 400 });
@@ -34,6 +36,7 @@ export default defineConfig({
             const languageSource = language ? (JSON.parse(userText) as {text:string}).text : "";
             const output = userText.includes("Providerfout")
               ? {}
+              : mailRead ? { intent:"invoice",summary:"Fictieve factuur ter controle.",evidence:"Factuurnummer 123456",confidence:0.91,human_review_required:true }
               : editorial ? { text:"Professionele fictieve toelichting.",human_review_required:true }
               : vision ? { summary: "Fictieve foto-observatie.", observations: [{ building_part: "Kozijn", visible_evidence: "Verflaag lokaal beschadigd", possible_defect: "Aantasting verflaag", suggested_follow_up: "Ter plaatse controleren" }], limitations: ["Geen verborgen gebreken vastgesteld"], human_review_required: true }
               : language ? {status:"translated",detected_language:"pl",translated_text:languageSource.startsWith("OnSiteLengthFixture ") ? languageSource.replace("Wymiar","Maat") : "Maat 1200 mm",warning:null}

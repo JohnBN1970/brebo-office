@@ -367,7 +367,11 @@ jobs:
       - name: Validate native project detail repository
         run: php office-independent/tests/OfficeNativeProjectRepositoryTest.php
       - name: Validate FTD project import preview
-        run: php office-independent/tests/OfficeFtdProjectImportPreviewTest.php
+        run: |
+          php office-independent/tests/OfficeFtdProjectImportPreviewTest.php
+          php office-independent/tests/OfficeFtdProjectTransferTest.php
+      - name: Validate FTD written hours reception and variance
+        run: php office-independent/tests/OfficeFtdHoursSnapshotTest.php
       - name: Validate FTD personnel identity preview
         run: php office-independent/tests/OfficeFtdPersonImportPreviewTest.php
       - name: Verify reviewed FTD personnel links on isolated MariaDB
@@ -379,8 +383,6 @@ jobs:
           set -euo pipefail
           php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_FTD_PERSON_CI_USER"), getenv("OFFICE_FTD_PERSON_CI_PASSWORD")); $db->exec("CREATE DATABASE office_ftd_person_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
           php office-independent/tests/OfficeFtdPersonLinkStoreMariaDbTest.php
-      - name: Validate FTD written hours reception and variance
-        run: php office-independent/tests/OfficeFtdHoursSnapshotTest.php
       - name: Validate FTD read-only transport and snapshot reconciliation
         run: php office-independent/tests/OfficeFtdHoursSyncTest.php
       - name: Verify private FTD source snapshots and watermark on isolated MariaDB
@@ -454,6 +456,7 @@ jobs:
           php office-independent/tests/OfficeVpsDashboardActivationTest.php
           php office-independent/tests/OfficePersonalDashboardIntegrationTest.php
           php office-independent/tests/OfficePersonalDashboardRouteTest.php
+          php office-independent/tests/OfficeMailAiPreviewTest.php
           php office-independent/tests/OfficeWorkspaceLinksHttpTest.php
           SALES_JSDOM_MODULE="$RUNNER_TEMP/sales-dom/node_modules/jsdom" node office-independent/tests/OfficeDashboardDomTest.cjs
       - name: Verify CompanyControl workspace readability in Chromium

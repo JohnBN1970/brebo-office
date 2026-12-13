@@ -5,7 +5,8 @@ import { KnowledgeEngine } from "./agent-knowledge";
 import { createAgentProvider, translateOnSiteText, observeMaintenancePhoto } from "./openai";
 import { maintenancePhotoRequestSchema } from "./agent-maintenance-photo";
 import { maintenanceTextRequestSchema } from "./agent-maintenance-text";
-import { rewriteMaintenanceText } from "./openai";
+import { rewriteMaintenanceText, readMailProposal } from "./openai";
+import { mailReadRequestSchema } from "./agent-mail-read";
 import { languageRequestSchema, employeeLanguageSchema, previewLanguage, type OnSiteEmployeeLanguageEnv } from "./onsite-language";
 import { speechRequestSchema, decodeSpeechWave, speechPreview, MAX_SPEECH_BODY_BYTES } from "./onsite-speech";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
@@ -274,6 +275,23 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
     try{
       const result=await rewriteMaintenanceText(parsed.data,env);
       return Response.json({status:"ok",request_id:requestId,proposal:{text:result.text,suggestedTools:[],humanReviewRequired:true,source:{buildingId,revision,chapter,contextSha256,textSha256}}},{headers:{"Cache-Control":"no-store"}});
+    }catch(error){
+      if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+  if (raw && typeof raw === "object" && "kind" in raw && raw.kind === "mail_read") {
+    const mailFlags=env as Env & { OFFICE_AGENT_MAIL_READ_ENABLED?:string; OFFICE_AGENT_MAIL_PRIVACY_VERIFIED?:string };
+    if(mailFlags.OFFICE_AGENT_MAIL_READ_ENABLED!=="enabled" || mailFlags.OFFICE_AGENT_MAIL_PRIVACY_VERIFIED!=="enabled")return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed=mailReadRequestSchema.safeParse(raw);
+    if(!parsed.success || await sha256Hex(parsed.data.sourceText)!==parsed.data.sourceSha256)return errorResponse(400,"invalid_request","Invalid mail read request.",requestId);
+    const usageError=await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength);
+    if(usageError)return usageError;
+    const {actorId,messageId,sourceSha256,attachmentSha256,sourceTruncated}=parsed.data;
+    try{
+      const result=await readMailProposal(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{text:result.summary,suggestedTools:[],humanReviewRequired:true,mailObservation:result,source:{actorId,messageId,sourceSha256,attachmentSha256,sourceTruncated}}},{headers:{"Cache-Control":"no-store"}});
     }catch(error){
       if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
       if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
