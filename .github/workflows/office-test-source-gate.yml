@@ -93,6 +93,7 @@ jobs:
           set -euo pipefail
           php -l office-independent/public/office-development-center.php
           php -l office-independent/src/Approval/OfficeSandboxOverview.php
+          php -l office-independent/src/Approval/OfficeSandboxReleasePreparation.php
           php office-independent/tests/OfficeSandboxOverviewTest.php
           php -l office-independent/public/office-test-module-acceptance.php
           php -l office-independent/src/Approval/OfficeTestModuleAcceptanceRepository.php
