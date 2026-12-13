@@ -34,6 +34,8 @@ const createFixture = (url, include = true) => {
     addEventListener: (event, fn) => { callbacks[event] = fn; },
     setInterval: (fn, ms) => { assert.equal(ms, 15000); callbacks.tick = fn; return 1; },
     clearInterval: () => { delete callbacks.tick; },
+    setTimeout: fn => { callbacks.timeout = fn; return 2; },
+    clearTimeout: () => { delete callbacks.timeout; },
   };
   vm.runInNewContext(source, {
     document, window, URL, localStorage: {getItem: () => null, setItem() {}},
@@ -58,7 +60,7 @@ const original = frame;
 const form = new Element('form');
 const doc = new Element('document');
 doc.querySelector = () => form;
-const statusFrame = {src: 'https://office-test.brebobv.nl'+validUrl+'&status=1'};
+const statusFrame = {addEventListener: (event, fn) => {statusFrame.done = fn;}, removeEventListener() {}, src: 'https://office-test.brebobv.nl'+validUrl+'&status=1'};
 let refreshes = 0;
 const statusUrl = statusFrame.src;
 Object.defineProperty(statusFrame, 'src', {get: () => statusUrl, set: value => {assert.equal(value,statusUrl); refreshes++;}});
@@ -68,6 +70,9 @@ frame.events.load();
 form.events.input();
 fixture.callbacks.tick();
 assert.equal(refreshes, 1, 'status only refreshed while draft remains');
+fixture.callbacks.tick();
+assert.equal(refreshes, 1, 'no overlapping refresh');
+statusFrame.done();
 let warned = false;
 fixture.callbacks.beforeunload({preventDefault: () => { warned = true; }});
 assert.ok(warned, 'dirty request warns before navigation');
