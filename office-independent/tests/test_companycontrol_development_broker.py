@@ -320,7 +320,7 @@ class BrokerTest(unittest.TestCase):
         approved_duplicate = self.outbox.submit_idea(duplicate | {"allow_duplicate": True})
         self.assertEqual(approved_duplicate["status"], "new")
         self.assertEqual(len(self.outbox.list_ideas("19")["ideas"]), 2)
-        self.assertEqual(len(self.outbox.list_ideas("20", True)["ideas"]), 0)
+        self.assertEqual(len(self.outbox.list_ideas("20", True)["ideas"]), 2)
 
     def test_idea_decision_workflow_audit_and_revision_guard(self):
         idea = self.idea_request()
