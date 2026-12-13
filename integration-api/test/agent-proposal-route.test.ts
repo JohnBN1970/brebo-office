@@ -210,7 +210,8 @@ describe("innovation route readiness without a provider request",()=>{
     const response=await worker.fetch(await request(probe,id),flags);
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({status:"error",request_id:id,error:{code:"invalid_request",message:"Invalid public research request."}});
-    expect((await worker.fetch(await request(probe),{...flags,OFFICE_AGENT_INNOVATION_WEB_ENABLED:"disabled"})).status).toBe(404);
+    const webDisabled={...flags,OFFICE_AGENT_INNOVATION_WEB_ENABLED:"disabled"};
+    expect((await worker.fetch(await request(probe),webDisabled)).status).toBe(404);
     expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(probe),headers:{"Content-Type":"application/json"}}),flags)).status).toBe(401);
   });
 });
