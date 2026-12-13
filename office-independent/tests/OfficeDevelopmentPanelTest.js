@@ -1,0 +1,89 @@
+'use strict';
+// A dependency-free DOM contract test for the shared drawer controller.
+// Real browser / FPM / authenticated acceptance is a separate release gate.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const source = fs.readFileSync(path.join(__dirname, '../resources/office-theme.js'), 'utf8');
+class Element {
+  constructor(tagName) {
+    this.tagName = tagName; this.children = []; this.attributes = {}; this.events = {};
+    this.dataset = {}; this.hidden = false; this.focused = false;
+  }
+  append(...children) { this.children.push(...children); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  addEventListener(name, callback) { this.events[name] = callback; }
+  focus() { this.focused = true; }
+}
+const createFixture = (url, include = true) => {
+  const toggle = new Element('button');
+  toggle.dataset.officeImproveUrl = url;
+  const body = new Element('body');
+  const callbacks = {};
+  const root = new Element('html');
+  const document = {
+    readyState: 'complete', documentElement: root, body,
+    querySelector: selector => selector === '[data-office-improve-url]' && include ? toggle : null,
+    querySelectorAll: () => [], getElementById: () => null,
+    addEventListener() {}, createElement: tag => new Element(tag),
+  };
+  const window = {
+    location: { origin: 'https://office-test.brebobv.nl' },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    addEventListener: (event, fn) => { callbacks[event] = fn; },
+  };
+  vm.runInNewContext(source, {
+    document, window, URL, localStorage: {getItem: () => null, setItem() {}},
+    sessionStorage: {getItem: () => null, setItem() {}, removeItem() {}},
+  });
+  return {toggle, body, callbacks};
+};
+const validUrl = '/office-test/instellingen/ontwikkelen/opdracht?pane=1&page=deals&context='+'a'.repeat(64);
+const fixture = createFixture(validUrl);
+const panel = fixture.body.children[0];
+assert.ok(panel && panel.hidden);
+const [header, frame] = panel.children;
+const close = header.children[1];
+assert.equal(frame.src, undefined, 'no eager request');
+assert.equal(frame.attributes.sandbox, 'allow-forms allow-same-origin');
+assert.equal(frame.attributes.referrerpolicy, 'no-referrer');
+fixture.toggle.events.click();
+assert.equal(panel.hidden, false);
+assert.equal(fixture.toggle.attributes['aria-expanded'], 'true');
+assert.equal(frame.src, 'https://office-test.brebobv.nl'+validUrl);
+const original = frame;
+const form = new Element('form');
+const doc = new Element('document');
+doc.querySelector = () => form;
+frame.contentDocument = doc;
+frame.events.load();
+form.events.input();
+let warned = false;
+fixture.callbacks.beforeunload({preventDefault: () => { warned = true; }});
+assert.ok(warned, 'dirty request warns before navigation');
+let prevented = false;
+doc.events.keydown({key: 'Escape', preventDefault: () => { prevented = true; }, stopPropagation() {}});
+assert.ok(prevented && panel.hidden && fixture.toggle.focused);
+fixture.toggle.events.click();
+assert.equal(panel.children[1], original, 'do not remount form or lose draft');
+close.events.click();
+assert.equal(panel.hidden, true);
+form.events.submit();
+warned = false;
+fixture.callbacks.beforeunload({preventDefault: () => { warned = true; }});
+assert.equal(warned, true, 'waiting for save confirmation');
+form.dataset.requestDirty = '1';
+frame.events.load();
+warned = false;
+fixture.callbacks.beforeunload({preventDefault: () => { warned = true; }});
+assert.equal(warned, true, 'server retained duplicate or validation draft');
+form.dataset.requestDirty = '';
+frame.events.load();
+warned = false;
+fixture.callbacks.beforeunload({preventDefault: () => { warned = true; }});
+assert.equal(warned, false, 'fresh form after confirmed save');
+assert.equal(createFixture('https://example.invalid'+validUrl).body.children.length, 0);
+assert.equal(createFixture('/office-test/finance?pane=1&page=deals&context='+'a'.repeat(64)).body.children.length, 0);
+assert.equal(createFixture(validUrl, false).body.children.length, 0);
+console.log('OFFICE_DEVELOPMENT_PANEL_DOM_CONTRACT=PASS');

@@ -12,7 +12,7 @@ final class OfficeMailReadingView
         $lines=explode("\n",$text);
         $split=null;
         foreach($lines as $i=>$line){
-            if($i>0&&preg_match('/^\s*(?:--\s*$|met (?:vriendelijke|kleurrijke) groet|m\.v\.g\.|kind regards|best regards|[- ]{2,}(?:doorgestuurd bericht|forwarded message|original message))/iu',$line)){
+            if(preg_match('/^\s*(?:--\s*$|met (?:vriendelijke|kleurrijke) groet|m\.v\.g\.|kind regards|best regards|[- ]{2,}(?:doorgestuurd bericht|forwarded message|original message))/iu',$line)){
                 $split=$i;break;
             }
             if($i>=14){$split=$i;break;}

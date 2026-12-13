@@ -99,6 +99,55 @@ try {
     $raw="Hallo\n\n\n\n\nMet vriendelijke groet\nNaam\n\n---------- Doorgestuurd bericht ----------\nFictieve bron";
     $reading=\Brebo\Office\Mail\OfficeMailReadingView::parts($raw);
     $must($reading['head']==='Hallo'&&str_contains($reading['rest'],'Fictieve bron')&&str_contains($reading['rest'],'Met vriendelijke groet'),'Reading view dropped forwarded content');
+    // Live PDF shape: label and value can be concatenated by managed extraction.
+    $missingNumber=array_fill_keys(array_keys($fields),null);
+    $number='CC-TEST-20261213-01';
+    $mergedLabels="TESTDOCUMENT - FICTIEFFactuurFactuurnummer".$number."Factuurdatum13-12-2026";
+    $liveNumber=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$mergedLabels);
+    $must(($liveNumber['fields']['invoice_number']['value']??null)===$number
+        &&$liveNumber['fields']['invoice_number']['evidence']==='Factuurnummer'.$number,'Concatenated invoice label not recovered');
+    foreach(["Factuurnummer".$number,"Factuurnummer: ".$number,"Factuurnummer\n".$number,"| Factuurnummer | ".$number." |","Invoice number: ".$number] as $labelled){
+        $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$labelled);
+        $must(($n['fields']['invoice_number']['value']??null)===$number,'Explicit invoice number lost');
+    }
+    foreach(["Factuurnummer: ".$number."\nFactuurnummer: OTHER-1","Ordernummer: ".$number,"Proformafactuurnummer: ".$number,"Factuurnummer: ".$number." EXTRA","Factuurnummering2026"] as $ambiguous){
+        $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$ambiguous);
+        $must(!isset($n['fields']['invoice_number']),'Ambiguous or unlabelled invoice number invented');
+    }
+    // Do not mistake joined adjacent order, date, total or unknown fields for a number.
+    foreach([
+        "FactuurnummerINV-123OrdernummerPO-456\nFactuurdatum13-12-2026",
+        "Factuurnummer: INV-123ORDERNUMBERPO-456",
+        "FactuurnummerINV-123Totaal1210\nFactuurdatum13-12-2026",
+        "FactuurnummerINV-123TOTAL1210",
+        "FactuurnummerINV-123UnknownField45",
+        "FactuurnummerINV-123UNKNOWNFIELD45",
+        "FactuurnummerORDERNUMMER123",
+        "FactuurnummerFACTUURDATUM13-12-2026",
+    ] as $unclearBoundary){
+        $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$unclearBoundary);
+        $must(!isset($n['fields']['invoice_number']),'Fallback consumed an adjacent field');
+    }
+    foreach(["FactuurnummerINV-123Factuurdatum13-12-2026","Factuurnummer: INV-123\nOrdernummerPO-456"] as $clearBoundary){
+        $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$clearBoundary);
+        $must(($n['fields']['invoice_number']['value']??null)==='INV-123','Unambiguous invoice number lost');
+    }
+    $wrongNumber=$missingNumber;
+    $wrongNumber['invoice_number']=['value'=>'ORDER-123','evidence'=>'Ordernummer: ORDER-123'];
+    $conflict=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($wrongNumber,"Factuurnummer: ".$number."\nOrdernummer: ORDER-123");
+    $must(!isset($conflict['fields']['invoice_number'])&&in_array('Tegenstrijdige factuurnummers; controleer het origineel.',$conflict['warnings'],true),'Conflicting AI number accepted');
+    $joinedNumber=$missingNumber;
+    $joinedNumber['invoice_number']=['value'=>$number,'evidence'=>'Factuurnummer'.$number];
+    $joined=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($joinedNumber,$mergedLabels);
+    $must(($joined['fields']['invoice_number']['value']??null)===$number,'Literal joined AI number rejected');
+    $firstSignature=\Brebo\Office\Mail\OfficeMailReadingView::parts("\nMet kleurrijke groet,\n\nTestnaam\nTestadres");
+    $must($firstSignature['head']===''&&str_starts_with($firstSignature['rest'],'Met kleurrijke groet')&&str_contains($firstSignature['rest'],'Testadres'),'Signature on first line not collapsed');
+    $firstForward=\Brebo\Office\Mail\OfficeMailReadingView::parts("----- Doorgestuurd bericht -----\nFictieve tekst");
+    $must($firstForward['head']===''&&str_contains($firstForward['rest'],'Fictieve tekst'),'Forward on first line lost');
+    $plain=\Brebo\Office\Mail\OfficeMailReadingView::parts("Korte zakelijke vraag.\nDank.");
+    $must($plain['head']==="Korte zakelijke vraag.\nDank."&&$plain['rest']==='','Ordinary message hidden');
+    $mailView=file_get_contents(__DIR__.'/../public/office-email.php');
+    $must(str_contains($mailView,'class="mail-invoice-fields"')&&str_contains($mailView,'Niet vastgesteld — controleer origineel')&&!str_contains($mailView,"if (!isset(\$mailAiResult['invoice'][\$key])) continue;"),'Missing invoice field hidden in review UI');
     $before=$providerCalls;
     $unavailablePdf=new OfficeMailAiPreview($db,$provider,static fn()=>['status'=>'provider_unavailable']);
     $deny(fn()=>$unavailablePdf->preview('7',71,11,true),'Unavailable PDF silently fell back to email');

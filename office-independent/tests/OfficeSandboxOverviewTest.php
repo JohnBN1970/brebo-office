@@ -1,0 +1,78 @@
+<?php
+declare(strict_types=1);
+$root=dirname(__DIR__);
+require_once $root.'/src/Approval/OfficeSandboxOverview.php';
+require_once $root.'/src/Approval/OfficeSandboxReleasePreparation.php';
+require_once $root.'/src/Intake/OfficeMount.php';
+require_once $root.'/src/Intake/OfficeBrand.php';
+require_once $root.'/src/Intake/WebsiteOfficeLoginFormRenderer.php';
+use Brebo\Office\Approval\OfficeSandboxOverview as Overview;
+use Brebo\Office\Approval\OfficeSandboxReleasePreparation as Preparation;
+use Brebo\Office\Intake\OfficeMount;
+use Brebo\Office\Intake\OfficeBrand;
+use Brebo\Office\Intake\WebsiteOfficeLoginFormRenderer;
+function check(bool $ok,string $label): void {if(!$ok) throw new RuntimeException($label);}
+$catalog=['CRM'=>['a'=>'Lead','b'=>'Deal'],'Finance'=>['a'=>'Factuur'],'MJOP'=>['a'=>'Plan'],'Calculatie'=>['a'=>'Kosten'],'Inzet'=>['a'=>'Uren']];
+$rows=['CRM'=>['a'=>['status'=>'passed']],'Finance'=>['a'=>['status'=>'failed']],'MJOP'=>['a'=>['status'=>'retest']],'Calculatie'=>['a'=>['status'=>'passed']]];
+$data=Overview::summarize($catalog,static fn($m,$t)=>$rows[$m][$t]??null);
+check($data['total']===6&&$data['totals']===['passed'=>2,'pending'=>2,'failed'=>1,'retest'=>1],'actual recorded counts');
+foreach (['CRM'=>'Beoordeling gestart','Finance'=>'Aandacht vereist','MJOP'=>'Opnieuw beoordelen','Calculatie'=>'Functioneel beoordeeld','Inzet'=>'Nog te beoordelen'] as $module=>$status) check($data['modules'][$module]['status']===$status,'status '.$module);
+check(Overview::release($root)===null,'unverified checkout cannot be active VPS release');
+check(Overview::LIVE_URL==='https://office.brebobv.nl/','keep current live host until verified migration');
+putenv('OFFICE_BASE_PATH=/office-test');
+check(OfficeMount::cookieName('session')==='office_test_session','unchanged sandbox cookie namespace');
+check(str_contains(OfficeBrand::homeLink(),'CompanyControl Sandbox')&&str_contains(OfficeBrand::homeLink(),'office-sandbox-wordmark'),'visible sandbox name');
+$test=(new WebsiteOfficeLoginFormRenderer())->render('fake',false);
+check(str_contains($test,'CompanyControl Sandbox')&&str_contains($test,'TESTOMGEVING')&&str_contains($test,'action="/office-test/inloggen"'),'sandbox login');
+putenv('OFFICE_BASE_PATH=/office');
+$live=(new WebsiteOfficeLoginFormRenderer())->render('fake',false);
+check(!str_contains($live,'Sandbox')&&str_contains($live,'action="/office/inloggen"'),'production login unchanged');
+check(OfficeMount::cookieName('session')==='office_session','unchanged production cookie namespace');
+$handler=file_get_contents($root.'/public/office-development-center.php');
+foreach (["office-test.brebobv.nl","OFFICE_VPS_TEST_ROUTER_ENABLED","brebo_office_test","OfficeTestSiteAdministratorAccess","OfficeTestModuleAcceptanceRepository","Cache-Control: no-store","referrerpolicy=\"no-referrer\"","Vrijgeven naar productie · geblokkeerd"] as $gate) check(str_contains($handler,$gate),'handler gate '.$gate);
+check(!preg_match('/\b(?:exec|shell_exec|system|proc_open|passthru)\s*\(/',$handler),'no deploy commands');
+check(!str_contains($handler,'->record('),'no acceptance writes');
+foreach ([
+    ['GET','/office','office-test.brebobv.nl','on','enabled','enabled',404],
+    ['POST','/office-test','office-test.brebobv.nl','on','enabled','enabled',405],
+    ['GET','/office-test','ccsb.brebobv.nl','on','enabled','enabled',404],
+    ['GET','/office-test','office.brebobv.nl','on','enabled','enabled',404],
+    ['GET','/office-test','office-test.brebobv.nl','off','enabled','enabled',404],
+    ['GET','/office-test','office-test.brebobv.nl','on','disabled','enabled',404],
+    ['GET','/office-test','office-test.brebobv.nl','on','enabled','disabled',404],
+] as [$method,$mount,$host,$https,$router,$session,$expected]) {
+    $code='$_SERVER='.var_export(['REQUEST_METHOD'=>$method,'HTTP_HOST'=>$host,'HTTPS'=>$https],true).';';
+    foreach (['OFFICE_BASE_PATH'=>$mount,'OFFICE_VPS_TEST_ROUTER_ENABLED'=>$router,'OFFICE_CRM_SESSION_MODE'=>$session] as $k=>$v) $code.='putenv('.var_export($k.'='.$v,true).');';
+    $code.='register_shutdown_function(static function(){echo "STATUS=".http_response_code();});require '.var_export($root.'/public/office-development-center.php',true).';';
+    $p=proc_open([PHP_BINARY,'-r',$code],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    check(is_resource($p),'spawn denial test');
+    fclose($pipes[0]);$out=stream_get_contents($pipes[1]);fclose($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[2]);$exit=proc_close($p);
+    check($exit===0&&$out==='STATUS='.$expected&&$err==='','deny before DB access: '.$host.' '.$method);
+}
+$release=str_repeat('a',40);$old=str_repeat('b',40);
+$case=['CRM'=>['lead'=>'Lead','deal'=>'Deal'],'Finance'=>['invoice'=>'Factuur']];
+$record=static fn(string $sha,string $status):array=>['release_sha'=>$sha,'status'=>$status,'recorded_at'=>'2026-12-13 10:00:00','notes'=>'PRIVATE_TEST_NOTE','operator_id'=>123];
+$records=['CRM'=>['lead'=>$record($release,'passed'),'deal'=>$record($old,'passed')]];
+$evidence=Preparation::report($release,$case,$records);
+check($evidence['acceptance']['totals']===['passed'=>1,'pending'=>1,'failed'=>0,'retest'=>1],'exact-release evidence: stale is retest, missing pending');
+check($evidence['gates'][0]['status']==='blocked'&&$evidence['publication_allowed']===false,'incomplete approval blocks');
+check($evidence['items']['CRM']['deal']['recorded_release']===$old,'stale source retained');
+$serialized=json_encode($evidence,JSON_THROW_ON_ERROR);
+check(!str_contains($serialized,'PRIVATE_TEST_NOTE')&&!str_contains($serialized,'operator_id'),'export contains no notes or identities');
+check($evidence===Preparation::report($release,$case,$records),'deterministic evidence');
+$checksum=$evidence['evidence_sha256'];unset($evidence['evidence_sha256']);
+check($checksum===hash('sha256',json_encode($evidence,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)),'evidence checksum');
+$complete=['CRM'=>['lead'=>$record($release,'passed'),'deal'=>$record($release,'passed')],'Finance'=>['invoice'=>$record($release,'passed')]];
+$ready=Preparation::report($release,$case,$complete);
+check($ready['gates'][0]['status']==='confirmed'&&$ready['publication_allowed']===false,'functional acceptance alone never authorizes release');
+check($ready['evidence_sha256']!==$checksum,'evidence change changes checksum');
+check(Preparation::report($old,$case,$complete)['gates'][0]['status']==='blocked','changed release invalidates evidence');
+foreach ([['not-a-sha',$case,$records],[$release,[],$records],[$release,['CRM'=>[]],$records],[$release,$case,['CRM'=>['lead'=>['release_sha'=>$release,'status'=>'invented','recorded_at'=>'2026-12-13 10:00:00']]]]] as [$sha,$catalog,$rows]) {
+    $rejected=false;try {Preparation::report($sha,$catalog,$rows);} catch (InvalidArgumentException|RuntimeException $ex) {$rejected=true;}
+    check($rejected,'invalid evidence rejected');
+}
+check(str_contains($handler,"latestForCatalog(")&&str_contains($handler,"?export=release-evidence")&&str_contains($handler,"Content-Disposition: attachment"),'authorized read-only evidence export');
+$repoSource=file_get_contents($root.'/src/Approval/OfficeTestModuleAcceptanceRepository.php');
+check(str_contains($repoSource,'GROUP BY module_key,test_key')&&str_contains($repoSource,"'retest'"),'latest snapshot query follows existing policy');
+echo "OFFICE_SANDBOX_RELEASE_EVIDENCE_PASS\n";
+echo "OFFICE_SANDBOX_OVERVIEW_PASS\n";

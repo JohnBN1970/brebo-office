@@ -155,3 +155,6 @@
   .office-ui .office-menu-disclosure .office-nav-group summary { min-height: 44px; }
   .office-ui .office-menu-disclosure .office-nav-children a { min-height: 44px; display: flex; align-items: center; overflow-wrap: anywhere; }
 }
+
+/* Preserve the approved artwork; distinguish Sandbox visibly, including on mobile. */
+.office-sandbox-wordmark{display:block;color:#ffdd91;font:750 13px/1.5 system-ui,sans-serif;letter-spacing:.13em;text-transform:uppercase;margin-top:8px}.office-login-environment{color:#805600}.office-ui .office-app-controls .office-env-badge{display:inline-block;white-space:normal;line-height:1.35}.office-ui .office-sandbox-center-link{font-size:13px;font-weight:650;white-space:nowrap}
