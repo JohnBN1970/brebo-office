@@ -62,7 +62,8 @@ final class MaterialGenericPriceComparison
         return $settings;
     }
 
-    private function normalize(array $row,array $supplier,array $settings):array
+    /** Shared input preparation; only an explicit guarded publisher may write. */
+    public function approvedInput(array $row,array $supplier,array $settings):array
     {
         $code=self::text($row,'article_code');self::code($code);
         $sourceSupplier=self::text($row,'supplier');
@@ -79,25 +80,30 @@ final class MaterialGenericPriceComparison
         $discount=$settings['price_kind']==='net_after_discount'?'0':
             (array_key_exists('discount_percentage',$row)?self::text($row,'discount_percentage'):$settings['default_discount']);
         if($basis===''||$discount==='')throw new DomainException('Prijsbasis of korting ontbreekt. Bevestig de betekenis van ontbrekende bronvelden.');
-        // approve() is the existing exact numeric normalizer. Its output is
-        // used solely as a calculation proposal, never sent to the writer.
-        return (new MaterialImportRows())->approve([
+        return [
             'supplier'=>$supplier['name'],'article_code'=>$code,'description'=>self::text($row,'description'),
             'unit'=>self::unit(self::text($row,'unit')),'price'=>self::text($row,'price'),
             'price_quantity'=>$basis,'discount_percentage'=>$discount,'source_price_unit'=>self::text($row,'source_price_unit'),
             'use_per_price_unit'=>self::text($row,'use_per_price_unit'),'currency'=>'EUR','price_date'=>$settings['price_date'],
             'number_format'=>$settings['number_format'],'price_is_ex_vat'=>true,'approved'=>true,
             'source_row'=>self::text($row,'source_row'),
-        ]);
+        ];
+    }
+
+    private function normalize(array $row,array $supplier,array $settings):array
+    {
+        return (new MaterialImportRows())->approve($this->approvedInput($row,$supplier,$settings));
     }
 
     public function compare(string $actor,int $supplierId,array $proposal,array $options):array
     {
         $registry=new MaterialSupplierRegistry($this->db,$actor);
-        if(!$registry->sourceReady()||!$registry->importAllowed($supplierId))throw new DomainException('Kies een actieve gekoppelde CRM-leverancier.');
+        $relation=$registry->relationForSupplier($supplierId);
+        if($relation===null||$relation['status']!=='active'||(int)$relation['supplier_role']!==1)throw new DomainException('Kies een actieve gekoppelde CRM-leverancier.');
         (new OfficeMaterialAccess($this->db))->requireImport($actor);
         $supplier=$this->query('SELECT id,name FROM brebo_supplier WHERE id=? AND active=1',[$supplierId])->fetch(PDO::FETCH_ASSOC);
         if(!$supplier)throw new DomainException('Leverancier is niet actief.');
+        $supplier['relation_id']=(int)$relation['id'];
         $source=$proposal['source']??null;
         if(!is_array($source)||($source['kind']??'')!=='mail_attachment_preview')throw new DomainException('Gebruik een gecontroleerd zakelijk mailvoorstel.');
         (new MaterialMailCatalogueSource($this->db))->verifyProposal($actor,$source);
