@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Brebo\Office\Approval;
 
+require_once __DIR__.'/OfficeDevelopmentContext.php';
+
 /** Provider-independent submission client. Only the local, separately provisioned broker is reachable. */
 final class OfficeDevelopmentRequest
 {
@@ -17,16 +19,19 @@ final class OfficeDevelopmentRequest
         return hash_hmac('sha256','companycontrol-development-request-v1:'.$requestId,$sessionId);
     }
 
-    public static function payload(array $input,string $actor,string $sessionId,string $release,string $origin): array
+    public static function payload(array $input,string $actor,string $sessionId,string $release,string $origin,string $page=''): array
     {
         $id=$input['request_id']??null;$csrf=$input['csrf']??null;
         $module=$input['module']??null;$title=$input['title']??null;$description=$input['description']??null;
         $mode=$input['delivery']??null;
+        $kind=$input['kind']??'improvement';
         if ($origin!=='https://office-test.brebobv.nl'||!is_string($id)||!is_string($csrf)
             ||!hash_equals(self::csrf($sessionId,$id),$csrf)
             ||!preg_match('/\A[1-9][0-9]{0,19}\z/D',$actor)||!preg_match('/\A[a-f0-9]{40}\z/D',$release)
             ||!is_string($module)||!in_array($module,self::MODULES,true)||!is_string($title)||!is_string($description)
-            ||!in_array($mode,['local','private','public-consent'],true)) {
+            ||!in_array($mode,['local','private','public-consent'],true)
+            ||!is_string($kind)||!isset(OfficeDevelopmentContext::KINDS[$kind])
+            ||($page!==''&&(!isset(OfficeDevelopmentContext::PAGES[$page])||OfficeDevelopmentContext::PAGES[$page][0]!==$module))) {
             throw new \InvalidArgumentException('Ongeldige aanvraag. Vernieuw het formulier.');
         }
         $title=trim($title);$description=trim(str_replace(["\r\n","\r"],"\n",$description));
@@ -40,7 +45,7 @@ final class OfficeDevelopmentRequest
             throw new \InvalidArgumentException('Bevestig afzonderlijk dat deze tekst openbaar mag worden.');
         }
         return ['action'=>'submit','id'=>$id,'actor'=>$actor,'release'=>$release,'module'=>$module,
-            'title'=>$title,'description'=>$description,'delivery'=>$mode];
+            'title'=>$title,'description'=>$description,'delivery'=>$mode,'page_key'=>$page,'kind'=>$kind];
     }
 
     public static function call(array $request): array
