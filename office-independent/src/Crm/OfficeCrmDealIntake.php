@@ -27,6 +27,7 @@ final class OfficeCrmDealIntake
         return $row ? ['revision'=>(int)$row['revision'],'data'=>json_decode($row['data_json'],true,512,JSON_THROW_ON_ERROR)] : ['revision'=>0,'data'=>[]];
     }
 
+    /** Existing authorized caller may own an outer transaction for proposal review. */
     public function save(int $dealId,int $actor,int $revision,array $values,string $reason): int
     {
         if ($dealId<1 || $actor<1 || $revision<0 || trim($reason)==='' || mb_strlen($reason)>500) throw new DomainException('Ongeldige wijziging');
@@ -37,7 +38,8 @@ final class OfficeCrmDealIntake
             elseif (!array_key_exists($key,self::FIELDS)) throw new DomainException('Ongeldig veld');
             $values[$key]=trim($value);
         }
-        $this->db->beginTransaction();
+        $ownsTransaction=!$this->db->inTransaction();
+        if ($ownsTransaction) $this->db->beginTransaction();
         try {
             $deal=$this->db->prepare("SELECT id FROM office_crm_opportunities WHERE id=? AND status='open' FOR UPDATE");
             $deal->execute([$dealId]);
@@ -66,10 +68,10 @@ final class OfficeCrmDealIntake
             }
             $q=$this->db->prepare('INSERT INTO office_crm_deal_intake_events (opportunity_id,revision,actor_operator_id,reason,data_json) VALUES (?,?,?,?,?)');
             $q->execute([$dealId,$next,$actor,trim($reason),$json]);
-            $this->db->commit();
+            if ($ownsTransaction) $this->db->commit();
             return $next;
         } catch (\Throwable $e) {
-            if ($this->db->inTransaction()) $this->db->rollBack();
+            if ($ownsTransaction&&$this->db->inTransaction()) $this->db->rollBack();
             throw $e;
         }
     }
