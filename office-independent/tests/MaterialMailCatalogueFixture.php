@@ -69,7 +69,9 @@ function mailCatalogueFixture(PDO $db,string $root):array
     $deny(static fn()=>$preview->read(substr($xml,0,-30)),'truncated XML blocked');
     $deny(static fn()=>$preview->read('<root><item>not SALES</item></root>'),'unknown XML rejected');
 
-    foreach(explode(';',(string)file_get_contents(__DIR__.'/../database/office_native_mail.sql'))as$sql){
+    $schema=preg_replace('/^\s*--[^\r\n]*$/m','',(string)file_get_contents(__DIR__.'/../database/office_native_mail.sql'));
+    if(!is_string($schema))throw new RuntimeException('fixture schema');
+    foreach(explode(';',$schema)as$sql){
         if(trim($sql)!=='')$db->exec($sql);
     }
     $db->exec("INSERT INTO office_operator_accounts VALUES('21','mail-review-ci',0,1),('22','no-mail-ci',0,1),('23','mail-read-only-ci',0,1),('24','inactive-mail-ci',0,0)");
