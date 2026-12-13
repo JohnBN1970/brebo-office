@@ -31,3 +31,17 @@ html[data-office-theme=night] .office-improve-panel .office-improve-header{borde
 .office-innovation-page .idea-kpis{display:flex;gap:18px;flex-wrap:wrap}.office-innovation-page .idea-kpis strong{display:block;font-size:1.35rem}
 @media(max-width:700px){.office-innovation-page .idea-wrap{padding:12px}.office-innovation-page .idea-board{grid-template-columns:repeat(8,minmax(230px,1fr))}}
 .office-innovation-page .idea-pagination{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}
+
+/* Innovation board: compact navigation cards; review lives in a separate workspace. */
+.office-innovation-page .idea-submit-panel>summary{cursor:pointer;font-weight:700;color:LinkText}
+.office-innovation-page .idea-column{box-sizing:border-box;min-width:0;align-self:start}
+.office-innovation-page .idea-card-compact{min-width:0;padding:12px}
+.office-innovation-page .idea-card-compact h3{overflow-wrap:anywhere}
+.office-innovation-page .idea-card-compact p{margin:4px 0 8px}
+.office-innovation-page .idea-card-compact .idea-button{box-sizing:border-box;max-width:100%;margin-top:5px}
+.office-innovation-page .idea-dossier-header h2{overflow-wrap:anywhere;margin:16px 0 8px}
+.office-innovation-page .idea-dossier-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr);gap:16px;align-items:start}
+.office-innovation-page .idea-dossier-context,.office-innovation-page .idea-dossier-review{min-width:0;overflow-wrap:anywhere}
+.office-innovation-page .idea-dossier-review textarea{resize:vertical}
+.office-innovation-page .idea-dossier-review #review-assessment{min-height:320px;line-height:1.55}
+@media(max-width:900px){.office-innovation-page .idea-dossier-grid{grid-template-columns:minmax(0,1fr)}}

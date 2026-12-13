@@ -69,8 +69,8 @@ try{
         usleep(50000);
     }
     $must($started,'fixture_started');
-    $request=static function(int $actor,?array $post=null)use($address,$tokens):array{
-        $h=curl_init('http://'.$address.'/office-test/ideeenbus');
+    $request=static function(int $actor,?array $post=null,string $query='')use($address,$tokens):array{
+        $h=curl_init('http://'.$address.'/office-test/ideeenbus'.$query);
         $headers=['Host: office-test.brebobv.nl','Connection: close'];
         if(isset($tokens[$actor]))$headers[]='Cookie: office_test_session='.$tokens[$actor];
         if($post!==null){
@@ -108,18 +108,28 @@ try{
     [$status,$html]=$request(71);$must($status===200&&str_contains($html,$title),'owner_reads_saved_idea');
     [$status,$html]=$request(72);$must($status===200&&!str_contains($html,$title),'other_owner_cannot_read');
     [$status,$html]=$request(73);$must($status===200&&str_contains($html,'Innovatieboard')&&str_contains($html,$title),'admin_reads_board');
+    $must($form($html,'transition')===[]&&$form($html,'feasibility_preview')===[]&&str_contains($html,'Dossier openen'),'compact_board_without_review_forms');
+    $detailQuery='?page=1&idea='.$submit['request_id'];
+    [$status,$html]=$request(73,null,$detailQuery);
+    $must($status===200&&str_contains($html,$title)&&str_contains($html,'Terug naar innovatieboard'),'admin_opens_detail');
+    [$otherStatus,$otherHtml]=$request(72,null,$detailQuery);
+    $must($otherStatus===200&&!str_contains($otherHtml,$title)&&$form($otherHtml,'transition')===[],'other_owner_cannot_open_detail');
+    [$ownerStatus,$ownerHtml]=$request(71,null,$detailQuery);
+    $must($ownerStatus===200&&$form($ownerHtml,'transition')===[],'owner_cannot_open_admin_review');
+    [$missingStatus,$missingHtml]=$request(73,null,'?page=1&idea='.str_repeat('f',32));
+    $must($missingStatus===200&&$form($missingHtml,'transition')===[],'missing_detail_returns_board_without_review');
     $review=$form($html,'transition');
     $must(isset($review['idea_id'],$review['event_id'],$review['csrf'],$review['expected_revision']),'review_form');
     $review+=['status'=>'screening','priority'=>'normal','assessment'=>'FICTIEF eerste haalbaarheidsnotitie.',
         'reason'=>'FICTIEF toetsmoment vastgelegd.'];
     [$status]=$request(72,$review);$must($status===403,'nonadmin_review_denied');
     [$status]=$request(73,$review);$must($status===303,'admin_review_saved');
-    [$status,$html]=$request(73);
+    [$status,$html]=$request(73,null,$detailQuery);
     $must($status===200&&str_contains($html,'Besluitgeschiedenis')&&str_contains($html,$review['reason']),'history_rendered');
     [$status,$html]=$request(71);$must($status===200&&str_contains($html,$review['assessment']),'owner_reads_review');
     $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_ideas')->fetchColumn()===1,'one_idea');
     $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn()===2,'two_events');
-    [$status,$html]=$request(73);
+    [$status,$html]=$request(73,null,$detailQuery);
     $research=$form($html,'feasibility_preview');
     $must(isset($research['research_id'],$research['research_csrf'],$research['expected_revision']),'research_form');
     $must(!str_contains($html,'AI-onderzoeksconcept maken'),'AI_disabled_by_default');
@@ -169,6 +179,8 @@ try{
     $save=$form($html,'transition')+['status'=>'feasibility','priority'=>'normal','assessment'=>$note,'reason'=>'Fictief handmatig beoordeeld.'];
     [$status]=$request(73,$save);$must($status===303,'human_research_save');
     $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn()===3,'research_saved_once_in_existing_history');
+    [$status,$savedHtml]=$request(73,null,$detailQuery);
+    $must($status===200&&str_contains($savedHtml,'Haalbaarheidsbeoordeling')&&str_contains($savedHtml,'INTERNE ONDERZOEKSOPZET')&&str_contains($savedHtml,$save['reason']),'saved_dossier_reopens_with_history');
     [$status]=$request(73,$research+['mode'=>'local']);$must($status===409,'stale_research_revision_denied');
     echo "OFFICE_INNOVATION_IDEA_HTTP=PASS checks=".$checks."\n";
 }finally{
