@@ -48,7 +48,7 @@ final class OfficeFtdProjectImportPreview
     }
 
     /**
-     * @param list<array{id:int,code:string,title:string,status:string}> $officeProjects
+     * @param list<array{id:int,code:?string,title:string,status:string}> $officeProjects
      * @param list<array{source_instance:string,id:int,generation:int,office_project_id:int}> $verifiedMappings
      * @return array<string,mixed>
      */
@@ -73,7 +73,8 @@ final class OfficeFtdProjectImportPreview
         $labels = [];
         foreach ($officeProjects as $row) {
             if (!self::positiveInt($row['id'] ?? null) || isset($targets[$row['id']])
-                || !self::validName($row['title'] ?? null) || !self::validName($row['code'] ?? null)
+                || !self::validName($row['title'] ?? null) || !array_key_exists('code',$row)
+                || ($row['code']!==null && !self::validName($row['code']))
                 || !self::validName($row['status'] ?? null)) {
                 throw new \InvalidArgumentException('Ongeldig canoniek Office-projectoverzicht');
             }

@@ -75,14 +75,15 @@ try {
   $invoice=$id===null?null:$service->get($id);
   if (($_GET['download']??'')==='pdf' || ($_GET['preview']??'')==='pdf') {
     if ($method!=='GET' || $invoice===null) throw new DomainException('Factuur niet beschikbaar.');
-    require_once dirname(__DIR__).'/src/Sales/OfficeSalesPdf.php';
-    $pdf=\Brebo\Office\Sales\OfficeSalesPdf::render($invoice);
+    $document=$service->pdf((int)$invoice['id']);$pdf=$document['bytes'];
+    header('X-Office-Document-Source: '.($document['archived']?'issued-archive':'generated-export'));
     header('Content-Type: application/pdf');
     $disposition=($_GET['download']??'')==='pdf'?'attachment':'inline';
     header('Content-Disposition: '.$disposition.'; filename="BREBO-factuur-'.(int)$invoice['id'].'.pdf"');
     header('Content-Length: '.strlen($pdf));
     echo $pdf; exit;
   }
+  if($invoice!==null)$invoice['_issued_document']=$service->pdfMetadata((int)$invoice['id']);
   $draftPreview=null;$new=isset($_GET['new']);$termSelector=isset($_GET['terms']);
   if(isset($_GET['from_term'])){
     if(!$canWrite||$invoice!==null)throw new DomainException('Termijn niet beschikbaar.');

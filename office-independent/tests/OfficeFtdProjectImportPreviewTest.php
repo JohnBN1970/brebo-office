@@ -56,4 +56,11 @@ rejectFtd(fn()=>Preview::inspect($encode($rows),$instance,$office,[$mapping(1,21
 $bad = json_decode($encode($rows),true,32,JSON_THROW_ON_ERROR);
 $bad['project_count'] = 1;
 rejectFtd(fn()=>Preview::inspect(json_encode($bad,JSON_THROW_ON_ERROR),$instance,$office,[]));
+$withoutCode=$office;
+$withoutCode[0]['code']=null;
+$linkedNoCode=Preview::inspect($encode($rows),$instance,$withoutCode,[$mapping(1,21,11)]);
+checkFtd($linkedNoCode['projects'][0]['office_project']['code']===null,'Missing project code invented');
+$badCode=$withoutCode;
+$badCode[0]['code']=false;
+rejectFtd(fn()=>Preview::inspect($encode($rows),$instance,$badCode,[]));
 echo "FTD_PROJECT_IMPORT_PREVIEW_PASS\n";

@@ -367,7 +367,13 @@ jobs:
       - name: Validate native project detail repository
         run: php office-independent/tests/OfficeNativeProjectRepositoryTest.php
       - name: Validate FTD project import preview
-        run: php office-independent/tests/OfficeFtdProjectImportPreviewTest.php
+        run: |
+          php office-independent/tests/OfficeFtdProjectImportPreviewTest.php
+          php office-independent/tests/OfficeFtdProjectTransferTest.php
+      - name: Validate FTD written hours reception and variance
+        run: php office-independent/tests/OfficeFtdHoursSnapshotTest.php
+      - name: Validate FTD personnel identity preview
+        run: php office-independent/tests/OfficeFtdPersonImportPreviewTest.php
       - name: Verify maintenance registration, scenario finance and authenticated HTTP
         env:
           MJOP_SCHEMA_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=brebo_office_test;charset=utf8mb4

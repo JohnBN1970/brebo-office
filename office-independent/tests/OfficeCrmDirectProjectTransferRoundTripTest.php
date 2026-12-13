@@ -15,6 +15,10 @@ $db->exec("CREATE TABLE office_crm_direct_project_transfers (opportunity_id INTE
 $db->exec("CREATE TABLE office_calc_crm_acceptance_transfers (crm_opportunity_id INTEGER,office_project_id INTEGER)");
 $db->exec("INSERT INTO office_crm_opportunities VALUES (1,5,'Directe opdracht','won','closed'),(2,5,'Nog niet gegund','proposal','open')");
 $db->exec(<<<'SQL'
+CREATE TABLE office_project_contracts (
+    id INTEGER PRIMARY KEY, office_project_id INTEGER, contract_number TEXT, client_name TEXT,
+    contract_amount TEXT, currency TEXT, status TEXT, signed_at TEXT, created_at TEXT
+);
 CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER UNIQUE,direct_project_id INTEGER UNIQUE);
 CREATE TABLE office_quotations(id INTEGER,opportunity_id INTEGER,status TEXT);
 CREATE TABLE office_calc_crm_drafts(id INTEGER,opportunity_id INTEGER);
@@ -36,10 +40,18 @@ $create=static function(PDO $connection,array $opportunity) use (&$calls):int {
     $stmt->execute([$opportunity['title']]);
     return (int)$connection->lastInsertId();
 };
+putenv('OFFICE_PROJECT_FINANCE_SCHEMA_VERIFIED=enabled');
 $id=$service->transfer(1,$create);
 if ($id<1 || $service->transfer(1,$create)!==$id || $calls!==1) {
     throw new RuntimeException('Direct transfer is not idempotent');
 }
+$contracts=$db->query('SELECT office_project_id,contract_number,contract_amount,status FROM office_project_contracts')->fetchAll(PDO::FETCH_ASSOC);
+if (count($contracts)!==1 || (int)$contracts[0]['office_project_id']!==$id
+    || $contracts[0]['contract_number']!=='G-000001-01' || $contracts[0]['contract_amount']!=='125.00'
+    || $contracts[0]['status']!=='accepted') {
+    throw new RuntimeException('Direct transfer did not release an exact Finance contract');
+}
+putenv('OFFICE_PROJECT_FINANCE_SCHEMA_VERIFIED');
 $denied=false;
 try { $service->transfer(2,$create); } catch (DomainException $e) { $denied=true; }
 if (!$denied || $calls!==1) throw new RuntimeException('Unaccepted opportunity created a project');
