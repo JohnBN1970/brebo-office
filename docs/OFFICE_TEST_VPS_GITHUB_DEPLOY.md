@@ -70,3 +70,13 @@ Only after this helper is actually present in the verified active release. It ob
 5. The live cc hostname follows only after explicit release approval, verified production backup and rollback, analogous checks with production credentials kept outside the sandbox. Never import test records into production.
 
 No production change or automatic alias provisioning is part of this source-only preflight. Existing deployment workflows, database identities, cookies, DNS and TLS remain unchanged.
+
+### Read-only preflight for the development sidebar (#2486)
+
+Before provisioning the local request broker, run the reviewed helper from a verified checkout on the Office-test VPS:
+
+```sh
+sudo python3 office-independent/deployment/vps/companycontrol-development-preflight.py
+```
+
+This is a separate observation-only check, not an installer and not a requirement to activate the new hostnames. It inventories the exact active test release, sidebar source, simple root-owned PHP 8.3 pool configuration, configured peer name, duplicate UID use within scanned pool files, observed pool worker effective UID, broker account/group membership, socket and private state directory, declared feature flag and active service/timer states. No service is started and no credential file, database, external tracker or production endpoint is accessed. Pool configuration is inspected in memory without printing values or secrets. A shared `brebo-deploy` peer is explicitly ineligible. A separate account name and matching UID observations are not proof of complete runtime isolation: storage, actual group rights, configuration includes and other pools still require privileged review. The output always ends with `ACTIVATION_AUTHORIZED=NO`. Do not change the FPM account, permissions or flags on the basis of this inventory alone. Once the reviewed sidebar is deployed, follow its separately reviewed broker provisioning and authenticated browser acceptance procedure.
