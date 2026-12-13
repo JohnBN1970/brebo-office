@@ -74,6 +74,18 @@ final class OfficeFtdWeekSource
         }finally{fclose($handle);}
     }
 
+    /** Trusted authenticated administration caller only. Never return the raw export to HTML/JSON. */
+    public static function personInventory():array
+    {
+        self::need(OfficeMount::isTest()&&getenv('OFFICE_TEST_FTD_PERSON_REVIEW_ENABLED')==='enabled'
+            &&getenv('OFFICE_TEST_FTD_PERSON_LINK_SCHEMA_VERIFIED')==='enabled');
+        $instance=getenv('OFFICE_TEST_FTD_SOURCE_INSTANCE');
+        self::need(is_string($instance)&&preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/D',$instance)===1);
+        $json=self::privateJson(self::privateRoot(),'ftd-people.json',8388608);
+        $maxAge=self::setting('OFFICE_TEST_FTD_WEEK_MAX_AGE_SECONDS',1,604800);
+        return compact('instance','json','maxAge');
+    }
+
     public static function inventoryFresh(string $stamp,int $now,int $maxAge):bool
     {
         if($now<=0||$maxAge<=0||!preg_match('/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?\+00:00$/D',$stamp,$m))return false;

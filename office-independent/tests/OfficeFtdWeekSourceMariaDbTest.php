@@ -53,7 +53,7 @@ foreach([
  'OFFICE_BASE_PATH=/office-test','OFFICE_TEST_FTD_SOURCE_INSTANCE=ftd-fixture',
  'OFFICE_TEST_FTD_PROJECT_MAPPING_SCHEMA_VERIFIED=enabled','OFFICE_TEST_FTD_PERSON_LINK_SCHEMA_VERIFIED=enabled',
  'OFFICE_TEST_FTD_SNAPSHOT_SCHEMA_VERIFIED=enabled','OFFICE_ONSITE_SCHEMA_VERIFIED=enabled',
- 'OFFICE_TEST_FTD_WEEK_READ_ENABLED=enabled','OFFICE_TEST_FTD_WEEK_REFRESH_ENABLED=enabled',
+ 'OFFICE_TEST_FTD_WEEK_READ_ENABLED=enabled','OFFICE_TEST_FTD_WEEK_REFRESH_ENABLED=enabled','OFFICE_TEST_FTD_PERSON_REVIEW_ENABLED=enabled',
  'OFFICE_TEST_FTD_HOURS_FEED_ENABLED=enabled','OFFICE_TEST_FTD_HOURS_FEED_TOKEN=',
  'OFFICE_TEST_FTD_WEEK_MAX_AGE_SECONDS=600','OFFICE_TEST_FTD_WEEK_TOLERANCE_SECONDS=0',
  'OFFICE_TEST_INZET_SHIFTS_ENABLED=disabled','OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED=disabled',
@@ -92,6 +92,14 @@ try{
     $projectStore->transfer(7,$pj,'ftd-fixture',hash('sha256',$pj),11,101,'link',51,'Fixture verified');
     $projectStore->transfer(7,$pj,'ftd-fixture',hash('sha256',$pj),12,102,'link',52,'Fixture verified');
     reject(fn()=>$prepare());
+    check(OfficeFtdWeekSource::personInventory()['json']===$pe,'Private person inventory mismatch');
+    check($personStore->reviewTargets(7,51)[0]['id']===61,'Existing active target missing');
+    reject(fn()=>$personStore->reviewTargets(8,51));
+    reject(fn()=>$personStore->reviewTargets(9,51));
+    $personToken=OfficeFtdPersonLinkStore::linkToken(str_repeat('s',32),'session-a',51,hash('sha256',$pe),21,201);
+    check($personToken!==OfficeFtdPersonLinkStore::linkToken(str_repeat('s',32),'session-a',52,hash('sha256',$pe),21,201)
+        &&$personToken!==OfficeFtdPersonLinkStore::linkToken(str_repeat('s',32),'session-a',51,hash('sha256',$pe),21,202),
+        'Person confirmation not bound');
     $personStore->link(7,51,$pe,'ftd-fixture',hash('sha256',$pe),21,201,61,'Fixture verified',$now,600);
     $fingerprint=$prepare();
     check(strlen($fingerprint)===64&&$prepare()===$fingerprint,'Stable scope fingerprint');
