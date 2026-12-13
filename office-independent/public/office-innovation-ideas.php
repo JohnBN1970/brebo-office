@@ -74,7 +74,7 @@ if ($method==='POST') {
             throw new InvalidArgumentException('Ongeldige actie.');
         }
     } catch (InvalidArgumentException $e) {
-        http_response_code($admin?422:403);
+        http_response_code($action==='transition'&&!$admin?403:422);
         $formError=$e->getMessage();
         if ($action==='submit') $draft=$_POST;
     } catch (Throwable $e) {
