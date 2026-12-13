@@ -4,9 +4,9 @@
 
 .sales-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:16px 0}.sales-filters label{margin:0;min-width:160px}.sales-filters input,.sales-filters select{margin:4px 0 0}.sales-row-actions{display:flex;gap:6px;flex-wrap:wrap}.sales-row-actions .button{white-space:nowrap;font-size:12px;padding:7px 10px}
 
-/* BREBO paper tint is screen-only. Issued PDF bytes and print output remain unchanged. */
+/* Match the light vector wash in OfficeSalesPdf; archived issued bytes stay immutable. */
 .invoice-paper{
-  --sales-paper-wash:radial-gradient(ellipse at 2% 0%,#e6f4fb 0%,transparent 36%),radial-gradient(ellipse at 100% 100%,#f0e9fa 0%,transparent 43%),linear-gradient(145deg,#f8fcff 0%,#fff 48%,#fcfaff 100%);
+  --sales-paper-wash:linear-gradient(145deg,#eaf5fb 0%,#fff 42%,#fff 58%,#f3edfa 100%);
   background-color:#fff;
   background-image:var(--sales-paper-wash);
 }
@@ -59,5 +59,5 @@ html[data-office-theme=night] body.office-ui main .invoice-paper tbody tr:hover 
 .invoice-paper .invoice-lines .remove-line:hover{background:#fff1f1;color:#a13535}
 .invoice-paper .scroll:focus-visible{outline:2px solid #1780d5;outline-offset:2px}
 @media print{
-  .invoice-paper,html[data-office-theme=night] body.office-ui .invoice-paper{background:#fff}
+  .invoice-paper,html[data-office-theme=night] body.office-ui .invoice-paper{background-color:#fff;background-image:var(--sales-paper-wash);print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
