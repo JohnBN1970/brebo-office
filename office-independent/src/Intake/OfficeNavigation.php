@@ -408,7 +408,7 @@ final class OfficeNavigation {
     elseif($path==='/office-test/mijn-dashboard')$module='Mijn dashboard';
     elseif($path==='/office-test/beheer/ai-kennis')$module='AI & Kennismodel';
     elseif($path==='/office-test/instellingen/voorraad')$module='Voorraadbeheer';
-    elseif($path==='/office-test/instellingen/ontwikkelen')$module='Ontwikkelcentrum';
+    elseif(in_array($path,['/office-test/instellingen/ontwikkelen','/office-test/instellingen/ontwikkelen/opdracht'],true))$module='Ontwikkelcentrum';
     // Test-only role preview: presentation context, never an authorization identity.
     // The real Office operator and project ACL continue to govern every request.
     require_once dirname(__DIR__).'/Approval/OfficeTestRolePermissionPolicy.php';
