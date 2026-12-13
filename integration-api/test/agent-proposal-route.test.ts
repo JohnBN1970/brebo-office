@@ -86,3 +86,34 @@ describe("signed maintenance editorial proposals",()=>{
     expect((await worker.fetch(await request(data,id),editorial)).status).toBe(409);
   });
 });
+
+
+describe("signed mail read proposals",()=>{
+  const flags={...enabled,OFFICE_AGENT_MAIL_READ_ENABLED:"enabled",OFFICE_AGENT_MAIL_PRIVACY_VERIFIED:"enabled"};
+  async function mail(sourceText="Fictieve factuur. Factuurnummer 123456. Totaal incl. BTW: 121,00") {
+    return {kind:"mail_read",actorId:"7",messageId:"71",sourceSha256:await sha256Hex(sourceText),attachmentSha256:"a".repeat(64),sourceTruncated:false,business_review_confirmed:true,sourceText};
+  }
+  it("uses the existing HMAC, both privacy flags, exact source hash, and no tools",async()=>{
+    const data=await mail();
+    expect((await worker.fetch(await request(data),enabled)).status).toBe(404);
+    const privacyDisabled = {...flags,OFFICE_AGENT_MAIL_PRIVACY_VERIFIED:""};
+    expect((await worker.fetch(await request(data),privacyDisabled)).status).toBe(404);
+    expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(data),headers:{"Content-Type":"application/json"}}),flags)).status).toBe(401);
+    for(const bad of [{...data,business_review_confirmed:false},{...data,actorId:"0"},{...data,attachmentSha256:"bad"},{...data,sourceText:"changed"},{...data,sender:"not-approved@example.invalid"},{...data,sourceText:"x".repeat(12001),sourceSha256:await sha256Hex("x".repeat(12001))}]){
+      expect((await worker.fetch(await request(bad),flags)).status).toBe(400);
+    }
+    const id=crypto.randomUUID();
+    const response=await worker.fetch(await request(data,id),flags);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({status:"ok",request_id:id,proposal:{humanReviewRequired:true,suggestedTools:[],mailObservation:{intent:"invoice",evidence:"Factuurnummer 123456",human_review_required:true},source:{actorId:"7",messageId:"71",sourceSha256:data.sourceSha256,attachmentSha256:data.attachmentSha256,sourceTruncated:false}}});
+    expect((await worker.fetch(await request(data,id),flags)).status).toBe(409);
+  });
+  it("rejects invented evidence, malformed provider output and exhausted budget",async()=>{
+    expect((await worker.fetch(await request(await mail("Fictief bericht zonder factuurreferentie")),flags)).status).toBe(502);
+    expect((await worker.fetch(await request(await mail("Providerfout fictief")),flags)).status).toBe(502);
+    const guard=env.USAGE_GUARD.getByName("mail-budget-"+crypto.randomUUID());
+    const exhausted={...flags,MONTHLY_TOKEN_BUDGET:"1",USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    expect((await worker.fetch(await request(await mail()),exhausted)).status).toBe(429);
+  });
+});
