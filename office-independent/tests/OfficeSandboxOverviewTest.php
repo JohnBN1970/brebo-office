@@ -80,5 +80,6 @@ $repoSource=file_get_contents($root.'/src/Approval/OfficeTestModuleAcceptanceRep
 check(str_contains($repoSource,'GROUP BY module_key,test_key')&&str_contains($repoSource,"'retest'"),'latest snapshot query follows existing policy');
 check(str_contains($handler,"['action'=>'list','actor'=>")&&str_contains($handler,'Mijn ontwikkelwachtrij')&&str_contains($handler,'Actuele opdrachten niet beschikbaar.'),'actor-scoped queue with unavailable state');
 check(str_contains($handler,'Codex-start · afzonderlijke beheerautorisatie vereist'),'no browser build authorization');
+check(str_contains($handler,'cc-request-review-v1:')&&str_contains($handler,"'action'=>'review'")&&str_contains($handler,'Besluit vastleggen')&&str_contains($handler,'Het start geen Codex-opdracht'),'internal decision route, not execution');
 echo "OFFICE_SANDBOX_RELEASE_EVIDENCE_PASS\n";
 echo "OFFICE_SANDBOX_OVERVIEW_PASS\n";

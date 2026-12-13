@@ -65,6 +65,25 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(self.outbox.dispatch_one(provider), "idle")
         self.assertEqual(provider.calls, [])
 
+    def test_local_review_is_append_only_owned_and_not_build_authority(self):
+        r = self.request()
+        self.outbox.submit(r)
+        data = dict(action="review",id=r["id"],actor="19",release="b"*40,
+                    decision="feasible",notes="Afgebakende wijziging.",expected=0)
+        first = self.outbox.review(data)
+        self.assertEqual(self.outbox.listing("19")["requests"][0]["review_decision"],"feasible")
+        for changed in (data, data | {"actor":"20"}, data | {"expected":first["review_seq"],"decision":"start"},
+                        data | {"expected":first["review_seq"],"notes":""}, data | {"authorize_sdk":True}):
+            with self.assertRaises(ValueError):
+                self.outbox.review(changed)
+        second = self.outbox.review(data | {"expected":first["review_seq"],"decision":"information","notes":"Meer uitleg."})
+        self.assertGreater(second["review_seq"],first["review_seq"])
+        with self.outbox.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM request_reviews").fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM builds").fetchone()[0],0)
+        self.assertEqual(self.outbox.listing("20")["requests"],[])
+        self.assertEqual(self.outbox.dispatch_one(Provider()),"idle")
+
     def test_static_catalog_matches_php(self):
         php = ROOT / "src/Approval/OfficeDevelopmentContext.php"
         code = 'require '+json.dumps(str(php))+'; echo json_encode(\\Brebo\\Office\\Approval\\OfficeDevelopmentContext::PAGES);'
