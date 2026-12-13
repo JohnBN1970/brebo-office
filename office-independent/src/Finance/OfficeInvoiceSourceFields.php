@@ -76,7 +76,14 @@ final class OfficeInvoiceSourceFields
         if(preg_match_all($pattern,$source,$matches,PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL)!==1)return null;
         $match=$matches[0];
         $value=$match['separated']??$match['joined'];
-        if(!is_string($value)||!preg_match('/\d/u',$value)||strlen($match[0])>880)return null;
+        // With flattened PDF text a subsequent label may be stuck to the number.
+        // The fallback deliberately accepts a narrower shape than AI candidates:
+        // optional uppercase prefix segments followed by digits and numeric segments.
+        // No letter may follow the first digit. Thus even an unknown next field
+        // cannot be silently consumed as an alphabetic suffix.
+        if(!is_string($value)||strlen($match[0])>880
+            ||!preg_match('/\A(?:[A-Z]+(?:[-._\/][A-Z]+)*[-._\/]?)?[0-9]+(?:[-._\/][0-9]+)*\z/D',$value)
+            ||preg_match('/(?:FACTUURDATUM|FACTUURNUMMER|ORDERNUMMER|ORDERNUMBER|BESTELNUMMER|INVOICEDATE|INVOICENUMBER|RECHNUNGSDATUM|RECHNUNGSNUMMER|TOTAAL|TOTAL|BEDRAG|AMOUNT|LEVERANCIER|SUPPLIER|IBAN|BTW|VAT)/',$value))return null;
         return ['value'=>$value,'confidence'=>'review','evidence'=>$match[0]];
     }
 

@@ -114,6 +114,24 @@ try {
         $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$ambiguous);
         $must(!isset($n['fields']['invoice_number']),'Ambiguous or unlabelled invoice number invented');
     }
+    // Do not mistake joined adjacent order, date, total or unknown fields for a number.
+    foreach([
+        "FactuurnummerINV-123OrdernummerPO-456\nFactuurdatum13-12-2026",
+        "Factuurnummer: INV-123ORDERNUMBERPO-456",
+        "FactuurnummerINV-123Totaal1210\nFactuurdatum13-12-2026",
+        "FactuurnummerINV-123TOTAL1210",
+        "FactuurnummerINV-123UnknownField45",
+        "FactuurnummerINV-123UNKNOWNFIELD45",
+        "FactuurnummerORDERNUMMER123",
+        "FactuurnummerFACTUURDATUM13-12-2026",
+    ] as $unclearBoundary){
+        $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$unclearBoundary);
+        $must(!isset($n['fields']['invoice_number']),'Fallback consumed an adjacent field');
+    }
+    foreach(["FactuurnummerINV-123Factuurdatum13-12-2026","Factuurnummer: INV-123\nOrdernummerPO-456"] as $clearBoundary){
+        $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$clearBoundary);
+        $must(($n['fields']['invoice_number']['value']??null)==='INV-123','Unambiguous invoice number lost');
+    }
     $wrongNumber=$missingNumber;
     $wrongNumber['invoice_number']=['value'=>'ORDER-123','evidence'=>'Ordernummer: ORDER-123'];
     $conflict=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($wrongNumber,"Factuurnummer: ".$number."\nOrdernummer: ORDER-123");
