@@ -10,6 +10,16 @@ function stockWorkspaceHttpTest(PDO $db):void
     stockExpect(stockLotMetadataMigrate($db,dirname(__DIR__),false)==='PENDING_LOT_METADATA','Lot metadata plan');
     stockExpect(stockLotMetadataMigrate($db,dirname(__DIR__),true)==='CREATED_REQUIRES_ACTIVATION','Lot metadata additive schema');
     stockExpect(stockLotMetadataMigrate($db,dirname(__DIR__),true)==='ALREADY_REGISTERED','Lot metadata migration repeat');
+    // Bind the tested helper to the existing privileged VPS entry point. The
+    // production script is not executed against any runtime database in CI.
+    $installer=file_get_contents(dirname(__DIR__).'/deployment/vps/material-catalog-install.sh');
+    $helper=file_get_contents(dirname(__DIR__).'/deployment/vps/stock-lot-metadata-migrate.php');
+    stockExpect(is_string($installer)&&is_string($helper)&&str_contains($installer,sha1('blob '.strlen($helper)."\0".$helper))
+        &&str_contains($installer,'--plan-lot-metadata|--apply-lot-metadata')
+        &&str_contains($installer,'CONFIRM-OFFICE-TEST-STOCK-LOT-METADATA')
+        &&str_contains($installer,"'lot-metadata'=>stockLotMetadataMigrate")
+        &&strpos($installer,'gzip -t "$backup"')<strpos($installer,'php "$stage/run.php" --apply'),
+        'Privileged installer selects the exact reviewed helper after verified backup');
     $db->exec('CREATE TABLE office_operator_accounts(id BIGINT UNSIGNED PRIMARY KEY,username VARCHAR(100) NOT NULL,active TINYINT NOT NULL,can_edit_crm TINYINT NOT NULL) ENGINE=InnoDB');
     $db->exec('CREATE TABLE office_operator_sessions(token_hash CHAR(64) PRIMARY KEY,operator_id BIGINT UNSIGNED NOT NULL,expires_at DATETIME NOT NULL,revoked_at DATETIME NULL) ENGINE=InnoDB');
     $db->exec('CREATE TABLE office_test_site_administrators(operator_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');

@@ -8,7 +8,9 @@ function stockLotMetadataMigrate(PDO $db,string $release,bool $apply):string
         throw new RuntimeException('LOT_METADATA_TEST_DATABASE_REQUIRED');
     $sql=file_get_contents($release.'/schema/office-stock-lot-metadata.sql');
     if(!is_string($sql)||!hash_equals('e64dc38aecd5ee587b039b616b46e23013a3b4f2',sha1('blob '.strlen($sql)."\0".$sql)))throw new RuntimeException('LOT_METADATA_SCHEMA_SOURCE_MISMATCH');
-    $old=hash_file('sha256',$release.'/schema/office-stock-ledger.sql');
+    $oldBytes=file_get_contents($release.'/schema/office-stock-ledger.sql');
+    if(!is_string($oldBytes)||!hash_equals('f7a7550308f027f0227cc3c430f000c44e8aa946',sha1('blob '.strlen($oldBytes)."\0".$oldBytes)))throw new RuntimeException('STOCK_LEDGER_SOURCE_MISMATCH');
+    $old=hash('sha256',$oldBytes);
     $q=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
     $q->execute(['stock-ledger-20261212-v1']);$registered=$q->fetchColumn();
     if(!is_string($old)||!is_string($registered)||!hash_equals($old,$registered))throw new RuntimeException('STOCK_LEDGER_NOT_VERIFIED');

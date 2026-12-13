@@ -21,6 +21,7 @@ on:
       - 'office-independent/src/Resources/OfficeStockLotMetadata.php'
       - 'office-independent/schema/office-stock-lot-metadata.sql'
       - 'office-independent/deployment/vps/stock-lot-metadata-migrate.php'
+      - 'office-independent/deployment/vps/material-catalog-install.sh'
       - 'office-independent/public/office-stock.php'
       - 'office-independent/resources/office-stock.css'
       - 'office-independent/tests/OfficeStockWorkspaceHttpFixture.php'
@@ -83,6 +84,7 @@ jobs:
           php -l office-independent/src/Resources/OfficeStockWorkspace.php
           php -l office-independent/src/Resources/OfficeStockLotMetadata.php
           php -l office-independent/deployment/vps/stock-lot-metadata-migrate.php
+          bash -n office-independent/deployment/vps/material-catalog-install.sh
           php -l office-independent/public/office-stock.php
           php -l office-independent/tests/OfficeStockWorkspaceHttpFixture.php
           php -l office-independent/src/Intake/OfficeNavigation.php
