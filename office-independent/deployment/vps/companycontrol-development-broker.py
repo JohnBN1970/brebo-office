@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Isolated test-only request outbox. No deployment, no AI execution, no shell."""
+import argparse
+import contextlib
+import datetime
+import json
+import os
+import pathlib
+import pwd
+import re
+import socket
+import socketserver
+import sqlite3
+import stat
+import struct
+import urllib.error
+import urllib.request
+
+SOCKET = pathlib.Path("/run/brebo-office-test-development/requests.sock")
+STATE = pathlib.Path("/var/lib/brebo-office-test-development/requests.sqlite3")
+REPO = "JohnBN1970/brebo-office"
+API = "https://api.github.com/repos/" + REPO
+MODULES = ("Algemeen", "CRM", "Calculatie", "Projecten", "Inzet en OnSite", "FinanceCenter",
+           "MJOP en DMJOP", "Rapportage", "Documenten en e-mail", "Materialen en voorraad", "Beheer")
+STATES = ("local", "queued", "sending", "submitted", "blocked", "uncertain")
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def valid(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def normalize(request):
+    if not isinstance(request, dict) or set(request) != {
+        "action", "id", "actor", "release", "module", "title", "description", "delivery"
+    } or request["action"] != "submit":
+        raise ValueError("invalid request")
+    if not valid(r"[a-f0-9]{32}", request["id"]) or not valid(r"[1-9][0-9]{0,19}", request["actor"]) \
+       or not valid(r"[a-f0-9]{40}", request["release"]) or request["module"] not in MODULES \
+       or request["delivery"] not in ("local", "private", "public-consent"):
+        raise ValueError("invalid request")
+    for field, minimum, maximum, controls in (
+        ("title", 3, 160, r"[\x00-\x1f\x7f]"),
+        ("description", 10, 6000, r"[\x00-\x09\x0b-\x1f\x7f]"),
+    ):
+        value = request[field]
+        if not isinstance(value, str) or not minimum <= len(value.encode("utf-8")) <= maximum \
+           or re.search(controls, value) or value != value.strip():
+            raise ValueError("invalid text")
+        if request["delivery"] != "local" and "@" in value:
+            raise ValueError("mentions not allowed")
+    return request
+
+
+class Outbox:
+    """Transport receipts only; external tracker is authoritative after delivery."""
+
+    def __init__(self, path):
+        self.path = str(path)
+        with self.db() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS requests (
+                id TEXT PRIMARY KEY, actor TEXT NOT NULL, release TEXT NOT NULL,
+                module TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+                delivery TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL,
+                updated TEXT NOT NULL, external_id INTEGER, detail TEXT NOT NULL DEFAULT ''
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS request_actor ON requests(actor,created)")
+
+    @contextlib.contextmanager
+    def db(self):
+        db = sqlite3.connect(self.path, timeout=3)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def submit(self, raw):
+        r = normalize(raw)
+        fields = ("id", "actor", "release", "module", "title", "description", "delivery")
+        values = tuple(r[k] for k in fields)
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute("SELECT * FROM requests WHERE id=?", (r["id"],)).fetchone()
+            if prior is not None:
+                if tuple(prior[k] for k in fields) != values:
+                    raise ValueError("request identifier already in use")
+                return {"ok": True, "id": r["id"], "state": prior["state"]}
+            state = "local" if r["delivery"] == "local" else "queued"
+            stamp = now()
+            db.execute("""INSERT INTO requests(id,actor,release,module,title,description,delivery,state,created,updated)
+                          VALUES (?,?,?,?,?,?,?,?,?,?)""", values + (state, stamp, stamp))
+            return {"ok": True, "id": r["id"], "state": state}
+
+    def listing(self, actor):
+        if not valid(r"[1-9][0-9]{0,19}", actor):
+            raise ValueError("invalid actor")
+        with self.db() as db:
+            rows = db.execute("""SELECT id,module,title,state,created,updated,external_id,detail
+                FROM requests WHERE actor=? ORDER BY created DESC,id DESC LIMIT 50""", (actor,))
+            return {"ok": True, "requests": [dict(row) for row in rows]}
+
+    def claim(self):
+        # A crash in sending is not automatically retried; external creation may have succeeded.
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM requests WHERE state='sending' LIMIT 1").fetchone():
+                return None
+            row = db.execute("SELECT * FROM requests WHERE state='queued' ORDER BY created,id LIMIT 1").fetchone()
+            if row is None:
+                return None
+            db.execute("UPDATE requests SET state='sending',updated=? WHERE id=?", (now(), row["id"]))
+            return dict(row)
+
+    def finish(self, request_id, state, detail="", external_id=None):
+        if state not in ("submitted", "blocked", "uncertain"):
+            raise ValueError("invalid final state")
+        with self.db() as db:
+            if db.execute("""UPDATE requests SET state=?,detail=?,external_id=?,updated=?
+                         WHERE id=? AND state='sending'""",
+                          (state, detail, external_id, now(), request_id)).rowcount != 1:
+                raise RuntimeError("request claim no longer valid")
+
+    def dispatch_one(self, provider, allow_public=False):
+        row = self.claim()
+        if row is None:
+            return "idle"
+        try:
+            visibility = provider.visibility()
+            if visibility not in ("private", "public"):
+                self.finish(row["id"], "blocked", "visibility-not-confirmed")
+                return "blocked"
+            if visibility == "public" and (not allow_public or row["delivery"] != "public-consent"):
+                self.finish(row["id"], "blocked", "public-not-authorized")
+                return "blocked"
+        except Exception:
+            self.finish(row["id"], "blocked", "destination-not-confirmed")
+            return "blocked"
+        # Only the approved functional text leaves the isolated environment.
+        # No actor, dossier identifiers, session credentials, labels or AI mentions are appended.
+        body = "Functionele ontwikkelopdracht via CompanyControl Sandbox.\n\n"
+        body += "Onderdeel: " + row["module"] + "\n\n"
+        body += "\n".join("    " + line for line in row["description"].splitlines())
+        body += "\n\nTransportreferentie: CC-" + row["id"]
+        try:
+            number = provider.create("[" + row["module"] + "] " + row["title"], body)
+            if type(number) is not int or number < 1:
+                raise ValueError("missing receipt")
+        except Exception:
+            self.finish(row["id"], "uncertain", "external-receipt-not-confirmed")
+            return "uncertain"
+        self.finish(row["id"], "submitted", external_id=number)
+        return "submitted"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
+class GitHubProvider:
+    """Fixed repository; issue creation only. No user-controlled URLs or action endpoints."""
+
+    def __init__(self, token):
+        if not token or len(token) > 1024 or not token.isascii() or any(c.isspace() for c in token):
+            raise ValueError("invalid credential")
+        self.token = token
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+    def request(self, suffix="", payload=None):
+        if suffix not in ("", "/issues"):
+            raise ValueError("invalid endpoint")
+        request = urllib.request.Request(
+            API + suffix, data=None if payload is None else json.dumps(payload).encode(),
+            headers={"Authorization": "Bearer " + self.token, "Accept": "application/vnd.github+json",
+                     "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json",
+                     "User-Agent": "CompanyControl-Sandbox-Issue-Bridge"},
+        )
+        with self.opener.open(request, timeout=12) as result:
+            data = result.read(262145)
+            if len(data) > 262144:
+                raise ValueError("unexpected response size")
+            return json.loads(data)
+
+    def visibility(self):
+        result = self.request()
+        if result.get("full_name") != REPO or result.get("has_issues") is not True:
+            raise ValueError("destination not confirmed")
+        visibility = result.get("visibility")
+        if visibility not in ("public", "private") or result.get("private") is not (visibility == "private"):
+            raise ValueError("visibility not confirmed")
+        return visibility
+
+    def create(self, title, body):
+        result = self.request("/issues", {"title": title, "body": body})
+        number = result.get("number")
+        if type(number) is not int or number < 1 or result.get("html_url") != \
+           "https://github.com/" + REPO + "/issues/" + str(number) or "pull_request" in result:
+            raise ValueError("unexpected receipt")
+        return number
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.request.settimeout(4)
+        response = {"ok": False}
+        try:
+            _, uid, _ = struct.unpack("3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if uid != self.server.peer_uid:
+                return
+            line = self.rfile.readline(40002)
+            if not line.endswith(b"\n") or len(line) > 40001:
+                raise ValueError("invalid frame")
+            r = json.loads(line)
+            if isinstance(r, dict) and r.get("action") == "submit":
+                response = self.server.outbox.submit(r)
+            elif isinstance(r, dict) and set(r) == {"action", "actor"} and r["action"] == "list":
+                response = self.server.outbox.listing(r["actor"])
+        except Exception:
+            pass
+        self.wfile.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
+
+
+def trusted_directory(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o002:
+        raise RuntimeError("unsafe service directory")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("serve", "dispatch-one"))
+    args = parser.parse_args()
+    if os.getuid() == 0 or pwd.getpwuid(os.getuid()).pw_name != "brebo-office-test-development":
+        raise SystemExit("Dedicated sandbox service account required")
+    os.umask(0o077)
+    trusted_directory(STATE.parent)
+    if STATE.is_symlink() or STATE.exists() and not STATE.is_file():
+        raise SystemExit("Unsafe state file")
+    outbox = Outbox(STATE)
+    if args.command == "dispatch-one":
+        if os.environ.get("CC_DEV_ISSUES_DISPATCH_ENABLED") != "true":
+            raise SystemExit("External delivery disabled")
+        credentials = pathlib.Path(os.environ["CREDENTIALS_DIRECTORY"]) / "github-issues-token"
+        token = credentials.read_text(encoding="ascii").strip()
+        print(outbox.dispatch_one(GitHubProvider(token), os.environ.get("CC_DEV_PUBLIC_ISSUES_ENABLED") == "true"))
+        return
+    trusted_directory(SOCKET.parent)
+    peer = os.environ.get("CC_DEV_FPM_PEER_USER", "")
+    if not peer or peer in ("root", "www-data", "brebo-office-test-development"):
+        raise SystemExit("Dedicated verified sandbox FPM identity required")
+    peer_uid = pwd.getpwnam(peer).pw_uid
+    if peer_uid == 0 or peer_uid == os.getuid():
+        raise SystemExit("Invalid sandbox peer identity")
+    if SOCKET.exists() or SOCKET.is_symlink():
+        raise SystemExit("Socket already exists; verify service state before cleanup")
+    with socketserver.UnixStreamServer(str(SOCKET), Handler) as server:
+        server.peer_uid = peer_uid
+        server.outbox = outbox
+        os.chmod(SOCKET, 0o660)
+        try:
+            server.serve_forever()
+        finally:
+            SOCKET.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()
