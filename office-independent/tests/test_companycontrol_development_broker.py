@@ -264,7 +264,7 @@ class BrokerTest(unittest.TestCase):
             self.outbox.approve_plan(dict(action="approve-plan",id=r["id"],actor="19",release="a"*40,plan_seq=seq,authorize_sdk=True))
         seq = self.outbox.request_plan(data | {"release":"b"*40})["plan_seq"]
         self.assertEqual(build.run_plan(self.outbox,provider,broker.now,True,"fixture",broker.valid_scope,broker.valid_instruction),"plan-ready")
-        self.outbox.review(dict(action="review",id=r["id"],actor="19",release="b"*40",decision="rejected",notes="Andere beoordeling.",expected=0))
+        self.outbox.review(dict(action="review",id=r["id"],actor="19",release="b"*40,decision="rejected",notes="Andere beoordeling.",expected=0))
         with self.assertRaises(ValueError):
             self.outbox.approve_plan(dict(action="approve-plan",id=r["id"],actor="19",release="b"*40,plan_seq=seq,authorize_sdk=True))
         with self.outbox.db() as db:
