@@ -167,9 +167,12 @@
         doc.addEventListener('keydown', escape);
         const form = doc.querySelector('form');
         if (form) {
+          // A validation/duplicate response carries the retained draft back.
+          // Only a freshly loaded empty form clears the unsaved-input warning.
+          dirty = form.dataset.requestDirty === '1';
           form.addEventListener('input', () => { dirty = true; });
           form.addEventListener('change', () => { dirty = true; });
-          form.addEventListener('submit', () => { dirty = false; });
+          form.addEventListener('submit', () => { dirty = true; });
         }
       } catch (_) { /* browser blocks inaccessible frame; keep the main page untouched */ }
     });
