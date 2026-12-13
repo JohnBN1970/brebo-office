@@ -452,8 +452,14 @@ final class OfficeNavigation {
     if(getenv('OFFICE_BASE_PATH')!=='/office-test'||!in_array(($_SERVER['REQUEST_METHOD']??''),['GET','POST'],true))return;
     $path=parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH);if(!is_string($path))return;
     ob_start(static function(string $html)use($path):string{$type='';foreach(headers_list()as$header)if(str_starts_with(strtolower($header),'content-type:'))$type=trim(substr($header,13));$result=self::decorate($html,$path,$_GET,http_response_code()?:200,$type);
-      if(str_contains($result,'data-office-theme="brebo-2026"')&&!headers_sent()) {
-        foreach(headers_list() as $header) if(str_starts_with(strtolower($header),'content-security-policy:')) header('Content-Security-Policy: '.OfficeTheme::policy(trim(substr($header,24))));
+      $improve=str_starts_with(strtolower($type),'text/html')&&$result!==''&&str_contains($result,'data-office-improve-url="');
+      if($improve){
+        require_once __DIR__.'/OfficeTheme.php';
+        $asset='<link rel="stylesheet" href="/office-test/assets/office-development-panel.css">';
+        $result=preg_replace_callback('~</head>~i',static fn()=>$asset.'</head>',$result,1)??$result;
+      }
+      if((str_contains($result,'data-office-theme="brebo-2026"')||$improve)&&!headers_sent()) {
+        foreach(headers_list() as $header) if(str_starts_with(strtolower($header),'content-security-policy:')) header('Content-Security-Policy: '.OfficeTheme::policy(trim(substr($header,24)),$improve));
       }
       return $result;});
   }
