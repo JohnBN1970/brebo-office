@@ -487,6 +487,7 @@ if (getenv('OFFICE_TEST_INNOVATION_IDEAS_SCHEMA_INSTALL') === 'enabled') {
         throw new RuntimeException('INNOVATION_IDEA_MIGRATION_CHECKSUM_CHANGED');
     }
     if ($present===[] && $previous!==false) throw new RuntimeException('REGISTERED_INNOVATION_IDEA_SCHEMA_MISSING');
+    if ($present!==[] && $previous===false) throw new RuntimeException('UNREGISTERED_INNOVATION_IDEA_SCHEMA');
     foreach ($innovationStatements as $statement) $db->exec($statement);
     if (!\Brebo\Office\Approval\OfficeInnovationIdeaSchema::ready($db)) {
         throw new RuntimeException('INNOVATION_IDEA_SCHEMA_UNVERIFIED');
