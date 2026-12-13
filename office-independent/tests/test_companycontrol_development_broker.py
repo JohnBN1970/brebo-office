@@ -131,7 +131,12 @@ class BrokerTest(unittest.TestCase):
                 self.assertEqual(json.loads(call({"action": "list", "actor": "20"}))["requests"], [])
                 self.assertFalse(json.loads(call({"action": "deploy"}))["ok"])
                 server.peer_uid = os.getuid() + 1
-                self.assertEqual(call({"action": "list", "actor": "19"}), b"")
+                # A peer refused before its frame is read may receive EOF or ECONNRESET.
+                try:
+                    denied = call({"action": "list", "actor": "19"})
+                except (ConnectionResetError, BrokenPipeError):
+                    denied = b""
+                self.assertEqual(denied, b"")
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
