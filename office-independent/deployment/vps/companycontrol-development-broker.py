@@ -546,6 +546,16 @@ def trusted_directory(path):
         raise RuntimeError("unsafe service directory")
 
 
+def dispatch_cycle(outbox, provider, allow_public, dispatch_enabled, status_enabled, run_build=None):
+    """Bound each tick to the existing issue work plus at most one explicit build."""
+    result = outbox.dispatch_one(provider, allow_public) if dispatch_enabled else "idle"
+    if result == "idle" and status_enabled:
+        result = outbox.refresh_one(provider, allow_public)
+    # Continuous status refresh (or an intake backlog) must not starve builds.
+    sdk_result = run_build() if run_build is not None else "idle"
+    return result, sdk_result
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("serve", "dispatch-one", "build"))
@@ -581,22 +591,23 @@ def main():
         token = credentials.read_text(encoding="ascii").strip()
         provider = GitHubProvider(token)
         allow_public = os.environ.get("CC_DEV_PUBLIC_ISSUES_ENABLED") == "true"
-        result = outbox.dispatch_one(provider, allow_public) if dispatch_enabled else "idle"
-        if result == "idle" and status_enabled:
-            result = outbox.refresh_one(provider, allow_public)
-        if result == "idle" and sdk_enabled:
+        def run_build():
             secret = pathlib.Path(os.environ["CREDENTIALS_DIRECTORY"]) / "codex-api-key"
             # Missing key never consumes a queued authorization.
             key = secret.read_text().strip() if secret.is_file() else ""
-            if key:
-                import importlib.util
-                spec = importlib.util.spec_from_file_location("build", pathlib.Path(__file__).with_name("codex") / "build.py")
-                module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
-                result = module.run_authorized(outbox, provider, now, allow_public, key)
-            else:
-                result = "sdk-credential-unavailable"
+            if not key:
+                return "sdk-credential-unavailable"
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("build", pathlib.Path(__file__).with_name("codex") / "build.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module.run_authorized(outbox, provider, now, allow_public, key)
+
+        result, sdk_result = dispatch_cycle(outbox, provider, allow_public, dispatch_enabled,
+                                             status_enabled, run_build if sdk_enabled else None)
         print(result)
+        if sdk_result != "idle":
+            print(sdk_result)
         return
     trusted_directory(SOCKET.parent)
     peer = os.environ.get("CC_DEV_FPM_PEER_USER", "")

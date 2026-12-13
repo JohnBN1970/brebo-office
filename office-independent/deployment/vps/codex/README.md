@@ -45,7 +45,8 @@ extern bevestigde eigen opdracht met een haalbaarheidsbesluit op de actieve Sand
 De beheerder kiest één bestand binnen de bestaande scope (docs, resources, tests), inspecteert
 de exacte bron en geeft een afzonderlijke geschoonde instructie en gegevensdelingstoestemming.
 De browser krijgt nooit SDK- of GitHub-credentials. De bestaande dispatch-timer verwerkt
-hoogstens één expliciet vrijgegeven job wanneer de gewone levering/statusrefresh idle is.
+hoogstens één expliciet vrijgegeven job per tick, ook bij een doorlopende gewone levering of
+statusrefresh. Beide resultaten worden afzonderlijk gelogd.
 De SDK gebruikt dezelfde read-only modelgrens en lokale branch; geen push, PR, merge of deployment.
 Een gewijzigde develop-SHA, gesloten/onjuiste trackerreceipt, ontbrekende toestemming of
 onzekere uitvoering blokkeert; geen automatische retry. Een claim die na een servicecrash
