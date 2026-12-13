@@ -36,7 +36,7 @@ export default defineConfig({
             const languageSource = language ? (JSON.parse(userText) as {text:string}).text : "";
             const output = userText.includes("Providerfout")
               ? {}
-              : mailRead ? { intent:"invoice",summary:"Fictieve factuur ter controle.",evidence:"Factuurnummer 123456",confidence:0.91,human_review_required:true }
+              : mailRead ? { intent:"invoice",summary:"Fictieve factuur ter controle.",evidence:"Factuurnummer 123456",confidence:0.91,human_review_required:true,invoiceFields:{supplier:{value:"Verzonnen leverancier",evidence:"Verzonnen leverancier"},invoice_number:{value:"123456",evidence:"Factuurnummer 123456"},invoice_date:null,amount_ex_vat:null,vat_amount:null,amount_inc_vat:{value:"121,00",evidence:"Totaal incl. BTW: 121,00"},iban:null} }
               : editorial ? { text:"Professionele fictieve toelichting.",human_review_required:true }
               : vision ? { summary: "Fictieve foto-observatie.", observations: [{ building_part: "Kozijn", visible_evidence: "Verflaag lokaal beschadigd", possible_defect: "Aantasting verflaag", suggested_follow_up: "Ter plaatse controleren" }], limitations: ["Geen verborgen gebreken vastgesteld"], human_review_required: true }
               : language ? {status:"translated",detected_language:"pl",translated_text:languageSource.startsWith("OnSiteLengthFixture ") ? languageSource.replace("Wymiar","Maat") : "Maat 1200 mm",warning:null}

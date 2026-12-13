@@ -74,6 +74,27 @@ try {
     $pdf=$preview->preview('7',71,11,true);
     $must($providerCalls===2&&$extractCalls===1&&$pdf['source']['attachmentSha256']===$stored['sha256'],'Selected PDF not source bound');
     $must($pdf['invoice']['amount_inc_vat']['value']==='242.00'&&$pdf['invoice']['vat_amount']['value']==='42.00','Invoice body amount replaced selected PDF source');
+    $fields=array_fill_keys(['supplier','invoice_number','invoice_date','amount_ex_vat','vat_amount','amount_inc_vat','iban'],null);
+    $fields['supplier']=['value'=>'Fictieve Leverancier BV','evidence'=>'Leverancier: Fictieve Leverancier BV'];
+    $fields['invoice_number']=['value'=>'F-2026-01','evidence'=>'Invoice no: F-2026-01'];
+    $fields['invoice_date']=['value'=>'13-12-2026','evidence'=>'Datum: 13-12-2026'];
+    $fields['amount_ex_vat']=['value'=>'200,00','evidence'=>'Netto 200,00'];
+    $fields['vat_amount']=['value'=>'42,00','evidence'=>'BTW 42,00'];
+    $fields['amount_inc_vat']=['value'=>'242,00','evidence'=>'Bruto 242,00'];
+    $fields['iban']=['value'=>'NL00TEST0000000000','evidence'=>'IBAN NL00TEST0000000000'];
+    $invoiceSource="Leverancier: Fictieve Leverancier BV\nInvoice no: F-2026-01\nDatum: 13-12-2026\nNetto 200,00\nBTW 42,00\nBruto 242,00\nIBAN NL00TEST0000000000";
+    $generic=new OfficeMailAiPreview($db,static function($p)use($provider,$fields){$r=$provider($p);$r['invoiceFields']=$fields;return $r;},
+        static fn()=>['status'=>'extracted','text'=>$invoiceSource]);
+    $result=$generic->preview('7',71,11,true);
+    $must($result['invoice']['supplier']['value']==='Fictieve Leverancier BV'&&$result['invoice']['invoice_number']['value']==='F-2026-01'
+        &&$result['invoice']['invoice_date']['value']==='2026-12-13'&&$result['invoice']['amount_ex_vat']['value']==='200.00'
+        &&$result['invoice']['amount_inc_vat']['value']==='242.00'&&!isset($result['invoice']['iban'])&&$result['invoice_warnings']===[],'Generic source-bound fields failed');
+    $fields['amount_inc_vat']=['value'=>'241,00','evidence'=>'Bruto 241,00'];
+    $review=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($fields,str_replace('242,00','241,00',$invoiceSource));
+    $must(!isset($review['fields']['amount_ex_vat'])&&!isset($review['fields']['vat_amount'])&&!isset($review['fields']['amount_inc_vat'])&&$review['warnings']!==[],'Inconsistent totals accepted');
+    $fields['amount_inc_vat']=['value'=>'121,00','evidence'=>'Totaal incl. BTW: 121,00'];
+    $review=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($fields,$invoiceSource);
+    $must(!isset($review['fields']['amount_inc_vat']),'Mail-only amount used in PDF');
     $before=$providerCalls;
     $unavailablePdf=new OfficeMailAiPreview($db,$provider,static fn()=>['status'=>'provider_unavailable']);
     $deny(fn()=>$unavailablePdf->preview('7',71,11,true),'Unavailable PDF silently fell back to email');

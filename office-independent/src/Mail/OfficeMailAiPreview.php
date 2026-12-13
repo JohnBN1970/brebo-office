@@ -6,6 +6,7 @@ namespace Brebo\Office\Mail;
 use Brebo\Office\Documents\OfficeAiProposalClient;
 use Brebo\Office\Documents\OfficePrivateFileStorage;
 use Brebo\Office\Finance\OfficeInvoiceExtractionProposal;
+use Brebo\Office\Finance\OfficeInvoiceSourceFields;
 use Brebo\Office\Materials\MaterialManagedExtraction;
 use Closure;
 use DomainException;
@@ -16,6 +17,7 @@ require_once __DIR__.'/OfficeMailCommercialProposal.php';
 require_once dirname(__DIR__).'/Documents/OfficeAiProposalClient.php';
 require_once dirname(__DIR__).'/Documents/OfficePrivateFileStorage.php';
 require_once dirname(__DIR__).'/Finance/OfficeInvoiceExtractionProposal.php';
+require_once dirname(__DIR__).'/Finance/OfficeInvoiceSourceFields.php';
 require_once dirname(__DIR__).'/Materials/MaterialManagedExtraction.php';
 
 /** Read-only, explicitly selected commercial mail proposal. No automatic mail scan or write. */
@@ -82,12 +84,12 @@ final class OfficeMailAiPreview
             if (!is_array($extracted) || ($extracted['status']??null)!=='extracted' || !is_string($extracted['text']??null)) {
                 throw new RuntimeException('mail_ai_pdf_extraction_failed');
             }
-            $pdfText=self::bounded($extracted['text'],5500,$pdfCut);
+            $pdfText=self::bounded($extracted['text'],8000,$pdfCut);
             if (trim($pdfText)==='') throw new RuntimeException('mail_ai_pdf_text_missing');
         }
         $mailCut=false;
         $subject=self::bounded((string)$message['subject'],1500,$mailCut);
-        $body=self::bounded((string)$message['body_text'],$attachmentId===null?9500:4500,$mailCut);
+        $body=self::bounded((string)$message['body_text'],$attachmentId===null?9500:2200,$mailCut);
         if (trim($subject.$body.$pdfText)==='') throw new RuntimeException('mail_ai_source_empty');
         $sourceText="Onderwerp:\n".$subject."\n\nBericht:\n".$body;
         if ($attachmentId!==null) $sourceText.="\n\nGeselecteerde PDF-tekst:\n".$pdfText;
@@ -125,14 +127,23 @@ final class OfficeMailAiPreview
         $proposal=OfficeMailCommercialProposal::prepare([
             'message_id'=>(string)$messageId,'intent'=>$observation['intent'],'confidence'=>$observation['confidence'],
         ]);
-        // Reuse FinanceCenter's established conservative text parser, never AI-generated amounts.
-        // On a truncated invoice source abstain rather than interpreting a cut-off amount.
-        $invoice=[];
-        if ($proposal['intent']==='invoice' && !($attachmentId===null?$mailCut:$pdfCut)) {
-            $invoice=OfficeInvoiceExtractionProposal::fromText($attachmentId===null?$subject."\n".$body:$pdfText);
+        $invoice=[];$invoiceWarnings=[];
+        if ($proposal['intent']==='invoice') {
+            if ($attachmentId===null?$mailCut:$pdfCut) {
+                $invoiceWarnings[]='Factuurbron begrensd; volledige factuurgegevens niet beoordeeld.';
+            } else {
+                $financialSource=$attachmentId===null?$subject."\n".$body:$pdfText;
+                if (array_key_exists('invoiceFields',$response)) {
+                    $review=OfficeInvoiceSourceFields::review($response['invoiceFields'],$financialSource);
+                    $invoice=$review['fields'];$invoiceWarnings=$review['warnings'];
+                } else {
+                    $invoice=OfficeInvoiceExtractionProposal::fromText($financialSource);
+                    $invoiceWarnings[]='Beperkte herkenning via de bestaande tekstparser; totalen en bronvelden handmatig controleren.';
+                }
+            }
         }
         return ['source'=>$source,'summary'=>$observation['summary'],'evidence'=>$evidence,
-            'commercial'=>$proposal,'invoice'=>$invoice,'attachment_id'=>$attachmentId];
+            'commercial'=>$proposal,'invoice'=>$invoice,'invoice_warnings'=>$invoiceWarnings,'attachment_id'=>$attachmentId];
     }
 
     private function message(string $actor,int $id): array
@@ -175,6 +186,7 @@ final class OfficeMailAiPreview
         $text=str_replace(["\r\n","\r"],"\n",$text);
         $clean=preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u',' ',$text);
         if (!is_string($clean)) throw new RuntimeException('mail_ai_text_unavailable');
+        $clean=preg_replace('/(?:\n[ \t]*){3,}/u',"\n\n",$clean)??$clean;
         if (strlen($clean)>$limit) { $cut=true; $clean=mb_strcut($clean,0,$limit,'UTF-8'); }
         return $clean;
     }
