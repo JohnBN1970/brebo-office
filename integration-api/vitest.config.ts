@@ -33,9 +33,8 @@ export default defineConfig({
                 return Response.json({error:"unexpected research context"},{status:400});
               const answer="Fictieve bronbevinding. Tegenbewijs en vervolgproef nog te beoordelen.";
               const annotations=selected.question.includes("Zonderbron")?[]:[
-                {type:"url_citation",start_index:0,end_index:22,url:selected.question.includes("Ongeldigebron")?"javascript:alert(1)":"https://example.org/research",title:"Fictieve bron"},
+                {type:"url_citation",start_index:0,end_index:selected.question.includes("Ongeldigeindex")?10000:22,url:selected.question.includes("Ongeldigebron")?"javascript:alert(1)":"https://example.org/research",title:"Fictieve bron"},
               ];
-              if(selected.question.includes("Ongeldigeindex"))annotations[0].end_index=10000;
               const output=[
                 {type:"web_search_call",status:"completed",action:{type:"search"}},
                 {type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:answer,annotations}]}
