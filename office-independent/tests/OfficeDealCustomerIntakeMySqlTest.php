@@ -18,7 +18,7 @@ function testDealCustomerIntake(PDO $db,string $sourceRoot): void
         try {$fn();} catch (DomainException $e) {return;}
         $assert(false,$label);
     };
-    $db->exec("ALTER TABLE office_crm_opportunities ADD relation_id BIGINT UNSIGNED NOT NULL DEFAULT 1, ADD stage VARCHAR(32) NOT NULL DEFAULT 'prospect'");
+    $db->exec("ALTER TABLE office_crm_opportunities ADD relation_id BIGINT UNSIGNED NOT NULL DEFAULT 1, ADD stage VARCHAR(32) NOT NULL DEFAULT 'prospect', ADD revision BIGINT UNSIGNED NOT NULL DEFAULT 1");
     $db->exec("CREATE TABLE office_crm_relations (id BIGINT UNSIGNED PRIMARY KEY,status VARCHAR(24) NOT NULL) ENGINE=InnoDB");
     $db->exec("CREATE TABLE office_crm_contact_people (id BIGINT UNSIGNED PRIMARY KEY,email VARCHAR(254),status VARCHAR(24) NOT NULL) ENGINE=InnoDB");
     $db->exec("CREATE TABLE office_crm_relation_contacts (relation_id BIGINT UNSIGNED NOT NULL,contact_id BIGINT UNSIGNED NOT NULL,PRIMARY KEY(relation_id,contact_id)) ENGINE=InnoDB");
@@ -59,6 +59,9 @@ function testDealCustomerIntake(PDO $db,string $sourceRoot): void
     $payload=['action'=>'exchange','invitation_token'=>$issued['token'],'verified_email'=>'klant@example.invalid'];
     $reject(static fn()=> $send($payload,$now,null,str_repeat('y',48)),'invalid HMAC');
     $reject(static fn()=> $send(array_replace($payload,['verified_email'=>'ander@example.invalid']),$now),'wrong recipient');
+    $preflight=['action'=>'recipient_check','invitation_token'=>$issued['token'],'email'=>'klant@example.invalid'];
+    $reject(static fn()=> $send(array_replace($preflight,['email'=>'ander@example.invalid']),$now),'recipient check rejects wrong address');
+    $assert($send($preflight,$now)===['eligible'=>true],'recipient check does not consume invitation');
     $exchange=$send($payload,$now);
     $session=$exchange['session'];$view=$exchange['intake'];
     $assert($view['uploads_available']===false&&isset($view['questions']['q_mjop_sustainability'])&&!isset($view['questions']['q_drawings'],$view['questions']['q_energy_docs']),'correct public projection and no unimplemented uploads');
@@ -99,9 +102,17 @@ function testDealCustomerIntake(PDO $db,string $sourceRoot): void
     $stale=$intake->issue(30,101,4,$now);
     $db->exec('UPDATE office_crm_deal_intake SET revision=2 WHERE opportunity_id=30');
     $reject(static fn()=> $send(['action'=>'exchange','invitation_token'=>$stale['token'],'verified_email'=>'klant@example.invalid'],$now),'changed Deal intake invalidates invite');
+    $scope=$intake->issue(30,101,4,$now);
+    $activeScope=$send(['action'=>'exchange','invitation_token'=>$scope['token'],'verified_email'=>'klant@example.invalid'],$now)['session'];
+    $db->exec('UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=30');
+    $reject(static fn()=> $send(['action'=>'view','session'=>$activeScope],$now),'changed Deal scope invalidates active session even without intake change');
     $categories=$intake->issue(30,101,4,$now);
     $db->exec("DELETE FROM office_crm_deal_categories WHERE opportunity_id=30 AND category_code='kozijnen'");
+    $db->exec('UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=30');
     $reject(static fn()=> $send(['action'=>'exchange','invitation_token'=>$categories['token'],'verified_email'=>'klant@example.invalid'],$now),'changed category invalidates invite');
+    $db->exec("INSERT INTO office_crm_deal_categories (opportunity_id,category_code,assigned_by) VALUES (30,'kozijnen',4)");
+    $db->exec('UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=30');
+    $reject(static fn()=> $send(['action'=>'exchange','invitation_token'=>$categories['token'],'verified_email'=>'klant@example.invalid'],$now),'restored category set cannot revive old invitation');
     $closed=$intake->issue(30,101,4,$now);
     $db->exec("UPDATE office_crm_opportunities SET status='closed' WHERE id=30");
     $reject(static fn()=> $send(['action'=>'exchange','invitation_token'=>$closed['token'],'verified_email'=>'klant@example.invalid'],$now),'closed deal invalidates invite');
