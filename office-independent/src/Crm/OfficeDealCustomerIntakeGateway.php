@@ -42,6 +42,9 @@ final class OfficeDealCustomerIntakeGateway
         $payload=json_decode($body,true,16,JSON_THROW_ON_ERROR);
         if (!is_array($payload)||!is_string($payload['action']??null)) throw new DomainException('invalid_customer_request');
         switch ($payload['action']) {
+            case 'recipient_check':
+                self::exact($payload,['action','invitation_token','email']);
+                return $this->intake->checkRecipient(self::str($payload,'invitation_token'),self::str($payload,'email'),$now);
             case 'exchange':
                 self::exact($payload,['action','invitation_token','verified_email']);
                 return $this->intake->exchangeVerifiedRecipient(self::str($payload,'invitation_token'),self::str($payload,'verified_email'),$now);
