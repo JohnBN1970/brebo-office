@@ -95,6 +95,10 @@ try {
     $fields['amount_inc_vat']=['value'=>'121,00','evidence'=>'Totaal incl. BTW: 121,00'];
     $review=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($fields,$invoiceSource);
     $must(!isset($review['fields']['amount_inc_vat']),'Mail-only amount used in PDF');
+    require_once __DIR__.'/../src/Mail/OfficeMailReadingView.php';
+    $raw="Hallo\n\n\n\n\nMet vriendelijke groet\nNaam\n\n---------- Doorgestuurd bericht ----------\nFictieve bron";
+    $reading=\Brebo\Office\Mail\OfficeMailReadingView::parts($raw);
+    $must($reading['head']==='Hallo'&&str_contains($reading['rest'],'Fictieve bron')&&str_contains($reading['rest'],'Met vriendelijke groet'),'Reading view dropped forwarded content');
     $before=$providerCalls;
     $unavailablePdf=new OfficeMailAiPreview($db,$provider,static fn()=>['status'=>'provider_unavailable']);
     $deny(fn()=>$unavailablePdf->preview('7',71,11,true),'Unavailable PDF silently fell back to email');
