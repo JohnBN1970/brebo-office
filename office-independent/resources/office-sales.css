@@ -6,7 +6,7 @@
 
 /* Match the light vector wash in OfficeSalesPdf; archived issued bytes stay immutable. */
 .invoice-paper{
-  --sales-paper-wash:linear-gradient(145deg,#eaf5fb 0%,#fff 42%,#fff 58%,#f3edfa 100%);
+  --sales-paper-wash:linear-gradient(145deg,#bcdff9 0%,#f1f5fc 50%,#e0c8f2 100%);
   background-color:#fff;
   background-image:var(--sales-paper-wash);
 }

@@ -325,7 +325,7 @@ window.addEventListener('load', () => setTimeout(() => {
     const paper = main?.querySelector('.invoice-paper');
     const region = paper?.querySelector('.scroll');
     const style = paper && getComputedStyle(paper);
-    check(visible(paper) && style.backgroundImage.includes('linear-gradient') && style.backgroundImage.includes('rgb(234, 245, 251)') && style.backgroundImage.includes('rgb(243, 237, 250)'), 'Soft BREBO paper gradient missing in active theme');
+    check(visible(paper) && style.backgroundImage.includes('linear-gradient') && style.backgroundImage.includes('rgb(188, 223, 249)') && style.backgroundImage.includes('rgb(241, 245, 252)') && style.backgroundImage.includes('rgb(224, 200, 242)'), 'Soft BREBO paper gradient missing in active theme');
     check(style?.backgroundColor === 'rgb(255, 255, 255)', 'Paper has lost the light readable base');
     check(visible(main?.querySelector('.invoice-sidebar .sales-financial-status')) && visible(main?.querySelector('.sales-moneybird')), 'Financial status or Moneybird flag missing');
     check(region?.tabIndex === 0 && region?.getAttribute('aria-label') === 'Factuurregels', 'Invoice table needs a named keyboard scroll region');

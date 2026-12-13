@@ -53,17 +53,16 @@ final class OfficeSalesPdf {
     $height=$width*0.3;
     $this->page.=sprintf("q %.2F 0 0 %.2F %.2F %.2F cm /Logo Do Q\n",$width,$height,$x,842-$top-$height);
   }
-  /** Vector A4 background: light BREBO blue, white center, pale lilac.
+  /** Vector A4 background: visible pastel BREBO blue, light center, lilac.
    *  Keep the shading in DeviceRGB and below all invoice content on every page.
    *  No raster page background, external asset, or runtime dependency.
    */
   private static function paperWash(): string {
     return '<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 842 595 0] /BBox [0 0 595 842] /Domain [0 1] /Extend [true true]'
       .' /Function << /FunctionType 3 /Domain [0 1] /Functions ['
-      .' << /FunctionType 2 /Domain [0 1] /C0 [0.917647 0.960784 0.984314] /C1 [1 1 1] /N 1 >>'
-      .' << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [1 1 1] /N 1 >>'
-      .' << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0.952941 0.929412 0.980392] /N 1 >>'
-      .' ] /Bounds [0.42 0.58] /Encode [0 1 0 1 0 1] >> >>';
+      .' << /FunctionType 2 /Domain [0 1] /C0 [0.737255 0.874510 0.976471] /C1 [0.945098 0.960784 0.988235] /N 1 >>'
+      .' << /FunctionType 2 /Domain [0 1] /C0 [0.945098 0.960784 0.988235] /C1 [0.878431 0.784314 0.949020] /N 1 >>'
+      .' ] /Bounds [0.5] /Encode [0 1 0 1] >> >>';
   }
   private static function date(string $date): string {return (new \DateTimeImmutable($date))->format('d-m-Y');}
   private function heading(array $invoice,bool $first): void {
