@@ -14,9 +14,11 @@ header('Content-Type: text/html; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('X-Robots-Tag: noindex, nofollow');
-header('Referrer-Policy: no-referrer');
-header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
-if (($_SERVER['REQUEST_METHOD']??'')!=='GET') {header('Allow: GET');http_response_code(405);exit;}
+// Same-origin form POSTs must retain their Origin; the production link still suppresses referrers.
+header('Referrer-Policy: same-origin');
+header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+$method=$_SERVER['REQUEST_METHOD']??'';
+if (!in_array($method,['GET','POST'],true)) {header('Allow: GET, POST');http_response_code(405);exit;}
 $src=dirname(__DIR__).'/src';
 require_once $src.'/Intake/OfficeMount.php';
 if (!OfficeMount::isTest()||($_SERVER['HTTP_HOST']??'')!=='office-test.brebobv.nl'
@@ -38,9 +40,29 @@ try {
 $release=OfficeSandboxOverview::release(dirname(__DIR__));
 $overview=null;
 $evidence=null;
+$catalog=require $src.'/Approval/office-test-module-acceptance-catalog.php';
+$module=$_GET['module']??null;
+if ($module!==null&&(!is_string($module)||!isset($catalog[$module]))) {http_response_code(400);exit('Onbekende module.');}
+if ($method==='POST') {
+    if (isset($_GET['export'])||$module===null||($_SERVER['HTTP_ORIGIN']??'')!=='https://office-test.brebobv.nl') {http_response_code(400);exit('Ongeldige beoordeling.');}
+    $postedRelease=$_POST['release']??null;
+    $test=$_POST['test']??null;$status=$_POST['status']??null;$notes=$_POST['notes']??null;$token=$_POST['csrf']??null;
+    if ($release===null||$postedRelease!==$release) {http_response_code(409);exit('Sandboxversie gewijzigd. Open de beoordeling opnieuw.');}
+    if (!is_string($test)||!isset($catalog[$module][$test])||!is_string($status)||!is_string($notes)||!is_string($token)
+        ||!hash_equals(hash_hmac('sha256','cc-module-acceptance-v1:'.$release.':'.$module.':'.$test,$operator->sessionId),$token)) {
+        http_response_code(400);exit('Ongeldige beoordeling.');
+    }
+    try {
+        $acceptance=new OfficeTestModuleAcceptanceRepository($db);
+        if (OfficeSandboxOverview::release(dirname(__DIR__))!==$release) {http_response_code(409);exit('Sandboxversie gewijzigd.');}
+        $acceptance->record($module,$test,$release,$status,$notes,(int)$operator->operatorId);
+    } catch (InvalidArgumentException $e) {http_response_code(422);exit('Ongeldig resultaat. Afkeuren vereist een toelichting.');}
+    catch (Throwable $e) {http_response_code(503);exit('Opslag niet bevestigd. Controleer het overzicht.');}
+    header('Location: /office-test/instellingen/ontwikkelen?module='.rawurlencode($module).'#beoordelen',true,303);exit;
+}
+$selectedModule=$module;
 if ($release!==null) {
     try {
-        $catalog=require $src.'/Approval/office-test-module-acceptance-catalog.php';
         $acceptance=new OfficeTestModuleAcceptanceRepository($db);
         $rows=$acceptance->latestForCatalog($catalog,$release);
         $candidate=OfficeSandboxReleasePreparation::report($release,$catalog,$rows);
@@ -83,11 +105,11 @@ $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTI
 </section>
 <div class="sandbox-actions">
 <section class="sandbox-card"><h2>1. Ontwikkelen</h2><p>Beschrijf de gewenste werking in gewone taal. Registreer intern of geef afzonderlijk toestemming voor overdracht naar het ontwikkelteam.</p><?php if (getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')==='enabled'): ?><a class="sandbox-button" href="/office-test/instellingen/ontwikkelen/opdracht">Nieuwe ontwikkelopdracht</a><?php else: ?><span class="sandbox-disabled">Nieuwe ontwikkelopdracht · aansluiting nog niet geactiveerd</span><?php endif; ?></section>
-<section class="sandbox-card"><h2>2. Testen en verbeteren</h2><p>Open de bestaande functionele beoordelingen. Geef akkoord of leg een opmerking vast.</p><a class="sandbox-button" href="/office-test/instellingen/acceptatie">Beoordelen</a></section>
+<section class="sandbox-card"><h2>2. Testen en verbeteren</h2><p>Open de bestaande functionele beoordelingen. Geef akkoord of leg een opmerking vast.</p><a class="sandbox-button" href="#functionele-beoordeling">Beoordelen</a></section>
 <section class="sandbox-card"><h2>3. Innovatie</h2><p>Leg product-, materiaal-, proces- en bedrijfsverbeteringen vast en volg de beoordeling.</p><?php if (getenv('OFFICE_TEST_INNOVATION_IDEAS_ENABLED')==='enabled'): ?><a class="sandbox-button" href="/office-test/ideeenbus">Ideeënbus openen</a><?php else: ?><span class="sandbox-disabled">Ideeënbus · aansluiting nog niet geactiveerd</span><?php endif; ?></section>
 <section class="sandbox-card"><h2>4. Publiceren</h2><p>Controleer wat nog nodig is om deze versie veilig vrij te geven.</p><a class="sandbox-button" href="#releasevoorbereiding">Release voorbereiden</a></section>
 </div>
-<section class="sandbox-table"><h2>Functionele beoordeling</h2>
+<section class="sandbox-table" id="functionele-beoordeling"><h2>Functionele beoordeling</h2>
 <p class="sandbox-muted">Alleen geregistreerde beoordelingen van de actieve sandboxversie tellen mee. Dit overzicht is geen ontwikkelplanning of technische releasegoedkeuring.</p>
 <?php if ($overview===null): ?>
 <p role="status">Actuele beoordelingen zijn niet beschikbaar. De release of acceptatieregistratie kan niet worden bevestigd.</p>
@@ -101,11 +123,32 @@ $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTI
 <?php foreach ($overview['modules'] as $name=>$module): ?>
 <tr><td><?= $h($name==='Oplevering en snagging'?'Oplevering en restpunten':$name) ?></td><td><?= $h($module['status']) ?></td>
 <td><?= $h($module['counts']['passed']) ?> / <?= $h($module['total']) ?><progress value="<?= $h($module['counts']['passed']) ?>" max="<?= $h(max(1,$module['total'])) ?>"></progress></td>
-<td><a href="/office-test/instellingen/acceptatie?module=<?= $h(rawurlencode($name)) ?>">Beoordelen</a></td></tr>
+<td><a href="/office-test/instellingen/ontwikkelen?module=<?= $h(rawurlencode($name)) ?>#beoordelen">Beoordelen</a></td></tr>
 <?php endforeach; ?>
 </tbody></table>
 <?php endif; ?>
 </section>
+<?php if ($selectedModule!==null&&$overview!==null&&$release!==null): ?>
+<section class="sandbox-card" id="beoordelen"><h2>Beoordelen · <?= $h($selectedModule) ?></h2>
+<p>Beoordeling geldt uitsluitend voor de actieve Sandboxversie. Afkeuren vereist een toelichting.</p>
+<?php foreach ($catalog[$selectedModule] as $key=>$label): 
+    $row=$acceptance->latest($selectedModule,$key,$release);
+    $status=$row['status']??'pending';
+    $csrf=hash_hmac('sha256','cc-module-acceptance-v1:'.$release.':'.$selectedModule.':'.$key,$operator->sessionId);
+?>
+<form method="post" action="/office-test/instellingen/ontwikkelen?module=<?= $h(rawurlencode($selectedModule)) ?>" style="border-top:1px solid #8794a2;padding:12px 0">
+<h3><?= $h($label) ?></h3>
+<input type="hidden" name="release" value="<?= $h($release) ?>">
+<input type="hidden" name="test" value="<?= $h($key) ?>">
+<input type="hidden" name="csrf" value="<?= $h($csrf) ?>">
+<label>Status <select name="status"><?php foreach (['pending'=>'Nog te testen','passed'=>'Goedgekeurd','failed'=>'Afgekeurd','retest'=>'Hertest vereist'] as $value=>$title): ?><option value="<?= $h($value) ?>"<?= $status===$value?' selected':'' ?>><?= $h($title) ?></option><?php endforeach; ?></select></label>
+<label style="display:block;margin:10px 0">Toelichting<textarea name="notes" maxlength="8000" style="display:block;width:100%;box-sizing:border-box"><?= $h($row['notes']??'') ?></textarea></label>
+<button class="sandbox-button" type="submit">Beoordeling opslaan</button>
+</form>
+<?php endforeach; ?>
+<p><a href="/office-test/instellingen/acceptatie?module=<?= $h(rawurlencode($selectedModule)) ?>">Uitgebreide technische acceptatie</a></p>
+</section>
+<?php endif; ?>
 <section class="sandbox-card" id="releasevoorbereiding"><h2>Release voorbereiden</h2>
 <p>Dit overzicht hoort bij de actieve sandboxversie. Het verandert niets aan productie.</p>
 <?php if ($evidence===null): ?>
