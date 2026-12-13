@@ -112,7 +112,7 @@ def normalize_idea(request):
                                     ("proposal", 10, 4000), ("benefit", 0, 2000)):
         value = request[field]
         if not isinstance(value, str) or not minimum <= len(value.encode("utf-8")) <= maximum \
-           or re.search(r"[\\x00-\\x08\\x0b-\\x1f\\x7f]", value) or value != value.strip():
+           or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", value) or value != value.strip():
             raise ValueError("invalid idea text")
     return {"allow_duplicate": False} | request
 
@@ -236,8 +236,7 @@ class Outbox:
                     ORDER BY created DESC,id DESC LIMIT 100""",
                     (r["actor"], r["module"], r["page_key"], r["kind"]))
                 for row in recent:
-                    if comparison_text(row["title"]) == title or comparison_text(row["description"]) == description:
-                        matches.append({"id": row["id"], "title": row["title"], "state": row["state"]})
+                    if comparison_text(row["title"]) == title or comparison_text(row["problem"]) == problem:
                         if len(matches) == 5:
                             break
                 if matches:
