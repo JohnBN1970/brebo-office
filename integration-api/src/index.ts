@@ -7,8 +7,8 @@ import { maintenancePhotoRequestSchema } from "./agent-maintenance-photo";
 import { maintenanceTextRequestSchema } from "./agent-maintenance-text";
 import { rewriteMaintenanceText, readMailProposal } from "./openai";
 import { mailReadRequestSchema } from "./agent-mail-read";
-import { innovationFeasibilityRequestSchema } from "./agent-innovation-feasibility";
-import { proposeInnovationFeasibility } from "./openai";
+import { innovationFeasibilityRequestSchema, innovationWebRequestSchema, INNOVATION_WEB_EXTRA_RESERVATION } from "./agent-innovation-feasibility";
+import { proposeInnovationFeasibility, researchInnovationWeb } from "./openai";
 import { languageRequestSchema, employeeLanguageSchema, previewLanguage, type OnSiteEmployeeLanguageEnv } from "./onsite-language";
 import { speechRequestSchema, decodeSpeechWave, speechPreview, MAX_SPEECH_BODY_BYTES } from "./onsite-speech";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
@@ -300,6 +300,29 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
       throw error;
     }
   }
+  if(raw && typeof raw==="object" && "kind" in raw && raw.kind==="innovation_web_research"){
+    const webFlags=env as Env & { OFFICE_AGENT_INNOVATION_ENABLED?:string; OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED?:string;
+      OFFICE_AGENT_INNOVATION_WEB_ENABLED?:string; OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED?:string };
+    if(webFlags.OFFICE_AGENT_INNOVATION_ENABLED!=="enabled"||webFlags.OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED!=="enabled"||
+      webFlags.OFFICE_AGENT_INNOVATION_WEB_ENABLED!=="enabled"||webFlags.OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED!=="enabled")
+      return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed=innovationWebRequestSchema.safeParse(raw);
+    if(!parsed.success||await sha256Hex(parsed.data.question)!==parsed.data.questionSha256)
+      return errorResponse(400,"invalid_request","Invalid public research request.",requestId);
+    const usageError=await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength,INNOVATION_WEB_EXTRA_RESERVATION);
+    if(usageError)return usageError;
+    try{
+      const result=await researchInnovationWeb(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{
+        text:"Openbaar bronnenonderzoek; onafhankelijk te beoordelen.",suggestedTools:[],humanReviewRequired:true,
+        innovationWebResearch:result,source:{category:parsed.data.category,questionSha256:parsed.data.questionSha256,criterion:parsed.data.criterion}
+      }},{headers:{"Cache-Control":"no-store, private"}});
+    }catch(error){
+      if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
   if(raw && typeof raw==="object" && "kind" in raw && raw.kind==="innovation_feasibility"){
     const innovationFlags=env as Env & { OFFICE_AGENT_INNOVATION_ENABLED?:string; OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED?:string };
     if(innovationFlags.OFFICE_AGENT_INNOVATION_ENABLED!=="enabled" || innovationFlags.OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED!=="enabled")
@@ -343,10 +366,10 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
 }
 
 /** Existing replay, rate and budget guards shared by all agent proposal kinds. */
-async function reserveAgentUsage(env: Env, requestId: string, bodyLength: number): Promise<Response | null> {
+async function reserveAgentUsage(env: Env, requestId: string, bodyLength: number, extraReservation = 0): Promise<Response | null> {
   const now = Math.floor(Date.now() / 1000), requestHash = await sha256Hex(requestId);
   if (!(await env.REPLAY_GUARD.getByName(requestHash.slice(0, 2)).useOnce(requestHash, now + numberSetting(env.REPLAY_TTL_SECONDS, 600), now))) return errorResponse(409, "replayed_request", "Request identifier was already used.", requestId);
-  const decision = await env.USAGE_GUARD.getByName("brebo-office").reserve(now, numberSetting(env.RATE_WINDOW_SECONDS, 60), numberSetting(env.MAX_ANALYSES_PER_WINDOW, 30), new Date(now * 1000).toISOString().slice(0, 7), Math.ceil(bodyLength / 4) + numberSetting(env.OPENAI_MAX_OUTPUT_TOKENS, 2000), numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000));
+  const decision = await env.USAGE_GUARD.getByName("brebo-office").reserve(now, numberSetting(env.RATE_WINDOW_SECONDS, 60), numberSetting(env.MAX_ANALYSES_PER_WINDOW, 30), new Date(now * 1000).toISOString().slice(0, 7), Math.ceil(bodyLength / 4) + numberSetting(env.OPENAI_MAX_OUTPUT_TOKENS, 2000) + extraReservation, numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000));
   if (decision === "rate_limited" || decision === "budget_exhausted") return errorResponse(429, decision, "AI usage limit reached.", requestId);
   return null;
 }

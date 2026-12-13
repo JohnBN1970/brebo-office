@@ -105,7 +105,8 @@ ideaDenied(fn()=>Feasibility::request($research,'19',$session,'https://office.br
 foreach(Feasibility::CRITERIA as [$label,$question])ideaVerify(str_contains(Feasibility::localNote('process',2),$label),'complete local criterion '.$label);
 ideaVerify(strlen(Feasibility::localNote('process',2))<=4000&&str_contains(Feasibility::localNote('software',2),'Sandbox-proef'),'bounded category-specific worksheet');
 $flags=['OFFICE_BASE_PATH'=>'/office-test','OFFICE_TEST_INNOVATION_IDEAS_ENABLED'=>'enabled','OFFICE_TEST_AI_PROPOSALS_ENABLED'=>'enabled',
-    'OFFICE_TEST_AI_INNOVATION_ENABLED'=>'enabled','OFFICE_TEST_AI_INNOVATION_PRIVACY_VERIFIED'=>'enabled','OFFICE_INTEGRATION_SHARED_SECRET'=>str_repeat('z',32)];
+    'OFFICE_TEST_AI_INNOVATION_ENABLED'=>'enabled','OFFICE_TEST_AI_INNOVATION_PRIVACY_VERIFIED'=>'enabled',
+    'OFFICE_TEST_AI_INNOVATION_WEB_ENABLED'=>'enabled','OFFICE_TEST_AI_INNOVATION_WEB_PRIVACY_VERIFIED'=>'enabled','OFFICE_INTEGRATION_SHARED_SECRET'=>str_repeat('z',32)];
 $old=[];foreach($flags as $key=>$value){$old[$key]=getenv($key);putenv($key.'='.$value);}
 try{
     $question='Fictieve algemene onderzoeksvraag';
@@ -113,6 +114,34 @@ try{
     ideaDenied(fn()=>Feasibility::request($ai,'19',$session,$origin),'AI requires explicit public scope');
     $ai['public_scope_confirmed']='yes';
     ideaVerify(Feasibility::request($ai,'19',$session,$origin)['question']===$question,'exact cleared question');
+    $web=array_replace($ai,['mode'=>'web','criterion'=>'technical']);
+    ideaDenied(fn()=>Feasibility::request($web,'19',$session,$origin),'separate web consent');
+    $web['web_scope_confirmed']='yes';
+    ideaVerify(Feasibility::request($web,'19',$session,$origin)['criterion']==='technical','web criterion and consent');
+    ideaDenied(fn()=>Feasibility::request(array_replace($web,['criterion'=>'unknown']),'19',$session,$origin),'unknown research criterion');
+    putenv('OFFICE_TEST_AI_INNOVATION_WEB_PRIVACY_VERIFIED=disabled');
+    ideaDenied(fn()=>Feasibility::request($web,'19',$session,$origin),'separate web privacy gate');
+    putenv('OFFICE_TEST_AI_INNOVATION_WEB_PRIVACY_VERIFIED=enabled');
+    $webProposal=['humanReviewRequired'=>true,'suggestedTools'=>[],'source'=>['category'=>'process','questionSha256'=>hash('sha256',$question),'criterion'=>'technical'],
+        'innovationWebResearch'=>['status'=>'sources_found','segments'=>[['text'=>'Fictieve bronbevinding.','citations'=>[1]]],
+            'sources'=>[['url'=>'https://example.org/research','title'=>'Fictieve bron']]]];
+    $webResult=Feasibility::webNote($webProposal,'process',$question,'technical',2);
+    ideaVerify(str_contains($webResult['note'],'[bron 1]')&&str_contains($webResult['note'],'nog niet onafhankelijk gecontroleerd')
+        &&Feasibility::savedSourceUrls($webResult['note'])===[1=>'https://example.org/research'],'web preview and saved URLs');
+    foreach(['javascript:alert(1)','https://user@example.org/path','https://localhost/path','https://example.org\\path'] as $badUrl){
+        ideaVerify(!Feasibility::isSourceUrl($badUrl),'unsafe external source denied');
+        $bad=$webProposal;$bad['innovationWebResearch']['sources'][0]['url']=$badUrl;
+        $denied=false;try{Feasibility::webNote($bad,'process',$question,'technical',2);}catch(RuntimeException){$denied=true;}
+        ideaVerify($denied,'invalid source rejected before display');
+    }
+    $bad=$webProposal;$bad['innovationWebResearch']['segments'][0]['citations']=[2];
+    $denied=false;try{Feasibility::webNote($bad,'process',$question,'technical',2);}catch(RuntimeException){$denied=true;}
+    ideaVerify($denied,'unlinked source rejected');
+    $denied=false;try{Feasibility::webNote($webProposal,'process',$question,'pilot',2);}catch(RuntimeException){$denied=true;}
+    ideaVerify($denied,'wrong web criterion rejected');
+    $empty=$webProposal;$empty['innovationWebResearch']=['status'=>'no_sources','segments'=>[['text'=>'Niet onderbouwde fictieve tekst','citations'=>[]]],'sources'=>[]];
+    $emptyResult=Feasibility::webNote($empty,'process',$question,'technical',2);
+    ideaVerify(!str_contains($emptyResult['note'],'Niet onderbouwde fictieve tekst')&&str_contains($emptyResult['note'],'Geen bruikbare bronverwijzing'),'no uncited findings');
     putenv('OFFICE_TEST_AI_INNOVATION_PRIVACY_VERIFIED=disabled');
     ideaDenied(fn()=>Feasibility::request($ai,'19',$session,$origin),'privacy gate');
     $criteria=array_fill_keys(array_keys(Feasibility::CRITERIA),['hypothesis'=>'Fictieve aanname.','counterpoint'=>'Fictief tegenbewijs.','verification'=>'Fictieve proef met meetgrens.']);

@@ -23,6 +23,26 @@ export default defineConfig({
             if (!isPrivacySafeProviderRequest(payload)) {
               return Response.json({ error: "unsafe provider request" }, { status: 400 });
             }
+            if(payload && typeof payload==="object" && "tools" in payload){
+              const p=payload as {tools:unknown;tool_choice?:string;max_tool_calls?:number;max_output_tokens?:number};
+              const selected=JSON.parse(userText);
+              if(JSON.stringify(p.tools)!==JSON.stringify([{type:"web_search",external_web_access:true}])||
+                p.tool_choice!=="required"||p.max_tool_calls!==2||!p.max_output_tokens||p.max_output_tokens>2000||
+                Object.keys(selected).join(",")!=="category,question,criterion"||
+                typeof selected.question!=="string"||typeof selected.category!=="string"||typeof selected.criterion!=="string")
+                return Response.json({error:"unexpected research context"},{status:400});
+              const answer="Fictieve bronbevinding. Tegenbewijs en vervolgproef nog te beoordelen.";
+              const annotations=selected.question.includes("Zonderbron")?[]:[
+                {type:"url_citation",start_index:0,end_index:22,url:selected.question.includes("Ongeldigebron")?"javascript:alert(1)":"https://example.org/research",title:"Fictieve bron"},
+              ];
+              if(selected.question.includes("Ongeldigeindex"))annotations[0].end_index=10000;
+              const output=[
+                {type:"web_search_call",status:"completed",action:{type:"search"}},
+                {type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:answer,annotations}]}
+              ];
+              if(selected.question.includes("Zonderzoekactie"))output.shift();
+              return Response.json({status:"completed",output});
+            }
             const agent = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_agent_proposal";
             const vision = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_maintenance_photo_observation";
             const editorial = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_maintenance_text";

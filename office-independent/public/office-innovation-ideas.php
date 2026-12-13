@@ -108,6 +108,7 @@ $states=OfficeInnovationIdea::STATES;
 $categories=OfficeInnovationIdea::CATEGORIES;
 $priorities=OfficeInnovationIdea::PRIORITIES;
 $aiResearchAvailable=$admin&&OfficeInnovationFeasibility::aiAvailable();
+$webResearchAvailable=$admin&&OfficeInnovationFeasibility::webAvailable();
 $grouped=[];foreach($states as $key=>$label)$grouped[$key]=[];
 foreach($ideas as $idea){if(isset($grouped[$idea['status']??'']))$grouped[$idea['status']][]=$idea;}
 if($feasibilityPreview!==null){
@@ -194,7 +195,7 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <div class="idea-dossier-grid">
 <section class="idea-card idea-dossier-context"><h2>Idee en onderbouwing</h2><h3>Probleem of kans</h3><p><?= $h($idea['problem']) ?></p>
 <details open><summary>Oplossing en opbrengst</summary><p><?= $h($idea['proposal']) ?></p><?php if(($idea['benefit']??'')!==''): ?><p><strong>Beoogde opbrengst:</strong> <?= $h($idea['benefit']) ?></p><?php endif; ?></details>
-<?php if(($idea['assessment']??'')!==''): ?><details><summary>Haalbaarheidsbeoordeling</summary><pre><?= $h($idea['assessment']) ?></pre><?php if(($idea['decision_reason']??'')!==''): ?><p><strong>Besluitreden:</strong> <?= $h($idea['decision_reason']) ?></p><?php endif; ?></details><?php endif; ?>
+<?php if(($idea['assessment']??'')!==''): ?><details><summary>Haalbaarheidsbeoordeling</summary><pre><?= $h($idea['assessment']) ?></pre><?php $savedSources=OfficeInnovationFeasibility::savedSourceUrls($idea['assessment']);if($savedSources!==[]): ?><p><strong>Bronlinks uit de opgeslagen notitie</strong> (handmatig opgeslagen, niet onafhankelijk geverifieerd)</p><ul><?php foreach($savedSources as $n=>$url): ?><li><a href="<?= $h($url) ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Bron <?= $h($n) ?>: <?= $h($url) ?></a></li><?php endforeach; ?></ul><?php endif; ?><?php if(($idea['decision_reason']??'')!==''): ?><p><strong>Besluitreden:</strong> <?= $h($idea['decision_reason']) ?></p><?php endif; ?></details><?php endif; ?>
 <details class="idea-history"><summary>Besluitgeschiedenis</summary><ul><?php foreach($idea['events']??[] as $event): ?><li><?= $h($event['created']??'') ?> · <?= $h($states[$event['to_status']]??$event['to_status']) ?><?php if(($event['reason']??'')!==''): ?> · <?= $h($event['reason']) ?><?php endif; ?></li><?php endforeach; ?></ul></details>
 
 </section>
@@ -210,14 +211,28 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <button class="idea-button" name="mode" value="local" type="submit">Interne onderzoeksopzet</button>
 <?php if($aiResearchAvailable): ?>
 <div class="idea-field"><label>Vrijgegeven algemene onderzoeksvraag (maximaal 300 bytes)</label><textarea name="question" maxlength="300" placeholder="Een algemene, niet-vertrouwelijke onderzoeksvraag"></textarea></div>
-<p class="idea-muted">Alleen de gekozen categorie en deze afzonderlijke vraag worden via de bestaande AI-dienst verwerkt. Geen automatische overdracht van titel, dossier, bijlagen of interne kennis. AI verifieert geen externe bronnen.</p>
+<p class="idea-muted">Alleen de gekozen categorie en deze afzonderlijke vraag worden via de bestaande AI-dienst verwerkt. Geen automatische overdracht van titel, dossier, bijlagen of interne kennis. Het gewone AI-concept zoekt geen externe bronnen.</p>
 <label><input type="checkbox" name="public_scope_confirmed" value="yes"> Deze vraag bevat uitsluitend openbare of expliciet voor externe AI vrijgegeven informatie, geen vertrouwelijk ontwerp, octrooidetails of persoonsgegevens.</label>
 <button class="idea-button" name="mode" value="ai" type="submit">AI-onderzoeksconcept maken</button>
+<?php if($webResearchAvailable): ?>
+<h3>Openbaar bronnenonderzoek</h3>
+<div class="idea-field"><label for="research-criterion">Onderzoekscriterium</label><select id="research-criterion" name="criterion"><?php foreach(OfficeInnovationFeasibility::webCriteria() as $key=>$label): ?><option value="<?= $h($key) ?>"><?= $h($label) ?></option><?php endforeach; ?></select></div>
+<p class="idea-muted">Een afgebakende openbare zoekactie. De algemene vraag, categorie en het gekozen criterium gaan naar de externe AI- en zoekdienst. Gevonden bronverwijzingen zijn geen onafhankelijk bewijs of technische vrijgave.</p>
+<label><input type="checkbox" name="web_scope_confirmed" value="yes"> Deze algemene vraag mag ook voor openbare webzoekopdrachten worden gebruikt.</label>
+<button class="idea-button" name="mode" value="web" type="submit">Openbare bronnen onderzoeken</button>
+<?php else: ?><p class="idea-muted">Openbaar bronnenonderzoek is nog niet afzonderlijk vrijgegeven.</p><?php endif; ?>
 <?php else: ?><p class="idea-muted">Externe AI is nog niet vrijgegeven. De interne onderzoeksopzet werkt zonder AI-provider.</p><?php endif; ?>
 </form></details>
 <?php endif; ?>
 <?php $previewForIdea=$feasibilityPreview!==null&&$feasibilityPreview['idea_id']===$idea['id']&&$feasibilityPreview['revision']===(int)$idea['revision']; ?>
 <?php if($previewForIdea): ?><div class="idea-alert" role="status"><strong>Onderzoeksconcept voorbereid — nog niet opgeslagen.</strong><p>Controleer en vul feiten, bronnen, peildata, tegenbewijs en toetscriteria aan. Onderstaande beoordeling is alleen een bewerkbaar concept. De huidige opgeslagen beoordeling blijft ongewijzigd tot je bewust opslaat.</p><?php if(($idea['assessment']??'')!==''): ?><details><summary>Huidige opgeslagen beoordeling (behouden in historie)</summary><pre><?= $h($idea['assessment']) ?></pre></details><?php endif; ?></div><?php endif; ?>
+<?php if($previewForIdea&&is_array($feasibilityPreview['research']??null)): ?>
+<?php $research=$feasibilityPreview['research']; ?>
+<section class="idea-alert"><h3>Bronnenonderzoek — concept</h3><p><?= $h($research['criterion']) ?> · <?= $h($research['date']) ?> (UTC). Controleer de bronnen en de conclusies zelf.</p>
+<pre><?php foreach($research['segments'] as $segment): ?><?= $h($segment['text']) ?><?php foreach($segment['citations'] as $sourceId): ?> <a href="<?= $h($research['sources'][$sourceId-1]['url']) ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">[bron <?= $h($sourceId) ?>]</a><?php endforeach; ?><?php endforeach; ?></pre>
+<?php if($research['sources']!==[]): ?><ol><?php foreach($research['sources'] as $source): ?><li><a href="<?= $h($source['url']) ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"><?= $h($source['title']) ?></a></li><?php endforeach; ?></ol><?php endif; ?>
+</section>
+<?php endif; ?>
 <h2>Beoordeling en besluit</h2>
 <form method="post" action="<?= $h($detailUrl) ?>">
 <?php $eventId=bin2hex(random_bytes(16)); ?>

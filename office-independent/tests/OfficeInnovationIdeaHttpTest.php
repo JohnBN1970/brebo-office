@@ -133,9 +133,11 @@ try{
     $research=$form($html,'feasibility_preview');
     $must(isset($research['research_id'],$research['research_csrf'],$research['expected_revision']),'research_form');
     $must(!str_contains($html,'AI-onderzoeksconcept maken'),'AI_disabled_by_default');
+    $must(!str_contains($html,'Openbare bronnen onderzoeken'),'web_disabled_by_default');
     [$status]=$request(72,$research+['mode'=>'local']);$must($status===403,'nonadmin_research_denied');
     [$status]=$request(73,array_replace($research,['mode'=>'local','expected_revision'=>'1']));$must($status===422,'stale_research_csrf_denied');
     [$status]=$request(73,$research+['mode'=>'ai','question'=>'Fictieve algemene onderzoeksvraag','public_scope_confirmed'=>'yes']);$must($status===422,'disabled_AI_POST_denied');
+    [$status]=$request(73,$research+['mode'=>'web','criterion'=>'technical','question'=>'Fictieve openbare onderzoeksvraag','public_scope_confirmed'=>'yes','web_scope_confirmed'=>'yes']);$must($status===422,'disabled_web_POST_denied');
     [$status,$html]=$request(73,$research+['mode'=>'local']);
     $must($status===200&&str_contains($html,'Onderzoeksconcept voorbereid')&&str_contains($html,'Intellectueel eigendom')&&str_contains($html,'Kleinste toetsbare proef'),'local_research_preview');
     $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn()===2,'preview_does_not_write');
@@ -146,7 +148,8 @@ try{
     require_once $root.'/src/Approval/OfficeInnovationFeasibility.php';
     $flags=['OFFICE_BASE_PATH'=>'/office-test','OFFICE_TEST_INNOVATION_IDEAS_ENABLED'=>'enabled',
         'OFFICE_TEST_AI_PROPOSALS_ENABLED'=>'enabled','OFFICE_TEST_AI_INNOVATION_ENABLED'=>'enabled',
-        'OFFICE_TEST_AI_INNOVATION_PRIVACY_VERIFIED'=>'enabled','OFFICE_INTEGRATION_SHARED_SECRET'=>str_repeat('z',32)];
+        'OFFICE_TEST_AI_INNOVATION_PRIVACY_VERIFIED'=>'enabled','OFFICE_TEST_AI_INNOVATION_WEB_ENABLED'=>'enabled',
+        'OFFICE_TEST_AI_INNOVATION_WEB_PRIVACY_VERIFIED'=>'enabled','OFFICE_INTEGRATION_SHARED_SECRET'=>str_repeat('z',32)];
     $old=[];foreach($flags as $key=>$value){$old[$key]=getenv($key);putenv($key.'='.$value);}
     try {
         $question='Fictieve algemene onderzoeksvraag';
@@ -170,6 +173,24 @@ try{
         $other['research_csrf']=\Brebo\Office\Approval\OfficeInnovationFeasibility::csrf(hash('sha256',$tokens[72]),$other['idea_id'],(int)$other['expected_revision'],$other['research_id']);
         $denied=false;try{$specialist->preview('72',hash('sha256',$tokens[72]),'https://office-test.brebobv.nl',$other);}catch(DomainException){$denied=true;}
         $must($denied&&$calls===1,'nonadmin_denied_before_AI');
+        $webCalls=0;
+        $webExpected=array_replace($expected,['kind'=>'innovation_web_research','criterion'=>'technical']);
+        $webSpecialist=new \Brebo\Office\Approval\OfficeInnovationFeasibility(
+            new \Brebo\Office\Approval\OfficeInnovationIdeaRepository($db),
+            static function(array $payload)use($must,$webExpected,&$webCalls):array{
+                $must($payload===$webExpected,'only_cleared_general_question_category_and_criterion_for_web');++$webCalls;
+                return ['humanReviewRequired'=>true,'suggestedTools'=>[],'source'=>['category'=>$payload['category'],'questionSha256'=>$payload['questionSha256'],'criterion'=>$payload['criterion']],
+                    'innovationWebResearch'=>['status'=>'sources_found','segments'=>[['text'=>'Fictieve bronbevinding.','citations'=>[1]]],
+                        'sources'=>[['url'=>'https://example.org/research','title'=>'Fictieve bron']]]];
+            });
+        $webInput=array_replace($input,['mode'=>'web','criterion'=>'technical','web_scope_confirmed'=>'yes']);
+        $webPreview=$webSpecialist->preview('73',hash('sha256',$tokens[73]),'https://office-test.brebobv.nl',$webInput);
+        $must($webCalls===1&&str_contains($webPreview['note'],'https://example.org/research')&&$webPreview['research']['status']==='sources_found','web_preview_keeps_source_links');
+        $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn()===2
+            &&$db->query('SELECT assessment FROM office_innovation_ideas')->fetchColumn()===$review['assessment'],'web_preview_no_automatic_write');
+        $otherWeb=array_replace($other,['mode'=>'web','criterion'=>'technical','web_scope_confirmed'=>'yes']);
+        $denied=false;try{$webSpecialist->preview('72',hash('sha256',$tokens[72]),'https://office-test.brebobv.nl',$otherWeb);}catch(DomainException){$denied=true;}
+        $must($denied&&$webCalls===1,'nonadmin_denied_before_web');
     } finally {foreach($old as $key=>$value){if($value===false)putenv($key);else putenv($key.'='.$value);}}
 
     $doc=new DOMDocument();$previous=libxml_use_internal_errors(true);$doc->loadHTML('<?xml encoding="UTF-8" ?>'.$html);
