@@ -33,6 +33,7 @@ $handler=$root.'/public/office-development-request.php';
 $source=file_get_contents($handler);
 foreach (['OfficeTestSiteAdministratorAccess','brebo_office_test','OfficeSandboxOverview::release','OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED','HTTP_ORIGIN','no-store','htmlspecialchars'] as $gate) verify(str_contains($source,$gate),'handler gate '.$gate);
 verify(!preg_match('/\b(?:exec|shell_exec|system|proc_open|passthru)\s*\(/',$source),'no process execution in web handler');
+verify(str_contains($source,'tracker_observed_at')&&str_contains($source,'Afsluiting is geen functionele acceptatie of publicatie')&&str_contains($source,'1800'),'tracker freshness and distinct acceptance');
 foreach ([
     ['GET','/office','office-test.brebobv.nl','on','enabled','enabled','enabled',404],
     ['POST','/office-test','office.brebobv.nl','on','enabled','enabled','enabled',404],
