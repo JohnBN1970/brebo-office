@@ -10,12 +10,15 @@ final class OfficeSandboxOverview
 
     public static function release(string $root): ?string
     {
+        clearstatcache(true);
         $resolved=realpath($root);
+        if ($resolved===false||realpath('/srv/brebo/office-test/current')!==$resolved) return null;
         if ($resolved===false||!preg_match('~\A/srv/brebo/office-test/releases/([a-f0-9]{40})\z~D',$resolved,$m)) return null;
         $marker=$resolved.'/.office-source-sha';
         if (!is_file($marker)||is_link($marker)) return null;
         $raw=file_get_contents($marker,false,null,0,81);
-        return is_string($raw)&&trim($raw)===$m[1]?$m[1]:null;
+        clearstatcache(true);
+        return is_string($raw)&&trim($raw)===$m[1]&&realpath('/srv/brebo/office-test/current')===$resolved?$m[1]:null;
     }
 
     /** The caller supplies authorized, release-bound acceptance reads. Missing evidence is pending. */
