@@ -151,3 +151,49 @@ describe("signed innovation research proposals",()=>{
     expect((await worker.fetch(await request(data),exhausted)).status).toBe(429);
   });
 });
+
+
+describe("signed bounded innovation public-source research",()=>{
+  const flags={...enabled,OFFICE_AGENT_INNOVATION_ENABLED:"enabled",OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED:"enabled",
+    OFFICE_AGENT_INNOVATION_WEB_ENABLED:"enabled",OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED:"enabled"};
+  async function data(question="Fictieve openbare onderzoeksvraag over materiaal."){
+    return {kind:"innovation_web_research",category:"material",criterion:"technical",question,
+      questionSha256:await sha256Hex(question),public_scope_confirmed:true};
+  }
+  it("uses a separate web privacy gate and only retrieved citation metadata",async()=>{
+    const input=await data();
+    expect((await worker.fetch(await request(input),enabled)).status).toBe(404);
+    for(const flag of ["OFFICE_AGENT_INNOVATION_WEB_ENABLED","OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED","OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED"]){
+      expect((await worker.fetch(await request(input),{...flags,[flag]:"disabled"})).status).toBe(404);
+    }
+    const id=crypto.randomUUID();
+    const result=await worker.fetch(await request(input,id),flags);
+    expect(result.status).toBe(200);
+    expect(result.headers.get("Cache-Control")).toBe("no-store, private");
+    expect(await result.json()).toMatchObject({status:"ok",proposal:{humanReviewRequired:true,suggestedTools:[],
+      source:{category:"material",criterion:"technical",questionSha256:input.questionSha256},
+      innovationWebResearch:{status:"sources_found",sources:[{url:"https://example.org/research",title:"Fictieve bron"}],
+        segments:[{text:"Fictieve bronbevinding",citations:[1]},{text:". Tegenbewijs en vervolgproef nog te beoordelen.",citations:[]}]}}});
+    expect((await worker.fetch(await request(input,id),flags)).status).toBe(409);
+  });
+  it("rejects foreign context, invalid source/offset and lack of an actual search; discards uncited prose",async()=>{
+    const input=await data();
+    for(const bad of [{...input,criterion:"unknown"},{...input,public_scope_confirmed:false},{...input,ideaId:"1"},{...input,question:"Fictief gewijzigd"}]){
+      expect((await worker.fetch(await request(bad),flags)).status).toBe(400);
+    }
+    for(const question of ["Ongeldigebron fictieve vraag","Ongeldigeindex fictieve vraag","Zonderzoekactie fictieve vraag"]){
+      expect((await worker.fetch(await request(await data(question)),flags)).status).toBe(502);
+    }
+    const response=await worker.fetch(await request(await data("Zonderbron fictieve vraag")),flags);
+    expect(response.status).toBe(200);
+    const result=await response.json();
+    expect(result).toMatchObject({proposal:{innovationWebResearch:{status:"no_sources",sources:[]}}});
+    expect(JSON.stringify(result)).not.toContain("Fictieve bronbevinding");
+  });
+  it("reserves extra usage before any public search and respects timeout",async()=>{
+    const guard=env.USAGE_GUARD.getByName("innovation-web-budget-"+crypto.randomUUID());
+    const exhausted={...flags,MONTHLY_TOKEN_BUDGET:"10000",USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    expect((await worker.fetch(await request(await data()),exhausted)).status).toBe(429);
+    expect((await worker.fetch(await request(await data("Timeout fictieve webvraag")),flags)).status).toBe(504);
+  });
+});
