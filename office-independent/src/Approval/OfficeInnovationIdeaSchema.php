@@ -25,9 +25,9 @@ final class OfficeInnovationIdeaSchema
     {
         $path=dirname(__DIR__,2).'/schema/office_innovation_ideas.sql';
         $sql=file_get_contents($path);
-        if (!is_string($sql) || strlen($sql)>20000) throw new \\RuntimeException('INNOVATION_SCHEMA_SOURCE_INVALID');
+        if (!is_string($sql) || strlen($sql)>20000) throw new \RuntimeException('INNOVATION_SCHEMA_SOURCE_INVALID');
         $statements=array_values(array_filter(array_map('trim',explode(';',$sql))));
-        if (count($statements)!==2) throw new \\RuntimeException('INNOVATION_SCHEMA_STATEMENT_COUNT');
+        if (count($statements)!==2) throw new \RuntimeException('INNOVATION_SCHEMA_STATEMENT_COUNT');
         return $statements;
     }
 
