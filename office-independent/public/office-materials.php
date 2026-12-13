@@ -7,7 +7,7 @@ if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_MATERIALS_ENABLED
 if(!is_string(getenv('OFFICE_PUBLIC_HOST'))||!hash_equals((string)getenv('OFFICE_PUBLIC_HOST'),(string)($_SERVER['HTTP_HOST']??''))||empty($_SERVER['HTTPS'])||$_SERVER['HTTPS']==='off'){http_response_code(403);exit;}
 try{
  foreach(['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider']as$class)require_once dirname(__DIR__).'/src/Intake/'.$class.'.php';
- foreach(['MaterialCatalogReadModel','MaterialImportRows','MaterialSourceReader','MaterialCatalogStore','PdoMaterialCatalogStore','MaterialCatalogPublisher','MaterialCatalogConnection','OfficeMaterialAccess','MaterialInvoiceSource','MaterialManagedExtraction','MaterialDocumentSource']as$class)require_once dirname(__DIR__).'/src/Materials/'.$class.'.php';
+ foreach(['MaterialCatalogReadModel','MaterialImportRows','MaterialSourceReader','MaterialCatalogStore','PdoMaterialCatalogStore','MaterialCatalogPublisher','MaterialCatalogConnection','OfficeMaterialAccess','MaterialInvoiceSource','MaterialManagedExtraction','MaterialDocumentSource','MaterialSupplierRegistry']as$class)require_once dirname(__DIR__).'/src/Materials/'.$class.'.php';
  require_once dirname(__DIR__).'/src/Finance/OfficeFinanceAccess.php';
  foreach(['OfficePrivateFileStorage','OfficeDocumentRegistry','OfficeDocumentAccessGate']as$class)require_once dirname(__DIR__).'/src/Documents/'.$class.'.php';
  require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
@@ -19,7 +19,12 @@ try{
  $canonical=\Brebo\Office\Materials\MaterialCatalogConnection::fromEnvironment();$prefix=getenv('OFFICE_MATERIALS_CANONICAL_TABLE_PREFIX')?:'';
  if(!preg_match('/^[A-Za-z0-9_]{0,32}$/D',$prefix))throw new RuntimeException('Ongeldig artikelbronprefix.');
  $suppliers=$canonical->query('SELECT id,name FROM `'.$prefix.'brebo_supplier` WHERE active=1 ORDER BY name,id')->fetchAll(PDO::FETCH_ASSOC);
- $supplierNames=array_column($suppliers,'name','id');$canImport=$access->allows($operator->operatorId,'import');
+ $registry=new \Brebo\Office\Materials\MaterialSupplierRegistry($db,$operator->operatorId);
+ $nativeCatalog=\Brebo\Office\Materials\MaterialSupplierRegistry::nativeTarget($canonical);
+ $canManage=$registry->canManage();
+ $nativeReady=!$nativeCatalog||$registry->sourceReady();
+ if($nativeCatalog&&$nativeReady)$suppliers=array_values(array_filter($suppliers,static fn(array $s):bool=>$registry->importAllowed((int)$s['id'])));
+ $supplierNames=array_column($suppliers,'name','id');$canImport=$nativeReady&&$access->allows($operator->operatorId,'import');
  if(session_status()!==PHP_SESSION_ACTIVE){session_name('brebo_material_review_test');session_set_cookie_params(['secure'=>true,'httponly'=>true,'samesite'=>'Strict','path'=>'/office-test']);session_start();}
  $_SESSION['material_csrf']??=bin2hex(random_bytes(32));$_SESSION['material_reviews']??=[];
  foreach($_SESSION['material_reviews']as$key=>$review)if(($review['expires']??0)<time()||($review['actor_id']??null)!==$operator->operatorId)unset($_SESSION['material_reviews'][$key]);
@@ -50,7 +55,14 @@ try{
   $access->requireImport($operator->operatorId);
   if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['material_csrf'],$_POST['csrf'])){http_response_code(403);exit('Ongeldige materiaalreview.');}
   try{
-   if(($_POST['action']??'')==='publish'){
+   if(($_POST['action']??'')==='supplier_bind'){
+    if(!$canManage||!is_string($_SERVER['HTTP_ORIGIN']??null)||!hash_equals('https:'.'//'.getenv('OFFICE_PUBLIC_HOST'),$_SERVER['HTTP_ORIGIN'])){http_response_code(403);exit('Geen bevoegd leveranciersbeheer.');}
+    $relation=filter_var($_POST['relation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    foreach(['mode','supplier_code','reason','confirm']as$field)if(!is_string($_POST[$field]??null))throw new DomainException('Leveranciersformulier is onvolledig.');
+    if(!is_int($relation)||$_POST['confirm']!=='1')throw new DomainException('Bevestig de gekozen CRM-leverancier en koppeling.');
+    $registry->bind($relation,$_POST['mode'],$_POST['supplier_code'],$_POST['reason']);
+    header('Location: /office-test/materialen?view=suppliers&saved=1',true,303);exit;
+   }elseif(($_POST['action']??'')==='publish'){
     $reviewToken=(string)($_POST['review_token']??'');$review=$_SESSION['material_reviews'][$reviewToken]??null;
     if(!is_array($review)||$review['actor_id']!==$operator->operatorId||$review['expires']<time())throw new DomainException('De materiaalreview is verlopen. Lees de bron opnieuw in.');
     $supplierId=filter_var($_POST['supplier_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -68,6 +80,7 @@ try{
      $row['currency']=(string)($_POST['currency']??'');$row['price_date']=(string)($_POST['price_date']??'');$row['number_format']=(string)($_POST['number_format']??'auto');
      $row['price_is_ex_vat']=($_POST['price_is_ex_vat']??'')==='1';$row['approved']=true;$input[]=$row;
     }
+    if($nativeCatalog&&!$registry->importAllowed($supplierId))throw new DomainException('Koppel eerst een actieve CRM-leverancier.');
     $source=$review['proposal']['source'];
     if($source['kind']==='native_purchase_invoice')(new \Brebo\Office\Materials\MaterialInvoiceSource($db))->verify($operator->operatorId,$source);
     elseif($source['kind']==='office_document')$documentSource()->verify($operator->operatorId,$source);
@@ -124,7 +137,9 @@ try{
    }else throw new DomainException('Onbekende materiaalactie.');
   }catch(DomainException|InvalidArgumentException|OutOfBoundsException $error){http_response_code(422);$message=$error->getMessage();if(isset($review))$proposal=$review['proposal'];}
  }
- $supplierView=($_SERVER['REQUEST_METHOD']??'')==='GET'&&($_GET['view']??'')==='suppliers'&&$reviewToken==='';
+ $supplierView=(($_GET['view']??'')==='suppliers'||($_POST['action']??'')==='supplier_bind')&&$reviewToken==='';
+ $crmSearch=is_string($_GET['crm_q']??null)?mb_substr(trim($_GET['crm_q']),0,120):'';
+ $crmCandidates=$supplierView&&$canManage?$registry->candidates($crmSearch):[];
  $supplierSearch=is_string($_GET['supplier_q']??null)?mb_substr(trim($_GET['supplier_q']),0,120):'';
  $supplierPage=max(0,min(100000,(int)($_GET['supplier_page']??0)));
  $supplierRows=[];$supplierHasMore=false;
@@ -150,19 +165,27 @@ header('Content-Type: text/html; charset=utf-8');
 <link rel="stylesheet" href="/office-test/assets/office-stock.css">
 </head><body><main class="stock-workspace material-workspace"><header class="stock-heading"><p>Resources / Materialen en prijzen</p><h1>Materialen en prijzen</h1><p>Controleer leveranciersartikelen uit prijslijsten, offertes en inkoopfacturen.</p></header>
 <nav class="office-tabs" aria-label="Materiaalonderdelen"><a href="/office-test/materialen"<?=$supplierView?'':' aria-current="page"'?>>Materialen en prijzen</a><a href="/office-test/materialen?view=suppliers"<?=$supplierView?' aria-current="page"':''?>>Leveranciers</a></nav>
-<?php if($message!==''):?><p class="stock-notice" role="status"><?=$h($message)?></p><?php endif?>
+<?php if($message!==''):?><p class="stock-notice" role="status"><?=$h($message)?></p><?php elseif(($_GET['saved']??'')==='1'&&$supplierView):?><p class="stock-notice" role="status">Leverancierskoppeling opgeslagen.</p><?php endif?>
 <?php if($supplierView):?>
 <section class="stock-panel"><h2>Leveranciers</h2><p class="muted">Bestaande leveranciers uit de centrale artikelbron. Artikel- en leveranciersidentiteiten blijven behouden.</p>
 <form method="get" class="stock-search"><input type="hidden" name="view" value="suppliers"><label>Naam, code of vestiging<input name="supplier_q" maxlength="120" value="<?=$h($supplierSearch)?>"></label><button type="submit">Zoeken</button></form>
-<div class="table"><table><thead><tr><th>Code</th><th>Leverancier</th><th>Vestiging</th><th>Status</th></tr></thead><tbody><?php foreach($supplierRows as$supplier):?><tr><td><?=$h($supplier['code'])?></td><td><?=$h($supplier['name'])?></td><td><?=$h($supplier['branch']??'—')?></td><td><?=(int)$supplier['active']===1?'Actief':'Inactief'?></td></tr><?php endforeach?><?php if($supplierRows===[]):?><tr><td colspan="4">Geen leveranciers gevonden.</td></tr><?php endif?></tbody></table></div>
+<div class="table"><table><thead><tr><th>Code</th><th>Leverancier</th><th>Vestiging</th><th>Status</th><?php if($nativeReady&&$nativeCatalog):?><th>CRM-leverancier</th><?php endif?></tr></thead><tbody><?php foreach($supplierRows as$supplier):$binding=$nativeReady&&$nativeCatalog?$registry->relationForSupplier((int)$supplier['id']):null;?><tr><td><?=$h($supplier['code'])?></td><td><?=$h($supplier['name'])?></td><td><?=$h($supplier['branch']??'—')?></td><td><?=(int)$supplier['active']===1?'Actief':'Inactief'?></td><?php if($nativeReady&&$nativeCatalog):?><td><?=$binding?$h($binding['display_name'].' (#'.$binding['id'].')'):'Nog niet gekoppeld'?></td><?php endif?></tr><?php endforeach?><?php if($supplierRows===[]):?><tr><td colspan="<?=$nativeReady&&$nativeCatalog?5:4?>">Geen leveranciers gevonden.</td></tr><?php endif?></tbody></table></div>
 <p>Pagina <?=$supplierPage+1?> <?php foreach(['Vorige'=>$supplierPage-1,'Volgende'=>$supplierPage+1]as$label=>$target):if($target<0||($label==='Volgende'&&!$supplierHasMore))continue;?><a href="?<?=$h(http_build_query(['view'=>'suppliers','supplier_q'=>$supplierSearch,'supplier_page'=>$target]))?>"><?=$label?></a> <?php endforeach?></p>
-<p class="muted">Leveranciers aanmaken of wijzigen wordt pas afzonderlijk vrijgegeven na controle van de oorspronkelijke artikelbron.</p></section>
+<?php if(!$canManage):?><p class="muted">Leveranciersbeheer vereist een gereconcilieerde native artikelbron, beheerbevoegdheid en materiaalimportrecht.</p><?php endif?></section>
+<?php if($canManage):?><section class="stock-panel"><h2>CRM-leverancier koppelen</h2><p class="muted">Maak de bedrijfsrelatie eerst in Relaties aan met de leveranciersrol. Hergebruik de bestaande cataloguscode als die al aanwezig is. Er worden geen bestaande leveranciersgegevens gewijzigd.</p>
+<form method="get" class="stock-search"><input type="hidden" name="view" value="suppliers"><label>Zoek nog niet gekoppelde CRM-leverancier<input name="crm_q" value="<?=$h($crmSearch)?>" maxlength="120"></label><button type="submit">Zoeken</button></form>
+<?php if($crmCandidates===[]):?><p>Geen nog niet gekoppelde actieve CRM-leveranciers gevonden.</p><?php else:?>
+<form method="post" action="/office-test/materialen?view=suppliers"><input type="hidden" name="action" value="supplier_bind"><input type="hidden" name="csrf" value="<?=$h($_SESSION['material_csrf'])?>">
+<div class="material-fields"><label>CRM-leverancier<select name="relation_id" required><option value="">Selecteer leverancier</option><?php foreach($crmCandidates as$c):?><option value="<?=$h($c['id'])?>"><?=$h($c['display_name'].' (#'.$c['id'].')')?></option><?php endforeach?></select></label>
+<label>Actie<select name="mode"><option value="link">Bestaande catalogusleverancier koppelen</option><option value="create">Nieuwe catalogusleverancier uit CRM</option></select></label><label>Exacte bestaande code (leeg bij nieuw)<input name="supplier_code" maxlength="64"></label></div>
+<label>Reden<textarea name="reason" rows="2" maxlength="500" required></textarea></label><label><input type="checkbox" name="confirm" value="1" required> Ik heb de identiteit en eventuele bestaande leverancier gecontroleerd.</label><button type="submit">Koppeling opslaan</button></form><?php endif?></section><?php endif?>
 <?php else:?>
 <section class="stock-panel"><h2>Vaste materialenprijslijst</h2><p class="muted">Actuele basisprijzen in EUR exclusief btw per gebruikseenheid. Prijsversies uit eerdere importen blijven bewaard.</p>
 <form method="get"><div class="material-fields"><label>Artikelcode, omschrijving of leverancier<input name="q" maxlength="120" value="<?=$h($catalogSearch)?>"></label><label>Leverancier<select name="catalog_supplier"><option value="">Alle leveranciers</option><?php foreach($suppliers as$supplier):?><option value="<?=$h($supplier['id'])?>"<?=$catalogSupplier===(int)$supplier['id']?' selected':''?>><?=$h($supplier['name'])?></option><?php endforeach?></select></label></div><button type="submit">Zoeken</button></form>
 <div class="table"><table><thead><tr><th>Leverancier</th><th>Artikelcode</th><th>Omschrijving</th><th>Prijs excl. btw</th><th>Eenheid</th><th>Prijsdatum</th><th>Goedgekeurd door</th></tr></thead><tbody><?php foreach($catalogRows as$row):?><tr><td><?=$h($row['supplier'])?></td><td><?=$h($row['article_code'])?></td><td><?=$h($row['description'])?></td><td>€ <?=$h(number_format((float)$row['net_price'],4,',','.'))?></td><td><?=$h($row['unit'])?></td><td><?=$h($row['valid_from'])?></td><td><?=$h($catalogAuthors[$row['actor_id']]??'Bestaande artikelbron')?><?php if($row['reviewed_at']!==null):?><br><span class="muted"><?=$h((new DateTimeImmutable('@'.(int)$row['reviewed_at']))->setTimezone(new DateTimeZone('Europe/Amsterdam'))->format('d-m-Y H:i'))?></span><?php endif?></td></tr><?php endforeach?><?php if($catalogRows===[]):?><tr><td colspan="7">Geen actuele materialen gevonden voor deze selectie.</td></tr><?php endif?></tbody></table></div>
 <p>Pagina <?=$catalogPage+1?> <?php foreach(['Vorige'=>$catalogPage-1,'Volgende'=>$catalogPage+1]as$label=>$target):if($target<0||($label==='Volgende'&&!$catalogHasMore))continue;?><a href="?<?=$h(http_build_query(['q'=>$catalogSearch,'catalog_supplier'=>$catalogSupplier,'catalog_page'=>$target]))?>"><?=$label?></a> <?php endforeach?></p></section>
-<?php if($canImport):?><section class="stock-panel"><h2>Bron inlezen</h2><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="<?=$h($_SESSION['material_csrf'])?>"><input type="hidden" name="action" value="preview">
+<?php if($nativeCatalog&&!$nativeReady):?><p class="muted">Materiaalimport wacht op vrijgave van de gereconcilieerde artikelbron.</p><?php elseif($canImport&&$suppliers===[]):?><p class="muted">Koppel eerst een actieve leverancier op de tab Leveranciers.</p><?php endif?>
+<?php if($canImport&&$suppliers!==[]):?><section class="stock-panel"><h2>Bron inlezen</h2><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="<?=$h($_SESSION['material_csrf'])?>"><input type="hidden" name="action" value="preview">
 <label>Bron<select name="source_mode"><option value="file">Bestand uploaden</option><option value="text">Tekst plakken</option><option value="invoice"<?=isset($_GET['invoice_id'])?' selected':''?>>Bestaande inkoopfactuur</option><option value="document">Bestaand Office-document uit dossier of e-mail</option></select></label>
 <label>Bestand<input type="file" name="source" accept=".csv,.tsv,.txt,.xml,.xlsx,.docx,.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif"></label><p class="muted">Maximaal 20 MB. PDF en scans gebruiken de geconfigureerde Office-documentherkenning.</p>
 <label>Brontekst<textarea name="source_text" rows="4"></textarea></label><div class="material-fields"><label>Inkoopfactuurnummer in Office<input name="invoice_id" inputmode="numeric" value="<?=$h($_GET['invoice_id']??'')?>"></label><label>Office-documentnummer<input name="document_id" inputmode="numeric" value="<?=$h($_GET['document_id']??'')?>"></label></div><button type="submit">Inlezen en controleren</button></form></section><?php endif?>
