@@ -28,3 +28,45 @@ php /srv/brebo/office-test/current/deployment/vps/activate-dashboard-suite.php -
 It requires the already-active VPS test router, the exact `brebo_office_test` database/user, the existing root-private database environment and dedicated PHP 8.3 test pool. It creates only the existing preference table if absent, preserves business data, makes a private pool backup, validates PHP-FPM before reload and restores the old pool if validation/reload fails. Credentials are never printed. The unprivileged GitHub deploy account cannot run this activation.
 
 After activation, verify `/office-test/mijn-dashboard?view=projects`, `finance`, `quality`, `builder`, and `wallboard` at `https://office-test.brebobv.nl`, including authenticated saving and monitor privacy. A release health check or anonymous login redirect is not functional acceptance.
+
+
+## CompanyControl hostname migration — sandbox first (#2485)
+
+Approved display names and requested addresses:
+
+| Environment | Current | Requested | Existing application boundary |
+|---|---|---|---|
+| CompanyControl Sandbox | office-test.brebobv.nl | ccsb.brebobv.nl | /office-test, brebo_office_test, dedicated test FPM and storage |
+| CompanyControl | office.brebobv.nl | cc.brebobv.nl | Existing production mount, production runtime and data |
+
+The branding/Development Center PR #2486 is separate from changing host routing. Neither a DNS record, an SSL certificate, nor a browser redirect is sufficient to activate the new sandbox hostname. The active VPS index currently requires the exact old host. This must not be bypassed by rewriting the request Host header.
+
+### Read-only preflight
+
+The reviewed helper in the active release can be run by an authorized VPS administrator:
+
+```bash
+sudo python3 /srv/brebo/office-test/current/deployment/vps/companycontrol-hostname-preflight.py
+```
+
+Only after this helper is actually present in the verified active release. It observes resolver results (including possible local resolver overrides), simple exact nginx server_name declarations, local TLS for the two sandbox names with real hostname/certificate verification, the dedicated socket and source references in the active release. No DNS, config, DB, HTTP, certificate or deployment writes. It never outputs raw nginx configuration or source lines. Missing results are NOT_CONFIRMED, not evidence that a domain is absent. A declared name and a valid certificate do not prove the FPM pool or database isolation; CUTOVER_AUTHORIZED always remains NO.
+
+### Dependencies found in the repository
+
+- `office-independent/public/index.php`: exact VPS sandbox host and release path; sets OFFICE_PUBLIC_HOST and retains the /office-test mount.
+- `office-independent/src/Intake/OfficeIntakeReceiverEnvironment.php`: exact host, router, DSN and DB-user identity. Preserve all isolation checks.
+- `office-independent/public/office-test-module-acceptance.php`, `office-system-diagnostics.php`, `office-governance.php`, `office-report-studio.php`, OnSite handlers and Marketing availability: audit host-specific gates and their respective authorization/feature gates.
+- `OfficeMount`, login controller, cookie session provider: keep host-only Secure/HttpOnly cookies, distinct test and live namespaces and same-origin POST/CSRF. New host requires separate authentication; no shared parent-domain cookie or copied session.
+- VPS nginx vhost, TLS, deployment and readiness checks under scripts/deployment/: preserve old-host health checks until both hosts are independently tested. Current VPS deploy health checks do not prove certificate validity or user acceptance.
+- OnSite iOS/Android base URLs, activation links and invitations; Measure, Calc/MJOP/reporting, Office API integrations, Platform customer-intake client (#251), website and mail links: inventory current consumers and test exact new URL contracts. Retain the old API endpoints until their consumers are migrated. Do not blanket redirect signed requests, API POSTs or token-bearing URLs.
+- Production URL references and older shared-hosting maintenance workflows: do not globally replace these or repoint the old host while the production runtime is unverified. Confirm the production version, current release process, certificates, runtime and integration clients separately.
+
+### Activation order
+
+1. Obtain the actual DNS/hosting account and VPS preflight evidence; establish the test host target and certificate validation. DNS is not yet verified by this PR.
+2. Stage a reviewed narrow hostname policy with a fixed test-host allowlist and explicit server-side activation flag. Keep the existing mount and all database/storage gates. Verify unknown host, production host and disabled alias are denied. Never trust a forwarded host from a client.
+3. Provision the new sandbox vhost using the same proven isolated test pool and test release. Back up the current configuration; validate nginx/FPM, exact DNS and real TLS before activation. Test old and new hosts, login/logout, cookie scope, CSRF, read/write test fixtures and relevant app/API routes. Verify that neither host reaches production. Do not enable alias merely because DNS resolves.
+4. Only after signed-off sandbox acceptance choose the canonical browser link. Old host stays available for integrations; any browser redirect is separately verified, avoids credentials and preserves only safe paths. Rollback restores the prior vhost and canonical links without moving any data.
+5. The live cc hostname follows only after explicit release approval, verified production backup and rollback, analogous checks with production credentials kept outside the sandbox. Never import test records into production.
+
+No production change or automatic alias provisioning is part of this source-only preflight. Existing deployment workflows, database identities, cookies, DNS and TLS remain unchanged.
