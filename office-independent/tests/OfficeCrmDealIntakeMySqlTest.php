@@ -84,4 +84,6 @@ try {
     \Brebo\Office\Process\OfficeLeadQualification::seedDealCategories($db,3,20,'4');
     throw new RuntimeException('missing category schema accepted');
 } catch (DomainException $e) { $db->rollBack(); }
+require_once __DIR__.'/OfficeDealCustomerIntakeMySqlTest.php';
+testDealCustomerIntake($db,$sourceRoot);
 echo "CRM_DEAL_INTAKE_MYSQL_AND_HTTP_CONTRACTS_PASS\n";
