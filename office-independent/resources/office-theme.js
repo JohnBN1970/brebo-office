@@ -97,3 +97,89 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
+
+
+/* Sandbox only: keep the current page and its forms mounted while editing a request. */
+(() => {
+  'use strict';
+  const init = () => {
+    const toggle = document.querySelector('[data-office-improve-url]');
+    if (!toggle || document.getElementById('office-improve-panel')) return;
+    let url;
+    try {
+      url = new URL(toggle.dataset.officeImproveUrl, window.location.origin);
+      if (url.origin !== window.location.origin ||
+          url.pathname !== '/office-test/instellingen/ontwikkelen/opdracht' ||
+          url.searchParams.get('pane') !== '1' ||
+          !/^[a-z-]+$/.test(url.searchParams.get('page') || '') ||
+          !/^[a-f0-9]{64}$/.test(url.searchParams.get('context') || '')) return;
+    } catch (_) { return; }
+    const panel = document.createElement('section');
+    panel.id = 'office-improve-panel';
+    panel.className = 'office-improve-panel';
+    panel.hidden = true;
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-labelledby', 'office-improve-heading');
+    const header = document.createElement('header');
+    header.className = 'office-improve-header';
+    const title = document.createElement('strong');
+    title.id = 'office-improve-heading';
+    title.textContent = 'Verbeteren · Sandbox';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'office-improve-close';
+    close.textContent = 'Sluiten';
+    close.setAttribute('aria-label', 'Ontwikkelzijbalk inklappen');
+    header.append(title, close);
+    const frame = document.createElement('iframe');
+    frame.title = 'Ontwikkelopdracht voor dit scherm';
+    frame.setAttribute('sandbox', 'allow-forms allow-same-origin');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    panel.append(header, frame);
+    document.body.append(panel);
+    let loaded = false;
+    let dirty = false;
+    const setOpen = open => {
+      panel.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open) {
+        if (!loaded) { loaded = true; frame.src = url.href; }
+        close.focus();
+      } else {
+        // Do not remove/reload the frame: even unsaved request input remains intact.
+        toggle.focus();
+      }
+    };
+    toggle.addEventListener('click', () => setOpen(panel.hidden));
+    close.addEventListener('click', () => setOpen(false));
+    const escape = event => {
+      if (event.key === 'Escape' && !panel.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+      }
+    };
+    panel.addEventListener('keydown', escape);
+    frame.addEventListener('load', () => {
+      try {
+        const doc = frame.contentDocument;
+        if (!doc) return;
+        doc.addEventListener('keydown', escape);
+        const form = doc.querySelector('form');
+        if (form) {
+          // A validation/duplicate response carries the retained draft back.
+          // Only a freshly loaded empty form clears the unsaved-input warning.
+          dirty = form.dataset.requestDirty === '1';
+          form.addEventListener('input', () => { dirty = true; });
+          form.addEventListener('change', () => { dirty = true; });
+          form.addEventListener('submit', () => { dirty = true; });
+        }
+      } catch (_) { /* browser blocks inaccessible frame; keep the main page untouched */ }
+    });
+    window.addEventListener('beforeunload', event => {
+      if (dirty) { event.preventDefault(); event.returnValue = ''; }
+    });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
