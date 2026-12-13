@@ -452,3 +452,15 @@ if (getenv('OFFICE_TEST_FTD_PROJECT_MAPPING_SCHEMA_INSTALL') === 'enabled') {
     require_once __DIR__.'/office_test_ftd_project_link_migration.php';
     officeTestMigrateFtdProjectLinks($db, $candidate);
 }
+
+// Explicitly approved isolated FTD person links; no runtime activation.
+if (getenv('OFFICE_TEST_FTD_PERSON_LINK_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_ftd_person_link_migration.php';
+    officeTestMigrateFtdPersonLinks($db, $candidate);
+}
+
+// Private FTD source evidence: install only after explicit isolated test-DB approval.
+if (getenv('OFFICE_TEST_FTD_HOURS_SNAPSHOT_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_ftd_hours_snapshot_migration.php';
+    officeTestMigrateFtdHoursSnapshots($db, $candidate);
+}
