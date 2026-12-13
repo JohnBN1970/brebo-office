@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Read-only inventory for the Sandbox development-request broker.
 
-No service starts, database reads, permission changes, credential reads,
-network requests, or deployment. Outputs only bounded observations.
+No service starts, database reads, permission changes, separate credential-file
+reads, network requests, or deployment. Pool configuration is inspected in memory;
+no raw configuration values are printed. Outputs only bounded observations.
 """
 import grp
 import os
