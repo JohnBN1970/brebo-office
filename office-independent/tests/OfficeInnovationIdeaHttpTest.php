@@ -269,7 +269,7 @@ try{
     $must($code===200&&str_contains($reportHtml,'data-innovation-print="1"')&&str_contains($reportHtml,'Managementsamenvatting')
         &&str_contains($reportHtml,'2 van 10 criteria opgeslagen')&&str_contains($reportHtml,'EUR 18.000,00')
         &&str_contains($reportHtml,'https://example.org/research')&&str_contains($reportHtml,'Bronnen en herleidbaarheid')
-        &&str_contains($reportHtml,'Nog geen herkenbare gerichte webnotitie'),'saved_report_includes_research_scenario_and_gaps');
+        &&str_contains($reportHtml,'Open: nog geen herkenbare gerichte webnotitie'),'saved_report_includes_research_scenario_and_gaps');
     foreach([0,71,72] as $actor){
         [$code,$private]=$request($actor,null,$reportQuery);
         $must($code===($actor===0?302:403)&&!str_contains($private,$title),'report_access_denied_'.$actor);

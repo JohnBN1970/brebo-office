@@ -206,8 +206,8 @@ $sample=['revision'=>5,'title'=>'Fictief haalbaarheidsidee','category'=>'process
     'problem'=>'Fictief probleem','proposal'=>'Fictieve oplossing','benefit'=>'Mogelijke besparing','assessment'=>'','decision_reason'=>''];
 $reportClass=\Brebo\Office\Documents\OfficeInnovationReport::class;
 $report=$reportClass::build($sample,[],null);
-$json=json_encode($report,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-ideaVerify(str_contains($json,'0 van 10 criteria opgeslagen')&&str_contains($json,'Nog niet berekend')&&str_contains($json,'geen automatisch GO/NO-GO-besluit'),'empty report explicitly incomplete');
+$json=json_encode($report,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+ideaVerify(str_contains($json,'0 van 10 criteria opgeslagen')&&str_contains($json,'Nog niet berekend')&&str_contains($json,'Geen technische vrijgave, investering of automatisch GO/NO-GO-besluit.'),'empty report explicitly incomplete');
 foreach(Feasibility::CRITERIA as [$label])ideaVerify(str_contains($json,$label),'all ten criteria in report');
 $report=$reportClass::build($sample,[],['revision'=>5,'created'=>'2026-12-13 18:00:00','assessment'=>$scenarioNote]);
 ideaVerify(str_contains(json_encode($report,JSON_UNESCAPED_UNICODE),'EUR 18.000,00'),'saved scenario included without inventing new inputs');
