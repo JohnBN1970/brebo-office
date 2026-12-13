@@ -63,3 +63,33 @@ blijft een geregistreerde vrijgave wachten. Herstart uitsluitend de bestaande te
 herlaad de bestaande dispatcherconfiguratie; behoud het timer- en socketmodel. Test met een
 nieuwe fictieve opdracht, bevestig databasehistorie, actor/revisie/release, éénmalige lokale
 branch en controleer dat productie en GitHub-refs niet wijzigen. Oude handmatige buildroute blijft.
+
+
+## AI-ontwikkelvoorstel (fase 28)
+
+De bestaande dispatcher verwerkt, nadat er geen vrijgegeven build wacht, maximaal één
+expliciet aangevraagde plananalyse per tick. Voorlopig uitsluitend een eigen ontvangen
+openbare opdracht met public-consent en afzonderlijke analysetoestemming. De agent krijgt
+alleen de reeds openbaar goedgekeurde titel/omschrijving, module/type en de toegestane
+publieke bestandsnamen uit de exacte develop/Sandbox-SHA. Geen dossierdata, beoordelingsnotities
+of bestandsinhoud tijdens de plananalyse. Het bestaande read-only SDK-proces gebruikt geen
+tools. Een modelvoorstel is geen volledige code-inspectie of bewezen haalbaarheid.
+
+De private ledger bindt voorstel aan actor, receipt, release en beoordelingsrevisie.
+Een uitkomst kan één bestaand toegestaan bestand met instructie zijn, of expliciet
+handmatige beoordeling nodig. Ongeldige/onzekere resultaten worden niet automatisch
+opnieuw uitgevoerd. Na afzonderlijk functioneel akkoord op het exacte voorstel met
+gegevensdelingstoestemming registreert de broker in één transactie de beoordeling,
+de bestaande buildautorisatie en release-queued. De bestaande buildworker controleert
+opnieuw herkomst, release, bron en toestemming. Geen technisch invoerveld verplicht voor
+deze route. Handmatige beheerroute blijft afgebakend beschikbaar. Bestaande opdrachten,
+lokale builds en transportproef #2498 behouden hun beperkingen.
+
+VPS: gebruik de bestaande vaste, hash-gepinde installer met de gereviewde broker/build-blobs.
+Geen extra credential, service of workflow. Bestaande private ontvangstledger blijft
+additief; actieve/queued builds en planclaims blokkeren een update. De nieuwe UI is
+pas actief als de bijgewerkte broker de plancapability aanbiedt. Test met een nieuwe
+fictieve opdracht. De Codex-service schrijft nog uitsluitend een lokale branch.
+Voor automatische PR-overdracht is afzonderlijke bevoegde, begrensde publicatie nodig;
+geen GitHub-writecredential toevoegen aan de bestaande issue-/SDK-service, geen
+automatische merge of productie.

@@ -90,6 +90,11 @@ def valid_scope(scope):
         scope, re.ASCII) is not None
 
 
+def valid_instruction(value):
+    return isinstance(value, str) and 1 <= len(value.encode("utf-8")) <= 2000 \
+        and value == value.strip() and not re.search(r"[\x00-\x09\x0b-\x1f\x7f]", value) and "@" not in value
+
+
 def normalize(request):
     base = {"action", "id", "actor", "release", "module", "title", "description", "delivery"}
     if not isinstance(request, dict) or set(request) not in (base, base | {"page_key", "kind"}, base | {"page_key", "kind", "allow_duplicate"}) \
@@ -169,6 +174,98 @@ class Outbox:
                 release TEXT NOT NULL, scope TEXT NOT NULL, instruction TEXT NOT NULL,
                 created TEXT NOT NULL
             )""")
+
+            db.execute("""CREATE TABLE IF NOT EXISTS development_plans (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, actor TEXT NOT NULL,
+                issue INTEGER NOT NULL, release TEXT NOT NULL, review_seq INTEGER NOT NULL,
+                state TEXT NOT NULL, scope TEXT, instruction TEXT, explanation TEXT,
+                created TEXT NOT NULL, updated TEXT NOT NULL,
+                UNIQUE(id,release,review_seq)
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS development_plans_queue ON development_plans(state,seq)")
+
+    @staticmethod
+    def latest_review_seq(db, rid):
+        review = db.execute("SELECT MAX(seq) FROM request_reviews WHERE request_id=?", (rid,)).fetchone()
+        return review[0] or 0
+
+    @staticmethod
+    def plan_request_row(db, rid, actor):
+        row = db.execute("SELECT * FROM requests WHERE id=? AND actor=?", (rid, actor)).fetchone()
+        if not row or row["state"] != "submitted" or row["delivery"] != "public-consent" \
+                or type(row["external_id"]) is not int or row["external_id"] < 1 or row["external_id"] == 2498:
+            raise ValueError("confirmed public-consent receipt required")
+        return row
+
+    def request_plan(self, data):
+        # Explicit consent for analysis only. The socket never runs the SDK.
+        if not self.sdk_release_enabled or set(data) != {
+            "action", "id", "actor", "release", "authorize_analysis"
+        }:
+            raise ValueError("planning unavailable")
+        rid, actor, release = (data[k] for k in ("id", "actor", "release"))
+        if not valid(r"[a-f0-9]{32}", rid) or not valid(r"[1-9][0-9]{0,19}", actor) \
+                or not valid(r"[a-f0-9]{40}", release) or data["authorize_analysis"] is not True:
+            raise ValueError("invalid planning authorization")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self.plan_request_row(db, rid, actor)
+            if db.execute("SELECT 1 FROM builds WHERE id=?", (rid,)).fetchone():
+                raise ValueError("build already exists")
+            revision = self.latest_review_seq(db, rid)
+            prior = db.execute("SELECT * FROM development_plans WHERE id=? AND release=? AND review_seq=?",
+                               (rid, release, revision)).fetchone()
+            if prior:
+                return {"ok": True, "id": rid, "plan_seq": prior["seq"], "plan_state": prior["state"]}
+            if db.execute("SELECT 1 FROM development_plans WHERE id=? AND state IN ('queued','claimed')",
+                          (rid,)).fetchone():
+                raise ValueError("planning already queued or claimed")
+            stamp = now()
+            cur = db.execute("""INSERT INTO development_plans(id,actor,issue,release,review_seq,state,created,updated)
+                VALUES (?,?,?,?,?,'queued',?,?)""", (rid, actor, row["external_id"], release, revision, stamp, stamp))
+            return {"ok": True, "id": rid, "plan_seq": cur.lastrowid, "plan_state": "queued"}
+
+    def approve_plan(self, data):
+        # One atomic approval: the exact immutable proposal becomes the local
+        # feasible review and the existing single-file build authorization.
+        if not self.sdk_release_enabled or set(data) != {
+            "action", "id", "actor", "release", "plan_seq", "authorize_sdk"
+        }:
+            raise ValueError("plan approval unavailable")
+        rid, actor, release, seq = (data[k] for k in ("id", "actor", "release", "plan_seq"))
+        if not valid(r"[a-f0-9]{32}", rid) or not valid(r"[1-9][0-9]{0,19}", actor) \
+                or not valid(r"[a-f0-9]{40}", release) or type(seq) is not int or seq < 1 \
+                or data["authorize_sdk"] is not True:
+            raise ValueError("invalid plan approval")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self.plan_request_row(db, rid, actor)
+            plan = db.execute("SELECT * FROM development_plans WHERE seq=? AND id=? AND actor=? AND release=?",
+                              (seq, rid, actor, release)).fetchone()
+            latest = db.execute("SELECT MAX(seq) FROM development_plans WHERE id=?", (rid,)).fetchone()[0]
+            if not plan or seq != latest or plan["issue"] != row["external_id"] \
+                    or not valid_scope(plan["scope"]) or not valid_instruction(plan["instruction"]):
+                raise ValueError("current reviewed proposal required")
+            task = db.execute("SELECT * FROM builds WHERE id=?", (rid,)).fetchone()
+            if plan["state"] == "approved":
+                auth = db.execute("SELECT * FROM build_authorizations WHERE id=?", (rid,)).fetchone()
+                if not task or not auth or (auth["actor"],auth["release"],auth["scope"],auth["instruction"]) != (
+                    actor,release,plan["scope"],plan["instruction"]
+                ) or (task["base"],task["scope"],task["issue"]) != (release,plan["scope"],row["external_id"]):
+                    raise ValueError("approval not confirmed")
+                return {"ok": True, "id": rid, "phase": task["phase"]}
+            if plan["state"] != "ready" or task or self.latest_review_seq(db, rid) != plan["review_seq"]:
+                raise ValueError("proposal no longer current")
+            stamp = now()
+            review = db.execute("""INSERT INTO request_reviews(request_id,actor,release,decision,notes,created)
+                VALUES (?,?,?,'feasible',?,?)""",
+                (rid, actor, release, "Technisch voorstel beoordeeld en vrijgegeven.", stamp))
+            db.execute("INSERT INTO build_authorizations(id,actor,review_seq,release,scope,instruction,created) VALUES (?,?,?,?,?,?,?)",
+                       (rid, actor, review.lastrowid, release, plan["scope"], plan["instruction"], stamp))
+            db.execute("INSERT INTO builds(id,issue,phase,scope,base,updated) VALUES (?,?,'release-queued',?,?,?)",
+                       (rid, row["external_id"], plan["scope"], release, stamp))
+            db.execute("UPDATE development_plans SET state='approved',updated=? WHERE seq=?", (stamp, seq))
+            return {"ok": True, "id": rid, "phase": "release-queued"}
 
     def release_for_development(self, data):
         # The socket only persists an explicitly authorized bounded job.
@@ -294,14 +391,17 @@ class Outbox:
                     r.page_key,r.kind,r.external_id,r.detail,r.delivery,t.state AS tracker_state,t.checked_at AS tracker_checked_at,
                     t.observed_at AS tracker_observed_at,
                     b.phase,b.head,b.pr,b.ci,b.checked,b.evidence,b.updated AS build_updated,
-                    v.seq AS review_seq,v.decision AS review_decision,v.notes AS review_notes,v.created AS review_created,v.release AS review_release
+                    v.seq AS review_seq,v.decision AS review_decision,v.notes AS review_notes,v.created AS review_created,v.release AS review_release,
+                    p.seq AS plan_seq,p.release AS plan_release,p.review_seq AS plan_review_seq,p.state AS plan_state,
+                    p.scope AS plan_scope,p.instruction AS plan_instruction,p.explanation AS plan_explanation
                 FROM requests r LEFT JOIN tracker_status t
                   ON t.request_id=r.id AND t.external_id=r.external_id
                 LEFT JOIN builds b ON b.id=r.id AND b.issue=r.external_id
                 LEFT JOIN request_reviews v ON v.seq=(SELECT MAX(seq) FROM request_reviews WHERE request_id=r.id)
+                LEFT JOIN development_plans p ON p.seq=(SELECT MAX(seq) FROM development_plans WHERE id=r.id)
                 WHERE r.actor=? AND (? IS NULL OR r.page_key=?)
                 ORDER BY r.created DESC,r.id DESC LIMIT 15""", (actor,page,page))
-            return {"ok": True, "requests": [dict(row) | {"sdk_release_enabled": self.sdk_release_enabled} for row in rows]}
+            return {"ok": True, "requests": [dict(row) | {"sdk_release_enabled": self.sdk_release_enabled, "sdk_plan_enabled": self.sdk_release_enabled} for row in rows]}
 
     def claim(self):
         # A crash in sending is not automatically retried; external creation may have succeeded.
@@ -535,6 +635,10 @@ class Handler(socketserver.StreamRequestHandler):
                 response = self.server.outbox.review(r)
             elif isinstance(r, dict) and r.get("action") == "release-for-development":
                 response = self.server.outbox.release_for_development(r)
+            elif isinstance(r, dict) and r.get("action") == "request-plan":
+                response = self.server.outbox.request_plan(r)
+            elif isinstance(r, dict) and r.get("action") == "approve-plan":
+                response = self.server.outbox.approve_plan(r)
         except Exception:
             pass
         self.wfile.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
@@ -601,7 +705,8 @@ def main():
             spec = importlib.util.spec_from_file_location("build", pathlib.Path(__file__).with_name("codex") / "build.py")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            return module.run_authorized(outbox, provider, now, allow_public, key)
+            result = module.run_authorized(outbox, provider, now, allow_public, key)
+            return module.run_plan(outbox, provider, now, allow_public, key, valid_scope, valid_instruction) if result == "idle" else result
 
         result, sdk_result = dispatch_cycle(outbox, provider, allow_public, dispatch_enabled,
                                              status_enabled, run_build if sdk_enabled else None)

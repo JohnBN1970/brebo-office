@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bounded, root-owned Office-test installer for the reviewed #2521 broker update.
+# Bounded, root-owned Office-test installer for the reviewed broker and AI proposal update.
 # No production paths, generic commands, new credentials, or execution from the release tree.
 set -Eeuo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -29,8 +29,8 @@ key="$config/codex-api-key"
 github_key="$config/github-issues-token"
 broker_file="$lib/companycontrol-development-broker.py"
 build_file="$lib/codex/build.py"
-broker_blob=e3a591026a0a63ba99596aff0db8e108891809f9
-build_blob=76f6e0a4abf9616969287ea8ee1f24f3a2c09d73
+broker_blob=087d1b8ea91fbe3323f9a756e00d5328557b07a0
+build_blob=7eab22478f898d0124616cf98ffe937d630adadb
 
 root_dir(){
   [[ -d "$1" && ! -L "$1" && $(realpath -e "$1") == "$1" && $(stat -c '%u' "$1") == 0 ]] || fail ROOT_MANAGED_DIRECTORY_REQUIRED
@@ -136,8 +136,9 @@ p = pathlib.Path(sys.argv[2])
 if not p.is_file() or p.is_symlink():
     raise SystemExit('BLOCKED=RECEIPT_DATABASE_NOT_VERIFIED')
 with sqlite3.connect(p.resolve().as_uri()+'?mode=ro', uri=True) as db:
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='build_authorizations'").fetchone():
-        raise SystemExit('BLOCKED=AUTHORIZATION_SCHEMA_NOT_VERIFIED')
+    for name in ('build_authorizations','development_plans'):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone():
+            raise SystemExit('BLOCKED=AUTHORIZATION_OR_PLAN_SCHEMA_NOT_VERIFIED')
 PY
   systemctl is-active --quiet "$broker" || fail BROKER_START_FAILED
   [[ -S "$socket" ]] || fail SOCKET_START_FAILED
@@ -162,7 +163,7 @@ if (verify_installed) >/dev/null 2>&1; then
   exit 0
 fi
 
-backup=$(mktemp -d /root/cc-development-release-27.XXXXXXXX)
+backup=$(mktemp -d /root/cc-development-release-28.XXXXXXXX)
 stage="$backup/stage"; mkdir "$stage"
 install -m 0600 "$root/releases/$expected/deployment/vps/companycontrol-development-broker.py" "$stage/broker.py"
 install -m 0600 "$root/releases/$expected/deployment/vps/codex/build.py" "$stage/build.py"
@@ -219,6 +220,8 @@ with sqlite3.connect(src.resolve().as_uri()+'?mode=ro', uri=True) as db, sqlite3
         raise SystemExit('BLOCKED=BACKUP_INTEGRITY_CHECK')
     if target.execute("SELECT 1 FROM builds WHERE phase IN ('release-queued','release-claimed','running') LIMIT 1").fetchone():
         raise SystemExit('BLOCKED=EXISTING_BUILD_REQUIRES_RECONCILIATION')
+    if target.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='development_plans'").fetchone() and target.execute("SELECT 1 FROM development_plans WHERE state IN ('queued','claimed') LIMIT 1").fetchone():
+        raise SystemExit('BLOCKED=EXISTING_PLAN_REQUIRES_RECONCILIATION')
 PY
 python3 - "$backup" <<'PY'
 import pathlib, re, sys
