@@ -114,6 +114,11 @@ final class OfficeNavigation {
       return true;
     }catch(\Throwable $e){return false;}
   }
+  public static function innovationVisible():bool {
+    return getenv('OFFICE_BASE_PATH')==='/office-test'
+      && getenv('OFFICE_TEST_INNOVATION_IDEAS_ENABLED')==='enabled'
+      && self::routeAvailable('/office-test/ideeenbus');
+  }
   public static function knowledgeVisible():bool {
     return getenv('OFFICE_BASE_PATH')==='/office-test'
       && getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')==='enabled'
@@ -215,6 +220,7 @@ final class OfficeNavigation {
       ['Werkbanken','werkbanken',$workbenchLinks],
       ['Documenten & communicatie','informatie',$informationLinks],
       ['Kennis & kwaliteit','kennis',array_merge(self::knowledgeVisible()?[['AI & Kennismodel','/office-test/beheer/ai-kennis']]:[],self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[])],
+      ['Innovatie','innovatie',self::innovationVisible()?[['Ideeënbus','/office-test/ideeenbus']]:[]],
     ];
     $selected='werkplek';
     if(str_starts_with($path,'/office-test/calculatie')||str_starts_with($path,'/office-test/calc-')
@@ -229,6 +235,7 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/inzet/')||str_starts_with($path,'/office-test/projecten'))$selected='projecten';
     elseif(str_starts_with($path,'/office-test/gebouwen'))$selected='gebouwen';
     elseif(str_starts_with($path,'/office-test/personeel')||in_array($path,['/office-test/materialen','/office-test/resources/voorraad'],true))$selected='resources';
+    elseif(str_starts_with($path,'/office-test/ideeenbus'))$selected='innovatie';
     elseif(str_starts_with($path,'/office-test/inkoop')||str_starts_with($path,'/office-test/finance'))$selected='bedrijfsvoering';
     elseif(str_starts_with($path,'/office-test/informatie'))$selected='informatie';
     elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos')||$path==='/office-test/beheer/ai-kennis')$selected='kennis';
@@ -376,6 +383,8 @@ final class OfficeNavigation {
     if ($path==='/office-test/onderhoud' && str_contains($html,'data-mjop-standalone="1"')) return $html;
     if (in_array($path,['/office-test/calculatie','/office-test/calculatie/samenwerken'],true)
         && isset($query['print_profile']) && str_contains($html,'data-calc-print-page="1"')) return $html;
+    if ($path==='/office-test/ideeenbus' && ($query['view']??'')==='feasibility-report'
+        && str_contains($html,'data-innovation-print="1"')) return $html;
     if (str_contains($html,'data-office-theme="brebo-2026"')) return $html;
     require_once __DIR__.'/OfficeBrand.php';
     $standaloneCalc=in_array($path,['/office-test/calculatie','/office-test/calculatie/samenwerken'],true)

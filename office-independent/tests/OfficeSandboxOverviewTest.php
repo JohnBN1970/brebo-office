@@ -31,10 +31,14 @@ check(OfficeMount::cookieName('session')==='office_session','unchanged productio
 $handler=file_get_contents($root.'/public/office-development-center.php');
 foreach (["office-test.brebobv.nl","OFFICE_VPS_TEST_ROUTER_ENABLED","brebo_office_test","OfficeTestSiteAdministratorAccess","OfficeTestModuleAcceptanceRepository","Cache-Control: no-store","referrerpolicy=\"no-referrer\"","Vrijgeven naar productie · geblokkeerd"] as $gate) check(str_contains($handler,$gate),'handler gate '.$gate);
 check(!preg_match('/\b(?:exec|shell_exec|system|proc_open|passthru)\s*\(/',$handler),'no deploy commands');
-check(!str_contains($handler,'->record('),'no acceptance writes');
+check(str_contains($handler,'$acceptance->record(')&&str_contains($handler,'HTTP_ORIGIN')&&str_contains($handler,'hash_equals')&&str_contains($handler,'$postedRelease!==$release'),'existing ledger with origin, release and CSRF guards');
+check(str_contains($handler,"Referrer-Policy: same-origin")&&str_contains($handler,'referrerpolicy="no-referrer"'),'same-origin POST and isolated production link');
+check(str_contains($handler,'id="beoordelen"')&&str_contains($handler,'Beoordeling opslaan'),'inline module assessment');
 foreach ([
     ['GET','/office','office-test.brebobv.nl','on','enabled','enabled',404],
-    ['POST','/office-test','office-test.brebobv.nl','on','enabled','enabled',405],
+    ['DELETE','/office-test','office-test.brebobv.nl','on','enabled','enabled',405],
+    ['POST','/office','office-test.brebobv.nl','on','enabled','enabled',404],
+    ['POST','/office-test','office.brebobv.nl','on','enabled','enabled',404],
     ['GET','/office-test','ccsb.brebobv.nl','on','enabled','enabled',404],
     ['GET','/office-test','office.brebobv.nl','on','enabled','enabled',404],
     ['GET','/office-test','office-test.brebobv.nl','off','enabled','enabled',404],
@@ -74,5 +78,16 @@ foreach ([['not-a-sha',$case,$records],[$release,[],$records],[$release,['CRM'=>
 check(str_contains($handler,"latestForCatalog(")&&str_contains($handler,"?export=release-evidence")&&str_contains($handler,"Content-Disposition: attachment"),'authorized read-only evidence export');
 $repoSource=file_get_contents($root.'/src/Approval/OfficeTestModuleAcceptanceRepository.php');
 check(str_contains($repoSource,'GROUP BY module_key,test_key')&&str_contains($repoSource,"'retest'"),'latest snapshot query follows existing policy');
+check(str_contains($handler,"['action'=>'list','actor'=>")&&str_contains($handler,'Mijn ontwikkelwachtrij')&&str_contains($handler,'Actuele opdrachten niet beschikbaar.'),'actor-scoped queue with unavailable state');
+check(str_contains($handler,'Vrijgeven voor ontwikkeling')&&str_contains($handler,'cc-development-release-v1:')&&str_contains($handler,"'action'=>'release-for-development'")&&str_contains($handler,"'sdk_ack'")&&str_contains($handler,'Vrijgave geregistreerd'),'explicit queued authorization, not direct SDK execution');
+check(str_contains($handler,'cc-request-review-v1:')&&str_contains($handler,"'action'=>'review'")&&str_contains($handler,'Besluit vastleggen')&&str_contains($handler,'Het start geen Codex-opdracht'),'internal decision route, not execution');
+$aiPlanStart=strpos($handler,'<h3>AI-ontwikkelvoorstel</h3>');
+$technicalStart=strpos($handler,'Technische beheeropties (alleen indien nodig)');
+check($aiPlanStart!==false&&$technicalStart!==false&&$aiPlanStart<$technicalStart,'AI-first, technical fallback secondary');
+check(str_contains($handler,'cc-ai-plan-v1:')&&str_contains($handler,'Laat AI de opdracht beoordelen')&&str_contains($handler,'Akkoord en vrijgeven voor ontwikkeling')&&str_contains($handler,"'authorize_analysis'=>true")&&str_contains($handler,"'plan_seq'=>(int)"),'separate exact proposal approval and data consent');
+$planForm=substr($handler,$aiPlanStart,$technicalStart-$aiPlanStart);
+check(!str_contains($planForm,'name="scope"')&&!str_contains($planForm,'name="instruction"')&&!str_contains($planForm,'name="notes"'),'no manual technical fields for AI plan');
+$requestView=file_get_contents($root.'/public/office-development-request.php');
+check(str_contains($requestView,"'release-queued','release-claimed'=>1")&&str_contains($requestView,'Vrijgave geregistreerd')&&str_contains($requestView,'Codex is nog niet gestart')&&str_contains($requestView,'Extern trackerbewijs nog niet actueel bevestigd'),'request detail distinguishes local release from confirmed execution');
 echo "OFFICE_SANDBOX_RELEASE_EVIDENCE_PASS\n";
 echo "OFFICE_SANDBOX_OVERVIEW_PASS\n";

@@ -7,6 +7,24 @@ require_once __DIR__.'/OfficeReportPhotoInstrument.php';
 
 final class OfficeReportPdfRenderer
 {
+    /** Avoid splitting a multibyte character in long research notes or URLs. */
+    private static function wrapParagraph(string $paragraph): array
+    {
+        if(!preg_match('/[\x80-\xff]/',$paragraph))return explode("\n",wordwrap($paragraph,80,"\n",true));
+        $lines=[];
+        while(strlen($paragraph)>80){
+            $part=substr($paragraph,0,80);
+            while($part!==''&&preg_match('//u',$part)!==1)$part=substr($part,0,-1);
+            if($part==='')throw new \InvalidArgumentException('invalid_report_text_encoding');
+            $cut=strrpos($part,' ');
+            $cut=$cut!==false&&$cut>0?$cut:strlen($part);
+            $lines[]=substr($paragraph,0,$cut);
+            $paragraph=ltrim(substr($paragraph,$cut),' ');
+        }
+        $lines[]=$paragraph;
+        return $lines;
+    }
+
     public static function render(
         array $draft,
         int $revision,
@@ -48,7 +66,7 @@ final class OfficeReportPdfRenderer
             float $size=11, bool $bold=false, bool $italic=false, bool $underline=false
         ) use ($pdf,&$y,$label):void {
             foreach (explode("\n",$text) as $paragraph) {
-                $lines=explode("\n",wordwrap($paragraph,80,"\n",true));
+                $lines=self::wrapParagraph($paragraph);
 
                 foreach ($lines as $line) {
                     if ($y>765) {

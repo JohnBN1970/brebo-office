@@ -461,6 +461,41 @@ if (getenv('OFFICE_TEST_FTD_PERSON_LINK_SCHEMA_INSTALL') === 'enabled') {
     officeTestMigrateFtdPersonLinks($db, $candidate);
 }
 
+// Internal innovation ideas are Office-owned business data, not broker/outbox records.
+// Explicit isolated-schema opt-in only; no runtime feature activation is performed here.
+if (getenv('OFFICE_TEST_INNOVATION_IDEAS_SCHEMA_INSTALL') === 'enabled') {
+    require_once $candidate.'/src/Approval/OfficeInnovationIdeaSchema.php';
+    $innovationStatements=\Brebo\Office\Approval\OfficeInnovationIdeaSchema::statements();
+    $innovationTables=array_keys(\Brebo\Office\Approval\OfficeInnovationIdeaSchema::COLUMNS);
+    if (count($innovationStatements)!==2 || $innovationTables!==[
+        'office_innovation_ideas','office_innovation_idea_events'
+    ]) throw new RuntimeException('UNREVIEWED_INNOVATION_IDEA_MIGRATION');
+    foreach ($innovationStatements as $index=>$statement) {
+        if (!str_starts_with($statement,'CREATE TABLE IF NOT EXISTS '.$innovationTables[$index].' (')
+            || !str_ends_with($statement,'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4')) {
+            throw new RuntimeException('UNREVIEWED_INNOVATION_IDEA_DDL');
+        }
+    }
+    $present=$db->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+        AND TABLE_NAME IN ('office_innovation_ideas','office_innovation_idea_events')")->fetchAll(PDO::FETCH_COLUMN);
+    if ($present!==[] && count($present)!==2) throw new RuntimeException('PARTIAL_INNOVATION_IDEA_SCHEMA');
+    $id=\Brebo\Office\Approval\OfficeInnovationIdeaSchema::MIGRATION;
+    $checksum=hash('sha256',implode(';',$innovationStatements));
+    $lookup=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+    $lookup->execute([$id]);$previous=$lookup->fetchColumn();
+    if ($previous!==false&&!hash_equals((string)$previous,$checksum)) {
+        throw new RuntimeException('INNOVATION_IDEA_MIGRATION_CHECKSUM_CHANGED');
+    }
+    if ($present===[] && $previous!==false) throw new RuntimeException('REGISTERED_INNOVATION_IDEA_SCHEMA_MISSING');
+    if ($present!==[] && $previous===false) throw new RuntimeException('UNREGISTERED_INNOVATION_IDEA_SCHEMA');
+    foreach ($innovationStatements as $statement) $db->exec($statement);
+    if (!\Brebo\Office\Approval\OfficeInnovationIdeaSchema::ready($db)) {
+        throw new RuntimeException('INNOVATION_IDEA_SCHEMA_UNVERIFIED');
+    }
+    $db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id,checksum) VALUES (?,?)')
+        ->execute([$id,$checksum]);
+    echo "OFFICE_TEST_INNOVATION_IDEA_SCHEMA_PASS\n";
+}
 // Private FTD source evidence: install only after explicit isolated test-DB approval.
 if (getenv('OFFICE_TEST_FTD_HOURS_SNAPSHOT_SCHEMA_INSTALL') === 'enabled') {
     require_once __DIR__.'/office_test_ftd_hours_snapshot_migration.php';

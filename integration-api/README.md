@@ -5,9 +5,10 @@ De Worker kan niets verzenden of in BREBO Office wijzigen. Resultaten hebben
 altijd `stored: false`, `sent: false` en verplichte menselijke controle.
 
 De Worker begrenst analyses vooraf met een atomaire limiet per minuut en een
-conservatief maandelijks tokenbudget. De budgetbewaking reserveert de maximale
-uitvoer plus een schatting van de invoer; hierdoor kan de werkelijke rekening
-niet ongemerkt boven de ingestelde technische grens uitkomen.
+conservatief maandelijks tokenbudget. De budgetbewaking reserveert de maximale uitvoer plus een schatting van
+de invoer; openbare webzoekacties reserveren extra token-equivalenten.
+Dit is een technische gebruiksgrens, geen gegarandeerd factuurplafond:
+zoektools, providerprijzen en werkelijk tokengebruik kunnen afwijken.
 
 ## Lokaal controleren
 
@@ -53,10 +54,41 @@ worden bewaard; nooit communicatie-inhoud, projectgegevens of AI-uitvoer.
 
 ## Productiedeployment en managed extraction acceptance
 
-Wijzigingen onder `integration-api/**` worden na merge naar `develop` door de
-Integration API workflow gevalideerd en naar Cloudflare Workers gedeployed.
-Daarna voert de workflow een productie-smoke uit op
+Wijzigingen onder `integration-api/**` worden via de centrale Office-test-CI
+gevalideerd, inclusief een Worker dry-run. Een develop-merge publiceert de
+gedeelde Cloudflare Worker niet. De bestaande workflow
+`integration-api-deploy.yml` is uitsluitend handmatig en gebruikt de
+beschermde Environment `production`. Publicatie vereist afzonderlijk
+bevoegd releaseakkoord; start deze niet vanuit een Office-test-batch.
+Na een bevoegde release voert de workflow een productie-smoke uit op
 `/v1/internal/document-extraction`. Die acceptance bewijst dat het endpoint
 zonder bearer-token fail-closed is en dat een synthetische PNG via de echte
 Workers AI binding naar niet-lege tekst wordt omgezet. De smoke gebruikt geen
 klantdata en bewaart het testdocument niet.
+
+
+## Innovatie: openbare zoekfunctie afzonderlijk vrijgeven
+
+De bestaande ondertekende agent-route krijgt uitsluitend na bevoegde
+Worker-release en privacytoets de volgende bindings/flags (elk exact
+`enabled`):
+
+- `OFFICE_AGENT_PROPOSALS_ENABLED`
+- `OFFICE_AGENT_INNOVATION_ENABLED`
+- `OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED`
+- `OFFICE_AGENT_INNOVATION_WEB_ENABLED`
+- `OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED`
+
+Ontbrekend/uitgeschakeld blokkeert de route. Behoud alle andere bestaande
+bindings, secrets, Finance- en extractiefuncties; geen globale reset.
+Verifieer modelbeschikbaarheid en ondersteuning van Responses API
+`web_search`, prijs-/budgetlimieten en account-specifieke retentievoorwaarden.
+`store:false` is geen bewijs van Zero Data Retention of afwezigheid van
+misbruikmonitoring. Alleen apart vrijgegeven algemene vragen; geen
+vertrouwelijke concepten, dossiers, persoonsgegevens of octrooidetails.
+Referentie: https://developers.openai.com/api/docs/guides/tools-web-search
+en https://developers.openai.com/api/docs/guides/your-data.
+
+De lokale VPS-preflight en de fictieve ingelogde praktijkproef staan in
+de centrale ontwikkelstraat. Een geslaagde routeprobe bewijst geen
+werkelijke zoekactie of modelcompatibiliteit.

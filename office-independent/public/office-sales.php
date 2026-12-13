@@ -54,6 +54,9 @@ try {
         if($id<1)throw new DomainException('Sla eerst het concept op.');
         if($action==='request_approval')$service->requestApproval($id,$revision,(string)($_POST['recipient']??''),(string)($_POST['message']??''));
         else{if(($_POST['confirmed']??'')!=='yes')throw new DomainException('Goedkeuring niet bevestigd.');$service->approve($id,$revision);}
+      } elseif ($action==='internal_note') {
+        if($id<1||!is_string($_POST['note']??null))throw new DomainException('Notitie ontbreekt.');
+        $service->addInternalNote($id,$revision,$_POST['note']);
       } elseif ($action==='receipt') {
         if (($_POST['confirmed']??'')!=='yes' || $id<1) throw new DomainException('Ontvangst niet bevestigd.');
         if(\Brebo\Office\Sales\OfficeSalesApproval::enabled()){
@@ -83,7 +86,7 @@ try {
     header('Content-Length: '.strlen($pdf));
     echo $pdf; exit;
   }
-  if($invoice!==null)$invoice['_issued_document']=$service->pdfMetadata((int)$invoice['id']);
+  if($invoice!==null){$invoice['_issued_document']=$service->pdfMetadata((int)$invoice['id']);$invoice['_office_history']=$service->auditHistory((int)$invoice['id']);}
   $draftPreview=null;$new=isset($_GET['new']);$termSelector=isset($_GET['terms']);
   if(isset($_GET['from_term'])){
     if(!$canWrite||$invoice!==null)throw new DomainException('Termijn niet beschikbaar.');

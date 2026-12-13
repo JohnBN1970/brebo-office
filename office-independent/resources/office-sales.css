@@ -3,3 +3,34 @@
 .sales-message{white-space:pre-wrap;overflow-wrap:anywhere}
 
 .sales-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:16px 0}.sales-filters label{margin:0;min-width:160px}.sales-filters input,.sales-filters select{margin:4px 0 0}.sales-row-actions{display:flex;gap:6px;flex-wrap:wrap}.sales-row-actions .button{white-space:nowrap;font-size:12px;padding:7px 10px}
+
+/* Invoice paper remains a light document in both Office themes. */
+.invoice-paper,.invoice-sidebar .side-card{color:#243242;--office-ink:#243242;--office-muted:#516476;--office-line:#ccd7e2;--office-ground:#fff;--office-raised:#f6f9fc;--office-surface:#fff;--office-blue:#145f94;color-scheme:light}
+.sales-financial-status{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:5px 10px;line-height:1.45;white-space:normal}
+.sales-financial-status.status-large{display:block;text-align:center;padding:11px 12px;font-size:15px}
+.sales-financial-status.status-gray{background:#e8edf2;color:#344252}
+.sales-financial-status.status-blue{background:#dcecff;color:#174e83}
+.sales-financial-status.status-orange{background:#ffead1;color:#894300}
+.sales-financial-status.status-yellow{background:#fff1b5;color:#654b00}
+.sales-financial-status.status-red{background:#fde4e4;color:#8f2929}
+.sales-financial-status.status-green{background:#d9f3e5;color:#145b36}
+.side-card .sales-info-title{margin:20px 0 12px}
+.sales-fact-info{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px;font-size:12px;margin:0}
+.sales-fact-info dt{color:#516476}.sales-fact-info dd{margin:0;text-align:right;overflow-wrap:anywhere;font-weight:600}
+.sales-moneybird{margin:0;padding:0;border:0;text-align:left;min-width:0}
+.side-card .sales-moneybird{margin:0;padding:0;border:0}
+.sales-moneybird summary{cursor:pointer;list-style-position:outside;font-size:12px;font-weight:600;overflow-wrap:anywhere}
+.sales-moneybird p{font-size:12px;line-height:1.5;margin:6px 0 0;white-space:normal}
+.moneybird-flag{font-size:18px;line-height:1;display:inline-block;vertical-align:-1px;margin-right:3px}
+.moneybird-flag.flag-neutral{color:#657589}.moneybird-flag.flag-confirmed{color:#16834d}.moneybird-flag.flag-attention{color:#a95900}.moneybird-flag.flag-error{color:#b52828}
+html[data-office-theme=night] .office-ui .overview .moneybird-flag.flag-neutral{color:#c1cada}
+html[data-office-theme=night] .office-ui .overview .moneybird-flag.flag-confirmed{color:#71df9e}
+html[data-office-theme=night] .office-ui .overview .moneybird-flag.flag-attention{color:#ffcb78}
+html[data-office-theme=night] .office-ui .overview .moneybird-flag.flag-error{color:#ffaaaa}
+html[data-office-theme=night] body.office-ui .invoice-paper,html[data-office-theme=night] body.office-ui .invoice-sidebar .side-card{color:#243242;background:#fff}
+html[data-office-theme=night] body.office-ui main :is(.invoice-paper,.invoice-sidebar) :is(input:not([type=hidden]),select,textarea){background-color:#fff!important;color:#243242!important;border-color:#ccd7e2!important}
+html[data-office-theme=night] body.office-ui main :is(.invoice-paper,.invoice-sidebar) :is(a.button,button){color:#fff}
+html[data-office-theme=night] body.office-ui main :is(.invoice-paper,.invoice-sidebar) :is(a.button.secondary,button.secondary){color:#36536c;background:#fff}
+html[data-office-theme=night] body.office-ui main .invoice-paper .remove-line{color:#526578;background:transparent}
+html[data-office-theme=night] body.office-ui main .invoice-paper tbody tr:hover td{background:#f6f9fc}
+@media(min-width:851px){.invoice-lines{min-width:0}.invoice-lines th,.invoice-lines td{overflow-wrap:anywhere}.invoice-lines input,.invoice-lines select{padding-inline:3px}}

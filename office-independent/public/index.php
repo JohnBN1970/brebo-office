@@ -102,6 +102,7 @@ $routes = [
   '/office-test/instellingen/acceptatie' => 'office-test-module-acceptance.php',
   '/office-test/instellingen/ontwikkelen' => 'office-development-center.php',
   '/office-test/instellingen/ontwikkelen/opdracht' => 'office-development-request.php',
+  '/office-test/ideeenbus' => 'office-innovation-ideas.php',
   '/office-test/instellingen' => 'office-settings.php',
   '/office-test/instellingen/email' => 'office-settings.php',
   '/office-test/instellingen/integraties' => 'office-archive-import.php',
@@ -189,6 +190,9 @@ $routes = [
   '/office-test/inzet/projectkaart' => 'office-onsite-project-map.php',
   '/office-test/inzet/zone/aanmaken' => 'office-onsite-zone-create.php',
 ];
+if ($path === '/office-test/ideeenbus' && getenv('OFFICE_TEST_INNOVATION_IDEAS_ENABLED') !== 'enabled') {
+  http_response_code(404); exit;
+}
 // Report studio remains opt-in and uses the existing test router boundary.
 if (in_array($path, ['/office-test/rapportagestudio', '/office-test/rapportagestudio/editor.js', '/office-test/rapportagestudio/autosave.js', '/office-test/rapportagestudio/style.css'], true)) {
   if (getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED') !== 'enabled' || getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED') !== 'enabled') {

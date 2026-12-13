@@ -98,6 +98,9 @@ jobs:
           php -l office-independent/public/office-development-request.php
           php -l office-independent/src/Approval/OfficeDevelopmentRequest.php
           php office-independent/tests/OfficeDevelopmentRequestTest.php
+          php -l office-independent/src/Approval/OfficeInnovationIdea.php
+          php -l office-independent/public/office-innovation-ideas.php
+          php office-independent/tests/OfficeInnovationIdeaTest.php
           python3 office-independent/tests/test_companycontrol_development_broker.py
           php -l office-independent/src/Approval/OfficeDevelopmentContext.php
           node --check office-independent/resources/office-theme.js
