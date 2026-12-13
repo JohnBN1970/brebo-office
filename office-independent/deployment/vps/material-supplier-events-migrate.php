@@ -5,7 +5,7 @@ function materialSupplierEventsMigrate(PDO $db,string $release,bool $apply):stri
     if(PHP_SAPI!=='cli'||$db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'||$db->inTransaction())throw new RuntimeException('CLI_MYSQL_REQUIRED');
     if(!in_array($db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','office_material_import_test'],true))throw new RuntimeException('TEST_DATABASE_REQUIRED');
     $sql=file_get_contents($release.'/schema/office-material-supplier-events.sql');
-    if(!is_string($sql)||!preg_match('/^--[^\n]*\nCREATE TABLE IF NOT EXISTS office_material_supplier_events \([\s\S]*\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n$/D',$sql))throw new RuntimeException('SUPPLIER_DDL_INVALID');
+    if(!is_string($sql)||!hash_equals('7e6ee96727978b5c5c4b9276ba438123cf2855f1',sha1('blob '.strlen($sql)."\0".$sql))||!preg_match('/^--[^\n]*\nCREATE TABLE IF NOT EXISTS office_material_supplier_events \([\s\S]*\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n$/D',$sql))throw new RuntimeException('SUPPLIER_DDL_INVALID');
     $checksum=hash('sha256',$sql);
     $id='material-supplier-events-20261213-v1';
     $q=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');

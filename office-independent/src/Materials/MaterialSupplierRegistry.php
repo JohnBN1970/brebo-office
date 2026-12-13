@@ -7,7 +7,6 @@ use Throwable;
 use Brebo\Office\Approval\OfficeTestSiteAdministratorAccess;
 
 require_once __DIR__.'/OfficeMaterialAccess.php';
-require_once dirname(__DIR__).'/Approval/OfficeTestSiteAdministratorAccess.php';
 
 /** Catalog supplier identity is bound once to the existing CRM supplier; no second relationship master. */
 final class MaterialSupplierRegistry
@@ -47,8 +46,9 @@ final class MaterialSupplierRegistry
         }catch(Throwable $e){return false;}
     }
     public function canManage():bool{
-        return $this->sourceReady()
-            &&(new OfficeMaterialAccess($this->db))->allows($this->actor,'read')
+        if(!$this->sourceReady())return false;
+        require_once dirname(__DIR__).'/Approval/OfficeTestSiteAdministratorAccess.php';
+        return (new OfficeMaterialAccess($this->db))->allows($this->actor,'read')
             &&(new OfficeMaterialAccess($this->db))->allows($this->actor,'import')
             &&(new OfficeTestSiteAdministratorAccess($this->db))->isAuthorized($this->actor,true);
     }
@@ -68,6 +68,16 @@ final class MaterialSupplierRegistry
             WHERE r.status='active' AND NOT EXISTS(SELECT 1 FROM office_crm_external_identities e WHERE e.provider_code=? AND e.relation_id=r.id)
             AND (?='' OR LOCATE(?,r.display_name)>0 OR CAST(r.id AS CHAR)=?) ORDER BY r.display_name,r.id LIMIT 50",
             [self::PROVIDER,$search,$search,$search])->fetchAll(PDO::FETCH_ASSOC);
+    }
+    /** One read projection for the list and import choices; publication rechecks the selected identity. */
+    public function bindings():array{
+        if(!$this->sourceReady())return [];
+        $rows=$this->query("SELECT a.supplier_id,r.id,r.display_name,r.status,
+            EXISTS(SELECT 1 FROM office_crm_relation_roles roles WHERE roles.relation_id=r.id AND roles.role_code='supplier') AS supplier_role
+            FROM office_material_supplier_events a JOIN office_crm_external_identities e
+            ON e.provider_code=? AND e.external_id=CAST(a.supplier_id AS CHAR) AND e.relation_id=a.relation_id
+            JOIN office_crm_relations r ON r.id=e.relation_id",[self::PROVIDER])->fetchAll(PDO::FETCH_ASSOC);
+        return array_column($rows,null,'supplier_id');
     }
     public function relationForSupplier(int $supplier):?array{
         if(!$this->sourceReady())return null;

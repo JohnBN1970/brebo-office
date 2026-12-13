@@ -35,20 +35,20 @@ if(materialSupplierEventsMigrate($db,dirname(__DIR__),true)!=='CREATED_REQUIRES_
 if(materialSupplierEventsMigrate($db,dirname(__DIR__),true)!=='ALREADY_REGISTERED')throw new RuntimeException('Supplier migration not idempotent');
 require_once __DIR__.'/../src/Documents/OfficeDocumentRegistry.php';
 foreach(\Brebo\Office\Documents\OfficeDocumentRegistry::schema()as$sql)$db->exec($sql);
-$db->exec("INSERT INTO office_operator_accounts VALUES('alice','alice-test',0,1),('bob','bob-test',0,1); INSERT INTO office_module_permissions VALUES('alice','materials','read'),('alice','materials','import'),('bob','materials','read'); INSERT INTO brebo_supplier(code,name,active)VALUES('CI-A','Leverancier A',1)");
-$alice=str_repeat('a',64);$bob=str_repeat('b',64);$q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
-foreach(['alice'=>$alice,'bob'=>$bob]as$id=>$token)$q->execute([hash('sha256',$token),$id,gmdate('Y-m-d H:i:s',time()+3600)]);
+$db->exec("INSERT INTO office_operator_accounts VALUES('alice','alice-test',0,1),('bob','bob-test',0,1),('charlie','charlie-test',0,1); INSERT INTO office_module_permissions VALUES('alice','materials','read'),('alice','materials','import'),('bob','materials','read'),('charlie','materials','read'),('charlie','materials','import'); INSERT INTO brebo_supplier(code,name,active)VALUES('CI-A','Leverancier A',1)");
+$alice=str_repeat('a',64);$bob=str_repeat('b',64);$charlie=str_repeat('c',64);$q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
+foreach(['alice'=>$alice,'bob'=>$bob,'charlie'=>$charlie]as$id=>$token)$q->execute([hash('sha256',$token),$id,gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=sys_get_temp_dir().'/office-material-http-'.bin2hex(random_bytes(8));mkdir($root,0700);mkdir($root.'/public',0700);mkdir($root.'/storage',0700);
 $page=realpath(__DIR__.'/../public/office-materials.php');
 $nav=realpath(__DIR__.'/../src/Intake/OfficeNavigation.php');
-file_put_contents($root.'/public/router.php',"<?php \$_SERVER['HTTPS']='on'; require ".var_export($nav,true)."; \\Brebo\\Office\\Intake\\OfficeNavigation::register(); require ".var_export($page,true).";");
+file_put_contents($root.'/public/router.php',"<?php \$_SERVER['HTTPS']='on'; if((\$_SERVER['HTTP_X_CI_SOURCE_UNRECONCILED']??'')==='1')putenv('OFFICE_TEST_MATERIAL_SOURCE_RECONCILED=disabled'); require ".var_export($nav,true)."; \\Brebo\\Office\\Intake\\OfficeNavigation::register(); require ".var_export($page,true).";");
 $env=getenv();foreach(['OFFICE_BASE_PATH'=>'/office-test','OFFICE_MATERIALS_ENABLED'=>'enabled','OFFICE_TEST_MATERIAL_SOURCE_RECONCILED'=>'enabled','OFFICE_TEST_MATERIAL_SUPPLIER_MANAGEMENT_ENABLED'=>'enabled','OFFICE_TEST_NAV_V2_ENABLED'=>'enabled','OFFICE_PUBLIC_HOST'=>'office-materials.test','OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>'root','OFFICE_INTAKE_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>$dsn,'OFFICE_MATERIALS_CANONICAL_DB_USER'=>'root','OFFICE_MATERIALS_CANONICAL_DB_PASSWORD'=>getenv('MATERIAL_TEST_PASSWORD')?:'','OFFICE_DOCUMENT_STORAGE_ROOT'=>$root.'/storage']as$key=>$value)$env[$key]=$value;
 putenv('OFFICE_BASE_PATH=/office-test');require_once __DIR__.'/../src/Intake/OfficeMount.php';$sessionName=\Brebo\Office\Intake\OfficeMount::cookieName('session');
 $port=random_int(18000,22000);$pipes=[];$process=proc_open([PHP_BINARY,'-S','127.0.0.1:'.$port,'-t',$root.'/public',$root.'/public/router.php'],[['pipe','r'],['file',$root.'/server.log','a'],['file',$root.'/server.log','a']],$pipes,null,$env);
 if(!is_resource($process))throw new RuntimeException('PHP test server could not start');
 $cookies=[];
-$request=static function(?string $token,array $post=[],string $query='',string $origin='https://office-materials.test')use($port,$sessionName,&$cookies):array{
- $headers=['Host: office-materials.test','Origin: '.$origin];$jar=$cookies;if($token!==null)$jar[$sessionName]=$token;
+$request=static function(?string $token,array $post=[],string $query='',string $origin='https://office-materials.test',bool $unreconciled=false)use($port,$sessionName,&$cookies):array{
+ $headers=['Host: office-materials.test','Origin: '.$origin];if($unreconciled)$headers[]='X-CI-Source-Unreconciled: 1';$jar=$cookies;if($token!==null)$jar[$sessionName]=$token;
  if($jar!==[])$headers[]='Cookie: '.implode('; ',array_map(static fn(string $k,string $v):string=>$k.'='.$v,array_keys($jar),array_values($jar)));
  $curl=curl_init('http://127.0.0.1:'.$port.'/office-test/materialen'.$query);
  curl_setopt_array($curl,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>10,CURLOPT_HTTPHEADER=>$headers,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_HEADERFUNCTION=>static function($handle,string $line)use(&$cookies):int{if(preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i',$line,$m))$cookies[$m[1]]=$m[2];return strlen($line);}]);
@@ -67,6 +67,10 @@ try{
  $supplierEmpty=$request($alice,[],'?view=suppliers&supplier_q=not-found');$expect($supplierEmpty['status']===200&&str_contains($supplierEmpty['body'],'Geen leveranciers gevonden.'),'supplier search before pagination');
  $bind=['action'=>'supplier_bind','csrf'=>$csrf,'relation_id'=>'11','mode'=>'link','supplier_code'=>'CI-A','reason'=>'CI verified existing supplier','confirm'=>'1'];
  $expect($request($bob,$bind,'?view=suppliers')['status']===403,'read-only cannot bind');
+ $expect($request($charlie,$bind,'?view=suppliers')['status']===403,'import right alone cannot bind');
+ $expect($request($alice,$bind,'?view=suppliers','https://office-materials.test',true)['status']===403,'unreconciled source blocks supplier mutation');
+ $expect($request($alice,['action'=>'preview','csrf'=>$csrf], '', 'https://office-materials.test',true)['status']===403,'unreconciled source blocks native import');
+ $expect((int)$db->query('SELECT COUNT(*) FROM office_material_supplier_events')->fetchColumn()===0,'rejected actions leave no audit or binding');
  $expect($request($alice,$bind,'?view=suppliers','https://other.test')['status']===403,'supplier origin check');
  $expect($request($alice,array_replace($bind,['csrf'=>'bad']),'?view=suppliers')['status']===403,'supplier CSRF check');
  $new=array_replace($bind,['relation_id'=>'12','mode'=>'create','supplier_code'=>'','reason'=>'CI new CRM supplier']);
