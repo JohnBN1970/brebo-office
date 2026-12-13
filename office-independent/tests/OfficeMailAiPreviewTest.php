@@ -148,6 +148,66 @@ try {
     $must($plain['head']==="Korte zakelijke vraag.\nDank."&&$plain['rest']==='','Ordinary message hidden');
     $mailView=file_get_contents(__DIR__.'/../public/office-email.php');
     $must(str_contains($mailView,'class="mail-invoice-fields"')&&str_contains($mailView,'Niet vastgesteld — controleer origineel')&&!str_contains($mailView,"if (!isset(\$mailAiResult['invoice'][\$key])) continue;"),'Missing invoice field hidden in review UI');
+    // Real synthetic invoice has side-by-side headers, not label/value on one line.
+    $columnSource="Leverancier".str_repeat(' ',58)."Factuurnummer\n"
+        ."Voorbeeld Bouwmaterialen Test BV".str_repeat(' ',38).$number."\n"
+        ."Fictieve leverancier - uitsluitend voor acceptatietest\n";
+    $labelled=\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($columnSource);
+    $must(($labelled['value']??null)===$number&&str_contains($columnSource,$labelled['evidence']),'Aligned PDF columns lost');
+    $markdown="| Leverancier | Factuurnummer | Factuurdatum |\n| --- | --- | --- |\n| Test BV | F-123 | 13-12-2026 |";
+    $must((\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($markdown)['value']??null)==='F-123','Structured table column lost');
+    foreach([
+        str_replace(str_repeat(' ',38).$number,str_repeat(' ',37).$number,$columnSource),
+        "Factuurnummer   Factuurdatum\n\f\nF-123          13-12-2026",
+        $markdown."\n| Other BV | F-124 | 13-12-2026 |",
+        "Leverancier   Factuurnummer\nTest BV       INV-123\nOther BV      INV-456",
+        "Proformafactuurnummer: F-123",
+        "Factuurnummer: F-123\nFactuurnummer: F-124",
+    ] as $unclear){
+        $must(\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($unclear)===null,'Ambiguous PDF table association accepted');
+    }
+    $flat="Factuurnummer 123456OtherField\nTotaal incl. BTW: 242,00";
+    $localProvider=static function($payload)use($provider,$missingNumber){$r=$provider($payload);$r['invoiceFields']=$missingNumber;return $r;};
+    $localPreview=new OfficeMailAiPreview($db,$localProvider,static fn()=>['status'=>'extracted','text'=>$flat],
+        static function($input)use($bytes,$columnSource,$must){$must($input===$bytes,'Layout extraction did not receive verified original');return $columnSource;});
+    $localResult=$localPreview->preview('7',71,11,true);
+    $must(($localResult['invoice']['invoice_number']['value']??null)===$number
+        &&$localResult['invoice_number_source']['attachmentSha256']===$stored['sha256']
+        &&$localResult['invoice_number_source']['sourceSha256']===hash('sha256',$columnSource)
+        &&$localResult['pdf_review_text']===null,'Local text layer not independently source bound');
+    $unavailableLayout=new OfficeMailAiPreview($db,$localProvider,static fn()=>['status'=>'extracted','text'=>$flat],static fn()=>null);
+    $unavailableResult=$unavailableLayout->preview('7',71,11,true);
+    $must(!isset($unavailableResult['invoice']['invoice_number'])&&$unavailableResult['invoice_number_source']===null
+        &&$unavailableResult['pdf_review_text']===$flat,'Unavailable layout invented a number or hid selected source');
+    $different=$missingNumber;
+    $different['invoice_number']=['value'=>'F-999','evidence'=>'F-999'];
+    $differentPreview=new OfficeMailAiPreview($db,static function($payload)use($provider,$different){$r=$provider($payload);$r['invoiceFields']=$different;return $r;},
+        static fn()=>['status'=>'extracted','text'=>$flat],static fn()=>$columnSource);
+    $differentResult=$differentPreview->preview('7',71,11,true);
+    $must(!isset($differentResult['invoice']['invoice_number']),'Local layout silently overrode conflicting AI candidate');
+    $revokedLayout=new OfficeMailAiPreview($db,$localProvider,static fn()=>['status'=>'extracted','text'=>$flat],
+        static function()use($db,$columnSource){$db->exec('UPDATE office_mail_mailbox_access SET can_read=0 WHERE operator_id=7 AND mailbox_id=1');return $columnSource;});
+    $deny(fn()=>$revokedLayout->preview('7',71,11,true),'Revoked access during layout returned evidence');
+    $db->exec('UPDATE office_mail_mailbox_access SET can_read=1 WHERE operator_id=7 AND mailbox_id=1');
+    // Real PDF text extraction when the existing native utilities are available.
+    if(\Brebo\Office\Mail\OfficeMailPdfLayout::available()){
+        $stream="BT /F1 12 Tf 50 750 Td (Leverancier) Tj ET\nBT /F1 12 Tf 330 750 Td (Factuurnummer) Tj ET\n"
+            ."BT /F1 12 Tf 50 730 Td (Voorbeeld Test BV) Tj ET\nBT /F1 12 Tf 330 730 Td (INV-123) Tj ET\n";
+        $objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Length '.strlen($stream)." >>\nstream\n".$stream."endstream"];
+        $real="%PDF-1.4\n";$offsets=[];
+        foreach($objects as $i=>$object){$offsets[]=strlen($real);$real.=($i+1)." 0 obj\n".$object."\nendobj\n";}
+        $xref=strlen($real);$real.="xref\n0 6\n0000000000 65535 f \n";
+        foreach($offsets as $offset)$real.=sprintf("%010d 00000 n \n",$offset);
+        $real.="trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n".$xref."\n%%EOF\n";
+        $layout=\Brebo\Office\Mail\OfficeMailPdfLayout::extract($real);
+        $must(is_string($layout)&&(\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($layout)['value']??null)==='INV-123','Real PDF layout extraction failed');
+        $must(\Brebo\Office\Mail\OfficeMailPdfLayout::extract("%PDF-1.4\ninvalid\n")===null,'Invalid PDF accepted');
+        echo "OFFICE_MAIL_NATIVE_PDF_LAYOUT=PASS\n";
+    }else{
+        echo "OFFICE_MAIL_NATIVE_PDF_LAYOUT=NOT_AVAILABLE\n";
+    }
     $before=$providerCalls;
     $unavailablePdf=new OfficeMailAiPreview($db,$provider,static fn()=>['status'=>'provider_unavailable']);
     $deny(fn()=>$unavailablePdf->preview('7',71,11,true),'Unavailable PDF silently fell back to email');

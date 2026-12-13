@@ -727,8 +727,17 @@ $invoiceLabels=['supplier'=>'Leverancier','invoice_number'=>'Factuurnummer','inv
 <?php if ($mailAiResult['invoice']===[]): ?><p>Geen voldoende betrouwbare factuurvelden gevonden. Controleer het origineel.</p><?php endif; ?>
 <dl class="mail-invoice-fields"><?php foreach ($invoiceLabels as $key=>$label): ?>
 <dt><?= htmlspecialchars($label,ENT_QUOTES,'UTF-8') ?></dt>
-<dd><?php if (isset($mailAiResult['invoice'][$key])): ?><?= htmlspecialchars((string)$mailAiResult['invoice'][$key]['value'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?><?php if (isset($mailAiResult['invoice'][$key]['evidence'])): ?><small>Bron: <?= htmlspecialchars($mailAiResult['invoice'][$key]['evidence'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif; ?><?php else: ?><span class="muted">Niet vastgesteld — controleer origineel</span><?php endif; ?></dd>
+<dd><?php if (isset($mailAiResult['invoice'][$key])): ?><?= htmlspecialchars((string)$mailAiResult['invoice'][$key]['value'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?><?php if (isset($mailAiResult['invoice'][$key]['evidence'])): ?><small><?= $key==='invoice_number'&&isset($mailAiResult['invoice_number_source'])?'Bron (lokale PDF-tekst): ':'Bron: ' ?><?= htmlspecialchars($mailAiResult['invoice'][$key]['evidence'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif; ?><?php else: ?><span class="muted">Niet vastgesteld — controleer origineel</span><?php endif; ?></dd>
 <?php endforeach; ?></dl>
+<?php if (isset($mailAiResult['invoice_number_source'])): ?>
+<p class="muted">Factuurnummer uit de lokale tekstlaag van exact dezelfde gecontroleerde PDF. Bronhash tekstlaag: <?= htmlspecialchars($mailAiResult['invoice_number_source']['sourceSha256'],ENT_QUOTES,'UTF-8') ?></p>
+<?php endif; ?>
+<?php if (is_string($mailAiResult['pdf_review_text']??null)): ?>
+<details class="mail-body-more"><summary>Bekijk uitgelezen PDF-tekst (factuurnummer niet vastgesteld)</summary>
+<p class="muted">Alleen de reeds geselecteerde zakelijke PDF-tekst; niet opgeslagen als nieuw dossier. Controleer het origineel.</p>
+<div class="mail-body"><?= htmlspecialchars($mailAiResult['pdf_review_text'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div>
+</details>
+<?php endif; ?>
 <?php foreach ($mailAiResult['invoice_warnings']??[] as $warning): ?><p role="status"><?= htmlspecialchars($warning,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p><?php endforeach; ?>
 <?php endif; ?>
 <p class="muted">Dit is een tijdelijk leesvoorstel. Er is geen dossier of factuur aangemaakt; het originele bericht blijft ongewijzigd.</p>
