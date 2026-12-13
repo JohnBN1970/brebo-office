@@ -290,8 +290,8 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
     if(usageError)return usageError;
     const {actorId,messageId,sourceSha256,attachmentSha256,sourceTruncated}=parsed.data;
     try{
-      const result=await readMailProposal(parsed.data,env);
-      return Response.json({status:"ok",request_id:requestId,proposal:{text:result.summary,suggestedTools:[],humanReviewRequired:true,mailObservation:result,source:{actorId,messageId,sourceSha256,attachmentSha256,sourceTruncated}}},{headers:{"Cache-Control":"no-store"}});
+      const {invoiceFields,...result}=await readMailProposal(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{text:result.summary,suggestedTools:[],humanReviewRequired:true,mailObservation:result,invoiceFields,source:{actorId,messageId,sourceSha256,attachmentSha256,sourceTruncated}}},{headers:{"Cache-Control":"no-store"}});
     }catch(error){
       if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
       if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);

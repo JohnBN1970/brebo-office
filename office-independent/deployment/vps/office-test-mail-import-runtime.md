@@ -1,0 +1,15 @@
+# Office-test — private Maildir-import als FPM-gebruiker
+
+De VPS had een lokale root-only wrapper `/usr/local/lib/brebo/office-mail-import.php` die de deploy-schrijfbare release als root uitvoert. Daardoor werden nieuwe PDF-originelen root:root/0600. De bestaande native importer blijft leidend. De in deze batch opgenomen root-only bootstrap `deployment/vps/office-test-mail-import-runtime.py` leest alleen de noodzakelijke FPM-importinstellingen, verifieert de database en exact één actieve functionele collector (`beheer@testmail.brebobv.nl`), geeft via descriptor-gebonden ACL uitsluitend leesrechten op deze Maildir en behoudt het bestaande lock-inode. De PHP-import wordt vervolgens permanent uitgevoerd als `brebo-deploy`. Geen root-uitvoering van PHP uit de release. De bootstrap weigert onbekende ACL's, symlinks, extra actieve functionele mailboxes en afwijkende opslag/configuratie. Geen automatische privé-import.
+
+Installatie uitsluitend na geteste merge en bevestigde actieve Office-test-release, als bevoegde VPS-beheerder: kopieer de bootstrap eerst naar een private root-owned staginglocatie; vergelijk het Git-blobhash van de kopie met het exacte gereviewde blob uit deze PR; installeer als root:root 0700 in `/usr/local/sbin/office-test-mail-import-runtime`. Voer `sudo /usr/local/sbin/office-test-mail-import-runtime --check` uit. Dit wijzigt geen mailboxrechten of records. Bij BLOCKED: laat de bestaande service intact; los alleen het expliciet gevonden configuratieverschil op. Geen geheimen afdrukken. De `OFFICE_INTAKE_*`-waarden moeten als letterlijke, niet-ambigue waarden in de root-only testpool staan.
+
+Controleer vóór omschakeling de afzonderlijke bestaande `brebo-office-test-mail-attachments.service` op bron en eventuele onafhankelijke taken; verwijder of schakel die niet stilzwijgend uit. Alleen de bestaande mail-importtimer en service worden omgezet. Bewaar bestaande drop-ins en ACL/lockstatus met root-only backup; stop de importtimer en service tijdens de omschakeling. Voeg na geslaagde preflight een nieuwe drop-in toe (niet over een bestaande heen):
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/local/sbin/office-test-mail-import-runtime --run
+````
+
+De unit zelf behoudt de bestaande rootbootstrap, maar alle PHP-code uit de release draait na privilege-drop onder brebo-deploy. Herlaad systemd, start de service, controleer `MAIL_IMPORT_RUN_AS=brebo-deploy` en `MAILDIR_FAILURES=0`; start de bestaande timer opnieuw. Bij mislukking: stop, verwijder uitsluitend de nieuwe drop-in, herstel de vooraf geback-upte ACL's/lockrechten en herlaad de oude unit. Behoud ontvangen mails en bestaande database/originelen. Eerder root-owned originelen worden niet breed gechownd; herstel uitsluitend aantoonbare originele bestanden met hashcontrole via de bevoegde beheerroute. Praktijkacceptatie vereist een nieuw fictief PDF-bericht, twee succesvolle imports, origineel eigendom brebo-deploy/0600, download, AI-velden en geen duplicaat of automatische boeking. Controleer ook dat een volgende release en mailimport dezelfde rechten behouden. Geen productie-uitrol of nieuwe timer.

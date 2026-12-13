@@ -470,3 +470,11 @@ body.office-mail-page main .mail-reader-tools { display:flex;flex-wrap:wrap;gap:
   body.office-mail-page main { margin:0;padding:0; }
   body.office-mail-page main .mail-reading { height:auto;max-height:none;overflow:visible; }
 }
+
+/* Compact mail reader; original copy/reply source is unchanged. */
+body.office-mail-page main .mail-message-content { margin-top:16px; }
+body.office-mail-page main .mail-body-more { margin-top:12px;border-top:1px solid var(--office-line,#dce3eb);padding-top:10px; }
+body.office-mail-page main .mail-body-more summary { cursor:pointer;font-weight:600; }
+body.office-mail-page main .mail-body-more .mail-body { margin-top:10px; }
+body.office-mail-page main #mail-ai dd small { display:block;color:var(--office-muted,#586c80);white-space:pre-wrap;overflow-wrap:anywhere; }
+@media print { body.office-mail-page main .mail-message-content.mail-attachments { display:block!important; } body.office-mail-page main .mail-body-more summary { display:none; } }

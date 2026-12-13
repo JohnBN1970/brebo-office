@@ -123,6 +123,8 @@ try {
                     }
                     require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityRepository.php';
                     $dealId=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->create((int)$lead['relation_id'],(string)$lead['title']);
+                    require_once dirname(__DIR__).'/src/Process/OfficeLeadQualification.php';
+                    \Brebo\Office\Process\OfficeLeadQualification::seedDealCategories($db,(int)$id,$dealId,(string)$operator->operatorId);
                     $q=$db->prepare('UPDATE office_crm_opportunities SET description=? WHERE id=?');
                     $q->execute([$lead['description'],$dealId]);
                     if ($ids!==[]) {
@@ -439,7 +441,7 @@ if (isset($item)) {
             echo '<section aria-label="FR-201 intakecontrole"><h2>FR-201 · Intakecontrole (v1.0)</h2>';
             if ($readiness['complete']) echo '<p>Alle verplichte intakevelden zijn geregistreerd.</p>';
             else {
-                echo '<p>Deze lead is nog geen volledige intake. Ontbrekende onderdelen:</p><ul>';
+                echo '<p>Volledig FR-201 dossier: onderstaande gegevens zijn nog niet geregistreerd. Technische uitwerking mag in de Deal plaatsvinden; dit overzicht is geen kwalificatieblokkade.</p><ul>';
                 require_once dirname(__DIR__).'/src/Process/OfficeFr201Intake.php';
                 $fields = \Brebo\Office\Process\OfficeFr201Intake::fields();
                 foreach ($readiness['missing'] as $field) {
