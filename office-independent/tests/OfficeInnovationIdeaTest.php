@@ -2,9 +2,11 @@
 declare(strict_types=1);
 use Brebo\Office\Approval\OfficeInnovationIdea as Idea;
 use Brebo\Office\Approval\OfficeInnovationIdeaSchema as Schema;
+use Brebo\Office\Approval\OfficeInnovationFeasibility as Feasibility;
 $root=dirname(__DIR__);
 require_once $root.'/src/Approval/OfficeInnovationIdea.php';
 require_once $root.'/src/Approval/OfficeInnovationIdeaSchema.php';
+require_once $root.'/src/Approval/OfficeInnovationFeasibility.php';
 function ideaVerify(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);}
 function ideaDenied(callable $fn,string $label):void{try{$fn();}catch(InvalidArgumentException $e){return;}throw new RuntimeException($label);}
 $session=str_repeat('a',64);$id=str_repeat('b',32);$event=str_repeat('c',32);
@@ -92,4 +94,36 @@ require_once $deployment.'/office_test_innovation_idea_acceptance.php';
 $parameters=(new ReflectionFunction('officeTestInnovationIdeaAcceptance'))->getParameters();
 ideaVerify(array_map(static fn(ReflectionParameter $p):string=>$p->getName(),$parameters)===['db','active','fixture'],
     'helper can load and receives verified active release root');
+// Local research is independent of the provider, and has no verified-fact claim.
+$researchNonce=str_repeat('d',32);
+$research=['idea_id'=>$id,'expected_revision'=>'2','research_id'=>$researchNonce,
+    'research_csrf'=>Feasibility::csrf($session,$id,2,$researchNonce),'mode'=>'local'];
+ideaVerify(Feasibility::request($research+['question'=>'Do not send this.'],'19',$session,$origin)['question']===null,'internal research never sends a question');
+ideaDenied(fn()=>Feasibility::request(array_replace($research,['expected_revision'=>'3']),'19',$session,$origin),'research revision bound CSRF');
+ideaDenied(fn()=>Feasibility::request(array_replace($research,['idea_id'=>str_repeat('e',32)]),'19',$session,$origin),'research idea bound CSRF');
+ideaDenied(fn()=>Feasibility::request($research,'19',$session,'https://office.brebobv.nl'),'production research denied');
+foreach(Feasibility::CRITERIA as [$label,$question])ideaVerify(str_contains(Feasibility::localNote('process',2),$label),'complete local criterion '.$label);
+ideaVerify(strlen(Feasibility::localNote('process',2))<=4000&&str_contains(Feasibility::localNote('software',2),'Sandbox-proef'),'bounded category-specific worksheet');
+$flags=['OFFICE_BASE_PATH'=>'/office-test','OFFICE_TEST_INNOVATION_IDEAS_ENABLED'=>'enabled','OFFICE_TEST_AI_PROPOSALS_ENABLED'=>'enabled',
+    'OFFICE_TEST_AI_INNOVATION_ENABLED'=>'enabled','OFFICE_TEST_AI_INNOVATION_PRIVACY_VERIFIED'=>'enabled','OFFICE_INTEGRATION_SHARED_SECRET'=>str_repeat('z',32)];
+$old=[];foreach($flags as $key=>$value){$old[$key]=getenv($key);putenv($key.'='.$value);}
+try{
+    $question='Fictieve algemene onderzoeksvraag';
+    $ai=array_replace($research,['mode'=>'ai','question'=>$question]);
+    ideaDenied(fn()=>Feasibility::request($ai,'19',$session,$origin),'AI requires explicit public scope');
+    $ai['public_scope_confirmed']='yes';
+    ideaVerify(Feasibility::request($ai,'19',$session,$origin)['question']===$question,'exact cleared question');
+    putenv('OFFICE_TEST_AI_INNOVATION_PRIVACY_VERIFIED=disabled');
+    ideaDenied(fn()=>Feasibility::request($ai,'19',$session,$origin),'privacy gate');
+    $criteria=array_fill_keys(array_keys(Feasibility::CRITERIA),['hypothesis'=>'Fictieve aanname.','counterpoint'=>'Fictief tegenbewijs.','verification'=>'Fictieve proef met meetgrens.']);
+    $proposal=['humanReviewRequired'=>true,'suggestedTools'=>[],'source'=>['category'=>'process','questionSha256'=>hash('sha256',$question)],
+        'innovationFeasibility'=>['criteria'=>$criteria,'human_review_required'=>true]];
+    $note=Feasibility::aiNote($proposal,'process',$question,2);
+    ideaVerify(str_contains($note,'geen bronnen geverifieerd')&&str_contains($note,$question)&&strlen($note)<=4000,'AI draft is explicit and bounded');
+    $bad=$proposal;unset($bad['innovationFeasibility']['criteria']['pilot']);
+    $denied=false;try{Feasibility::aiNote($bad,'process',$question,2);}catch(RuntimeException){$denied=true;}
+    ideaVerify($denied,'incomplete AI proposal denied');
+    $denied=false;try{Feasibility::aiNote($proposal,'process','Andere fictieve vraag',2);}catch(RuntimeException){$denied=true;}
+    ideaVerify($denied,'wrong AI source denied');
+}finally{foreach($old as $key=>$value){if($value===false)putenv($key);else putenv($key.'='.$value);}}
 echo "OFFICE_INNOVATION_IDEA_PASS\n";

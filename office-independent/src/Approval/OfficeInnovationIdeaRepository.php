@@ -91,6 +91,22 @@ final class OfficeInnovationIdeaRepository
         }
     }
 
+    /** Server-owned, current, administrator-only context for read-only feasibility preparation. */
+    public function feasibilityContext(string $operatorId,string $uuid,int $revision): array
+    {
+        $this->requireSchema();
+        if(!$this->admin($operatorId)||!preg_match('/\A[1-9][0-9]{0,18}\z/D',$operatorId)
+            ||!preg_match('/\A[a-f0-9]{32}\z/D',$uuid)||$revision<1) {
+            throw new DomainException('Geen bevoegdheid voor haalbaarheidsonderzoek.');
+        }
+        $q=$this->db->prepare('SELECT category,status,revision FROM office_innovation_ideas WHERE idea_uuid=?');
+        $q->execute([$uuid]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if($row===false||(int)$row['revision']!==$revision||!isset(OfficeInnovationIdea::CATEGORIES[$row['category']])) {
+            throw new DomainException('Het idee is gewijzigd of niet beschikbaar.');
+        }
+        return ['category'=>$row['category'],'status'=>$row['status'],'revision'=>(int)$row['revision']];
+    }
+
     public const PAGE_SIZE = 20;
 
     public function listForOperator(string $operatorId, int $requestedPage = 1): array
