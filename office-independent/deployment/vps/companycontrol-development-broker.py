@@ -68,6 +68,11 @@ class Outbox:
                 updated TEXT NOT NULL, external_id INTEGER, detail TEXT NOT NULL DEFAULT ''
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS request_actor ON requests(actor,created)")
+            # Additive, isolated read projection. The external tracker stays authoritative.
+            db.execute("""CREATE TABLE IF NOT EXISTS tracker_status (
+                request_id TEXT PRIMARY KEY, external_id INTEGER NOT NULL,
+                state TEXT NOT NULL, checked_at TEXT NOT NULL, observed_at TEXT
+            )""")
 
     @contextlib.contextmanager
     def db(self):
@@ -100,8 +105,12 @@ class Outbox:
         if not valid(r"[1-9][0-9]{0,19}", actor):
             raise ValueError("invalid actor")
         with self.db() as db:
-            rows = db.execute("""SELECT id,module,title,description,state,created,updated,external_id,detail
-                FROM requests WHERE actor=? ORDER BY created DESC,id DESC LIMIT 15""", (actor,))
+            rows = db.execute("""SELECT r.id,r.module,r.title,r.description,r.state,r.created,r.updated,
+                    r.external_id,r.detail,t.state AS tracker_state,t.checked_at AS tracker_checked_at,
+                    t.observed_at AS tracker_observed_at
+                FROM requests r LEFT JOIN tracker_status t
+                  ON t.request_id=r.id AND t.external_id=r.external_id
+                WHERE r.actor=? ORDER BY r.created DESC,r.id DESC LIMIT 15""", (actor,))
             return {"ok": True, "requests": [dict(row) for row in rows]}
 
     def claim(self):
@@ -124,6 +133,41 @@ class Outbox:
                          WHERE id=? AND state='sending'""",
                           (state, detail, external_id, now(), request_id)).rowcount != 1:
                 raise RuntimeError("request claim no longer valid")
+
+    def refresh_one(self, provider, allow_public=False):
+        """One read-only refresh. Never interpret tracker closure as functional or live acceptance."""
+        with self.db() as db:
+            row = db.execute("""SELECT r.id,r.external_id,r.delivery FROM requests r
+                LEFT JOIN tracker_status t ON t.request_id=r.id AND t.external_id=r.external_id
+                WHERE r.state='submitted' AND r.external_id IS NOT NULL
+                  AND (t.checked_at IS NULL OR t.checked_at<=?)
+                ORDER BY COALESCE(t.checked_at,''),r.created,r.id LIMIT 1""",
+                ((datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(minutes=5)).isoformat(timespec="seconds"),)).fetchone()
+        if row is None:
+            return "idle"
+        row = dict(row)
+        state = "unverified"
+        observed = None
+        try:
+            visibility = provider.visibility()
+            if visibility == "private" or (
+                visibility == "public" and allow_public and row["delivery"] == "public-consent"
+            ):
+                candidate = provider.issue_state(row["external_id"], row["id"])
+                if candidate in ("open", "closed_completed", "closed_not_planned", "closed_unknown"):
+                    state = candidate
+                    observed = now()
+        except Exception:
+            # Do not expose provider responses, names, credentials or issue contents.
+            pass
+        with self.db() as db:
+            db.execute("""INSERT INTO tracker_status(request_id,external_id,state,checked_at,observed_at)
+                SELECT id,external_id,?,?,? FROM requests
+                WHERE id=? AND external_id=? AND state='submitted'
+                ON CONFLICT(request_id) DO UPDATE SET external_id=excluded.external_id,
+                  state=excluded.state,checked_at=excluded.checked_at,observed_at=excluded.observed_at""",
+                (state, now(), observed, row["id"], row["external_id"]))
+        return state
 
     def dispatch_one(self, provider, allow_public=False):
         row = self.claim()
@@ -163,7 +207,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class GitHubProvider:
-    """Fixed repository; issue creation only. No user-controlled URLs or action endpoints."""
+    """Fixed repository; issue creation and exact receipt-bound reads only."""
 
     def __init__(self, token):
         if not token or len(token) > 1024 or not token.isascii() or any(c.isspace() for c in token):
@@ -172,7 +216,9 @@ class GitHubProvider:
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     def request(self, suffix="", payload=None):
-        if suffix not in ("", "/issues"):
+        valid_read = payload is None and (suffix == "" or re.fullmatch(r"/issues/[1-9][0-9]{0,18}", suffix))
+        valid_create = suffix == "/issues" and isinstance(payload, dict) and set(payload) == {"title", "body"}
+        if not valid_read and not valid_create:
             raise ValueError("invalid endpoint")
         request = urllib.request.Request(
             API + suffix, data=None if payload is None else json.dumps(payload).encode(),
@@ -202,6 +248,25 @@ class GitHubProvider:
            "https://github.com/" + REPO + "/issues/" + str(number) or "pull_request" in result:
             raise ValueError("unexpected receipt")
         return number
+
+
+    def issue_state(self, number, request_id):
+        if type(number) is not int or not 1 <= number <= 9999999999999999999 or not valid(r"[a-f0-9]{32}", request_id):
+            raise ValueError("invalid receipt")
+        result = self.request("/issues/" + str(number))
+        if result.get("number") != number or result.get("html_url") != \
+           "https://github.com/" + REPO + "/issues/" + str(number) or "pull_request" in result:
+            raise ValueError("unexpected receipt")
+        body = result.get("body")
+        marker = "Transportreferentie: CC-" + request_id
+        if not isinstance(body, str) or body.splitlines().count(marker) != 1:
+            raise ValueError("receipt reference not confirmed")
+        if result.get("state") == "open":
+            return "open"
+        if result.get("state") != "closed":
+            raise ValueError("unknown tracker state")
+        return {"completed": "closed_completed", "not_planned": "closed_not_planned"}.get(
+            result.get("state_reason"), "closed_unknown")
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -249,11 +314,18 @@ def main():
             raise SystemExit("Unsafe state file")
     outbox = Outbox(STATE)
     if args.command == "dispatch-one":
-        if os.environ.get("CC_DEV_ISSUES_DISPATCH_ENABLED") != "true":
-            raise SystemExit("External delivery disabled")
+        dispatch_enabled = os.environ.get("CC_DEV_ISSUES_DISPATCH_ENABLED") == "true"
+        status_enabled = os.environ.get("CC_DEV_ISSUES_STATUS_ENABLED") == "true"
+        if not dispatch_enabled and not status_enabled:
+            raise SystemExit("External delivery and status reads disabled")
         credentials = pathlib.Path(os.environ["CREDENTIALS_DIRECTORY"]) / "github-issues-token"
         token = credentials.read_text(encoding="ascii").strip()
-        print(outbox.dispatch_one(GitHubProvider(token), os.environ.get("CC_DEV_PUBLIC_ISSUES_ENABLED") == "true"))
+        provider = GitHubProvider(token)
+        allow_public = os.environ.get("CC_DEV_PUBLIC_ISSUES_ENABLED") == "true"
+        result = outbox.dispatch_one(provider, allow_public) if dispatch_enabled else "idle"
+        if result == "idle" and status_enabled:
+            result = outbox.refresh_one(provider, allow_public)
+        print(result)
         return
     trusted_directory(SOCKET.parent)
     peer = os.environ.get("CC_DEV_FPM_PEER_USER", "")
