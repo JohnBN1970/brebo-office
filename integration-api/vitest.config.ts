@@ -27,6 +27,8 @@ export default defineConfig({
             const vision = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_maintenance_photo_observation";
             const editorial = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_maintenance_text";
             const mailRead = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_mail_read";
+            const innovation = (payload as { text?: { format?: { name?: string } } })?.text?.format?.name === "brebo_innovation_feasibility";
+            if(innovation){const selected=JSON.parse(userText);if(Object.keys(selected).join(",")!=="category,question"||typeof selected.question!=="string"||typeof selected.category!=="string")return Response.json({error:"unexpected innovation context"},{status:400});}
             if(mailRead){const selected=JSON.parse(userText);if(Object.keys(selected).join(",")!=="sourceText,sourceTruncated"||typeof selected.sourceText!=="string"||typeof selected.sourceTruncated!=="boolean")return Response.json({error:"unexpected mail context"},{status:400});}
             if(editorial){const selected=JSON.parse(userText);if(Object.keys(selected).join(",")!=="text"||typeof selected.text!=="string")return Response.json({error:"unexpected context"},{status:400});}
             if (vision && (!JSON.stringify(payload).includes('"type":"input_image"') || !JSON.stringify(payload).includes("data:image/jpeg;base64,"))) {
@@ -37,6 +39,7 @@ export default defineConfig({
             const output = userText.includes("Providerfout")
               ? {}
               : mailRead ? { intent:"invoice",summary:"Fictieve factuur ter controle.",evidence:"Factuurnummer 123456",confidence:0.91,human_review_required:true,invoiceFields:{supplier:{value:"Verzonnen leverancier",evidence:"Verzonnen leverancier"},invoice_number:{value:"123456",evidence:"Factuurnummer 123456"},invoice_date:null,amount_ex_vat:null,vat_amount:null,amount_inc_vat:{value:"121,00",evidence:"Totaal incl. BTW: 121,00"},iban:null} }
+              : innovation ? { criteria:Object.fromEntries(["technical","alternatives_market","businesscase","regulation","ip","subsidy","environment","partners","risk","pilot"].map(key=>[key,{hypothesis:"Fictieve aanname.",counterpoint:"Fictief tegenargument.",verification:"Meet de proef en toets de grens."}])),human_review_required:true }
               : editorial ? { text:"Professionele fictieve toelichting.",human_review_required:true }
               : vision ? { summary: "Fictieve foto-observatie.", observations: [{ building_part: "Kozijn", visible_evidence: "Verflaag lokaal beschadigd", possible_defect: "Aantasting verflaag", suggested_follow_up: "Ter plaatse controleren" }], limitations: ["Geen verborgen gebreken vastgesteld"], human_review_required: true }
               : language ? {status:"translated",detected_language:"pl",translated_text:languageSource.startsWith("OnSiteLengthFixture ") ? languageSource.replace("Wymiar","Maat") : "Maat 1200 mm",warning:null}

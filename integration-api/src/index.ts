@@ -7,6 +7,8 @@ import { maintenancePhotoRequestSchema } from "./agent-maintenance-photo";
 import { maintenanceTextRequestSchema } from "./agent-maintenance-text";
 import { rewriteMaintenanceText, readMailProposal } from "./openai";
 import { mailReadRequestSchema } from "./agent-mail-read";
+import { innovationFeasibilityRequestSchema } from "./agent-innovation-feasibility";
+import { proposeInnovationFeasibility } from "./openai";
 import { languageRequestSchema, employeeLanguageSchema, previewLanguage, type OnSiteEmployeeLanguageEnv } from "./onsite-language";
 import { speechRequestSchema, decodeSpeechWave, speechPreview, MAX_SPEECH_BODY_BYTES } from "./onsite-speech";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
@@ -292,6 +294,27 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
     try{
       const {invoiceFields,...result}=await readMailProposal(parsed.data,env);
       return Response.json({status:"ok",request_id:requestId,proposal:{text:result.summary,suggestedTools:[],humanReviewRequired:true,mailObservation:result,invoiceFields,source:{actorId,messageId,sourceSha256,attachmentSha256,sourceTruncated}}},{headers:{"Cache-Control":"no-store"}});
+    }catch(error){
+      if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+  if(raw && typeof raw==="object" && "kind" in raw && raw.kind==="innovation_feasibility"){
+    const innovationFlags=env as Env & { OFFICE_AGENT_INNOVATION_ENABLED?:string; OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED?:string };
+    if(innovationFlags.OFFICE_AGENT_INNOVATION_ENABLED!=="enabled" || innovationFlags.OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED!=="enabled")
+      return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed=innovationFeasibilityRequestSchema.safeParse(raw);
+    if(!parsed.success || await sha256Hex(parsed.data.question)!==parsed.data.questionSha256)
+      return errorResponse(400,"invalid_request","Invalid innovation research request.",requestId);
+    const usageError=await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength);
+    if(usageError)return usageError;
+    try{
+      const result=await proposeInnovationFeasibility(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{
+        text:"Concept onderzoeksopzet; geen bronnen geverifieerd.",suggestedTools:[],humanReviewRequired:true,
+        innovationFeasibility:result,source:{category:parsed.data.category,questionSha256:parsed.data.questionSha256}
+      }},{headers:{"Cache-Control":"no-store, private"}});
     }catch(error){
       if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
       if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
