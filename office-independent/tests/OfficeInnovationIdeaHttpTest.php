@@ -247,7 +247,7 @@ try{
     // Real local scenario preview, manual save, report assembly and exports from the saved revision.
     $scenarioForm=$form($archiveHtml,'businesscase_preview');
     $must(isset($scenarioForm['research_csrf'],$scenarioForm['expected_revision']),'scenario_form_available');
-    $scenarioForm+=['investment'=>'12000','annual_benefit'=>'8000','annual_cost'=>'2000','horizon'=>'5','assumptions'=>'Fictieve testgrondslag voor financiële berekening.'];
+    $scenarioForm+=['investment'=>'12000','annual_benefit'=>'8000','annual_cost'=>'2000','horizon'=>'5','assumptions'=>"Fictieve testgrondslag voor financiële berekening.\r\nNog onafhankelijk te toetsen."];
     $eventsBefore=(int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn();
     [$code]=$request(72,$scenarioForm);$must($code===403,'nonadmin_scenario_denied');
     [$code]=$request(73,array_replace($scenarioForm,['annual_cost'=>'']));$must($code===422,'missing_scenario_input_denied');
@@ -258,6 +258,7 @@ try{
     $doc=new DOMDocument();$previous=libxml_use_internal_errors(true);$doc->loadHTML('<?xml encoding="UTF-8" ?>'.$scenarioHtml);
     libxml_clear_errors();libxml_use_internal_errors($previous);
     $xpath=new DOMXPath($doc);$scenarioNote=$xpath->query('//textarea[@name="assessment"]')->item(0)->textContent;
+    $must(str_contains($scenarioNote,"Fictieve testgrondslag voor financiële berekening.\nNog onafhankelijk te toetsen.")&&!str_contains($scenarioNote,"\r"),'browser_multiline_assumptions_normalized');
     $scenarioSave=$form($scenarioHtml,'transition')+['status'=>'feasibility','priority'=>'normal','assessment'=>$scenarioNote,'reason'=>''];
     [$code]=$request(73,$scenarioSave);$must($code===303,'human_scenario_saved');
     [$code,$scenarioSaved]=$request(73,null,$detailQuery);

@@ -194,6 +194,11 @@ $businessClass=\Brebo\Office\Approval\OfficeInnovationBusinessCase::class;
 $scenarioInput=['investment'=>'12000,00','annual_benefit'=>'8000','annual_cost'=>'2000.00','horizon'=>'5','assumptions'=>'Fictieve volumes en prijzen, nog te toetsen.'];
 $scenario=$businessClass::calculate($scenarioInput);
 ideaVerify($scenario['annual_net']===600000&&$scenario['net_over_horizon']===1800000&&$scenario['payback_years']===2,'manual scenario exact cents and payback');
+foreach(["\r\n","\r","\n"] as $lineEnding){
+    $multiline=$businessClass::calculate(array_replace($scenarioInput,['assumptions'=>"Fictieve volumes.".$lineEnding."Prijzen nog te toetsen."]));
+    ideaVerify($multiline['assumptions']==="Fictieve volumes.\nPrijzen nog te toetsen."&&$multiline['annual_net']===600000,'normalize browser textarea line endings without changing calculation');
+}
+ideaDenied(fn()=>$businessClass::calculate(array_replace($scenarioInput,['assumptions'=>"Fictieve grondslag\x00 met verboden teken."])),'other control characters remain denied');
 $scenario=$businessClass::calculate(array_replace($scenarioInput,['annual_benefit'=>'1000']));
 ideaVerify($scenario['annual_net']===-100000&&$scenario['net_over_horizon']===-1700000&&$scenario['payback_years']===null,'negative flow no payback');
 ideaVerify($businessClass::calculate(array_replace($scenarioInput,['investment'=>'0']))['payback_years']===null,'zero investment no payback ratio');

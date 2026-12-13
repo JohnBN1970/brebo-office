@@ -32,6 +32,7 @@ final class OfficeInnovationBusinessCase
         $cost=self::cents($input['annual_cost']??null);
         $years=$input['horizon']??null;
         $assumptions=$input['assumptions']??null;
+        if(is_string($assumptions))$assumptions=str_replace(["\r\n","\r"],"\n",$assumptions);
         if(!is_string($years)||!preg_match('/\A(?:[1-9]|1[0-9]|20)\z/D',$years)
             ||!is_string($assumptions)||strlen(trim($assumptions))<10||strlen($assumptions)>1000
             ||!preg_match('//u',$assumptions)||preg_match('/[\x00-\x08\x0b-\x1f\x7f]/',$assumptions)){
