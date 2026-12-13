@@ -53,6 +53,40 @@ Historische remote onderhoudsworkflows krijgen geen automatische ontwikkeltrigge
 - De huidige migratie- en acceptatieroute bevat het startdossier als eerste scenario. Voeg nieuwe modulemigraties en functionele scenario's aan deze centrale route toe, niet via losse deployments.
 
 
+### Office-test PDF-archief voor verkoopfacturen
+
+De centrale VPS-uitrol installeert broncode. Een bevoegde VPS-beheerder kan de afzonderlijke archiefmigratie plannen, toepassen en verifiëren. Gebruik de actieve, geteste release en de gereviewde Git-blobs uit de bestaande broncache. Kopieer de bestanden als beheerder met de aangegeven eigenaar en rechten.
+
+```bash
+set -euo pipefail
+SALES_PDF_SHA="$(basename "$(readlink -f /srv/brebo/office-test/current)")"
+[[ "$SALES_PDF_SHA" =~ ^[a-f0-9]{40}$ ]]
+test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$SALES_PDF_SHA"
+SALES_PDF_REPO=/srv/brebo/office-test/shared/source-cache/repo
+SALES_PDF_STAGING="$(mktemp -d)"
+trap 'rm -rf -- "$SALES_PDF_STAGING"' EXIT
+install_reviewed_sales_pdf_file() {
+    local source="$1" destination="$2" mode="$3" blob="$4"
+    git -C "$SALES_PDF_REPO" show "$SALES_PDF_SHA:$source" > "$SALES_PDF_STAGING/$destination"
+    test "$(git hash-object "$SALES_PDF_STAGING/$destination")" = "$blob"
+    sudo install -o root -g root -m "$mode" "$SALES_PDF_STAGING/$destination" "/usr/local/sbin/$destination"
+    test "$(sudo git hash-object "/usr/local/sbin/$destination")" = "$blob"
+}
+install_reviewed_sales_pdf_file office-independent/deployment/vps/sales-issued-pdf-migrate.sh office-test-sales-issued-pdf-migrate.sh 0700 1ca53b00fc18729e0ceb43f78163307324381c3d
+install_reviewed_sales_pdf_file office-independent/deployment/vps/sql/sales-issued-pdf.sql office-test-sales-issued-pdf.sql 0600 260213edbdf9e0465554268e5f7038bb0b668584
+install_reviewed_sales_pdf_file scripts/deployment/office_test_finance_preflight.sql office-test-sales-finance-preflight.sql 0600 c2470e46adcbf8f89b5534d0ddf98aaca0f88885
+sudo /usr/local/sbin/office-test-sales-issued-pdf-migrate.sh --plan "$SALES_PDF_SHA"
+```
+
+Bij `SALES_PDF_SCHEMA=PENDING` voert bevoegd beheer de bestaande bevestigde schema-installatieroute uit. De installer maakt eerst een private, gzip-gecontroleerde backup. Een afwijkend of gedeeltelijk geregistreerd schema vereist beoordeling.
+
+```bash
+sudo /usr/local/sbin/office-test-sales-issued-pdf-migrate.sh --apply "$SALES_PDF_SHA" CONFIRM-OFFICE-TEST-SALES-PDF
+sudo /usr/local/sbin/office-test-sales-issued-pdf-migrate.sh --verify "$SALES_PDF_SHA"
+```
+
+Verwacht `SALES_PDF_SCHEMA=VERIFIED`. De aanmaak gebruikt dezelfde migratie-ID en checksum als de bestaande Office-test-migratierunner. De optie `OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED=enabled` is daarna afzonderlijk via het bestaande testpoolbeheer beschikbaar. De praktijkproef gebruikt een fictieve uitgegeven termijnfactuur en controleert de Office-PDF en controlehash voor en na een testontvangst.
+
 ### OnSite persoonlijke werkpakketten — bevoegde VPS-schema-installatie
 
 De broncode van #2371 is achter twee eigen flags geïntegreerd. Het standaard VPS-releasepad schrijft geen database-DDL. De geregistreerde additieve migratie `onsite-workpackages-20261210-v1` gebruikt de bestaande centrale migratieledger, WBS, personeelsadministratie, devicecredentials en documentregister. De nieuwe class en CLI worden getest via de bestaande centrale MariaDB-fixture; geen extra deployworkflow. Pas uitvoeren na geslaagde PR, merge en bewezen actieve VPS-release. De bevoegde beheerder gebruikt een root-owned kopie van uitsluitend de gereviewde bronbestanden; geen PHP vanuit de door deploy beschrijfbare releasemap uitvoeren als root.
