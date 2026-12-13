@@ -2,10 +2,12 @@
 declare(strict_types=1);
 $root=dirname(__DIR__);
 require_once $root.'/src/Approval/OfficeSandboxOverview.php';
+require_once $root.'/src/Approval/OfficeSandboxReleasePreparation.php';
 require_once $root.'/src/Intake/OfficeMount.php';
 require_once $root.'/src/Intake/OfficeBrand.php';
 require_once $root.'/src/Intake/WebsiteOfficeLoginFormRenderer.php';
 use Brebo\Office\Approval\OfficeSandboxOverview as Overview;
+use Brebo\Office\Approval\OfficeSandboxReleasePreparation as Preparation;
 use Brebo\Office\Intake\OfficeMount;
 use Brebo\Office\Intake\OfficeBrand;
 use Brebo\Office\Intake\WebsiteOfficeLoginFormRenderer;
@@ -47,4 +49,30 @@ foreach ([
     fclose($pipes[0]);$out=stream_get_contents($pipes[1]);fclose($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[2]);$exit=proc_close($p);
     check($exit===0&&$out==='STATUS='.$expected&&$err==='','deny before DB access: '.$host.' '.$method);
 }
+$release=str_repeat('a',40);$old=str_repeat('b',40);
+$case=['CRM'=>['lead'=>'Lead','deal'=>'Deal'],'Finance'=>['invoice'=>'Factuur']];
+$record=static fn(string $sha,string $status):array=>['release_sha'=>$sha,'status'=>$status,'recorded_at'=>'2026-12-13 10:00:00','notes'=>'PRIVATE_TEST_NOTE','operator_id'=>123];
+$records=['CRM'=>['lead'=>$record($release,'passed'),'deal'=>$record($old,'passed')]];
+$evidence=Preparation::report($release,$case,$records);
+check($evidence['acceptance']['totals']===['passed'=>1,'pending'=>1,'failed'=>0,'retest'=>1],'exact-release evidence: stale is retest, missing pending');
+check($evidence['gates'][0]['status']==='blocked'&&$evidence['publication_allowed']===false,'incomplete approval blocks');
+check($evidence['items']['CRM']['deal']['recorded_release']===$old,'stale source retained');
+$serialized=json_encode($evidence,JSON_THROW_ON_ERROR);
+check(!str_contains($serialized,'PRIVATE_TEST_NOTE')&&!str_contains($serialized,'operator_id'),'export contains no notes or identities');
+check($evidence===Preparation::report($release,$case,$records),'deterministic evidence');
+$checksum=$evidence['evidence_sha256'];unset($evidence['evidence_sha256']);
+check($checksum===hash('sha256',json_encode($evidence,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)),'evidence checksum');
+$complete=['CRM'=>['lead'=>$record($release,'passed'),'deal'=>$record($release,'passed')],'Finance'=>['invoice'=>$record($release,'passed')]];
+$ready=Preparation::report($release,$case,$complete);
+check($ready['gates'][0]['status']==='confirmed'&&$ready['publication_allowed']===false,'functional acceptance alone never authorizes release');
+check($ready['evidence_sha256']!==$checksum,'evidence change changes checksum');
+check(Preparation::report($old,$case,$complete)['gates'][0]['status']==='blocked','changed release invalidates evidence');
+foreach ([['not-a-sha',$case,$records],[$release,[],$records],[$release,['CRM'=>[]],$records],[$release,$case,['CRM'=>['lead'=>['release_sha'=>$release,'status'=>'invented','recorded_at'=>'2026-12-13 10:00:00']]]]] as [$sha,$catalog,$rows]) {
+    $rejected=false;try {Preparation::report($sha,$catalog,$rows);} catch (InvalidArgumentException|RuntimeException $ex) {$rejected=true;}
+    check($rejected,'invalid evidence rejected');
+}
+check(str_contains($handler,"latestForCatalog(")&&str_contains($handler,"?export=release-evidence")&&str_contains($handler,"Content-Disposition: attachment"),'authorized read-only evidence export');
+$repoSource=file_get_contents($root.'/src/Approval/OfficeTestModuleAcceptanceRepository.php');
+check(str_contains($repoSource,'GROUP BY module_key,test_key')&&str_contains($repoSource,"'retest'"),'latest snapshot query follows existing policy');
+echo "OFFICE_SANDBOX_RELEASE_EVIDENCE_PASS\n";
 echo "OFFICE_SANDBOX_OVERVIEW_PASS\n";
