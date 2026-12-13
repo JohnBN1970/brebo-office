@@ -60,4 +60,30 @@ $source = file_get_contents($sourceRoot.'/public/office-crm-opportunity-transiti
 foreach (['save_deal_intake','OFFICE_CRM_DEAL_INTAKE_SCHEMA_VERIFIED', "item['status']!=='open'",'hash_equals', 'intake_reason'] as $token) {
     $assert(str_contains($source, $token), 'controller gate: '.$token);
 }
+// Real MySQL coverage for service transfer and revised Deal-owned questions.
+require_once $sourceRoot.'/src/Process/OfficeLeadQualification.php';
+$db->exec("CREATE TABLE office_crm_deal_categories (opportunity_id BIGINT UNSIGNED NOT NULL, category_code VARCHAR(32) NOT NULL, assigned_by BIGINT UNSIGNED NOT NULL, PRIMARY KEY(opportunity_id,category_code), FOREIGN KEY(opportunity_id) REFERENCES office_crm_opportunities(id)) ENGINE=InnoDB");
+$db->exec("CREATE TABLE office_crm_lead_fr201 (lead_id BIGINT UNSIGNED PRIMARY KEY,data_json LONGTEXT NOT NULL) ENGINE=InnoDB");
+$db->prepare('INSERT INTO office_crm_lead_fr201 VALUES (?,?)')->execute([3,json_encode(['qual_services'=>'kozijnen,mjop','qual_credit_ref'=>'INTERNAL_ONLY'],JSON_THROW_ON_ERROR)]);
+putenv('OFFICE_TEST_FR201_SCHEMA_VERIFIED=enabled');
+putenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED=enabled');
+$db->beginTransaction();
+\Brebo\Office\Process\OfficeLeadQualification::seedDealCategories($db,3,20,'4');
+$db->commit();
+$assert($db->query('SELECT category_code FROM office_crm_deal_categories WHERE opportunity_id=20 ORDER BY category_code')->fetchAll(PDO::FETCH_COLUMN)===['kozijnen','mjop'],'selected services transferred');
+$assert($service->save(20,4,0,['q_mjop_depth'=>'detailed','q_drawings'=>'no','q_mjop_sustainability'=>'yes','q_energy_docs'=>'yes'],'Vragen besproken')===1,'questions persist in Deal');
+$assert($service->load(20)['data']['q_drawings']==='no','answer reload');
+$expectFailure(static fn()=> $service->save(20,4,1,['q_credit'=>'yes'],'Test'),'internal question must not be accepted');
+$expectFailure(static fn()=> $service->save(20,4,1,['q_tender'=>'yes'],'Test'),'irrelevant question must not be accepted');
+$expectFailure(static fn()=> $service->save(20,4,0,['q_drawings'=>'yes'],'Test'),'stale answer revision must not be accepted');
+$assert($service->save(20,4,1,['q_mjop_sustainability'=>'no','q_energy_docs'=>'yes'],'Duurzaamheid herzien')===2,'conditional update retains original visible answer');
+$assert($service->load(20)['data']['q_mjop_depth']==='detailed','previous answers preserved');
+$db->beginTransaction();
+putenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED=disabled');
+try {
+    \Brebo\Office\Process\OfficeLeadQualification::seedDealCategories($db,3,20,'4');
+    throw new RuntimeException('missing category schema accepted');
+} catch (DomainException $e) { $db->rollBack(); }
+require_once __DIR__.'/OfficeDealCustomerIntakeMySqlTest.php';
+testDealCustomerIntake($db,$sourceRoot);
 echo "CRM_DEAL_INTAKE_MYSQL_AND_HTTP_CONTRACTS_PASS\n";

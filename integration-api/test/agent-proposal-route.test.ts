@@ -106,7 +106,7 @@ describe("signed mail read proposals",()=>{
     const response=await worker.fetch(await request(data,id),flags);
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await response.json()).toMatchObject({status:"ok",request_id:id,proposal:{humanReviewRequired:true,suggestedTools:[],mailObservation:{intent:"invoice",evidence:"Factuurnummer 123456",human_review_required:true},source:{actorId:"7",messageId:"71",sourceSha256:data.sourceSha256,attachmentSha256:data.attachmentSha256,sourceTruncated:false}}});
+    expect(await response.json()).toMatchObject({status:"ok",request_id:id,proposal:{humanReviewRequired:true,suggestedTools:[],mailObservation:{intent:"invoice",evidence:"Factuurnummer 123456",human_review_required:true},invoiceFields:{supplier:null,invoice_number:{value:"123456",evidence:"Factuurnummer 123456"},amount_inc_vat:{value:"121,00",evidence:"Totaal incl. BTW: 121,00"}},source:{actorId:"7",messageId:"71",sourceSha256:data.sourceSha256,attachmentSha256:data.attachmentSha256,sourceTruncated:false}}});
     expect((await worker.fetch(await request(data,id),flags)).status).toBe(409);
   });
   it("rejects invented evidence, malformed provider output and exhausted budget",async()=>{
