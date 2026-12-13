@@ -442,6 +442,8 @@ stockExpect((int)$db->query('SELECT COUNT(*) FROM office_stock_reservations WHER
 $db->exec("UPDATE office_calc_work_budget_baselines SET locked_at='2026-12-12 10:00:00' WHERE id=27");
 stockReject(fn()=>$stock->reserveAvailable(10,26,2601,$pos,stockKey('review-old-after-lock')),
     'Old revision remains superseded after newest revision is locked');
+require_once __DIR__.'/StockReceiptPickFixture.php';
+stockReceiptPickFixture($db,$stock,$po,$issue);
 echo "OFFICE_STOCK_LEDGER_MARIADB=PASS checks=".$checks."\n";
 $beforeHttp=$checks;
 require_once __DIR__.'/OfficeStockWorkspaceHttpFixture.php';
