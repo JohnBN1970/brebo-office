@@ -357,7 +357,7 @@ try {
     $contract=$db->query('SELECT office_project_id,contract_amount,currency,status FROM office_project_contracts')->fetch(PDO::FETCH_ASSOC);
     check($contract!==false && (int)$contract['office_project_id']===$projectId
         && $contract['contract_amount']==='125.67' && $contract['currency']==='EUR'
-        && $contract['status']==='draft','Accepted quotation creates exact draft Finance contract');
+        && $contract['status']==='accepted','Accepted quotation releases the exact Finance contract');
     check((int)$db->query('SELECT COUNT(*) FROM office_project_contracts')->fetchColumn()===1,
         'Exactly one Finance contract created');
 
@@ -365,6 +365,43 @@ try {
     check(array_column($terms, 'description') === ['Bij opdracht','Na opname','Bij overdracht']
         && array_column($terms, 'percentage') === ['20.0000','12.5000','67.5000']
         && array_column($terms, 'amount') === ['25.13','15.71','84.83'], 'Issued schedule transferred with exact rounded contract amounts');
+
+    require_once $office.'/src/Sales/OfficeSalesSchema.php';
+    require_once $office.'/src/Sales/OfficeSalesService.php';
+    require_once $office.'/src/Finance/OfficeFinanceAccess.php';
+    require_once $office.'/src/Finance/OfficeFinanceSalesOverview.php';
+    foreach (\Brebo\Office\Sales\OfficeSalesSchema::statements() as $statement) $db->exec($statement);
+    $db->exec("INSERT INTO office_module_permissions VALUES (7,'finance','read'),(7,'finance','draft_edit')");
+    $db->exec("UPDATE office_crm_relations SET street='CI straat 1',postal_code='1234 AB',city='CI plaats',country_code='NL' WHERE id=1");
+    $db->exec("INSERT INTO office_crm_external_identities (provider_code,external_id,relation_id) VALUES ('moneybird','42',1)");
+    $sales = new \Brebo\Office\Sales\OfficeSalesService($db, '7');
+    $availableTerms = $sales->termChoices($projectId);
+    check(count($availableTerms) === 3 && $availableTerms[0]['description'] === 'Bij opdracht',
+        'Accepted order has an immediately available first invoice term');
+    $termId = (int)$availableTerms[0]['id'];
+    $date = '2026-12-12';
+    $draft = $sales->termDraft($termId, $date);
+    check($draft['net_cents'] === 2513 && $draft['gross_cents'] === 3041, 'Invoice retains exact agreed first term');
+    $invoice = $sales->save([
+        'office_project_id'=>$projectId, 'source_term_id'=>$termId, 'relation_id'=>1,
+        'term_percent'=>'20.0000', 'invoice_date'=>$date, 'payment_days'=>'14',
+        'lines'=>json_decode($draft['lines_json'], true, 32, JSON_THROW_ON_ERROR),
+    ]);
+    $delivery = $sales->prepare($invoice, 1, 'invoice', 'customer@example.invalid', 'CI-testfactuur', ['21'=>'99'], $date);
+    $sales->dispatch($delivery, static fn()=>[
+        'status'=>'ok', 'sales_invoice'=>[
+            'id'=>'800', 'invoice_id'=>'CI-0001', 'contact_id'=>'42', 'workflow_id'=>'1',
+            'document_style_id'=>'2', 'identity_id'=>'3', 'sent_at'=>'2026-12-12T10:00:00Z', 'state'=>'open',
+        ],
+    ], $date);
+    $issuedInvoice = $sales->get($invoice);
+    $sales->recordReceipt($invoice, (int)$issuedInvoice['revision'], '30.41', $date, 'CI-RECEIPT-1', $date);
+    $paid = $sales->get($invoice);
+    $overview = \Brebo\Office\Finance\OfficeFinanceSalesOverview::read($db, '7', $projectId, $date);
+    check(\Brebo\Office\Sales\OfficeSalesService::status($paid, $date) === 'paid'
+        && $overview['outstanding_gross_cents'] === 0 && $overview['unbilled_net_cents'] === 10054
+        && count($sales->termChoices($projectId)) === 2, 'Receipt closes first term and remaining contract amounts reconcile');
+    echo "ISSUED_QUOTATION_FIRST_TERM_RECEIPT=PASS\n";
 
     // Repeated acceptance must not duplicate Finance contracts or change their amount.
     check((int)$db->query('SELECT COUNT(*) FROM office_project_contracts')->fetchColumn()===1,
