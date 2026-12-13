@@ -219,7 +219,13 @@ function salesPublishHttpFixture(PDO $db,array $tokens,Closure $request,Closure 
     $expect((int)$updated['articles']-(int)$after['articles']===1&&(int)$updated['prices']-(int)$after['prices']===4,'new article and four appended prices only');
     $expect((int)$db->query('SELECT COUNT(*) FROM brebo_supplier_article WHERE supplier_id=2 AND active=1')->fetchColumn()===3126,'missing articles not deactivated');
     $expect((int)$db->query("SELECT COUNT(*) FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_id=2 AND sa.supplier_article_no='SALE-000001' AND p.net_price=0.1825")->fetchColumn()===1,'old price retained');
-    $expect($plan(110)['status']===422,'old catalogue cannot supersede newer version');
+    // Assert the persisted message dates independently of the HTTP result.
+    $storedDates=$db->query("SELECT JSON_UNQUOTE(JSON_EXTRACT(r.source_json,'$.metadata.catalogue_date')) FROM brebo_material_import_reviews r JOIN brebo_catalog_import ci ON ci.id=r.catalog_import_id WHERE ci.supplier_id=2 AND ci.standard='SALES005_OFFICE_V1' ORDER BY ci.id")->fetchAll(PDO::FETCH_COLUMN);
+    $expect($storedDates===['2026-12-02','2026-12-03'],'approved SALES message dates: '.json_encode($storedDates));
+    $old=$plan(110);
+    $expect($old['status']===422&&str_contains($old['body'],'Oudere catalogusversie')&&!str_contains($old['body'],'Volledige prijsversie goedkeuren'),
+        'old catalogue cannot supersede newer version: HTTP '.$old['status'].'; rejection visible='.(str_contains($old['body'],'Oudere catalogusversie')?'yes':'no'));
+    $expect($snapshot()===$updated,'stale source comparison leaves the catalogue unchanged');
     $tier=$plan(111);$expect($tier['status']===200&&str_contains($tier['body'],'Staffelprijs')&&!str_contains($tier['body'],'Volledige prijsversie goedkeuren'),'unverified tier quantity basis blocks publication');
     $expect($plan(112)['status']===422,'supplier GLN change blocked');
     $factor=$plan(114);$expect($factor['status']===200&&str_contains($factor['body'],'Geblokkeerde regels')&&!str_contains($factor['body'],'Volledige prijsversie goedkeuren'),'changed unit factors blocked');
