@@ -244,6 +244,56 @@ try{
     $must($denied,'nonadmin_archive_denied');
     $denied=false;try{$repo->researchArchive('73',$submit['request_id'],15,$criterionLabels);}catch(DomainException){$denied=true;}
     $must($denied,'stale_archive_revision_denied');
+    // Real local scenario preview, manual save, report assembly and exports from the saved revision.
+    $scenarioForm=$form($archiveHtml,'businesscase_preview');
+    $must(isset($scenarioForm['research_csrf'],$scenarioForm['expected_revision']),'scenario_form_available');
+    $scenarioForm+=['investment'=>'12000','annual_benefit'=>'8000','annual_cost'=>'2000','horizon'=>'5','assumptions'=>'Fictieve testgrondslag voor financiële berekening.'];
+    $eventsBefore=(int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn();
+    [$code]=$request(72,$scenarioForm);$must($code===403,'nonadmin_scenario_denied');
+    [$code]=$request(73,array_replace($scenarioForm,['annual_cost'=>'']));$must($code===422,'missing_scenario_input_denied');
+    [$code,$scenarioHtml]=$request(73,$scenarioForm);
+    $must($code===200&&str_contains($scenarioHtml,'Businesscaseconcept berekend')&&str_contains($scenarioHtml,'data-save-state="draft"')
+        &&str_contains($scenarioHtml,'EUR 18.000,00'),'local_scenario_preview');
+    $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn()===$eventsBefore,'scenario_preview_no_write');
+    $doc=new DOMDocument();$previous=libxml_use_internal_errors(true);$doc->loadHTML('<?xml encoding="UTF-8" ?>'.$scenarioHtml);
+    libxml_clear_errors();libxml_use_internal_errors($previous);
+    $xpath=new DOMXPath($doc);$scenarioNote=$xpath->query('//textarea[@name="assessment"]')->item(0)->textContent;
+    $scenarioSave=$form($scenarioHtml,'transition')+['status'=>'feasibility','priority'=>'normal','assessment'=>$scenarioNote,'reason'=>''];
+    [$code]=$request(73,$scenarioSave);$must($code===303,'human_scenario_saved');
+    [$code,$scenarioSaved]=$request(73,null,$detailQuery);
+    $must($code===200&&str_contains($scenarioSaved,'Businesscase (opgeslagen)')&&str_contains($scenarioSaved,'Opgeslagen onderzoeken · 2')
+        &&str_contains($scenarioSaved,'data-save-state="saved"'),'scenario_and_research_retained');
+    [$code]=$request(73,$scenarioForm);$must($code===409,'stale_scenario_revision_denied');
+    $reportQuery=$detailQuery.'&revision=17&view=feasibility-report';
+    [$code,$reportHtml]=$request(73,null,$reportQuery);
+    $must($code===200&&str_contains($reportHtml,'data-innovation-print="1"')&&str_contains($reportHtml,'Managementsamenvatting')
+        &&str_contains($reportHtml,'2 van 10 criteria opgeslagen')&&str_contains($reportHtml,'EUR 18.000,00')
+        &&str_contains($reportHtml,'https://example.org/research')&&str_contains($reportHtml,'Bronnen en herleidbaarheid')
+        &&str_contains($reportHtml,'Nog geen herkenbare gerichte webnotitie'),'saved_report_includes_research_scenario_and_gaps');
+    foreach([0,71,72] as $actor){
+        [$code,$private]=$request($actor,null,$reportQuery);
+        $must($code===($actor===0?302:403)&&!str_contains($private,$title),'report_access_denied_'.$actor);
+    }
+    [$code]=$request(73,null,$detailQuery.'&revision=16&view=feasibility-report');$must($code===409,'stale_report_denied');
+    [$code]=$request(73,$scenarioForm,$reportQuery);$must($code===405,'report_view_never_executes_post');
+    [$code,$pdfBytes]=$request(73,null,$detailQuery.'&revision=17&view=feasibility-pdf');
+    $must($code===200&&str_starts_with($pdfBytes,'%PDF-1.4')&&str_contains($pdfBytes,'%%EOF')
+        &&str_contains($pdfBytes,'18.000,00')&&str_contains($pdfBytes,'revisie 17'),'existing_pdf_renderer_exports_snapshot');
+    [$code,$wordBytes]=$request(73,null,$detailQuery.'&revision=17&view=feasibility-word');
+    $must($code===200&&str_starts_with($wordBytes,"PK\x03\x04"),'existing_word_renderer_exports_snapshot');
+    $wordPath=$dir.'/scenario.docx';file_put_contents($wordPath,$wordBytes);
+    $zip=new ZipArchive();$must($zip->open($wordPath)===true,'docx_container_valid');
+    $xml=$zip->getFromName('word/document.xml');$zip->close();@unlink($wordPath);
+    $must(is_string($xml)&&str_contains($xml,'18.000,00')&&str_contains($xml,'Bronnen en herleidbaarheid')&&str_contains($xml,'revisie 17'),'word_export_content');
+    $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn()===$eventsBefore+1,'report_exports_do_not_write');
+    // Later notes do not erase an earlier saved businesscase.
+    $repo->transition('73',['actor_operator_id'=>73,'idea_uuid'=>$submit['request_id'],'event_uuid'=>bin2hex(random_bytes(16)),
+        'status'=>'feasibility','priority'=>'normal','assessment'=>'FICTIEF latere beoordeling na scenario.',
+        'reason'=>'','expected_revision'=>17]);
+    $savedScenario=$repo->savedBusinessCase('73',$submit['request_id'],18);
+    $must((int)$savedScenario['revision']===17&&$savedScenario['assessment']===$scenarioNote,'scenario_survives_later_review');
+    [$code,$reportHtml]=$request(73,null,$detailQuery.'&revision=18&view=feasibility-report');
+    $must($code===200&&str_contains($reportHtml,'EUR 18.000,00')&&str_contains($reportHtml,'FICTIEF latere beoordeling na scenario.'),'later_report_preserves_scenario_and_current_review');
     echo "OFFICE_INNOVATION_IDEA_HTTP=PASS checks=".$checks."\n";
 }finally{
     if(is_resource($process)){proc_terminate($process);proc_close($process);}

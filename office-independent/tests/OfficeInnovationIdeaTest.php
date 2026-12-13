@@ -187,4 +187,29 @@ ideaVerify($preflightClass::classify(400,$probe,$probeId)==='WEB_CONTRACT_NOT_CO
 ideaVerify($preflightClass::classify(400,$probe,'different')==='UNCONFIRMED_RESPONSE','wrong response correlation');
 ideaVerify(json_decode($preflightClass::PROBE_BODY,true)===['kind'=>'innovation_web_research'],'probe has no research question or consent');
 
+// Manual scenario arithmetic, with explicit missing/zero and negative-flow behavior.
+require_once $root.'/src/Approval/OfficeInnovationBusinessCase.php';
+require_once $root.'/src/Documents/OfficeInnovationReport.php';
+$businessClass=\Brebo\Office\Approval\OfficeInnovationBusinessCase::class;
+$scenarioInput=['investment'=>'12000,00','annual_benefit'=>'8000','annual_cost'=>'2000.00','horizon'=>'5','assumptions'=>'Fictieve volumes en prijzen, nog te toetsen.'];
+$scenario=$businessClass::calculate($scenarioInput);
+ideaVerify($scenario['annual_net']===600000&&$scenario['net_over_horizon']===1800000&&$scenario['payback_years']===2,'manual scenario exact cents and payback');
+$scenario=$businessClass::calculate(array_replace($scenarioInput,['annual_benefit'=>'1000']));
+ideaVerify($scenario['annual_net']===-100000&&$scenario['net_over_horizon']===-1700000&&$scenario['payback_years']===null,'negative flow no payback');
+ideaVerify($businessClass::calculate(array_replace($scenarioInput,['investment'=>'0']))['payback_years']===null,'zero investment no payback ratio');
+foreach([['annual_cost'=>''],['investment'=>'-1'],['investment'=>'1e5'],['investment'=>'100000000'],['annual_benefit'=>'1,234'],['horizon'=>'21'],['assumptions'=>'']] as $bad){
+    ideaDenied(fn()=>$businessClass::calculate(array_replace($scenarioInput,$bad)),'invalid scenario input denied');
+}
+$scenarioNote=$businessClass::note($scenarioInput,4);
+ideaVerify(str_starts_with($scenarioNote,Idea::BUSINESSCASE_HEADER."\n")&&str_contains($scenarioNote,'EUR 18.000,00')&&strlen($scenarioNote)<=4000,'scenario note uses existing bounded review contract');
+$sample=['revision'=>5,'title'=>'Fictief haalbaarheidsidee','category'=>'process','status'=>'feasibility','priority'=>'normal',
+    'problem'=>'Fictief probleem','proposal'=>'Fictieve oplossing','benefit'=>'Mogelijke besparing','assessment'=>'','decision_reason'=>''];
+$reportClass=\Brebo\Office\Documents\OfficeInnovationReport::class;
+$report=$reportClass::build($sample,[],null);
+$json=json_encode($report,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+ideaVerify(str_contains($json,'0 van 10 criteria opgeslagen')&&str_contains($json,'Nog niet berekend')&&str_contains($json,'geen automatisch GO/NO-GO-besluit'),'empty report explicitly incomplete');
+foreach(Feasibility::CRITERIA as [$label])ideaVerify(str_contains($json,$label),'all ten criteria in report');
+$report=$reportClass::build($sample,[],['revision'=>5,'created'=>'2026-12-13 18:00:00','assessment'=>$scenarioNote]);
+ideaVerify(str_contains(json_encode($report,JSON_UNESCAPED_UNICODE),'EUR 18.000,00'),'saved scenario included without inventing new inputs');
+ideaDenied(fn()=>$reportClass::build($sample,[],['revision'=>6,'created'=>'2026-12-13 18:00:00','assessment'=>$scenarioNote]),'future scenario rejected');
 echo "OFFICE_INNOVATION_IDEA_PASS\n";

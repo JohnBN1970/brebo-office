@@ -53,3 +53,21 @@ html[data-office-theme=night] .office-improve-panel .office-improve-header{borde
 .office-innovation-page .idea-saved-tag{display:inline-block;border:1px solid #27855b;border-radius:10px;padding:1px 6px;font-size:.8rem;margin-left:4px}
 .office-innovation-page .idea-research-archive{border-top:1px solid GrayText;padding-top:10px}
 .office-innovation-page .idea-archive-entry{border:1px solid GrayText;border-radius:8px;padding:8px}
+
+/* Follow the selected CompanyControl theme, not the OS-selected Canvas on nested dossier cards. */
+html[data-office-theme=night] body.office-innovation-page{color-scheme:dark}
+html[data-office-theme=day] body.office-innovation-page{color-scheme:light}
+.office-innovation-page.office-ui :is(.idea-hero,.idea-panel,.idea-card){background:var(--office-surface);color:var(--office-ink);border-color:var(--office-line)}
+.office-innovation-page.office-ui .idea-column{background:var(--office-raised);color:var(--office-ink);border-color:var(--office-line)}
+.office-innovation-page.office-ui .idea-muted{color:var(--office-muted);opacity:1}
+.office-innovation-page.office-ui .idea-button{background:var(--office-raised);color:var(--office-blue);border-color:var(--office-line)}
+.office-innovation-page.office-ui .idea-submit-panel>summary{color:var(--office-blue)}
+.office-innovation-page.office-ui .idea-save-confirmation{background:color-mix(in srgb,var(--office-surface) 90%,#27855b 10%);color:var(--office-ink)}
+.office-innovation-page.office-ui :is(.idea-save-neutral,.idea-archive-entry,.idea-history,.idea-research-archive,.idea-count){border-color:var(--office-line)}
+.office-innovation-page .idea-businesscase{border-top:1px solid var(--office-line,GrayText);padding-top:10px}
+.office-innovation-report{margin:0;background:#fff;color:#24354a;color-scheme:light}
+.office-innovation-report .idea-report-toolbar{max-width:210mm;margin:16px auto;padding:12px 18px;font:14px/1.5 system-ui,sans-serif;border:1px solid #b8c5d3;border-radius:8px;box-sizing:border-box}
+.office-innovation-report .idea-report-toolbar a{display:inline-block;color:#1769a6;margin:4px 12px 4px 0}
+.office-innovation-report .report-print{overflow-wrap:anywhere}
+.office-innovation-report .report-print td{overflow-wrap:anywhere}
+@media print{.office-innovation-report .idea-report-toolbar{display:none}}

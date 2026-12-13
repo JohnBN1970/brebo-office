@@ -170,6 +170,22 @@ final class OfficeInnovationIdeaRepository
         return $rows;
     }
 
+    /** Latest explicitly saved, recognizable manual scenario; not a verified finance record. */
+    public function savedBusinessCase(string $operatorId,string $uuid,int $revision): ?array
+    {
+        $context=$this->feasibilityContext($operatorId,$uuid,$revision);
+        $q=$this->db->prepare('SELECT e.revision,e.created_at AS created,e.assessment
+            FROM office_innovation_idea_events e JOIN office_innovation_ideas i ON i.id=e.idea_id
+            WHERE i.idea_uuid=? AND i.revision=? AND e.revision<=i.revision
+            AND BINARY SUBSTRING_INDEX(e.assessment,CHAR(10),1)=?
+            ORDER BY e.revision DESC LIMIT 1');
+        $q->execute([$uuid,$revision,OfficeInnovationIdea::BUSINESSCASE_HEADER]);
+        $row=$q->fetch(PDO::FETCH_ASSOC);
+        if($this->feasibilityContext($operatorId,$uuid,$revision)!==$context)
+            throw new DomainException('De businesscase is gewijzigd. Vernieuw het dossier.');
+        return $row===false?null:$row;
+    }
+
     public function transition(string $operatorId, array $payload): array
     {
         $this->requireSchema();

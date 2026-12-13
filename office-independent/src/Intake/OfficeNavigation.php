@@ -383,6 +383,8 @@ final class OfficeNavigation {
     if ($path==='/office-test/onderhoud' && str_contains($html,'data-mjop-standalone="1"')) return $html;
     if (in_array($path,['/office-test/calculatie','/office-test/calculatie/samenwerken'],true)
         && isset($query['print_profile']) && str_contains($html,'data-calc-print-page="1"')) return $html;
+    if ($path==='/office-test/ideeenbus' && ($query['view']??'')==='feasibility-report'
+        && str_contains($html,'data-innovation-print="1"')) return $html;
     if (str_contains($html,'data-office-theme="brebo-2026"')) return $html;
     require_once __DIR__.'/OfficeBrand.php';
     $standaloneCalc=in_array($path,['/office-test/calculatie','/office-test/calculatie/samenwerken'],true)

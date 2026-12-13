@@ -25,6 +25,7 @@ final class OfficeInnovationIdea
         'deferred'=>['feasibility','rejected'],
         'approved'=>[], 'rejected'=>[],
     ];
+    public const BUSINESSCASE_HEADER = 'BUSINESSCASE — scenario; handmatig ingevoerd en niet financieel geverifieerd';
     public const PRIORITIES = ['low'=>'Laag', 'normal'=>'Normaal', 'high'=>'Hoog'];
 
     public static function csrf(string $sessionId, string $eventId): string
