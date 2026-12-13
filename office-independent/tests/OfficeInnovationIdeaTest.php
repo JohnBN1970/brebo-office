@@ -1,10 +1,10 @@
 <?php
 declare(strict_types=1);
+use Brebo\Office\Approval\OfficeInnovationIdea as Idea;
+use Brebo\Office\Approval\OfficeInnovationIdeaSchema as Schema;
 $root=dirname(__DIR__);
 require_once $root.'/src/Approval/OfficeInnovationIdea.php';
 require_once $root.'/src/Approval/OfficeInnovationIdeaSchema.php';
-use Brebo\Office\Approval\OfficeInnovationIdea as Idea;
-use Brebo\Office\Approval\OfficeInnovationIdeaSchema as Schema;
 function ideaVerify(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);}
 function ideaDenied(callable $fn,string $label):void{try{$fn();}catch(InvalidArgumentException $e){return;}throw new RuntimeException($label);}
 $session=str_repeat('a',64);$id=str_repeat('b',32);$event=str_repeat('c',32);
