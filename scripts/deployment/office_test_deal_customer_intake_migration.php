@@ -22,7 +22,7 @@ function officeTestMigrateDealCustomerIntake(PDO $db,string $candidate): void
     if ($previous===false&&$existing!==0) throw new RuntimeException('DEAL_CUSTOMER_INTAKE_UNREGISTERED_SCHEMA_REVIEW_REQUIRED');
     if ($previous!==false&&(!hash_equals((string)$previous,$checksum)||$existing!==1)) throw new RuntimeException('DEAL_CUSTOMER_INTAKE_MIGRATION_REVIEW_REQUIRED');
     if ($previous===false) $db->exec($sql);
-    $expected=['id','opportunity_id','relation_id','contact_id','email_hash','invitation_hash','session_hash','scope_revision','categories_json','questions_json','draft_json','draft_revision','issued_by','issued_at','expires_at','token_used_at','submitted_at','revoked_at','revoked_by'];
+    $expected=['id','opportunity_id','relation_id','contact_id','email_hash','invitation_hash','session_hash','scope_revision','deal_revision','categories_json','questions_json','draft_json','draft_revision','issued_by','issued_at','expires_at','token_used_at','submitted_at','revoked_at','revoked_by'];
     $actual=$db->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_crm_deal_customer_intake' ORDER BY ORDINAL_POSITION")->fetchAll(PDO::FETCH_COLUMN);
     if ($actual!==$expected) throw new RuntimeException('DEAL_CUSTOMER_INTAKE_COLUMNS_UNVERIFIED');
     $q=$db->prepare("SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_crm_deal_customer_intake' AND INDEX_NAME=? AND NON_UNIQUE=0 ORDER BY SEQ_IN_INDEX");
