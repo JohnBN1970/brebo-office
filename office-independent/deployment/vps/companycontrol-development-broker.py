@@ -236,8 +236,7 @@ class Outbox:
                     ORDER BY created DESC,id DESC LIMIT 100""",
                     (r["actor"], r["module"], r["page_key"], r["kind"]))
                 for row in recent:
-                    if comparison_text(row["title"]) == title or comparison_text(row["problem"]) == problem:
-                        if len(matches) == 5:
+                    if comparison_text(row["title"]) == title or comparison_text(row["description"]) == description:
                             break
                 if matches:
                     return {"ok": True, "id": r["id"], "duplicate": True, "matches": matches}
@@ -281,8 +280,7 @@ class Outbox:
                     WHERE actor=? AND category=? ORDER BY created DESC,id DESC LIMIT 100""",
                     (r["actor"], r["category"]))
                 for row in recent:
-                    if comparison_text(row["title"]) == title or comparison_text(row["title"]) == title \
-                       or comparison_text(row["id"]) == r["id"]:
+                    if comparison_text(row["title"]) == title or comparison_text(row["problem"]) == problem:
                         matches.append({"id": row["id"], "title": row["title"], "status": row["status"]})
                     if len(matches) == 5:
                         break
@@ -331,7 +329,7 @@ class Outbox:
         for field, maximum in (("assessment", 4000), ("reason", 2000)):
             value = raw[field]
             if not isinstance(value, str) or len(value.encode("utf-8")) > maximum \
-               or re.search(r"[\\x00-\\x08\\x0b-\\x1f\\x7f]", value) or value != value.strip():
+               or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", value) or value != value.strip():
                 raise ValueError("invalid idea review text")
         if raw["status"] in ("decision", "approved", "deferred", "rejected") and len(raw["reason"].strip()) < 5:
             raise ValueError("decision reason required")
