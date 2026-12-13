@@ -82,4 +82,5 @@ foreach ([
     fclose($pipes[0]);$out=stream_get_contents($pipes[1]);fclose($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[2]);$exit=proc_close($p);
     verify($exit===0&&$out==='STATUS='.$expected&&$err==='','denial before database');
 }
+verify(str_contains($source,'$statusOnly')&&str_contains($source,'id="office-development-status"')&&str_contains($source,"$"+'method!==\'GET\''),'separate status frame and read-only route');
 echo "OFFICE_DEVELOPMENT_REQUEST_PASS\n";

@@ -54,8 +54,10 @@ if ($panel) {
     $path=OfficeDevelopmentContext::panelUrl($page,$release,$operator->sessionId);
     // Only the verified panel representation is embeddable by the same origin.
     header('X-Frame-Options: SAMEORIGIN');
-    header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'");
+    header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'; frame-src https://office-test.brebobv.nl/office-test/instellingen/ontwikkelen/opdracht; form-action 'self'");
 }
+$statusOnly=$panel&&($_GET['status']??null)==='1';
+if ($statusOnly&&$method!=='GET') {header('Allow: GET');http_response_code(405);exit;}
 $formError=null;$matches=[];$draft=[];$id=null;
 if ($method==='POST') {
     // Reject invalid authorization first; only authenticated input may be rendered back.
@@ -126,6 +128,7 @@ $trackerStamp=static function(mixed $value):?int {
     $parsed=strtotime($value);
     return $parsed===false||$parsed>time()?null:$parsed;
 };
+$statusUrl=$panel?$path.'&status=1':null;
 $reasons=['public-not-authorized'=>'Openbare overdracht is niet toegestaan.','destination-not-confirmed'=>'Bestemming niet bevestigd.','visibility-not-confirmed'=>'Zichtbaarheid niet bevestigd.','external-receipt-not-confirmed'=>'Ontvangst bij het ontwikkelteam niet bevestigd.'];
 ?>
 <!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ontwikkelopdracht · CompanyControl Sandbox</title>
@@ -134,10 +137,12 @@ $reasons=['public-not-authorized'=>'Openbare overdracht is niet toegestaan.','de
 html{color-scheme:light dark}body{margin:0;font:14px/1.5 system-ui,sans-serif}.request-card{--office-surface:Canvas;--office-line:GrayText;color:CanvasText}.request-card input,.request-card textarea,.request-card select{color:CanvasText;background:Canvas}.request-card button{border:1px solid GrayText;border-radius:8px}.request-card a{color:LinkText}body.request-panel .request-card{padding:14px;border:0;border-bottom:1px solid GrayText;border-radius:0;margin:0}body.request-panel .request-card h1{font-size:20px}body.request-panel .request-card textarea{min-height:110px}
 .build-steps{display:flex;flex-wrap:wrap;gap:.45rem;list-style:none;padding:0}
 .build-steps li{border:1px solid currentColor;border-radius:.5rem;padding:.3rem .55rem;font-size:.85rem}
+.build-steps .completed{border-color:#27855b;color:#27855b;font-weight:650}
 .build-steps [aria-current=step]{background:#10594d;color:white;font-weight:700}
 .build-steps [aria-current=step]::before{content:"● "}
+<?php if ($statusOnly): ?>body{overflow-wrap:anywhere}<?php endif; ?>
 </style></head><body<?= $panel?' class="request-panel"':'' ?>><main class="request-center">
-<section class="request-card"><span class="request-kicker">COMPANYCONTROL SANDBOX · TESTOMGEVING</span><h1>Nieuwe ontwikkelopdracht</h1>
+<?php if (!$statusOnly): ?><section class="request-card"><span class="request-kicker">COMPANYCONTROL SANDBOX · TESTOMGEVING</span><h1>Nieuwe ontwikkelopdracht</h1>
 <p>Beschrijf wat je wilt verbeteren en welk resultaat je verwacht. Gebruik fictieve voorbeelden, geen klantgegevens, wachtwoorden of documenten.</p>
 <?php if ($panel): ?><p><strong>Pagina:</strong> <?= $h(OfficeDevelopmentContext::PAGES[$page][1]) ?></p>
 <p class="request-muted">Alleen de schermnaam wordt gekoppeld; geen dossier, klantgegevens of ingevulde velden.</p>
@@ -165,6 +170,11 @@ html{color-scheme:light dark}body{margin:0;font:14px/1.5 system-ui,sans-serif}.r
 <?php endif; ?>
 <button type="submit">Ontwikkelopdracht registreren</button>
 </form></section>
+<?php endif; ?>
+<?php if ($panel&&!$statusOnly): ?>
+<section class="request-card"><h2>Mijn opdrachten op dit scherm</h2><p class="request-muted">De voortgang wordt afzonderlijk bijgewerkt. Je concept blijft staan.</p>
+<iframe id="office-development-status" title="Actuele ontwikkelvoortgang" src="<?= $h($statusUrl) ?>" sandbox="allow-same-origin" referrerpolicy="no-referrer" style="width:100%;height:520px;border:0"></iframe></section>
+<?php else: ?>
 <section class="request-card"><h2><?= $panel?'Mijn opdrachten op dit scherm':'Mijn ontwikkelopdrachten' ?></h2><p class="request-muted">De laatste 15 opdrachten. Controleer of je verbetering hier al staat. Overdrachtsstatus is geen bewijs dat een ontwikkeling is gestart of gereed is.</p>
 <?php if (!$requests): ?><p>Er zijn nog geen opdrachten geregistreerd.</p><?php endif; ?>
 <?php foreach ($requests as $row): ?>
@@ -203,7 +213,7 @@ html{color-scheme:light dark}body{margin:0;font:14px/1.5 system-ui,sans-serif}.r
 ?>
 <ol class="build-steps" aria-label="Ontwikkelvoortgang">
 <?php foreach (['Ontvangen','Beoordeeld','In ontwikkeling','Wordt getest','Gereed voor beoordeling','Geïntegreerd','Goedgekeurd','Live'] as $index=>$label): ?>
-<li<?= $step===$index?' aria-current="step"':'' ?>><?= $h($label) ?></li>
+<li<?= $step===$index?' aria-current="step"':($step>$index?' class="completed"':'') ?>><?= $h($label) ?></li>
 <?php endforeach; ?>
 </ol>
 <?php if ($step<0): ?><p role="status"><strong>Aandacht vereist</strong> · <?= $h(match(true) {
@@ -230,4 +240,4 @@ html{color-scheme:light dark}body{margin:0;font:14px/1.5 system-ui,sans-serif}.r
 <?php if (is_string($_GET['saved']??null)&&$_GET['saved']===($row['id']??null)): ?><p><strong>Opdracht geregistreerd.</strong></p><?php endif; ?>
 <details><summary>Technisch ontvangstbewijs</summary><p>Referentie: <?= $h($row['id']??'') ?> · <?= $h($row['created']??'') ?></p><?php if (isset($row['external_id'])): ?><p>Ontvangstnummer ontwikkelteam: <?= $h($row['external_id']) ?></p><?php endif; ?></details>
 </article>
-<?php endforeach; ?></section></main></body></html>
+<?php endforeach; ?></section><?php endif; ?></main></body></html>

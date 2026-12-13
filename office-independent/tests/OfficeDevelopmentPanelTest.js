@@ -32,6 +32,8 @@ const createFixture = (url, include = true) => {
     location: { origin: 'https://office-test.brebobv.nl' },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     addEventListener: (event, fn) => { callbacks[event] = fn; },
+    setInterval: (fn, ms) => { assert.equal(ms, 15000); callbacks.tick = fn; return 1; },
+    clearInterval: () => { delete callbacks.tick; },
   };
   vm.runInNewContext(source, {
     document, window, URL, localStorage: {getItem: () => null, setItem() {}},
@@ -56,15 +58,23 @@ const original = frame;
 const form = new Element('form');
 const doc = new Element('document');
 doc.querySelector = () => form;
+const statusFrame = {src: 'https://office-test.brebobv.nl'+validUrl+'&status=1'};
+let refreshes = 0;
+const statusUrl = statusFrame.src;
+Object.defineProperty(statusFrame, 'src', {get: () => statusUrl, set: value => {assert.equal(value,statusUrl); refreshes++;}});
+doc.getElementById = id => id === 'office-development-status' ? statusFrame : null;
 frame.contentDocument = doc;
 frame.events.load();
 form.events.input();
+fixture.callbacks.tick();
+assert.equal(refreshes, 1, 'status only refreshed while draft remains');
 let warned = false;
 fixture.callbacks.beforeunload({preventDefault: () => { warned = true; }});
 assert.ok(warned, 'dirty request warns before navigation');
 let prevented = false;
 doc.events.keydown({key: 'Escape', preventDefault: () => { prevented = true; }, stopPropagation() {}});
 assert.ok(prevented && panel.hidden && fixture.toggle.focused);
+assert.equal(fixture.callbacks.tick, undefined, 'closed drawer stops polling');
 fixture.toggle.events.click();
 assert.equal(panel.children[1], original, 'do not remount form or lose draft');
 close.events.click();

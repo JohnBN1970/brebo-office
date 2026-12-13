@@ -139,14 +139,30 @@
     document.body.append(panel);
     let loaded = false;
     let dirty = false;
+    let timer = null;
+    const refreshStatus = () => {
+      if (panel.hidden || document.hidden) return;
+      try {
+        const status = frame.contentDocument?.getElementById('office-development-status');
+        if (!status) return;
+        const target = new URL(status.src, window.location.origin);
+        const expected = new URL(url.href);
+        expected.searchParams.set('status', '1');
+        if (target.href !== expected.href) return;
+        status.src = expected.href;
+      } catch (_) { /* preserve form even when status is unavailable */ }
+    };
     const setOpen = open => {
       panel.hidden = !open;
       toggle.setAttribute('aria-expanded', String(open));
       if (open) {
         if (!loaded) { loaded = true; frame.src = url.href; }
+        else refreshStatus();
+        if (timer === null) timer = window.setInterval(refreshStatus, 15000);
         close.focus();
       } else {
         // Do not remove/reload the frame: even unsaved request input remains intact.
+        if (timer !== null) { window.clearInterval(timer); timer = null; }
         toggle.focus();
       }
     };
