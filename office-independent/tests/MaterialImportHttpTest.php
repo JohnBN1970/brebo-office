@@ -63,7 +63,13 @@ $request=static function(?string $token,array $post=[],string $query='',string $
  $curl=curl_init('http://127.0.0.1:'.$port.'/office-test/materialen'.$query);
  curl_setopt_array($curl,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>10,CURLOPT_HTTPHEADER=>$headers,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_HEADERFUNCTION=>static function($handle,string $line)use(&$cookies):int{if(preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i',$line,$m))$cookies[$m[1]]=$m[2];return strlen($line);}]);
  if($post!==[])curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>http_build_query($post)]);
- $body=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);curl_close($curl);return ['status'=>$status,'body'=>(string)$body];
+ $body=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);
+ $errno=curl_errno($curl);$elapsed=(float)curl_getinfo($curl,CURLINFO_TOTAL_TIME);
+ curl_close($curl);
+ // Connection startup is polled below; after startup, report transport failures
+ // without treating them as successful application-level rejections.
+ if($token!==null&&($body===false||$status===0))throw new RuntimeException(sprintf('Material HTTP transport failed: cURL %d after %.3f seconds (%s)',$errno,$elapsed,$query));
+ return ['status'=>$status,'body'=>(string)$body];
 };
 $expect=static function(bool $yes,string $message):void{if(!$yes)throw new RuntimeException($message);};
 $hidden=static function(string $body,string $name):string{if(!preg_match('/name="'.preg_quote($name,'/').'" value="([^"]+)"/',$body,$m))throw new RuntimeException('Hidden field not found: '.$name);return html_entity_decode($m[1],ENT_QUOTES,'UTF-8');};
@@ -115,6 +121,12 @@ try{
  mailCatalogueHttpFixture($db,$mailCatalogueTokens,$request,$expect);
  salesPublishHttpFixture($db,$mailCatalogueTokens,$request,$expect,$hidden);
  echo "MATERIAL_HTTP_MYSQL=PASS\n";
+}catch(Throwable $e){
+ // This server is disposable, uses only synthetic fixtures, and its log
+ // is otherwise deleted at teardown. Keep the final diagnostics on failure.
+ $log=@file($root.'/server.log',FILE_IGNORE_NEW_LINES);
+ if(is_array($log))fwrite(STDERR,"Material fixture server tail:\n".implode("\n",array_slice($log,-30))."\n");
+ throw $e;
 }finally{
  proc_terminate($process);proc_close($process);
  $remove=static function(string $path)use(&$remove):void{foreach(scandir($path)?:[]as$name){if($name==='.'||$name==='..')continue;$child=$path.'/'.$name;if(is_dir($child))$remove($child);else unlink($child);}rmdir($path);};$remove($root);
