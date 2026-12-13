@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 header('Cache-Control: no-store, private');
+header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
@@ -1192,7 +1193,6 @@ if ($tab==='overzicht') {
 }
 if ($tab==='communicatie') {
     require_once dirname(__DIR__).'/src/Crm/OfficeDealCustomerIntakePanel.php';
-    header('Referrer-Policy: no-referrer');
     $notice=$_SESSION['deal_customer_intake_notice']??null;
     if (is_array($notice)&&($notice['id']??null)===$id) {
         echo '<p role="status">'.$h($notice['message']).'</p>';
