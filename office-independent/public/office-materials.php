@@ -195,10 +195,15 @@ try{
  $catalogSearch=is_string($_GET['q']??null)?mb_substr($_GET['q'],0,120):'';
  $catalogSupplier=filter_var($_GET['catalog_supplier']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);if(!is_int($catalogSupplier))$catalogSupplier=null;
  $catalogPage=max(0,min(100000,(int)($_GET['catalog_page']??0)));
- $catalogRows=(new \Brebo\Office\Materials\MaterialCatalogReadModel($canonical,$prefix))->search($catalogSearch,$catalogSupplier,(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'),$catalogPage);
- $catalogHasMore=count($catalogRows)>50;$catalogRows=array_slice($catalogRows,0,50);$catalogAuthors=[];
- foreach($catalogRows as$row)if(is_string($row['actor_id']??null))$catalogAuthors[$row['actor_id']]=$row['actor_id'];
- if($catalogAuthors!==[]){$q=$db->prepare('SELECT id,username FROM office_operator_accounts WHERE id IN ('.implode(',',array_fill(0,count($catalogAuthors),'?')).')');$q->execute(array_keys($catalogAuthors));foreach($q->fetchAll(PDO::FETCH_ASSOC)as$author)$catalogAuthors[$author['id']]=$author['username'];}
+ // The received-source and supplier tabs do not render the current-price list.
+ // Do not run its history joins after a large publication or a rejected source.
+ $catalogRows=[];$catalogHasMore=false;$catalogAuthors=[];
+ if(!$mailView&&!$supplierView){
+  $catalogRows=(new \Brebo\Office\Materials\MaterialCatalogReadModel($canonical,$prefix))->search($catalogSearch,$catalogSupplier,(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'),$catalogPage);
+  $catalogHasMore=count($catalogRows)>50;$catalogRows=array_slice($catalogRows,0,50);$catalogAuthors=[];
+  foreach($catalogRows as$row)if(is_string($row['actor_id']??null))$catalogAuthors[$row['actor_id']]=$row['actor_id'];
+  if($catalogAuthors!==[]){$q=$db->prepare('SELECT id,username FROM office_operator_accounts WHERE id IN ('.implode(',',array_fill(0,count($catalogAuthors),'?')).')');$q->execute(array_keys($catalogAuthors));foreach($q->fetchAll(PDO::FETCH_ASSOC)as$author)$catalogAuthors[$author['id']]=$author['username'];}
+ }
 }catch(Throwable $error){http_response_code(503);exit('Materialen zijn nog niet beschikbaar: controleer de canonieke artikelbron, rechten en het documentregister.');}
 $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
