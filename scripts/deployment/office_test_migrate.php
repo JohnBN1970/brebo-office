@@ -465,8 +465,8 @@ if (getenv('OFFICE_TEST_FTD_PERSON_LINK_SCHEMA_INSTALL') === 'enabled') {
 // Explicit isolated-schema opt-in only; no runtime feature activation is performed here.
 if (getenv('OFFICE_TEST_INNOVATION_IDEAS_SCHEMA_INSTALL') === 'enabled') {
     require_once $candidate.'/src/Approval/OfficeInnovationIdeaSchema.php';
-    $innovationStatements=\\Brebo\\Office\\Approval\\OfficeInnovationIdeaSchema::statements();
-    $innovationTables=array_keys(\\Brebo\\Office\\Approval\\OfficeInnovationIdeaSchema::COLUMNS);
+    $innovationStatements=\Brebo\\Office\\Approval\\OfficeInnovationIdeaSchema::statements();
+    $innovationTables=array_keys(\Brebo\\Office\\Approval\\OfficeInnovationIdeaSchema::COLUMNS);
     if (count($innovationStatements)!==2 || $innovationTables!==[
         'office_innovation_ideas','office_innovation_idea_events'
     ]) throw new RuntimeException('UNREVIEWED_INNOVATION_IDEA_MIGRATION');
@@ -479,7 +479,7 @@ if (getenv('OFFICE_TEST_INNOVATION_IDEAS_SCHEMA_INSTALL') === 'enabled') {
     $present=$db->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
         AND TABLE_NAME IN ('office_innovation_ideas','office_innovation_idea_events')")->fetchAll(PDO::FETCH_COLUMN);
     if ($present!==[] && count($present)!==2) throw new RuntimeException('PARTIAL_INNOVATION_IDEA_SCHEMA');
-    $id=\\Brebo\\Office\\Approval\\OfficeInnovationIdeaSchema::MIGRATION;
+    $id=\Brebo\\Office\\Approval\\OfficeInnovationIdeaSchema::MIGRATION;
     $checksum=hash('sha256',implode(';',$innovationStatements));
     $lookup=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
     $lookup->execute([$id]);$previous=$lookup->fetchColumn();
@@ -488,7 +488,7 @@ if (getenv('OFFICE_TEST_INNOVATION_IDEAS_SCHEMA_INSTALL') === 'enabled') {
     }
     if ($present===[] && $previous!==false) throw new RuntimeException('REGISTERED_INNOVATION_IDEA_SCHEMA_MISSING');
     foreach ($innovationStatements as $statement) $db->exec($statement);
-    if (!\\Brebo\\Office\\Approval\\OfficeInnovationIdeaSchema::ready($db)) {
+    if (!\Brebo\\Office\\Approval\\OfficeInnovationIdeaSchema::ready($db)) {
         throw new RuntimeException('INNOVATION_IDEA_SCHEMA_UNVERIFIED');
     }
     $db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id,checksum) VALUES (?,?)')
