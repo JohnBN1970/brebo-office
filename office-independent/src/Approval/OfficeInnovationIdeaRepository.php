@@ -1,0 +1,179 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Approval;
+
+use PDO;
+use DomainException;
+use RuntimeException;
+use Throwable;
+
+require_once __DIR__.'/OfficeInnovationIdea.php';
+require_once __DIR__.'/OfficeInnovationIdeaSchema.php';
+require_once __DIR__.'/OfficeTestSiteAdministratorAccess.php';
+
+/** CompanyControl/MySQL is the authoritative store for internal innovation ideas. */
+final class OfficeInnovationIdeaRepository
+{
+    public function __construct(private readonly PDO $db) {}
+
+    private function requireSchema(): void
+    {
+        if (!OfficeInnovationIdeaSchema::ready($this->db)) {
+            throw new RuntimeException('Ideeënbus-schema is niet geïnstalleerd of wijkt af.');
+        }
+    }
+
+    private function admin(string $operatorId): bool
+    {
+        return (new OfficeTestSiteAdministratorAccess($this->db))->isAuthorized($operatorId,true);
+    }
+
+    private static function compareText(string $value): string
+    {
+        $value=mb_strtolower(trim($value),'UTF-8');
+        $value=preg_replace('/\s+/u',' ',$value)??$value;
+        return trim($value);
+    }
+
+    public function create(string $operatorId, array $payload): array
+    {
+        $this->requireSchema();
+        if (!preg_match('/\A[1-9][0-9]{0,19}\z/D',$operatorId)
+            || (int)($payload['created_by_operator_id']??0)!==(int)$operatorId
+            || !is_string($payload['idea_uuid']??null)
+            || !preg_match('/\A[a-f0-9]{32}\z/D',$payload['idea_uuid'])
+            || !isset(OfficeInnovationIdea::CATEGORIES[$payload['category']??''])
+            || !is_string($payload['title']??null) || !is_string($payload['problem']??null)
+            || !is_string($payload['proposal']??null) || !is_string($payload['expected_benefit']??null)
+            || !is_bool($payload['allow_duplicate']??null)) {
+            throw new DomainException('Ongeldige ideegegevens.');
+        }
+        $this->db->beginTransaction();
+        try {
+            if (!$payload['allow_duplicate']) {
+                $q=$this->db->prepare('SELECT idea_uuid,title,problem,status FROM office_innovation_ideas
+                    WHERE created_by_operator_id=? AND category=? ORDER BY created_at DESC,id DESC LIMIT 100');
+                $q->execute([(int)$operatorId,$payload['category']]);
+                $matches=[];
+                $title=self::compareText($payload['title']);
+                $problem=self::compareText($payload['problem']);
+                foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                    if (self::compareText($row['title'])===$title || self::compareText($row['problem'])===$problem) {
+                        $matches[]=['id'=>$row['idea_uuid'],'title'=>$row['title'],'status'=>$row['status']];
+                        if (count($matches)===5) break;
+                    }
+                }
+                if ($matches!==[]) {
+                    $this->db->rollBack();
+                    return ['ok'=>true,'id'=>$payload['idea_uuid'],'duplicate'=>true,'matches'=>$matches];
+                }
+            }
+            $q=$this->db->prepare('INSERT INTO office_innovation_ideas
+                (idea_uuid,created_by_operator_id,category,title,problem,proposal,expected_benefit,
+                 status,priority,assessment,decision_reason,revision)
+                VALUES (?,?,?,?,?,?,?,\'new\',\'normal\',\'\',\'\',1)');
+            $q->execute([
+                $payload['idea_uuid'],(int)$operatorId,$payload['category'],$payload['title'],
+                $payload['problem'],$payload['proposal'],$payload['expected_benefit']
+            ]);
+            $ideaId=(int)$this->db->lastInsertId();
+            $event=$this->db->prepare('INSERT INTO office_innovation_idea_events
+                (event_uuid,idea_id,revision,action,from_status,to_status,assessment,reason,priority,operator_id)
+                VALUES (?,?,1,\'created\',\'\',\'new\',\'\',\'\',\'normal\',?)');
+            $event->execute([$payload['idea_uuid'],$ideaId,(int)$operatorId]);
+            $this->db->commit();
+            return ['ok'=>true,'id'=>$payload['idea_uuid'],'status'=>'new','revision'=>1];
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    public function listForOperator(string $operatorId): array
+    {
+        $this->requireSchema();
+        if (!preg_match('/\A[1-9][0-9]{0,19}\z/D',$operatorId)) throw new DomainException('Ongeldige gebruiker.');
+        $admin=$this->admin($operatorId);
+        $sql='SELECT id AS record_id,idea_uuid AS id,created_by_operator_id AS actor,category,title,problem,proposal,
+            expected_benefit AS benefit,status,priority,assessment,decision_reason,revision,
+            created_at AS created,updated_at AS updated FROM office_innovation_ideas';
+        if (!$admin) $sql.=' WHERE created_by_operator_id=?';
+        $sql.=" ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'screening' THEN 1
+            WHEN 'feasibility' THEN 2 WHEN 'sandbox' THEN 3 WHEN 'decision' THEN 4 ELSE 5 END,
+            FIELD(priority,'high','normal','low'),created_at DESC,id DESC LIMIT 200";
+        $q=$this->db->prepare($sql);
+        $q->execute($admin?[]:[(int)$operatorId]);
+        $ideas=$q->fetchAll(PDO::FETCH_ASSOC);
+        $history=$this->db->prepare('SELECT operator_id AS actor,from_status,to_status,assessment,reason,priority,revision,created_at AS created
+            FROM office_innovation_idea_events WHERE idea_id=? ORDER BY revision DESC LIMIT 10');
+        foreach($ideas as &$idea){
+            $history->execute([(int)$idea['record_id']]);
+            $idea['events']=$history->fetchAll(PDO::FETCH_ASSOC);
+        }
+        unset($idea);
+        return ['ideas'=>$ideas,'admin'=>$admin];
+    }
+
+    public function transition(string $operatorId, array $payload): array
+    {
+        $this->requireSchema();
+        if (!$this->admin($operatorId)) throw new DomainException('Geen bevoegdheid om ideeën te beoordelen.');
+        if (!preg_match('/\A[1-9][0-9]{0,19}\z/D',$operatorId)
+            || (int)($payload['actor_operator_id']??0)!==(int)$operatorId
+            || !preg_match('/\A[a-f0-9]{32}\z/D',(string)($payload['idea_uuid']??''))
+            || !preg_match('/\A[a-f0-9]{32}\z/D',(string)($payload['event_uuid']??''))
+            || !isset(OfficeInnovationIdea::STATES[$payload['status']??''])
+            || !isset(OfficeInnovationIdea::PRIORITIES[$payload['priority']??''])
+            || !is_int($payload['expected_revision']??null) || $payload['expected_revision']<1) {
+            throw new DomainException('Ongeldige beoordelingsgegevens.');
+        }
+        $this->db->beginTransaction();
+        try {
+            $duplicate=$this->db->prepare('SELECT idea_id,revision,to_status,assessment,reason,priority,operator_id
+                FROM office_innovation_idea_events WHERE event_uuid=?');
+            $duplicate->execute([$payload['event_uuid']]);
+            $priorEvent=$duplicate->fetch(PDO::FETCH_ASSOC);
+            if ($priorEvent!==false) {
+                $idea=$this->db->prepare('SELECT idea_uuid FROM office_innovation_ideas WHERE id=?');
+                $idea->execute([(int)$priorEvent['idea_id']]);
+                $uuid=$idea->fetchColumn();
+                $same=$uuid===$payload['idea_uuid'] && (int)$priorEvent['operator_id']===(int)$operatorId
+                    && $priorEvent['to_status']===$payload['status'] && $priorEvent['assessment']===$payload['assessment']
+                    && $priorEvent['reason']===$payload['reason'] && $priorEvent['priority']===$payload['priority'];
+                if (!$same) throw new DomainException('Besluit-ID is al gebruikt.');
+                $this->db->commit();
+                return ['ok'=>true,'idea_id'=>$payload['idea_uuid'],'status'=>$priorEvent['to_status'],
+                    'revision'=>(int)$priorEvent['revision'],'idempotent'=>true];
+            }
+            $q=$this->db->prepare('SELECT id,status,revision FROM office_innovation_ideas WHERE idea_uuid=? FOR UPDATE');
+            $q->execute([$payload['idea_uuid']]);
+            $row=$q->fetch(PDO::FETCH_ASSOC);
+            if (!$row) throw new DomainException('Idee niet gevonden.');
+            if ((int)$row['revision']!==$payload['expected_revision']) throw new DomainException('Idee is intussen gewijzigd. Vernieuw het overzicht.');
+            $from=(string)$row['status'];$to=(string)$payload['status'];
+            if ($from!==$to && !in_array($to,OfficeInnovationIdea::TRANSITIONS[$from]??[],true)) {
+                throw new DomainException('Deze statusovergang is niet toegestaan.');
+            }
+            if (in_array($to,['decision','approved','deferred','rejected'],true)&&strlen(trim($payload['reason']))<5) {
+                throw new DomainException('Leg de beoordeling of besluitreden vast.');
+            }
+            $revision=(int)$row['revision']+1;
+            $update=$this->db->prepare('UPDATE office_innovation_ideas SET status=?,priority=?,assessment=?,
+                decision_reason=?,revision=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=?');
+            $update->execute([$to,$payload['priority'],$payload['assessment'],$payload['reason'],
+                $revision,(int)$row['id'],(int)$row['revision']]);
+            if ($update->rowCount()!==1) throw new DomainException('Revisieconflict.');
+            $event=$this->db->prepare('INSERT INTO office_innovation_idea_events
+                (event_uuid,idea_id,revision,action,from_status,to_status,assessment,reason,priority,operator_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?)');
+            $event->execute([$payload['event_uuid'],(int)$row['id'],$revision,'review',$from,$to,
+                $payload['assessment'],$payload['reason'],$payload['priority'],(int)$operatorId]);
+            $this->db->commit();
+            return ['ok'=>true,'idea_id'=>$payload['idea_uuid'],'status'=>$to,'revision'=>$revision];
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+}
