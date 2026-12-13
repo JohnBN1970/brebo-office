@@ -7,7 +7,7 @@ if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_MATERIALS_ENABLED
 if(!is_string(getenv('OFFICE_PUBLIC_HOST'))||!hash_equals((string)getenv('OFFICE_PUBLIC_HOST'),(string)($_SERVER['HTTP_HOST']??''))||empty($_SERVER['HTTPS'])||$_SERVER['HTTPS']==='off'){http_response_code(403);exit;}
 try{
  foreach(['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider']as$class)require_once dirname(__DIR__).'/src/Intake/'.$class.'.php';
- foreach(['MaterialCatalogReadModel','MaterialImportRows','MaterialSourceReader','MaterialCatalogStore','PdoMaterialCatalogStore','MaterialCatalogPublisher','MaterialCatalogConnection','OfficeMaterialAccess','MaterialInvoiceSource','MaterialManagedExtraction','MaterialDocumentSource','MaterialSupplierRegistry','MaterialMailCatalogueSource']as$class)require_once dirname(__DIR__).'/src/Materials/'.$class.'.php';
+ foreach(['MaterialCatalogReadModel','MaterialImportRows','MaterialSourceReader','MaterialCatalogStore','PdoMaterialCatalogStore','MaterialCatalogPublisher','MaterialCatalogConnection','OfficeMaterialAccess','MaterialInvoiceSource','MaterialManagedExtraction','MaterialDocumentSource','MaterialSupplierRegistry','MaterialMailCatalogueSource','MaterialSalesMailReview']as$class)require_once dirname(__DIR__).'/src/Materials/'.$class.'.php';
  require_once dirname(__DIR__).'/src/Finance/OfficeFinanceAccess.php';
  foreach(['OfficePrivateFileStorage','OfficeDocumentRegistry','OfficeDocumentAccessGate']as$class)require_once dirname(__DIR__).'/src/Documents/'.$class.'.php';
  require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
@@ -53,13 +53,24 @@ try{
   if(is_array($pending)&&$pending['actor_id']===$operator->operatorId&&$pending['expires']>=time())$proposal=$pending['proposal'];
   else{$reviewToken='';$message='De materiaalreview is verlopen.';}
  }
- if(($_GET['view']??'')==='mail_catalogues'&&($_SERVER['REQUEST_METHOD']??'')!=='GET'){header('Allow: GET');http_response_code(405);exit;}
+ $mailRequested=($_GET['view']??'')==='mail_catalogues';
+ $salesPublish=$mailRequested&&($_SERVER['REQUEST_METHOD']??'')==='POST'&&($_POST['action']??'')==='sales_publish';
+ if($mailRequested&&($_SERVER['REQUEST_METHOD']??'')!=='GET'&&!$salesPublish){header('Allow: GET, POST');http_response_code(405);exit;}
  if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
   if(!$canImport){http_response_code(403);exit('Geen recht om materialen te importeren.');}
   $access->requireImport($operator->operatorId);
   if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['material_csrf'],$_POST['csrf'])){http_response_code(403);exit('Ongeldige materiaalreview.');}
   try{
-   if(($_POST['action']??'')==='supplier_bind'){
+   if($salesPublish){
+    if(!$nativeCatalog||!$nativeReady||!\Brebo\Office\Materials\MaterialSalesMailReview::publicationEnabled()
+       ||!is_string($_SERVER['HTTP_ORIGIN']??null)||!hash_equals('https://'.getenv('OFFICE_PUBLIC_HOST'),$_SERVER['HTTP_ORIGIN'])){http_response_code(403);exit('SALES-publicatie is niet toegestaan.');}
+    $supplierId=filter_var($_POST['supplier_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $attachmentId=filter_var($_POST['attachment_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    foreach(['entry','plan_sha256','reason','confirm']as$field)if(!is_string($_POST[$field]??null))throw new DomainException('Catalogusreview is onvolledig.');
+    if(!is_int($supplierId)||!isset($supplierNames[$supplierId])||!is_int($attachmentId)||strlen($_POST['entry'])>512||$_POST['confirm']!=='1')throw new DomainException('Bevestig leverancier, bron, prijsbasis en volledige catalogus.');
+    $result=(new \Brebo\Office\Materials\MaterialSalesMailReview($db))->publish($operator->operatorId,$supplierId,$attachmentId,$_POST['entry'],$_POST['plan_sha256'],$_POST['reason']);
+    header('Location: /office-test/materialen?'.http_build_query(['view'=>'mail_catalogues','attachment_id'=>$attachmentId,'entry'=>$_POST['entry'],'sales_supplier_id'=>$supplierId]),true,303);exit;
+   }elseif(($_POST['action']??'')==='supplier_bind'){
     if(!$canManage||!is_string($_SERVER['HTTP_ORIGIN']??null)||!hash_equals('https://'.getenv('OFFICE_PUBLIC_HOST'),$_SERVER['HTTP_ORIGIN'])){http_response_code(403);exit('Geen bevoegd leveranciersbeheer.');}
     $relation=filter_var($_POST['relation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     foreach(['mode','supplier_code','reason','confirm']as$field)if(!is_string($_POST[$field]??null))throw new DomainException('Leveranciersformulier is onvolledig.');
@@ -145,8 +156,8 @@ try{
   &&preg_match('/^[1-9][0-9]{0,18}$/D',$operator->operatorId)===1;
  $mailView=($_GET['view']??'')==='mail_catalogues'&&$reviewToken==='';
  if($mailView&&!$mailAvailable){http_response_code(403);exit('Geen toegang tot zakelijke materiaalbronnen.');}
- if($mailView&&($_SERVER['REQUEST_METHOD']??'')!=='GET'){header('Allow: GET');http_response_code(405);exit;}
- $mailCandidates=[];$mailPreview=null;$mailError='';
+ if($mailView&&($_SERVER['REQUEST_METHOD']??'')!=='GET'&&!$salesPublish){header('Allow: GET, POST');http_response_code(405);exit;}
+ $mailCandidates=[];$mailPreview=null;$mailError='';$salesPlan=null;$salesError='';$salesSupplierId=null;
  if($mailView){
   try{
    $mailSource=new \Brebo\Office\Materials\MaterialMailCatalogueSource($db);
@@ -157,6 +168,13 @@ try{
     $mailPage=filter_var($_GET['mail_page']??'0',FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>199]]);
     if(!is_int($attachment)||!is_int($mailPage)||($entry!==null&&(!is_string($entry)||strlen($entry)>512)))throw new DomainException('Ongeldige bronselectie.');
     $mailPreview=$mailSource->read($operator->operatorId,$attachment,$entry,$mailPage);
+    if(isset($_GET['sales_supplier_id'])&&isset($mailPreview['catalogue'])){
+     try{
+      $salesSupplierId=filter_var($_GET['sales_supplier_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+      if(!is_int($salesSupplierId)||!isset($supplierNames[$salesSupplierId]))throw new DomainException('Kies een gekoppelde CRM-leverancier.');
+      $salesPlan=(new \Brebo\Office\Materials\MaterialSalesMailReview($db))->preview($operator->operatorId,$salesSupplierId,$attachment,$mailPreview['archive']['entry']);
+     }catch(DomainException|InvalidArgumentException $error){http_response_code(422);$salesError=$error->getMessage();}
+    }
    }
   }catch(DomainException|InvalidArgumentException $error){http_response_code(422);$mailError=$error->getMessage();}
   catch(Throwable $error){http_response_code(503);$mailError='De zakelijke bron is niet beschikbaar. Controleer de private bijlagenopslag en het mailschema.';}
@@ -191,7 +209,7 @@ header('Content-Type: text/html; charset=utf-8');
 <nav class="office-tabs" aria-label="Materiaalonderdelen"><a href="/office-test/materialen"<?=$supplierView||$mailView?'':' aria-current="page"'?>>Materialen en prijzen</a><a href="/office-test/materialen?view=suppliers"<?=$supplierView?' aria-current="page"':''?>>Leveranciers</a><?php if($mailAvailable):?><a href="/office-test/materialen?view=mail_catalogues"<?=$mailView?' aria-current="page"':''?>>Ontvangen prijslijsten</a><?php endif?></nav>
 <?php if($message!==''):?><p class="stock-notice" role="status"><?=$h($message)?></p><?php elseif(($_GET['saved']??'')==='1'&&$supplierView):?><p class="stock-notice" role="status">Leverancierskoppeling opgeslagen.</p><?php endif?>
 <?php if($mailView):?>
-<section class="stock-panel"><h2>Ontvangen prijslijsten</h2><p class="muted">Originele zakelijke mailbijlagen, zonder downloaden of opnieuw uploaden. De broncontrole publiceert geen artikelen of prijzen. ZIP en gzip worden begrensd uitgelezen; kies bij meerdere bestanden het gewenste onderdeel.</p>
+<section class="stock-panel"><h2>Ontvangen prijslijsten</h2><p class="muted">Originele zakelijke mailbijlagen, zonder downloaden of opnieuw uploaden. De broncontrole publiceert niets zonder afzonderlijke collectieve goedkeuring. ZIP en gzip worden begrensd uitgelezen; kies bij meerdere bestanden het gewenste onderdeel.</p>
 <?php if($mailError!==''):?><p class="material-warning" role="alert"><?=$h($mailError)?></p><?php endif?>
 <div class="table"><table><thead><tr><th>Ontvangen</th><th>Onderwerp</th><th>Bestand</th><th>Bytes</th><th>Actie</th></tr></thead><tbody>
 <?php foreach($mailCandidates as$candidate):?><tr><td><?=$h($candidate['received_at'])?></td><td><?=$h($candidate['subject'])?></td><td><?=$h($candidate['filename'])?></td><td><?=$h($candidate['byte_size'])?></td><td><a href="?<?=$h(http_build_query(['view'=>'mail_catalogues','attachment_id'=>$candidate['id']]))?>">Bron controleren</a></td></tr><?php endforeach?>
@@ -212,8 +230,37 @@ header('Content-Type: text/html; charset=utf-8');
 <?php foreach(['articles','price_records','net_prices','gtin_records','missing_identity','duplicate_article_codes','multiple_prices','missing_net_price']as$key):?><td><?=$h($counts[$key])?></td><?php endforeach?>
 </tr></tbody></table></div>
 <?php foreach($catalogue['issues']as$issue):?><p class="material-warning"><?=$h($issue)?></p><?php endforeach?>
-<p class="material-warning">Alle prijswaarden zijn letterlijk uit de bron. Leveranciersidentiteit, prijsbasis, staffels, geldigheid en eenheidsomrekening zijn nog niet vrijgegeven voor publicatie. Er wordt niets automatisch geboekt of gewijzigd.</p>
-<p>Pagina <?=$pageNumber+1?> van <?=$pages?> <?php foreach(['Vorige'=>$pageNumber-1,'Volgende'=>$pageNumber+1]as$label=>$target):if($target<0||$target>=$pages)continue;?><a href="?<?=$h(http_build_query($baseQuery+['entry'=>$archive['entry'],'mail_page'=>$target]))?>"><?=$label?></a> <?php endforeach?></p>
+<p class="muted">De tabel hieronder toont letterlijke bronwaarden. Gebruik de volledige prijsvergelijking voor de omgerekende netto prijs per gebruikseenheid. Afwijkende of niet eenduidige prijsconstructies blokkeren publicatie.</p>
+<h3>Prijsversie vergelijken</h3>
+<?php if($importSuppliers===[]):?><p class="material-warning">Koppel eerst de actieve CRM-leverancier op het tabblad Leveranciers.</p><?php else:?>
+<form method="get" action="/office-test/materialen">
+<input type="hidden" name="view" value="mail_catalogues"><input type="hidden" name="attachment_id" value="<?=$h($mailPreview['attachment_id'])?>"><input type="hidden" name="entry" value="<?=$h($archive['entry'])?>">
+<label>Gekoppelde leverancier<select name="sales_supplier_id" required><option value="">Selecteer leverancier</option><?php foreach($importSuppliers as$s):?><option value="<?=$h($s['id'])?>"<?=$salesSupplierId===(int)$s['id']?' selected':''?>><?=$h($s['name'])?></option><?php endforeach?></select></label>
+<button type="submit">Volledige catalogus vergelijken</button></form>
+<?php endif?>
+<?php if($salesError!==''):?><p class="material-warning" role="alert"><?=$h($salesError)?></p><?php endif?>
+<?php if(is_array($salesPlan)):?>
+<?php if($salesPlan['status']==='already_imported'):?><p class="stock-notice">Deze XML-prijsversie is al gepubliceerd (import <?=$h($salesPlan['import_id'])?>). Er worden geen dubbele prijzen aangemaakt.</p>
+<?php else:$changeLabels=['new'=>'Nieuwe prijsregels bij nieuwe artikelen','up'=>'Prijs hoger','down'=>'Prijs lager','unchanged'=>'Prijs gelijk','no_previous_price'=>'Geen vergelijkbare eerdere prijs','metadata_changed'=>'Artikelgegevens gewijzigd','missing_from_source'=>'Niet in deze bron','blocked'=>'Geblokkeerde artikelregels'];?>
+<div class="table"><table><thead><tr><?php foreach($changeLabels as$label):?><th><?=$h($label)?></th><?php endforeach?></tr></thead><tbody><tr><?php foreach($changeLabels as$key=>$label):?><td><?=$h($salesPlan['counts'][$key])?></td><?php endforeach?></tr></tbody></table></div>
+<p class="muted">Prijsverschillen zijn per prijsregel en op ingangsdatum; ontbrekende artikelen blijven actief. Alleen volledige catalogi zonder blokkades kunnen collectief worden goedgekeurd.</p>
+<?php if($salesPlan['blocked']!==[]):?><details open><summary>Geblokkeerde regels (maximaal 50 voorbeelden)</summary><div class="table"><table><thead><tr><th>Bronregel</th><th>Artikelcode</th><th>Reden</th></tr></thead><tbody><?php foreach(array_slice($salesPlan['blocked'],0,50)as$b):?><tr><td><?=$h($b['line'])?></td><td><?=$h($b['code'])?></td><td><?=$h($b['reason'])?></td></tr><?php endforeach?></tbody></table></div></details><?php endif?>
+<?php if($salesPlan['missing_sample']!==[]):?><details><summary>Niet in deze bron (maximaal 50 voorbeelden)</summary><p><?=$h(implode(', ',$salesPlan['missing_sample']))?></p></details><?php endif?>
+<?php $changePage=max(0,min((int)ceil(count($salesPlan['changes'])/50)-1,(int)($_GET['change_page']??0)));$changeQuery=$baseQuery+['entry'=>$archive['entry'],'sales_supplier_id'=>$salesSupplierId];?>
+<p>Prijsvergelijking pagina <?=$changePage+1?> van <?=max(1,(int)ceil(count($salesPlan['changes'])/50))?> <?php foreach(['Vorige'=>$changePage-1,'Volgende'=>$changePage+1]as$label=>$target):if($target<0||$target*50>=count($salesPlan['changes']))continue;?><a href="?<?=$h(http_build_query($changeQuery+['change_page'=>$target]))?>"><?=$label?></a> <?php endforeach?></p>
+<div class="table"><table><thead><tr><th>Artikel</th><th>Omschrijving</th><th>Eenheid</th><th>Geldig vanaf</th><th>Oude prijs</th><th>Nieuwe prijs</th><th>Verschil</th></tr></thead><tbody>
+<?php foreach(array_slice($salesPlan['changes'],$changePage*50,50)as$c):?><tr><td><?=$h($c['code'])?></td><td><?=$h($c['description'])?></td><td><?=$h($c['unit'])?></td><td><?=$h($c['from'])?></td><td><?=$h($c['old_price']??'—')?></td><td><?=$h($c['new_price'])?></td><td><?=$h($changeLabels[$c['status']])?></td></tr><?php endforeach?>
+</tbody></table></div>
+<?php if($salesPlan['status']==='ready'&&\Brebo\Office\Materials\MaterialSalesMailReview::publicationEnabled()):?>
+<form method="post" action="/office-test/materialen?<?=$h(http_build_query($changeQuery))?>">
+<input type="hidden" name="action" value="sales_publish"><input type="hidden" name="csrf" value="<?=$h($_SESSION['material_csrf'])?>"><input type="hidden" name="attachment_id" value="<?=$h($mailPreview['attachment_id'])?>"><input type="hidden" name="entry" value="<?=$h($archive['entry'])?>"><input type="hidden" name="supplier_id" value="<?=$h($salesSupplierId)?>"><input type="hidden" name="plan_sha256" value="<?=$h($salesPlan['sha256'])?>">
+<p>Publiceer <?=$h($salesPlan['article_count'])?> artikelregels als één gecontroleerde prijsversie van <?=$h($salesPlan['supplier']['name'])?>.</p>
+<label>Reden<textarea name="reason" maxlength="500" required></textarea></label>
+<label><input type="checkbox" name="confirm" value="1" required> Ik heb de leverancier en GLN, nettoprijzen exclusief btw, prijsbasis, eenheden en volledige vergelijking gecontroleerd. De getoonde catalogus mag in één transactie worden gepubliceerd.</label>
+<button type="submit">Volledige prijsversie goedkeuren</button></form>
+<?php elseif($salesPlan['status']==='ready'):?><p class="material-warning">Collectieve publicatie is nog niet vrijgegeven. De prijsvergelijking is wel beschikbaar.</p><?php endif?>
+<?php endif;endif?>
+<p>Pagina <?=$pageNumber+1?> van <?=$pages?> <?php foreach(['Vorige'=>$pageNumber-1,'Volgende'=>$pageNumber+1]as$label=>$target):if($target<0||$target>=$pages)continue;?><a href="?<?=$h(http_build_query($baseQuery+['entry'=>$archive['entry'],'mail_page'=>$target]+($salesSupplierId?['sales_supplier_id'=>$salesSupplierId]:[])))?>"><?=$label?></a> <?php endforeach?></p>
 <div class="table"><table><thead><tr><th>Bronregel</th><th>Artikelcode</th><th>Omschrijving</th><th>GTIN</th><th>Besteleenheid</th><th>Gebruikseenheid</th><th>Omrekenfactor uit bron</th><th>Minimumorder</th><th>Nettoprijs uit bron</th><th>Prijsdatum uit bron</th><th>Bronvelden</th></tr></thead><tbody>
 <?php foreach($catalogue['rows']as$row):?><tr>
 <?php foreach(['line','code','description','gtin','order_unit','use_unit','conversion','minimum_order','net_price','price_date']as$field):?><td><?=$h($row[$field]===''?'—':$row[$field])?></td><?php endforeach?>
