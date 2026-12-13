@@ -45,8 +45,12 @@ final class OfficeCalcExecutionSnapshot
                 $physicalReason=null;
             }
             $hours=self::decimal($raw['calc_labor_hours']??null);
-            if(is_array($componentAdjustment['base_labor']??null)&&!in_array('labor',$types,true))array_unshift($types,'labor');
-            $laborApplicable=$primary==='labor'||in_array('labor',$types,true);
+            $laborApplicable=OfficeCalcProjectLaborTotal::isApplicable([
+                'cost_type'=>$primary,'cost_components'=>$projection['unit_costs'],'component_adjustment'=>$componentAdjustment,
+                'labor_hours'=>$raw['calc_labor_hours']??null,'labor_norm'=>$raw['calc_labor_norm']??null,
+                'labor_hourly_rate'=>$raw['calc_labor_hourly_rate']??null,'labor_driver'=>$raw['calc_labor_driver']??null,
+            ]);
+            if($laborApplicable&&!in_array('labor',$types,true))array_unshift($types,'labor');
             $laborInput=['cost_type'=>$laborApplicable?'labor':'other','included'=>$projection['included'],
                 'rule_type'=>$projection['rule_type'],'quantity_decimal'=>$contract,'effective_quantity'=>$effective,'labor_hours'=>$hours];
             $laborTotal=OfficeCalcProjectLaborTotal::summarize([$laborInput]);$laborLines[]=$laborInput;
@@ -104,8 +108,12 @@ final class OfficeCalcExecutionSnapshot
             foreach (['norm','hours_contract','hours','hourly_rate'] as $field)
                 if (!array_key_exists($field,$row['labor']) || ($row['labor'][$field]!==null
                     && (!is_string($row['labor'][$field]) || self::decimal($row['labor'][$field])!==$row['labor'][$field]))) throw new DomainException('Ongeldige vastgelegde arbeidsgrondslag.');
+            // Accepted snapshots retain their historical applicability decision.
+            // New builds use the stored labor evidence, but verification must not
+            // silently recalculate an old immutable quotation under the new rule.
             $input=['cost_type'=>$row['labor']['applicable']?'labor':'other','included'=>$row['included'],'rule_type'=>$row['rule_type'],
-                'quantity_decimal'=>$row['contract_quantity'],'effective_quantity'=>$row['effective_quantity'],'labor_hours'=>$row['labor']['hours_contract']];
+                'quantity_decimal'=>$row['contract_quantity'],'effective_quantity'=>$row['effective_quantity'],
+                'labor_hours'=>$row['labor']['applicable']?$row['labor']['hours_contract']:null];
             $expected=OfficeCalcProjectLaborTotal::summarize([$input]);
             if ($row['labor']['hours']!==($row['labor']['applicable']?($expected['complete']?$expected['hours']:null):null)) throw new DomainException('Vastgelegde arbeidsuren komen niet overeen.');
             $labor[]=$input;$byId[$row['source_row_id']]=$row;

@@ -718,6 +718,28 @@ try {
     $cleared=$readAdjusted();
     calcCheck($status===303&&$cleared['calc_labor_hours']==='25.0000'&&$cleared['material_unit_cost']==='450.0000'
         &&!str_contains((string)$cleared['source_details'],'_office_component_adjustment_v1'),'explicit_clear_restores_base_values');
+    // Review: a pre-existing material row acquires a zero-tariff labor norm
+    // through ordinary worksheet editing, with no component corrections.
+    $freeLabor=['action'=>'save_line','line_id'=>'review-free-labor','cost_type'=>'material',
+        'description'=>'FICTIEF materiaal met onbetaalde arbeid','quantity'=>'10','unit'=>'m¹',
+        'component_labor'=>'0','component_material'=>'10','component_equipment'=>'0',
+        'component_subcontract'=>'0','component_other'=>'0','reason'=>'FICTIEVE reviewproef'];
+    [$status]=$send('owner',$workbench,$form('owner')+$freeLabor);
+    calcCheck($status===303,'zero_tariff_review_existing_material_row_created');
+    [$status,$page]=$send('owner',$workbench);
+    calcCheck($status===200&&preg_match('/<strong>([0-9.]+) begrote arbeidsuren<\/strong>/',$page,$beforeHours)===1,'zero_tariff_review_before_hours_read');
+    $beforeFreeCost=(string)$db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn();
+    $editFree=array_replace($freeLabor,['worksheet_entry'=>'1','labor_driver'=>'norm','labor_norm'=>'2.5','labor_hourly_rate'=>'0']);
+    [$status]=$send('owner',$workbench,$form('owner')+$editFree);
+    $freeRow=$db->query("SELECT * FROM calculation_lines WHERE code='M:review-free-labor'")->fetch(PDO::FETCH_ASSOC);
+    calcCheck($status===303&&$freeRow['calc_labor_hours']==='25.0000'&&$freeRow['calc_labor_hourly_rate']==='0.0000'
+        &&$freeRow['labour_unit_cost']==='0.0000'&&$freeRow['material_unit_cost']==='10.0000'
+        &&!str_contains((string)$freeRow['source_details'],'_office_component_adjustment_v1')
+        &&bccomp((string)$db->query('SELECT direct_cost FROM calculation_versions')->fetchColumn(),$beforeFreeCost,8)===0,
+        'zero_tariff_review_stores_25_hours_without_financial_change');
+    [$status,$page]=$send('owner',$workbench);
+    calcCheck($status===200&&preg_match('/<strong>([0-9.]+) begrote arbeidsuren<\/strong>/',$page,$afterHours)===1
+        &&bccomp(bcsub($afterHours[1],$beforeHours[1],4),'25',4)===0,'zero_tariff_review_project_total_increases_by_exactly_25_hours');
     $unitInput=['action'=>'save_company_unit','unit_code'=>'montagepakket','unit_label'=>'FICTIEF Montagepakket','unit_reason'=>'FICTIEVE keuze','unit_active'=>'1','expected_unit_revision'=>'0'];
     $unitFinancial=$financialState();
     [$status]=$send('editor',$workbench,$form('editor')+$unitInput);
