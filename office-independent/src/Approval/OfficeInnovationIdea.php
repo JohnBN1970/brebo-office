@@ -3,9 +3,7 @@ declare(strict_types=1);
 
 namespace Brebo\Office\Approval;
 
-require_once __DIR__.'/OfficeDevelopmentRequest.php';
-
-/** Internal-only idea intake and human-governed triage over the private sandbox broker. */
+/** Validation and workflow vocabulary for the native CompanyControl innovation register. */
 final class OfficeInnovationIdea
 {
     public const CATEGORIES = [
@@ -17,6 +15,15 @@ final class OfficeInnovationIdea
         'new'=>'Nieuw', 'screening'=>'Eerste screening', 'feasibility'=>'Haalbaarheid onderzoeken',
         'sandbox'=>'Proef / prototype', 'decision'=>'Besluitvorming', 'approved'=>'Goedgekeurd voor vervolg',
         'deferred'=>'Uitgesteld', 'rejected'=>'Afgewezen',
+    ];
+    public const TRANSITIONS = [
+        'new'=>['screening','deferred','rejected'],
+        'screening'=>['feasibility','deferred','rejected'],
+        'feasibility'=>['sandbox','decision','deferred','rejected'],
+        'sandbox'=>['decision','deferred','rejected'],
+        'decision'=>['approved','deferred','rejected','feasibility'],
+        'deferred'=>['feasibility','rejected'],
+        'approved'=>[], 'rejected'=>[],
     ];
     public const PRIORITIES = ['low'=>'Laag', 'normal'=>'Normaal', 'high'=>'Hoog'];
 
@@ -53,23 +60,19 @@ final class OfficeInnovationIdea
             throw new \InvalidArgumentException('Kies een geldige categorie.');
         }
         $payload=[
-            'action'=>'idea_submit','id'=>$id,'actor'=>$actor,'category'=>$category,
+            'idea_uuid'=>$id,'created_by_operator_id'=>(int)$actor,'category'=>$category,
             'title'=>self::cleanText($input['title']??null,3,160),
             'problem'=>self::cleanText($input['problem']??null,10,4000),
             'proposal'=>self::cleanText($input['proposal']??null,10,4000),
-            'benefit'=>self::cleanText($input['benefit']??'',0,2000,true),
+            'expected_benefit'=>self::cleanText($input['benefit']??'',0,2000,true),
         ];
         if (array_key_exists('allow_duplicate',$input)) {
             if ($input['allow_duplicate']!=='yes') throw new \InvalidArgumentException('Ongeldige duplicaatbevestiging.');
             $payload['allow_duplicate']=true;
+        } else {
+            $payload['allow_duplicate']=false;
         }
         return $payload;
-    }
-
-    public static function listPayload(string $actor, bool $admin): array
-    {
-        if (!preg_match('/\A[1-9][0-9]{0,19}\z/D',$actor)) throw new \InvalidArgumentException('Ongeldige gebruiker.');
-        return ['action'=>'idea_list','actor'=>$actor,'admin'=>$admin];
     }
 
     public static function transitionPayload(array $input, string $actor, string $sessionId, string $origin, bool $admin): array
@@ -81,11 +84,11 @@ final class OfficeInnovationIdea
             || !preg_match('/\A[1-9][0-9]{0,19}\z/D',$actor)) {
             throw new \InvalidArgumentException('Geen bevoegdheid of ongeldige aanvraag.');
         }
-        $ideaId=$input['idea_id']??null;
+        $ideaUuid=$input['idea_id']??null;
         $status=$input['status']??null;
         $priority=$input['priority']??null;
         $revision=$input['expected_revision']??null;
-        if (!is_string($ideaId)||!preg_match('/\A[a-f0-9]{32}\z/D',$ideaId)
+        if (!is_string($ideaUuid)||!preg_match('/\A[a-f0-9]{32}\z/D',$ideaUuid)
             ||!is_string($status)||!isset(self::STATES[$status])
             ||!is_string($priority)||!isset(self::PRIORITIES[$priority])
             ||!is_string($revision)||!preg_match('/\A[1-9][0-9]{0,8}\z/D',$revision)) {
@@ -96,14 +99,9 @@ final class OfficeInnovationIdea
             throw new \InvalidArgumentException('Leg de beoordeling of besluitreden vast.');
         }
         return [
-            'action'=>'idea_transition','idea_id'=>$ideaId,'event_id'=>$eventId,'actor'=>$actor,'admin'=>true,
+            'idea_uuid'=>$ideaUuid,'event_uuid'=>$eventId,'actor_operator_id'=>(int)$actor,
             'status'=>$status,'assessment'=>self::cleanText($input['assessment']??'',0,4000,true),
             'reason'=>$reason,'priority'=>$priority,'expected_revision'=>(int)$revision,
         ];
-    }
-
-    public static function call(array $payload): array
-    {
-        return OfficeDevelopmentRequest::call($payload);
     }
 }
