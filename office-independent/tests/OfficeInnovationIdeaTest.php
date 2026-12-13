@@ -45,6 +45,8 @@ ideaVerify(str_contains($statements[1],'uq_innovation_event_uuid')
     &&str_contains($statements[1],'ON DELETE RESTRICT'),'append-only event integrity');
 
 $handler=file_get_contents($root.'/public/office-innovation-ideas.php');
+ideaVerify(str_contains($handler,'use Brebo\\Office\\Approval\\OfficeInnovationIdeaRepository;'),
+    'global web handler imports the actual namespaced repository');
 foreach(['OfficeMount::isTest()','office-test.brebobv.nl','brebo_office_test',
     'OFFICE_TEST_INNOVATION_IDEAS_ENABLED','OfficeTestSiteAdministratorAccess','HTTP_ORIGIN',
     'Cache-Control: no-store','htmlspecialchars','OfficeInnovationIdeaRepository'] as $gate) {

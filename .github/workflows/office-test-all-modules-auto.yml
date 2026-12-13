@@ -81,6 +81,22 @@ jobs:
           set -euo pipefail
           find office-independent scripts/deployment -type f -name '*.php' -print0 | xargs -0 -r -n 1 -P 4 php -l > /tmp/php-lint.log || { grep -v 'No syntax errors' /tmp/php-lint.log; exit 1; }
           echo OFFICE_SOURCE_LINT_PASS
+      - name: Verify native innovation register with authenticated HTTP on isolated MySQL
+        env:
+          OFFICE_INNOVATION_CI_DSN: mysql:host=127.0.0.1;port=3307;dbname=brebo_office_test;charset=utf8mb4
+          OFFICE_INNOVATION_CI_USER: innovation_ci
+          OFFICE_INNOVATION_CI_PASSWORD: innovation_ci_fixture
+        run: |
+          set -euo pipefail
+          php <<'PHP'
+          <?php
+          $db = new PDO('mysql:host=127.0.0.1;port=3307;charset=utf8mb4', 'root', 'fixture-root-only', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec('CREATE DATABASE brebo_office_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+          $db->exec("CREATE USER 'innovation_ci'@'%' IDENTIFIED BY 'innovation_ci_fixture'");
+          $db->exec("GRANT ALL ON brebo_office_test.* TO 'innovation_ci'@'%'");
+          PHP
+          php office-independent/tests/OfficeInnovationIdeaTest.php
+          php office-independent/tests/OfficeInnovationIdeaHttpTest.php
       - name: Verify connected Marketing workspace and intake boundaries
         run: |
           set -euo pipefail

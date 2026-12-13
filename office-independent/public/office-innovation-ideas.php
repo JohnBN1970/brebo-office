@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Brebo\Office\Approval\OfficeInnovationIdea;
+use Brebo\Office\Approval\OfficeInnovationIdeaRepository;
 use Brebo\Office\Approval\OfficeTestSiteAdministratorAccess;
 use Brebo\Office\Intake\OfficeMount;
 use Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider;
