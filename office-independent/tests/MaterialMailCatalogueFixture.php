@@ -222,7 +222,7 @@ function genericMailCatalogueHttpFixture(PDO $db,array $tokens,Closure $request,
     $expect($excel['status']===200&&str_contains($excel['body'],'EXCEL-CI-0001'),'Excel read through same adapter');
     $comparison=$request($actor,$make(127));
     $compare=['action'=>'compare_mail_prices','csrf'=>$post['csrf'],'review_token'=>$hidden($comparison['body'],'review_token'),'supplier_id'=>'1',
-        'source_scope'=>'complete_catalogue','price_date'=>'2026-12-13','currency'=>'EUR','number_format'=>'nl',
+        'source_scope'=>'complete_catalogue','price_date'=>'2026-12-13','currency'=>'EUR','number_format'=>'nl','price_kind'=>'gross_before_discount',
         'default_price_quantity'=>'','default_discount'=>'','price_is_ex_vat'=>'1','confirm_semantics'=>'1'];
     $expect($request($actor,$compare,'','https://other.test')['status']===403,'comparison origin guard');
     $expect($request($actor,array_replace($compare,['csrf'=>'wrong']))['status']===403,'comparison CSRF guard');
@@ -232,6 +232,11 @@ function genericMailCatalogueHttpFixture(PDO $db,array $tokens,Closure $request,
     $result=$request($actor,$compare);
     $expect($result['status']===200&&str_contains($result['body'],'Prijsvergelijking · Leverancier A')&&str_contains($result['body'],'0.4050')&&str_contains($result['body'],'4.5000')&&str_contains($result['body'],'4.0000')&&str_contains($result['body'],'Nieuw artikel')&&str_contains($result['body'],'Lager')&&str_contains($result['body'],'Gelijk'),'all source rows compared against reviewed price versions');
     $expect(str_contains($result['body'],'Vingerafdruk vergelijking')&&!str_contains($result['body'],'Goedgekeurde materialen en prijsversies opslaan'),'comparison remains read-only');
+    $net=$request($actor,array_replace($compare,['price_kind'=>'net_after_discount']));
+    $expect($net['status']===200&&str_contains($net['body'],'0.4500')&&!str_contains($net['body'],'toegepaste korting 10.000000%'),'net price never receives an additional historical discount');
+    $expect($request($actor,array_replace($compare,['price_kind'=>'net_after_discount','default_discount'=>'10']))['status']===422,'nonzero extra discount on net price refused');
+    $expect($request($actor,array_replace($compare,['price_kind'=>'']))['status']===422,'explicit gross/net selection required');
+    $expect($request($actor,$compare)['status']===200,'review gross price again');
     $again=$request($actor,[],'?review_token='.$compare['review_token']);
     $expect($again['status']===200&&str_contains($again['body'],'Vingerafdruk vergelijking'),'comparison revisited with current rights and prices');
     $update=$request($actor,$make(128));

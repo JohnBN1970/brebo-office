@@ -42,12 +42,13 @@ final class MaterialGenericPriceComparison
     private function settings(array $options):array
     {
         $settings=[];
-        foreach(['source_scope','price_date','currency','number_format','default_price_quantity','default_discount','confirm_semantics','price_is_ex_vat']as$key){
+        foreach(['source_scope','price_date','currency','number_format','price_kind','default_price_quantity','default_discount','confirm_semantics','price_is_ex_vat']as$key){
             if(!is_string($options[$key]??null)||strlen($options[$key])>40)throw new DomainException('Bevestig alle vergelijkingsinstellingen.');
             $settings[$key]=trim($options[$key]);
         }
         if(!in_array($settings['source_scope'],['complete_catalogue','partial_catalogue','offer','invoice'],true)
             ||$settings['currency']!=='EUR'||!in_array($settings['number_format'],['auto','nl','international'],true)
+            ||!in_array($settings['price_kind'],['gross_before_discount','net_after_discount'],true)
             ||$settings['confirm_semantics']!=='1'||$settings['price_is_ex_vat']!=='1')throw new DomainException('Bevestig brontype, EUR, prijsbasis en prijzen exclusief btw.');
         $date=\DateTimeImmutable::createFromFormat('!Y-m-d',$settings['price_date']);
         if(!$date||$date->format('Y-m-d')!==$settings['price_date'])throw new DomainException('Geldige gecontroleerde prijsdatum vereist.');
@@ -56,7 +57,7 @@ final class MaterialGenericPriceComparison
             if($settings[$key]==='')continue;
             $value=$normalizer->decimal($settings[$key],$settings['number_format']);
             if(($key==='default_price_quantity'&&bccomp($value,'0',6)<=0)
-                ||($key==='default_discount'&&bccomp($value,'100',6)>=0))throw new DomainException('Ongeldige bevestigde prijsbasis of korting.');
+                ||($key==='default_discount'&&(bccomp($value,'100',6)>=0||($settings['price_kind']==='net_after_discount'&&bccomp($value,'0',6)!==0))))throw new DomainException('Ongeldige bevestigde prijsbasis of korting.');
         }
         return $settings;
     }
@@ -72,7 +73,11 @@ final class MaterialGenericPriceComparison
         $date=self::text($row,'price_date');
         if($date!==''&&$date!==$settings['price_date'])throw new DomainException('Prijsdatum uit bron wijkt af van de vergelijkingsdatum.');
         $basis=array_key_exists('price_quantity',$row)?self::text($row,'price_quantity'):$settings['default_price_quantity'];
-        $discount=array_key_exists('discount_percentage',$row)?self::text($row,'discount_percentage'):$settings['default_discount'];
+        // A declared net price already includes any listed discount. Never
+        // deduct that discount twice. Gross-price sources need an explicit
+        // discount value, including an explicit zero when not in the source.
+        $discount=$settings['price_kind']==='net_after_discount'?'0':
+            (array_key_exists('discount_percentage',$row)?self::text($row,'discount_percentage'):$settings['default_discount']);
         if($basis===''||$discount==='')throw new DomainException('Prijsbasis of korting ontbreekt. Bevestig de betekenis van ontbrekende bronvelden.');
         // approve() is the existing exact numeric normalizer. Its output is
         // used solely as a calculation proposal, never sent to the writer.
@@ -151,7 +156,11 @@ final class MaterialGenericPriceComparison
                 $counts[$state]++;if($changed)$counts['metadata_changed']++;
                 $changes[]=['line'=>$line,'code'=>$code,'description'=>$normalized['description'],'unit'=>$normalized['unit'],
                     'old_price'=>$old['net_price']??null,'new_price'=>$normalized['net_price'],'old_price_id'=>$old===null?null:(int)$old['id'],
-                    'old_date'=>$old['valid_from']??null,'old_source'=>$old['standard']??null,'status'=>$state,'description_changed'=>$changed];
+                    'old_date'=>$old['valid_from']??null,'old_source'=>$old['standard']??null,
+                    'difference'=>$old===null?null:bcsub($normalized['net_price'],(string)$old['net_price'],4),
+                    'source_price'=>$normalized['source_price'],'price_quantity'=>$normalized['price_quantity'],
+                    'discount_applied'=>$normalized['discount_percentage'],'source_price_unit'=>$normalized['source_price_unit']??'',
+                    'use_per_price_unit'=>$normalized['use_per_price_unit']??'','status'=>$state,'description_changed'=>$changed];
             }catch(DomainException|InvalidArgumentException $e){$blocked[]=['line'=>$line,'code'=>$code,'reason'=>$e->getMessage()];}
         }
         $counts['blocked']=count($blocked);$missing=[];
