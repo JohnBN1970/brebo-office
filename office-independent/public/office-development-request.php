@@ -188,7 +188,7 @@ html{color-scheme:light dark}body{margin:0;font:14px/1.5 system-ui,sans-serif}.r
     $checked=$trackerStamp($row['checked']??null);
     $ci=$fresh&&$checked!==null&&time()-$checked<=1800?($row['ci']??null):null;
     $step=match($phase) {
-        'assessed','waiting'=>1,
+        'assessed','waiting','release-queued','release-claimed'=>1,
         'running','built'=>2,
         'linked'=>match($ci) {'testing'=>3,'review'=>4,'merged'=>5,'draft'=>2,default=>-1},
         null=>0,
@@ -216,7 +216,9 @@ html{color-scheme:light dark}body{margin:0;font:14px/1.5 system-ui,sans-serif}.r
 <li<?= $step===$index?' aria-current="step"':($step>$index?' class="completed"':'') ?>><?= $h($label) ?></li>
 <?php endforeach; ?>
 </ol>
-<?php if ($step<0): ?><p role="status"><strong>Aandacht vereist</strong> · <?= $h(match(true) {
+<?php if (in_array($phase,['release-queued','release-claimed'],true)): ?>
+<p role="status"><strong><?= $h($phase==='release-queued'?'Vrijgave geregistreerd':'Vrijgave opgehaald') ?></strong> · <?= $h($phase==='release-queued'?'Wacht op de ontwikkelservice; Codex is nog niet gestart.':'Uitvoering nog niet bevestigd; geen automatische herstart.') ?><?= !$fresh?' Extern trackerbewijs nog niet actueel bevestigd.':'' ?></p>
+<?php elseif ($step<0): ?><p role="status"><strong>Aandacht vereist</strong> · <?= $h(match(true) {
     $phase==='stopped'=>'Handmatig gestopt',
     $ci==='failed'=>'Controle mislukt of PR gesloten',
     $phase==='attention'=>'Wacht op ontwikkelaar',
