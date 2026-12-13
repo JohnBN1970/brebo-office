@@ -1,0 +1,248 @@
+<?php
+declare(strict_types=1);
+
+use Brebo\Office\Documents\{OfficeCompressedSource,OfficePrivateFileStorage};
+use Brebo\Office\Materials\MaterialSalesCataloguePreview;
+
+require_once __DIR__.'/../src/Documents/OfficeCompressedSource.php';
+require_once __DIR__.'/../src/Documents/OfficePrivateFileStorage.php';
+require_once __DIR__.'/../src/Materials/MaterialSalesCataloguePreview.php';
+require_once __DIR__.'/../src/Materials/MaterialSalesPricePlan.php';
+
+function mailCatalogueZip(array $entries):string
+{
+    $file=tempnam(sys_get_temp_dir(),'office-archive-ci-');
+    if($file===false)throw new RuntimeException('fixture temporary');
+    try{
+        $zip=new ZipArchive();
+        if($zip->open($file,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)throw new RuntimeException('fixture zip');
+        foreach($entries as$name=>$value){
+            if(!$zip->addFromString($name,$value))throw new RuntimeException('fixture entry');
+        }
+        if(!$zip->close())throw new RuntimeException('fixture close');
+        $bytes=file_get_contents($file);
+        if(!is_string($bytes))throw new RuntimeException('fixture read');
+        return $bytes;
+    }finally{@unlink($file);}
+}
+
+function mailCatalogueXml(int $count=3125):string
+{
+    $xml='<?xml version="1.0" encoding="UTF-8"?><PriceCatalogue xmlns="http://www.ketenstandaard.nl/artikelbericht/SALES/005"><PriceCatalogueNumber>CI-2026</PriceCatalogueNumber><MessageDate>2026-12-02</MessageDate><StartDate>2026-12-02</StartDate><Currency>EUR</Currency><MutationCode>9</MutationCode><Grouping><Supplier><Name>Fictieve leverancier</Name><GLN>1234567890128</GLN></Supplier>';
+    for($i=1;$i<=$count;$i++){
+        $code=sprintf('CI-%06d',$i);
+        $xml.='<TradeItemLine><TradeItemIdentification><SuppliersTradeItemId>'.$code.'</SuppliersTradeItemId><GTIN>1234567890128</GTIN></TradeItemIdentification><MultiLanguageTradeItemDescription><TradeItemDescription><Description>Fictief materiaal &lt;script&gt;</Description></TradeItemDescription></MultiLanguageTradeItemDescription><OrderConditions><OrderUoM>PCE</OrderUoM><PriceToOrderUnitFactor>100</PriceToOrderUnitFactor><MinimumOrderQuantity>2</MinimumOrderQuantity></OrderConditions><UseUnitInformation><UseUnitUoM>PCE</UseUnitUoM></UseUnitInformation><PriceInformation><NetPrice>18.2500</NetPrice><GrossPrice>22.08</GrossPrice><StartDatePriceInformation>2026-12-02</StartDatePriceInformation><MinimumQuantity>100</MinimumQuantity></PriceInformation></TradeItemLine>';
+    }
+    return $xml.'</Grouping></PriceCatalogue>';
+}
+
+function salesPublishXml(string $date,array $prices,string $gln='1234567890128',string $factorB='100',string $minimumQuantity='1'):string
+{
+    $xml='<?xml version="1.0" encoding="UTF-8"?><PriceCatalogue xmlns="http://www.ketenstandaard.nl/artikelbericht/SALES/005"><PriceCatalogueNumber>CI-'.$date.'</PriceCatalogueNumber><MessageDate>'.$date.'</MessageDate><Currency>EUR</Currency><MutationCode>4</MutationCode><Grouping><Supplier><Name>Leverancier B</Name><GLN>'.$gln.'</GLN></Supplier>';
+    foreach($prices as$i=>$net){
+        $code=sprintf('SALE-%06d',$i);
+        $xml.='<TradeItemLine><TradeItemIdentification><SuppliersTradeItemId>'.$code.'</SuppliersTradeItemId><GTIN>1234567890128</GTIN></TradeItemIdentification><MultiLanguageTradeItemDescription><TradeItemDescription><Description>Fictieve verkoopbron '.$i.'</Description></TradeItemDescription></MultiLanguageTradeItemDescription><OrderConditions><OrderUoM>PCE</OrderUoM><PriceToOrderUnitFactor>100</PriceToOrderUnitFactor><MinimumOrderQuantity>2</MinimumOrderQuantity></OrderConditions><UseUnitInformation><UseUnitUoM>PCE</UseUnitUoM><QuantityOfUseUnits>'.$factorB.'</QuantityOfUseUnits></UseUnitInformation><PriceInformation><NetPrice>'.$net.'</NetPrice><GrossPrice>25.00</GrossPrice><NumberOfUnitsInPriceBasis>100</NumberOfUnitsInPriceBasis><PriceBasisUoM>PCE</PriceBasisUoM><StartDatePriceInformation>'.$date.'</StartDatePriceInformation><MinimumQuantity>'.$minimumQuantity.'</MinimumQuantity></PriceInformation></TradeItemLine>';
+    }
+    return $xml.'</Grouping></PriceCatalogue>';
+}
+
+function mailCatalogueFixture(PDO $db,string $root):array
+{
+    if($db->query('SELECT DATABASE()')->fetchColumn()!=='office_material_import_test')throw new RuntimeException('mail fixture database');
+    $check=static function(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);};
+    $deny=static function(Closure $operation,string $label):void{
+        try{$operation();}catch(DomainException $e){return;}
+        throw new RuntimeException($label);
+    };
+    $reader=new OfficeCompressedSource();$preview=new MaterialSalesCataloguePreview();
+    $xml=mailCatalogueXml();$archive=mailCatalogueZip(['catalog.xml'=>$xml]);
+    $one=$reader->read('catalog.zip',$archive);
+    $check($one['status']==='read'&&$one['bytes']===$xml&&$one['entry_sha256']===hash('sha256',$xml)&&$one['archive_sha256']===hash('sha256',$archive),'ZIP exact content and identity');
+    $gzip=gzencode($xml);
+    $check(is_string($gzip)&&$reader->read('catalog.xml.gz',$gzip)['bytes']===$xml,'gzip exact content');
+    $deny(static fn()=>$reader->read('catalog.xml.gz',$gzip.$gzip),'gzip concatenation rejected');
+    $deny(static fn()=>$reader->read('catalog.xml.gz',substr($gzip,0,-4)),'truncated gzip rejected');
+    $deny(static fn()=>$reader->read('bomb.xml.gz',gzencode(str_repeat('x',OfficeCompressedSource::MAX_BYTES+1))),'gzip expansion cap');
+    $multi=mailCatalogueZip(['nested/catalog.xml'=>$xml,'info.txt'=>'information']);
+    $check($reader->read('multi.zip',$multi)['status']==='selection_required','multiple entries require explicit selection');
+    $check($reader->read('multi.zip',$multi,'nested/catalog.xml')['bytes']===$xml,'exact entry selection');
+    $deny(static fn()=>$reader->read('multi.zip',$multi,'other.xml'),'unknown archive entry denied');
+    $deny(static fn()=>$reader->read('bad.zip',mailCatalogueZip(['../evil.xml'=>'x'])),'traversal rejected');
+    $deny(static fn()=>$reader->read('bad.zip',mailCatalogueZip(['A.xml'=>'x','a.xml'=>'y'])),'ambiguous entry names rejected');
+    $deny(static fn()=>$reader->read('bad.zip',mailCatalogueZip(['big.xml'=>str_repeat('x',OfficeCompressedSource::MAX_BYTES+1)])),'ZIP expansion cap');
+    $deny(static fn()=>$reader->read('bad.zip','not a zip'),'corrupt ZIP denied');
+    $result=$preview->read($xml,62);
+    $check($result['summary']['articles']===3125&&$result['summary']['net_prices']===3125&&$result['summary']['gtin_records']===3125,'full catalogue counts');
+    $check(count($result['rows'])===25&&$result['rows'][24]['code']==='CI-003125','last page bounded');
+    $check($result['metadata']['supplier_name']===['Fictieve leverancier']&&$result['metadata']['catalogue_start']===['2026-12-02'],'catalogue metadata');
+    $check($result['rows'][0]['conversion']==='100'&&$result['rows'][0]['net_price']==='18.2500','raw price basis unchanged');
+    $deny(static fn()=>$preview->read('<!DOCTYPE x [<!ENTITY x "test">]><x>&x;</x>'),'DTD blocked');
+    $deny(static fn()=>$preview->read(substr($xml,0,-30)),'truncated XML blocked');
+    $deny(static fn()=>$preview->read('<root><item>not SALES</item></root>'),'unknown XML rejected');
+
+    $schema=preg_replace('/^\s*--[^\r\n]*$/m','',(string)file_get_contents(__DIR__.'/../database/office_native_mail.sql'));
+    if(!is_string($schema))throw new RuntimeException('fixture schema');
+    foreach(explode(';',$schema)as$sql){
+        if(trim($sql)!=='')$db->exec($sql);
+    }
+    $db->exec("INSERT INTO office_operator_accounts VALUES('21','mail-review-ci',0,1),('22','no-mail-ci',0,1),('23','mail-read-only-ci',0,1),('24','inactive-mail-ci',0,0)");
+    $db->exec("INSERT INTO office_module_permissions VALUES('21','materials','read'),('21','materials','import'),('22','materials','read'),('22','materials','import'),('23','materials','read'),('24','materials','read'),('24','materials','import')");
+    $q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');$tokens=[];
+    foreach(['21','22','23','24']as$id){$token=hash('sha256','material-mail-ci-'.$id);$tokens[$id]=$token;$q->execute([hash('sha256',$token),$id,gmdate('Y-m-d H:i:s',time()+3600)]);}
+    $db->exec("INSERT INTO office_mail_mailboxes(id,address,label,mailbox_type,owner_operator_id,credential_ref,active)VALUES
+       (21,'catalogues@fixture.test','CI catalogues','functional',NULL,'ci',1),
+       (22,'restricted@fixture.test','CI restricted','functional',NULL,'ci',1),
+       (23,'personal@fixture.test','CI personal','personal',21,'ci',1),
+       (24,'disabled@fixture.test','CI disabled','functional',NULL,'ci',0)");
+    $db->exec("INSERT INTO office_mail_mailbox_access(mailbox_id,operator_id,can_read)VALUES(21,21,1),(21,23,1),(21,24,1),(24,21,1)");
+    mkdir($root.'/mail-storage',0700);
+    $storage=new OfficePrivateFileStorage($root.'/mail-storage');
+    $message=$db->prepare("INSERT INTO office_mail_messages(id,mailbox_id,source_id,source_hash,subject,received_at)VALUES(?,?,?,?,?,'2026-12-13 09:00:00')");
+    $attachment=$db->prepare('INSERT INTO office_mail_attachments(id,message_id,filename,content_type,byte_size,private_storage_key,sha256)VALUES(?,?,?,?,?,?,?)');
+    $add=static function(int $id,int $mailbox,string $filename,string $bytes)use($storage,$root,$message,$attachment):void{
+        $temp=$root.'/fixture-source';
+        file_put_contents($temp,$bytes);
+        try{$stored=$storage->put($temp);}finally{unlink($temp);}
+        $message->execute([$id,$mailbox,'ci-'.$id,hash('sha256','ci-'.$id),'CI subject '.$id]);
+        $attachment->execute([$id,$id,$filename,'application/octet-stream',$stored['size'],$stored['storage_key'],$stored['sha256']]);
+    };
+    $add(101,21,'catalogue-ci.zip',$archive);
+    $add(102,21,'multi-ci.zip',$multi);
+    $add(103,21,'catalogue-ci.xml.gz',$gzip);
+    $add(104,22,'restricted-ci.zip',$archive);
+    $add(105,23,'personal-ci.zip',$archive);
+    $add(106,24,'disabled-ci.zip',$archive);
+    $add(107,21,'tampered-ci.zip',$archive);
+    $db->exec("UPDATE office_mail_attachments SET sha256=REPEAT('0',64) WHERE id=107");
+    $basis=\Brebo\Office\Materials\MaterialSalesPricePlan::class;
+    $check($basis::perUse('20','3.6','6','1')==='12.0000','official insulation example');
+    $check($basis::perUse('2','200','200','100')==='0.0200','official screw example');
+    $check($basis::perUse('1','1','1','32')==='0.0313','exact half-up at four decimals');
+    $deny(static fn()=>$basis::perUse('1','1','0','1'),'zero conversion blocked');
+    $deny(static fn()=>$basis::gln('1234567890123'),'GLN checksum');
+    $first=salesPublishXml('2026-12-02',array_fill(1,3125,'18.25'));
+    $update=salesPublishXml('2026-12-03',[1=>'20.25',2=>'16.25',3=>'18.25',3126=>'25.00']);
+    $add(108,21,'sales-first.zip',mailCatalogueZip(['sales.xml'=>$first]));
+    $add(109,21,'sales-update.zip',mailCatalogueZip(['sales.xml'=>$update]));
+    $add(110,21,'sales-old.xml',salesPublishXml('2026-12-01',[1=>'10.00']));
+    $add(111,21,'sales-quantity.xml',salesPublishXml('2026-12-04',[1=>'20.00'],'1234567890128','100','5'));
+    $add(112,21,'sales-gln.xml',salesPublishXml('2026-12-04',[1=>'20.00'],'1234567890135'));
+    $add(113,21,'sales-first-repacked.xml',$first);
+    $add(114,21,'sales-factor-change.xml',salesPublishXml('2026-12-04',[1=>'20.00'],'1234567890128','50'));
+    $small=salesPublishXml('2026-12-04',[1=>'20.00']);
+    $add(115,21,'sales-other-namespace.xml',str_replace('http://www.ketenstandaard.nl/artikelbericht/SALES/005','urn:unsupported',$small));
+    $add(116,21,'sales-multiple-groups.xml',str_replace('</Grouping></PriceCatalogue>','</Grouping><Grouping><Supplier><Name>Other</Name><GLN>1234567890135</GLN></Supplier></Grouping></PriceCatalogue>',$small));
+    $add(117,21,'sales-no-price-date.xml',str_replace('<StartDatePriceInformation>2026-12-04</StartDatePriceInformation>','',$small));
+    $add(118,21,'sales-currency-conflict.xml',str_replace('<NetPrice>','<Currency>USD</Currency><NetPrice>',$small));
+    $add(119,21,'sales-unknown-mutation.xml',str_replace('<MutationCode>4</MutationCode>','<MutationCode>1</MutationCode>',$small));
+    // DICO example 6: one price unit per box, three use units per box,
+    // all expressed as PCE. This must not be rejected by equal UoM codes.
+    $set=salesPublishXml('2026-12-04',[4000=>'6.00'],'1234567890128','3');
+    $set=str_replace(['<PriceToOrderUnitFactor>100</PriceToOrderUnitFactor>','<NumberOfUnitsInPriceBasis>100</NumberOfUnitsInPriceBasis>'],
+        ['<PriceToOrderUnitFactor>1</PriceToOrderUnitFactor>','<NumberOfUnitsInPriceBasis>1</NumberOfUnitsInPriceBasis>'],$set);
+    $add(120,21,'sales-three-piece-set.xml',$set);
+    echo "OFFICE_COMPRESSED_CATALOGUE_CONTRACT=PASS\n";
+    return $tokens;
+}
+
+function mailCatalogueHttpFixture(PDO $db,array $tokens,Closure $request,Closure $expect):void
+{
+    $snapshot=static fn():array=>$db->query("SELECT (SELECT COUNT(*) FROM brebo_article) articles,(SELECT COUNT(*) FROM brebo_article_price) prices,(SELECT COUNT(*) FROM brebo_catalog_import) imports,(SELECT COUNT(*) FROM office_document_originals) originals,(SELECT COUNT(*) FROM office_mail_attachments) attachments")->fetch(PDO::FETCH_ASSOC);
+    $before=$snapshot();$query='?view=mail_catalogues';
+    $list=$request($tokens['21'],[],$query);
+    $expect($list['status']===200&&str_contains($list['body'],'catalogue-ci.zip')&&str_contains($list['body'],'catalogue-ci.xml.gz'),'authorized functional-mail list');
+    foreach(['restricted-ci.zip','personal-ci.zip','disabled-ci.zip']as$hidden)$expect(!str_contains($list['body'],$hidden),'no restricted or personal metadata');
+    $first=$request($tokens['21'],[],$query.'&attachment_id=101');
+    $expect($first['status']===200&&str_contains($first['body'],'Pagina 1 van 63')&&str_contains($first['body'],'CI-000001')&&str_contains($first['body'],'&lt;script&gt;')&&!str_contains($first['body'],'Fictief materiaal <script>'),'actual paginated escaped XML preview');
+    $expect(!str_contains($first['body'],'Goedgekeurde materialen en prijsversies opslaan'),'source preview has no publish action');
+    $last=$request($tokens['21'],[],$query.'&attachment_id=101&entry=catalog.xml&mail_page=62');
+    $expect($last['status']===200&&str_contains($last['body'],'CI-003125'),'last catalogue page');
+    $multi=$request($tokens['21'],[],$query.'&attachment_id=102');
+    $expect($multi['status']===200&&str_contains($multi['body'],'Kies het bronbestand')&&!str_contains($multi['body'],'CI-000001'),'ambiguous ZIP not automatically parsed');
+    $expect($request($tokens['21'],[],$query.'&attachment_id=102&entry=nested%2Fcatalog.xml')['status']===200,'explicit selected XML');
+    $expect($request($tokens['21'],[],$query.'&attachment_id=103')['status']===200,'gzip through real HTTP');
+    foreach([104,105,106]as$id)$expect($request($tokens['21'],[],$query.'&attachment_id='.$id)['status']===422,'direct unavailable source denied');
+    $expect($request($tokens['22'],[],$query.'&attachment_id=101')['status']===422,'materials permissions alone cannot read mailbox original');
+    $expect($request($tokens['23'],[],$query)['status']===403,'mail read alone cannot access material review');
+    $expect($request($tokens['24'],[],$query)['status']!==200,'inactive operator denied');
+    $expect($request($tokens['21'],[],$query.'&attachment_id=107')['status']===422,'attachment metadata hash mismatch blocked');
+    $expect($request($tokens['21'],['action'=>'publish'],$query)['status']===405,'read-only route rejects writes before actions');
+    $expect($request($tokens['21'],[],$query,'https://office-materials.test',true)['status']===403,'source release gate');
+    $expect($snapshot()===$before,'no catalogue, documents or attachment writes from preview');
+    echo "MATERIAL_MAIL_CATALOGUE_HTTP=PASS\n";
+}
+
+
+function salesPublishHttpFixture(PDO $db,array $tokens,Closure $request,Closure $expect,Closure $hidden):void
+{
+    $actor=$tokens['21'];$query='?view=mail_catalogues';$supplier=2;
+    $snapshot=static fn():array=>$db->query("SELECT (SELECT COUNT(*) FROM brebo_article) articles,(SELECT COUNT(*) FROM brebo_supplier_article) supplier_articles,(SELECT COUNT(*) FROM brebo_article_price) prices,(SELECT COUNT(*) FROM brebo_catalog_import) imports,(SELECT COUNT(*) FROM brebo_material_import_reviews) reviews")->fetch(PDO::FETCH_ASSOC);
+    $plan=static function(int $id,int $supplier=2)use($request,$actor,$query):array{return $request($actor,[],$query.'&attachment_id='.$id.'&sales_supplier_id='.$supplier);};
+    $makePost=static function(array $response,int $attachment,string $entry='sales.xml')use($hidden,$supplier):array{
+        return ['action'=>'sales_publish','csrf'=>$hidden($response['body'],'csrf'),'supplier_id'=>(string)$supplier,
+            'attachment_id'=>(string)$attachment,'entry'=>$entry,'plan_sha256'=>$hidden($response['body'],'plan_sha256'),'reason'=>'CI reviewed full source','confirm'=>'1'];
+    };
+    $before=$snapshot();
+    $blocked=$plan(101);
+    $expect($blocked['status']===200&&str_contains($blocked['body'],'Geblokkeerde regels')&&!str_contains($blocked['body'],'Volledige prijsversie goedkeuren'),'incomplete source cannot be published');
+    $first=$plan(108);
+    $expect($first['status']===200&&str_contains($first['body'],'Publiceer 3125 artikelregels')&&str_contains($first['body'],'0.1825'),'full 3125-row normalized comparison');
+    $expect($snapshot()===$before,'price comparison is read only');
+    $post=$makePost($first,108);
+    $expect($request($actor,$post,$query,'https://other.test')['status']===403,'sales origin guard');
+    $expect($request($actor,array_replace($post,['csrf'=>'wrong']),$query)['status']===403,'sales CSRF guard');
+    $expect($request($actor,$post,$query,'https://office-materials.test',false,true)['status']===403,'publication opt-in gate');
+    $expect($request($tokens['22'],$post,$query)['status']===422,'sales source mailbox right required');
+    $expect($request($actor,array_replace($post,['plan_sha256'=>str_repeat('0',64)]),$query)['status']===422,'stale review hash blocked');
+    $expect($snapshot()===$before,'rejected publication leaves all canonical tables unchanged');
+    $saved=$request($actor,$post,$query);
+    $expect($saved['status']===303,'whole catalogue published atomically');
+    $after=$snapshot();
+    $expect((int)$after['articles']-(int)$before['articles']===3125&&(int)$after['prices']-(int)$before['prices']===3125
+        &&(int)$after['imports']-(int)$before['imports']===1&&(int)$after['reviews']-(int)$before['reviews']===1,'one version with all 3125 prices');
+    $expect((string)$db->query("SELECT p.net_price FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_id=2 AND sa.supplier_article_no='SALE-000001'")->fetchColumn()==='0.1825','per-use price stored exactly');
+    $expect((string)$db->query("SELECT gtin FROM brebo_supplier_article WHERE supplier_id=2 AND supplier_article_no='SALE-000001'")->fetchColumn()==='1234567890128','supplier GTIN stored');
+    $expect($request($actor,$post,$query)['status']===303&&$snapshot()===$after,'idempotent retry');
+    $repacked=$plan(113);
+    $expect($repacked['status']===200&&str_contains($repacked['body'],'al gepubliceerd')&&$snapshot()===$after,'same XML in another transport deduplicated');
+    $second=$plan(109);
+    $expect($second['status']===200&&str_contains($second['body'],'Publiceer 4 artikelregels')&&str_contains($second['body'],'0.2025')
+        &&str_contains($second['body'],'0.1625')&&str_contains($second['body'],'3122'),'update comparison including absent articles');
+    $post2=$makePost($second,109);
+    $db->exec("CREATE TRIGGER fixture_fail_sales_price BEFORE INSERT ON brebo_article_price FOR EACH ROW BEGIN IF NEW.net_price=0.1625 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI forced publication failure'; END IF; END");
+    try{
+        $expect($request($actor,$post2,$query)['status']===503,'failure after first insertion surfaced');
+        $expect($snapshot()===$after,'failed multi-price publication rolled back in full');
+    }finally{$db->exec('DROP TRIGGER fixture_fail_sales_price');}
+    $expect($request($actor,$post2,$query)['status']===303,'second reviewed version published');
+    $updated=$snapshot();
+    $expect((int)$updated['articles']-(int)$after['articles']===1&&(int)$updated['prices']-(int)$after['prices']===4,'new article and four appended prices only');
+    $expect((int)$db->query('SELECT COUNT(*) FROM brebo_supplier_article WHERE supplier_id=2 AND active=1')->fetchColumn()===3126,'missing articles not deactivated');
+    $expect((int)$db->query("SELECT COUNT(*) FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_id=2 AND sa.supplier_article_no='SALE-000001' AND p.net_price=0.1825")->fetchColumn()===1,'old price retained');
+    // Assert the persisted message dates independently of the HTTP result.
+    $storedDates=$db->query("SELECT JSON_UNQUOTE(JSON_EXTRACT(r.source_json,'$.metadata.catalogue_date')) FROM brebo_material_import_reviews r JOIN brebo_catalog_import ci ON ci.id=r.catalog_import_id WHERE ci.supplier_id=2 AND ci.standard='SALES005_OFFICE_V1' ORDER BY ci.id")->fetchAll(PDO::FETCH_COLUMN);
+    $expect($storedDates===['2026-12-02','2026-12-03'],'approved SALES message dates: '.json_encode($storedDates));
+    $old=$plan(110);
+    $expect($old['status']===422&&str_contains($old['body'],'Oudere catalogusversie')&&!str_contains($old['body'],'Volledige prijsversie goedkeuren'),
+        'old catalogue cannot supersede newer version: HTTP '.$old['status'].'; rejection visible='.(str_contains($old['body'],'Oudere catalogusversie')?'yes':'no'));
+    $expect($snapshot()===$updated,'stale source comparison leaves the catalogue unchanged');
+    $tier=$plan(111);$expect($tier['status']===200&&str_contains($tier['body'],'Staffelprijs')&&!str_contains($tier['body'],'Volledige prijsversie goedkeuren'),'unverified tier quantity basis blocks publication');
+    $expect($plan(112)['status']===422,'supplier GLN change blocked');
+    $factor=$plan(114);$expect($factor['status']===200&&str_contains($factor['body'],'Geblokkeerde regels')&&!str_contains($factor['body'],'Volledige prijsversie goedkeuren'),'changed unit factors blocked');
+    $expect($plan(115)['status']===422,'nonstandard publication namespace blocked');
+    $expect($plan(116)['status']===422,'multiple supplier groups blocked');
+    $missingDate=$plan(117);$expect($missingDate['status']===200&&str_contains($missingDate['body'],'Geldige prijsdatum ontbreekt')&&!str_contains($missingDate['body'],'Volledige prijsversie goedkeuren'),'message date never becomes price effective date');
+    $conflict=$plan(118);$expect($conflict['status']===200&&str_contains($conflict['body'],'bronvaluta')&&!str_contains($conflict['body'],'Volledige prijsversie goedkeuren'),'header and line currency conflict blocked');
+    $expect($plan(119)['status']===422,'unknown mutation code blocked');
+    $setPlan=$plan(120);$expect($setPlan['status']===200&&str_contains($setPlan['body'],'2.0000')&&str_contains($setPlan['body'],'Volledige prijsversie goedkeuren'),'valid set with identical UoM codes and different conversion factors');
+    $expect($snapshot()===$updated,'all blocked sources and new preview leave canonical history unchanged');
+    // The main catalogue must still render after both large-source approvals,
+    // not merely the lighter mail view. The approved price is the newest one.
+    $catalogue=$request($actor,[],'?catalog_supplier=2');
+    $expect($catalogue['status']===200&&str_contains($catalogue['body'],'SALE-000001'),'current catalogue responds after two price versions');
+    $current=$request($actor,[],'?catalog_supplier=2&q=SALE-000001');
+    $expect($current['status']===200&&str_contains($current['body'],'SALE-000001')&&str_contains($current['body'],'0,2025')
+        &&!str_contains($current['body'],'0,1825'),'current catalogue displays the latest approved price');
+    $expect($snapshot()===$updated,'catalogue reads leave history unchanged');
+    echo "MATERIAL_SALES_VERSION_PUBLICATION_HTTP=PASS\n";
+}
