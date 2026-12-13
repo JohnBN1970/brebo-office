@@ -169,6 +169,7 @@ $documentDelivery=$one->prepare($documentId,1,'invoice','klant@example.com','Fac
 $one->dispatch($documentDelivery,fn()=>['status'=>'ok','sales_invoice'=>['id'=>'88','invoice_id'=>'2026-0088','state'=>'open','sent_at'=>'2026-11-07','contact_id'=>'42','workflow_id'=>'5','identity_id'=>'6','document_style_id'=>'7']],'2026-11-07');
 $issuedDocument=$one->pdf($documentId);$meta=$one->pdfMetadata($documentId);
 check($issuedDocument['archived']&&str_starts_with($issuedDocument['bytes'],'%PDF-')&&hash('sha256',$issuedDocument['bytes'])===$meta['sha256'],'Issued bytes and checksum recorded');
+check(str_contains($issuedDocument['bytes'],'/PaperWash sh'),'New issued archive includes the BREBO paper wash');
 denied(fn()=>$two->pdf($documentId));
 $one->recordReceipt($documentId,2,'10.00','2026-11-08','ARCHIVE-BANK','2026-11-08');
 check($one->pdf($documentId)['bytes']===$issuedDocument['bytes'],'Receipt never changes issued bytes');

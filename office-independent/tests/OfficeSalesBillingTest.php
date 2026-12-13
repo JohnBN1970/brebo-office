@@ -75,5 +75,12 @@ $context=Billing::documentContext($row2);billingCheck($context['project']==='Pro
 $pdf=OfficeSalesPdf::render($row2);billingCheck(str_contains($pdf,'Project: Project A')&&str_contains($pdf,'Contract: C-100')&&str_contains($pdf,'Uw kenmerk: KLANT-PO-42')&&!str_contains($pdf,'Project / referentie:'),'PDF shows three separate metadata fields');billingCheck(str_contains($pdf,'Aanneemsom en termijnen')&&str_contains($pdf,'Naar G-rekening'),'PDF contains own contract and G split snapshots');
 $db->exec("UPDATE office_project_terms SET description='Gewijzigde bron' WHERE id=102");billingDenied(fn()=>$one->prepare($id2,1,'invoice','test@example.com','Test',['21'=>'1'],'2026-11-07'));billingCheck($one->get($id2)['status']==='draft','Changed source blocks send before provider call');
 if(($argv[1]??'')==='--fixture')file_put_contents($argv[2],OfficeSalesView::render([],$row2,$one->customers(),$one->projects(),[],'csrf',true,false,'2026-11-07','',false,false,[],'nonce'));
+if(($argv[1]??'')==='--workspace-fixture'){
+  require_once dirname(__DIR__).'/src/Intake/OfficeNavigation.php';
+  putenv('OFFICE_BASE_PATH=/office-test');putenv('OFFICE_TEST_NAV_V2_ENABLED=enabled');putenv('OFFICE_SALES_ENABLED=enabled');
+  $fixture=OfficeSalesView::render([],$row2,$one->customers(),$one->projects(),[],'csrf',true,false,'2026-11-07','',false,false,[],'nonce');
+  $fixture=\Brebo\Office\Intake\OfficeNavigation::decorate($fixture,'/office-test/finance/verkoop',['id'=>(int)$row2['id']],200,'text/html');
+  billingCheck(file_put_contents($argv[2],"<!-- COMPANYCONTROL TEST FIXTURE: native sales term invoice; fictitious data; no live account or credentials. -->\n".$fixture)!==false,'Sales workspace fixture saved');
+}
 if(($argv[1]??'')==='--sample')file_put_contents($argv[2],$pdf);
 echo "OFFICE_SALES_BILLING_OK\n";
