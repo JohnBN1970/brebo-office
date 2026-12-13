@@ -32,6 +32,10 @@ const createFixture = (url, include = true) => {
     location: { origin: 'https://office-test.brebobv.nl' },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     addEventListener: (event, fn) => { callbacks[event] = fn; },
+    setInterval: (fn, ms) => { assert.equal(ms, 15000); callbacks.tick = fn; return 1; },
+    clearInterval: () => { delete callbacks.tick; },
+    setTimeout: fn => { callbacks.timeout = fn; return 2; },
+    clearTimeout: () => { delete callbacks.timeout; },
   };
   vm.runInNewContext(source, {
     document, window, URL, localStorage: {getItem: () => null, setItem() {}},
@@ -56,15 +60,41 @@ const original = frame;
 const form = new Element('form');
 const doc = new Element('document');
 doc.querySelector = () => form;
+const statusFrame = {
+  listeners: [],
+  addEventListener(event, fn, options) {this.listeners.push({fn, once: !!options?.once});},
+  removeEventListener(event, fn) {this.listeners = this.listeners.filter(x => x.fn !== fn);},
+  fireLoad() {for (const x of [...this.listeners]) {if (x.once) this.removeEventListener('load',x.fn); x.fn();}},
+  src: 'https://office-test.brebobv.nl'+validUrl+'&status=1'};
+let refreshes = 0;
+const statusUrl = statusFrame.src;
+Object.defineProperty(statusFrame, 'src', {get: () => statusUrl, set: value => {assert.equal(value,statusUrl); refreshes++;}});
+doc.getElementById = id => id === 'office-development-status' ? statusFrame : null;
 frame.contentDocument = doc;
+const statusDoc = new Element('document');
+statusDoc.getElementById = () => true;
+statusDoc.querySelectorAll = () => [];
+statusFrame.contentDocument = statusDoc;
 frame.events.load();
+assert.equal(typeof statusDoc.events.keydown, 'function', 'initial status document supports Escape');
 form.events.input();
+fixture.callbacks.tick();
+assert.equal(refreshes, 1, 'status only refreshed while draft remains');
+fixture.callbacks.tick();
+assert.equal(refreshes, 1, 'no overlapping refresh');
+const refreshedDoc = new Element('document');
+refreshedDoc.getElementById = () => true;
+refreshedDoc.querySelectorAll = () => [];
+statusFrame.contentDocument = refreshedDoc;
+statusFrame.fireLoad();
+assert.equal(typeof refreshedDoc.events.keydown, 'function', 'refreshed status document supports Escape');
 let warned = false;
 fixture.callbacks.beforeunload({preventDefault: () => { warned = true; }});
 assert.ok(warned, 'dirty request warns before navigation');
 let prevented = false;
-doc.events.keydown({key: 'Escape', preventDefault: () => { prevented = true; }, stopPropagation() {}});
+refreshedDoc.events.keydown({key: 'Escape', preventDefault: () => { prevented = true; }, stopPropagation() {}});
 assert.ok(prevented && panel.hidden && fixture.toggle.focused);
+assert.equal(fixture.callbacks.tick, undefined, 'closed drawer stops polling');
 fixture.toggle.events.click();
 assert.equal(panel.children[1], original, 'do not remount form or lose draft');
 close.events.click();

@@ -139,14 +139,71 @@
     document.body.append(panel);
     let loaded = false;
     let dirty = false;
+    let timer = null;
+    let pending = false;
+    let generation = 0;
+    const refreshStatus = () => {
+      if (panel.hidden || document.hidden || pending) return;
+      try {
+        const doc = frame.contentDocument;
+        const status = doc?.getElementById('office-development-status');
+        if (!status) return;
+        const target = new URL(status.src, window.location.origin);
+        const expected = new URL(url.href);
+        expected.searchParams.set('status', '1');
+        if (target.href !== expected.href) return;
+        // A separate frame navigation never touches the form.
+        const message = doc.getElementById('office-development-status-message');
+        const prior = status.contentDocument;
+        const scroll = prior?.scrollingElement?.scrollTop || 0;
+        const expanded = new Set();
+        for (const article of prior?.querySelectorAll('article[data-request-id]') || []) {
+          [...article.querySelectorAll('details')].forEach((detail, i) => {
+            if (detail.open) expanded.add(article.dataset.requestId + ':' + i);
+          });
+        }
+        pending = true;
+        const epoch = ++generation;
+        const done = () => {
+          if (epoch !== generation) return;
+          pending = false;
+          window.clearTimeout(timeout);
+          try {
+            const next = status.contentDocument;
+            if (!next?.getElementById('development-status-content')) throw Error('status unavailable');
+            for (const article of next.querySelectorAll('article[data-request-id]')) {
+              [...article.querySelectorAll('details')].forEach((detail, i) => {
+                detail.open = expanded.has(article.dataset.requestId + ':' + i);
+              });
+            }
+            if (next.scrollingElement) next.scrollingElement.scrollTop = scroll;
+            if (message) message.textContent = 'Voortgang bijgewerkt.';
+          } catch (_) {
+            if (message) message.textContent = 'Status niet actueel. Controleer je sessie of open de actuele Sandbox-pagina opnieuw.';
+          }
+        };
+        const timeout = window.setTimeout(() => {
+          if (epoch !== generation) return;
+          ++generation;
+          pending = false;
+          status.removeEventListener('load', done);
+          if (message) message.textContent = 'Status niet actueel. Opnieuw proberen bij de volgende controle.';
+        }, 12000);
+        status.addEventListener('load', done, {once: true});
+        status.src = expected.href;
+      } catch (_) { pending = false; /* preserve form */ }
+    };
     const setOpen = open => {
       panel.hidden = !open;
       toggle.setAttribute('aria-expanded', String(open));
       if (open) {
         if (!loaded) { loaded = true; frame.src = url.href; }
+        else refreshStatus();
+        if (timer === null) timer = window.setInterval(refreshStatus, 15000);
         close.focus();
       } else {
         // Do not remove/reload the frame: even unsaved request input remains intact.
+        if (timer !== null) { window.clearInterval(timer); timer = null; }
         toggle.focus();
       }
     };
@@ -162,9 +219,21 @@
     panel.addEventListener('keydown', escape);
     frame.addEventListener('load', () => {
       try {
+        ++generation;
+        pending = false;
         const doc = frame.contentDocument;
         if (!doc) return;
         doc.addEventListener('keydown', escape);
+        const status = doc.getElementById('office-development-status');
+        if (status) {
+          // A nested browsing context does not bubble keyboard events to its parent.
+          const bindStatusEscape = () => {
+            try { status.contentDocument?.addEventListener('keydown', escape); }
+            catch (_) { /* inaccessible status document */ }
+          };
+          status.addEventListener('load', bindStatusEscape);
+          bindStatusEscape();
+        }
         const form = doc.querySelector('form');
         if (form) {
           // A validation/duplicate response carries the retained draft back.
