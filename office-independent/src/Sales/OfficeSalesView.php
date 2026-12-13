@@ -7,6 +7,35 @@ final class OfficeSalesView {
   private static function e(mixed $v): string {return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
   public static function money(int $cents): string {return '€ '.number_format(intdiv($cents,100),0,',','.').','.sprintf('%02d',$cents%100);}
   private const LABELS=['draft'=>'Concept','archived'=>'Gearchiveerd','sending'=>'Verzending gestart','sent'=>'Verzonden','overdue'=>'Vervallen','partially_paid'=>'Deels betaald','paid'=>'Betaald','reminder_sending'=>'Herinnering wordt verstuurd','reconciliation_required'=>'Verzenduitkomst controleren'];
+  private static function statusBadge(array $row,string $today,bool $large=false): string {
+    $status=OfficeSalesService::displayStatus($row,$today);
+    $labels=['draft'=>'Concept','approval_pending'=>'Wacht op goedkeuring','approved'=>'Goedgekeurd','sent'=>'Openstaand','sending'=>'Uitgifte in behandeling','reminder_sending'=>'Herinnering in behandeling','reconciliation_required'=>'Uitgifte onzeker'];
+    $tone=match($status){'approval_pending','approved'=>'blue','sent'=>'orange','partially_paid'=>'yellow','overdue','reconciliation_required'=>'red','paid'=>'green','sending','reminder_sending'=>'orange',default=>'gray'};
+    return '<span class="sales-financial-status status-'.$tone.($large?' status-large':'').'">'.self::e($labels[$status]??self::LABELS[$status]??$status).'</span>';
+  }
+
+  private static function moneybirdFlag(array $row): string {
+    $m=OfficeSalesService::moneybirdStatus($row);
+    return '<details class="sales-moneybird"><summary><span class="moneybird-flag flag-'.self::e($m['tone']).'" aria-hidden="true">⚑</span> '.self::e($m['label']).'</summary><p>'.self::e($m['detail']).'</p></details>';
+  }
+
+  private static function factInfo(array $row,?array $customer,array $projects,string $today): string {
+    $issued=!empty($row['invoice_number'])&&in_array($row['status'],['sent','reminder_sending','reconciliation_required'],true);
+    $project='';
+    foreach($projects as $p)if((string)$p['id']===(string)$row['office_project_id']){$project=(string)$p['title'];break;}
+    $debtor=(string)($customer['display_name']??'');
+    $h='<dl class="sales-fact-info">';
+    foreach(['Factuurnummer'=>$row['invoice_number']??'Nog niet uitgegeven','Debiteur'=>$debtor?:'Nog niet geselecteerd','Project'=>$project?:(!empty($row['office_project_id'])?'Project #'.(int)$row['office_project_id']:'Losse factuur'),'Factuurdatum'=>$row['invoice_date'],'Vervaldatum'=>$row['due_date'],'Factuurbedrag incl. btw'=>self::money((int)$row['gross_cents']),'Ontvangen'=>$issued?self::money((int)$row['paid_cents']):'—','Openstaand'=>$issued?self::money(max(0,(int)$row['gross_cents']-(int)$row['paid_cents'])):'—'] as $label=>$value)$h.='<dt>'.self::e($label).'</dt><dd>'.self::e($value).'</dd>';
+    if($issued&&(int)$row['gross_cents']>(int)$row['paid_cents']){
+      $start=\DateTimeImmutable::createFromFormat('!Y-m-d',(string)$row['invoice_date']);
+      $end=\DateTimeImmutable::createFromFormat('!Y-m-d',$today);
+      if($start&&$end)$h.='<dt>Dagen open (vanaf factuurdatum)</dt><dd>'.max(0,(int)$start->diff($end)->format('%r%a')).'</dd>';
+      $due=\DateTimeImmutable::createFromFormat('!Y-m-d',(string)$row['due_date']);
+      if($due&&$end&&$due<$end)$h.='<dt>Dagen achterstallig</dt><dd>'.(int)$due->diff($end)->format('%a').'</dd>';
+    }
+    return $h.'<dt>Moneybird</dt><dd>'.self::moneybirdFlag($row).'</dd></dl>';
+  }
+
   public static function lineScript(): string {
     return <<<'JS'
 (() => {
@@ -172,7 +201,7 @@ JS;
       $h.='<header class="paper-heading">'.self::logo().'<div class="issuer"><p><strong>BREBO Bouw en Advies B.V.</strong><br>Plaza 25A<br>4782 SL Moerdijk</p><p>085 - 500 38 38<br>info@brebobv.nl<br>brebobv.nl</p><p>KvK: 92123139<br>BTW: NL865894607.B01<br>IBAN: NL19 ABNA 0894 3515 67</p></div></header><div class="invoice-customer">';
       if($editable){$h.='<label>Debiteur<select name="relation_id" required><option value="">Kies debiteur</option>';foreach($customers as $c)$h.='<option data-party="'.$e(json_encode($c,JSON_THROW_ON_ERROR)).'" value="'.(int)$c['id'].'" '.((string)$c['id']===(string)$row['relation_id']?'selected':'').'>'.$e($c['display_name']).'</option>';$h.='</select></label>';}
       if($editable){$selectedContact=$row['_contact_input']??($customer['contact_id']??0);$h.='<label>Contactpersoon<select name="contact_id" data-selected="'.$e($selectedContact).'"><option value="0">Geen contactpersoon</option></select></label><div id="sales-party-preview" aria-live="polite"></div>';}
-      if($customer!==null)$h.='<p><strong>'.$e($customer['legal_name']?:$customer['display_name']).'</strong></p><p>'.(!empty($customer['contact_name'])?'T.a.v. '.$e($customer['contact_name']).'<br>':'').$e($customer['street']).'<br>'.$e($customer['postal_code'].' '.$customer['city']).'</p>';
+      if($customer!==null&&!$editable)$h.='<p><strong>'.$e($customer['legal_name']?:$customer['display_name']).'</strong></p><p>'.(!empty($customer['contact_name'])?'T.a.v. '.$e($customer['contact_name']).'<br>':'').$e($customer['street']).'<br>'.$e($customer['postal_code'].' '.$customer['city']).'</p>';
       elseif (!$editable) $h.='<p class="small">Factuuradres niet beschikbaar.</p>';
       $h.='</div><h2 class="invoice-title">'.$e($row['invoice_number']??((int)$row['id']>0?'Concept #'.$row['id']:'Conceptfactuur')).'</h2>';
       if($editable){
@@ -212,16 +241,28 @@ JS;
       $closing=in_array($row['status'],['draft','archived'],true)?'Dit is een '.($row['status']==='archived'?'gearchiveerde ':'').'conceptfactuur. Nog niet verzonden; geen betaalverzoek.':((int)$row['g_cents']>0?'Betaal '.$money((int)$row['g_cents']).' naar G-rekening '.$e($row['g_iban']).' en '.$money((int)$row['gross_cents']-(int)$row['g_cents']).' naar NL19 ABNA 0894 3515 67, onder vermelding van het factuurnummer.':'Wij verzoeken u het bedrag voor de vervaldatum over te maken op rekeningnummer NL19 ABNA 0894 3515 67 onder vermelding van het factuurnummer.');
       $h.='<div class="closing"><strong>Afsluiting</strong><p>'.$closing.'</p></div><footer class="paper-footer">Op onze facturen zijn onze algemene voorwaarden van toepassing.</footer>';
       if($editable)$h.='</form>';
-      $h.='</article><aside class="invoice-sidebar" aria-label="Factuurinformatie en acties"><section class="side-card"><h2>Factuurinformatie</h2><span class="status-badge">'.$e(self::LABELS[$status]??$status).'</span>';
+      $h.='</article><aside class="invoice-sidebar" aria-label="Factuurinformatie en acties"><section class="side-card"><h2>Factuurstatus</h2>'.self::statusBadge($row,$today,true).'<h2 class="sales-info-title">Factuurinformatie</h2>'.self::factInfo($row,$customer,$projects,$today).'</section><section class="side-card"><h2>Factuuracties</h2>';
       if($editable)$h.='<p>Wijzigingen bewaren met Concept opslaan.</p><button type="submit" form="sales-draft">Concept opslaan</button>';
       if($invoice!==null)$h.='<a class="button secondary" href="'.$base.'?id='.(int)$row['id'].'&amp;preview=pdf" target="_blank" rel="noopener">PDF inzien</a><a class="button secondary" href="'.$base.'?id='.(int)$row['id'].'&amp;download=pdf">PDF downloaden</a><p>'.(!empty($invoice['_issued_document'])?'Vastgezette Office-uitgifte-PDF · '.$e($invoice['_issued_document']['archived_at']):(!empty($invoice['invoice_number'])?'Gereconstrueerde Office-PDF; geen vastgezette uitgifte beschikbaar.':'PDF van de laatst opgeslagen conceptversie.')).'</p>';
       else $h.='<p>Sla het concept op om een PDF te downloaden.</p>';
       if($invoice!==null&&$editable&&!isset($row['_unsaved'])&&empty($row['source_term_id'])&&empty($row['source_contract_id']))$h.='<details><summary>Concept verwijderen</summary><form method="post">'.self::hidden($row,$csrf,'archive_draft').'<p>Verwijdert het concept uit de actieve lijst; de historie blijft behouden.</p><label>Reden<input name="reason" maxlength="500" required></label><label><input type="checkbox" name="confirmed" value="yes" required> Concept archiveren</label><button>Concept verwijderen</button></form></details>';
       if($invoice!==null&&$editable&&!empty($row['source_term_id']))$h.='<p>Termijnconcept verwijderen vereist controle van de contractreservering.</p>';
       if($invoice!==null)$h.=self::actions($row,$customer??json_decode($invoice['customer_json'],true,32,JSON_THROW_ON_ERROR),$csrf,$canWrite,$canSend&&!isset($row['_unsaved']),$canRemind,$status,$today);
+      $h.='</section><section class="side-card"><h2>Interne notitie</h2><p>Alleen intern zichtbaar; niet op de factuur of in Moneybird.</p>';
+      if($invoice!==null&&$canWrite&&!isset($row['_unsaved']))$h.='<form method="post">'.self::hidden($row,$csrf,'internal_note').'<label>Notitie<textarea name="note" maxlength="2000" required></textarea></label><button>Notitie toevoegen</button></form>';
+      elseif($invoice===null)$h.='<p>Sla eerst het concept op.</p>';
       $h.='</section><section class="side-card"><h2>Historie</h2>';
       if($invoice===null)$h.='<p>Nieuw concept. Nog niet opgeslagen.</p>';
-      else{
+      elseif(!empty($invoice['_office_history'])){
+        $names=['draft_saved'=>'Concept opgeslagen','approval_requested'=>'Goedkeuring aangevraagd','invoice_approved'=>'Factuur goedgekeurd','invoice_requested'=>'Factuuruitgifte gestart','invoice_sent'=>'Factuuruitgifte bevestigd','reminder_requested'=>'Herinnering gestart','reminder_sent'=>'Herinnering bevestigd','issued_pdf_archived'=>'Definitieve PDF gearchiveerd','manual_receipt_recorded'=>'Ontvangst vastgelegd','internal_note_added'=>'Interne notitie','reconciliation_required'=>'Verzendstatus controleren','draft_archived'=>'Concept gearchiveerd'];
+        $h.='<ul class="activity">';
+        foreach($invoice['_office_history'] as $event){
+          $h.='<li><strong>'.$e($names[$event['event']]??$event['event']).'</strong><time>'.$e($event['created_at']).'</time><span>Medewerker #'. $e($event['operator_id']).'</span>';
+          if($event['event']==='internal_note_added'){$detail=json_decode($event['detail_json'],true);$h.='<p class="sales-message">'.$e($detail['note']??'').'</p>';}
+          $h.='</li>';
+        }
+        $h.='</ul>';
+      }else{
         $h.='<ul class="activity"><li><strong>Factuur aangemaakt</strong>'.(isset($row['created_at'])?'<time>'.$e($row['created_at']).'</time>':'').'</li>';
         foreach($history as $event)$h.='<li><strong>'.$e($event['operation']==='invoice'?'Factuur':'Herinnering').' · '.$e(self::LABELS[$event['status']]??$event['status']).'</strong><time>'.$e($event['created_at']).'</time>'.$e($event['recipient']).'</li>';
         foreach($receipts as $receipt)$h.='<li><strong>Ontvangst '.$money((int)$receipt['amount_cents']).'</strong><time>'.$e($receipt['receipt_date']).'</time>'.$e($receipt['evidence_reference']).' · Handmatig vastgelegd</li>';
@@ -234,22 +275,22 @@ JS;
       if($terms===[])$h.='<tr><td class="empty" colspan="5">Geen beschikbare termijnen. Leg eerst een project, contract en termijnschema vast.</td></tr>';
       $h.='</tbody></table></div></section>';
     }else{
-      $filters=[''=>'Actieve facturen','draft'=>'Concept','sent'=>'Verzonden','overdue'=>'Vervallen','partially_paid'=>'Deels betaald','paid'=>'Betaald','sending'=>'Verzending gestart','reminder_sending'=>'Herinnering wordt verstuurd','reconciliation_required'=>'Verzenduitkomst controleren','archived'=>'Archief'];
+      $filters=[''=>'Actieve facturen','draft'=>'Concept','approval_pending'=>'Wacht op goedkeuring','approved'=>'Goedgekeurd','sent'=>'Openstaand','overdue'=>'Vervallen','partially_paid'=>'Deels betaald','paid'=>'Betaald','sending'=>'Verzending gestart','reminder_sending'=>'Herinnering wordt verstuurd','reconciliation_required'=>'Verzenduitkomst controleren','archived'=>'Archief'];
       if(!array_key_exists($statusFilter,$filters))$statusFilter='';
       $h.='<section class="overview"><h2>Facturenoverzicht</h2><p class="small">De laatste 200 toegankelijke facturen. Concepten zijn nog geen omzet.</p><form class="sales-filters" method="get" action="'.$base.'"><label>Zoeken<input type="search" name="q" maxlength="150" value="'.$e($search).'" placeholder="Factuurnummer of debiteur"></label><label>Status<select name="status">';
       foreach($filters as $key=>$label)$h.='<option value="'.$e($key).'"'.($key===$statusFilter?' selected':'').'>'.$e($label).'</option>';
-      $h.='</select></label><button type="submit">Zoeken</button><a class="button secondary" href="'.$base.'">Wis filters</a></form><div class="scroll"><table><thead><tr><th>Factuur</th><th>Debiteur</th><th>Factuurdatum</th><th>Vervalt</th><th>Incl. btw</th><th>Betaald</th><th>Openstaand</th><th>Status</th><th>Acties</th></tr></thead><tbody>';
+      $h.='</select></label><button type="submit">Zoeken</button><a class="button secondary" href="'.$base.'">Wis filters</a></form><div class="scroll"><table><thead><tr><th>Factuur</th><th>Debiteur</th><th>Factuurdatum</th><th>Vervalt</th><th>Incl. btw</th><th>Betaald</th><th>Openstaand</th><th>Status</th><th>Moneybird</th><th>Acties</th></tr></thead><tbody>';
       $shown=0;
       foreach($rows as $row){
         $c=json_decode($row['customer_json'],true,32,JSON_THROW_ON_ERROR);$status=OfficeSalesService::status($row,$today);
-        if($statusFilter===''?$status==='archived':$status!==$statusFilter)continue;
+        if($statusFilter===''?$status==='archived':(in_array($statusFilter,['sending','reminder_sending','reconciliation_required'],true)?$status!==$statusFilter:OfficeSalesService::displayStatus($row,$today)!==$statusFilter))continue;
         $number=$row['invoice_number']??('Concept #'.$row['id']);
         if($search!==''&&stripos($number.' '.$c['display_name'].' '.($c['legal_name']??'').' '.$row['reference'],$search)===false)continue;
         $shown++;$url=$base.'?id='.(int)$row['id'];
         $issued=!empty($row['invoice_number'])&&in_array($row['status'],['sent','reminder_sending','reconciliation_required'],true);
-        $h.='<tr><td><a href="'.$url.'">'.$e($number).'</a></td><td>'.$e($c['display_name']).'</td><td>'.$e($row['invoice_date']).'</td><td>'.$e($row['due_date']).'</td><td>'.$money((int)$row['gross_cents']).'</td><td>'.($issued?$money((int)$row['paid_cents']):'—').'</td><td>'.($issued?$money(max(0,(int)$row['gross_cents']-(int)$row['paid_cents'])):'—').'</td><td><span class="status-badge">'.$e(self::LABELS[$status]??$status).'</span></td><td><div class="sales-row-actions"><a class="button secondary" href="'.$url.'">'.($canWrite&&$status==='draft'?'Openen / bewerken':'Openen').'</a><a class="button secondary" href="'.$url.'&amp;preview=pdf" target="_blank" rel="noopener">PDF inzien</a><a class="button secondary" href="'.$url.'&amp;download=pdf">PDF</a></div></td></tr>';
+        $h.='<tr><td><a href="'.$url.'">'.$e($number).'</a></td><td>'.$e($c['display_name']).'</td><td>'.$e($row['invoice_date']).'</td><td>'.$e($row['due_date']).'</td><td>'.$money((int)$row['gross_cents']).'</td><td>'.($issued?$money((int)$row['paid_cents']):'—').'</td><td>'.($issued?$money(max(0,(int)$row['gross_cents']-(int)$row['paid_cents'])):'—').'</td><td>'.self::statusBadge($row,$today).'</td><td>'.self::moneybirdFlag($row).'</td><td><div class="sales-row-actions"><a class="button secondary" href="'.$url.'">'.($canWrite&&$status==='draft'?'Openen / bewerken':'Openen').'</a><a class="button secondary" href="'.$url.'&amp;preview=pdf" target="_blank" rel="noopener">PDF inzien</a><a class="button secondary" href="'.$url.'&amp;download=pdf">PDF</a></div></td></tr>';
       }
-      if($shown===0)$h.='<tr><td class="empty" colspan="9">Geen verkoopfacturen gevonden.</td></tr>';
+      if($shown===0)$h.='<tr><td class="empty" colspan="10">Geen verkoopfacturen gevonden.</td></tr>';
       $h.='</tbody></table></div></section>';
     }
     $h.='</main>';

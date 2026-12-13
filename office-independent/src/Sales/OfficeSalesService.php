@@ -43,7 +43,19 @@ final class OfficeSalesService {
     $params=[$this->operatorId,$this->operatorId];
     if($projectId!==null){$sql.=' AND i.office_project_id=?';$params[]=$projectId;}
     $q=$this->db->prepare($sql.' ORDER BY i.id DESC LIMIT 200');
-    $q->execute($params); return array_map(OfficeSalesBilling::defaults(...),$q->fetchAll(PDO::FETCH_ASSOC));
+    $q->execute($params); $rows=array_map(OfficeSalesBilling::defaults(...),$q->fetchAll(PDO::FETCH_ASSOC));
+    // Only attach approvals for the already authorized, current list rows.
+    if(OfficeSalesApproval::enabled()&&$rows!==[]){
+      $ids=array_column($rows,'id');
+      $q=$this->db->prepare('SELECT * FROM office_finance_sales_approvals WHERE invoice_id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
+      $q->execute($ids);$approvals=[];
+      foreach($q->fetchAll(PDO::FETCH_ASSOC) as $approval)$approvals[(int)$approval['invoice_id']]=$approval;
+      foreach($rows as &$row){
+        $approval=$approvals[(int)$row['id']]??null;
+        if($approval&&(int)$approval['invoice_revision']===(int)$row['revision']&&hash_equals($approval['content_hash'],OfficeSalesApproval::hash($row)))$row['_approval']=$approval;
+      }unset($row);
+    }
+    return $rows;
   }
 
   public function get(int $id, bool $write = false): array {
@@ -215,6 +227,55 @@ final class OfficeSalesService {
     if ((int)$row['paid_cents'] >= (int)$row['gross_cents']) return 'paid';
     if ((string)$row['due_date']<$today) return 'overdue';
     return (int)$row['paid_cents']>0 ? 'partially_paid' : 'sent';
+  }
+
+  /** Display only: payment status must not authorize a transport or receipt action. */
+  public static function displayStatus(array $row,string $today): string {
+    $status=(string)$row['status'];
+    if($status==='draft'&&!isset($row['_unsaved'])){
+      if(($row['_approval']['state']??null)==='approved')return 'approved';
+      if(($row['_approval']['state']??null)==='pending')return 'approval_pending';
+    }
+    if(in_array($status,['sent','reminder_sending','reconciliation_required'],true)&&!empty($row['invoice_number'])){
+      $row['status']='sent';
+      return self::status($row,$today);
+    }
+    return self::status($row,$today);
+  }
+
+  /** Local persisted evidence, not a live health check or an external invoice import. */
+  public static function moneybirdStatus(array $row): array {
+    $status=(string)$row['status'];
+    if($status==='reconciliation_required')return ['tone'=>'attention','label'=>'Controle vereist','detail'=>'De verzenduitkomst is onzeker. Controleer de bestaande poging in Moneybird; niet opnieuw verzenden.'];
+    if(in_array($status,['sending','reminder_sending'],true))return ['tone'=>'attention','label'=>'In behandeling','detail'=>'De verzendopdracht is vastgelegd; de bevestiging ontbreekt nog. Niet opnieuw verzenden.'];
+    if(in_array($status,['draft','archived'],true))return ['tone'=>'neutral','label'=>'Nog niet verzonden','detail'=>'Er is nog geen bevestigde factuuruitgifte naar Moneybird.'];
+    $provider=json_decode((string)($row['provider_json']??''),true);
+    if(is_array($provider)&&!empty($provider['invoice_id'])&&!empty($row['invoice_number'])&&$provider['invoice_id']!==$row['invoice_number'])
+      return ['tone'=>'error','label'=>'Koppelingsfout','detail'=>'Het opgeslagen Moneybird-factuurnummer wijkt af van het Office-factuurnummer. Controleer de koppeling; niet opnieuw verzenden.'];
+    if($status==='sent'&&is_array($provider)&&!empty($row['invoice_number'])&&($provider['invoice_id']??null)===$row['invoice_number']
+      &&is_string($provider['id']??null)&&preg_match('/^\d+$/D',$provider['id'])&&!empty($provider['sent_at'])
+      &&in_array($provider['state']??null,['open','late','reminded','pending_payment'],true))
+      return ['tone'=>'confirmed','label'=>'Bevestigd','detail'=>'De uitgifte is eerder bevestigd en lokaal geregistreerd. Dit is geen actuele controle van Moneybird of de bank.'];
+    return ['tone'=>'attention','label'=>'Controle vereist','detail'=>'Een volledige lokale verzendbevestiging ontbreekt. Controleer de bestaande koppeling.'];
+  }
+
+  /** Append an internal note to the existing audit history, not to the invoice or PDF. */
+  public function addInternalNote(int $id,int $revision,string $note): void {
+    $note=trim($note);
+    if($note===''||strlen($note)>2000||!preg_match('//u',$note)||preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f]/',$note))throw new \InvalidArgumentException('Vul een interne notitie in (maximaal 2000 bytes).');
+    $this->authorize(true);$this->db->beginTransaction();
+    try{
+      if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){$q=$this->db->prepare('SELECT id FROM office_finance_sales_invoice WHERE id=? FOR UPDATE');$q->execute([$id]);}
+      $row=$this->get($id,true);
+      if((int)$row['revision']!==$revision)throw new \DomainException('Factuur gewijzigd; laad opnieuw.');
+      $this->audit($id,'internal_note_added',['note'=>$note]);$this->db->commit();
+    }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+  }
+
+  public function auditHistory(int $id): array {
+    $this->get($id);
+    $q=$this->db->prepare('SELECT event,operator_id,detail_json,created_at FROM office_finance_sales_audit WHERE invoice_id=? ORDER BY id DESC LIMIT 200');
+    $q->execute([$id]);return $q->fetchAll(PDO::FETCH_ASSOC);
   }
 
   /** Freeze the reviewed Office payload before any provider call. */
