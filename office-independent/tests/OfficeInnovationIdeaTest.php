@@ -1,0 +1,42 @@
+<?php
+declare(strict_types=1);
+$root=dirname(__DIR__);
+require_once $root.'/src/Approval/OfficeInnovationIdea.php';
+use Brebo\Office\Approval\OfficeInnovationIdea as Idea;
+function ideaVerify(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);}
+function ideaDenied(callable $fn,string $label):void{try{$fn();}catch(InvalidArgumentException $e){return;}throw new RuntimeException($label);}
+$session=str_repeat('a',64);$id=str_repeat('b',32);$event=str_repeat('c',32);
+$origin='https://office-test.brebobv.nl';
+$base=['request_id'=>$id,'csrf'=>Idea::csrf($session,$id),'category'=>'material','title'=>'Circulair stelkozijn',
+    'problem'=>'Reststromen worden nog niet hoogwaardig toegepast.',
+    'proposal'=>'Onderzoek een composietprofiel met gerecyclede vezels.',
+    'benefit'=>'Minder primaire grondstoffen.'];
+$payload=Idea::submitPayload($base,'19',$session,$origin);
+ideaVerify($payload===['action'=>'idea_submit','id'=>$id,'actor'=>'19','category'=>'material',
+    'title'=>'Circulair stelkozijn','problem'=>'Reststromen worden nog niet hoogwaardig toegepast.',
+    'proposal'=>'Onderzoek een composietprofiel met gerecyclede vezels.','benefit'=>'Minder primaire grondstoffen.'],
+    'normalized internal idea payload');
+ideaVerify(!isset($payload['delivery'],$payload['release'],$payload['sessionId'],$payload['csrf']),
+    'no external dispatch or session data');
+ideaVerify(Idea::listPayload('19',false)===['action'=>'idea_list','actor'=>'19','admin'=>false],
+    'owner-scoped list payload');
+ideaDenied(fn()=>Idea::submitPayload($base,'19',$session,'https://office.brebobv.nl'),'production origin denied');
+ideaDenied(fn()=>Idea::submitPayload($base,'0',$session,$origin),'invalid actor denied');
+ideaDenied(fn()=>Idea::submitPayload($base+['category'=>'unknown'],'19',$session,$origin),'unknown category denied');
+ideaDenied(fn()=>Idea::submitPayload($base+['title'=>"Injected\nline"],'19',$session,$origin),'control characters denied');
+ideaDenied(fn()=>Idea::submitPayload($base+['csrf'=>str_repeat('0',64)],'19',$session,$origin),'csrf mismatch denied');
+ideaVerify(Idea::submitPayload($base+['allow_duplicate'=>'yes'],'19',$session,$origin)['allow_duplicate']===true,
+    'explicit duplicate confirmation');
+$transition=['event_id'=>$event,'csrf'=>Idea::csrf($session,$event),'idea_id'=>$id,'status'=>'screening',
+    'priority'=>'high','expected_revision'=>'1','assessment'=>'Eerste screening.','reason'=>''];
+$review=Idea::transitionPayload($transition,'19',$session,$origin,true);
+ideaVerify($review['admin']===true&&$review['expected_revision']===1&&$review['status']==='screening',
+    'admin review payload');
+ideaDenied(fn()=>Idea::transitionPayload($transition,'19',$session,$origin,false),'non-admin cannot decide');
+ideaDenied(fn()=>Idea::transitionPayload($transition,'19',$session,'https://office.brebobv.nl',true),
+    'production origin denied');
+ideaDenied(fn()=>Idea::transitionPayload($transition+['status'=>'approved'],'19',$session,$origin,true),
+    'decision requires reason');
+ideaDenied(fn()=>Idea::transitionPayload($transition+['event_id'=>'../bad'],'19',$session,$origin,true),
+    'invalid event identifier denied');
+echo "OFFICE_INNOVATION_IDEA_PASS\n";
