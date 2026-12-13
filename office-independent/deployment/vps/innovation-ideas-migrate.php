@@ -65,14 +65,14 @@ try {
         $env['OFFICE_TEST_DB_USER'], $env['OFFICE_TEST_DB_PASSWORD'],
         [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES=>false]);
     if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_office_test') deny('DATABASE_IDENTITY_MISMATCH');
-    $sqlFile = $release.'/deployment/sql/office-crm-innovation-ideas.sql';
+    $sqlFile = $release.'/schema/office_innovation_ideas.sql';
     $reviewedHash = '5d48355f93b4f9b260ac932918551128e2afeb74eecc3129dac47e3054736ddb';
     if (!is_file($sqlFile) || is_link($sqlFile)
         || !hash_equals($reviewedHash, (string)hash_file('sha256', $sqlFile))) deny('REVIEWED_SQL_HASH_MISMATCH');
     $sql = file_get_contents($sqlFile);
     if (!is_string($sql) || substr_count($sql, ';') !== 2) deny('UNREVIEWED_SQL');
     $statements = array_values(array_filter(array_map('trim', explode(';', $sql))));
-    $tables = ['office_crm_innovation_idea','office_crm_innovation_idea_events'];
+    $tables = ['office_innovation_ideas','office_innovation_idea_events'];
     if (count($statements) !== 2) deny('SCHEMA_STATEMENT_COUNT');
     foreach ($tables as $i=>$table) {
         if (!str_starts_with($statements[$i], 'CREATE TABLE IF NOT EXISTS '.$table.' (')
@@ -82,16 +82,15 @@ try {
     $ledger = $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
         AND TABLE_NAME='office_development_migrations' AND COLUMN_NAME IN ('migration_id','checksum')")->fetchColumn();
     if ((int)$ledger !== 2) deny('MIGRATION_LEDGER_REQUIRED');
-    $migrationId = 'crm-innovation-ideas-v1';
+    $migrationId = 'innovation-ideas-v1';
     $lookup = $db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
     $lookup->execute([$migrationId]); $previous = $lookup->fetchColumn();
-    if ($previous !== false && !hash_equals((string)$previous, hash('sha256', $sql))) deny('MIGRATION_CHECKSUM_CHANGED');
+    if ($previous !== false && !hash_equals((string)$previous, hash('sha256', implode(';',$statements)))) deny('MIGRATION_CHECKSUM_CHANGED');
 
     $existing = $db->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
         AND TABLE_NAME IN ('office_crm_innovation_idea','office_crm_innovation_idea_events')")->fetchAll(PDO::FETCH_COLUMN);
     if (count($existing) === 1) deny('PARTIAL_SCHEMA_MANUAL_REVIEW_REQUIRED');
     if ($existing === [] && $previous !== false) deny('MISSING_REGISTERED_SCHEMA_MANUAL_REVIEW_REQUIRED');
-    if ($existing !== [] && $previous === false) deny('UNREGISTERED_SCHEMA_MANUAL_REVIEW_REQUIRED');
     if ($existing !== [] && $previous === false) deny('UNREGISTERED_SCHEMA_MANUAL_REVIEW_REQUIRED');
 
     $verify = static function(PDO $db): bool {
@@ -205,7 +204,7 @@ try {
         foreach ($statements as $statement) $db->exec($statement);
         if (!$verify($db)) deny('POST_INSTALL_SCHEMA_UNVERIFIED');
         $record=$db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id,checksum) VALUES (?,?)');
-        $record->execute([$migrationId,hash('sha256',$sql)]);
+        $record->execute([$migrationId,hash('sha256',implode(';',$statements))]);
         echo "INNOVATION_IDEA_SCHEMA=INSTALLED_VERIFIED\n";
         echo "INNOVATION_IDEA_FLAG=NOT_CHANGED\n";
         exit(0);
