@@ -50,7 +50,7 @@ final class MaterialImportRows
             if($review!==[])$issues[]='Regel '.($index+1).': '.implode(', ',$review);
             $item['issues']=$review;$item['approved']=false;$result[]=$item;
         }
-        return ['rows'=>$result,'issues'=>$issues,'mapping'=>$header,'matrix'=>$matrix];
+        return ['rows'=>$result,'issues'=>$issues,'mapping'=>$header,'matrix'=>$matrix,'profile_first_data_row'=>$headerRow>=0?$headerRow+2:null];
     }
 
     public function proposeText(string $text,array $defaults=[]):array
