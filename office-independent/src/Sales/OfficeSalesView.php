@@ -262,6 +262,17 @@ JS;
           $h.='</li>';
         }
         $h.='</ul>';
+        // Audit events identify the actor and action; the dedicated records retain the actual evidence.
+        if($history!==[]){
+          $h.='<details><summary>Verzendpogingen ('.count($history).')</summary><ul class="activity">';
+          foreach($history as $event)$h.='<li><strong>'.$e($event['operation']==='invoice'?'Factuur':'Herinnering').' · '.$e(self::LABELS[$event['status']]??$event['status']).'</strong><time>'.$e($event['created_at']).'</time>'.$e($event['recipient']).'</li>';
+          $h.='</ul></details>';
+        }
+        if($receipts!==[]){
+          $h.='<h3>Ontvangsten</h3><ul class="activity">';
+          foreach($receipts as $receipt)$h.='<li><strong>Ontvangst '.$money((int)$receipt['amount_cents']).'</strong><time>'.$e($receipt['receipt_date']).'</time>'.$e($receipt['evidence_reference']).' · Handmatig vastgelegd'.(isset($receipt['operator_id'])?'<span>Medewerker #'.$e($receipt['operator_id']).'</span>':'').'</li>';
+          $h.='</ul>';
+        }
       }else{
         $h.='<ul class="activity"><li><strong>Factuur aangemaakt</strong>'.(isset($row['created_at'])?'<time>'.$e($row['created_at']).'</time>':'').'</li>';
         foreach($history as $event)$h.='<li><strong>'.$e($event['operation']==='invoice'?'Factuur':'Herinnering').' · '.$e(self::LABELS[$event['status']]??$event['status']).'</strong><time>'.$e($event['created_at']).'</time>'.$e($event['recipient']).'</li>';

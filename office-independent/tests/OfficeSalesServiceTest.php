@@ -94,6 +94,14 @@ denied(fn()=>$one->recordReceipt($paidId,3,'10.00','2026-11-10','BANK-1','2026-1
 check((int)$one->get($paidId)['paid_cents']===5000 && (int)$one->get($paidId)['revision']===3,'Duplicate receipt rolls back');
 $one->recordReceipt($paidId,3,'86.13','2026-11-11','BANK-2','2026-11-11');
 check(Sales::status($one->get($paidId),'2026-11-25')==='paid' && count($one->receipts($paidId))===2,'Full receipt status');
+$paidWithHistory=$one->get($paidId);$paidWithHistory['_office_history']=$one->auditHistory($paidId);
+$paidHtml=OfficeSalesView::render([],$paidWithHistory,$one->customers(),$one->projects(),$one->history($paidId),'CSRF',true,false,'2026-11-25','',false,false,$one->receipts($paidId));
+check(str_contains($paidHtml,'<h3>Ontvangsten</h3>')&&str_contains($paidHtml,'Ontvangst € 50,00')&&str_contains($paidHtml,'Ontvangst € 86,13'),'Detailed receipts retained alongside audit history');
+check(str_contains($paidHtml,'<time>2026-11-10</time>')&&str_contains($paidHtml,'<time>2026-11-11</time>')&&substr_count($paidHtml,'BANK-1')===1&&substr_count($paidHtml,'BANK-2')===1,'Receipt dates and references retained exactly once');
+check(str_contains($paidHtml,'Verzendpogingen (1)')&&str_contains($paidHtml,'klant@example.com'),'Delivery recipient evidence retained alongside audit history');
+$escapedReceipts=$one->receipts($paidId);$escapedReceipts[0]['evidence_reference']='<script>bewijs</script>';
+$escapedHtml=OfficeSalesView::render([],$paidWithHistory,$one->customers(),$one->projects(),$one->history($paidId),'CSRF',false,false,'2026-11-25','',false,false,$escapedReceipts);
+check(str_contains($escapedHtml,'&lt;script&gt;bewijs&lt;/script&gt;')&&!str_contains($escapedHtml,'<script>bewijs</script>'),'Receipt evidence escaped for read-only access');
 denied(fn()=>$one->prepare($paidId,4,'reminder','klant@example.com','Herinnering',[],'2026-11-25'));
 denied(fn()=>$one->recordReceipt($paidId,4,'0.01','2026-11-11','BANK-3','2026-11-11'));
 $archiveId=$one->save($input);
