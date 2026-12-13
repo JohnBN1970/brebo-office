@@ -16,7 +16,7 @@ final class MaterialSalesCataloguePreview
     public const MAX_LINES=10000;
     public const MAX_PRICES=20000;
 
-    public function read(string $xml,int $page=0):array
+    public function read(string $xml,int $page=0,?\Closure $consume=null):array
     {
         if($xml===''||strlen($xml)>OfficeCompressedSource::MAX_BYTES||$page<0||$page>=200)throw new DomainException('Ongeldige of te grote XML-bron.');
         $previous=libxml_use_internal_errors(true);libxml_clear_errors();
@@ -58,6 +58,7 @@ final class MaterialSalesCataloguePreview
                         if(count($net)!==1||trim((string)$net[0])==='')$summary['missing_net_price']++;
                     }
                     $index=$summary['articles'];
+                    if($consume!==null)$consume($this->structured($line,$prices,$index));
                     if($index>$page*self::PAGE_SIZE&&$index<=($page+1)*self::PAGE_SIZE){
                         $raw=[];$truncated=false;$this->leaves(dom_import_simplexml($line),'',$raw,$truncated);
                         $rows[]=['line'=>$index,'code'=>$code,'description'=>$description,'gtin'=>$this->value($line,'TradeItemIdentification/GTIN'),
@@ -89,6 +90,56 @@ final class MaterialSalesCataloguePreview
             if($summary['missing_net_price']>0||$summary['multiple_prices']>0)$issues[]='Ontbrekende nettoprijzen of meerdere prijsregels beoordelen.';
             return ['summary'=>$summary,'metadata'=>$metadata,'issues'=>$issues,'rows'=>$rows,'page'=>$page,'page_size'=>self::PAGE_SIZE,'xml_sha256'=>hash('sha256',$xml)];
         }finally{if($opened)$reader->close();libxml_clear_errors();libxml_use_internal_errors($previous);}
+    }
+
+    /** Values for a price plan are read from exact XML paths, never the truncated screen. */
+    private function structured(SimpleXMLElement $line,array $prices,int $index):array
+    {
+        $fields=[
+            'code'=>'TradeItemIdentification/SuppliersTradeItemId',
+            'description'=>'MultiLanguageTradeItemDescription/TradeItemDescription/Description',
+            'gtin'=>'TradeItemIdentification/GTIN',
+            'order_unit'=>'OrderConditions/OrderUoM',
+            'factor_a'=>'OrderConditions/PriceToOrderUnitFactor',
+            'minimum_order'=>'OrderConditions/MinimumOrderQuantity',
+            'use_unit'=>'UseUnitInformation/UseUnitUoM',
+            'factor_b'=>'UseUnitInformation/QuantityOfUseUnits',
+            'product_group'=>'TradeItemGrouping/BuyingGroup',
+            'vat_rate'=>'VATInformation/VATPercentage',
+            'product_url'=>'Attachment/URLInformation/URL',
+        ];
+        $row=['line'=>$index,'issues'=>[],'prices'=>[]];
+        foreach($fields as$key=>$path)$row[$key]=$this->exact($line,$path,$row['issues']);
+        foreach($prices as$p){
+            $price=[];
+            foreach([
+                'net'=>'NetPrice','gross'=>'GrossPrice','basis'=>'NumberOfUnitsInPriceBasis',
+                'price_unit'=>'PriceBasisUoM','currency'=>'Currency',
+                'from'=>'StartDatePriceInformation','until'=>'EndDatePriceInformation',
+                'minimum_quantity'=>'MinimumQuantity','on_request'=>'PriceOnRequestIndicator',
+            ]as$key=>$path)$price[$key]=$this->exact($p,$path,$row['issues']);
+            $row['prices'][]=$price;
+        }
+        // Unrecognized price-level fields are retained in the original and make
+        // this conservative automatic plan ineligible, not silently discarded.
+        foreach($prices as$p)foreach($p->xpath('./*')?:[]as$child){
+            if(!in_array($child->getName(),['NetPrice','GrossPrice','NumberOfUnitsInPriceBasis','PriceBasisUoM','Currency',
+                'StartDatePriceInformation','EndDatePriceInformation','MinimumQuantity','PriceOnRequestIndicator'],true)){
+                $row['issues'][]='Aanvullend prijsveld: '.mb_strcut($child->getName(),0,80,'UTF-8');
+            }
+        }
+        $row['issues']=array_values(array_unique($row['issues']));
+        return $row;
+    }
+
+    private function exact(SimpleXMLElement $node,string $path,array &$issues):?string
+    {
+        $values=$this->nodes($node,$path);
+        if(count($values)>1){$issues[]='Meervoudig veld: '.$path;return null;}
+        if($values===[])return null;
+        $value=trim((string)$values[0]);
+        if(strlen($value)>2048){$issues[]='Veld te lang: '.$path;return null;}
+        return $value===''?null:$value;
     }
 
     private function element(XMLReader $reader):SimpleXMLElement

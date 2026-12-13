@@ -41,7 +41,7 @@ final class MaterialMailCatalogueSource
         foreach($rows as&$row)unset($row['private_storage_key'],$row['sha256']);unset($row);
         return $rows;
     }
-    public function read(string $actor,int $attachment,?string $entry,int $page):array
+    public function read(string $actor,int $attachment,?string $entry,int $page,?\Closure $consume=null):array
     {
         if($attachment<1)throw new DomainException('Kies een zakelijke mailbijlage.');
         $rows=$this->query($actor,'AND att.id=?',[$attachment],'1');
@@ -65,6 +65,6 @@ final class MaterialMailCatalogueSource
         $result=['attachment_id'=>$attachment,'filename'=>$row['filename'],'archive'=>$archive];
         if($archive['status']==='selection_required')return $result;
         if(strtolower(pathinfo($archive['entry'],PATHINFO_EXTENSION))!=='xml')return $result+['unsupported'=>'Bestand gelezen; inhoudstype vraagt een eigen Office-adapter. Alleen SALES XML heeft hier een cataloguspreview.'];
-        return $result+['catalogue'=>(new MaterialSalesCataloguePreview())->read($bytes,$page)];
+        return $result+['catalogue'=>(new MaterialSalesCataloguePreview())->read($bytes,$page,$consume)];
     }
 }
