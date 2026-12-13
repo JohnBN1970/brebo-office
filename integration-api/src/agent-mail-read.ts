@@ -26,3 +26,10 @@ export const mailReadResultSchema = z.object({
 }).strict();
 export type MailReadRequest = z.infer<typeof mailReadRequestSchema>;
 export type MailReadResult = z.infer<typeof mailReadResultSchema>;
+
+// Additive provider result: preserve the existing signed request and five-field observation.
+export const invoiceFieldNames = ["supplier","invoice_number","invoice_date","amount_ex_vat","vat_amount","amount_inc_vat","iban"] as const;
+const invoiceField = z.object({value:safeText(120),evidence:safeText(220)}).strict().nullable();
+export const invoiceFieldsSchema = z.object({supplier:invoiceField,invoice_number:invoiceField,invoice_date:invoiceField,amount_ex_vat:invoiceField,vat_amount:invoiceField,amount_inc_vat:invoiceField,iban:invoiceField}).strict();
+export const mailReadProviderSchema = mailReadResultSchema.extend({invoiceFields:invoiceFieldsSchema});
+export type MailReadProviderResult = z.infer<typeof mailReadProviderSchema>;

@@ -6,15 +6,42 @@ require_once __DIR__.'/../src/Mail/OfficeNativeMailboxRepository.php';
 require_once __DIR__.'/../src/Mail/OfficeFunctionalMailIngest.php';
 require_once __DIR__.'/../src/Mail/OfficeMaildirNormalizer.php';
 require_once __DIR__.'/../src/Documents/OfficePrivateFileStorage.php';
-$db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '', getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
-if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_office_test') exit(2);
+try {
+  $db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '', getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+  if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_office_test') exit(2);
+} catch (PDOException) {
+  fwrite(STDERR,"MAIL_IMPORT_PREFLIGHT=DATABASE_UNAVAILABLE\n");exit(2);
+}
+// Optional, explicitly installed collector runtime. Do not silently drop other
+// active functional mailboxes; the old runtime stays compatible until migrated.
+$collector=getenv('OFFICE_MAIL_IMPORT_COLLECTOR');
+try {
+  $boxes=$db->query("SELECT id,address FROM office_mail_mailboxes WHERE active=1 AND mailbox_type='functional' AND gateway_ref IS NOT NULL AND address LIKE '%@testmail.brebobv.nl'")->fetchAll(PDO::FETCH_ASSOC);
+} catch (PDOException) {
+  fwrite(STDERR,"MAIL_IMPORT_PREFLIGHT=MAILBOX_SCHEMA_UNAVAILABLE\n");exit(2);
+}
+if ($collector!==false) {
+  $identity=function_exists('posix_getpwnam')?posix_getpwnam('brebo-deploy'):false;
+  $storageRoot=getenv('OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT');
+  if ($collector!=='beheer@testmail.brebobv.nl'||count($boxes)!==1||$boxes[0]['address']!==$collector
+      ||!is_array($identity)||!function_exists('posix_geteuid')||posix_geteuid()===0||posix_geteuid()!==$identity['uid']
+      ||!is_string($storageRoot)||$storageRoot===''||realpath($storageRoot)!==$storageRoot
+      ||!is_dir($storageRoot)||fileowner($storageRoot)!==posix_geteuid()||!is_writable($storageRoot)) {
+    fwrite(STDERR,"MAIL_IMPORT_PREFLIGHT=BLOCKED\n");exit(2);
+  }
+  new \Brebo\Office\Documents\OfficePrivateFileStorage($storageRoot);
+}
+if (($argv[1]??'')==='--verify-collector') {
+  if ($collector===false)exit(2);
+  echo "MAIL_IMPORT_PREFLIGHT=OK\n";exit(0);
+}
 $lock = fopen(sys_get_temp_dir().'/brebo-office-maildir-import.lock','c');
 if (!$lock || !flock($lock, LOCK_EX|LOCK_NB)) exit(0);
 $ingest = new \Brebo\Office\Mail\OfficeFunctionalMailIngest($db,new \Brebo\Office\Mail\OfficeNativeMailboxRepository($db));
 $parser = new \Brebo\Office\Mail\OfficeMaildirNormalizer();
 $root = '/var/vmail/testmail.brebobv.nl';
 $failures = $processed = 0;
-foreach ($db->query("SELECT id,address FROM office_mail_mailboxes WHERE active=1 AND mailbox_type='functional' AND gateway_ref IS NOT NULL AND address LIKE '%@testmail.brebobv.nl'")->fetchAll(PDO::FETCH_ASSOC) as $box) {
+foreach ($boxes as $box) {
   if (!preg_match('/^([a-z0-9][a-z0-9._+-]*)@testmail\.brebobv\.nl$/D',$box['address'],$m)) { ++$failures; continue; }
   $home = $root.'/'.$m[1];
   foreach (['new','cur'] as $folder) {
@@ -42,7 +69,16 @@ foreach ($db->query("SELECT id,address FROM office_mail_mailboxes WHERE active=1
           'body_text'=>mb_strcut($msg['text'],0,2097152,'UTF-8'),
         ], $msg['attachments'], $storage);
         ++$processed;
-      } catch (Throwable $e) { ++$failures; error_log('maildir_import_failed mailbox='.(int)$box['id'].' type='.$e::class); }
+      } catch (Throwable $e) {
+        ++$failures;
+        // Only fixed codes; never log raw provider/database errors, mail text or filenames.
+        $known=['mail_attachment_storage_not_configured','private_storage_root_unavailable','storage_must_be_outside_webroot',
+          'storage_directory_creation_failed','unsafe_storage_directory','temporary_file_failed','open_failed','copy_failed',
+          'storage_commit_failed','stored_original_integrity_failed','mail_attachment_metadata_conflict','mail_attachment_write_failed',
+          'mail_attachment_integrity_failed','invalid_mail_attachment','mail_attachment_bytes_limit'];
+        $reason=$e instanceof PDOException?'database_error':(in_array($e->getMessage(),$known,true)?$e->getMessage():'unclassified');
+        error_log('maildir_import_failed mailbox='.(int)$box['id'].' type='.$e::class.' reason='.$reason);
+      }
     }
   }
 }
