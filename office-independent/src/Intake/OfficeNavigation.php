@@ -408,6 +408,7 @@ final class OfficeNavigation {
     elseif($path==='/office-test/mijn-dashboard')$module='Mijn dashboard';
     elseif($path==='/office-test/beheer/ai-kennis')$module='AI & Kennismodel';
     elseif($path==='/office-test/instellingen/voorraad')$module='Voorraadbeheer';
+    elseif(in_array($path,['/office-test/instellingen/ontwikkelen','/office-test/instellingen/ontwikkelen/opdracht'],true))$module='Ontwikkelcentrum';
     // Test-only role preview: presentation context, never an authorization identity.
     // The real Office operator and project ACL continue to govern every request.
     require_once dirname(__DIR__).'/Approval/OfficeTestRolePermissionPolicy.php';
@@ -420,7 +421,7 @@ final class OfficeNavigation {
     if (in_array($path,['/office-test','/office-test/'],true) && getenv('OFFICE_LOGIN_ENABLED')==='enabled') {
       $html=preg_replace('~<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="[^"]*"><button type="submit">Uitloggen</button></form></header>~i','',$html,1)??$html;
     }
-    $badge=str_contains($html,'TESTOMGEVING — geen productiegegevens')?'':'<span class="office-env-badge">TESTOMGEVING</span>';
+    $badge='<span class="office-env-badge">CompanyControl Sandbox · TESTOMGEVING</span>';
     $bar='<header class="office-app-bar"><div><strong>'.self::h($module).'</strong></div><div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls().'</div></header>';
     if($standaloneCalc){
       $controls='<div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls().'</div>';
@@ -451,8 +452,14 @@ final class OfficeNavigation {
     if(getenv('OFFICE_BASE_PATH')!=='/office-test'||!in_array(($_SERVER['REQUEST_METHOD']??''),['GET','POST'],true))return;
     $path=parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH);if(!is_string($path))return;
     ob_start(static function(string $html)use($path):string{$type='';foreach(headers_list()as$header)if(str_starts_with(strtolower($header),'content-type:'))$type=trim(substr($header,13));$result=self::decorate($html,$path,$_GET,http_response_code()?:200,$type);
-      if(str_contains($result,'data-office-theme="brebo-2026"')&&!headers_sent()) {
-        foreach(headers_list() as $header) if(str_starts_with(strtolower($header),'content-security-policy:')) header('Content-Security-Policy: '.OfficeTheme::policy(trim(substr($header,24))));
+      $improve=str_starts_with(strtolower($type),'text/html')&&$result!==''&&str_contains($result,'data-office-improve-url="');
+      if($improve){
+        require_once __DIR__.'/OfficeTheme.php';
+        $asset='<link rel="stylesheet" href="/office-test/assets/office-development-panel.css">';
+        $result=preg_replace_callback('~</head>~i',static fn()=>$asset.'</head>',$result,1)??$result;
+      }
+      if((str_contains($result,'data-office-theme="brebo-2026"')||$improve)&&!headers_sent()) {
+        foreach(headers_list() as $header) if(str_starts_with(strtolower($header),'content-security-policy:')) header('Content-Security-Policy: '.OfficeTheme::policy(trim(substr($header,24)),$improve));
       }
       return $result;});
   }

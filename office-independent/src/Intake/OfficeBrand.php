@@ -13,7 +13,7 @@ final class OfficeBrand
 
     public static function homeLink(): string
     {
-        return '<a class="office-brand office-companycontrol-brand" href="/office-test/" aria-label="CompanyControl — Mijn werkplek">' . self::image() . '</a>';
+        return '<a class="office-brand office-companycontrol-brand" href="/office-test/" aria-label="CompanyControl Sandbox — Mijn werkplek">' . self::image() . '<span class="office-sandbox-wordmark">Sandbox</span></a>';
     }
 
     public static function icon(): string

@@ -83,6 +83,22 @@ final class OfficeFtdPersonLinkStore
         return OfficeFtdPersonImportPreview::inspect($json,$instance,$this->targets($actor,$project),$this->mappings($instance),$now,$maxAgeSeconds);
     }
 
+    /** Existing active team members only; used by the authorized confirmation form. */
+    public function reviewTargets(int $actor,int $project):array
+    {
+        $this->configured();$this->authorize($actor,$project);
+        return array_values(array_filter($this->targets($actor,$project),static fn(array $p):bool=>$p['active']));
+    }
+
+    /** Separate purpose from project transfer and source refresh; bind exact source identity. */
+    public static function linkToken(string $secret,string $session,int $project,string $sha,int $sourceId,int $generation):string
+    {
+        if(strlen($secret)<32||$session===''||$project<1||$sourceId<1||$generation<1
+            ||preg_match('/^[a-f0-9]{64}$/D',$sha)!==1)
+            throw new DomainException('Ongeldig medewerkerskoppelformulier.');
+        return hash_hmac('sha256',json_encode(['ftd-person-link-v1',$session,$project,$sha,$sourceId,$generation],JSON_THROW_ON_ERROR),$secret);
+    }
+
     /** Explicit active person link. A reused/archived source needs a separate historical review path. */
     public function link(int $actor,int $project,string $json,string $instance,string $expectedSha,int $sourceId,
         int $generation,int $target,string $reason,int $now,int $maxAgeSeconds):int

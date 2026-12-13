@@ -50,8 +50,18 @@ final class OfficeInzetPlanningWorkbench {
         $people[$personKey][$day->format('Y-m-d')][] = $row;
       }
     }
+    $ftdByDay=[];
+    foreach($calendarSnapshot['ftd_comparison']['rows']??[] as $comparison){
+      if(!in_array($comparison['project_id'],$authorizedProjectIds,true))continue;
+      $ftdByDay[$comparison['person_id']][$comparison['work_date']][]=$comparison;
+    }
+    $ftdSeconds=static function(?int $seconds):string {
+      if($seconds===null)return 'Onbekend';
+      $sign=$seconds<0?'-':'';$seconds=abs($seconds);
+      return $sign.sprintf('%d:%02d:%02d',intdiv($seconds,3600),intdiv($seconds%3600,60),$seconds%60);
+    };
     // Actual hours are visible even when the employee has no planned shift.
-    foreach (array_unique(array_merge(array_keys($approvedMinutes??[]),array_keys($registeredMinutes??[]),array_keys($personNames))) as $id) {
+    foreach (array_unique(array_merge(array_keys($approvedMinutes??[]),array_keys($registeredMinutes??[]),array_keys($personNames),array_keys($ftdByDay))) as $id) {
       $id=(int)$id;
       if($id<1)continue;
       $key='person:'.$id;
@@ -132,6 +142,27 @@ final class OfficeInzetPlanningWorkbench {
           $difference = $actualMinutes - $dayMinutes;
           $html .= '<small class="inzet-layout-4">OnSite goedgekeurd: ' . number_format($actualMinutes / 60, 2, ',', '.')
             . ' u · Afwijking: ' . ($difference > 0 ? '+' : '') . number_format($difference / 60, 2, ',', '.') . ' u</small>';
+        }
+        foreach($ftdByDay[$personId][$date]??[] as $comparison){
+          $label=match($comparison['state']){
+            'outside_margin'=>'ROOD · Buiten ingestelde marge',
+            'inside_margin'=>'Binnen ingestelde marge · geen vrijgave',
+            'source_stale'=>'Verlopen FTD-bron',
+            'source_review'=>'FTD-bron vereist beoordeling',
+            'source_missing'=>'FTD-bron ontbreekt',
+            'claim_missing'=>'Geschreven uren ontbreken',
+            'clock_review'=>'Klokbron onvolledig of nog open',
+            'tolerance_missing'=>'Marge niet ingesteld',
+            'precision_review'=>'Exacte decimalen beoordelen',
+            default=>'Broncontrole vereist',
+          };
+          $written=$comparison['written_hours_decimal']===null?'Onbekend':str_replace('.',',',$comparison['written_hours_decimal']).' u';
+          $delta=$comparison['difference_seconds'];
+          $html.='<details class="inzet-layout-7"><summary class="inzet-status-label">'.$escape($projectNames[$comparison['project_id']]??('Project #'.$comparison['project_id'])).' · '.$escape($label).'</summary>'
+            .'<small class="inzet-layout-4">FTD geschreven: '.$escape($written).'</small>'
+            .'<small class="inzet-layout-4">OnSite netto (u:m:s): '.$escape($ftdSeconds($comparison['onsite_net_seconds'])).'</small>'
+            .'<small class="inzet-layout-4">Verschil geschreven − netto: '.$escape(($delta!==null&&$delta>0?'+':'').$ftdSeconds($delta)).'</small>'
+            .'<small class="inzet-layout-4">Alleen-lezen bronvergelijking; geen Office-goedkeuring.</small></details>';
         }
         foreach ($shiftsByDay[$date] ?? [] as $shift) {
           $html .= '<div class="inzet-layout-7">'
