@@ -78,6 +78,11 @@ try {
   $selectedMailId = null;
   $openedMessage = null;
   $openedAttachments = [];
+  $mailAiAvailable = false;
+  $mailAiRequested = false;
+  $mailAiMessageId = null;
+  $mailAiResult = null;
+  $mailAiError = false;
   $attachmentStatus = 'not_checked';
   $attachmentDuplicateCounts = [];
   $savedDrafts = [];
@@ -107,9 +112,38 @@ try {
         throw new RuntimeException('Mailbord CSRF configuratie ontbreekt.');
       }
       $csrfToken = hash_hmac('sha256', $operatorId . '|' . hash('sha256', json_encode($_COOKIE, JSON_THROW_ON_ERROR)), $csrfSecret);
+      require_once dirname(__DIR__).'/src/Mail/OfficeMailAiPreview.php';
+      $mailAiAvailable=\Brebo\Office\Mail\OfficeMailAiPreview::available();
+      if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['action']??'')==='mail_ai_preview') {
+        if (!$mailAiAvailable) { http_response_code(503); exit('AI-lezen nog niet vrijgegeven.'); }
+        $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
+        $referer=(string)($_SERVER['HTTP_REFERER']??'');
+        if (($origin!==''&&!hash_equals('https://'.$allowedHost,$origin))
+            || ($origin===''&&!str_starts_with($referer,'https://'.$allowedHost.'/'))
+            || !is_string($_POST['csrf']??null)||!hash_equals($csrfToken,$_POST['csrf'])) {
+          http_response_code(403); exit('Ongeldige aanvraag.');
+        }
+        $mailAiMessageId=filter_var($_POST['message_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $attachmentInput=$_POST['attachment_id']??'';
+        $attachmentId=$attachmentInput===''?null:filter_var($attachmentInput,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!is_int($mailAiMessageId)||($attachmentId!==null&&!is_int($attachmentId))
+            || ($_POST['business_confirmation']??null)!=='1') {
+          http_response_code(422); exit('Selecteer de zakelijke bron en bevestig verwerking.');
+        }
+        $mailAiRequested=true;
+        try {
+          $mailAiResult=(new \Brebo\Office\Mail\OfficeMailAiPreview($db))->preview($operatorId,$mailAiMessageId,$attachmentId,true);
+        } catch (DomainException $denied) {
+          http_response_code(403); exit('Bericht of bijlage niet beschikbaar voor AI-lezen.');
+        } catch (Throwable $unavailable) {
+          // No source text, identifiers, provider messages or secrets in logs.
+          error_log('office_mail_ai_preview_unavailable: '.$unavailable::class);
+          $mailAiError=true;
+        }
+      }
       // Attachment download: session-authenticated, access-controlled and never a public file URL.
       $downloadId = filter_var($_GET['download_attachment'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-      if (is_int($downloadId)) {
+      if (is_int($downloadId) && !$mailAiRequested) {
         $downloadStmt = $db->prepare("SELECT att.filename,att.content_type,att.byte_size,att.sha256,att.private_storage_key
           FROM office_mail_attachments att
           JOIN office_mail_messages m ON m.id=att.message_id
@@ -395,7 +429,7 @@ try {
         header('Location: /office-test/email?inspect_mail='.$draftMessage.'&draft=saved&draft_type='.$draftType.'#mail-compose',true,303);
         exit;
       }
-      if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+      if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && !$mailAiRequested) {
         $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
         $referer = (string) ($_SERVER['HTTP_REFERER'] ?? '');
         if (($origin !== '' && !hash_equals('https://' . $allowedHost, $origin))
@@ -442,7 +476,7 @@ try {
         $draftList->execute([':operator'=>$operatorId,':access_operator'=>$operatorId,':owner'=>$operatorId]);
         $folderDrafts=$draftList->fetchAll(PDO::FETCH_ASSOC);
       }
-      $selectedMailId = filter_var($_GET['inspect_mail'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+      $selectedMailId = $mailAiMessageId ?? filter_var($_GET['inspect_mail'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
       // Keep the category board visible until a message is explicitly opened.
       if (is_int($selectedMailId)) {
         require_once dirname(__DIR__) . '/src/Mail/OfficeMailDuplicateCandidates.php';
@@ -656,6 +690,50 @@ header('Content-Type: text/html; charset=utf-8');
 <p class="muted">Downloaden is alleen beschikbaar wanneer de private bijlagenopslag is geconfigureerd en het originele bestand aanwezig en intact is.</p>
 <?php endif; ?>
 </section>
+<?php if (($selectedCard['module_key']??'prive')!=='prive'): ?>
+<section id="mail-ai" class="mail-attachments" aria-label="AI-leesvoorstel">
+<h3>AI-leesvoorstel</h3>
+<?php if (!$mailAiAvailable): ?>
+<p class="muted">AI-lezen nog niet vrijgegeven.</p>
+<?php else: ?>
+<p>Laat dit ene zakelijke bericht herkennen. Er wordt niets geboekt, gekoppeld of verzonden.</p>
+<form method="post" action="/office-test/email?inspect_mail=<?= (int)$selectedMailId ?>#mail-ai" class="mail-review-form">
+<input type="hidden" name="action" value="mail_ai_preview">
+<input type="hidden" name="csrf" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
+<input type="hidden" name="message_id" value="<?= (int)$selectedMailId ?>">
+<label for="mail-ai-attachment">Bron voor herkenning</label>
+<select id="mail-ai-attachment" name="attachment_id">
+<option value="">Alleen onderwerp en berichttekst</option>
+<?php if (\Brebo\Office\Mail\OfficeMailAiPreview::pdfEnabled()): foreach ($openedAttachments as $attachment):
+if ($attachment['content_type']!=='application/pdf'||(int)$attachment['byte_size']<5||(int)$attachment['byte_size']>10485760) continue; ?>
+<option value="<?= (int)$attachment['id'] ?>"<?= ($mailAiResult['attachment_id']??null)===(int)$attachment['id']?' selected':'' ?>>Bericht + <?= htmlspecialchars((string)$attachment['filename'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></option>
+<?php endforeach; endif; ?>
+</select>
+<p><label><input type="checkbox" name="business_confirmation" value="1" required> Ik heb de geselecteerde bron gecontroleerd: uitsluitend zakelijke inhoud die via de bestaande AI- en eventueel documentdienst verwerkt mag worden. Geen privémail.</label></p>
+<button type="submit">Lees en herken</button>
+</form>
+<?php if ($mailAiError): ?><p role="status">Geen AI-voorstel ontvangen. Controleer de bron, AI- en documentconfiguratie.</p><?php endif; ?>
+<?php if ($mailAiResult!==null&&$selectedMailId===$mailAiMessageId):
+$intentLabels=['new_enquiry'=>'Nieuwe aanvraag (CRM)','quote_request'=>'Offerteaanvraag (CRM)','quote_acceptance'=>'Offerteacceptatie controleren','direct_order'=>'Opdracht controleren','project_correspondence'=>'Projectcorrespondentie','invoice'=>'Factuur (FinanceCenter)','inspection_request'=>'Inspectieaanvraag','other'=>'Handmatig beoordelen'];
+$invoiceLabels=['invoice_number'=>'Factuurnummer','amount_inc_vat'=>'Totaal inclusief btw','vat_amount'=>'Btw-bedrag'];
+?>
+<h4>Voorstel — menselijke beoordeling verplicht</h4>
+<p><strong><?= htmlspecialchars($intentLabels[$mailAiResult['commercial']['intent']]??'Handmatig beoordelen',ENT_QUOTES,'UTF-8') ?></strong></p>
+<p><?= htmlspecialchars($mailAiResult['summary'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
+<?php if ($mailAiResult['evidence']!==null): ?><p><strong>Bronfragment:</strong> <?= htmlspecialchars($mailAiResult['evidence'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p><?php endif; ?>
+<p class="muted"><?= $mailAiResult['attachment_id']===null?'Berichttekst':'Bericht en geselecteerde PDF' ?>. <?= $mailAiResult['source']['sourceTruncated']?'De bron is begrensd; ontbrekende tekst is niet beoordeeld. ':'' ?>Bronhash: <?= htmlspecialchars($mailAiResult['source']['sourceSha256'],ENT_QUOTES,'UTF-8') ?></p>
+<?php if ($mailAiResult['commercial']['intent']==='invoice'): ?>
+<h4>Uitgelezen factuurvelden (concept)</h4>
+<?php if ($mailAiResult['invoice']===[]): ?><p>Geen voldoende betrouwbare factuurvelden gevonden. Controleer het origineel.</p>
+<?php else: ?><dl><?php foreach ($invoiceLabels as $key=>$label): if (!isset($mailAiResult['invoice'][$key])) continue; ?>
+<dt><?= htmlspecialchars($label,ENT_QUOTES,'UTF-8') ?></dt><dd><?= htmlspecialchars((string)$mailAiResult['invoice'][$key]['value'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></dd>
+<?php endforeach; ?></dl><?php endif; ?>
+<?php endif; ?>
+<p class="muted">Dit is een tijdelijk leesvoorstel. Er is geen dossier of factuur aangemaakt; het originele bericht blijft ongewijzigd.</p>
+<?php endif; ?>
+<?php endif; ?>
+</section>
+<?php endif; ?>
 <div class="mail-reply-actions">
 <button type="button" class="mail-compose-open" data-action="reply">Beantwoorden</button>
 <button type="button" class="mail-compose-open" data-action="forward">Doorsturen</button>
