@@ -396,6 +396,15 @@ jobs:
           set -euo pipefail
           php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_FTD_SNAPSHOT_CI_USER"), getenv("OFFICE_FTD_SNAPSHOT_CI_PASSWORD")); $db->exec("CREATE DATABASE office_ftd_hours_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
           php office-independent/tests/OfficeFtdHoursSnapshotStoreMariaDbTest.php
+      - name: Verify authorized FTD week source on isolated MariaDB
+        env:
+          OFFICE_FTD_WEEK_CI: enabled
+          OFFICE_FTD_WEEK_CI_USER: root
+          OFFICE_FTD_WEEK_CI_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_FTD_WEEK_CI_USER"), getenv("OFFICE_FTD_WEEK_CI_PASSWORD")); $db->exec("CREATE DATABASE u213420663_office_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeFtdWeekSourceMariaDbTest.php
       - name: Verify maintenance registration, scenario finance and authenticated HTTP
         env:
           MJOP_SCHEMA_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=brebo_office_test;charset=utf8mb4
