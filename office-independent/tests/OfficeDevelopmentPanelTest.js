@@ -60,24 +60,39 @@ const original = frame;
 const form = new Element('form');
 const doc = new Element('document');
 doc.querySelector = () => form;
-const statusFrame = {addEventListener: (event, fn) => {statusFrame.done = fn;}, removeEventListener() {}, src: 'https://office-test.brebobv.nl'+validUrl+'&status=1'};
+const statusFrame = {
+  listeners: [],
+  addEventListener(event, fn, options) {this.listeners.push({fn, once: !!options?.once});},
+  removeEventListener(event, fn) {this.listeners = this.listeners.filter(x => x.fn !== fn);},
+  fireLoad() {for (const x of [...this.listeners]) {if (x.once) this.removeEventListener('load',x.fn); x.fn();}},
+  src: 'https://office-test.brebobv.nl'+validUrl+'&status=1'};
 let refreshes = 0;
 const statusUrl = statusFrame.src;
 Object.defineProperty(statusFrame, 'src', {get: () => statusUrl, set: value => {assert.equal(value,statusUrl); refreshes++;}});
 doc.getElementById = id => id === 'office-development-status' ? statusFrame : null;
 frame.contentDocument = doc;
+const statusDoc = new Element('document');
+statusDoc.getElementById = () => true;
+statusDoc.querySelectorAll = () => [];
+statusFrame.contentDocument = statusDoc;
 frame.events.load();
+assert.equal(typeof statusDoc.events.keydown, 'function', 'initial status document supports Escape');
 form.events.input();
 fixture.callbacks.tick();
 assert.equal(refreshes, 1, 'status only refreshed while draft remains');
 fixture.callbacks.tick();
 assert.equal(refreshes, 1, 'no overlapping refresh');
-statusFrame.done();
+const refreshedDoc = new Element('document');
+refreshedDoc.getElementById = () => true;
+refreshedDoc.querySelectorAll = () => [];
+statusFrame.contentDocument = refreshedDoc;
+statusFrame.fireLoad();
+assert.equal(typeof refreshedDoc.events.keydown, 'function', 'refreshed status document supports Escape');
 let warned = false;
 fixture.callbacks.beforeunload({preventDefault: () => { warned = true; }});
 assert.ok(warned, 'dirty request warns before navigation');
 let prevented = false;
-doc.events.keydown({key: 'Escape', preventDefault: () => { prevented = true; }, stopPropagation() {}});
+refreshedDoc.events.keydown({key: 'Escape', preventDefault: () => { prevented = true; }, stopPropagation() {}});
 assert.ok(prevented && panel.hidden && fixture.toggle.focused);
 assert.equal(fixture.callbacks.tick, undefined, 'closed drawer stops polling');
 fixture.toggle.events.click();

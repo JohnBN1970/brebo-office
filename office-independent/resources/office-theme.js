@@ -224,6 +224,16 @@
         const doc = frame.contentDocument;
         if (!doc) return;
         doc.addEventListener('keydown', escape);
+        const status = doc.getElementById('office-development-status');
+        if (status) {
+          // A nested browsing context does not bubble keyboard events to its parent.
+          const bindStatusEscape = () => {
+            try { status.contentDocument?.addEventListener('keydown', escape); }
+            catch (_) { /* inaccessible status document */ }
+          };
+          status.addEventListener('load', bindStatusEscape);
+          bindStatusEscape();
+        }
         const form = doc.querySelector('form');
         if (form) {
           // A validation/duplicate response carries the retained draft back.
