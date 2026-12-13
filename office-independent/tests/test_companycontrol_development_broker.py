@@ -367,7 +367,7 @@ class BrokerTest(unittest.TestCase):
         try:
             self.assertTrue(entered.wait(5))
             # Both operations must complete while the provider remains blocked.
-            self.assertEqual(self.outbox.submit(self.request(2, title="Andere opdracht"))["state"], "local")
+            self.assertEqual(self.outbox.submit(self.request(2, title="Andere opdracht", description="Andere fictieve omschrijving.", allow_duplicate=True))["state"], "local")
             build.operate(self.outbox, None, broker.now, dict(action="stop", id=rid))
         finally:
             release.set()
