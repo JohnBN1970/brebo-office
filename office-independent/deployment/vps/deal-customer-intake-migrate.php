@@ -103,6 +103,8 @@ try {
     $ledger = $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
         AND TABLE_NAME='office_development_migrations' AND COLUMN_NAME IN ('migration_id','checksum')")->fetchColumn();
     if ((int)$ledger !== 2) deny('MIGRATION_LEDGER_REQUIRED');
+    // Serialize apply operations in the target database. The connection releases the lock on exit.
+    if ($mode==='--apply' && (int)$db->query("SELECT GET_LOCK('brebo_office_test_deal_customer_intake_v1',0)")->fetchColumn()!==1) deny('MIGRATION_LOCK_UNAVAILABLE');
     $migrationId = 'crm-deal-customer-intake-v1';
     $lookup = $db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
     $lookup->execute([$migrationId]); $previous = $lookup->fetchColumn();
@@ -178,16 +180,18 @@ try {
             $esc = static fn(string $v): string=>'"'.str_replace(['\\','"',"\n","\r"],['\\\\','\\"','',''],$v).'"';
             try {
                 chmod($defaults, 0600);
-                file_put_contents($defaults, "[client]\nuser=".$esc($env['OFFICE_TEST_DB_USER'])."\npassword=".$esc($env['OFFICE_TEST_DB_PASSWORD'])."\nhost=".$esc($env['OFFICE_TEST_DB_HOST'])."\n", LOCK_EX);
+                $clientConfig="[client]\nuser=".$esc($env['OFFICE_TEST_DB_USER'])."\npassword=".$esc($env['OFFICE_TEST_DB_PASSWORD'])."\nhost=".$esc($env['OFFICE_TEST_DB_HOST'])."\n";
+                if (file_put_contents($defaults,$clientConfig,LOCK_EX)!==strlen($clientConfig)) throw new RuntimeException('BACKUP_DEFAULTS_WRITE_FAILED');
+                unset($clientConfig);
                 $command = [$dump, '--defaults-extra-file='.$defaults,
                     '--single-transaction','--quick','--skip-lock-tables','--no-tablespaces',
                     'brebo_office_test'];
                 $pipes=[];
                 $process=proc_open($command, [0=>['pipe','r'],1=>['pipe','w'],2=>['file','/dev/null','w']], $pipes);
-                if (!is_resource($process)) deny('BACKUP_PROCESS_UNAVAILABLE');
+                if (!is_resource($process)) throw new RuntimeException('BACKUP_PROCESS_UNAVAILABLE');
                 fclose($pipes[0]);
                 $gz=gzopen($tmpBackup, 'wb9');
-                if ($gz===false) deny('BACKUP_ARCHIVE_OPEN_FAILED');
+                if ($gz===false) throw new RuntimeException('BACKUP_ARCHIVE_OPEN_FAILED');
                 $bytes=0;
                 $complete=true;
                 while (!feof($pipes[1])) {
@@ -201,14 +205,14 @@ try {
                 gzclose($gz);
                 $status=proc_close($process);
                 clearstatcache(true,$tmpBackup);
-                if (!$complete || $status !== 0 || $bytes < 1024 || filesize($tmpBackup) < 128) deny('BACKUP_FAILED_NO_SCHEMA_WRITES');
+                if (!$complete || $status !== 0 || $bytes < 1024 || filesize($tmpBackup) < 128) throw new RuntimeException('BACKUP_FAILED_NO_SCHEMA_WRITES');
                 $name='office-test-deal-customer-intake-'.gmdate('Ymd-His').'-'.substr($expectedSha,0,12).'.sql.gz';
                 $backup=$backupDir.'/'.$name;
-                if (file_exists($backup) || !rename($tmpBackup, $backup)) deny('BACKUP_FINALIZE_FAILED');
+                if (file_exists($backup) || !rename($tmpBackup, $backup)) throw new RuntimeException('BACKUP_FINALIZE_FAILED');
                 chmod($backup,0600);
                 $check=gzopen($backup,'rb');
-                if ($check===false) deny('BACKUP_GZIP_UNREADABLE');
-                while (!gzeof($check)) { if (gzread($check,65536)===false) deny('BACKUP_GZIP_FAILED'); }
+                if ($check===false) throw new RuntimeException('BACKUP_GZIP_UNREADABLE');
+                while (!gzeof($check)) { if (gzread($check,65536)===false) throw new RuntimeException('BACKUP_GZIP_FAILED'); }
                 gzclose($check);
                 echo 'PRE_MIGRATION_BACKUP=CREATED_VERIFIED_PRIVATE SHA256='.hash_file('sha256',$backup).PHP_EOL;
             } finally {
@@ -221,12 +225,15 @@ try {
         if (!$verify($db)) deny('POST_INSTALL_SCHEMA_UNVERIFIED');
         $record=$db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id,checksum) VALUES (?,?)');
         $record->execute([$migrationId,hash('sha256',$sql)]);
+        $lookup->execute([$migrationId]);
+        if (!hash_equals($reviewedHash,(string)$lookup->fetchColumn())) deny('POST_INSTALL_LEDGER_UNVERIFIED');
         echo "DEAL_CUSTOMER_INTAKE_SCHEMA=INSTALLED_VERIFIED\n";
         echo "DEAL_CUSTOMER_INTAKE_FLAG=NOT_CHANGED\nDEAL_CUSTOMER_INTAKE_MAIL=NOT_CHANGED\n";
         exit(0);
     }
 } catch (Throwable $e) {
     // No DB credentials, paths containing personal data or SQL error bodies in output.
-    fwrite(STDERR, 'DEAL_CUSTOMER_INTAKE_VPS=BLOCKED '.get_class($e).PHP_EOL);
+    $code=$e instanceof RuntimeException&&preg_match('/^BACKUP_[A-Z_]+$/D',$e->getMessage()) ? $e->getMessage() : get_class($e);
+    fwrite(STDERR, 'DEAL_CUSTOMER_INTAKE_VPS=BLOCKED '.$code.PHP_EOL);
     exit(1);
 }
