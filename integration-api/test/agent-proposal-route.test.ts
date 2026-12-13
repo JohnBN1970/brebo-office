@@ -96,7 +96,8 @@ describe("signed mail read proposals",()=>{
   it("uses the existing HMAC, both privacy flags, exact source hash, and no tools",async()=>{
     const data=await mail();
     expect((await worker.fetch(await request(data),enabled)).status).toBe(404);
-    expect((await worker.fetch(await request(data),{...flags,OFFICE_AGENT_MAIL_PRIVACY_VERIFIED:""})).status).toBe(404);
+    const privacyDisabled = {...flags,OFFICE_AGENT_MAIL_PRIVACY_VERIFIED:""};
+    expect((await worker.fetch(await request(data),privacyDisabled)).status).toBe(404);
     expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(data),headers:{"Content-Type":"application/json"}}),flags)).status).toBe(401);
     for(const bad of [{...data,business_review_confirmed:false},{...data,actorId:"0"},{...data,attachmentSha256:"bad"},{...data,sourceText:"changed"},{...data,sender:"not-approved@example.invalid"},{...data,sourceText:"x".repeat(12001),sourceSha256:await sha256Hex("x".repeat(12001))}]){
       expect((await worker.fetch(await request(bad),flags)).status).toBe(400);
