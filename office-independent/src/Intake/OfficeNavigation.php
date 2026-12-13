@@ -408,6 +408,7 @@ final class OfficeNavigation {
     elseif($path==='/office-test/mijn-dashboard')$module='Mijn dashboard';
     elseif($path==='/office-test/beheer/ai-kennis')$module='AI & Kennismodel';
     elseif($path==='/office-test/instellingen/voorraad')$module='Voorraadbeheer';
+    elseif($path==='/office-test/instellingen/ontwikkelen')$module='Ontwikkelcentrum';
     // Test-only role preview: presentation context, never an authorization identity.
     // The real Office operator and project ACL continue to govern every request.
     require_once dirname(__DIR__).'/Approval/OfficeTestRolePermissionPolicy.php';
@@ -420,7 +421,7 @@ final class OfficeNavigation {
     if (in_array($path,['/office-test','/office-test/'],true) && getenv('OFFICE_LOGIN_ENABLED')==='enabled') {
       $html=preg_replace('~<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="[^"]*"><button type="submit">Uitloggen</button></form></header>~i','',$html,1)??$html;
     }
-    $badge=str_contains($html,'TESTOMGEVING — geen productiegegevens')?'':'<span class="office-env-badge">TESTOMGEVING</span>';
+    $badge='<span class="office-env-badge">CompanyControl Sandbox · TESTOMGEVING</span>';
     $bar='<header class="office-app-bar"><div><strong>'.self::h($module).'</strong></div><div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls().'</div></header>';
     if($standaloneCalc){
       $controls='<div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls().'</div>';
