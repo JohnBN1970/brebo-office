@@ -116,9 +116,71 @@ final class OfficeDealCustomerIntake
         return $this->transaction(function() use ($dealId,$actor):array {
             $this->lockDeal($dealId,false);
             $this->assertOperator($actor);
-            $q=$this->db->prepare('SELECT id,contact_id,scope_revision,deal_revision,categories_json,questions_json,draft_json,draft_revision,issued_at,submitted_at,revoked_at FROM '.self::TABLE.' WHERE opportunity_id=? AND submitted_at IS NOT NULL ORDER BY submitted_at DESC,id DESC LIMIT 100');
+            $q=$this->db->prepare('SELECT id,contact_id,scope_revision,deal_revision,categories_json,questions_json,draft_json,draft_revision,issued_at,submitted_at,revoked_at,reviewed_at,reviewed_by,review_decision,review_reason,accepted_keys_json,accepted_intake_revision FROM '.self::TABLE.' WHERE opportunity_id=? AND submitted_at IS NOT NULL ORDER BY submitted_at DESC,id DESC LIMIT 100');
             $q->execute([$dealId]);
             return $q->fetchAll(PDO::FETCH_ASSOC);
+        });
+    }
+
+    /** Operator preview/list: never return secret hashes or customer session identifiers. */
+    public function invitations(int $dealId,int $actor): array
+    {
+        return $this->transaction(function() use ($dealId,$actor):array {
+            $this->lockDeal($dealId,false);$this->assertOperator($actor);
+            $q=$this->db->prepare('SELECT id,contact_id,issued_at,expires_at,token_used_at,submitted_at,revoked_at,review_decision FROM '.self::TABLE.' WHERE opportunity_id=? ORDER BY id DESC LIMIT 50');
+            $q->execute([$dealId]);return $q->fetchAll(PDO::FETCH_ASSOC);
+        });
+    }
+
+    /** Recheck a preview against its original Deal, issuer and current revisions before dispatch. */
+    public function invitationForDispatch(int $dealId,string $token,int $actor,int $now): array
+    {
+        return $this->withToken('invitation_hash',$token,$now,function(array $row) use ($dealId,$actor,$token):array {
+            $this->assertOperator($actor);
+            if ((int)$row['opportunity_id']!==$dealId||(int)$row['issued_by']!==$actor||$row['token_used_at']!==null) throw self::unavailable();
+            return ['invitation_id'=>(int)$row['id'],'recipient'=>$this->contactEmail((int)$row['relation_id'],(int)$row['contact_id']),'token'=>$token,'expires_at'=>(int)$row['expires_at']];
+        });
+    }
+
+    /** Explicit human review; accepted fields and original proposal remain auditable.
+     * An outdated proposal may be rejected but never silently overwrite newer Deal facts.
+     */
+    public function review(int $dealId,int $proposalId,int $actor,int $now,string $decision,array $selected,string $reason): array
+    {
+        $reason=trim($reason);
+        if (min($dealId,$proposalId,$actor,$now)<1||!in_array($decision,['accepted','rejected'],true)
+            ||$reason===''||mb_strlen($reason)>400||count($selected)>64) throw new DomainException('invalid_customer_review');
+        foreach ($selected as $key) if (!is_string($key)) throw new DomainException('invalid_customer_review');
+        $selected=array_values(array_unique($selected));
+        if (($decision==='accepted'&&$selected===[])||($decision==='rejected'&&$selected!==[])) throw new DomainException('invalid_customer_review');
+        return $this->transaction(function() use ($dealId,$proposalId,$actor,$now,$decision,$selected,$reason):array {
+            $deal=$this->lockDeal($dealId,$decision==='accepted');$this->assertOperator($actor);
+            $q=$this->db->prepare('SELECT * FROM '.self::TABLE.' WHERE id=? AND opportunity_id=? AND submitted_at IS NOT NULL FOR UPDATE');
+            $q->execute([$proposalId,$dealId]);$row=$q->fetch(PDO::FETCH_ASSOC);
+            if (!$row||$row['reviewed_at']!==null) throw new DomainException('customer_review_conflict');
+            $revision=null;
+            if ($decision==='accepted') {
+                $current=$this->lockScope($dealId);
+                if ((int)$deal['revision']!==(int)$row['deal_revision']||$current['revision']!==(int)$row['scope_revision']
+                    ||$current['categories']!==self::decode($row['categories_json'])
+                    ||(int)$deal['relation_id']!==(int)$row['relation_id']) throw new DomainException('customer_review_stale');
+                $email=$this->contactEmail((int)$row['relation_id'],(int)$row['contact_id']);
+                if (!hash_equals($row['email_hash'],self::emailHash($email))) throw new DomainException('customer_review_stale');
+                $answers=self::decode($row['draft_json']);
+                $visible=OfficeDealCustomerQuestionPolicy::visible(self::decode($row['questions_json']),$answers);
+                $changes=[];
+                foreach ($selected as $key) {
+                    if (!isset($visible[$key])||!is_string($answers[$key]??null)||trim($answers[$key])===''||$answers[$key]==='unknown') throw new DomainException('invalid_customer_review');
+                    $changes[$key]=$answers[$key];
+                }
+                // Validate again against current scope and existing canonical questionnaire.
+                require_once __DIR__.'/OfficeCrmDealIntake.php';
+                $revision=(new OfficeCrmDealIntake($this->db))->save($dealId,$actor,$current['revision'],$changes,'Klantvoorstel #'.$proposalId.': '.$reason);
+            }
+            $q=$this->db->prepare('UPDATE '.self::TABLE.' SET reviewed_at=?,reviewed_by=?,review_decision=?,review_reason=?,accepted_keys_json=?,accepted_intake_revision=? WHERE id=? AND opportunity_id=? AND reviewed_at IS NULL');
+            $q->execute([$now,$actor,$decision,$reason,self::json($selected),$revision,$proposalId,$dealId]);
+            if ($q->rowCount()!==1) throw new DomainException('customer_review_conflict');
+            return ['decision'=>$decision,'accepted_intake_revision'=>$revision];
         });
     }
 
