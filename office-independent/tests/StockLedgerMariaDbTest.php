@@ -455,3 +455,108 @@ $beforePlanning=$checks;
 require_once __DIR__.'/StockMaterialPlanningFixture.php';
 stockMaterialPlanningFixture($db);
 echo "OFFICE_STOCK_MATERIAL_PLANNING_CHECKS=".($checks-$beforePlanning)."\n";
+
+
+// Modern immutable execution fixture: three financial packages, 300 actual
+// pieces. Use the real recipe/snapshot kernel and an accepted quotation
+// binding; all preceding fixtures cover the pre-execution legacy schema.
+require_once __DIR__.'/../src/Calculation/OfficeCalcExecutionSnapshot.php';
+require_once __DIR__.'/../src/WorkingBudget/MaterialIdentityReadModel.php';
+$checksBeforePhysical=$checks;
+$db->exec('ALTER TABLE office_calc_crm_acceptance_transfers ADD crm_opportunity_id BIGINT UNSIGNED NULL, ADD accepted_revision VARCHAR(191) NULL, ADD calculation_id BIGINT UNSIGNED NULL');
+$db->exec('ALTER TABLE office_calc_work_budget_lines ADD source_line_id VARCHAR(128) NULL, ADD budget_cents BIGINT UNSIGNED NULL,
+    ADD unit_cost_decimal DECIMAL(20,4) NULL, ADD budget_decimal DECIMAL(24,4) NULL, ADD activity_ref VARCHAR(128) NULL');
+foreach([
+    'office_quotation_budget_bindings(quotation_id BIGINT UNSIGNED,quotation_version INT,opportunity_id BIGINT UNSIGNED,draft_id BIGINT UNSIGNED,calculation_version INT,cost_json LONGTEXT,cost_sha256 CHAR(64))',
+    'office_quotation_versions(quotation_id BIGINT UNSIGNED,version INT,snapshot_json LONGTEXT,snapshot_sha256 CHAR(64))',
+    'office_order_quotation_numbers(quotation_id BIGINT UNSIGNED,quotation_version INT,series_id BIGINT UNSIGNED,calculation_version INT,snapshot_sha256 CHAR(64))',
+    'office_order_number_series(id BIGINT UNSIGNED PRIMARY KEY,calculation_id BIGINT UNSIGNED)',
+    'office_calc_crm_drafts(id BIGINT UNSIGNED PRIMARY KEY,opportunity_id BIGINT UNSIGNED,calculation_id BIGINT UNSIGNED)',
+    'calculations(id BIGINT UNSIGNED PRIMARY KEY,office_calculation_id BIGINT UNSIGNED)',
+    'calculation_versions(id BIGINT UNSIGNED PRIMARY KEY,calculation_id BIGINT UNSIGNED,version_no INT)'
+] as $schema)$db->exec('CREATE TABLE '.$schema.' ENGINE=InnoDB');
+$element=['id'=>9,'building_id'=>8,'revision'=>2,'housing_type_id'=>null,'quantity'=>'16','unit'=>'st','description'=>'Fictieve kozijnen'];
+$input=['recipe_instance_id'=>'blocks','recipe_name'=>'Kozijnen','lines'=>[
+    ['key'=>'screws','description'=>'Schroeven','cost_type'=>'material','unit'=>'st','basis'=>'item','factor'=>'12','unit_cost'=>'10','loss_pct'=>'10','package_size'=>'100','price_basis'=>'package'],
+]];
+$projection=\Brebo\Office\Calculation\OfficeCalcBuildingRecipe::calculate($input,$element);
+$recipe=['instance_id'=>'blocks','name'=>'Kozijnen','source'=>$element,'input'=>$projection['input'],'price_snapshots'=>[],'rate_snapshots'=>[]];
+$recipe['snapshot_hash']=hash('sha256',json_encode($recipe,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+$raw=['id'=>2801,'code'=>'M:rcp-blocks-screws','description'=>'Schroeven','quantity'=>'3.0000','unit'=>'verpakking',
+    'labour_unit_cost'=>'0.0000','material_unit_cost'=>'10.0000','equipment_unit_cost'=>'0.0000','subcontracting_unit_cost'=>'0.0000','other_unit_cost'=>'0.0000',
+    'source_details'=>json_encode([\Brebo\Office\Calculation\OfficeCalcBuildingRecipe::METADATA_KEY=>$recipe],JSON_THROW_ON_ERROR)];
+$sourceHash=hash('sha256','fixture physical material snapshot');
+$execution=\Brebo\Office\Calculation\OfficeCalcExecutionSnapshot::build([$raw],$sourceHash);
+$cost=['native_calculation_id'=>280,'native_version_id'=>281,'source_hash'=>$sourceHash,'execution_snapshot'=>$execution,
+    'lines'=>[['line_id'=>'2801-material','quantity_decimal'=>'3.0000','unit_cost_decimal'=>'10.0000','cost_type'=>'material','description'=>'Schroeven']]];
+$costJson=json_encode($cost,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$costHash=hash('sha256',$costJson);
+$quoteJson=json_encode(['execution_snapshot_schema'=>1],JSON_THROW_ON_ERROR);$quoteHash=hash('sha256',$quoteJson);
+$db->exec("INSERT INTO office_projects VALUES(28,'Fysieke materiaalbron fixture')");
+$db->exec("INSERT INTO office_project_memberships VALUES(28,10,'manage')");
+$db->exec("INSERT INTO office_project_wbs_nodes(id,project_id,code,title) VALUES(280,28,'WP-28','Montage')");
+$db->exec("INSERT INTO office_project_plan_activities(id,project_id,wbs_node_id,code,title,starts_at,ends_at,planned_minutes,status,revision,created_by,updated_by)
+    VALUES(2801,28,280,'M28-A','Montage','2027-03-22 07:00:00','2027-03-22 16:00:00',480,'ready',1,10,10)");
+$db->exec('INSERT INTO office_calc_crm_drafts VALUES(28,28,28);INSERT INTO calculations VALUES(280,28);INSERT INTO calculation_versions VALUES(281,280,1);INSERT INTO office_order_number_series VALUES(28,28)');
+$db->prepare('INSERT INTO office_quotation_budget_bindings VALUES(28,1,28,28,1,?,?)')->execute([$costJson,$costHash]);
+$db->prepare('INSERT INTO office_quotation_versions VALUES(28,1,?,?)')->execute([$quoteJson,$quoteHash]);
+$db->prepare('INSERT INTO office_order_quotation_numbers VALUES(28,1,28,1,?)')->execute([$quoteHash]);
+$db->prepare('INSERT INTO office_calc_crm_acceptance_transfers(id,office_project_id,crm_opportunity_id,accepted_revision,calculation_id) VALUES(28,28,28,?,28)')
+    ->execute(['quotation-28-v1-'.$costHash]);
+$db->exec("INSERT INTO office_calc_work_budget_baselines VALUES(28,28,'2026-12-12 10:00:00',1)");
+$db->exec("INSERT INTO office_calc_work_budget_lines(id,baseline_id,cost_type,quantity,quantity_decimal,source_line_id,budget_cents,unit_cost_decimal,budget_decimal)
+    VALUES(2801,28,'material',3,3.0000,'2801-material',3000,10.0000,30.0000)");
+$db->exec("INSERT INTO office_work_budget_material_identity(baseline_line_id,article_code,specification,unit) VALUES(2801,'KIT-01','300 ml','st')");
+$physicalReader=new \Brebo\Office\WorkingBudget\MaterialIdentityReadModel($db);
+$material=$physicalReader->forBaseline(28);
+stockExpect(count($material['groups'])===1&&$material['groups'][0]['quantity_milli']===300000
+    &&$material['groups'][0]['budget_cents']===3000&&$material['unmatched']===[],'Procurement uses physical pieces, retains original 30 EUR budget');
+$keys=['OFFICE_BASE_PATH','OFFICE_TEST_STOCK_ENABLED','OFFICE_TEST_STOCK_SCHEMA_VERIFIED','OFFICE_TEST_STOCK_PLANNING_ENABLED','OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED'];
+$previousFlags=[];foreach($keys as $key)$previousFlags[$key]=getenv($key);
+try{
+    putenv('OFFICE_BASE_PATH=/office-test');putenv('OFFICE_TEST_STOCK_ENABLED=enabled');
+    putenv('OFFICE_TEST_STOCK_SCHEMA_VERIFIED=enabled');putenv('OFFICE_TEST_STOCK_PLANNING_ENABLED=enabled');
+    putenv('OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED=disabled');
+    $schedule=new \Brebo\Office\WorkingBudget\ProjectMaterialSchedule($db);
+    $schedule->assign(28,10,2801,2801,1,0,'Fictieve volledige fysieke behoefte');
+    $planning=$schedule->forProject(28,10);
+    stockExpect(count($planning['rows'])===1&&$planning['rows'][0]['material']['quantity_milli']===300000
+        &&$planning['rows'][0]['state']==='scheduled','Planning reads the same physical basis');
+    // A changed identity unit must not reinterpret a package as a piece.
+    $manual=$po->createDraft(28,10,88,'FIXTURE-PHYSICAL-MANUAL',[['baseline_line_id'=>2801,'quantity_milli'=>1000,'unit_price_cents'=>500]]);
+    $db->exec("UPDATE office_work_budget_material_identity SET unit='verpakking' WHERE baseline_line_id=2801");
+    $mismatch=$physicalReader->forBaseline(28);
+    stockExpect($mismatch['groups']===[]&&$mismatch['unmatched'][0]['reason']==='physical_unit_mismatch','Incompatible unit is explicit and never falls back to three financial packages');
+    stockExpect($schedule->forProject(28,10)['rows'][0]['state']==='invalid_material','Planning blocks mismatched physical unit');
+    stockReject(fn()=>$po->createDraft(28,10,88,'FIXTURE-PHYSICAL-WRONG-UNIT',[['baseline_line_id'=>2801,'quantity_milli'=>1000,'unit_price_cents'=>500]]),'Manual draft rejects incompatible accepted physical unit');
+    stockReject(fn()=>$issue->issue(28,$manual,10),'Existing draft cannot be newly issued under a mismatched physical unit');
+    stockExpect($db->query('SELECT status FROM office_work_budget_purchase_orders WHERE id='.$manual)->fetchColumn()==='draft','Rejected issue leaves draft unchanged');
+    $db->exec("UPDATE office_work_budget_purchase_orders SET status='cancelled' WHERE id=".$manual);
+    $db->exec("UPDATE office_work_budget_material_identity SET unit='st' WHERE baseline_line_id=2801");
+    $location=$stock->registerLocation(10,'PHYS-28','Fysieke bron fixture');
+    $position=$stock->registerPosition(10,$location,1);
+    $stock->recordCount(10,$position,200000,0,stockKey('physical-count'),'Fictieve telling 200 stuks');
+    $balance=$stock->snapshot(10,$position);
+    $db->prepare('UPDATE office_quotation_budget_bindings SET cost_json=? WHERE quotation_id=28')->execute([$costJson.' ']);
+    stockReject(fn()=>$physicalReader->forBaseline(28),'Damaged accepted hash blocks procurement');
+    stockReject(fn()=>$schedule->forProject(28,10),'Damaged accepted hash blocks planning');
+    stockReject(fn()=>$stock->reserveAvailable(10,28,2801,$position,stockKey('physical-bad-hash')),'Damaged accepted hash blocks reservation');
+    stockExpect($stock->snapshot(10,$position)===$balance,'Rejected source leaves stock balance and revision unchanged');
+    $db->prepare('UPDATE office_quotation_budget_bindings SET cost_json=? WHERE quotation_id=28')->execute([$costJson]);
+    $result=$stock->reserveAndDraftForLine(10,28,2801,stockKey('physical-order'),stockFixtureScope([$location]),stockFixtureOffer());
+    stockExpect($result['budget_milli']===300000&&$result['new_reservation_milli']===200000
+        &&$result['shortage_before_draft_milli']===100000&&$result['draft']['quantity_milli']===100000
+        &&$result['draft']['rounding_surplus_milli']===0&&$result['draft']['status']==='draft','Reserve 200 physical pieces and draft only the missing 100, without applying loss or package factor twice');
+    $repeat=$stock->reserveAvailable(10,28,2801,$position,stockKey('physical-recheck'));
+    stockExpect($repeat['budget_milli']===300000&&$repeat['new_reservation_milli']===0&&$repeat['uncovered_milli']===0
+        &&$repeat['existing_order_coverage_milli']===100000,'Existing physical coverage prevents double procurement');
+    stockExpect($physicalReader->forBaseline(28)===$material,'Material read and financial baseline remain unchanged by stock actions');
+    $unknown=\Brebo\Office\WorkingBudget\MaterialIdentityReadModel::physicalBasis(
+        ['source_line_id'=>'2801-material','quantity_decimal'=>'3.0000'],
+        ['2801-material'=>array_replace($execution['rows'][0],['physical_quantity'=>null,'physical_quantity_reason'=>'package_quantity_precision'])],'st');
+    stockExpect($unknown['quantity_milli']===null&&$unknown['reason']==='physical_quantity_unknown','Unknown physical quantity does not become financial quantity');
+    $precision=\Brebo\Office\WorkingBudget\MaterialIdentityReadModel::physicalBasis(
+        ['source_line_id'=>'2801-material','quantity_decimal'=>'3.0000'],
+        ['2801-material'=>array_replace($execution['rows'][0],['physical_quantity'=>'1.2345'])],'st');
+    stockExpect($precision['quantity_milli']===null&&$precision['reason']==='quantity_precision_not_supported','Physical fourth decimal is not rounded away');
+}finally{foreach($previousFlags as $key=>$value)putenv($value===false?$key:$key.'='.$value);}
+echo "OFFICE_STOCK_ACCEPTED_PHYSICAL_QUANTITY_CHECKS=".($checks-$checksBeforePhysical)."\n";

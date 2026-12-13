@@ -7,6 +7,7 @@ use PDO;
 use Throwable;
 
 require_once __DIR__.'/StockPurchaseControl.php';
+require_once __DIR__.'/MaterialIdentityReadModel.php';
 
 /**
  * Explicitly issues a draft purchase order after project authorization.
@@ -52,9 +53,8 @@ final class PurchaseOrderIssueService
                 throw new DomainException('Only draft orders can be issued.');
             }
             $lines = $this->db->prepare(
-                'SELECT l.id, l.quantity_milli, l.unit_price_cents,
-                        b.cost_type, b.baseline_id, bl.locked_at,
-                        t.office_project_id, m.id AS identity_id
+                'SELECT b.*, l.id AS purchase_line_id, l.quantity_milli, l.unit_price_cents,
+                        bl.locked_at, t.office_project_id, m.id AS identity_id, m.unit AS identity_unit
                  FROM office_work_budget_purchase_order_lines l
                  JOIN office_calc_work_budget_lines b ON b.id = l.baseline_line_id
                  JOIN office_calc_work_budget_baselines bl ON bl.id = b.baseline_id
@@ -63,7 +63,7 @@ final class PurchaseOrderIssueService
                  WHERE l.order_id = ? FOR UPDATE'
             );
             $lines->execute([$orderId]);
-            $found = false;
+            $found = false;$executionByBaseline=[];
             foreach ($lines->fetchAll(PDO::FETCH_ASSOC) as $line) {
                 $found = true;
                 if ((int)$line['office_project_id'] !== $projectId
@@ -74,6 +74,10 @@ final class PurchaseOrderIssueService
                     || !preg_match('/^(0|[1-9][0-9]*)$/D', (string)$line['unit_price_cents'])) {
                     throw new DomainException('Purchase order contains an invalid project material.');
                 }
+                $baseline=(int)$line['baseline_id'];
+                if(!array_key_exists($baseline,$executionByBaseline))
+                    $executionByBaseline[$baseline]=MaterialIdentityReadModel::executionForBaseline($this->db,$baseline,$projectId);
+                MaterialIdentityReadModel::requirePhysical($line,$executionByBaseline[$baseline],$line['identity_unit']);
             }
             if (!$found) throw new DomainException('Cannot issue an empty purchase order.');
             $update = $this->db->prepare(
