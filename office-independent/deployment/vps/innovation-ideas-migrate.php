@@ -88,7 +88,7 @@ try {
     if ($previous !== false && !hash_equals((string)$previous, hash('sha256', implode(';',$statements)))) deny('MIGRATION_CHECKSUM_CHANGED');
 
     $existing = $db->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
-        AND TABLE_NAME IN ('office_crm_innovation_idea','office_crm_innovation_idea_events')")->fetchAll(PDO::FETCH_COLUMN);
+        AND TABLE_NAME IN ('office_innovation_ideas','office_innovation_idea_events')")->fetchAll(PDO::FETCH_COLUMN);
     if (count($existing) === 1) deny('PARTIAL_SCHEMA_MANUAL_REVIEW_REQUIRED');
     if ($existing === [] && $previous !== false) deny('MISSING_REGISTERED_SCHEMA_MANUAL_REVIEW_REQUIRED');
     if ($existing !== [] && $previous === false) deny('UNREGISTERED_SCHEMA_MANUAL_REVIEW_REQUIRED');
@@ -217,8 +217,8 @@ try {
         || (fileperms($pool)&0022)!==0) deny('FPM_POOL_UNTRUSTED');
     $previousPool=file_get_contents($pool);
     if (!is_string($previousPool) || substr_count($previousPool,'[brebo-office-test]')!==1) deny('FPM_POOL_IDENTITY');
-    $flag='env[OFFICE_CRM_INNOVATION_IDEA_SCHEMA_VERIFIED] = enabled';
-    if (preg_match('/^env\[OFFICE_CRM_INNOVATION_IDEA_SCHEMA_VERIFIED\]\s*=/m', $previousPool)) {
+    $flag='env[OFFICE_TEST_INNOVATION_IDEAS_ENABLED] = enabled';
+    if (preg_match('/^env\[OFFICE_TEST_INNOVATION_IDEAS_ENABLED\]\s*=/m', $previousPool)) {
         if (!str_contains($previousPool,$flag)) deny('CONFLICTING_FPM_FLAG');
         echo "INNOVATION_IDEA_FPM_FLAG=ALREADY_ENABLED\n";
         exit(0);
