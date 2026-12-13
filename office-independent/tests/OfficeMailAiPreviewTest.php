@@ -191,6 +191,33 @@ try {
         static function()use($db,$columnSource){$db->exec('UPDATE office_mail_mailbox_access SET can_read=0 WHERE operator_id=7 AND mailbox_id=1');return $columnSource;});
     $deny(fn()=>$revokedLayout->preview('7',71,11,true),'Revoked access during layout returned evidence');
     $db->exec('UPDATE office_mail_mailbox_access SET can_read=1 WHERE operator_id=7 AND mailbox_id=1');
+    // Exercise the real preview normalization, not just the standalone parser.
+    $pageMarker=\Brebo\Office\Finance\OfficeInvoiceSourceFields::PDF_PAGE_BREAK;
+    foreach([
+        "Leverancier   Factuurnummer\n\f\nOther BV      INV-123\n",
+        "Leverancier   Factuurnummer\fOther BV      INV-123\n",
+        "Factuurnummer\fINV-123\n",
+        "Factuurnummer\n\f\nINV-123\n",
+        "| Leverancier | Factuurnummer |\n| --- | --- |\n\f\n| Other BV | INV-123 |",
+    ] as $acrossPages){
+        $normalized=str_replace("\f","\n".$pageMarker."\n",$acrossPages);
+        $pageProvider=static function($payload)use($localProvider,$must,$pageMarker){
+            $must(str_contains($payload['sourceText'],$pageMarker)&&!str_contains($payload['sourceText'],"\f"),'PDF page boundary lost or control byte sent to provider');
+            return $localProvider($payload);
+        };
+        $pagePreview=new OfficeMailAiPreview($db,$pageProvider,static fn()=>['status'=>'extracted','text'=>$acrossPages],static fn()=>null);
+        $pageResult=$pagePreview->preview('7',71,11,true);
+        $must(!isset($pageResult['invoice']['invoice_number'])&&str_contains($pageResult['pdf_review_text']??'',$pageMarker),'Cross-page invoice number accepted after normalization');
+        $must(\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($normalized)===null,'Explicit page separator ignored');
+    }
+    $samePagePreview=new OfficeMailAiPreview($db,$localProvider,
+        static fn()=>['status'=>'extracted','text'=>"Voorblad\f".$columnSource],static fn()=>null);
+    $samePage=$samePagePreview->preview('7',71,11,true);
+    $must(($samePage['invoice']['invoice_number']['value']??null)===$number&&$samePage['invoice_number_source']===null,'Valid same-page table lost after page separation');
+    $crossCandidate=$missingNumber;
+    $crossCandidate['invoice_number']=['value'=>'INV-123','evidence'=>"Factuurnummer\n".$pageMarker."\nINV-123"];
+    $crossEvidence=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($crossCandidate,$crossCandidate['invoice_number']['evidence']);
+    $must(!isset($crossEvidence['fields']['invoice_number']),'AI evidence crossed page boundary');
     // Real PDF text extraction when the existing native utilities are available.
     if(\Brebo\Office\Mail\OfficeMailPdfLayout::available()){
         $stream="BT /F1 12 Tf 50 750 Td (Leverancier) Tj ET\nBT /F1 12 Tf 330 750 Td (Factuurnummer) Tj ET\n"

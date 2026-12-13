@@ -5,6 +5,7 @@ namespace Brebo\Office\Finance;
 /** Validate literal AI candidates against only the selected financial source. */
 final class OfficeInvoiceSourceFields
 {
+    public const PDF_PAGE_BREAK='[PDF-paginagrens]';
     private const FIELDS=['supplier','invoice_number','invoice_date','amount_ex_vat','vat_amount','amount_inc_vat','iban'];
     private const MONEY=['amount_ex_vat','vat_amount','amount_inc_vat'];
 
@@ -24,6 +25,7 @@ final class OfficeInvoiceSourceFields
             if(trim($value)!==$value||$value===''||strlen($value)>480||strlen($evidence)>880
                 ||!mb_check_encoding($value,'UTF-8')||!mb_check_encoding($evidence,'UTF-8')
                 ||!str_contains($source,$evidence)||!str_contains($evidence,$value)
+                ||str_contains($evidence,self::PDF_PAGE_BREAK)||str_contains($evidence,"\f")
                 ||preg_match('/[\x00-\x1f\x7f]/u',$value))continue;
             if(in_array($key,self::MONEY,true)||$key==='invoice_number'){
                 if(!preg_match('/(?<![\p{L}\d.,+-])'.preg_quote($value,'/').'(?![\p{L}\d.,+-])/u',$evidence)

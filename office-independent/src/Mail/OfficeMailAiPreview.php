@@ -85,7 +85,11 @@ final class OfficeMailAiPreview
             if (!is_array($extracted) || ($extracted['status']??null)!=='extracted' || !is_string($extracted['text']??null)) {
                 throw new RuntimeException('mail_ai_pdf_extraction_failed');
             }
-            $pdfText=self::bounded($extracted['text'],8000,$pdfCut);
+            // The signed provider contract forbids form-feed control bytes. Preserve
+            // page breaks as explicit separators BEFORE whitespace normalization,
+            // so financial labels never acquire values from the following page.
+            if(!preg_match('/\S/u',$extracted['text']))throw new RuntimeException('mail_ai_pdf_text_missing');
+            $pdfText=self::bounded(str_replace("\f","\n".OfficeInvoiceSourceFields::PDF_PAGE_BREAK."\n",$extracted['text']),8000,$pdfCut);
             if (trim($pdfText)==='') throw new RuntimeException('mail_ai_pdf_text_missing');
         }
         $mailCut=false;
