@@ -38,6 +38,16 @@ final class OfficeDealCustomerIntake
         });
     }
 
+    /** Preflight before sending a mailbox verification code. No secret is consumed or returned. */
+    public function checkRecipient(string $token,string $email,int $now): array
+    {
+        $emailHash=self::emailHash($email);
+        return $this->withToken('invitation_hash',$token,$now,static function(array $row) use ($emailHash):array {
+            if ($row['token_used_at']!==null||!hash_equals($row['email_hash'],$emailHash)) throw self::unavailable();
+            return ['eligible'=>true];
+        });
+    }
+
     /** Caller MUST be the signed Platform gateway after actual recipient verification. */
     public function exchangeVerifiedRecipient(string $token,string $verifiedEmail,int $now): array
     {
