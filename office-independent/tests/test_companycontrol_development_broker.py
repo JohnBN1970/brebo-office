@@ -193,11 +193,11 @@ class BrokerTest(unittest.TestCase):
         r = self.request(mode="public-consent")
         self.outbox.submit(r)
         self.assertEqual(self.outbox.dispatch_one(provider, True), "submitted")
-        data = dict(action="request-plan", id=r["id"], actor="19", release="a"*40, authorize_analysis=True)
+        data = dict(action="request-plan", id=r["id"], actor="19", release="a"*40, authorize_analysis=True,authorize_source_analysis=True)
         with self.assertRaises(ValueError):
             self.outbox.request_plan(data)
         self.outbox.sdk_release_enabled = True
-        for changes in ({"actor":"20"}, {"authorize_analysis":False}, {"scope":"docs/example.md"}):
+        for changes in ({"actor":"20"}, {"authorize_analysis":False}, {"authorize_source_analysis":False}, {"scope":"docs/example.md"}):
             with self.assertRaises(ValueError):
                 self.outbox.request_plan(data | changes)
         receipt = self.outbox.request_plan(data)
@@ -251,11 +251,11 @@ class BrokerTest(unittest.TestCase):
         provider.issue_state = lambda number, rid: "open"
         self.outbox.submit(self.request(1,mode="local"))
         with self.assertRaises(ValueError):
-            self.outbox.request_plan(dict(action="request-plan",id=f"{1:032x}",actor="19",release="a"*40,authorize_analysis=True))
+            self.outbox.request_plan(dict(action="request-plan",id=f"{1:032x}",actor="19",release="a"*40,authorize_analysis=True,authorize_source_analysis=True))
         r = self.request(2,mode="public-consent",title="Fictieve tweede aanvraag",description="Fictieve tweede tekst")
         self.outbox.submit(r)
         self.outbox.dispatch_one(provider,True)
-        data = dict(action="request-plan",id=r["id"],actor="19",release="a"*40,authorize_analysis=True)
+        data = dict(action="request-plan",id=r["id"],actor="19",release="a"*40,authorize_analysis=True,authorize_source_analysis=True)
         seq = self.outbox.request_plan(data)["plan_seq"]
         build.propose = lambda *a: ("ready","docs/example.md","Fictieve instructie.","Voorstel.")
         self.assertEqual(build.run_plan(self.outbox,provider,broker.now,False,"fixture",broker.valid_scope,broker.valid_instruction),"plan-attention")
@@ -289,6 +289,26 @@ class BrokerTest(unittest.TestCase):
                         {"scope":None}):
             with self.assertRaises(ValueError):
                 validate(plan | changed)
+
+    def test_bounded_source_search_and_consent(self):
+        spec = importlib.util.spec_from_file_location("build", ROOT / "deployment/vps/codex/build.py")
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        paths = ["docs/welcome.md", "docs/other.md", "office-independent/tests/WelcomeTest.php"]
+        texts = {"docs/welcome.md": "Intro\nWelkom bij het portaal.\nEinde",
+                 "docs/other.md": "Andere informatie"}
+        build.source_excerpt = lambda directory, path, allowed, active: texts[path]
+        task = {"title": "Welkom verbeteren", "description": "Welkom bij het portaal"}
+        excerpts = build.rank_sources(self.temp.name, paths, task, lambda: True)
+        self.assertEqual(excerpts[0]["path"], "docs/welcome.md")
+        self.assertEqual(excerpts[0]["line"], 2)
+        self.assertIn("Welkom bij het portaal", excerpts[0]["excerpt"])
+        self.assertEqual(build.rank_sources(self.temp.name, paths,
+                         {"title":"Onbekend","description":"Afwezig"},lambda: True), [])
+        with self.assertRaises(ValueError):
+            build.propose({}, "fixture", lambda: True, broker.valid_scope, broker.valid_instruction)
+        with self.assertRaises(ValueError):
+            build.rank_sources(self.temp.name, paths, task, lambda: False)
 
     def test_development_installer_invocation_boundary(self):
         installer = ROOT / "deployment/vps/companycontrol-development-install.sh"
