@@ -212,3 +212,12 @@ Geen tweede deploymentworkflow, geen testdata in productie.
    Bij een fout: webfunctie in de testpool uitschakelen via bevoegd
    beheer, behoud eerdere lokale beoordeling; onderzoek zonder
    vertrouwelijke gegevens. Geen automatisch GO/NO-GO of productie.
+
+
+### CompanyControl Sandbox: vaste bevoegde brokerinstaller (#2521)
+
+De centrale develop-uitrol van #2521 is aantoonbaar actief op `84384739dd8872f827169cc613bfcf342e6f3662` ([VPS-bewijs](https://github.com/JohnBN1970/brebo-office/actions/runs/49152465470/job/151203114180)). De root-beheerde ontwikkelservice is afzonderlijk. Gebruik de vaste, afgebakende `office-independent/deployment/vps/companycontrol-development-install.sh` in plaats van telkens een lang terminalscript. Installeer uitsluitend een onafhankelijke gereviewde, immutable Git-blob als root-owned `/usr/local/sbin/office-test-companycontrol-development-install` (0700); controleer de hash van de private kopie met de reviewbron, en voer geen script rechtstreeks vanuit de door deploy beschrijfbare releasemap uit.
+
+De helper biedt `--plan <actieve-SHA>` (alleen lezen), `--apply <actieve-SHA> CONFIRM-OFFICE-TEST-DEVELOPMENT` en `--verify <actieve-SHA>`. Alleen de twee vastgepinde gereviewde #2521-brokerbestanden, twee expliciete Sandbox-flags en een beperkte drop-in voor de bestaande SDK-credential/timeout zijn toegestaan. De actieve release en overige SDK-blobs moeten overeenkomen; een nieuwere release mag alleen dezelfde gereviewde bestanden leveren. De bestaande timer, brokeridentiteit en credentials blijven behouden. Een lopende dispatch wordt nooit onderbroken. Private configuratie- en SQLite-backup, foutafhandeling, herstel van serviceconfiguratie en idempotente verificatie zijn inbegrepen; geen automatische DB-rollback, algemene root-shell, productie of nieuwe workflow. Ingelogde ketenacceptatie met een nieuwe fictieve opdracht blijft vereist.
+
+Dit is een eerste vaste installatieroute, geen generieke geprivilegieerde auto-updater. Voor latere andere componenten is een afzonderlijk gereviewde vaste operatie of onafhankelijke root-vertrouwde, ondertekende allowlist nodig. Geef webserver, GitHub-deployidentiteit en Codex geen algemene sudo- of rootbevoegdheid.
