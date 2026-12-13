@@ -141,6 +141,15 @@ function mailCatalogueFixture(PDO $db,string $root):array
     $set=str_replace(['<PriceToOrderUnitFactor>100</PriceToOrderUnitFactor>','<NumberOfUnitsInPriceBasis>100</NumberOfUnitsInPriceBasis>'],
         ['<PriceToOrderUnitFactor>1</PriceToOrderUnitFactor>','<NumberOfUnitsInPriceBasis>1</NumberOfUnitsInPriceBasis>'],$set);
     $add(120,21,'sales-three-piece-set.xml',$set);
+    $generic="Prijs;Artikelnummer;Omschrijving;Eenheid\n12,50;PDF-CI-0001;Fictieve plaat;m2";
+    $add(121,21,'afwijkende-prijslijst.csv',$generic);
+    $add(122,21,'afwijkende-prijslijst.zip',mailCatalogueZip(['prijzen.csv'=>$generic,'info.txt'=>'Info']));
+    $pdf="%PDF-1.4\n% synthetic extraction adapter fixture\n%%EOF";
+    $add(123,21,'fictieve-prijslijst.pdf',$pdf);
+    $add(124,22,'restricted-materials.csv',$generic);
+    $add(125,23,'personal-materials.pdf',$pdf);
+    $xlsx=mailCatalogueZip(['xl/worksheets/sheet1.xml'=>'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Artikelnummer</t></is></c><c r="B1" t="inlineStr"><is><t>Omschrijving</t></is></c><c r="C1" t="inlineStr"><is><t>Prijs</t></is></c><c r="D1" t="inlineStr"><is><t>Eenheid</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>EXCEL-CI-0001</t></is></c><c r="B2" t="inlineStr"><is><t>Fictieve ligger</t></is></c><c r="C2"><v>24.50</v></c><c r="D2" t="inlineStr"><is><t>m</t></is></c></row></sheetData></worksheet>']);
+    $add(126,21,'afwijkende-prijslijst.xlsx',$xlsx);
     echo "OFFICE_COMPRESSED_CATALOGUE_CONTRACT=PASS\n";
     return $tokens;
 }
@@ -172,6 +181,47 @@ function mailCatalogueHttpFixture(PDO $db,array $tokens,Closure $request,Closure
     echo "MATERIAL_MAIL_CATALOGUE_HTTP=PASS\n";
 }
 
+
+function genericMailCatalogueHttpFixture(PDO $db,array $tokens,Closure $request,Closure $expect,Closure $hidden):void
+{
+    $actor=$tokens['21'];$query='?view=mail_catalogues';
+    $snapshot=static fn():array=>$db->query("SELECT (SELECT COUNT(*) FROM brebo_article_price) prices,(SELECT COUNT(*) FROM brebo_catalog_import) imports,(SELECT COUNT(*) FROM office_document_originals) originals,(SELECT COUNT(*) FROM office_mail_attachments) attachments")->fetch(PDO::FETCH_ASSOC);
+    $before=$snapshot();
+    $list=$request($actor,[],$query);
+    $expect(str_contains($list['body'],'afwijkende-prijslijst.csv')&&str_contains($list['body'],'fictieve-prijslijst.pdf')&&str_contains($list['body'],'afwijkende-prijslijst.xlsx')&&!str_contains($list['body'],'restricted-materials.csv')&&!str_contains($list['body'],'personal-materials.pdf'),'generic mail candidates retain functional mailbox ACL');
+    $make=static function(int $id,string $entry='')use($request,$actor,$query,$expect,$hidden):array{
+        $source=$request($actor,[],$query.'&attachment_id='.$id.($entry!==''?'&entry='.rawurlencode($entry):''));
+        $expect($source['status']===200&&str_contains($source['body'],'Herkennen en controleren'),'explicit generic source selection');
+        return ['action'=>'preview','source_mode'=>'mail_attachment','csrf'=>$hidden($source['body'],'csrf'),'attachment_id'=>(string)$id,
+            'entry'=>$hidden($source['body'],'entry'),'archive_sha256'=>$hidden($source['body'],'archive_sha256'),'entry_sha256'=>$hidden($source['body'],'entry_sha256'),'confirm_business_source'=>'1'];
+    };
+    $post=$make(121);
+    $expect($request($actor,array_replace($post,['confirm_business_source'=>'0']))['status']===403,'no provider or recognition without explicit confirmation');
+    $expect($request($actor,$post,'','https://other.test')['status']===403,'generic preview origin guard');
+    $expect($request($actor,array_replace($post,['entry_sha256'=>str_repeat('0',64)]))['status']===422,'stale generic source blocked');
+    $expect($request($tokens['22'],$post)['status']===422,'generic preview needs mailbox rights');
+    $expect($request($actor,array_replace($post,['attachment_id'=>'124']))['status']===422,'restricted original denied');
+    $expect($request($actor,array_replace($post,['attachment_id'=>'125']))['status']===422,'private original denied');
+    $expect($request($actor,array_replace($post,['attachment_id'=>'101','entry'=>'catalog.xml']))['status']===422,'SALES cannot use generic reader');
+    $csv=$request($actor,$post);
+    $expect($csv['status']===200&&str_contains($csv['body'],'PDF-CI-0001')&&str_contains($csv['body'],'12,50')&&!str_contains($csv['body'],'Goedgekeurde materialen en prijsversies opslaan'),'direct CSV read-only material proposal');
+    $token=$hidden($csv['body'],'review_token');
+    $expect($request($actor,['action'=>'publish','csrf'=>$post['csrf'],'review_token'=>$token])['status']===422,'forged generic publication denied');
+    $expect($request($actor,[],'?review_token='.$token)['status']===200,'mail proposal can be revisited with current rights');
+    $db->exec('UPDATE office_mail_mailbox_access SET can_read=0 WHERE mailbox_id=21 AND operator_id=21');
+    try{$expect($request($actor,[],'?review_token='.$token)['status']===403,'cached source cannot outlive mailbox access');}
+    finally{$db->exec('UPDATE office_mail_mailbox_access SET can_read=1 WHERE mailbox_id=21 AND operator_id=21');}
+    $archive=$request($actor,[],$query.'&attachment_id=122');
+    $expect($archive['status']===200&&str_contains($archive['body'],'Kies het bronbestand')&&!str_contains($archive['body'],'Herkennen en controleren'),'archive selection required');
+    $zip=$request($actor,$make(122,'prijzen.csv'));
+    $expect($zip['status']===200&&str_contains($zip['body'],'PDF-CI-0001'),'ZIP CSV read through same adapter');
+    $excel=$request($actor,$make(126));
+    $expect($excel['status']===200&&str_contains($excel['body'],'EXCEL-CI-0001'),'Excel read through same adapter');
+    $pdf=$request($actor,$make(123));
+    $expect($pdf['status']===200&&str_contains($pdf['body'],'Office-documentherkenning is nog niet beschikbaar'),'PDF without configured provider reports unavailable without fabricated rows');
+    $expect($snapshot()===$before,'generic recognition creates no document copies, imports or prices');
+    echo "MATERIAL_GENERIC_MAIL_PREVIEW_HTTP=PASS\n";
+}
 
 function salesPublishHttpFixture(PDO $db,array $tokens,Closure $request,Closure $expect,Closure $hidden):void
 {
