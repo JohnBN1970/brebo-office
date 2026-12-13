@@ -23,6 +23,56 @@ API = "https://api.github.com/repos/" + REPO
 MODULES = ("Algemeen", "CRM", "Calculatie", "Projecten", "Inzet en OnSite", "FinanceCenter",
            "MJOP en DMJOP", "Rapportage", "Documenten en e-mail", "Materialen en voorraad", "Beheer")
 STATES = ("local", "queued", "sending", "submitted", "blocked", "uncertain")
+KINDS = {"fault": "Fout melden", "improvement": "Verbetering", "feature": "Nieuwe functie"}
+PAGES = {
+    "home": ("Algemeen", "Mijn werkplek"),
+    "dashboard": ("Algemeen", "Mijn dashboard"),
+    "leads": ("CRM", "Leads"),
+    "lead-detail": ("CRM", "Leaddossier"),
+    "lead-edit": ("CRM", "Lead bewerken"),
+    "deals": ("CRM", "Deals"),
+    "deal-new": ("CRM", "Nieuwe Deal"),
+    "relations": ("CRM", "Relaties"),
+    "relation-detail": ("CRM", "Relatiedossier"),
+    "relation-new": ("CRM", "Nieuwe relatie"),
+    "calc": ("Calculatie", "Calculatiewerkbank"),
+    "calc-collab": ("Calculatie", "Calculatie samenwerken"),
+    "projects": ("Projecten", "Projecten"),
+    "project-detail": ("Projecten", "Projectdossier"),
+    "project-manager": ("Projecten", "Projectmanager"),
+    "buildings": ("Projecten", "Gebouwen"),
+    "work-packages": ("Projecten", "Werkpakketten"),
+    "onsite-reports": ("Inzet en OnSite", "OnSite-meldingen"),
+    "personnel": ("Inzet en OnSite", "Medewerkers"),
+    "personnel-detail": ("Inzet en OnSite", "Medewerkerdossier"),
+    "presence": ("Inzet en OnSite", "Aanwezigheid"),
+    "hours": ("Inzet en OnSite", "Uren beoordelen"),
+    "project-map": ("Inzet en OnSite", "Projectkaart"),
+    "import-review": ("Inzet en OnSite", "Importcontrole"),
+    "finance": ("FinanceCenter", "FinanceCenter"),
+    "sales": ("FinanceCenter", "Verkoopfacturen"),
+    "finance-admin": ("FinanceCenter", "Financiële administratie"),
+    "payments": ("FinanceCenter", "Bank"),
+    "invoice": ("FinanceCenter", "Factuur"),
+    "finance-dossier": ("FinanceCenter", "Financieel dossier"),
+    "mjop": ("MJOP en DMJOP", "MJOP / DMJOP"),
+    "report-studio": ("Rapportage", "Rapportagestudio"),
+    "documents": ("Documenten en e-mail", "Documenten"),
+    "mail": ("Documenten en e-mail", "E-mail"),
+    "mail-review": ("Documenten en e-mail", "Mailcontrole"),
+    "materials": ("Materialen en voorraad", "Materialen en prijzen"),
+    "stock": ("Materialen en voorraad", "Voorraad"),
+    "marketing": ("Algemeen", "Marketing"),
+    "marketing-content": ("Algemeen", "Marketingcontent"),
+    "marketing-campaigns": ("Algemeen", "Campagnes"),
+    "quality": ("Projecten", "Kwaliteit"),
+    "risks": ("Projecten", "Risico’s"),
+    "procurement": ("Projecten", "Inkoop"),
+    "knowledge": ("Beheer", "AI & Kennismodel"),
+    "settings": ("Beheer", "Instellingen"),
+    "acceptance": ("Beheer", "Test- en acceptatiecentrum"),
+    "diagnostics": ("Beheer", "Systeemdiagnostiek"),
+}
 
 
 def now():
@@ -34,10 +84,15 @@ def valid(pattern, value):
 
 
 def normalize(request):
-    if not isinstance(request, dict) or set(request) != {
-        "action", "id", "actor", "release", "module", "title", "description", "delivery"
-    } or request["action"] != "submit":
+    base = {"action", "id", "actor", "release", "module", "title", "description", "delivery"}
+    if not isinstance(request, dict) or set(request) not in (base, base | {"page_key", "kind"}) \
+       or request["action"] != "submit":
         raise ValueError("invalid request")
+    request = {"page_key": "", "kind": "improvement"} | request
+    page, kind = request["page_key"], request["kind"]
+    if not isinstance(page, str) or not isinstance(kind, str) or kind not in KINDS \
+       or (page and (page not in PAGES or PAGES[page][0] != request["module"])):
+        raise ValueError("invalid screen context")
     if not valid(r"[a-f0-9]{32}", request["id"]) or not valid(r"[1-9][0-9]{0,19}", request["actor"]) \
        or not valid(r"[a-f0-9]{40}", request["release"]) or request["module"] not in MODULES \
        or request["delivery"] not in ("local", "private", "public-consent"):
@@ -67,7 +122,16 @@ class Outbox:
                 delivery TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL,
                 updated TEXT NOT NULL, external_id INTEGER, detail TEXT NOT NULL DEFAULT ''
             )""")
+            # Existing private receipt databases are upgraded additively; legacy rows
+            # retain the empty (general request) context and the default category.
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(requests)")}
+            if "page_key" not in columns:
+                db.execute("ALTER TABLE requests ADD COLUMN page_key TEXT NOT NULL DEFAULT ''")
+            if "kind" not in columns:
+                db.execute("ALTER TABLE requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'improvement'")
             db.execute("CREATE INDEX IF NOT EXISTS request_actor ON requests(actor,created)")
+            db.execute("CREATE INDEX IF NOT EXISTS request_actor_page ON requests(actor,page_key,created)")
             # Additive, isolated read projection. The external tracker stays authoritative.
             db.execute("""CREATE TABLE IF NOT EXISTS tracker_status (
                 request_id TEXT PRIMARY KEY, external_id INTEGER NOT NULL,
@@ -86,7 +150,7 @@ class Outbox:
 
     def submit(self, raw):
         r = normalize(raw)
-        fields = ("id", "actor", "release", "module", "title", "description", "delivery")
+        fields = ("id", "actor", "release", "module", "title", "description", "delivery", "page_key", "kind")
         values = tuple(r[k] for k in fields)
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -97,20 +161,22 @@ class Outbox:
                 return {"ok": True, "id": r["id"], "state": prior["state"]}
             state = "local" if r["delivery"] == "local" else "queued"
             stamp = now()
-            db.execute("""INSERT INTO requests(id,actor,release,module,title,description,delivery,state,created,updated)
-                          VALUES (?,?,?,?,?,?,?,?,?,?)""", values + (state, stamp, stamp))
+            db.execute("""INSERT INTO requests(id,actor,release,module,title,description,delivery,page_key,kind,state,created,updated)
+                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", values + (state, stamp, stamp))
             return {"ok": True, "id": r["id"], "state": state}
 
-    def listing(self, actor):
-        if not valid(r"[1-9][0-9]{0,19}", actor):
-            raise ValueError("invalid actor")
+    def listing(self, actor, page=None):
+        if not valid(r"[1-9][0-9]{0,19}", actor) or (page is not None and
+            (not isinstance(page, str) or page not in PAGES)):
+            raise ValueError("invalid actor or screen")
         with self.db() as db:
             rows = db.execute("""SELECT r.id,r.module,r.title,r.description,r.state,r.created,r.updated,
-                    r.external_id,r.detail,t.state AS tracker_state,t.checked_at AS tracker_checked_at,
+                    r.page_key,r.kind,r.external_id,r.detail,t.state AS tracker_state,t.checked_at AS tracker_checked_at,
                     t.observed_at AS tracker_observed_at
                 FROM requests r LEFT JOIN tracker_status t
                   ON t.request_id=r.id AND t.external_id=r.external_id
-                WHERE r.actor=? ORDER BY r.created DESC,r.id DESC LIMIT 15""", (actor,))
+                WHERE r.actor=? AND (? IS NULL OR r.page_key=?)
+                ORDER BY r.created DESC,r.id DESC LIMIT 15""", (actor,page,page))
             return {"ok": True, "requests": [dict(row) for row in rows]}
 
     def claim(self):
@@ -187,7 +253,11 @@ class Outbox:
         # Only the approved functional text leaves the isolated environment.
         # No actor, dossier identifiers, session credentials, labels or AI mentions are appended.
         body = "Functionele ontwikkelopdracht via CompanyControl Sandbox.\n\n"
-        body += "Onderdeel: " + row["module"] + "\n\n"
+        body += "Onderdeel: " + row["module"] + "\n"
+        body += "Type: " + KINDS[row["kind"]] + "\n"
+        if row["page_key"] in PAGES:
+            body += "Scherm: " + PAGES[row["page_key"]][1] + " (" + row["page_key"] + ")\n"
+        body += "\n"
         body += "\n".join("    " + line for line in row["description"].splitlines())
         body += "\n\nTransportreferentie: CC-" + row["id"]
         try:
@@ -283,8 +353,8 @@ class Handler(socketserver.StreamRequestHandler):
             r = json.loads(line)
             if isinstance(r, dict) and r.get("action") == "submit":
                 response = self.server.outbox.submit(r)
-            elif isinstance(r, dict) and set(r) == {"action", "actor"} and r["action"] == "list":
-                response = self.server.outbox.listing(r["actor"])
+            elif isinstance(r, dict) and set(r) in ({"action", "actor"}, {"action", "actor", "page_key"}) and r["action"] == "list":
+                response = self.server.outbox.listing(r["actor"], r.get("page_key"))
         except Exception:
             pass
         self.wfile.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
