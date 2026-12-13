@@ -63,6 +63,7 @@ foreach(['OfficeTestSiteAdministratorAccess','beginTransaction','FOR UPDATE','of
 }
 ideaVerify(!str_contains($handler,'<style>')&&str_contains($handler,'/office-test/assets/office-development-panel.css'),'central scoped stylesheet');
 ideaVerify(str_contains(file_get_contents($root.'/resources/office-development-panel.css'),'.office-innovation-page .idea-board'),'central board stylesheet present');
+ideaVerify(!preg_match('/(?:^|[{},])\s*\.idea-/m',file_get_contents($root.'/resources/office-development-panel.css')),'idea styles scoped to their page');
 ideaVerify(str_contains($repository,'PAGE_SIZE = 20')&&str_contains($repository,'GROUP BY status')&&str_contains($repository,'OFFSET '),'bounded paginated list with complete scoped counts');
 ideaVerify(str_contains($handler,'Volgende pagina')&&str_contains($handler,'Vorige pagina'),'list navigation');
 $index=file_get_contents($root.'/public/index.php');

@@ -13,21 +13,21 @@ html[data-office-theme=night] .office-improve-panel .office-improve-header{borde
 
 /* CompanyControl Idea Box: scoped to its own page. */
 .office-innovation-page{color-scheme:light dark;margin:0;font:14px/1.5 system-ui,sans-serif;color:CanvasText;background:Canvas}
-.office-innovation-page .idea-wrap{max-width:1440px;margin:0 auto;padding:20px}.idea-hero,.office-innovation-page .idea-panel,.office-innovation-page .idea-card{border:1px solid GrayText;border-radius:12px;background:Canvas;padding:18px;margin:0 0 16px}
+.office-innovation-page .idea-wrap{max-width:1440px;margin:0 auto;padding:20px}.office-innovation-page .idea-hero,.office-innovation-page .idea-panel,.office-innovation-page .idea-card{border:1px solid GrayText;border-radius:12px;background:Canvas;padding:18px;margin:0 0 16px}
 .office-innovation-page .idea-hero{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;border-left:5px solid #27855b}
-.office-innovation-page .idea-kicker{font-size:.75rem;letter-spacing:.1em;font-weight:750}.idea-muted{opacity:.75}.idea-actions{display:flex;gap:10px;flex-wrap:wrap}
+.office-innovation-page .idea-kicker{font-size:.75rem;letter-spacing:.1em;font-weight:750}.office-innovation-page .idea-muted{opacity:.75}.office-innovation-page .idea-actions{display:flex;gap:10px;flex-wrap:wrap}
 .office-innovation-page .idea-button{display:inline-block;padding:9px 13px;border:1px solid GrayText;border-radius:8px;color:LinkText;background:Canvas;font:inherit;font-weight:650;text-decoration:none;cursor:pointer}
 .office-innovation-page .idea-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
-.office-innovation-page .idea-field{display:block;margin:12px 0}.idea-field label{display:block;font-weight:650;margin-bottom:5px}
+.office-innovation-page .idea-field{display:block;margin:12px 0}.office-innovation-page .idea-field label{display:block;font-weight:650;margin-bottom:5px}
 .office-innovation-page .idea-field input,.office-innovation-page .idea-field textarea,.office-innovation-page .idea-field select{box-sizing:border-box;width:100%;padding:10px;border:1px solid GrayText;border-radius:7px;background:Canvas;color:CanvasText;font:inherit}
-.office-innovation-page .idea-field textarea{min-height:90px}.idea-board{display:grid;grid-template-columns:repeat(8,minmax(230px,1fr));gap:12px;overflow-x:auto;padding-bottom:8px}
+.office-innovation-page .idea-field textarea{min-height:90px}.office-innovation-page .idea-board{display:grid;grid-template-columns:repeat(8,minmax(230px,1fr));gap:12px;overflow-x:auto;padding-bottom:8px}
 .office-innovation-page .idea-column{min-width:230px;border:1px solid GrayText;border-radius:10px;padding:10px;background:color-mix(in srgb,Canvas 94%,GrayText 6%)}
-.office-innovation-page .idea-column h2{font-size:.95rem;margin:4px 0 12px}.idea-count{display:inline-block;border:1px solid GrayText;border-radius:20px;padding:1px 8px;margin-left:5px;font-size:.8rem}
-.office-innovation-page .idea-card{padding:13px;margin:0 0 10px}.idea-card h3{margin:5px 0 8px;font-size:1rem}.idea-card p{overflow-wrap:anywhere}
-.office-innovation-page .idea-card details{margin:8px 0}.idea-card summary{cursor:pointer;font-weight:650}
+.office-innovation-page .idea-column h2{font-size:.95rem;margin:4px 0 12px}.office-innovation-page .idea-count{display:inline-block;border:1px solid GrayText;border-radius:20px;padding:1px 8px;margin-left:5px;font-size:.8rem}
+.office-innovation-page .idea-card{padding:13px;margin:0 0 10px}.office-innovation-page .idea-card h3{margin:5px 0 8px;font-size:1rem}.office-innovation-page .idea-card p{overflow-wrap:anywhere}
+.office-innovation-page .idea-card details{margin:8px 0}.office-innovation-page .idea-card summary{cursor:pointer;font-weight:650}
 .office-innovation-page .idea-card pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:6px 0}
-.office-innovation-page .idea-history{border-top:1px solid GrayText;margin-top:10px;padding-top:8px}.idea-history li{margin:6px 0}
-.office-innovation-page .idea-alert{padding:12px;border:1px solid #b7791f;border-radius:8px;margin:12px 0}.idea-empty{padding:14px;border:1px dashed GrayText;border-radius:8px}
-.office-innovation-page .idea-kpis{display:flex;gap:18px;flex-wrap:wrap}.idea-kpis strong{display:block;font-size:1.35rem}
-@media(max-width:700px){.office-innovation-page .idea-wrap{padding:12px}.idea-board{grid-template-columns:repeat(8,minmax(230px,1fr))}}
+.office-innovation-page .idea-history{border-top:1px solid GrayText;margin-top:10px;padding-top:8px}.office-innovation-page .idea-history li{margin:6px 0}
+.office-innovation-page .idea-alert{padding:12px;border:1px solid #b7791f;border-radius:8px;margin:12px 0}.office-innovation-page .idea-empty{padding:14px;border:1px dashed GrayText;border-radius:8px}
+.office-innovation-page .idea-kpis{display:flex;gap:18px;flex-wrap:wrap}.office-innovation-page .idea-kpis strong{display:block;font-size:1.35rem}
+@media(max-width:700px){.office-innovation-page .idea-wrap{padding:12px}.office-innovation-page .idea-board{grid-template-columns:repeat(8,minmax(230px,1fr))}}
 .office-innovation-page .idea-pagination{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}
