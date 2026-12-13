@@ -1,5 +1,8 @@
 import importlib.util
 import pathlib
+import os
+import shutil
+import tempfile
 import unittest
 
 SOURCE=pathlib.Path(__file__).resolve().parents[1]/"deployment/vps/office-test-mail-import-runtime.py"
@@ -46,5 +49,25 @@ class RuntimeTest(unittest.TestCase):
                 with self.assertRaises(runtime.Blocked):
                     runtime.needs_acl(mode,acl,uid,4)
 
+    @unittest.skipUnless(shutil.which("setfacl"),"ACL command not available on fixture runner")
+    def test_descriptor_acl(self):
+        uid=65534 if os.getuid()!=65534 else 1000
+        with tempfile.TemporaryDirectory() as tmp:
+            file=pathlib.Path(tmp)/"original"
+            file.write_bytes(b"synthetic mail fixture")
+            file.chmod(0o600)
+            fd=os.open(file,runtime.FILE_FLAGS)
+            try:
+                runtime.grant(fd,uid,4,apply=False)
+                self.assertEqual(os.fstat(fd).st_mode & 0o777,0o600)
+                runtime.grant(fd,uid,4)
+                entries=runtime.acl_entries(fd)
+                self.assertFalse(runtime.needs_acl(os.fstat(fd).st_mode,entries,uid,4))
+                self.assertTrue(any(tag==2 and perm==4 and identity==uid for tag,perm,identity in entries))
+                runtime.grant(fd,uid,4)
+                self.assertEqual(file.read_bytes(),b"synthetic mail fixture")
+            finally:
+                os.close(fd)
+
 if __name__=="__main__":
-    unittest.main()
+    unittest.main(verbosity=2)

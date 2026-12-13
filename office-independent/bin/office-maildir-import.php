@@ -6,12 +6,20 @@ require_once __DIR__.'/../src/Mail/OfficeNativeMailboxRepository.php';
 require_once __DIR__.'/../src/Mail/OfficeFunctionalMailIngest.php';
 require_once __DIR__.'/../src/Mail/OfficeMaildirNormalizer.php';
 require_once __DIR__.'/../src/Documents/OfficePrivateFileStorage.php';
-$db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '', getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
-if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_office_test') exit(2);
+try {
+  $db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '', getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+  if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'brebo_office_test') exit(2);
+} catch (PDOException) {
+  fwrite(STDERR,"MAIL_IMPORT_PREFLIGHT=DATABASE_UNAVAILABLE\n");exit(2);
+}
 // Optional, explicitly installed collector runtime. Do not silently drop other
 // active functional mailboxes; the old runtime stays compatible until migrated.
 $collector=getenv('OFFICE_MAIL_IMPORT_COLLECTOR');
-$boxes=$db->query("SELECT id,address FROM office_mail_mailboxes WHERE active=1 AND mailbox_type='functional' AND gateway_ref IS NOT NULL AND address LIKE '%@testmail.brebobv.nl'")->fetchAll(PDO::FETCH_ASSOC);
+try {
+  $boxes=$db->query("SELECT id,address FROM office_mail_mailboxes WHERE active=1 AND mailbox_type='functional' AND gateway_ref IS NOT NULL AND address LIKE '%@testmail.brebobv.nl'")->fetchAll(PDO::FETCH_ASSOC);
+} catch (PDOException) {
+  fwrite(STDERR,"MAIL_IMPORT_PREFLIGHT=MAILBOX_SCHEMA_UNAVAILABLE\n");exit(2);
+}
 if ($collector!==false) {
   $identity=function_exists('posix_getpwnam')?posix_getpwnam('brebo-deploy'):false;
   $storageRoot=getenv('OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT');

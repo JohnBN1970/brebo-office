@@ -119,12 +119,16 @@ def needs_acl(mode, entries, uid, permission):
     # Replace even an over-broad grant; never grant write to Maildir.
     return users != [permission] or masks != [permission]
 
-def grant(fd, uid, permission, *, empty_lock=False):
+def grant(fd, uid, permission, *, empty_lock=False, apply=True):
     entries=acl_entries(fd)
+    mode=os.fstat(fd).st_mode
     if empty_lock and not entries:
         # Legacy root-owned empty lock was 0644. Keep owner and inode.
-        os.fchmod(fd, 0o600)
-    if not needs_acl(os.fstat(fd).st_mode, entries, uid, permission):
+        if apply:
+            os.fchmod(fd, 0o600)
+        mode=0o600
+    needed=needs_acl(mode,entries,uid,permission)
+    if not apply or not needed:
         return
     mask="".join(ch if permission & bit else "-" for ch,bit in zip("rwx",(4,2,1)))
     subprocess.run(["/usr/bin/setfacl","-m",f"u:{uid}:{mask},m::{mask}","--",f"/proc/self/fd/{fd}"],
@@ -141,7 +145,7 @@ def open_dir(parent, name, owner):
         raise Blocked("MAILDIR_OWNER_INVALID")
     return fd
 
-def prepare_maildir(uid):
+def prepare_maildir(uid, *, apply=True):
     vmail=pwd.getpwnam("vmail").pw_uid
     descriptors=[]
     try:
@@ -150,10 +154,10 @@ def prepare_maildir(uid):
         box=open_dir(domain,"beheer",vmail);descriptors.append(box)
         # Ancestors permit traversal only; no enumeration of other mailboxes.
         for fd in (root,domain,box):
-            grant(fd,uid,1)
+            grant(fd,uid,1,apply=apply)
         for folder in ("new","cur"):
             sub=open_dir(box,folder,vmail);descriptors.append(sub)
-            grant(sub,uid,5)
+            grant(sub,uid,5,apply=apply)
             for name in os.listdir(sub):
                 try:
                     fd=os.open(name,FILE_FLAGS,dir_fd=sub)
@@ -167,22 +171,28 @@ def prepare_maildir(uid):
                         continue
                     if s.st_uid!=vmail or s.st_nlink!=1:
                         raise Blocked("MAIL_FILE_OWNER_INVALID")
-                    grant(fd,uid,4)
+                    grant(fd,uid,4,apply=apply)
                 finally:
                     os.close(fd)
     finally:
         for fd in reversed(descriptors):
             os.close(fd)
     lock="/tmp/brebo-office-maildir-import.lock"
-    try:
-        fd=os.open(lock,os.O_RDWR|os.O_NOFOLLOW|os.O_CREAT|os.O_EXCL,0o600)
-    except FileExistsError:
-        fd=os.open(lock,os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK)
+    if not apply:
+        try:
+            fd=os.open(lock,FILE_FLAGS)
+        except FileNotFoundError:
+            return
+    else:
+        try:
+            fd=os.open(lock,os.O_RDWR|os.O_NOFOLLOW|os.O_CREAT|os.O_EXCL,0o600)
+        except FileExistsError:
+            fd=os.open(lock,os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK)
     try:
         s=os.fstat(fd)
         if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or s.st_nlink!=1 or s.st_size!=0:
             raise Blocked("IMPORT_LOCK_UNSAFE")
-        grant(fd,uid,6,empty_lock=True)
+        grant(fd,uid,6,empty_lock=True,apply=apply)
     finally:
         os.close(fd)
 
@@ -198,8 +208,15 @@ def main():
         raise Blocked("SERVICE_IDENTITY_INVALID")
     env=private_root_config()
     root=env["OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT"]
-    if os.path.realpath(root)!=root or not os.path.isdir(root) or os.stat(root).st_uid!=user.pw_uid:
+    active_release=os.path.realpath("/srv/brebo/office-test/current")
+    if os.path.realpath(root)!=root or not os.path.isdir(root):
         raise Blocked("STORAGE_OWNER_INVALID")
+    storage=os.stat(root)
+    if storage.st_uid!=user.pw_uid or storage.st_mode & 0o077:
+        raise Blocked("STORAGE_OWNER_INVALID")
+    if any(root==path or root.startswith(path+"/") for path in
+           (active_release,"/srv/brebo/office-test/releases","/var/www")):
+        raise Blocked("STORAGE_INSIDE_RELEASE")
     # Scope and DB preflight always execute with unprivileged credentials.
     result=subprocess.run(["/usr/bin/php",IMPORT,"--verify-collector"],env=env,cwd="/",
                           user=user.pw_uid,group=user.pw_gid,extra_groups=[],
@@ -207,6 +224,7 @@ def main():
     if result.returncode or result.stdout.strip()!="MAIL_IMPORT_PREFLIGHT=OK":
         raise Blocked("COLLECTOR_PREFLIGHT_BLOCKED")
     if sys.argv[1]=="--check":
+        prepare_maildir(user.pw_uid,apply=False)
         print("MAIL_IMPORT_RUNTIME_PREFLIGHT=OK")
         return
     prepare_maildir(user.pw_uid)
