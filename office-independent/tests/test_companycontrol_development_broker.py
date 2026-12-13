@@ -265,6 +265,13 @@ class BrokerTest(unittest.TestCase):
                 self.assertEqual(json.loads(call(self.request()))["state"], "local")
                 self.assertEqual(len(json.loads(call({"action": "list", "actor": "19"}))["requests"]), 1)
                 self.assertEqual(json.loads(call({"action": "list", "actor": "20"}))["requests"], [])
+                idea = self.idea_request()
+                self.assertEqual(json.loads(call(idea))["status"], "new")
+                self.assertEqual(len(json.loads(call({"action": "idea_list", "actor": "19", "admin": False}))["ideas"]), 1)
+                self.assertEqual(json.loads(call({"action": "idea_list", "actor": "20", "admin": False}))["ideas"], [])
+                event = self.transition(idea["id"], 30, "screening", 1)
+                self.assertEqual(json.loads(call(event))["status"], "screening")
+                self.assertFalse(json.loads(call(event | {"event_id": f"{31:032x}", "admin": False}))["ok"])
                 self.assertFalse(json.loads(call({"action": "deploy"}))["ok"])
                 server.peer_uid = os.getuid() + 1
                 # A peer refused before its frame is read may receive EOF or ECONNRESET.
