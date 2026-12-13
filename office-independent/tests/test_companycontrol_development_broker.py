@@ -101,6 +101,63 @@ class BrokerTest(unittest.TestCase):
         self.assertIsNone(self.outbox.claim())
         self.assertEqual(broker.Outbox(self.path).dispatch_one(p), "idle")
 
+    def test_refresh_verified_receipt_only_and_no_new_delivery(self):
+        r = self.request(1, "private")
+        self.outbox.submit(r)
+        p = Provider()
+        self.assertEqual(self.outbox.dispatch_one(p), "submitted")
+        reads = []
+        def read(number, request_id):
+            reads.append((number, request_id))
+            return "closed_completed"
+        p.issue_state = read
+        self.assertEqual(self.outbox.refresh_one(p), "closed_completed")
+        item = self.outbox.listing("19")["requests"][0]
+        self.assertEqual(item["state"], "submitted")
+        self.assertEqual(item["tracker_state"], "closed_completed")
+        self.assertIsNotNone(item["tracker_observed_at"])
+        self.assertEqual(reads, [(42, r["id"])])
+        self.assertEqual(self.outbox.listing("20")["requests"], [])
+        self.assertEqual(self.outbox.refresh_one(p), "idle")
+        self.assertEqual(len(p.calls), 1)
+        # When visibility changes or evidence disappears, stale success must not remain confirmed.
+        with self.outbox.db() as db:
+            db.execute("UPDATE tracker_status SET checked_at='2000-01-01T00:00:00+00:00'")
+        p.target_visibility = "public"
+        self.assertEqual(self.outbox.refresh_one(p, True), "unverified")
+        item = self.outbox.listing("19")["requests"][0]
+        self.assertIsNone(item["tracker_observed_at"])
+        self.assertEqual(item["tracker_state"], "unverified")
+        self.assertEqual(len(reads), 1)
+
+    def test_issue_state_checks_exact_receipt_and_reference(self):
+        p = broker.GitHubProvider("test-token")
+        rid = "a" * 32
+        payload = {"number": 42, "html_url": "https://github.com/" + broker.REPO + "/issues/42",
+                   "body": "Example\n\nTransportreferentie: CC-" + rid,
+                   "state": "open", "state_reason": None}
+        def read(suffix="", payload_unused=None):
+            self.assertEqual(suffix, "/issues/42")
+            return payload
+        p.request = read
+        self.assertEqual(p.issue_state(42, rid), "open")
+        payload.update(state="closed", state_reason="completed")
+        self.assertEqual(p.issue_state(42, rid), "closed_completed")
+        payload.update(state_reason="not_planned")
+        self.assertEqual(p.issue_state(42, rid), "closed_not_planned")
+        payload.update(state_reason=None)
+        self.assertEqual(p.issue_state(42, rid), "closed_unknown")
+        for change in ({"number": 43}, {"html_url": "https://example.invalid/42"},
+                       {"body": "missing reference"}, {"pull_request": {}}, {"state": "unknown"}):
+            original = payload.copy()
+            payload.update(change)
+            with self.assertRaises(ValueError):
+                p.issue_state(42, rid)
+            payload.clear()
+            payload.update(original)
+        with self.assertRaises(ValueError):
+            p.issue_state("../actions", rid)
+
     def test_validation(self):
         for changes in ({"actor": "0"}, {"id": "../test"}, {"release": "develop"},
                         {"module": "other"}, {"title": "bad\nline"}, {"delivery": "deploy"},
