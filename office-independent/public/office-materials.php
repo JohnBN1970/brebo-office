@@ -47,6 +47,16 @@ try{
   $stored=$storage->put($path);$registry=new \Brebo\Office\Documents\OfficeDocumentRegistry($db);
   $id=$registry->register($stored,$filename,$filename,$mime,'office_material_import');$registry->attachContext($id,'brebo','material-catalog','supporting');return $id;
  };
+ // A cached mail proposal never outlives access to its original.
+ foreach([$_GET['review_token']??null,$_POST['review_token']??null]as$token){
+  if(!is_string($token))continue;
+  $cached=$_SESSION['material_reviews'][$token]??null;
+  if(!is_array($cached)||($cached['proposal']['source']['kind']??'')!=='mail_attachment_preview')continue;
+  try{
+   if(!$nativeCatalog||!$nativeReady||!$canImport)throw new DomainException('Bron niet beschikbaar.');
+   (new \Brebo\Office\Materials\MaterialMailCatalogueSource($db))->verifyProposal($operator->operatorId,$cached['proposal']['source']);
+  }catch(Throwable $error){unset($_SESSION['material_reviews'][$token]);http_response_code(403);exit('Zakelijke materiaalbron niet meer beschikbaar. Lees de bron opnieuw in.');}
+ }
  $message='';$proposal=null;$reviewToken='';$page=max(0,(int)($_GET['page']??0));
  if(is_string($_GET['review_token']??null)){
   $reviewToken=$_GET['review_token'];$pending=$_SESSION['material_reviews'][$reviewToken]??null;
@@ -80,6 +90,7 @@ try{
    }elseif(($_POST['action']??'')==='publish'){
     $reviewToken=(string)($_POST['review_token']??'');$review=$_SESSION['material_reviews'][$reviewToken]??null;
     if(!is_array($review)||$review['actor_id']!==$operator->operatorId||$review['expires']<time())throw new DomainException('De materiaalreview is verlopen. Lees de bron opnieuw in.');
+    if(($review['proposal']['source']['kind']??'')==='mail_attachment_preview')throw new DomainException('Deze zakelijke bron is alleen vrijgegeven voor herkenning. Prijspublicatie vraagt de afzonderlijke prijsvergelijking.');
     $supplierId=filter_var($_POST['supplier_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if(!is_int($supplierId)||!isset($supplierNames[$supplierId]))throw new DomainException('Kies een bestaande leverancier.');
     $visible=array_filter(explode(',',(string)($_POST['visible_rows']??'')),static fn(string $id):bool=>ctype_digit($id));
@@ -130,7 +141,17 @@ try{
     $_SESSION['material_reviews'][$reviewToken]['proposal']=$proposal;
    }elseif(($_POST['action']??'')==='preview'){
     $mode=(string)($_POST['source_mode']??'file');
-    if($mode==='invoice'){
+    if($mode==='mail_attachment'){
+     if(!$nativeCatalog||!$nativeReady||!is_string($_SERVER['HTTP_ORIGIN']??null)
+        ||!hash_equals('https:'.'//'.getenv('OFFICE_PUBLIC_HOST'),$_SERVER['HTTP_ORIGIN'])||($_POST['confirm_business_source']??'')!=='1'){
+      http_response_code(403);exit('Bevestig de zakelijke bron en documentherkenning.');
+     }
+     $id=filter_var($_POST['attachment_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+     foreach(['entry','archive_sha256','entry_sha256']as$field)if(!is_string($_POST[$field]??null))throw new DomainException('Bronselectie is onvolledig.');
+     if(!is_int($id)||strlen($_POST['entry'])>512||!preg_match('/^[a-f0-9]{64}$/D',$_POST['archive_sha256'])||!preg_match('/^[a-f0-9]{64}$/D',$_POST['entry_sha256']))throw new DomainException('Ongeldige bronselectie.');
+     $reader=new \Brebo\Office\Materials\MaterialSourceReader(\Brebo\Office\Materials\MaterialManagedExtraction::fromEnvironment());
+     $proposal=(new \Brebo\Office\Materials\MaterialMailCatalogueSource($db))->propose($operator->operatorId,$id,$_POST['entry'],$_POST['archive_sha256'],$_POST['entry_sha256'],$reader);
+    }elseif($mode==='invoice'){
      $invoiceId=filter_var($_POST['invoice_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);if(!is_int($invoiceId))throw new InvalidArgumentException('Geldig factuurnummer vereist.');
      $proposal=(new \Brebo\Office\Materials\MaterialInvoiceSource($db))->read($operator->operatorId,$invoiceId);
     }elseif($mode==='document'){
@@ -214,11 +235,11 @@ header('Content-Type: text/html; charset=utf-8');
 <nav class="office-tabs" aria-label="Materiaalonderdelen"><a href="/office-test/materialen"<?=$supplierView||$mailView?'':' aria-current="page"'?>>Materialen en prijzen</a><a href="/office-test/materialen?view=suppliers"<?=$supplierView?' aria-current="page"':''?>>Leveranciers</a><?php if($mailAvailable):?><a href="/office-test/materialen?view=mail_catalogues"<?=$mailView?' aria-current="page"':''?>>Ontvangen prijslijsten</a><?php endif?></nav>
 <?php if($message!==''):?><p class="stock-notice" role="status"><?=$h($message)?></p><?php elseif(($_GET['saved']??'')==='1'&&$supplierView):?><p class="stock-notice" role="status">Leverancierskoppeling opgeslagen.</p><?php endif?>
 <?php if($mailView):?>
-<section class="stock-panel"><h2>Ontvangen prijslijsten</h2><p class="muted">Originele zakelijke mailbijlagen, zonder downloaden of opnieuw uploaden. De broncontrole publiceert niets zonder afzonderlijke collectieve goedkeuring. ZIP en gzip worden begrensd uitgelezen; kies bij meerdere bestanden het gewenste onderdeel.</p>
+<section class="stock-panel"><h2>Ontvangen prijslijsten</h2><p class="muted">Mogelijke prijslijstbronnen uit originele zakelijke mailbijlagen, zonder downloaden of opnieuw uploaden. SALES-XML gebruikt de specifieke cataloguscontrole. Andere ondersteunde bestanden gebruiken de bestaande materiaalherkenning, uitsluitend na expliciete bevestiging. ZIP en gzip worden begrensd uitgelezen; kies bij meerdere bestanden het gewenste onderdeel.</p>
 <?php if($mailError!==''):?><p class="material-warning" role="alert"><?=$h($mailError)?></p><?php endif?>
 <div class="table"><table><thead><tr><th>Ontvangen</th><th>Onderwerp</th><th>Bestand</th><th>Bytes</th><th>Actie</th></tr></thead><tbody>
 <?php foreach($mailCandidates as$candidate):?><tr><td><?=$h($candidate['received_at'])?></td><td><?=$h($candidate['subject'])?></td><td><?=$h($candidate['filename'])?></td><td><?=$h($candidate['byte_size'])?></td><td><a href="?<?=$h(http_build_query(['view'=>'mail_catalogues','attachment_id'=>$candidate['id']]))?>">Bron controleren</a></td></tr><?php endforeach?>
-<?php if($mailCandidates===[]):?><tr><td colspan="5">Geen toegankelijke zakelijke XML-, ZIP- of gzip-bijlagen gevonden.</td></tr><?php endif?>
+<?php if($mailCandidates===[]):?><tr><td colspan="5">Geen toegankelijke zakelijke bijlagen met ondersteund materiaalbronformaat gevonden.</td></tr><?php endif?>
 </tbody></table></div><p class="muted">Maximaal 50 recente passende bijlagen; selectie vereist mailbox- en materiaalimportrecht.</p></section>
 <?php if(is_array($mailPreview)):$archive=$mailPreview['archive'];$baseQuery=['view'=>'mail_catalogues','attachment_id'=>$mailPreview['attachment_id']];?>
 <section class="stock-panel"><h2><?=$h($mailPreview['filename'])?></h2>
@@ -228,6 +249,15 @@ header('Content-Type: text/html; charset=utf-8');
 </tbody></table></div>
 <?php else:?><p>Bestand: <?=$h($archive['entry'])?></p><details><summary>Bronvingerafdrukken</summary><p>Archief: <?=$h($archive['archive_sha256'])?></p><p>Bestand: <?=$h($archive['entry_sha256'])?></p></details>
 <?php if(isset($mailPreview['unsupported'])):?><p class="material-warning"><?=$h($mailPreview['unsupported'])?></p><?php endif?>
+<?php if(isset($mailPreview['generic_preview'])):?>
+<form method="post" action="/office-test/materialen">
+<input type="hidden" name="action" value="preview"><input type="hidden" name="source_mode" value="mail_attachment"><input type="hidden" name="csrf" value="<?=$h($_SESSION['material_csrf'])?>">
+<input type="hidden" name="attachment_id" value="<?=$h($mailPreview['attachment_id'])?>"><input type="hidden" name="entry" value="<?=$h($archive['entry'])?>">
+<input type="hidden" name="archive_sha256" value="<?=$h($archive['archive_sha256'])?>"><input type="hidden" name="entry_sha256" value="<?=$h($archive['entry_sha256'])?>">
+<p>Office maakt een herkenningsvoorstel. PDF en scans gebruiken, indien geconfigureerd, de bestaande Office-documentherkenning. Er wordt niets gepubliceerd.</p>
+<label><input type="checkbox" name="confirm_business_source" value="1" required> Ik heb de geselecteerde zakelijke bron gecontroleerd en geef toestemming voor verwerking via de bestaande documentherkenning indien nodig. Geen privémail.</label>
+<button type="submit">Herkennen en controleren</button></form>
+<?php endif?>
 <?php if(isset($mailPreview['catalogue'])):$catalogue=$mailPreview['catalogue'];$meta=$catalogue['metadata'];$counts=$catalogue['summary'];$pageNumber=$catalogue['page'];$pages=(int)ceil($counts['articles']/$catalogue['page_size']);?>
 <h3>SALES-catalogus · broncontrole</h3>
 <p>Leverancier uit XML: <strong><?=$h(implode(' / ',$meta['supplier_name'])?:'Onbekend')?></strong> · GLN: <?=$h(implode(' / ',$meta['supplier_gln'])?:'Onbekend')?> · Catalogusnummer: <?=$h(implode(' / ',$meta['catalogue_number'])?:'Onbekend')?> · Bronstartdatum: <?=$h(implode(' / ',$meta['catalogue_start'])?:'Onbekend')?></p>
@@ -296,7 +326,8 @@ header('Content-Type: text/html; charset=utf-8');
 <label>Bron<select name="source_mode"><option value="file">Bestand uploaden</option><option value="text">Tekst plakken</option><option value="invoice"<?=isset($_GET['invoice_id'])?' selected':''?>>Bestaande inkoopfactuur</option><option value="document">Bestaand Office-document uit dossier of e-mail</option></select></label>
 <label>Bestand<input type="file" name="source" accept=".csv,.tsv,.txt,.xml,.xlsx,.docx,.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif"></label><p class="muted">Maximaal 20 MB. PDF en scans gebruiken de geconfigureerde Office-documentherkenning.</p>
 <label>Brontekst<textarea name="source_text" rows="4"></textarea></label><div class="material-fields"><label>Inkoopfactuurnummer in Office<input name="invoice_id" inputmode="numeric" value="<?=$h($_GET['invoice_id']??'')?>"></label><label>Office-documentnummer<input name="document_id" inputmode="numeric" value="<?=$h($_GET['document_id']??'')?>"></label></div><button type="submit">Inlezen en controleren</button></form></section><?php endif?>
-<?php if(is_array($proposal)):?><section class="stock-panel"><h2>Herkenning controleren</h2><p class="muted">Neem uitsluitend materiaalregels op. Transport, arbeid en onderaanneming horen niet automatisch in de materialenprijslijst.</p>
+<?php if(is_array($proposal)):$mailProposal=($proposal['source']['kind']??'')==='mail_attachment_preview';?><section class="stock-panel"><h2>Herkenning controleren</h2>
+<?php if($mailProposal):?><p>Zakelijke bron: <?=$h($proposal['source']['entry'])?>. Alleen herkenning en veldkoppeling; prijspublicatie is nog niet vrijgegeven voor deze bron.</p><details><summary>Gecontroleerde bronvingerafdrukken</summary><p>Originele bijlage: <?=$h($proposal['source']['archive_sha256'])?></p><p>Geselecteerd bestand: <?=$h($proposal['source']['sha256'])?></p></details><?php endif?><p class="muted">Neem uitsluitend materiaalregels op. Transport, arbeid en onderaanneming horen niet automatisch in de materialenprijslijst.</p>
 <?php foreach($proposal['issues']??[]as$issue):?><p class="material-warning"><?=$h($issue)?></p><?php endforeach?>
 <?php if(!empty($proposal['matrix'])):
 $matrix=$proposal['matrix'];$columns=[];foreach(array_slice($matrix,0,20,true)as$rawRow)foreach(array_keys($rawRow)as$column)$columns[(int)$column]=(int)$column;ksort($columns);
@@ -309,10 +340,15 @@ $matrix=$proposal['matrix'];$columns=[];foreach(array_slice($matrix,0,20,true)as
 <?php if(($proposal['rows']??[])!==[]):
 $inputLimit=(int)ini_get('max_input_vars');$pageSize=$inputLimit<=0?100:min(100,max(1,intdiv(max(42,$inputLimit)-32,10)));$page=min($page,max(0,(int)ceil(count($proposal['rows'])/$pageSize)-1));$visibleRows=array_slice($proposal['rows'],$page*$pageSize,$pageSize,true);$firstRow=reset($proposal['rows']);
 ?><p><?=count($proposal['rows'])?> nog te beoordelen regel(s) · pagina <?=$page+1?> van <?=(int)ceil(count($proposal['rows'])/$pageSize)?></p><nav><?php if($page>0):?><a href="?review_token=<?=$h($reviewToken)?>&amp;page=<?=$page-1?>">Vorige regels</a> <?php endif?><?php if(($page+1)*$pageSize<count($proposal['rows'])):?><a href="?review_token=<?=$h($reviewToken)?>&amp;page=<?=$page+1?>">Volgende regels</a><?php endif?></nav>
+<?php if($mailProposal):?>
+<div class="table"><table><thead><tr><?php foreach(['Bronregel','Leverancier','Artikelcode','Omschrijving','Prijs uit bron','Prijs per aantal','Bronprijseenheid','Gebruikseenheden per bronprijseenheid','Gebruikseenheid','Korting %','Bron / controle']as$label):?><th><?=$h($label)?></th><?php endforeach?></tr></thead><tbody>
+<?php foreach($visibleRows as$row):?><tr><?php foreach(['source_row','supplier','article_code','description','price','price_quantity','source_price_unit','use_per_price_unit','unit','discount_percentage']as$field):?><td><?=$h(($row[$field]??'')===''?'—':$row[$field])?></td><?php endforeach?><td><?php foreach($row['issues']??[]as$issue):?><p class="material-warning"><?=$h($issue)?></p><?php endforeach?><?=$h($row['source_fragment']??'')?></td></tr><?php endforeach?>
+</tbody></table></div>
+<?php else:?>
 <form method="post"><input type="hidden" name="visible_rows" value="<?=$h(implode(',',array_keys($visibleRows)))?>"><input type="hidden" name="csrf" value="<?=$h($_SESSION['material_csrf'])?>"><input type="hidden" name="action" value="publish"><input type="hidden" name="review_token" value="<?=$h($reviewToken)?>">
 <div class="material-fields"><label>Bestaande leverancier<select name="supplier_id" required><option value="">Kies leverancier…</option><?php foreach($importSuppliers as$supplier):?><option value="<?=$h($supplier['id'])?>"><?=$h($supplier['name'])?></option><?php endforeach?></select></label><label>Prijsdatum<input type="date" name="price_date" required value="<?=$h($firstRow['price_date']??date('Y-m-d'))?>"></label><label>Valuta<input name="currency" maxlength="3" value="<?=$h($firstRow['currency']??'EUR')?>" required></label><label>Getalnotatie<select name="number_format"><option value="auto">Automatisch, twijfel blijft open</option><option value="nl">Nederlands: 1.234,56</option><option value="international">Internationaal: 1,234.56</option></select></label></div>
 <label><input type="checkbox" name="select_visible" value="1"> Alle getoonde regels zijn gecontroleerd materiaal en mogen worden opgenomen.</label><div class="table"><table><thead><tr><th>Materiaal opnemen</th><th>Leverancier uit bron</th><th>Artikelcode</th><th>Omschrijving</th><th>Prijs uit bron</th><th>Prijs per aantal</th><th>Bronprijseenheid</th><th>Gebruikseenheden per bronprijseenheid</th><th>Gebruikseenheid</th><th>Korting %</th><th>Bron / controle</th></tr></thead><tbody>
 <?php foreach($visibleRows as$i=>$row):?><tr><td><input aria-label="Materiaalregel <?=$i+1?> opnemen" type="checkbox" name="rows[<?=$i?>][selected]" value="1"></td><?php foreach(['supplier','article_code','description','price','price_quantity','source_price_unit','use_per_price_unit','unit','discount_percentage']as$field):?><td><input aria-label="<?=$h($field)?> regel <?=$i+1?>" name="rows[<?=$i?>][<?=$h($field)?>]" value="<?=$h($row[$field]??(in_array($field,['price_quantity'],true)?'1':($field==='discount_percentage'?'0':'')))?>"></td><?php endforeach?><td class="source"><?=$h($row['source_fragment']??('Bronregel '.($row['source_row']??$i+1)))?><?php foreach($row['issues']??[]as$issue):?><p class="material-warning"><?=$h($issue)?></p><?php endforeach?></td></tr><?php endforeach?>
-</tbody></table></div><label><input type="checkbox" name="price_is_ex_vat" value="1" required> De geselecteerde prijzen, prijsbasis, korting en gebruikseenheden zijn gecontroleerd; de prijzen zijn exclusief btw.</label><button type="submit">Goedgekeurde materialen en prijsversies opslaan</button></form><?php endif?></section><?php endif?>
+</tbody></table></div><label><input type="checkbox" name="price_is_ex_vat" value="1" required> De geselecteerde prijzen, prijsbasis, korting en gebruikseenheden zijn gecontroleerd; de prijzen zijn exclusief btw.</label><button type="submit">Goedgekeurde materialen en prijsversies opslaan</button></form><?php endif;endif?></section><?php endif?>
 <?php endif?>
 </main></body></html>
