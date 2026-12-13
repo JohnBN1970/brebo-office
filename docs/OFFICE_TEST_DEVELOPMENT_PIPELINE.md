@@ -154,3 +154,61 @@ De nieuwe taalservice verwerkt echte inhoud alleen na afzonderlijke privacy-/pro
 Acceptatie met fictieve werknemers A en B: A en B krijgen alleen eigen project/pakketrevisie, ook zonder klokzone; trek toegang A in en controleer actuele weigering. Bevestig lezen en private PDF/foto. Neem een fictieve spraakmelding op, controleer taal, origineel, technische maten en onzekerheid; vertaal de vrijgegeven instructie naar ingestelde taal en toon origineel. Verstuur tekst/twee foto's/materiaalaanvraag, onderbreek de verbinding, herstart en controleer versleutelde herverzending met dezelfde UUID, exact één ontvangst en geen kruiselingse gegevens bij toestelwissel. Projectleider ziet origineel en kan na expliciete toestemming NL-voorstel opvragen en menselijke beoordeling registreren. Materiaalaanvraag is geen inkooporder. Initiële begrenzing: 30 seconden PCM, maximaal twee foto's, één onbevestigde melding per toestel, bestaande taalveldcapaciteit acht tekens. Geen vrijgaveclaim zonder echte toestel- en Office-test-proef.
 
 Aanvullende native acceptatie voor voorlezen: lees de originele Nederlandse werkinstructie en een gecontroleerd vertaalvoorstel voor in de gekozen taal, stop handmatig, wissel werkpakket en zet de app op de achtergrond. Geen terugval naar een andere taal bij ontbrekende stem. Android gebruikt uitsluitend geïnstalleerde stemmen die geen netwerk vereisen; iOS gebruikt de systeemspraakfunctie. Voorleesfunctie schrijft geen bevestiging en is geen bewijs dat een medewerker de instructie heeft begrepen. Fysieke toestelproef en taalstemmen vereist.
+
+
+## Innovatie AI-bronnenonderzoek: afzonderlijke activering (#2492)
+
+[#2515](https://github.com/JohnBN1970/brebo-office/pull/2515) is uitgerold
+naar Office-test: [49141720630](https://github.com/JohnBN1970/brebo-office/actions/runs/49141720630),
+actieve SHA `924b1c8e9d4f89fb47d3b23f4685a56401259079`, innovatie HTTP
+46/46. De echte gedeelde Worker is niet automatisch gepubliceerd.
+Geen tweede deploymentworkflow, geen testdata in productie.
+
+1. Bevoegd beheer installeert uitsluitend de gereviewde blob van
+   `office-independent/deployment/vps/innovation-ai-preflight.php` als
+   root-owned 0700 bestand
+   `/usr/local/sbin/office-test-innovation-ai-preflight.php`.
+   Controleer de exacte blob vóór installatie; voer geen deploy-writable
+   bestand als root uit. Gebruik de werkelijk actieve, beoordeelde
+   Office-test-release-SHA.
+2. Voer lokaal uit: `sudo php /usr/local/sbin/office-test-innovation-ai-preflight.php --check <actieve-40-teken-SHA>`.
+   Deze controle leest alleen de release-identiteit en het root-private
+   testpoolbestand. Hij toont geen geheimen, verandert geen flags en doet
+   geen netwerkverzoek. Een geïnterpoleerd geheim of afwijkende pool
+   vereist handmatige runtimecontrole; configuratie is geen FPM-bewijs.
+3. Afzonderlijke bevoegde goedkeuring voor publicatie van de gedeelde Worker
+   via de bestaande beschermde Integration API-release. Behoud andere
+   bindings en geheimen. Controleer het account, model, privacy/retentie,
+   webtoestemming en kostenbewaking; de technische budgetreservering is
+   geen factuurplafond. Workerflags staan in
+   [Integration API README](../integration-api/README.md).
+4. Na die vrijgave en Worker-publicatie kan bevoegd beheer optioneel
+   `--probe <actieve-40-teken-SHA> CONFIRM-OFFICE-TEST-INNOVATION-ROUTE-PROBE`
+   gebruiken. Dit is een ondertekende, **opzettelijk ongeldige** aanvraag
+   aan de bestaande Worker met alleen kind `innovation_web_research`.
+   Er is geen vraag, toestemming of AI-aanroep. Alleen de specifieke
+   400-fout met overeenkomend request-ID bewijst route en Workerflags;
+   een generieke oude 400, 401 of 404 is geen geslaagde controle.
+   Geen productie-uitrol of flagwijziging door de preflight.
+5. Pas na afzonderlijke privacygoedkeuring en bewezen Worker-route
+   activeert bevoegd beheer de vereiste flags in uitsluitend
+   `/etc/php/8.3/fpm/pool.d/brebo-office-test.conf`:
+   `OFFICE_TEST_INNOVATION_IDEAS_ENABLED`,
+   `OFFICE_TEST_AI_PROPOSALS_ENABLED`,
+   `OFFICE_TEST_AI_INNOVATION_ENABLED`,
+   `OFFICE_TEST_AI_INNOVATION_PRIVACY_VERIFIED`,
+   `OFFICE_TEST_AI_INNOVATION_WEB_ENABLED`,
+   `OFFICE_TEST_AI_INNOVATION_WEB_PRIVACY_VERIFIED`.
+   Behoud expliciet disabled totdat beheer dit bewust vrijgeeft.
+   Gebruik bestaande private backup, syntaxcontrole en reload; geen
+   productietestpool of automatische wijziging. Herhaal de lokale check.
+6. Ingelogde bevoegde acceptatie in een fictief idee (geen bestaande
+   vertrouwelijke innovatie): kies een algemene, openbare vraag, bijv.
+   "Welke openbare bronnen beschrijven het reinigen van regenwaterafvoeren
+   in Nederland?" en bevestig beide toestemmingen. Voer één gerichte
+   bronzoekactie uit. Bewijs echte bronlinks, peildatum, geen
+   automatische opslag, bewuste opslag en heropenen/historie. Test ook
+   zonder toestemming. Geen zoekresultaat of providerfout is geen PASS.
+   Bij een fout: webfunctie in de testpool uitschakelen via bevoegd
+   beheer, behoud eerdere lokale beoordeling; onderzoek zonder
+   vertrouwelijke gegevens. Geen automatisch GO/NO-GO of productie.

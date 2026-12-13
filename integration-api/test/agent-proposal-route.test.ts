@@ -197,3 +197,20 @@ describe("signed bounded innovation public-source research",()=>{
     expect((await worker.fetch(await request(await data("Timeout fictieve webvraag")),flags)).status).toBe(504);
   });
 });
+
+
+describe("innovation route readiness without a provider request",()=>{
+  it("distinguishes the live web contract, even when no AI budget can be spent",async()=>{
+    const probe={kind:"innovation_web_research"};
+    const guard=env.USAGE_GUARD.getByName("innovation-readiness-"+crypto.randomUUID());
+    const flags={...enabled,OFFICE_AGENT_INNOVATION_ENABLED:"enabled",OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED:"enabled",
+      OFFICE_AGENT_INNOVATION_WEB_ENABLED:"enabled",OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED:"enabled",
+      MONTHLY_TOKEN_BUDGET:"1",USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    const id=crypto.randomUUID();
+    const response=await worker.fetch(await request(probe,id),flags);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({status:"error",request_id:id,error:{code:"invalid_request",message:"Invalid public research request."}});
+    expect((await worker.fetch(await request(probe),{...flags,OFFICE_AGENT_INNOVATION_WEB_ENABLED:"disabled"})).status).toBe(404);
+    expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(probe),headers:{"Content-Type":"application/json"}}),flags)).status).toBe(401);
+  });
+});

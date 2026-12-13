@@ -155,4 +155,30 @@ try{
     $denied=false;try{Feasibility::aiNote($proposal,'process','Andere fictieve vraag',2);}catch(RuntimeException){$denied=true;}
     ideaVerify($denied,'wrong AI source denied');
 }finally{foreach($old as $key=>$value){if($value===false)putenv($key);else putenv($key.'='.$value);}}
+
+// Read-only activation preflight: deliberately no live Worker or provider call in CI.
+require_once $root.'/deployment/vps/innovation-ai-preflight.php';
+$preflightClass=\Brebo\Office\Deployment\InnovationAiPreflight::class;
+$pool="[brebo-office-test]\n";
+foreach($preflightClass::FLAGS as $flag)$pool.="env[".$flag."] = enabled\n";
+$pool.="env[OFFICE_INTEGRATION_SHARED_SECRET] = \"".str_repeat('x',32)."\"\n";
+$parsed=$preflightClass::pool($pool);
+ideaVerify(count(array_filter($parsed['flags'],static fn($v)=>$v==='enabled'))===6
+    &&$parsed['secret_status']==='LITERAL_PRESENT','all six explicit test flags recognized');
+$parsed=$preflightClass::pool(str_replace(str_repeat('x',32),'$INHERITED_SECRET',$pool));
+ideaVerify($parsed['secret']===null&&$parsed['secret_status']==='MANUAL_RUNTIME_VERIFICATION_REQUIRED','never resolve inherited secret');
+$parsed=$preflightClass::pool(str_replace('env[OFFICE_TEST_AI_INNOVATION_WEB_ENABLED] = enabled','env[OFFICE_TEST_AI_INNOVATION_WEB_ENABLED] = disabled',$pool));
+ideaVerify($parsed['flags']['OFFICE_TEST_AI_INNOVATION_WEB_ENABLED']==='disabled','explicit disabled preserved');
+foreach([$pool."\n[www]\n",$pool."\ninclude=/tmp/other.conf\n",$pool."\nenv[OFFICE_TEST_AI_INNOVATION_WEB_ENABLED] = disabled\n"] as $bad){
+    $denied=false;try{$preflightClass::pool($bad);}catch(RuntimeException){$denied=true;}
+    ideaVerify($denied,'ambiguous pool rejected');
+}
+$probeId='12345678-1234-4234-8234-123456789abc';
+$probe=['status'=>'error','request_id'=>$probeId,'error'=>['code'=>'invalid_request','message'=>'Invalid public research request.']];
+ideaVerify($preflightClass::classify(400,$probe,$probeId)==='ROUTE_AND_WORKER_FLAGS_CONFIRMED','exact signed web route error');
+$probe['error']['message']='Invalid agent request.';
+ideaVerify($preflightClass::classify(400,$probe,$probeId)==='WEB_CONTRACT_NOT_CONFIRMED','old generic agent is not false positive');
+ideaVerify($preflightClass::classify(400,$probe,'different')==='UNCONFIRMED_RESPONSE','wrong response correlation');
+ideaVerify(json_decode($preflightClass::PROBE_BODY,true)===['kind'=>'innovation_web_research'],'probe has no research question or consent');
+
 echo "OFFICE_INNOVATION_IDEA_PASS\n";
