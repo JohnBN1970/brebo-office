@@ -145,6 +145,31 @@ final class OfficeInnovationIdeaRepository
         return ['ideas'=>$ideas,'admin'=>$admin,'counts'=>$counts,'total'=>$total,'page'=>$page,'pages'=>$pages];
     }
 
+    /** Latest explicitly saved web-note snapshot per criterion; not a verified evidence ledger.
+     * Match the generated header exactly. This uses all stored revisions, not the ten-event UI tail. */
+    public function researchArchive(string $operatorId,string $uuid,int $revision,array $criteria): array
+    {
+        $context=$this->feasibilityContext($operatorId,$uuid,$revision);
+        if(count($criteria)>11)throw new DomainException('Ongeldige onderzoekscriteria.');
+        $q=$this->db->prepare('SELECT e.revision,e.created_at AS created,e.assessment
+            FROM office_innovation_idea_events e JOIN office_innovation_ideas i ON i.id=e.idea_id
+            WHERE i.idea_uuid=? AND i.revision=? AND e.revision<=i.revision
+            AND BINARY SUBSTRING_INDEX(e.assessment,CHAR(10),1)=?
+            AND BINARY SUBSTRING_INDEX(SUBSTRING_INDEX(e.assessment,CHAR(10),3),CHAR(10),-1)=?
+            ORDER BY e.revision DESC LIMIT 1');
+        $rows=[];
+        foreach($criteria as $key=>$label){
+            if(!is_string($key)||!is_string($label)||strlen($label)>120||preg_match('/[\r\n]/',$label))
+                throw new DomainException('Ongeldig onderzoekscriterium.');
+            $q->execute([$uuid,$revision,'WEBONDERZOEK — concept; bronnen nog niet onafhankelijk gecontroleerd','Criterium: '.$label]);
+            $row=$q->fetch(PDO::FETCH_ASSOC);
+            if($row!==false)$rows[$key]=$row;
+        }
+        if($this->feasibilityContext($operatorId,$uuid,$revision)!==$context)
+            throw new DomainException('Het onderzoek is gewijzigd. Vernieuw het dossier.');
+        return $rows;
+    }
+
     public function transition(string $operatorId, array $payload): array
     {
         $this->requireSchema();

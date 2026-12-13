@@ -118,6 +118,9 @@ try{
     $must($ownerStatus===200&&$form($ownerHtml,'transition')===[],'owner_cannot_open_admin_review');
     [$missingStatus,$missingHtml]=$request(73,null,'?page=1&idea='.str_repeat('f',32));
     $must($missingStatus===200&&$form($missingHtml,'transition')===[],'missing_detail_returns_board_without_review');
+    $must(!str_contains($html,'data-save-state="saved"')&&str_contains($html,'Nog geen beoordeling opgeslagen'),'initial_dossier_never_claims_saved_review');
+    [$forgedStatus,$forgedHtml]=$request(73,null,$detailQuery.'&updated='.$submit['request_id']);
+    $must($forgedStatus===200&&!str_contains($forgedHtml,'data-save-state="saved"'),'query_flag_cannot_forge_saved_receipt');
     $review=$form($html,'transition');
     $must(isset($review['idea_id'],$review['event_id'],$review['csrf'],$review['expected_revision']),'review_form');
     $review+=['status'=>'screening','priority'=>'normal','assessment'=>'FICTIEF eerste haalbaarheidsnotitie.',
@@ -126,6 +129,9 @@ try{
     [$status]=$request(73,$review);$must($status===303,'admin_review_saved');
     [$status,$html]=$request(73,null,$detailQuery);
     $must($status===200&&str_contains($html,'Besluitgeschiedenis')&&str_contains($html,$review['reason']),'history_rendered');
+    $must(str_contains($html,'data-save-state="saved"')&&str_contains($html,'Laatste beoordeling opgeslagen')
+        &&str_contains($html,'Revisie 2 · '.(string)$db->query('SELECT created_at FROM office_innovation_idea_events WHERE revision=2')->fetchColumn()),
+        'saved_review_receipt_from_persisted_revision_and_timestamp');
     [$status,$html]=$request(71);$must($status===200&&str_contains($html,$review['assessment']),'owner_reads_review');
     $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_ideas')->fetchColumn()===1,'one_idea');
     $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn()===2,'two_events');
@@ -140,6 +146,7 @@ try{
     [$status]=$request(73,$research+['mode'=>'web','criterion'=>'technical','question'=>'Fictieve openbare onderzoeksvraag','public_scope_confirmed'=>'yes','web_scope_confirmed'=>'yes']);$must($status===422,'disabled_web_POST_denied');
     [$status,$html]=$request(73,$research+['mode'=>'local']);
     $must($status===200&&str_contains($html,'Onderzoeksconcept voorbereid')&&str_contains($html,'Intellectueel eigendom')&&str_contains($html,'Kleinste toetsbare proef'),'local_research_preview');
+    $must(str_contains($html,'data-save-state="draft"')&&!str_contains($html,'data-save-state="saved"'),'unsaved_preview_distinct_from_previous_receipt');
     $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn()===2,'preview_does_not_write');
     $must($db->query('SELECT assessment FROM office_innovation_ideas')->fetchColumn()===$review['assessment'],'preview_preserves_saved_assessment');
 
@@ -203,6 +210,40 @@ try{
     [$status,$savedHtml]=$request(73,null,$detailQuery);
     $must($status===200&&str_contains($savedHtml,'Haalbaarheidsbeoordeling')&&str_contains($savedHtml,'INTERNE ONDERZOEKSOPZET')&&str_contains($savedHtml,$save['reason']),'saved_dossier_reopens_with_history');
     [$status]=$request(73,$research+['mode'=>'local']);$must($status===409,'stale_research_revision_denied');
+    // Save two manually reviewed, fictional source notes using the existing HTTP review form.
+    // Readiness and archive tests never call an external provider.
+    $criterionLabels=\Brebo\Office\Approval\OfficeInnovationFeasibility::webCriteria();
+    $archiveNote=static function(string $criterion,int $revision)use($criterionLabels):string{
+        return "WEBONDERZOEK — concept; bronnen nog niet onafhankelijk gecontroleerd\nIdeerevisie ".$revision.
+            " · 2026-12-13 (UTC)\nCriterium: ".$criterionLabels[$criterion].
+            "\nVrijgegeven vraag: Fictieve openbare vraag\n\nFictieve bronbevinding. [bron 1]\n\nBronnen (geraadpleegd 2026-12-13 UTC):\nBron 1: https://example.org/research";
+    };
+    $firstWeb=$form($savedHtml,'transition')+['status'=>'feasibility','priority'=>'normal','assessment'=>$archiveNote('technical',3),'reason'=>''];
+    [$code]=$request(73,$firstWeb);$must($code===303,'human_web_note_saved');
+    [$code,$archiveHtml]=$request(73,null,$detailQuery);
+    $must($code===200&&str_contains($archiveHtml,'Opgeslagen onderzoeken · 1')&&str_contains($archiveHtml,'idea-saved-tag')
+        &&str_contains($archiveHtml,'data-save-state="saved"'),'saved_web_note_visible_in_dossier');
+    $secondWeb=$form($archiveHtml,'transition')+['status'=>'feasibility','priority'=>'normal','assessment'=>$archiveNote('risk',4),'reason'=>''];
+    [$code]=$request(73,$secondWeb);$must($code===303,'second_criterion_saved');
+    [$code,$archiveHtml]=$request(73,null,$detailQuery);
+    $must($code===200&&str_contains($archiveHtml,'Opgeslagen onderzoeken · 2')&&str_contains($archiveHtml,'Revisie 4 ·')
+        &&str_contains($archiveHtml,'Revisie 5 ·'),'separate_saved_criteria_retained');
+    $repo=new \Brebo\Office\Approval\OfficeInnovationIdeaRepository($db);
+    // More than the ten displayed history events: no loss of old criterion snapshots.
+    for($revision=5;$revision<16;++$revision){
+        $repo->transition('73',['actor_operator_id'=>73,'idea_uuid'=>$submit['request_id'],'event_uuid'=>bin2hex(random_bytes(16)),
+            'status'=>'feasibility','priority'=>'normal','assessment'=>'FICTIEF latere algemene beoordeling.',
+            'reason'=>'','expected_revision'=>$revision]);
+    }
+    $archive=$repo->researchArchive('73',$submit['request_id'],16,$criterionLabels);
+    $must(array_keys($archive)===['technical','risk']&&(int)$archive['technical']['revision']===4
+        &&(int)$archive['risk']['revision']===5,'archive_survives_ten_event_history_tail');
+    [$code,$archiveHtml]=$request(73,null,$detailQuery);
+    $must($code===200&&str_contains($archiveHtml,'Opgeslagen onderzoeken · 2')&&str_contains($archiveHtml,'Revisie 16 ·'),'archive_and_current_review_visible');
+    $denied=false;try{$repo->researchArchive('72',$submit['request_id'],16,$criterionLabels);}catch(DomainException){$denied=true;}
+    $must($denied,'nonadmin_archive_denied');
+    $denied=false;try{$repo->researchArchive('73',$submit['request_id'],15,$criterionLabels);}catch(DomainException){$denied=true;}
+    $must($denied,'stale_archive_revision_denied');
     echo "OFFICE_INNOVATION_IDEA_HTTP=PASS checks=".$checks."\n";
 }finally{
     if(is_resource($process)){proc_terminate($process);proc_close($process);}

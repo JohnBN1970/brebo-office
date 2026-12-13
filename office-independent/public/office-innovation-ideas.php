@@ -78,7 +78,7 @@ if ($method==='POST') {
             $receipt=(new OfficeInnovationIdeaRepository($db))->transition($operator->operatorId,$payload);
             if (($receipt['idea_id']??null)!==$payload['idea_uuid']
                 ||($receipt['status']??null)!==$payload['status']) throw new RuntimeException('Besluit niet bevestigd.');
-            header('Location: /office-test/ideeenbus?page='.$requestedPage.'&idea='.$payload['idea_uuid'].'&updated='.$payload['idea_uuid'],true,303);exit;
+            header('Location: /office-test/ideeenbus?page='.$requestedPage.'&idea='.$payload['idea_uuid'] .'&updated='.$payload['idea_uuid'].'#review-save-status',true,303);exit;
         } else {
             throw new InvalidArgumentException('Ongeldige actie.');
         }
@@ -130,6 +130,21 @@ if($admin){
     if($selection!==null&&$selectedIdea===null&&$formError===null){
         $formError='Het idee is niet zichtbaar op deze pagina. Open het opnieuw vanuit het overzicht.';
     }
+}
+$researchArchive=[];$researchArchiveUnavailable=false;$savedReview=null;
+if($selectedIdea!==null){
+    // Use a persisted matching event, never a client-provided "updated" query flag.
+    $last=$selectedIdea['events'][0]??null;
+    if(is_array($last)&&(int)$selectedIdea['revision']>1
+        &&(int)$last['revision']===(int)$selectedIdea['revision']
+        &&$last['to_status']===$selectedIdea['status']&&$last['priority']===$selectedIdea['priority']
+        &&$last['assessment']===$selectedIdea['assessment']&&$last['reason']===$selectedIdea['decision_reason']){
+        $savedReview=$last;
+    }
+    try{
+        $researchArchive=(new OfficeInnovationIdeaRepository($db))->researchArchive(
+            $operator->operatorId,$selectedIdea['id'],(int)$selectedIdea['revision'],OfficeInnovationFeasibility::webCriteria());
+    }catch(Throwable $e){$researchArchiveUnavailable=true;}
 }
 $boardUrl='/office-test/ideeenbus?page='.$page;
 $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessionId,$id);
@@ -195,8 +210,22 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <div class="idea-dossier-grid">
 <section class="idea-card idea-dossier-context"><h2>Idee en onderbouwing</h2><h3>Probleem of kans</h3><p><?= $h($idea['problem']) ?></p>
 <details open><summary>Oplossing en opbrengst</summary><p><?= $h($idea['proposal']) ?></p><?php if(($idea['benefit']??'')!==''): ?><p><strong>Beoogde opbrengst:</strong> <?= $h($idea['benefit']) ?></p><?php endif; ?></details>
-<?php if(($idea['assessment']??'')!==''): ?><details><summary>Haalbaarheidsbeoordeling</summary><pre><?= $h($idea['assessment']) ?></pre><?php $savedSources=OfficeInnovationFeasibility::savedSourceUrls($idea['assessment']);if($savedSources!==[]): ?><p><strong>Bronlinks uit de opgeslagen notitie</strong> (handmatig opgeslagen, niet onafhankelijk geverifieerd)</p><ul><?php foreach($savedSources as $n=>$url): ?><li><a href="<?= $h($url) ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Bron <?= $h($n) ?>: <?= $h($url) ?></a></li><?php endforeach; ?></ul><?php endif; ?><?php if(($idea['decision_reason']??'')!==''): ?><p><strong>Besluitreden:</strong> <?= $h($idea['decision_reason']) ?></p><?php endif; ?></details><?php endif; ?>
-<details class="idea-history"><summary>Besluitgeschiedenis</summary><ul><?php foreach($idea['events']??[] as $event): ?><li><?= $h($event['created']??'') ?> · <?= $h($states[$event['to_status']]??$event['to_status']) ?><?php if(($event['reason']??'')!==''): ?> · <?= $h($event['reason']) ?><?php endif; ?></li><?php endforeach; ?></ul></details>
+<?php if(($idea['assessment']??'')!==''): ?><details><summary>Haalbaarheidsbeoordeling (opgeslagen)</summary><pre><?= $h($idea['assessment']) ?></pre><?php $savedSources=OfficeInnovationFeasibility::savedSourceUrls($idea['assessment']);if($savedSources!==[]): ?><p><strong>Bronlinks uit de opgeslagen notitie</strong> (handmatig opgeslagen, niet onafhankelijk geverifieerd)</p><ul><?php foreach($savedSources as $n=>$url): ?><li><a href="<?= $h($url) ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Bron <?= $h($n) ?>: <?= $h($url) ?></a></li><?php endforeach; ?></ul><?php endif; ?><?php if(($idea['decision_reason']??'')!==''): ?><p><strong>Besluitreden:</strong> <?= $h($idea['decision_reason']) ?></p><?php endif; ?></details><?php endif; ?>
+<details class="idea-research-archive"<?= $researchArchive!==[]?' open':'' ?>><summary>Opgeslagen onderzoeken<?= $researchArchiveUnavailable?'':' · '.$h(count($researchArchive)) ?></summary>
+<?php if($researchArchiveUnavailable): ?><p>Het onderzoeksarchief kon niet worden bevestigd. Open het dossier opnieuw.</p>
+<?php else: ?><p class="idea-muted">Laatst handmatig opgeslagen webnotitie per criterium, ook uit oudere revisies. Geen bewijs van onafhankelijke broncontrole of volledigheid.</p>
+<?php if($researchArchive===[]): ?><p>Nog geen webonderzoek opgeslagen.</p><?php endif; ?>
+<?php foreach(OfficeInnovationFeasibility::webCriteria() as $key=>$label): ?>
+<?php if(isset($researchArchive[$key])):$entry=$researchArchive[$key]; ?>
+<details class="idea-archive-entry"><summary><?= $h($label) ?> <span class="idea-saved-tag">Opgeslagen</span></summary>
+<p class="idea-muted">Revisie <?= $h($entry['revision']) ?> · <?= $h($entry['created']) ?> (servertijd)</p>
+<pre><?= $h($entry['assessment']) ?></pre>
+<?php $archiveSources=OfficeInnovationFeasibility::savedSourceUrls($entry['assessment']);if($archiveSources!==[]): ?><ul><?php foreach($archiveSources as $n=>$url): ?><li><a href="<?= $h($url) ?>" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Bron <?= $h($n) ?></a></li><?php endforeach; ?></ul><?php endif; ?>
+</details><?php endif; ?>
+<?php endforeach; ?>
+<?php if(count($researchArchive)<count(OfficeInnovationFeasibility::webCriteria())): ?><p class="idea-muted">Voor de overige criteria is nog geen herkenbare webnotitie opgeslagen.</p><?php endif; ?>
+<?php endif; ?></details>
+<details class="idea-history"><summary>Besluitgeschiedenis</summary><ul><?php foreach($idea['events']??[] as $event): ?><li>Revisie <?= $h($event['revision']) ?> · <?= $h($event['created']??'') ?> · <?= $h($states[$event['to_status']]??$event['to_status']) ?><?php if(($event['reason']??'')!==''): ?> · <?= $h($event['reason']) ?><?php endif; ?></li><?php endforeach; ?></ul></details>
 
 </section>
 <section class="idea-card idea-dossier-review"><h2>Haalbaarheid onderzoeken</h2>
@@ -234,6 +263,13 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 </section>
 <?php endif; ?>
 <h2>Beoordeling en besluit</h2>
+<div id="review-save-status" role="status" data-save-state="<?= $previewForIdea?'draft':($savedReview!==null&&$formError===null?'saved':'unconfirmed') ?>" class="<?= $previewForIdea?'idea-alert':($savedReview!==null&&$formError===null?'idea-save-confirmation':'idea-save-neutral') ?>">
+<?php if($previewForIdea): ?><strong>Onderzoeksconcept — nog niet opgeslagen</strong>
+<?php if($savedReview!==null): ?><p>Vorige opgeslagen beoordeling: revisie <?= $h($savedReview['revision']) ?> · <?= $h($savedReview['created']) ?> (servertijd).</p><?php endif; ?>
+<?php elseif($savedReview!==null): ?><strong><?= $formError===null?'✓ Laatste beoordeling opgeslagen':'Eerder opgeslagen beoordeling' ?></strong>
+<p>Revisie <?= $h($savedReview['revision']) ?> · <?= $h($savedReview['created']) ?> (servertijd).</p>
+<?php else: ?><strong><?= (int)$idea['revision']===1?'Nog geen beoordeling opgeslagen':'Opslagstatus niet bevestigd' ?></strong><?php endif; ?>
+<p>Wijzigingen in het formulier worden pas bewaard wanneer je op Beoordeling opslaan klikt.</p></div>
 <form method="post" action="<?= $h($detailUrl) ?>">
 <?php $eventId=bin2hex(random_bytes(16)); ?>
 <input type="hidden" name="form_action" value="transition"><input type="hidden" name="idea_id" value="<?= $h($idea['id']) ?>">

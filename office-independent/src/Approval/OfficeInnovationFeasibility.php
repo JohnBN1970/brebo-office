@@ -160,6 +160,34 @@ final class OfficeInnovationFeasibility
         return $urls;
     }
 
+    /**
+     * Remove inline URL tokens from generated prose AFTER validation of original citation IDs.
+     * Map byte ranges across segment boundaries; never create a new source from model prose.
+     * The validated URLs/titles and their original numbered citation links remain separate.
+     */
+    public static function compactWebSegments(array $segments): array
+    {
+        $plain=implode('',array_column($segments,'text'));
+        if(!preg_match_all('~https?://[^\s<>()\[\]{}"\x27]+~iu',$plain,$matches,PREG_OFFSET_CAPTURE))return $segments;
+        $ranges=[];
+        foreach($matches[0] as [$url,$offset])$ranges[]=[$offset,$offset+strlen($url)];
+        $offset=0;
+        foreach($segments as &$segment){
+            $text=$segment['text'];$end=$offset+strlen($text);$cursor=$offset;$compact='';
+            foreach($ranges as [$from,$to]){
+                if($to<=$offset||$from>=$end)continue;
+                $left=max($offset,$from);$right=min($end,$to);
+                if($left>$cursor)$compact.=substr($plain,$cursor,$left-$cursor);
+                if($from>=$offset)$compact.='[URL: zie bronverwijzingen]';
+                $cursor=max($cursor,$right);
+            }
+            if($cursor<$end)$compact.=substr($plain,$cursor,$end-$cursor);
+            $segment['text']=$compact;$offset=$end;
+        }
+        unset($segment);
+        return $segments;
+    }
+
     /** Validate the signed response before presenting provider-attributed, independently unverified findings. */
     public static function webNote(array $proposal,string $category,string $question,string $criterion,int $revision): array
     {
@@ -199,6 +227,16 @@ final class OfficeInnovationFeasibility
         if($result['status']==='no_sources'){
             $plain='Geen bruikbare bronverwijzing ontvangen. De onderzoeksvraag blijft onbeantwoord; handmatige broncontrole is nodig.';
             $body=$plain;$segments=[['text'=>$plain,'citations'=>[]]];
+        }
+        if($result['status']==='sources_found'){
+            $compact=self::compactWebSegments($segments);
+            $compactBody='';
+            foreach($compact as $segment){
+                $compactBody.=$segment['text'];
+                foreach($segment['citations'] as $id)$compactBody.=' [bron '.$id.']';
+            }
+            // Avoid an expansion on malformed very short URL tokens; original limits stay authoritative.
+            if(strlen($compactBody)<=strlen($body)+128){$segments=$compact;$body=$compactBody;}
         }
         $date=gmdate('Y-m-d');
         $note="WEBONDERZOEK — concept; bronnen nog niet onafhankelijk gecontroleerd\nIdeerevisie ".$revision." · ".$date." (UTC)\n"

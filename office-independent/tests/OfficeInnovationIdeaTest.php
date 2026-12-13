@@ -128,6 +128,12 @@ try{
     $webResult=Feasibility::webNote($webProposal,'process',$question,'technical',2);
     ideaVerify(str_contains($webResult['note'],'[bron 1]')&&str_contains($webResult['note'],'nog niet onafhankelijk gecontroleerd')
         &&Feasibility::savedSourceUrls($webResult['note'])===[1=>'https://example.org/research'],'web preview and saved URLs');
+    $parts=[['text'=>'Brontekst (https://example.','citations'=>[1]],
+        ['text'=>'org/research) en https://example.net/onbekend.','citations'=>[2]],
+        ['text'=>' Niet onderzocht.','citations'=>[]]];
+    $compact=Feasibility::compactWebSegments($parts);
+    ideaVerify(!str_contains(implode('',array_column($compact,'text')),'https://')
+        &&array_column($compact,'citations')===array_column($parts,'citations'),'compact URLs across segment boundaries without losing citation IDs');
     foreach(['javascript:alert(1)','https://user@example.org/path','https://localhost/path','https://example.org\\path'] as $badUrl){
         ideaVerify(!Feasibility::isSourceUrl($badUrl),'unsafe external source denied');
         $bad=$webProposal;$bad['innovationWebResearch']['sources'][0]['url']=$badUrl;
