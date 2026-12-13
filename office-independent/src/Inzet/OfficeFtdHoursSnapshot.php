@@ -78,6 +78,9 @@ final class OfficeFtdHoursSnapshot
         return $v;
     }
 
+    /** Validate and normalize the independently configured feed scope, without a source response. */
+    public static function validatedScope(array $scope):array { return self::scope($scope); }
+
     /** Exact integer seconds, or null if the stored decimal requires subsecond precision.
      * Retain original decimal; never round silently to turn a difference green.
      */
