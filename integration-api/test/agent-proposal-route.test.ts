@@ -117,3 +117,37 @@ describe("signed mail read proposals",()=>{
     expect((await worker.fetch(await request(await mail()),exhausted)).status).toBe(429);
   });
 });
+
+
+describe("signed innovation research proposals",()=>{
+  const flags={...enabled,OFFICE_AGENT_INNOVATION_ENABLED:"enabled",OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED:"enabled"};
+  async function idea(question="Fictieve algemene vraag over een werkproces.") {
+    return {kind:"innovation_feasibility",category:"process",question,questionSha256:await sha256Hex(question),public_scope_confirmed:true};
+  }
+  it("requires signed opt-in and returns only a complete unverified proposal",async()=>{
+    const data=await idea();
+    expect((await worker.fetch(await request(data),enabled)).status).toBe(404);
+    const privacyDisabled={...flags,OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED:""};
+    expect((await worker.fetch(await request(data),privacyDisabled)).status).toBe(404);
+    expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(data),headers:{"Content-Type":"application/json"}}),flags)).status).toBe(401);
+    const id=crypto.randomUUID();
+    const response=await worker.fetch(await request(data,id),flags);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store, private");
+    const result=await response.json() as {proposal:{innovationFeasibility:{criteria:Record<string,unknown>}}};
+    expect(result).toMatchObject({status:"ok",request_id:id,proposal:{humanReviewRequired:true,suggestedTools:[],source:{category:data.category,questionSha256:data.questionSha256},innovationFeasibility:{human_review_required:true,criteria:{technical:{hypothesis:"Fictieve aanname."},subsidy:{counterpoint:"Fictief tegenargument."},pilot:{verification:"Meet de proef en toets de grens."}}}}});
+    expect(Object.keys(result.proposal.innovationFeasibility.criteria)).toHaveLength(10);
+    expect((await worker.fetch(await request(data,id),flags)).status).toBe(409);
+  });
+  it("rejects foreign dossier fields, altered question, missing consent, bad provider output and exhausted budget",async()=>{
+    const data=await idea();
+    for(const bad of [{...data,public_scope_confirmed:false},{...data,ideaId:"1"},{...data,projectId:"31"},
+      {...data,category:"unknown"},{...data,question:"Changed question"},{...data,question:"x".repeat(301),questionSha256:await sha256Hex("x".repeat(301))}]){
+      expect((await worker.fetch(await request(bad),flags)).status).toBe(400);
+    }
+    expect((await worker.fetch(await request(await idea("Providerfout fictief")),flags)).status).toBe(502);
+    const guard=env.USAGE_GUARD.getByName("innovation-budget-"+crypto.randomUUID());
+    const exhausted={...flags,MONTHLY_TOKEN_BUDGET:"1",USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    expect((await worker.fetch(await request(data),exhausted)).status).toBe(429);
+  });
+});

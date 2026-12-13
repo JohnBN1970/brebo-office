@@ -46,6 +46,18 @@ final class OfficeAiProposalClient {
     return self::send($payload);
   }
 
+  /** Signed proposal-only transport for a separately cleared general research question. */
+  public static function proposeInnovationFeasibility(array $payload): array {
+    if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_INNOVATION_IDEAS_ENABLED')!=='enabled'
+        ||getenv('OFFICE_TEST_AI_INNOVATION_ENABLED')!=='enabled'||getenv('OFFICE_TEST_AI_INNOVATION_PRIVACY_VERIFIED')!=='enabled'
+        ||($payload['kind']??null)!=='innovation_feasibility'||($payload['public_scope_confirmed']??null)!==true
+        ||count($payload)!==5||!is_string($payload['category']??null)||!is_string($payload['question']??null)
+        ||strlen($payload['question'])>300||($payload['questionSha256']??null)!==hash('sha256',$payload['question'])) {
+      throw new \RuntimeException('AI innovation request denied.');
+    }
+    return self::send($payload);
+  }
+
   private static function send(array $payload): array {
     if (!function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
     if (getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled' || (isset($payload['projectId']) && (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled'))) throw new \RuntimeException('AI disabled.');
