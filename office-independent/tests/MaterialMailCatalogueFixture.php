@@ -28,22 +28,22 @@ function mailCatalogueZip(array $entries):string
 
 function mailCatalogueXml(int $count=3125):string
 {
-    $xml='<?xml version="1.0" encoding="UTF-8"?><PriceCatalogue xmlns="urn:fixture:sales005"><Header><PriceCatalogueNumber>CI-2026</PriceCatalogueNumber><StartDate>2026-12-02</StartDate><Supplier><Name>Fictieve leverancier</Name><GLN>1234567890128</GLN></Supplier></Header>';
+    $xml='<?xml version="1.0" encoding="UTF-8"?><PriceCatalogue xmlns="http://www.ketenstandaard.nl/artikelbericht/SALES/005"><PriceCatalogueNumber>CI-2026</PriceCatalogueNumber><MessageDate>2026-12-02</MessageDate><StartDate>2026-12-02</StartDate><Currency>EUR</Currency><MutationCode>9</MutationCode><Grouping><Supplier><Name>Fictieve leverancier</Name><GLN>1234567890128</GLN></Supplier>';
     for($i=1;$i<=$count;$i++){
         $code=sprintf('CI-%06d',$i);
         $xml.='<TradeItemLine><TradeItemIdentification><SuppliersTradeItemId>'.$code.'</SuppliersTradeItemId><GTIN>1234567890128</GTIN></TradeItemIdentification><MultiLanguageTradeItemDescription><TradeItemDescription><Description>Fictief materiaal &lt;script&gt;</Description></TradeItemDescription></MultiLanguageTradeItemDescription><OrderConditions><OrderUoM>PCE</OrderUoM><PriceToOrderUnitFactor>100</PriceToOrderUnitFactor><MinimumOrderQuantity>2</MinimumOrderQuantity></OrderConditions><UseUnitInformation><UseUnitUoM>PCE</UseUnitUoM></UseUnitInformation><PriceInformation><NetPrice>18.2500</NetPrice><GrossPrice>22.08</GrossPrice><StartDatePriceInformation>2026-12-02</StartDatePriceInformation><MinimumQuantity>100</MinimumQuantity></PriceInformation></TradeItemLine>';
     }
-    return $xml.'</PriceCatalogue>';
+    return $xml.'</Grouping></PriceCatalogue>';
 }
 
 function salesPublishXml(string $date,array $prices,string $gln='1234567890128',string $factorB='100',string $minimumQuantity='1'):string
 {
-    $xml='<?xml version="1.0" encoding="UTF-8"?><PriceCatalogue xmlns="urn:fixture:sales005"><Header><PriceCatalogueNumber>CI-'.$date.'</PriceCatalogueNumber><StartDate>'.$date.'</StartDate><Supplier><Name>Leverancier B</Name><GLN>'.$gln.'</GLN></Supplier></Header>';
+    $xml='<?xml version="1.0" encoding="UTF-8"?><PriceCatalogue xmlns="http://www.ketenstandaard.nl/artikelbericht/SALES/005"><PriceCatalogueNumber>CI-'.$date.'</PriceCatalogueNumber><MessageDate>'.$date.'</MessageDate><Currency>EUR</Currency><MutationCode>4</MutationCode><Grouping><Supplier><Name>Leverancier B</Name><GLN>'.$gln.'</GLN></Supplier>';
     foreach($prices as$i=>$net){
         $code=sprintf('SALE-%06d',$i);
-        $xml.='<TradeItemLine><TradeItemIdentification><SuppliersTradeItemId>'.$code.'</SuppliersTradeItemId><GTIN>1234567890128</GTIN></TradeItemIdentification><MultiLanguageTradeItemDescription><TradeItemDescription><Description>Fictieve verkoopbron '.$i.'</Description></TradeItemDescription></MultiLanguageTradeItemDescription><OrderConditions><OrderUoM>PCE</OrderUoM><PriceToOrderUnitFactor>100</PriceToOrderUnitFactor><MinimumOrderQuantity>2</MinimumOrderQuantity></OrderConditions><UseUnitInformation><UseUnitUoM>PCE</UseUnitUoM><QuantityOfUseUnits>'.$factorB.'</QuantityOfUseUnits></UseUnitInformation><PriceInformation><NetPrice>'.$net.'</NetPrice><GrossPrice>25.00</GrossPrice><NumberOfUnitsInPriceBasis>100</NumberOfUnitsInPriceBasis><PriceBasisUoM>PCE</PriceBasisUoM><Currency>EUR</Currency><StartDatePriceInformation>'.$date.'</StartDatePriceInformation><MinimumQuantity>'.$minimumQuantity.'</MinimumQuantity></PriceInformation></TradeItemLine>';
+        $xml.='<TradeItemLine><TradeItemIdentification><SuppliersTradeItemId>'.$code.'</SuppliersTradeItemId><GTIN>1234567890128</GTIN></TradeItemIdentification><MultiLanguageTradeItemDescription><TradeItemDescription><Description>Fictieve verkoopbron '.$i.'</Description></TradeItemDescription></MultiLanguageTradeItemDescription><OrderConditions><OrderUoM>PCE</OrderUoM><PriceToOrderUnitFactor>100</PriceToOrderUnitFactor><MinimumOrderQuantity>2</MinimumOrderQuantity></OrderConditions><UseUnitInformation><UseUnitUoM>PCE</UseUnitUoM><QuantityOfUseUnits>'.$factorB.'</QuantityOfUseUnits></UseUnitInformation><PriceInformation><NetPrice>'.$net.'</NetPrice><GrossPrice>25.00</GrossPrice><NumberOfUnitsInPriceBasis>100</NumberOfUnitsInPriceBasis><PriceBasisUoM>PCE</PriceBasisUoM><StartDatePriceInformation>'.$date.'</StartDatePriceInformation><MinimumQuantity>'.$minimumQuantity.'</MinimumQuantity></PriceInformation></TradeItemLine>';
     }
-    return $xml.'</PriceCatalogue>';
+    return $xml.'</Grouping></PriceCatalogue>';
 }
 
 function mailCatalogueFixture(PDO $db,string $root):array
@@ -129,6 +129,18 @@ function mailCatalogueFixture(PDO $db,string $root):array
     $add(112,21,'sales-gln.xml',salesPublishXml('2026-12-04',[1=>'20.00'],'1234567890135'));
     $add(113,21,'sales-first-repacked.xml',$first);
     $add(114,21,'sales-factor-change.xml',salesPublishXml('2026-12-04',[1=>'20.00'],'1234567890128','50'));
+    $small=salesPublishXml('2026-12-04',[1=>'20.00']);
+    $add(115,21,'sales-other-namespace.xml',str_replace('http://www.ketenstandaard.nl/artikelbericht/SALES/005','urn:unsupported',$small));
+    $add(116,21,'sales-multiple-groups.xml',str_replace('</Grouping></PriceCatalogue>','</Grouping><Grouping><Supplier><Name>Other</Name><GLN>1234567890135</GLN></Supplier></Grouping></PriceCatalogue>',$small));
+    $add(117,21,'sales-no-price-date.xml',str_replace('<StartDatePriceInformation>2026-12-04</StartDatePriceInformation>','',$small));
+    $add(118,21,'sales-currency-conflict.xml',str_replace('<NetPrice>','<Currency>USD</Currency><NetPrice>',$small));
+    $add(119,21,'sales-unknown-mutation.xml',str_replace('<MutationCode>4</MutationCode>','<MutationCode>1</MutationCode>',$small));
+    // DICO example 6: one price unit per box, three use units per box,
+    // all expressed as PCE. This must not be rejected by equal UoM codes.
+    $set=salesPublishXml('2026-12-04',[4000=>'6.00'],'1234567890128','3');
+    $set=str_replace(['<PriceToOrderUnitFactor>100</PriceToOrderUnitFactor>','<NumberOfUnitsInPriceBasis>100</NumberOfUnitsInPriceBasis>'],
+        ['<PriceToOrderUnitFactor>1</PriceToOrderUnitFactor>','<NumberOfUnitsInPriceBasis>1</NumberOfUnitsInPriceBasis>'],$set);
+    $add(120,21,'sales-three-piece-set.xml',$set);
     echo "OFFICE_COMPRESSED_CATALOGUE_CONTRACT=PASS\n";
     return $tokens;
 }
@@ -211,6 +223,12 @@ function salesPublishHttpFixture(PDO $db,array $tokens,Closure $request,Closure 
     $tier=$plan(111);$expect($tier['status']===200&&str_contains($tier['body'],'Staffelprijs')&&!str_contains($tier['body'],'Volledige prijsversie goedkeuren'),'unverified tier quantity basis blocks publication');
     $expect($plan(112)['status']===422,'supplier GLN change blocked');
     $factor=$plan(114);$expect($factor['status']===200&&str_contains($factor['body'],'Geblokkeerde regels')&&!str_contains($factor['body'],'Volledige prijsversie goedkeuren'),'changed unit factors blocked');
-    $expect($snapshot()===$updated,'all blocked sources leave canonical history unchanged');
+    $expect($plan(115)['status']===422,'nonstandard publication namespace blocked');
+    $expect($plan(116)['status']===422,'multiple supplier groups blocked');
+    $missingDate=$plan(117);$expect($missingDate['status']===200&&str_contains($missingDate['body'],'Geldige prijsdatum ontbreekt')&&!str_contains($missingDate['body'],'Volledige prijsversie goedkeuren'),'message date never becomes price effective date');
+    $conflict=$plan(118);$expect($conflict['status']===200&&str_contains($conflict['body'],'bronvaluta')&&!str_contains($conflict['body'],'Volledige prijsversie goedkeuren'),'header and line currency conflict blocked');
+    $expect($plan(119)['status']===422,'unknown mutation code blocked');
+    $setPlan=$plan(120);$expect($setPlan['status']===200&&str_contains($setPlan['body'],'2.0000')&&str_contains($setPlan['body'],'Volledige prijsversie goedkeuren'),'valid set with identical UoM codes and different conversion factors');
+    $expect($snapshot()===$updated,'all blocked sources and new preview leave canonical history unchanged');
     echo "MATERIAL_SALES_VERSION_PUBLICATION_HTTP=PASS\n";
 }

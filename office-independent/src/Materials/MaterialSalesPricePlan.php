@@ -70,7 +70,7 @@ final class MaterialSalesPricePlan
     }
 
     /** One source article, possibly multiple explicit effective-date base prices. */
-    public function normalize(array $row,string $catalogueDate):array
+    public function normalize(array $row,?string $catalogueStart,?string $catalogueCurrency=null):array
     {
         if($row['issues']!==[])throw new DomainException(implode('; ',array_slice($row['issues'],0,5)));
         $code=self::text($row['code'],128,true);$description=self::text($row['description'],512,true);
@@ -88,13 +88,17 @@ final class MaterialSalesPricePlan
         $prices=[];$dates=[];
         foreach($row['prices']as$p){
             if($p['on_request']!==null&&!in_array(strtolower($p['on_request']),['false','0'],true))throw new DomainException('Prijs op aanvraag of onbekende prijsstatus.');
-            if($p['currency']!=='EUR')throw new DomainException('Alleen expliciete EUR-bronprijzen zijn ondersteund.');
+            // The catalogue header is an explicit source currency, not a
+            // guessed EUR default. Conflicting line/header currencies fail.
+            $currency=$p['currency']??$catalogueCurrency;
+            if($currency!=='EUR'||($catalogueCurrency!==null&&$currency!==$catalogueCurrency))
+                throw new DomainException('Ontbrekende, afwijkende of niet-EUR-bronvaluta.');
             if($p['minimum_quantity']!==null&&bccomp(self::decimal($p['minimum_quantity'],4),'1',4)!==0)
                 throw new DomainException('Staffelprijs: hoeveelheidseenheid vereist een afzonderlijk bewezen koppeling.');
             $priceUnit=self::unit($p['price_unit']);$basis=self::decimal($p['basis']);
-            if($priceUnit===$order&&$priceUnit===$use&&bccomp($a,$b,6)!==0)
-                throw new DomainException('Gelijke gebruiks- en prijseenheid, maar afwijkende prijs-/gebruiksfactor.');
-            $from=self::date($p['from']??$catalogueDate);
+            // A set of three pieces can have one price unit and three use
+            // units even if all three UoM codes are PCE (DICO example 6).
+            $from=self::date($p['from']??$catalogueStart);
             $until=$p['until']===null?null:self::date($p['until']);
             if($until!==null&&$until<$from)throw new DomainException('Einddatum ligt vóór ingangsdatum.');
             if(isset($dates[$from]))throw new DomainException('Meerdere prijzen met dezelfde ingangsdatum.');

@@ -12,6 +12,7 @@ use Brebo\Office\Documents\OfficeCompressedSource;
  */
 final class MaterialSalesCataloguePreview
 {
+    public const SALES_NAMESPACE='http://www.ketenstandaard.nl/artikelbericht/SALES/005';
     public const PAGE_SIZE=50;
     public const MAX_LINES=10000;
     public const MAX_PRICES=20000;
@@ -23,7 +24,9 @@ final class MaterialSalesCataloguePreview
         $reader=new XMLReader();$opened=false;
         $summary=['articles'=>0,'price_records'=>0,'net_prices'=>0,'gtin_records'=>0,'missing_identity'=>0,'duplicate_article_codes'=>0,'multiple_prices'=>0,'missing_net_price'=>0];
         $metadata=['supplier_name'=>[],'supplier_gln'=>[],'catalogue_number'=>[],'catalogue_start'=>[],'root'=>'','namespace'=>''];
-        $rows=[];$seen=[];$lineDepth=null;
+        $rows=[];$seen=[];$lineDepth=null;$groupDepth=null;
+        $scope=['groups'=>0,'suppliers'=>0,'ungrouped_articles'=>0,'foreign_articles'=>0,'supplier_name'=>[],'supplier_gln'=>[],
+            'catalogue_number'=>[],'message_date'=>[],'start_date'=>[],'currency'=>[],'mutation_code'=>[],'price_change_indicator'=>[]];
         try{
             if(!$reader->XML($xml,null,LIBXML_NONET|LIBXML_COMPACT))throw new DomainException('Ongeldige XML-bron.');
             $opened=true;
@@ -31,9 +34,37 @@ final class MaterialSalesCataloguePreview
             while($reader->read()){
                 if(in_array($reader->nodeType,[XMLReader::DOC_TYPE,XMLReader::ENTITY,XMLReader::ENTITY_REF,XMLReader::NOTATION],true)||$reader->depth>64)throw new DomainException('DTD, entiteiten of te diepe XML zijn niet toegestaan.');
                 if($reader->nodeType===XMLReader::END_ELEMENT&&$lineDepth===$reader->depth)$lineDepth=null;
+                if($reader->nodeType===XMLReader::END_ELEMENT&&$groupDepth===$reader->depth)$groupDepth=null;
                 if($reader->nodeType!==XMLReader::ELEMENT)continue;
                 if($reader->depth===0){$metadata['root']=$reader->localName;$metadata['namespace']=$reader->namespaceURI;}
+                // For publication, only the documented SALES005 namespace and
+                // one explicit root Grouping/Supplier scope qualify. Generic
+                // structural previews remain available for other XML variants.
+                if($reader->namespaceURI===self::SALES_NAMESPACE&&$lineDepth===null){
+                    if($reader->depth===1&&$reader->localName==='Grouping'){
+                        $scope['groups']++;
+                        if(!$reader->isEmptyElement)$groupDepth=$reader->depth;
+                    }
+                    $headerTags=['PriceCatalogueNumber'=>'catalogue_number','MessageDate'=>'message_date','Currency'=>'currency',
+                        'MutationCode'=>'mutation_code','PriceChangeIndicator'=>'price_change_indicator','StartDate'=>'start_date'];
+                    if($reader->depth===1&&isset($headerTags[$reader->localName])){
+                        $scope[$headerTags[$reader->localName]][]=$this->scalar($reader);
+                    }elseif($groupDepth!==null&&$reader->depth===$groupDepth+1){
+                        if($reader->localName==='StartDate')$scope['start_date'][]=$this->scalar($reader);
+                        elseif($reader->localName==='Supplier'){
+                            $scope['suppliers']++;
+                            $supplier=$this->element($reader);$issues=[];
+                            foreach(['supplier_name'=>'Name','supplier_gln'=>'GLN']as$key=>$tag){
+                                $value=$this->exact($supplier,$tag,$issues);
+                                if($value!==null)$scope[$key][]=$value;
+                            }
+                            if($issues!==[])throw new DomainException('Leverancier in SALES-groep is niet eenduidig.');
+                        }
+                    }
+                }
                 if($reader->localName==='TradeItemLine'){
+                    if($groupDepth===null)$scope['ungrouped_articles']++;
+                    if($reader->namespaceURI!==self::SALES_NAMESPACE)$scope['foreign_articles']++;
                     if($lineDepth!==null)throw new DomainException('Geneste SALES-artikelregel is niet toegestaan.');
                     if(!$reader->isEmptyElement)$lineDepth=$reader->depth;
                     if(++$summary['articles']>self::MAX_LINES)throw new DomainException('Meer dan 10.000 artikelregels; deze bron vraagt een grotere streaming-import.');
@@ -88,7 +119,7 @@ final class MaterialSalesCataloguePreview
             if(count($metadata['catalogue_start'])!==1)$issues[]='Catalogusdatum ontbreekt of is niet eenduidig.';
             if($summary['missing_identity']>0||$summary['duplicate_article_codes']>0)$issues[]='Ontbrekende of dubbele artikelidentiteiten beoordelen.';
             if($summary['missing_net_price']>0||$summary['multiple_prices']>0)$issues[]='Ontbrekende nettoprijzen of meerdere prijsregels beoordelen.';
-            return ['summary'=>$summary,'metadata'=>$metadata,'issues'=>$issues,'rows'=>$rows,'page'=>$page,'page_size'=>self::PAGE_SIZE,'xml_sha256'=>hash('sha256',$xml)];
+            return ['summary'=>$summary,'metadata'=>$metadata,'scope'=>$scope,'issues'=>$issues,'rows'=>$rows,'page'=>$page,'page_size'=>self::PAGE_SIZE,'xml_sha256'=>hash('sha256',$xml)];
         }finally{if($opened)$reader->close();libxml_clear_errors();libxml_use_internal_errors($previous);}
     }
 
@@ -132,11 +163,21 @@ final class MaterialSalesCataloguePreview
         return $row;
     }
 
+    private function scalar(XMLReader $reader):string
+    {
+        $element=$this->element($reader);
+        if(($element->xpath('./*')?:[])!==[])throw new DomainException('Ongeldig catalogusheaderveld.');
+        $value=trim((string)$element);
+        if(strlen($value)>2048)throw new DomainException('Catalogusheaderveld is te lang.');
+        return $value;
+    }
+
     private function exact(SimpleXMLElement $node,string $path,array &$issues):?string
     {
         $values=$this->nodes($node,$path);
         if(count($values)>1){$issues[]='Meervoudig veld: '.$path;return null;}
         if($values===[])return null;
+        if(($values[0]->xpath('./*')?:[])!==[]){$issues[]='Geen enkelvoudig bronveld: '.$path;return null;}
         $value=trim((string)$values[0]);
         if(strlen($value)>2048){$issues[]='Veld te lang: '.$path;return null;}
         return $value===''?null:$value;
@@ -152,7 +193,7 @@ final class MaterialSalesCataloguePreview
     }
     private function nodes(SimpleXMLElement $node,string $path):array
     {
-        return $node->xpath('./'.implode('/',array_map(static fn(string $tag):string=>'*[local-name()="'.$tag.'"]',explode('/',$path))))?:[];
+        return $node->xpath('./'.implode('/',array_map(static fn(string $tag):string=>'*[local-name()="'.$tag.'" and namespace-uri()=namespace-uri(..)]',explode('/',$path))))?:[];
     }
     private function value(SimpleXMLElement $node,string $path):string
     {

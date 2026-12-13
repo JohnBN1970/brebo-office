@@ -56,6 +56,11 @@ final class MaterialSalesMailReview
         return $values[0];
     }
 
+    private function optionalSingleton(array $values,string $label,int $limit):?string
+    {
+        return $values===[]?null:$this->singleton($values,$label,$limit);
+    }
+
     private function load(string $actor,int $attachment,?string $entry):array
     {
         $raw=[];$sourceBytes=0;
@@ -66,12 +71,26 @@ final class MaterialSalesMailReview
         });
         if(!isset($preview['catalogue'])||$preview['archive']['status']!=='read')throw new DomainException('Selecteer eerst één SALES XML-bestand.');
         $meta=$preview['catalogue']['metadata'];
-        if($meta['root']!=='PriceCatalogue')throw new DomainException('De bron is geen SALES PriceCatalogue.');
+        $scope=$preview['catalogue']['scope'];
+        if($meta['root']!=='PriceCatalogue'||$meta['namespace']!==MaterialSalesCataloguePreview::SALES_NAMESPACE)
+            throw new DomainException('Publicatie vereist de officiële SALES005-artikelberichtnamespace.');
+        if($scope['groups']!==1||$scope['suppliers']!==1||$scope['ungrouped_articles']!==0||$scope['foreign_articles']!==0)
+            throw new DomainException('Publicatie vereist één eenduidige SALES-leveranciersgroep met alle artikelregels in die groep.');
+        $messageDate=$this->optionalSingleton($scope['message_date'],'Berichtdatum',10);
+        $startDate=$this->optionalSingleton($scope['start_date'],'Catalogusstartdatum',10);
+        if($messageDate!==null)$messageDate=MaterialSalesPricePlan::date($messageDate);
+        if($startDate!==null)$startDate=MaterialSalesPricePlan::date($startDate);
+        $mutation=$this->singleton($scope['mutation_code'],'Mutatiecode',4);
+        if(!in_array($mutation,['4','9'],true))throw new DomainException('Onbekende SALES-mutatiecode; volledige of mutatiebron vereist.');
+        $currency=$this->optionalSingleton($scope['currency'],'Catalogusvaluta',3);
+        if($currency!==null&&$currency!=='EUR')throw new DomainException('Alleen EUR-catalogi zijn ondersteund.');
         $metadata=[
-            'supplier_name'=>$this->singleton($meta['supplier_name'],'Leveranciersnaam',255),
-            'supplier_gln'=>MaterialSalesPricePlan::gln($this->singleton($meta['supplier_gln'],'GLN',13)),
-            'catalogue_number'=>$this->singleton($meta['catalogue_number'],'Catalogusnummer',128),
-            'catalogue_date'=>MaterialSalesPricePlan::date($this->singleton($meta['catalogue_start'],'Catalogusdatum',10)),
+            'supplier_name'=>$this->optionalSingleton($scope['supplier_name'],'Leveranciersnaam',255),
+            'supplier_gln'=>MaterialSalesPricePlan::gln($this->singleton($scope['supplier_gln'],'GLN',13)),
+            'catalogue_number'=>$this->singleton($scope['catalogue_number'],'Catalogusnummer',128),
+            'catalogue_date'=>MaterialSalesPricePlan::date($messageDate??$startDate),
+            'message_date'=>$messageDate,'catalogue_start'=>$startDate,'currency'=>$currency,'mutation_code'=>$mutation,
+            'price_change_indicator'=>$this->optionalSingleton($scope['price_change_indicator'],'Prijswijzigingsindicator',5),
             'namespace'=>$meta['namespace'],
         ];
         $source=[
@@ -88,7 +107,7 @@ final class MaterialSalesMailReview
                 $key='#'.strtolower($code);
                 if(isset($seen[$key]))throw new DomainException('Dubbele artikelcode binnen de bron.');
                 $seen[$key]=true;
-                $rows[$key]=$normalizer->normalize($r,$metadata['catalogue_date']);
+                $rows[$key]=$normalizer->normalize($r,$metadata['catalogue_start'],$metadata['currency']);
             }catch(DomainException $e){$blocked[]=['line'=>$r['line'],'code'=>$code??'','reason'=>$e->getMessage()];}
         }
         if(count($raw)!==(int)$preview['catalogue']['summary']['articles'])throw new DomainException('Catalogus is niet volledig ingelezen.');
