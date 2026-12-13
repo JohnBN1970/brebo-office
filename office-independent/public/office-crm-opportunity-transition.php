@@ -56,6 +56,30 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if (in_array($action,['customer_intake_issue','customer_intake_send','customer_intake_revoke','customer_intake_review'],true)) {
+        require_once dirname(__DIR__).'/src/Crm/OfficeDealCustomerIntakePanel.php';
+        $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
+        $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
+        if (!$operator->canEditCrm || !\Brebo\Office\Crm\OfficeDealCustomerIntakePanel::available()
+            || ($origin!==''&&!hash_equals('https://'.$allowed,$origin))
+            || ($fetchSite!==''&&!in_array($fetchSite,['same-origin','none'],true))) {http_response_code(403);exit('Klantintake niet vrijgegeven.');}
+        header('Referrer-Policy: no-referrer');
+        header('X-Robots-Tag: noindex, nofollow, noarchive');
+        try {
+            $result=\Brebo\Office\Crm\OfficeDealCustomerIntakePanel::handle($db,$id,(int)$operator->operatorId,$_POST,time());
+            $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            if (isset($result['issued'],$result['draft'])) {
+                $preview=\Brebo\Office\Crm\OfficeDealCustomerIntakePanel::preview($db,$id,(int)$operator->operatorId,$_SESSION['crm_opportunity_csrf'],$result['issued'],$result['draft']);
+                echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Klantuitnodiging · Office</title><style>body{font:15px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:760px;margin:24px auto;background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:24px}label{display:block;margin:14px 0}input:not([type=hidden]):not([type=checkbox]),textarea,select{box-sizing:border-box;width:100%;font:inherit;padding:10px;border:1px solid #cbd5e1;border-radius:6px}button{font:inherit;background:#175a91;color:#fff;border:0;border-radius:6px;padding:12px 16px}a{color:#175a91}</style></head><body><main>'.$preview.'</main></body></html>';
+                exit;
+            }
+            $_SESSION['deal_customer_intake_notice']=['id'=>$id,'message'=>$result['notice']];
+        } catch (Throwable $e) {
+            // No secret-bearing exception, POST body or mail content in the log/response.
+            $_SESSION['deal_customer_intake_notice']=['id'=>$id,'message'=>'De actie is geweigerd of niet bevestigd. Controleer de actuele Deal, uitnodiging, rechten en bij verzending de Office-mailregistratie.'];
+        }
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=communicatie',true,303);exit;
+    }
     if ($action==='save_deal_intake') {
         if (!$operator->canEditCrm || $item['status']!=='open' || !\Brebo\Office\Intake\OfficeMount::isTest() || !(getenv('OFFICE_CRM_DEAL_INTAKE_SCHEMA_VERIFIED')==='enabled')) {http_response_code(403);exit('Deal-intake niet vrijgegeven.');}
         try {
@@ -1166,7 +1190,20 @@ if ($tab==='overzicht') {
     }
     echo '</section>';
 }
-if ($tab==='communicatie') echo '<p>Dit onderdeel is nog niet aangesloten op de Dealwerkruimte.</p>';
+if ($tab==='communicatie') {
+    require_once dirname(__DIR__).'/src/Crm/OfficeDealCustomerIntakePanel.php';
+    header('Referrer-Policy: no-referrer');
+    $notice=$_SESSION['deal_customer_intake_notice']??null;
+    if (is_array($notice)&&($notice['id']??null)===$id) {
+        echo '<p role="status">'.$h($notice['message']).'</p>';
+        unset($_SESSION['deal_customer_intake_notice']);
+    }
+    if ($operator->canEditCrm) {
+        try {
+            echo \Brebo\Office\Crm\OfficeDealCustomerIntakePanel::render($db,$item,(int)$operator->operatorId,(string)$_SESSION['crm_opportunity_csrf']);
+        } catch (Throwable $e) {echo '<p>Persoonlijke klantintake is tijdelijk niet beschikbaar.</p>';}
+    } else echo '<p>Geen schrijfrecht voor uitnodigingen en klantbeoordeling.</p>';
+}
 if ($tab==='gebouwen' && !$buildingReady) echo '<p>Gebouwbeheer is niet beschikbaar voor deze Deal.</p>';
 if (getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_CRM_DEAL_AUTOSAVE_ENABLED')==='enabled') echo '<span hidden data-office-autosave="enabled"></span>';
 echo '</section></main><script src="/office-test/crm/verkoopkansen/deal.js" defer></script></body></html>';
