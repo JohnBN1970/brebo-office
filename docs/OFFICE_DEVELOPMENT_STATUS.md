@@ -2,6 +2,8 @@
 
 **Bijgewerkt 10 dec 2026.** Dit is het centrale bouwstatusoverzicht voor alle ontwikkelkanalen. GitHub en de actieve Office-test-release blijven leidend. De hoofdactiviteit is nu functioneel afbouwen en verbinden; de uitgevoerde sanering en concrete herstelpunten blijven hieronder traceerbaar.
 
+**13 december 2026 · [#2499](https://github.com/JohnBN1970/brebo-office/issues/2499)** — Sandbox-broker met expliciete beheerstart, SDK-adapter, eigen Git-branch en private voortgang in ontwikkeling. Lokale fictieve Git-ketentest met gesimuleerde SDK en tracker geslaagd. Werkelijke SDK-bevoegdheid, onafhankelijke review, centrale integratie en ingelogde Sandbox-proef staan open. Geen productieactivering.
+
 ## Bouwstatus per onderdeel
 
 Een status geldt voor de genoemde deelfunctie of batch. `In bouw` betekent dat implementatie loopt; `in controle` dat tests, integratie of acceptatie nog lopen; `uitgerold` dat de betreffende release op Office-test is bevestigd; `gereed` dat ook de afgesproken functionele praktijkproef is geslaagd. `Geblokkeerd` benoemt een aantoonbare verhindering. `Nog niet vastgesteld` betekent dat actueel bewijs ontbreekt, niet dat de functie ontbreekt. Er wordt geen totaalpercentage geschat.

@@ -1,3 +1,4 @@
+import contextlib
 import importlib.util
 import json
 import os
@@ -98,7 +99,7 @@ class BrokerTest(unittest.TestCase):
 
     def test_legacy_receipt_schema_upgrade(self):
         path = pathlib.Path(self.temp.name) / "legacy.sqlite3"
-        with sqlite3.connect(path) as db:
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
             db.execute("""CREATE TABLE requests (
                 id TEXT PRIMARY KEY, actor TEXT NOT NULL, release TEXT NOT NULL,
                 module TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
@@ -236,6 +237,90 @@ class BrokerTest(unittest.TestCase):
             payload.update(original)
         with self.assertRaises(ValueError):
             p.issue_state("../actions", rid)
+
+    def test_controlled_build_chain(self):
+        spec = importlib.util.spec_from_file_location("build", ROOT / "deployment/vps/codex/build.py")
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        request = self.request(mode="public-consent")
+        rid = request["id"]
+        self.outbox.submit(request)
+        self.outbox.dispatch_one(Provider("public"), True)
+        provider = broker.GitHubProvider("fixture")
+        provider.visibility = lambda: "public"
+        head = "b" * 40
+        result = {"status": "completed", "conclusion": "success", "head_sha": head}
+        branch = {"repo": {"full_name": broker.REPO}, "sha": head, "ref": "codex/cc-" + rid}
+        def read(path):
+            if path == "/issues/42":
+                return {"number": 42, "html_url": "https://github.com/" + broker.REPO + path,
+                        "state": "open", "body": "Transportreferentie: CC-" + rid}
+            if path == "/pulls/51":
+                return dict(number=51, head=branch, base=dict(branch, ref="develop"),
+                            merged=False, state="open", draft=False)
+            self.assertEqual(path, "/commits/" + head + "/check-runs?per_page=100")
+            return dict(total_count=1, check_runs=[result])
+        provider.request = read
+        base = "a"*40
+        def run(action, key=None, public=True):
+            build.operate(self.outbox, provider, broker.now, dict(action=action, id=rid,
+                kind="improvement", feasible=True, scope="docs/example.md", base=base,
+                instruction="Synthetic edit", authorize_sdk=True, pr=51), public, key)
+        def view():
+            return self.outbox.listing("19")["requests"][0]
+        with self.assertRaises(ValueError):
+            run("assess", public=False)
+        with self.assertRaises(ValueError):
+            run("start")
+        run("assess")
+        run("start")
+        self.assertEqual(view()["phase"], "waiting")
+        calls = []
+        def synthetic(source, instruction, key, active):
+            self.assertTrue(active())
+            self.assertEqual(source, "Before")
+            calls.append(instruction)
+            return "After"
+        build.generate = synthetic
+        build.ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        origin = pathlib.Path(self.temp.name).resolve() / "origin"
+        (origin / "docs").mkdir(parents=True)
+        (origin / "docs/example.md").write_text("Before")
+        build.git(origin, "init", "-b", "develop")
+        build.git(origin, "add", "docs/example.md")
+        build.git(origin, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "fixture")
+        build.REMOTE = origin.as_uri()
+        base = build.git(origin, "rev-parse", "HEAD")
+        with self.outbox.db() as db:
+            db.execute("UPDATE builds SET base=?", (base,))
+        run("start", "fixture")
+        with self.assertRaises(ValueError):
+            run("start", "fixture")
+        self.assertEqual(calls, ["Synthetic edit"])
+        workspace = self.path.parent / ("cc-" + rid)
+        self.assertEqual(build.git(workspace, "branch", "--show-current"), branch["ref"])
+        self.assertEqual(build.git(origin, "rev-parse", "HEAD"), base)
+        self.assertEqual((workspace / "docs/example.md").read_text(), "After")
+        head = branch["sha"] = result["head_sha"] = view()["head"]
+        run("link")
+        self.assertEqual(self.outbox.refresh_one(provider, True), "open")
+        self.assertEqual(view()["ci"], "review")
+        self.assertEqual(self.outbox.listing("20")["requests"], [])
+        result["conclusion"] = "failure"
+        self.outbox.refresh_build(provider, rid)
+        self.assertEqual(view()["ci"], "failed")
+        branch["sha"] = "c"*40
+        self.outbox.refresh_build(provider, rid)
+        self.assertEqual(view()["ci"], "unknown")
+        run("stop")
+        self.assertEqual(view()["phase"], "stopped")
+        with self.assertRaises(ValueError):
+            run("start", "fixture")
+        with self.outbox.db() as db:
+            db.execute("UPDATE requests SET external_id=2498")
+        with self.assertRaises(ValueError):
+            run("assess")
+
 
     def test_validation(self):
         for changes in ({"actor": "0"}, {"id": "../test"}, {"release": "develop"},
