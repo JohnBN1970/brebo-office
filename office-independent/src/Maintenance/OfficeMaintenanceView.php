@@ -97,7 +97,7 @@ final class OfficeMaintenanceView
         require_once dirname(__DIR__).'/Intake/OfficeTheme.php';
         return '<header class="mjop-app-header"><div class="mjop-app-identity"><span class="mjop-app-brand">CompanyControl Sandbox</span><strong>MJOP</strong><small>TESTOMGEVING</small></div><div class="mjop-app-actions">'
             .($buildingId!==null?'<a href="/office-test/onderhoud">Alle onderhoudsplannen</a><a href="/office-test/gebouwen?id='.$buildingId.'">Gebouwendossier</a>':'<a href="/office-test/gebouwen">Gebouwenregister</a>')
-            .'<a href="/office-test/">Naar Office</a>'.\Brebo\Office\Intake\OfficeTheme::controls().'</div></header>';
+             .'<a href="/office-test/">Naar Office</a>'.\Brebo\Office\Intake\OfficeTheme::controls().\Brebo\Office\Intake\OfficeTheme::accountControls(true).'</div></header>';
     }
 
     public static function render(array $context):string
