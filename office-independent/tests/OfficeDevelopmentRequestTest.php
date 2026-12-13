@@ -55,11 +55,14 @@ $normal=OfficeTheme::policy($csp);
 $panelCsp=OfficeTheme::policy($csp,true);
 verify(str_contains($normal,"frame-src 'none'"),'no frame permission on ordinary pages');
 verify(str_contains($panelCsp,'frame-src  https://office-test.brebobv.nl/office-test/instellingen/ontwikkelen/opdracht')&&str_contains($panelCsp,"frame-ancestors 'none'")&&str_contains($panelCsp,"form-action 'self'"),'only fixed panel frame source added');
+verify(Request::payload($base+['allow_duplicate'=>'yes'],'19',$session,$release,$origin,'deals')['allow_duplicate']===true,'explicit duplicate confirmation');
+denied(fn()=>Request::payload($base+['allow_duplicate'=>['yes']],'19',$session,$release,$origin,'deals'),'invalid duplicate confirmation');
 $handler=$root.'/public/office-development-request.php';
 $source=file_get_contents($handler);
 foreach (['OfficeTestSiteAdministratorAccess','brebo_office_test','OfficeSandboxOverview::release','OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED','HTTP_ORIGIN','no-store','htmlspecialchars'] as $gate) verify(str_contains($source,$gate),'handler gate '.$gate);
 verify(!preg_match('/\b(?:exec|shell_exec|system|proc_open|passthru)\s*\(/',$source),'no process execution in web handler');
 verify(str_contains($source,'OfficeDevelopmentContext::verify')&&str_contains($source,'X-Frame-Options: SAMEORIGIN')&&str_contains($source,"frame-ancestors 'self'")&&str_contains($source,"\$list['page_key']=\$page"),'panel has verified context and scoped listing');
+verify(str_contains($source,'Vergelijkbare opdracht gevonden')&&str_contains($source,'data-request-dirty')&&str_contains($source,'Er is nog niets opgeslagen'),'duplicate warning retains draft');
 verify(str_contains($source,'tracker_observed_at')&&str_contains($source,'Afsluiting is geen functionele acceptatie of publicatie')&&str_contains($source,'1800'),'tracker freshness and distinct acceptance');
 foreach ([
     ['GET','/office','office-test.brebobv.nl','on','enabled','enabled','enabled',404],
