@@ -84,6 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 office-independent/deployment/vps/companycontrol-hostname-preflight.py --self-test
+          python3 office-independent/deployment/vps/companycontrol-development-preflight.py --self-test
 
       - name: Validate module diagnostics contract
         shell: bash
