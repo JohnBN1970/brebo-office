@@ -18,7 +18,7 @@ $session=static function(string $a,string $b,int $project=51,string $id='a'):arr
 };
 $evidence=static fn(array $sessions=[],array $active=[],array $exceptions=[])=>['available'=>true,'sessions'=>$sessions,'active'=>$active,'exceptions'=>$exceptions];
 $read=static fn(?array $snap,array $clock,?int $margin=0,?int $at=null)=>Week::project($snap,$clock+[52=>$evidence()],$pairs,2026,50,$at??$now,$margin);
-$five=$session('2026-12-07T06:00:00+00:00','2026-12-07T11:15:00+00:00');
+$five=$session('2026-12-07T06:00:00+00:00','2026-12-07T11:45:00+00:00');
 $eight=$session('2026-12-07T06:00:00+00:00','2026-12-07T15:00:00+00:00');
 $ten=$session('2026-12-07T06:00:00+00:00','2026-12-07T17:00:00+00:00');
 foreach([[$five,18000,10800,'outside_margin'],[$eight,28800,0,'inside_margin'],[$ten,36000,-7200,'outside_margin']] as [$s,$net,$diff,$state]){
