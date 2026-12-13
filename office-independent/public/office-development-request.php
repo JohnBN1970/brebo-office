@@ -63,6 +63,18 @@ $id=bin2hex(random_bytes(16));
 $csrf=OfficeDevelopmentRequest::csrf($operator->sessionId,$id);
 $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 $states=['local'=>'Intern geregistreerd','queued'=>'Wacht op overdracht','sending'=>'Overdracht gestart, bevestiging vereist','submitted'=>'Ontvangen door ontwikkelteam','blocked'=>'Overdracht geblokkeerd','uncertain'=>'Ontvangst onzeker, niet opnieuw verzenden'];
+$trackerStates=[
+    'open'=>'Open bij het ontwikkelteam',
+    'closed_completed'=>'Afgesloten bij het ontwikkelteam',
+    'closed_not_planned'=>'Niet ingepland / afgesloten bij het ontwikkelteam',
+    'closed_unknown'=>'Afgesloten, reden niet bevestigd',
+    'unverified'=>'Actuele ontwikkelstatus niet bevestigd',
+];
+$trackerStamp=static function(mixed $value):?int {
+    if (!is_string($value)||!preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\+00:00\z/D',$value)) return null;
+    $parsed=strtotime($value);
+    return $parsed===false||$parsed>time()?null:$parsed;
+};
 $reasons=['public-not-authorized'=>'Openbare overdracht is niet toegestaan.','destination-not-confirmed'=>'Bestemming niet bevestigd.','visibility-not-confirmed'=>'Zichtbaarheid niet bevestigd.','external-receipt-not-confirmed'=>'Ontvangst bij het ontwikkelteam niet bevestigd.'];
 ?>
 <!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ontwikkelopdracht · CompanyControl Sandbox</title>
@@ -90,6 +102,14 @@ $reasons=['public-not-authorized'=>'Openbare overdracht is niet toegestaan.','de
 <?php foreach ($requests as $row): ?>
 <article><p class="request-muted"><?= $h($row['module']??'') ?> · <?= $h($states[$row['state']??'']??'Onbekend') ?></p>
 <h3><?= $h($row['title']??'') ?></h3>
+<?php if (($row['state']??'')==='submitted'):
+    $tracker=$row['tracker_state']??'unverified';
+    $observed=$trackerStamp($row['tracker_observed_at']??null);
+    $fresh=$observed!==null&&time()-$observed<=1800&&isset($trackerStates[$tracker])&&$tracker!=='unverified';
+?>
+<p><strong><?= $h($fresh?$trackerStates[$tracker]:'Ontwikkelstatus nog niet actueel bevestigd') ?></strong></p>
+<?php if ($observed!==null): ?><p class="request-muted">Laatste bevestigde status: <?= $h(gmdate('d-m-Y H:i',$observed)) ?> UTC. <?= $fresh?'':'Opnieuw controleren vereist. ' ?>Afsluiting is geen functionele acceptatie of publicatie.</p><?php endif; ?>
+<?php endif; ?>
 <details><summary>Omschrijving</summary><pre><?= $h($row['description']??'') ?></pre></details>
 <?php if (($row['detail']??'')!==''): ?><p><?= $h($reasons[$row['detail']]??'Controle door beheer nodig.') ?></p><?php endif; ?>
 <?php if (is_string($_GET['saved']??null)&&$_GET['saved']===($row['id']??null)): ?><p><strong>Opdracht geregistreerd.</strong></p><?php endif; ?>
