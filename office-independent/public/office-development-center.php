@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Brebo\Office\Approval\OfficeSandboxOverview;
+use Brebo\Office\Approval\OfficeSandboxReleasePreparation;
 use Brebo\Office\Approval\OfficeTestSiteAdministratorAccess;
 use Brebo\Office\Approval\OfficeTestModuleAcceptanceRepository;
 use Brebo\Office\Intake\OfficeMount;
@@ -25,6 +26,7 @@ foreach (['WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInte
 require_once $src.'/Approval/OfficeTestSiteAdministratorAccess.php';
 require_once $src.'/Approval/OfficeTestModuleAcceptanceRepository.php';
 require_once $src.'/Approval/OfficeSandboxOverview.php';
+require_once $src.'/Approval/OfficeSandboxReleasePreparation.php';
 try {
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     if ($db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test') {http_response_code(503);exit('Testomgeving niet bevestigd.');}
@@ -35,12 +37,31 @@ try {
 
 $release=OfficeSandboxOverview::release(dirname(__DIR__));
 $overview=null;
+$evidence=null;
 if ($release!==null) {
     try {
         $catalog=require $src.'/Approval/office-test-module-acceptance-catalog.php';
         $acceptance=new OfficeTestModuleAcceptanceRepository($db);
-        $overview=OfficeSandboxOverview::summarize($catalog,static fn(string $module,string $test):?array=>$acceptance->latest($module,$test,$release));
+        $rows=$acceptance->latestForCatalog($catalog,$release);
+        $candidate=OfficeSandboxReleasePreparation::report($release,$catalog,$rows);
+        if (OfficeSandboxOverview::release(dirname(__DIR__))===$release) {
+            $evidence=$candidate;
+            $overview=$candidate['acceptance'];
+        } else {
+            $release=null;
+        }
     } catch (Throwable $e) { /* Do not represent an unavailable ledger as zero progress. */ }
+}
+// Read-only export; the checksum is not a signature or authorization.
+if (isset($_GET['export'])) {
+    if ($_GET['export']!=='release-evidence') {http_response_code(400);exit('Ongeldige export.');}
+    if ($evidence===null||OfficeSandboxOverview::release(dirname(__DIR__))!==$release) {
+        http_response_code(503);exit('Actuele release-informatie niet beschikbaar.');
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="companycontrol-sandbox-release-evidence.json"');
+    echo json_encode($evidence,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT);
+    exit;
 }
 $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 ?>
@@ -63,7 +84,7 @@ $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTI
 <div class="sandbox-actions">
 <section class="sandbox-card"><h2>1. Ontwikkelen</h2><p>Beschrijf de gewenste werking in gewone taal. De automatische registratie van nieuwe ontwikkelopdrachten wordt nog aangesloten.</p><span class="sandbox-disabled">Nieuwe ontwikkelopdracht · nog niet beschikbaar</span></section>
 <section class="sandbox-card"><h2>2. Testen en verbeteren</h2><p>Open de bestaande functionele beoordelingen. Geef akkoord of leg een opmerking vast.</p><a class="sandbox-button" href="/office-test/instellingen/acceptatie">Beoordelen</a></section>
-<section class="sandbox-card"><h2>3. Publiceren</h2><p>De productie-releaseprocedure is nog niet aangesloten. Functionele goedkeuring alleen geeft geen productie vrij.</p><span class="sandbox-disabled">Vrijgeven naar productie · geblokkeerd</span></section>
+<section class="sandbox-card"><h2>3. Publiceren</h2><p>Controleer wat nog nodig is om deze versie veilig vrij te geven.</p><a class="sandbox-button" href="#releasevoorbereiding">Release voorbereiden</a></section>
 </div>
 <section class="sandbox-table"><h2>Functionele beoordeling</h2>
 <p class="sandbox-muted">Alleen geregistreerde beoordelingen van de actieve sandboxversie tellen mee. Dit overzicht is geen ontwikkelplanning of technische releasegoedkeuring.</p>
@@ -84,8 +105,24 @@ $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTI
 </tbody></table>
 <?php endif; ?>
 </section>
+<section class="sandbox-card" id="releasevoorbereiding"><h2>Release voorbereiden</h2>
+<p>Dit overzicht hoort bij de actieve sandboxversie. Het verandert niets aan productie.</p>
+<?php if ($evidence===null): ?>
+<p role="status">Release-informatie ontbreekt. Publiceren is niet mogelijk.</p>
+<?php else: ?>
+<table><thead><tr><th>Controle</th><th>Status</th><th>Toelichting</th></tr></thead><tbody>
+<?php foreach ($evidence['gates'] as $gate): ?>
+<tr><td><?= $h($gate['label']) ?></td><td><strong><?= $h(['confirmed'=>'Bevestigd','blocked'=>'Geblokkeerd','unverified'=>'Nog niet bevestigd'][$gate['status']]) ?></strong></td><td><?= $h($gate['detail']) ?></td></tr>
+<?php endforeach; ?>
+</tbody></table>
+<p><a class="sandbox-button" href="?export=release-evidence">Controleoverzicht exporteren</a></p>
+<p class="sandbox-muted">Export voor beheer; geen publicatiepakket of toestemming. De actuele gegevens worden bij een volgende controle opnieuw gelezen.</p>
+<?php endif; ?>
+<span class="sandbox-disabled">Vrijgeven naar productie · geblokkeerd</span>
+</section>
 <details class="sandbox-detail"><summary>Technisch beheer en release-informatie</summary>
 <p>Actieve sandboxversie: <code><?= $h($release??'Niet bevestigd') ?></code></p>
+<?php if ($evidence!==null): ?><p>Controle-identiteit: <code><?= $h($evidence['evidence_sha256']) ?></code></p><?php endif; ?>
 <p>Actieve productieversie, ontwikkelopdrachten, CI en releasehistorie: nog niet gekoppeld. Publicatie en rollback blijven geblokkeerd totdat de releaseprocedure is gecontroleerd en vrijgegeven.</p>
 <a href="/office-test/instellingen/systeemdiagnostiek">Systeemdiagnostiek openen</a>
 </details>
