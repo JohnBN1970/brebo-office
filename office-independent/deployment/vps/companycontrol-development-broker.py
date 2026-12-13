@@ -151,6 +151,40 @@ class Outbox:
                 state TEXT NOT NULL, checked_at TEXT NOT NULL, observed_at TEXT
             )""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS request_reviews (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL,
+                actor TEXT NOT NULL, release TEXT NOT NULL, decision TEXT NOT NULL,
+                notes TEXT NOT NULL, created TEXT NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS request_reviews_latest ON request_reviews(request_id,seq)")
+
+    def review(self, data):
+        # A local intake decision is NOT a build authorization. This socket
+        # must never invoke Codex, dispatch, shell, or deployment.
+        if set(data) != {"action","id","actor","release","decision","notes","expected"}:
+            raise ValueError("invalid review fields")
+        rid, actor, release, decision, notes, expected = (data[k] for k in
+            ("id","actor","release","decision","notes","expected"))
+        if not valid(r"[a-f0-9]{32}", rid) or not valid(r"[1-9][0-9]{0,19}", actor) \
+           or not valid(r"[a-f0-9]{40}", release) or decision not in ("feasible","rejected","information") \
+           or not isinstance(notes,str) or not 1 <= len(notes.encode("utf-8")) <= 2000 \
+           or not notes.strip() or re.search(r"[\x00-\x09\x0b-\x1f\x7f]",notes) \
+           or type(expected) is not int or expected < 0:
+            raise ValueError("invalid review")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT r.id,b.phase FROM requests r
+                LEFT JOIN builds b ON b.id=r.id AND b.issue=r.external_id
+                WHERE r.id=? AND r.actor=?""", (rid,actor)).fetchone()
+            if row is None or row["phase"] is not None:
+                raise ValueError("not an unstarted owned request")
+            latest = db.execute("SELECT seq FROM request_reviews WHERE request_id=? ORDER BY seq DESC LIMIT 1",(rid,)).fetchone()
+            if expected != (latest["seq"] if latest else 0):
+                raise ValueError("review changed")
+            cursor = db.execute("""INSERT INTO request_reviews(request_id,actor,release,decision,notes,created)
+                VALUES (?,?,?,?,?,?)""", (rid,actor,release,decision,notes.strip(),now()))
+            return {"ok":True,"id":rid,"review_seq":cursor.lastrowid}
+
     @contextlib.contextmanager
     def db(self):
         db = sqlite3.connect(self.path, timeout=3)
@@ -204,10 +238,12 @@ class Outbox:
             rows = db.execute("""SELECT r.id,r.module,r.title,r.description,r.state,r.created,r.updated,
                     r.page_key,r.kind,r.external_id,r.detail,t.state AS tracker_state,t.checked_at AS tracker_checked_at,
                     t.observed_at AS tracker_observed_at,
-                    b.phase,b.head,b.pr,b.ci,b.checked,b.evidence,b.updated AS build_updated
+                    b.phase,b.head,b.pr,b.ci,b.checked,b.evidence,b.updated AS build_updated,
+                    v.seq AS review_seq,v.decision AS review_decision,v.notes AS review_notes,v.created AS review_created,v.release AS review_release
                 FROM requests r LEFT JOIN tracker_status t
                   ON t.request_id=r.id AND t.external_id=r.external_id
                 LEFT JOIN builds b ON b.id=r.id AND b.issue=r.external_id
+                LEFT JOIN request_reviews v ON v.seq=(SELECT MAX(seq) FROM request_reviews WHERE request_id=r.id)
                 WHERE r.actor=? AND (? IS NULL OR r.page_key=?)
                 ORDER BY r.created DESC,r.id DESC LIMIT 15""", (actor,page,page))
             return {"ok": True, "requests": [dict(row) for row in rows]}
@@ -440,6 +476,8 @@ class Handler(socketserver.StreamRequestHandler):
                 response = self.server.outbox.submit(r)
             elif isinstance(r, dict) and set(r) in ({"action", "actor"}, {"action", "actor", "page_key"}) and r["action"] == "list":
                 response = self.server.outbox.listing(r["actor"], r.get("page_key"))
+            elif isinstance(r, dict) and r.get("action") == "review":
+                response = self.server.outbox.review(r)
         except Exception:
             pass
         self.wfile.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")

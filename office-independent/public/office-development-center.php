@@ -43,6 +43,26 @@ $evidence=null;
 $catalog=require $src.'/Approval/office-test-module-acceptance-catalog.php';
 $module=$_GET['module']??null;
 if ($module!==null&&(!is_string($module)||!isset($catalog[$module]))) {http_response_code(400);exit('Onbekende module.');}
+if ($method==='POST'&&($_POST['action']??null)==='request-review') {
+    if (isset($_GET['export'])||$module!==null||getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')!=='enabled'
+        ||($_SERVER['HTTP_ORIGIN']??'')!=='https://office-test.brebobv.nl') {http_response_code(400);exit('Ongeldige opdrachtbeoordeling.');}
+    $id=$_POST['request_id']??null;$decision=$_POST['decision']??null;$notes=$_POST['notes']??null;
+    $token=$_POST['csrf']??null;$expected=$_POST['expected']??null;
+    if ($release===null||($_POST['release']??null)!==$release) {http_response_code(409);exit('Sandboxversie gewijzigd.');}
+    if (!is_string($id)||!preg_match('/\A[a-f0-9]{32}\z/D',$id)||!is_string($expected)||!preg_match('/\A[0-9]{1,15}\z/D',$expected)
+        ||!is_string($token)||!hash_equals(hash_hmac('sha256','cc-request-review-v1:'.$release.':'.$id.':'.$expected,$operator->sessionId),$token)
+        ||!in_array($decision,['feasible','rejected','information'],true)||!is_string($notes)||trim($notes)===''||strlen($notes)>2000) {
+        http_response_code(422);exit('Ongeldige opdrachtbeoordeling; toelichting verplicht.');
+    }
+    try {
+        require_once $src.'/Approval/OfficeDevelopmentRequest.php';
+        if (OfficeSandboxOverview::release(dirname(__DIR__))!==$release) {http_response_code(409);exit('Sandboxversie gewijzigd.');}
+        $receipt=\Brebo\Office\Approval\OfficeDevelopmentRequest::call(['action'=>'review','id'=>$id,'actor'=>$operator->operatorId,
+            'release'=>$release,'decision'=>$decision,'notes'=>trim(str_replace(["\r\n","\r"],"\n",$notes)),'expected'=>(int)$expected]);
+        if (($receipt['id']??null)!==$id||!is_int($receipt['review_seq']??null)) throw new RuntimeException('Geen bevestiging.');
+    } catch (Throwable $e) {http_response_code(409);exit('Beoordeling niet bevestigd. Open het overzicht opnieuw; de service kan een update nodig hebben.');}
+    header('Location: /office-test/instellingen/ontwikkelen#ontwikkelwachtrij',true,303);exit;
+}
 if ($method==='POST') {
     if (isset($_GET['export'])||$module===null||($_SERVER['HTTP_ORIGIN']??'')!=='https://office-test.brebobv.nl') {http_response_code(400);exit('Ongeldige beoordeling.');}
     $postedRelease=$_POST['release']??null;
@@ -126,12 +146,13 @@ if ($release!==null&&getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')==='enabl
 <?php else:
     $groups=['received'=>[],'assessment'=>[],'development'=>[],'review'=>[],'attention'=>[]];
     foreach ($queue as $item) {
-        $phase=$item['phase']??null;$state=$item['state']??null;$ci=$item['ci']??null;
+        $phase=$item['phase']??null;$state=$item['state']??null;$ci=$item['ci']??null;$decision=$item['review_decision']??null;
         $group=match(true) {
             in_array($state,['blocked','uncertain','sending'],true),in_array($phase,['attention','stopped'],true),$ci==='failed'=>'attention',
             $phase==='linked'&&in_array($ci,['review','merged'],true)=>'review',
             in_array($phase,['running','built','linked'],true)=>'development',
-            in_array($phase,['assessed','waiting'],true)=>'assessment',
+            in_array($phase,['assessed','waiting'],true),$decision==='feasible'=>'assessment',
+            in_array($decision,['rejected','information'],true)=>'attention',
             default=>'received',
         };
         $groups[$group][]=$item;
@@ -148,6 +169,23 @@ if ($release!==null&&getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')==='enabl
 <p><?= nl2br($h($item['description']??'')) ?></p>
 <p class="sandbox-muted">Registratie: <?= $h($item['created']??'') ?> · Fase: <?= $h($item['phase']??'nog niet beoordeeld') ?><?php if (isset($item['external_id'])): ?> · Issue #<?= $h($item['external_id']) ?><?php endif; ?></p>
 <p><a href="/office-test/instellingen/ontwikkelen/opdracht#opdracht-<?= $h($item['id']??'') ?>">Open opdracht en technisch bewijs</a></p>
+<?php if (isset($item['review_decision'])): ?>
+<p><strong><?= $h(['feasible'=>'Haalbaar','rejected'=>'Afgewezen','information'=>'Aanvullende informatie nodig'][$item['review_decision']]??'Onbekend') ?></strong> · <?= $h($item['review_created']??'') ?></p>
+<p><?= nl2br($h($item['review_notes']??'')) ?></p>
+<?php endif; ?>
+<?php if (array_key_exists('review_seq',$item)&&($item['phase']??null)===null&&$release!==null):
+    $seq=(string)($item['review_seq']??0);
+    $token=hash_hmac('sha256','cc-request-review-v1:'.$release.':'.$item['id'].':'.$seq,$operator->sessionId);
+?>
+<form method="post" action="/office-test/instellingen/ontwikkelen">
+<input type="hidden" name="action" value="request-review"><input type="hidden" name="request_id" value="<?= $h($item['id']) ?>">
+<input type="hidden" name="release" value="<?= $h($release) ?>"><input type="hidden" name="expected" value="<?= $h($seq) ?>"><input type="hidden" name="csrf" value="<?= $h($token) ?>">
+<label>Besluit <select name="decision"><option value="feasible">Haalbaar</option><option value="rejected">Afwijzen</option><option value="information">Aanvullende informatie vragen</option></select></label>
+<label style="display:block;margin:10px 0">Toelichting (verplicht)<textarea name="notes" required maxlength="2000" style="display:block;width:100%;box-sizing:border-box"></textarea></label>
+<button class="sandbox-button" type="submit">Besluit vastleggen</button>
+<p class="sandbox-muted">Dit besluit blijft intern. Het start geen Codex-opdracht en wijzigt geen extern issue.</p>
+</form>
+<?php elseif (!array_key_exists('review_seq',$item)): ?><p class="sandbox-muted">Beoordelingsbediening vereist de bijgewerkte lokale ontwikkelservice.</p><?php endif; ?>
 </details>
 <?php endforeach; endforeach; endif; ?>
 <p><a class="sandbox-button" href="/office-test/instellingen/ontwikkelen/opdracht">Opdrachtenoverzicht</a> <span class="sandbox-disabled">Codex-start · afzonderlijke beheerautorisatie vereist</span></p>
