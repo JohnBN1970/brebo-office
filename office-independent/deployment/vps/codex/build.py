@@ -68,7 +68,7 @@ def develop(directory, task, instruction, key, active):
     return git(directory, "rev-parse", "HEAD")
 
 
-def operate(box, provider, now, data, public=False, key=None):
+def operate(box, provider, now, data, public=False, key=None, released=False):
     action, rid = data["action"], data["id"]
     require(re.fullmatch("[a-f0-9]{32}", rid))
     with box.db() as db:
@@ -104,9 +104,18 @@ def operate(box, provider, now, data, public=False, key=None):
             db.execute("INSERT INTO builds(id,issue,phase,scope,base,updated) VALUES (?,?,'assessed',?,?,?)",
                        (rid, row["external_id"], data["scope"], data["base"], now()))
             return
+        current = db.execute("SELECT * FROM requests WHERE id=? AND state='submitted'", (rid,)).fetchone()
+        require(current and dict(current) == dict(row))
         task = db.execute("SELECT * FROM builds WHERE id=? AND issue=?", (rid, row["external_id"])).fetchone()
         require(task)
-        require(action == "start" and task["phase"] in ("assessed", "waiting")
+        if released:
+            auth = db.execute("SELECT * FROM build_authorizations WHERE id=?", (rid,)).fetchone()
+            review = db.execute("SELECT * FROM request_reviews WHERE request_id=? ORDER BY seq DESC LIMIT 1", (rid,)).fetchone()
+            require(key and auth and review and auth["actor"] == row["actor"] == review["actor"]
+                    and auth["review_seq"] == review["seq"] and review["decision"] == "feasible"
+                    and auth["release"] == review["release"] == task["base"]
+                    and auth["scope"] == task["scope"] and auth["instruction"] == data["instruction"])
+        require(action == "start" and task["phase"] in (("release-claimed",) if released else ("assessed", "waiting"))
                 and data["scope"] == task["scope"] and data["base"] == task["base"]
                 and data["authorize_sdk"] is True and isinstance(data["instruction"], str)
                 and 0 < len(data["instruction"].strip()) <= 2000)
@@ -125,6 +134,36 @@ def operate(box, provider, now, data, public=False, key=None):
         with box.db() as db:
             db.execute("UPDATE builds SET phase=?,head=?,updated=? WHERE id=? AND phase='running'",
                        ("built" if head else "attention", head, now(), rid))
+
+
+def run_authorized(box, provider, now, public, key):
+    """Existing isolated dispatcher consumes one explicit authorization; never retries a claim."""
+    if not key or not box.sdk_release_enabled:
+        return "idle"
+    with box.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM builds WHERE phase IN ('release-claimed','running') LIMIT 1").fetchone():
+            return "build-active-or-needs-reconciliation"
+        auth = db.execute("""SELECT a.* FROM build_authorizations a
+            JOIN builds b ON b.id=a.id WHERE b.phase='release-queued'
+            ORDER BY a.created,a.id LIMIT 1""").fetchone()
+        if not auth:
+            return "idle"
+        auth = dict(auth)
+        require(db.execute("UPDATE builds SET phase='release-claimed',updated=? WHERE id=? AND phase='release-queued'",
+                           (now(), auth["id"])).rowcount == 1)
+    try:
+        operate(box, provider, now, dict(action="start", id=auth["id"], base=auth["release"],
+                scope=auth["scope"], instruction=auth["instruction"], authorize_sdk=True),
+                public, key, released=True)
+    except Exception:
+        with box.db() as db:
+            db.execute("UPDATE builds SET phase='attention',updated=? WHERE id=? AND phase='release-claimed'",
+                       (now(), auth["id"]))
+        return "build-attention"
+    with box.db() as db:
+        phase = db.execute("SELECT phase FROM builds WHERE id=?", (auth["id"],)).fetchone()
+    return "build-" + phase["phase"]
 
 
 def command(box, provider_type, now):
