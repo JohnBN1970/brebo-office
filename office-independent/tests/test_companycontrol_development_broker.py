@@ -202,6 +202,34 @@ class BrokerTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("BLOCKED=ROOT_REQUIRED", result.stderr)
 
+    def test_installer_credential_metadata_from_systemd(self):
+        installer = ROOT / "deployment/vps/companycontrol-development-install.sh"
+        parser = installer.read_text().split("# BEGIN CREDENTIAL_MAP_PARSER\n", 1)[1].split("# END CREDENTIAL_MAP_PARSER", 1)[0]
+        prefix = "/etc/brebo-office-test-development/"
+        github = prefix + "github-issues-token"
+        sdk = prefix + "codex-api-key"
+        def parse(data):
+            return subprocess.run(["bash", "-c", parser + '\nparse_credential_map "$1" "$2"', "fixture", github, sdk],
+                                  input=json.dumps(data), text=True, capture_output=True)
+        for pairs, expected in (([["github-issues-token", github]], "absent"),
+                                 ([["github-issues-token", github], ["codex-api-key", sdk]], "present"),
+                                 ([["codex-api-key", sdk], ["github-issues-token", github]], "present")):
+            result = parse({"type": "a(ss)", "data": pairs})
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, expected))
+        for data in (
+            {"type": "a(ss)", "data": []},
+            {"type": "a(ss)", "data": [["other-github-issues-token", github]]},
+            {"type": "a(ss)", "data": [["github-issues-token", github+"-wrong"]]},
+            {"type": "a(ss)", "data": [["github-issues-token", github], ["codex-api-key", sdk+"-wrong"]]},
+            {"type": "a(ss)", "data": [["github-issues-token", github], ["github-issues-token", github]]},
+            {"type": "a(ss)", "data": ["github-issues-token:"+github]},
+            {"type": "s", "data": "github-issues-token:"+github},
+        ):
+            result = parse(data)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("BLOCKED=", result.stderr)
+            self.assertEqual(result.stdout, "")
+
     def test_static_catalog_matches_php(self):
         php = ROOT / "src/Approval/OfficeDevelopmentContext.php"
         code = 'require '+json.dumps(str(php))+'; echo json_encode(\\Brebo\\Office\\Approval\\OfficeDevelopmentContext::PAGES);'

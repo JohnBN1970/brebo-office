@@ -26,6 +26,7 @@ socket=/run/brebo-office-test-development/requests.sock
 dropdir=/etc/systemd/system/brebo-office-test-development-dispatch.service.d
 drop="$dropdir/90-companycontrol-sdk-release.conf"
 key="$config/codex-api-key"
+github_key="$config/github-issues-token"
 broker_file="$lib/companycontrol-development-broker.py"
 build_file="$lib/codex/build.py"
 broker_blob=e3a591026a0a63ba99596aff0db8e108891809f9
@@ -47,6 +48,40 @@ blob(){
 release(){
   [[ $(realpath -e "$root/current") == "$root/releases/$expected" ]] || fail ACTIVE_SANDBOX_RELEASE_MISMATCH
   [[ $(cat "$root/releases/$expected/.office-source-sha") == "$expected" ]] || fail RELEASE_MARKER_MISMATCH
+}
+# BEGIN CREDENTIAL_MAP_PARSER
+# systemctl show need not render structured D-Bus properties. Read the actual
+# manager property a(ss); it contains IDs and source paths, never key contents.
+parse_credential_map(){
+  python3 -c '
+import json, sys
+try:
+    obj = json.load(sys.stdin)
+    if not isinstance(obj, dict) or obj.get("type") != "a(ss)" or not isinstance(obj.get("data"), list):
+        raise ValueError()
+    pairs = obj["data"]
+    if any(not isinstance(p, list) or len(p) != 2 or not all(isinstance(v, str) for v in p) for p in pairs):
+        raise ValueError()
+    entries = dict(pairs)
+    if len(entries) != len(pairs):
+        raise ValueError()
+except (ValueError, TypeError):
+    raise SystemExit("BLOCKED=CREDENTIAL_METADATA_INVALID")
+if entries.get("github-issues-token") != sys.argv[1]:
+    raise SystemExit("BLOCKED=EXISTING_GITHUB_CREDENTIAL_UNAVAILABLE_OR_DIFFERENT")
+if "codex-api-key" not in entries:
+    print("absent")
+elif entries["codex-api-key"] == sys.argv[2]:
+    print("present")
+else:
+    raise SystemExit("BLOCKED=DIFFERENT_EXISTING_SDK_CREDENTIAL")
+' "$1" "$2"
+}
+# END CREDENTIAL_MAP_PARSER
+credential_state(){
+  busctl --system --json=short get-property org.freedesktop.systemd1 \
+    /org/freedesktop/systemd1/unit/brebo_2doffice_2dtest_2ddevelopment_2ddispatch_2eservice \
+    org.freedesktop.systemd1.Service LoadCredential | parse_credential_map "$github_key" "$key"
 }
 preflight(){
   release
@@ -72,9 +107,11 @@ preflight(){
   blob "$lib/codex/run.mjs" 4ffd44804866a894aceb5d66a009906238c5d2f7
   blob "$lib/codex/package-lock.json" f06be61680af9091ec65897816766b79fe13873d
   blob "$lib/codex/package.json" 50f63d35c4c999be83d20703de1331559709b8c4
-  credentials=$(systemctl show -p LoadCredential --value "$dispatch")
-  [[ "$credentials" == *github-issues-token:* ]] || fail EXISTING_GITHUB_CREDENTIAL_UNAVAILABLE
-  if [[ "$credentials" == *codex-api-key:* && "$credentials" != *"codex-api-key:$key"* ]]; then fail DIFFERENT_EXISTING_SDK_CREDENTIAL; fi
+  sdk_credential=$(credential_state) || fail CREDENTIAL_METADATA_NOT_VERIFIED
+  root_file "$github_key"
+  [[ -s "$github_key" ]] || fail GITHUB_CREDENTIAL_FILE_EMPTY
+  local gm; gm=$(stat -c '%a' "$github_key")
+  (( (8#$gm & 0077) == 0 )) || fail GITHUB_CREDENTIAL_FILE_PERMISSIONS
   blob "$root/releases/$expected/deployment/vps/companycontrol-development-broker.py" "$broker_blob"
   blob "$root/releases/$expected/deployment/vps/codex/build.py" "$build_blob"
 }
@@ -85,8 +122,8 @@ verify_installed(){
   blob "$build_file" "$build_blob"
   root_file "$drop"
   grep -Fxq 'TimeoutStartSec=600' "$drop" || fail DISPATCH_TIMEOUT_NOT_VERIFIED
-  local c; c=$(systemctl show -p LoadCredential --value "$dispatch")
-  [[ "$c" == *github-issues-token:* && "$c" == *"codex-api-key:$key"* ]] || fail DISPATCH_CREDENTIAL_CONFIGURATION_NOT_CONFIRMED
+  local c; c=$(credential_state) || fail CREDENTIAL_METADATA_NOT_VERIFIED
+  [[ "$c" == present ]] || fail DISPATCH_CREDENTIAL_CONFIGURATION_NOT_CONFIRMED
   python3 - "$config" "$state/requests.sqlite3" <<'PY' || fail AUTHORIZATION_CONFIGURATION_NOT_VERIFIED
 import pathlib, re, sqlite3, sys
 config = pathlib.Path(sys.argv[1])
@@ -192,7 +229,7 @@ for name in ('serve.env','dispatch.env'):
     (stage/name).write_text('\n'.join(lines+['CC_DEV_SDK_RELEASE_ENABLED=true'])+'\n')
 PY
 printf '[Service]\nTimeoutStartSec=600\n' > "$stage/drop-in.conf"
-if [[ "$credentials" != *"codex-api-key:$key"* ]] || { [[ -f "$drop" ]] && grep -Fq "LoadCredential=codex-api-key:$key" "$drop"; }; then
+if [[ "$sdk_credential" == absent ]] || { [[ -f "$drop" ]] && grep -Fxq "LoadCredential=codex-api-key:$key" "$drop"; }; then
   printf 'LoadCredential=codex-api-key:%s\n' "$key" >> "$stage/drop-in.conf"
 fi
 release
