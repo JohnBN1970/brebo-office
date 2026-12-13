@@ -55,7 +55,7 @@ function officeTestInnovationIdeaAcceptance(PDO $db, array $fixture): void
         if (($adminView['admin']??false)!==true||!in_array($uuid,array_column($adminView['ideas'],'id'),true)) {
             throw new RuntimeException('INNOVATION_IDEA_ADMIN_BOARD_READ_FAILED');
         }
-        $duplicate=$repo->create($creator,$idea|['idea_uuid'=>$duplicateUuid]);
+        $duplicate=$repo->create($creator,array_replace($idea,['idea_uuid'=>$duplicateUuid]));
         if (($duplicate['duplicate']??false)!==true||empty($duplicate['matches'])) {
             throw new RuntimeException('INNOVATION_IDEA_DUPLICATE_WARNING_FAILED');
         }
@@ -70,13 +70,13 @@ function officeTestInnovationIdeaAcceptance(PDO $db, array $fixture): void
             throw new RuntimeException('INNOVATION_IDEA_IDEMPOTENCY_FAILED');
         }
         try {
-            $repo->transition($admin,$review|['event_uuid'=>bin2hex(random_bytes(16)),'expected_revision'=>1]);
+            $repo->transition($admin,array_replace($review,['event_uuid'=>bin2hex(random_bytes(16)),'expected_revision'=>1]));
             throw new RuntimeException('INNOVATION_IDEA_STALE_REVISION_ACCEPTED');
         } catch (DomainException $expected) {
             if ($expected->getMessage()==='INNOVATION_IDEA_STALE_REVISION_ACCEPTED') throw $expected;
         }
         try {
-            $repo->transition($creator,$review|['event_uuid'=>bin2hex(random_bytes(16)),'expected_revision'=>2]);
+            $repo->transition($creator,array_replace($review,['event_uuid'=>bin2hex(random_bytes(16)),'expected_revision'=>2]));
             throw new RuntimeException('INNOVATION_IDEA_NONADMIN_REVIEW_ACCEPTED');
         } catch (DomainException $expected) {
             if ($expected->getMessage()==='INNOVATION_IDEA_NONADMIN_REVIEW_ACCEPTED') throw $expected;
