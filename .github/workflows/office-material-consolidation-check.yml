@@ -4,12 +4,17 @@ on:
   pull_request:
     paths:
       - 'office-independent/schema/office-canonical-material-catalog.sql'
+      - 'office-independent/schema/office-material-supplier-events.sql'
+      - 'office-independent/deployment/vps/material-supplier-events-migrate.php'
+      - 'office-independent/deployment/hostinger/inventory-legacy-material-source.php'
       - 'office-independent/deployment/vps/material-catalog-migrate.php'
       - 'office-independent/tests/MaterialImportHttpTest.php'
       - 'office-independent/public/office-materials.php'
       - 'office-independent/src/Intake/OfficeNavigation.php'
       - 'office-independent/src/Materials/**'
       - 'office-independent/src/WorkingBudget/StockLedgerService.php'
+      - 'office-independent/src/WorkingBudget/StockLotPickPlanner.php'
+      - 'office-independent/tests/StockReceiptPickFixture.php'
       - 'office-independent/src/WorkingBudget/StockPurchaseControl.php'
       - 'office-independent/src/WorkingBudget/PurchaseOrderService.php'
       - 'office-independent/src/WorkingBudget/PurchaseOrderIssueService.php'
@@ -18,6 +23,10 @@ on:
       - 'office-independent/tests/StockPurchaseReviewHttpFixture.php'
       - 'office-independent/public/office-governance.php'
       - 'office-independent/src/Resources/OfficeStockWorkspace.php'
+      - 'office-independent/src/Resources/OfficeStockLotMetadata.php'
+      - 'office-independent/schema/office-stock-lot-metadata.sql'
+      - 'office-independent/deployment/vps/stock-lot-metadata-migrate.php'
+      - 'office-independent/deployment/vps/material-catalog-install.sh'
       - 'office-independent/public/office-stock.php'
       - 'office-independent/resources/office-stock.css'
       - 'office-independent/tests/OfficeStockWorkspaceHttpFixture.php'
@@ -78,6 +87,9 @@ jobs:
         run: |
           set -euo pipefail
           php -l office-independent/src/Resources/OfficeStockWorkspace.php
+          php -l office-independent/src/Resources/OfficeStockLotMetadata.php
+          php -l office-independent/deployment/vps/stock-lot-metadata-migrate.php
+          bash -n office-independent/deployment/vps/material-catalog-install.sh
           php -l office-independent/public/office-stock.php
           php -l office-independent/tests/OfficeStockWorkspaceHttpFixture.php
           php -l office-independent/src/Intake/OfficeNavigation.php
@@ -91,6 +103,8 @@ jobs:
           php -l office-independent/src/WorkingBudget/PurchaseOrderIssueService.php
           php -l office-independent/src/Governance/Infrastructure/PdoOfficeGovernanceStore.php
           php -l office-independent/src/WorkingBudget/StockLedgerService.php
+          php -l office-independent/src/WorkingBudget/StockLotPickPlanner.php
+          php -l office-independent/tests/StockReceiptPickFixture.php
           php -l office-independent/tests/StockLedgerMariaDbTest.php
           php -l scripts/deployment/office_test_stock_ledger_migration.php
           php -l office-independent/src/WorkingBudget/MaterialSupplyPlanner.php
@@ -129,6 +143,10 @@ jobs:
         run: |
           set -euo pipefail
           php -l office-independent/deployment/vps/material-catalog-migrate.php
+          php -l office-independent/deployment/vps/material-supplier-events-migrate.php
+          php -l office-independent/deployment/hostinger/inventory-legacy-material-source.php
+          php -l office-independent/src/Materials/MaterialSupplierRegistry.php
+          php -l office-independent/public/office-materials.php
           php -r '$db=new PDO("mysql:host=127.0.0.1;port=3306","root",getenv("MATERIAL_TEST_PASSWORD"),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$db->exec("CREATE DATABASE office_material_import_test CHARACTER SET utf8mb4");'
           php office-independent/tests/MaterialImportHttpTest.php
       - name: Verify additive migration only
@@ -136,7 +154,7 @@ jobs:
           set -euo pipefail
           grep -Fq 'CREATE TABLE IF NOT EXISTS office_work_budget_material_identity' office-independent/deployment/hostinger/sql/office-work-budget-material-identity.sql
           grep -Fq 'CREATE TABLE IF NOT EXISTS office_work_budget_receipts' office-independent/deployment/hostinger/sql/office-work-budget-procurement.sql
-          if grep -Ei '(^|[[:space:]])(DROP|TRUNCATE|DELETE|UPDATE|ALTER)[[:space:]]' office-independent/deployment/hostinger/sql/office-work-budget-material-identity.sql office-independent/deployment/hostinger/sql/office-work-budget-procurement.sql office-independent/schema/office-stock-ledger.sql; then
+          if grep -Ei '(^|[[:space:]])(DROP|TRUNCATE|DELETE|UPDATE|ALTER)[[:space:]]' office-independent/deployment/hostinger/sql/office-work-budget-material-identity.sql office-independent/deployment/hostinger/sql/office-work-budget-procurement.sql office-independent/schema/office-stock-ledger.sql office-independent/schema/office-stock-lot-metadata.sql office-independent/schema/office-material-supplier-events.sql; then
             echo 'Destructive migration operation rejected' >&2
             exit 1
           fi

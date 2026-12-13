@@ -10,6 +10,7 @@ use Throwable;
 require_once __DIR__.'/MaterialIdentityReadModel.php';
 require_once __DIR__.'/PurchaseOrderService.php';
 require_once __DIR__.'/PurchaseReceiptService.php';
+require_once __DIR__.'/StockLotPickPlanner.php';
 
 /**
  * Resources owns the single central physical stock/reservation ledger. Quantities are exact thousandths.
@@ -93,6 +94,121 @@ final class StockLedgerService
     {
         return $this->transaction(function() use ($actor,$position): array {
             return self::state($this->lockPosition($actor,$position,'read'));
+        });
+    }
+
+    /** Existing receipt-held stock only. Policy and physical lot evidence must
+     * be resolved by trusted local server adapters, never supplied by a browser.
+     * Released/returned/general stock cannot be reconstructed as dated lots. */
+    public function previewReceiptPick(int $actor,int $project,int $line,int $position,int $quantity,string $neededOn,
+        Closure $resolvePolicy,Closure $resolveEvidence):array
+    {
+        self::positive($quantity);
+        return $this->transaction(function()use($actor,$project,$line,$position,$quantity,$neededOn,$resolvePolicy,$resolveEvidence):array{
+            $source=$this->lockLine($actor,$project,$line,'issue_material');
+            $row=$this->lockPosition($actor,$position,'issue');
+            $this->matchLine($row,$source);
+            return $this->receiptPickPlan($actor,$project,$line,$row,$quantity,$neededOn,$resolvePolicy,$resolveEvidence);
+        });
+    }
+
+    private function receiptPickPlan(int $actor,int $project,int $line,array $row,int $quantity,string $neededOn,
+        Closure $resolvePolicy,Closure $resolveEvidence):array
+    {
+        $state=self::state($row);
+        if($state['physical_milli']===null)throw new DomainException('Count warehouse before lot selection.');
+        $position=$state['position_id'];$article=$state['catalogue_article_id'];
+        $method=$resolvePolicy($article,$position,$actor);
+        if(!is_string($method)||!in_array($method,['FIFO','FEFO'],true))throw new DomainException('Verified article picking policy unavailable.');
+        $scope=['position_id'=>$position,'project_id'=>$project,'baseline_line_id'=>$line,
+            'catalogue_article_id'=>$article,'revision'=>$state['revision'],'held_milli'=>0,'article_key'=>(string)$row['article_key']];
+        $lots=[];
+        $rows=$this->query('SELECT a.*,r.quantity_milli AS source_quantity,r.received_at,l.baseline_line_id AS source_line,
+            o.project_id AS source_project,o.status FROM office_stock_receipt_allocations a
+            JOIN office_work_budget_receipts r ON r.id=a.receipt_id
+            JOIN office_work_budget_purchase_order_lines l ON l.id=r.order_line_id
+            JOIN office_work_budget_purchase_orders o ON o.id=l.order_id
+            WHERE a.position_id=? AND a.baseline_line_id=? AND a.held_milli>0 ORDER BY a.receipt_id LIMIT 1001 FOR UPDATE',[$position,$line])->fetchAll(PDO::FETCH_ASSOC);
+        if(count($rows)>1000)throw new DomainException('Too many receipt lots for a single controlled pick.');
+        foreach($rows as$lot){
+            $id=self::positive($lot['receipt_id']);$held=self::positive($lot['held_milli']);
+            $issued=self::num($lot['issued_milli']);$released=self::num($lot['released_milli']);
+            if(self::positive($lot['project_id'])!==$project||self::positive($lot['source_project'])!==$project
+                ||self::positive($lot['source_line'])!==$line||$lot['status']!=='issued'
+                ||self::positive($lot['source_quantity'])!==self::positive($lot['received_milli'])
+                ||self::add(self::add($held,$issued),$released)!==self::positive($lot['received_milli'])
+                ||self::num($lot['returned_milli'])>$issued)throw new DomainException('Receipt lot does not reconcile to canonical purchase.');
+            $scope['held_milli']=self::add($scope['held_milli'],$held);
+            $evidence=$resolveEvidence($id,$position,$actor);
+            if($evidence===null)$evidence=['expiry_kind'=>'unknown','expires_on'=>null,'quality_state'=>'unknown','evidence_ref'=>null];
+            if(!is_array($evidence))throw new DomainException('Invalid verified lot evidence.');
+            foreach(['expiry_kind','expires_on','quality_state','evidence_ref']as$field){
+                if(!array_key_exists($field,$evidence))throw new DomainException('Incomplete lot evidence.');
+            }
+            $lots[]=['position_id'=>$position,'project_id'=>$project,'baseline_line_id'=>$line,'catalogue_article_id'=>$article,
+                'article_key'=>$scope['article_key'],'lot_id'=>$id,'held_milli'=>$held,'received_at'=>$lot['received_at'],
+                'expiry_kind'=>$evidence['expiry_kind'],'expires_on'=>$evidence['expires_on'],
+                'quality_state'=>$evidence['quality_state'],'evidence_ref'=>$evidence['evidence_ref']];
+        }
+        // Verify even a missing/corrupt canonical join cannot disappear from the pick.
+        $heldCheck=0;
+        foreach($this->query('SELECT held_milli FROM office_stock_receipt_allocations WHERE position_id=? AND baseline_line_id=? FOR UPDATE',[$position,$line])->fetchAll(PDO::FETCH_COLUMN)as$n){
+            $heldCheck=self::add($heldCheck,self::num($n));
+        }
+        if($heldCheck!==$scope['held_milli']||$heldCheck>$state['reserved_milli'])throw new DomainException('Receipt pick coverage is not reconciled.');
+        $today=(new \DateTimeImmutable('today',new \DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
+        return StockLotPickPlanner::plan($scope,$lots,$quantity,$method,$today,$neededOn);
+    }
+
+    /** Atomic approved multi-receipt pick; same canonical movements and audit as
+     * issueReceipt. No partial posting on a shortage or stale proposal. An
+     * exact retry returns all original movement results, not a second issue. */
+    public function issueReceiptPick(int $actor,int $project,int $line,int $position,array $plan,string $key,string $reason,
+        Closure $resolvePolicy,Closure $resolveEvidence):array
+    {
+        self::key($key);$reason=self::label($reason,500);
+        $hash=$plan['plan_sha256']??null;$scope=$plan['scope']??null;$allocations=$plan['allocations']??null;
+        if(!is_string($hash)||!preg_match('/^[a-f0-9]{64}$/D',$hash)||!hash_equals($hash,StockLotPickPlanner::digest($plan))
+            ||($plan['status']??null)!=='ready'||($plan['shortage_milli']??null)!==0
+            ||!is_array($scope)||($scope['position_id']??null)!==$position||($scope['project_id']??null)!==$project
+            ||($scope['baseline_line_id']??null)!==$line||!is_array($allocations)||!array_is_list($allocations)
+            ||$allocations===[]||count($allocations)>1000||!is_string($plan['needed_on']??null)
+            ||!in_array($plan['method']??null,['FIFO','FEFO'],true))throw new DomainException('Complete approved pick proposal required.');
+        $quantity=$plan['requested_milli']??null;
+        if(!is_int($quantity)||$quantity<1)throw new DomainException('Invalid pick quantity.');
+        $total=0;$seen=[];$steps=[];
+        $batch=self::digest(['receipt-pick-v1',$actor,$project,$line,$position,$hash,$reason]);
+        foreach($allocations as$i=>$allocation){
+            if(!is_array($allocation)||!is_int($allocation['lot_id']??null)||!is_int($allocation['quantity_milli']??null))
+                throw new DomainException('Invalid pick allocation.');
+            $id=self::positive($allocation['lot_id']);$qty=self::positive($allocation['quantity_milli']);
+            if(isset($seen[$id]))throw new DomainException('Duplicate pick allocation.');
+            $seen[$id]=true;$total=self::add($total,$qty);
+            $steps[]=['receipt'=>$id,'quantity'=>$qty,'key'=>$i===0?$key:hash('sha256','office-stock-receipt-pick-v1:'.$key.':'.$i),
+                'request'=>self::digest([$batch,$i,$id,$qty])];
+        }
+        if($total!==$quantity)throw new DomainException('Pick quantities do not reconcile.');
+        return $this->transaction(function()use($actor,$project,$line,$position,$plan,$hash,$key,$reason,$quantity,$steps,$resolvePolicy,$resolveEvidence):array{
+            $source=$this->lockLine($actor,$project,$line,'issue_material');
+            $row=$this->lockPosition($actor,$position,'issue');$this->matchLine($row,$source);
+            $prior=[];
+            foreach($steps as$step){$old=$this->replay($step['key'],$step['request']);if($old!==null)$prior[]=$old;}
+            if($prior!==[]){
+                if(count($prior)!==count($steps))throw new DomainException('Incomplete historical pick; reconcile before retry.');
+                return ['plan_sha256'=>$hash,'method'=>$plan['method'],'movements'=>$prior];
+            }
+            $fresh=$this->receiptPickPlan($actor,$project,$line,$row,$quantity,$plan['needed_on'],$resolvePolicy,$resolveEvidence);
+            if($fresh['status']!=='ready'||!hash_equals($fresh['plan_sha256'],$hash))throw new DomainException('Lot proposal changed; review again.');
+            $movements=[];
+            foreach($steps as$i=>$step){
+                $a=$fresh['allocations'][$i];
+                $evidence=['batch_key'=>$key,'plan_sha256'=>$hash,'method'=>$fresh['method'],'step'=>$i+1,'steps'=>count($steps),
+                    'issue_on'=>$fresh['issue_on'],'needed_on'=>$fresh['needed_on'],'received_at'=>$a['received_at'],
+                    'expires_on'=>$a['expires_on'],'evidence_ref'=>$a['evidence_ref']];
+                $movements[]=$this->moveReceiptWithinTransaction($actor,$project,$line,$position,$step['receipt'],$step['quantity'],
+                    $step['key'],$reason,'issue_receipt','issue',$step['request'],$evidence);
+            }
+            return ['plan_sha256'=>$hash,'method'=>$fresh['method'],'movements'=>$movements];
         });
     }
 
@@ -456,7 +572,13 @@ final class StockLedgerService
         self::positive($receipt);self::positive($quantity);self::key($key);$reason=self::label($reason,500);
         $action=match($type){'issue_receipt'=>'issue','release_receipt'=>'release','return_receipt'=>'return',default=>throw new DomainException('Invalid receipt movement.')};
         $request=self::digest([$type,$actor,$project,$line,$position,$receipt,$quantity,$reason]);
-        return $this->transaction(function() use ($actor,$project,$line,$position,$receipt,$quantity,$key,$reason,$type,$request,$action): array {
+        return $this->transaction(fn():array=>$this->moveReceiptWithinTransaction($actor,$project,$line,$position,$receipt,$quantity,$key,$reason,$type,$action,$request));
+    }
+
+    private function moveReceiptWithinTransaction(int $actor,int $project,int $line,int $position,int $receipt,int $quantity,
+        string $key,string $reason,string $type,string $action,string $request,?array $pick=null):array
+    {
+        if(!$this->db->inTransaction())throw new DomainException('Existing stock transaction required.');
             $source=$this->lockLine($actor,$project,$line,$action.'_material');
             $row=$this->lockPosition($actor,$position,$action);
             $this->matchLine($row,$source);
@@ -491,10 +613,10 @@ final class StockLedgerService
             $this->query('UPDATE office_stock_receipt_allocations SET held_milli=?,issued_milli=?,released_milli=?,returned_milli=? WHERE receipt_id=?',
                 [$held,$issued,$released,$returned,$receipt]);
             $after=$this->saveBalance($row,$physical,$reserved);
-            return $this->event($position,$line,$project,$actor,$type,$key,$request,$reason,
-                ['before'=>$before,'after'=>$after,'receipt_id'=>$receipt,'quantity_milli'=>$quantity,
-                    'held_milli'=>$held,'issued_milli'=>$issued,'released_milli'=>$released,'returned_milli'=>$returned]);
-        });
+            $result=['before'=>$before,'after'=>$after,'receipt_id'=>$receipt,'quantity_milli'=>$quantity,
+                'held_milli'=>$held,'issued_milli'=>$issued,'released_milli'=>$released,'returned_milli'=>$returned];
+            if($pick!==null)$result['lot_pick']=$pick;
+            return $this->event($position,$line,$project,$actor,$type,$key,$request,$reason,$result);
     }
 
     private function rejectPreviousCoverage(int $project,int $baseline): void
