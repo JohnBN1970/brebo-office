@@ -352,7 +352,7 @@ class BrokerTest(unittest.TestCase):
     def test_idea_validation_and_owner_scope(self):
         for changes in ({"id": "../bad"}, {"actor": "0"}, {"category": "unknown"},
                         {"title": "x"}, {"problem": "short"}, {"proposal": "short"},
-                        {"title": "regel\\nInjectie"}, {"benefit": "x" * 2001},
+                        {"title": "regel\x01Injectie"}, {"benefit": "x" * 2001},
                         {"allow_duplicate": "yes"}):
             with self.subTest(changes=changes):
                 with self.assertRaises(ValueError):
