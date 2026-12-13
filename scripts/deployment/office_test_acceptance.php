@@ -60,6 +60,12 @@ function postTest(CurlHandle $h,string $url,PDO $db,int $project,string $action,
     ensureTest(in_array($status,$expected,true),$action.'_http_'.$status);
 }
 try {
+    if (($config['OFFICE_TEST_INNOVATION_IDEAS_ENABLED']??'')==='enabled') {
+        require_once $active.'/src/Approval/OfficeInnovationIdeaSchema.php';
+        require_once $active.'/scripts/deployment/office_test_innovation_idea_acceptance.php';
+        ensureTest(\\Brebo\\Office\\Approval\\OfficeInnovationIdeaSchema::ready($db),'innovation_idea_schema_verified');
+        officeTestInnovationIdeaAcceptance($db,$fixture);
+    }
     // Deployment acceptance must prove the new OnSite rejection ledger exists
     // and its verified flag is active. No employee sessions are fabricated.
     $onsiteColumns=$db->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS
