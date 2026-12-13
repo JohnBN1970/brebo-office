@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Brebo\Office\Approval\OfficeDevelopmentRequest;
+use Brebo\Office\Approval\OfficeDevelopmentContext;
 use Brebo\Office\Approval\OfficeSandboxOverview;
 use Brebo\Office\Approval\OfficeTestSiteAdministratorAccess;
 use Brebo\Office\Intake\OfficeMount;
@@ -30,16 +31,33 @@ try {
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     if ($db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test') {http_response_code(503);exit('Testomgeving niet bevestigd.');}
     $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
-    if ($operator===null) {header('Location: /office-test/inloggen',true,302);exit;}
+    if ($operator===null) {
+        if (isset($_GET['pane'])) {http_response_code(401);exit('Meld opnieuw aan in CompanyControl.');}
+        header('Location: /office-test/inloggen',true,302);exit;
+    }
     if (!(new OfficeTestSiteAdministratorAccess($db))->isAuthorized($operator->operatorId,true)) {http_response_code(403);exit('Alleen toegankelijk voor sitebeheer.');}
 } catch (Throwable $e) {http_response_code(503);exit('Ontwikkelcentrum tijdelijk niet beschikbaar.');}
 $release=OfficeSandboxOverview::release(dirname(__DIR__));
 if ($release===null) {http_response_code(503);exit('Actuele sandboxversie niet bevestigd. Vernieuw de pagina.');}
-$path='/office-test/instellingen/ontwikkelen/opdracht';
+$path=OfficeDevelopmentContext::PATH;
+$page='';
+$panel=isset($_GET['pane']);
+if ($panel) {
+    $candidate=$_GET['page']??null;$proof=$_GET['context']??null;
+    if (($_GET['pane']??null)!=='1'||!is_string($candidate)||!is_string($proof)
+        ||!OfficeDevelopmentContext::verify($candidate,$proof,$release,$operator->sessionId)) {
+        http_response_code(409);exit('Paginacontext verlopen of ongeldig. Open de zijbalk opnieuw vanuit de actuele pagina.');
+    }
+    $page=$candidate;
+    $path=OfficeDevelopmentContext::panelUrl($page,$release,$operator->sessionId);
+    // Only the verified panel representation is embeddable by the same origin.
+    header('X-Frame-Options: SAMEORIGIN');
+    header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'");
+}
 if ($method==='POST') {
     try {
         $origin=$_SERVER['HTTP_ORIGIN']??'';
-        $payload=OfficeDevelopmentRequest::payload($_POST,$operator->operatorId,$operator->sessionId,$release,is_string($origin)?$origin:'');
+        $payload=OfficeDevelopmentRequest::payload($_POST,$operator->operatorId,$operator->sessionId,$release,is_string($origin)?$origin:'',$page);
         if (($_POST['release']??null)!==$release||OfficeSandboxOverview::release(dirname(__DIR__))!==$release) {
             http_response_code(409);exit('De sandboxversie is gewijzigd. Open een nieuw formulier.');
         }
@@ -47,15 +65,17 @@ if ($method==='POST') {
     try {
         $receipt=OfficeDevelopmentRequest::call($payload);
         if (($receipt['id']??null)!==$payload['id']||!in_array($receipt['state']??null,['local','queued','sending','submitted','blocked','uncertain'],true)) throw new RuntimeException('Geen bevestiging.');
-        header('Location: '.$path.'?saved='.$payload['id'],true,303);exit;
+        header('Location: '.$path.($panel?'&':'?').'saved='.$payload['id'],true,303);exit;
     } catch (Throwable $e) {
         http_response_code(503);
-        echo 'Opslag is niet bevestigd. Open eerst <a href="'.$path.'">het opdrachtenoverzicht</a> om te controleren of de opdracht al is ontvangen. Verstuur niet zomaar opnieuw.';
+        echo 'Opslag is niet bevestigd. Open eerst <a href="'.htmlspecialchars($path,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'">het opdrachtenoverzicht</a> om te controleren of de opdracht al is ontvangen. Verstuur niet zomaar opnieuw.';
         exit;
     }
 }
 try {
-    $result=OfficeDevelopmentRequest::call(['action'=>'list','actor'=>$operator->operatorId]);
+    $list=['action'=>'list','actor'=>$operator->operatorId];
+    if ($panel) $list['page_key']=$page;
+    $result=OfficeDevelopmentRequest::call($list);
     if (!is_array($result['requests']??null)) throw new RuntimeException('Geen overzicht.');
     $requests=$result['requests'];
 } catch (Throwable $e) {http_response_code(503);exit('De afgeschermde ontwikkelservice is nog niet bereikbaar. Er is niets verzonden.');}
@@ -80,13 +100,18 @@ $reasons=['public-not-authorized'=>'Openbare overdracht is niet toegestaan.','de
 <!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ontwikkelopdracht · CompanyControl Sandbox</title>
 <style>
 .request-center{max-width:980px;margin:auto}.request-card{padding:20px;margin-bottom:16px;border:1px solid var(--office-line,#dce4ed);border-radius:12px;background:var(--office-surface,#fff)}.request-card h1,.request-card h2{margin-top:0}.request-card label{display:block;font-weight:650;margin:14px 0 5px}.request-card input[type=text],.request-card textarea,.request-card select{box-sizing:border-box;width:100%;padding:10px;border:1px solid #8794a2;border-radius:6px;font:inherit;color:inherit;background:var(--office-surface,#fff)}.request-card textarea{min-height:145px}.request-card fieldset{margin:18px 0;padding:14px;border:1px solid var(--office-line,#dce4ed);border-radius:8px}.request-card fieldset label{font-weight:500;line-height:1.55}.request-card button{padding:12px 18px;font:inherit;font-weight:700;cursor:pointer}.request-card article{padding:14px 0;border-top:1px solid var(--office-line,#dce4ed)}.request-card article h3{margin:5px 0}.request-muted{color:var(--office-muted,#54677e)}.request-card p{line-height:1.5}.request-card pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.request-kicker{font-size:.77rem;letter-spacing:.1em;font-weight:750}
-</style></head><body><main class="request-center">
+html{color-scheme:light dark}body{margin:0;font:14px/1.5 system-ui,sans-serif}.request-card{--office-surface:Canvas;--office-line:GrayText;color:CanvasText}.request-card input,.request-card textarea,.request-card select{color:CanvasText;background:Canvas}.request-card button{border:1px solid GrayText;border-radius:8px}.request-card a{color:LinkText}body.request-panel .request-card{padding:14px;border:0;border-bottom:1px solid GrayText;border-radius:0;margin:0}body.request-panel .request-card h1{font-size:20px}body.request-panel .request-card textarea{min-height:110px}
+</style></head><body<?= $panel?' class="request-panel"':'' ?>><main class="request-center">
 <section class="request-card"><span class="request-kicker">COMPANYCONTROL SANDBOX · TESTOMGEVING</span><h1>Nieuwe ontwikkelopdracht</h1>
 <p>Beschrijf wat je wilt verbeteren en welk resultaat je verwacht. Gebruik fictieve voorbeelden, geen klantgegevens, wachtwoorden of documenten.</p>
-<p><a href="/office-test/instellingen/ontwikkelen">Terug naar Ontwikkelcentrum</a></p>
+<?php if ($panel): ?><p><strong>Pagina:</strong> <?= $h(OfficeDevelopmentContext::PAGES[$page][1]) ?></p>
+<p class="request-muted">Alleen de schermnaam wordt gekoppeld; geen dossier, klantgegevens of ingevulde velden.</p>
+<?php else: ?><p><a href="/office-test/instellingen/ontwikkelen">Terug naar Ontwikkelcentrum</a></p><?php endif; ?>
 <form method="post" action="<?= $h($path) ?>">
 <input type="hidden" name="request_id" value="<?= $h($id) ?>"><input type="hidden" name="csrf" value="<?= $h($csrf) ?>"><input type="hidden" name="release" value="<?= $h($release) ?>">
-<label for="module">Onderdeel</label><select name="module" id="module"><?php foreach (OfficeDevelopmentRequest::MODULES as $module): ?><option><?= $h($module) ?></option><?php endforeach; ?></select>
+<?php if ($panel): ?><input type="hidden" name="module" value="<?= $h(OfficeDevelopmentContext::PAGES[$page][0]) ?>">
+<?php else: ?><label for="module">Onderdeel</label><select name="module" id="module"><?php foreach (OfficeDevelopmentRequest::MODULES as $module): ?><option><?= $h($module) ?></option><?php endforeach; ?></select><?php endif; ?>
+<label for="kind">Type opdracht</label><select name="kind" id="kind"><?php foreach (OfficeDevelopmentContext::KINDS as $key=>$label): ?><option value="<?= $h($key) ?>"<?= $key==='improvement'?' selected':'' ?>><?= $h($label) ?></option><?php endforeach; ?></select>
 <label for="title">Korte titel</label><input id="title" type="text" name="title" required minlength="3" maxlength="160" placeholder="Bijvoorbeeld: duidelijker urenoverzicht">
 <label for="description">Wat moet er veranderen?</label><textarea id="description" name="description" required minlength="10" maxlength="6000" placeholder="Wat werkt nu niet goed? Hoe moet het straks werken?"></textarea>
 <fieldset><legend>Overdracht</legend>
@@ -97,10 +122,10 @@ $reasons=['public-not-authorized'=>'Openbare overdracht is niet toegestaan.','de
 <p class="request-muted">Openbare overdracht blijft ook afhankelijk van een aparte beheerinstelling. Een opdracht start geen AI-uitvoering en geeft geen productie vrij.</p></fieldset>
 <button type="submit">Ontwikkelopdracht registreren</button>
 </form></section>
-<section class="request-card"><h2>Mijn ontwikkelopdrachten</h2><p class="request-muted">De laatste 15 opdrachten. Overdrachtsstatus is geen bewijs dat een ontwikkeling is gestart of gereed is.</p>
+<section class="request-card"><h2><?= $panel?'Mijn opdrachten op dit scherm':'Mijn ontwikkelopdrachten' ?></h2><p class="request-muted">De laatste 15 opdrachten. Controleer of je verbetering hier al staat. Overdrachtsstatus is geen bewijs dat een ontwikkeling is gestart of gereed is.</p>
 <?php if (!$requests): ?><p>Er zijn nog geen opdrachten geregistreerd.</p><?php endif; ?>
 <?php foreach ($requests as $row): ?>
-<article><p class="request-muted"><?= $h($row['module']??'') ?> · <?= $h($states[$row['state']??'']??'Onbekend') ?></p>
+<article><p class="request-muted"><?= $h($row['module']??'') ?> · <?= $h(OfficeDevelopmentContext::PAGES[$row['page_key']??''][1]??'Algemeen') ?> · <?= $h(OfficeDevelopmentContext::KINDS[$row['kind']??'']??'Verbetering') ?> · <?= $h($states[$row['state']??'']??'Onbekend') ?></p>
 <h3><?= $h($row['title']??'') ?></h3>
 <?php if (($row['state']??'')==='submitted'):
     $tracker=$row['tracker_state']??'unverified';
