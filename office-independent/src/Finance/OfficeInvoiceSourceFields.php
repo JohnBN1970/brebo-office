@@ -15,6 +15,7 @@ final class OfficeInvoiceSourceFields
             ||array_diff(array_keys($candidates),self::FIELDS)!==[]) {
             return ['fields'=>[],'warnings'=>['Factuurvoorstel niet volledig volgens het broncontract.']];
         }
+        $labelledNumber=self::labelledInvoiceNumber($source);
         foreach(self::FIELDS as $key){
             $field=$candidates[$key]??null;
             if($field===null)continue;
@@ -25,7 +26,9 @@ final class OfficeInvoiceSourceFields
                 ||!str_contains($source,$evidence)||!str_contains($evidence,$value)
                 ||preg_match('/[\x00-\x1f\x7f]/u',$value))continue;
             if(in_array($key,self::MONEY,true)||$key==='invoice_number'){
-                if(!preg_match('/(?<![\p{L}\d.,+-])'.preg_quote($value,'/').'(?![\p{L}\d.,+-])/u',$evidence))continue;
+                if(!preg_match('/(?<![\p{L}\d.,+-])'.preg_quote($value,'/').'(?![\p{L}\d.,+-])/u',$evidence)
+                    && !($key==='invoice_number' && $labelledNumber!==null
+                        && $labelledNumber['value']===$value))continue;
             }
             $normalized=match($key){
                 'supplier'=>mb_strlen($value)<=120&&preg_match('/\p{L}/u',$value)?$value:null,
@@ -35,6 +38,16 @@ final class OfficeInvoiceSourceFields
                 default=>self::amount($value),
             };
             if($normalized!==null)$fields[$key]=['value'=>$normalized,'confidence'=>'review','evidence'=>$evidence];
+        }
+        // PDF-to-text providers can concatenate the label and value. Recover only
+        // a unique, explicitly labelled number from this same selected source.
+        if($labelledNumber!==null){
+            if(isset($fields['invoice_number'])&&$fields['invoice_number']['value']!==$labelledNumber['value']){
+                unset($fields['invoice_number']);
+                $warnings[]='Tegenstrijdige factuurnummers; controleer het origineel.';
+            }elseif(!isset($fields['invoice_number'])){
+                $fields['invoice_number']=$labelledNumber;
+            }
         }
         if(isset($fields['amount_ex_vat'],$fields['vat_amount'],$fields['amount_inc_vat'])){
             $net=self::cents($fields['amount_ex_vat']['value']);
@@ -48,6 +61,30 @@ final class OfficeInvoiceSourceFields
             $warnings[]='Netto, btw en bruto zijn niet alle drie vastgesteld; de totalen zijn niet volledig gecontroleerd.';
         }
         return ['fields'=>$fields,'warnings'=>$warnings];
+    }
+
+    /** A literal label/value pair only; never infer a number from a filename or order reference. */
+    private static function labelledInvoiceNumber(string $source): ?array
+    {
+        $label='(?:factuurnummer|factuur\h+nr\.?|invoice\h+(?:number|no\.?|#)|rechnungsnummer)';
+        // Multiple labels are ambiguous, even if only one has a parseable value.
+        if(preg_match_all('/'.$label.'/iu',$source)!==1)return null;
+        $pattern='/(?:(?<![\p{L}\d._\/-])|(?<=Factuur)|(?<=Invoice))'.$label
+            .'(?:(?:\h*[:#|]\h*|\h+|\h*\R\h*)(?<separated>[\p{L}\d][\p{L}\d._\/-]{0,79}?)'
+            .'|(?<joined>(?-i:[\p{Lu}\d])[\p{L}\d._\/-]{0,79}?))'
+            .'(?=\h*(?:\||\R|\z|(?:factuurdatum|invoice\h+date|rechnungsdatum)\h*[:|]?\h*\d{1,4}[-\/.]\d))/iu';
+        if(preg_match_all($pattern,$source,$matches,PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL)!==1)return null;
+        $match=$matches[0];
+        $value=$match['separated']??$match['joined'];
+        // With flattened PDF text a subsequent label may be stuck to the number.
+        // The fallback deliberately accepts a narrower shape than AI candidates:
+        // optional uppercase prefix segments followed by digits and numeric segments.
+        // No letter may follow the first digit. Thus even an unknown next field
+        // cannot be silently consumed as an alphabetic suffix.
+        if(!is_string($value)||strlen($match[0])>880
+            ||!preg_match('/\A(?:[A-Z]+(?:[-._\/][A-Z]+)*[-._\/]?)?[0-9]+(?:[-._\/][0-9]+)*\z/D',$value)
+            ||preg_match('/(?:FACTUURDATUM|FACTUURNUMMER|ORDERNUMMER|ORDERNUMBER|BESTELNUMMER|INVOICEDATE|INVOICENUMBER|RECHNUNGSDATUM|RECHNUNGSNUMMER|TOTAAL|TOTAL|BEDRAG|AMOUNT|LEVERANCIER|SUPPLIER|IBAN|BTW|VAT)/',$value))return null;
+        return ['value'=>$value,'confidence'=>'review','evidence'=>$match[0]];
     }
 
     private static function amount(string $raw): ?string

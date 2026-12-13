@@ -724,10 +724,11 @@ $invoiceLabels=['supplier'=>'Leverancier','invoice_number'=>'Factuurnummer','inv
 <p class="muted"><?= $mailAiResult['attachment_id']===null?'Berichttekst':'Bericht en geselecteerde PDF' ?>. <?= $mailAiResult['source']['sourceTruncated']?'De bron is begrensd; ontbrekende tekst is niet beoordeeld. ':'' ?>Bronhash: <?= htmlspecialchars($mailAiResult['source']['sourceSha256'],ENT_QUOTES,'UTF-8') ?></p>
 <?php if ($mailAiResult['commercial']['intent']==='invoice'): ?>
 <h4>Uitgelezen factuurvelden (concept)</h4>
-<?php if ($mailAiResult['invoice']===[]): ?><p>Geen voldoende betrouwbare factuurvelden gevonden. Controleer het origineel.</p>
-<?php else: ?><dl><?php foreach ($invoiceLabels as $key=>$label): if (!isset($mailAiResult['invoice'][$key])) continue; ?>
-<dt><?= htmlspecialchars($label,ENT_QUOTES,'UTF-8') ?></dt><dd><?= htmlspecialchars((string)$mailAiResult['invoice'][$key]['value'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?><?php if (isset($mailAiResult['invoice'][$key]['evidence'])): ?><small>Bron: <?= htmlspecialchars($mailAiResult['invoice'][$key]['evidence'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif; ?></dd>
-<?php endforeach; ?></dl><?php endif; ?>
+<?php if ($mailAiResult['invoice']===[]): ?><p>Geen voldoende betrouwbare factuurvelden gevonden. Controleer het origineel.</p><?php endif; ?>
+<dl class="mail-invoice-fields"><?php foreach ($invoiceLabels as $key=>$label): ?>
+<dt><?= htmlspecialchars($label,ENT_QUOTES,'UTF-8') ?></dt>
+<dd><?php if (isset($mailAiResult['invoice'][$key])): ?><?= htmlspecialchars((string)$mailAiResult['invoice'][$key]['value'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?><?php if (isset($mailAiResult['invoice'][$key]['evidence'])): ?><small>Bron: <?= htmlspecialchars($mailAiResult['invoice'][$key]['evidence'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif; ?><?php else: ?><span class="muted">Niet vastgesteld — controleer origineel</span><?php endif; ?></dd>
+<?php endforeach; ?></dl>
 <?php foreach ($mailAiResult['invoice_warnings']??[] as $warning): ?><p role="status"><?= htmlspecialchars($warning,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p><?php endforeach; ?>
 <?php endif; ?>
 <p class="muted">Dit is een tijdelijk leesvoorstel. Er is geen dossier of factuur aangemaakt; het originele bericht blijft ongewijzigd.</p>
@@ -741,7 +742,7 @@ $mailReading=\Brebo\Office\Mail\OfficeMailReadingView::parts((string)($openedMes
 ?>
 <section class="mail-attachments mail-message-content" aria-label="Berichttekst">
 <h3>Berichttekst</h3>
-<div class="mail-body"><?= htmlspecialchars($mailReading['head'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div>
+<?php if ($mailReading['head']!==''): ?><div class="mail-body"><?= htmlspecialchars($mailReading['head'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div><?php else: ?><p class="muted">Geen aanvullende berichttekst.</p><?php endif; ?>
 <?php if ($mailReading['rest']!==''): ?>
 <details class="mail-body-more"><summary>Volledige berichttekst, handtekening en doorgestuurd bericht</summary>
 <div class="mail-body"><?= htmlspecialchars($mailReading['rest'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div>

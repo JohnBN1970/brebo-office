@@ -478,3 +478,9 @@ body.office-mail-page main .mail-body-more summary { cursor:pointer;font-weight:
 body.office-mail-page main .mail-body-more .mail-body { margin-top:10px; }
 body.office-mail-page main #mail-ai dd small { display:block;color:var(--office-muted,#586c80);white-space:pre-wrap;overflow-wrap:anywhere; }
 @media print { body.office-mail-page main .mail-message-content.mail-attachments { display:block!important; } body.office-mail-page main .mail-body-more summary { display:none; } }
+
+/* Compact source-bound invoice review; missing fields remain visible. */
+body.office-mail-page main #mail-ai .mail-invoice-fields { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px 18px;margin:12px 0; }
+body.office-mail-page main #mail-ai .mail-invoice-fields dt { font-weight:600; }
+body.office-mail-page main #mail-ai .mail-invoice-fields dd { margin:0;min-width:0;overflow-wrap:anywhere; }
+@media (max-width:620px) { body.office-mail-page main #mail-ai .mail-invoice-fields { grid-template-columns:minmax(0,1fr);gap:3px; } body.office-mail-page main #mail-ai .mail-invoice-fields dd { margin-bottom:8px; } }
