@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use Brebo\Office\Approval\OfficeInnovationIdea;
 use Brebo\Office\Approval\OfficeInnovationIdeaRepository;
+use Brebo\Office\Approval\OfficeInnovationFeasibility;
 use Brebo\Office\Approval\OfficeTestSiteAdministratorAccess;
 use Brebo\Office\Intake\OfficeMount;
 use Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider;
@@ -32,6 +33,7 @@ foreach (['WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInte
 require_once $src.'/Approval/OfficeTestSiteAdministratorAccess.php';
 require_once $src.'/Approval/OfficeInnovationIdea.php';
 require_once $src.'/Approval/OfficeInnovationIdeaRepository.php';
+require_once $src.'/Approval/OfficeInnovationFeasibility.php';
 try {
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',
         getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',
@@ -46,12 +48,16 @@ try {
 } catch (Throwable $e) {http_response_code(503);exit('Ideeënbus tijdelijk niet beschikbaar.');}
 
 $requestedPage=filter_var($_GET['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: 1;
-$draft=[];$formError=null;$duplicateMatches=[];$notice=null;
+$draft=[];$formError=null;$duplicateMatches=[];$notice=null;$feasibilityPreview=null;
 if ($method==='POST') {
     $origin=$_SERVER['HTTP_ORIGIN']??'';
     $action=$_POST['form_action']??'';
     try {
-        if ($action==='submit') {
+        if ($action==='feasibility_preview') {
+            if(!$admin) throw new InvalidArgumentException('Geen bevoegdheid voor haalbaarheidsonderzoek.');
+            $feasibilityPreview=(new OfficeInnovationFeasibility(new OfficeInnovationIdeaRepository($db)))
+                ->preview($operator->operatorId,$operator->sessionId,$origin,$_POST);
+        } elseif ($action==='submit') {
             $payload=OfficeInnovationIdea::submitPayload($_POST,$operator->operatorId,$operator->sessionId,$origin);
             $receipt=(new OfficeInnovationIdeaRepository($db))->create($operator->operatorId,$payload);
             if (($receipt['id']??null)!==$payload['idea_uuid']) throw new RuntimeException('Geen ontvangstbevestiging.');
@@ -76,12 +82,15 @@ if ($method==='POST') {
             throw new InvalidArgumentException('Ongeldige actie.');
         }
     } catch (InvalidArgumentException $e) {
-        http_response_code($action==='transition'&&!$admin?403:422);
+        http_response_code(in_array($action,['transition','feasibility_preview'],true)&&!$admin?403:422);
         $formError=$e->getMessage();
         if ($action==='submit') $draft=$_POST;
+    } catch (DomainException $e) {
+        http_response_code($action==='feasibility_preview'?409:503);
+        $formError=$action==='feasibility_preview'?'Het idee is gewijzigd, niet beschikbaar of nog niet in onderzoek. Vernieuw het overzicht.':'Opslag of wijziging is niet bevestigd. Controleer eerst het overzicht voordat je opnieuw probeert.';
     } catch (Throwable $e) {
         http_response_code(503);
-        $formError='Opslag of wijziging is niet bevestigd. Controleer eerst het overzicht voordat je opnieuw probeert.';
+        $formError=$action==='feasibility_preview'?'Het onderzoeksconcept kon niet worden bevestigd. Er is niets opgeslagen.':'Opslag of wijziging is niet bevestigd. Controleer eerst het overzicht voordat je opnieuw probeert.';
         if ($action==='submit') $draft=$_POST;
     }
 }
@@ -97,8 +106,16 @@ $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTI
 $states=OfficeInnovationIdea::STATES;
 $categories=OfficeInnovationIdea::CATEGORIES;
 $priorities=OfficeInnovationIdea::PRIORITIES;
+$aiResearchAvailable=$admin&&OfficeInnovationFeasibility::aiAvailable();
 $grouped=[];foreach($states as $key=>$label)$grouped[$key]=[];
 foreach($ideas as $idea){if(isset($grouped[$idea['status']??'']))$grouped[$idea['status']][]=$idea;}
+if($feasibilityPreview!==null){
+    $visible=false;
+    if($admin)foreach($ideas as $idea){
+        if($idea['id']===$feasibilityPreview['idea_id']&&(int)$idea['revision']===$feasibilityPreview['revision']){$visible=true;break;}
+    }
+    if(!$visible){$feasibilityPreview=null;http_response_code(409);$formError='Het idee is niet meer zichtbaar op deze pagina. Open het actuele idee opnieuw.';}
+}
 $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessionId,$id);
 
 ?>
@@ -148,6 +165,25 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <details><summary>Oplossing en opbrengst</summary><p><?= $h($idea['proposal']) ?></p><?php if(($idea['benefit']??'')!==''): ?><p><strong>Beoogde opbrengst:</strong> <?= $h($idea['benefit']) ?></p><?php endif; ?></details>
 <?php if(($idea['assessment']??'')!==''): ?><details><summary>Haalbaarheidsbeoordeling</summary><pre><?= $h($idea['assessment']) ?></pre><?php if(($idea['decision_reason']??'')!==''): ?><p><strong>Besluitreden:</strong> <?= $h($idea['decision_reason']) ?></p><?php endif; ?></details><?php endif; ?>
 <details class="idea-history"><summary>Besluitgeschiedenis</summary><ul><?php foreach($idea['events']??[] as $event): ?><li><?= $h($event['created']??'') ?> · <?= $h($states[$event['to_status']]??$event['to_status']) ?><?php if(($event['reason']??'')!==''): ?> · <?= $h($event['reason']) ?><?php endif; ?></li><?php endforeach; ?></ul></details>
+<?php if(in_array($state,OfficeInnovationFeasibility::STATES,true)): ?>
+<details><summary>Haalbaarheidstoets voorbereiden</summary>
+<p class="idea-muted">Een interne onderzoeksopzet met tien criteria. Geen feiten of besluiten worden automatisch vastgesteld of opgeslagen.</p>
+<?php $researchId=bin2hex(random_bytes(16)); ?>
+<form method="post" action="/office-test/ideeenbus?page=<?= $h($page) ?>">
+<input type="hidden" name="form_action" value="feasibility_preview"><input type="hidden" name="idea_id" value="<?= $h($idea['id']) ?>">
+<input type="hidden" name="expected_revision" value="<?= $h($idea['revision']) ?>"><input type="hidden" name="research_id" value="<?= $h($researchId) ?>">
+<input type="hidden" name="research_csrf" value="<?= $h(OfficeInnovationFeasibility::csrf($operator->sessionId,$idea['id'],(int)$idea['revision'],$researchId)) ?>">
+<button class="idea-button" name="mode" value="local" type="submit">Interne onderzoeksopzet</button>
+<?php if($aiResearchAvailable): ?>
+<div class="idea-field"><label>Vrijgegeven algemene onderzoeksvraag (maximaal 300 bytes)</label><textarea name="question" maxlength="300" placeholder="Een algemene, niet-vertrouwelijke onderzoeksvraag"></textarea></div>
+<p class="idea-muted">Alleen de gekozen categorie en deze afzonderlijke vraag worden via de bestaande AI-dienst verwerkt. Geen automatische overdracht van titel, dossier, bijlagen of interne kennis. AI verifieert geen externe bronnen.</p>
+<label><input type="checkbox" name="public_scope_confirmed" value="yes"> Deze vraag bevat uitsluitend openbare of expliciet voor externe AI vrijgegeven informatie, geen vertrouwelijk ontwerp, octrooidetails of persoonsgegevens.</label>
+<button class="idea-button" name="mode" value="ai" type="submit">AI-onderzoeksconcept maken</button>
+<?php else: ?><p class="idea-muted">Externe AI is nog niet vrijgegeven. De interne onderzoeksopzet werkt zonder AI-provider.</p><?php endif; ?>
+</form></details>
+<?php endif; ?>
+<?php $previewForIdea=$feasibilityPreview!==null&&$feasibilityPreview['idea_id']===$idea['id']&&$feasibilityPreview['revision']===(int)$idea['revision']; ?>
+<?php if($previewForIdea): ?><div class="idea-alert" role="status"><strong>Onderzoeksconcept voorbereid — nog niet opgeslagen.</strong><p>Controleer en vul feiten, bronnen, peildata, tegenbewijs en toetscriteria aan. Onderstaande beoordeling is alleen een bewerkbaar concept. De huidige opgeslagen beoordeling blijft ongewijzigd tot je bewust opslaat.</p><?php if(($idea['assessment']??'')!==''): ?><details><summary>Huidige opgeslagen beoordeling (behouden in historie)</summary><pre><?= $h($idea['assessment']) ?></pre></details><?php endif; ?></div><?php endif; ?>
 <form method="post" action="/office-test/ideeenbus?page=<?= $h($page) ?>">
 <?php $eventId=bin2hex(random_bytes(16)); ?>
 <input type="hidden" name="form_action" value="transition"><input type="hidden" name="idea_id" value="<?= $h($idea['id']) ?>">
@@ -155,7 +191,7 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <input type="hidden" name="expected_revision" value="<?= $h($idea['revision']) ?>">
 <div class="idea-field"><label>Status</label><select name="status"><?php foreach($states as $key=>$text): ?><option value="<?= $h($key) ?>"<?= $key===$state?' selected':'' ?>><?= $h($text) ?></option><?php endforeach; ?></select></div>
 <div class="idea-field"><label>Prioriteit</label><select name="priority"><?php foreach($priorities as $key=>$text): ?><option value="<?= $h($key) ?>"<?= $key===($idea['priority']??'normal')?' selected':'' ?>><?= $h($text) ?></option><?php endforeach; ?></select></div>
-<div class="idea-field"><label>Haalbaarheidsnotitie</label><textarea name="assessment" maxlength="4000"><?= $h($idea['assessment']??'') ?></textarea></div>
+<div class="idea-field"><label>Haalbaarheidsnotitie</label><textarea name="assessment" maxlength="4000"><?= $h($previewForIdea?$feasibilityPreview['note']:($idea['assessment']??'')) ?></textarea></div>
 <div class="idea-field"><label>Besluitreden (verplicht bij besluit/goedkeuren/uitstellen/afwijzen)</label><textarea name="reason" maxlength="2000"></textarea></div>
 <button class="idea-button" type="submit">Beoordeling opslaan</button>
 </form></article><?php endforeach; ?></section><?php endforeach; ?></div>
@@ -165,5 +201,5 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <?php foreach($ideas as $idea): ?><article class="idea-card"><p class="idea-muted"><?= $h($categories[$idea['category']]??'Overig') ?> · <?= $h($idea['created']??'') ?></p><h3><?= $h($idea['title']) ?></h3><p><strong>Status:</strong> <?= $h($states[$idea['status']]??'Onbekend') ?></p><details><summary>Details en beoordeling</summary><p><?= $h($idea['problem']) ?></p><p><?= $h($idea['proposal']) ?></p><?php if(($idea['benefit']??'')!==''): ?><p><strong>Beoogde opbrengst:</strong> <?= $h($idea['benefit']) ?></p><?php endif; ?><?php if(($idea['assessment']??'')!==''): ?><p><strong>Beoordeling:</strong> <?= $h($idea['assessment']) ?></p><?php endif; ?><?php if(($idea['decision_reason']??'')!==''): ?><p><strong>Besluitreden:</strong> <?= $h($idea['decision_reason']) ?></p><?php endif; ?></details></article><?php endforeach; ?>
 </section>
 <?php endif; ?>
-<section class="idea-panel"><strong>Volgende ontwikkelfase</strong><p>AI-haalbaarheidsonderzoek, bronverificatie, subsidieonderzoek, businesscase, documentbijlagen en koppeling aan een goedgekeurd innovatieproject worden afzonderlijk ontwikkeld. Er wordt nu nog geen AI-beoordeling of GO-besluit gesimuleerd.</p></section>
+<section class="idea-panel"><strong>Volgende ontwikkelfase</strong><p>De onderzoeksopzet onderscheidt hypothesen, onbekend bewijs, tegenargumenten en toetsvragen. Extern AI-onderzoek vereist afzonderlijke technische en privacyvrijgave. Onafhankelijke bronverificatie, uitgewerkte businesscase, bijlagen, rapportagestudio en projectkoppeling volgen afzonderlijk; geen automatisch GO-besluit.</p></section>
 </main></body></html>
