@@ -385,6 +385,8 @@ jobs:
           php office-independent/tests/OfficeFtdPersonLinkStoreMariaDbTest.php
       - name: Validate FTD read-only transport and snapshot reconciliation
         run: php office-independent/tests/OfficeFtdHoursSyncTest.php
+      - name: Validate FTD week comparison and cross-project clock evidence
+        run: php office-independent/tests/OfficeFtdWeekComparisonTest.php
       - name: Verify private FTD source snapshots and watermark on isolated MariaDB
         env:
           OFFICE_FTD_SNAPSHOT_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_ftd_hours_ci;charset=utf8mb4
