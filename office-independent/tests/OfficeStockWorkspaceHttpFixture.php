@@ -6,6 +6,20 @@ function stockWorkspaceHttpTest(PDO $db):void
 {
     if($db->query('SELECT DATABASE()')->fetchColumn()!=='office_stock_ledger_ci')throw new RuntimeException('Wrong stock HTTP fixture.');
     require_once dirname(__DIR__).'/src/Resources/OfficeStockWorkspace.php';
+    require_once dirname(__DIR__).'/deployment/vps/stock-lot-metadata-migrate.php';
+    stockExpect(stockLotMetadataMigrate($db,dirname(__DIR__),false)==='PENDING_LOT_METADATA','Lot metadata plan');
+    stockExpect(stockLotMetadataMigrate($db,dirname(__DIR__),true)==='CREATED_REQUIRES_ACTIVATION','Lot metadata additive schema');
+    stockExpect(stockLotMetadataMigrate($db,dirname(__DIR__),true)==='ALREADY_REGISTERED','Lot metadata migration repeat');
+    // Bind the tested helper to the existing privileged VPS entry point. The
+    // production script is not executed against any runtime database in CI.
+    $installer=file_get_contents(dirname(__DIR__).'/deployment/vps/material-catalog-install.sh');
+    $helper=file_get_contents(dirname(__DIR__).'/deployment/vps/stock-lot-metadata-migrate.php');
+    stockExpect(is_string($installer)&&is_string($helper)&&str_contains($installer,sha1('blob '.strlen($helper)."\0".$helper))
+        &&str_contains($installer,'--plan-lot-metadata|--apply-lot-metadata')
+        &&str_contains($installer,'CONFIRM-OFFICE-TEST-STOCK-LOT-METADATA')
+        &&str_contains($installer,"'lot-metadata'=>stockLotMetadataMigrate")
+        &&strpos($installer,'gzip -t "$backup"')<strpos($installer,'php "$stage/run.php" --apply'),
+        'Privileged installer selects the exact reviewed helper after verified backup');
     $db->exec('CREATE TABLE office_operator_accounts(id BIGINT UNSIGNED PRIMARY KEY,username VARCHAR(100) NOT NULL,active TINYINT NOT NULL,can_edit_crm TINYINT NOT NULL) ENGINE=InnoDB');
     $db->exec('CREATE TABLE office_operator_sessions(token_hash CHAR(64) PRIMARY KEY,operator_id BIGINT UNSIGNED NOT NULL,expires_at DATETIME NOT NULL,revoked_at DATETIME NULL) ENGINE=InnoDB');
     $db->exec('CREATE TABLE office_test_site_administrators(operator_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
@@ -22,11 +36,11 @@ function stockWorkspaceHttpTest(PDO $db):void
     $db->exec('CREATE TABLE brebo_article_price(id BIGINT UNSIGNED PRIMARY KEY,supplier_article_id BIGINT UNSIGNED,catalog_import_id BIGINT UNSIGNED) ENGINE=InnoDB');
     $db->exec('CREATE TABLE brebo_catalog_import(id BIGINT UNSIGNED PRIMARY KEY,status VARCHAR(20)) ENGINE=InnoDB');
     $db->exec('CREATE TABLE brebo_material_import_reviews(catalog_import_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
-    $db->exec("INSERT INTO brebo_article VALUES(101,'HTTP-KIT','Montagekit <fixture>','st',1),(102,'UNREVIEWED','Geen review','st',1),(103,'INACTIVE','Inactief','st',0)");
+    $db->exec("INSERT INTO brebo_article VALUES(1,'KIT-01','300 ml','st',1),(101,'HTTP-KIT','Montagekit <fixture>','st',1),(102,'UNREVIEWED','Geen review','st',1),(103,'INACTIVE','Inactief','st',0)");
     $db->exec("INSERT INTO brebo_supplier VALUES(1,1)");
-    $db->exec("INSERT INTO brebo_supplier_article VALUES(101,101,1,1),(102,102,1,1),(103,103,1,1)");
+    $db->exec("INSERT INTO brebo_supplier_article VALUES(1,1,1,1),(101,101,1,1),(102,102,1,1),(103,103,1,1)");
     $db->exec("INSERT INTO brebo_catalog_import VALUES(1,'actief'),(2,'actief')");
-    $db->exec('INSERT INTO brebo_article_price VALUES(101,101,1),(102,102,2),(103,103,1)');
+    $db->exec('INSERT INTO brebo_article_price VALUES(1,1,1),(101,101,1),(102,102,2),(103,103,1)');
     $db->exec('INSERT INTO brebo_material_import_reviews VALUES(1)');
 
     $dir=sys_get_temp_dir().'/stock-http-'.bin2hex(random_bytes(6));
@@ -40,7 +54,7 @@ function stockWorkspaceHttpTest(PDO $db):void
     $env=getenv();
     foreach([
         'OFFICE_BASE_PATH'=>'/office-test','OFFICE_PUBLIC_HOST'=>'stock.test',
-        'OFFICE_TEST_STOCK_ENABLED'=>'enabled','OFFICE_TEST_STOCK_SCHEMA_VERIFIED'=>'enabled','OFFICE_STOCK_HTTP_FIXTURE'=>'enabled',
+        'OFFICE_TEST_STOCK_ENABLED'=>'enabled','OFFICE_TEST_STOCK_SCHEMA_VERIFIED'=>'enabled','OFFICE_STOCK_HTTP_FIXTURE'=>'enabled','OFFICE_TEST_STOCK_LOT_METADATA_ENABLED'=>'enabled',
         'OFFICE_TEST_STOCK_CSRF_SECRET'=>$secret,
         'OFFICE_INTAKE_PDO_DSN'=>getenv('OFFICE_STOCK_CI_DSN'),'OFFICE_INTAKE_DB_USER'=>getenv('OFFICE_STOCK_CI_USER'),'OFFICE_INTAKE_DB_PASSWORD'=>getenv('OFFICE_STOCK_CI_PASSWORD'),
         'OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>getenv('OFFICE_STOCK_CI_DSN'),
@@ -128,6 +142,60 @@ function stockWorkspaceHttpTest(PDO $db):void
         stockExpect($send(10,$admin,$revoke)[0]===303&&$send(30,$ops)[0]===403,'Revoked account denied next request');
         stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_settings_events WHERE subject_type='policy' AND subject_id=$position")->fetchColumn()===1,'Only successful policy change audited');
         stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_settings_events WHERE subject_type='permissions' AND subject_id=30")->fetchColumn()===2,'Grant and revoke audited');
+        // Use an already received, project-held warehouse delivery from the
+        // main stock fixture. No new or second quantity ledger is introduced.
+        $held=$db->query("SELECT a.receipt_id,a.position_id,p.physical_milli,p.reserved_milli,p.revision
+            FROM office_stock_receipt_allocations a JOIN office_stock_positions p ON p.id=a.position_id
+            JOIN office_stock_locations l ON l.id=p.location_id WHERE l.code='STOCK-H' AND a.held_milli>0 ORDER BY a.receipt_id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+        stockExpect(is_array($held),'Existing warehouse receipt fixture available');
+        $lotPos=(int)$held['position_id'];$receipt=(int)$held['receipt_id'];$lotUrl=$admin.'?position='.$lotPos;
+        $lotRead=$ops.'?position='.$lotPos;
+        $snapshot=static fn()=> $db->query("SELECT physical_milli,reserved_milli,revision FROM office_stock_positions WHERE id=$lotPos")->fetch(PDO::FETCH_ASSOC);
+        $beforeLot=$snapshot();
+        $policyPost=['action'=>'lot_policy','position'=>$lotPos,'lot_revision'=>'0','method'=>'FEFO','reason'=>'Gecontroleerd etiketbeleid'];
+        stockExpect($send(10,$lotUrl)[0]===200&&str_contains($send(10,$lotUrl)[1],'Nog niet ingesteld'),'Unknown lot policy remains unset');
+        stockExpect($send(31,$lotRead,$policyPost)[0]===403,'Read-only cannot mutate lot policy');
+        stockExpect($send(10,$admin,$policyPost,'https://other.test')[0]===403,'Lot policy origin protected');
+        stockExpect($send(10,$admin,$policyPost+['csrf'=>'invalid'])[0]===403,'Lot policy CSRF protected');
+        stockExpect($send(10,$admin,$policyPost)[0]===303,'FEFO article policy stored');
+        stockExpect($send(10,$admin,$policyPost)[0]===422,'Stale lot policy rejected');
+        stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_lot_policy_events WHERE catalogue_article_id=1")->fetchColumn()===1,'Only one policy event');
+        $otherPos=(int)$db->query("SELECT id FROM office_stock_positions WHERE catalogue_article_id=1 AND id<>$lotPos LIMIT 1")->fetchColumn();
+        stockExpect(str_contains($send(31,$ops.'?position='.$otherPos)[1],'FEFO'),'Same article policy visible across locations');
+        $selected=$send(10,$lotUrl.'&lot_receipt='.$receipt);
+        stockExpect($selected[0]===200&&str_contains($selected[1],'Partijbewijs ontvangst'),'Existing canonical receipt evidence form');
+        $day=new DateTimeImmutable('today',new DateTimeZone('Europe/Amsterdam'));
+        $proof=['action'=>'lot_evidence','position'=>$lotPos,'receipt'=>$receipt,'lot_revision'=>'0','single_lot'=>'1','lot_code'=>'LOT-<TEST>',
+            'expiry_kind'=>'dated','expires_on'=>$day->modify('+40 days')->format('Y-m-d'),'quality_state'=>'verified_usable',
+            'evidence_ref'=>'PRIVATE-FIXTURE-EVIDENCE','reason'=>'Label gecontroleerd'];
+        stockExpect($send(31,$ops,$proof)[0]===403,'Reader cannot post evidence');
+        stockExpect($send(10,$admin,array_replace($proof,['position'=>$otherPos]))[0]===422,'Receipt cannot attach to another position');
+        stockExpect($send(10,$admin,array_replace($proof,['single_lot'=>'0']))[0]===422,'Unconfirmed mixed receipt cannot be usable');
+        stockExpect($send(10,$admin,array_replace($proof,['expiry_kind'=>'not_applicable','expires_on'=>'']))[0]===422,'FEFO requires dated evidence');
+        stockExpect($send(10,$admin,array_replace($proof,['expires_on'=>$day->format('Y-m-d')]))[0]===422,'Expiry on today not usable');
+        stockExpect($send(10,$admin,array_replace($proof,['expires_on'=>'2027-02-30']))[0]===422,'Invalid calendar date rejected');
+        stockExpect($send(10,$admin,$proof)[0]===303,'Verified receipt label saved');
+        stockExpect($send(10,$admin,$proof)[0]===422,'Stale label revision rejected');
+        [$lotStatus,$lotBody]=$send(31,$lotRead);
+        stockExpect($lotStatus===200&&str_contains($lotBody,'LOT-&lt;TEST&gt;')&&str_contains($lotBody,'Label gecontroleerd')
+            &&!str_contains($lotBody,'PRIVATE-FIXTURE-EVIDENCE')&&!str_contains($lotBody,'Partijbewijs opslaan'),'Reader sees escaped label and status, not private evidence or forms');
+        stockExpect($snapshot()===$beforeLot,'Metadata does not affect stock balance, reservations or revision');
+        $policyChange=array_replace($policyPost,['lot_revision'=>'1','method'=>'FIFO','reason'=>'Herbeoordeling methode']);
+        stockExpect($send(10,$admin,$policyChange)[0]===303&&str_contains($send(31,$lotRead)[1],'Beleid / label opnieuw beoordelen'),'Policy change invalidates incompatible label display');
+        $quarantine=array_replace($proof,['lot_revision'=>'1','quality_state'=>'quarantine','reason'=>'Afzonderen na controle']);
+        stockExpect($send(10,$admin,$quarantine)[0]===303&&str_contains($send(31,$lotRead)[1],'Quarantaine'),'Quarantine revision visible');
+        stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_lot_evidence_events WHERE receipt_id=$receipt")->fetchColumn()===2,'Prior label evidence remains in append-only history');
+        stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_lot_evidence_events WHERE receipt_id=$receipt AND actor_id=10")->fetchColumn()===2,'Author recorded on both label revisions');
+        $db->exec("UPDATE office_development_migrations SET checksum=REPEAT('0',64) WHERE migration_id='stock-lot-metadata-20261213-v1'");
+        try{
+            stockExpect($send(10,$admin,array_replace($policyChange,['lot_revision'=>'2']))[0]===403,'Unverified migration blocks metadata writes');
+            stockExpect($send(31,$lotRead)[0]===200&&str_contains($send(31,$lotRead)[1],'Partijregistratie nog niet geverifieerd'),'Existing stock read stays available on lot schema drift');
+        }finally{
+            $q=$db->prepare("UPDATE office_development_migrations SET checksum=? WHERE migration_id='stock-lot-metadata-20261213-v1'");
+            $q->execute([hash_file('sha256',dirname(__DIR__).'/schema/office-stock-lot-metadata.sql')]);
+        }
+        stockExpect($snapshot()===$beforeLot,'All lot metadata writes leave physical quantities unchanged');
+        echo "OFFICE_STOCK_LOT_METADATA_HTTP=PASS\n";
         echo "OFFICE_STOCK_WORKSPACE_HTTP=PASS\n";
     }finally{
         proc_terminate($process);proc_close($process);

@@ -33,6 +33,14 @@ require_once __DIR__.'/../deployment/vps/material-supplier-events-migrate.php';
 if(materialSupplierEventsMigrate($db,dirname(__DIR__),false)!=='PENDING_SUPPLIER_EVENTS')throw new RuntimeException('Expected supplier migration plan');
 if(materialSupplierEventsMigrate($db,dirname(__DIR__),true)!=='CREATED_REQUIRES_ACTIVATION')throw new RuntimeException('Supplier migration failed');
 if(materialSupplierEventsMigrate($db,dirname(__DIR__),true)!=='ALREADY_REGISTERED')throw new RuntimeException('Supplier migration not idempotent');
+$installer=file_get_contents(dirname(__DIR__).'/deployment/vps/material-catalog-install.sh');
+$supplierHelper=file_get_contents(dirname(__DIR__).'/deployment/vps/material-supplier-events-migrate.php');
+if(!is_string($installer)||!is_string($supplierHelper)||!str_contains($installer,sha1('blob '.strlen($supplierHelper)."\0".$supplierHelper))
+    ||!str_contains($installer,'--plan-supplier-events|--apply-supplier-events')
+    ||!str_contains($installer,'CONFIRM-OFFICE-TEST-MATERIAL-SUPPLIERS')
+    ||!str_contains($installer,"'supplier-events'=>materialSupplierEventsMigrate")
+    ||strpos($installer,'gzip -t "$backup"')>=strpos($installer,'php "$stage/run.php" --apply'))
+    throw new RuntimeException('Supplier migration missing privileged backup-gated installer');
 require_once __DIR__.'/../src/Documents/OfficeDocumentRegistry.php';
 foreach(\Brebo\Office\Documents\OfficeDocumentRegistry::schema()as$sql)$db->exec($sql);
 $db->exec("INSERT INTO office_operator_accounts VALUES('alice','alice-test',0,1),('bob','bob-test',0,1),('charlie','charlie-test',0,1); INSERT INTO office_module_permissions VALUES('alice','materials','read'),('alice','materials','import'),('bob','materials','read'),('charlie','materials','read'),('charlie','materials','import'); INSERT INTO brebo_supplier(code,name,active)VALUES('CI-A','Leverancier A',1)");

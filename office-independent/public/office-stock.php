@@ -2,9 +2,11 @@
 declare(strict_types=1);
 
 use Brebo\Office\Resources\OfficeStockWorkspace as Stock;
+use Brebo\Office\Resources\OfficeStockLotMetadata as Lots;
 use Brebo\Office\WorkingBudget\ProjectMaterialSchedule;
 
 require_once dirname(__DIR__).'/src/Resources/OfficeStockWorkspace.php';
+require_once dirname(__DIR__).'/src/Resources/OfficeStockLotMetadata.php';
 
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
@@ -53,6 +55,10 @@ try {
     $workspace=new Stock($db,$actor,null,getenv('OFFICE_MATERIALS_CANONICAL_TABLE_PREFIX')?:'');
     if($settings?!$workspace->isAdmin():!Stock::allows($db,$actor,'read')){http_response_code(403);exit('Geen toegang tot dit voorraadscherm.');}
     Stock::verifySchema($db);
+    $lotReady=Lots::ready($db);
+    $lotService=$lotReady?new Lots($db,$actor):null;
+    $lotManage=$settings&&$lotService!==null&&$lotService->canManage();
+    $lotData=null;$lotNotice='';$lotSelection=null;$lotPage=0;
     $csrf=hash_hmac('sha256','stock:'.$path.':'.$operator->sessionId,$secret);
     require_once dirname(__DIR__).'/src/WorkingBudget/ProjectMaterialSchedule.php';
     $planningEnabled=!$settings&&ProjectMaterialSchedule::enabled();
@@ -85,6 +91,16 @@ try {
                         $position=Stock::integer($_POST['position']??null,true);
                         $workspace->savePolicy($position,$val($_POST,'mode'),Stock::quantity($_POST['min']??null),
                             Stock::quantity($_POST['max']??null),Stock::integer($_POST['revision']??null),$val($_POST,'reason'));break;
+                    case 'lot_policy':
+                        if(!$lotManage){http_response_code(403);exit('Partijbeheer niet vrijgegeven.');}
+                        $position=Stock::integer($_POST['position']??null,true);
+                        $lotService->savePolicy($position,$val($_POST,'method'),Stock::integer($_POST['lot_revision']??null),$val($_POST,'reason'));break;
+                    case 'lot_evidence':
+                        if(!$lotManage){http_response_code(403);exit('Partijbeheer niet vrijgegeven.');}
+                        $position=Stock::integer($_POST['position']??null,true);
+                        $lotService->saveEvidence($position,Stock::integer($_POST['receipt']??null,true),Stock::integer($_POST['lot_revision']??null),
+                            $flag($_POST,'single_lot'),$val($_POST,'lot_code'),$val($_POST,'expiry_kind'),$val($_POST,'expires_on'),
+                            $val($_POST,'quality_state'),$val($_POST,'evidence_ref'),$val($_POST,'reason'));break;
                     case 'permissions':
                         $workspace->setPermissions(Stock::integer($_POST['target']??null,true),$flag($_POST,'read'),$flag($_POST,'count'),
                             $flag($_POST,'expected_read'),$flag($_POST,'expected_count'),$val($_POST,'reason'));$position=null;break;
@@ -130,6 +146,15 @@ try {
         try{$articles=$workspace->articles($val($_GET,'article_q'));}
         catch(Throwable $e){$catalogueNotice='Artikelkeuze niet beschikbaar: controleer materialen-leesrecht en de geverifieerde artikelbron.';}
     }elseif($row!==null){$history=$workspace->history($position);}
+    if($row!==null&&$lotService!==null){
+        try{
+            $lotPage=Stock::integer($_GET['lot_page']??'0');
+            $lotData=$lotService->forPosition($position,$settings,$lotPage);
+            $selectedReceipt=isset($_GET['lot_receipt'])?Stock::integer($_GET['lot_receipt'],true):null;
+            if($lotManage&&$selectedReceipt!==null)foreach($lotData['receipts']as$receipt)if($receipt['receipt_id']===$selectedReceipt)$lotSelection=$receipt;
+        }catch(DomainException $e){$lotNotice='Partijgegevens vragen controle; geen bruikbaar saldo afgeleid.';}
+        catch(Throwable $e){$lotNotice='Partijgegevens tijdelijk niet beschikbaar.';error_log('Office lot metadata: '.$e::class);}
+    }elseif($row!==null&&getenv('OFFICE_TEST_STOCK_LOT_METADATA_ENABLED')==='enabled')$lotNotice='Partijregistratie nog niet geverifieerd.';
     $canCount=!$settings&&$workspace->canCount();
 }catch(DomainException $e){http_response_code(400);exit('Ongeldige voorraadselectie.');}
 catch(Throwable $e){error_log('Office stock workspace: '.$e::class);http_response_code(503);exit('Voorraad is nog niet beschikbaar.');}
@@ -274,6 +299,43 @@ if($selected!==null&&$selected['material']!==null&&$planningData['activities']!=
 <?php if($history===[]):?><p>Nog geen mutaties.</p><?php endif;?>
 <?php endif;?>
 </section>
+<?php if($lotNotice!==''):?><section class="stock-panel"><h2>Partijregistratie</h2><p role="status"><?= $h($lotNotice) ?></p></section><?php endif;?>
+<?php if($lotData!==null):$lotPolicy=$lotData['policy'];$lotStates=['NO_EVIDENCE'=>'Label niet vastgelegd','QUARANTINE'=>'Quarantaine','UNKNOWN'=>'Nog te beoordelen','EXPIRED'=>'Houdbaarheid verstreken','POLICY_REVIEW'=>'Beleid / label opnieuw beoordelen','LABEL_VERIFIED'=>'Label gecontroleerd'];?>
+<section class="stock-panel" id="lots"><h2>Partijregistratie en houdbaarheid</h2>
+<p><strong>Uitgiftemethode:</strong> <?= $h($lotPolicy['method']??'Nog niet ingesteld') ?><?php if($lotPolicy!==null):?> · revisie <?= $h($lotPolicy['revision']) ?><?php endif;?></p>
+<p class="stock-muted">FIFO: oudste ontvangst eerst voor gecontroleerd niet-houdbaarheidsgevoelig materiaal. FEFO: vroegste vervaldatum eerst bij houdbaarheidsdatum. Dit artikelbeleid geldt voor alle locaties van dezelfde artikelidentiteit. Partijgegevens wijzigen geen fysieke of gereserveerde voorraad. Partijgestuurde uitgifte is nog niet actief.</p>
+<?php if($lotManage):?>
+<?= $form('lot_policy').$hidden('position',$row['id']).$hidden('lot_revision',$lotPolicy['revision']??0) ?>
+<label>Gecontroleerde uitgiftemethode<select name="method" required><option value="">Selecteer methode</option><option value="FIFO" <?= ($lotPolicy['method']??'')==='FIFO'?'selected':'' ?>>FIFO · geen houdbaarheidsdatum van toepassing</option><option value="FEFO" <?= ($lotPolicy['method']??'')==='FEFO'?'selected':'' ?>>FEFO · houdbaarheidsdatum vereist</option></select></label>
+<label>Reden / bron van artikelbeleid<input name="reason" maxlength="500" required></label><button>Uitgiftebeleid opslaan</button></form>
+<?php if($lotPolicy!==null):?><p class="stock-muted">Laatste wijziging: <?= $h($lotPolicy['created_at'].' · operator '.$lotPolicy['actor_id'].' · '.$lotPolicy['reason']) ?></p><?php endif;?>
+<?php endif;?>
+<h3>Bestaande magazijnontvangsten met gereserveerd restant</h3>
+<p>Dit is alleen de ontvangstgebonden voorraad. Vrijgegeven, retour gekomen en algemene getelde voorraad hebben nog geen volledige partijherkomst. Een onbekend of verlopen label is geen vrijgavebewijs; de bestaande totale voorraadstand is niet hetzelfde als bruikbaar partijsaldo.</p>
+<?php if($lotData['receipts']===[]):?><p>Geen magazijnontvangsten met gereserveerd restant gevonden.</p><?php else:?>
+<div class="stock-table"><table><thead><tr><th>Ontvangst</th><th>Partijlabel</th><th>Ontvangen</th><th>Gereserveerd restant</th><th>Houdbaar tot</th><th>Labelstatus</th><?php if($lotManage):?><th>Beheer</th><?php endif;?></tr></thead><tbody>
+<?php foreach($lotData['receipts']as$lot):?><tr><td>#<?= $h($lot['receipt_id']) ?><small><?= $h($lot['received_at']) ?></small></td>
+<td><?= $h($lot['lot_code']!==''?$lot['lot_code']:'Onbekend') ?></td><td><?= $fmt($lot['received_milli']) ?> <?= $h($row['unit']) ?></td><td><?= $fmt($lot['held_milli']) ?> <?= $h($row['unit']) ?></td>
+<td><?= $h($lot['expires_on']??($lot['expiry_kind']==='not_applicable'?'Niet van toepassing':'Onbekend')) ?></td><td><?= $h($lotStates[$lot['label_state']]??'Controle vereist') ?></td>
+<?php if($lotManage):?><td><a href="<?= $h($url($path,['position'=>$row['id'],'lot_page'=>$lotPage,'lot_receipt'=>$lot['receipt_id']])) ?>#lot-evidence">Vastleggen / beoordelen</a></td><?php endif;?></tr><?php endforeach;?>
+</tbody></table></div>
+<?php endif;?>
+<nav aria-label="Ontvangstpartijen paginering"><?php if($lotPage>0):?><a href="<?= $h($url($path,['position'=>$row['id'],'lot_page'=>$lotPage-1])) ?>#lots">Vorige</a> <?php endif;?><?php if($lotData['more']):?><a href="<?= $h($url($path,['position'=>$row['id'],'lot_page'=>$lotPage+1])) ?>#lots">Volgende</a><?php endif;?></nav>
+<?php if($lotManage&&$lotSelection!==null):?>
+<section id="lot-evidence"><h3>Partijbewijs ontvangst #<?= $h($lotSelection['receipt_id']) ?></h3>
+<p>Registreer één gecontroleerd fysiek partijlabel voor de volledige oorspronkelijke ontvangst. Bij gemengde of onbekende partijen: niet als bruikbaar bevestigen. Er wordt geen aantal bijgeschreven of afgeboekt.</p>
+<?= $form('lot_evidence').$hidden('position',$row['id']).$hidden('receipt',$lotSelection['receipt_id']).$hidden('lot_revision',$lotSelection['revision']) ?>
+<label><input type="checkbox" name="single_lot" value="1" <?= $lotSelection['single_lot']===1?'checked':'' ?>> Ik heb vastgesteld dat de volledige ontvangst één fysieke partij betreft.</label>
+<label>Partijnummer / lotcode<input name="lot_code" maxlength="120" value="<?= $h($lotSelection['lot_code']) ?>"></label>
+<div class="stock-grid"><label>Houdbaarheidsclassificatie<select name="expiry_kind"><?php foreach(['unknown'=>'Onbekend','not_applicable'=>'Niet van toepassing','dated'=>'Datum op label']as$key=>$label):?><option value="<?= $h($key) ?>" <?= $lotSelection['expiry_kind']===$key?'selected':'' ?>><?= $h($label) ?></option><?php endforeach;?></select></label>
+<label>Houdbaar tot<input type="date" name="expires_on" value="<?= $h($lotSelection['expires_on']??'') ?>"></label></div>
+<label>Kwaliteitsstatus<select name="quality_state"><?php foreach(['unknown'=>'Nog te beoordelen','quarantine'=>'Quarantaine','verified_usable'=>'Label en bruikbaarheid gecontroleerd']as$key=>$label):?><option value="<?= $h($key) ?>" <?= $lotSelection['quality_state']===$key?'selected':'' ?>><?= $h($label) ?></option><?php endforeach;?></select></label>
+<label>Bewijsreferentie (etiket / pakbon / inspectie)<input name="evidence_ref" maxlength="500" value="<?= $h($lotSelection['evidence_ref']) ?>" required></label>
+<label>Reden / beoordeling<input name="reason" maxlength="500" required></label><button>Partijbewijs opslaan</button></form>
+<?php if($lotSelection['revision']>0):?><p class="stock-muted">Revisie <?= $h($lotSelection['revision']) ?> · <?= $h($lotSelection['created_at'].' · operator '.$lotSelection['actor_id'].' · '.$lotSelection['reason']) ?></p><?php endif;?>
+</section><?php endif;?>
+</section>
+<?php endif;?>
 <?php endif;?>
 <?php if($settings):?>
 <section class="stock-panel"><h2>Voorraadrechten</h2><p>Expliciete bedrijfsbrede voorraadrechten per actief account. Sitebeheer geeft niet automatisch tel- of projectrechten. Overige modulerechten blijven ongewijzigd.</p>

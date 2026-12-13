@@ -271,8 +271,10 @@ final class StockLedgerService
             throw new DomainException('Only the current locked budget can reserve stock.');
         }
         $this->rejectPreviousCoverage($project,$baseline);
-        $quantity=MaterialIdentityReadModel::exactMilli((string)($source['quantity_decimal']??$source['quantity']));
-        if ($quantity===null) throw new DomainException('Budget material quantity cannot be represented exactly.');
+        $execution=MaterialIdentityReadModel::executionForBaseline($this->db,$baseline,$project);
+        $physical=MaterialIdentityReadModel::physicalBasis($source,$execution,$source['stock_unit']);
+        $quantity=$physical['quantity_milli'];
+        if ($quantity===null) throw new DomainException('Accepted physical material quantity or unit cannot be represented exactly.');
         $existing=$this->query('SELECT position_id,project_id,held_milli,issued_milli FROM office_stock_reservations
             WHERE baseline_line_id=? FOR UPDATE',[$line])->fetchAll(PDO::FETCH_ASSOC);
         $held=0;$issued=0;$atPosition=0;
