@@ -4,7 +4,7 @@
 .office-improve-toggle:focus-visible,.office-improve-close:focus-visible{outline:2px solid #477fbd;outline-offset:3px}
 .office-improve-toggle[aria-expanded=true]{background:#e8c378;color:#30220a}
 .office-improve-panel[hidden]{display:none!important}
-.office-improve-panel{position:fixed;inset:0 0 0 auto;z-index:10000;width:min(450px,100vw);height:100vh;height:100dvh;display:flex;flex-direction:column;background:#fff;color:#15263e;border-left:1px solid #b5c3d3;box-shadow:-10px 0 32px #14243c33;font:14px/1.5 system-ui,sans-serif}
+.office-improve-panel{position:fixed;inset:0 0 0 auto;z-index:10000;width:min(560px,100vw);height:100vh;height:100dvh;display:flex;flex-direction:column;background:#fff;color:#15263e;border-left:1px solid #b5c3d3;box-shadow:-10px 0 32px #14243c33;font:14px/1.5 system-ui,sans-serif}
 .office-improve-panel .office-improve-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;border-bottom:1px solid #b5c3d3;flex:0 0 auto}
 .office-improve-panel iframe{display:block;width:100%;min-height:0;flex:1 1 0;border:0;background:#fff}
 html[data-office-theme=night] .office-improve-panel{background:#15263e;color:#eef3f8;border-color:#485b71}
