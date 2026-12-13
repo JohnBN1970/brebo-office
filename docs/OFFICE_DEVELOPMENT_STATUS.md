@@ -6,6 +6,9 @@
 
 ## Bouwstatus per onderdeel
 
+**13 december 2026 — Ontwikkelcentrum #2512, vervolg op #2518:** in controle. Afzonderlijke ontwikkelvrijgave vanuit eigen actuele haalbaarheidsbesluit; private autorisatieregistratie en éénmalige verwerking via bestaande broker/dispatcher/Codex-SDK; één bestaand bestand binnen huidige scope, exacte release, expliciete gegevensdeling, geen automatische retry of publicatie. Tests toegevoegd; CI, onafhankelijke review, integratie, VPS-serviceconfiguratie en ingelogde fictieve ketenacceptatie nog niet aangetoond. Productie blijft geblokkeerd. Zie bestaande SDK-handleiding.
+
+
 Een status geldt voor de genoemde deelfunctie of batch. `In bouw` betekent dat implementatie loopt; `in controle` dat tests, integratie of acceptatie nog lopen; `uitgerold` dat de betreffende release op Office-test is bevestigd; `gereed` dat ook de afgesproken functionele praktijkproef is geslaagd. `Geblokkeerd` benoemt een aantoonbare verhindering. `Nog niet vastgesteld` betekent dat actueel bewijs ontbreekt, niet dat de functie ontbreekt. Er wordt geen totaalpercentage geschat.
 
 | Onderdeel en afbakening | Status | Aangetoond | Resterend / eerstvolgende stap |
