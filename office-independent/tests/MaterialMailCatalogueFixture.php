@@ -148,8 +148,11 @@ function mailCatalogueFixture(PDO $db,string $root):array
     $add(123,21,'fictieve-prijslijst.pdf',$pdf);
     $add(124,22,'restricted-materials.csv',$generic);
     $add(125,23,'personal-materials.pdf',$pdf);
-    $xlsx=mailCatalogueZip(['xl/worksheets/sheet1.xml'=>'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Artikelnummer</t></is></c><c r="B1" t="inlineStr"><is><t>Omschrijving</t></is></c><c r="C1" t="inlineStr"><is><t>Prijs</t></is></c><c r="D1" t="inlineStr"><is><t>Eenheid</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>EXCEL-CI-0001</t></is></c><c r="B2" t="inlineStr"><is><t>Fictieve ligger</t></is></c><c r="C2"><v>24.50</v></c><c r="D2" t="inlineStr"><is><t>m</t></is></c></row></sheetData></worksheet>']);
+    $sheet='<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Artikelnummer</t></is></c><c r="B1" t="inlineStr"><is><t>Omschrijving</t></is></c><c r="C1" t="inlineStr"><is><t>Prijs</t></is></c><c r="D1" t="inlineStr"><is><t>Eenheid</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>EXCEL-CI-0001</t></is></c><c r="B2" t="inlineStr"><is><t>Fictieve ligger</t></is></c><c r="C2"><v>24.50</v></c><c r="D2" t="inlineStr"><is><t>m</t></is></c></row></sheetData></worksheet>';
+    $xlsx=mailCatalogueZip(['xl/worksheets/sheet1.xml'=>$sheet]);
     $add(126,21,'afwijkende-prijslijst.xlsx',$xlsx);
+    $add(132,21,'volgende-prijslijst.xlsx',mailCatalogueZip(['xl/worksheets/sheet1.xml'=>str_replace('24.50','25.75',$sheet)]));
+    $add(133,21,'twee-werkbladen.xlsx',mailCatalogueZip(['xl/worksheets/sheet1.xml'=>$sheet,'xl/worksheets/sheet2.xml'=>str_replace('EXCEL-CI-0001','EXCEL-CI-0002',$sheet)]));
     $add(127,21,'prijsvergelijking-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;45,00;st;100;10\nH4000;Fictief profiel;4,00;m;1;0\nNIEUW;Plaat;12,00;m2;1;0");
     $add(128,21,'prijsvergelijking-update-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;50,00;st;100;0");
     $add(129,21,'prijsvergelijking-blokkade-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;45,00;kg;100;10\nNIEUW;Plaat;12,00;m2;1;0\nnieuw;Plaat;12,00;m2;1;0");
@@ -306,7 +309,7 @@ function supplierProfilesHttpFixture(PDO $db,array $tokens,Closure $request,Clos
         $profile=$db->query('SELECT * FROM office_material_supplier_profile_revisions ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
         $data=json_decode($profile['profile_json'],true,16,JSON_THROW_ON_ERROR);
         $expect((int)$profile['supplier_id']===1&&(int)$profile['relation_id']===11&&(int)$profile['revision']===1&&$profile['actor_operator_id']==='21'&&strlen($profile['source_sha256'])===64
-            &&!isset($data['settings']['price_date'],$data['settings']['confirm_semantics'],$data['settings']['price_is_ex_vat'])
+            &&array_intersect(['price_date','confirm_semantics','price_is_ex_vat','source_scope'],array_keys($data['settings']))===[]
             &&$data['settings']['price_kind']==='gross_before_discount','profile retains provenance but never prior date or approval');
         $next=$read(128);
         $expect($request($actor,$apply($next,['supplier_id'=>'2']))['status']===422,'different supplier cannot reuse profile');
@@ -319,7 +322,7 @@ function supplierProfilesHttpFixture(PDO $db,array $tokens,Closure $request,Clos
         $changed=$request($actor,$compare($next,['price_kind'=>'net_after_discount']));
         $expect($changed['status']===200&&str_contains($changed['body'],'0.5000'),'new reviewed source comparison');
         $revision=$request($actor,$save($next,$changed));
-        $expect($revision['status']===200&&str_contains($revision['body'],'Revisie 2')&&$count()===2,'changed price meaning creates new revision');
+        $expect($revision['status']===200&&str_contains($revision['body'],'Revisie 2')&&str_contains($revision['body'],'Leveranciersprofiel revisie 2.')&&$count()===2,'changed price meaning creates new revision and shows the current revision');
         $latest=$request($actor,$apply($next));
         $expect($latest['status']===200&&str_contains($latest['body'],'Goedgekeurd profiel revisie 2 als voorstel toegepast')&&str_contains($latest['body'],'value="net_after_discount" selected'),'latest approved revision reused');
         $different=$read(121);
@@ -336,8 +339,26 @@ function supplierProfilesHttpFixture(PDO $db,array $tokens,Closure $request,Clos
         $expect($manualMatch['status']===200&&str_contains($manualMatch['body'],'Goedgekeurd profiel revisie 1 als voorstel toegepast')&&str_contains($manualMatch['body'],'13,00'),'reuse approved unfamiliar column mapping on a later source');
         $manualNextPlan=$request($actor,$compare($manualNext,['default_price_quantity'=>'1','default_discount'=>'0']));
         $expect($manualNextPlan['status']===200&&str_contains($manualNextPlan['body'],'13.0000'),'later mapped value recalculated, not copied from profile');
+        $excel=$read(126);
+        $excelSettings=['number_format'=>'international','default_price_quantity'=>'1','default_discount'=>'0'];
+        $excelPlan=$request($actor,$compare($excel,$excelSettings));
+        $expect($excelPlan['status']===200&&str_contains($excelPlan['body'],'24.5000'),'single-sheet Excel compared');
+        $expect($request($actor,$save($excel,$excelPlan))['status']===200&&$count()===4,'single-sheet Excel layout approved independently of CSV');
+        $excelNext=$read(132);
+        $excelMatch=$request($actor,$apply($excelNext));
+        $expect($excelMatch['status']===200&&str_contains($excelMatch['body'],'Goedgekeurd profiel revisie 1 als voorstel toegepast')&&str_contains($excelMatch['body'],'25.75'),'Excel profile reused on a later source');
+        $excelNewPlan=$request($actor,$compare($excelNext,$excelSettings));
+        $expect($excelNewPlan['status']===200&&str_contains($excelNewPlan['body'],'25.7500'),'Excel price recalculated from new original');
+        $multi=$read(133);
+        $multiView=$request($actor,[],'?review_token='.$multi['review_token']);
+        $expect($multiView['status']===200&&str_contains($multiView['body'],'EXCEL-CI-0001')&&str_contains($multiView['body'],'EXCEL-CI-0002'),'all worksheets retained in review');
+        $expect($request($actor,$apply($multi))['status']===422,'multisheet source cannot lose rows through a single-sheet profile');
+        $checksum=$db->query("SELECT checksum FROM office_development_migrations WHERE migration_id='material-supplier-profiles-20261213-v1'")->fetchColumn();
+        $db->exec("UPDATE office_development_migrations SET checksum=REPEAT('0',64) WHERE migration_id='material-supplier-profiles-20261213-v1'");
+        try{$expect($request($actor,$apply($multi))['status']===403,'profile schema verification fails closed');}
+        finally{$db->prepare("UPDATE office_development_migrations SET checksum=? WHERE migration_id='material-supplier-profiles-20261213-v1'")->execute([$checksum]);}
         $db->exec('UPDATE office_mail_mailbox_access SET can_read=0 WHERE mailbox_id=21 AND operator_id=21');
-        try{$expect($request($actor,$apply($manualNext))['status']===403,'profile application cannot outlive original source access');}
+        try{$expect($request($actor,$apply($excelNext))['status']===403,'profile application cannot outlive original source access');}
         finally{$db->exec('UPDATE office_mail_mailbox_access SET can_read=1 WHERE mailbox_id=21 AND operator_id=21');}
         $expect($snapshot()===$before,'profile approval and reuse create no article, price, import or document writes');
     }finally{$db->exec("DELETE FROM office_test_site_administrators WHERE operator_id='21'");}

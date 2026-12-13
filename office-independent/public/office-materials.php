@@ -158,6 +158,10 @@ try{
         ||!is_string($_POST['profile_reason']??null)||($_POST['confirm_profile']??'')!=='1')throw new DomainException('Bevestig de actuele vergelijking en de reden voor het profiel.');
      $saved=$profileService->save($operator->operatorId,$genericSettings['supplier_id'],$proposal,$genericSettings,$_POST['plan_sha256'],$_POST['profile_reason']);
      $genericPlan=$saved['plan'];$profileRevision=$saved['revision'];
+     if(is_array($review['profile_suggestion']??null)){
+      $freshSuggestion=array_replace($genericSettings,['price_date'=>'','confirm_semantics'=>'','price_is_ex_vat'=>'']);
+      $_SESSION['material_reviews'][$reviewToken]['profile_suggestion']=['revision'=>$profileRevision,'settings'=>$freshSuggestion];
+     }
      $message=($saved['status']==='already_approved'?'Dit leveranciersprofiel was al goedgekeurd.':'Leveranciersprofiel goedgekeurd.').' Revisie '.$profileRevision.'. Geen prijzen gewijzigd.';
     }
    }elseif(($_POST['action']??'')==='map'){
