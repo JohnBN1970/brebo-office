@@ -7,7 +7,7 @@ if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_MATERIALS_ENABLED
 if(!is_string(getenv('OFFICE_PUBLIC_HOST'))||!hash_equals((string)getenv('OFFICE_PUBLIC_HOST'),(string)($_SERVER['HTTP_HOST']??''))||empty($_SERVER['HTTPS'])||$_SERVER['HTTPS']==='off'){http_response_code(403);exit;}
 try{
  foreach(['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider']as$class)require_once dirname(__DIR__).'/src/Intake/'.$class.'.php';
- foreach(['MaterialCatalogReadModel','MaterialImportRows','MaterialSourceReader','MaterialCatalogStore','PdoMaterialCatalogStore','MaterialCatalogPublisher','MaterialCatalogConnection','OfficeMaterialAccess','MaterialInvoiceSource','MaterialManagedExtraction','MaterialDocumentSource','MaterialSupplierRegistry','MaterialMailCatalogueSource','MaterialSalesMailReview']as$class)require_once dirname(__DIR__).'/src/Materials/'.$class.'.php';
+ foreach(['MaterialCatalogReadModel','MaterialImportRows','MaterialSourceReader','MaterialCatalogStore','PdoMaterialCatalogStore','MaterialCatalogPublisher','MaterialCatalogConnection','OfficeMaterialAccess','MaterialInvoiceSource','MaterialManagedExtraction','MaterialDocumentSource','MaterialSupplierRegistry','MaterialMailCatalogueSource','MaterialSalesMailReview','MaterialGenericPriceComparison']as$class)require_once dirname(__DIR__).'/src/Materials/'.$class.'.php';
  require_once dirname(__DIR__).'/src/Finance/OfficeFinanceAccess.php';
  foreach(['OfficePrivateFileStorage','OfficeDocumentRegistry','OfficeDocumentAccessGate']as$class)require_once dirname(__DIR__).'/src/Documents/'.$class.'.php';
  require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
@@ -57,7 +57,7 @@ try{
    (new \Brebo\Office\Materials\MaterialMailCatalogueSource($db))->verifyProposal($operator->operatorId,$cached['proposal']['source']);
   }catch(Throwable $error){unset($_SESSION['material_reviews'][$token]);http_response_code(403);exit('Zakelijke materiaalbron niet meer beschikbaar. Lees de bron opnieuw in.');}
  }
- $message='';$proposal=null;$reviewToken='';$page=max(0,(int)($_GET['page']??0));
+ $message='';$proposal=null;$reviewToken='';$genericPlan=null;$genericSettings=[];$page=max(0,(int)($_GET['page']??0));
  if(is_string($_GET['review_token']??null)){
   $reviewToken=$_GET['review_token'];$pending=$_SESSION['material_reviews'][$reviewToken]??null;
   if(is_array($pending)&&$pending['actor_id']===$operator->operatorId&&$pending['expires']>=time())$proposal=$pending['proposal'];
@@ -117,6 +117,20 @@ try{
     unset($_SESSION['material_reviews'][$reviewToken]);$reviewToken='';
     if($remaining['rows']!==[]){$reviewToken=bin2hex(random_bytes(24));$proposal=$remaining;$_SESSION['material_reviews'][$reviewToken]=['actor_id'=>$operator->operatorId,'expires'=>time()+1800,'proposal'=>$remaining];$page=0;}
     $message=($result['status']==='already_imported'?'Deze selectie was al verwerkt. ':'Materialen en prijsversies opgeslagen. ').$result['records'].' regel(s). Bestaande vastgestelde calculaties blijven behouden.';
+   }elseif(($_POST['action']??'')==='compare_mail_prices'){
+    if(!$nativeCatalog||!$nativeReady||!is_string($_SERVER['HTTP_ORIGIN']??null)||!hash_equals('https://'.getenv('OFFICE_PUBLIC_HOST'),$_SERVER['HTTP_ORIGIN'])){http_response_code(403);exit('Geen bevoegde zakelijke prijsvergelijking.');}
+    $reviewToken=is_string($_POST['review_token']??null)?$_POST['review_token']:'';
+    $review=$_SESSION['material_reviews'][$reviewToken]??null;
+    if(!is_array($review)||$review['actor_id']!==$operator->operatorId||$review['expires']<time())throw new DomainException('De materiaalreview is verlopen.');
+    $proposal=$review['proposal'];
+    if(($proposal['source']['kind']??'')!=='mail_attachment_preview')throw new DomainException('Kies een zakelijke mailbron.');
+    unset($_SESSION['material_reviews'][$reviewToken]['comparison']);
+    $supplierId=filter_var($_POST['supplier_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    if(!is_int($supplierId)||!isset($supplierNames[$supplierId]))throw new DomainException('Kies een gekoppelde CRM-leverancier.');
+    $genericSettings=['supplier_id'=>$supplierId];
+    foreach(['source_scope','price_date','currency','number_format','price_kind','default_price_quantity','default_discount','confirm_semantics','price_is_ex_vat']as$field)$genericSettings[$field]=is_string($_POST[$field]??null)?$_POST[$field]:'';
+    $genericPlan=(new \Brebo\Office\Materials\MaterialGenericPriceComparison($db))->compare($operator->operatorId,$supplierId,$proposal,$genericSettings);
+    $_SESSION['material_reviews'][$reviewToken]['comparison']=$genericSettings;
    }elseif(($_POST['action']??'')==='map'){
     $reviewToken=(string)($_POST['review_token']??'');$review=$_SESSION['material_reviews'][$reviewToken]??null;
     if(!is_array($review)||$review['actor_id']!==$operator->operatorId||$review['expires']<time())throw new DomainException('De materiaalreview is verlopen.');
@@ -139,6 +153,7 @@ try{
     $proposal=(new \Brebo\Office\Materials\MaterialImportRows())->proposeTable($selected,$mapping);
     $proposal['source']=$original['source'];$proposal['matrix']=$matrix;$proposal['unmapped_tables']=$original['unmapped_tables']??[];
     $_SESSION['material_reviews'][$reviewToken]['proposal']=$proposal;
+    unset($_SESSION['material_reviews'][$reviewToken]['comparison']);
    }elseif(($_POST['action']??'')==='preview'){
     $mode=(string)($_POST['source_mode']??'file');
     if($mode==='mail_attachment'){
@@ -172,6 +187,17 @@ try{
     $_SESSION['material_reviews'][$reviewToken]=['actor_id'=>$operator->operatorId,'expires'=>time()+1800,'proposal'=>$proposal];
    }else throw new DomainException('Onbekende materiaalactie.');
   }catch(DomainException|InvalidArgumentException|OutOfBoundsException $error){http_response_code(422);$message=$error->getMessage();if(isset($review))$proposal=$review['proposal'];}
+ }
+ $genericReview=is_array($proposal)&&($proposal['source']['kind']??'')==='mail_attachment_preview';
+ // Pagination recomputes from current approved prices, rather than treating a
+ // cached comparison as a durable or publishable price version.
+ if($genericReview&&($_SERVER['REQUEST_METHOD']??'')==='GET'&&$reviewToken!==''){
+  $savedComparison=$_SESSION['material_reviews'][$reviewToken]['comparison']??null;
+  if(is_array($savedComparison)){
+   $genericSettings=$savedComparison;
+   try{$genericPlan=(new \Brebo\Office\Materials\MaterialGenericPriceComparison($db))->compare($operator->operatorId,(int)$genericSettings['supplier_id'],$proposal,$genericSettings);}
+   catch(DomainException|InvalidArgumentException|OutOfBoundsException $error){unset($_SESSION['material_reviews'][$reviewToken]['comparison']);http_response_code(422);$message=$error->getMessage();}
+  }
  }
  $mailAvailable=$nativeCatalog&&$nativeReady&&$canImport&&getenv('OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED')==='enabled'
   &&preg_match('/^[1-9][0-9]{0,18}$/D',$operator->operatorId)===1;
@@ -219,7 +245,7 @@ try{
  // The received-source and supplier tabs do not render the current-price list.
  // Do not run its history joins after a large publication or a rejected source.
  $catalogRows=[];$catalogHasMore=false;$catalogAuthors=[];
- if(!$mailView&&!$supplierView){
+ if(!$mailView&&!$supplierView&&!$genericReview){
   $catalogRows=(new \Brebo\Office\Materials\MaterialCatalogReadModel($canonical,$prefix))->search($catalogSearch,$catalogSupplier,(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'),$catalogPage);
   $catalogHasMore=count($catalogRows)>50;$catalogRows=array_slice($catalogRows,0,50);$catalogAuthors=[];
   foreach($catalogRows as$row)if(is_string($row['actor_id']??null))$catalogAuthors[$row['actor_id']]=$row['actor_id'];
@@ -317,7 +343,7 @@ header('Content-Type: text/html; charset=utf-8');
 <label>Actie<select name="mode"><option value="link">Bestaande catalogusleverancier koppelen</option><option value="create">Nieuwe catalogusleverancier uit CRM</option></select></label><label>Exacte bestaande code (leeg bij nieuw)<input name="supplier_code" maxlength="64"></label></div>
 <label>Reden<textarea name="reason" rows="2" maxlength="500" required></textarea></label><label><input type="checkbox" name="confirm" value="1" required> Ik heb de identiteit en eventuele bestaande leverancier gecontroleerd.</label><button type="submit">Koppeling opslaan</button></form><?php endif?></section><?php endif?>
 <?php else:?>
-<section class="stock-panel"><h2>Vaste materialenprijslijst</h2><p class="muted">Actuele basisprijzen in EUR exclusief btw per gebruikseenheid. Prijsversies uit eerdere importen blijven bewaard.</p>
+<?php if(!$genericReview):?><section class="stock-panel"><h2>Vaste materialenprijslijst</h2><p class="muted">Actuele basisprijzen in EUR exclusief btw per gebruikseenheid. Prijsversies uit eerdere importen blijven bewaard.</p>
 <form method="get"><div class="material-fields"><label>Artikelcode, omschrijving of leverancier<input name="q" maxlength="120" value="<?=$h($catalogSearch)?>"></label><label>Leverancier<select name="catalog_supplier"><option value="">Alle leveranciers</option><?php foreach($suppliers as$supplier):?><option value="<?=$h($supplier['id'])?>"<?=$catalogSupplier===(int)$supplier['id']?' selected':''?>><?=$h($supplier['name'])?></option><?php endforeach?></select></label></div><button type="submit">Zoeken</button></form>
 <div class="table"><table><thead><tr><th>Leverancier</th><th>Artikelcode</th><th>Omschrijving</th><th>Prijs excl. btw</th><th>Eenheid</th><th>Prijsdatum</th><th>Goedgekeurd door</th></tr></thead><tbody><?php foreach($catalogRows as$row):?><tr><td><?=$h($row['supplier'])?></td><td><?=$h($row['article_code'])?></td><td><?=$h($row['description'])?></td><td>€ <?=$h(number_format((float)$row['net_price'],4,',','.'))?></td><td><?=$h($row['unit'])?></td><td><?=$h($row['valid_from'])?></td><td><?=$h($catalogAuthors[$row['actor_id']]??'Bestaande artikelbron')?><?php if($row['reviewed_at']!==null):?><br><span class="muted"><?=$h((new DateTimeImmutable('@'.(int)$row['reviewed_at']))->setTimezone(new DateTimeZone('Europe/Amsterdam'))->format('d-m-Y H:i'))?></span><?php endif?></td></tr><?php endforeach?><?php if($catalogRows===[]):?><tr><td colspan="7">Geen actuele materialen gevonden voor deze selectie.</td></tr><?php endif?></tbody></table></div>
 <p>Pagina <?=$catalogPage+1?> <?php foreach(['Vorige'=>$catalogPage-1,'Volgende'=>$catalogPage+1]as$label=>$target):if($target<0||($label==='Volgende'&&!$catalogHasMore))continue;?><a href="?<?=$h(http_build_query(['q'=>$catalogSearch,'catalog_supplier'=>$catalogSupplier,'catalog_page'=>$target]))?>"><?=$label?></a> <?php endforeach?></p></section>
@@ -325,22 +351,50 @@ header('Content-Type: text/html; charset=utf-8');
 <?php if($canImport&&$importSuppliers!==[]):?><section class="stock-panel"><h2>Bron inlezen</h2><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="<?=$h($_SESSION['material_csrf'])?>"><input type="hidden" name="action" value="preview">
 <label>Bron<select name="source_mode"><option value="file">Bestand uploaden</option><option value="text">Tekst plakken</option><option value="invoice"<?=isset($_GET['invoice_id'])?' selected':''?>>Bestaande inkoopfactuur</option><option value="document">Bestaand Office-document uit dossier of e-mail</option></select></label>
 <label>Bestand<input type="file" name="source" accept=".csv,.tsv,.txt,.xml,.xlsx,.docx,.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif"></label><p class="muted">Maximaal 20 MB. PDF en scans gebruiken de geconfigureerde Office-documentherkenning.</p>
-<label>Brontekst<textarea name="source_text" rows="4"></textarea></label><div class="material-fields"><label>Inkoopfactuurnummer in Office<input name="invoice_id" inputmode="numeric" value="<?=$h($_GET['invoice_id']??'')?>"></label><label>Office-documentnummer<input name="document_id" inputmode="numeric" value="<?=$h($_GET['document_id']??'')?>"></label></div><button type="submit">Inlezen en controleren</button></form></section><?php endif?>
+<label>Brontekst<textarea name="source_text" rows="4"></textarea></label><div class="material-fields"><label>Inkoopfactuurnummer in Office<input name="invoice_id" inputmode="numeric" value="<?=$h($_GET['invoice_id']??'')?>"></label><label>Office-documentnummer<input name="document_id" inputmode="numeric" value="<?=$h($_GET['document_id']??'')?>"></label></div><button type="submit">Inlezen en controleren</button></form></section><?php endif;endif?>
 <?php if(is_array($proposal)):$mailProposal=($proposal['source']['kind']??'')==='mail_attachment_preview';?><section class="stock-panel"><h2>Herkenning controleren</h2>
-<?php if($mailProposal):?><p>Zakelijke bron: <?=$h($proposal['source']['entry'])?>. Alleen herkenning en veldkoppeling; prijspublicatie is nog niet vrijgegeven voor deze bron.</p><details><summary>Gecontroleerde bronvingerafdrukken</summary><p>Originele bijlage: <?=$h($proposal['source']['archive_sha256'])?></p><p>Geselecteerd bestand: <?=$h($proposal['source']['sha256'])?></p></details><?php endif?><p class="muted">Neem uitsluitend materiaalregels op. Transport, arbeid en onderaanneming horen niet automatisch in de materialenprijslijst.</p>
+<?php if($mailProposal):?><p>Zakelijke bron: <?=$h($proposal['source']['entry'])?>. Herkenning, veldkoppeling en prijsvergelijking. Prijspublicatie is nog niet vrijgegeven voor deze bron.</p><details><summary>Gecontroleerde bronvingerafdrukken</summary><p>Originele bijlage: <?=$h($proposal['source']['archive_sha256'])?></p><p>Geselecteerd bestand: <?=$h($proposal['source']['sha256'])?></p></details><?php endif?><p class="muted">Neem uitsluitend materiaalregels op. Transport, arbeid en onderaanneming horen niet automatisch in de materialenprijslijst.</p>
 <?php foreach($proposal['issues']??[]as$issue):?><p class="material-warning"><?=$h($issue)?></p><?php endforeach?>
 <?php if(!empty($proposal['matrix'])):
 $matrix=$proposal['matrix'];$columns=[];foreach(array_slice($matrix,0,20,true)as$rawRow)foreach(array_keys($rawRow)as$column)$columns[(int)$column]=(int)$column;ksort($columns);
 ?><details<?=($proposal['rows']??[])===[]?' open':''?>><summary>Bronkolommen controleren of koppelen</summary><form method="post"><input type="hidden" name="csrf" value="<?=$h($_SESSION['material_csrf'])?>"><input type="hidden" name="action" value="map"><input type="hidden" name="review_token" value="<?=$h($reviewToken)?>">
 <?php if(!empty($proposal['unmapped_tables'])):?><label>Werkblad<select name="table_index"><?php foreach($proposal['unmapped_tables']as$index=>$table):?><option value="<?=$index?>"><?=$h($table['sheet'])?></option><?php endforeach?></select></label><?php endif?>
 <div class="table"><table><thead><tr><th>Bronregel</th><?php foreach($columns as$column):?><th>Kolom <?=$column+1?></th><?php endforeach?></tr></thead><tbody><?php foreach(array_slice($matrix,0,8,true)as$index=>$rawRow):?><tr><td><?=$index+1?></td><?php foreach($columns as$column):?><td><?=$h($rawRow[$column]??'')?></td><?php endforeach?></tr><?php endforeach?></tbody></table></div>
-<div class="material-fields"><?php foreach(['supplier'=>'Leverancier','article_code'=>'Artikelcode','description'=>'Omschrijving','price'=>'Prijs','unit'=>'Eenheid','price_quantity'=>'Prijs per aantal','source_price_unit'=>'Bronprijseenheid','use_per_price_unit'=>'Gebruikseenheden per bronprijseenheid','discount_percentage'=>'Korting']as$field=>$label):?><label><?=$label?><select name="mapping[<?=$field?>]"><option value="">Niet in de bron</option><?php foreach($columns as$column):?><option value="<?=$column?>"<?=isset($proposal['mapping'][$field])&&$proposal['mapping'][$field]===$column?' selected':''?>>Kolom <?=$column+1?></option><?php endforeach?></select></label><?php endforeach?></div>
+<div class="material-fields"><?php foreach(['supplier'=>'Leverancier','article_code'=>'Artikelcode','description'=>'Omschrijving','price'=>'Prijs','unit'=>'Eenheid','price_quantity'=>'Prijs per aantal','source_price_unit'=>'Bronprijseenheid','use_per_price_unit'=>'Gebruikseenheden per bronprijseenheid','discount_percentage'=>'Korting','currency'=>'Valuta']as$field=>$label):?><label><?=$label?><select name="mapping[<?=$field?>]"><option value="">Niet in de bron</option><?php foreach($columns as$column):?><option value="<?=$column?>"<?=isset($proposal['mapping'][$field])&&$proposal['mapping'][$field]===$column?' selected':''?>>Kolom <?=$column+1?></option><?php endforeach?></select></label><?php endforeach?></div>
 <label>Eerste gegevensregel<input type="number" name="first_row" min="1" max="100000" value="1" required></label><button type="submit">Veldkoppeling toepassen</button></form></details>
 <?php endif?>
 <?php if(($proposal['rows']??[])!==[]):
 $inputLimit=(int)ini_get('max_input_vars');$pageSize=$inputLimit<=0?100:min(100,max(1,intdiv(max(42,$inputLimit)-32,10)));$page=min($page,max(0,(int)ceil(count($proposal['rows'])/$pageSize)-1));$visibleRows=array_slice($proposal['rows'],$page*$pageSize,$pageSize,true);$firstRow=reset($proposal['rows']);
 ?><p><?=count($proposal['rows'])?> nog te beoordelen regel(s) · pagina <?=$page+1?> van <?=(int)ceil(count($proposal['rows'])/$pageSize)?></p><nav><?php if($page>0):?><a href="?review_token=<?=$h($reviewToken)?>&amp;page=<?=$page-1?>">Vorige regels</a> <?php endif?><?php if(($page+1)*$pageSize<count($proposal['rows'])):?><a href="?review_token=<?=$h($reviewToken)?>&amp;page=<?=$page+1?>">Volgende regels</a><?php endif?></nav>
 <?php if($mailProposal):?>
+<section class="stock-panel"><h3>Prijsvergelijking met bestaande leverancier</h3>
+<p class="muted">Vergelijk alle herkende regels in de selectie, niet alleen de zichtbare pagina. De gekozen leverancier, documentsoort, prijsdatum en prijsbasis worden expliciet bevestigd. Een offerte of factuur is geen volledige prijslijst. Ontbrekende velden worden niet stilzwijgend aangevuld.</p>
+<form method="post" action="/office-test/materialen">
+<input type="hidden" name="action" value="compare_mail_prices"><input type="hidden" name="csrf" value="<?=$h($_SESSION['material_csrf'])?>"><input type="hidden" name="review_token" value="<?=$h($reviewToken)?>">
+<div class="material-fields">
+<label>Gekoppelde leverancier<select name="supplier_id" required><option value="">Kies leverancier</option><?php foreach($importSuppliers as$s):?><option value="<?=$h($s['id'])?>"<?=($genericSettings['supplier_id']??null)===(int)$s['id']?' selected':''?>><?=$h($s['name'])?></option><?php endforeach?></select></label>
+<label>Soort en omvang bron<select name="source_scope" required><option value="">Kies documentsoort</option><?php foreach(['partial_catalogue'=>'Prijslijst (deel)','complete_catalogue'=>'Volledige prijslijst, alle bronregels gecontroleerd','offer'=>'Leveranciersofferte','invoice'=>'Inkoopfactuur (netto materiaalregels)']as$key=>$label):?><option value="<?=$key?>"<?=($genericSettings['source_scope']??'')===$key?' selected':''?>><?=$h($label)?></option><?php endforeach?></select></label>
+<label>Prijsdatum uit bron<input type="date" name="price_date" value="<?=$h($genericSettings['price_date']??'')?>" required></label>
+<label>Gecontroleerde valuta<select name="currency" required><option value="">Kies valuta</option><option value="EUR"<?=($genericSettings['currency']??'')==='EUR'?' selected':''?>>EUR</option></select></label>
+<label>Getalnotatie<select name="number_format" required><option value="">Kies getalnotatie</option><?php foreach(['auto'=>'Automatisch, twijfel blokkeert','nl'=>'Nederlands: 1.234,56','international'=>'Internationaal: 1,234.56']as$key=>$label):?><option value="<?=$key?>"<?=($genericSettings['number_format']??'')===$key?' selected':''?>><?=$h($label)?></option><?php endforeach?></select></label>
+<label>Betekenis prijs uit bron<select name="price_kind" required><option value="">Kies prijssoort</option><option value="gross_before_discount"<?=($genericSettings['price_kind']??'')==='gross_before_discount'?' selected':''?>>Bruto excl. btw: korting nog toepassen</option><option value="net_after_discount"<?=($genericSettings['price_kind']??'')==='net_after_discount'?' selected':''?>>Netto excl. btw: korting al verwerkt</option></select></label>
+<label>Prijs per aantal als dit veld ontbreekt<input name="default_price_quantity" maxlength="32" value="<?=$h($genericSettings['default_price_quantity']??'')?>" placeholder="Alleen na broncontrole"></label>
+<label>Korting % bij brutoprijs als veld ontbreekt<input name="default_discount" maxlength="32" value="<?=$h($genericSettings['default_discount']??'')?>" placeholder="Bijv. 0 bij bevestigde brutoprijs zonder korting"></label></div>
+<label><input type="checkbox" name="price_is_ex_vat" value="1" required<?=($genericSettings['price_is_ex_vat']??'')==='1'?' checked':''?>> De bronprijzen zijn exclusief btw.</label>
+<label><input type="checkbox" name="confirm_semantics" value="1" required<?=($genericSettings['confirm_semantics']??'')==='1'?' checked':''?>> Ik heb de leverancier, materiaalregels, documentsoort, prijsdatum, kortingen, gebruikseenheden en eventuele prijsbasis gecontroleerd. De vergelijking wijzigt geen prijzen.</label>
+<button type="submit">Herkende prijzen vergelijken</button></form>
+<?php if(is_array($genericPlan)):
+$compareLabels=['new'=>'Nieuw artikel','up'=>'Hoger','down'=>'Lager','unchanged'=>'Gelijk','no_previous_price'=>'Geen vergelijkbare prijs','metadata_changed'=>'Omschrijving gewijzigd','blocked'=>'Geblokkeerd','missing_from_source'=>'Niet in volledige bron'];
+$compareCount=count($genericPlan['changes']);$comparePage=max(0,min(max(0,(int)ceil($compareCount/50)-1),(int)($_GET['compare_page']??0)));
+?><h4>Prijsvergelijking · <?=$h($genericPlan['supplier']['name'])?></h4>
+<p><?=$h($genericPlan['row_count'])?> herkende regels · <?=$h($genericPlan['settings']['price_date'])?> · EUR excl. btw per gebruikseenheid. Alleen een controlevoorstel.</p>
+<div class="table"><table><thead><tr><?php foreach($compareLabels as$label):?><th><?=$h($label)?></th><?php endforeach?></tr></thead><tbody><tr><?php foreach($compareLabels as$key=>$label):?><td><?=$h($key==='missing_from_source'&&!$genericPlan['missing_evaluated']?'Niet beoordeeld':$genericPlan['counts'][$key])?></td><?php endforeach?></tr></tbody></table></div>
+<?php if($genericPlan['blocked']!==[]):?><details open><summary>Geblokkeerde regels (maximaal 50 voorbeelden)</summary><div class="table"><table><thead><tr><th>Bronregel</th><th>Artikelcode</th><th>Reden</th></tr></thead><tbody><?php foreach(array_slice($genericPlan['blocked'],0,50)as$b):?><tr><td><?=$h($b['line'])?></td><td><?=$h($b['code'])?></td><td><?=$h($b['reason'])?></td></tr><?php endforeach?></tbody></table></div></details><?php endif?>
+<?php if($genericPlan['missing_sample']!==[]):?><details><summary>Niet in volledige bron (maximaal 50 voorbeelden)</summary><p><?=$h(implode(', ',$genericPlan['missing_sample']))?></p></details><?php endif?>
+<p>Vergelijking pagina <?=$comparePage+1?> van <?=max(1,(int)ceil($compareCount/50))?> <?php foreach(['Vorige'=>$comparePage-1,'Volgende'=>$comparePage+1]as$label=>$target):if($target<0||$target*50>=$compareCount)continue;?><a href="?<?=$h(http_build_query(['review_token'=>$reviewToken,'page'=>$page,'compare_page'=>$target]))?>"><?=$label?></a> <?php endforeach?></p>
+<div class="table"><table><thead><tr><th>Bronregel</th><th>Artikelcode</th><th>Omschrijving</th><th>Eenheid</th><th>Eerdere prijs</th><th>Eerdere bron / datum</th><th>Nieuwe bronprijs omgerekend</th><th>Verschil per eenheid</th><th>Wijziging</th></tr></thead><tbody><?php foreach(array_slice($genericPlan['changes'],$comparePage*50,50)as$c):?><tr><td><?=$h($c['line'])?></td><td><?=$h($c['code'])?></td><td><?=$h($c['description'])?><?php if($c['description_changed']):?><p class="material-warning">Omschrijving gewijzigd.</p><?php endif?></td><td><?=$h($c['unit'])?></td><td><?=$h($c['old_price']??'—')?></td><td><?=$h(($c['old_source']??'').' '.($c['old_date']??''))?></td><td><?=$h($c['new_price'])?><details><summary>Prijsberekening</summary><p>Bronprijs: <?=$h($c['source_price'])?> · per <?=$h($c['price_quantity'])?> · toegepaste korting <?=$h($c['discount_applied'])?>%<?php if($c['source_price_unit']!==''):?> · <?=$h($c['use_per_price_unit'])?> gebruikseenheden per <?=$h($c['source_price_unit'])?><?php endif?></p></details></td><td><?=$h($c['difference']??'—')?></td><td><?=$h($compareLabels[$c['status']])?></td></tr><?php endforeach?></tbody></table></div>
+<details><summary>Vingerafdruk vergelijking</summary><p><?=$h($genericPlan['sha256'])?></p></details><p>Er worden geen bestaande artikelen, prijzen, calculaties, werkbegrotingen of facturen gewijzigd.</p>
+<?php endif?></section>
 <div class="table"><table><thead><tr><?php foreach(['Bronregel','Leverancier','Artikelcode','Omschrijving','Prijs uit bron','Prijs per aantal','Bronprijseenheid','Gebruikseenheden per bronprijseenheid','Gebruikseenheid','Korting %','Bron / controle']as$label):?><th><?=$h($label)?></th><?php endforeach?></tr></thead><tbody>
 <?php foreach($visibleRows as$row):?><tr><?php foreach(['source_row','supplier','article_code','description','price','price_quantity','source_price_unit','use_per_price_unit','unit','discount_percentage']as$field):?><td><?=$h(($row[$field]??'')===''?'—':$row[$field])?></td><?php endforeach?><td><?php foreach($row['issues']??[]as$issue):?><p class="material-warning"><?=$h($issue)?></p><?php endforeach?><?=$h($row['source_fragment']??'')?></td></tr><?php endforeach?>
 </tbody></table></div>

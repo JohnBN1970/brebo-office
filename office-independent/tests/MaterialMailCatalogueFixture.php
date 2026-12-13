@@ -150,6 +150,9 @@ function mailCatalogueFixture(PDO $db,string $root):array
     $add(125,23,'personal-materials.pdf',$pdf);
     $xlsx=mailCatalogueZip(['xl/worksheets/sheet1.xml'=>'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Artikelnummer</t></is></c><c r="B1" t="inlineStr"><is><t>Omschrijving</t></is></c><c r="C1" t="inlineStr"><is><t>Prijs</t></is></c><c r="D1" t="inlineStr"><is><t>Eenheid</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>EXCEL-CI-0001</t></is></c><c r="B2" t="inlineStr"><is><t>Fictieve ligger</t></is></c><c r="C2"><v>24.50</v></c><c r="D2" t="inlineStr"><is><t>m</t></is></c></row></sheetData></worksheet>']);
     $add(126,21,'afwijkende-prijslijst.xlsx',$xlsx);
+    $add(127,21,'prijsvergelijking-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;45,00;st;100;10\nH4000;Fictief profiel;4,00;m;1;0\nNIEUW;Plaat;12,00;m2;1;0");
+    $add(128,21,'prijsvergelijking-update-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;50,00;st;100;0");
+    $add(129,21,'prijsvergelijking-blokkade-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;45,00;kg;100;10\nNIEUW;Plaat;12,00;m2;1;0\nnieuw;Plaat;12,00;m2;1;0");
     echo "OFFICE_COMPRESSED_CATALOGUE_CONTRACT=PASS\n";
     return $tokens;
 }
@@ -217,6 +220,44 @@ function genericMailCatalogueHttpFixture(PDO $db,array $tokens,Closure $request,
     $expect($zip['status']===200&&str_contains($zip['body'],'PDF-CI-0001'),'ZIP CSV read through same adapter');
     $excel=$request($actor,$make(126));
     $expect($excel['status']===200&&str_contains($excel['body'],'EXCEL-CI-0001'),'Excel read through same adapter');
+    $comparison=$request($actor,$make(127));
+    $compare=['action'=>'compare_mail_prices','csrf'=>$post['csrf'],'review_token'=>$hidden($comparison['body'],'review_token'),'supplier_id'=>'1',
+        'source_scope'=>'complete_catalogue','price_date'=>'2026-12-13','currency'=>'EUR','number_format'=>'nl','price_kind'=>'gross_before_discount',
+        'default_price_quantity'=>'','default_discount'=>'','price_is_ex_vat'=>'1','confirm_semantics'=>'1'];
+    $expect($request($actor,$compare,'','https://other.test')['status']===403,'comparison origin guard');
+    $expect($request($actor,array_replace($compare,['csrf'=>'wrong']))['status']===403,'comparison CSRF guard');
+    $expect($request($actor,array_replace($compare,['confirm_semantics'=>'0']))['status']===422,'no comparison without confirmed semantics');
+    $expect($request($actor,array_replace($compare,['price_date'=>'2026-02-30']))['status']===422,'comparison requires real source date');
+    $expect($request($actor,array_replace($compare,['currency'=>'USD']))['status']===422,'currency not silently converted');
+    $result=$request($actor,$compare);
+    $expect($result['status']===200&&str_contains($result['body'],'Prijsvergelijking · Leverancier A')&&str_contains($result['body'],'0.4050')&&str_contains($result['body'],'4.5000')&&str_contains($result['body'],'4.0000')&&str_contains($result['body'],'Nieuw artikel')&&str_contains($result['body'],'Lager')&&str_contains($result['body'],'Gelijk'),'all source rows compared against reviewed price versions');
+    $expect(str_contains($result['body'],'Vingerafdruk vergelijking')&&!str_contains($result['body'],'Goedgekeurde materialen en prijsversies opslaan'),'comparison remains read-only');
+    $net=$request($actor,array_replace($compare,['price_kind'=>'net_after_discount']));
+    $expect($net['status']===200&&str_contains($net['body'],'0.4500')&&!str_contains($net['body'],'toegepaste korting 10.000000%'),'net price never receives an additional historical discount');
+    $expect($request($actor,array_replace($compare,['price_kind'=>'net_after_discount','default_discount'=>'10']))['status']===422,'nonzero extra discount on net price refused');
+    $expect($request($actor,array_replace($compare,['price_kind'=>'']))['status']===422,'explicit gross/net selection required');
+    $expect($request($actor,$compare)['status']===200,'review gross price again');
+    $again=$request($actor,[],'?review_token='.$compare['review_token']);
+    $expect($again['status']===200&&str_contains($again['body'],'Vingerafdruk vergelijking'),'comparison revisited with current rights and prices');
+    $update=$request($actor,$make(128));
+    $compare['review_token']=$hidden($update['body'],'review_token');
+    $higher=$request($actor,$compare);
+    $expect($higher['status']===200&&str_contains($higher['body'],'0.5000')&&str_contains($higher['body'],'Niet in volledige bron (maximaal 50 voorbeelden)')&&str_contains($higher['body'],'H4000'),'higher price and absent full-source article');
+    $offer=$request($actor,array_replace($compare,['source_scope'=>'offer']));
+    $expect($offer['status']===200&&str_contains($offer['body'],'Niet beoordeeld')&&!str_contains($offer['body'],'Niet in volledige bron (maximaal 50 voorbeelden)'),'offer does not mark missing catalogue articles');
+    $invalid=$request($actor,$make(129));
+    $compare['review_token']=$hidden($invalid['body'],'review_token');
+    $denied=$request($actor,$compare);
+    $expect($denied['status']===200&&str_contains($denied['body'],'Bestaande gebruikseenheid wijkt af.')&&str_contains($denied['body'],'Dubbele of dubbelzinnige artikelidentiteit.')&&str_contains($denied['body'],'Niet beoordeeld'),'unit and duplicate source conflicts visibly blocked');
+    $missing=$request($actor,$make(121));$compare['review_token']=$hidden($missing['body'],'review_token');
+    $unconfirmed=$request($actor,$compare);
+    $expect($unconfirmed['status']===200&&str_contains($unconfirmed['body'],'Prijsbasis of korting ontbreekt.'),'no implicit basis or discount');
+    $confirmed=$request($actor,array_replace($compare,['default_price_quantity'=>'1','default_discount'=>'0','source_scope'=>'partial_catalogue']));
+    $expect($confirmed['status']===200&&str_contains($confirmed['body'],'12.5000'),'explicitly confirmed missing basis and discount');
+    $db->exec('UPDATE office_mail_mailbox_access SET can_read=0 WHERE mailbox_id=21 AND operator_id=21');
+    try{$expect($request($actor,[],'?review_token='.$compare['review_token'])['status']===403,'comparison cannot outlive mailbox access');}
+    finally{$db->exec('UPDATE office_mail_mailbox_access SET can_read=1 WHERE mailbox_id=21 AND operator_id=21');}
+    echo "MATERIAL_GENERIC_PRICE_COMPARISON_HTTP=PASS\n";
     $pdf=$request($actor,$make(123));
     $expect($pdf['status']===200&&str_contains($pdf['body'],'Office-documentherkenning is nog niet beschikbaar'),'PDF without configured provider reports unavailable without fabricated rows');
     $expect($snapshot()===$before,'generic recognition creates no document copies, imports or prices');
