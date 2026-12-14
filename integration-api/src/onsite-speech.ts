@@ -65,9 +65,20 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
     text,
     source_language:detected.length===1?detected[0]:null,target_language:input.target_language,
   });
-  const result=translation.success && detected.length===1
-    ? previewLanguage(translation.data,await translateOnSiteText(translation.data,env))
-    : null;
+  // Explicit empty/multiple/invalid audio language results remain uncertain.
+  // Some providers return only text; in that case ask the existing text
+  // translator to identify its language, preserving the original transcript.
+  let result: ReturnType<typeof previewLanguage> | null = null;
+  if (translation.success && (detected.length===1 || parsed.data.languages===undefined)) {
+    try {
+      result=previewLanguage(translation.data,await translateOnSiteText(translation.data,env));
+      if (parsed.data.languages===undefined && result.detected_language!==null)
+        detected.push(result.detected_language);
+    } catch (error) {
+      // A failed second provider call must not discard a valid transcript.
+      if (!(error instanceof ProviderResponseError) && !(error instanceof ProviderTimeoutError) && !(error instanceof TypeError)) throw error;
+    }
+  }
   return {contract:"onsite-speech-v1",source_text:translation.success?text:null,detected_languages:detected,
     target_language:canonicalLanguage(input.target_language),status:result?.status??"uncertain",
     translated_text:result?.translated_text??null,
