@@ -72,6 +72,7 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test'
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 $maintenanceAssets = [
   '/office-test/assets/office-maintenance.css' => ['office-maintenance.css','text/css'],
+  '/office-test/assets/office-project.css' => ['office-project.css','text/css'],
   '/office-test/assets/office-stock.css' => ['office-stock.css','text/css'],
   '/office-test/assets/office-maintenance.js' => ['office-maintenance.js','application/javascript'],
 ];
@@ -86,6 +87,7 @@ if (is_string($path) && isset($maintenanceAssets[$path])) {
 }
 $calculationAssets = [
   '/office-test/assets/office-calculation.css' => ['resources/office-calculation.css','text/css'],
+  '/office-test/assets/office-forms.css' => ['resources/office-forms.css','text/css'],
   '/office-test/assets/office-calc-workbench.js' => ['public/office-calc-workbench.js','application/javascript'],
   '/office-test/assets/office-calc-grid.js' => ['public/office-calc-grid.js','application/javascript'],
 ];
@@ -109,6 +111,7 @@ $routes = [
   '/office-test/instellingen/voorraad' => 'office-stock.php',
   '/office-test/onderhoud' => 'office-maintenance.php',
   '/office-test/beheer/ai-kennis' => 'office-ai-knowledge.php',
+  '/office-test/beheer/marktmonitor' => 'office-market-monitor.php',
   '/office-test/calculatie' => 'office-calc-crm-workbench.php',
   '/office-test/calculatie/samenwerken' => 'office-calc-crm-workbench.php',
   '/office-test/calculatie/start' => 'office-calc-crm-start.php',
@@ -116,6 +119,7 @@ $routes = [
   '/office-test/' => 'office-home.php',
   '/office-test/inloggen' => 'office-login.php',
   '/office-test/uitloggen' => 'office-logout.php',
+  '/office-test/directie' => 'office-strategy.php',
   '/office-test/mijn-dashboard' => 'office-personal-dashboard.php',
   '/office-test/email' => 'office-email.php',
   '/office-test/mail/controle' => 'office-mail-review.php',

@@ -23,6 +23,20 @@ public class OfficeMessageContractTest {
         OfficeMessageContract.validateReceipt(receipt,Collections.singletonList(ID),"received");
         try{OfficeMessageContract.validateReceipt(receipt,Collections.singletonList(ID),"read");fail("Wrong receipt action");}catch(JSONException expected){}
     }
+    @Test public void photoAlbumContainsOnlySupportedImageTypes()throws Exception{
+        JSONObject doc=message().getJSONArray("documents").getJSONObject(0);
+        assertFalse(OfficeMessageContract.isPhoto(doc));
+        for(String mime:new String[]{"image/jpeg","image/png"}){
+            doc.put("mime_type",mime);
+            assertTrue(OfficeMessageContract.document(doc));
+            assertTrue(OfficeMessageContract.isPhoto(doc));
+        }
+        doc.put("mime_type","audio/wav");
+        assertFalse(OfficeMessageContract.isPhoto(doc));
+        doc.put("mime_type","image/svg+xml");
+        assertFalse(OfficeMessageContract.isPhoto(doc));
+        assertFalse(OfficeMessageContract.document(doc));
+    }
     @Test public void invalidReadStatusAndAttachmentRejected()throws Exception{
         try{OfficeMessageContract.list(envelope(message().put("read_at","2026-12-14 08:01:00")));fail("Read without receipt");}catch(JSONException expected){}
         JSONObject bad=message();

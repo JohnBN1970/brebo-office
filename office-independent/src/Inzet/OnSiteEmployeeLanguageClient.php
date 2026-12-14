@@ -60,7 +60,17 @@ final class OnSiteEmployeeLanguageClient
             }]);
         try{$ok=curl_exec($curl);$code=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);}
         finally{curl_close($curl);}
-        if($ok===false||$code!==200)throw new RuntimeException('language_provider_unavailable');
+        if($ok===false||$code!==200){
+            // Only fixed transport categories; never log provider bodies, audio, text,
+            // signatures, credentials or project/employee identifiers.
+            $reason=$ok===false?'transport':match($code){
+                400,422=>'contract',401,403=>'authentication',404=>'route_missing',
+                429=>'budget_or_rate_limit',502=>'provider_error',503=>'service_disabled_or_unavailable',
+                504=>'provider_timeout',default=>'unexpected_http_status'
+            };
+            error_log('OnSite language transport: '.$reason);
+            throw new RuntimeException('language_provider_unavailable');
+        }
         $r=json_decode($response,true,16,JSON_THROW_ON_ERROR);
         if(!is_array($r)||($r['contract']??null)!=='onsite-employee-language-v1'||($r['request_id']??null)!==$uuid
             ||($r['kind']??null)!==$payload['kind']||($r['human_review_required']??null)!==true

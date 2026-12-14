@@ -1,0 +1,23 @@
+[Unit]
+Description=CompanyControl Office-test market monitor public-source import
+After=network-online.target mariadb.service
+Wants=network-online.target
+ConditionPathExists=/etc/brebo/office-test-market-monitor.env
+
+[Service]
+Type=oneshot
+User=brebo-deploy
+EnvironmentFile=/etc/brebo/office-test-market-monitor.env
+WorkingDirectory=/srv/brebo/office-test/current
+ExecStartPre=/usr/bin/php /srv/brebo/office-test/current/bin/office-market-monitor-import.php OFFICE-TEST --check
+ExecStart=/usr/bin/php /srv/brebo/office-test/current/bin/office-market-monitor-import.php OFFICE-TEST
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+TimeoutStartSec=120

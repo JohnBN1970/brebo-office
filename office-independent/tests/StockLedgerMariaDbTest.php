@@ -560,5 +560,7 @@ try{
         ['source_line_id'=>'2801-material','quantity_decimal'=>'3.0000'],
         ['2801-material'=>array_replace($execution['rows'][0],['physical_quantity'=>'1.2345'])],'st');
     stockExpect($precision['quantity_milli']===null&&$precision['reason']==='quantity_precision_not_supported','Physical fourth decimal is not rounded away');
+    require_once __DIR__.'/ProjectStockCustodyReadModelTest.php';
+    stockCustodyReadModelTest($db,$stock,$po,$issue,$position);
 }finally{foreach($previousFlags as $key=>$value)putenv($value===false?$key:$key.'='.$value);}
 echo "OFFICE_STOCK_ACCEPTED_PHYSICAL_QUANTITY_CHECKS=".($checks-$checksBeforePhysical)."\n";

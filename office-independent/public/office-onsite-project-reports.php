@@ -136,7 +136,7 @@ try{
     echo '</aside><section id="onsite-inbox" aria-label="Ontvangen meldingen"><h2>Inbox</h2>';
     if($rows===[])echo '<p>Geen meldingen ontvangen.</p>';
     foreach($rows as $row){
-        echo '<article class="project-panel"><h2>'.$h($kinds[$row['kind']]??$row['kind']).' · '.$h($row['display_name']).'</h2>';
+        echo '<article class="project-panel" id="melding-'.$h($row['event_id']).'"><h2>'.$h($kinds[$row['kind']]??$row['kind']).' · '.$h($row['display_name']).'</h2>';
         echo '<p class="project-muted">'.$h($row['received_at']).' UTC · '.$h($row['source_language']??'Taal onbekend').' · '.$h($row['package_code']??'Algemeen project');
         if($row['release_revision']!==null)echo ' · revisie '.$h($row['release_revision']);
         echo '</p><p><strong>Originele tekst</strong></p><p>'.nl2br($h($row['original_text']),false).'</p>';

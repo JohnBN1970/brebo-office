@@ -12,6 +12,57 @@
     if (button.dataset.move === 'down' && row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
     button.focus();
   });
+  const strategy = document.querySelector('[data-strategy-board]');
+  if (strategy) {
+    const rows = strategy.querySelector('[data-strategy-rows]');
+    const status = strategy.querySelector('[data-strategy-status]');
+    const clear = () => rows.replaceChildren();
+    strategy.querySelector('[data-strategy-fullscreen]')?.addEventListener('click', async () => {
+      try { if (!document.fullscreenElement) await strategy.requestFullscreen(); else await document.exitFullscreen(); }
+      catch (_) { status.textContent = 'Volledig scherm niet beschikbaar.'; }
+    });
+    let refreshing = false;
+    const date = value => typeof value === 'string' && (value === '' || /^20\d{2}-\d{2}-\d{2}$/.test(value));
+    const refresh = async () => {
+      if (refreshing || document.hidden) return;
+      refreshing = true; clear(); status.textContent = 'Planning vernieuwen…';
+      try {
+        const url = new URL(location.href); url.searchParams.set('format','json');
+        const response = await fetch(url,{cache:'no-store',credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(15000)});
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json();
+        if (!data || !Array.isArray(data.rows) || typeof data.available !== 'boolean' || !Number.isInteger(data.year) || !date(data.today)) throw new Error('invalid');
+        if (document.hidden) return;
+        const fragment = document.createDocumentFragment();
+        for (const m of data.rows) {
+          if (!m || typeof m.label !== 'string' || !/^[\p{L}][\p{L}\p{M} \-’]{1,119}$/u.test(m.label)
+              || !['start','end','actual_start','expected','done'].every(k=>date(m[k]))
+              || !Array.isArray(m.months) || m.months.length !== 12 || !m.months.every(x=>['planned','empty'].includes(x))
+              || !['gepland','in uitvoering','op schema','aandacht nodig','vertraagd','afgerond'].includes(m.status)) throw new Error('invalid row');
+          const tr = document.createElement('tr');
+          const add = (tag,text) => {const e=document.createElement(tag);e.textContent=text;tr.append(e);return e;};
+          add('th',m.label).scope='row';
+          for (const phase of m.months) add('td',phase==='planned'?'●':'').dataset.phase=phase;
+          add('td',m.start+' – '+m.end);
+          for (const k of ['actual_start','expected','done']) add('td',m[k]||'—');
+          add('td',m.status.charAt(0).toUpperCase()+m.status.slice(1)).dataset.goalStatus=m.status;
+          fragment.append(tr);
+        }
+        if(data.available) rows.replaceChildren(fragment);
+        const headers = strategy.querySelectorAll('thead th');
+        for (let i=1;i<=12;i++) {
+          const el=headers[i];if(!el)continue;
+          if(data.today.slice(0,7)===String(data.year)+'-'+String(i).padStart(2,'0'))el.dataset.currentMonth='yes';
+          else delete el.dataset.currentMonth;
+        }
+        status.textContent=!data.available?'Strategische planning niet beschikbaar.':(!data.rows.length?'Nog geen vrijgegeven doelstellingen.':'Peildatum '+data.today+(data.limited?' · Weergavelimiet bereikt.':''));
+      } catch (_) { clear(); status.textContent='Planning niet beschikbaar. Open Office opnieuw.'; }
+      finally { refreshing=false; }
+    };
+    setInterval(refresh,60000);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();else refresh();});
+    return;
+  }
   const monitor = document.querySelector('[data-wallboard]');
   if (!monitor) return;
   const status = monitor.querySelector('[role=status]');

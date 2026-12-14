@@ -30,6 +30,16 @@ De opdrachtgever heeft gevraagd de bouwstatus doorlopend bij te houden en bij te
 - Houd na merge het definitieve uitrol- en acceptatiebewijs in de beschrijving van diezelfde PR bij. Maak geen nieuwe statuscommit uitsluitend om de SHA van een statuscommit zelf bij te schrijven. Een automatische statuscontrole mag geen lus van eigen status-PR's veroorzaken en meldt alleen betekenisvolle wijzigingen.
 
 
+## Verplichte CompanyControl-brede CSS-standaard
+
+Besluit opdrachtgever 14 december 2026 ([#2037](https://github.com/JohnBN1970/brebo-office/issues/2037)): alle CompanyControl-webmodules gebruiken de bestaande externe centrale stylesheets. Dit geldt ook voor nieuwe schermen, formulieren, tabbladen, chevrons, dashboards, overzichten en werkbanken.
+
+- Gedeelde basis: `office-independent/resources/office-theme.css` (thema/tokens), `office-navigation.css` (shell/menu), `office-forms.css` (formulieren en dossiercomponenten). Hergebruik bestaande externe modulespecifieke CSS uitsluitend voor unieke modulecomponenten. Geen nieuwe lokale thema's of dubbele componenten.
+- Geen nieuwe of gewijzigde inline CSS: geen `<style>`-blokken, `style=`-attributen of JavaScript-injectie van presentatiestijlen. Gebruik classes, semantische HTML en centrale themavariabelen; SVG-geometrie is brondata, geen CSS. Native iOS/Android gebruiken hun eigen gedeelde native themacomponenten, geen CSS voor native views.
+- De bestaande centrale workflow controleert nieuwe/gewijzigde inline bronpatronen ten opzichte van de exacte PR-base of vorige develop-SHA. Een negatieve CSS-controle blokkeert de reguliere integratie en ontwikkeluitrol. Geen nieuwe workflow, branchrechten of bypass.
+- Bestaande ongewijzigde inline CSS is tijdelijke technische schuld, niet toegestaan als voorbeeld voor nieuw werk. Inventariseer en verwijder per module met behoud van werking, dag-/nachtcontrast, desktop/mobiel, toegankelijkheid, rechten en tests. Geen massale ongeteste herstyling. Eventueel noodzakelijke afwijkingen voor bijvoorbeeld document-/e-mailrendering vereisen vooraf expliciete beoordeling en afzonderlijk vastgelegd bewijs; geen automatische uitzondering in de controle.
+- De statische bronpoort is geen volledige DOM-audit: ook dynamische output en daadwerkelijke browserweergave blijven onderdeel van functionele acceptatie. Legacy Drupal/website-thema's buiten de native Office-werkruimte vallen niet onder deze eerste bronpoort; eventuele actieve CompanyControl-legacy-ingangen moeten afzonderlijk worden geïnventariseerd.
+
 ## Vaste ontwikkelmethodiek: functionele batches
 
 Werk in grote, samenhangende batches, in deze voorkeursvolgorde (pas uitsluitend aan bij aantoonbare afhankelijkheden of urgente regressies):

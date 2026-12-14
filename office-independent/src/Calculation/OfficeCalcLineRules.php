@@ -81,6 +81,8 @@ final class OfficeCalcLineRules
     public static function project(array $row): array
     {
         $meta = self::metadata($row);
+        require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
+        OfficeCalcComponentAdjustments::read($row);
         $quantity = self::decimal((string)($row['quantity'] ?? ''), 'contracthoeveelheid');
         $effective = $meta['type'] === 'adjustable' && $meta['actual_quantity'] !== null ? $meta['actual_quantity'] : $quantity;
         $included = !in_array($meta['type'], ['option','note'], true);

@@ -100,6 +100,10 @@ describe("Marketing proposal boundary", () => {
 
   it("rejects methods, media types, unsigned/tampered bodies and stale/future signatures", async () => {
     const f = fixture();
+    // Freeze only the clock used by signature validation. A +301 second
+    // signature otherwise enters the allowed +300 second window at a tick.
+    const now = Math.floor(Date.now() / 1000);
+    vi.spyOn(Date, "now").mockReturnValue(now * 1000);
     expect((await marketingProposals(new Request("https://example.test" + path), f.env)).status).toBe(405);
     expect((await marketingProposals(new Request("https://example.test" + path, { method: "POST", body: "x" }), f.env)).status).toBe(415);
     expect((await marketingProposals(new Request("https://example.test" + path, { method: "POST", body: "{}", headers: { "Content-Type": "application/json" } }), f.env)).status).toBe(401);
@@ -107,7 +111,7 @@ describe("Marketing proposal boundary", () => {
     const tampered = new Request(original.url, { method: "POST", headers: original.headers, body: JSON.stringify(payload({ task: "Changed after signing" })) });
     expect((await marketingProposals(tampered, f.env)).status).toBe(401);
     for (const offset of [-301, 301]) {
-      expect((await marketingProposals(await signed(payload(), { timestamp: Math.floor(Date.now() / 1000) + offset }), f.env)).status).toBe(401);
+      expect((await marketingProposals(await signed(payload(), { timestamp: now + offset }), f.env)).status).toBe(401);
     }
     expect((await marketingProposals(await signed(payload(), { id: "bad-id" }), f.env)).status).toBe(401);
     expect((await marketingProposals(await signed(payload(), { path: path + "?publish=yes" }), f.env)).status).toBe(400);

@@ -82,4 +82,16 @@ foreach (['save_deal_details','name="title"','name="description"','Dealgegevens 
 if (strpos($transition,'<h2>Dealgegevens</h2>') >= strpos($transition,'<h2>Gekoppelde gebouwen</h2>')) {
     throw new RuntimeException('Deal details must precede building management');
 }
+// No inline styling on the Deal dossier or authenticated invitation preview.
+if (preg_match('/<style\b|\sstyle="/i',$transition) || !str_contains($transition,"style-src 'self';")) {
+    throw new RuntimeException('Inline Deal CSS or missing external-only style policy');
+}
+if (substr_count($transition,'href="/office-test/assets/office-forms.css"')!==2) {
+    throw new RuntimeException('Deal and invitation must use the existing shared form stylesheet');
+}
+$forms=file_get_contents($root.'/resources/office-forms.css');
+foreach (['office-deal-detail','office-deal-invitation','office-dossier-error','office-dossier-history-row','office-phase-chevron'] as $class) {
+    if (!str_contains($forms,$class)) throw new RuntimeException('Central dossier styling missing: '.$class);
+}
+if (preg_match('/<style\b|\sstyle="/i',$leadView)) throw new RuntimeException('Inline Lead CSS');
 echo "CRM_OPPORTUNITY_HTTP_CONTRACTS_OK\n";
