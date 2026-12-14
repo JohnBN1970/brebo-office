@@ -530,9 +530,22 @@ JS;
     if (!OfficeMount::isTest() || !isset($data['upload_csrf'])) return '<p>Alleen beschikbaar in test.</p>';
     $action = self::e(OfficeMount::route('finance/nieuw'));
     $csrf = self::e($data['upload_csrf']);
-    $html = '<section><h2>Nieuwe inkoopfactuur</h2><p>PDF, JPG of PNG (max. 10 MB). Alleen conceptopslag; geen verzending naar Moneybird.</p>';
-    if (($_GET['uploaded'] ?? '') === '1') $html .= '<p role="status">Concept opgeslagen; nog niet verwerkt.</p>';
-    $html .= '<form method="post" enctype="multipart/form-data" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><label>Document <input type="file" name="invoice_file" accept=".pdf,.jpg,.jpeg,.png" required></label><button>Nieuwe factuur uploaden</button></form></section>';
+    $html = '<section><h2>Inkoopfacturen toevoegen</h2><p>Maximaal 20 PDF-, JPG- of PNG-bestanden per keer, elk maximaal 10 MB; de serverlimiet kan lager zijn. Elk document wordt een privéconcept, niet automatisch geboekt.</p>';
+    if(!empty($data['can_upload_drafts'])){
+      $html .= '<form method="post" enctype="multipart/form-data" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" id="finance-expected-count" name="expected_count" value=""><label>Documenten selecteren of hier slepen <input id="finance-upload-files" type="file" name="invoice_file[]" accept=".pdf,.jpg,.jpeg,.png" multiple required></label><button>Facturen uploaden</button></form>';
+      $nonce=self::e($data['finance_script_nonce']??'');
+      if($nonce!=='')$html.='<script nonce="'.$nonce.'">(function(){const f=document.getElementById("finance-upload-files"),n=document.getElementById("finance-expected-count");f.addEventListener("change",function(){n.value=String(f.files.length);f.setCustomValidity(f.files.length>20?"Selecteer maximaal 20 bestanden per keer.":"");});})();</script>';
+    }
+    if(!empty($data['upload_batch_results'])){
+      $html.='<h3>Uploadresultaat</h3><div class="table"><table><thead><tr><th>Bestand</th><th>Resultaat</th></tr></thead><tbody>';
+      foreach($data['upload_batch_results'] as $row){
+        $html.='<tr><td>'.self::e($row['name']).'</td><td>'.self::e($row['message']);
+        if(isset($row['id']))$html.=' <a href="'.self::e(OfficeMount::route('finance/concept',['id'=>$row['id']])).'">Concept openen</a>';
+        $html.='</td></tr>';
+      }
+      $html.='</tbody></table></div>';
+    }
+    $html.='</section>';
     $html .= '<section><h2>Mijn conceptfacturen</h2><p>Privé opgeslagen; nog niet uitgelezen of geboekt.</p>';
     if (empty($data['drafts'])) return $html . '<p>Geen concepten gevonden.</p></section>';
     $html .= '<div class="table"><table><thead><tr><th>Concept</th><th>Aangemaakt UTC</th><th>Type</th><th>Status</th></tr></thead><tbody>';

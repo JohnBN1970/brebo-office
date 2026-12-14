@@ -311,6 +311,19 @@ try {
       http_response_code(403);
       exit('Upload geweigerd.');
     }
+    if ($view === 'new') {
+      $storage=getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT')?:'';
+      $root=realpath($storage);$webroot=realpath($_SERVER['DOCUMENT_ROOT']??'/');
+      if($root===false||$webroot===false||is_link($storage)||$root===$webroot||str_starts_with($root,$webroot.'/')){http_response_code(503);exit('Private uploadopslag niet ingericht.');}
+      try{
+        $rows=\Brebo\Office\Finance\OfficeFinanceUploadBatch::files($_FILES['invoice_file']);
+        $expected=$_POST['expected_count']??'';
+        if($expected!==''&&(!is_string($expected)||!ctype_digit($expected)||(int)$expected!==count($rows)))throw new \InvalidArgumentException('Niet alle geselecteerde bestanden ontvangen. Verklein de batch.');
+        $results=\Brebo\Office\Finance\OfficeFinanceUploadBatch::store($rows,$root,(string)$operator->operatorId,is_uploaded_file(...),move_uploaded_file(...));
+      }catch(\InvalidArgumentException $e){http_response_code(400);exit(htmlspecialchars($e->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));}
+      $_SESSION['finance_upload_batch']=['actor'=>(string)$operator->operatorId,'rows'=>$results];
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::route('finance/nieuw',['uploaded'=>'1']),true,303);exit;
+    }
     $file = $_FILES['invoice_file'];
     if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK
       || !is_uploaded_file((string)($file['tmp_name'] ?? ''))
@@ -330,56 +343,6 @@ try {
       http_response_code(503);
       exit('Private uploadopslag niet ingericht.');
     }
-    // Detect identical private drafts before storing another upload.
-    if ($view === 'new') {
-      $incomingHash = hash_file('sha256', (string)$file['tmp_name']);
-      if ($incomingHash === false) throw new \RuntimeException('Bestandscontrole mislukt');
-      foreach (glob(rtrim($storage, '/') . '/*.json') ?: [] as $candidateFile) {
-        if (is_link($candidateFile) || !is_file($candidateFile)) continue;
-        $candidateId = basename($candidateFile, '.json');
-        if (!preg_match('/^[a-f0-9]{32}$/D', $candidateId)) continue;
-        $candidate = json_decode((string)file_get_contents($candidateFile), true);
-        if (!is_array($candidate)
-          || ($candidate['id'] ?? null) !== $candidateId
-          || ($candidate['operator_id'] ?? null) != $operator->operatorId
-          || !is_string($candidate['sha256'] ?? null)
-          || !hash_equals($candidate['sha256'], $incomingHash)) continue;
-        $existingName = $candidate['file'] ?? '';
-        if (!is_string($existingName)
-          || !preg_match('/^[a-f0-9]{48}\.(pdf|jpg|png)$/D', $existingName)) continue;
-        $existingPath = rtrim($storage, '/') . '/' . $existingName;
-        if (is_link($existingPath) || !is_file($existingPath)) continue;
-        $existingHash = hash_file('sha256', $existingPath);
-        if ($existingHash === false || !hash_equals($incomingHash, $existingHash)) continue;
-        header('Location: ' . \Brebo\Office\Intake\OfficeMount::route('finance/concept', ['id'=>$candidateId, 'duplicate'=>'1']), true, 303);
-        exit;
-      }
-    }
-    // Detect identical private drafts before storing another upload.
-    if ($view === 'new') {
-      $incomingHash = hash_file('sha256', (string)$file['tmp_name']);
-      if ($incomingHash === false) throw new \RuntimeException('Bestandscontrole mislukt');
-      foreach (glob(rtrim($storage, '/') . '/*.json') ?: [] as $candidateFile) {
-        if (is_link($candidateFile) || !is_file($candidateFile)) continue;
-        $candidateId = basename($candidateFile, '.json');
-        if (!preg_match('/^[a-f0-9]{32}$/D', $candidateId)) continue;
-        $candidate = json_decode((string)file_get_contents($candidateFile), true);
-        if (!is_array($candidate)
-          || ($candidate['id'] ?? null) !== $candidateId
-          || ($candidate['operator_id'] ?? null) != $operator->operatorId
-          || !is_string($candidate['sha256'] ?? null)
-          || !hash_equals($candidate['sha256'], $incomingHash)) continue;
-        $existingName = $candidate['file'] ?? '';
-        if (!is_string($existingName)
-          || !preg_match('/^[a-f0-9]{48}\.(pdf|jpg|png)$/D', $existingName)) continue;
-        $existingPath = rtrim($storage, '/') . '/' . $existingName;
-        if (is_link($existingPath) || !is_file($existingPath)) continue;
-        $existingHash = hash_file('sha256', $existingPath);
-        if ($existingHash === false || !hash_equals($incomingHash, $existingHash)) continue;
-        header('Location: ' . \Brebo\Office\Intake\OfficeMount::route('finance/concept', ['id'=>$candidateId, 'duplicate'=>'1']), true, 303);
-        exit;
-      }
-    }
     // Never serve uploads directly. Persist only a random file name; no posting to Moneybird.
     $name = bin2hex(random_bytes(24)) . '.' . $types[$mime];
     $destination = rtrim($storage, '/') . '/' . $name;
@@ -388,12 +351,6 @@ try {
       exit('Upload niet opgeslagen.');
     }
     chmod($destination, 0600);
-    if ($view === 'new') {
-      $draft = ['id'=>bin2hex(random_bytes(16)), 'file'=>$name, 'mime'=>$mime, 'sha256'=>hash_file('sha256', $destination), 'created_at'=>gmdate('c'), 'operator_id'=>$operator->operatorId, 'status'=>'uploaded_not_processed'];
-      $meta = rtrim($storage, '/') . '/' . $draft['id'] . '.json';
-      if (file_put_contents($meta, json_encode($draft, JSON_THROW_ON_ERROR), LOCK_EX) === false) { unlink($destination); throw new RuntimeException('Conceptregistratie mislukt'); }
-      chmod($meta, 0600);
-    }
     header('Location: ' . \Brebo\Office\Intake\OfficeMount::route($view === 'new' ? 'finance/nieuw' : 'finance/factuur', $view === 'new' ? ['uploaded'=>'1'] : ['id'=>$invoiceId,'uploaded'=>'1']), true, 303);
     exit;
   }
@@ -603,6 +560,11 @@ try {
   if ($view === 'new') {
     $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
     $drafts = [];
+    $data['can_upload_drafts']=(new \Brebo\Office\Finance\OfficeFinanceAccess($db,$operator->operatorId))->allows('draft_edit');
+    $data['finance_script_nonce']=$financeScriptNonce;
+    $batch=$_SESSION['finance_upload_batch']??null;
+    if(is_array($batch)&&($batch['actor']??null)===(string)$operator->operatorId)$data['upload_batch_results']=$batch['rows']??[];
+    unset($_SESSION['finance_upload_batch']);
     if ($storage !== '' && is_dir($storage) && !is_link($storage)) {
       foreach (glob(rtrim($storage, '/') . '/*.json') ?: [] as $metadataFile) {
         if (!is_file($metadataFile) || is_link($metadataFile)) continue;

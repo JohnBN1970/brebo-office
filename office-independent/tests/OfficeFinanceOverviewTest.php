@@ -38,4 +38,20 @@ foreach(['finance-dossier-layout','finance-dossier-header-grid','finance-dossier
 if(str_contains($detail,'<script>supplier</script>')||strpos($detail,'finance-dossier-pdf')>strpos($detail,'finance-dossier-details'))throw new RuntimeException('Purchase detail escaping or pane order');
 $dossier['can_edit_dossier']=false;
 if(str_contains(OfficeFinanceView::render($dossier,'dossier'),'name="action" value="save_header"'))throw new RuntimeException('Read-only dossier exposed write action');
+require_once dirname(__DIR__).'/src/Finance/OfficeFinanceUploadBatch.php';
+$uploadClass=\Brebo\Office\Finance\OfficeFinanceUploadBatch::class;
+$files=$uploadClass::files(['name'=>['one.pdf','two.pdf'],'tmp_name'=>['/tmp/one','/tmp/two'],'error'=>[0,0],'size'=>[5,6]]);
+if(count($files)!==2||$files[1]['size']!==6)throw new RuntimeException('Upload list normalization');
+$root=sys_get_temp_dir().'/finance-upload-test-'.bin2hex(random_bytes(8));mkdir($root,0700);
+try{
+  $tmp=$root.'/fixture.pdf';file_put_contents($tmp,"%PDF-1.4\n%%EOF\n");
+  $file=['name'=>'fixture.pdf','tmp_name'=>$tmp,'error'=>UPLOAD_ERR_OK,'size'=>filesize($tmp)];
+  $bad=array_replace($file,['error'=>UPLOAD_ERR_PARTIAL]);
+  $results=$uploadClass::store([$file,$file,$bad],$root,'1',is_file(...),copy(...));
+  if(array_column($results,'status')!==['stored','duplicate','error']||$results[0]['id']!==$results[1]['id']||count(glob($root.'/*.json'))!==1)throw new RuntimeException('Bulk storage or duplicate result');
+  $other=$uploadClass::store([$file],$root,'2',is_file(...),copy(...));
+  if($other[0]['status']!=='stored'||$other[0]['id']===$results[0]['id'])throw new RuntimeException('Cross-operator duplicate disclosure');
+  $html=OfficeFinanceView::render(['upload_csrf'=>'fixture','can_upload_drafts'=>true,'upload_batch_results'=>[['name'=>'<script>bad</script>','message'=>'Opgeslagen','id'=>$results[0]['id']]]],'new');
+  if(!str_contains($html,'name="invoice_file[]"')||!str_contains($html,'multiple required')||!str_contains($html,'Concept openen')||str_contains($html,'<script>bad</script>'))throw new RuntimeException('Bulk upload UI');
+}finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.finance-*')?:[]) as $path)if(is_file($path))unlink($path);rmdir($root);}
 echo "OFFICE_FINANCE_OVERVIEW_OK\n";
