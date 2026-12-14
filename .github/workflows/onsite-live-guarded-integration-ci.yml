@@ -2,8 +2,6 @@ name: OnSite guarded integration source checks
 on:
   pull_request:
     paths:
-      - 'office-independent/deployment/hostinger/integrate-onsite-approval-live-guarded.py'
-      - '.github/workflows/onsite-approved-hours-guarded-deploy.yml'
       - 'office-independent/src/Project/OfficeNativeProjectAccess.php'
       - 'office-independent/src/Inzet/OfficeInzetHoursOverview.php'
       - 'office-independent/src/Inzet/OfficeOnSite*.php'
@@ -38,11 +36,6 @@ jobs:
           php office-independent/tests/OfficeOnSiteFourEyesGuardTest.php
           php office-independent/tests/OfficeOnSiteRolloutReadinessTest.php
           php -l office-independent/deployment/vps/audit-onsite-readiness.php
-      - name: Verify integration script syntax and CLI
-        run: |
-          set -euo pipefail
-          python3 -m py_compile office-independent/deployment/hostinger/integrate-onsite-approval-live-guarded.py
-          python3 office-independent/deployment/hostinger/integrate-onsite-approval-live-guarded.py --help
       - name: Validate approval chain and PHP sources
         run: |
           set -euo pipefail

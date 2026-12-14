@@ -9,6 +9,7 @@ namespace Brebo\Office\Project;
  */
 final class OfficeProjectPortfolioGantt {
   public static function render(array $projects, string $base, bool $demo = false): string {
+    require_once __DIR__.'/OfficeProjectPlanReader.php';
     $e = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $today = new \DateTimeImmutable('today');
     $from = $today->modify('monday this week')->modify('-14 days');
@@ -43,8 +44,14 @@ final class OfficeProjectPortfolioGantt {
       if ($criticalNote !== '' && !in_array($criticalNote, $risks, true)) $risks[] = $criticalNote;
       $riskText = $risks === [] ? 'Geen geregistreerde planningsrisico’s.' : implode(' | ', array_unique($risks));
       if ($risks !== [] && $class !== 'done') { $label = 'Aandacht'; $class = 'critical'; }
+      elseif (($project['planning_source']??'')==='wbs' && $class!=='critical' && $class!=='done'
+        && ((int)($project['planning_draft_count']??0)>0 || (int)($project['planning_missing_dates']??0)>0)) {
+        $label='Concept / onvolledig';$class='waiting';
+      }
       $hoverNote = ' title="'.$e($riskText).'"';
       $html .= '<div class="portfolio-gantt-row"><div class="portfolio-gantt-name"><a href="'.$e($base.'/projecten/detail?id='.(int)$project['id']).'"'.$hoverNote.'>'.$e($project['title']).'</a><br><span class="portfolio-gantt-badge '.$e($class).'"'.$hoverNote.'>'.$e($label).'</span>';
+      $labor=OfficeProjectPlanReader::laborLabel($project);
+      if($labor!=='')$html.='<div class="portfolio-gantt-note">'.$e($labor).'</div>';
       $html .= '<details class="portfolio-gantt-risk"><summary aria-label="Projectrisico’s bekijken" title="'.$e($riskText).'">ⓘ Risico</summary><div class="portfolio-gantt-risk-panel"><strong>Wat brengt dit project in gevaar?</strong><p>'.$e($riskText).'</p><a href="'.$e($base.'/projecten/detail?id='.(int)$project['id']).'">Projectdetails bekijken</a></div></details></div>';
       $html .= '<div class="portfolio-gantt-track" style="--today:'.$todayOffset.'%"><span class="portfolio-gantt-today" aria-label="Standlijn vandaag"></span>';
       $start = self::date($project['planned_start'] ?? null);

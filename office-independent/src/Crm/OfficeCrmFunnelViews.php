@@ -9,7 +9,7 @@ final class OfficeCrmFunnelViews {
     }
     public static function render(array $items, string $view, string $base = '/office-test/crm/funnel', bool $calcEnabled = false): string {
         $view = OfficeCrmFunnel::normalizeView($view);
-        $out = '<nav class="crm-view-switch" aria-label="CRM-weergave">';
+        $out = '<nav class="crm-view-switch office-view-switch" aria-label="CRM-weergave">';
         foreach (['kanban'=>'Kanban','list'=>'Lijst','calendar'=>'Kalender'] as $key=>$label) {
             $out .= '<a'.($key===$view?' aria-current="page"':'').' href="'.self::h($base).'?view='.$key.'">'.self::h($label).'</a> ';
         }
@@ -31,7 +31,7 @@ final class OfficeCrmFunnelViews {
         if ($view === 'list') {
             $out .= '<table><thead><tr><th>Relatie / lead</th><th>Fase</th><th>Volgende actie</th><th>Datum</th></tr></thead><tbody>';
             foreach ($items as $item) {
-                $out .= '<tr><td>'.self::h($item['name']??'').self::action($item, $calcEnabled).'</td><td>'.self::h(OfficeCrmFunnel::label((string)($item['stage']??''))).'</td><td>'.self::h($item['next_action']??'').'</td><td>'.self::h($item['due_date']??'').'</td></tr>';
+                $out .= '<tr data-crm-id="'.(int)($item['id']??0).'" data-crm-stage="'.self::h($item['stage']??'').'"><td><strong>'.self::h($item['name']??'').'</strong><div class="office-record-actions">'.self::action($item, $calcEnabled).'</div></td><td>'.self::h(OfficeCrmFunnel::label((string)($item['stage']??''))).'</td><td>'.self::h($item['next_action']??'').'</td><td>'.self::h($item['due_date']??'').'</td></tr>';
             }
             return $out.'</tbody></table>';
         }

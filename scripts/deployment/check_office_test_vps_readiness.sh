@@ -75,6 +75,28 @@ echo "VPS_INZET_ONSITE_FUNCTIONAL_ACCEPTANCE=NOT_VERIFIED"
 
 
 echo "VPS_CRM_DIRECT_SCHEMA_AND_FLAGS=PRIVILEGED_PREFLIGHT_REQUIRED"
+# Calculatie source preflight for issue #2338. This does not claim database
+# grants, applied migrations, PHP-FPM flags or authenticated write acceptance.
+# The deployment identity must never attempt a privileged schema mutation.
+for file in \
+  public/office-calc-crm-workbench.php \
+  src/Calculation/OfficeCalcCrmDraftLineRepository.php \
+  src/Calculation/OfficeCalcCrmDraftAccess.php \
+  src/Calculation/OfficeCalcExecutionSnapshot.php; do
+  if test ! -s "$release/$file"; then
+    echo "::error::VPS_CALC_RELEASE_FILE_MISSING=$file"
+    exit 1
+  fi
+  php -l "$release/$file" > /dev/null || {
+    echo "::error::VPS_CALC_PHP_SYNTAX_INVALID=$file"
+    exit 1
+  }
+done
+echo "VPS_CALC_RELEASE_FILES=PASS"
+echo "VPS_CALC_SCHEMA_AND_MIGRATION_CHECKSUMS=PRIVILEGED_PREFLIGHT_REQUIRED"
+echo "VPS_CALC_DB_GRANTS_AND_FPM_FLAGS=NOT_VERIFIED"
+echo "VPS_CALC_AUTHENTICATED_WRITE_ACCEPTANCE=NOT_VERIFIED"
+
 active_sha="$(cat "$release/.office-source-sha")"
 echo "VPS_ACTIVE_RELEASE_SHA=$active_sha"
 if [ "${1:-}" != "" ]; then
@@ -86,13 +108,39 @@ if [ "${1:-}" != "" ]; then
   fi
   echo "VPS_ACTIVE_RELEASE_SHA_MATCH=PASS"
 fi
+# Read-only dependency probe of the private worker in the exact release.
+# No DB access, data parsing, storage creation or feature activation.
+worker="$release/runtime/archive-worker/process_uploaded_archive.php"
+if test -f "$worker" && test ! -L "$worker"; then
+  if php "$worker" --check-runtime; then
+    echo "VPS_ARCHIVE_WORKER_DEPENDENCIES=PASS"
+  else
+    echo "VPS_ARCHIVE_WORKER_DEPENDENCIES=NOT_READY"
+  fi
+else
+  echo "::error::VPS_ARCHIVE_WORKER_RELEASE_FILE_MISSING"
+  exit 1
+fi
+echo "VPS_ARCHIVE_WORKER_STORAGE_FPM_SCHEDULER_AND_AUTHENTICATED_ACCEPTANCE=NOT_VERIFIED"
 for var in OFFICE_VPS_TEST_ROUTER_ENABLED OFFICE_NATIVE_PROJECTS_ENABLED OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED; do
   # The deploy SSH session is not the PHP-FPM worker; report only that the gate
   # is controlled by the pool, not a misleading SSH environment value.
   echo "VPS_PHP_FPM_GATE_REQUIRES_PRIVILEGED_VERIFICATION=$var"
 done
-for path in / /office-test/ /office-test/inloggen /office-test/mijn-dashboard; do
+for path in / /office-test/ /office-test/inloggen /office-test/mijn-dashboard /office-test/marketing /office-test/marketing/content/nieuw /office-test/marketing/12build /office-test/marketing/monitoring; do
   status="$(curl -ksS --max-time 12 --resolve office-test.brebobv.nl:443:127.0.0.1 -o /dev/null -w '%{http_code}' "https://office-test.brebobv.nl$path")"
   echo "VPS_HTTP path=$path status=$status"
+  if [ "$path" = /office-test/marketing ]; then
+    case "$status" in
+      302|303) echo "VPS_MARKETING_RUNTIME=LOGIN_REQUIRED";;
+      503|404) echo "VPS_MARKETING_RUNTIME=NOT_READY";;
+      *) echo "VPS_MARKETING_RUNTIME=REVIEW_REQUIRED";;
+    esac
+  fi
 done
+for file in src/Marketing/OfficeMarketingAvailability.php src/Marketing/OfficeMarketingWorkspaceReadModel.php src/Marketing/OfficeMarketingWorkspaceView.php src/Marketing/OfficeMarketingContentStore.php src/Marketing/OfficeMarketingLayout.php src/Marketing/OfficeMarketingWebsiteMonitor.php public/office-marketing.php public/office-marketing-workspace.php resources/office-marketing.css resources/office-marketing-editor.js; do
+  test -s "$release/$file" || { echo "::error::VPS_MARKETING_RELEASE_FILE_MISSING=$file"; exit 1; }
+done
+echo "VPS_MARKETING_RELEASE_FILES=PASS"
+echo "VPS_MARKETING_AUTHENTICATED_ACCEPTANCE=NOT_VERIFIED"
 echo "VPS_ROUTER_NOT_ACTIVATED_BY_DIAGNOSTICS"

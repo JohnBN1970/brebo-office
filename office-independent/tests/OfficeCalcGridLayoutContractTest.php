@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 $source=file_get_contents(dirname(__DIR__).'/public/office-calc-crm-workbench.php');
+$styles=file_get_contents(dirname(__DIR__).'/resources/office-calculation.css');
+$scripts=file_get_contents(dirname(__DIR__).'/public/office-calc-workbench.js');
 if(!is_string($source))throw new RuntimeException('Workbench source missing');
 foreach([
  'Gezamenlijke calculaties',
@@ -42,20 +44,26 @@ foreach([
 ] as $contract){
  if(!str_contains($source,$contract))throw new RuntimeException('Calc grid regression: '.$contract);
 }
-if(!str_contains($source,'grid-template-columns:minmax(0,1fr) 300px') && !str_contains($source,'.gridlayout{display:block}'))throw new RuntimeException('Grid layout missing');
+if(!str_contains($styles,'grid-template-columns:minmax(0,1fr) 300px') && !str_contains($styles,'.gridlayout{display:block}'))throw new RuntimeException('Grid layout missing');
 if(substr_count($source,"echo '<!doctype")!==2)throw new RuntimeException('List and draft views must both exist');
-if(!str_contains($source,'colspan="19"'))throw new RuntimeException('Empty grid column count mismatch');
+if(!str_contains($source,'colspan="21"')||!str_contains($source,'<th>Btw</th><th>Controle</th>'))throw new RuntimeException('Empty grid column count mismatch');
 foreach(['calc-inline-new','calc-inline-row','Verliesfactor %','name="material_loss_percent"'] as $inline)if(!str_contains($source,$inline))throw new RuntimeException('Inline entry missing: '.$inline);
 foreach(['calc-inline-material-picker','class="calc-element-select"','href="#calc-inline-new"','aria-current'] as $uiContract){
- if(!str_contains($source,$uiContract))throw new RuntimeException('Calculator UI regression: '.$uiContract);
+ if(!str_contains($source.$scripts,$uiContract))throw new RuntimeException('Calculator UI regression: '.$uiContract);
 }
 if(str_contains($source,'<nav class="calc-topbar"'))throw new RuntimeException('Duplicate calculator toolbar must not return');
 if(str_contains($source,'<button type="button" class="calc-element-select"'))throw new RuntimeException('Classification must use text links');
 if(substr_count($source,"require __DIR__.'/office-calc-crm-material-panel.php'")!==2)throw new RuntimeException('Material picker must be available in new and edit rows');
 foreach(['$materialLineId=(string)$line[\'line_id\']','Materiaal vervangen','Materiaal kiezen','NOT_MATERIAL_LINE','material_line_id'] as $contract)if(!str_contains($source,$contract))throw new RuntimeException('Line-level material picker missing: '.$contract);
 if(str_contains($source,'<tr class="calc-material-row"><td colspan="19">'))throw new RuntimeException('Standalone material row must not return');
-foreach(['calc-lines-expand','calc-lines-collapse','calc-collapsible-line','calc-line-toggle','aria-expanded','calc-line-detail','calc-line-costs','aria-controls'] as $contract){
- if(!str_contains($source,$contract))throw new RuntimeException('Bulk line folding regression: '.$contract);
+foreach(['calc-rule-dialog','data-calc-rule-dialog','data-calc-rule-close','calc-heading-toggle','calc-collapsible-line','office-calc-crm-line-properties.php','assign_heading'] as $contract){
+ if(!str_contains($source,$contract))throw new RuntimeException('Rule settings and hierarchy regression: '.$contract);
+}
+foreach(['calc-lines-expand','calc-lines-collapse','calc-line-toggle','calc-line-detail','calc-line-costs'] as $obsolete)if(str_contains($source,$obsolete))throw new RuntimeException('Obsolete line expansion: '.$obsolete);
+if(!str_contains($scripts,'dialog.showModal()'))throw new RuntimeException('Rule dialog binding missing');
+foreach(['class="calc-standalone"','class="calc-return"','Terug naar CompanyControl','<!--calc-standalone-controls-->','d.opportunity_id FROM office_calc_crm_drafts'] as $contract)if(!str_contains($source,$contract))throw new RuntimeException('Standalone Calc regression: '.$contract);
+foreach(['data','hours','tail','structure','recipes','sources','quantities','history','print','management'] as $sheet){
+ if(!str_contains($source,'data-calc-tab="'.$sheet.'"')||!str_contains($source,'id="panel-'.$sheet.'"'))throw new RuntimeException('Calc sheet missing: '.$sheet);
 }
 $repositorySource=file_get_contents(dirname(__DIR__).'/src/Calculation/OfficeCalcCrmDraftLineRepository.php');
 if(!is_string($repositorySource)||!str_contains($repositorySource,"'cost_components'=>["))throw new RuntimeException('Canonical cost component read model missing');
@@ -67,4 +75,53 @@ foreach(['if($costComponents!==null)','array_keys($costComponents)!==array_keys(
  if(!str_contains($repositorySource,$contract))throw new RuntimeException('Atomic mixed-cost save missing: '.$contract);
 }
 if(!str_contains($source,'$components[$kind]=$amount'))throw new RuntimeException('Mixed cost POST validation missing');
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcGridRecipeRows.php';
+$lineEntry=static fn(string $id,string $total,array $path):array=>['line'=>['line_id'=>$id,'direct_total'=>$total],'path'=>$path];
+$heading=['heading'=>['id'=>1]];
+$entries=[$heading,$lineEntry('a','120.12345678',[1]),$lineEntry('b','30.10000000',[1]),$lineEntry('loose','7.00000000',[1]),$lineEntry('c','40.00000000',[1]),$lineEntry('d','5.00000000',[2]),$lineEntry('e','0.00000000',[2])];
+$groups=[['instance_id'=>'r1','name'=>'Kozijn','canonical_lines'=>[['line_id'=>'a'],['line_id'=>'b'],['line_id'=>'c'],['line_id'=>'d']]],['instance_id'=>'r2','name'=>'Optie','canonical_lines'=>[['line_id'=>'e']]]];
+$rendered=\Brebo\Office\Calculation\OfficeCalcGridRecipeRows::group($entries,$groups);
+$actualLines=array_values(array_map(static fn(array $entry):string=>$entry['line']['line_id'],array_filter($rendered,static fn(array $entry):bool=>isset($entry['line']))));
+if($actualLines!==['a','b','loose','c','d','e'])throw new RuntimeException('Recipe grouping changed canonical row sequence');
+$headers=array_values(array_map(static fn(array $entry):array=>$entry['recipe'],array_filter($rendered,static fn(array $entry):bool=>isset($entry['recipe']))));
+if(count($headers)!==4||array_column($headers,'direct_total')!==['150.22345678','40.00000000','5.00000000','0.00000000']||array_column($headers,'partial')!==[true,true,true,false]||count(array_unique(array_column($headers,'token')))!==4)throw new RuntimeException('Recipe subtotals or split tokens incorrect');
+if(\Brebo\Office\Calculation\OfficeCalcGridRecipeRows::group($entries,[])!==$entries)throw new RuntimeException('Ungrouped rows changed');
+foreach(['data-calc-recipe-toggle','data-calc-recipe-member','Recept wijzigen','OfficeCalcGridRecipeRows::group'] as $contract)if(!str_contains($source,$contract))throw new RuntimeException('Inline recipe grid missing: '.$contract);
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProjection.php';
+$printLines=[
+ ['line_id'=>'a','heading_id'=>2,'direct_total'=>'120.12345678','option_total'=>'0.00000000'],
+ ['line_id'=>'b','heading_id'=>2,'direct_total'=>'30.10000000','option_total'=>'0.00000000'],
+ ['line_id'=>'c','heading_id'=>2,'direct_total'=>'0.00000000','option_total'=>'15.00000000'],
+ ['line_id'=>'d','heading_id'=>null,'direct_total'=>'40.00000000','option_total'=>'0.00000000','rule_type'=>'distributed'],
+ ['line_id'=>'note','heading_id'=>2,'direct_total'=>'0.00000000','option_total'=>'0.00000000','rule_type'=>'note'],
+];
+$printHeadings=[['id'=>1,'heading_code'=>'31','title'=>'Buitenwand'],['id'=>2,'heading_code'=>'A','title'=>'Kozijnen','ancestor_ids'=>[1]]];
+$printModel=\Brebo\Office\Calculation\OfficeCalcPrintProjection::project($printLines,$printHeadings,$groups,'190.22345678');
+if($printModel['direct_total']!=='190.22345678'||$printModel['options_total']!=='15.00000000'||count($printModel['sections'])!==2||$printModel['sections'][0]['label']!=='31 Buitenwand / A Kozijnen'||$printModel['sections'][0]['direct']!=='150.22345678'||$printModel['sections'][1]['direct']!=='40.00000000')throw new RuntimeException('Print canonical reconciliation failed');
+foreach([[$printLines,'190.22345679'],[array_merge($printLines,[$printLines[0]]),'310.34691356']] as [$invalid,$total]){
+    $blocked=false;
+    try{\Brebo\Office\Calculation\OfficeCalcPrintProjection::project($invalid,$printHeadings,$groups,$total);}catch(DomainException){$blocked=true;}
+    if(!$blocked)throw new RuntimeException('Print accepted conflicting canonical totals or duplicate rows');
+}
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProfileRepository.php';
+$mask=\Brebo\Office\Calculation\OfficeCalcPrintProfileRepository::columnMask(['material','hours','material']);
+$decoded=\Brebo\Office\Calculation\OfficeCalcPrintProfileRepository::decode(['profile_key'=>str_repeat('a',32),'revision'=>2,'label'=>'Fictief','columns_mask'=>$mask,'show_details'=>1,'show_notes'=>0,'created_by'=>7,'reason'=>'Test','created_at'=>'2026-12-11 00:00:00']);
+if($mask!==10||$decoded['columns']['material']!==true||$decoded['columns']['labor']!==false||$decoded['id']!=='company-'.str_repeat('a',32).'-v2')throw new RuntimeException('Company print profile defaults differ');
+$rejected=false;try{\Brebo\Office\Calculation\OfficeCalcPrintProfileRepository::columnMask(['direct']);}catch(DomainException){$rejected=true;}
+if(!$rejected)throw new RuntimeException('Mandatory financial total may not be hidden through persisted column settings');
+$detail=\Brebo\Office\Calculation\OfficeCalcPrintProjection::PROFILES['detail-v1'];
+foreach([
+    [['rule_type'=>'normal'],$detail,true],
+    [['rule_type'=>'normal','print_visibility'=>'hide'],$detail,false],
+    [['rule_type'=>'note'],$detail,false],
+    [['rule_type'=>'note','print_visibility'=>'show'],$detail,true],
+    [['rule_type'=>'note'],array_replace($detail,['notes'=>true]),true],
+    [['rule_type'=>'note','print_visibility'=>'hide'],array_replace($detail,['notes'=>true]),false],
+] as [$row,$preset,$wanted])if(\Brebo\Office\Calculation\OfficeCalcPrintProjection::defaultLineVisible($row,$preset)!==$wanted)
+    throw new RuntimeException('Persisted visibility does not override the internal profile default');
+$hiddenLines=$printLines;$hiddenLines[0]['print_visibility']='hide';$hiddenLines[4]['print_visibility']='show';
+$hiddenModel=\Brebo\Office\Calculation\OfficeCalcPrintProjection::project($hiddenLines,$printHeadings,$groups,'190.22345678');
+if($hiddenModel['direct_total']!==$printModel['direct_total']||$hiddenModel['options_total']!==$printModel['options_total']||
+    array_column($hiddenModel['sections'],'direct')!==array_column($printModel['sections'],'direct'))
+    throw new RuntimeException('Visibility changed printed subtotals or direct and option totals');
 echo "NATIVE_CALC_GRID_CONTRACT=PASS\\n";

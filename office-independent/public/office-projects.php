@@ -7,7 +7,9 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+$liveClockNonce=base64_encode(random_bytes(18));
+$liveClockCsp=getenv('OFFICE_BASE_PATH')==='/office-test'?" script-src 'nonce-{$liveClockNonce}'; connect-src 'self';":"";
+header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline';".$liveClockCsp." form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
   header('Allow: GET');
   http_response_code(405);
@@ -66,6 +68,29 @@ try {
   );
   $statement->execute([':operator_id' => $operator->operatorId]);
   $projects = $statement->fetchAll(PDO::FETCH_ASSOC);
+  if (($_GET['live_clock']??'')==='1') {
+    if(!\Brebo\Office\Intake\OfficeMount::isTest()||getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')!=='enabled') {
+      http_response_code(404);exit;
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+      if(isset($_GET['live_project'])) {
+        $liveId=filter_var($_GET['live_project'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
+        if(!is_int($liveId)||!(new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canRead((string)$operator->operatorId,$liveId)) {
+          http_response_code(404);echo '{"error":"not_available"}';exit;
+        }
+        $liveProject=$db->prepare('SELECT id,title FROM office_projects WHERE id=? LIMIT 1');
+        $liveProject->execute([$liveId]);
+        $projects=$liveProject->fetchAll(PDO::FETCH_ASSOC);
+      }
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+      echo json_encode(\Brebo\Office\Inzet\OfficeInzetLiveClock::read($db,(string)$operator->operatorId,$projects),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+    } catch(Throwable $liveError) {
+      http_response_code(503);echo '{"error":"clock_unavailable"}';
+    }
+    exit;
+  }
   if (($_GET['view'] ?? '') !== 'inzet') {
     require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanReader.php';
     $projects = \Brebo\Office\Project\OfficeProjectPlanReader::enrich($db, $projects);
@@ -81,7 +106,7 @@ $ganttView = !$inzetView && ($_GET['view'] ?? '') === 'gantt';
 $kanbanView = !$inzetView && ($_GET['view'] ?? '') === 'kanban';
 require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioView.php';
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . ($inzetView ? 'Inzet' : 'Projecten') . ' · BREBO Office</title><style>body{margin:0;background:#f4f6f9;color:#1b2634;font:16px system-ui,sans-serif}main{max-width:1100px;margin:40px auto;padding:0 24px}section{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:24px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:14px;border-bottom:1px solid #dbe1e8}a{color:#175a91}h1{margin-top:0}.inzet-kpis,.inzet-workflows{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:20px 0}.inzet-kpi,.inzet-workflow{border:1px solid #dbe1e8;border-radius:12px;padding:18px;background:#f8fafc}.inzet-kpi span,.inzet-kpi small,.inzet-workflow span{display:block;color:#57677b;font-size:13px}.inzet-kpi strong{display:block;font-size:25px;margin:8px 0}.inzet-workflow strong{display:block}.inzet-workflow span{margin:7px 0}.inzet-workflow p{font-size:14px;margin-bottom:0}@media(max-width:600px){table{display:block;overflow-x:auto}}.office-shell{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}.office-sidebar{background:#162639;color:#fff;padding:24px 14px}.office-brand{font-size:20px;font-weight:750;margin:0 10px 25px}.office-side-item{display:block;padding:12px 14px;border-radius:8px;color:#e7edf5;text-decoration:none;margin:3px 0}.office-side-item[aria-current]{background:#30516d;color:#fff}.office-side-item.disabled{opacity:.55}.office-shell main{max-width:none;width:100%;margin:0;padding:28px clamp(18px,4vw,55px);min-width:0}.office-tabs{display:flex;gap:20px;border-bottom:1px solid #dbe1e8;margin:0 0 22px;overflow:auto}.office-tab{display:inline-block;padding:12px 2px;text-decoration:none;white-space:nowrap;color:#34465a}.office-tab[aria-current]{border-bottom:3px solid #2e688e;font-weight:700}.office-kpi-panel{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:18px;margin:18px 0}.office-kpi-panel summary{cursor:pointer;font-weight:700}.office-kpi-panel strong{font-size:22px;display:block;margin-top:10px}@media(max-width:700px){.office-shell{grid-template-columns:1fr}.office-sidebar{padding:12px}.office-brand{margin:0 0 10px}.office-sidebar nav{display:flex;overflow:auto;gap:4px}.office-side-item{white-space:nowrap}.office-shell main{padding:18px}}
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . ($inzetView ? 'Inzet' : 'Projecten') . ' · BREBO Office</title>' . (!$inzetView ? '<style>body{margin:0;background:#f4f6f9;color:#1b2634;font:16px system-ui,sans-serif}main{max-width:1100px;margin:40px auto;padding:0 24px}section{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:24px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:14px;border-bottom:1px solid #dbe1e8}a{color:#175a91}h1{margin-top:0}.inzet-kpis,.inzet-workflows{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:20px 0}.inzet-kpi,.inzet-workflow{border:1px solid #dbe1e8;border-radius:12px;padding:18px;background:#f8fafc}.inzet-kpi span,.inzet-kpi small,.inzet-workflow span{display:block;color:#57677b;font-size:13px}.inzet-kpi strong{display:block;font-size:25px;margin:8px 0}.inzet-workflow strong{display:block}.inzet-workflow span{margin:7px 0}.inzet-workflow p{font-size:14px;margin-bottom:0}@media(max-width:600px){table{display:block;overflow-x:auto}}.office-shell{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}.office-sidebar{background:#162639;color:#fff;padding:24px 14px}.office-brand{font-size:20px;font-weight:750;margin:0 10px 25px}.office-side-item{display:block;padding:12px 14px;border-radius:8px;color:#e7edf5;text-decoration:none;margin:3px 0}.office-side-item[aria-current]{background:#30516d;color:#fff}.office-side-item.disabled{opacity:.55}.office-shell main{max-width:none;width:100%;margin:0;padding:28px clamp(18px,4vw,55px);min-width:0}.office-tabs{display:flex;gap:20px;border-bottom:1px solid #dbe1e8;margin:0 0 22px;overflow:auto}.office-tab{display:inline-block;padding:12px 2px;text-decoration:none;white-space:nowrap;color:#34465a}.office-tab[aria-current]{border-bottom:3px solid #2e688e;font-weight:700}.office-kpi-panel{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:18px;margin:18px 0}.office-kpi-panel summary{cursor:pointer;font-weight:700}.office-kpi-panel strong{font-size:22px;display:block;margin-top:10px}@media(max-width:700px){.office-shell{grid-template-columns:1fr}.office-sidebar{padding:12px}.office-brand{margin:0 0 10px}.office-sidebar nav{display:flex;overflow:auto;gap:4px}.office-side-item{white-space:nowrap}.office-shell main{padding:18px}}
 
 /* BREBO Office: responsive layout correction */
 html,body {
@@ -118,7 +143,7 @@ html,body {
     max-width:100%;
   }
 }
-' . ( !$inzetView ? \Brebo\Office\Project\OfficeProjectPortfolioView::styles() : '' ) . '</style></head><body><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($base . '/') . '">Overzicht</a><a class="office-side-item' . ($inzetView ? '' : '') . '" ' . ($inzetView ? '' : 'aria-current="page"') . ' href="' . $escape($base . '/projecten') . '">Projecten</a><a class="office-side-item" ' . ($inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten?view=inzet') . '">Inzet</a></nav></aside><main><nav class="office-tabs" aria-label="Module"><a class="office-tab" ' . (!$inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten') . '">Projecten</a><a class="office-tab" ' . ($inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten?view=inzet') . '">Inzet</a></nav>' . '<section><h1>' . ($inzetView ? 'Inzet' : 'Projecten') . '</h1><p>' . ($inzetView ? 'Projecten waarvoor je toegang hebt. Selecteer een project om de projectinzet te bekijken. Weekplanning is beschikbaar wanneer de testgegevens zijn vrijgegeven; urenregistratie volgt later.' : 'Projecten waarvoor je toegang hebt.') . '</p>';
+' . \Brebo\Office\Project\OfficeProjectPortfolioView::styles() . '</style>' : '') . '</head><body><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($base . '/') . '">Overzicht</a><a class="office-side-item' . ($inzetView ? '' : '') . '" ' . ($inzetView ? '' : 'aria-current="page"') . ' href="' . $escape($base . '/projecten') . '">Projecten</a><a class="office-side-item" ' . ($inzetView ? 'aria-current="page"' : '') . ' href="' . $escape($base . '/projecten?view=inzet') . '">Inzet</a></nav></aside><main>' . ($inzetView ? '<section class="inzet-workspace">' : '<section>') . '<h1>' . ($inzetView ? 'Arbeid &amp; Inzet' : 'Projecten') . '</h1><p>' . ($inzetView ? 'Arbeidsplanning, OnSite-registraties en urencontrole voor de projecten waarvoor je toegang hebt.' : 'Projecten waarvoor je toegang hebt.') . '</p>';
 if ($inzetView) {
   require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetDashboard.php';
   // Dashboard wordt na de tabselectie weergegeven.
@@ -150,11 +175,11 @@ if ($inzetView) {
 
   // INZET_TABS_V1 - Navigatie, bestaande werkstromen blijven intact.
   $inzetTabs = [
-    'overzicht' => 'Overzicht',
-    'planning' => 'Planning',
+    'overzicht' => 'Dashboard',
+    'planning' => 'Arbeidsplanning',
     'medewerkers' => 'Medewerkers',
     'onsite' => 'OnSite',
-    'controle' => 'Controle',
+    'controle' => 'Urencontrole',
     'leveranciers' => 'Leveranciers',
   ];
   $activeInzetTab = (string) ($_GET['tab'] ?? 'overzicht');
@@ -170,27 +195,42 @@ if ($inzetView) {
     $activeInzetTab = 'planning';
   }
 
-  echo '<nav aria-label="Inzet navigatie" style="display:flex;gap:8px;flex-wrap:wrap;margin:20px 0">';
+  echo '<nav aria-label="Inzet navigatie" class="inzet-tabs">';
   foreach ($inzetTabs as $tabKey => $tabLabel) {
     $tabUrl = $base . '/projecten?' . http_build_query([
       'view' => 'inzet',
       'tab' => $tabKey,
     ]);
-    $tabStyle = $activeInzetTab === $tabKey
-      ? 'background:#175a91;color:white;'
-      : 'background:#f8fafc;color:#175a91;';
-    echo '<a href="' . $escape($tabUrl) . '" style="padding:10px 16px;border:1px solid #dbe1e8;border-radius:8px;text-decoration:none;' . $tabStyle . '">'
+    echo '<a href="' . $escape($tabUrl) . '"' . ($activeInzetTab === $tabKey ? ' aria-current="page"' : '') . '>'
       . $escape($tabLabel) . '</a>';
   }
   echo '</nav>';
 
   if ($activeInzetTab === 'overzicht') {
-    echo \Brebo\Office\Inzet\OfficeInzetDashboard::render($projects);
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetWeekSnapshot.php';
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetCalendar.php';
+    $now=new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels'));
+    $dashboardYear=(int)$now->format('o');$dashboardWeek=(int)$now->format('W');
+    $requestedYear=filter_var($_GET['year']??null,FILTER_VALIDATE_INT);
+    $requestedWeek=filter_var($_GET['week']??null,FILTER_VALIDATE_INT);
+    if(is_int($requestedYear)&&is_int($requestedWeek)) {
+      try {
+        \Brebo\Office\Inzet\OfficeInzetCalendar::monday($requestedYear,$requestedWeek);
+        $dashboardYear=$requestedYear;$dashboardWeek=$requestedWeek;
+      } catch (InvalidArgumentException $ignored) {}
+    }
+    $snapshot=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,(string)$operator->operatorId,$projects,$dashboardYear,$dashboardWeek);
+    echo \Brebo\Office\Inzet\OfficeInzetDashboard::render($projects,null,$snapshot);
+  }
+
+  if($activeInzetTab==='overzicht'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+    echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
   }
 
   // INZET_TABS_V2 - tabinhoud.
   if ($activeInzetTab === 'controle') {
-    echo '<section><h2>Urencontrole · OnSite</h2><p>Weekoverzicht van OnSite-registraties. Goedkeuringen worden afzonderlijk gecontroleerd.</p>';
+    echo '<section class="inzet-subpanel"><h2>Urencontrole · OnSite</h2><p>Weekoverzicht van OnSite-registraties. Goedkeuringen worden afzonderlijk gecontroleerd.</p>';
     try {
       require_once dirname(__DIR__) . '/src/Project/OfficeNativeProjectAccess.php';
       require_once dirname(__DIR__) . '/src/Inzet/OnSitePresenceProjector.php';
@@ -206,7 +246,7 @@ if ($inzetView) {
       $weekStart = $weekStart->setTime(0, 0);
       $weekKey = $weekStart->format('o-\\WW');
       $weekUrl = static fn(DateTimeImmutable $day): string => $base . '/projecten?' . http_build_query(['view'=>'inzet','tab'=>'controle','week'=>$day->format('o-\\WW')]);
-      echo '<nav style="display:flex;gap:16px;align-items:center;margin:12px 0"><a href="' . $escape($weekUrl($weekStart->modify('-7 days'))) . '">← Vorige week</a><strong>Week ' . $escape($weekStart->format('W / o')) . '</strong><a href="' . $escape($weekUrl($weekStart->modify('+7 days'))) . '">Volgende week →</a></nav>';
+      echo '<nav class="inzet-week-navigation" aria-label="Weeknavigatie"><a href="' . $escape($weekUrl($weekStart->modify('-7 days'))) . '">← Vorige week</a><strong>Week ' . $escape($weekStart->format('W / o')) . '</strong><a href="' . $escape($weekUrl($weekStart->modify('+7 days'))) . '">Volgende week →</a></nav>';
       $allProjectSessions = [];
       $projectCalendarRows = [];
       foreach ($projects as $project) {
@@ -228,7 +268,7 @@ if ($inzetView) {
         require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetWeekDemo.php';
         $demoSessions = \Brebo\Office\Inzet\OfficeInzetWeekDemo::sessions($weekStart, array_column($projects, 'id'));
         $allProjectSessions = $demoSessions;
-        echo '<p style="padding:10px;background:#fff3cf;border:1px solid #d59b25;border-radius:8px"><strong>DEMONSTRATIEGEGEVENS</strong> — fictieve medewerkers #900001–#900003. Geen echte OnSite-uren of goedkeuringen.</p>';
+        echo '<p class="inzet-demo-notice"><strong>DEMONSTRATIEGEGEVENS</strong> — fictieve medewerkers #900001–#900003. Geen echte OnSite-uren of goedkeuringen.</p>';
       } else {
         echo '<p><a href="' . $escape($base . '/projecten?' . http_build_query(['view'=>'inzet','tab'=>'controle','week'=>$weekKey,'demo'=>'1'])) . '">Toon testvoorbeelden</a></p>';
       }
@@ -238,14 +278,14 @@ if ($inzetView) {
       $switchBase = $base . '/projecten?';
       $switchArgs = ['view'=>'inzet','tab'=>'controle','week'=>$weekKey];
       if ($demoMode) $switchArgs['demo'] = '1';
-      echo '<nav aria-label="Weekweergave" style="display:flex;gap:8px;margin:14px 0">';
+      echo '<nav aria-label="Weekweergave" class="inzet-tabs">';
       foreach (['hours'=>'Uren','money'=>'Geld (€)'] as $mode=>$label) {
         $selectedMode = ($mode === 'money' && $moneyDemo) || ($mode === 'hours' && !$moneyDemo);
         $url = $switchBase . http_build_query($switchArgs + ['mode'=>$mode]);
         if ($mode === 'money' && !$demoMode) {
-          echo '<span style="padding:9px 16px;border:1px solid #cbd5e1;border-radius:8px;color:#64748b" title="Financiële koppeling nog niet beschikbaar">Geld (€) · binnenkort</span>';
+          echo '<span class="inzet-tab-disabled" aria-disabled="true" title="Financiële koppeling nog niet beschikbaar">Geld (€) · binnenkort</span>';
         } else {
-          echo '<a href="' . $escape($url) . '" style="padding:9px 16px;border:1px solid #175a91;border-radius:8px;text-decoration:none;' . ($selectedMode ? 'background:#175a91;color:#fff' : 'color:#175a91') . '">' . $escape($label) . '</a>';
+          echo '<a href="' . $escape($url) . '"' . ($selectedMode ? ' aria-current="page"' : '') . '>' . $escape($label) . '</a>';
         }
       }
       echo '</nav>';
@@ -300,7 +340,7 @@ if ($inzetView) {
     echo '<p>Personeelsbeheer is momenteel niet beschikbaar.</p>';
   }
 
-  if ($activeInzetTab === 'planning') echo \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::render($projects, $base, $projectTeams);
+
   // Test-only personnel editor: select exclusively from the server-authorized
   // project team; never accept a client-supplied employee list.
   if ($activeInzetTab === 'medewerkers'
@@ -314,7 +354,7 @@ if ($inzetView) {
         $requestedProjectId = filter_var($_GET['profile_project'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
         $requestedPersonId = filter_var($_GET['profile_person'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
         // PERSONNEL_SELECTOR_V1
-        echo '<section><h2>Medewerkers en personeelsgegevens</h2>';
+        echo '<section class="inzet-subpanel"><h2>Medewerkers en personeelsgegevens</h2>';
         $availablePeople = 0;
         foreach ($projectTeams as $teamProjectId => $teamPeople) {
           foreach ($teamPeople as $teamPerson) {
@@ -328,8 +368,8 @@ if ($inzetView) {
               'profile_person' => $personId
             ]);
             // PERSONNEL_CARD_V1
-            echo '<article style="border:1px solid #dbe1e8;border-radius:10px;padding:18px;margin:12px 0;background:#f8fafc">';
-            echo '<h3 style="margin-top:0">' . $escape($teamPerson['display_name'] ?? '') . '</h3>';
+            echo '<article class="inzet-personnel-card">';
+            echo '<h3>' . $escape($teamPerson['display_name'] ?? '') . '</h3>';
             echo '<p><strong>Personeelsnummer:</strong> '
               . $escape(($teamPerson['personnel_number'] ?? '') ?: 'Niet ingevuld') . '</p>';
             echo '<p><strong>Project:</strong> ';
@@ -398,7 +438,7 @@ if ($inzetView) {
           $people = $teamRepository->listForOperator($operator->operatorId, $projectId);
           if ($people === []) continue;
           $devices = (new \Brebo\Office\Inzet\OnSiteOfficeDeviceManagementRepository($db))->listForManager($operator->operatorId, $projectId);
-          echo '<section><h2>OnSite · apparaten per medewerker</h2><p>Actieve apparaatkoppelingen:</p><ul>';
+          echo '<section class="inzet-subpanel"><h2>OnSite · apparaten per medewerker</h2><p>Actieve apparaatkoppelingen:</p><ul>';
           foreach ($devices as $device) {
             echo '<li>' . $escape($device['display_name']) . ': ' . (int)$device['active_device_count'] . '</li>';
           }
@@ -406,7 +446,7 @@ if ($inzetView) {
           if (getenv('OFFICE_TEST_ONSITE_DEVICE_REVOKE_ENABLED') === 'enabled') {
             $deviceRecords = (new \Brebo\Office\Inzet\OnSiteOfficeDeviceManagementRepository($db))
               ->listDeviceCredentialsForManager($operator->operatorId, $projectId);
-            echo '<section><h2>OnSite · apparaat intrekken</h2>';
+            echo '<section class="inzet-subpanel"><h2>OnSite · apparaat intrekken</h2>';
             foreach ($deviceRecords as $deviceRecord) {
               echo '<form method="post" action="' . $escape($base . '/inzet/onsite/apparaat-intrekken') . '">';
               echo '<input type="hidden" name="csrf_token" value="' . $escape($invitationCsrf) . '">';
@@ -419,7 +459,7 @@ if ($inzetView) {
             }
             echo '</section>';
           }
-          echo '<section><h2>OnSite · medewerker activeren</h2><p>Project: '
+          echo '<section class="inzet-subpanel"><h2>OnSite · medewerker activeren</h2><p>Project: '
             . $escape($project['title']) . '. Controleer de identiteit voordat je een code uitgeeft.</p>';
           echo '<form method="post" action="' . $escape($base . '/inzet/onsite/activatie-uitgeven') . '">';
           echo '<input type="hidden" name="csrf_token" value="' . $escape($invitationCsrf) . '">';
@@ -444,8 +484,8 @@ if ($inzetView) {
     && getenv('OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED') === 'enabled') {
     try {
       require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetWeekShiftReadRepository.php';
-      $year = (int)gmdate('o');
-      $week = (int)gmdate('W');
+      $localNow=new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels'));
+      $year=(int)$localNow->format('o');$week=(int)$localNow->format('W');
       $requestedYear = filter_var($_GET['year'] ?? null, FILTER_VALIDATE_INT);
       $requestedWeek = filter_var($_GET['week'] ?? null, FILTER_VALIDATE_INT);
       if ($requestedYear !== false && $requestedWeek !== false && $requestedYear >= 2020 && $requestedYear <= 2100 && $requestedWeek >= 1 && $requestedWeek <= 53) {
@@ -475,15 +515,12 @@ if ($inzetView) {
           $cancelManageIds = array_map('intval',$cancelStmt->fetchAll(PDO::FETCH_COLUMN));
         }
       }
-      $approvedWeek = null;
-      if (getenv('OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED') === 'enabled'
-        && getenv('OFFICE_TEST_ONSITE_SCHEMA_VERIFIED') === 'enabled') {
-        require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetApprovedWeekReadRepository.php';
-        $approvedWeek = (new \Brebo\Office\Inzet\OfficeInzetApprovedWeekReadRepository($db))
-          ->listWeek($operator->operatorId, $ids, $year, $week);
-      }
+      // Shared snapshot owns OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED and OFFICE_ONSITE_SCHEMA_VERIFIED.
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetWeekSnapshot.php';
+      $weekSnapshot=\Brebo\Office\Inzet\OfficeInzetWeekSnapshot::read($db,(string)$operator->operatorId,$projects,$year,$week,$shifts);
+      if($weekSnapshot['warnings']!==[]) echo '<p role="status">'.$escape(implode(' ',$weekSnapshot['warnings'])).'</p>';
       echo \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek(
-        $shifts, $ids, $year, $week, $projectNames, $cancelManageIds, $cancelToken, getenv('OFFICE_TEST_INZET_SHIFT_RESCHEDULE_ENABLED') === 'enabled', $approvedWeek
+        $shifts, $ids, $year, $week, $projectNames, $cancelManageIds, $cancelToken, getenv('OFFICE_TEST_INZET_SHIFT_RESCHEDULE_ENABLED') === 'enabled', $weekSnapshot['approved'], $weekSnapshot['registered'], $weekSnapshot['names'], $weekSnapshot
       );
       $updatedShift = filter_var($_GET['shift_updated'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
       if (getenv('OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED') === 'enabled'
@@ -548,7 +585,7 @@ if ($inzetView) {
               break;
             }
           }
-          echo '<form method="get" action="/office-test/projecten" aria-label="Project voor dienst kiezen">'
+          echo '<form method="get" action="/office-test/projecten" class="inzet-shift-picker" aria-label="Project voor dienst kiezen">'
             . '<input type="hidden" name="view" value="inzet">'
             . '<input type="hidden" name="tab" value="planning">'
             . '<input type="hidden" name="year" value="' . (int)$year . '">'
@@ -565,7 +602,7 @@ if ($inzetView) {
           $manageablePeople = (new \Brebo\Office\Inzet\OfficeInzetManageablePeopleRepository($db))
             ->listForOperator($operator->operatorId, (int)$selectedProject['id']);
           if ($manageablePeople === []) {
-              echo '<p>Er zijn nog geen actieve medewerkers aan dit project gekoppeld. Koppel eerst medewerkers aan het project.</p>';
+              echo '<p>Geen actieve medewerkers gekoppeld.</p>';
             } elseif (getenv('OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED') === 'enabled') {
             require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetSessionCsrf.php';
             require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetAuthenticatedShiftAction.php';
@@ -587,10 +624,23 @@ if ($inzetView) {
     }
   }
 
+  if($activeInzetTab==='planning') {
+    // Primary work surface first; the live clock remains independent of shift readiness.
+    if(getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+      echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
+    }
+    echo \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::render($projects,$base,$projectTeams);
+  }
 }
-if (!$inzetView || $activeInzetTab === 'overzicht') {
 if (!$inzetView) {
-  echo '<nav aria-label="Projectweergaven" style="display:flex;gap:12px;margin:12px 0"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Gantt</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Kanban</a></nav>';
+  if(($ganttView||$kanbanView)&&\Brebo\Office\Intake\OfficeMount::isTest()
+    &&($_GET['demo']??'')!=='1'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+    require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+    echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
+  }
+if (!$inzetView) {
+  echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Planschema</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Planbord</a></nav>';
 }
 if ($kanbanView) {
   require_once dirname(__DIR__) . '/src/Project/OfficeProjectTrafficLight.php';
@@ -617,7 +667,7 @@ if ($kanbanView) {
   $ganttUrl = static fn(bool $critical): string => $base . '/projecten?' . http_build_query(
     ['view'=>'gantt','sort'=>$sort,'group'=>$group] + ($demo ? ['demo'=>'1'] : []) + ($critical ? ['filter'=>'kritiek'] : [])
   );
-  echo '<nav aria-label="Gantt filters" style="display:flex;gap:12px;margin:12px 0">'
+  echo '<nav aria-label="Planschema filters" style="display:flex;gap:12px;margin:12px 0">'
     . '<a href="' . $escape($ganttUrl(false)) . '"' . (!$criticalOnly ? ' aria-current="page"' : '') . '>Alle projecten</a>'
     . '<a href="' . $escape($ganttUrl(true)) . '"' . ($criticalOnly ? ' aria-current="page"' : '') . '>Alleen kritiek</a></nav>';
   $visibleProjects = $criticalOnly

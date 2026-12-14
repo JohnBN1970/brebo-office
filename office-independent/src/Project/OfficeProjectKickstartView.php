@@ -29,15 +29,18 @@ final class OfficeProjectKickstartView
         $status = (string)($dossier['status'] ?? 'draft');
         $items = is_array($dossier['items'] ?? null) ? $dossier['items'] : [];
         $revision = (int)($dossier['revision'] ?? 0);
-        $html = '<section class="office-kickstart" aria-label="Startdossier en kickstart">'
+        $completeCount=0;
+        foreach (array_keys(self::LABELS) as $key) if (($items[$key]??false)===true) $completeCount++;
+        $html = '<section class="office-kickstart project-kickstart-view" aria-label="Startdossier en kickstart">'
             . '<h2>Startdossier &amp; Kickstart</h2>'
             . '<p>Status: <strong>'.$e(self::STATUSES[$status] ?? 'Onbekend').'</strong> · Revisie '.$revision.'</p>'
-            . '<h3>Voorbereidingscontrole</h3><ul>';
+            . '<h3>Voorbereidingscontrole</h3><div class="project-kickstart-progress"><strong>'.$completeCount.' van '.count(self::LABELS).' controlepunten afgerond</strong>'
+            .'<progress class="project-progress" aria-label="Afgeronde controlepunten" max="'.count(self::LABELS).'" value="'.$completeCount.'"></progress></div><ul class="project-kickstart-checklist">';
         foreach (self::LABELS as $key => $label) {
             $complete = ($items[$key] ?? false) === true;
-            $html .= '<li>'.$e($label).': <strong>'.($complete ? 'Gereed' : 'Openstaand').'</strong></li>';
+            $html .= '<li class="project-kickstart-check'.($complete?' is-complete':'').'">'.$e($label).': <strong>'.($complete ? 'Gereed' : 'Openstaand').'</strong></li>';
         }
-        $html .= '</ul><h3>Kickstartvragen en besluiten</h3>';
+        $html .= '</ul><details class="project-dossier-tools"><summary>Kickstartvragen en besluiten</summary>';
         if ($questions === []) $html .= '<p>Er zijn nog geen vragen of besluiten vastgelegd.</p>';
         foreach ($questions as $question) {
             if (!is_array($question)) continue;
@@ -49,7 +52,7 @@ final class OfficeProjectKickstartView
                 . (($question['is_critical'] ?? false) && trim((string)($question['decision'] ?? '')) === '' ? '<p><strong>Kritiek punt: besluit ontbreekt</strong></p>' : '')
                 . '</article>';
         }
-        $html .= '<h3>Goedkeuringshistorie</h3>';
+        $html .= '</details><details class="project-dossier-tools"><summary>Goedkeuringshistorie</summary>';
         if ($approvals === []) $html .= '<p>Er zijn nog geen goedkeuringen geregistreerd.</p>';
         $decisions = ['approved_first'=>'Eerste goedkeuring','approved_second'=>'Tweede goedkeuring','rejected'=>'Afgewezen'];
         foreach ($approvals as $approval) {
@@ -59,6 +62,6 @@ final class OfficeProjectKickstartView
                 .$e($approval['created_at'] ?? '').' · Revisie '.(int)($approval['revision'] ?? 0)
                 .((int)($approval['revision'] ?? 0) !== $revision ? ' · Vervallen door nieuwe revisie' : ' · Huidige revisie').'</p>';
         }
-        return $html.'</section>';
+        return $html.'</details></section>';
     }
 }

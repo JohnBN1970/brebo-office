@@ -1,4 +1,20 @@
 import { analyzeRequestSchema } from "./contracts";
+import { z } from "zod";
+import { AgentEngine, type AgentContext } from "./agent-engine";
+import { KnowledgeEngine } from "./agent-knowledge";
+import { createAgentProvider, translateOnSiteText, observeMaintenancePhoto } from "./openai";
+import { maintenancePhotoRequestSchema } from "./agent-maintenance-photo";
+import { maintenanceTextRequestSchema } from "./agent-maintenance-text";
+import { marketImpactRequestSchema } from "./agent-market-impact";
+import { marketWeekRequestSchema, MARKET_WEEK_RESERVATION } from "./agent-market-week";
+import { researchMarketWeek } from "./openai";
+import { proposeMarketImpact } from "./openai";
+import { rewriteMaintenanceText, readMailProposal } from "./openai";
+import { mailReadRequestSchema } from "./agent-mail-read";
+import { innovationFeasibilityRequestSchema, innovationWebRequestSchema, INNOVATION_WEB_EXTRA_RESERVATION } from "./agent-innovation-feasibility";
+import { proposeInnovationFeasibility, researchInnovationWeb } from "./openai";
+import { languageRequestSchema, employeeLanguageSchema, previewLanguage, type OnSiteEmployeeLanguageEnv } from "./onsite-language";
+import { speechRequestSchema, decodeSpeechWave, speechPreview, MAX_SPEECH_BODY_BYTES } from "./onsite-speech";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
 import { checkMoneybirdConnection, createAndSendSalesInvoice, getBusinessHealth, listPurchaseInvoices, listSalesInvoices, MoneybirdResponseError, SalesInvoiceDispatch } from "./moneybird";
 import { analyzeWithOpenAI, ProviderResponseError, ProviderTimeoutError } from "./openai";
@@ -29,6 +45,14 @@ export default {
         response = await accountingBusinessHealth(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/communications/analyze" && request.method === "POST") {
         response = await analyze(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/onsite/employee/language" && request.method === "POST") {
+        response = await onsiteEmployeeLanguage(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/onsite/speech/preview" && request.method === "POST") {
+        response = await onsiteSpeechPreview(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/onsite/language/preview" && request.method === "POST") {
+        response = await onsiteLanguagePreview(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/agent/propose" && request.method === "POST") {
+        response = await agentProposal(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/sales-invoices" && request.method === "POST") {
         response = await dispatchSalesInvoice(request, env, url.pathname, requestId);
       } else {
@@ -200,10 +224,315 @@ async function analyze(request: Request, env: Env, path: string, requestId: stri
   }
 }
 
-async function authenticatedJsonBody(request: Request, env: Env, path: string, requestId: string): Promise<string | Response> {
+export const agentRequestSchema = z.object({
+  actorId: z.string().regex(/^[1-9][0-9]{0,18}$/),
+  projectId: z.string().regex(/^[1-9][0-9]{0,18}$/).optional(),
+  calculationDraftId: z.string().regex(/^[1-9][0-9]{0,18}$/).optional(),
+  knowledgeProjectId: z.string().regex(/^[1-9][0-9]{0,18}$/).optional(),
+  task: z.string().trim().min(1).max(12000),
+  knowledge: z.array(z.object({
+    id: z.string().regex(/^[a-f0-9]{32}$/), revision: z.number().int().positive(),
+    title: z.string().min(1).max(255), content: z.string().min(1).max(40000),
+    source: z.string().min(1).max(1000), status: z.literal("approved"),
+    approvedBy: z.string().min(1).max(191), approvedAt: z.string().refine(v => Number.isFinite(Date.parse(v))),
+  }).strict()).max(20),
+}).strict().refine(v => Boolean(v.projectId) !== Boolean(v.calculationDraftId)
+  && (!v.knowledgeProjectId || Boolean(v.calculationDraftId))
+  && (!v.calculationDraftId || v.knowledge.length === 0 || Boolean(v.knowledgeProjectId)));
+
+/** Signed Office server is the sole authority for draft and independent knowledge-project ACL. */
+async function agentProposal(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags = env as Env & { OFFICE_AGENT_PROPOSALS_ENABLED?: string; OFFICE_AGENT_CALCULATION_ENABLED?: string };
+  if (flags.OFFICE_AGENT_PROPOSALS_ENABLED !== "enabled") return errorResponse(404, "not_found", "Endpoint not found.", requestId);
+  const body = await authenticatedJsonBody(request, env, path, requestId);
+  if (body instanceof Response) return body;
+  let raw: unknown;
+  try { raw = JSON.parse(body); } catch { return errorResponse(400, "invalid_request", "Invalid JSON.", requestId); }
+  if (raw && typeof raw === "object" && "kind" in raw && raw.kind === "maintenance_photo") {
+    const photoFlags = env as Env & { OFFICE_AGENT_MAINTENANCE_PHOTO_ENABLED?: string };
+    if (photoFlags.OFFICE_AGENT_MAINTENANCE_PHOTO_ENABLED !== "enabled") return errorResponse(404, "not_found", "Endpoint not found.", requestId);
+    const photo = maintenancePhotoRequestSchema.safeParse(raw);
+    if (!photo.success) return errorResponse(400, "invalid_request", "Invalid maintenance photo request.", requestId);
+    // Office server attests to the authenticated actor, building ACL and verified source
+    // through the existing HMAC. No browser-side credential or image URL is accepted.
+    const usageError = await reserveAgentUsage(env, requestId, body.length);
+    if (usageError) return usageError;
+    try {
+      const result = await observeMaintenancePhoto(photo.data, env);
+      return Response.json({ status: "ok", request_id: requestId, proposal: {
+        text: result.summary, suggestedTools: [], humanReviewRequired: true,
+        maintenanceObservation: result,
+        source: { buildingId: photo.data.buildingId, photoId: photo.data.photoId, revision: photo.data.revision, originalSha256: photo.data.originalSha256 },
+      } }, { headers: { "Cache-Control": "no-store" } });
+    } catch (error) {
+      if (error instanceof ProviderTimeoutError) return errorResponse(504, "provider_timeout", "AI provider timed out.", requestId);
+      if (error instanceof ProviderResponseError) return errorResponse(502, "provider_error", "AI provider failed.", requestId);
+      throw error;
+    }
+  }
+  if (raw && typeof raw === "object" && "kind" in raw && raw.kind === "maintenance_text") {
+    const textFlags=env as Env & { OFFICE_AGENT_MAINTENANCE_TEXT_ENABLED?:string };
+    if(textFlags.OFFICE_AGENT_MAINTENANCE_TEXT_ENABLED!=="enabled")return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed=maintenanceTextRequestSchema.safeParse(raw);
+    if(!parsed.success || await sha256Hex(parsed.data.text)!==parsed.data.textSha256)return errorResponse(400,"invalid_request","Invalid maintenance text request.",requestId);
+    const usageError=await reserveAgentUsage(env,requestId,body.length);
+    if(usageError)return usageError;
+    const {buildingId,revision,chapter,contextSha256,textSha256}=parsed.data;
+    try{
+      const result=await rewriteMaintenanceText(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{text:result.text,suggestedTools:[],humanReviewRequired:true,source:{buildingId,revision,chapter,contextSha256,textSha256}}},{headers:{"Cache-Control":"no-store"}});
+    }catch(error){
+      if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+  if (raw && typeof raw === "object" && "kind" in raw && raw.kind === "mail_read") {
+    const mailFlags=env as Env & { OFFICE_AGENT_MAIL_READ_ENABLED?:string; OFFICE_AGENT_MAIL_PRIVACY_VERIFIED?:string };
+    if(mailFlags.OFFICE_AGENT_MAIL_READ_ENABLED!=="enabled" || mailFlags.OFFICE_AGENT_MAIL_PRIVACY_VERIFIED!=="enabled")return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed=mailReadRequestSchema.safeParse(raw);
+    if(!parsed.success || await sha256Hex(parsed.data.sourceText)!==parsed.data.sourceSha256)return errorResponse(400,"invalid_request","Invalid mail read request.",requestId);
+    const usageError=await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength);
+    if(usageError)return usageError;
+    const {actorId,messageId,sourceSha256,attachmentSha256,sourceTruncated}=parsed.data;
+    try{
+      const {invoiceFields,...result}=await readMailProposal(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{text:result.summary,suggestedTools:[],humanReviewRequired:true,mailObservation:result,invoiceFields,source:{actorId,messageId,sourceSha256,attachmentSha256,sourceTruncated}}},{headers:{"Cache-Control":"no-store"}});
+    }catch(error){
+      if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+  if(raw && typeof raw==="object" && "kind" in raw && raw.kind==="innovation_web_research"){
+    const webFlags=env as Env & { OFFICE_AGENT_INNOVATION_ENABLED?:string; OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED?:string;
+      OFFICE_AGENT_INNOVATION_WEB_ENABLED?:string; OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED?:string };
+    if(webFlags.OFFICE_AGENT_INNOVATION_ENABLED!=="enabled"||webFlags.OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED!=="enabled"||
+      webFlags.OFFICE_AGENT_INNOVATION_WEB_ENABLED!=="enabled"||webFlags.OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED!=="enabled")
+      return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed=innovationWebRequestSchema.safeParse(raw);
+    if(!parsed.success||await sha256Hex(parsed.data.question)!==parsed.data.questionSha256)
+      return errorResponse(400,"invalid_request","Invalid public research request.",requestId);
+    const usageError=await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength,INNOVATION_WEB_EXTRA_RESERVATION);
+    if(usageError)return usageError;
+    try{
+      const result=await researchInnovationWeb(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{
+        text:"Openbaar bronnenonderzoek; onafhankelijk te beoordelen.",suggestedTools:[],humanReviewRequired:true,
+        innovationWebResearch:result,source:{category:parsed.data.category,questionSha256:parsed.data.questionSha256,criterion:parsed.data.criterion}
+      }},{headers:{"Cache-Control":"no-store, private"}});
+    }catch(error){
+      if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+  if(raw && typeof raw==="object" && "kind" in raw && raw.kind==="innovation_feasibility"){
+    const innovationFlags=env as Env & { OFFICE_AGENT_INNOVATION_ENABLED?:string; OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED?:string };
+    if(innovationFlags.OFFICE_AGENT_INNOVATION_ENABLED!=="enabled" || innovationFlags.OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED!=="enabled")
+      return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed=innovationFeasibilityRequestSchema.safeParse(raw);
+    if(!parsed.success || await sha256Hex(parsed.data.question)!==parsed.data.questionSha256)
+      return errorResponse(400,"invalid_request","Invalid innovation research request.",requestId);
+    const usageError=await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength);
+    if(usageError)return usageError;
+    try{
+      const result=await proposeInnovationFeasibility(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{
+        text:"Concept onderzoeksopzet; geen bronnen geverifieerd.",suggestedTools:[],humanReviewRequired:true,
+        innovationFeasibility:result,source:{category:parsed.data.category,questionSha256:parsed.data.questionSha256}
+      }},{headers:{"Cache-Control":"no-store, private"}});
+    }catch(error){
+      if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+
+  if(raw && typeof raw==="object" && "kind" in raw && raw.kind==="market_week_research"){
+    const marketFlags=env as Env & { OFFICE_AGENT_MARKET_WEEK_ENABLED?:string; OFFICE_AGENT_MARKET_WEEK_PUBLIC_VERIFIED?:string };
+    if(marketFlags.OFFICE_AGENT_MARKET_WEEK_ENABLED!=="enabled"||marketFlags.OFFICE_AGENT_MARKET_WEEK_PUBLIC_VERIFIED!=="enabled")
+      return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed=marketWeekRequestSchema.safeParse(raw);
+    if(!parsed.success)return errorResponse(400,"invalid_request","Invalid weekly market research request.",requestId);
+    const usageError=await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength,MARKET_WEEK_RESERVATION);
+    if(usageError)return usageError;
+    try{
+      const result=await researchMarketWeek(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{
+        text:"Openbare sectoranalyse; menselijke controle vereist.",suggestedTools:[],humanReviewRequired:true,
+        marketWeekResearch:result,source:{week_end:parsed.data.week_end}
+      }},{headers:{"Cache-Control":"no-store, private"}});
+    }catch(error){
+      if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+  if (raw && typeof raw === "object" && "kind" in raw && raw.kind === "market_impact") {
+    const marketFlags = env as Env & { OFFICE_AGENT_MARKET_IMPACT_ENABLED?: string; OFFICE_AGENT_MARKET_IMPACT_PRIVACY_VERIFIED?: string };
+    if (marketFlags.OFFICE_AGENT_MARKET_IMPACT_ENABLED !== "enabled" || marketFlags.OFFICE_AGENT_MARKET_IMPACT_PRIVACY_VERIFIED !== "enabled")
+      return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed = marketImpactRequestSchema.safeParse(raw);
+    if (!parsed.success) return errorResponse(400,"invalid_request","Invalid market impact request.",requestId);
+    const usageError = await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength);
+    if (usageError) return usageError;
+    try {
+      const result = await proposeMarketImpact(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{
+        text:"Concept impactanalyse, menselijke beoordeling verplicht.",suggestedTools:[],humanReviewRequired:true,
+        marketImpact:result,source:{source_sha256:parsed.data.source_sha256,context_sha256:parsed.data.context_sha256}
+      }},{headers:{"Cache-Control":"no-store, private"}});
+    } catch (error) {
+      if (error instanceof ProviderTimeoutError) return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if (error instanceof ProviderResponseError) return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+  const parsed = agentRequestSchema.safeParse(raw);
+  if (!parsed.success) return errorResponse(400, "invalid_request", "Invalid agent request.", requestId);
+  const data = parsed.data;
+  if (data.calculationDraftId && flags.OFFICE_AGENT_CALCULATION_ENABLED !== "enabled") return errorResponse(404, "not_found", "Endpoint not found.", requestId);
+  if (new Set(data.knowledge.map(k => k.id)).size !== data.knowledge.length) return errorResponse(400, "invalid_request", "Duplicate knowledge.", requestId);
+  const usageError = await reserveAgentUsage(env, requestId, body.length);
+  if (usageError) return usageError;
+  const context: AgentContext = { actorId: data.actorId, scope: data.calculationDraftId ? { kind: "calculation_draft", id: data.calculationDraftId } : { kind: "project", id: data.projectId! } };
+  const matches = (c: AgentContext) => c.actorId === context.actorId && c.scope.kind === context.scope.kind && c.scope.id === context.scope.id;
+  const knowledge = new KnowledgeEngine({ current: async c => matches(c) ? data.knowledge : [] }, { canRead: async c => matches(c) });
+  const engine = new AgentEngine(createAgentProvider(env), { canAccess: async c => matches(c), canUse: async () => false }, [], knowledge);
+  try {
+    const proposal = await engine.propose(context, data.task, data.knowledge.map(k => k.id));
+    return Response.json({ status: "ok", request_id: requestId, proposal }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    if (error instanceof ProviderTimeoutError) return errorResponse(504, "provider_timeout", "AI provider timed out.", requestId);
+    if (error instanceof ProviderResponseError) return errorResponse(502, "provider_error", "AI provider failed.", requestId);
+    throw error;
+  }
+}
+
+/** Existing replay, rate and budget guards shared by all agent proposal kinds. */
+async function reserveAgentUsage(env: Env, requestId: string, bodyLength: number, extraReservation = 0): Promise<Response | null> {
+  const now = Math.floor(Date.now() / 1000), requestHash = await sha256Hex(requestId);
+  if (!(await env.REPLAY_GUARD.getByName(requestHash.slice(0, 2)).useOnce(requestHash, now + numberSetting(env.REPLAY_TTL_SECONDS, 600), now))) return errorResponse(409, "replayed_request", "Request identifier was already used.", requestId);
+  const decision = await env.USAGE_GUARD.getByName("brebo-office").reserve(now, numberSetting(env.RATE_WINDOW_SECONDS, 60), numberSetting(env.MAX_ANALYSES_PER_WINDOW, 30), new Date(now * 1000).toISOString().slice(0, 7), Math.ceil(bodyLength / 4) + numberSetting(env.OPENAI_MAX_OUTPUT_TOKENS, 2000) + extraReservation, numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000));
+  if (decision === "rate_limited" || decision === "budget_exhausted") return errorResponse(429, decision, "AI usage limit reached.", requestId);
+  return null;
+}
+
+
+async function onsiteLanguagePreview(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags = env as Env & { ONSITE_LANGUAGE_PREVIEW_ENABLED?: string };
+  // Deliberately disabled by default; only the authenticated Office server may
+  // request a synthetic preview. No device or public-client access.
+  if (flags.ONSITE_LANGUAGE_PREVIEW_ENABLED !== "enabled" ||
+      !env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length < 24 ||
+      !env.OPENAI_API_KEY?.trim()) {
+    return errorResponse(503, "onsite_language_disabled", "Language preview is not enabled.", requestId);
+  }
+  if (new URL(request.url).search !== "") return errorResponse(400, "invalid_request", "Unexpected query.", requestId);
+  const body = await authenticatedJsonBody(request, env, path, requestId);
+  if (body instanceof Response) return body;
+  let raw: unknown;
+  try { raw = JSON.parse(body); } catch { return errorResponse(400, "invalid_request", "Invalid JSON.", requestId); }
+  const parsed = languageRequestSchema.safeParse(raw);
+  if (!parsed.success) return errorResponse(422, "invalid_request", "Only the synthetic language preview contract is accepted.", requestId);
+  const usage = await reserveOnSitePreview(env, requestId, new TextEncoder().encode(body).byteLength);
+  if (usage) return usage;
+  try {
+    const result = previewLanguage(parsed.data, await translateOnSiteText(parsed.data, env));
+    return Response.json({ ...result, request_id: requestId }, { headers: { "Cache-Control": "no-store, private" } });
+  } catch (error) {
+    if (error instanceof ProviderTimeoutError) return errorResponse(504, "provider_timeout", "AI provider timed out.", requestId);
+    return errorResponse(502, "provider_error", "AI provider could not prepare the language preview.", requestId);
+  }
+}
+
+async function reserveOnSitePreview(env: Env, requestId: string, units: number): Promise<Response | null> {
+  const now = Math.floor(Date.now() / 1000), requestHash = await sha256Hex(requestId);
+  try {
+    if (!(await env.REPLAY_GUARD.getByName(requestHash.slice(0, 2)).useOnce(requestHash, now + numberSetting(env.REPLAY_TTL_SECONDS, 600), now))) {
+      return errorResponse(409, "replayed_request", "Request identifier was already used.", requestId);
+    }
+    const decision = await env.USAGE_GUARD.getByName("brebo-office").reserve(
+      now, numberSetting(env.RATE_WINDOW_SECONDS, 60), numberSetting(env.MAX_ANALYSES_PER_WINDOW, 30),
+      new Date(now * 1000).toISOString().slice(0, 7),
+      units + numberSetting(env.OPENAI_MAX_OUTPUT_TOKENS, 2000),
+      numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000)
+    );
+    if (decision === "rate_limited" || decision === "budget_exhausted") return errorResponse(429, decision, "AI usage limit reached.", requestId);
+    if (decision !== "accepted") return errorResponse(503, "usage_guard_unavailable", "AI usage could not be authorized.", requestId);
+  } catch {
+    return errorResponse(503, "usage_guard_unavailable", "AI usage could not be authorized.", requestId);
+  }
+  return null;
+}
+
+async function onsiteEmployeeLanguage(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags: OnSiteEmployeeLanguageEnv = env;
+  // Separate from the synthetic preview. Server-to-server HMAC only; neither
+  // a client-supplied employee ID nor a test-data assertion grants access.
+  if(flags.ONSITE_EMPLOYEE_LANGUAGE_ENABLED!=="enabled" || flags.ONSITE_EMPLOYEE_LANGUAGE_PRIVACY_VERIFIED!=="enabled" ||
+     !env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length<24 || !env.OPENAI_API_KEY?.trim()) {
+    return errorResponse(503,"onsite_employee_language_disabled","Employee language processing is not enabled.",requestId);
+  }
+  if(new URL(request.url).search!=="")return errorResponse(400,"invalid_request","Unexpected query.",requestId);
+  const body=await authenticatedJsonBody(request,env,path,requestId,MAX_SPEECH_BODY_BYTES);
+  if(body instanceof Response)return body;
+  let raw:unknown;try{raw=JSON.parse(body);}catch{return errorResponse(400,"invalid_request","Invalid JSON.",requestId);}
+  const parsed=employeeLanguageSchema.safeParse(raw);
+  if(!parsed.success)return errorResponse(422,"invalid_request","Invalid consent-bound language request.",requestId);
+  const input=parsed.data;
+  let audio:Uint8Array<ArrayBuffer>|null=null;
+  if(input.kind==="speech"){
+    try{audio=decodeSpeechWave(input.audio_base64);}catch{return errorResponse(422,"invalid_audio","Expected bounded PCM WAV.",requestId);}
+  }
+  // Existing shared budget plus a conservative audio-byte reservation.
+  // This is a consumption guard, not a financial quotation.
+  const usage=await reserveOnSitePreview(env,requestId,audio?audio.byteLength:new TextEncoder().encode(body).byteLength);
+  if(usage)return usage;
+  try {
+    const result=input.kind==="speech"&&audio
+      ? await speechPreview(input,audio,env)
+      : input.kind==="text" ? previewLanguage(input,await translateOnSiteText(input,env,true)) : null;
+    if(!result)throw new Error("Missing speech input");
+    return Response.json({...result,contract:"onsite-employee-language-v1",kind:input.kind,request_id:requestId},
+      {headers:{"Cache-Control":"no-store, private"}});
+  }catch(error){
+    if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+    return errorResponse(502,"provider_error","AI provider could not process the language request.",requestId);
+  }
+}
+
+async function onsiteSpeechPreview(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags=env as Env & {ONSITE_LANGUAGE_PREVIEW_ENABLED?:string;ONSITE_SPEECH_PREVIEW_ENABLED?:string};
+  if(flags.ONSITE_LANGUAGE_PREVIEW_ENABLED!=="enabled" || flags.ONSITE_SPEECH_PREVIEW_ENABLED!=="enabled" ||
+     !env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length<24 || !env.OPENAI_API_KEY?.trim()) {
+    return errorResponse(503,"onsite_speech_disabled","Speech preview is not enabled.",requestId);
+  }
+  if(new URL(request.url).search!=="")return errorResponse(400,"invalid_request","Unexpected query.",requestId);
+  const body=await authenticatedJsonBody(request,env,path,requestId,MAX_SPEECH_BODY_BYTES);
+  if(body instanceof Response)return body;
+  let raw:unknown;try{raw=JSON.parse(body);}catch{return errorResponse(400,"invalid_request","Invalid JSON.",requestId);}
+  const parsed=speechRequestSchema.safeParse(raw);
+  if(!parsed.success)return errorResponse(422,"invalid_request","Only synthetic audio preview is accepted.",requestId);
+  let audio:Uint8Array<ArrayBuffer>;
+  try{audio=decodeSpeechWave(parsed.data.audio_base64);}catch{return errorResponse(422,"invalid_audio","Expected bounded PCM WAV test audio.",requestId);}
+  // Conservatively reserve by input bytes; no audio-specific live billing is enabled.
+  const usage=await reserveOnSitePreview(env,requestId,audio.byteLength);
+  if(usage)return usage;
+  try {
+    const result=await speechPreview(parsed.data,audio,env);
+    return Response.json({...result,request_id:requestId},{headers:{"Cache-Control":"no-store, private"}});
+  }catch(error){
+    if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+    return errorResponse(502,"provider_error","AI provider could not prepare the speech preview.",requestId);
+  }
+}
+
+async function authenticatedJsonBody(request: Request, env: Env, path: string, requestId: string, limitOverride?: number): Promise<string | Response> {
   const contentType = request.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (contentType !== "application/json") return errorResponse(415, "unsupported_media_type", "Content-Type must be application/json.", requestId);
-  const maxBytes = numberSetting(env.MAX_BODY_BYTES, 32_768);
+  const maxBytes = limitOverride ?? numberSetting(env.MAX_BODY_BYTES, 32_768);
   const contentLength = Number(request.headers.get("Content-Length"));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) return errorResponse(413, "payload_too_large", "Request body is too large.", requestId);
   const body = await readBoundedBody(request, maxBytes);

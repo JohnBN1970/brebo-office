@@ -30,9 +30,9 @@ final class OfficePersonnelDetailsReadForm {
     $html .= '</select></label> <label>Telefoonnummer <input type="tel" name="phone_number" value="' . $e($phone) . '"></label>';
     $html .= '<label>Nationaliteit <select name="nationality"><option value="">Niet opgegeven</option>';
     foreach ($countries as $key=>$label) $html .= '<option value="' . $key . '"' . (($details['nationality'] ?? '') === $key ? ' selected' : '') . '>' . $e($label) . '</option>';
-    $html .= '</select></label><label>Voorkeurstaal <select name="preferred_language">';
-    foreach ($languages as $key=>$label) $html .= '<option value="' . $key . '"' . (($details['preferred_language'] ?? 'nl') === $key ? ' selected' : '') . '>' . $e($label) . '</option>';
-    $html .= '</select></label><fieldset><legend>Vaardigheden</legend>';
+    $html .= '</select></label><label>Voorkeurstaal <input name="preferred_language" list="onsite-language-suggestions" maxlength="8" required value="'.$e($details['preferred_language']??'nl').'" placeholder="Taalcode, bijv. uk, ar, hi"></label><datalist id="onsite-language-suggestions">';
+    foreach ($languages + ['uk'=>'Українська','ar'=>'العربية','hi'=>'हिन्दी','zh'=>'中文','bg'=>'Български','sr'=>'Srpski'] as $key=>$label) $html .= '<option value="'.$e($key).'">'.$e($label).'</option>';
+    $html .= '</datalist><fieldset><legend>Vaardigheden</legend>';
     $selected = is_array($details['skills'] ?? null) ? $details['skills'] : [];
     foreach ($skills as $skill) $html .= '<label><input type="checkbox" name="skills[]" value="' . $e($skill) . '"' . (in_array($skill, $selected, true) ? ' checked' : '') . '> ' . $e($skill) . '</label> ';
     $html .= '</fieldset><label>VCA geldig tot <input type="date" name="vca_expiry" value="' . $e($details['vca_expiry'] ?? '') . '"></label>'

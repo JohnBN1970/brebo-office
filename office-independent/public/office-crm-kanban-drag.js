@@ -14,7 +14,7 @@
     zone.removeAttribute('aria-label');
   });
   const allowed=zone=>moving && (next[moving.dataset.crmStage]||[]).includes(zone.dataset.crmStage);
-  root.querySelectorAll('[data-crm-id]').forEach(card=>{
+  root.querySelectorAll('article[data-crm-id][draggable]').forEach(card=>{
     const targets=next[card.dataset.crmStage]||[];
     card.draggable=targets.length>0;
     if (!targets.length) {

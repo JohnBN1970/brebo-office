@@ -36,6 +36,14 @@ final class OfficeCalcCrmTransferService
         require_once __DIR__ . '/OfficeCalcWorkBudgetHandoff.php';
         $key = OfficeCalcAcceptanceIdentity::key($acceptance);
         $budget = OfficeCalcWorkBudgetHandoff::prepare($acceptance, $lines);
+        $executionSources=[];$executionHash=null;
+        foreach ($lines as $line) if (array_key_exists('execution_source',$line)||array_key_exists('execution_snapshot_sha256',$line)) {
+            if (!is_array($line['execution_source']??null)||!is_string($line['execution_snapshot_sha256']??null)
+                || !preg_match('/^[a-f0-9]{64}$/D',$line['execution_snapshot_sha256'])) throw new DomainException('Invalid accepted execution source.');
+            if ($executionHash!==null&&!hash_equals($executionHash,$line['execution_snapshot_sha256'])) throw new DomainException('Cannot mix execution source snapshots.');
+            $executionHash=$line['execution_snapshot_sha256'];$executionSources[$line['line_id']]=$line['execution_source'];
+        }
+        if ($executionSources!==[]&&count($executionSources)!==count($lines)) throw new DomainException('Cannot mix legacy and execution source lines.');
         $hasDecimals = false;
         foreach ($lines as $line) {
             if (!is_array($line) || !array_key_exists('quantity_decimal', $line)) continue;
@@ -307,6 +315,18 @@ final class OfficeCalcCrmTransferService
                 ksort($actualScope);
                 ksort($scopeBySource);
                 if ($actualScope !== $scopeBySource) throw new DomainException('Persisted building scope differs');
+            }
+            if ($executionSources!==[]) {
+                require_once dirname(__DIR__).'/WorkingBudget/LockedBaselineExecutionReader.php';
+                require_once __DIR__.'/OfficeCalcExecutionSnapshot.php';
+                $execution=(new \Brebo\Office\WorkingBudget\LockedBaselineExecutionReader($this->db))->forBaseline($projectId,$baselineId,$actualLines);
+                if ($execution===null || !hash_equals((string)$executionHash,hash('sha256',json_encode($execution,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE))))
+                    throw new DomainException('Persisted execution source differs from accepted quotation.');
+                $executionRows=OfficeCalcExecutionSnapshot::rowsById($execution);
+                foreach ($executionSources as $lineId=>$acceptedSource) {
+                    $sourceId=$execution['financial_line_sources'][$lineId]??null;
+                    if ($sourceId===null||($executionRows[$sourceId]??null)!==$acceptedSource) throw new DomainException('Persisted execution line differs from accepted source.');
+                }
             }
             $projectCheck = $this->db->prepare('SELECT 1 FROM office_projects WHERE id = ?');
             $projectCheck->execute([$projectId]);

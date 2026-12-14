@@ -40,9 +40,16 @@ final class OfficeAiKnowledgeStore
         return $id;
     }
 
-    public function approve(string $actor, string $type, string $scope, string $id, int $revision): void
+    public function approve(string $actor, string $type, string $scope, string $id, int $revision,
+        ?string $expectedHash = null, ?string $expectedDomain = null): void
     {
         $this->access($actor, $type, $scope, 'review');
+        if (!preg_match('/^[a-f0-9]{32}$/D',$id) || $revision<1 || $revision>4294967295
+            || ($expectedHash===null)!==($expectedDomain===null)
+            || ($expectedHash!==null && (!preg_match('/^[a-f0-9]{64}$/D',$expectedHash)
+                || !preg_match('/^[a-z0-9_-]{1,64}$/D',$expectedDomain)))) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
         if ($this->db->inTransaction()) {
             throw new RuntimeException('knowledge_outer_transaction_denied');
         }
@@ -54,9 +61,13 @@ final class OfficeAiKnowledgeStore
             $row = $q->fetch(PDO::FETCH_ASSOC);
             if (!$row || (int)$row['revision'] !== $revision || $row['status'] !== 'draft'
                 || $row['authored_by'] === $actor
-                || !hash_equals($row['content_sha256'],hash('sha256',$row['content']))) {
+                || !hash_equals($row['content_sha256'],hash('sha256',$row['content']))
+                || ($expectedHash!==null && (!hash_equals($row['content_sha256'],$expectedHash)
+                    || $row['domain_code']!==$expectedDomain))) {
                 throw new RuntimeException('knowledge_approval_denied');
             }
+            // Recheck the live review permission inside the same transaction.
+            $this->access($actor, $type, $scope, 'review');
             $q = $this->db->prepare("UPDATE office_ai_knowledge_revisions SET status='approved',
                 approved_by=?, approved_at=CURRENT_TIMESTAMP(6)
                 WHERE knowledge_id=? AND revision=? AND status='draft'");
@@ -105,9 +116,16 @@ final class OfficeAiKnowledgeStore
         }
     }
 
-    public function withdraw(string $actor, string $type, string $scope, string $id, int $revision, string $reason): void
+    public function withdraw(string $actor, string $type, string $scope, string $id, int $revision, string $reason,
+        ?string $expectedHash = null, ?string $expectedDomain = null, ?string $expectedStatus = null): void
     {
         $this->access($actor, $type, $scope, 'withdraw');
+        if (!preg_match('/^[a-f0-9]{32}$/D',$id) || $revision<1 || $revision>4294967295
+            || ($expectedHash===null)!==($expectedDomain===null) || ($expectedHash===null)!==($expectedStatus===null)
+            || ($expectedHash!==null && (!preg_match('/^[a-f0-9]{64}$/D',$expectedHash)
+                || !preg_match('/^[a-z0-9_-]{1,64}$/D',$expectedDomain) || !in_array($expectedStatus,['draft','approved'],true)))) {
+            throw new RuntimeException('knowledge_invalid_input');
+        }
         if (trim($reason) === '' || strlen($reason) > 1000) {
             throw new RuntimeException('knowledge_withdrawal_reason_required');
         }
@@ -116,13 +134,17 @@ final class OfficeAiKnowledgeStore
         }
         $this->db->beginTransaction();
         try {
-            $q = $this->db->prepare('SELECT revision,status FROM office_ai_knowledge_revisions
+            $q = $this->db->prepare('SELECT * FROM office_ai_knowledge_revisions
                 WHERE knowledge_id=? AND scope_type=? AND scope_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE');
             $q->execute([$id,$type,$scope]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
-            if (!$row || (int)$row['revision'] !== $revision || $row['status'] === 'withdrawn') {
+            if (!$row || (int)$row['revision'] !== $revision || $row['status'] === 'withdrawn'
+                || ($expectedHash!==null && (!hash_equals($row['content_sha256'],$expectedHash)
+                    || !hash_equals($row['content_sha256'],hash('sha256',$row['content']))
+                    || $row['domain_code']!==$expectedDomain || $row['status']!==$expectedStatus))) {
                 throw new RuntimeException('knowledge_revision_conflict');
             }
+            $this->access($actor,$type,$scope,'withdraw');
             $q = $this->db->prepare("UPDATE office_ai_knowledge_revisions SET status='withdrawn'
                 WHERE knowledge_id=? AND revision=?");
             $q->execute([$id,$revision]);
@@ -179,7 +201,7 @@ final class OfficeAiKnowledgeStore
      * Never paginate the AI input set: an approved item beyond the catalogue's
      * first 100 rows must not silently disappear from the proposal context.
      */
-    public function approvedSelected(string $actor, string $type, string $scope, string $domain, array $ids): array
+    public function approvedSelected(string $actor, string $type, string $scope, string $domain, array $ids, bool $lockCurrent = false): array
     {
         $this->access($actor, $type, $scope, 'read');
         if (!preg_match('/^[a-z0-9_-]{1,64}$/D', $domain) || count($ids) > 20) {
@@ -196,14 +218,36 @@ final class OfficeAiKnowledgeStore
         if ($ids === []) {
             return [];
         }
-        $placeholders = implode(',', array_fill(0, count($ids), '?'));
-        $q = $this->db->prepare("SELECT k.* FROM office_ai_knowledge_revisions k
-            WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=? AND k.status='approved'
-            AND k.knowledge_id IN (".$placeholders.")
-            AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
-                WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)");
-        $q->execute(array_merge([$type, $scope, $domain], $ids));
-        $rows = array_values(array_filter($q->fetchAll(PDO::FETCH_ASSOC),
+        $selected=[];
+        if ($lockCurrent) {
+            if (!$this->db->inTransaction()) throw new RuntimeException('knowledge_transaction_required');
+            $ordered=$ids;sort($ordered,SORT_STRING);
+            foreach ($ordered as $id) {
+                // Use the returned locking read itself. A subsequent plain SELECT
+                // could still see an older REPEATABLE READ transaction snapshot.
+                $q=$this->db->prepare('SELECT k.* FROM office_ai_knowledge_revisions k
+                    WHERE k.knowledge_id=? AND k.scope_type=? AND k.scope_id=? ORDER BY k.revision DESC LIMIT 1'.
+                    ($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+                try { $q->execute([$id,$type,$scope]);$row=$q->fetch(PDO::FETCH_ASSOC); }
+                catch (\PDOException $error) {
+                    // MariaDB may abort the locking read after an intervening
+                    // revision instead of returning the changed row. Never fall
+                    // back to the old consistent-read snapshot in that case.
+                    if (in_array((int)($error->errorInfo[1]??0),[1020,1213],true)) throw new RuntimeException('knowledge_revision_conflict',0,$error);
+                    throw $error;
+                }
+                if ($row && $row['domain_code']===$domain && $row['status']==='approved') $selected[]=$row;
+            }
+        } else {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $q = $this->db->prepare("SELECT k.* FROM office_ai_knowledge_revisions k
+                WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=? AND k.status='approved'
+                AND k.knowledge_id IN (".$placeholders.")
+                AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
+                    WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)");
+            $q->execute(array_merge([$type, $scope, $domain], $ids));$selected=$q->fetchAll(PDO::FETCH_ASSOC);
+        }
+        $rows = array_values(array_filter($selected,
             static fn(array $r): bool => !empty($r['approved_by']) && !empty($r['approved_at'])
                 && $r['approved_by'] !== $r['authored_by']
                 && hash_equals($r['content_sha256'], hash('sha256', $r['content']))));

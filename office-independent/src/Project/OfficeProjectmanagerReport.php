@@ -85,7 +85,7 @@ final class OfficeProjectmanagerReport
         $lines[] = '';
         $lines[] = 'Open acties en restpunten';
         foreach (($planning['milestones'] ?? []) as $milestone) {
-            if (empty($milestone['done'])) $lines[] = 'Mijlpaal · '.($milestone['name'] ?? '').' · '.($milestone['date'] ?? '');
+            if (empty($milestone['done'])) $lines[] = 'IJkpunt · '.($milestone['name'] ?? '').' · '.($milestone['date'] ?? '');
         }
         foreach ($active as $item) $lines[] = implode(' · ', array_filter([$item['values'][0] ?? '', $item['owner'] ?? '', $item['date'] ?? '']));
         foreach ($rest as $item) $lines[] = implode(' · ', array_filter([$item['place'] ?? '', $item['title'] ?? '', $item['due'] ?? '']));

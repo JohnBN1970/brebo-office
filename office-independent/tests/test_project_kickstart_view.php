@@ -24,4 +24,6 @@ $criticalHtml = OfficeProjectKickstartView::render(
 foreach (['Kritiek punt: besluit ontbreekt','Nog niet vastgelegd','2026-11-18','Eerste goedkeuring','Revisie 2','Vervallen door nieuwe revisie'] as $needle) {
     if (!str_contains($criticalHtml,$needle)) throw new RuntimeException('Missing kickstart detail: '.$needle);
 }
+if (!str_contains($html,'1 van 6 controlepunten afgerond') || substr_count($html,'class="project-kickstart-check')!==7
+    || !str_contains($html,'max="6" value="1"')) throw new RuntimeException('Kickstart progress/checklist rendering mismatch');
 echo "KICKSTART_VIEW_TESTS_OK\\n";

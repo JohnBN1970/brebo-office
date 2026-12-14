@@ -27,15 +27,24 @@ final class OfficeFinanceSalesOverview {
       if($i['due_date']<$today){$result['overdue_gross_cents']+=$open;$result['overdue_count']++;$age=(int)$date->diff(new \DateTimeImmutable($i['due_date'],new \DateTimeZone('UTC')))->days;$bucket=$age<=30?'1–30':($age<=60?'31–60':($age<=90?'61–90':'90+'));$result['ageing'][$bucket]+=$open;}
     }
     try{
-      $where="c.currency='EUR' AND c.status IN ('signed','accepted','approved','active','confirmed') AND EXISTS (SELECT 1 FROM office_project_memberships m WHERE m.project_id=c.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage'))";$args=[$operatorId];if($projectId!==null){$where.=' AND c.office_project_id=?';$args[]=$projectId;}
-      $q=$db->prepare("SELECT c.id,c.contract_amount,(SELECT COALESCE(SUM(i.net_cents),0) FROM office_finance_sales_invoice i JOIN office_finance_sales_context x ON x.invoice_id=i.id WHERE x.source_contract_id=c.id AND i.office_project_id=c.office_project_id AND $issued) AS issued_net,(SELECT COUNT(*) FROM office_project_terms t WHERE t.contract_id=c.id AND t.status IN ('invoiced','paid') AND NOT EXISTS (SELECT 1 FROM office_finance_sales_context x JOIN office_finance_sales_invoice i ON i.id=x.invoice_id WHERE x.source_term_id=t.id AND x.source_contract_id=c.id AND i.office_project_id=c.office_project_id AND $issued)) AS missing FROM office_project_contracts c WHERE $where");$q->execute($args);
-      $total=0;$complete=true;
+      require_once dirname(__DIR__).'/Project/OfficeProjectContractRepository.php';
+      $billable = \Brebo\Office\Project\OfficeProjectContractRepository::billableStatusesSql();
+      $where="c.currency='EUR' AND EXISTS (SELECT 1 FROM office_project_memberships m WHERE m.project_id=c.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage'))";$args=[$operatorId];if($projectId!==null){$where.=' AND c.office_project_id=?';$args[]=$projectId;}
+      $q=$db->prepare("SELECT c.id,c.contract_amount,c.status,(SELECT COALESCE(SUM(i.net_cents),0) FROM office_finance_sales_invoice i JOIN office_finance_sales_context x ON x.invoice_id=i.id WHERE x.source_contract_id=c.id AND i.office_project_id=c.office_project_id AND $issued) AS issued_net,(SELECT COUNT(*) FROM office_project_terms t WHERE t.contract_id=c.id AND t.status IN ('invoiced','paid') AND NOT EXISTS (SELECT 1 FROM office_finance_sales_context x JOIN office_finance_sales_invoice i ON i.id=x.invoice_id WHERE x.source_term_id=t.id AND x.source_contract_id=c.id AND i.office_project_id=c.office_project_id AND $issued)) AS missing FROM office_project_contracts c WHERE $where AND c.status IN ($billable,'draft')");$q->execute($args);
+      $total=0;$complete=true;$released=0;$drafts=0;
       while($c=$q->fetch(PDO::FETCH_ASSOC)){
+        if ($c['status'] === 'draft') {
+          $drafts++;
+          continue;
+        }
+        $released++;
         if(!preg_match('/^\d{1,10}(?:\.\d{1,2})?$/D',(string)$c['contract_amount'])){$complete=false;continue;}
         [$a,$b]=array_pad(explode('.',(string)$c['contract_amount']),2,'');$contract=(int)$a*100+(int)str_pad($b,2,'0');
         if((int)$c['missing']>0||(int)$c['issued_net']>$contract)$complete=false;
         $total+=max(0,$contract-(int)$c['issued_net']);
       }
+      $result['draft_contract_count'] = $drafts;
+      if ($released === 0 && $drafts > 0) $complete = false;
       $result['contracts_complete']=$complete;if($complete)$result['unbilled_net_cents']=$total;
     }catch(\PDOException){/* Native invoices stay readable when the contract source is absent. */}
     require_once __DIR__.'/OfficeFinanceCostReadiness.php';

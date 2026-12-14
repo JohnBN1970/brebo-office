@@ -8,6 +8,26 @@ use PDO;
 
 final class OfficeProjectContractRepository
 {
+    public const BILLABLE_STATUSES = ['signed', 'accepted', 'approved', 'active', 'confirmed'];
+
+    public static function billableStatusesSql(): string
+    {
+        return "'" . implode("','", self::BILLABLE_STATUSES) . "'";
+    }
+
+    /** Called inside the verified commercial acceptance transaction. */
+    public function createAccepted(int $projectId, string $reference, int $amountCents): int
+    {
+        if (!$this->db->inTransaction() || $amountCents < 0 || $amountCents > 999999999999999) {
+            throw new \DomainException('Ongeldige financiële opdrachtacceptatie.');
+        }
+        if ($this->forProject($projectId) !== []) {
+            throw new \DomainException('Project heeft al een financieel contract; handmatige reconciliatie vereist.');
+        }
+        $amount = sprintf('%d.%02d', intdiv($amountCents, 100), $amountCents % 100);
+        return $this->insert($projectId, $reference, null, $amount, 'accepted');
+    }
+
     public function __construct(private readonly PDO $db)
     {
     }
@@ -38,6 +58,16 @@ final class OfficeProjectContractRepository
         ?string $clientName,
         string $amount
     ): int {
+        return $this->insert($projectId, $contractNumber, $clientName, $amount, 'draft');
+    }
+
+    private function insert(
+        int $projectId,
+        ?string $contractNumber,
+        ?string $clientName,
+        string $amount,
+        string $status
+    ): int {
         if ($projectId < 1) {
             throw new \InvalidArgumentException('Invalid project');
         }
@@ -61,7 +91,7 @@ final class OfficeProjectContractRepository
             ':client_name' => $clientName,
             ':amount' => $amount,
             ':currency' => 'EUR',
-            ':status' => 'draft',
+            ':status' => $status,
         ]);
 
         return (int) $this->db->lastInsertId();

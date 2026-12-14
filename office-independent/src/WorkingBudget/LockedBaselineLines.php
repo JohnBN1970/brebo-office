@@ -104,6 +104,14 @@ final class LockedBaselineLines
                 'budget_decimal' => $available ? $line['budget_decimal'] : null,
             ];
         }
+        require_once __DIR__.'/LockedBaselineExecutionReader.php';
+        $execution=(new LockedBaselineExecutionReader($this->db))->forBaseline($projectId,(int)$baseline['id'],$lines);
+        $executionRows=$execution===null?[]:\Brebo\Office\Calculation\OfficeCalcExecutionSnapshot::rowsById($execution);
+        foreach ($lines as &$line) {
+            $sourceId=$execution['financial_line_sources'][$line['code']]??null;
+            $line['execution']=$sourceId===null?null:($executionRows[$sourceId]??null);
+        }
+        unset($line);
         return [
             'project_id' => $projectId,
             'baseline_id' => (int) $baseline['id'],
@@ -112,6 +120,7 @@ final class LockedBaselineLines
             'currency' => 'EUR',
             'vat_basis' => 'excluding',
             'lines' => $lines,
+            'execution_snapshot' => $execution,
         ];
     }
 

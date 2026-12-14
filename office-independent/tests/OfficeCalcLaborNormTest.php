@@ -11,6 +11,8 @@ $c=OfficeCalcLaborNorm::calculate('200','norm',$b['norm'],'45');
 expectLabor($c['hours']==='100.0000','Hoeveelheid verandert, norm blijft leidend');
 $d=OfficeCalcLaborNorm::calculate('100','hours','50','50');
 expectLabor($d['labor_total']==='2500.0000','Tarief herberekent totaal');
+$precise=OfficeCalcLaborNorm::calculate('1.2345','norm','0.1234','45.1234');
+expectLabor($precise['norm']==='0.1234'&&$precise['quantity']==='1.2345'&&$precise['hourly_rate']==='45.1234','Four-decimal quantities, norms and historical rates are preserved');
 foreach([['0','norm','1','45'],['100','wrong','1','45'],['100','norm','-1','45']]as$bad){
  try{OfficeCalcLaborNorm::calculate(...$bad);throw new RuntimeException('Ongeldige invoer geaccepteerd');}
  catch(DomainException){}

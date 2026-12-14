@@ -5,7 +5,7 @@ declare(strict_types=1);
  'Gebouwen en woningtypen'=>[[],['office_buildings','office_housing_types','office_project_housing_types','office_project_calculation_scopes','office_scope_quantity_lines']],
  'Startdossier'=>[['OFFICE_TEST_PROJECT_KICKSTART_ENABLED'],[]],
  'Planning en inzet'=>[['OFFICE_TEST_INZET_SHIFTS_ENABLED','OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED','OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED'],[]],
- 'OnSite'=>[['OFFICE_ONSITE_SCHEMA_VERIFIED','OFFICE_TEST_PRESENCE_REVIEW_ENABLED','OFFICE_TEST_PROJECT_MAP_COORDINATES_VERIFIED','OFFICE_TEST_ZONE_WRITE_ENABLED','OFFICE_TEST_BUILDING_ZONE_SCHEMA_VERIFIED'],[]],
+ 'OnSite'=>[['OFFICE_ONSITE_SCHEMA_VERIFIED','OFFICE_TEST_PRESENCE_REVIEW_ENABLED','OFFICE_TEST_PROJECT_MAP_COORDINATES_VERIFIED','OFFICE_TEST_ZONE_WRITE_ENABLED','OFFICE_TEST_BUILDING_ZONE_SCHEMA_VERIFIED'],['office_onsite_event_inbox','office_building_zones','office_project_memberships','office_account_personnel_links','office_inzet_people']],
  'Urencontrole'=>[['OFFICE_TEST_ONSITE_HOURS_APPROVAL_ENABLED','OFFICE_TEST_ONSITE_FOUR_EYES_REQUIRED','OFFICE_TEST_ONSITE_REJECTION_SCHEMA_VERIFIED'],['office_onsite_hours_decisions']],
  'Werkbegroting en overdracht'=>[[],['office_calc_crm_acceptance_transfers']],
  'CRM en relaties'=>[['OFFICE_TEST_CRM_ENABLED'],[]],
@@ -34,6 +34,7 @@ declare(strict_types=1);
  'E-mail'=>['/office-test/email','office-email.php'],
  'Kennis en kwaliteit'=>['/office-test/kwaliteit','office-governance.php']];
  $schemas=[
+ 'OnSite'=>['office_onsite_event_inbox'=>['project_id','event_kind'],'office_building_zones'=>['id','building_id','zone_name','latitude','longitude','radius_metres','active','revision'],'office_project_memberships'=>['project_id','operator_id','permission'],'office_account_personnel_links'=>['operator_id','person_id'],'office_inzet_people'=>['id','active']],
  'Projecten'=>['office_projects'=>['id'],'office_project_buildings'=>['project_id','building_id'],'office_project_memberships'=>['project_id','operator_id','permission']],
  'Gebouwen en woningtypen'=>['office_buildings'=>['id','building_name'],'office_housing_types'=>['id','building_id','code','name'],'office_project_housing_types'=>['project_id','building_id','housing_type_id','dwelling_count']],
  'CRM en relaties'=>['office_crm_relations'=>['id','display_name','status'],'office_crm_relation_roles'=>['relation_id','role_code']],

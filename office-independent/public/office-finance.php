@@ -7,7 +7,7 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
 $financeScriptNonce = base64_encode(random_bytes(18));
-header("Content-Security-Policy: default-src 'none'; script-src 'nonce-" . $financeScriptNonce . "'; style-src 'unsafe-inline'; img-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; script-src 'nonce-" . $financeScriptNonce . "'; style-src 'self' 'unsafe-inline'; img-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 if (!in_array(($_SERVER['REQUEST_METHOD'] ?? ''), ['GET', 'POST'], true)) {
   header('Allow: GET, POST');
   http_response_code(405);
@@ -635,6 +635,17 @@ try {
         $data['bank_snapshot'] = \Brebo\Office\Finance\OfficeMoneybirdBankApiClient::fetch();
       } catch (\Throwable $bankError) {
         $data['bank_snapshot'] = null;
+      }
+      // This separate, read-only comparison must never hide an otherwise available bank snapshot.
+      if($view==='payments'&&$projectId===null&&is_array($data['bank_snapshot'])
+          &&getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'
+          &&getenv('OFFICE_SALES_SCHEMA_VERIFIED')==='enabled'){
+        try {
+          $today=(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
+          $data['bank_reference_check']=\Brebo\Office\Finance\OfficeBankReferenceCheck::read($db,$operator->operatorId,$data['bank_snapshot'],$today);
+        } catch (\Throwable $referenceError) {
+          $data['bank_reference_check']=null;
+        }
       }
     }
   }

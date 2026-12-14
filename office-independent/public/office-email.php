@@ -72,12 +72,19 @@ try {
   $csrfToken = '';
   $duplicateCandidates = [];
   $crmRelationCandidates = [];
+  $crmMailRecognition = [];
+  $openedCrmRecognition = null;
   $buildingProjectCandidates = ['buildings'=>[], 'projects'=>[]];
   $buildingRecognitionStatus = 'not_checked';
   $crmRecognitionStatus = 'not_checked';
   $selectedMailId = null;
   $openedMessage = null;
   $openedAttachments = [];
+  $mailAiAvailable = false;
+  $mailAiRequested = false;
+  $mailAiMessageId = null;
+  $mailAiResult = null;
+  $mailAiError = false;
   $attachmentStatus = 'not_checked';
   $attachmentDuplicateCounts = [];
   $savedDrafts = [];
@@ -107,9 +114,38 @@ try {
         throw new RuntimeException('Mailbord CSRF configuratie ontbreekt.');
       }
       $csrfToken = hash_hmac('sha256', $operatorId . '|' . hash('sha256', json_encode($_COOKIE, JSON_THROW_ON_ERROR)), $csrfSecret);
+      require_once dirname(__DIR__).'/src/Mail/OfficeMailAiPreview.php';
+      $mailAiAvailable=\Brebo\Office\Mail\OfficeMailAiPreview::available();
+      if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['action']??'')==='mail_ai_preview') {
+        if (!$mailAiAvailable) { http_response_code(503); exit('AI-lezen nog niet vrijgegeven.'); }
+        $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
+        $referer=(string)($_SERVER['HTTP_REFERER']??'');
+        if (($origin!==''&&!hash_equals('https://'.$allowedHost,$origin))
+            || ($origin===''&&!str_starts_with($referer,'https://'.$allowedHost.'/'))
+            || !is_string($_POST['csrf']??null)||!hash_equals($csrfToken,$_POST['csrf'])) {
+          http_response_code(403); exit('Ongeldige aanvraag.');
+        }
+        $mailAiMessageId=filter_var($_POST['message_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $attachmentInput=$_POST['attachment_id']??'';
+        $attachmentId=$attachmentInput===''?null:filter_var($attachmentInput,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!is_int($mailAiMessageId)||($attachmentId!==null&&!is_int($attachmentId))
+            || ($_POST['business_confirmation']??null)!=='1') {
+          http_response_code(422); exit('Selecteer de zakelijke bron en bevestig verwerking.');
+        }
+        $mailAiRequested=true;
+        try {
+          $mailAiResult=(new \Brebo\Office\Mail\OfficeMailAiPreview($db))->preview($operatorId,$mailAiMessageId,$attachmentId,true);
+        } catch (DomainException $denied) {
+          http_response_code(403); exit('Bericht of bijlage niet beschikbaar voor AI-lezen.');
+        } catch (Throwable $unavailable) {
+          // No source text, identifiers, provider messages or secrets in logs.
+          error_log('office_mail_ai_preview_unavailable: '.$unavailable::class);
+          $mailAiError=true;
+        }
+      }
       // Attachment download: session-authenticated, access-controlled and never a public file URL.
       $downloadId = filter_var($_GET['download_attachment'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-      if (is_int($downloadId)) {
+      if (is_int($downloadId) && !$mailAiRequested) {
         $downloadStmt = $db->prepare("SELECT att.filename,att.content_type,att.byte_size,att.sha256,att.private_storage_key
           FROM office_mail_attachments att
           JOIN office_mail_messages m ON m.id=att.message_id
@@ -175,7 +211,7 @@ try {
           if ($_POST['action']==='context_link') $links->link($messageId,$module,$entityId,$operatorId,[$access,'canReadMessage'],[$access,'canAccessEntity']);
           else $links->unlink($messageId,$module,$entityId,$operatorId,[$access,'canReadMessage'],[$access,'canAccessEntity']);
         } catch (RuntimeException $e) { http_response_code(403); exit('Geen toegang tot bericht of dossier.'); }
-        header('Location: /office-test/email?message_id='.$messageId.'&context_saved=1',true,303);
+        header('Location: /office-test/email?inspect_mail='.$messageId.'&context_saved=1#mailbord',true,303);
         exit;
       }
       if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'mail_state') {
@@ -395,7 +431,7 @@ try {
         header('Location: /office-test/email?inspect_mail='.$draftMessage.'&draft=saved&draft_type='.$draftType.'#mail-compose',true,303);
         exit;
       }
-      if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+      if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && !$mailAiRequested) {
         $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
         $referer = (string) ($_SERVER['HTTP_REFERER'] ?? '');
         if (($origin !== '' && !hash_equals('https://' . $allowedHost, $origin))
@@ -420,6 +456,14 @@ try {
         : $board->cards($operatorId, 1);
       $allFolderCounts = $mailView === 'inbox'
         ? $board->folderCounts($operatorId, $selectedMailbox, $mailStatesEnabled) : [];
+      require_once dirname(__DIR__).'/src/Crm/OfficeCrmMailRelationCandidates.php';
+      $crmRecognizer=new \Brebo\Office\Crm\OfficeCrmMailRelationCandidates($db);
+      // One bounded, ACL-scoped batch for this page, independent of subject, route or attachments.
+      try {
+        $crmMailRecognition=$crmRecognizer->forMessages(array_column($boardCards,'id'),$operatorId,static fn(string $id):bool=>true);
+      } catch (Throwable $crmRecognitionError) {
+        error_log('office_mail_crm_page_recognition_unavailable: '.$crmRecognitionError::class);
+      }
       if ($mailStatesEnabled) {
         $stateStmt = $db->prepare("SELECT s.message_id,s.folder,s.is_read FROM office_mail_message_states s
           JOIN office_mail_messages m ON m.id=s.message_id JOIN office_mail_mailboxes b ON b.id=m.mailbox_id
@@ -442,16 +486,15 @@ try {
         $draftList->execute([':operator'=>$operatorId,':access_operator'=>$operatorId,':owner'=>$operatorId]);
         $folderDrafts=$draftList->fetchAll(PDO::FETCH_ASSOC);
       }
-      $selectedMailId = filter_var($_GET['inspect_mail'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+      $selectedMailId = $mailAiMessageId ?? filter_var($_GET['inspect_mail'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
       // Keep the category board visible until a message is explicitly opened.
       if (is_int($selectedMailId)) {
         require_once dirname(__DIR__) . '/src/Mail/OfficeMailDuplicateCandidates.php';
         $duplicateCandidates = (new \Brebo\Office\Mail\OfficeMailDuplicateCandidates($db))->forMessage($selectedMailId, $operatorId);
         // CRM recognition is read-only and never runs for personal mail.
-        $selectedCard = null;
-        foreach ($boardCards as $candidateCard) {
-          if ((int)$candidateCard['id'] === $selectedMailId) { $selectedCard = $candidateCard; break; }
-        }
+        // Project links can refer to older messages outside the first inbox page.
+        // Direct selection rechecks the original mailbox ACL before opening.
+        $selectedCard = $board->cardById($selectedMailId,$operatorId);
         if ($selectedCard !== null) {
           // Load the message only after the selected card was verified as visible.
           $openStmt = $db->prepare("SELECT m.sender,m.recipient,m.subject,m.received_at,m.body_text
@@ -556,9 +599,11 @@ try {
             require_once dirname(__DIR__) . '/src/Crm/OfficeCrmMailRelationCandidates.php';
             try {
               // CRM currently grants active Office operators access to the relation list.
-              $crmRelationCandidates = (new \Brebo\Office\Crm\OfficeCrmMailRelationCandidates($db))
-                ->forSender((string)$selectedCard['sender'], static fn(string $relationId): bool => true);
-              $crmRecognitionStatus = 'checked';
+              $openedCrmRecognition=$crmMailRecognition[$selectedMailId]??($crmRecognizer->forMessages([$selectedMailId],$operatorId,static fn(string $id):bool=>true)[$selectedMailId]??null);
+              if($openedCrmRecognition!==null){
+                $crmRelationCandidates=$openedCrmRecognition['candidates'];
+                $crmRecognitionStatus='checked';
+              }
             } catch (Throwable $crmRecognitionError) {
               error_log('office_mail_crm_recognition_unavailable: ' . $crmRecognitionError::class);
               $crmRecognitionStatus = 'unavailable';
@@ -584,14 +629,7 @@ header('Content-Type: text/html; charset=utf-8');
 <!doctype html>
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>E-mail - BREBO Office</title>
-<style>
-body{margin:0;background:#f4f6fa;color:#1b2c3c;font:15px system-ui,sans-serif}
-main{max-width:none;margin:20px auto;padding:0 20px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
-article{background:#fff;border:1px solid #dce3eb;border-radius:12px;padding:22px}
-h2{margin-top:0}table{width:100%;border-collapse:collapse;background:white}td,th{padding:12px;border-bottom:1px solid #dce3eb;text-align:left}a{color:#175a91}.muted{color:#586c80}
- .candidate-panel{background:#fff;border:1px solid #dce3eb;border-radius:12px;padding:18px;margin:16px 0}.candidate-panel li{margin:8px 0}.status{font-size:13px;font-weight:650;color:#805a19}.board{display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;padding:8px 0;align-items:stretch;min-width:0;flex:1;height:min(75vh,780px)}.lane{box-sizing:border-box;position:relative;flex:0 0 225px;min-width:145px;background:#e9eef6;border-radius:8px;padding:12px;min-height:0;overflow-y:auto;overflow-x:hidden;border:1px solid #c8d1dd;scrollbar-width:thin}.lane h3{padding-right:8px}.lane-resizer{position:absolute;right:-5px;top:0;bottom:0;width:10px;cursor:col-resize;z-index:3;touch-action:none}.lane-resizer:hover,.lane-resizer:focus-visible{background:#3579ac55;outline:none}.board.is-resizing,.board.is-resizing *{cursor:col-resize!important;user-select:none!important}.lane h3{margin:0 0 12px}.mail-card{padding:12px;margin:8px 0;border-radius:8px;cursor:grab}.mail-card p{overflow-wrap:anywhere}.mail-card form{display:grid;gap:7px}.mail-card select{max-width:100%}
-.mail-workspace{display:flex;gap:16px;align-items:stretch;min-width:0}.mail-detail{box-sizing:border-box;flex:0 0 min(380px,34vw);min-width:260px;max-height:min(75vh,780px);overflow-y:auto;scrollbar-width:thin}.mail-detail .candidate-panel{margin:0}.mail-card p{margin:7px 0;font-size:13px}.mail-card strong{font-size:13px;overflow-wrap:anywhere}.lane h3{position:sticky;top:-12px;background:#e9eef6;padding:8px 0;z-index:1}@media(max-width:950px){.mail-workspace{flex-direction:column}.mail-detail{flex:auto;min-width:0;max-height:420px}.board{height:65vh;min-height:400px}}@media(max-width:600px){main{padding:0 10px}.lane{flex-basis:210px}.board{height:60vh}}.mail-workspace{display:grid;grid-template-columns:minmax(0,65fr) minmax(290px,35fr);gap:14px;width:100%;align-items:start}.board{grid-column:1;grid-row:1;width:100%;height:min(72vh,780px);min-height:420px}.mail-detail{grid-column:2;grid-row:1;width:100%;min-width:0;max-height:min(72vh,780px);height:min(72vh,780px);overflow-y:auto}.mail-card{padding:9px}.mail-card form{gap:4px}.mail-card button{cursor:pointer}.mail-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;background:#fff;border:1px solid #dce3eb;border-radius:10px;margin-bottom:12px}.mail-search-form{display:flex;flex:1;gap:6px;min-width:180px}.mail-search-form input{width:100%}.mail-search-form button{border:1px solid #c8d1dd;border-radius:6px;background:#edf4fb;padding:7px 12px;cursor:pointer}.mail-toolbar input{flex:1;min-width:170px;padding:9px;border:1px solid #c8d1dd;border-radius:7px}.mail-toolbar a{white-space:nowrap}.mail-empty-search{display:none;font-size:12px;color:#586c80}.mail-card[hidden]{display:none!important}@media(max-width:1100px){.mail-workspace{grid-template-columns:minmax(0,1fr)}.board{grid-column:1;grid-row:1}.mail-detail{grid-column:1;grid-row:2;max-height:420px;height:auto}}.mail-workspace:not(.is-open){display:block}.mail-workspace:not(.is-open) .mail-detail{display:none}.mail-workspace:not(.is-open) .board{height:min(76vh,830px)}.mail-workspace.is-open{display:grid;grid-template-columns:minmax(210px,24%) minmax(320px,1fr) minmax(260px,27%);gap:12px;align-items:start}.mail-workspace.is-open .mail-detail{grid-column:3;grid-row:1;max-height:76vh;height:76vh}.mail-thread-list{grid-column:1;grid-row:1;background:#fff;border:1px solid #dce3eb;border-radius:9px;height:76vh;overflow-y:auto;padding:12px;box-sizing:border-box}.thread-item{display:block;padding:12px 8px;border-bottom:1px solid #e2e8f0;text-decoration:none;color:#1b2c3c}.thread-item strong,.thread-item small{display:block;overflow-wrap:anywhere}.thread-item small{color:#586c80;margin-top:5px}.thread-item.active{background:#e9eef6}.back-link{display:block;margin-bottom:16px}.mail-reading{grid-column:2;grid-row:1;box-sizing:border-box;height:76vh;overflow-y:auto;padding:22px}.mail-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}.mail-workspace.is-open .mail-detail .candidate-panel{padding:14px}@media(max-width:1100px){.mail-workspace.is-open{grid-template-columns:minmax(190px,35%) minmax(0,1fr)}.mail-workspace.is-open .mail-detail{grid-column:1 / -1;grid-row:2;height:auto;max-height:400px}}@media(max-width:650px){.mail-workspace.is-open{display:flex;flex-direction:column}.mail-thread-list,.mail-reading{width:100%;height:auto;max-height:350px}.mail-workspace.is-open .mail-detail{width:100%}}.mail-card{cursor:pointer}.mail-card:focus-visible{outline:3px solid #175a91;outline-offset:2px}.mail-card:hover{border-color:#91b5d0;background:#f9fcff}.mail-attachments{border-top:1px solid #dce3eb;margin-top:22px;padding-top:12px}.mail-attachments li{margin:8px 0;overflow-wrap:anywhere}.mail-attachments small{display:block;color:#586c80}.mail-reply-actions{margin-top:16px;display:flex;gap:8px;flex-wrap:wrap}.mail-reply-actions button{padding:9px;border:1px solid #dce3eb;border-radius:7px}.mail-compose{margin-top:18px;padding:15px;border:1px solid #dce3eb;border-radius:8px;background:#f8fafc}.mail-compose[hidden]{display:none}.mail-compose label{display:block;font-weight:600;margin-top:12px}.mail-compose input,.mail-compose textarea{box-sizing:border-box;display:block;width:100%;padding:10px;border:1px solid #bdc9d8;border-radius:6px}.mail-compose textarea{resize:vertical} .mail-workspace.is-inbox:not(.is-open){display:block;width:100%;min-width:0}.mail-workspace.is-inbox:not(.is-open) .mail-reader-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}.mail-reader-tools button{padding:7px 12px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;cursor:pointer}.mail-reader-tools span{color:#48647c;font-size:12px}@media print{.mail-toolbar,.mail-folder-nav,.mail-inbox-panel,.mail-reader-tools,.mail-state-actions,.mail-reply-actions,.mail-attachments,.mail-compose{display:none!important}body{background:#fff}main{margin:0;padding:0}.mail-body{white-space:pre-wrap}} .mail-feature-note{margin:0;padding:10px 16px;background:#fff8e8;border-bottom:1px solid #e8d9b5;color:#715315;font-size:12px}.mail-inbox-panel{min-width:0;background:#fff;border:1px solid #dce3eb;border-radius:9px;overflow:hidden}.mail-inbox-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid #e5eaf0}.mail-inbox-heading strong,.mail-inbox-heading small{display:block}.mail-inbox-heading small{color:#64748b;margin-top:3px}.mail-inbox-filters{display:flex;align-items:center;gap:8px;font-size:13px}.mail-inbox-filters{flex-wrap:wrap}.mail-inbox-filters select{border:1px solid #cbd5e1;border-radius:6px;padding:7px}.mail-inbox-empty{padding:20px;color:#64748b}.mail-inbox-item[hidden]{display:none!important}.mail-inbox-item.is-unread strong:before{content:'●';color:#2175ae;font-size:9px;margin-right:9px}.mail-inbox-item:not(.is-unread) strong{font-weight:500}.mail-inbox-meta{display:flex;justify-content:space-between;gap:8px;white-space:nowrap}.mail-folder-nav a{display:flex;justify-content:space-between;gap:10px}.mail-folder-nav a small{font-size:11px;color:#64748b}.mail-folder-layout{width:100%;grid-column:auto;grid-row:auto}.mail-state-actions{display:flex;flex-wrap:wrap;gap:7px;margin:16px 0}.mail-state-actions button{border:1px solid #cbd5e1;background:#f8fafc;border-radius:6px;padding:8px 10px;cursor:pointer}html{scrollbar-gutter:stable}body{overflow-x:hidden}.mail-folder-layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:14px;width:100%;align-items:start}.mail-folder-layout>.mail-inbox-panel{min-height:540px}.mail-folder-nav{min-width:0}.mail-folder-nav{display:flex;flex-direction:column;gap:7px;padding:16px;background:#fff;border:1px solid #dce3eb;border-radius:9px;align-self:start}.mail-folder-nav a{padding:9px;border-radius:6px;color:#17324d;text-decoration:none;overflow-wrap:anywhere}.mail-nav-section{min-width:0}.mail-nav-section summary{cursor:pointer;font-weight:700;padding:6px 2px;list-style:none;display:flex;align-items:center;gap:7px}.mail-nav-section summary::-webkit-details-marker{display:none}.mail-nav-section summary::before{content:"";border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:6px solid #345d7e;transform:rotate(90deg);transition:transform .15s ease}.mail-nav-section:not([open]) summary::before{transform:rotate(0)}.mail-nav-section summary:focus-visible{outline:2px solid #2563eb;outline-offset:3px}.mail-nav-links{display:flex;flex-direction:column;gap:7px}.mail-folder-nav a[aria-current="page"]{background:#e8f1f9;font-weight:700}.mail-folder-nav a:hover{background:#f0f5fa}@media(max-width:700px){.mail-folder-layout{grid-template-columns:1fr}.mail-folder-nav{max-height:180px;overflow:auto}}.mail-workspace.is-open.is-inbox{display:block;width:100%;max-width:1080px;margin:0 auto}.mail-workspace.is-open.is-inbox .mail-reading{width:100%;height:auto;min-height:65vh;max-height:none;overflow:visible;grid-column:auto;grid-row:auto;background:#fff;border:1px solid #dce3eb;border-radius:10px;padding:28px 36px}.mail-workspace.is-open.is-inbox .mail-body{font-size:15px;line-height:1.7}.mail-pagination{display:flex;align-items:center;gap:14px;padding:10px 16px;font-size:13px;background:#fff;border-bottom:1px solid #e5eaf0}.mail-pagination a{color:#175a91}.mail-inbox-list{display:flex;flex-direction:column;gap:0;width:100%;max-height:66vh;overflow:auto;background:white;border:1px solid #dce3eb;border-radius:9px}.mail-inbox-item{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.2fr) auto;gap:16px;align-items:center;padding:14px 18px;border-bottom:1px solid #e6ebf1;color:#17324d;text-decoration:none}.mail-inbox-item:hover,.mail-inbox-item:focus{background:#eef4fa}.mail-inbox-item span,.mail-inbox-item small{color:#607184}.mail-inbox-item strong{overflow-wrap:anywhere}@media(max-width:850px){.mail-inbox-item{grid-template-columns:1fr;gap:4px}}</style></head><body><main>
+</head><body class="office-mail-page"><main>
 <h1>E-mail</h1>
 
 <div class="mail-toolbar" role="search">
@@ -622,13 +660,31 @@ h2{margin-top:0}table{width:100%;border-collapse:collapse;background:white}td,th
 </div>
 <?php endif; ?>
 <article class="mail-reading" aria-label="Geopende e-mail">
+<?php if (($_GET['context_saved']??'')==='1'): ?><p role="status">Dossierkoppeling bijgewerkt.</p><?php endif; ?>
 <h2><?= htmlspecialchars((string)$openedMessage['subject'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></h2>
 <p><strong>Van:</strong> <?= htmlspecialchars((string)$openedMessage['sender'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
 <p><strong>Aan:</strong> <?= htmlspecialchars((string)$openedMessage['recipient'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
+<?php if($openedCrmRecognition!==null): ?>
+<div class="candidate-panel" aria-label="CRM-relatieherkenning">
+<h3>CRM-relatieherkenning</h3>
+<p><strong><?= htmlspecialchars(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($openedCrmRecognition),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong></p>
+<?php if(isset($openedCrmRecognition['receipt_checked_at'])):?>
+<p class="muted">Automatische importcontrole: <?= htmlspecialchars($openedCrmRecognition['receipt_checked_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?> UTC. Het getoonde relatievoorstel is opnieuw gecontroleerd tegen het actuele CRM.</p>
+<?php endif?>
+<?php if($openedCrmRecognition['forwarded']):?><p>Doorgestuurd bericht. Oorspronkelijke afzender uit berichttekst: <?= htmlspecialchars($openedCrmRecognition['address']?:'niet eenduidig',ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>. Controleer deze identiteit; de doorstuurder is niet automatisch de leverancier.</p><?php endif?>
+<?php if($crmRelationCandidates!==[]):?><ul><?php foreach($crmRelationCandidates as$c):?>
+<li><a href="/office-test/crm/relaties/detail?id=<?= urlencode($c['id']) ?>"><?= htmlspecialchars($c['display_name'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></a> · <?= $c['supplier']?'Leverancier':'Geen leveranciersrol' ?> · <?= htmlspecialchars($c['status'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?> — <?= htmlspecialchars($c['reason'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></li>
+<?php endforeach?></ul><?php endif?>
+<?php if($openedCrmRecognition['may_create']&&getenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED')==='enabled'):?>
+<p><a href="/office-test/crm/relaties/nieuw?mail_message_id=<?= (int)$selectedMailId ?>">Nieuwe relatie voorstellen vanuit deze e-mail</a></p>
+<?php endif?>
+<p class="muted">Herkenning is een voorstel; nooit automatisch een leveranciersrol, nieuwe relatie of dossierkoppeling.</p>
+</div>
+<?php elseif($crmRecognitionStatus==='unavailable'):?><p class="muted">CRM-relatieherkenning tijdelijk niet beschikbaar.</p><?php endif?>
 <p class="muted"><?= htmlspecialchars((string)$openedMessage['received_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
 <hr>
 <div class="mail-reader-tools"><button type="button" id="mail-print">Bericht afdrukken</button><button type="button" id="mail-copy-body">Berichttekst kopiëren</button><span id="mail-reader-feedback" role="status" aria-live="polite"></span></div>
-<div class="mail-body"><?= htmlspecialchars((string)($openedMessage['body_text'] ?: 'Geen platte berichttekst beschikbaar.'),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div>
+
 <?php if ($mailStatesEnabled && $mailView === 'inbox'): ?>
 <form method="post" action="/office-test/email" class="mail-state-actions">
 <input type="hidden" name="action" value="mail_state">
@@ -661,6 +717,74 @@ h2{margin-top:0}table{width:100%;border-collapse:collapse;background:white}td,th
 <?php endif; ?></li>
 <?php endforeach; ?></ul>
 <p class="muted">Downloaden is alleen beschikbaar wanneer de private bijlagenopslag is geconfigureerd en het originele bestand aanwezig en intact is.</p>
+<?php endif; ?>
+</section>
+<?php if (($selectedCard['module_key']??'prive')!=='prive'): ?>
+<section id="mail-ai" class="mail-attachments" aria-label="AI-leesvoorstel">
+<h3>AI-leesvoorstel</h3>
+<?php if (!$mailAiAvailable): ?>
+<p class="muted">AI-lezen nog niet vrijgegeven.</p>
+<?php else: ?>
+<p>Laat dit ene zakelijke bericht herkennen. Er wordt niets geboekt, gekoppeld of verzonden.</p>
+<form method="post" action="/office-test/email?inspect_mail=<?= (int)$selectedMailId ?>#mail-ai" class="mail-review-form">
+<input type="hidden" name="action" value="mail_ai_preview">
+<input type="hidden" name="csrf" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
+<input type="hidden" name="message_id" value="<?= (int)$selectedMailId ?>">
+<label for="mail-ai-attachment">Bron voor herkenning</label>
+<select id="mail-ai-attachment" name="attachment_id">
+<option value="">Alleen onderwerp en berichttekst</option>
+<?php if (\Brebo\Office\Mail\OfficeMailAiPreview::pdfEnabled()): foreach ($openedAttachments as $attachment):
+if ($attachment['content_type']!=='application/pdf'||(int)$attachment['byte_size']<5||(int)$attachment['byte_size']>10485760) continue; ?>
+<option value="<?= (int)$attachment['id'] ?>"<?= ($mailAiResult['attachment_id']??null)===(int)$attachment['id']?' selected':'' ?>>Bericht + <?= htmlspecialchars((string)$attachment['filename'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></option>
+<?php endforeach; endif; ?>
+</select>
+<p><label><input type="checkbox" name="business_confirmation" value="1" required> Ik heb de geselecteerde bron gecontroleerd: uitsluitend zakelijke inhoud die via de bestaande AI- en eventueel documentdienst verwerkt mag worden. Geen privémail.</label></p>
+<button type="submit">Lees en herken</button>
+</form>
+<?php if ($mailAiError): ?><p role="status">Geen AI-voorstel ontvangen. Controleer de bron, AI- en documentconfiguratie.</p><?php endif; ?>
+<?php if ($mailAiResult!==null&&$selectedMailId===$mailAiMessageId):
+$intentLabels=['new_enquiry'=>'Nieuwe aanvraag (CRM)','quote_request'=>'Offerteaanvraag (CRM)','quote_acceptance'=>'Offerteacceptatie controleren','direct_order'=>'Opdracht controleren','project_correspondence'=>'Projectcorrespondentie','invoice'=>'Factuur (FinanceCenter)','inspection_request'=>'Inspectieaanvraag','other'=>'Handmatig beoordelen'];
+$invoiceLabels=['supplier'=>'Leverancier','invoice_number'=>'Factuurnummer','invoice_date'=>'Factuurdatum','amount_ex_vat'=>'Totaal exclusief btw','vat_amount'=>'Btw-bedrag','amount_inc_vat'=>'Totaal inclusief btw','iban'=>'IBAN (controleer onafhankelijk)'];
+?>
+<h4>Voorstel — menselijke beoordeling verplicht</h4>
+<p><strong><?= htmlspecialchars($intentLabels[$mailAiResult['commercial']['intent']]??'Handmatig beoordelen',ENT_QUOTES,'UTF-8') ?></strong></p>
+<p><?= htmlspecialchars($mailAiResult['summary'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
+<?php if ($mailAiResult['evidence']!==null): ?><p><strong>Bronfragment:</strong> <?= htmlspecialchars($mailAiResult['evidence'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p><?php endif; ?>
+<p class="muted"><?= $mailAiResult['attachment_id']===null?'Berichttekst':'Bericht en geselecteerde PDF' ?>. <?= $mailAiResult['source']['sourceTruncated']?'De bron is begrensd; ontbrekende tekst is niet beoordeeld. ':'' ?>Bronhash: <?= htmlspecialchars($mailAiResult['source']['sourceSha256'],ENT_QUOTES,'UTF-8') ?></p>
+<?php if ($mailAiResult['commercial']['intent']==='invoice'): ?>
+<h4>Uitgelezen factuurvelden (concept)</h4>
+<?php if ($mailAiResult['invoice']===[]): ?><p>Geen voldoende betrouwbare factuurvelden gevonden. Controleer het origineel.</p><?php endif; ?>
+<dl class="mail-invoice-fields"><?php foreach ($invoiceLabels as $key=>$label): ?>
+<dt><?= htmlspecialchars($label,ENT_QUOTES,'UTF-8') ?></dt>
+<dd><?php if (isset($mailAiResult['invoice'][$key])): ?><?= htmlspecialchars((string)$mailAiResult['invoice'][$key]['value'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?><?php if (isset($mailAiResult['invoice'][$key]['evidence'])): ?><small><?= $key==='invoice_number'&&isset($mailAiResult['invoice_number_source'])?'Bron (lokale PDF-tekst): ':'Bron: ' ?><?= htmlspecialchars($mailAiResult['invoice'][$key]['evidence'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif; ?><?php else: ?><span class="muted">Niet vastgesteld — controleer origineel</span><?php endif; ?></dd>
+<?php endforeach; ?></dl>
+<?php if (isset($mailAiResult['invoice_number_source'])): ?>
+<p class="muted">Factuurnummer uit de lokale tekstlaag van exact dezelfde gecontroleerde PDF. Bronhash tekstlaag: <?= htmlspecialchars($mailAiResult['invoice_number_source']['sourceSha256'],ENT_QUOTES,'UTF-8') ?></p>
+<?php endif; ?>
+<?php if (is_string($mailAiResult['pdf_review_text']??null)): ?>
+<details class="mail-body-more"><summary>Bekijk uitgelezen PDF-tekst (factuurnummer niet vastgesteld)</summary>
+<p class="muted">Alleen de reeds geselecteerde zakelijke PDF-tekst; niet opgeslagen als nieuw dossier. Controleer het origineel.</p>
+<div class="mail-body"><?= htmlspecialchars($mailAiResult['pdf_review_text'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div>
+</details>
+<?php endif; ?>
+<?php foreach ($mailAiResult['invoice_warnings']??[] as $warning): ?><p role="status"><?= htmlspecialchars($warning,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p><?php endforeach; ?>
+<?php endif; ?>
+<p class="muted">Dit is een tijdelijk leesvoorstel. Er is geen dossier of factuur aangemaakt; het originele bericht blijft ongewijzigd.</p>
+<?php endif; ?>
+<?php endif; ?>
+</section>
+<?php endif; ?>
+<?php
+require_once dirname(__DIR__).'/src/Mail/OfficeMailReadingView.php';
+$mailReading=\Brebo\Office\Mail\OfficeMailReadingView::parts((string)($openedMessage['body_text'] ?: 'Geen platte berichttekst beschikbaar.'));
+?>
+<section class="mail-attachments mail-message-content" aria-label="Berichttekst">
+<h3>Berichttekst</h3>
+<?php if ($mailReading['head']!==''): ?><div class="mail-body"><?= htmlspecialchars($mailReading['head'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div><?php else: ?><p class="muted">Geen aanvullende berichttekst.</p><?php endif; ?>
+<?php if ($mailReading['rest']!==''): ?>
+<details class="mail-body-more"><summary>Volledige berichttekst, handtekening en doorgestuurd bericht</summary>
+<div class="mail-body"><?= htmlspecialchars($mailReading['rest'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></div>
+</details>
 <?php endif; ?>
 </section>
 <div class="mail-reply-actions">
@@ -755,16 +879,13 @@ if ($quotationCompose !== '' && is_string($_GET['recipient'] ?? null)) {
 <div class="candidate-panel"><h3>Automatische dubbelingencontrole - bericht #<?= (int)$selectedMailId ?></h3>
 <p class="muted">Dit zijn uitsluitend mogelijke vervolgberichten met dezelfde afzender en hetzelfde onderwerp. Er wordt niets automatisch gekoppeld of aangemaakt.</p>
 <h4>CRM-relatieherkenning</h4>
-<?php if ($crmRecognitionStatus === 'checked'): ?>
-<?php if ($crmRelationCandidates === []): ?><p>Geen bestaande actieve CRM-relatie op dit afzenderadres gevonden.</p>
-<?php else: ?><ul><?php foreach ($crmRelationCandidates as $relationCandidate): ?>
-<li><a href="/office-test/crm/relaties/detail?id=<?= urlencode((string)$relationCandidate['id']) ?>"><?= htmlspecialchars((string)$relationCandidate['display_name'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8') ?></a> — <?= htmlspecialchars((string)$relationCandidate['reason'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8') ?></li>
-<?php endforeach; ?></ul><?php endif; ?>
+<?php if ($crmRecognitionStatus === 'checked'&&$openedCrmRecognition!==null): ?>
+<p><?= htmlspecialchars(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($openedCrmRecognition),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>. Zie de relatievoorstellen bij het geopende bericht.</p>
 <?php elseif ($crmRecognitionStatus === 'unavailable'): ?><p>CRM-herkenning tijdelijk niet beschikbaar; e-mailcontrole blijft actief.</p>
 <?php else: ?><p>CRM-herkenning niet actief of geen toegang (privéberichten worden niet gecontroleerd).</p><?php endif; ?>
 <h4>Dossiervoorstellen: gebouwen en projecten</h4>
 <?php if ($selectedCard !== null && (string)$selectedCard['module_key'] !== 'prive'): ?>
-<form method="post" action="/office-test/email#mailbord" style="margin:12px 0">
+<form method="post" action="/office-test/email#mailbord" class="mail-review-form">
 <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
 <input type="hidden" name="message_id" value="<?= (int)$selectedMailId ?>">
 <input type="hidden" name="module" value="nieuw">
@@ -868,6 +989,7 @@ $folderLabels=['inbox'=>'Postvak IN','unread'=>'Ongelezen','drafts'=>'Concepten'
 <a class="mail-inbox-item<?= (int)$cardState['is_read']===0 ? ' is-unread' : '' ?>" data-read="<?= (int)$cardState['is_read'] ?>" data-date="<?= htmlspecialchars((string)$card['received_at'],ENT_QUOTES,'UTF-8') ?>" data-sender="<?= htmlspecialchars((string)$card['sender'],ENT_QUOTES,'UTF-8') ?>" data-subject="<?= htmlspecialchars((string)$card['subject'],ENT_QUOTES,'UTF-8') ?>" href="/office-test/email?inspect_mail=<?= (int)$card['id'] ?>&amp;folder=<?= $mailFolder ?>#mailbord">
 <strong><?= htmlspecialchars((string)$card['subject'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong>
 <span><?= htmlspecialchars((string)$card['sender'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></span>
+<?php if(isset($crmMailRecognition[(int)$card['id']])):?><small><?= htmlspecialchars(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($crmMailRecognition[(int)$card['id']]),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif?>
 <small class="mail-inbox-meta"><time datetime="<?= htmlspecialchars((string)$card['received_at'],ENT_QUOTES,'UTF-8') ?>"><?= htmlspecialchars((string)$card['received_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></time><span><?= htmlspecialchars((string)$card['module_key'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></span></small>
 </a>
 <?php endforeach; ?>
@@ -886,6 +1008,7 @@ $folderLabels=['inbox'=>'Postvak IN','unread'=>'Ongelezen','drafts'=>'Concepten'
 <strong><?= htmlspecialchars((string)$card['subject'], ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong>
 <p><a href="/office-test/email?inspect_mail=<?= (int)$card['id'] ?>#mailbord">Open e-mail en herkenning</a></p>
 <p><?= htmlspecialchars((string)$card['sender'], ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
+<?php if(isset($crmMailRecognition[(int)$card['id']])):?><small><?= htmlspecialchars(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($crmMailRecognition[(int)$card['id']]),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif?>
 <?php if (!empty($card['suggested_module'])): ?><small>AI-voorstel: <?= htmlspecialchars((string)$card['suggested_module'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif; ?>
 <?php if ($key !== 'prive'): ?><form method="post" action="/office-test/email">
 <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES,'UTF-8') ?>">
@@ -903,13 +1026,17 @@ $folderLabels=['inbox'=>'Postvak IN','unread'=>'Ongelezen','drafts'=>'Concepten'
 (() => {
  const printButton=document.getElementById('mail-print');
  if(printButton)printButton.addEventListener('click',()=>window.print());
+ const printDetails=Array.from(document.querySelectorAll('.mail-body-more'));
+ let previouslyClosed=[];
+ window.addEventListener('beforeprint',()=>{previouslyClosed=printDetails.filter(d=>!d.open);previouslyClosed.forEach(d=>d.open=true);});
+ window.addEventListener('afterprint',()=>{previouslyClosed.forEach(d=>d.open=false);previouslyClosed=[];});
  const copyBodyButton=document.getElementById('mail-copy-body');
  if(copyBodyButton)copyBodyButton.addEventListener('click',async()=>{
-   const body=document.querySelector('.mail-body');
+   const source=document.getElementById('mail-compose-source');
    const feedback=document.getElementById('mail-reader-feedback');
-   if(!body)return;
+   if(!source)return;
    try{
-     await navigator.clipboard.writeText(body.innerText);
+     await navigator.clipboard.writeText(JSON.parse(source.textContent).body);
      if(feedback)feedback.textContent='Berichttekst gekopieerd.';
    }catch(e){
      if(feedback)feedback.textContent='Kopiëren niet toegestaan door de browser.';

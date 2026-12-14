@@ -8,6 +8,63 @@ final class OfficePdfWriter
     private array $pages=[];
     private string $stream='';
     private array $images=[];
+    private int $pageWidth=595;
+    private array $pageMarks=[];
+    private array $pendingPageReferences=[];
+    private array $pageReferenceStreams=[];
+
+    /** References use actual pagination, including intervening landscape pages. */
+    public function markPage(string $key):void
+    {
+        if(!preg_match('/^[a-z0-9-]{1,60}$/D',$key)||isset($this->pageMarks[$key]))throw new \InvalidArgumentException('Invalid or duplicate PDF page mark.');
+        $this->pageMarks[$key]=count($this->pages)+1;
+    }
+
+    public function pageReference(float $x,float $y,string $key,float $size=11):void
+    {
+        if(!preg_match('/^[a-z0-9-]{1,60}$/D',$key))throw new \InvalidArgumentException('Invalid PDF page reference.');
+        $start=strlen($this->stream);
+        $this->text($x,$y,'000000',$size,true);
+        $offset=strpos($this->stream,'(000000) Tj',$start);
+        if($offset===false)throw new \LogicException('PDF reference placeholder missing.');
+        $this->pendingPageReferences[]=['offset'=>$offset+1,'key'=>$key];
+    }
+    /** Both supported layouts have the same 842pt height; existing A4 coordinates stay unchanged. */
+    public function setPageFormat(string $format):void
+    {
+        $width=match($format){'a4-portrait'=>595,'a3-landscape'=>1191,default=>throw new \InvalidArgumentException('Unsupported PDF page format.')};
+        $this->finishPage();
+        $this->pageWidth=$width;
+    }
+    /** Vector primitives use the same top-left page coordinates as text(). */
+    public function rectangle(float $x,float $top,float $width,float $height,array $rgb=[0.08,0.18,0.27]): void
+    {
+        $color=$this->vectorColor($rgb);
+        foreach ([$x,$top,$width,$height] as $v) if (!is_finite($v)) throw new \InvalidArgumentException('Invalid PDF coordinates.');
+        if ($width<0 || $height<0) throw new \InvalidArgumentException('Invalid PDF rectangle.');
+        $this->stream.=sprintf("q %s rg %.2F %.2F %.2F %.2F re f Q\n",$color,$x,842-$top-$height,$width,$height);
+    }
+    public function line(float $x1,float $y1,float $x2,float $y2,array $rgb=[0.78,0.83,0.86],float $width=1): void
+    {
+        $color=$this->vectorColor($rgb);
+        foreach ([$x1,$y1,$x2,$y2,$width] as $v) if (!is_finite($v)) throw new \InvalidArgumentException('Invalid PDF coordinates.');
+        if ($width<=0 || $width>20) throw new \InvalidArgumentException('Invalid PDF line width.');
+        $this->stream.=sprintf("q %s RG %.2F w %.2F %.2F m %.2F %.2F l S Q\n",$color,$width,$x1,842-$y1,$x2,842-$y2);
+    }
+    public function coloredText(float $x,float $y,string $text,float $size=10,bool $bold=false,array $rgb=[0.08,0.18,0.27]): void
+    {
+        $color=$this->vectorColor($rgb);
+        $bytes=iconv('UTF-8','Windows-1252//TRANSLIT',$text);
+        if ($bytes===false) throw new \RuntimeException('PDF encoding failed.');
+        $bytes=str_replace(['\\','(',')',"\r","\n"],['\\\\','\\(','\\)',' ',' '],$bytes);
+        $this->stream.=sprintf("q %s rg BT /%s %.2F Tf 1 0 0 1 %.2F %.2F Tm (%s) Tj ET Q\n",$color,$bold?'F2':'F1',$size,$x,842-$y,$bytes);
+    }
+    private function vectorColor(array $rgb):string
+    {
+        if (count($rgb)!==3) throw new \InvalidArgumentException('Invalid PDF color.');
+        foreach ($rgb as $v) if (!is_numeric($v) || !is_finite((float)$v) || $v<0 || $v>1) throw new \InvalidArgumentException('Invalid PDF color.');
+        return sprintf('%.3F %.3F %.3F',...array_values($rgb));
+    }
     public function text(float $x,float $y,string $text,float $size=10,bool $bold=false,bool $italic=false,bool $underline=false): void
     {
         $bytes=iconv('UTF-8','Windows-1252//TRANSLIT',$text);
@@ -72,14 +129,14 @@ final class OfficePdfWriter
         $this->stream.=sprintf("q 150 0 0 45 42 755 cm /%s Do Q\n",$name);
         $this->text(42,115,$title,18);
         $this->text(42,134,$subtitle,10);
-        $this->stream.="0.7 G 42 695 m 553 695 l S\n";
+        $this->stream.='0.7 G 42 695 m '.($this->pageWidth-42)." 695 l S\n";
     }
     public function finishPage(): void
     {
         if ($this->stream==='') return;
-        $this->stream.="0.7 G 42 42 m 553 42 l S\n";
+        $this->stream.='0.7 G 42 42 m '.($this->pageWidth-42)." 42 l S\n";
         $this->text(42,817,'BREBO Bouw en Advies B.V.',8);
-        $this->text(495,817,'Pagina '.(count($this->pages)+1),8);
+        $this->text($this->pageWidth-100,817,'Pagina '.(count($this->pages)+1),8);
         $fonts='/F1 3 0 R ';
         foreach (['F2'=>'Helvetica-Bold','F3'=>'Helvetica-Oblique','F4'=>'Helvetica-BoldOblique'] as $name=>$base) {
             $fontId=count($this->objects)+1;
@@ -88,14 +145,26 @@ final class OfficePdfWriter
         }
         $id=count($this->objects)+1;$streamId=$id+1;
         $resources='';foreach($this->images as $name=>$imageId)$resources.='/'.$name.' '.$imageId.' 0 R ';
-        $this->objects[$id]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << '.$fonts.' >> /XObject << '.$resources.' >> >> /Contents '.$streamId.' 0 R >>';
+        $this->objects[$id]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '.$this->pageWidth.' 842] /Resources << /Font << '.$fonts.' >> /XObject << '.$resources.' >> >> /Contents '.$streamId.' 0 R >>';
         $this->objects[$streamId]='<< /Length '.strlen($this->stream)." >>\nstream\n".$this->stream."endstream";
-        $this->pages[]=$id.' 0 R';$this->stream='';$this->images=[];
+        if($this->pendingPageReferences!==[]){
+            $this->pageReferenceStreams[$streamId]=['stream'=>$this->stream,'references'=>$this->pendingPageReferences];
+        }
+        $this->pages[]=$id.' 0 R';$this->stream='';$this->images=[];$this->pendingPageReferences=[];
     }
     public function render(): string
     {
         $this->finishPage();
         if (!$this->pages) throw new \LogicException('No PDF pages.');
+        foreach($this->pageReferenceStreams as $id=>$record){
+            $stream=$record['stream'];
+            foreach(array_reverse($record['references']) as $reference){
+                $page=$this->pageMarks[$reference['key']]??null;
+                if($page===null||$page>count($this->pages))throw new \LogicException('Unresolved PDF page reference.');
+                $stream=substr_replace($stream,(string)$page,$reference['offset'],6);
+            }
+            $this->objects[$id]='<< /Length '.strlen($stream)." >>\nstream\n".$stream."\nendstream";
+        }
         $this->objects[2]='<< /Type /Pages /Kids ['.implode(' ',$this->pages).'] /Count '.count($this->pages).' >>';
         $out="%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";$offsets=[];
         foreach($this->objects as $id=>$object){$offsets[$id]=strlen($out);$out.=$id." 0 obj\n".$object."\nendobj\n";}

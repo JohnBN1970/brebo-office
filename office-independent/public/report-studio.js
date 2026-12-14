@@ -275,7 +275,7 @@ function init(root) {
    const prev=button('← Vorige',()=>{selected=chapters[ci-1].id;render();});prev.disabled=ci===0;
    const next=button('Volgende →',()=>{selected=chapters[ci+1].id;render();});next.disabled=ci===chapters.length-1;
    pager.append(prev,node('span','Hoofdstuk '+(ci+1)+' van '+chapters.length),next);pages.append(pager);
-   const page=node('article');page.style.cssText='background:white;color:#24354a;max-width:210mm;min-height:297mm;padding:8%;box-sizing:border-box;margin-bottom:1rem;border:1px solid #ddd';
+   const page=node('article');page.className='report-page';
    const heading=node('input');heading.className='report-chapter-heading';heading.value=chapter.title;heading.maxLength=200;heading.setAttribute('aria-label','Hoofdstuktitel');
    heading.addEventListener('change',()=>{const value=heading.value.trim();if(!value){heading.value=chapter.title;return;}chapter.title=value;changed();render();});
    const chapterActions=node('div');chapterActions.className='report-chapter-actions';

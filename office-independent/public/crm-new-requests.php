@@ -47,6 +47,7 @@ try {
               'WebsiteOfficeCrmCookieSessionProvider.php'] as $file) {
         require_once dirname(__DIR__).'/src/Intake/'.$file;
     }
+    require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingAvailability.php';
     $db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '',
         getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '',
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
@@ -122,6 +123,8 @@ try {
                     }
                     require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityRepository.php';
                     $dealId=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->create((int)$lead['relation_id'],(string)$lead['title']);
+                    require_once dirname(__DIR__).'/src/Process/OfficeLeadQualification.php';
+                    \Brebo\Office\Process\OfficeLeadQualification::seedDealCategories($db,(int)$id,$dealId,(string)$operator->operatorId);
                     $q=$db->prepare('UPDATE office_crm_opportunities SET description=? WHERE id=?');
                     $q->execute([$lead['description'],$dealId]);
                     if ($ids!==[]) {
@@ -218,7 +221,7 @@ try {
             }
             if (($_POST['building_action']??null)!=='search_pdok') {
                 $_SESSION['crm_lead_board_csrf']=bin2hex(random_bytes(32));
-                header('Location: '.$base.'/crm/aanvragen/detail?id='.$id,true,303);exit;
+                header('Location: '.$base.'/crm/aanvragen/detail?id='.$id.(($_GET['tab']??null)==='gebouwen'?'&tab=gebouwen':''),true,303);exit;
             }
         } else {
         $revision = filter_var($_POST['expected_revision'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0]]);
@@ -250,7 +253,7 @@ try {
             http_response_code(409); exit('De intake is gewijzigd. Ververs de pagina.');
         }
         $_SESSION['crm_lead_board_csrf'] = bin2hex(random_bytes(32));
-        header('Location: '.$base.'/crm/aanvragen/detail?id='.(int)$id, true, 303);
+        header('Location: '.$base.'/crm/aanvragen/detail?id='.(int)$id.(($_GET['tab']??null)==='kwalificatie'?'&tab=kwalificatie':''), true, 303);
         exit;
         }
     }
@@ -260,8 +263,8 @@ try {
             http_response_code(400); exit('Ongeldig aanvraagnummer.');
         }
         $stmt = $db->prepare("SELECT l.id,l.title,l.stage,l.status,l.description,l.source_detail,l.campaign,l.received_at,l.owner_operator_id,l.relation_id,l.contact_name,l.contact_email,l.converted_at,l.converted_opportunity_id,
-            s.label AS source_name,r.display_name AS relation_name
-            FROM office_crm_leads l JOIN office_crm_lead_sources s ON s.id=l.source_id
+            COALESCE(s.label,'Onbekende bron') AS source_name,s.code AS source_code,r.display_name AS relation_name
+            FROM office_crm_leads l LEFT JOIN office_crm_lead_sources s ON s.id=l.source_id
             LEFT JOIN office_crm_relations r ON r.id=l.relation_id WHERE l.id=? LIMIT 1");
         $stmt->execute([(int)$rawId]);
         $item = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -271,31 +274,57 @@ try {
         if (!is_string($stageFilter) || strlen($stageFilter) > 32 || ($stageFilter !== '' && !preg_match('/^[a-z0-9_-]+$/D', $stageFilter))) { http_response_code(400); exit('Ongeldige fase.'); }
         $sourceFilter = $_GET['bron'] ?? '';
         if (!is_string($sourceFilter) || strlen($sourceFilter) > 64 || ($sourceFilter !== '' && !preg_match('/^[a-z0-9_-]+$/D', $sourceFilter))) { http_response_code(400); exit('Ongeldige bron.'); }
+        $campaignFilter = $_GET['campagne'] ?? '';
+        if (!is_string($campaignFilter) || !mb_check_encoding($campaignFilter, 'UTF-8')
+            || mb_strlen($campaignFilter, 'UTF-8') > 255 || preg_match('/[\x00-\x1F\x7F]/', $campaignFilter)) {
+            http_response_code(400); exit('Ongeldige campagne.');
+        }
+        $yearFilter = $_GET['jaar'] ?? '';
+        if (!is_string($yearFilter) || ($yearFilter !== '' && (!preg_match('/^[0-9]{4}$/D', $yearFilter)
+            || (int)$yearFilter < 1900 || (int)$yearFilter > 9998))) {
+            http_response_code(400); exit('Ongeldig ontvangen jaar.');
+        }
         $view = $_GET['weergave'] ?? 'lijst';
         if (!is_string($view) || !in_array($view, ['lijst', 'kanban'], true)) { http_response_code(400); exit('Ongeldige weergave.'); }
+        $resultScope = $_GET['resultaten'] ?? 'werkvoorraad';
+        if (!is_string($resultScope) || !in_array($resultScope,['werkvoorraad','alle'],true)) {
+            http_response_code(400); exit('Ongeldige resultaatweergave.');
+        }
+        if ($resultScope === 'alle') $view = 'lijst';
         $ownerFilter = $_GET['eigenaar'] ?? '';
-        $ownerFilterActive = array_key_exists('eigenaar', $_GET);
+        $ownerFilterActive = array_key_exists('eigenaar', $_GET) && $ownerFilter !== 'alle';
         if (!is_string($ownerFilter) || strlen($ownerFilter) > 128 || ($ownerFilter !== '' && !preg_match('/^[a-zA-Z0-9_.@-]+$/D', $ownerFilter))) { http_response_code(400); exit('Ongeldige eigenaar.'); }
-        $ownerStats = $db->query("SELECT COALESCE(NULLIF(owner_operator_id,''),'') AS owner, COUNT(*) AS total FROM office_crm_leads WHERE status='active' AND converted_opportunity_id IS NULL GROUP BY owner ORDER BY total DESC")->fetchAll(PDO::FETCH_ASSOC);
-        $sourceStats = $db->query("SELECT s.code,s.label,COUNT(l.id) AS total,
+        $ownerQuery = $db->prepare("SELECT COALESCE(NULLIF(owner_operator_id,''),'') AS owner, COUNT(*) AS total FROM office_crm_leads WHERE ?='alle' OR (status='active' AND converted_opportunity_id IS NULL) GROUP BY owner ORDER BY total DESC");
+        $ownerQuery->execute([$resultScope]);
+        $ownerStats = $ownerQuery->fetchAll(PDO::FETCH_ASSOC);
+        $sourceStats = $db->query("SELECT s.code,s.label,s.active AS source_active,COUNT(l.id) AS total,
             COALESCE(SUM(CASE WHEN l.converted_opportunity_id IS NOT NULL THEN 1 ELSE 0 END),0) AS converted
             FROM office_crm_lead_sources s LEFT JOIN office_crm_leads l ON l.source_id=s.id AND l.stage<>'junk'
-            GROUP BY s.id,s.code,s.label ORDER BY total DESC,s.label ASC")->fetchAll(PDO::FETCH_ASSOC);
-        $counts = $db->query("SELECT stage,COUNT(*) AS total FROM office_crm_leads WHERE status='active' AND converted_opportunity_id IS NULL GROUP BY stage")->fetchAll(PDO::FETCH_KEY_PAIR);
+            GROUP BY s.id,s.code,s.label,s.active ORDER BY total DESC,s.label ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $stageQuery = $db->prepare("SELECT stage,COUNT(*) AS total FROM office_crm_leads WHERE ?='alle' OR (status='active' AND converted_opportunity_id IS NULL) GROUP BY stage");
+        $stageQuery->execute([$resultScope]);
+        $counts = $stageQuery->fetchAll(PDO::FETCH_KEY_PAIR);
         $convertedCount = (int)$db->query("SELECT COUNT(*) FROM office_crm_leads WHERE converted_opportunity_id IS NOT NULL AND stage<>'junk'")->fetchColumn();
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmLeadConversionReport.php';
         $conversionYear=(int)gmdate('Y');
         $conversion=\Brebo\Office\Crm\OfficeCrmLeadConversionReport::forReceivedYear($db,$conversionYear);
-        $stmt = $db->prepare("SELECT l.id,l.title,l.stage,l.received_at,l.source_detail,l.campaign,l.owner_operator_id,
-            s.label AS source_name,s.code AS source_code,r.display_name AS relation_name
-            FROM office_crm_leads l JOIN office_crm_lead_sources s ON s.id=l.source_id
+        $exactCampaign = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'CAST(l.campaign AS BINARY) = CAST(? AS BINARY)'
+            : 'CAST(l.campaign AS BLOB) = CAST(? AS BLOB)';
+        $stmt = $db->prepare("SELECT l.id,l.title,l.stage,l.status,l.converted_opportunity_id,l.received_at,l.source_detail,l.campaign,l.owner_operator_id,
+            COALESCE(s.label,'Onbekende bron') AS source_name,s.code AS source_code,r.display_name AS relation_name
+            FROM office_crm_leads l LEFT JOIN office_crm_lead_sources s ON s.id=l.source_id
             LEFT JOIN office_crm_relations r ON r.id=l.relation_id
-            WHERE l.status='active' AND l.converted_opportunity_id IS NULL
+            WHERE (? = 'alle' OR (l.status='active' AND l.converted_opportunity_id IS NULL))
             AND (? = '' OR l.stage = ?)
             AND (? = '' OR s.code = ?)
-            AND (? = 0 OR COALESCE(l.owner_operator_id,'') = ?)
+            AND (? = 'all' OR ".$exactCampaign.")
+            AND (? = '' OR (l.received_at >= ? AND l.received_at < ?))
+            AND (? = '' OR COALESCE(l.owner_operator_id,'') = ?)
             ORDER BY l.received_at DESC,l.id DESC LIMIT 500");
-        $stmt->execute([$stageFilter,$stageFilter,$sourceFilter,$sourceFilter,$ownerFilterActive ? 1 : 0,$ownerFilter]);
+        $stmt->execute([$resultScope,$stageFilter,$stageFilter,$sourceFilter,$sourceFilter,$campaignFilter === '' ? 'all' : 'filtered',$campaignFilter,
+            $yearFilter,$yearFilter === '' ? '' : $yearFilter.'-01-01',
+            $yearFilter === '' ? '' : sprintf('%04d-01-01',(int)$yearFilter+1),$ownerFilterActive ? '1' : '',$ownerFilter]);
         $items = $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 } catch (Throwable $e) {
@@ -309,9 +338,31 @@ if (session_status()!==PHP_SESSION_ACTIVE) {
 if (!isset($_SESSION['crm_lead_board_csrf'])) $_SESSION['crm_lead_board_csrf']=bin2hex(random_bytes(32));
 $h = static fn(mixed $value): string => htmlspecialchars((string)($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aanvragen · BREBO Office</title><link rel="stylesheet" href="'.$h($base).'/crm/aanvragen/stijl.css"><link rel="stylesheet" href="'.$h($base).'/crm/board.css"></head><body><main><p><a href="'.$h($base).'/crm/verkoopkansen">Deals</a> · <a href="'.$h($base).'/crm/relaties">Relaties</a></p>';
+$leadDetail=isset($item);
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aanvragen · BREBO Office</title>'.($leadDetail?'<link rel="stylesheet" href="'.$h($base).'/assets/office-forms.css">':'<link rel="stylesheet" href="'.$h($base).'/crm/aanvragen/stijl.css"><link rel="stylesheet" href="'.$h($base).'/crm/board.css">').'</head><body'.($leadDetail?' class="office-lead-detail"':'').'><main>'.($leadDetail?'<header class="office-dossier-head"><a href="'.$h($base).'/crm/aanvragen">← Leads</a>':'').'<p><a href="'.$h($base).'/crm/verkoopkansen">Deals</a> · <a href="'.$h($base).'/crm/relaties">Relaties</a></p>';
+if (\Brebo\Office\Marketing\OfficeMarketingAvailability::enabled()) {
+    $marketingFilters = [];
+    if (isset($item)) {
+        if (is_string($item['source_code']) && $item['source_code'] !== '') $marketingFilters['bron'] = $item['source_code'];
+        if (($item['campaign'] ?? '') !== '') $marketingFilters['campagne'] = $item['campaign'];
+        $receivedYear = substr((string)$item['received_at'],0,4);
+        if (ctype_digit($receivedYear) && (int)$receivedYear >= 1900 && (int)$receivedYear <= 9998) $marketingFilters['jaar'] = $receivedYear;
+    } else {
+        if ($sourceFilter !== '') $marketingFilters['bron'] = $sourceFilter;
+        if ($campaignFilter !== '') $marketingFilters['campagne'] = $campaignFilter;
+        if ($yearFilter !== '') $marketingFilters['jaar'] = $yearFilter;
+    }
+    $marketingUrl = $base.'/marketing'.($marketingFilters === [] ? '' : '?'.http_build_query($marketingFilters,'','&',PHP_QUERY_RFC3986));
+    echo '<p><a href="'.$h($marketingUrl).'">← Marketingresultaten</a></p>';
+}
 if (isset($item)) {
-    echo '<h1>'.$h($item['title']).'</h1>';
+    require_once dirname(__DIR__).'/src/Intake/OfficePhaseChevronView.php';
+    $leadStage=(string)$item['stage'];
+    $leadSteps=\Brebo\Office\Intake\OfficePhaseChevronView::leadSteps($leadStage);
+    $leadStatus=['active'=>'Actief','archived'=>'Gearchiveerd','converted'=>'Omgezet'][$item['status']]??$item['status'];
+    echo '<h1>'.$h($item['title']).'</h1><p class="office-dossier-meta">Lead #'.(int)$item['id'].' · '.$h($leadStatus).'</p>';
+    echo \Brebo\Office\Intake\OfficePhaseChevronView::render($leadSteps,$leadStage,'Leadfasen');
+    echo '<div class="office-dossier-actions">';
     {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmStageHistoryView.php';
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmFunnel.php';
@@ -323,9 +374,12 @@ if (isset($item)) {
         $statusAction=$item['status']==='active'?'archive':'restore';
         echo '<p><a href="'.$h($base).'/crm/aanvragen/status?id='.(int)$item['id'].'&amp;action='.$statusAction.'">'.($statusAction==='archive'?'Archiveren':'Herstellen').'</a></p>';
     }
-    if ($item['converted_opportunity_id']) echo '<p>Omgezet naar deal #'.(int)$item['converted_opportunity_id'].'</p>';
+    if ($item['converted_opportunity_id']) echo '<p>Omgezet naar <a href="'.$h($base).'/crm/verkoopkansen/fase?id='.(int)$item['converted_opportunity_id'].'">deal #'.(int)$item['converted_opportunity_id'].'</a></p>';
     elseif ($item['stage']==='qualified' && $item['status']==='active' && !empty($item['relation_name'])) echo '<form method="post" action="'.$h($base).'/crm/aanvragen/detail?id='.(int)$item['id'].'"><input type="hidden" name="csrf_token" value="'.$h($_SESSION['crm_lead_board_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$item['id'].'"><button type="submit" name="lead_action" value="convert">Omzetten naar Deal</button></form>';
     elseif ($item['stage']==='qualified') echo '<p>Koppel eerst een bestaande CRM-relatie voordat deze lead naar een deal kan.</p>';
+    echo '</div>';
+    $leadPanels=[];
+    ob_start();
     if ($base==='/office-test' && getenv('OFFICE_CRM_LEAD_BUILDINGS_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_CRM_LEADS_WRITE_ENABLED')==='enabled' && (string)$item['owner_operator_id']===(string)$operator->operatorId && $item['status']==='active' && $item['converted_opportunity_id']===null) {
         $p=$db->prepare('SELECT can_edit_crm FROM office_operator_accounts WHERE id=? AND active=1');
         $p->execute([$operator->operatorId]);
@@ -335,22 +389,54 @@ if (isset($item)) {
             $q=$db->prepare("SELECT b.id,b.building_name FROM office_buildings b WHERE b.active=1 AND (EXISTS (SELECT 1 FROM office_building_register_grants g WHERE g.building_id=b.id AND g.operator_id=?) OR EXISTS (SELECT 1 FROM office_project_buildings pb JOIN office_project_memberships m ON m.project_id=pb.project_id WHERE pb.building_id=b.id AND m.operator_id=? AND m.permission IN ('read','manage'))) ORDER BY b.building_name,b.id");
             $q->execute([$operator->operatorId,$operator->operatorId]);$choices=$q->fetchAll(PDO::FETCH_ASSOC);
             $missing=array_diff($linked,array_map('intval',array_column($choices,'id')));
-            echo '<section><h2>Gebouwen</h2>';
+            echo '<section class="office-dossier-panel"><h2>Gebouwen</h2>';
             if ($missing!==[]) echo '<p>Niet alle gekoppelde gebouwen zijn toegankelijk. Wijzigen is geblokkeerd.</p>';
             else {
-                echo '<form method="post" action="'.$h($base).'/crm/aanvragen/detail?id='.(int)$item['id'].'"><input type="hidden" name="csrf_token" value="'.$h($_SESSION['crm_lead_board_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$item['id'].'"><input type="hidden" name="building_revision" value="'.hash('sha256',implode(',',$linked)).'"><label>Gebouwen<select name="building_ids[]" multiple size="6">';
-                foreach ($choices as $b) echo '<option value="'.(int)$b['id'].'"'.(in_array((int)$b['id'],$linked,true)?' selected':'').'>'.$h($b['building_name']).'</option>';
-                echo '</select></label><button name="building_action" value="replace_links">Gebouwkoppelingen opslaan</button></form>';
+                echo '<form class="office-dossier-form" method="post" action="'.$h($base).'/crm/aanvragen/detail?id='.(int)$item['id'].'&amp;tab=gebouwen"><input type="hidden" name="csrf_token" value="'.$h($_SESSION['crm_lead_board_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$item['id'].'"><input type="hidden" name="building_revision" value="'.hash('sha256',implode(',',$linked)).'"><fieldset class="office-building-choices"><legend>Bestaande gebouwen</legend><p>Kies de gebouwen die bij deze aanvraag horen.</p><div class="office-building-choice-list">';
+                foreach ($choices as $b) echo '<label><input type="checkbox" name="building_ids[]" value="'.(int)$b['id'].'"'.(in_array((int)$b['id'],$linked,true)?' checked':'').'>'.$h($b['building_name']).'</label>';
+                if ($choices===[]) echo '<p>Geen toegankelijke gebouwen gevonden.</p>';
+                echo '</div></fieldset><button type="submit" name="building_action" value="replace_links">Gebouwkoppelingen opslaan</button></form>';
                 if (getenv('OFFICE_BUILDING_CREATE_ENABLED')==='enabled') {
+                    echo '<details class="office-dossier-optional"'.(isset($pdokForm)||!empty($pdokNotice)?' open':'').'><summary>Nieuw gebouw toevoegen</summary>';
                     if (!empty($pdokNotice)) echo '<p role="status">'.$h($pdokNotice).'</p>';
                     require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingCreateForm.php';
-                    echo '<form method="post" action="'.$h($base).'/crm/aanvragen/detail?id='.(int)$item['id'].'"><input type="hidden" name="csrf_token" value="'.$h($_SESSION['crm_lead_board_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$item['id'].'"><input type="hidden" name="building_revision" value="'.hash('sha256',implode(',',$linked)).'">'.\Brebo\Office\Buildings\OfficeBuildingCreateForm::render($pdokForm??[]).'</form>';
+                    echo '<form class="office-dossier-form" method="post" action="'.$h($base).'/crm/aanvragen/detail?id='.(int)$item['id'].'&amp;tab=gebouwen"><input type="hidden" name="csrf_token" value="'.$h($_SESSION['crm_lead_board_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$item['id'].'"><input type="hidden" name="building_revision" value="'.hash('sha256',implode(',',$linked)).'">'.\Brebo\Office\Buildings\OfficeBuildingCreateForm::render($pdokForm??[]).'</form></details>';
                 }
             }
             echo '</section>';
         }
     }
-    echo '<section><p><strong>Bron:</strong> '.$h($item['source_name']).' '.$h($item['source_detail']).'</p><p><strong>Campagne:</strong> '.$h($item['campaign']).'</p><p><strong>Relatie:</strong> '.$h($item['relation_name']).'</p><p><strong>Leadverantwoordelijke:</strong> '.($item['owner_operator_id'] ? $h($operatorNames[(string)$item['owner_operator_id']] ?? 'Gebruiker #'.$item['owner_operator_id']) : 'Niet toegewezen').'</p><p><strong>Contactpersoon:</strong> '.$h($item['contact_name']).'</p><p><strong>E-mail:</strong> '.$h($item['contact_email']).'</p><p><strong>Fase:</strong> '.$h($item['stage']).'</p><p><strong>Status:</strong> '.$h($item['status']).'</p><p><strong>Omschrijving:</strong> '.$h($item['description']).'</p><p><strong>Ontvangen:</strong> '.$h($item['received_at']).'</p></section>';
+    $leadPanels['gebouwen']=ob_get_clean();
+    ob_start();
+    echo '<div class="office-dossier-grid"><section class="office-dossier-panel"><h2>Klantgegevens</h2><dl class="office-dossier-facts"><dt>Relatie</dt><dd>'.$h($item['relation_name']).'</dd><dt>Contactpersoon</dt><dd>'.$h($item['contact_name']).'</dd><dt>E-mail</dt><dd>'.$h($item['contact_email']).'</dd><dt>Leadverantwoordelijke</dt><dd>'.($item['owner_operator_id']?$h($operatorNames[(string)$item['owner_operator_id']]??'Gebruiker #'.$item['owner_operator_id']):'Niet toegewezen').'</dd></dl></section>';
+    echo '<section class="office-dossier-panel"><h2>Herkomst en status</h2><dl class="office-dossier-facts"><dt>Bron</dt><dd>'.$h($item['source_name']).' '.$h($item['source_detail']).'</dd><dt>Campagne</dt><dd>'.$h($item['campaign']).'</dd><dt>Fase</dt><dd>'.$h($leadSteps[$leadStage]??$leadStage).'</dd><dt>Status</dt><dd>'.$h($leadStatus).'</dd><dt>Ontvangen</dt><dd>'.$h($item['received_at']).'</dd></dl></section>';
+    echo '<section class="office-dossier-panel office-dossier-wide"><h2>Klantvraag</h2><p class="office-dossier-description">'.$h($item['description']).'</p></section></div>';
+    if (\Brebo\Office\Marketing\OfficeMarketingAvailability::intakeAttributionReady()) {
+        echo '<section class="office-dossier-panel" aria-label="Gecontroleerde intakeherkomst"><h2>Gecontroleerde intakeherkomst</h2>';
+        try {
+            require_once dirname(__DIR__).'/src/Crm/OfficeIntakeLeadAttribution.php';
+            $intakeOrigins = (new \Brebo\Office\Crm\OfficeIntakeLeadAttribution($db))->forLead((int)$item['id']);
+            if ($intakeOrigins === []) echo '<p>Nog geen gecontroleerde bronaanvraag gekoppeld.</p>';
+            foreach ($intakeOrigins as $origin) {
+                echo '<article><h3>Intake #'.$origin['intake_id'].'</h3><dl><dt>Bron</dt><dd>'.$h($origin['source']).' · '.$h($origin['source_request_id']).'</dd>';
+                if ($origin['campaign_id'] !== null) echo '<dt>Campagnenummer</dt><dd>'.$origin['campaign_id'].'</dd>';
+                if ($origin['campaign_source_code'] !== null) echo '<dt>Campagnebroncode</dt><dd>'.$h($origin['campaign_source_code']).'</dd>';
+                if ($origin['first_touch_channel'] !== null) echo '<dt>Eerste contactkanaal</dt><dd>'.$h($origin['first_touch_channel']).'</dd>';
+                echo '<dt>Koppeling gecontroleerd op</dt><dd>'.$h($origin['verified_at']).'</dd></dl>';
+                if ($origin['campaign_id'] === null && $origin['campaign_source_code'] === null && $origin['first_touch_channel'] === null) echo '<p>Bij deze bronaanvraag zijn geen campagnegegevens ontvangen.</p>';
+                echo '</article>';
+            }
+        } catch (Throwable $e) {
+            echo '<p>Intakeherkomst tijdelijk niet beschikbaar.</p>';
+        }
+        if (\Brebo\Office\Marketing\OfficeMarketingAvailability::intakeLinkReady() && $operator->canEditCrm
+            && $item['status'] === 'active' && $item['converted_opportunity_id'] === null) {
+            echo '<p><a href="'.$h($base).'/crm/aanvragen/intake-koppelen?lead_id='.(int)$item['id'].'">Bronaanvraag koppelen</a></p>';
+        }
+        echo '</section>';
+    }
+    $leadPanels['overzicht']=ob_get_clean();
+    ob_start();
     // FR-201 qualification readiness: read-only, feature-gated, no duplicate CRM writes.
     if ($base === '/office-test' && getenv('OFFICE_TEST_FR201_READINESS_ENABLED') === 'enabled') {
         try {
@@ -370,16 +456,16 @@ if (isset($item)) {
                 'owner_user_id' => $item['owner_operator_id'] ?? '',
                 'received_at' => $item['received_at'] ?? '',
             ], $fr201Supplement);
-            echo '<section aria-label="FR-201 intakecontrole"><h2>FR-201 · Intakecontrole (v1.0)</h2>';
+            echo '<section class="office-dossier-panel" aria-label="FR-201 intakecontrole"><h2>FR-201 · Intakecontrole (v1.0)</h2>';
             if ($readiness['complete']) echo '<p>Alle verplichte intakevelden zijn geregistreerd.</p>';
             else {
-                echo '<p>Deze lead is nog geen volledige intake. Ontbrekende onderdelen:</p><ul>';
+                echo '<details class="office-dossier-optional"><summary>'.count($readiness['missing']).' ontbrekende intakegegevens</summary><p>Technische uitwerking mag in de Deal plaatsvinden; dit overzicht is geen kwalificatieblokkade.</p><ul>';
                 require_once dirname(__DIR__).'/src/Process/OfficeFr201Intake.php';
                 $fields = \Brebo\Office\Process\OfficeFr201Intake::fields();
                 foreach ($readiness['missing'] as $field) {
                     echo '<li>'.$h($fields[$field]['label'] ?? $field).'</li>';
                 }
-                echo '</ul><p>Aanvullen en vrijgeven voor overdracht gebeurt pas na bevoegde controle.</p>';
+                echo '</ul><p>Aanvullen en vrijgeven voor overdracht gebeurt pas na bevoegde controle.</p></details>';
             }
             echo '</section>';
         } catch (Throwable $ignored) {
@@ -398,13 +484,15 @@ if (isset($item)) {
                 && hash_equals((string)$item['owner_operator_id'], (string)$operator->operatorId);
             echo \Brebo\Office\Process\OfficeFr201FormView::render(
                 (int)$item['id'], $fr201['data'], $fr201['revision'],
-                $base.'/crm/aanvragen/detail?id='.(int)$item['id'],
+                $base.'/crm/aanvragen/detail?id='.(int)$item['id'].'&tab=kwalificatie',
                 (string)$_SESSION['crm_lead_board_csrf'], $fr201CanEdit
             );
         } catch (Throwable $ignored) {
             // Fail closed when optional schema or view is unavailable.
         }
     }
+    $leadPanels['kwalificatie']=ob_get_clean();
+    ob_start();
     // Read-only linked messages: require both lead and message ACL checks.
     if ($base === '/office-test' && getenv('OFFICE_TEST_MAIL_CONTEXT_LINKS_ENABLED') === 'enabled') {
         try {
@@ -422,7 +510,7 @@ if (isset($item)) {
                 $stmt->execute($ids);
                 $mailRows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
             }
-            echo '<section aria-label="Gerelateerde e-mails"><h2>Gerelateerde e-mails</h2>';
+            echo '<section class="office-dossier-panel" aria-label="Gerelateerde e-mails"><h2>Gerelateerde e-mails</h2>';
             if (!$mailRows) echo '<p>Geen toegankelijke gekoppelde e-mails.</p>';
             else {
                 echo '<ul>';
@@ -434,22 +522,45 @@ if (isset($item)) {
             // Fail closed: unavailable mail data must never break lead details.
         }
     }
+    $leadPanels['communicatie']=ob_get_clean();
+    $leadTabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','kwalificatie'=>'Kwalificatie','communicatie'=>'Communicatie'];
+    $leadTabs=array_filter($leadTabs,static fn(string $label,string $key):bool=>trim($leadPanels[$key]??'')!=='',ARRAY_FILTER_USE_BOTH);
+    $requestedTab=$_GET['tab']??'overzicht';
+    $leadTab=is_string($requestedTab)&&isset($leadTabs[$requestedTab])?$requestedTab:'overzicht';
+    echo '<nav class="tabs office-dossier-tabs" aria-label="Leadwerkruimte">';
+    foreach ($leadTabs as $key=>$label) echo '<a href="'.$h($base.'/crm/aanvragen/detail?id='.(int)$item['id'].'&tab='.$key).'"'.($key===$leadTab?' aria-current="page" class="active"':'').'>'.$h($label).'</a>';
+    echo '</nav></header><div class="office-dossier-workspace">'.$leadPanels[$leadTab].'</div>';
 } else {
-    echo '<h1>Aanvragen · Leads</h1><p>Alleen actieve, nog niet omgezette leads. Bestaande klanten horen bij Deals.</p><p><a href="'.$h($base).'/crm/aanvragen/nieuw">+ Nieuwe lead</a></p><div class="lead-worklist">';
+    $prefill = [];
+    foreach ($sourceStats as $source) {
+        if ($sourceFilter === $source['code'] && (int)$source['source_active'] === 1) $prefill['bron'] = $sourceFilter;
+    }
+    if ($campaignFilter !== '') $prefill['campagne'] = $campaignFilter;
+    $newLeadUrl = $base.'/crm/aanvragen/nieuw'.($prefill === [] ? '' : '?'.http_build_query($prefill,'','&',PHP_QUERY_RFC3986));
+    echo '<h1>Aanvragen · Leads</h1><p>'.($resultScope === 'alle' ? 'Alle ontvangen leads en hun huidige resultaat, inclusief omgezette en gearchiveerde leads.' : 'Alleen actieve, nog niet omgezette leads. Bestaande klanten horen bij Deals.').'</p>';
+    if ($resultScope !== 'alle') echo '<p><a href="'.$h($newLeadUrl).'">+ Nieuwe lead</a></p>';
+    echo '<div class="lead-worklist">';
     $stages = ['new'=>'Nieuw','contacted'=>'In behandeling','onhold'=>'Onhold','qualified'=>'Gekwalificeerd','rejected'=>'Afgewezen','junk'=>'Junk','accepted'=>'Geaccepteerd (historisch)'];
+    if ($resultScope === 'alle') $stages['converted'] = 'Omgezet naar deal';
     foreach (array_keys($counts) as $stageCode) {
         if (!isset($stages[$stageCode])) $stages[$stageCode] = ucfirst(str_replace('_',' ',(string)$stageCode));
     }
     $filters = [];
     if ($stageFilter !== '') $filters['fase'] = $stageFilter;
     if ($sourceFilter !== '') $filters['bron'] = $sourceFilter;
+    if ($campaignFilter !== '') $filters['campagne'] = $campaignFilter;
+    if ($yearFilter !== '') $filters['jaar'] = $yearFilter;
     if ($ownerFilterActive) $filters['eigenaar'] = $ownerFilter;
+    if ($resultScope === 'alle') $filters['resultaten'] = 'alle';
     $listUrl = $base.'/crm/aanvragen?'.http_build_query(array_merge($filters,['weergave'=>'lijst']));
     $boardUrl = $base.'/crm/aanvragen?'.http_build_query(array_merge($filters,['weergave'=>'kanban']));
-    echo '<form method="get" class="crm-board-toolbar" aria-label="Leadfilters"><label>Fase <select name="fase"><option value="">Alle fasen</option>'; foreach ($stages as $code=>$label) echo '<option value="'.$h($code).'"'.($stageFilter===$code?' selected':'').'>'.$h($label).'</option>'; echo '</select></label><label>Bron <select name="bron"><option value="">Alle bronnen</option>'; foreach ($sourceStats as $source) echo '<option value="'.$h($source['code']).'"'.($sourceFilter===$source['code']?' selected':'').'>'.$h($source['label']).'</option>'; echo '</select></label><label>Eigenaar <select name="eigenaar"><option value="">Alle eigenaren</option>'; foreach ($ownerStats as $owner) { $oid=(string)$owner['owner']; echo '<option value="'.$h($oid).'"'.($ownerFilterActive&&$ownerFilter===$oid?' selected':'').'>'.$h($oid===''?'Niet toegewezen':($operatorNames[$oid]??$oid)).'</option>'; } echo '</select></label><input type="hidden" name="weergave" value="'.$h($view).'"><button type="submit">Filter toepassen</button><a href="'.$h($base).'/crm/aanvragen?weergave='.$h($view).'">Wis filters</a></form>';
-    echo '<nav aria-label="Weergave"><a href="'.$h($listUrl).'"'.($view==='lijst'?' aria-current="page"':'').'>Lijst</a> · <a href="'.$h($boardUrl).'"'.($view==='kanban'?' aria-current="page"':'').'>Kanban</a></nav>';
+    $clearListUrl = $base.'/crm/aanvragen?'.http_build_query(['weergave'=>$view]+($resultScope === 'alle' ? ['resultaten'=>'alle'] : []));
+    echo '<form method="get" class="crm-board-toolbar" aria-label="Leadfilters"><label>Resultaten <select name="resultaten"><option value="werkvoorraad"'.($resultScope === 'werkvoorraad' ? ' selected' : '').'>Werkvoorraad</option><option value="alle"'.($resultScope === 'alle' ? ' selected' : '').'>Alle resultaten, inclusief deals en archief</option></select></label><label>Fase <select name="fase"><option value="">Alle fasen</option>'; foreach ($stages as $code=>$label) echo '<option value="'.$h($code).'"'.($stageFilter===$code?' selected':'').'>'.$h($label).'</option>'; echo '</select></label><label>Bron <select name="bron"><option value="">Alle bronnen</option>'; foreach ($sourceStats as $source) echo '<option value="'.$h($source['code']).'"'.($sourceFilter===$source['code']?' selected':'').'>'.$h($source['label']).'</option>'; echo '</select></label><label>Campagne <input name="campagne" maxlength="255" value="'.$h($campaignFilter).'" placeholder="Exacte campagnenaam"></label><label>Ontvangen jaar <input type="number" name="jaar" min="1900" max="9998" value="'.$h($yearFilter).'" placeholder="Alle jaren"></label><label>Eigenaar <select name="eigenaar"><option value="alle"'.(!$ownerFilterActive?' selected':'').'>Alle eigenaren</option>'; foreach ($ownerStats as $owner) { $oid=(string)$owner['owner']; echo '<option value="'.$h($oid).'"'.($ownerFilterActive&&$ownerFilter===$oid?' selected':'').'>'.$h($oid===''?'Niet toegewezen':($operatorNames[$oid]??$oid)).'</option>'; } echo '</select></label><input type="hidden" name="weergave" value="'.$h($view).'"><button type="submit">Filter toepassen</button><a href="'.$h($clearListUrl).'">Wis filters</a></form>';
+    echo '<nav aria-label="Weergave"><a href="'.$h($listUrl).'"'.($view==='lijst'?' aria-current="page"':'').'>Lijst</a>';
+    if ($resultScope !== 'alle') echo ' · <a href="'.$h($boardUrl).'"'.($view==='kanban'?' aria-current="page"':'').'>Kanban</a>';
+    echo '</nav>';
     if ($items === []) {
-        echo '<p>Geen actieve leads gevonden.</p>';
+        echo '<p>'.($resultScope === 'alle' ? 'Geen leads of resultaten gevonden.' : 'Geen actieve leads gevonden.').'</p>';
     } elseif ($view === 'kanban') {
         echo '<div class="lead-kanban crm-board-columns" id="lead-board" data-csrf="'.$h($_SESSION['crm_lead_board_csrf']).'">';
         foreach ($stages as $stageCode => $stageLabel) {
@@ -462,13 +573,20 @@ if (isset($item)) {
         }
         echo '</div>';
     } else {
-        echo '<table><thead><tr><th>Aanvraag</th><th>Relatie</th><th>Bron</th><th>Campagne</th><th>Eigenaar</th><th>Fase</th><th>Ontvangen</th></tr></thead><tbody>';
+        echo '<table><thead><tr><th>Aanvraag</th><th>Relatie</th><th>Bron</th><th>Campagne</th><th>Eigenaar</th><th>Fase</th><th>Ontvangen</th>'.($resultScope === 'alle' ? '<th>Resultaat</th>' : '').'</tr></thead><tbody>';
         foreach ($items as $row) {
-            echo '<tr><td><a href="'.$h($base).'/crm/aanvragen/detail?id='.(int)$row['id'].'">'.$h($row['title']).'</a></td><td>'.$h($row['relation_name']).'</td><td>'.$h($row['source_name']).' '.$h($row['source_detail']).'</td><td>'.$h($row['campaign']).'</td><td>'.($row['owner_operator_id'] ? $h($row['owner_operator_id']) : 'Niet toegewezen').'</td><td>'.$h($stages[$row['stage']]??$row['stage']).'</td><td>'.$h($row['received_at']).'</td></tr>';
+            echo '<tr><td><a href="'.$h($base).'/crm/aanvragen/detail?id='.(int)$row['id'].'">'.$h($row['title']).'</a></td><td>'.$h($row['relation_name']).'</td><td>'.$h($row['source_name']).' '.$h($row['source_detail']).'</td><td>'.$h($row['campaign']).'</td><td>'.($row['owner_operator_id'] ? $h($row['owner_operator_id']) : 'Niet toegewezen').'</td><td>'.$h($stages[$row['stage']]??$row['stage']).'</td><td>'.$h($row['received_at']).'</td>';
+            if ($resultScope === 'alle') {
+                echo '<td>';
+                if ($row['converted_opportunity_id'] !== null) echo '<a href="'.$h($base).'/crm/verkoopkansen/fase?id='.(int)$row['converted_opportunity_id'].'">Deal #'.(int)$row['converted_opportunity_id'].'</a>';
+                else echo $h(['active'=>'Actief','archived'=>'Gearchiveerd','converted'=>'Omgezet'][$row['status']] ?? $row['status']);
+                echo '</td>';
+            }
+            echo '</tr>';
         }
         echo '</tbody></table>';
     }
     echo '</div>';
 }
-echo '<p id="crm-board-feedback" role="status" aria-live="polite"></p><script src="'.$h($base).'/crm/aanvragen/board.js" defer></script>';
+if (isset($item) || $resultScope !== 'alle') echo '<p id="crm-board-feedback" role="status" aria-live="polite"></p><script src="'.$h($base).'/crm/aanvragen/board.js" defer></script>';
 echo '</main></body></html>';

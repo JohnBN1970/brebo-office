@@ -7,7 +7,7 @@ final class OfficeAiKnowledgeContext
     public function __construct(private readonly OfficeAiKnowledgeStore $store) {}
 
     /** Actor and project must come from the authenticated Office context. */
-    public function select(string $actor,string $project,string $domain,array $ids): array
+    public function select(string $actor,string $project,string $domain,array $ids,bool $lockCurrent=false): array
     {
         if (!isset(OfficeAiKnowledgeView::DOMAINS[$domain]) || count($ids)>20) {
             throw new \RuntimeException('knowledge_invalid_input');
@@ -19,7 +19,7 @@ final class OfficeAiKnowledgeContext
         }
         $result=[];
         $bytes=0;
-        foreach ($this->store->approvedSelected($actor,'project',$project,$domain,$ids) as $row) {
+        foreach ($this->store->approvedSelected($actor,'project',$project,$domain,$ids,$lockCurrent) as $row) {
             if (!in_array($row['knowledge_id'],$ids,true)) continue;
             $bytes+=strlen($row['content'])+strlen($row['title'])+strlen($row['source_reference']);
             if ($bytes>40000) throw new \RuntimeException('knowledge_context_too_large');

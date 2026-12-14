@@ -90,6 +90,18 @@ if($method==='GET' && is_int($requestedProject) && !isset($_GET['building_id']))
         $markerRepo=new \Brebo\Office\Governance\Infrastructure\OfficeRestpointMarkerRepository($db,$store,\Closure::fromCallable($resolver));
     }
     $records=[];$record=null;$csrf='';$canWrite=false;$choices=[];
+    $stockReady=false;$stockList=null;$stockReview=null;$stockNotice='';$stockPage=0;
+    $stockAction=in_array($_POST['action']??null,['approve_stock_order','issue_stock_order','confirm_stock_delivery'],true);
+    if($module==='procurement'&&getenv('OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED')==='enabled'){
+        require_once dirname(__DIR__).'/src/WorkingBudget/StockPurchaseControl.php';
+        require_once dirname(__DIR__).'/src/WorkingBudget/PurchaseOrderIssueService.php';
+        require_once dirname(__DIR__).'/src/Resources/OfficeStockWorkspace.php';
+        if(\Brebo\Office\WorkingBudget\StockPurchaseControl::enabled()){
+            try{\Brebo\Office\Resources\OfficeStockWorkspace::verifySchema($db);$stockReady=true;}
+            catch(Throwable $error){$stockNotice='Materiaalbestelbonnen: voorraadschema niet geverifieerd.';}
+        }
+    }
+    if($stockAction&&!$stockReady){http_response_code(403);exit('Materiaalbestelbonnen niet vrijgegeven.');}
     if (is_int($project)&&is_int($building)) {
         $records=$service->read($operator->operatorId,$module,$project,$building);
         $choices=$store->choices($operator->operatorId,$module,$project,$building);
@@ -113,6 +125,31 @@ if($method==='GET' && is_int($requestedProject) && !isset($_GET['building_id']))
         }
         if ($method==='POST') {
             if (!$canWrite || !\Brebo\Office\Governance\OfficeGovernanceCsrf::verify($_POST['csrf']??null,$operator->sessionId,$module,$project,$building,$secret,time())) {http_response_code(403);exit('Ongeldige formulierbeveiliging.');}
+            if($stockAction){
+                $orderId=filter_var($_POST['stock_order_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $actor=filter_var($operator->operatorId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $hash=($_POST['action']==='confirm_stock_delivery'?($_POST['delivery_order_hash']??null):($_POST['reviewed_hash']??null));$evidence=$_POST['stock_evidence']??null;
+                if(!is_int($orderId)||!is_int($actor)||!is_string($hash)||!is_string($evidence))throw new InvalidArgumentException('Ongeldige beoordeling.');
+                if($_POST['action']==='approve_stock_order'){
+                    \Brebo\Office\WorkingBudget\StockPurchaseControl::approve($db,$project,$orderId,$actor,$evidence,$hash);
+                }elseif($_POST['action']==='confirm_stock_delivery'){
+                    $open=\Brebo\Office\Resources\OfficeStockWorkspace::integer($_POST['delivery_open']??null,true);
+                    $revision=\Brebo\Office\Resources\OfficeStockWorkspace::integer($_POST['delivery_revision']??null);
+                    $operation=$_POST['delivery_operation']??null;$date=$_POST['delivery_date']??null;
+                    if(!in_array($operation,['confirm','revoke'],true)||!is_string($date)
+                        ||($operation==='confirm'&&$date==='')||($operation==='revoke'&&$date!==''))
+                        throw new InvalidArgumentException('Kies een bevestigde leverdatum of maak de datum onbekend.');
+                    \Brebo\Office\WorkingBudget\StockPurchaseControl::confirmDelivery($db,$project,$orderId,$actor,$open,$revision,
+                        $operation==='revoke'?null:$date,$evidence,$hash);
+                }else{
+                    require_once dirname(__DIR__).'/src/Project/OfficeNativeProjectAccess.php';
+                    $access=new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
+                    $issue=new \Brebo\Office\WorkingBudget\PurchaseOrderIssueService($db,
+                        static fn(int $p,int $a,string $action):bool=>$action==='issue_purchase_order'&&$access->canManage($a,$p));
+                    $issue->issue($project,$orderId,$actor,$evidence,$hash);
+                }
+                header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'stock_order'=>$orderId]),true,303);exit;
+            }
             $markerAction=$_POST['marker_operation']??'create';
             $markerId=null;$markerRevision=0;
             if (in_array($_POST['action']??null,['save_drawing_marker','save_photo_marker'],true)) {
@@ -159,6 +196,21 @@ if($method==='GET' && is_int($requestedProject) && !isset($_GET['building_id']))
             }
             $saved=$service->save($operator->operatorId,$module,$_POST);
             header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$saved['id']]),true,303);exit;
+        }
+        if($stockReady){
+            $actor=filter_var($operator->operatorId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $stockPage=filter_var($_GET['stock_page']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>10000]]);
+            if(!is_int($actor)||!is_int($stockPage))throw new InvalidArgumentException('Ongeldige materiaalorderselectie.');
+            try{
+                $stockList=\Brebo\Office\WorkingBudget\StockPurchaseControl::listing($db,$project,$actor,$stockPage);
+                if(isset($_GET['stock_order'])){
+                    $id=filter_var($_GET['stock_order'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                    if(!is_int($id))throw new InvalidArgumentException('Ongeldige materiaalorder.');
+                    $stockReview=\Brebo\Office\WorkingBudget\StockPurchaseControl::review($db,$project,$id,$actor);
+                }
+            }catch(DomainException $error){
+                $stockNotice='Materiaalbestelbon niet beschikbaar voor deze scope of bron niet actueel. Controleer de bestaande registratie.';
+            }
         }
         if (isset($_GET['id'])) {
             $id=filter_var($_GET['id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -336,7 +388,7 @@ $display=static function(string $key,mixed $value)use($labels):string {
 header('Content-Type: text/html; charset=utf-8');
 ?>
 <!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?= $e($titles[$module]) ?> · BREBO Office</title>
-<style>body{margin:0;font:16px system-ui;background:#f4f6fa;color:#203247}main{max-width:1100px;margin:auto;padding:28px}a{color:#175a91}section{background:white;padding:22px;margin:18px 0;border:1px solid #dce3eb;border-radius:10px}label{display:block;margin:14px 0 5px}input,textarea,select{box-sizing:border-box;width:100%;padding:10px;border:1px solid #bdcbd7;border-radius:6px;font:inherit}textarea{min-height:85px}button{margin-top:18px;padding:12px 22px;background:#175a91;color:white;border:0;border-radius:6px;font:inherit}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.kpi{border:1px solid #dce3eb;border-radius:10px;padding:16px;background:#fff}.kpi strong{font-size:26px;display:block}.kpi small{color:#536779}.kpi.warn{border-left:5px solid #d18c21}.kpi.danger{border-left:5px solid #b33d37}.tabs{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}.tabs a{display:inline-block;background:#e7eef5;border-radius:7px;padding:10px 14px;text-decoration:none}.tabs a.current{background:#175a91;color:white}table{border-collapse:collapse;width:100%}td,th{text-align:left;border-bottom:1px solid #dce3eb;padding:12px}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0 20px}</style></head><body><main>
+<style>body{margin:0;font:16px system-ui;background:#f4f6fa;color:#203247}main{max-width:1100px;margin:auto;padding:28px}a{color:#175a91}section{background:var(--office-surface,#fff);padding:22px;margin:18px 0;border:1px solid #dce3eb;border-radius:10px}label{display:block;margin:14px 0 5px}input,textarea,select{box-sizing:border-box;width:100%;padding:10px;border:1px solid #bdcbd7;border-radius:6px;font:inherit}textarea{min-height:85px}button{margin-top:18px;padding:12px 22px;background:#175a91;color:white;border:0;border-radius:6px;font:inherit}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.kpi{border:1px solid #dce3eb;border-radius:10px;padding:16px;background:var(--office-surface,#fff)}.kpi strong{font-size:26px;display:block}.kpi small{color:var(--office-muted,#536779)}.kpi.warn{border-left:5px solid #d18c21}.kpi.danger{border-left:5px solid #b33d37}.tabs{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}.tabs a{display:inline-block;background:#e7eef5;border-radius:7px;padding:10px 14px;text-decoration:none}.tabs a.current{background:#175a91;color:white}table{border-collapse:collapse;width:100%}td,th{text-align:left;border-bottom:1px solid #dce3eb;padding:12px}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0 20px}</style></head><body><main>
 <a href="/office-test/">BREBO Office</a><h1><?= $e($titles[$module]) ?></h1>
 <section><h2>Project en gebouw</h2><?php if(count($contexts)>1): ?><p>Kies het gebouw waarvoor je de dossiers wilt bekijken. Projectgegevens blijven gekoppeld aan het juiste gebouw.</p><?php endif; ?><?php foreach($contexts as $c): ?><p><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$c['project_id'],'building_id'=>$c['building_id']])) ?>"><?= $e($c['title']) ?> · <?= $e($c['building_name']) ?></a></p><?php endforeach; ?></section>
 <?php if (is_int($project)&&is_int($building)): ?>
@@ -345,16 +397,79 @@ header('Content-Type: text/html; charset=utf-8');
 <nav class="tabs" aria-label="Projectbeheersing"><?php foreach($moduleLinks as $key=>$route): ?><?php if(!isset($projectOverview[$key])) continue; ?><a class="<?= $key===$module?'current':'' ?>" href="<?= $e('/office-test/'.$route.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building])) ?>"><?= $e($titles[$key]) ?></a><?php endforeach; ?></nav>
 <div class="kpis"><div class="kpi"><small>Registraties</small><strong><?= count($records) ?></strong></div><div class="kpi"><small>Openstaand</small><strong><?= $activeCount ?></strong></div><div class="kpi <?= $late?'warn':'' ?>"><small>Termijn verstreken</small><strong><?= $late ?></strong></div><?php if($module!=='procurement'): ?><div class="kpi <?= $urgent?'danger':'' ?>"><small><?= $module==='quality'?'Vrijgaveblokkades':'Hoge risico’s (15+)' ?></small><strong><?= $urgent ?></strong></div><?php else: ?><div class="kpi"><small>Verstrekte opdrachten excl. btw</small><strong>€ <?= $e(number_format($amount/100,2,',','.')) ?></strong></div><?php endif; ?></div>
 <p><a href="/office-test/projecten/detail?id=<?= $e($project) ?>">Terug naar project</a> · Gebouw <?= $e($building) ?></p>
+<?php if($module==='procurement'&&($stockReady||$stockNotice!=='')): ?>
+<section><h2>Materiaalbestelbonnen vanuit Resources</h2>
+<p>Projectbrede voorraadtekorten. Dezelfde bestaande materiaalbestelbon wordt beoordeeld; geen tweede registratie. Deze werkvoorraad wordt nog niet bij het bestaande verplichtingentotaal opgeteld.</p>
+<?php if($stockNotice!==''): ?><p role="status"><?= $e($stockNotice) ?></p><?php endif; ?>
+<?php if($stockList!==null): ?>
+<table><thead><tr><th>Bestelbon</th><th>Status</th><th>Beoordelaar</th></tr></thead><tbody>
+<?php foreach($stockList['rows'] as $stockOrder): ?>
+<tr><td><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'stock_order'=>$stockOrder['id'],'stock_page'=>$stockPage])) ?>">Materiaalbestelbon <?= $e($stockOrder['id']) ?></a></td><td><?= $e(match($stockOrder['status']){'draft'=>$stockOrder['approved_by']===null?'Ter beoordeling':'Goedgekeurd (hercontrole bij verstrekking)','issued'=>'Opdracht geregistreerd','cancelled'=>'Geannuleerd',default=>'Controle vereist'}) ?></td><td><?= $stockOrder['approved_by']===null?'—':$e($stockOrder['approved_by']) ?></td></tr>
+<?php endforeach; ?></tbody></table>
+<?php if($stockList['rows']===[]): ?><p>Geen voorraadgestuurde materiaalbestelbonnen.</p><?php endif; ?>
+<nav aria-label="Materiaalbestelbonnen paginering"><?php if($stockPage>0): ?><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'stock_page'=>$stockPage-1])) ?>">Vorige</a> <?php endif; ?><?php if($stockList['more']): ?><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'stock_page'=>$stockPage+1])) ?>">Volgende</a><?php endif; ?></nav>
+<?php endif; ?>
+<?php if($stockReview!==null):
+$sr=$stockReview;
+$qty=static fn(mixed $n):string=>is_int($n)&&$n>=0?\Brebo\Office\Resources\OfficeStockWorkspace::format($n):'Onbekend';
+$money=static fn(int $n):string=>intdiv($n,100).','.str_pad((string)($n%100),2,'0',STR_PAD_LEFT);
+?>
+<h3>Materiaalbestelbon <?= $e($sr['order_id']) ?> — inhoud beoordelen</h3>
+<dl>
+<dt>Leverancier</dt><dd><?= $e($sr['supplier_name']) ?> (<?= $e($sr['supplier_relation_id']) ?>)</dd>
+<dt>Artikel</dt><dd><?= $e($sr['article_code'].' · '.$sr['specification']) ?></dd>
+<dt>Werkbegroting / regel</dt><dd><?= $e($sr['baseline_id'].' / '.$sr['baseline_line_id']) ?></dd>
+<dt>Benodigd</dt><dd><?= $e($qty($sr['source']['budget_milli']).' '.$sr['unit']) ?></dd>
+<dt>Nieuw gereserveerd</dt><dd><?= $e($qty($sr['source']['new_reservation_milli']).' '.$sr['unit']) ?></dd>
+<dt>Bestaande orderdekking</dt><dd><?= $e($qty($sr['source']['existing_order_coverage_milli']).' '.$sr['unit']) ?></dd>
+<dt>Netto tekort bij generatie</dt><dd><?= $e($qty($sr['source']['shortage_milli']).' '.$sr['unit']) ?></dd>
+<dt>Te bestellen</dt><dd><?= $e($qty($sr['quantity_milli']).' '.$sr['unit']) ?></dd>
+<dt>Verpakking / afrondingsoverschot</dt><dd><?= $e($qty($sr['source']['pack_milli']).' / '.$qty($sr['source']['rounding_surplus_milli']).' '.$sr['unit']) ?></dd>
+<dt>Prijs per basiseenheid excl. btw</dt><dd>€ <?= $e($money($sr['unit_price_cents'])) ?></dd>
+<dt>Prijsbron</dt><dd><?= $e($sr['source']['price_source_ref']??'Onbekend') ?></dd>
+<dt>Voorraadscope</dt><dd><?= $e($sr['source']['scope_ref']??'Onbekend') ?></dd>
+<dt>Opsteller</dt><dd><?= $e($sr['maker']) ?></dd>
+<dt>Broncontrole</dt><dd><code><?= $e($sr['hash']) ?></code></dd>
+</dl>
+<?php if($sr['conflict']): ?><p role="alert">Bestaande inkoopregistraties vereisen afstemming. Goedkeuren en verstrekken geblokkeerd.</p><?php endif; ?>
+<?php if($sr['approval']!==null): ?><p>Beoordeling: <?= $e($sr['approval']['approved_by']) ?> · <?= $e($sr['approval']['approved_at']) ?> · <?= $e($sr['approval']['reason']) ?>. <?= $sr['approval_matches']?'Bron komt overeen.':'Bron gewijzigd: controle vereist.' ?></p><?php endif; ?>
+<?php if($sr['approval']!==null&&$sr['approval']['issued_by']!==null): ?><p>Verstrekking geregistreerd: <?= $e($sr['approval']['issued_by']) ?> · <?= $e($sr['approval']['issued_at']) ?> · <?= $e($sr['approval']['issue_evidence']) ?></p><?php endif; ?>
+<?php if($sr['delivery']!==null): $delivery=$sr['delivery']; ?>
+<h3>Leveringsplanning</h3>
+<p>Ontvangen: <?= $e($qty($delivery['received_milli']).' '.$sr['unit']) ?> · Nog te leveren: <?= $e($qty($delivery['open_milli']).' '.$sr['unit']) ?>.</p>
+<p><?= $e(match($delivery['state']){'confirmed'=>'Bevestigde leverdatum: '.$delivery['expected_on'],'complete'=>'Volledig ontvangen','review_required'=>'Leverbevestiging vereist broncontrole',default=>'Leverdatum nog niet bevestigd'}) ?></p>
+<?php if($delivery['last_evidence']!==null): ?><p>Laatste bevestigingsreferentie: <?= $e($delivery['last_evidence']) ?> · <?= $e($delivery['last_recorded_at']) ?> · medewerker <?= $e($delivery['last_actor']) ?></p><?php endif; ?>
+<?php if($canWrite&&$sr['can_confirm_delivery']): ?>
+<form class="office-dossier-form" method="post" action="<?= $e($path) ?>">
+<?php foreach(['action'=>'confirm_stock_delivery','csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'stock_order_id'=>$sr['order_id'],
+'delivery_order_hash'=>$sr['hash'],'delivery_open'=>$delivery['open_milli'],'delivery_revision'=>$delivery['revision']] as $k=>$value): ?>
+<input type="hidden" name="<?= $e($k) ?>" value="<?= $e($value) ?>">
+<?php endforeach; ?>
+<label>Levering<select name="delivery_operation"><option value="confirm">Datum voor volledig resterend aantal bevestigen</option><option value="revoke">Bevestiging intrekken / datum onbekend</option></select></label>
+<label>Leverdatum<input type="date" name="delivery_date" value="<?= $e($delivery['expected_on']??'') ?>"></label>
+<label>Referentie leveranciersbevestiging of reden intrekking<input name="stock_evidence" required maxlength="500"></label>
+<p>Gebruik uitsluitend een bevestigde datum voor de gehele openstaande hoeveelheid. Bij verschillende deelleverdatums de datum onbekend laten totdat de restantplanning is bevestigd. Dit is geen ontvangstboeking.</p>
+<button>Leverdatum registreren</button></form>
+<?php endif; endif; ?>
+<?php if($canWrite&&($sr['can_approve']||$sr['can_issue'])): ?>
+<form class="office-dossier-form" method="post" action="<?= $e($path) ?>">
+<?php foreach(['action'=>$sr['can_approve']?'approve_stock_order':'issue_stock_order','csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'stock_order_id'=>$sr['order_id'],'reviewed_hash'=>$sr['hash']] as $k=>$value): ?>
+<input type="hidden" name="<?= $e($k) ?>" value="<?= $e($value) ?>">
+<?php endforeach; ?>
+<label><?= $sr['can_approve']?'Reden onafhankelijke goedkeuring':'Referentie daadwerkelijke opdrachtverstrekking (geen verzending vanuit dit scherm)' ?><input name="stock_evidence" required maxlength="500"></label>
+<button><?= $sr['can_approve']?'Materiaalbestelbon goedkeuren':'Verstrekking registreren' ?></button></form>
+<?php endif; ?>
+<?php endif; ?></section><?php endif; ?>
 <section><h2>Dossieroverzicht</h2><nav class="tabs" aria-label="Dossierfilter"><?php foreach(['all'=>'Alles','open'=>'Openstaand','overdue'=>'Te laat','closed'=>'Afgerond'] as $key=>$label): ?><a class="<?= $filterStatus===$key?'current':'' ?>" href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'status'=>$key])) ?>"><?= $e($label) ?> (<?= $key==='all'?count($records):($key==='open'?$activeCount:($key==='overdue'?$late:count($records)-$activeCount)) ?>)</a><?php endforeach; ?></nav><table><thead><tr><th>Onderwerp</th><th>Status</th><th>Eigenaar</th><th>Termijn</th></tr></thead><tbody>
 <?php foreach(array_slice($visibleRecords,0,200) as $r): ?><tr><td><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$r['id']])) ?>"><?= $e($r['title']) ?></a><?php if($module==='quality' && ($r['payload']['record_kind']??'quality')==='restpunt'): ?> · Restpunt<?php endif; ?></td><td><?= $e($statusLabels[$r['status']]??$r['status']) ?></td><td><?= $e($display('owner',$r['payload']['owner'])) ?></td><td><?= $e($r['payload']['due_date']) ?></td></tr><?php endforeach; ?>
 </tbody></table><?php if($visibleRecords===[]): ?><p>Geen registraties voor dit filter.</p><?php endif; ?><p>Gesorteerd op termijn (eerstvolgende bovenaan). Maximaal 200 resultaten per filter.</p></section>
 <?php if($record!==null): ?><section><h2><?= $e($record['title']) ?></h2><?php foreach($fields as $key=>$label): ?><p><strong><?= $e($label) ?>:</strong> <?= nl2br($e($display($key,$values[$key]??''))) ?></p><?php endforeach; ?></section><?php endif; ?>
 <?php if($photosEnabled && ($record['payload']['record_kind']??'')==='restpunt'): ?><section><h2>Fotodossier</h2><?php foreach(['before'=>'Voor herstel','after'=>'Na herstel','review'=>'Hercontrole'] as $role=>$label): ?><h3><?= $e($label) ?></h3><div class="kpis"><?php foreach($photos as $photo): ?><?php if($photo['photo_role']!==$role) continue; $url=$path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$record['id'],'photo'=>$photo['document_id']]); ?><figure><a href="<?= $e($url) ?>"><img loading="lazy" style="width:100%;height:auto" src="<?= $e($url) ?>" alt="<?= $e($photo['title']) ?>"></a><figcaption><?php if($markersEnabled): ?><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$record['id'],'mark_photo'=>$photo['document_id']])) ?>">Markeringen</a> · <?php endif; ?><?= $e($photo['created_at']) ?> · Medewerker <?= $e($photo['created_by']) ?></figcaption></figure><?php endforeach; ?></div><?php endforeach; ?><?php if(!$photos): ?><p>Nog geen foto's geregistreerd.</p><?php endif; ?></section><?php endif; ?>
 <?php if($drawingsEnabled && ($record['payload']['record_kind']??'')==='restpunt'): ?><section><h2>Projecttekeningen</h2><?php if(!$drawings): ?><p>Geen toegankelijke PDF-documenten.</p><?php else: ?><ul><?php foreach($drawings as $drawing): ?><li><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$record['id'],'drawing'=>$drawing['id'],'page'=>1])) ?>"><?= $e($drawing['title']) ?></a></li><?php endforeach; ?></ul><?php endif; ?></section><?php endif; ?>
-<?php if(!empty($selectedDrawing)): ?><section data-restpoint-photo><h2>Tekening markeren</h2><form method="get" action="<?= $e($path) ?>"><?php foreach(['project_id'=>$project,'building_id'=>$building,'id'=>$record['id'],'drawing'=>$selectedDrawing] as $k=>$v): ?><input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v) ?>"><?php endforeach; ?><label>Pagina<input type="number" name="page" min="1" max="1000" value="<?= $drawingPage ?>" required></label><button>Pagina openen</button></form><div style="position:relative;display:inline-block;max-width:100%"><img style="display:block;max-width:100%;height:auto" alt="Tekeningpagina" src="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$record['id'],'drawing'=>$selectedDrawing,'page'=>$drawingPage,'render'=>1])) ?>"><?php foreach($drawingMarkers as $m): ?><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$m['restpoint_id']])) ?>" style="position:absolute;left:<?= (int)$m['x_millionths']/10000 ?>%;top:<?= (int)$m['y_millionths']/10000 ?>%;transform:translate(-50%,-50%);border-radius:50%;padding:5px;color:white;background:<?= match($m['status']){'accepted'=>'#18743d','recheck'=>'#a45a00',default=>'#b42318'} ?>"><?= (int)$m['restpoint_id'] ?></a><?php endforeach; ?></div><?php if($canWrite): ?><form method="post" action="<?= $e($path) ?>"><?php foreach(['action'=>'save_drawing_marker','csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'restpoint_id'=>$record['id'],'document_id'=>$selectedDrawing,'page'=>$drawingPage] as $k=>$v): ?><input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v) ?>"><?php endforeach; ?><label>Markering<select name="marker_selection"><option value="">Nieuwe stip</option><?php foreach($drawingMarkers as $m): ?><?php if((int)$m['restpoint_id']!==(int)$record['id']) continue; ?><option value="<?= (int)$m['id'] ?>" data-revision="<?= (int)$m['revision'] ?>" data-x="<?= (int)$m['x_millionths'] ?>" data-y="<?= (int)$m['y_millionths'] ?>">Stip <?= (int)$m['id'] ?></option><?php endforeach; ?></select></label><input type="hidden" name="marker_id"><input type="hidden" name="marker_revision"><label>Actie<select name="marker_operation"><option value="create">Toevoegen</option><option value="move">Verplaatsen</option><option value="remove">Verwijderen</option></select></label><label>X<input name="x" type="number" min="0" max="1000000" required></label><label>Y<input name="y" type="number" min="0" max="1000000" required></label><button>Markering opslaan</button></form><script src="/office-test/assets/restpoint-photo.js" defer></script><?php endif; ?></section><?php endif; ?>
-<?php if(!empty($selectedPhoto)): ?><section data-restpoint-photo><h2>Foto markeren</h2><div style="position:relative;display:inline-block;max-width:100%"><img style="display:block;max-width:100%;height:auto;image-orientation:from-image" alt="Restpuntfoto" src="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$record['id'],'photo'=>$selectedPhoto])) ?>"><?php foreach($photoMarkers as $m): ?><span style="position:absolute;left:<?= (int)$m['x_millionths']/10000 ?>%;top:<?= (int)$m['y_millionths']/10000 ?>%;transform:translate(-50%,-50%);border-radius:50%;padding:5px;color:white;background:<?= match($m['status']){'accepted'=>'#18743d','recheck'=>'#a45a00',default=>'#b42318'} ?>"><?= (int)$m['restpoint_id'] ?></span><?php endforeach; ?></div><?php if($canWrite): ?><form method="post" action="<?= $e($path) ?>"><?php foreach(['action'=>'save_photo_marker','csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'restpoint_id'=>$record['id'],'document_id'=>$selectedPhoto] as $k=>$v): ?><input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v) ?>"><?php endforeach; ?><label>Markering<select name="marker_selection"><option value="">Nieuwe stip</option><?php foreach($photoMarkers as $m): ?><?php if((int)$m['restpoint_id']!==(int)$record['id']) continue; ?><option value="<?= (int)$m['id'] ?>" data-revision="<?= (int)$m['revision'] ?>" data-x="<?= (int)$m['x_millionths'] ?>" data-y="<?= (int)$m['y_millionths'] ?>">Stip <?= (int)$m['id'] ?></option><?php endforeach; ?></select></label><input type="hidden" name="marker_id"><input type="hidden" name="marker_revision"><label>Actie<select name="marker_operation"><option value="create">Toevoegen</option><option value="move">Verplaatsen</option><option value="remove">Verwijderen</option></select></label><label>X<input name="x" type="number" min="0" max="1000000" required></label><label>Y<input name="y" type="number" min="0" max="1000000" required></label><button>Markering opslaan</button></form><script src="/office-test/assets/restpoint-photo.js" defer></script><?php endif; ?></section><?php endif; ?>
+<?php if(!empty($selectedDrawing)): ?><section data-restpoint-photo><h2>Tekening markeren</h2><form method="get" action="<?= $e($path) ?>"><?php foreach(['project_id'=>$project,'building_id'=>$building,'id'=>$record['id'],'drawing'=>$selectedDrawing] as $k=>$v): ?><input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v) ?>"><?php endforeach; ?><label>Pagina<input type="number" name="page" min="1" max="1000" value="<?= $drawingPage ?>" required></label><button>Pagina openen</button></form><div style="position:relative;display:inline-block;max-width:100%"><img style="display:block;max-width:100%;height:auto" alt="Tekeningpagina" src="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$record['id'],'drawing'=>$selectedDrawing,'page'=>$drawingPage,'render'=>1])) ?>"><?php foreach($drawingMarkers as $m): ?><a href="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$m['restpoint_id']])) ?>" style="position:absolute;left:<?= (int)$m['x_millionths']/10000 ?>%;top:<?= (int)$m['y_millionths']/10000 ?>%;transform:translate(-50%,-50%);border-radius:50%;padding:5px;color:white;background:<?= match($m['status']){'accepted'=>'#18743d','recheck'=>'#a45a00',default=>'#b42318'} ?>"><?= (int)$m['restpoint_id'] ?></a><?php endforeach; ?></div><?php if($canWrite): ?><form class="office-dossier-form" method="post" action="<?= $e($path) ?>"><?php foreach(['action'=>'save_drawing_marker','csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'restpoint_id'=>$record['id'],'document_id'=>$selectedDrawing,'page'=>$drawingPage] as $k=>$v): ?><input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v) ?>"><?php endforeach; ?><label>Markering<select name="marker_selection"><option value="">Nieuwe stip</option><?php foreach($drawingMarkers as $m): ?><?php if((int)$m['restpoint_id']!==(int)$record['id']) continue; ?><option value="<?= (int)$m['id'] ?>" data-revision="<?= (int)$m['revision'] ?>" data-x="<?= (int)$m['x_millionths'] ?>" data-y="<?= (int)$m['y_millionths'] ?>">Stip <?= (int)$m['id'] ?></option><?php endforeach; ?></select></label><input type="hidden" name="marker_id"><input type="hidden" name="marker_revision"><label>Actie<select name="marker_operation"><option value="create">Toevoegen</option><option value="move">Verplaatsen</option><option value="remove">Verwijderen</option></select></label><label>X<input name="x" type="number" min="0" max="1000000" required></label><label>Y<input name="y" type="number" min="0" max="1000000" required></label><button>Markering opslaan</button></form><script src="/office-test/assets/restpoint-photo.js" defer></script><?php endif; ?></section><?php endif; ?>
+<?php if(!empty($selectedPhoto)): ?><section data-restpoint-photo><h2>Foto markeren</h2><div style="position:relative;display:inline-block;max-width:100%"><img style="display:block;max-width:100%;height:auto;image-orientation:from-image" alt="Restpuntfoto" src="<?= $e($path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$record['id'],'photo'=>$selectedPhoto])) ?>"><?php foreach($photoMarkers as $m): ?><span style="position:absolute;left:<?= (int)$m['x_millionths']/10000 ?>%;top:<?= (int)$m['y_millionths']/10000 ?>%;transform:translate(-50%,-50%);border-radius:50%;padding:5px;color:white;background:<?= match($m['status']){'accepted'=>'#18743d','recheck'=>'#a45a00',default=>'#b42318'} ?>"><?= (int)$m['restpoint_id'] ?></span><?php endforeach; ?></div><?php if($canWrite): ?><form class="office-dossier-form" method="post" action="<?= $e($path) ?>"><?php foreach(['action'=>'save_photo_marker','csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'restpoint_id'=>$record['id'],'document_id'=>$selectedPhoto] as $k=>$v): ?><input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v) ?>"><?php endforeach; ?><label>Markering<select name="marker_selection"><option value="">Nieuwe stip</option><?php foreach($photoMarkers as $m): ?><?php if((int)$m['restpoint_id']!==(int)$record['id']) continue; ?><option value="<?= (int)$m['id'] ?>" data-revision="<?= (int)$m['revision'] ?>" data-x="<?= (int)$m['x_millionths'] ?>" data-y="<?= (int)$m['y_millionths'] ?>">Stip <?= (int)$m['id'] ?></option><?php endforeach; ?></select></label><input type="hidden" name="marker_id"><input type="hidden" name="marker_revision"><label>Actie<select name="marker_operation"><option value="create">Toevoegen</option><option value="move">Verplaatsen</option><option value="remove">Verwijderen</option></select></label><label>X<input name="x" type="number" min="0" max="1000000" required></label><label>Y<input name="y" type="number" min="0" max="1000000" required></label><button>Markering opslaan</button></form><script src="/office-test/assets/restpoint-photo.js" defer></script><?php endif; ?></section><?php endif; ?>
 <?php if($photosEnabled && $canWrite && ($record['payload']['record_kind']??'')==='restpunt'): ?><section><h2>Foto toevoegen</h2><form method="post" enctype="multipart/form-data" action="<?= $e($path.'?action=upload_restpoint_photo') ?>"><?php foreach(['csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'restpoint_id'=>$record['id']] as $k=>$v): ?><input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v) ?>"><?php endforeach; ?><label>Fototype<select name="photo_role"><option value="before">Voor herstel</option><option value="after">Na herstel</option><option value="review">Hercontrole</option></select></label><label>Foto maken<input type="file" name="camera_photo" accept="image/jpeg,image/png" capture="environment"></label><label>Bestaande foto toevoegen<input type="file" name="existing_photo" accept="image/jpeg,image/png"></label><button>Foto opslaan</button></form></section><?php endif; ?>
-<?php if($canWrite): ?><section><h2><?= $record===null?'Nieuwe registratie':'Registratie bewerken' ?></h2><form method="post" action="<?= $e($path) ?>">
+<?php if($canWrite): ?><section><h2><?= $record===null?'Nieuwe registratie':'Registratie bewerken' ?></h2><form class="office-dossier-form" method="post" action="<?= $e($path) ?>">
 <?php foreach(['csrf'=>$csrf,'project_id'=>$project,'building_id'=>$building,'id'=>$record['id']??0,'revision'=>$record['revision']??0,'command'=>bin2hex(random_bytes(16))] as $k=>$v): ?><input type="hidden" name="<?= $e($k) ?>" value="<?= $e($v) ?>"><?php endforeach; ?>
 <div class="fields"><div><label for="title">Onderwerp</label><input id="title" name="title" required maxlength="255" value="<?= $e($record['title']??'') ?>"></div>
 <?php if($module==='quality'): ?><div><label for="record_kind">Registratietype</label><?php if($record!==null): ?><p><?= ($values['record_kind']??'quality')==='restpunt'?'Restpunt':'Kwaliteitscontrole' ?></p><?php else: ?><select id="record_kind" name="record_kind"><option value="quality">Kwaliteitscontrole</option><option value="restpunt"<?= ($_GET['record_kind']??'')==='restpunt'?' selected':'' ?>>Restpunt</option></select><?php endif; ?></div><?php endif; ?>

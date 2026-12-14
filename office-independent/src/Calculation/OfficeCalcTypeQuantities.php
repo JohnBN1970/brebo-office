@@ -16,7 +16,9 @@ final class OfficeCalcTypeQuantities
         $width=self::positive($type['width_m']??null);
         $height=self::positive($type['height_m']??null);
         $perimeter=bcadd(bcmul('2',$width,4),bcmul('2',$height,4),4);
-        $area=bcmul($width,$height,4);
+        // Keep the full product until the scope total is known. Truncating a
+        // single item first loses real area when the same type is repeated.
+        $area=bcmul($width,$height,8);
         if($housingTypes===[])throw new DomainException('Geen woningtypen gekoppeld.');
         $rows=[];$seen=[];$total='0.0000';
         foreach($housingTypes as $housing){

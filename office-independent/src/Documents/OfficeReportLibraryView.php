@@ -18,11 +18,15 @@ final class OfficeReportLibraryView
         $base='/office-test/rapportagestudio?context='
             .rawurlencode($type).'&id='.rawurlencode($id);
 
-        $html='<main><h1>Rapportagebibliotheek</h1>';
+        $contextUrl=$type==='project'
+            ? '/office-test/documenten?project_id='.rawurlencode($id)
+            : '/office-test/crm/verkoopkansen/fase?id='.rawurlencode($id);
+        $html='<main><nav class="report-toolbar" aria-label="Rapportagedossier"><a href="'.$e($contextUrl).'">'
+            .($type==='project'?'Projectdocumenten':'Terug naar Deal').'</a></nav><h1>Rapportagebibliotheek</h1>';
         $html.='<p>'.count($reports).' rapportages</p>';
 
         if ($canEdit && $csrf!=='') {
-            $html.='<form method="post" action="'.$e($base).'">';
+            $html.='<form class="report-create-form" method="post" action="'.$e($base).'">';
             $html.='<input type="hidden" name="action" value="create">';
             $html.='<input type="hidden" name="csrf" value="'.$e($csrf).'">';
             $html.='<h2>Nieuwe rapportage</h2>';
@@ -38,7 +42,7 @@ final class OfficeReportLibraryView
             $html.='<button type="submit">Rapportage aanmaken</button></form>';
         }
 
-        $html.='<table><thead><tr>';
+        $html.='<div class="report-library-table"><table><thead><tr>';
         $html.='<th>Rapportage</th><th>Revisie</th>';
         $html.='<th>Gewijzigd</th><th>Actie</th>';
         $html.='</tr></thead><tbody>';
@@ -52,6 +56,7 @@ final class OfficeReportLibraryView
             $html.='<td><a href="'.$e($url).'">Openen</a></td></tr>';
         }
 
-        return $html.'</tbody></table></main>';
+        if ($reports===[]) $html.='<tr><td colspan="4">Nog geen rapportages in dit dossier.</td></tr>';
+        return $html.'</tbody></table></div></main>';
     }
 }

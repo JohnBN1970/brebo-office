@@ -32,6 +32,7 @@ final class ProjectBudgetReadModel
             'vat_basis'=>'excluding',
             'kpis'=>$kpis,
             'cost_lines'=>$baseline['lines'] ?? [],
+            'execution_snapshot'=>$baseline['execution_snapshot'] ?? null,
             'labor_evidence'=>$labor,
             'source_status'=>[
                 'baseline'=>$baseline === null ? 'missing' : 'locked',

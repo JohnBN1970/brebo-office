@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','POST'], true)) {
     header('Allow: GET, POST'); http_response_code(405); exit;
 }
@@ -30,6 +30,7 @@ try {
     }
     require_once dirname(__DIR__).'/src/Crm/OfficeVerifiedIntakeLeadLink.php';
     require_once dirname(__DIR__).'/src/Crm/OfficeAuthorizedIntakeLeadLink.php';
+    require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingAvailability.php';
     $db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '', getenv('OFFICE_INTAKE_DB_USER') ?: '',
         getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '',
         [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
@@ -42,6 +43,31 @@ try {
     $operator->requireCrmEdit();
 } catch (\DomainException $e) { http_response_code(403); exit('Geen CRM-bewerkrecht.'); }
 catch (\Throwable $e) { http_response_code(503); exit('CRM tijdelijk niet beschikbaar.'); }
+$contextIds = ['intake_id'=>null,'lead_id'=>null];
+foreach ($contextIds as $key => $_) {
+    if (!array_key_exists($key,$_GET)) continue;
+    $value = $_GET[$key];
+    if (!is_string($value) || !preg_match('/^[1-9][0-9]{0,17}$/D',$value)) {
+        http_response_code(400); exit('Ongeldig intake- of leadnummer.');
+    }
+    $contextIds[$key] = (int)$value;
+}
+$contextLead = null;
+$contextIntake = null;
+try {
+    if ($contextIds['lead_id'] !== null) {
+        $candidate = $db->prepare("SELECT id,title FROM office_crm_leads WHERE id=? AND status='active' AND converted_opportunity_id IS NULL");
+        $candidate->execute([$contextIds['lead_id']]);
+        $contextLead = $candidate->fetch(PDO::FETCH_ASSOC);
+        if (!$contextLead) { http_response_code(404); exit('Actieve lead niet gevonden.'); }
+    }
+    if ($contextIds['intake_id'] !== null) {
+        $candidate = $db->prepare('SELECT id,source,source_request_id FROM office_intake_requests WHERE id=?');
+        $candidate->execute([$contextIds['intake_id']]);
+        $contextIntake = $candidate->fetch(PDO::FETCH_ASSOC);
+        if (!$contextIntake) { http_response_code(404); exit('Bronaanvraag niet gevonden.'); }
+    }
+} catch (Throwable $e) { http_response_code(503); exit('Intakegegevens tijdelijk niet beschikbaar.'); }
 if (session_status() !== PHP_SESSION_ACTIVE) {
     session_name('BREBO_CRM_INTAKE_LINK');
     session_set_cookie_params(['lifetime'=>0,'path'=>'/office-test/crm','secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
@@ -49,14 +75,22 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
 }
 if (!isset($_SESSION['intake_lead_link_csrf'])) $_SESSION['intake_lead_link_csrf']=bin2hex(random_bytes(32));
 $error='';
+$values = [
+    'intake_id'=>$contextIds['intake_id'] === null ? '' : (string)$contextIds['intake_id'],
+    'lead_id'=>$contextIds['lead_id'] === null ? '' : (string)$contextIds['lead_id'],
+];
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if (!is_string($_POST['csrf'] ?? null) || !hash_equals($_SESSION['intake_lead_link_csrf'], $_POST['csrf'])) {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
-    $intakeId=filter_var($_POST['intake_id'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    $leadId=filter_var($_POST['lead_id'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    if (!is_int($intakeId) || !is_int($leadId) || ($_POST['identity_verified'] ?? '') !== 'yes') {
+    foreach ($values as $key => $_) $values[$key] = is_string($_POST[$key] ?? null) ? trim($_POST[$key]) : '';
+    $intakeId=filter_var($values['intake_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $leadId=filter_var($values['lead_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    if (!is_int($intakeId) || !is_int($leadId) || ($_POST['identity_verified'] ?? '') !== 'yes'
+        || ($contextIds['lead_id'] !== null && $contextIds['lead_id'] !== $leadId)
+        || ($contextIds['intake_id'] !== null && $contextIds['intake_id'] !== $intakeId)) {
         http_response_code(400); $error='Controleer de intake, lead en identiteit.';
+        foreach ($contextIds as $key => $contextId) if ($contextId !== null) $values[$key] = (string)$contextId;
     } else {
         try {
             (new \Brebo\Office\Crm\OfficeAuthorizedIntakeLeadLink($db))->link($operator,$intakeId,$leadId,true);
@@ -71,6 +105,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 }
 $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Intake koppelen aan lead</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a}main{max-width:640px;margin:32px auto;padding:24px;background:white;border-radius:12px}label{display:block;margin:16px 0}input{padding:10px}button{padding:12px 20px}</style></head><body><main><h1>Intake koppelen aan bestaande lead</h1><p>Controleer handmatig dat de intake en de lead bij dezelfde klant horen. Er wordt geen nieuwe lead aangemaakt.</p>';
-if ($error !== '') echo '<p role="alert">'.$h($error).'</p>';
-echo '<form method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['intake_lead_link_csrf']).'"><label>Intakenummer <input type="number" min="1" name="intake_id" required></label><label>Leadnummer <input type="number" min="1" name="lead_id" required></label><label><input type="checkbox" name="identity_verified" value="yes" required> Ik heb de identiteit en klantrelatie gecontroleerd.</label><button type="submit">Gecontroleerd koppelen</button></form></main></body></html>';
+$returnUrl = '/office-test/crm/aanvragen'.($contextLead ? '/detail?id='.(int)$contextLead['id'] : '');
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Intake koppelen aan lead · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-forms.css"></head><body class="office-form-page"><main><p><a href="'.$h($returnUrl).'">← '.($contextLead ? 'Terug naar lead' : 'Terug naar leads').'</a>';
+if (\Brebo\Office\Marketing\OfficeMarketingAvailability::enabled()) echo ' · <a href="/office-test/marketing">Marketingresultaten</a>';
+echo '</p><h1>Intake koppelen aan bestaande lead</h1><p class="office-form-intro">Controleer de bronaanvraag en de bijbehorende lead voordat je ze koppelt.</p>';
+if ($error !== '') echo '<p class="office-form-errors" role="alert">'.$h($error).'</p>';
+echo '<section class="office-record-card"><form class="office-dossier-form office-record-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['intake_lead_link_csrf']).'"><fieldset><legend>Bronaanvraag en lead</legend><div class="office-form-grid"><label>Intakenummer *<input type="number" min="1" name="intake_id" value="'.$h($values['intake_id']).'"'.($contextIds['intake_id'] !== null ? ' readonly' : '').' required>';
+if ($contextIntake) echo '<span class="office-form-hint">'.$h($contextIntake['source']).' · '.$h($contextIntake['source_request_id']).'</span>';
+echo '</label><label>Leadnummer *<input type="number" min="1" name="lead_id" value="'.$h($values['lead_id']).'"'.($contextIds['lead_id'] !== null ? ' readonly' : '').' required>';
+if ($contextLead) echo '<span class="office-form-hint">'.$h($contextLead['title']).'</span>';
+echo '</label></div></fieldset><label><input type="checkbox" name="identity_verified" value="yes" required> Ik heb de identiteit en klantrelatie gecontroleerd.</label><div class="office-form-actions"><button type="submit">Gecontroleerd koppelen</button><a href="'.$h($returnUrl).'">Annuleren</a></div></form></section></main></body></html>';

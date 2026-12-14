@@ -46,9 +46,11 @@ final class ProjectBudgetPanel
             $html .= '<div class="office-work-budget__kpi"><strong>'.self::e($label).'</strong><span>'.self::e($value).'</span></div>';
         }
         $html .= '</div><h3>Bronstatus</h3><dl>';
+        $sourceLabels=['baseline'=>'Werkbegroting','execution'=>'Hoeveelheden en uren','procurement'=>'Inkoop','finance'=>'Financiën','labor'=>'Urenregistratie','labor_costs'=>'Arbeidskosten','remaining_work'=>'Resterend werk'];
+        $stateLabels=['locked'=>'Vastgesteld','missing'=>'Nog niet vastgelegd','not_connected'=>'Nog niet gekoppeld','provided'=>'Gekoppeld','not_reconciled'=>'Nog niet afgestemd','incomplete'=>'Onvolledig','reconciled'=>'Gecontroleerd en afgestemd','not_available'=>'Nog niet beschikbaar','posted_partial'=>'Geboekte kosten; brondekking nog onvolledig','unavailable'=>'Niet beschikbaar','provisional'=>'Voorlopige registratie','exceptions_present'=>'Registratie met afwijkingen'];
         foreach ($status as $source=>$state) {
             if (!is_scalar($source) || !is_scalar($state)) throw new InvalidArgumentException('Invalid source state.');
-            $html .= '<dt>'.self::e((string)$source).'</dt><dd>'.self::e((string)$state).'</dd>';
+            $html .= '<dt>'.self::e($sourceLabels[(string)$source]??(string)$source).'</dt><dd>'.self::e($stateLabels[(string)$state]??(string)$state).'</dd>';
         }
         $html .= '</dl>';
         if (($status['finance'] ?? null) !== 'reconciled') $html .= '<p>FinanceCenter: facturen en inkoopopdrachten zijn nog niet gereconcilieerd. '
@@ -95,7 +97,7 @@ final class ProjectBudgetPanel
             $types = ['labor'=>'Arbeid', 'material'=>'Materiaal', 'equipment'=>'Materieel',
                 'subcontract'=>'Onderaanneming', 'other'=>'Overige kosten'];
             $totals = array_fill_keys(array_keys($types), 0);
-            $html .= '<table><thead><tr><th scope="col">Regel</th><th scope="col">Kostensoort</th>'
+            $html .= '<div class="office-work-budget__table" tabindex="0" role="region" aria-label="Begrotingsregels"><table><thead><tr><th scope="col">Regel</th><th scope="col">Kostensoort</th>'
                 . '<th scope="col">Activiteit</th><th scope="col">Begroot excl. btw</th></tr></thead><tbody>';
             foreach ($lines as $line) {
                 if (!is_array($line) || !is_string($line['code'] ?? null)
@@ -113,9 +115,9 @@ final class ProjectBudgetPanel
                     . self::e($types[$line['cost_type']]).'</td><td>'.self::e($activity)
                     . '</td><td>'.self::e($money($line['baseline_cents'])).'</td></tr>';
             }
-            $html .= '</tbody></table><h3>Kostenverdeling en bewaking per kostensoort</h3>'
+            $html .= '</tbody></table></div><h3>Kostenverdeling en bewaking per kostensoort</h3>'
                 . '<p>Begroot is afkomstig uit de vergrendelde werkbegroting. Verplicht, werkelijk en prognose worden pas per kostensoort getoond na gecontroleerde bronkoppeling.</p>'
-                . '<div class="office-work-budget__cost-table"><table><thead><tr>'
+                . '<div class="office-work-budget__cost-table" tabindex="0" role="region" aria-label="Kostenverdeling"><table><thead><tr>'
                 . '<th scope="col">Kostensoort</th><th scope="col">Begroot</th>'
                 . '<th scope="col">Verplicht</th><th scope="col">Werkelijk</th><th scope="col">Prognose</th>'
                 . '</tr></thead><tbody>';
@@ -150,6 +152,8 @@ final class ProjectBudgetPanel
                 .'</td></tr></tbody></table></div>';
 
         }
+        require_once __DIR__.'/ProjectBudgetExecutionPanel.php';
+        $html .= ProjectBudgetExecutionPanel::render($view['execution_snapshot']??null);
         $html .= '<p>Prognoses en afwijkingen worden pas getoond wanneer alle benodigde bronnen zijn gecontroleerd.</p></section>';
         return $html;
     }

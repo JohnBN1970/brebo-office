@@ -14,4 +14,7 @@ $reject(static fn()=>$lookup->verify('0363200000000002'));
 $reject(static fn()=>(new OfficePdokAddressLookup(static fn($url)=>$fixture([$doc],2)))->verify($doc['nummeraanduiding_id']));
 $reject(static fn()=>(new OfficePdokAddressLookup(static fn($url)=>$fixture([array_replace($doc,['bron'=>'OTHER'])],1)))->verify($doc['nummeraanduiding_id']));
 $reject(static fn()=>(new OfficePdokAddressLookup(static fn($url)=>false))->search('Teststraat'));
+$page=file_get_contents(dirname(__DIR__).'/public/office-buildings.php');
+if (!preg_match("/'fl'\\s*=>\\s*'([^']+)'/", $page, $fields) || !in_array('nummeraanduiding_id', explode(',', $fields[1]), true)) throw new RuntimeException('Building location lookup must request BAG identity');
+if (!str_contains($page, "==='adres'") || !str_contains($page, 'BAG-adres koppelen')) throw new RuntimeException('Building location link contract missing');
 echo "OfficePdokAddressLookupTest OK\n";

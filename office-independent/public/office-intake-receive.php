@@ -22,6 +22,10 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test'
     || empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off') {
     $fail(404, 'not_found');
 }
+$expectedHost = getenv('OFFICE_PUBLIC_HOST');
+if (!is_string($expectedHost) || !hash_equals($expectedHost, (string)($_SERVER['HTTP_HOST'] ?? ''))) {
+    $fail(404, 'not_found');
+}
 $raw = file_get_contents('php://input', false, null, 0, 8193);
 if (!is_string($raw) || $raw === '' || strlen($raw) > 8192
     || (isset($_SERVER['CONTENT_LENGTH']) && (int) $_SERVER['CONTENT_LENGTH'] > 8192)) {
@@ -48,9 +52,14 @@ if ($secrets === []) {
 $dsn = getenv('OFFICE_INTAKE_PDO_DSN');
 $user = getenv('OFFICE_INTAKE_DB_USER');
 $password = getenv('OFFICE_INTAKE_DB_PASSWORD');
-if (!is_string($dsn)
-    || !preg_match('/^mysql:host=(?:localhost|127\\.0\\.0\\.1);dbname=u213420663_office_test;charset=utf8mb4$/D', $dsn)
-    || $user !== 'u213420663_office_test'
+require_once dirname(__DIR__).'/src/Intake/OfficeIntakeReceiverEnvironment.php';
+// Preserve the shared-host u213420663_office_test boundary and allow only the
+// separately guarded native VPS test database, never an arbitrary DSN.
+$databaseName = \Brebo\Office\Intake\OfficeIntakeReceiverEnvironment::databaseName(
+    is_string($dsn) ? $dsn : '', is_string($user) ? $user : '', $expectedHost,
+    getenv('OFFICE_VPS_TEST_ROUTER_ENABLED') === 'enabled'
+);
+if ($databaseName === null
     || !is_string($password) || $password === '') {
     $fail(503, 'receiver_not_configured');
 }
@@ -74,7 +83,7 @@ try {
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
-    if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'u213420663_office_test') {
+    if ($db->query('SELECT DATABASE()')->fetchColumn() !== $databaseName) {
         $fail(503, 'receiver_not_configured');
     }
     $receiver = new \Brebo\Office\Intake\OfficeIntakeSecureReceiver(
