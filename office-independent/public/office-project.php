@@ -1025,8 +1025,8 @@ if (!\Brebo\Office\Intake\OfficeMount::isTest()) {
           $week=$reviewPresentation::week((string)$session['started_at'],(string)$session['ended_at']);
           $action='<a href="'.$escape($inzetReviewUrl.'&week='.$week.'#'.$anchor.($canAct?'-actie':'')).'">'.($canAct?($anomaly?'Afwijking beoordelen':'Beoordelen'):'Bekijken').'</a>';
         }
-        $inzetHtml .= '<tr'.($anomaly?' class="project-hours-exception"':'').'><td>' . (int)$session['person_id'] . '</td><td>' . $escape($reviewPresentation::local((string)$session['started_at'])->format('d-m-Y H:i'))
-          . '</td><td>' . $escape($reviewPresentation::local((string)$session['ended_at'])->format('d-m-Y H:i')) . '</td><td>'
+        $inzetHtml .= '<tr'.($anomaly?' class="project-hours-exception"':'').'><td>' . (int)$session['person_id'] . '</td><td><time datetime="'.$escape((string)$session['started_at']).'">' . $escape($reviewPresentation::local((string)$session['started_at'])->format('d-m-Y H:i'))
+          . '</time></td><td><time datetime="'.$escape((string)$session['ended_at']).'">' . $escape($reviewPresentation::local((string)$session['ended_at'])->format('d-m-Y H:i')) . '</time></td><td>'
           . $escape($reviewPresentation::duration($seconds))
           . '</td><td>'.($status==='approved'?$escape($reviewPresentation::duration((int)$decision['reviewed_seconds'])):($status==='rejected'?'0:00':'—')).'</td><td>'.$escape($label).'</td><td>'.$action.'</td></tr>';
       }
