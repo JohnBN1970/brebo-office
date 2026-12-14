@@ -106,6 +106,10 @@ foreach($recipeGroups as $group){
     echo '</tbody></table></div><p class="calc-recipe-summary"><strong>'.$recipeEscape($group['labor_hours']).' arbeidsuren</strong><strong>Directe kosten € '.number_format((float)$group['direct_cost'],2,',','.').'</strong><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id='.rawurlencode($group['instance_id']).'#calc-recipes">Recept bewerken en herberekenen</a></p></section></details>';
 }
 if($recipeEditor!==null){
+    $templateCode=is_string($recipeEditor['template_code']??null)?trim($recipeEditor['template_code']):'';
+    $templateInfo=$templateCode!==''?\\Brebo\\Office\\Calculation\\OfficeCalcStandardRecipeCatalog::find($templateCode):null;
+    if($templateInfo!==null && $libraryCandidate===null)
+        $recipeElements=array_filter($recipeElements,static fn(array $entry):bool=>(string)$entry['unit']===$templateInfo['unit']);
     if($libraryCandidate!==null){
         $recipeElements=array_filter($recipeElements,static fn(array $entry):bool=>(string)$entry['unit']===$libraryCandidate['source_unit']);
         echo '<h3>Overname uit bibliotheek: '.$recipeEscape($libraryCandidate['name']).'</h3><p>Kies een bouwdeel van het nieuwe project met dezelfde bronmeeteenheid; een woningtype is optioneel. Controleer maatvoering, normen en aantallen. De oude prijzen zijn alleen vergelijkingsinformatie; selecteer nieuwe catalogusprijzen of voer een nieuw tarief in. Bij de eerste overname blijven alle bronregels en prijseenheden behouden.</p>';
@@ -117,15 +121,17 @@ if($recipeEditor!==null){
         }
         echo '</tbody></table></div>';
     }
-    if($recipeElements===[]){
-        echo '<p class="calc-alert" role="status">Koppel eerst een gebouw met bouwdelen aan deze Deal. Daarna kan het recept aan de juiste hoeveelheid en bronrevisie worden verbonden.</p>';
+    if($libraryCandidate!==null&&$recipeElements===[]){
+        echo '<p class="calc-alert" role="status">Voor overname uit een goedgekeurde projectreferentie moet eerst een passend doelbouwdeel worden gekozen. Een standaardrecept uit het pakket kan wel zonder gebouw worden toegevoegd.</p>';
     }else{
         $selectedElement=(int)($recipeEditor['element_id']??($recipeEditingGroup['source']['id']??($_GET['recipe_element']??0)));
         $libraryElementRequired=$libraryCandidate!==null&&!isset($recipeElements[(int)($recipeEditor['element_id']??0)]);
-        if(!isset($recipeElements[$selectedElement]))$selectedElement=(int)array_key_first($recipeElements);
+        if($selectedElement>0&&!isset($recipeElements[$selectedElement]))$selectedElement=0;
+        if($libraryElementRequired&&$recipeElements!==[])$selectedElement=(int)array_key_first($recipeElements);
         $selectedRevision=(int)($recipeEditor['element_revision']??($recipeElements[$selectedElement]['revision']??0));
+        $recipeEditingLinked=$recipeEditingGroup!==null&&(int)($recipeEditingGroup['source']['id']??0)>0;
         $recipeDocumentGeometry=null;$recipeDocumentNotice='';
-        if(isset($documentTakeoff)&&$documentTakeoff!==null&&!$libraryElementRequired){
+        if($selectedElement>0&&isset($documentTakeoff)&&$documentTakeoff!==null&&!$libraryElementRequired){
             try{
                 $recipeDocumentGeometry=$documentTakeoff->reviewedGeometry($actor,$draft,(int)$recipeElements[$selectedElement]['source_building_id'],$selectedElement);
                 if($recipeDocumentGeometry!==null){
@@ -146,7 +152,7 @@ if($recipeEditor!==null){
             catch(Throwable){$recipeDocumentGeometry=null;$recipeDocumentNotice='De gecontroleerde documentmaten konden niet worden gelezen. Controleer de bron en vul de maatvoering expliciet in.';}
         }
         $recipeDwellingChoices=null;$recipeDwellingError='';$recipeDwellingCanComplete=true;
-        if(isset($db)&&!$libraryElementRequired&&(($recipeEditor['dwelling_application']['mode']??'')==='selection'||($_POST['action']??'')==='review_recipe_dwellings')){
+        if($selectedElement>0&&isset($db)&&!$libraryElementRequired&&(($recipeEditor['dwelling_application']['mode']??'')==='selection'||($_POST['action']??'')==='review_recipe_dwellings')){
             try{
                 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDwellingSource.php';
                 $recipeDwellingChoices=(new \Brebo\Office\Calculation\OfficeCalcDwellingSource($db))->choicesForElement($draft,$actor,$selectedElement,$rights);
@@ -166,18 +172,25 @@ if($recipeEditor!==null){
             echo '<label><input type="checkbox" name="library_origin[confirmed]" value="1" required> Ik controleer dit nieuwe bouwdeel, de woningselectie, normen, maatvoering en nieuwe prijzen.</label>';
         }
         echo '<input type="hidden" name="action" value="save_building_recipe"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="recipe_instance_id" value="'.$recipeEscape($recipeEditor['recipe_instance_id']??'').'"><input type="hidden" name="element_revision" value="'.($libraryElementRequired?'':$selectedRevision).'">';
-        echo '<div class="calc-recipe-fields"><label>Gebouw en bouwdeel<select data-recipe-element'.($recipeEditingGroup!==null?' disabled':' name="element_id" required').'>';
+        if($templateCode!=='')echo '<input type="hidden" name="template_code" value="'.$recipeEscape($templateCode).'">';
+        $elementDisabled=$recipeEditingLinked||$libraryElementRequired;
+        echo '<div class="calc-recipe-fields"><label>Gebouw en bouwdeel (optioneel)<select data-recipe-element'.($elementDisabled?' disabled':' name="element_id"'.($libraryElementRequired?' required':'')).'>';
+        if(!$libraryElementRequired)echo '<option value="0"'.($selectedElement===0?' selected':'').'>Nog niet gekoppeld · later parametrisch koppelen</option>';
         if($libraryElementRequired)echo '<option value="" selected disabled>Kies het nieuwe bouwdeel</option>';
-        foreach($recipeElements as $id=>$entry)echo '<option value="'.$id.'" data-revision="'.(int)$entry['revision'].'" data-quantity="'.$recipeEscape($entry['quantity']).'" data-unit="'.$recipeEscape($entry['unit']).'"'.(!$libraryElementRequired&&$id===$selectedElement?' selected':'').'>'.$recipeEscape($entry['source_building_name'].' · '.$entry['element_code'].' · '.$entry['description']).'</option>';
-        echo '</select>'.($recipeEditingGroup!==null?'<input type="hidden" name="element_id" value="'.$selectedElement.'">':'').'</label><label>Receptnaam<input name="recipe_name" maxlength="160" value="'.$recipeEscape($recipeEditor['recipe_name']??'').'" required placeholder="Bijvoorbeeld: gevel schilderen, dak isoleren of leiding aanleggen"></label>';
+        foreach($recipeElements as $id=>$entry)echo '<option value="'.$id.'" data-revision="'.(int)$entry['revision'].'" data-quantity="'.$recipeEscape($entry['quantity']).'" data-unit="'.$recipeEscape($entry['unit']).'"'.($id===$selectedElement?' selected':'').'>'.$recipeEscape($entry['source_building_name'].' · '.$entry['element_code'].' · '.$entry['description']).'</option>';
+        echo '</select>'.($elementDisabled?'<input type="hidden" name="element_id" value="'.$selectedElement.'">':'').'</label><label>Receptnaam<input name="recipe_name" maxlength="160" value="'.$recipeEscape($recipeEditor['recipe_name']??'').'" required placeholder="Bijvoorbeeld: gevel schilderen, dak isoleren of leiding aanleggen"></label>';
         echo $inputField('recipe_quantity','Hoeveelheid in calculatie',$recipeEditor['recipe_quantity']??'',false,'Leeg: gebouwbron volgen');
         echo $inputField('width_m','Breedte per element (m)',$recipeEditor['width_m']??'');
         echo $inputField('height_m','Hoogte per element (m)',$recipeEditor['height_m']??'');
-        echo '</div><p id="calc-recipe-source" class="muted">'.($libraryElementRequired?'Kies eerst het nieuwe bouwdeel.':'Bronhoeveelheid: '.$recipeEscape($recipeElements[$selectedElement]['quantity']).' '.$recipeEscape($recipeElements[$selectedElement]['unit']).'. Leeg laten volgt de bron. Een ingevuld aantal geldt alleen in deze calculatie.').'</p>';
+        $sourceHint=$selectedElement>0
+            ? 'Gekoppelde bronhoeveelheid: '.$recipeEscape($recipeElements[$selectedElement]['quantity']).' '.$recipeEscape($recipeElements[$selectedElement]['unit']).'. Leeg laten volgt de bron.'
+            : 'Nog geen gebouwbron. Vul desgewenst een hoeveelheid in; later kan een passend bouwdeel worden gekoppeld.';
+        echo '</div><p id="calc-recipe-source" class="muted">'.($libraryElementRequired?'Kies eerst het nieuwe bouwdeel.':$sourceHint.' Een ingevuld aantal geldt alleen in deze calculatie.').'</p>';
         if(isset($documentTakeoff)&&$documentTakeoff!==null){
             echo '<div class="calc-form-actions"><button type="submit" name="action" value="review_recipe_geometry" formnovalidate class="calc-secondary-button">Gecontroleerde documentmaten laden</button><span data-recipe-geometry-source role="status">'.$recipeEscape($recipeDocumentNotice).'</span></div>';
         }
-        require __DIR__.'/office-calc-dwelling-panel.php';
+        if($selectedElement>0)require __DIR__.'/office-calc-dwelling-panel.php';
+        else echo '<p class="muted">Woningselectie wordt beschikbaar zodra dit recept aan een gebouw en bouwdeel is gekoppeld.</p>';
         echo '<p class="muted">Factor is verbruik per meetbasis; bij arbeid is dit uur per meetbasis. Gebruik de bronhoeveelheid voor m, m², m³, kg, stuks, uren en andere eenheden. Een oppervlaktebron mag rechtstreeks als oppervlakte worden gebruikt. Bereken omtrek of oppervlakte uit maten alleen bij een geheel aantal rechthoekige elementen met breedte en hoogte. Laat een handmatige hoeveelheid leeg om de formule te gebruiken.</p>';
         if($materialSource!==null)echo '<div class="calc-recipe-fields"><label>Zoek een gecontroleerd materiaal<input id="calc-recipe-material-query" type="search" value="'.$recipeEscape($materialQuery).'" maxlength="120" placeholder="Artikelcode, leverancier of omschrijving"></label><div><button type="button" id="calc-recipe-material-search" class="calc-secondary-button">Prijslijst zoeken</button><span id="calc-recipe-material-status" role="status"></span></div></div>';
         $editorLines=is_array($recipeEditor['lines']??null)?array_values($recipeEditor['lines']):[];
@@ -215,8 +228,8 @@ if($recipeEditor!==null){
         $renderRecipeLine(['key'=>'__KEY__','cost_type'=>'material','unit'=>'st','factor'=>'1','unit_cost'=>''],'__INDEX__');
         echo '</template><div class="calc-form-actions"><button type="button" id="calc-recipe-add" class="calc-secondary-button">Receptregel toevoegen</button>';
         if($recipeEditingGroup!==null)echo '<label><input type="checkbox" name="refresh_prices" value="1"> Gekozen catalogusprijzen en tariefcodes opnieuw controleren</label>';
-        echo '<input type="hidden" name="dwelling_application[form_complete]" value="'.($recipeDwellingCanComplete?'1':'0').'">';
-        echo '<button type="submit">'.($libraryCandidate!==null?'Bibliotheekrecept toepassen en doorrekenen':'Recept opslaan en doorrekenen').'</button><a href="'.$workbenchUrl.'?draft_id='.$draft.'#calc-recipes">Sluiten</a></div><p class="muted">De opgeslagen prijzen blijven gelden totdat actualiseren uitdrukkelijk is gekozen. Verpakkingsafronding wordt apart getoond; de inkoopkosten tellen één keer mee.</p></form>';
+        if($selectedElement>0)echo '<input type="hidden" name="dwelling_application[form_complete]" value="'.($recipeDwellingCanComplete?'1':'0').'">';
+        echo '<button type="submit">'.($libraryCandidate!==null?'Bibliotheekrecept toepassen en doorrekenen':($selectedElement>0?'Recept opslaan en parametrisch doorrekenen':'Standaardrecept aan calculatie toevoegen')).'</button><a href="'.$workbenchUrl.'?draft_id='.$draft.'#calc-recipes">Sluiten</a></div><p class="muted">De opgeslagen prijzen blijven gelden totdat actualiseren uitdrukkelijk is gekozen. Verpakkingsafronding wordt apart getoond; de inkoopkosten tellen één keer mee.</p></form>';
     }
 }
 echo '</section></details>';
