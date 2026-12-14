@@ -21,10 +21,12 @@ import java.util.concurrent.Executors;
 /** Live, personal, revision-specific Office-test work packages. No external document sharing. */
 public final class WorkPackagesActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService photoIo = Executors.newSingleThreadExecutor();
     private LinearLayout root;
     private ScrollView scroll;
     private String token;
-    private int generation;
+    private volatile int generation;
+    private int albumRequest;
     private boolean visible;
     private AlertDialog preview;
     private PdfRenderer pdf;
@@ -65,7 +67,7 @@ public final class WorkPackagesActivity extends Activity {
         super.onStop();
         if (!isChangingConfigurations()) finish();
     }
-    @Override public void onDestroy() { if(reader!=null)reader.stop(); closePreview(); io.shutdownNow(); super.onDestroy(); }
+    @Override public void onDestroy() { if(reader!=null)reader.stop(); closePreview(); io.shutdownNow(); photoIo.shutdownNow(); super.onDestroy(); }
     private int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
     private void label(String value,int size) {
         TextView view=new TextView(this); view.setText(value); view.setTextSize(size);
@@ -134,15 +136,52 @@ public final class WorkPackagesActivity extends Activity {
     }
     private void showMessage(JSONObject m){
         if(!current(generation,token))return;
+        final int request=++generation;
+        final String expected=token;
         clear(m.optString("project_title"));
         button("Terug naar berichten",this::loadMailbox);
         label(m.optString("sender")+" · "+m.optString("sent_at")+" UTC",14);
         if(!m.isNull("reply_event_id"))label("Antwoord op jouw melding",14);
         label(m.optString("body"),18);
         JSONArray docs=m.optJSONArray("documents");
+        java.util.List<JSONObject> photos=new java.util.ArrayList<>();
         if(docs!=null)for(int i=0;i<docs.length();i++){
             JSONObject doc=docs.optJSONObject(i);
-            if(doc!=null)button(doc.optString("title"),()->openMessageDocument(m,doc));
+            if(doc==null)continue;
+            if(isPhoto(doc))photos.add(doc);
+            else button(doc.optString("title"),()->openMessageDocument(m,doc));
+        }
+        if(!photos.isEmpty()){
+            label("Fotoalbum · "+photos.size(),18);
+            LinearLayout row=null;
+            for(int i=0;i<photos.size();i++){
+                final int index=i;
+                JSONObject doc=photos.get(i);
+                if(i%2==0){
+                    row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+                    root.addView(row,new LinearLayout.LayoutParams(-1,-2));
+                }
+                ImageView tile=new ImageView(this);
+                tile.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                tile.setImageResource(android.R.drawable.ic_menu_gallery);
+                tile.setContentDescription("Open foto "+doc.optString("title"));
+                LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(132),1);
+                size.setMargins(dp(4),dp(4),dp(4),dp(4));row.addView(tile,size);
+                tile.setOnClickListener(v->openMessagePhoto(m,photos,index));
+                photoIo.execute(()->{
+                    if(request!=generation||Thread.currentThread().isInterrupted())return;
+                    try{
+                        byte[] bytes=new Api().downloadOfficeMessage(expected,m.getString("message_id"),doc);
+                        Bitmap thumb=decodePhoto(bytes,480);
+                        runOnUiThread(()->{
+                            if(current(request,expected)&&tile.isAttachedToWindow())tile.setImageBitmap(thumb);
+                            else thumb.recycle();
+                        });
+                    }catch(Exception e){runOnUiThread(()->{
+                        if(current(request,expected))tile.setContentDescription("Foto niet beschikbaar; tik om opnieuw te proberen. "+doc.optString("title"));
+                    });}
+                });
+            }
         }
         if(m.isNull("read_at"))button("Ik heb dit gelezen",()->acknowledgeMessage(m));
         else label("Gelezen",16);
@@ -170,6 +209,36 @@ public final class WorkPackagesActivity extends Activity {
                     try{showPreview(doc,data);}catch(Exception e){closePreview();label("Bijlage kan niet worden weergegeven.",16);}
                 });
             }catch(Exception e){runOnUiThread(()->{if(current(request,expected)){showMessage(m);label("Bijlage niet beschikbaar. Vernieuw de vrijgave.",16);}});}
+        });
+    }
+    private static boolean isPhoto(JSONObject doc){
+        return "image/jpeg".equals(doc.optString("mime_type"))||"image/png".equals(doc.optString("mime_type"));
+    }
+    private static Bitmap decodePhoto(byte[] data,int max)throws Exception{
+        BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;
+        BitmapFactory.decodeByteArray(data,0,data.length,options);
+        if(options.outWidth<1||options.outHeight<1)throw new IllegalArgumentException("Invalid image");
+        int sample=1;while(Math.max(options.outWidth,options.outHeight)/sample>max)sample*=2;
+        options.inSampleSize=sample;options.inJustDecodeBounds=false;
+        Bitmap bitmap=BitmapFactory.decodeByteArray(data,0,data.length,options);
+        if(bitmap==null)throw new IllegalArgumentException("Invalid image");
+        return bitmap;
+    }
+    private void openMessagePhoto(JSONObject m,java.util.List<JSONObject> photos,int index){
+        if(!current(generation,token)||index<0||index>=photos.size())return;
+        closePreview();
+        int request=generation, sequence=++albumRequest;String expected=token;JSONObject doc=photos.get(index);
+        Toast.makeText(this,"Foto ophalen…",Toast.LENGTH_SHORT).show();
+        io.execute(()->{
+            try{
+                byte[] data=new Api().downloadOfficeMessage(expected,m.getString("message_id"),doc);
+                runOnUiThread(()->{
+                    if(!current(request,expected)||sequence!=albumRequest)return;
+                    try{showPreview(doc,data,index>0?()->openMessagePhoto(m,photos,index-1):null,
+                        index+1<photos.size()?()->openMessagePhoto(m,photos,index+1):null,(index+1)+" / "+photos.size());}
+                    catch(Exception e){closePreview();Toast.makeText(this,"Foto niet beschikbaar.",Toast.LENGTH_LONG).show();}
+                });
+            }catch(Exception e){runOnUiThread(()->{if(current(request,expected)&&sequence==albumRequest)Toast.makeText(this,"Foto niet beschikbaar. Probeer opnieuw.",Toast.LENGTH_LONG).show();});}
         });
     }
     private void showPackage(JSONObject p) {
@@ -270,7 +339,8 @@ public final class WorkPackagesActivity extends Activity {
             }
         });
     }
-    private void showPreview(JSONObject doc,byte[] data)throws Exception {
+    private void showPreview(JSONObject doc,byte[] data)throws Exception {showPreview(doc,data,null,null,null);}
+    private void showPreview(JSONObject doc,byte[] data,Runnable previous,Runnable next,String position)throws Exception {
         closePreview();
         String mime=doc.optString("mime_type");
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
@@ -302,14 +372,16 @@ public final class WorkPackagesActivity extends Activity {
             next.setOnClickListener(v->{if(page[0]+1<pdf.getPageCount()){page[0]++;render.run();}});
             render.run();
         }else if("image/jpeg".equals(mime)||"image/png".equals(mime)){
-            BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;
-            BitmapFactory.decodeByteArray(data,0,data.length,options);
-            if(options.outWidth<1||options.outHeight<1)throw new IllegalArgumentException("Invalid image");
-            int sample=1;while(Math.max(options.outWidth,options.outHeight)/sample>2048)sample*=2;
-            options.inSampleSize=sample;options.inJustDecodeBounds=false;
-            rendered=BitmapFactory.decodeByteArray(data,0,data.length,options);
-            if(rendered==null)throw new IllegalArgumentException("Invalid image");
-            ImageView image=new ImageView(this);image.setAdjustViewBounds(true);image.setImageBitmap(rendered);panel.addView(image);
+            rendered=decodePhoto(data,4096);
+            AlbumPhotoView image=new AlbumPhotoView(rendered,previous,next);
+            panel.addView(image,new LinearLayout.LayoutParams(-1,Math.max(dp(240),getResources().getDisplayMetrics().heightPixels*2/3)));
+            if(position!=null){
+                LinearLayout controls=new LinearLayout(this);Button prev=new Button(this),forward=new Button(this);TextView number=new TextView(this);
+                prev.setText("Vorige");forward.setText("Volgende");number.setText(position);
+                prev.setEnabled(previous!=null);forward.setEnabled(next!=null);
+                prev.setOnClickListener(v->{if(previous!=null)previous.run();});forward.setOnClickListener(v->{if(next!=null)next.run();});
+                controls.addView(prev,new LinearLayout.LayoutParams(0,-2,1));controls.addView(number);controls.addView(forward,new LinearLayout.LayoutParams(0,-2,1));panel.addView(controls);
+            }
         }else if(mailbox&&"audio/wav".equals(mime)&&data.length<=960044){
             File[] leftovers=getCacheDir().listFiles((dir,name)->name.startsWith("onsite-office-audio-")&&name.endsWith(".wav"));
             if(leftovers!=null)for(File old:leftovers)old.delete();
@@ -330,6 +402,61 @@ public final class WorkPackagesActivity extends Activity {
         preview.setOnDismissListener(d->{preview=null;releaseDocument();});
         preview.show();
         preview.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if(isPhoto(doc))preview.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+    /** Bounded image matrix; pinch to zoom, drag when zoomed and swipe at fit scale. */
+    private final class AlbumPhotoView extends ImageView {
+        private final Bitmap bitmap;
+        private final android.graphics.Matrix matrix=new android.graphics.Matrix();
+        private final android.view.ScaleGestureDetector pinch;
+        private final Runnable previous,next;
+        private float fit=1f,zoom=1f,x,y,lastX,lastY,startX,startY;
+        private boolean multi;
+        AlbumPhotoView(Bitmap bitmap,Runnable previous,Runnable next){
+            super(WorkPackagesActivity.this);this.bitmap=bitmap;this.previous=previous;this.next=next;
+            setScaleType(ScaleType.MATRIX);setImageBitmap(bitmap);setBackgroundColor(android.graphics.Color.BLACK);
+            setContentDescription("Projectfoto; knijp om in of uit te zoomen");
+            pinch=new android.view.ScaleGestureDetector(WorkPackagesActivity.this,new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){
+                @Override public boolean onScale(android.view.ScaleGestureDetector detector){
+                    float old=zoom;zoom=Math.max(1f,Math.min(6f,zoom*detector.getScaleFactor()));
+                    float ratio=zoom/old;
+                    x=detector.getFocusX()-(detector.getFocusX()-x)*ratio;
+                    y=detector.getFocusY()-(detector.getFocusY()-y)*ratio;
+                    apply();return true;
+                }
+            });
+        }
+        @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+            super.onSizeChanged(w,h,oldW,oldH);
+            if(w>0&&h>0){fit=Math.min((float)w/bitmap.getWidth(),(float)h/bitmap.getHeight());zoom=1f;x=0;y=0;apply();}
+        }
+        private void apply(){
+            float width=bitmap.getWidth()*fit*zoom,height=bitmap.getHeight()*fit*zoom;
+            x=width<=getWidth()?(getWidth()-width)/2:Math.min(0,Math.max(getWidth()-width,x));
+            y=height<=getHeight()?(getHeight()-height)/2:Math.min(0,Math.max(getHeight()-height,y));
+            matrix.setScale(fit*zoom,fit*zoom);matrix.postTranslate(x,y);setImageMatrix(matrix);
+        }
+        @Override public boolean onTouchEvent(android.view.MotionEvent event){
+            if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
+            pinch.onTouchEvent(event);
+            switch(event.getActionMasked()){
+                case android.view.MotionEvent.ACTION_DOWN:
+                    startX=lastX=event.getX();startY=lastY=event.getY();multi=false;return true;
+                case android.view.MotionEvent.ACTION_POINTER_DOWN: multi=true;return true;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    if(!multi&&!pinch.isInProgress()&&zoom>1f){x+=event.getX()-lastX;y+=event.getY()-lastY;apply();}
+                    lastX=event.getX();lastY=event.getY();return true;
+                case android.view.MotionEvent.ACTION_UP:
+                    if(!multi&&zoom<=1.01f&&Math.abs(event.getX()-startX)>dp(70)&&Math.abs(event.getY()-startY)<dp(60)){
+                        Runnable action=event.getX()<startX?next:previous;if(action!=null)action.run();
+                    }else if(!multi&&Math.abs(event.getX()-startX)<dp(8)&&Math.abs(event.getY()-startY)<dp(8))performClick();
+                    if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);return true;
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);return true;
+                default:return true;
+            }
+        }
+        @Override public boolean performClick(){super.performClick();return true;}
     }
     private void closePreview(){
         AlertDialog dialog=preview;preview=null;
