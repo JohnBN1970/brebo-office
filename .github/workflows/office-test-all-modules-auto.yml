@@ -43,6 +43,26 @@ jobs:
           --health-interval=10s --health-timeout=5s --health-retries=8
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Verify central CSS guard
+        run: python3 scripts/ci/check_companycontrol_inline_css.py --self-test
+      - name: Reject new or changed inline CSS in CompanyControl
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+        env:
+          CSS_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CSS_BASE"
+          git cat-file -e "$CSS_BASE^{commit}"
+          python3 scripts/ci/check_companycontrol_inline_css.py --base "$CSS_BASE"
+          if ! git diff --quiet "$CSS_BASE" HEAD -- scripts/ci/check_companycontrol_inline_css.py; then
+            python3 scripts/ci/check_companycontrol_inline_css.py --inventory
+          fi
+      - name: Inventory existing CompanyControl inline CSS on manual audit
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 scripts/ci/check_companycontrol_inline_css.py --inventory
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
