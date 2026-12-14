@@ -217,7 +217,7 @@ $repo->saveBuildingRecipe(1,7,19,2,$linked,$rights,$token(),$materials);
 
 // Packaged templates can be added to the canonical calculation before a building exists.
 require_once __DIR__.'/../src/Calculation/OfficeCalcStandardRecipeCatalog.php';
-$templates=\\Brebo\\Office\\Calculation\\OfficeCalcStandardRecipeCatalog::all();
+$templates=\Brebo\Office\Calculation\OfficeCalcStandardRecipeCatalog::all();
 $expect(count($templates)>=4,'Packaged standard recipe library is present');
 $templateCodes=array_column($templates,'code');
 $expect(count($templateCodes)===count(array_unique($templateCodes)),'Packaged recipe codes are unique');
@@ -228,7 +228,7 @@ foreach($templates as $template){
             &&$line['basis']==='source'&&$line['unit_cost']==='0.0000','Template line has a typed parameter and no invented price');
     }
 }
-$standalone=\\Brebo\\Office\\Calculation\\OfficeCalcStandardRecipeCatalog::editorInput('kozijn-vervangen');
+$standalone=\Brebo\Office\Calculation\OfficeCalcStandardRecipeCatalog::editorInput('kozijn-vervangen');
 $standalone['recipe_quantity']='16';
 $linksBefore=(int)$db->query('SELECT COUNT(*) FROM office_calc_line_building_sources')->fetchColumn();
 $repo->saveBuildingRecipe(1,7,0,0,$standalone,$rights,$token(),$materials);
