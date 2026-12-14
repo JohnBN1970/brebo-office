@@ -105,9 +105,15 @@ foreach($recipeGroups as $group){
     }
     echo '</tbody></table></div><p class="calc-recipe-summary"><strong>'.$recipeEscape($group['labor_hours']).' arbeidsuren</strong><strong>Directe kosten € '.number_format((float)$group['direct_cost'],2,',','.').'</strong><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id='.rawurlencode($group['instance_id']).'#calc-recipes">Recept bewerken en herberekenen</a></p></section></details>';
 }
+$templateCode='';$templateInfo=null;
 if($recipeEditor!==null){
     $templateCode=is_string($recipeEditor['template_code']??null)?trim($recipeEditor['template_code']):'';
-    $templateInfo=$templateCode!==''?\Brebo\Office\Calculation\OfficeCalcStandardRecipeCatalog::find($templateCode):null;
+    if($templateCode!==''){
+        try{$templateInfo=\Brebo\Office\Calculation\OfficeCalcStandardRecipeCatalog::find($templateCode);}
+        catch(DomainException $error){$libraryError=$error->getMessage();echo '<p class="calc-alert" role="alert">'.$recipeEscape($libraryError).'</p>';$recipeEditor=null;}
+    }
+}
+if($recipeEditor!==null){
     if($templateInfo!==null && $libraryCandidate===null)
         $recipeElements=array_filter($recipeElements,static fn(array $entry):bool=>(string)$entry['unit']===$templateInfo['unit']);
     if($libraryCandidate!==null){
