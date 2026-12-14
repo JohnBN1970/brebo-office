@@ -96,17 +96,31 @@ php "$stage/run.php" --verify "$release"
 env=/etc/brebo/office-test-market-monitor.env
 [[ -f "$env" && ! -L "$env" && "$(stat -c '%U:%a' "$env")" = root:600 ]] || deny PRIVATE_JOB_ENV_REQUIRED
 id brebo-deploy >/dev/null || deny DEPLOY_USER_REQUIRED
-copy_reviewed "$release/deployment/vps/brebo-office-test-market-monitor.service" "$stage/brebo-office-test-market-monitor.service" 03a6c5edb92838dffd94161b89d71a76fe5b1e4b
+[[ "$(id -u brebo-deploy)" =~ ^[1-9][0-9]*$ && "$(id -g brebo-deploy)" =~ ^[1-9][0-9]*$ ]] || deny NONROOT_DEPLOY_ID_REQUIRED
+getent group "$(id -g brebo-deploy)" >/dev/null || deny DEPLOY_PRIMARY_GROUP_REQUIRED
+copy_reviewed "$release/deployment/vps/brebo-office-test-market-monitor.service" "$stage/brebo-office-test-market-monitor.service" f4c2fffe33dbe4004b69755cd668ef49455a009f
 copy_reviewed "$release/deployment/vps/brebo-office-test-market-monitor.timer" "$stage/brebo-office-test-market-monitor.timer" f274bf5b5f969cebf1b35fbf9c4f30f2de84ad8b
+# Only the exact previously installed #2550 service may be replaced by this repair.
+upgrade_service=no
 for unit in brebo-office-test-market-monitor.service brebo-office-test-market-monitor.timer; do
     dest="/etc/systemd/system/$unit"
     if [[ -e "$dest" || -L "$dest" ]]; then
         [[ -f "$dest" && ! -L "$dest" && "$(stat -c '%U:%a' "$dest")" = root:644 ]] || deny EXISTING_UNIT_UNSAFE
-        cmp -s "$stage/$unit" "$dest" || deny EXISTING_UNIT_DIFFERS_REVIEW_REQUIRED
+        if ! cmp -s "$stage/$unit" "$dest"; then
+            [[ "$unit" = brebo-office-test-market-monitor.service && "$(git hash-object "$dest")" = 03a6c5edb92838dffd94161b89d71a76fe5b1e4b ]] || deny EXISTING_UNIT_DIFFERS_REVIEW_REQUIRED
+            upgrade_service=yes
+        fi
     fi
     [[ ! -e "/etc/systemd/system/$unit.d" && ! -e "/run/systemd/system/$unit.d" ]] || deny EXISTING_DROPIN_REVIEW_REQUIRED
 done
 check_release
+if [[ "$upgrade_service" = yes ]]; then
+    # No active timer/service is stopped or silently changed. An active/unknown
+    # state requires separate operator review before replacing the old unit.
+    [[ "$(systemctl is-active brebo-office-test-market-monitor.service || true)" = inactive ]] || deny SERVICE_NOT_INACTIVE
+    [[ "$(systemctl is-active brebo-office-test-market-monitor.timer || true)" = inactive ]] || deny TIMER_NOT_INACTIVE
+    [[ "$(systemctl is-enabled brebo-office-test-market-monitor.timer || true)" = disabled ]] || deny TIMER_NOT_DISABLED
+fi
 systemd-analyze verify "$stage/brebo-office-test-market-monitor.service" "$stage/brebo-office-test-market-monitor.timer"
 systemd-analyze calendar 'Mon *-*-* 08:00:00 Europe/Amsterdam'
 for unit in brebo-office-test-market-monitor.service brebo-office-test-market-monitor.timer; do
@@ -115,6 +129,19 @@ for unit in brebo-office-test-market-monitor.service brebo-office-test-market-mo
         install -o root -g root -m 644 "$stage/$unit" "$dest"
     fi
 done
-systemctl daemon-reload
+if [[ "$upgrade_service" = yes ]]; then
+    dest=/etc/systemd/system/brebo-office-test-market-monitor.service
+    [[ "$(git hash-object "$dest")" = 03a6c5edb92838dffd94161b89d71a76fe5b1e4b ]] || deny EXISTING_UNIT_DIFFERS_REVIEW_REQUIRED
+    install -o root -g root -m 600 "$dest" "$stage/previous.service"
+    install -o root -g root -m 644 "$stage/brebo-office-test-market-monitor.service" "$dest"
+    if ! systemctl daemon-reload; then
+        install -o root -g root -m 644 "$stage/previous.service" "$dest"
+        systemctl daemon-reload || true
+        deny UNIT_RELOAD_FAILED
+    fi
+    echo MARKET_SERVICE_GROUP=PRIMARY_GROUP
+else
+    systemctl daemon-reload
+fi
 echo MARKET_UNITS=INSTALLED_NOT_STARTED
 echo MARKET_FLAGS_CHANGED=NO

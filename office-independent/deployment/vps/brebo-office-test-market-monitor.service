@@ -7,7 +7,6 @@ ConditionPathExists=/etc/brebo/office-test-market-monitor.env
 [Service]
 Type=oneshot
 User=brebo-deploy
-Group=brebo-deploy
 EnvironmentFile=/etc/brebo/office-test-market-monitor.env
 WorkingDirectory=/srv/brebo/office-test/current
 ExecStartPre=/usr/bin/php /srv/brebo/office-test/current/bin/office-market-monitor-import.php OFFICE-TEST --check

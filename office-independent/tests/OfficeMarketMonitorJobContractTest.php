@@ -24,7 +24,9 @@ foreach([
 ] as [$source,$needle]){
     if(!str_contains($source,$needle))throw new RuntimeException('Missing market job boundary: '.$needle);
 }
-if(str_contains($service,'User=root')||str_contains($service,'SuccessExitStatus=2'))throw new RuntimeException('Unsafe job identity or hidden partial coverage');
+if(str_contains($service,'User=root')||str_contains($service,'SuccessExitStatus=2')||preg_match('/^Group=/m',$service))throw new RuntimeException('Unsafe job identity, hard-coded group or hidden partial coverage');
+$legacyService=str_replace("User=brebo-deploy\n","User=brebo-deploy\nGroup=brebo-deploy\n",$service);
+if(sha1('blob '.strlen($legacyService)."\0".$legacyService)!=='03a6c5edb92838dffd94161b89d71a76fe5b1e4b')throw new RuntimeException('Repair must change only the legacy hard-coded group');
 require_once $root.'/src/Documents/OfficeAiProposalClient.php';
 if(\Brebo\Office\Documents\OfficeAiProposalClient::checkMarketWeekRoute()!=='LOCAL_DISABLED')
     throw new RuntimeException('Market readiness must fail closed with no local activation');
@@ -38,6 +40,8 @@ $installer=file_get_contents($root.'/deployment/vps/market-monitor-install.sh');
 foreach(['ROOT_REQUIRED','PRIVATE_ROOT_COPY_REQUIRED','ACTIVE_RELEASE_MISMATCH','flock -n 9','REVIEWED_BLOB_MISMATCH','MARKET_BACKUP=PASS','gzip -t','--install-units','MARKET_UNITS=INSTALLED_NOT_STARTED'] as $guard)
     if(!str_contains($installer,$guard))throw new RuntimeException('Missing install guard: '.$guard);
 if(str_contains($installer,'systemctl enable')||str_contains($installer,'systemctl start'))throw new RuntimeException('Unit installer must not activate runtime');
+foreach(['NONROOT_DEPLOY_ID_REQUIRED','DEPLOY_PRIMARY_GROUP_REQUIRED','03a6c5edb92838dffd94161b89d71a76fe5b1e4b','SERVICE_NOT_INACTIVE','TIMER_NOT_INACTIVE','TIMER_NOT_DISABLED','UNIT_RELOAD_FAILED','MARKET_SERVICE_GROUP=PRIMARY_GROUP'] as $guard)
+    if(!str_contains($installer,$guard))throw new RuntimeException('Missing narrowly scoped service upgrade guard: '.$guard);
 $chain=file_get_contents($root.'/src/Documents/OfficeMarketSchemaChain.php');
 foreach(['OfficeMarketImpactFinance','OfficeMarketIndex'] as $retired)
     if(str_contains($installer,$retired)||str_contains($chain,$retired)||str_contains($cli,$retired))
@@ -49,7 +53,7 @@ foreach([
     ['src/Documents/OfficeMarketMonitorSchema.php','74885d11aacc120e75069b4e45dce01a01850a63'],
     ['src/Documents/OfficeMarketReview.php','d02591593256ca0f1ebbb1d9a0c45dc3f8d440d9'],
     ['src/Documents/OfficeMarketSchemaChain.php','db5e7c149b05313264916a0684824b3ac0656c31'],
-    ['deployment/vps/brebo-office-test-market-monitor.service','03a6c5edb92838dffd94161b89d71a76fe5b1e4b'],
+    ['deployment/vps/brebo-office-test-market-monitor.service','f4c2fffe33dbe4004b69755cd668ef49455a009f'],
     ['deployment/vps/brebo-office-test-market-monitor.timer','f274bf5b5f969cebf1b35fbf9c4f30f2de84ad8b'],
 ] as [$relative,$hash]){
     $bytes=file_get_contents($root.'/'.$relative);
