@@ -127,6 +127,11 @@ jobs:
           PHP
           php office-independent/tests/OfficeInnovationIdeaTest.php
           php office-independent/tests/OfficeInnovationIdeaHttpTest.php
+      - name: Verify private strategy revisions and employee timeline in disposable MariaDB
+        run: |
+          set -euo pipefail
+          php -r '$db=new PDO("mysql:host=127.0.0.1;port=3307","root","fixture-root-only",[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$db->exec("CREATE DATABASE office_strategy_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          OFFICE_STRATEGY_TEST_DSN='mysql:host=127.0.0.1;port=3307;dbname=office_strategy_ci;charset=utf8mb4' php office-independent/tests/OfficeStrategyTest.php
       - name: Verify market-monitor feed contracts and isolated source-evidence migration
         env:
           OFFICE_MARKET_CI_DSN: mysql:host=127.0.0.1;port=3307;dbname=brebo_office_test;charset=utf8mb4
@@ -551,6 +556,7 @@ jobs:
       - name: Validate dashboard calculations, privacy and preferences
         run: |
           php office-independent/tests/OfficeDashboardSuiteTest.php
+          php office-independent/tests/OfficeStrategyTest.php
           php office-independent/tests/OfficeVpsDashboardActivationTest.php
           php office-independent/tests/OfficePersonalDashboardIntegrationTest.php
           php office-independent/tests/OfficePersonalDashboardRouteTest.php

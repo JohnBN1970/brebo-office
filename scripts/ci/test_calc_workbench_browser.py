@@ -34,7 +34,7 @@ fixture = """
 <ul id="calc-element-list"><li><details><summary>31 Buitenwandopeningen</summary>
 <a class="calc-building-element">Kunststof kozijnen</a><a class="calc-building-element">Houten kozijnen</a>
 </details></li><li><details open><summary>27 Daken</summary></details></li></ul>
-<form id="calc-inline-new"><input name="labor_driver" value="hours"><input name="building_element_id" value="99"><input name="building_element_revision" value="2"><input name="source_building_id" value="17"></form>\n<a class="calc-recipe-prefill" href="#calc-inline-new" data-recipe-code="install" data-recipe-quantity="2.1250" data-recipe-unit="st">Voorbereiden</a>\n<input form="calc-inline-new" name="description"><input form="calc-inline-new" name="unit"><select form="calc-inline-new" name="cost_type"><option value="material">Material</option><option value="labor">Labor</option></select><input form="calc-inline-new" name="unit_price_eur" value="12"><input form="calc-inline-new" name="material_loss_percent" value="5"><input form="calc-inline-new" name="extra_labor_hours" value="3">\n<select form="calc-inline-new" name="labor_rate_code"><option></option><option data-hourly-rate="52.50">Glaszetter</option></select>
+<form id="calc-inline-new"><input type="hidden" name="component_adjustment_mode" value="1"><input name="labor_driver" value="hours"><input name="building_element_id" value="99"><input name="building_element_revision" value="2"><input name="source_building_id" value="17"></form>\n<a class="calc-recipe-prefill" href="#calc-inline-new" data-recipe-code="install" data-recipe-quantity="2.1250" data-recipe-unit="st">Voorbereiden</a>\n<input form="calc-inline-new" name="description"><input form="calc-inline-new" name="unit"><select form="calc-inline-new" name="cost_type"><option value="material">Material</option><option value="labor">Labor</option></select><input form="calc-inline-new" name="unit_price_eur" value="12"><input form="calc-inline-new" name="material_loss_percent" value="5"><input form="calc-inline-new" name="extra_labor_hours" value="3">\n<select form="calc-inline-new" name="labor_rate_code"><option></option><option data-hourly-rate="52.50">Glaszetter</option></select>
 <input form="calc-inline-new" name="labor_hourly_rate"><input form="calc-inline-new" name="labor_norm"><input form="calc-inline-new" name="labor_hours"><input form="calc-inline-new" name="quantity" value="3">
 <form class="calc-line-properties"><div class="calc-fields"><select name="rule_type"><option value="normal">Normaal</option><option value="adjustable">Verrekenbaar</option><option value="distributed">Verdisconterend</option></select><label data-rule-actual hidden>Werkelijke hoeveelheid<input name="actual_quantity"></label><fieldset data-rule-distribution hidden>Verdeling</fieldset></div></form>
 <div class="calc-recipe-line"><label data-recipe-parent-label hidden>Afhankelijke bronregel</label></div>
@@ -55,7 +55,7 @@ fixture = """
 </section>
 <div id="print-fixture"><input type="checkbox" data-print-section-control="s1" checked><input type="checkbox" data-print-recipe-control="s1-r1" checked><input type="checkbox" data-print-line-control="l1" checked><input type="checkbox" data-print-column-control="labor" checked>
 <p id="print-fixed-total">190.22345678</p><table><tbody><tr id="print-recipe" data-print-section="s1"><td>Recept</td></tr><tr id="print-line" data-print-section="s1" data-print-recipe="s1-r1" data-print-line="l1"><td>Arbeid</td><td data-print-column="labor">120</td></tr><tr id="print-other" data-print-section="s1"><td>Losse regel</td></tr></tbody></table></div>
-<script>window.unapprovedScriptRan=true</script><output></output>
+<script>window.unapprovedScriptRan=true</script><output></output><input form="calc-inline-new" type="number" name="component_labor" value="0"><input form="calc-inline-new" type="number" name="component_material" value="0"><input form="calc-inline-new" type="number" name="component_equipment" value="0"><input form="calc-inline-new" type="number" name="component_other" value="0"><input form="calc-inline-new" type="number" name="component_subcontract" value="0"><output id="mixed-preview" form="calc-inline-new" name="component_total"></output>
 """
 checks = """
 const find = selector => document.querySelector(selector);
@@ -166,12 +166,26 @@ for (const theme of ['day','night']) {
     }
 }
 const themeReadable=themeFailures.length===0;
-if (collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && inactiveDwellingsExcluded && dwellingZeroPreserved && staleGeometryCleared && sourceWarningVisible && changedDwellingSourceBlocked && normalSourceRestored && oversizedFormBlocked && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
+for(const [kind,value] of Object.entries({labor:'125',material:'450',equipment:'25',other:'10',subcontract:'5'})){
+    const input=find('[name=component_'+kind+']');
+    input.value=value;
+    input.dispatchEvent(new Event('input'));
+}
+queueMicrotask(()=>{
+const mixedPreview=find('#mixed-preview').value==='615,00';
+for(const [name,value] of Object.entries({quantity:'10',labor_hourly_rate:'50',labor_norm:'2.5',material_loss_percent:'10',extra_labor_hours:'5'})){
+    const input=find('[name='+name+']');input.value=value;input.dispatchEvent(new Event('input'));
+}
+queueMicrotask(()=>{
+const correctionPreview=find('#mixed-preview').value==='685,00'&&find('[name=labor_hours]').value==='25';
+if (mixedPreview && correctionPreview && collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && inactiveDwellingsExcluded && dwellingZeroPreserved && staleGeometryCleared && sourceWarningVisible && changedDwellingSourceBlocked && normalSourceRestored && oversizedFormBlocked && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
     && ruleDialogOpened && ruleDialogClosed && structureVisible && structureClosed && recipeFolded && parentFolded && childStillFolded && recipeRestored && recipePrintHidden && sectionPrintHidden && linePrintHidden && columnPrintHidden && printTotalUnchanged) {
     find('output').textContent = 'PASS';
 } else {
-    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,inactiveDwellingsExcluded,dwellingZeroPreserved,staleGeometryCleared,sourceWarningVisible,changedDwellingSourceBlocked,normalSourceRestored,oversizedFormBlocked,themeFailures});
+    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,inactiveDwellingsExcluded,dwellingZeroPreserved,staleGeometryCleared,sourceWarningVisible,changedDwellingSourceBlocked,normalSourceRestored,oversizedFormBlocked,themeFailures,mixedPreview,correctionPreview});
 }
+});
+});
 """
 browser = shutil.which("google-chrome") or shutil.which("chromium")
 if browser is None:

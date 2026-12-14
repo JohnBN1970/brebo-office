@@ -44,9 +44,17 @@ $db->exec("CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active I
   INSERT INTO office_operator_accounts VALUES(17,1,1),(18,1,1);
   INSERT INTO office_projects VALUES(1,'Fictief dashboardproject','active'),(2,'Privéproject van een ander','active');
   INSERT INTO office_project_memberships VALUES(17,1,'read'),(18,2,'read');");
+require_once __DIR__.'/../src/Strategy/OfficeStrategy.php';
+$strategyColumns=array_map(static fn($c)=>$c.($c==='revision'||$c==='plan_year'?' INTEGER':' TEXT'),\Brebo\Office\Strategy\OfficeStrategy::COLUMNS);
+$db->exec('CREATE TABLE office_strategy_revisions('.implode(',',$strategyColumns).',PRIMARY KEY(dossier_id,revision))');
+$db->exec("INSERT INTO office_operator_accounts VALUES(19,1,0)");
+foreach([17,18] as $operator)foreach(['read','edit','review','publish'] as $permission)$db->prepare("INSERT INTO office_module_permissions VALUES(?,'strategy',?)")->execute([$operator,$permission]);
 $token=bin2hex(random_bytes(32));
 $q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 $q->execute([hash('sha256',$token),'17',gmdate('Y-m-d H:i:s',time()+3600)]);
+$reviewToken=bin2hex(random_bytes(32));$staffToken=bin2hex(random_bytes(32));
+$q->execute([hash('sha256',$reviewToken),'18',gmdate('Y-m-d H:i:s',time()+3600)]);
+$q->execute([hash('sha256',$staffToken),'19',gmdate('Y-m-d H:i:s',time()+3600)]);
 $preferences=json_encode(['version'=>2,'boards'=>[
   'main'=>['name'=>'Mijn privé-indeling','columns'=>2,'widgets'=>['projects','planned']],
   'second'=>['name'=>'Tweede indeling','columns'=>1,'widgets'=>['projects']],
@@ -55,7 +63,7 @@ $q=$db->prepare('INSERT INTO office_dashboard_preferences VALUES(?,?)');
 $q->execute([17,$preferences]);
 $public=realpath(__DIR__.'/../public');
 $decoration=$fixtureDirectory===null?'':'require '.var_export(dirname($public).'/src/Intake/OfficeNavigation.php',true).'; \\Brebo\\Office\\Intake\\OfficeNavigation::register(); ';
-file_put_contents($dir.'/router.php','<?php $_SERVER["HTTPS"]="on"; if(isset($_GET["presentation_fixture"]))putenv("OFFICE_FINANCE_PRESENTATION_MODE=enabled"); '.$decoration.'require '.var_export($public.'/office-personal-dashboard.php',true).';');
+file_put_contents($dir.'/router.php','<?php $_SERVER["HTTPS"]="on"; if(isset($_GET["presentation_fixture"]))putenv("OFFICE_FINANCE_PRESENTATION_MODE=enabled"); '.$decoration.'require (parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH)==="/office-test/directie"?'.var_export($public.'/office-strategy.php',true).':'.var_export($public.'/office-personal-dashboard.php',true).');');
 $socket=stream_socket_server('tcp://127.0.0.1:0');
 $address=stream_socket_get_name($socket,false);
 fclose($socket);
@@ -65,6 +73,7 @@ $env=array_merge(getenv(),[
   'OFFICE_CRM_SESSION_MODE'=>'enabled','OFFICE_INTAKE_PDO_DSN'=>'sqlite:'.$dir.'/fixture.sqlite',
   'OFFICE_INTAKE_DB_USER'=>'','OFFICE_INTAKE_DB_PASSWORD'=>'',
   'OFFICE_DASHBOARD_CSRF_SECRET'=>bin2hex(random_bytes(32)),
+  'OFFICE_TEST_STRATEGY_ENABLED'=>'enabled','OFFICE_TEST_STRATEGY_SCHEMA_VERIFIED'=>'enabled',
   'OFFICE_PRIVATE_ROOT'=>dirname($public),'OFFICE_TEST_NAV_V2_ENABLED'=>'enabled','OFFICE_LOGIN_ENABLED'=>'enabled',
   'OFFICE_NATIVE_PROJECTS_ENABLED'=>'enabled','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'enabled',
   'OFFICE_TEST_CRM_ENABLED'=>'enabled','OFFICE_CRM_AUTH_MODE'=>'session_only',
@@ -81,11 +90,11 @@ try{
     if($conn){fclose($conn);break;}
     usleep(50000);
   }
-  $request=static function(string $query,?string $cookie,array|null $post=null,?string $origin=null)use($address):array{
+  $request=static function(string $query,?string $cookie,array|null $post=null,?string $origin=null,string $route='/office-test/mijn-dashboard')use($address):array{
     $headers=$cookie===null?[]:['Cookie: office_test_session='.$cookie];
     if($post!==null){$headers[]='Content-Type: application/x-www-form-urlencoded';$headers[]='Origin: '.($origin??'https://'.$address);}
     $context=stream_context_create(['http'=>['method'=>$post===null?'GET':'POST','ignore_errors'=>true,'follow_location'=>0,'timeout'=>5,'header'=>implode("\r\n",$headers),'content'=>$post===null?'':http_build_query($post)]]);
-    $body=file_get_contents('http://'.$address.'/office-test/mijn-dashboard?'.$query,false,$context);
+    $body=file_get_contents('http://'.$address.$route.'?'.$query,false,$context);
     preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$match);
     return [(int)($match[1]??0),(string)$body,$http_response_header??[]];
   };
@@ -146,6 +155,30 @@ try{
   [$status]=$request('view=builder',$token,array_replace($post,['revision'=>str_repeat('0',64)]));
   $must($status===409,'Builder accepted stale revision');
 
+  // Directie and the employee projection have separate authorization and payloads.
+  $strategy='/office-test/directie';$y=(int)(new DateTimeImmutable('today',new DateTimeZone('Europe/Amsterdam')))->format('Y');
+  [$status]=$request('year='.$y,$staffToken,null,null,$strategy);
+  $must($status===403,'Staff could read private strategy workspace');
+  [$status,$html]=$request('new=1&year='.$y,$token,null,null,$strategy);
+  $must($status===200&&preg_match('/name="csrf" value="([a-f0-9]{64})"/',$html,$stCsrf)&&preg_match('~action="/office-test/directie\?id=([a-f0-9]{32})"~',$html,$stId),'Strategy creation form incomplete');
+  $sid=$stId[1];$stPost=['csrf'=>$stCsrf[1],'revision'=>'0','action'=>'save','kind'=>'business','year'=>(string)$y,'title'=>'PRIVE FICTIEF DOSSIER 987654','owner'=>'FICTIEVE EIGENAAR','goal'=>'PRIVE MARGE 99999','milestone_text'=>"Website gereed|$y-01-01|$y-12-31|||||ja"];
+  [$status]=$request('id='.$sid,$token,array_replace($stPost,['csrf'=>'invalid']),null,$strategy);$must($status===403,'Strategy CSRF accepted');
+  [$status]=$request('id='.$sid,$token,$stPost,'https://untrusted.invalid',$strategy);$must($status===403,'Strategy foreign origin accepted');
+  [$status]=$request('id='.$sid,$token,$stPost,null,$strategy);$must($status===303,'Strategy draft save failed');
+  [$status,$html]=$request('id='.$sid,$token,null,null,$strategy);$must($status===200&&str_contains($html,'PRIVE FICTIEF DOSSIER 987654'),'Strategy draft did not reopen');
+  $decision=['csrf'=>$stCsrf[1],'revision'=>'1','action'=>'submit','reason'=>'Fictieve toets','confirmed'=>'yes'];
+  [$status]=$request('id='.$sid,$token,$decision,null,$strategy);$must($status===303,'Strategy submit failed');
+  [$status]=$request('id='.$sid,$token,array_replace($decision,['revision'=>'2','action'=>'approve']),null,$strategy);$must($status===422,'Strategy self-approval accepted');
+  [$status,$html]=$request('id='.$sid,$reviewToken,null,null,$strategy);$must($status===200&&preg_match('/name="csrf" value="([a-f0-9]{64})"/',$html,$reviewCsrf),'Reviewer form missing');
+  [$status]=$request('id='.$sid,$reviewToken,array_replace($decision,['csrf'=>$reviewCsrf[1],'revision'=>'2','action'=>'approve']),null,$strategy);$must($status===303,'Independent strategy review failed');
+  [$status]=$request('id='.$sid,$token,array_replace($decision,['revision'=>'3','action'=>'release']),null,$strategy);$must($status===303,'Strategy release failed');
+  $query='view=wallboard&mode=strategy&year='.$y;
+  [$status,$html]=$request($query,$staffToken);$must($status===200&&str_contains($html,'Website gereed')&&str_contains($html,'data-strategy-board')&&!str_contains($html,'987654')&&!str_contains($html,'99999')&&!str_contains($html,$sid),'Employee HTML leaked private strategy fields');
+  [$status,$body]=$request($query.'&format=json',$staffToken);$proj=json_decode($body,true,512,JSON_THROW_ON_ERROR);
+  $must($status===200&&count($proj['rows'])===1&&!isset($proj['widgets'])&&!str_contains($body,'987654')&&!str_contains($body,$sid),'Employee JSON leaked private plan or KPI fields');
+  [$status]=$request($query.'&format=json',null);$must($status===401,'Anonymous strategic wallboard exposed');
+  [$status]=$request('id='.$sid,$token,array_replace($decision,['revision'=>'4','action'=>'withdraw']),null,$strategy);$must($status===303,'Strategy withdrawal failed');
+  [$status,$body]=$request($query.'&format=json',$staffToken);$must($status===200&&json_decode($body,true)['rows']===[],'Withdrawn release remained visible');
   $db->exec('DELETE FROM office_project_memberships WHERE operator_id=17');
   [$status,$html]=$request('view=builder',$token);
   $must($status===200&&str_contains($html,'data-data-state="zero"')&&str_contains($html,'Nul voor deze selectie'),'Measured zero was not distinguished from a missing source');

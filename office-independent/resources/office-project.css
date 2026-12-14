@@ -347,3 +347,65 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 /* Project hours: explicit review action and visually distinct evidence exceptions. */
 .office-project-page .project-hours-action{display:inline-flex;align-items:center;padding:8px 14px;border:1px solid var(--office-blue,#175a91);border-radius:8px;font-weight:650;color:var(--office-blue,#175a91);text-decoration:none}
 .office-project-page .project-hours-exception{color:inherit;outline:2px solid #b64040;outline-offset:-2px;font-weight:600}
+
+
+/* Native project portfolio: shared theme tokens and the existing project asset. */
+.office-portfolio-page .office-shell>main{width:100%;max-width:none;min-width:0}
+.office-portfolio-page main>section{min-width:0;max-width:100%;background:var(--office-surface,#fff);color:var(--office-ink,#14243c);border-color:var(--office-line,#dbe1e8);padding:clamp(12px,2vw,24px)}
+.office-portfolio-page main h1{margin-top:0}
+.office-portfolio-page main .office-project-portfolio{min-width:0;padding:16px;border:1px solid var(--office-line,#dbe1e8);border-radius:8px}
+.office-portfolio-page .office-portfolio-list-header{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:8px 0 12px}
+.office-portfolio-page .office-portfolio-list-header h2{margin:0 auto 0 0;font-size:20px}
+.office-portfolio-page .office-portfolio-list-header form,.office-portfolio-page .office-portfolio-filter-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:none;min-width:0;margin:0}
+.office-portfolio-page .office-portfolio-filter-form{align-items:end;margin:16px 0;gap:12px}
+.office-portfolio-page .office-portfolio-search-label{font-size:13px;color:var(--office-muted,#526278)}
+.office-portfolio-page main :is(.office-portfolio-list-header,.office-portfolio-filter-form) :is(input,select){min-width:0;max-width:100%;padding:9px 12px;border:1px solid var(--office-line,#cbd5e1);border-radius:6px;color:var(--office-ink,#14243c);background:var(--office-surface,#fff)}
+.office-portfolio-page .office-portfolio-list-header input{width:min(250px,100%)}
+.office-portfolio-page main :is(.office-portfolio-list-header,.office-portfolio-filter-form) button{padding:9px 12px;border-radius:6px;border:1px solid #175a91;background:#175a91;color:#fff;cursor:pointer}
+.office-portfolio-page .office-portfolio-table-wrap{overflow-x:auto;max-width:100%;min-width:0}
+.office-portfolio-page .office-portfolio-table-wrap table{border-collapse:collapse;width:100%;min-width:570px}
+.office-portfolio-page .office-portfolio-table-wrap :is(th,td){text-align:left;padding:7px 10px;border-bottom:1px solid var(--office-line,#e2e8f0)}
+.office-portfolio-page .office-portfolio-table-wrap thead{background:var(--office-raised,#f5f7fa)}
+.office-portfolio-page .office-portfolio-table-wrap tbody tr:hover{background:var(--office-raised,#f6f9fc)}
+.office-portfolio-page .office-portfolio-table-wrap tr[hidden]{display:none}
+.office-portfolio-page .office-portfolio-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:16px 0 20px}
+.office-portfolio-page .office-portfolio-kpi{padding:14px 18px;background:var(--office-raised,#f6f8fb);border:1px solid var(--office-line,#e2e8f0);border-radius:8px}
+.office-portfolio-page .office-portfolio-kpi small{display:block;color:var(--office-muted,#526278)}
+.office-portfolio-page .office-portfolio-kpi strong{display:block;font-size:24px;margin-top:4px}
+.office-portfolio-page .office-portfolio-test-notice{padding:12px;border:1px solid #b45309;border-left-width:4px;border-radius:6px;background:var(--office-raised,#fff3cf);color:var(--office-ink,#14243c)}
+.office-portfolio-page .office-portfolio-group{margin:14px 0;min-width:0}
+.office-portfolio-page .office-portfolio-group>summary{font-weight:700;cursor:pointer}
+.office-portfolio-page .office-portfolio-filters{margin:12px 0}
+.office-portfolio-page .office-kanban{display:flex;gap:16px;overflow-x:auto;min-width:0;max-width:100%;padding:10px 0 18px}
+.office-portfolio-page main .office-kanban-col{flex:0 0 290px;max-width:100%;min-width:0;padding:14px;background:var(--office-raised,#f4f6fa);color:var(--office-ink,#14243c);border:1px solid var(--office-line,#dbe1e8);border-radius:8px}
+.office-portfolio-page main .office-kanban-heading{font-size:16px;margin:0;overflow-wrap:anywhere}
+.office-portfolio-page main .office-kanban-card{min-width:0;background:var(--office-surface,#fff);color:var(--office-ink,#14243c);border:1px solid var(--office-line,#dbe1e8);border-radius:8px;padding:14px;margin-top:12px;overflow-wrap:anywhere}
+.office-portfolio-page .office-kanban-card a{font-weight:650;color:var(--office-blue,#175a91)}
+.office-portfolio-page .office-kanban-meta{font-size:12px;color:var(--office-muted,#526278);margin-top:9px}
+.office-portfolio-page .office-kanban-traffic{margin-top:10px}
+.office-portfolio-page :is(.office-kanban-note,.portfolio-gantt-note){font-size:12px;color:var(--office-muted,#526278)}
+.office-portfolio-page .portfolio-gantt{overflow-x:auto;max-width:100%;min-width:0;margin-top:18px}
+.office-portfolio-page .portfolio-gantt-grid{min-width:850px}
+.office-portfolio-page .portfolio-gantt-row{display:grid;grid-template-columns:240px minmax(580px,1fr);border-bottom:1px solid var(--office-line,#e1e6ed);min-height:52px;align-items:center}
+.office-portfolio-page .portfolio-gantt-name{min-width:0;padding:10px;font-size:14px;overflow-wrap:anywhere}
+.office-portfolio-page .portfolio-gantt-track{height:42px;position:relative;background:repeating-linear-gradient(to right,var(--office-raised,#f8fafc) 0,var(--office-raised,#f8fafc) calc(100% / 12 - 1px),var(--office-line,#dbe1e8) calc(100% / 12 - 1px),var(--office-line,#dbe1e8) calc(100% / 12))}
+.office-portfolio-page :is(.portfolio-gantt-standline,.portfolio-gantt-geometry){position:absolute;inset:0;display:block;width:100%;height:100%;overflow:visible}
+.office-portfolio-page .portfolio-gantt-standline{z-index:2;pointer-events:none}
+.office-portfolio-page line.portfolio-gantt-today{stroke:var(--office-ink,#172c45);stroke-width:2;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+.office-portfolio-page .portfolio-gantt-bar rect{fill:#64748b}
+.office-portfolio-page .portfolio-gantt-bar-critical rect{fill:#b91c1c}
+.office-portfolio-page .portfolio-gantt-bar-waiting rect{fill:#b45309}
+.office-portfolio-page .portfolio-gantt-bar-done rect{fill:#2563eb}
+.office-portfolio-page .portfolio-gantt-bar-ontrack rect{fill:#247b55}
+.office-portfolio-page .portfolio-gantt-bar:focus-visible rect{stroke:var(--office-ink,#14243c);stroke-width:2;vector-effect:non-scaling-stroke}
+.office-portfolio-page .portfolio-gantt-empty{font-size:12px;color:var(--office-muted,#526278);position:absolute;top:12px;left:10px}
+.office-portfolio-page .portfolio-gantt-badge{font-size:11px;padding:3px 6px;border-radius:5px;background:var(--office-raised,#edf1f6);display:inline-block}
+.office-portfolio-page .portfolio-gantt-badge.critical{background:#fee2e2;color:#991b1b}
+.office-portfolio-page .portfolio-gantt-badge.ontrack{background:#dcfce7;color:#166534}
+.office-portfolio-page .portfolio-gantt-badge.waiting{background:#fef3c7;color:#92400e}
+.office-portfolio-page .portfolio-gantt-badge.done{background:#dbeafe;color:#1e40af}
+.office-portfolio-page .portfolio-gantt-weeks{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));font-size:11px;text-align:center;color:var(--office-muted,#526278)}
+.office-portfolio-page .portfolio-gantt-risk summary{cursor:pointer;font-size:12px;margin-top:4px}
+.office-portfolio-page .portfolio-gantt-risk-panel{padding:8px 0;color:var(--office-ink,#14243c)}
+.office-portfolio-page :is(.office-kanban,.portfolio-gantt):focus-visible{outline:2px solid var(--office-blue,#175a91);outline-offset:3px}
+@media(max-width:700px){.office-portfolio-page main .office-project-portfolio{padding:10px}.office-portfolio-page .office-portfolio-list-header form{width:100%}.office-portfolio-page .office-portfolio-list-header input{flex:1 1 160px}.office-portfolio-page main .office-kanban-col{flex-basis:min(290px,85vw)}}

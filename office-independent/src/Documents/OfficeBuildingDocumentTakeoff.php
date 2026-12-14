@@ -128,7 +128,12 @@ final class OfficeBuildingDocumentTakeoff
         $result=['id'=>(int)$doc['id'],'title'=>$doc['title'],'filename'=>$doc['original_filename'],'mime_type'=>$doc['mime_type'],
             'sha256'=>$doc['sha256'],'context_hash'=>hash('sha256',json_encode($contexts,JSON_THROW_ON_ERROR))];
         if ($bytes) {
-            $path=$this->storage->authorizedPath($doc['storage_key']);$content=file_get_contents($path);
+            try {
+                $path=$this->storage->authorizedPath($doc['storage_key']);
+                $content=file_get_contents($path);
+            } catch (\RuntimeException|\InvalidArgumentException $error) {
+                throw new DomainException('De oorspronkelijke documentinhoud kon niet worden gecontroleerd.',0,$error);
+            }
             if (!is_string($content)||strlen($content)!==(int)$doc['byte_size']||!hash_equals($doc['sha256'],hash('sha256',$content))) throw new DomainException('De oorspronkelijke documentinhoud kon niet worden gecontroleerd.');
             $result['bytes']=$content;
         }
@@ -288,19 +293,27 @@ final class OfficeBuildingDocumentTakeoff
     }
 
     /** Only geometry tied to the exact current canonical element/revision is returned. */
-    public function reviewedGeometry(int $actor,int $draft,int $building,int $element): ?array
+    public function reviewedGeometry(int $actor,int $draft,int $building,int $element,bool $lock=false): ?array
     {
-        $scope=$this->scope($actor,$draft,$building);
-        $q=$this->db->prepare('SELECT source_reference,revision,quantity FROM office_building_elements WHERE id=? AND building_id=?');$q->execute([$element,$building]);$current=$q->fetch(PDO::FETCH_ASSOC);
+        $scope=$this->scope($actor,$draft,$building,$lock);
+        $suffix=$lock&&$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+        $q=$this->db->prepare('SELECT source_reference,revision,quantity FROM office_building_elements WHERE id=? AND building_id=?'.$suffix);$q->execute([$element,$building]);$current=$q->fetch(PDO::FETCH_ASSOC);
         if (!$current||!preg_match('/^office-doc:([1-9][0-9]*):([a-f0-9]{64}):takeoff:([a-f0-9]{32}):row:([0-9]+)$/D',(string)$current['source_reference'],$match)) return null;
-        $source=$this->document($actor,$building,(int)$match[1],false);if (!hash_equals($source['sha256'],$match[2])) return null;
+        $source=$this->document($actor,$building,(int)$match[1],$lock,$lock);if (!hash_equals($source['sha256'],$match[2])) return null;
         $json=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?"JSON_UNQUOTE(JSON_EXTRACT(after_json,'$.document_takeoff_id'))":"json_extract(after_json,'$.document_takeoff_id')";
-        $q=$this->db->prepare('SELECT after_json FROM office_building_audit_events WHERE building_id=? AND context_type=? AND context_id=? AND '.$json.'=? ORDER BY id DESC LIMIT 1');$q->execute([$building,'deal',$scope['deal_id'],$match[3]]);$raw=$q->fetchColumn();
+        $q=$this->db->prepare('SELECT after_json FROM office_building_audit_events WHERE building_id=? AND context_type=? AND context_id=? AND '.$json.'=? ORDER BY id DESC LIMIT 1'.$suffix);$q->execute([$building,'deal',$scope['deal_id'],$match[3]]);$raw=$q->fetchColumn();
         if ($raw===false) return null;$data=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+        if (($data['draft_id']??null)!==$draft || ($data['review_status']??null)!=='accepted') return null;
+        $matched=false;
+        foreach ($data['documents']??[] as $reviewed) {
+            if ((int)($reviewed['id']??0)===(int)$match[1] && ($reviewed['sha256']??null)===$source['sha256']
+                && ($reviewed['context_hash']??null)===$source['context_hash']) {$matched=true;break;}
+        }
+        if (!$matched) return null;
         foreach ($data['elements']??[] as $row) if (($row['element_id']??null)===$element&&($row['element_revision']??null)===(int)$current['revision']
             &&($row['source_reference']??'')===$current['source_reference']&&bccomp($row['quantity'],(string)$current['quantity'],4)===0)
             return ['width_m'=>$row['width_m'],'height_m'=>$row['height_m'],'area_m2'=>$row['area_m2'],'perimeter_m'=>$row['perimeter_m'],
-                'source_reference'=>$current['source_reference'],'document_id'=>(int)$match[1],'source_page'=>$row['source']['source_page']??null,'reviewed_by'=>$row['reviewed_by']];
+                'source_reference'=>$current['source_reference'],'document_context_hash'=>$source['context_hash'],'document_id'=>(int)$match[1],'source_page'=>$row['source']['source_page']??null,'reviewed_by'=>$row['reviewed_by']];
         return null;
     }
 }
