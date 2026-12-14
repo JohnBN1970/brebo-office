@@ -19,6 +19,21 @@ final class OfficeCanonicalIntakeAdapter
         if (!is_string($source) || !preg_match('/^[a-z][a-z0-9_-]{1,31}$/D', $source)) {
             throw new \InvalidArgumentException('invalid_intake_source');
         }
+        $details = null;
+        if ($source === 'kozijnklaar') {
+            require_once __DIR__ . '/OfficeKozijnKlaarIntakeDetails.php';
+            // The first test contract accepts only an unlinked, fictional request.
+            $keys = ['source', 'request_id', 'disciplines', 'kozijnklaar_details'];
+            if (count($envelope) !== count($keys) || array_diff(array_keys($envelope), $keys) !== []
+                || ($envelope['disciplines'] ?? null) !== [OfficeDisciplineCatalog::DELIVERY_INSTALLATION]
+                || !is_array($envelope['kozijnklaar_details'] ?? null)) {
+                throw new \InvalidArgumentException('kozijnklaar_envelope_invalid');
+            }
+            $details = OfficeKozijnKlaarIntakeDetails::normalize($envelope['kozijnklaar_details']);
+            OfficeKozijnKlaarIntakeDetails::storageJson($details);
+        } elseif (array_key_exists('kozijnklaar_details', $envelope)) {
+            throw new \InvalidArgumentException('kozijnklaar_source_required');
+        }
         $requestId = $envelope['request_id'] ?? null;
         if (!is_string($requestId)) {
             throw new \InvalidArgumentException('invalid_request_id');
@@ -44,7 +59,7 @@ final class OfficeCanonicalIntakeAdapter
         ]);
         require_once dirname(__DIR__) . '/Marketing/OfficeCampaignAttribution.php';
         $attribution = \Brebo\Office\Marketing\OfficeCampaignAttribution::fromEnvelope($envelope);
-        return [
+        $mapped = [
             'source' => $source,
             'request' => [
                 'request_id' => $plan['request_id'],
@@ -57,6 +72,10 @@ final class OfficeCanonicalIntakeAdapter
             'relation_id' => $relationId,
             'marketing_attribution' => $attribution,
         ];
+        if ($details !== null) {
+            $mapped['kozijnklaar_details'] = $details;
+        }
+        return $mapped;
     }
 
     /**
@@ -72,7 +91,8 @@ final class OfficeCanonicalIntakeAdapter
             $mapped['source'],
             $mapped['request'],
             $mapped['relation_id'],
-            $mapped['marketing_attribution']
+            $mapped['marketing_attribution'],
+            $mapped['kozijnklaar_details'] ?? null
         );
     }
 }
