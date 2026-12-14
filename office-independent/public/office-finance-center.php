@@ -52,7 +52,7 @@ try{
     }catch(InvalidArgumentException|DomainException $e){$error=$e->getMessage();$posted=$_POST;}catch(PDOException $e){$error='De registratie is niet opgeslagen. Controleer of de bron, bankreferentie of kostprijs al is verwerkt; laad de actuele stand opnieuw.';$posted=$_POST;}
   }
   $data=$report->read($today);$data['investment_preview']=$investmentPreview;$data['investment_rows']=$investmentRows;$data['investment_start']=$investmentStart;$data['bank_access']=$ledger->bankAccess();
-  if($tab==='purchases')$data['purchase_filters']=array_intersect_key($_GET,array_flip(['q','status','sort']));
+  if($tab==='purchases')$data['purchase_filters']=array_intersect_key($_GET,array_flip(['q','status','process','payment_status','sort','page','selection','selected']));
   if(isset($reviewPurchase)||isset($_GET['purchase'])){$data['purchase_preview']=$ledger->purchase($reviewPurchase??\Brebo\Office\Finance\Center\Amounts::id($_GET['purchase']));if($write&&\Brebo\Office\Finance\Center\PurchaseHourEvidence::available($db)){
     $week=is_string($_GET['hour_week']??null)?$_GET['hour_week']:'';
     $data['purchase_hour_week']=$week;
