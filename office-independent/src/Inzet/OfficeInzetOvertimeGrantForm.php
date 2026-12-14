@@ -37,4 +37,34 @@ final class OfficeInzetOvertimeGrantForm
             .'<label>Reden <textarea name="reason" maxlength="500" required></textarea></label>'
             .'<button type="submit">Overwerkvrijgave vastleggen</button></form></section>';
     }
+    /** Show only active grants for the currently authorized project. */
+    public static function renderRevocations(\PDO $db, string $operatorId, int $projectId, string $action, string $csrf): string
+    {
+        if ($projectId < 1 || $operatorId === '' || $csrf === '') throw new \InvalidArgumentException('Invalid grant scope');
+        $q=$db->prepare("SELECT g.id,g.person_id,p.display_name,g.work_date,g.allowed_until,g.granted_by
+            FROM office_inzet_overtime_grants g
+            INNER JOIN office_inzet_people p ON p.id=g.person_id
+            INNER JOIN office_project_memberships m ON m.project_id=g.project_id
+                AND m.operator_id=? AND m.permission='manage'
+            INNER JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
+            WHERE g.project_id=? AND g.status='active'
+            ORDER BY g.work_date DESC,g.id DESC LIMIT 100");
+        $q->execute([$operatorId,$projectId]);
+        $grants=$q->fetchAll(\PDO::FETCH_ASSOC);
+        $e=static fn($v): string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $html='<section class="inzet-overtime-revocations"><h3>Actieve overwerkvrijgaven</h3>';
+        if (!$grants) return $html.'<p>Geen actieve vrijgaven voor dit project.</p></section>';
+        foreach ($grants as $grant) {
+            $html.='<form method="post" action="'.$e($action).'">'
+                .'<input type="hidden" name="csrf_token" value="'.$e($csrf).'">'
+                .'<input type="hidden" name="project_id" value="'.$e($projectId).'">'
+                .'<input type="hidden" name="operation" value="revoke">'
+                .'<input type="hidden" name="grant_id" value="'.$e((int)$grant['id']).'">'
+                .'<span>'.$e($grant['display_name']).' · '.$e($grant['work_date'])
+                .' · tot '.$e($grant['allowed_until']).'</span> '
+                .'<button type="submit">Vrijgave intrekken</button></form>';
+        }
+        return $html.'</section>';
+    }
+
 }
