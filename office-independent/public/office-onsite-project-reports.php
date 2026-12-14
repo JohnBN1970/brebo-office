@@ -39,9 +39,14 @@ try{
     $operatorId=$id($operator->operatorId);$project=$id($_GET['id']??null);
     $repo=Runtime::reports($db);
     $url='/office-test/projecten/onsite-meldingen?id='.$project;
-    if($method==='GET'&&isset($_GET['photo'],$_GET['event'])){
-        $file=$repo->managerPhoto($operatorId,$project,(string)$_GET['event'],$id($_GET['photo']));
-        header('Content-Type: image/jpeg');
+    if($method==='GET'&&isset($_GET['event'])&&(isset($_GET['photo'])||isset($_GET['document']))){
+        if(isset($_GET['photo'],$_GET['document']))throw new InvalidArgumentException('invalid_attachment');
+        $file=isset($_GET['photo'])
+            ?$repo->managerPhoto($operatorId,$project,(string)$_GET['event'],$id($_GET['photo']))
+            :$repo->managerAttachment($operatorId,$project,(string)$_GET['event'],$id($_GET['document']));
+        $expected=isset($_GET['photo'])?'image/jpeg':'application/pdf';
+        if($file['mime_type']!==$expected)throw new DomainException('invalid_attachment_type');
+        header('Content-Type: '.$expected);
         header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode($file['filename']));
         header('Content-Length: '.filesize($file['path']));
         readfile($file['path']);exit;
@@ -100,6 +105,10 @@ try{
         foreach($row['photos'] as $photo){
             $link=$url.'&event='.rawurlencode($row['event_id']).'&photo='.(int)$photo['document_id'];
             echo '<p><a href="'.$h($link).'">Projectfoto '.$h($photo['position']).' openen</a></p>';
+        }
+        foreach($row['documents'] as $document){
+            $link=$url.'&event='.rawurlencode($row['event_id']).'&document='.(int)$document['document_id'];
+            echo '<p><a href="'.$h($link).'">Document: '.$h($document['original_filename']).' downloaden</a></p>';
         }
         if($row['reviewed_at']!==null)echo '<p><strong>Beoordeeld '.$h($row['reviewed_at']).' UTC</strong></p><p>'.nl2br($h($row['review_note']),false).'</p>';
         else echo '<form method="post" action="'.$h($url).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="review"><input type="hidden" name="event" value="'.$h($row['event_id']).'"><label>Terugkoppeling / vervolgactie <textarea name="note" rows="3" maxlength="2000" required></textarea></label><button type="submit">Beoordeling vastleggen</button></form>';
