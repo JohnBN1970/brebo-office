@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 import CryptoKit
 import UniformTypeIdentifiers
+import PhotosUI
+import ImageIO
 
 struct OnSiteReportReceipt: Codable, Identifiable {
     let eventId: String
@@ -295,6 +297,7 @@ struct OnSiteReportView: View {
     @State private var language = ""
     @State private var material = OnSiteReportMaterial()
     @State private var photos: [Data] = []
+    @State private var selectedPhoto: PhotosPickerItem?
     @State private var document: OnSiteReportDocument?
     @State private var voiceAttachment: Data?
     @State private var chooseDocument = false
@@ -379,7 +382,13 @@ struct OnSiteReportView: View {
                         }
                     }
                     Button { camera = true } label: { Label("Foto maken", systemImage: "camera") }
-                        .disabled(attachmentCount >= 2 || !UIImagePickerController.isSourceTypeAvailable(.camera))
+                        .disabled(selectedPhoto != nil || attachmentCount >= 2 || !UIImagePickerController.isSourceTypeAvailable(.camera))
+                    PhotosPicker(selection: $selectedPhoto, matching: .images, photoLibrary: .shared()) {
+                        Label("Foto kiezen uit galerij", systemImage: "photo.on.rectangle")
+                    }
+                    .disabled(selectedPhoto != nil || attachmentCount >= 2 || (package?.projectId ?? project).isEmpty)
+                    .accessibilityIdentifier("onsite.report.gallery")
+                    if selectedPhoto != nil { ProgressView("Foto voorbereiden…") }
                     Text("Maximaal 2 bijlagen samen. Office verwijdert technische fotometadata.").font(.caption)
                 }
                 Section("Documenten") {
@@ -391,13 +400,13 @@ struct OnSiteReportView: View {
                         }
                     }
                     Button { chooseDocument = true } label: { Label("PDF toevoegen", systemImage: "paperclip") }
-                        .disabled(document != nil || attachmentCount >= 2)
+                        .disabled(selectedPhoto != nil || document != nil || attachmentCount >= 2)
                         .accessibilityIdentifier("onsite.report.document")
                     Text("Eén PDF van maximaal 3 MB. Melding inclusief alle bijlagen maximaal 4,3 MB.").font(.caption)
                 }
                 if let error { Text(error).foregroundStyle(.secondary) }
                 Button { Task { await submit() } } label: { Label("Verzend naar CompanyControl", systemImage: "paperplane.fill") }
-                    .disabled(package == nil && project.isEmpty)
+                    .disabled(selectedPhoto != nil || (package == nil && project.isEmpty))
                     .accessibilityIdentifier("onsite.report.send")
             }
             Section("Mijn meldingen") {
@@ -421,6 +430,10 @@ struct OnSiteReportView: View {
                 voice = true
             }
             await loadReceipts()
+        }
+        .task(id: selectedPhoto) {
+            guard let item = selectedPhoto else { return }
+            await importPhoto(item)
         }
         .sheet(isPresented: $voice) {
             NavigationStack {
@@ -457,7 +470,49 @@ struct OnSiteReportView: View {
             Button("Annuleren", role: .cancel) {}
         } message: { Text("Een eventueel al ontvangen melding in Office wordt niet verwijderd.") }
     }
+    @MainActor private func importPhoto(_ item: PhotosPickerItem) async {
+        defer { if selectedPhoto == item { selectedPhoto = nil } }
+        let target = package?.projectId ?? project
+        guard let token = OnSiteSecureStore.deviceToken(), !target.isEmpty, attachmentCount < 2 else { return }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self) else {
+                throw OnSiteAPIError.server("Foto niet beschikbaar.")
+            }
+            guard !Task.isCancelled, selectedPhoto == item, OnSiteSecureStore.deviceToken() == token,
+                  target == (package?.projectId ?? project), !delivery.pending, !delivery.busy, attachmentCount < 2 else { return }
+            photos.append(try Self.galleryJPEG(data))
+            error = nil
+        } catch {
+            if !Task.isCancelled, selectedPhoto == item, OnSiteSecureStore.deviceToken() == token {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    // Decode at thumbnail size before the normal metadata-free JPEG conversion.
+    static func galleryJPEG(_ data: Data) throws -> Data {
+        guard !data.isEmpty, data.count <= 30_000_000,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width <= 20_000, height <= 20_000 else {
+            throw OnSiteAPIError.server("Foto niet bruikbaar of te groot.")
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1600,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw OnSiteAPIError.server("Foto niet bruikbaar.")
+        }
+        return try jpeg(UIImage(cgImage: image))
+    }
+
     @MainActor private func submit() async {
+        guard selectedPhoto == nil else { return }
         do {
             let payload = try OnSiteReportPayload.make(project: package?.projectId ?? project, package: package,
                 kind: kind, original: text, language: language, material: material, photos: photos, document: document, voice: voiceAttachment)
