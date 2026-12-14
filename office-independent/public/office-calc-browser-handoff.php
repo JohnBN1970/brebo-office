@@ -46,13 +46,13 @@ if (!is_string($csrf) || preg_match('/^[a-f0-9]{64}$/D', $csrf) !== 1) {
     }
 }
 $nonce = base64_encode(random_bytes(18));
-header("Content-Security-Policy: default-src 'none'; script-src 'nonce-{$nonce}'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; script-src 'nonce-{$nonce}'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
 ?>
 <!doctype html>
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Calculatie openen – BREBO Office</title>
-<style>body{font:16px system-ui,sans-serif;max-width:560px;margin:8vh auto;padding:24px}button{padding:12px 20px;cursor:pointer}button:disabled{opacity:.6}#status{margin-top:16px}</style></head>
-<body><h1>Calculatie openen</h1><p>Open de geselecteerde calculatie vanuit BREBO Office.</p>
-<button type="button" id="open">Open calculatie</button><p id="status" role="status" aria-live="polite"></p>
+<link rel="stylesheet" href="/office-test/assets/office-forms.css"></head>
+<body class="office-form-page office-calc-launch-page"><main><section class="office-record-card office-calc-launch-card"><h1>Calculatie openen</h1><p>Open de geselecteerde calculatie vanuit BREBO Office.</p>
+<button type="button" id="open">Open calculatie</button><p id="status" role="status" aria-live="polite"></p></section></main>
 <script nonce="<?= htmlspecialchars($nonce, ENT_QUOTES, 'UTF-8') ?>">
 (() => {
   const button = document.getElementById('open');

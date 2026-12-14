@@ -49,3 +49,13 @@ if (!str_contains($launch, 'OfficeCalcLaunchCsrf::verify')
     throw new RuntimeException('Missing authentication or grant gate');
 }
 echo "CALC_BROWSER_HANDOFF_CONTRACT=PASS\n";
+
+$forms=file_get_contents($root.'/resources/office-forms.css');
+if (preg_match('/<style\b|\sstyle\s*=/i',$handoff) || !str_contains($handoff,"style-src 'self';")
+    || !str_contains($handoff,'/office-test/assets/office-forms.css')
+    || !str_contains($router,"'/office-test/assets/office-forms.css'")
+    || !str_contains($forms,'.office-calc-launch-card') || !str_contains($handoff,'id="open"')
+    || !str_contains($handoff,'id="status" role="status" aria-live="polite"')) {
+    throw new RuntimeException('Calc handoff must use existing external form styling');
+}
+echo "CALC_HANDOFF_EXTERNAL_CSS=PASS\n";

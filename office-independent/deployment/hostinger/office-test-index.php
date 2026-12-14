@@ -86,6 +86,7 @@ if (is_string($path) && isset($maintenanceAssets[$path])) {
 }
 $calculationAssets = [
   '/office-test/assets/office-calculation.css' => ['resources/office-calculation.css','text/css'],
+  '/office-test/assets/office-forms.css' => ['resources/office-forms.css','text/css'],
   '/office-test/assets/office-calc-workbench.js' => ['public/office-calc-workbench.js','application/javascript'],
   '/office-test/assets/office-calc-grid.js' => ['public/office-calc-grid.js','application/javascript'],
 ];
