@@ -47,6 +47,8 @@ jobs:
           fetch-depth: 2
       - name: Verify central CSS guard
         run: python3 scripts/ci/check_companycontrol_inline_css.py --self-test
+      - name: Verify shallow checkout CSS base recovery
+        run: python3 scripts/ci/test_css_guard_shallow_base.py
       - name: Reject new or changed inline CSS in CompanyControl
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
         env:
@@ -54,7 +56,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$CSS_BASE"
+          [[ "$CSS_BASE" =~ ^[0-9a-f]{40}$ ]]
+          # The event base can predate the shallow checkout of the regenerated PR merge.
+          if ! git cat-file -e "$CSS_BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --no-recurse-submodules --depth=1 origin "$CSS_BASE"
+          fi
           git cat-file -e "$CSS_BASE^{commit}"
           python3 scripts/ci/check_companycontrol_inline_css.py --base "$CSS_BASE"
           if ! git diff --quiet "$CSS_BASE" HEAD -- scripts/ci/check_companycontrol_inline_css.py; then
@@ -121,6 +127,18 @@ jobs:
           PHP
           php office-independent/tests/OfficeInnovationIdeaTest.php
           php office-independent/tests/OfficeInnovationIdeaHttpTest.php
+      - name: Verify market-monitor feed contracts and isolated source-evidence migration
+        env:
+          OFFICE_MARKET_CI_DSN: mysql:host=127.0.0.1;port=3307;dbname=brebo_office_test;charset=utf8mb4
+          OFFICE_MARKET_CI_USER: innovation_ci
+          OFFICE_MARKET_CI_PASSWORD: innovation_ci_fixture
+        run: |
+          php office-independent/tests/OfficeMarketMonitorTest.php
+          php office-independent/tests/OfficeMarketMonitorMariaDbTest.php
+          php office-independent/tests/OfficeMarketMonitorAuthenticatedHttpTest.php
+          php office-independent/tests/OfficeMarketImpactContextTest.php
+          php office-independent/tests/OfficeMarketMonitorJobContractTest.php
+          bash -n office-independent/deployment/vps/market-monitor-install.sh
       - name: Verify connected Marketing workspace and intake boundaries
         run: |
           set -euo pipefail
@@ -453,6 +471,21 @@ jobs:
           php office-independent/tests/LegacyMaterialPriceAdapterTest.php
       - name: Validate governance integration
         run: php office-independent/tests/OfficeGovernanceIntegrationTest.php
+      - name: Verify quality, restpoints and protected photos against disposable MariaDB HTTP
+        env:
+          GOVERNANCE_QUALITY_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=governance_quality_ci;charset=utf8mb4
+          GOVERNANCE_QUALITY_TEST_USER: quality_ci
+          GOVERNANCE_QUALITY_TEST_PASSWORD: quality_ci_fixture
+        run: |
+          set -euo pipefail
+          php <<'PHP'
+          <?php
+          $db = new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4', 'root', 'report_ci_root', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec('CREATE DATABASE governance_quality_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+          $db->exec("CREATE USER 'quality_ci'@'%' IDENTIFIED BY 'quality_ci_fixture'");
+          $db->exec("GRANT ALL ON governance_quality_ci.* TO 'quality_ci'@'%'");
+          PHP
+          python3 office-independent/tests/OfficeGovernanceQualityHttpTest.py
       - name: Validate native work budget and costs
         run: |
           set -euo pipefail
