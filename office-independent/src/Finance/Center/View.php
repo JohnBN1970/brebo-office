@@ -14,7 +14,7 @@ final class View {
   }
   private static function purchaseRegister(array $r,bool $write): string {
     $e=self::e(...);$money=Amounts::money(...);$rows=[];$today=$r['as_of'];
-    foreach($r['purchase_choices'] as $p)$rows[]=['ref'=>$p['invoice_number'],'supplier'=>$p['supplier_name'],'date'=>$p['invoice_date'],'due'=>$p['due_date']??'','amount'=>Amounts::cents($p['total']),'open'=>null,'currency'=>$p['currency']??'EUR','status'=>'Concept','url'=>'?tab=purchases&amp;purchase='.(int)$p['id']];
+    foreach($r['purchase_choices'] as $p)$rows[]=['ref'=>$p['invoice_number'],'supplier'=>$p['supplier_name'],'date'=>$p['invoice_date'],'due'=>$p['due_date']??'','amount'=>Amounts::cents($p['total']),'open'=>null,'currency'=>$p['currency']??'EUR','status'=>'Concept','url'=>'/office-test/finance/dossier?id='.(int)$p['id']];
     foreach($r['postings'] as $p){
       if($p['source_kind']!=='purchase')continue;
       $snapshot=json_decode((string)($p['snapshot_json']??''),true);if(!is_array($snapshot))$snapshot=[];

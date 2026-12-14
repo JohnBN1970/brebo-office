@@ -31,4 +31,11 @@ if (str_contains($html, '<span>Bankpositie</span>') || str_contains($html,'<scri
 putenv('OFFICE_BASE_PATH=/office');
 $html = OfficeFinanceView::render($data, 'dashboard');
 if (str_contains($html, 'Financiële stuurinformatie') || str_contains($html,'aria-label="Bankgegevens"')) throw new RuntimeException('Test overview in production');
+putenv('OFFICE_BASE_PATH=/office-test');
+$dossier=['registered_dossier'=>['invoice'=>['id'=>42,'invoice_number'=>'SYNTH-42','supplier_name'=>'<script>supplier</script>','invoice_date'=>'2026-12-01','due_date'=>'2026-12-31','currency'=>'EUR','project_ids'=>[4],'subtotal'=>'100.00','vat_total'=>'21.00','total'=>'121.00'],'documents'=>[[]],'lines'=>[],'events'=>[]],'can_edit_dossier'=>true,'upload_csrf'=>'fixture','editable_projects'=>[]];
+$detail=OfficeFinanceView::render($dossier,'dossier');
+foreach(['finance-dossier-layout','finance-dossier-header-grid','finance-dossier-total','document=1','Terug naar inkoopregister','name="action" value="save_header"','name="action" value="save_lines"'] as $expected)if(!str_contains($detail,$expected))throw new RuntimeException('Missing purchase detail: '.$expected);
+if(str_contains($detail,'<script>supplier</script>')||strpos($detail,'finance-dossier-pdf')>strpos($detail,'finance-dossier-details'))throw new RuntimeException('Purchase detail escaping or pane order');
+$dossier['can_edit_dossier']=false;
+if(str_contains(OfficeFinanceView::render($dossier,'dossier'),'name="action" value="save_header"'))throw new RuntimeException('Read-only dossier exposed write action');
 echo "OFFICE_FINANCE_OVERVIEW_OK\n";

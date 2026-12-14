@@ -59,7 +59,7 @@ final class OfficeFinanceView {
       }
 
       
-      $html .= '<div class="finance-dossier-layout">';
+      $html .= '<nav class="finance-dossier-actions" aria-label="Factuuracties"><a href="/office-test/finance/administratie?tab=purchases">Terug naar inkoopregister</a><a href="'.$e($url('finance/administratie',['tab'=>'purchases','purchase'=>(int)$dossier['invoice']['id']])).'">Boekingscontrole</a></nav><div class="finance-dossier-layout">';
       $html .= '<div class="finance-dossier-pdf"><section><h2>Originele factuur</h2>';
       if (count($dossier['documents']) === 1) {
         $pdfUrl = $url('finance/dossier', [
@@ -74,12 +74,12 @@ final class OfficeFinanceView {
       $html .= '</section></div><div class="finance-dossier-details">';
       $invoice = $dossier['invoice'];
       $html .= '<section><h2>Inkoopfactuur '.$e($invoice['invoice_number']).'</h2>';
-      $html .= '<p class="muted">Office-test · Concept · Niet geboekt of betaalbaar.</p>';
+      $html .= '<p class="muted">Office-test · Concept · Niet geboekt of betaalbaar.</p><div class="finance-dossier-total"><span>Factuurtotaal incl. btw</span><strong>'.$e($invoice['currency']??'EUR').' '.$e(number_format((float)$invoice['total'],2,',','.')).'</strong></div>';
       if(!empty($data['can_import_materials']))$html.='<p><a href="'.$e(OfficeMount::route('materialen',['invoice_id'=>(int)$invoice['id']])).'">Materiaalregels naar de vaste prijslijst</a></p>';
       if (!empty($data['can_edit_dossier'])) {
       $html .= '<form method="post" action="'.$e($url('finance/dossier', ['id'=>(int)$invoice['id']])).'">';
       $html .= '<input type="hidden" name="csrf" value="'.$e($data['upload_csrf'] ?? '').'">';
-      $html .= '<input type="hidden" name="action" value="save_header">';
+      $html .= '<input type="hidden" name="action" value="save_header"><div class="finance-dossier-header-grid">';
       foreach ([
         'supplier_name' => 'Leverancier',
         'invoice_number' => 'Factuurnummer',
@@ -88,10 +88,10 @@ final class OfficeFinanceView {
       ] as $field => $label) {
         $type = in_array($field, ['invoice_date','due_date'], true) ? 'date' : 'text';
         $required = in_array($field, ['supplier_name','invoice_number'], true) ? ' required' : '';
-        $html .= '<label for="dossier-'.$field.'">'.$e($label).'</label>';
-        $html .= '<input id="dossier-'.$field.'" name="'.$field.'" type="'.$type.'" value="'.$e($invoice[$field] ?? '').'"'.$required.'>';
+        $html .= '<div><label for="dossier-'.$field.'">'.$e($label).'</label>';
+        $html .= '<input id="dossier-'.$field.'" name="'.$field.'" type="'.$type.'" value="'.$e($invoice[$field] ?? '').'"' .$required.'></div>';
       }
-      $html .= '<p><button type="submit">Opslaan als concept</button></p>';
+      $html .= '</div><p><button type="submit">Opslaan als concept</button></p>';
       $html .= '</form>';
       } else {
         $html .= '<p><strong>Leverancier:</strong> '.$e($invoice['supplier_name']).'</p>';
