@@ -30,8 +30,8 @@ try {
         $db->exec('CREATE TABLE '.$name.' '.$definition);$created[]=$name;
     }
     $chain=\Brebo\Office\Documents\OfficeMarketSchemaChain::class;
-    $pending=['MONITOR'=>'PENDING','INDEX'=>'PENDING','REVIEW'=>'PENDING','IMPACT'=>'PENDING','FINANCE'=>'PENDING'];
-    $check($chain::run($db)===$pending,'Complete initial read-only chain plan');
+    $pendingSchemaPlan=['MONITOR'=>'PENDING','INDEX'=>'PENDING','REVIEW'=>'PENDING','IMPACT'=>'PENDING','FINANCE'=>'PENDING'];
+    $check($chain::run($db)===$pendingSchemaPlan,'Complete initial read-only chain plan');
     $check((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===0,'No ledger write in plan');
     $db->exec('CREATE TABLE office_market_impact_finance (id INT PRIMARY KEY)');$created[]='office_market_impact_finance';
     try{$chain::run($db);throw new LogicException('Orphan table');}catch(RuntimeException $e){$check($e->getMessage()==='MARKET_CHAIN_ORPHAN_TABLE_FINANCE','Orphan schema blocks entire chain before DDL');}
@@ -40,7 +40,7 @@ try {
     $check(Schema::migrate($db,true)==='VERIFIED','Install');
     $created[]='office_market_imports';$created[]='office_market_publications';
     $check(Schema::migrate($db,true)==='VERIFIED','Idempotent install');
-    $check($chain::run($db)===array_replace($pending,['MONITOR'=>'VERIFIED']),'Resumable chain plan after verified predecessor');
+    $check($chain::run($db)===array_replace($pendingSchemaPlan,['MONITOR'=>'VERIFIED']),'Resumable chain plan after verified predecessor');
     $db->exec('INSERT INTO office_operator_accounts VALUES (1,1),(2,1),(3,0),(4,1)');
     $db->exec("INSERT INTO office_module_permissions VALUES (1,'market_monitor','read'),(1,'market_monitor','import'),(2,'market_monitor','read'),(3,'market_monitor','read'),(3,'market_monitor','import'),(4,'market_monitor','import')");
     $monitor=new Monitor($db);
@@ -269,8 +269,8 @@ try {
     try{$impact->read('2',$iid);throw new LogicException('Revoked domain rights');}catch(DomainException){$check(true,'Domain revocation applies to proposal history');}
     $newAssessment=$review->create('1',(int)$source['id'],$source['content_sha256'],[...$input,'summary'=>'Nieuw CI concept']);
     $method->invoke($monitor,'cbs-bouw',$now,'1',static fn()=>str_replace('Renovatie bron','Renovatie derde bronrevisie',$xml));
-    $pending=$db->query('SELECT content_sha256 FROM office_market_assessments WHERE id='.(int)$newAssessment)->fetchColumn();
-    try{$review->review('2',$newAssessment,$pending,'approved','Stale');throw new LogicException('Old publication approved');}catch(DomainException){$check(true,'Source revision change blocks pending assessment');}
+    $pendingAssessmentHash=$db->query('SELECT content_sha256 FROM office_market_assessments WHERE id='.(int)$newAssessment)->fetchColumn();
+    try{$review->review('2',$newAssessment,$pendingAssessmentHash,'approved','Stale');throw new LogicException('Old publication approved');}catch(DomainException){$check(true,'Source revision change blocks pending assessment');}
     $check($review->snapshot('2',$week,$snapshotId)===$snapshot,'Historical weekly snapshot unchanged after reimport');
     $manual=['title'=>'Renovatie CI handmatig','url'=>'https://www.eib.nl/ci-bron','date'=>'2026-12-14'];
     try{$monitor->registerManual('1','eib',$manual,$now);throw new LogicException('Manual grant absent');}catch(DomainException){$check(true,'Separate manual source grant');}
@@ -287,7 +287,7 @@ try {
     try{$review->review('1',$maid,$ma['content_sha256'],'approved','Own source');throw new LogicException('Own manual source approval');}catch(DomainException){$check(true,'Manual source author cannot approve independently');}
     $revisionManual=$monitor->registerManual('1','eib',[...$manual,'title'=>'Renovatie CI handmatig herzien'],$now);
     $check($revisionManual['publication_id']!==$manualId&&$monitor->publication('2',$manualId)===null,'Manual revision makes old evidence stale');
-    $verified=array_fill_keys(array_keys($pending),'VERIFIED');
+    $verified=array_fill_keys(array_keys($pendingSchemaPlan),'VERIFIED');
     $check($chain::run($db)===$verified&&$chain::run($db,true)===$verified,'Verified five-stage chain and idempotent application');
     $weekly=new ReflectionMethod(Monitor::class,'runWeeklyWithTransport');$calls=0;
     $fetch=static function(string $source)use(&$calls,$xml,$rvo):string{
