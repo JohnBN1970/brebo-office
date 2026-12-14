@@ -5,6 +5,10 @@ declare(strict_types=1);
 require_once __DIR__.'/OfficeReportTestDatabase.php';
 require_once __DIR__.'/../src/Buildings/OfficeBuildingSchema.php';
 require_once __DIR__.'/../src/Buildings/OfficeBuildingZoneSchema.php';
+require_once __DIR__.'/../src/Inzet/OfficeApprovedHoursDecisionSchema.php';
+require_once __DIR__.'/../src/Inzet/OfficeApprovedHoursSchema.php';
+require_once __DIR__.'/../src/Inzet/OfficeOnSiteRejectionReasonSchema.php';
+require_once __DIR__.'/../src/Inzet/OfficeOnSiteReviewPresentation.php';
 
 $database = OfficeReportTestDatabase::name();
 if (getenv('OFFICE_REPORT_TEST_DB_HOST') !== '127.0.0.1'
@@ -49,9 +53,9 @@ try {
             $created[] = $match[1];
         }
     }
-    $db->exec("INSERT INTO office_operator_accounts VALUES ('17',1,0),('18',1,0),('19',1,0),('017',1,0),('17x',1,0)");
+    $db->exec("INSERT INTO office_operator_accounts VALUES ('17',1,0),('18',1,0),('19',1,0),('20',1,0),('017',1,0),('17x',1,0)");
     $db->exec("INSERT INTO office_projects VALUES (101,'FICT-101','Fictief Inzetproject','active'),(102,'FICT-102','Ander project','active')");
-    $db->exec("INSERT INTO office_project_memberships VALUES ('17',101,'manage'),('18',101,'read'),('19',102,'manage')");
+    $db->exec("INSERT INTO office_project_memberships VALUES ('17',101,'manage'),('18',101,'read'),('19',102,'manage'),('20',101,'manage')");
     $db->exec("INSERT INTO office_project_wbs_nodes(id,project_id,code,title) VALUES (51,101,'WP51','Montage testgebouw'),(52,102,'WP52','Andere projectscope')");
     $db->exec("INSERT INTO office_buildings (id,building_name,street_address,postal_code,city,latitude,longitude) VALUES
         (11,'Eerste testgebouw','Teststraat 11','1234 AB','Testplaats',51.5,4.3),
@@ -62,12 +66,14 @@ try {
     foreach ([
         ['visible-in',301,'101','zone-11','in','2026-11-16T08:00:00Z'],
         ['visible-out',301,'101','zone-11','out','2026-11-16T10:00:00Z'],
+        ['long-in',301,'101','zone-11','in','2026-12-12T23:57:00Z'],
+        ['long-out',301,'101','zone-11','out','2026-12-14T05:32:00Z'],
         ['hidden-in',999,'102','zone-13','in','2026-11-17T06:00:00Z'],
         ['hidden-out',999,'102','zone-13','out','2026-11-17T11:00:00Z'],
     ] as $event) $insertEvent->execute($event);
     $tokens = [];
     $insertSession = $db->prepare('INSERT INTO office_operator_sessions VALUES (?,?,?,NULL)');
-    foreach (['17','18','19','017','17x'] as $operator) {
+    foreach (['17','18','19','20','017','17x'] as $operator) {
         $tokens[$operator] = bin2hex(random_bytes(32));
         $insertSession->execute([hash('sha256', $tokens[$operator]), $operator, gmdate('Y-m-d H:i:s', time()+3600)]);
     }
@@ -76,6 +82,7 @@ try {
     $router = '<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH); '
         .'$routes=["/office-test/projecten/detail"=>"office-project.php",'
         .'"/office-test/inzet/projectkaart"=>"office-onsite-project-map.php",'
+        .'"/office-test/inzet/onsite/uren-beoordelen"=>"office-onsite-presence-review.php",'
         .'"/office-test/inzet/zone/aanmaken"=>"office-onsite-zone-create.php"]; '
         .'if(!isset($routes[$path])){http_response_code(404);exit;} '
         .'require '.var_export($root.'/public/', true).'.$routes[$path];';
@@ -91,6 +98,9 @@ try {
     $env = array_merge($env, [
         'OFFICE_BASE_PATH'=>'/office-test', 'OFFICE_PUBLIC_HOST'=>$address, 'OFFICE_PRIVATE_ROOT'=>$root,
         'OFFICE_CRM_SESSION_MODE'=>'enabled',
+        'OFFICE_ONSITE_SCHEMA_VERIFIED'=>'enabled', 'OFFICE_TEST_PRESENCE_REVIEW_ENABLED'=>'enabled',
+        'OFFICE_TEST_ONSITE_HOURS_APPROVAL_ENABLED'=>'enabled','OFFICE_TEST_ONSITE_REJECTION_SCHEMA_VERIFIED'=>'enabled',
+        'OFFICE_TEST_ONSITE_FOUR_EYES_REQUIRED'=>'enabled',
         'OFFICE_NATIVE_PROJECTS_ENABLED'=>'enabled', 'OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'enabled',
         'OFFICE_TEST_PROJECT_MAP_COORDINATES_VERIFIED'=>'enabled', 'OFFICE_TEST_ZONE_WRITE_ENABLED'=>'enabled',
         'OFFICE_TEST_PROJECT_PLANNING_ENABLED'=>'enabled', 'OFFICE_TEST_WBS_RBS_ENABLED'=>'enabled',
@@ -113,7 +123,8 @@ try {
         $cookies = [];
         if ($operator !== null) $cookies[] = 'office_test_session='.$tokens[$operator];
         if ($csrfCookie !== null) {
-            $cookie = str_starts_with($path, '/office-test/projecten/detail') ? 'office_project_csrf' : 'office_zone_csrf';
+            $cookie = str_starts_with($path, '/office-test/inzet/onsite/uren-beoordelen') ? 'PHPSESSID' :
+                (str_starts_with($path, '/office-test/projecten/detail') ? 'office_project_csrf' : 'office_zone_csrf');
             $cookies[] = $cookie.'='.$csrfCookie;
         }
         $headers = ['Cookie: '.implode('; ', $cookies)];
@@ -142,6 +153,54 @@ try {
     }
     [$status, $body] = $request('/office-test/projecten/detail?id=102&tab=arbeid-inzet', '17');
     $must($status===404 && !str_contains($body, '2026-11-17T06:00:00Z'), 'Forbidden project hours exposed');
+
+    // Add only the canonical decision/reason/ledger schemas in this disposable fixture.
+    $reviewSchemas=[
+        'office_inzet_people'=>'CREATE TABLE office_inzet_people(id BIGINT UNSIGNED PRIMARY KEY,active TINYINT,display_name VARCHAR(120),personnel_number VARCHAR(50)) ENGINE=InnoDB',
+        'office_account_personnel_links'=>'CREATE TABLE office_account_personnel_links(operator_id VARCHAR(128),person_id BIGINT UNSIGNED) ENGINE=InnoDB',
+        'office_onsite_hours_decisions'=>\Brebo\Office\Inzet\OfficeApprovedHoursDecisionSchema::statements()[0],
+        'office_onsite_rejection_reasons'=>\Brebo\Office\Inzet\OfficeOnSiteRejectionReasonSchema::statements()[0],
+        'office_inzet_approved_hours'=>\Brebo\Office\Inzet\OfficeApprovedHoursSchema::statements()[0],
+    ];
+    foreach($reviewSchemas as $table=>$sql){$db->exec($sql);$created[]=$table;}
+    $db->exec("INSERT INTO office_inzet_people VALUES(301,1,'Fictieve medewerker','301'),(400,1,'Fictieve beoordelaar','400')");
+    $db->exec("INSERT INTO office_account_personnel_links VALUES('17',400),('20',301)");
+    $reviewPath='/office-test/inzet/onsite/uren-beoordelen?id=101&week=2026-W51';
+    $presentation=\Brebo\Office\Inzet\OfficeOnSiteReviewPresentation::class;
+    $anchor=$presentation::anchor('long-in','long-out');
+    [$status,$body]=$request($hoursPath,'17');
+    $must($status===200 && str_contains($body,'29:35') && str_contains($body,'Afwijking: ongeldige sessieduur')
+        && str_contains($body,'week=2026-W51#'.$anchor.'-actie'),'Manager project must identify long session and link to correct week');
+    [$status,$body]=$request($hoursPath,'18');
+    $must($status===200 && str_contains($body,'29:35') && !str_contains($body,'#'.$anchor.'-actie'),'Read-only project must not offer approval action');
+    [$status]=$request($reviewPath,'18');
+    $must($status===404,'Read-only member acquired review route');
+    [$status,$body,$headers]=$request($reviewPath,'17');
+    $must($status===200 && str_contains($body,'id="'.$anchor.'-actie"') && str_contains($body,'Afkeuren (geen uren boeken)')
+        && !str_contains($body,'value="approve"'),'Long session must be rejection-only in departure week');
+    $must(preg_match('/^Set-Cookie: PHPSESSID=([^;\r\n]+)/mi',implode("\n",$headers),$reviewSession)===1,'Missing review session');
+    $must(preg_match('/name="csrf" value="([a-f0-9]{64})"/',$body,$reviewCsrf)===1,'Missing review token');
+    $form=['id'=>'101','week'=>'2026-W51','csrf'=>$reviewCsrf[1],'in_event_id'=>'long-in','out_event_id'=>'long-out',
+        'review_action'=>'reject','rejection_reason'=>'Fictieve vergeten uitklok'];
+    $must($request($reviewPath,'17',$form)[0]===403,'Review accepted missing session cookie');
+    $must($request($reviewPath,'17',array_replace($form,['review_action'=>'approve']),$reviewSession[1])[0]===409,'Overlong session could be approved');
+    $must($request($reviewPath,'17',array_replace($form,['rejection_reason'=>'']),$reviewSession[1])[0]===400,'Rejection accepted empty reason');
+    [$status,$body,$headers]=$request($reviewPath,'20');
+    $must($status===200 && preg_match('/^Set-Cookie: PHPSESSID=([^;\r\n]+)/mi',implode("\n",$headers),$selfSession)===1
+        && preg_match('/name="csrf" value="([a-f0-9]{64})"/',$body,$selfCsrf)===1,'Self-review fixture not available');
+    $must($request($reviewPath,'20',array_replace($form,['csrf'=>$selfCsrf[1]]),$selfSession[1])[0]===409,'Self-review was not blocked');
+    $must((int)$db->query('SELECT COUNT(*) FROM office_onsite_hours_decisions')->fetchColumn()===0,'Denied review wrote a decision');
+    [$status]=$request($reviewPath,'17',$form,$reviewSession[1]);
+    $must($status===303,'Authorized long-session rejection failed');
+    $decision=$db->query("SELECT d.status,d.reviewed_seconds,r.reason FROM office_onsite_hours_decisions d JOIN office_onsite_rejection_reasons r ON r.decision_reference=d.decision_reference WHERE d.in_event_id='long-in'")->fetch(PDO::FETCH_ASSOC);
+    $must(is_array($decision) && $decision['status']==='rejected' && (int)$decision['reviewed_seconds']===0
+        && $decision['reason']==='Fictieve vergeten uitklok','Rejection or audit reason missing');
+    $must((int)$db->query('SELECT COUNT(*) FROM office_inzet_approved_hours')->fetchColumn()===0,'Rejection booked hours');
+    $must($request($reviewPath,'17',$form,$reviewSession[1])[0]===409,'Duplicate rejection accepted');
+    $must((int)$db->query("SELECT COUNT(*) FROM office_onsite_event_inbox WHERE event_id IN ('long-in','long-out')")->fetchColumn()===2,'Original clock events changed');
+    [$status,$body]=$request($hoursPath,'17');
+    $must($status===200 && str_contains($body,'Afgekeurd') && !str_contains($body,'#'.$anchor.'-actie'),'Persisted rejected state not reflected on project');
+    echo "ONSITE_LONG_SESSION_REJECTION_HTTP=PASS\n";
 
     $planningPath = '/office-test/projecten/detail?id=101&tab=planning';
     [$status, $body, $headers] = $request($planningPath, '17');
