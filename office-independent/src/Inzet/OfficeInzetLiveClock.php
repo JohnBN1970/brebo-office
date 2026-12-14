@@ -22,6 +22,9 @@ final class OfficeInzetLiveClock
         $day=$now->setTime(0,0)->getTimestamp();
         $until=$now->setTime(0,0)->modify('+1 day')->getTimestamp();
         $windows=OfficeInzetStandardTime::windows($day,$until);
+        // Conservative default until a verified CompanyControl overtime grant source is wired.
+        $windowStart=$now->setTime(6,0)->getTimestamp();
+        $windowEnd=$now->setTime(18,0)->getTimestamp();
         if(count($projects)>100)throw new \RuntimeException('Te brede klokscope');
         $check=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='office_onsite_event_inbox'");
         if((int)$check->fetchColumn()!==1)throw new \RuntimeException('OnSite inbox niet beschikbaar');
@@ -62,13 +65,15 @@ final class OfficeInzetLiveClock
                 if($start>$asOf||$asOf-$start>=86400||isset($ambiguous[(string)$entry['arrival_event_id']])||$rows[$key]['status']==='review') {
                     $rows[$key]['status']='review';continue;
                 }
+                // Yesterday's open IN must never restart today's clock.
+                if($start<$day||$asOf>=$windowEnd){$rows[$key]['status']='review';continue;}
                 $rows[$key]['status']='active';
-                $rows[$key]['active_since']=$start;
-                $rows[$key]['session_seconds']=$asOf-$start;
-                $measurement=OfficeInzetStandardTime::measure(max($start,$day),$asOf);
+                $rows[$key]['active_since']=max($start,$windowStart);
+                $rows[$key]['session_seconds']=max(0,$asOf-max($start,$windowStart));
+                $measurement=OfficeInzetStandardTime::measure(max($start,$windowStart),max($windowStart,$asOf));
                 $rows[$key]['active_today_seconds']=$measurement['gross_seconds'];
                 $rows[$key]['active_pause_seconds']=$measurement['pause_seconds'];
-                $rows[$key]['tick_until']=min($start+86400,$until);
+                $rows[$key]['tick_until']=$windowEnd;
             }
         }
         // Never add two active clocks for the same person in the visible scope.
@@ -119,12 +124,12 @@ final class OfficeInzetLiveClock
     const fragment=document.createDocumentFragment(), personRows=new Map();
     for(const row of sample.rows){
       const tr=document.createElement('tr');
-      const delta=row.status==='active'?Math.min(age,35,Math.max(0,row.tick_until-sample.as_of)):0;
+      const delta=row.status==='active'&&!stale?Math.min(age,35,Math.max(0,row.tick_until-sample.as_of)):0;
       const review=row.status==='review'||(row.status==='active'&&sample.as_of+delta>=row.tick_until);
       const clock=review?'Controle nodig':row.status==='active'?duration(row.session_seconds+delta):'—';
       const gross=row.closed_seconds+row.active_today_seconds+delta;
       const windows=sample.break_windows||[];
-      const additionalPause=windows.reduce((sum,w)=>sum+Math.max(0,Math.min(sample.as_of+delta,w[1])-Math.max(sample.as_of,w[0])),0);
+      const additionalPause=row.status==='active'?windows.reduce((sum,w)=>sum+Math.max(0,Math.min(sample.as_of+delta,w[1])-Math.max(sample.as_of,w[0])),0):0;
       const pause=row.closed_pause_seconds+row.active_pause_seconds+additionalPause;
       const total=review?'Onvolledig':duration(gross);
       const net=review?'Onvolledig':duration(gross-pause);
