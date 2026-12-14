@@ -51,8 +51,8 @@ header("Content-Security-Policy: default-src 'none'; script-src 'nonce-{$nonce}'
 <!doctype html>
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Calculatie openen – BREBO Office</title>
 <link rel="stylesheet" href="/office-test/assets/office-forms.css"></head>
-<body class="office-form-page office-calc-launch-page"><main><section class="office-record-card office-calc-launch-card"><h1>Calculatie openen</h1><p>Open de geselecteerde calculatie vanuit BREBO Office.</p>
-<button type="button" id="open">Open calculatie</button><p id="status" role="status" aria-live="polite"></p></section></main>
+<body class="office-form-page office-calc-launch-page"><section role="main" class="office-record-card office-calc-launch-card"><h1>Calculatie openen</h1><p>Open de geselecteerde calculatie vanuit BREBO Office.</p>
+<button type="button" id="open">Open calculatie</button><p id="status" role="status" aria-live="polite"></p></section>
 <script nonce="<?= htmlspecialchars($nonce, ENT_QUOTES, 'UTF-8') ?>">
 (() => {
   const button = document.getElementById('open');

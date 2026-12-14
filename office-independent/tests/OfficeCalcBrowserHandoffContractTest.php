@@ -55,6 +55,7 @@ if (preg_match('/<style\b|\sstyle\s*=/i',$handoff) || !str_contains($handoff,"st
     || !str_contains($handoff,'/office-test/assets/office-forms.css')
     || !str_contains($router,"'/office-test/assets/office-forms.css'")
     || !str_contains($forms,'.office-calc-launch-card') || !str_contains($handoff,'id="open"')
+    || str_contains($handoff,'<main>') || !str_contains($handoff,'<section role="main"')
     || !str_contains($handoff,'id="status" role="status" aria-live="polite"')) {
     throw new RuntimeException('Calc handoff must use existing external form styling');
 }
