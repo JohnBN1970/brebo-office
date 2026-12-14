@@ -7,6 +7,7 @@ namespace Brebo\Office\Intake;
 final class OfficeNavigation {
   public const AREAS=[
     'bedrijf'=>['Bedrijfsoverzicht','/'],
+    'directie'=>['Directie & Strategie','/directie'],
     'crm'=>['Relaties','/crm/relaties'],
     'marketing'=>['Marketing','/marketing'],
     'projecten'=>['Projecten','/projecten'],
@@ -26,7 +27,7 @@ final class OfficeNavigation {
   private static function h(string $value):string{return htmlspecialchars($value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
   public static function current(string $path):string {
     if(str_starts_with($path,'/office-test/calc-')||str_starts_with($path,'/office-test/calculatie')||str_starts_with($path,'/office-test/crm/offertes')||str_starts_with($path,'/office-test/offertes'))return 'calculatie-offertes';
-    foreach(['marketing','crm','calculatie-offertes','finance','informatie','kwaliteit','risicos','inkoop']as$area)if($path==='/office-test/'.$area||str_starts_with($path,'/office-test/'.$area.'/'))return $area;
+    foreach(['directie','marketing','crm','calculatie-offertes','finance','informatie','kwaliteit','risicos','inkoop']as$area)if($path==='/office-test/'.$area||str_starts_with($path,'/office-test/'.$area.'/'))return $area;
     if(str_starts_with($path,'/office-test/rapportagestudio')||($path==='/office-test/documenten'&&($_GET['view']??'')==='reports'))return 'rapporten';
     if(str_starts_with($path,'/office-test/documenten')||str_starts_with($path,'/office-test/email')||str_starts_with($path,'/office-test/mail'))return 'informatie';
     if(str_starts_with($path,'/office-test/gebouwen')||str_starts_with($path,'/office-test/inspectie')||str_starts_with($path,'/office-test/onderhoud'))return 'gebouwen';
@@ -41,6 +42,7 @@ final class OfficeNavigation {
     foreach(self::AREAS as$key=>[$label,$path]){
       if(in_array($key,['kwaliteit','risicos','inkoop'],true)&&!self::governanceVisible())continue;
       if($key==='finance'&&!self::financeVisible())continue;
+      if($key==='directie'&&!self::strategyVisible())continue;
       if($key==='materialen'&&!self::materialsVisible())continue;
       if($key==='voorraad'&&!self::stockVisible())continue;
       if($key==='calculatie-offertes'&&!self::calculationVisible())continue;
@@ -113,6 +115,17 @@ final class OfficeNavigation {
       \Brebo\Office\Resources\OfficeStockWorkspace::verifySchema($db);
       return true;
     }catch(\Throwable $e){return false;}
+  }
+  public static function strategyVisible():bool {
+    if(getenv('OFFICE_TEST_STRATEGY_ENABLED')!=='enabled'||!self::routeAvailable('/office-test/directie'))return false;
+    try{
+      foreach(['OfficeMount.php','WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInterface.php','WebsiteOfficeCrmSessionRepository.php','WebsiteOfficeCrmCookieSessionProvider.php'] as $file)require_once __DIR__.'/'.$file;
+      require_once dirname(__DIR__).'/Strategy/OfficeStrategy.php';
+      if(!\Brebo\Office\Strategy\OfficeStrategy::enabled())return false;
+      $db=new \PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION]);
+      $op=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
+      return $op!==null&&\Brebo\Office\Strategy\OfficeStrategy::ready($db)&&(new \Brebo\Office\Strategy\OfficeStrategy($db))->allows((string)$op->operatorId);
+    }catch(\Throwable){return false;}
   }
   public static function innovationVisible():bool {
     return getenv('OFFICE_BASE_PATH')==='/office-test'
@@ -203,6 +216,7 @@ final class OfficeNavigation {
     );
     $groups=[
       ['Mijn werkplek','werkplek',array_merge([['Startpagina','/office-test/']], (getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED')==='enabled' && getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED')==='enabled') ? [['Mijn dashboard','/office-test/mijn-dashboard']] : [])],
+      ['Directie & Strategie','directie',self::strategyVisible()?[['Directieoverzicht','/office-test/directie'],['Ondernemingsplannen','/office-test/directie?view=business'],['Jaarplannen','/office-test/directie?view=plans'],['Investeringsdossiers','/office-test/directie?view=investments']]:[]],
       ['Marketing','marketing',self::marketingVisible() ? [
         ['Resultaten','/office-test/marketing'],['Content & SEO','/office-test/marketing/content'],
         ['Campagnes & social','/office-test/marketing/campagnes'],['Websiteprojecten','/office-test/marketing/websiteprojecten'],
@@ -244,6 +258,7 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/crm/aanvragen')||str_starts_with($path,'/office-test/crm/verkoopkansen'))$selected='sales';
     elseif(str_starts_with($path,'/office-test/crm/'))$selected='relaties';
     elseif(str_starts_with($path,'/office-test/documenten')||str_starts_with($path,'/office-test/email')||str_starts_with($path,'/office-test/mail')||str_starts_with($path,'/office-test/communicatie'))$selected='informatie';
+    elseif($path==='/office-test/directie')$selected='directie';
     elseif(str_starts_with($path,'/office-test/marketing'))$selected='marketing';
     elseif(str_starts_with($path,'/office-test/inzet/')||str_starts_with($path,'/office-test/projecten'))$selected='projecten';
     elseif(str_starts_with($path,'/office-test/gebouwen'))$selected='gebouwen';
