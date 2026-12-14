@@ -78,7 +78,7 @@ foreach($recipeGroups as $group){
     $currentElement=$recipeElements[(int)$group['source']['id']]??null;
     if((int)$group['source']['id']>0 && ($currentElement===null || (int)$currentElement['revision']!==(int)$group['source']['revision']))
         echo '<p class="calc-alert" role="status">De gebouwbron is gewijzigd of niet meer gekoppeld. Het opgeslagen recept blijft behouden. Controleer het bouwdeel en herbereken het recept bewust.</p>';
-    if($group['quantity_override']!==null)echo '<p class="calc-status calc-status-warning">Hoeveelheid in calculatie: '.$recipeEscape($group['quantity']).'. De gebouwbron is behouden.</p>';
+    if($group['quantity_override']!==null)echo '<p class="calc-status calc-status-warning">Hoeveelheid in calculatie: '.$recipeEscape($group['quantity']).'. '.((int)$group['source']['id']>0?'De gebouwbron is behouden.':'Dit is een calculatie-eigen hoeveelheid; er is nog geen gebouwbron gekoppeld.').'</p>';
     if(!empty($group['requires_recalculation']))echo '<p class="calc-alert" role="status">De huidige formule wijkt af van de opgeslagen hoeveelheden. De bedragen hieronder blijven gebaseerd op de opgeslagen regels. Controleer het recept en herbereken bewust.</p>';
     if(is_array($group['dwelling_application']??null)){
         $application=$group['dwelling_application'];$elementId=(int)$group['source']['id'];
@@ -179,14 +179,14 @@ if($recipeEditor!==null){
         if($libraryElementRequired)echo '<option value="" selected disabled>Kies het nieuwe bouwdeel</option>';
         foreach($recipeElements as $id=>$entry)echo '<option value="'.$id.'" data-revision="'.(int)$entry['revision'].'" data-quantity="'.$recipeEscape($entry['quantity']).'" data-unit="'.$recipeEscape($entry['unit']).'"'.($id===$selectedElement?' selected':'').'>'.$recipeEscape($entry['source_building_name'].' · '.$entry['element_code'].' · '.$entry['description']).'</option>';
         echo '</select>'.($elementDisabled?'<input type="hidden" name="element_id" value="'.$selectedElement.'">':'').'</label><label>Receptnaam<input name="recipe_name" maxlength="160" value="'.$recipeEscape($recipeEditor['recipe_name']??'').'" required placeholder="Bijvoorbeeld: gevel schilderen, dak isoleren of leiding aanleggen"></label>';
-        echo $inputField('recipe_quantity','Hoeveelheid in calculatie',$recipeEditor['recipe_quantity']??'',false,'Leeg: gebouwbron volgen');
+        echo $inputField('recipe_quantity','Hoeveelheid in calculatie',$recipeEditor['recipe_quantity']??'',false,'Leeg: bron volgen; zonder bron 1 eenheid');
         echo $inputField('width_m','Breedte per element (m)',$recipeEditor['width_m']??'');
         echo $inputField('height_m','Hoogte per element (m)',$recipeEditor['height_m']??'');
         $sourceHint=$selectedElement>0
             ? 'Gekoppelde bronhoeveelheid: '.$recipeEscape($recipeElements[$selectedElement]['quantity']).' '.$recipeEscape($recipeElements[$selectedElement]['unit']).'. Leeg laten volgt de bron.'
             : 'Nog geen gebouwbron. Vul desgewenst een hoeveelheid in; later kan een passend bouwdeel worden gekoppeld.';
         echo '</div><p id="calc-recipe-source" class="muted">'.($libraryElementRequired?'Kies eerst het nieuwe bouwdeel.':$sourceHint.' Een ingevuld aantal geldt alleen in deze calculatie.').'</p>';
-        if(isset($documentTakeoff)&&$documentTakeoff!==null){
+        if($selectedElement>0&&isset($documentTakeoff)&&$documentTakeoff!==null){
             echo '<div class="calc-form-actions"><button type="submit" name="action" value="review_recipe_geometry" formnovalidate class="calc-secondary-button">Gecontroleerde documentmaten laden</button><span data-recipe-geometry-source role="status">'.$recipeEscape($recipeDocumentNotice).'</span></div>';
         }
         if($selectedElement>0)require __DIR__.'/office-calc-dwelling-panel.php';
