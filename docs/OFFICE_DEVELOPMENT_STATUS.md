@@ -379,6 +379,8 @@ Oudere modulemomentopnamen, PR-lijsten en testdetails zijn herleidbaar in [de vo
 
 
 ### Finance investeringsplanning #2536 — in bouw
+14 december 2026: aanvullende bestaande FinanceCenter-prognose accepteert optioneel een vijfde maandveld voor expliciete interne kostentoerekening. De bestaande vierkoloms invoer blijft geldig. Zelfde gevalideerde kasstroomcalculator en CSRF/leesrechten; kasbehoefte en break-even worden niet verhoogd met al elders geplande interne kosten. Bedrijfseconomische uitgaven en cumulatief resultaat apart, met fictieve regressies voor gemengde formaten, negatieve/onbekende allocaties en exact onderscheid tussen kas/economisch resultaat. Geen boeking, opslag, nieuwe schema's of productie. Branch `feature/finance-investment-cost-split-2536`; #2555 overlapt centrale status en FinanceCenterTest (beide wijzigingen behouden). CI/merge/VPS/ingelogde proef en bevoegd investeringsdossier nog open.
+
 14 december 2026: eerste bronbatch breidt bestaande OfficeInvestmentScenario uit met expliciete maandkasstromen, gespreide investeringen, cumulatief saldo, maximale netto financieringsbehoefte en duurzaam break-even op maandultimo. Geen tweede calculator, boeking, UI, dossieropslag of besluitvrijgave. CI, integratie, gebruikersacceptatie en vervolgschermen nog open.
 
 14 december 2026: #2538 uitgebreid met niet-opgeslagen maandprognose in bestaande FinanceCenter-tab Investeringen, bestaande leesrechten en CSRF, KPI's en chronologische tabel; geen boeking, opslag of goedkeuring. Nieuwe CI en ingelogde acceptatie vereist.

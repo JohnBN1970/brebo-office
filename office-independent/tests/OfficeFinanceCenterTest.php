@@ -109,6 +109,19 @@ putenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED=enabled');$parties=new \Brebo\Office\
 $r['bank_access']=true;$r['customers']=$service->customers();$r['project_parties']=[10=>$parties->current(10)];$r['purchase_preview']=$purchase;$r['posting_preview']=$l->get($pid);
 foreach(['overview','purchases','hours','payments','planning','review','customers'] as $tab){$html=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,$tab,str_repeat('a',32),'Invalid <script>input</script>',['description'=>'<script>value</script>']);ok(!str_contains($html,'<script>input</script>')&&!str_contains($html,'<script>value</script>'),'Escaped UI');ok(str_contains($html,'Financiële administratie'),'All administrative pages render');}
 $investmentResult=\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',"2027-01;100;0;0\n2027-02;0;100;0");
+$splitInvestment=\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',"2027-01;120;0;20;15\n2027-02;0;200;30;25");
+ok($splitInvestment['investment']===12000&&$splitInvestment['cost']===5000&&$splitInvestment['internal_allocation']===4000,'Investment cost split totals');
+ok($splitInvestment['peak_funding']===14000&&$splitInvestment['total_planned_cash_outflow']===17000&&$splitInvestment['total_economic_outlay']===21000,'Internal allocations not included in cash funding');
+ok($splitInvestment['net_over_horizon']===3000&&$splitInvestment['economic_net_over_horizon']===-1000&&$splitInvestment['timeline'][1]['economic_cumulative']===-1000,'Economic and cash result distinguish exact cents');
+ok($splitInvestment['payback_date']==='2027-02-28','Cash break-even unchanged by internal allocations');
+foreach(["2027-01;0;0;0;0\n2027-02;0;0;0","2027-01;0;0;0;-1","2027-01;0;0;0;","2027-01;0;0;0;1.001"] as $invalidInvestmentRows){
+    $rejected=false;
+    try{\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',$invalidInvestmentRows);}
+    catch(InvalidArgumentException){$rejected=true;}
+    ok($rejected,'Invalid internal allocation or mixed format accepted');
+}
+$splitHtml=\Brebo\Office\Finance\Center\InvestmentPreview::render(['investment_preview'=>$splitInvestment],'CSRF');
+ok(str_contains($splitHtml,'Interne kostentoerekening')&&str_contains($splitHtml,'Totale bedrijfseconomische grondslag')&&str_contains($splitHtml,'Cumulatief incl. intern'),'Split forecast missing from existing investment preview');
 $investmentHtml=\Brebo\Office\Finance\Center\View::render(array_replace($r,['investment_preview'=>$investmentResult,'investment_rows'=>'<script>unsafe</script>','investment_start'=>'2027-01']),$l->projects(),'CSRF',false,'investments',str_repeat('a',32));
 ok(str_contains($investmentHtml,'2027-02-28')&&str_contains($investmentHtml,'Kasstroomtijdlijn')&&!str_contains($investmentHtml,'<script>unsafe</script>'),'Read-only investment preview with escaped input and dated break-even');
 $purchaseHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'purchases',str_repeat('a',32));
