@@ -48,6 +48,50 @@ final class OfficeInvestmentScenario
             'payback_years'=>$investment>0&&$annual>0?$investment/$annual:null];
     }
 
+
+    /**
+     * Explicit monthly forecast. Each row is a calendar month; cash is assumed
+     * to move at month end. No interpolated day, discounting or actuals.
+     */
+    public static function calculateTimeline(array $input): array
+    {
+        $start=$input['start_month']??null;
+        $months=$input['months']??null;
+        $rows=$input['cash_flows']??null;
+        if(!is_string($start)||!preg_match('/\A20[0-9]{2}-(?:0[1-9]|1[0-2])\z/D',$start)
+            ||!is_int($months)||$months<1||$months>240||!is_array($rows)||!array_is_list($rows)||count($rows)!==$months){
+            throw new InvalidArgumentException('Kies een startmaand en vul alle 1 tot 240 maanden expliciet in.');
+        }
+        $date=new \DateTimeImmutable($start.'-01',new \DateTimeZone('UTC'));
+        $balance=0;$investment=0;$benefit=0;$cost=0;$peakFunding=0;
+        $timeline=[];$lastNegative=null;$firstInvestment=null;
+        foreach($rows as $i=>$row){
+            if(!is_array($row)||($row['month']??null)!==$date->format('Y-m')){
+                throw new InvalidArgumentException('Kasstromen moeten exact eenmaal per maand in kalenderorde staan.');
+            }
+            $outlay=self::cents($row['investment']??null);
+            $income=self::cents($row['benefit']??null);
+            $expense=self::cents($row['cost']??null);
+            if($outlay>0&&$firstInvestment===null)$firstInvestment=$i;
+            $investment+=$outlay;$benefit+=$income;$cost+=$expense;
+            $net=$income-$expense-$outlay;$balance+=$net;
+            $peakFunding=max($peakFunding,-$balance);
+            if($balance<0)$lastNegative=$i;
+            $timeline[]=['month'=>$date->format('Y-m'),'month_end'=>$date->format('Y-m-t'),
+                'investment'=>$outlay,'benefit'=>$income,'cost'=>$expense,'net'=>$net,'cumulative'=>$balance];
+            $date=$date->modify('+1 month');
+        }
+        // Sustained break-even: never report an early crossing followed by a deficit.
+        $payback=null;
+        if($firstInvestment!==null&&$balance>=0){
+            $index=max($firstInvestment,($lastNegative??-1)+1);
+            $payback=$timeline[$index]['month_end'];
+        }
+        return ['start_month'=>$start,'months'=>$months,'investment'=>$investment,'benefit'=>$benefit,
+            'cost'=>$cost,'net_over_horizon'=>$balance,'peak_funding'=>$peakFunding,
+            'payback_date'=>$payback,'timeline'=>$timeline];
+    }
+
     public static function paybackDetail(array $r): string
     {
         return $r['investment']===0
