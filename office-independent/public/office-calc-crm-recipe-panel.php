@@ -2,10 +2,12 @@
 declare(strict_types=1);
 // Rendered only inside the authenticated workbench. This file is not a route.
 if (!isset($repo,$draft,$actor,$rights,$h,$csrf,$expectedRevision,$workbenchUrl)) return;
-if (!$repo::linkedRecipesAvailable()) {
-    echo '<section id="calc-recipes" class="panel"><h2>Bouwdeelrecepten</h2><p class="calc-alert" role="status">Bouwdeelrecepten zijn nog niet beschikbaar. De vereiste gebouw-, calculatie- of materiaalkoppeling is niet vrijgegeven. Laat de beheerder de bestaande schema- en functievoorwaarden controleren.</p><p>Er worden geen recepten opgeslagen of toegepast zolang deze voorwaarden ontbreken.</p></section>';
+if (!$repo::recipesAvailable()) {
+    echo '<section id="calc-recipes" class="panel"><h2>Receptenbibliotheek</h2><p class="calc-alert" role="status">De calculatiesamenwerking is nog niet vrijgegeven. Standaardrecepten blijven beschikbaar zodra de bestaande calculatierechten en revisiecontrole actief zijn.</p></section>';
     return;
 }
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcStandardRecipeCatalog.php';
+$standardRecipeTemplates=\\Brebo\\Office\\Calculation\\OfficeCalcStandardRecipeCatalog::all();
 $recipeText=static fn(mixed $value):string=>is_scalar($value)?(string)$value:'';
 $recipeEscape=static fn(mixed $value):string=>$h($recipeText($value));
 $recipeBasisLabels=['source'=>'Bouwdeelhoeveelheid','item'=>'Aantal elementen','perimeter_m'=>'Totale omtrek (m)','area_m2'=>'Totale oppervlakte (m²)','line'=>'Benodigde hoeveelheid van andere regel'];
@@ -13,7 +15,10 @@ $recipeElements=[];
 foreach($buildingElements as $entries)foreach($entries as $entry)$recipeElements[(int)$entry['id']]=$entry;
 $requestedRecipe=is_string($_GET['recipe_id']??null)?$_GET['recipe_id']:'';
 $recipeEditor=null;$recipeEditingGroup=null;
-foreach($recipeGroups as $group)if($group['instance_id']===$requestedRecipe){$recipeEditingGroup=$group;$recipeEditor=$group['input'];}
+foreach($recipeGroups as $group)if($group['instance_id']===$requestedRecipe){
+    $recipeEditingGroup=$group;$recipeEditor=$group['input'];
+    if(is_array($group['template_origin']??null))$recipeEditor['template_code']=$group['template_origin']['code'];
+}
 $recipeSubmitted=(($_POST['action']??'')==='save_building_recipe'&&($actionError!==''||$conflict!==''))
     ||in_array($_POST['action']??'',['review_recipe_dwellings','review_recipe_geometry'],true);
 if($recipeSubmitted)$recipeEditor=$_POST;
@@ -37,21 +42,31 @@ if($libraryRequested){
         }
     }catch(DomainException $error){$libraryError=$error->getMessage();$recipeEditor=null;$libraryCandidate=null;}
 }
-if($requestedRecipe==='new'&&$recipeEditor===null&&!$libraryRequested)$recipeEditor=[
-    'recipe_instance_id'=>bin2hex(random_bytes(8)),'recipe_name'=>'','recipe_quantity'=>'','width_m'=>'','height_m'=>'',
-    'lines'=>[['key'=>'montage','description'=>'','cost_type'=>'labor','unit'=>'uur','basis'=>'source','factor'=>'','unit_cost'=>'','norm_source'=>'']],
-];
+$requestedTemplate=is_string($_GET['template_code']??null)?trim($_GET['template_code']):'';
+if($requestedRecipe==='new'&&$recipeEditor===null&&!$libraryRequested&&$requestedTemplate!==''){
+    try{$recipeEditor=\\Brebo\\Office\\Calculation\\OfficeCalcStandardRecipeCatalog::editorInput($requestedTemplate);}
+    catch(DomainException $error){$libraryError=$error->getMessage();}
+}
 $recipeOpen=true;
 $recipeDwellingSourceStates=[];
 echo '<details id="calc-recipes" class="calc-section calc-recipe-panel"'.($recipeOpen?' open':'').'><summary>Bouwdeelrecepten · '.count($recipeGroups).'</summary><section class="panel">';
-echo '<p>Een recept bundelt werkzaamheden voor een bestaand bouwdeel. Aantal, maatvoering en normen rekenen alle gekoppelde regels door. Bewerkbare aannames en gekozen prijsbronnen blijven bij deze calculatie bewaard.</p>';
-echo '<p class="calc-context-links"><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id=new#calc-recipes">Recept toevoegen</a><a href="/office-test/materialen" target="_blank" rel="noopener">Materialenprijslijst en import</a></p>';
-if($recipeGroups===[])echo '<p role="status">Er zijn nog geen bouwdeelrecepten in deze calculatie. Voeg een recept toe op een gekoppeld bouwdeel.</p>';
+echo '<p>Een standaardrecept is een versiebeheerd calculatiesjabloon met regels, normen en kostencomponenten. Voeg het eerst toe aan deze calculatie; koppel daarna optioneel een gebouw/bouwdeel of voer een hoeveelheid in. Zonder gebouwkoppeling blijft het recept zelfstandig bewerkbaar.</p>';
+echo '<p class="calc-context-links"><a href="#calc-standard-recipe-templates">Standaardrecept kiezen</a><a href="/office-test/materialen" target="_blank" rel="noopener">Materialenprijslijst en import</a></p>';
+echo '<section id="calc-standard-recipe-templates" class="panel"><h3>Standaardrecepten in CompanyControl</h3><div class="calc-recipe-template-list">';
+foreach($standardRecipeTemplates as $template){
+    echo '<article class="calc-recipe-template"><h4>'.$recipeEscape($template['name']).'</h4><p class="muted">'.$recipeEscape($template['discipline']).' · per '.$recipeEscape($template['unit']).' · sjabloon v'.(int)$template['version'].'</p><p>'.$recipeEscape($template['description']).'</p><a class="calc-secondary-button" href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id=new&amp;template_code='.rawurlencode($template['code']).'#calc-recipes">Aan calculatie toevoegen</a></article>';
+}
+echo '</div><p class="muted">Dit zijn meegeleverde startsjablonen. Normen zijn voorlopige aannames; materiaal- en arbeidsprijzen staan bewust op € 0,00 totdat een calculator de juiste actuele waarden invult of een goedgekeurde bron selecteert.</p></section>';
+if($recipeGroups===[])echo '<p role="status">Nog geen receptinstanties in deze calculatie. Kies hierboven een standaardsjabloon.</p>';
 require __DIR__.'/office-calc-approved-recipe-library-panel.php';
 if($libraryError!=='')echo '<p class="calc-alert" role="alert">'.$recipeEscape($libraryError).'</p>';
 foreach($recipeGroups as $group){
     echo '<details class="calc-section"><summary>'.$recipeEscape($group['name']).' · '.$recipeEscape($group['quantity']).' '.$recipeEscape($group['source']['unit']??'').' · € '.number_format((float)$group['direct_cost'],2,',','.').'</summary><section class="panel">';
-    echo '<p class="muted">Bouwdeel #'.(int)$group['source']['id'].' · bronrevisie '.(int)$group['source']['revision'].' · bronhoeveelheid '.$recipeEscape($group['source_quantity']).' '.$recipeEscape($group['source']['unit']).'.</p>';
+    if((int)$group['source']['id']>0)
+        echo '<p class="muted">Gebouwbron · bouwdeel #'.(int)$group['source']['id'].' · bronrevisie '.(int)$group['source']['revision'].' · bronhoeveelheid '.$recipeEscape($group['source_quantity']).' '.$recipeEscape($group['source']['unit']).'.</p>';
+    else
+        echo '<p class="muted">Standaardrecept · nog niet aan een gebouw gekoppeld · basisparameter '.$recipeEscape($group['source_quantity']).' '.$recipeEscape($group['source']['unit']).'.</p>';
+    if(is_array($group['template_origin']??null))echo '<p class="calc-status calc-status-warning">Sjabloon v'.(int)$group['template_origin']['version'].' · voorlopige startnormen · prijzen nog te controleren.</p>';
     if(is_array($group['housing_package_origin']??null)){
         $pack=$group['housing_package_origin'];
         echo '<p class="muted">Woningtypepakket · toepassing '.$recipeEscape($pack['application_id']).' · '.(int)$pack['member_count'].' recepten · bronversie '.$recipeEscape(substr((string)$pack['package_hash'],0,12)).'.</p>';
@@ -61,7 +76,8 @@ foreach($recipeGroups as $group){
         echo '<p class="muted">Herkomst bibliotheek: '.$recipeEscape($origin['selector']).' · recept '.$recipeEscape($origin['instance_id']).' · revisie '.$recipeEscape(substr((string)$origin['recipe_hash'],0,12)).'.</p>';
     }
     $currentElement=$recipeElements[(int)$group['source']['id']]??null;
-    if($currentElement===null || (int)$currentElement['revision']!==(int)$group['source']['revision'])echo '<p class="calc-alert" role="status">De gebouwbron is gewijzigd of niet meer gekoppeld. Het opgeslagen recept blijft behouden. Controleer het bouwdeel en herbereken het recept bewust.</p>';
+    if((int)$group['source']['id']>0 && ($currentElement===null || (int)$currentElement['revision']!==(int)$group['source']['revision']))
+        echo '<p class="calc-alert" role="status">De gebouwbron is gewijzigd of niet meer gekoppeld. Het opgeslagen recept blijft behouden. Controleer het bouwdeel en herbereken het recept bewust.</p>';
     if($group['quantity_override']!==null)echo '<p class="calc-status calc-status-warning">Hoeveelheid in calculatie: '.$recipeEscape($group['quantity']).'. De gebouwbron is behouden.</p>';
     if(!empty($group['requires_recalculation']))echo '<p class="calc-alert" role="status">De huidige formule wijkt af van de opgeslagen hoeveelheden. De bedragen hieronder blijven gebaseerd op de opgeslagen regels. Controleer het recept en herbereken bewust.</p>';
     if(is_array($group['dwelling_application']??null)){
