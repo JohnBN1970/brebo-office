@@ -55,8 +55,8 @@ final class OnSiteProjectReports
     }
     private static function input(array $input): array {
         $keys=['contract','event_id','project_id','wbs_node_id','release_revision','kind','source_language','original_text','material_request','photos'];
-        // Optional additive PDF field; the original v1 payload and hash remain valid.
-        if(array_diff($keys,array_keys($input))!==[]||array_diff(array_keys($input),array_merge($keys,['documents']))!==[]
+        // Optional additive attachment fields; the original v1 payload and hash remain valid.
+        if(array_diff($keys,array_keys($input))!==[]||array_diff(array_keys($input),array_merge($keys,['documents','voice']))!==[]
             ||($input['contract']??null)!=='onsite-project-report-v1')
             throw new InvalidArgumentException('invalid_report_contract');
         $kind=$input['kind'];
@@ -97,12 +97,23 @@ final class OnSiteProjectReports
             $files[]=['filename'=>$name,'bytes'=>$bytes];
             $fileHashes[]=['filename'=>$name,'sha256'=>hash('sha256',$bytes)];
         }
+        // Deliberately attached voice note, not a transcription or an external AI request.
+        $voice=null;
+        if(array_key_exists('voice',$input)){
+            if(!is_string($input['voice'])||count($decoded)+count($files)>=2)
+                throw new InvalidArgumentException('invalid_voice_attachment');
+            require_once __DIR__.'/OnSiteEmployeeLanguageClient.php';
+            $validated=OnSiteEmployeeLanguageClient::wave($input['voice']);
+            $voice=base64_decode($validated,true);
+            if(!is_string($voice))throw new InvalidArgumentException('invalid_voice_attachment');
+        }
         $text=self::text($input['original_text'],8000,true);
-        if(trim($text)===''&&$decoded===[]&&$files===[]&&$material===null)throw new InvalidArgumentException('empty_report');
+        if(trim($text)===''&&$decoded===[]&&$files===[]&&$voice===null&&$material===null)throw new InvalidArgumentException('empty_report');
         $data=['event_id'=>self::event($input['event_id']),'project_id'=>self::id($input['project_id']),
             'wbs_node_id'=>$node,'release_revision'=>$rev,'kind'=>$kind,'source_language'=>self::language($input['source_language']),
             'original_text'=>$text,'material_request'=>$material,'photo_hashes'=>$hashes,'photos'=>$decoded];
         if($files!==[]){$data['document_hashes']=$fileHashes;$data['documents']=$files;}
+        if($voice!==null){$data['voice_sha256']=hash('sha256',$voice);$data['voice']=$voice;}
         return $data;
     }
     /** Re-encode validated raster photos. No filenames, EXIF, GPS, or raw upload stored. */
@@ -132,9 +143,9 @@ final class OnSiteProjectReports
         }
     }
 
-    /** Original PDF bytes are private, immutable, never interpreted by this endpoint. */
-    private function storePdf(string $bytes): array {
-        $tmp=tempnam(sys_get_temp_dir(),'onsite-pdf-');
+    /** Original validated attachment bytes are private, immutable and never executed. */
+    private function storeAttachment(string $bytes): array {
+        $tmp=tempnam(sys_get_temp_dir(),'onsite-attachment-');
         if(!is_string($tmp))throw new RuntimeException('document_temp_failed');
         try {
             if(!chmod($tmp,0600)||file_put_contents($tmp,$bytes)!==strlen($bytes))
@@ -145,7 +156,7 @@ final class OnSiteProjectReports
 
     /** Device token determines the person. A retry of the same accepted event is idempotent. */
     public function submit(string $token,array $input): array {
-        $data=self::input($input);$photos=$data['photos'];$documents=$data['documents']??[];unset($data['photos'],$data['documents']);
+        $data=self::input($input);$photos=$data['photos'];$documents=$data['documents']??[];$voice=$data['voice']??null;unset($data['photos'],$data['documents'],$data['voice']);
         $hash=hash('sha256',json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
         $project=$data['project_id'];$event=$data['event_id'];$node=$data['wbs_node_id'];$rev=$data['release_revision'];
         $this->db->beginTransaction();
@@ -185,8 +196,16 @@ final class OnSiteProjectReports
             }
             foreach($documents as $i=>$document){
                 $position=count($photos)+$i+1;
-                $stored=$this->storePdf($document['bytes']);
+                $stored=$this->storeAttachment($document['bytes']);
                 $id=$registry->register($stored,$document['filename'],$document['filename'],'application/pdf','onsite_project_report',$event.':'.$position);
+                $registry->attachContext($id,'project',(string)$project,'origin');
+                $original=$this->one('SELECT original_id FROM office_documents WHERE id=?',[$id]);
+                $this->execute('INSERT INTO office_onsite_report_documents(event_id,position,document_id,original_id) VALUES(?,?,?,?)',[$event,$position,$id,$original['original_id']]);
+            }
+            if($voice!==null){
+                $position=count($photos)+count($documents)+1;
+                $stored=$this->storeAttachment($voice);
+                $id=$registry->register($stored,'OnSite spraakopname','onsite-'.$event.'.wav','audio/wav','onsite_project_report',$event.':'.$position);
                 $registry->attachContext($id,'project',(string)$project,'origin');
                 $original=$this->one('SELECT original_id FROM office_documents WHERE id=?',[$id]);
                 $this->execute('INSERT INTO office_onsite_report_documents(event_id,position,document_id,original_id) VALUES(?,?,?,?)',[$event,$position,$id,$original['original_id']]);
@@ -227,6 +246,7 @@ final class OnSiteProjectReports
                 WHERE a.event_id=? ORDER BY a.position',[$row['event_id']])->fetchAll(PDO::FETCH_ASSOC);
             $row['photos']=array_values(array_filter($attachments,static fn($a)=>$a['mime_type']==='image/jpeg'));
             $row['documents']=array_values(array_filter($attachments,static fn($a)=>$a['mime_type']==='application/pdf'));
+            $row['voice']=array_values(array_filter($attachments,static fn($a)=>$a['mime_type']==='audio/wav'));
         }
         unset($row);return $rows;
     }
