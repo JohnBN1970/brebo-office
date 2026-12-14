@@ -617,6 +617,22 @@ if ($inzetView) {
           } else {
             echo \Brebo\Office\Inzet\OfficeInzetShiftForm::render([$selectedProject], $manageablePeople);
           }
+          if ($manageablePeople !== []
+              && getenv('OFFICE_TEST_INZET_OVERTIME_ENABLED') === 'enabled'
+              && getenv('OFFICE_TEST_INZET_OVERTIME_SCHEMA_VERIFIED') === 'enabled'
+              && getenv('OFFICE_TEST_INZET_OVERTIME_WRITE_ENABLED') === 'enabled') {
+            require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetOvertimeGrantForm.php';
+            require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetSessionCsrf.php';
+            $overtimeSecret = getenv('OFFICE_TEST_INZET_CSRF_SECRET');
+            if (!is_string($overtimeSecret) || strlen($overtimeSecret) < 32) {
+              throw new RuntimeException('Overtime form security configuration missing');
+            }
+            $overtimeToken = \Brebo\Office\Inzet\OfficeInzetSessionCsrf::token($operator->sessionId, $overtimeSecret);
+            echo \Brebo\Office\Inzet\OfficeInzetOvertimeGrantForm::render(
+              (int)$selectedProject['id'], $manageablePeople,
+              '/office-test/inzet/overwerk', $overtimeToken
+            );
+          }
         }
       }
     } catch (Throwable $exception) {
