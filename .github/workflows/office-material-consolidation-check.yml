@@ -12,6 +12,14 @@ on:
       - 'office-independent/deployment/vps/material-catalog-migrate.php'
       - 'office-independent/tests/MaterialImportHttpTest.php'
       - 'office-independent/tests/MaterialMailCatalogueFixture.php'
+      - 'office-independent/tests/MailCrmReceiptFixture.php'
+      - 'office-independent/tests/MailCrmReceiptSharedDbTest.php'
+      - 'office-independent/src/Crm/OfficeCrmMailRelationCandidates.php'
+      - 'office-independent/src/Mail/OfficeMailCrmReceiptRecognition.php'
+      - 'office-independent/deployment/vps/mail-crm-receipt-*.php'
+      - 'office-independent/deployment/vps/mail-crm-receipt-install.sh'
+      - 'scripts/deployment/office_test_mail_crm_receipt_migration.php'
+      - 'scripts/deployment/office_test_migrate.php'
       - 'office-independent/src/Documents/OfficeCompressedSource.php'
       - 'office-independent/database/office_native_mail.sql'
       - 'office-independent/public/office-materials.php'
@@ -164,6 +172,17 @@ jobs:
           php -l office-independent/public/office-materials.php
           php -r '$db=new PDO("mysql:host=127.0.0.1;port=3306","root",getenv("MATERIAL_TEST_PASSWORD"),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$db->exec("CREATE DATABASE office_material_import_test CHARACTER SET utf8mb4");'
           php office-independent/tests/MaterialImportHttpTest.php
+      - name: Verify receipt recognition in the existing shared-hosting test database scope
+        env:
+          MAIL_CRM_SHARED_FIXTURE: u213420663_office_test
+          MATERIAL_TEST_PASSWORD: stock_fixture_root
+        run: |
+          set -euo pipefail
+          php -l scripts/deployment/office_test_mail_crm_receipt_migration.php
+          php -l office-independent/deployment/vps/mail-crm-receipt-migrate.php
+          bash -n office-independent/deployment/vps/mail-crm-receipt-install.sh
+          php -r '$db=new PDO("mysql:host=127.0.0.1;port=3306","root",getenv("MATERIAL_TEST_PASSWORD"),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$db->exec("CREATE DATABASE u213420663_office_test CHARACTER SET utf8mb4");'
+          php office-independent/tests/MailCrmReceiptSharedDbTest.php
       - name: Verify additive migration only
         run: |
           set -euo pipefail

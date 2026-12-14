@@ -501,3 +501,11 @@ if (getenv('OFFICE_TEST_FTD_HOURS_SNAPSHOT_SCHEMA_INSTALL') === 'enabled') {
     require_once __DIR__.'/office_test_ftd_hours_snapshot_migration.php';
     officeTestMigrateFtdHoursSnapshots($db, $candidate);
 }
+
+
+// Native mail receipt evidence: the existing shared-hosting test installer
+// is the only shared-hosting schema route. Separate opt-in; no runtime activation.
+if (getenv('OFFICE_TEST_MAIL_CRM_RECEIPT_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_mail_crm_receipt_migration.php';
+    officeTestMigrateMailCrmReceipt($db,$candidate);
+}

@@ -9,6 +9,28 @@ use Brebo\Office\Documents\OfficePrivateFileStorage;
 
 /** Idempotent persistence of messages from an explicitly configured functional mailbox. */
 final class OfficeFunctionalMailIngest {
+  private ?OfficeMailCrmReceiptRecognition $receiptRecognition=null;
+
+  private function receipt():OfficeMailCrmReceiptRecognition {
+    require_once __DIR__.'/OfficeMailCrmReceiptRecognition.php';
+    return $this->receiptRecognition??=new OfficeMailCrmReceiptRecognition($this->db);
+  }
+
+  private function recognizeReceipt(int $mailbox,int $message):void {
+    // Import remains authoritative and succeeds independently of CRM recognition.
+    if(PHP_SAPI==='cli'&&getenv('OFFICE_TEST_MAIL_CRM_RECEIPT_ENABLED')==='enabled'&&!$this->db->inTransaction())
+      $this->receipt()->record($mailbox,$message);
+  }
+
+  public function reconcileCrmReceipts(int $mailbox,int $limit=100):void {
+    if(PHP_SAPI==='cli'&&getenv('OFFICE_TEST_MAIL_CRM_RECEIPT_ENABLED')==='enabled')
+      $this->receipt()->reconcile($mailbox,$limit);
+  }
+
+  public function crmReceiptMetrics():array {
+    return $this->receipt()->metrics();
+  }
+
   public function __construct(
     private readonly PDO $db,
     private readonly OfficeNativeMailboxRepository $mailboxes
@@ -62,6 +84,7 @@ final class OfficeFunctionalMailIngest {
         ':reason' => $suggestion['reason'],
       ]);
     }
+    $this->recognizeReceipt($mailboxId,$messageId);
     return $messageId;
   }
 
@@ -125,6 +148,7 @@ final class OfficeFunctionalMailIngest {
         $insert->execute($identity+[':size'=>$original['size'],':key'=>$original['storage_key']]);
       }
       $this->db->commit();
+      $this->recognizeReceipt($mailboxId,$id);
       return $id;
     } catch (\Throwable $e) {
       if ($this->db->inTransaction()) $this->db->rollBack();
