@@ -1513,7 +1513,7 @@ if ($activeTab === 'oplevering' && (getenv('OFFICE_TEST_GOVERNANCE_ENABLED') !==
                   $mq->execute([$p['id'],$photo['document_id']]);
                   $color=match($p['status']){'accepted'=>'#18743d','recheck'=>'#a45a00',default=>'#b42318'};
                   foreach ($mq->fetchAll(PDO::FETCH_ASSOC) as $m) {
-                    $reportHtml.='<span style="position:absolute;left:'.((int)$m['x_millionths']/10000).'%;top:'.((int)$m['y_millionths']/10000).'%;transform:translate(-50%,-50%);border-radius:50%;padding:4px;background:'.$color.';color:white">'.(int)$p['id'].'</span>';
+                    $reportHtml.=\Brebo\Office\Project\OfficeProjectWorkspace::reportMarker((int)$p['id'],(int)$m['x_millionths'],(int)$m['y_millionths'],(string)$p['status']);
                   }
                 }
                 $reportHtml.='</a>';
@@ -1534,7 +1534,7 @@ if ($activeTab === 'oplevering' && (getenv('OFFICE_TEST_GOVERNANCE_ENABLED') !==
               $reportHtml.='<figure><figcaption>'.$escape((string)$first['title']).' — pagina '.(int)$first['page_number'].'</figcaption><a href="'.$escape($viewer).'" class="project-report-image"><img loading="lazy" class="project-report-drawing" src="'.$escape($viewer.'&render=1').'" alt="Tekeningpagina">';
               $color=match($p['status']){'accepted'=>'#18743d','recheck'=>'#a45a00',default=>'#b42318'};
               foreach ($markers as $m) {
-                $reportHtml.='<span style="position:absolute;left:'.((int)$m['x_millionths']/10000).'%;top:'.((int)$m['y_millionths']/10000).'%;transform:translate(-50%,-50%);border-radius:50%;padding:4px;background:'.$color.';color:white">'.(int)$p['id'].'</span>';
+                $reportHtml.=\Brebo\Office\Project\OfficeProjectWorkspace::reportMarker((int)$p['id'],(int)$m['x_millionths'],(int)$m['y_millionths'],(string)$p['status']);
               }
               $reportHtml.='</a></figure>';
             }
@@ -2609,13 +2609,14 @@ $projectHeadingHtml = $simpleWorkspace
   ? \Brebo\Office\Project\OfficeProjectWorkspace::heading(
       (string)($project['title']??'Project '.$projectId),(string)($project['code']??''),(int)$projectId,
       (string)($statusLabel??'Onbekend'),$awardNumber!==null?(string)$awardNumber:null)
+      .\Brebo\Office\Project\OfficeProjectWorkspace::phaseChevron((string)($project['status']??''))
   : '<div id="project-gegevens"><h1>' . $escape((string) ($project['title'] ?? 'Project ' . $projectId)) . '</h1>' . $contractPriceHtml . '<div class="project-identity">'.($awardNumber ? '<div><small>Gunningsnummer</small><strong>'.$escape($awardNumber).'</strong></div>' : '').'<div><small>Projectnummer</small><strong>' . (int) $project['id'] . '</strong></div><div><small>Code</small><strong>' . $escape((string) ($project['code'] ?? '')) . '</strong></div><div><small>Status</small><strong>' . $escape((string) ($statusLabel ?? 'Onbekend')) . '</strong></div></div></div>';
 $projectContractSourceHtml=$simpleWorkspace && in_array($activeTab,['werkbegroting','verkoop'],true) && $contractPriceHtml!==''
   ? '<details class="project-dossier-tools project-contract-source"><summary>Contractbron en controle</summary>'.$contractPriceHtml.'</details>' : '';
 
 // Keep the existing inline delivery outside Office-test until its asset route is released.
 $projectStyles = \Brebo\Office\Intake\OfficeMount::isTest()
-  ? '<link rel="stylesheet" href="/office-test/assets/office-project.css">'
+  ? '<link rel="stylesheet" href="/office-test/assets/office-project.css"><link rel="stylesheet" href="/office-test/assets/office-forms.css">'
   : '<style>' . (string)file_get_contents(dirname(__DIR__).'/resources/office-project.css') . '</style>';
 
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Project - BREBO Office</title>' . $projectStyles . '</head><body class="office-project-page"><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($homeUrl) . '">Overzicht</a><a class="office-side-item" aria-current="page" href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten') . '">Projecten</a><a class="office-side-item" href="' . $escape($projectUrl . '&tab=arbeid-inzet') . '">Arbeid &amp; Inzet</a></nav></aside><main><p><a href="' . $escape($simpleWorkspace ? \Brebo\Office\Intake\OfficeMount::basePath().'/projecten' : $homeUrl) . '">' . ($simpleWorkspace?'← Projecten':'← Mijn werkplek') . '</a></p><section>' . $projectHeadingHtml . ($simpleWorkspace && $onsiteReportsAvailable ? '<nav class="project-tool-links" aria-label="Projectfuncties"><a class="project-onsite-action" href="/office-test/projecten/onsite-meldingen?id='.(int)$projectId.'">OnSite · Communicatie</a></nav>' : '') . $projectBuildingContext . $dossierNav . $inspectionActions . $projectContractSourceHtml . ($simpleWorkspace ? '' : $projectDocumentLinks) . $dossierTools . ($activeTab === 'overzicht' ? $dashboardHtml : '') . ($activeTab === 'gebouwen' ? '<div id="project-gebouwen">' . ($simpleWorkspace && $progressGraph!==''?'<section class="project-panel"><h3>Woningverdeling</h3>'.$progressGraph.'</section>':'') . $buildingHtml . $housingHtml . $totalsHtml . $formHtml . '</div>' : '') . ($activeTab === 'werkvoorbereiding' ? $workbenchHtml : '') . ($activeTab === 'uitvoering' ? $executionHtml . ($simpleWorkspace ? '' : $breakdownHtml) : '') . ($activeTab === 'oplevering' ? $handoverHtml : '') . ($activeTab === 'arbeid-inzet' ? $arbeidInzetHtml : '') . ($activeTab === 'werkbegroting' ? $workBudgetTabHtml . $financialSectionHtml : '') . ($activeTab === 'wbs-rbs' ? $breakdownHtml : '') . ($activeTab === 'planning' ? $planningHtml : '') . ($activeTab === 'inkoop' ? $purchaseSectionHtml : '') . ($activeTab === 'verkoop' ? $salesSectionHtml : '') . ($activeTab === 'dossier' ? $projectDossierHtml : '') . ($activeTab === 'vgm' ? $vgmSectionHtml : '') . ($activeTab === 'extra-werk' ? $extraWorkHtml : '')

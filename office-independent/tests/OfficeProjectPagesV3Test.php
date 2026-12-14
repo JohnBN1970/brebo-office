@@ -63,6 +63,26 @@ assert(str_contains($controller,'OfficeProjectWorkspace::navigation($projectUrl,
 assert(str_contains($controller,'Vrijgeven aan OnSite'));
 assert(str_contains($controller,'$activeTab === \'wbs-rbs\''));
 assert(str_contains($controller,'OfficeProjectKickstartFormView::render'));
+$phaseHtml=$workspace::phaseChevron('active');
+assert(substr_count($phaseHtml,'aria-current="step"')===1);
+assert(str_contains($phaseHtml,'class="phase-uitvoering active" aria-current="step"'));
+assert(!str_contains($phaseHtml,'<form') && !str_contains($phaseHtml,'<button'));
+assert(str_contains($workspace::phaseChevron('preparation'),'phase-voorbereiding active'));
+assert(str_contains($workspace::phaseChevron('completed'),'phase-gereed active'));
+assert(!str_contains($workspace::phaseChevron('cancelled'),'aria-current="step"'));
+assert(!str_contains($workspace::phaseChevron('unknown'),'aria-current="step"'));
+assert(str_contains($controller,'OfficeProjectWorkspace::phaseChevron((string)($project[\'status\']??\'\'))'));
+assert(str_contains($controller,'/office-test/assets/office-forms.css'));
+$marker=$workspace::reportMarker(42,123456,789012,'accepted');
+assert(str_contains($marker,'cx="12.3456%" cy="78.9012%"'));
+assert(str_contains($marker,'project-report-marker-accepted'));
+assert(!str_contains($marker,'style=') && !str_contains($marker,'<style'));
+assert($workspace::reportMarker(42,-1,100,'open')==='');
+assert(str_contains($workspace::reportMarker(42,0,1000000,'recheck'),'project-report-marker-recheck'));
+assert(str_contains($workspace::reportMarker(42,0,0,'<unsafe>'),'project-report-marker-open'));
+assert(!str_contains($controller,' style="'));
+$projectStyles=file_get_contents(__DIR__.'/../resources/office-project.css');
+assert(str_contains($projectStyles,'.project-report-markers') && str_contains($projectStyles,'.project-report-marker-accepted'));
 echo "PROJECT_WORKSPACE_NAVIGATION_OK\n";
 
 require_once __DIR__.'/../src/Project/OfficeProjectDossier.php';

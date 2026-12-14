@@ -43,6 +43,11 @@ body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#1b2634;margin:0}ma
 .office-project-page main :is(a, button, summary, input, select, textarea):focus-visible { outline: 3px solid var(--office-blue, #175a91); outline-offset: 3px; }
 .project-report-photos { display: flex; flex-wrap: wrap; gap: 12px; }
 .project-report-image { position: relative; display: inline-block; max-width: 100%; }
+.project-report-markers { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
+.project-report-markers .project-report-marker-accepted { fill:#18743d; }
+.project-report-markers .project-report-marker-recheck { fill:#a45a00; }
+.project-report-markers .project-report-marker-open { fill:#b42318; }
+.project-report-markers text { fill:#fff; font:600 12px/1 system-ui,sans-serif; text-anchor:middle; }
 .project-report-photo { display: block; max-width: 240px; max-height: 200px; width: auto; height: auto; }
 .project-report-drawing { display: block; max-width: 100%; width: 640px; height: auto; }
 .project-table-scroll { max-width: 100%; overflow-x: auto; }
