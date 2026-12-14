@@ -136,6 +136,8 @@ try{
  salesPublishHttpFixture($db,$mailCatalogueTokens,$request,$expect,$hidden);
  allBusinessMailCrmRecognitionFixture($db,$mailCatalogueTokens,$request,$expect);
  salesSupplierOnboardingHttpFixture($db,$mailCatalogueTokens,$request,$expect,$hidden);
+ require_once __DIR__.'/MailCrmReceiptFixture.php';
+ mailCrmReceiptFixture($db,$root,$expect);
  echo "MATERIAL_HTTP_MYSQL=PASS\n";
 }catch(Throwable $e){
  // This server is disposable, uses only synthetic fixtures, and its log

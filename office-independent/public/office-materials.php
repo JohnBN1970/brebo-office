@@ -364,6 +364,7 @@ header('Content-Type: text/html; charset=utf-8');
 <section class="stock-panel"><h2><?=$h($mailPreview['filename'])?></h2>
 <?php $sourceRecognition=$mailCrmRecognition[(int)$mailPreview['message_id']]??null;if($sourceRecognition!==null):?>
 <div><h3>Leveranciersherkenning vanuit de e-mail</h3><p><strong><?=$h(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($sourceRecognition))?></strong> · <?=$h($sourceRecognition['address']?:'Afzender niet eenduidig')?></p>
+<?php if(isset($sourceRecognition['receipt_checked_at'])):?><p class="muted">Automatische importcontrole: <?=$h($sourceRecognition['receipt_checked_at'])?> UTC. Het getoonde voorstel is actueel herberekend.</p><?php endif?>
 <?php if($sourceRecognition['forwarded']):?><p>Oorspronkelijke afzender uit doorgestuurde tekst: controleren, niet automatisch koppelen aan de doorstuurder.</p><?php endif?>
 <?php foreach($sourceRecognition['candidates']as$c):?><p><a href="/office-test/crm/relaties/detail?id=<?=$h($c['id'])?>"><?=$h($c['display_name'])?></a> · <?=$c['supplier']?'Leverancier':'Geen leveranciersrol'?> · <?=$h($c['reason'])?></p><?php endforeach?>
 <p><a href="/office-test/email?inspect_mail=<?=(int)$mailPreview['message_id']?>#mailbord">Open oorspronkelijke e-mail en CRM-voorstellen</a></p></div>

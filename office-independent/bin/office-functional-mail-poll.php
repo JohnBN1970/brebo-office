@@ -92,7 +92,10 @@ foreach ($mailboxes as $mailbox) {
   } finally {
     imap_close($stream);
   }
+  $ingest->reconcileCrmReceipts($id);
 }
+$crm=$ingest->crmReceiptMetrics();
+echo "MAIL_CRM_RECEIPT_STATUS={$crm['status']}\nMAIL_CRM_RECEIPT_RECORDED={$crm['recorded']}\nMAIL_CRM_RECEIPT_EXISTING={$crm['existing']}\nMAIL_CRM_RECEIPT_DEFERRED={$crm['failures']}\n";
 flock($lock, LOCK_UN);
 fclose($lock);
 exit($failures > 0 ? 1 : 0);
