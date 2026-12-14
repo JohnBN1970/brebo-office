@@ -79,11 +79,15 @@ final class OfficeInzetLiveClock
                         if($grantEnd>$windowEnd&&$grantEnd<$until)$allowedEnd=$grantEnd;
                     }
                 }
-                if($start<$day||$asOf>=$allowedEnd){$rows[$key]['status']='review';continue;}
-                $rows[$key]['status']='active';
-                $rows[$key]['active_since']=max($start,$windowStart);
-                $rows[$key]['session_seconds']=max(0,$asOf-max($start,$windowStart));
-                $measurement=OfficeInzetStandardTime::measure(max($start,$windowStart),max($windowStart,$asOf));
+                if($start<$day){$rows[$key]['status']='review';continue;}
+                // Freeze at the currently effective authorization end. A revoked
+                // grant never permits the clock to keep advancing past 18:00.
+                $effectiveAsOf=min($asOf,$allowedEnd);
+                $effectiveStart=max($start,$windowStart);
+                $rows[$key]['status']=$asOf>=$allowedEnd?'review':'active';
+                $rows[$key]['active_since']=$effectiveStart;
+                $rows[$key]['session_seconds']=max(0,$effectiveAsOf-$effectiveStart);
+                $measurement=OfficeInzetStandardTime::measure(min($effectiveStart,$effectiveAsOf),max($effectiveStart,$effectiveAsOf));
                 $rows[$key]['active_today_seconds']=$measurement['gross_seconds'];
                 $rows[$key]['active_pause_seconds']=$measurement['pause_seconds'];
                 $rows[$key]['tick_until']=$allowedEnd;
@@ -139,13 +143,13 @@ final class OfficeInzetLiveClock
       const tr=document.createElement('tr');
       const delta=row.status==='active'&&!stale?Math.min(age,35,Math.max(0,row.tick_until-sample.as_of)):0;
       const review=row.status==='review'||(row.status==='active'&&sample.as_of+delta>=row.tick_until);
-      const clock=review?'Controle nodig':row.status==='active'?duration(row.session_seconds+delta):'—';
+      const clock=review?(row.session_seconds>0?duration(row.session_seconds)+' · controle':'Controle nodig'):row.status==='active'?duration(row.session_seconds+delta):'—';
       const gross=row.closed_seconds+row.active_today_seconds+delta;
       const windows=sample.break_windows||[];
       const additionalPause=row.status==='active'?windows.reduce((sum,w)=>sum+Math.max(0,Math.min(sample.as_of+delta,w[1])-Math.max(sample.as_of,w[0])),0):0;
       const pause=row.closed_pause_seconds+row.active_pause_seconds+additionalPause;
-      const total=review?'Onvolledig':duration(gross);
-      const net=review?'Onvolledig':duration(gross-pause);
+      const total=review?duration(gross)+' · voorlopig':duration(gross);
+      const net=review?duration(Math.max(0,gross-pause))+' · voorlopig':duration(Math.max(0,gross-pause));
       const inBreak=windows.some(w=>sample.as_of+delta>=w[0]&&sample.as_of+delta<w[1]);
       const state=review?'Controle nodig':row.status==='active'?(stale?'Laatste stand':inBreak?'Standaardpauze':'Ingeklokt'):'Uitgeklokt';
       const values=[row.name,row.project,state,row.start_label||'—',clock,total,review?'—':duration(pause),net];
