@@ -57,6 +57,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: PHP syntax
         run: php -l office-independent/tests/OfficeInzetMySqlRoundTripTest.php
+      - name: OnSite overtime MySQL grant and revoke integration
+        env:
+          OFFICE_INZET_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_inzet_ci;charset=utf8mb4
+          OFFICE_INZET_TEST_USER: root
+          OFFICE_INZET_TEST_PASSWORD: test-root-only
+        run: |
+          php -l office-independent/tests/OfficeInzetOvertimeGrantMySqlTest.php
+          php office-independent/tests/OfficeInzetOvertimeGrantMySqlTest.php
       - name: OnSite overtime policy regression
         run: |
           php -l office-independent/src/Inzet/OfficeInzetOvertimePolicy.php
