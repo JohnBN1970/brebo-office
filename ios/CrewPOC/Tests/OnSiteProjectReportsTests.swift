@@ -47,6 +47,25 @@ final class OnSiteProjectReportsTests: XCTestCase {
         material.quantity = "0"
         XCTAssertThrowsError(try material.dictionary())
     }
+    func testPdfOnlyReportAndUnchangedOriginalContract() throws {
+        let pdf = Data("%PDF-1.4\n%%EOF\n".utf8)
+        let document = OnSiteReportDocument(filename: "Tekening.pdf", bytes: pdf)
+        let payload = try OnSiteReportPayload.make(project: "10", package: nil, kind: .progress,
+            original: "", language: "", material: OnSiteReportMaterial(), photos: [], document: document)
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        let files = try XCTUnwrap(body["documents"] as? [[String: String]])
+        XCTAssertEqual(files, [["filename": "Tekening.pdf", "base64": pdf.base64EncodedString()]])
+        XCTAssertEqual(body.count, 11)
+        XCTAssertThrowsError(try OnSiteReportDocument(filename: "../bad.pdf", bytes: pdf).dictionary())
+        XCTAssertThrowsError(try OnSiteReportDocument(filename: "bad.pdf", bytes: Data("not PDF".utf8)).dictionary())
+        XCTAssertThrowsError(try OnSiteReportPayload.make(project: "10", package: nil, kind: .progress,
+            original: "", language: "", material: OnSiteReportMaterial(), photos: [Data([1]), Data([2])], document: document))
+        OnSiteReportOutbox.clear()
+        defer { OnSiteReportOutbox.clear() }
+        let token = "pdf-fixture-device-token"
+        try OnSiteReportOutbox.enqueue(payload, token: token)
+        XCTAssertEqual(try OnSiteReportOutbox.pending(token)?.payload, payload)
+    }
     func testEncryptedOutboxCannotBeReadByDifferentIdentityOrOverwritten() throws {
         OnSiteReportOutbox.clear()
         defer { OnSiteReportOutbox.clear() }
