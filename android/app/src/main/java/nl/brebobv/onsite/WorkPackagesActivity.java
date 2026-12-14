@@ -337,7 +337,7 @@ public final class WorkPackagesActivity extends Activity {
         });
     }
     private void showPreview(JSONObject doc,byte[] data)throws Exception {showPreview(doc,data,null,null,null);}
-    private void showPreview(JSONObject doc,byte[] data,Runnable previous,Runnable next,String position)throws Exception {
+    private void showPreview(JSONObject doc,byte[] data,Runnable previousPhoto,Runnable nextPhoto,String position)throws Exception {
         closePreview();
         String mime=doc.optString("mime_type");
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
@@ -370,13 +370,13 @@ public final class WorkPackagesActivity extends Activity {
             render.run();
         }else if("image/jpeg".equals(mime)||"image/png".equals(mime)){
             rendered=decodePhoto(data,4096);
-            AlbumPhotoView image=new AlbumPhotoView(rendered,previous,next);
+            AlbumPhotoView image=new AlbumPhotoView(rendered,previousPhoto,nextPhoto);
             panel.addView(image,new LinearLayout.LayoutParams(-1,Math.max(dp(240),getResources().getDisplayMetrics().heightPixels*2/3)));
             if(position!=null){
                 LinearLayout controls=new LinearLayout(this);Button prev=new Button(this),forward=new Button(this);TextView number=new TextView(this);
                 prev.setText("Vorige");forward.setText("Volgende");number.setText(position);
-                prev.setEnabled(previous!=null);forward.setEnabled(next!=null);
-                prev.setOnClickListener(v->{if(previous!=null)previous.run();});forward.setOnClickListener(v->{if(next!=null)next.run();});
+                prev.setEnabled(previousPhoto!=null);forward.setEnabled(nextPhoto!=null);
+                prev.setOnClickListener(v->{if(previousPhoto!=null)previousPhoto.run();});forward.setOnClickListener(v->{if(nextPhoto!=null)nextPhoto.run();});
                 controls.addView(prev,new LinearLayout.LayoutParams(0,-2,1));controls.addView(number);controls.addView(forward,new LinearLayout.LayoutParams(0,-2,1));panel.addView(controls);
             }
         }else if(mailbox&&"audio/wav".equals(mime)&&data.length<=960044){
