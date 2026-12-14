@@ -81,6 +81,20 @@ try{
   $must(str_contains($building,'href="/office-test/projecten/detail?id=101"')&&str_contains($building,'id=101&amp;tab=gebouwen'),'Building lost project return links');
   $must(!str_contains($building,'Verborgen projectnaam')&&!str_contains($building,'id=102'),'Shared building exposed another project');
   $must(str_contains($building,'<dt>Actieve zones</dt><dd>Niet beschikbaar</dd>'),'Missing zone source displayed as zero');
+  $must(str_contains($building,'<section id="werkbanken"')&&!str_contains($building,'href="/office-test/onderhoud?building_id=11"'),'Unready maintenance cannot advertise launch');
+  require_once $root.'/src/Maintenance/OfficeMaintenanceSchema.php';
+  foreach(\Brebo\Office\Maintenance\OfficeMaintenanceSchema::statements('sqlite') as $sql)$db->exec($sql);
+  [$status,$building]=$request('/office-test/gebouwen?id=11',$token);
+  $must($status===200,'Ready building workbench overview did not render');
+  $must(substr_count($building,'href="/office-test/onderhoud?building_id=11"')===1,'Exactly one contextual MJOP launch');
+  $must(preg_match('~<nav class="office-dossier-nav office-building-tabs"[^>]*>.*?</nav>~s',$building,$tabMatch)===1&&!str_contains($tabMatch[0],'/office-test/onderhoud'),'MJOP remains outside building tabs');
+  $must(preg_match('~<section id="werkbanken"[^>]*>.*?</section>~s',$building,$workbenchMatch)===1
+      &&str_contains($workbenchMatch[0],'Werkbanken bij dit gebouw')
+      &&str_contains($workbenchMatch[0],'href="/office-test/onderhoud?building_id=11" target="_blank" rel="noopener"')
+      &&str_contains($building,'<section id="projecten">'),'Project and workbench blocks with authorized standalone link');
+  [$status,$buildingDetails]=$request('/office-test/gebouwen?id=11&tab=projecten',$token);
+  $must($status===200&&str_contains($buildingDetails,'<section id="projecten">')&&!str_contains($buildingDetails,'<section id="werkbanken"')
+      &&!str_contains($buildingDetails,'href="/office-test/onderhoud?building_id=11"'),'Project tab retained; workbench shown only on overview');
   $db->exec('CREATE TABLE office_building_zones(id INTEGER PRIMARY KEY,building_id INTEGER,active INTEGER)');
   [$status,$building]=$request('/office-test/gebouwen?id=11',$token);
   $must($status===200&&str_contains($building,'<dt>Actieve zones</dt><dd>0</dd>'),'Confirmed empty zone register lost its real zero');
@@ -88,6 +102,7 @@ try{
   [$status,$building]=$request('/office-test/gebouwen?id=13',$token);
   $must($status===200&&str_contains($building,'Registergebouw'),'Standalone register grant lost');
   $must(str_contains($building,'geen gekoppelde projecten waarvoor je toegang hebt')&&!str_contains($building,'Verborgen projectnaam'),'Building grant incorrectly granted project access');
+  $must(str_contains($building,'href="/office-test/onderhoud?building_id=13"')&&!str_contains($building,'href="/office-test/onderhoud?building_id=11"'),'Register building has its own contextual launch, no arbitrary project selection');
   [$status,$body]=$request('/office-test/gebouwen?id=12',$token);
   $must($status===404&&!str_contains($body,'Verborgen gebouw'),'Unauthorized building leaked');
 

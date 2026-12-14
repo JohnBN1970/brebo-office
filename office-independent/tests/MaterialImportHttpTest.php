@@ -52,6 +52,14 @@ try{
  $expect((string)$db->query('SELECT actor_id FROM brebo_material_import_reviews')->fetchColumn()==='alice','authenticated author persisted');
  $expect((int)$db->query('SELECT COUNT(*) FROM office_document_originals')->fetchColumn()===1,'one immutable original');
  $repeated=$request($alice,$publish);$expect($repeated['status']===422,'consumed review cannot be resubmitted');$expect((int)$db->query('SELECT COUNT(*) FROM brebo_article_price')->fetchColumn()===1,'HTTP retry cannot duplicate prices');
+ $variant=$request($alice,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>"Leverancier;Artikelcode;Omschrijving;Prijs;Eenheid;Bronprijseenheid;Gebruikseenheden per prijseenheid\nLeverancier A;H4000;Fictief profiel;18,00;m;handelslengte;4"]);
+ $expect($variant['status']===200&&str_contains($variant['body'],'value="handelslengte"'),'supplier price basis available for review');
+ $variantPost=$publish;
+ $variantPost['review_token']=$hidden($variant['body'],'review_token');
+ $variantPost['rows'][0]=array_replace($publish['rows'][0],['article_code'=>'H4000','description'=>'Fictief profiel','price'=>'18,00','price_quantity'=>'1','unit'=>'m','discount_percentage'=>'0','source_price_unit'=>'handelslengte','use_per_price_unit'=>'4']);
+ $result=$request($alice,$variantPost);
+ $expect($result['status']===200&&str_contains($result['body'],'Materialen en prijsversies opgeslagen'),'reviewed trade length published via HTTP');
+ $expect((string)$db->query('SELECT net_price FROM brebo_article_price ORDER BY id DESC LIMIT 1')->fetchColumn()==='4.5000','source price per length converted per metre');
  $bobPage=$request($bob);$expect($bobPage['status']===200,'read-only user can open screen');$expect($request($bob,['action'=>'preview','csrf'=>$csrf,'source_mode'=>'text','source_text'=>'x'])['status']===403,'read-only user cannot import');
  echo "MATERIAL_HTTP_MYSQL=PASS\n";
 }finally{

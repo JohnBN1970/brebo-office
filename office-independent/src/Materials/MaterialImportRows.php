@@ -11,6 +11,8 @@ final class MaterialImportRows
         'description'=>['omschrijving','artikelomschrijving','beschrijving','description','product','artikel'],
         'price'=>['prijs','nettoprijs','netprijs','eenheidsprijs','unitprice','netprice','inkoopprijs'],
         'unit'=>['eenheid','prijseenheid','unit','uom','priceunit'],
+        'source_price_unit'=>['bronprijseenheid','sourcepriceunit'],
+        'use_per_price_unit'=>['gebruikseenhedenperprijseenheid','useperpriceunit'],
         'price_quantity'=>['prijsper','prijsbasis','prijsaantal','pricequantity','pricebasequantity','per'],
         'discount_percentage'=>['korting','kortingpercentage','discount','discountpercentage'],
         'currency'=>['valuta','currency'],
@@ -96,8 +98,22 @@ final class MaterialImportRows
         $basis=$this->decimal((string)($row['price_quantity']??'1'),$format);
         $discount=$this->decimal((string)($row['discount_percentage']??'0'),$format);
         if(bccomp($price,'0',6)<=0||bccomp($basis,'0',6)<=0||bccomp($discount,'100',6)>=0)throw new \DomainException('Prijs en prijsbasis moeten positief zijn; korting moet lager zijn dan 100%.');
-        $net=bcdiv(bcmul($price,bcsub('1',bcdiv($discount,'100',10),10),10),$basis,10);
+        $priceUnit=trim((string)($row['source_price_unit']??''));
+        $usePerPriceUnit=trim((string)($row['use_per_price_unit']??''));
+        $conversion=[];
+        $useQuantity=$basis;
+        if($priceUnit!==''||$usePerPriceUnit!==''){
+            if($priceUnit===''||mb_strlen($priceUnit)>16||$usePerPriceUnit===''){
+                throw new \DomainException('Vul de bronprijseenheid en het aantal gebruikseenheden per bronprijseenheid samen in.');
+            }
+            $factor=$this->decimal($usePerPriceUnit,$format);
+            if(bccomp($factor,'0',6)<=0)throw new \DomainException('De omrekenfactor moet positief zijn.');
+            $useQuantity=bcmul($basis,$factor,12);
+            $conversion=['source_price_unit'=>$priceUnit,'use_per_price_unit'=>$factor,'price_basis_use_quantity'=>$useQuantity];
+        }
+        $net=bcdiv(bcmul($price,bcsub('1',bcdiv($discount,'100',10),10),16),$useQuantity,10);
         $net=bcadd($net,'0.00005',4);
+        if(bccomp($net,'99999999999999.9999',4)>0)throw new \DomainException('Genormaliseerde prijs is te groot.');
         if(bccomp($net,'0',4)<=0)throw new \DomainException('Genormaliseerde prijs is te klein.');
         $currency=strtoupper(trim((string)($row['currency']??'')));
         if(!preg_match('/^[A-Z]{3}$/D',$currency))throw new \InvalidArgumentException('Valuta ontbreekt.');
@@ -107,7 +123,7 @@ final class MaterialImportRows
         return ['supplier'=>$row['supplier'],'article_code'=>$row['article_code'],'description'=>$row['description'],
             'unit'=>$row['unit'],'net_price'=>$net,'currency'=>$currency,'price_date'=>$date,
             'source_price'=>$price,'price_quantity'=>$basis,'discount_percentage'=>$discount,
-            'source_row'=>(string)($row['source_row']??''),'source_fragment'=>(string)($row['source_fragment']??'')];
+            'source_row'=>(string)($row['source_row']??''),'source_fragment'=>(string)($row['source_fragment']??'')]+$conversion;
     }
 
     public function decimal(string $raw,string $format='auto'):string

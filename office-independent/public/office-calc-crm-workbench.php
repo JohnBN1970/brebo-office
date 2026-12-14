@@ -202,6 +202,11 @@ try {
             $repo->assignHeading($draft,$actor,(string)($_POST['line_id']??''),$headingId===''?null:(int)$headingId,$rights,(string)($_POST['expected_revision']??''));
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-headings',true,303);exit;
         }
+        if ($action==='apply_housing_recipe_package') {
+            if(!is_array($_POST['package']??null))throw new DomainException('Het woningtypepakket ontbreekt.');
+            $result=$repo->applyApprovedHousingPackage($draft,$actor,$_POST['package'],$rights,(string)($_POST['expected_revision']??''),$materialSource);
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&recipe_id='.rawurlencode($result['instances'][0]).'#calc-recipes',true,303);exit;
+        }
         if ($action==='save_building_recipe') {
             $recipeId=$repo->saveBuildingRecipe($draft,$actor,(int)($_POST['element_id']??0),(int)($_POST['element_revision']??0),$_POST,$rights,(string)($_POST['expected_revision']??''),$materialSource);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&recipe_id='.rawurlencode($recipeId).'#calc-recipes',true,303);exit;
@@ -642,7 +647,7 @@ if($collaboration!==null){
 }
 if($materialSource!==null){
     $query=$_GET['material_q']??$_POST['material_q']??'';$materialQuery=is_string($query)?mb_substr(trim($query),0,120):'';
-    try{if($materialQuery!=='')$materialRows=$catalog->search($materialQuery,null,(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'),0,null,true);}catch(Throwable){$materialWarning='De prijslijst is tijdelijk niet beschikbaar. Probeer de materiaalkeuze later opnieuw.';}
+    try{if($materialQuery!=='')$materialRows=$catalog->search($materialQuery,null,(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'),reviewedOnly:true);}catch(Throwable){$materialWarning='De prijslijst is tijdelijk niet beschikbaar. Probeer de materiaalkeuze later opnieuw.';}
     $materialRows=array_slice($materialRows,0,50);
 }
 if($collaboration!==null && $repo::linkedRecipesAvailable()){

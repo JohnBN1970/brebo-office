@@ -580,7 +580,6 @@ if ($detail) {
   $tabUrl = static fn(string $tab): string => '/office-test/gebouwen?id='.(int)$buildingId.'&tab='.$tab;
   echo '<nav class="office-dossier-nav office-building-tabs" aria-label="Gebouwendossier">';
   foreach ($dossierSections as $tab=>$label) echo '<a href="'.$h($tabUrl($tab)).'"'.($activeTab===$tab?' aria-current="page"':'').'>'.$h($label).'</a>';
-  echo '<a target="_blank" rel="noopener" title="Open MJOP in een nieuw tabblad" href="/office-test/onderhoud?building_id='.(int)$buildingId.'">Meerjarenonderhoud</a>';
   echo '</nav>';
   if (in_array($activeTab,['overzicht','gebouwkaart'],true)) echo \Brebo\Office\Buildings\OfficeBuildingHeaderMap::render((int)$buildingId,$headerLocation,$headerZones,$headerZoneToken,is_string($_GET['zone_edit']??null)?$_GET['zone_edit']:null);
   echo '<div class="office-building-dossier-grid'.($activeTab==='overzicht'?'':' office-building-dossier-single').'">';
@@ -603,6 +602,17 @@ if ($detail) {
     echo '</tbody></table></div>';
   }
   echo '</section>';
+  }
+  if ($activeTab==='overzicht') {
+    require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingWorkbenches.php';
+    $workbenches=null;
+    try {
+      $workbenches=\Brebo\Office\Buildings\OfficeBuildingWorkbenches::forBuilding($db,(int)$operator->operatorId,(int)$buildingId);
+    } catch (Throwable $workbenchError) {
+      // An unavailable specialist must not prevent access to the building or projects.
+      error_log('Office building workbenches unavailable: '.get_class($workbenchError));
+    }
+    echo \Brebo\Office\Buildings\OfficeBuildingWorkbenches::render($workbenches);
   }
    if ($activeTab==='gebouwgegevens' && $editToken!=='') {
      require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingUpdateService.php';

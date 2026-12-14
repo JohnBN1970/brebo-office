@@ -26,6 +26,15 @@ $read=new \Brebo\Office\Materials\MaterialCatalogReadModel($db);
 $rows=$read->search('',null,'2026-11-13');
 if(count($rows)!==2||$rows[1]['net_price']!=='20'||$rows[0]['net_price']!=='11'||$rows[0]['article_code']!=='000123'||$rows[0]['actor_id']!=='verified-office-actor')throw new RuntimeException('Native price list must expose current price and verified provenance');
 if(count($read->search('',2,'2026-11-13'))!==1||count($read->search('%',null,'2026-11-13'))!==1||$read->search('',null,'2026-11-13',1)!==[])throw new RuntimeException('Supplier filtering, literal search and bounded pagination');
+$controlled=$read->search('000123',null,'2026-11-13',reviewedOnly:true);
+if(count($controlled)!==1||(int)$controlled[0]['price_id']!==2||
+    (int)$read->currentArticle((int)$controlled[0]['supplier_article_id'],'2026-11-13')['price_id']!==2)
+    throw new RuntimeException('Calc search must return the selectable reviewed price version');
+if($read->search('P2',null,'2026-11-13',reviewedOnly:true)!==[])
+    throw new RuntimeException('Unreviewed price must not be selectable in Calc');
+$db->exec('INSERT INTO brebo_article_price VALUES(9,1,1,"2026-11-13",NULL,1,"16","EUR")');
+if($read->search('000123',null,'2026-11-13',reviewedOnly:true)!==[])
+    throw new RuntimeException('Superseded reviewed price must disappear when the new price awaits review');
 $db->exec('UPDATE brebo_supplier SET active=0 WHERE id=1');
 if(count($read->search('',null,'2026-11-13'))!==1)throw new RuntimeException('Inactive supplier must not appear');
 echo "MATERIAL_CURRENT_PRICE=PASS\n";
