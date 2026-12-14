@@ -88,3 +88,11 @@
 @media(max-width:1100px){.office-dash-grid:not([data-columns="1"]){grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.office-dashboard-page{padding:16px}.office-dash-grid,.office-dash-grid[data-columns]{grid-template-columns:1fr}.office-dash-heading{display:block;padding:18px}.office-dash-tabs{width:100%}.office-dash-tabs a{flex:1;text-align:center;justify-content:center}.office-dash-card{padding:20px;min-height:0}.office-dash-panel{padding:18px}.office-dash-visual-heading{display:block}.office-dash-visual-heading>a{display:inline-block;margin-top:12px}.office-dash-status-keys,.office-dash-settings{grid-template-columns:1fr}.office-dash-builder li{gap:8px;padding:8px}.office-dash-builder li>span{display:none}}
 @media(prefers-reduced-motion:reduce){.office-dashboard-page *{scroll-behavior:auto;transition:none}}
+
+/* Read-only activities: status is shared review state, not personal unread state. */
+.office-activity-panel .office-activity-list{list-style:none;padding:0;margin:0}
+.office-activity-panel .office-activity-list li{padding:10px 0;border-bottom:1px solid var(--office-line,#dce4ed)}
+.office-activity-panel .office-activity-list li:last-child{border-bottom:0}
+.office-activity-panel .office-activity-list p{margin:3px 0;color:var(--office-muted,#617185)}
+.office-activity-panel .office-activity-list small{display:block;color:var(--office-muted,#617185)}
+.office-activity-panel .office-activity-list li[data-review="pending"] small{font-weight:650;color:inherit}

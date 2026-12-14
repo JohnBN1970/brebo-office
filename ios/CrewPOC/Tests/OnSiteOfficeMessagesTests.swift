@@ -24,6 +24,17 @@ final class OnSiteOfficeMessagesTests: XCTestCase {
         XCTAssertFalse(try response(["documents": [["id": "12", "title": "Bad", "mime_type": "text/html", "byte_size": 100]]]).valid)
         XCTAssertFalse(try response(["documents": [["id": "12", "title": "Bad", "mime_type": "audio/wav", "byte_size": 960045]]]).valid)
     }
+    func testPhotoAlbumExcludesNonImageAttachments() throws {
+        let docs = [
+            ["id":"12","title":"Foto 1","mime_type":"image/jpeg","byte_size":1024] as [String:Any],
+            ["id":"13","title":"Foto 2","mime_type":"image/png","byte_size":2048],
+            ["id":"14","title":"Tekening","mime_type":"application/pdf","byte_size":1024],
+            ["id":"15","title":"Spraak","mime_type":"audio/wav","byte_size":6400]
+        ]
+        let result = try response(["documents":docs])
+        XCTAssertTrue(result.valid)
+        XCTAssertEqual(result.messages.first?.documents.filter(\.isPhoto).map(\.id), ["12","13"])
+    }
     func testReceiptMustMatchActionAndExactIds() throws {
         let data = try JSONSerialization.data(withJSONObject: ["ok": true, "contract": OnSiteOfficeMessagesResponse.contractName, "action": "received", "message_ids": [id]])
         let receipt = try JSONDecoder().decode(OnSiteOfficeReceiptResponse.self, from: data)

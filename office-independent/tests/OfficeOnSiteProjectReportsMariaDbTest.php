@@ -227,6 +227,23 @@ try{
     $check($voiceFile['mime_type']==='audio/wav'&&file_get_contents($voiceFile['path'])===$wave,'exact private voice download');
     $reject(fn()=>$repo->managerAttachment(1,20,$event(7),$voiceId),'cross-project voice read denied');
     $check(count($repo->forDevice($tokens[103]))===2,'personal voice receipt');
+    require_once $root.'/src/Dashboard/OfficeProjectActivity.php';
+    $activity=\Brebo\Office\Dashboard\OfficeProjectActivity::class;
+    $a=$activity::rows($db,'1');$b=$activity::rows($db,'3');
+    $check(count($a)===3&&count($b)===2,'activity list uses existing manager project scope');
+    $check($activity::rows($db,'2')===[]&&$activity::rows($db,'4')===[]&&$activity::rows($db,'01')===[],
+        'activity denies read-only, inactive and noncanonical identity');
+    $aById=array_column($a,null,'event_id');$bById=array_column($b,null,'event_id');
+    $check((int)$aById[$event(1)]['photos']===2&&$aById[$event(1)]['reviewed_at']!==null
+        &&$a[0]['reviewed_at']===null,'photos bundled per report and pending before reviewed');
+    $check((int)$bById[$event(6)]['documents']===1&&(int)$bById[$event(7)]['voice']===1,
+        'PDF and voice counted independently');
+    $html=$activity::render($a);
+    $check(str_contains($html,'#melding-'.$event(1))&&str_contains($html,'2 foto')
+        &&str_contains($html,'Actie vereist')&&str_contains($html,'Beoordeeld')
+        &&!str_contains($html,'Wymiar 1200 mm')&&!str_contains($html,'Fixture B'),
+        'activity renders exact links and no report text or unrelated project');
+    $check($activity::panel($db,'1')==='','activity panel disabled without test gates');
     $check(!OnSiteProjectReportRuntime::enabled(),'new feature disabled without all test gates');
     echo "ONSITE_PROJECT_REPORTS_MARIADB_PASS checks=".$checks."\n";
     require_once __DIR__.'/OfficeOnSiteOfficeMessagesFixture.php';

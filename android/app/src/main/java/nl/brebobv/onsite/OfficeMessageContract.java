@@ -10,6 +10,9 @@ final class OfficeMessageContract {
         return id!=null&&id.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     }
     static boolean numberId(String id){return id!=null&&id.matches("[1-9][0-9]{0,18}");}
+    static boolean isPhoto(JSONObject doc){
+        return "image/jpeg".equals(doc.optString("mime_type"))||"image/png".equals(doc.optString("mime_type"));
+    }
     static boolean document(JSONObject doc)throws JSONException{
         String mime=doc.getString("mime_type");
         long size=doc.getLong("byte_size");
