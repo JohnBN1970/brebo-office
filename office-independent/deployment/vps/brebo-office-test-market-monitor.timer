@@ -1,0 +1,11 @@
+[Unit]
+Description=CompanyControl Office-test weekly market monitor at Monday 08:00 Amsterdam
+
+[Timer]
+OnCalendar=Mon *-*-* 08:00:00 Europe/Amsterdam
+Persistent=true
+AccuracySec=1s
+Unit=brebo-office-test-market-monitor.service
+
+[Install]
+WantedBy=timers.target

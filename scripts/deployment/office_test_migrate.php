@@ -509,3 +509,11 @@ if (getenv('OFFICE_TEST_MAIL_CRM_RECEIPT_SCHEMA_INSTALL') === 'enabled') {
     require_once __DIR__.'/office_test_mail_crm_receipt_migration.php';
     officeTestMigrateMailCrmReceipt($db,$candidate);
 }
+
+
+// Explicit test-only source evidence. No automatic runtime activation or permission grants.
+if (getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_INSTALL') === 'enabled') {
+    require_once $candidate.'/src/Documents/OfficeMarketSchemaChain.php';
+    foreach(\Brebo\Office\Documents\OfficeMarketSchemaChain::run($db,true) as $component=>$result)
+        echo "OFFICE_TEST_MARKET_".$component."_SCHEMA=".$result."\n";
+}
