@@ -24,8 +24,8 @@ INSERT INTO office_finance_invoice_lines VALUES(1,1,1,'Material','1','100','100.
 CREATE TABLE office_finance_invoice_events(id INTEGER PRIMARY KEY,invoice_id INTEGER,event_type TEXT,operator_id TEXT,event_data TEXT);
 CREATE TABLE office_inzet_people(id INTEGER PRIMARY KEY);INSERT INTO office_inzet_people VALUES(7);
 CREATE TABLE office_onsite_event_inbox(event_id TEXT,person_id INTEGER,project_id TEXT,occurred_at_utc TEXT);INSERT INTO office_onsite_event_inbox VALUES('in',7,'10','2026-11-02T07:00:00Z'),('out',7,'10','2026-11-02T08:30:00Z');
-CREATE TABLE office_inzet_approved_hours(id INTEGER PRIMARY KEY,person_id INTEGER,project_id INTEGER,work_date TEXT,approved_seconds INTEGER,approved_at TEXT);INSERT INTO office_inzet_approved_hours VALUES(1,7,10,'2026-11-02',5400,'2026-11-03');
-CREATE TABLE office_inzet_actual_labour_costs(id INTEGER PRIMARY KEY,approved_hours_id INTEGER,project_id INTEGER,work_date TEXT,amount_cents INTEGER,source_sha256 TEXT);
+CREATE TABLE office_inzet_approved_hours(id INTEGER PRIMARY KEY,person_id INTEGER,project_id INTEGER,work_date TEXT,approved_seconds INTEGER,approved_at TEXT,source_sha256 CHAR(64));INSERT INTO office_inzet_approved_hours VALUES(1,7,10,'2026-11-02',5400,'2026-11-03','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+CREATE TABLE office_inzet_actual_labour_costs(id INTEGER PRIMARY KEY,approved_hours_id INTEGER,project_id INTEGER,work_date TEXT,amount_cents INTEGER,source_sha256 CHAR(64),person_id INTEGER,approved_seconds INTEGER);
 CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY,display_name TEXT,legal_name TEXT,email TEXT,invoice_email TEXT,offer_email TEXT,street TEXT,postal_code TEXT,city TEXT,country_code TEXT,vat_number TEXT,status TEXT);
 INSERT INTO office_crm_relations VALUES(4,'Client','Client BV','general@example.com','invoice@example.com','offer@example.com','Street 1','1234AB','Town','NL','NL123','active');
 CREATE TABLE office_crm_contact_people(id INTEGER PRIMARY KEY,given_name TEXT,family_name TEXT,email TEXT,status TEXT);INSERT INTO office_crm_contact_people VALUES(8,'Jan','Test','jan@example.com','active');
@@ -47,7 +47,7 @@ ok($other->projectPurchases(20)['postings']===[],'Other project has no purchase 
 rejects(fn()=>$l->bookPurchase(1,Amounts::hash($purchase),$today));rejects(fn()=>$other->get($pid));
 rejects(fn()=>$l->payment('expense',$pid,1,'21','2026-11-03','PAY-X','g',$today));ok((int)$l->get($pid)['paid_cents']===0,'Wrong bucket rolls back');
 $l->payment('expense',$pid,1,'20','2026-11-03','PAY-1','g',$today);rejects(fn()=>$l->reverse($pid,2,'Wrong supplier'));rejects(fn()=>$l->payment('expense',$pid,2,'1','2026-11-03','PAY-1','regular',$today));ok((int)$l->get($pid)['paid_cents']===2000,'Unique bank reference rolls back all state');
-ok(count($l->hoursChoices())===1,'Canonical approved hours visible');$l->rate(7,'2026-01-01','40.00','Confirmed salary basis',$today);rejects(fn()=>$l->valueHours(1,1,$today));ok(count($l->hoursChoices())===1,'Blocked Finance valuation does not create a posting');$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256) VALUES(1,1,10,'2026-11-02',6000,'test-evidence')");ok(count($l->hoursChoices())===0,'Canonical labour cost excludes already valued approval');
+ok(count($l->hoursChoices())===1,'Canonical approved hours visible');$l->rate(7,'2026-01-01','40.00','Confirmed salary basis',$today);rejects(fn()=>$l->valueHours(1,1,$today));ok(count($l->hoursChoices())===1,'Blocked Finance valuation does not create a posting');$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds) VALUES(1,1,10,'2026-11-02',6000,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',7,5400)");ok(count($l->hoursChoices())===0,'Canonical labour cost excludes already valued approval');
 $input=['date'=>'2026-11-02','category'=>'overhead','project_id'=>'','net'=>'10.00','vat'=>'2.10','reference'=>'OH-1','description'=>'Office expense','command_key'=>str_repeat('a',32),'cash_due'=>'yes','due_date'=>'2026-11-20'];$oid=$l->manual($input,$today);rejects(fn()=>$l->manual($input,$today));
 $transient=$input;$transient['command_key']=str_repeat('b',32);$transient['reference']='Correction';$cid=$l->manual($transient,$today);$l->reverse($cid,1,'Duplicate supplier document');ok($l->get($cid)['status']==='reversed','Correction preserves original snapshot');
 $service=new OfficeSalesService($db,'1');ok(OfficeSalesParties::billing($db,10)['contact_id']===8,'Canonical project debtor and primary contact');
@@ -67,6 +67,39 @@ $r=$report->read($today);ok($r['gross_margin_cents']===null&&$r['forecast']===nu
 $planning->opening('2026-11-01','Bank closing',['a'=>['reference'=>'Ordinary bank','bucket'=>'regular','balance'=>'1000'],'b'=>['reference'=>'Blocked account','bucket'=>'g','balance'=>'100']],$today);
 $r=$report->read($today);$report->confirm(['source_hash'=>$r['source_hash'],'costs_complete'=>'yes','hours_complete'=>'yes','overhead_complete'=>'yes','cash_complete'=>'yes','reference'=>'Checked all native records'],$today);
 $r=$report->read($today);ok($r['gross_margin_cents']===-6000&&$r['operating_result_cents']===-7000,'Canonical labour costs included once in margin and operating result');
+// Both the company result and the work-budget reader reject the same stale evidence.
+require_once dirname(__DIR__).'/src/Inzet/OfficeActualLabourCostProjectReader.php';
+$reader=new \Brebo\Office\Inzet\OfficeActualLabourCostProjectReader($db);
+$verified=$r;
+$assertStale=static function(string $why)use($report,$reader,$today,$verified,$db):void{
+    $stale=$report->read($today);
+    ok($stale['valuation_stale']&&$stale['labor_cents']===null&&$stale['gross_margin_cents']===null
+        &&$stale['operating_result_cents']===null&&!$stale['cost_review_ready']
+        &&$stale['source_hash']!==$verified['source_hash'],$why);
+    rejects(fn()=>$reader->forProject(10,$today));
+    rejects(fn()=>$report->confirm(['source_hash'=>$stale['source_hash'],'hours_complete'=>'yes','reference'=>'Synthetic confirmation'],$today));
+    ok((new Report($db,'2'))->read($today)['labor_cents']===0,'Other project does not expose stale valuation');
+};
+$db->prepare("UPDATE office_inzet_approved_hours SET source_sha256=? WHERE id=1")->execute([str_repeat('A',64)]);
+$assertStale('Same seconds and amount but different case-exact approval hash invalidates the review');
+$db->prepare("UPDATE office_inzet_approved_hours SET source_sha256=? WHERE id=1")->execute([str_repeat('a',64)]);
+$db->exec('UPDATE office_inzet_approved_hours SET approved_seconds=5399 WHERE id=1');
+$assertStale('Changed approval duration invalidates confirmed result');
+$db->exec('UPDATE office_inzet_approved_hours SET approved_seconds=5400,person_id=8 WHERE id=1');
+$assertStale('Changed approval person invalidates confirmed result');
+$db->exec('UPDATE office_inzet_approved_hours SET person_id=7,project_id=20 WHERE id=1');
+$assertStale('Changed approval project invalidates confirmed result');
+$db->exec('UPDATE office_inzet_approved_hours SET project_id=10,source_sha256=NULL WHERE id=1');
+$assertStale('Missing approval hash is not a confirmed cost');
+$db->prepare("UPDATE office_inzet_approved_hours SET source_sha256=? WHERE id=1")->execute([str_repeat('a',64)]);
+$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds)
+    SELECT 90,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds FROM office_inzet_actual_labour_costs WHERE id=1");
+$assertStale('Duplicate active valuation never yields a confirmed sum');
+$db->exec('DELETE FROM office_inzet_actual_labour_costs WHERE id=90');
+ok($report->read($today)['source_hash']===$verified['source_hash']
+    &&$report->read($today)['operating_result_cents']===-7000
+    &&$reader->forProject(10,$today)['actual_cost_cents']===6000,'Restored exact source produces the same result and project valuation');
+echo "FINANCE_SHARED_LABOUR_INTEGRITY_PASS\n";
 $f=$r['forecast']['horizons'][30];ok($f['opening']===['regular'=>101100,'g'=>8000],'Verified actual cash since closing balance');ok($f['ending']===['regular'=>95790,'g'=>8000],'30 day cash: partial receipts, G payment, purchase, overhead and partial plan');
 $otherInput=$input;$otherInput['project_id']='20';$otherInput['category']='direct';$otherInput['command_key']=str_repeat('c',32);$other->manual($otherInput,$today);
 $r=$report->read($today);ok($r['forecast']===null&&str_contains(implode(' ',$r['forecast_reasons']),'scope'),'No company balance with incomplete ACL scope');
@@ -164,11 +197,7 @@ $sources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'1');
 $noFinance=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'3');
 $otherSources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'2');
 $day='2026-12-10';
-// Existing compact Finance fixture omitted these two canonical valuation columns.
-$db->exec('ALTER TABLE office_inzet_actual_labour_costs ADD COLUMN person_id INTEGER');
-$db->exec('ALTER TABLE office_inzet_actual_labour_costs ADD COLUMN approved_seconds INTEGER');
-$db->exec('UPDATE office_inzet_actual_labour_costs SET person_id=7,approved_seconds=5400 WHERE id=1');
-$db->exec("INSERT INTO office_inzet_approved_hours VALUES(2,7,10,'2026-12-03',3600,'2026-12-04'),(3,7,20,'2026-12-03',7200,'2026-12-04'),(4,7,10,'2026-12-11',3600,'2026-12-12')");
+$db->exec("INSERT INTO office_inzet_approved_hours VALUES(2,7,10,'2026-12-03',3600,'2026-12-04','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),(3,7,20,'2026-12-03',7200,'2026-12-04','cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'),(4,7,10,'2026-12-11',3600,'2026-12-12','dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd')");
 $hours=$sources->approvedHours(10,$day);
 ok($hours['seconds']===9000&&$hours['entries']===2&&$hours['months'][0]['cumulative_seconds']===5400
     &&$hours['months'][1]['cumulative_seconds']===9000,'Approved history includes unvalued hours, excludes future and other projects');
@@ -238,9 +267,9 @@ $db->exec("ALTER TABLE office_inzet_people ADD COLUMN display_name VARCHAR(200)"
 $db->exec("UPDATE office_inzet_people SET display_name='Leverancier A' WHERE id=7");
 $db->exec("INSERT INTO office_inzet_people(id,display_name) VALUES(8,'Leverancier B'),(9,'Eigen medewerker')");
 $db->exec("INSERT INTO office_inzet_approved_hours VALUES
-    (5,8,10,'2026-11-02',3600,'2026-11-03'),(6,9,10,'2026-11-02',2700,'2026-11-03')");
+    (5,8,10,'2026-11-02',3600,'2026-11-03','eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'),(6,9,10,'2026-11-02',2700,'2026-11-03','ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff')");
 $db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds) VALUES
-    (2,5,10,'2026-11-02',4500,'fixture-B',8,3600),(3,6,10,'2026-11-02',3500,'fixture-own',9,2700)");
+    (2,5,10,'2026-11-02',4500,'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',8,3600),(3,6,10,'2026-11-02',3500,'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',9,2700)");
 $db->exec("INSERT INTO office_finance_invoices VALUES
     (91,'91','Inhuur A BV','INHUUR-91','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1'),
     (92,'91','Inhuur A BV','INHUUR-92','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1'),
