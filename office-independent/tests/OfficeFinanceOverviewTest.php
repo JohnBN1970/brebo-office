@@ -80,6 +80,15 @@ try{
   $saved=$extractor::record($root,$id,'1');
   if($saved['review']!==$record['review']||$saved['status']!==$record['status']||$saved['extraction']['source_sha256']!==$record['sha256'])throw new RuntimeException('Extraction overwrote manual review or lost source');
   if($extractor::batch($root,'1',[$id],$transport)[0]['status']!=='already_extracted'||$calls!==1)throw new RuntimeException('Extraction retry not idempotent');
+  $retry=str_repeat('d',32);
+  $retryRecord=array_replace($record,['id'=>$retry]);
+  file_put_contents($root.'/'.$retry.'.json',json_encode($retryRecord,JSON_THROW_ON_ERROR));
+  $before=file_get_contents($root.'/'.$retry.'.json');
+  $failed=$extractor::batch($root,'1',[$retry],static function():array{throw new RuntimeException('Fictieve extractiestoring');});
+  if($failed[0]['status']!=='error'||file_get_contents($root.'/'.$retry.'.json')!==$before)throw new RuntimeException('Failed extraction changed original concept');
+  $empty=$extractor::batch($root,'1',[$retry],static fn():array=>['status'=>'no_text','text'=>'']);
+  if($empty[0]['status']!=='no_text'||$extractor::record($root,$retry,'1')['review']!==$retryRecord['review'])throw new RuntimeException('No-text result lost manual review');
+  if($extractor::batch($root,'1',[$retry],$transport)[0]['status']!=='extracted'||$calls!==2)throw new RuntimeException('No-text extraction not retryable');
   $html=OfficeFinanceView::render(['upload_csrf'=>'fixture','can_upload_drafts'=>true,'drafts'=>[['id'=>$id,'original_name'=>'fixture.pdf','created_at'=>'2026-12-14','mime'=>'application/pdf','status'=>'manual_review_complete','extraction_status'=>'extracted']]],'new');
   if(!str_contains($html,'name="draft_ids[]"')||!str_contains($html,'value="extract_batch"')||!str_contains($html,'Uitgelezen'))throw new RuntimeException('Batch extraction UI');
 }finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.draft-*')?:[])as$path)if(is_file($path))unlink($path);rmdir($root);}
