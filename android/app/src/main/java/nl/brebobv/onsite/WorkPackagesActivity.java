@@ -148,7 +148,7 @@ public final class WorkPackagesActivity extends Activity {
         if(docs!=null)for(int i=0;i<docs.length();i++){
             JSONObject doc=docs.optJSONObject(i);
             if(doc==null)continue;
-            if(isPhoto(doc))photos.add(doc);
+            if(OfficeMessageContract.isPhoto(doc))photos.add(doc);
             else button(doc.optString("title"),()->openMessageDocument(m,doc));
         }
         if(!photos.isEmpty()){
@@ -210,9 +210,6 @@ public final class WorkPackagesActivity extends Activity {
                 });
             }catch(Exception e){runOnUiThread(()->{if(current(request,expected)){showMessage(m);label("Bijlage niet beschikbaar. Vernieuw de vrijgave.",16);}});}
         });
-    }
-    private static boolean isPhoto(JSONObject doc){
-        return "image/jpeg".equals(doc.optString("mime_type"))||"image/png".equals(doc.optString("mime_type"));
     }
     private static Bitmap decodePhoto(byte[] data,int max)throws Exception{
         BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;
@@ -402,7 +399,7 @@ public final class WorkPackagesActivity extends Activity {
         preview.setOnDismissListener(d->{preview=null;releaseDocument();});
         preview.show();
         preview.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        if(isPhoto(doc))preview.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        if(OfficeMessageContract.isPhoto(doc))preview.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
     }
     /** Bounded image matrix; pinch to zoom, drag when zoomed and swipe at fit scale. */
     private final class AlbumPhotoView extends ImageView {
