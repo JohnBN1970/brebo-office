@@ -162,7 +162,10 @@ try {
         }
         echo '<p><a rel="noopener noreferrer" href="'.$e($row['url']).'">Open oorspronkelijke bron</a> · '.($manual?'geregistreerd door '.$e($row['import_actor']).' op ':'opgehaald ').$e($local($row['retrieved_at'])).'</p><details><summary>Bronbewijs</summary><p>Revisie-ID '.$e($row['id']).' · inhoud SHA-256 '.$e($row['content_sha256']).' · '.($manual?'geen automatisch importbewijs':'import SHA-256 '.$e($row['response_sha256'])).'</p></details></article>';
     }
-    echo '</section><section class="office-dash-panel"><h2>Bronnenregister · actuele importstatus</h2><p>Bij bronuitval blijven eerder opgeslagen revisies bestaan. Niet-geconfigureerde bronnen tellen niet mee als gecontroleerd.</p><div class="office-dash-grid" data-columns="2">';
+    echo '</section>';
+    echo $reportHtml;
+    echo OfficeMarketReviewView::reports($review,$monitor,$actor,$week,$csrf,$return,$reportTransfer->canStart($actor));
+    echo '<details class="office-dash-panel"><summary>Bronnenregister · actuele importstatus</summary><p>Bij bronuitval blijven eerder opgeslagen revisies bestaan. Niet-geconfigureerde bronnen tellen niet mee als gecontroleerd.</p><div class="office-dash-grid" data-columns="2">';
     foreach ($sources as $code=>$source) {
         $run=$source['run'];
         echo '<article class="office-dash-card"><h3>'.$e($source['publisher'].' · '.$source['label']).'</h3><strong>'.$e($status[$source['status']]??'Onbekend').'</strong><p><a rel="noopener noreferrer" href="'.$e($source['documentation']).'">Bron en documentatie</a></p>';
@@ -181,9 +184,7 @@ try {
         if ($csrf!==null&&$monitor->allows($actor,'import')&&$source['feed']!==null) echo '<form method="post" action="'.$path.'?week='.$week->format('Y-m-d').'"><input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="source" value="'.$e($code).'"><button type="submit">Bron opnieuw ophalen</button></form>';
         echo '</article>';
     }
-    echo '</div></section>';
-    echo $reportHtml;
-    echo OfficeMarketReviewView::reports($review,$monitor,$actor,$week,$csrf,$return,$reportTransfer->canStart($actor));
+    echo '</div></details>';
     echo '</main></body></html>';
 } catch (InvalidArgumentException $e) {http_response_code(400);echo 'Ongeldige invoer. Controleer de periode en bronvelden.';}
 catch (DomainException $e) {http_response_code(409);echo 'Actie niet beschikbaar of bron/revisie gewijzigd. Open de monitor opnieuw.';}
