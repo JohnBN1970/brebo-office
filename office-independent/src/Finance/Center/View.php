@@ -23,16 +23,33 @@ final class View {
       $state=$p['status']!=='booked'?'Tegengeboekt':($open===null?'Geboekt':($open===0?'Betaald':($due!==''&&$due<$today?'Verlopen':'Openstaand')));
       $rows[]=['ref'=>$snapshot['invoice_number']??$p['document_ref'],'supplier'=>$snapshot['supplier_name']??'','date'=>$p['booking_date'],'due'=>$due,'amount'=>(int)$p['gross_cents'],'open'=>$open,'currency'=>$snapshot['currency']??'EUR','status'=>$state,'url'=>'?tab=purchases&amp;posting='.(int)$p['id']];
     }
-    usort($rows,static fn($a,$b)=>strcmp($b['date'],$a['date']));
+    $filters=$r['purchase_filters']??[];
+    $search=is_string($filters['q']??null)?trim(substr($filters['q'],0,200)):'';
+    $states=['Concept','Openstaand','Verlopen','Betaald','Geboekt','Tegengeboekt'];
+    $state=in_array($filters['status']??null,$states,true)?$filters['status']:'';
+    $sort=in_array($filters['sort']??null,['date_desc','date_asc','supplier','due'],true)?$filters['sort']:'date_desc';
+    $total=count($rows);
+    $rows=array_values(array_filter($rows,static fn($row)=>($state===''||$row['status']===$state)&&($search===''||stripos($row['ref'].' '.$row['supplier'],$search)!==false)));
+    usort($rows,static fn($a,$b)=>match($sort){
+      'date_asc'=>strcmp($a['date'],$b['date']),
+      'supplier'=>strcasecmp($a['supplier'],$b['supplier']),
+      'due'=>strcmp($a['due']?:'9999-12-31',$b['due']?:'9999-12-31'),
+      default=>strcmp($b['date'],$a['date'])
+    }?:strcmp($a['url'],$b['url']));
     $h='<section class="purchase-register"><header><h2>Inkoopfacturen</h2><p>Concepten en geboekte facturen binnen jouw toegangsrechten.</p></header>';
     if($write)$h.='<p><a class="purchase-add" href="/office-test/finance/nieuw">+ Factuur toevoegen</a></p>';
+    $h.='<form class="purchase-filters" method="get" action="/office-test/finance/administratie"><input type="hidden" name="tab" value="purchases"><label>Zoeken<input type="search" name="q" maxlength="200" value="'.$e($search).'" placeholder="Leverancier of factuurnummer"></label><label>Status<select name="status"><option value="">Alle statussen</option>';
+    foreach($states as $option)$h.='<option value="'.$e($option).'"'.($state===$option?' selected':'').'>'.$e($option).'</option>';
+    $h.='</select></label><label>Sorteren<select name="sort">';
+    foreach(['date_desc'=>'Nieuwste eerst','date_asc'=>'Oudste eerst','supplier'=>'Leverancier A-Z','due'=>'Vervaldatum'] as $key=>$label)$h.='<option value="'.$key.'"'.($sort===$key?' selected':'').'>'.$e($label).'</option>';
+    $h.='</select></label><button type="submit">Filteren</button><a href="?tab=purchases">Wissen</a></form><p role="status">'.count($rows).' van '.$total.' zichtbare facturen</p>';
     $h.='<table><thead><tr><th>Factuurnummer</th><th>Leverancier</th><th>Datum</th><th>Vervaldatum</th><th>Bedrag</th><th>Openstaand</th><th>Status</th></tr></thead><tbody>';
     foreach($rows as $row){
       $badge=match($row['status']){'Verlopen'=>'overdue','Betaald'=>'paid','Openstaand'=>'open','Concept'=>'draft',default=>'neutral'};
       $amount=$row['currency']==='EUR'?$money($row['amount']):$e($row['currency']).' '.$e(number_format($row['amount']/100,2,',','.'));
       $h.='<tr><td><a href="'.$row['url'].'">'.$e($row['ref']).'</a></td><td>'.$e($row['supplier']).'</td><td>'.$e($row['date']).'</td><td>'.$e($row['due']?:'—').'</td><td class="purchase-money">'.$amount.'</td><td class="purchase-money">'.($row['open']===null?'—':$money($row['open'])).'</td><td><span class="purchase-status purchase-status-'.$badge.'">'.$e($row['status']).'</span></td></tr>';
     }
-    if(!$rows)$h.='<tr><td colspan="7">Geen zichtbare inkoopfacturen.</td></tr>';
+    if(!$rows)$h.='<tr><td colspan="7">'.($total?'Geen facturen gevonden met deze filters.':'Geen zichtbare inkoopfacturen.').'</td></tr>';
     return $h.'</tbody></table></section>';
   }
   private static function purchaseHourChoices(array $rows): string {
