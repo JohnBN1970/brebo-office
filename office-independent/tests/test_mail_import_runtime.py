@@ -19,6 +19,12 @@ env[OFFICE_INTAKE_DB_PASSWORD] = fictitious
 env[OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT] = "/srv/fixture/mail"
 env[OPENAI_API_KEY] = must_not_forward
 env[OFFICE_MAIL_BOARD_SCHEMA_VERIFIED] = enabled
+env[OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED] = enabled
+env[OFFICE_TEST_CRM_ENABLED] = enabled
+env[OFFICE_CRM_AUTH_MODE] = session_only
+env[OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED] = enabled
+env[OFFICE_TEST_MAIL_CRM_RECEIPT_ENABLED] = enabled
+env[OFFICE_CRM_RELATIONS_WRITE_ENABLED] = enabled
 """
 
 class RuntimeTest(unittest.TestCase):
@@ -27,6 +33,12 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(env["OFFICE_MAIL_IMPORT_COLLECTOR"],"beheer@testmail.brebobv.nl")
         self.assertEqual(env["OFFICE_MAIL_BOARD_SCHEMA_VERIFIED"],"enabled")
         self.assertNotIn("OPENAI_API_KEY",env)
+        self.assertNotIn("OFFICE_CRM_RELATIONS_WRITE_ENABLED",env)
+        self.assertEqual(env["OFFICE_TEST_MAIL_CRM_RECEIPT_ENABLED"],"enabled")
+        self.assertEqual(env["OFFICE_CRM_AUTH_MODE"],"session_only")
+        self.assertEqual(env["OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED"],"enabled")
+        self.assertNotIn("OFFICE_TEST_MAIL_CRM_RECEIPT_ENABLED",runtime.pool_environment(
+            FIXTURE.replace("env[OFFICE_TEST_MAIL_CRM_RECEIPT_ENABLED] = enabled","")))
 
     def test_fail_closed_config(self):
         for config in (FIXTURE.replace("dbname=brebo_office_test","dbname=production"),

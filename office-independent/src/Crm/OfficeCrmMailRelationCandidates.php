@@ -63,6 +63,12 @@ final class OfficeCrmMailRelationCandidates
             &&getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED')==='enabled';
     }
 
+    /** Receipt processing is opt-in and shares the existing native CRM gates. */
+    public static function receiptEnabled():bool
+    {
+        return self::enabled()&&getenv('OFFICE_TEST_MAIL_CRM_RECEIPT_ENABLED')==='enabled';
+    }
+
     private static function mailbox(string $header):?array
     {
         $header=trim($header);
@@ -144,6 +150,46 @@ final class OfficeCrmMailRelationCandidates
             AND EXISTS(SELECT 1 FROM office_mail_mailbox_access x WHERE x.mailbox_id=b.id AND x.operator_id=? AND x.can_read=1)");
         $q->execute(array_merge($ids,[$actor]));
         $messages=$q->fetchAll(PDO::FETCH_ASSOC);
+        $result=$this->recognize($messages,$canViewRelation);
+        // Receipt evidence is historical. Never use its stored candidates to
+        // authorize a relation action or replace the live CRM/ACL check.
+        if(self::receiptEnabled()&&$result!==[]){
+            try{
+                $q=$this->db->prepare("SELECT m.id,m.crm_receipt_checked_at FROM office_mail_messages m
+                    JOIN office_mail_mailboxes b ON b.id=m.mailbox_id
+                    WHERE m.id IN ($in) AND b.active=1 AND b.mailbox_type='functional'
+                    AND EXISTS(SELECT 1 FROM office_mail_mailbox_access x WHERE x.mailbox_id=b.id AND x.operator_id=? AND x.can_read=1)
+                    AND EXISTS(SELECT 1 FROM office_operator_accounts a WHERE a.id=? AND a.active=1)");
+                $q->execute(array_merge($ids,[$actor,$actor]));
+                foreach($q->fetchAll(PDO::FETCH_ASSOC)as$row){
+                    $id=(int)$row['id'];if(isset($result[$id])&&is_string($row['crm_receipt_checked_at']))
+                        $result[$id]['receipt_checked_at']=$row['crm_receipt_checked_at'];
+                }
+            }catch(\Throwable $error){error_log('office_mail_crm_receipt_evidence_unavailable: '.$error::class);}
+        }
+        return $result;
+    }
+
+    /**
+     * Trusted CLI import only, scoped to one explicitly selected active
+     * functional mailbox and its already persisted original. No impersonated
+     * operator, no private mail, no action authorization, no writes here.
+     */
+    public function forIngestedMessage(int $mailbox,int $message):?array
+    {
+        if(PHP_SAPI!=='cli'||!self::receiptEnabled()||$mailbox<1||$message<1
+            ||!in_array($this->db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','u213420663_office_test','office_material_import_test'],true))return null;
+        $q=$this->db->prepare("SELECT m.id,m.sender,m.subject,LEFT(COALESCE(m.body_text,''),8192) AS body_text,m.source_hash
+            FROM office_mail_messages m JOIN office_mail_mailboxes b ON b.id=m.mailbox_id
+            WHERE m.id=? AND m.mailbox_id=? AND b.active=1 AND b.mailbox_type='functional'");
+        $q->execute([$message,$mailbox]);
+        return $this->recognize($q->fetchAll(PDO::FETCH_ASSOC),static fn(string $id):bool=>true)[$message]??null;
+    }
+
+    /** The matching implementation is shared by the read-only UI and CLI intake. */
+    private function recognize(array $messages,callable $canViewRelation):array
+    {
+        if($messages===[])return [];
         $internal=[];
         foreach($this->db->query("SELECT address FROM office_mail_mailboxes WHERE active=1 AND mailbox_type='functional'")->fetchAll(PDO::FETCH_COLUMN)as$a){
             $parsed=self::mailbox((string)$a);if($parsed!==null)$internal[self::domain($parsed['address'])]=true;
@@ -214,7 +260,7 @@ final class OfficeCrmMailRelationCandidates
             $status='unknown';
             if($e['internal'])$status='internal';
             elseif($selected===null)$status='unverified';
-            elseif(count($exact)===1&&$exact[0]['status']==='active'&&!$e['forwarded'])$status=$exact[0]['supplier']?'known_supplier':'known_relation';
+            elseif(count($exact)===1&&!$hiddenMatch&&$exact[0]['status']==='active'&&!$e['forwarded'])$status=$exact[0]['supplier']?'known_supplier':'known_relation';
             elseif($candidates!==[]||$hiddenMatch)$status='review';
             elseif($e['forwarded'])$status='forwarded_unknown';
             $result[$id]=['status'=>$status,'sender'=>$e['direct']['address']??'','address'=>$a,'name'=>$selected['name']??'',
