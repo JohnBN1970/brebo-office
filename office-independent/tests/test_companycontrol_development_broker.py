@@ -303,6 +303,11 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(excerpts[0]["path"], "docs/welcome.md")
         self.assertEqual(excerpts[0]["line"], 2)
         self.assertIn("Welkom bij het portaal", excerpts[0]["excerpt"])
+        texts["docs/welcome.md"] = "x"*5000 + "\n" + "y"*5000 + "payment-balance" + "z"*5000
+        result = build.rank_sources(self.temp.name, paths,
+                    {"title":"payment-balance","description":""},lambda: True)
+        self.assertIn("payment-balance",result[0]["excerpt"])
+        self.assertLessEqual(len(result[0]["excerpt"]),1800)
         self.assertEqual(build.rank_sources(self.temp.name, paths,
                          {"title":"Onbekend","description":"Afwezig"},lambda: True), [])
         with self.assertRaises(ValueError):
