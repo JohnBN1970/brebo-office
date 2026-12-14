@@ -2,6 +2,8 @@
 import base64
 import hashlib
 import html
+import json
+import struct
 import os
 import re
 import socket
@@ -43,11 +45,38 @@ def field(page, name):
     return html.unescape(re.search(r'name="' + re.escape(name) + r'" value="([^"]+)"', page).group(1))
 
 
+def fixture_pdf():
+    """Small valid two-page vector PDF with distinct page content; no external data."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 5 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 6 0 R >>",
+    ]
+    for command in [b"1 0 0 rg 10 10 100 100 re f\n", b"0 0 1 rg 20 20 150 150 re f\n"]:
+        objects.append(b"<< /Length %d >>\nstream\n" % len(command) + command + b"endstream")
+    pdf = b"%PDF-1.4\n"
+    offsets = []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n" % i + obj + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += b"xref\n0 %d\n" % (len(offsets) + 1) + b"0000000000 65535 f \n"
+    pdf += b"".join(b"%010d 00000 n \n" % n for n in offsets)
+    pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(offsets) + 1, xref)
+    return pdf
+
+
 subprocess.run([PHP, str(FIXTURE), "seed"], check=True)
 with tempfile.TemporaryDirectory(prefix="office-quality-http-") as directory:
     tmp = Path(directory)
     storage = tmp / "private"
     storage.mkdir(mode=0o700)
+    original_pdf = fixture_pdf()
+    (tmp / "fixture.pdf").write_bytes(original_pdf)
+    drawings = json.loads(subprocess.check_output([PHP, str(FIXTURE), "seed-drawings", str(tmp)]))
+    pdf_sha = hashlib.sha256(original_pdf).hexdigest()
+    original_path = storage / "originals" / pdf_sha[:2] / pdf_sha
     webroot = tmp / "web"
     webroot.mkdir()
     with socket.socket() as sock:
@@ -61,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix="office-quality-http-") as directory:
                OFFICE_INTAKE_DB_PASSWORD="quality_ci_fixture", OFFICE_DOCUMENT_STORAGE_ROOT=str(storage),
                OFFICE_TEST_RESTPOINT_PHOTOS_SCHEMA_VERIFIED="enabled",
                OFFICE_TEST_RESTPOINT_MARKERS_SCHEMA_VERIFIED="enabled",
-               OFFICE_TEST_RESTPOINT_PDF_ENABLED="disabled",
+               OFFICE_TEST_RESTPOINT_PDF_ENABLED="enabled",
                OFFICE_TEST_BUILDING_DWELLINGS_SCHEMA_VERIFIED="enabled",
                OFFICE_TEST_BUILDING_DWELLING_ROOMS_SCHEMA_VERIFIED="enabled",
                OFFICE_TEST_STOCK_PROCUREMENT_CONTROL_ENABLED="disabled")
@@ -92,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="office-quality-http-") as directory:
                 headers["Content-Type"] = "multipart/form-data; boundary=" + boundary
         req = urllib.request.Request("http://" + host + path, data=payload, headers=headers)
         try:
-            response = opener.open(req, timeout=10)
+            response = opener.open(req, timeout=25)
         except urllib.error.HTTPError as error:
             response = error
         with response:
@@ -185,6 +214,60 @@ with tempfile.TemporaryDirectory(prefix="office-quality-http-") as directory:
               "accepted record visible; release block cleared")
         return rid
 
+    def drawing_workflow(restpoint):
+        begin = COUNT
+        dest = PATH + CONTEXT + "&id=" + restpoint
+        content = page(dest, "101")
+        check("CI Drawing A" in content and "CI Drawing B" not in content and "CI Restricted Drawing" not in content,
+              "only authorized exclusive project PDF listed")
+        document = str(drawings["own"])
+        drawing_path = dest + "&drawing=" + document
+        first = drawing_path + "&page=1"
+        second = drawing_path + "&page=2"
+        rendered = []
+        for url in [first, second]:
+            status, body, headers = request(url + "&render=1", "103")
+            check(status == 200 and headers.get_content_type() == "image/png" and body.startswith(b"\x89PNG\r\n\x1a\n"),
+                  "protected PDF page rendered as PNG")
+            width, height = struct.unpack(">II", body[16:24])
+            check(0 < width <= 2400 and 0 < height <= 2400, "bounded rendered page dimensions")
+            rendered.append(body)
+        check(rendered[0] != rendered[1], "two distinct PDF pages")
+        check(request(first + "&render=1")[0] == 302, "anonymous drawing blocked")
+        check(request(first + "&render=1", "104")[0] == 404, "cross-project drawing blocked")
+        for key in ["foreign", "mixed"]:
+            denied = dest + "&drawing=" + str(drawings[key]) + "&page=1&render=1"
+            check(request(denied, "101")[0] == 404, "inaccessible " + key + " PDF hidden")
+        check(request(drawing_path + "&page=3&render=1", "101")[0] == 422, "nonexistent page refused without incident")
+        check(request(drawing_path + "&page=1001&render=1", "101")[0] == 404, "page limit enforced")
+        marked = page(first, "101")
+        data = dict(project_id="10", building_id="100", restpoint_id=restpoint, document_id=document,
+                    csrf=field(marked, "csrf"), action="save_drawing_marker", marker_operation="create",
+                    page="1", x="120000", y="230000")
+        for key in ["foreign", "mixed"]:
+            post("101", dict(data, document_id=str(drawings[key])), 403, key + " PDF marker denied")
+        post("101", dict(data, page="3"), 422, "nonexistent PDF page marker refused")
+        post("101", dict(data, csrf="invalid"), 403, "drawing marker CSRF enforced")
+        post("103", data, 403, "read-only user cannot mark drawing")
+        post("101", data, 303, "page one marker created")
+        first_html = page(first, "101")
+        first_marker = re.search(r'<option value="(\d+)" data-revision="1" data-x="120000" data-y="230000"', first_html).group(1)
+        check('data-x="120000"' not in page(second, "101"), "page one marker hidden on page two")
+        two = dict(data, page="2", x="340000", y="450000")
+        post("101", two, 303, "page two marker created")
+        second_html = page(second, "101")
+        marker = re.search(r'<option value="(\d+)" data-revision="1" data-x="340000" data-y="450000"', second_html).group(1)
+        check(marker != first_marker and 'data-x="120000"' not in second_html, "separate page marker identities")
+        move = dict(two, marker_operation="move", marker_id=marker, marker_revision="1", x="650000", y="750000")
+        post("101", dict(move, page="1"), 403, "marker cannot move across page identity")
+        post("101", move, 303, "page two marker moved")
+        post("101", move, 403, "stale PDF marker rejected")
+        post("101", dict(move, marker_operation="remove", marker_revision="2"), 303, "page two marker removed")
+        check('data-x="650000"' not in page(second, "101"), "removed PDF marker no longer listed")
+        check('data-x="120000"' in page(first, "101"), "page one marker unchanged")
+        check(original_path.read_bytes() == original_pdf, "immutable source PDF unchanged")
+        print(f"QUALITY_PDF_MARKER_HTTP_PASS={COUNT-begin}", flush=True)
+
     with (tmp/"server.log").open("w") as log:
         process = subprocess.Popen([PHP,"-S",host,"-t",str(webroot),str(router)],env=env,stdout=log,stderr=log)
         try:
@@ -197,9 +280,11 @@ with tempfile.TemporaryDirectory(prefix="office-quality-http-") as directory:
             else:
                 raise RuntimeError("quality fixture server failed to start")
             workflow("quality","CI Quality Lifecycle")
-            workflow("restpunt","CI Restpoint Lifecycle",photos=True)
-            subprocess.run([PHP,str(FIXTURE),"verify"],check=True)
+            restpoint = workflow("restpunt","CI Restpoint Lifecycle",photos=True)
             print(f"QUALITY_RESTPOINT_HTTP_PASS={COUNT}",flush=True)
+            drawing_workflow(restpoint)
+            subprocess.run([PHP,str(FIXTURE),"verify"],check=True)
+            print(f"QUALITY_FULL_HTTP_PASS={COUNT}",flush=True)
         finally:
             process.terminate()
             process.wait(timeout=5)

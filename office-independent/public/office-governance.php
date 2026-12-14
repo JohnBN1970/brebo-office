@@ -150,6 +150,10 @@ if($method==='GET' && is_int($requestedProject) && !isset($_GET['building_id']))
                 }
                 header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'stock_order'=>$orderId]),true,303);exit;
             }
+            if ((($_POST['action']??null)==='save_drawing_marker' && !$drawingsEnabled)
+                || (($_POST['action']??null)==='save_photo_marker' && !$markersEnabled)) {
+                throw new DomainException('Markering niet vrijgegeven.');
+            }
             $markerAction=$_POST['marker_operation']??'create';
             $markerId=null;$markerRevision=0;
             if (in_array($_POST['action']??null,['save_drawing_marker','save_photo_marker'],true)) {
@@ -166,7 +170,12 @@ if($method==='GET' && is_int($requestedProject) && !isset($_GET['building_id']))
                     $v[$key]=filter_var($_POST[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>in_array($key,['x','y'],true)?0:1]]);
                     if (!is_int($v[$key])) throw new InvalidArgumentException('Ongeldige markering.');
                 }
-                $file=$documents->authorizedDownload((int)$operator->operatorId,$project,$v['document_id']);
+                try {
+                    $file=$documents->authorizedDownload((int)$operator->operatorId,$project,$v['document_id']);
+                } catch (RuntimeException $error) {
+                    if (in_array($error->getMessage(),['project_access_denied','document_not_found','additional_context_authorization_required'],true)) throw new DomainException('Tekening niet toegankelijk.');
+                    throw $error;
+                }
                 if ($file['mime_type']!=='application/pdf') throw new DomainException('Geen PDF.');
                 $markerRepo->save($operator->operatorId,$project,$building,$v['restpoint_id'],$v['document_id'],$v['page'],$v['x'],$v['y'],$markerId,$markerRevision,$markerAction!=='remove');
                 header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'building_id'=>$building,'id'=>$v['restpoint_id'],'drawing'=>$v['document_id'],'page'=>$v['page']]),true,303);exit;
