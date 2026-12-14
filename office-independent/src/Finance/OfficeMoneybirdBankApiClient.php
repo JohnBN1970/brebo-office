@@ -35,7 +35,7 @@ final class OfficeMoneybirdBankApiClient {
     if ($status !== 200 || !is_string($body) || strlen($body) > 2097152) {
       throw new \RuntimeException('Bank integration unavailable');
     }
-    $payload = json_decode($body, true, 64, JSON_THROW_ON_ERROR);
+    $payload = json_decode($body, true, 64, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
     if (!is_array($payload)) throw new \RuntimeException('Invalid bank response');
     return OfficeMoneybirdBankSnapshot::fromIntegrationApi($payload);
   }
