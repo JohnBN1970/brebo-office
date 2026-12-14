@@ -9,7 +9,7 @@ foreach ([
     'OfficeCanonicalIntakeAdapter::map',
     '$this->buildings->resolve',
     '$this->requests->register',
-    "$mapped['kozijnklaar_details'] ?? null",
+    "\$mapped['kozijnklaar_details'] ?? null",
     "'building_resolution' =>",
     "'candidates' =>",
 ] as $expected) {
