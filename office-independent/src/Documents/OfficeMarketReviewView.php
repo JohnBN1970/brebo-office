@@ -34,13 +34,19 @@ final class OfficeMarketReviewView
         }
         return $h;
     }
-    public static function reports(OfficeMarketReview $review,OfficeMarketMonitor $monitor,string $actor,\DateTimeImmutable $week,?string $csrf,string $url):string{
+    public static function reports(OfficeMarketReview $review,OfficeMarketMonitor $monitor,string $actor,\DateTimeImmutable $week,?string $csrf,string $url,bool $transfer=false):string{
         $h='<section class="office-dash-panel" id="weekrapport"><h2>Wekelijkse managementrapportage</h2>';
         if(!$review->ready())return $h.'<p>Rapportsnapshot-schema nog niet geverifieerd.</p></section>';
         $h.='<p>Leg de bronstatus en actuele beoordelingen onveranderlijk vast. De PDF gebruikt het bestaande Rapportagestudio-rapportcontract; dit is een concept, geen formeel uitgegeven rapport.</p>';
         if($csrf!==null&&$monitor->allows($actor,'report_create'))$h.='<form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','report_capture').'<button>Weekconcept vastleggen</button></form>';
         $list=$review->snapshots($actor,$week);if(!$list)$h.='<p>Nog geen vastgelegd weekconcept.</p>';
-        foreach($list as $row)$h.='<p>Vastlegging '.self::e($row['id']).' · '.self::e($row['created_at']).' UTC · SHA-256 '.self::e($row['content_sha256']).' <a href="'.self::e($url.'&snapshot='.$row['id'].'&format=pdf').'">Concept-PDF downloaden</a></p>';
+        foreach($list as $row){
+            $h.='<p>Vastlegging '.self::e($row['id']).' · '.self::e($row['created_at']).' UTC · SHA-256 '.self::e($row['content_sha256']).' <a href="'.self::e($url.'&snapshot='.$row['id'].'&format=pdf').'">Concept-PDF downloaden</a></p>';
+            if($transfer&&$csrf!==null)$h.='<details><summary>Openen in Rapportagestudio</summary><p>Kies bewust een bestaand intern projectarchief. De algemene marktrapportage wordt toegankelijk volgens de projectrechten. Er wordt geen project aangemaakt.</p><form method="post" action="'.self::e($url).'#report-transfer">'.self::hidden('csrf',$csrf).self::hidden('action','report_transfer_preview').self::hidden('snapshot_id',$row['id']).self::hidden('source_hash',$row['content_sha256']).'<label>Project-ID van intern archief <input name="project_id" type="number" min="1" required></label><button>Overdracht controleren</button></form></details>';
+        }
         return $h.'</section>';
+    }
+    public static function transferPreview(array $data,string $csrf,string $url):string{
+        return '<section class="office-dash-panel" id="report-transfer"><h2>Overdracht naar Rapportagestudio</h2><p>Week '.self::e($data['week']).' · bronvastlegging '.self::e($data['snapshot_id']).'</p><p><strong>Archief:</strong> '.self::e($data['project_code'].' · '.$data['project_title']).' (#'.self::e($data['project_id']).'), '.self::e($data['audience_count']).' actieve projectleden met lees- of beheerrechten.</p><p>Controleer het volledige <a href="'.self::e($url.'&snapshot='.$data['snapshot_id'].'&format=pdf').'">bronconcept inclusief notities</a>. Dit is algemene managementinformatie. De native rapportage krijgt een eigen revisiehistorie en vereist daarna onafhankelijke beoordeling en formele uitgifte. Er wordt niets automatisch verzonden.</p><form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','report_transfer_save').self::hidden('snapshot_id',$data['snapshot_id']).self::hidden('project_id',$data['project_id']).self::hidden('source_hash',$data['source_sha256']).self::hidden('preview_hash',$data['preview_hash']).'<label><input type="checkbox" name="confirm" value="yes" required> Ik heb de inhoud gecontroleerd en geef akkoord om deze algemene managementinformatie met de bevoegde leden van dit interne projectarchief te delen.</label><button>Concept opslaan en openen</button></form></section>';
     }
 }

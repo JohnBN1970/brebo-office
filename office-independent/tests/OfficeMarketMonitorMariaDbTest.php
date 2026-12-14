@@ -9,6 +9,7 @@ require_once __DIR__.'/../src/Documents/OfficeMarketImpactView.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpactFinance.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketSchemaChain.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketCalcTransfer.php';
+require_once __DIR__.'/../src/Documents/OfficeMarketReportTransfer.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketWeekReport.php';
 require_once __DIR__.'/../src/Documents/OfficePdfWriter.php';
 require_once __DIR__.'/../src/Documents/OfficeReportPdfRenderer.php';
@@ -146,6 +147,77 @@ try {
     $db->exec("INSERT INTO office_module_permissions VALUES (1,'market_monitor','impact_create'),(1,'market_monitor','impact_review'),(2,'market_monitor','impact_review')");
     foreach(['OFFICE_NATIVE_PROJECTS_ENABLED','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED','OFFICE_TEST_AI_PROPOSALS_ENABLED','OFFICE_TEST_AI_MARKET_IMPACT_ENABLED','OFFICE_TEST_AI_MARKET_IMPACT_PRIVACY_VERIFIED'] as $flag)putenv($flag.'=enabled');
     putenv('OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED=disabled');
+    // Reuse actual report schema, ACL, revisions, approval, numbering, PDF and document registry.
+    foreach(['OfficeReportApproval','OfficeReportApprovalAuthorization','OfficeReportApprovalStore','OfficeReportApprovalService','OfficeReportIssuanceService'] as $class)
+        require_once __DIR__.'/../src/Documents/'.$class.'.php';
+    foreach(['draft_revisions','approvals','approval_manifests','numbering','issuances'] as $kind){
+        $sql=file_get_contents(__DIR__.'/../sql/20261207_report_'.$kind.'.sql');
+        foreach(explode(';',$sql) as $statement){
+            if(trim($statement)==='')continue;
+            if(!preg_match('/CREATE TABLE IF NOT EXISTS (office_report_[a-z_]+)/',$statement,$m))throw new RuntimeException('Unexpected fixture SQL');
+            $db->exec($statement);$created[]=$m[1];
+        }
+    }
+    foreach(\Brebo\Office\Documents\OfficeDocumentRegistry::schema() as $sql){
+        if(!preg_match('/CREATE TABLE IF NOT EXISTS (office_document[a-z_]*)/',$sql,$m))throw new RuntimeException('Unexpected document fixture SQL');
+        $db->exec($sql);$created[]=$m[1];
+    }
+    $reportFlags=['OFFICE_TEST_REPORT_STUDIO_ENABLED','OFFICE_TEST_REPORT_SCHEMA_VERIFIED','OFFICE_TEST_REPORT_APPROVAL_ENABLED',
+        'OFFICE_TEST_REPORT_APPROVAL_SCHEMA_VERIFIED','OFFICE_TEST_REPORT_MANIFEST_ENABLED','OFFICE_TEST_REPORT_ISSUANCE_ENABLED',
+        'OFFICE_TEST_REPORT_ISSUANCE_SCHEMA_VERIFIED'];
+    foreach($reportFlags as $flag)putenv($flag.'=enabled');
+    $db->exec("INSERT INTO office_module_permissions VALUES (1,'reports','read'),(1,'reports','submit'),(1,'reports','review'),(2,'reports','read'),(2,'reports','review'),(4,'reports','read'),(4,'reports','issue')");
+    $transfer=new \Brebo\Office\Documents\OfficeMarketReportTransfer($db);
+    $sourceHash=$snapshot['metadata']['content_sha256'];
+    $rp=$transfer->preview('1',$week,$snapshotId,10,$sourceHash);
+    $check($rp['audience_count']===2&&$rp['project_id']===10,'Explicit report archive and active audience');
+    try{$transfer->preview('2',$week,$snapshotId,10,$sourceHash);throw new LogicException('Unauthorized transfer');}catch(DomainException){$check(true,'Transfer requires monitor create and report submit');}
+    try{$transfer->preview('1',$week,$snapshotId,99,$sourceHash);throw new LogicException('Unauthorized destination');}catch(DomainException){$check(true,'Native destination ACL');}
+    try{$transfer->transfer('1',$week,$snapshotId,10,$sourceHash,$rp['preview_hash'],false);throw new LogicException('No confirmation');}catch(DomainException){$check(true,'Explicit sharing confirmation');}
+    $db->exec("INSERT INTO office_project_memberships VALUES (10,4,'manage')");
+    try{$transfer->transfer('1',$week,$snapshotId,10,$sourceHash,$rp['preview_hash'],true);throw new LogicException('Changed audience');}catch(DomainException){$check(true,'Changed audience requires new preview');}
+    $rp=$transfer->preview('1',$week,$snapshotId,10,$sourceHash);
+    $savedReport=$transfer->transfer('1',$week,$snapshotId,10,$sourceHash,$rp['preview_hash'],true);
+    $check($savedReport['created']&&$savedReport['revision']===1,'Native draft revision created');
+    $reportId=$savedReport['report_id'];
+    $store=new \Brebo\Office\Documents\OfficePdoReportDraftStore($db);
+    $nativeReport=$store->read('project','10',$reportId);
+    $check(str_contains(json_encode($nativeReport['draft'],JSON_THROW_ON_ERROR),$sourceHash)
+        &&str_contains(json_encode($nativeReport['draft'],JSON_THROW_ON_ERROR),'Controleer fictieve bouwdelen'),'Native draft preserves exact source evidence and consequences');
+    $check(!$transfer->transfer('1',$week,$snapshotId,10,$sourceHash,$rp['preview_hash'],true)['created'],'Duplicate transfer does not create second draft');
+    $projectAuth=new \Brebo\Office\Documents\OfficeReportProjectAuthorization(new \Brebo\Office\Project\OfficeNativeProjectAccess($db));
+    $gate=new \Brebo\Office\Documents\OfficeReportContextGate(Closure::fromCallable($projectAuth));
+    $central=new \Brebo\Office\Documents\OfficeReportCentralAccess($db);
+    $auth=new \Brebo\Office\Documents\OfficeReportApprovalAuthorization($gate,Closure::fromCallable($central));
+    $approvalService=new \Brebo\Office\Documents\OfficeReportApprovalService($db,$auth);
+    $approvalService->submit('1','project','10',$reportId,1);
+    try{$approvalService->review('1','project','10',$reportId,1,true);throw new LogicException('Self approval');}
+    catch(RuntimeException $e){$check($e->getMessage()==='four_eyes_required','Native report four eyes');}
+    $approvalService->review('2','project','10',$reportId,1,true);
+    $root=sys_get_temp_dir().'/market-report-ci-'.bin2hex(random_bytes(8));mkdir($root,0700);
+    try{
+        $storage=new \Brebo\Office\Documents\OfficePrivateFileStorage($root);
+        $issuer=new \Brebo\Office\Documents\OfficeReportIssuanceService($db,$auth,$storage,
+            static fn(string $project):string=>'MARKET_CI',static function():array{throw new RuntimeException('Unexpected photo');});
+        try{$issuer->issue('1','10',$reportId,1);throw new LogicException('Unauthorized issue');}
+        catch(RuntimeException $e){$check($e->getMessage()==='approval_access_denied','Native issue permission independent of create');}
+        $receipt=$issuer->issue('4','10',$reportId,1);
+        $path=$storage->authorizedPath('originals/'.substr($receipt['pdf_hash'],0,2).'/'.$receipt['pdf_hash']);
+        $check(preg_match('/^R[0-9]{4}-[0-9]{6,}$/D',$receipt['report_number'])===1
+            &&str_starts_with(file_get_contents($path),'%PDF-')&&hash_file('sha256',$path)===$receipt['pdf_hash'],'Native numbered PDF with immutable bytes');
+        $check($issuer->issue('4','10',$reportId,1)['report_number']===$receipt['report_number'],'Native issue idempotency');
+        $check(!$transfer->transfer('1',$week,$snapshotId,10,$sourceHash,$rp['preview_hash'],true)['created'],'Repeat after issuance does not overwrite or append');
+        $check((int)$db->query('SELECT COUNT(*) FROM office_report_draft_revisions')->fetchColumn()===1
+            &&(int)$db->query('SELECT COUNT(*) FROM office_report_issuances')->fetchColumn()===1
+            &&$review->snapshot('2',$week,$snapshotId)===$snapshot,'One immutable native report, original market snapshot preserved');
+    }finally{
+        foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST) as $entry){
+            if($entry->isDir())rmdir($entry->getPathname());else unlink($entry->getPathname());
+        }
+        rmdir($root);
+    }
+    $db->exec('DELETE FROM office_project_memberships WHERE operator_id=4 AND project_id=10');
+    foreach($reportFlags as $flag)putenv($flag.'=disabled');
     $calls=0;
     $answer=static function(array $payload)use(&$calls,$check):array{
         ++$calls;$check($payload['candidates']===[['ref'=>'r1','kind'=>'project','label'=>'Project (status: active)']],'Minimal aliased projection');

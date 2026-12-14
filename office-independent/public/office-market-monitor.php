@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView,OfficeMarketReview,OfficeMarketReviewView,OfficeMarketWeekReport,OfficeMarketImpact,OfficeMarketImpactView,OfficeMarketImpactFinance,OfficeMarketImpactFinanceView,OfficeMarketCalcTransfer};
+use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView,OfficeMarketReview,OfficeMarketReviewView,OfficeMarketWeekReport,OfficeMarketImpact,OfficeMarketImpactView,OfficeMarketImpactFinance,OfficeMarketImpactFinanceView,OfficeMarketCalcTransfer,OfficeMarketReportTransfer};
 use Brebo\Office\Intake\{OfficeMount,WebsiteOfficeCrmCookieSessionProvider,WebsiteOfficeCrmSessionRepository};
 
 header('Cache-Control: no-store, private');
@@ -21,6 +21,7 @@ require_once $src.'Documents/OfficeMarketImpactView.php';
 require_once $src.'Documents/OfficeMarketImpactFinance.php';
 require_once $src.'Documents/OfficeMarketImpactFinanceView.php';
 require_once $src.'Documents/OfficeMarketCalcTransfer.php';
+require_once $src.'Documents/OfficeMarketReportTransfer.php';
 $path=OfficeMarketMonitor::ROUTE;
 if (!OfficeMarketMonitor::enabled() || parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)!==$path) {
     http_response_code(404); exit('Marktmonitor niet beschikbaar.');
@@ -55,7 +56,7 @@ try {
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
     $csrf=is_string($secret) && strlen($secret)>=32 ? OfficeMarketMonitor::csrf($operator->sessionId,$secret) : null;
     $index=new OfficeMarketIndex($db);$review=new OfficeMarketReview($db);$scenario=null;
-    $impact=new OfficeMarketImpact($db);$finance=new OfficeMarketImpactFinance($db);$impactHtml='';
+    $impact=new OfficeMarketImpact($db);$finance=new OfficeMarketImpactFinance($db);$reportTransfer=new OfficeMarketReportTransfer($db);$impactHtml='';$reportHtml='';
     $return=$path.'?week='.$week->format('Y-m-d');
     $format=$_GET['format']??'';
     if($format!==''){
@@ -116,6 +117,19 @@ try {
                 $review->review($actor,(int)$id,$hash,$decision,$reason);
             }
             header('Location: '.$return,true,303);exit;
+        } elseif (in_array($action,['report_transfer_preview','report_transfer_save'],true)) {
+            if(!$reportTransfer->canStart($actor)){http_response_code(403);exit('Overdracht naar Rapportagestudio niet toegestaan.');}
+            $sid=filter_var($_POST['snapshot_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $project=filter_var($_POST['project_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $hash=$_POST['source_hash']??null;
+            if(!is_int($sid)||!is_int($project)||!is_string($hash))throw new InvalidArgumentException();
+            if($action==='report_transfer_save'){
+                $previewHash=$_POST['preview_hash']??null;
+                if(!is_string($previewHash))throw new InvalidArgumentException();
+                $saved=$reportTransfer->transfer($actor,$week,$sid,$project,$hash,$previewHash,($_POST['confirm']??null)==='yes');
+                header('Location: /office-test/rapportagestudio?context=project&id='.$saved['project_id'].'&report='.rawurlencode($saved['report_id']),true,303);exit;
+            }
+            $reportHtml=OfficeMarketReviewView::transferPreview($reportTransfer->preview($actor,$week,$sid,$project,$hash),$csrf,$return);
         } elseif ($action==='report_capture') {
             if(!$monitor->allows($actor,'report_create')){http_response_code(403);exit('Rapportvastlegging niet toegestaan.');}
             $review->capture($actor,$week,$now);header('Location: '.$return.'#weekrapport',true,303);exit;
@@ -238,7 +252,8 @@ try {
     }
     echo '</div></section>';
     echo OfficeMarketIndexView::render($index,$monitor,$actor,$csrf,$scenario,$return);
-    echo OfficeMarketReviewView::reports($review,$monitor,$actor,$week,$csrf,$return);
+    echo $reportHtml;
+    echo OfficeMarketReviewView::reports($review,$monitor,$actor,$week,$csrf,$return,$reportTransfer->canStart($actor));
     echo '</main></body></html>';
 } catch (InvalidArgumentException $e) {http_response_code(400);echo 'Ongeldige invoer. Controleer de periode en bronvelden.';}
 catch (DomainException $e) {http_response_code(409);echo 'Actie niet beschikbaar of bron/revisie gewijzigd. Open de monitor opnieuw.';}
