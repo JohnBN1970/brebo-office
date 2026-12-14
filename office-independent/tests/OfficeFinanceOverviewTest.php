@@ -65,4 +65,22 @@ $mailIntake=new \Brebo\Office\Finance\OfficeFinanceMailIntake($fixtureDb);
 $candidates=$mailIntake->candidates('1');
 if(count($candidates)!==1||(int)$candidates[0]['id']!==1||isset($candidates[0]['private_storage_key'])||$mailIntake->candidates('2')!==[])throw new RuntimeException('Mail functional ACL and private locator isolation');
 putenv($oldFlag===false?'OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED':'OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED='.$oldFlag);
+require_once dirname(__DIR__).'/src/Finance/OfficeFinanceDraftExtraction.php';
+$extractor=\Brebo\Office\Finance\OfficeFinanceDraftExtraction::class;
+$root=sys_get_temp_dir().'/finance-extract-test-'.bin2hex(random_bytes(8));mkdir($root,0700);
+try{
+  $id=str_repeat('a',32);$other=str_repeat('b',32);$file=str_repeat('c',48).'.pdf';$bytes="%PDF-1.4\n%%EOF\n";
+  file_put_contents($root.'/'.$file,$bytes);
+  $record=['id'=>$id,'operator_id'=>'1','file'=>$file,'mime'=>'application/pdf','sha256'=>hash('sha256',$bytes),'review'=>['supplier_name'=>'Handmatig'],'status'=>'manual_review_complete'];
+  file_put_contents($root.'/'.$id.'.json',json_encode($record,JSON_THROW_ON_ERROR));
+  file_put_contents($root.'/'.$other.'.json',json_encode(array_replace($record,['id'=>$other,'operator_id'=>'2']),JSON_THROW_ON_ERROR));
+  $calls=0;$transport=static function()use(&$calls):array{$calls++;return ['status'=>'extracted','text'=>'Factuur 123'];};
+  $results=$extractor::batch($root,'1',[$id,$other],$transport);
+  if(array_column($results,'status')!==['extracted','error']||isset($results[1]['id'])||$calls!==1)throw new RuntimeException('Extraction batch owner isolation');
+  $saved=$extractor::record($root,$id,'1');
+  if($saved['review']!==$record['review']||$saved['status']!==$record['status']||$saved['extraction']['source_sha256']!==$record['sha256'])throw new RuntimeException('Extraction overwrote manual review or lost source');
+  if($extractor::batch($root,'1',[$id],$transport)[0]['status']!=='already_extracted'||$calls!==1)throw new RuntimeException('Extraction retry not idempotent');
+  $html=OfficeFinanceView::render(['upload_csrf'=>'fixture','can_upload_drafts'=>true,'drafts'=>[['id'=>$id,'original_name'=>'fixture.pdf','created_at'=>'2026-12-14','mime'=>'application/pdf','status'=>'manual_review_complete','extraction_status'=>'extracted']]],'new');
+  if(!str_contains($html,'name="draft_ids[]"')||!str_contains($html,'value="extract_batch"')||!str_contains($html,'Uitgelezen'))throw new RuntimeException('Batch extraction UI');
+}finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.draft-*')?:[])as$path)if(is_file($path))unlink($path);rmdir($root);}
 echo "OFFICE_FINANCE_OVERVIEW_OK\n";

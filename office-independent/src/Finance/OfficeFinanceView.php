@@ -537,7 +537,7 @@ JS;
       if($nonce!=='')$html.='<script nonce="'.$nonce.'">(function(){const f=document.getElementById("finance-upload-files"),n=document.getElementById("finance-expected-count");f.addEventListener("change",function(){n.value=String(f.files.length);f.setCustomValidity(f.files.length>20?"Selecteer maximaal 20 bestanden per keer.":"");});})();</script>';
     }
     if(!empty($data['upload_batch_results'])){
-      $html.='<h3>Uploadresultaat</h3><div class="table"><table><thead><tr><th>Bestand</th><th>Resultaat</th></tr></thead><tbody>';
+      $html.='<h3>Verwerkingsresultaat</h3><div class="table"><table><thead><tr><th>Bestand</th><th>Resultaat</th></tr></thead><tbody>';
       foreach($data['upload_batch_results'] as $row){
         $html.='<tr><td>'.self::e($row['name']).'</td><td>'.self::e($row['message']);
         if(isset($row['id']))$html.=' <a href="'.self::e(OfficeMount::route('finance/concept',['id'=>$row['id']])).'">Concept openen</a>';
@@ -556,14 +556,19 @@ JS;
       }
       $html.='</section>';
     }
-    $html .= '<section><h2>Mijn conceptfacturen</h2><p>Privé opgeslagen; nog niet uitgelezen of geboekt.</p>';
+    $html .= '<section><h2>Mijn conceptfacturen</h2><p>Privéconcepten. Uitlezen levert uitsluitend voorstellen op; boeking vereist afzonderlijke controle.</p>';
     if (empty($data['drafts'])) return $html . '<p>Geen concepten gevonden.</p></section>';
-    $html .= '<div class="table"><table><thead><tr><th>Concept</th><th>Aangemaakt UTC</th><th>Type</th><th>Status</th></tr></thead><tbody>';
+    $write=!empty($data['can_upload_drafts']);
+    if($write)$html.='<form method="post" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" name="action" value="extract_batch">';
+    $html .= '<div class="table"><table><thead><tr>'.($write?'<th>Selectie</th>':'').'<th>Concept</th><th>Aangemaakt UTC</th><th>Type</th><th>Herkenning</th><th>Controle</th></tr></thead><tbody>';
     foreach ($data['drafts'] as $draft) {
       $link = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
-      $html .= '<tr><td><a href="'.$link.'">'.self::e(substr($draft['id'], 0, 12)).'</a></td><td>'.self::e($draft['created_at']).'</td><td>'.self::e($draft['mime']).'</td><td>'.self::e($draft['status']).'</td></tr>';
+      $extraction=match($draft['extraction_status']??''){'extracted'=>'Uitgelezen','no_text'=>'Geen tekst',default=>'Nog niet uitgelezen'};
+      $html .= '<tr>'.($write?'<td><input type="checkbox" name="draft_ids[]" value="'.self::e($draft['id']).'" aria-label="Concept selecteren"></td>':'').'<td><a href="'.$link.'">'.self::e(($draft['original_name']??'')?:substr($draft['id'],0,12)).'</a></td><td>'.self::e($draft['created_at']).'</td><td>'.self::e($draft['mime']).'</td><td>'.self::e($extraction).'</td><td>'.self::e($draft['status']).'</td></tr>';
     }
-    return $html . '</tbody></table></div></section>';
+    $html.='</tbody></table></div>';
+    if($write)$html.='<button type="submit">Geselecteerde concepten uitlezen (max. 2)</button></form>';
+    return $html.'</section>';
   }
 
   private static function draft(array $data): string {

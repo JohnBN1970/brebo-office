@@ -172,6 +172,7 @@ try {
   }
 
   if ($method === 'POST' && $view === 'draft') {
+    if(!(new \Brebo\Office\Finance\OfficeFinanceAccess($db,$operator->operatorId))->allows('draft_edit'))throw new \DomainException();
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
       || !hash_equals((string)$_SESSION['finance_upload_csrf'], (string)($_POST['csrf'] ?? ''))) throw new \DomainException();
     $draftId = $_GET['id'] ?? '';
@@ -184,46 +185,15 @@ try {
     if (!is_file($metaFile) || is_link($metaFile)) throw new \OutOfBoundsException();
     $record = json_decode((string)file_get_contents($metaFile), true);
     if (!is_array($record) || ($record['id'] ?? '') !== $draftId || ($record['operator_id'] ?? null) != $operator->operatorId) throw new \OutOfBoundsException();
+    $draftLock=\Brebo\Office\Finance\OfficeFinanceDraftExtraction::lock($root,$draftId);
+    $record=\Brebo\Office\Finance\OfficeFinanceDraftExtraction::record($root,$draftId,(string)$operator->operatorId);
     if (($_POST['action'] ?? '') === 'extract') {
-      $endpoint = trim((string)(getenv('OFFICE_FINANCE_EXTRACTION_ENDPOINT') ?: ''));
-      $token = trim((string)(getenv('OFFICE_FINANCE_EXTRACTION_TOKEN') ?: ''));
-      $expected = 'https://brebo-integration-api.john-boon.workers.dev/v1/internal/document-extraction';
-      if (!hash_equals($expected, $endpoint) || $token === '' || !function_exists('curl_init')) {
-        http_response_code(503); exit('Documentextractie is nog niet geconfigureerd.');
+      try {
+        \Brebo\Office\Finance\OfficeFinanceDraftExtraction::extractLocked($root,$record,\Brebo\Office\Finance\OfficeFinanceDraftExtraction::transport(...));
+      } catch (\RuntimeException $error) {
+        http_response_code(502);exit('Documentextractie mislukt; concept ongewijzigd.');
       }
-      $filename = (string)($record['file'] ?? '');
-      $mime = (string)($record['mime'] ?? '');
-      if (!preg_match('/^[a-f0-9]{48}\\.(pdf|jpg|png)$/D', $filename)
-        || !in_array($mime, ['application/pdf','image/jpeg','image/png'], true)) throw new \OutOfBoundsException();
-      $path = $root . '/' . $filename;
-      if (!is_file($path) || is_link($path) || filesize($path) < 1 || filesize($path) > 10 * 1024 * 1024
-        || !hash_equals((string)($record['sha256'] ?? ''), hash_file('sha256', $path))) throw new \OutOfBoundsException();
-      $form = ['document'=>new \CURLFile($path, $mime, 'factuur.' . pathinfo($filename, PATHINFO_EXTENSION))];
-      $ch = curl_init($endpoint);
-      curl_setopt_array($ch, [CURLOPT_POST=>true, CURLOPT_POSTFIELDS=>$form,
-        CURLOPT_HTTPHEADER=>['Accept: application/json','Authorization: Bearer ' . $token,'X-BREBO-Extraction-Contract: v1'],
-        CURLOPT_RETURNTRANSFER=>true, CURLOPT_CONNECTTIMEOUT=>5, CURLOPT_TIMEOUT=>35,
-        CURLOPT_FOLLOWLOCATION=>false, CURLOPT_MAXREDIRS=>0]);
-      $response = curl_exec($ch);
-      $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-      curl_close($ch);
-      $decoded = is_string($response) && strlen($response) <= 1048576 ? json_decode($response, true) : null;
-      if ($code !== 200 || !is_array($decoded) || !in_array(($decoded['status'] ?? ''), ['extracted','no_text'], true)
-        || !is_string($decoded['text'] ?? null) || strlen($decoded['text']) > 1000000) {
-        http_response_code(502); exit('Documentextractie mislukt; concept ongewijzigd.');
-      }
-      require_once dirname(__DIR__) . '/src/Finance/OfficeInvoiceLayout.php';
-      $layout = \Brebo\Office\Finance\OfficeInvoiceLayout::sanitize($decoded['blocks'] ?? null);
-      $record['extraction'] = ['status'=>$decoded['status'], 'text'=>$decoded['text'],
-        'extractor'=>(string)($decoded['extractor'] ?? 'brebo_managed_extraction_v1'),
-        'at'=>gmdate('c'), 'source_sha256'=>$record['sha256']];
-      if ($layout !== []) $record['extraction']['blocks'] = $layout;
-      $tmp = tempnam($root, '.extract-');
-      if ($tmp === false || file_put_contents($tmp, json_encode($record, JSON_THROW_ON_ERROR), LOCK_EX) === false) throw new \RuntimeException('Opslaan mislukt');
-      chmod($tmp, 0600);
-      if (!rename($tmp, $metaFile)) throw new \RuntimeException('Opslaan mislukt');
-      header('Location: ' . \Brebo\Office\Intake\OfficeMount::route('finance/concept', ['id'=>$draftId,'extracted'=>'1']), true, 303);
-      exit;
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::route('finance/concept',['id'=>$draftId,'extracted'=>'1']),true,303);exit;
     }
     $fields = ['supplier_name'=>120,'invoice_number'=>80,'invoice_date'=>10,'due_date'=>10,'reference'=>160,'amount_inc_vat'=>30,'vat_amount'=>30];
     $review = [];
@@ -307,7 +277,7 @@ try {
     }
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
       || !hash_equals((string)$_SESSION['finance_upload_csrf'], (string)($_POST['csrf'] ?? ''))
-      || (!(isset($_FILES['invoice_file']) && is_array($_FILES['invoice_file'])) && !($view==='new'&&($_POST['action']??null)==='import_mail'))) {
+      || (!(isset($_FILES['invoice_file']) && is_array($_FILES['invoice_file'])) && !($view==='new'&&in_array($_POST['action']??null,['import_mail','extract_batch'],true)))) {
       http_response_code(403);
       exit('Upload geweigerd.');
     }
@@ -316,7 +286,11 @@ try {
       $root=realpath($storage);$webroot=realpath($_SERVER['DOCUMENT_ROOT']??'/');
       if($root===false||$webroot===false||is_link($storage)||$root===$webroot||str_starts_with($root,$webroot.'/')){http_response_code(503);exit('Private uploadopslag niet ingericht.');}
       try{
-        if(($_POST['action']??null)==='import_mail'){
+        if(($_POST['action']??null)==='extract_batch'){
+          $ids=$_POST['draft_ids']??null;
+          if(!is_array($ids))throw new \InvalidArgumentException('Selecteer concepten.');
+          $results=\Brebo\Office\Finance\OfficeFinanceDraftExtraction::batch($root,(string)$operator->operatorId,$ids,static fn(string $path,string $mime,string $filename):array=>\Brebo\Office\Finance\OfficeFinanceDraftExtraction::transport($path,$mime,$filename,12));
+        }elseif(($_POST['action']??null)==='import_mail'){
           $ids=$_POST['mail_attachment_ids']??null;
           if(!is_array($ids))throw new \InvalidArgumentException('Selecteer mailbijlagen.');
           $results=(new \Brebo\Office\Finance\OfficeFinanceMailIntake($db))->import((string)$operator->operatorId,$ids,$root);
@@ -587,6 +561,8 @@ try {
           'created_at'=>(string)($record['created_at'] ?? ''),
           'status'=>(string)($record['status'] ?? 'unknown'),
           'mime'=>(string)($record['mime'] ?? ''),
+          'extraction_status'=>(string)($record['extraction']['status']??''),
+          'original_name'=>(string)($record['original_name']??''),
         ];
       }
     }
