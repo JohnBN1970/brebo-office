@@ -559,15 +559,17 @@ JS;
     $html .= '<section><h2>Mijn conceptfacturen</h2><p>Privéconcepten. Uitlezen levert uitsluitend voorstellen op; boeking vereist afzonderlijke controle.</p>';
     if (empty($data['drafts'])) return $html . '<p>Geen concepten gevonden.</p></section>';
     $write=!empty($data['can_upload_drafts']);
+    $queued=!empty($data['extraction_queue_enabled']);
+    if($queued)$html.='<p>Wachtrij actief: maximaal 20 concepten per selectie. Vernieuw voor de actuele status. Mislukte of onderbroken pogingen worden niet automatisch herhaald.</p>';
     if($write)$html.='<form method="post" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" name="action" value="extract_batch">';
     $html .= '<div class="table"><table><thead><tr>'.($write?'<th>Selectie</th>':'').'<th>Concept</th><th>Aangemaakt UTC</th><th>Type</th><th>Herkenning</th><th>Controle</th></tr></thead><tbody>';
     foreach ($data['drafts'] as $draft) {
       $link = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
-      $extraction=match($draft['extraction_status']??''){'extracted'=>'Uitgelezen','no_text'=>'Geen tekst',default=>'Nog niet uitgelezen'};
+      $extraction=match($draft['queue_state']??''){'queued'=>'In wachtrij','running'=>'Wordt uitgelezen','failed'=>'Mislukt; opnieuw selecteren','interrupted'=>'Onderbroken; opnieuw selecteren','denied'=>'Toegang of broncontrole geweigerd',default=>match($draft['extraction_status']??''){'extracted'=>'Uitgelezen','no_text'=>'Geen tekst',default=>'Nog niet uitgelezen'}};
       $html .= '<tr>'.($write?'<td><input type="checkbox" name="draft_ids[]" value="'.self::e($draft['id']).'" aria-label="Concept selecteren"></td>':'').'<td><a href="'.$link.'">'.self::e(($draft['original_name']??'')?:substr($draft['id'],0,12)).'</a></td><td>'.self::e($draft['created_at']).'</td><td>'.self::e($draft['mime']).'</td><td>'.self::e($extraction).'</td><td>'.self::e($draft['status']).'</td></tr>';
     }
     $html.='</tbody></table></div>';
-    if($write)$html.='<button type="submit">Geselecteerde concepten uitlezen (max. 2)</button></form>';
+    if($write)$html.='<button type="submit">'.($queued?'Geselecteerde concepten in wachtrij plaatsen (max. 20)':'Geselecteerde concepten uitlezen (max. 2)').'</button></form>';
     return $html.'</section>';
   }
 

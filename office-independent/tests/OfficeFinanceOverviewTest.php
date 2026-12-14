@@ -92,4 +92,30 @@ try{
   $html=OfficeFinanceView::render(['upload_csrf'=>'fixture','can_upload_drafts'=>true,'drafts'=>[['id'=>$id,'original_name'=>'fixture.pdf','created_at'=>'2026-12-14','mime'=>'application/pdf','status'=>'manual_review_complete','extraction_status'=>'extracted']]],'new');
   if(!str_contains($html,'name="draft_ids[]"')||!str_contains($html,'value="extract_batch"')||!str_contains($html,'Uitgelezen'))throw new RuntimeException('Batch extraction UI');
 }finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.draft-*')?:[])as$path)if(is_file($path))unlink($path);rmdir($root);}
+require_once dirname(__DIR__).'/src/Finance/OfficeFinanceExtractionQueue.php';
+$queue=\Brebo\Office\Finance\OfficeFinanceExtractionQueue::class;
+$root=sys_get_temp_dir().'/finance-queue-test-'.bin2hex(random_bytes(8));mkdir($root,0700);
+try{
+  $ids=[str_repeat('1',32),str_repeat('2',32),str_repeat('3',32),str_repeat('4',32)];
+  $file=str_repeat('e',48).'.pdf';$bytes="%PDF-1.4\n%%EOF\n";file_put_contents($root.'/'.$file,$bytes);
+  foreach($ids as$i=>$id)file_put_contents($root.'/'.$id.'.json',json_encode(['id'=>$id,'operator_id'=>$i===3?'2':'1','file'=>$file,'mime'=>'application/pdf','sha256'=>hash('sha256',$bytes),'review'=>['supplier_name'=>'Handmatig']],JSON_THROW_ON_ERROR));
+  $result=$queue::enqueue($root,'1',$ids);
+  if(array_column($result,'status')!==['queued','queued','queued','error']||isset($result[3]['id']))throw new RuntimeException('Queue ownership boundary');
+  if($queue::enqueue($root,'1',[$ids[0]])[0]['status']!=='queued')throw new RuntimeException('Queue idempotent enqueue');
+  $calls=0;$transport=static function()use(&$calls):array{$calls++;return ['status'=>'extracted','text'=>'Factuur'];};
+  $deny=static fn(string $actor,array $record):bool=>$record['id']!==$ids[1];
+  $counts=$queue::work($root,$deny,$transport);
+  if($counts['processed']!==2||$counts['extracted']!==1||$counts['denied']!==1||$calls!==1)throw new RuntimeException('Queue authorization or bounded worker');
+  $record=$extractor::record($root,$ids[0],'1');
+  if($record['extraction_queue']['state']!=='extracted'||$record['review']['supplier_name']!=='Handmatig')throw new RuntimeException('Queue extraction lost review');
+  $record=$extractor::record($root,$ids[2],'1');$record['extraction_queue']['state']='running';
+  file_put_contents($root.'/'.$ids[2].'.json',json_encode($record,JSON_THROW_ON_ERROR));
+  $counts=$queue::work($root,$deny,$transport);
+  if($counts['interrupted']!==1||$calls!==1)throw new RuntimeException('Uncertain request replayed');
+  $queue::enqueue($root,'1',[$ids[2]]);
+  $counts=$queue::work($root,$deny,$transport);
+  if($counts['extracted']!==1||$calls!==2)throw new RuntimeException('Explicit retry unavailable');
+  $html=OfficeFinanceView::render(['upload_csrf'=>'fixture','can_upload_drafts'=>true,'extraction_queue_enabled'=>true,'drafts'=>[['id'=>$ids[0],'created_at'=>'2026-12-14','mime'=>'application/pdf','status'=>'uploaded_not_processed','queue_state'=>'queued']]],'new');
+  if(!str_contains($html,'In wachtrij')||!str_contains($html,'max. 20'))throw new RuntimeException('Durable queue UI');
+}finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.draft-*')?:[])as$path)if(is_file($path))unlink($path);rmdir($root);}
 echo "OFFICE_FINANCE_OVERVIEW_OK\n";

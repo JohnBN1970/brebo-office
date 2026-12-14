@@ -289,7 +289,9 @@ try {
         if(($_POST['action']??null)==='extract_batch'){
           $ids=$_POST['draft_ids']??null;
           if(!is_array($ids))throw new \InvalidArgumentException('Selecteer concepten.');
-          $results=\Brebo\Office\Finance\OfficeFinanceDraftExtraction::batch($root,(string)$operator->operatorId,$ids,static fn(string $path,string $mime,string $filename):array=>\Brebo\Office\Finance\OfficeFinanceDraftExtraction::transport($path,$mime,$filename,12));
+          $results=\Brebo\Office\Finance\OfficeFinanceExtractionQueue::enabled()
+            ?\Brebo\Office\Finance\OfficeFinanceExtractionQueue::enqueue($root,(string)$operator->operatorId,$ids)
+            :\Brebo\Office\Finance\OfficeFinanceDraftExtraction::batch($root,(string)$operator->operatorId,$ids,static fn(string $path,string $mime,string $filename):array=>\Brebo\Office\Finance\OfficeFinanceDraftExtraction::transport($path,$mime,$filename,12));
         }elseif(($_POST['action']??null)==='import_mail'){
           $ids=$_POST['mail_attachment_ids']??null;
           if(!is_array($ids))throw new \InvalidArgumentException('Selecteer mailbijlagen.');
@@ -542,6 +544,7 @@ try {
     $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
     $drafts = [];
     $data['can_upload_drafts']=(new \Brebo\Office\Finance\OfficeFinanceAccess($db,$operator->operatorId))->allows('draft_edit');
+    $data['extraction_queue_enabled']=\Brebo\Office\Finance\OfficeFinanceExtractionQueue::enabled();
     $data['finance_script_nonce']=$financeScriptNonce;
     $batch=$_SESSION['finance_upload_batch']??null;
     if(is_array($batch)&&($batch['actor']??null)===(string)$operator->operatorId)$data['upload_batch_results']=$batch['rows']??[];
@@ -562,6 +565,7 @@ try {
           'status'=>(string)($record['status'] ?? 'unknown'),
           'mime'=>(string)($record['mime'] ?? ''),
           'extraction_status'=>(string)($record['extraction']['status']??''),
+          'queue_state'=>(string)($record['extraction_queue']['state']??''),
           'original_name'=>(string)($record['original_name']??''),
         ];
       }

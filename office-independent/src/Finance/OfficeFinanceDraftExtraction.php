@@ -7,13 +7,14 @@ require_once __DIR__.'/OfficeInvoiceLayout.php';
 /** Bounded, explicit extraction of existing private drafts, never posting or replacing reviewed fields. */
 final class OfficeFinanceDraftExtraction {
     public const BATCH_LIMIT=2;
-    public static function lock(string $root,string $id) {
+    public static function lock(string $root,string $id,bool $wait=true) {
         if(!preg_match('/^[a-f0-9]{32}$/D',$id))throw new \OutOfBoundsException();
         $path=$root.'/.draft-'.$id.'.lock';
         if(is_link($path))throw new \RuntimeException('Conceptslot ongeldig.');
         $handle=fopen($path,'c+b');
         if($handle===false)throw new \RuntimeException('Conceptslot niet beschikbaar.');
-        if(!chmod($path,0600)||!flock($handle,LOCK_EX)){fclose($handle);throw new \RuntimeException('Conceptslot niet beschikbaar.');}
+        if(!chmod($path,0600)){fclose($handle);throw new \RuntimeException('Conceptslot niet beschikbaar.');}
+        if(!flock($handle,LOCK_EX|($wait?0:LOCK_NB))){fclose($handle);if(!$wait)return null;throw new \RuntimeException('Conceptslot niet beschikbaar.');}
         return $handle;
     }
     public static function ids(array $ids):array {
@@ -41,12 +42,17 @@ final class OfficeFinanceDraftExtraction {
         $layout=OfficeInvoiceLayout::sanitize($decoded['blocks']??null);
         $record['extraction']=['status'=>$decoded['status'],'text'=>$decoded['text'],'extractor'=>is_string($decoded['extractor']??null)?substr($decoded['extractor'],0,120):'brebo_managed_extraction_v1','at'=>gmdate('c'),'source_sha256'=>$sha];
         if($layout!==[])$record['extraction']['blocks']=$layout;
+        self::saveLocked($root,$record);
+        return $decoded['status'];
+    }
+    /** Caller holds the draft lock; publish the complete metadata atomically. */
+    public static function saveLocked(string $root,array $record):void {
+        if(!is_string($record['id']??null)||!preg_match('/^[a-f0-9]{32}$/D',$record['id']))throw new \OutOfBoundsException();
         $tmp=tempnam($root,'.extract-');
         if($tmp===false)throw new \RuntimeException('Opslaan mislukt');
         try {
             if(!chmod($tmp,0600)||file_put_contents($tmp,json_encode($record,JSON_THROW_ON_ERROR),LOCK_EX)===false||!rename($tmp,$root.'/'.$record['id'].'.json'))throw new \RuntimeException('Opslaan mislukt');
         }finally{if(is_file($tmp))unlink($tmp);}
-        return $decoded['status'];
     }
     public static function transport(string $path,string $mime,string $filename,int $timeout=35):array {
         $endpoint=trim((string)(getenv('OFFICE_FINANCE_EXTRACTION_ENDPOINT')?:''));
