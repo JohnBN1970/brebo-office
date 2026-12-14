@@ -222,10 +222,19 @@ def rank_sources(directory, paths, task, active):
             continue
         lines = content.splitlines()
         for index, line in enumerate(lines):
-            score = sum(1 for term in terms if term in line.casefold())
-            if score:
-                ranked.append((score, path, index + 1,
-                    "\n".join(lines[max(0,index-2):index+3])[:1800]))
+            matches = list(re.finditer("|".join(re.escape(term) for term in sorted(terms, key=lambda x: (-len(x), x))),
+                                      line, re.IGNORECASE)) if terms else []
+            if matches:
+                score = sum(1 for term in terms if term in line.casefold())
+                # Keep the actual match even on minified CSS/JS lines.
+                match = matches[0]
+                left = max(0, match.start() - 600)
+                right = min(len(line), max(match.end(), left + 1400))
+                excerpt = line[left:right]
+                before = "\n".join(lines[max(0,index-2):index])[-150:]
+                after = "\n".join(lines[index+1:index+3])[:150]
+                excerpt = (before + "\n" if before else "") + excerpt + ("\n" + after if after else "")
+                ranked.append((score, path, index + 1, excerpt))
         if len(ranked) > 400:
             ranked = sorted(ranked, key=lambda x: (-x[0],x[1],x[2]))[:40]
     ranked.sort(key=lambda x: (-x[0],x[1],x[2]))
