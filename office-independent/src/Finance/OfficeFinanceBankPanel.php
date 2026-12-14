@@ -21,7 +21,13 @@ final class OfficeFinanceBankPanel {
     foreach (($snapshot['accounts'] ?? []) as $account) {
       $html .= '<tr><td>'.self::e($account['name'] ?? '').'</td><td>'.self::e($account['identifier'] ?? '').'</td><td>'.self::e($account['currency'] ?? '').'</td><td>Niet beschikbaar</td></tr>';
     }
-    $html .= '</tbody></table></div><h3>Bankmutaties</h3><div class="table"><table><thead><tr><th>Datum</th><th>Omschrijving</th><th>Bedrag</th><th>Office-bankreferentie</th><th>Controle</th></tr></thead><tbody>';
+    $html .= '</tbody></table></div><h3>Bankmutaties</h3>';
+    if($referenceCheck!==null){
+      $counts=array_fill_keys(['exact','receipt_only','no_visible_reference','different','not_verifiable'],0);
+      foreach($referenceCheck['rows']??[] as $row)if(is_array($row)&&isset($counts[$row['status']??'']))$counts[$row['status']]++;
+      $html.='<p role="status">Getoonde mutaties: '.$counts['exact'].' overeenkomstig · '.$counts['receipt_only'].' ontvangst zonder rekeningsoort · '.$counts['no_visible_reference'].' zonder zichtbare registratie · '.$counts['different'].' afwijkend · '.$counts['not_verifiable'].' niet controleerbaar.</p>';
+    }
+    $html .= '<div class="table"><table><thead><tr><th>Datum</th><th>Omschrijving</th><th>Bedrag</th><th>Office-bankreferentie</th><th>Controle</th></tr></thead><tbody>';
     $labels=[
       'exact'=>'Zichtbare registratie komt overeen',
       'receipt_only'=>'Ontvangst komt overeen; rekeningsoort niet vastgesteld',
@@ -33,10 +39,17 @@ final class OfficeFinanceBankPanel {
       $row=$referenceCheck['rows'][$index]??null;
       $ref=is_array($row)&&is_string($row['reference']??null)&&($row['reference']===($transaction['transaction_id']??null))?$row['reference']:'';
       $label=is_array($row)&&isset($labels[$row['status']??''])&&($ref!==''||$row['status']==='not_verifiable')?$labels[$row['status']]:'Niet geverifieerd';
-      $html .= '<tr><td>'.self::e($transaction['booking_date'] ?? '').'</td><td>'.self::e($transaction['description'] ?? '').'</td><td>'.self::e($transaction['amount'] ?? '').' '.self::e($transaction['currency'] ?? '').'</td><td>'.($ref===''?'—':'<code>'.self::e($ref).'</code>').'</td><td>'.self::e($label).'</td></tr>';
+      $link='';
+      $target=$row['target']??null;
+      if($ref!==''&&is_array($target)&&is_int($target['id']??null)&&$target['id']>0){
+        if(in_array($row['status'],['exact','receipt_only'],true)&&($target['type']??null)==='sale')
+          $link=' <a href="/office-test/finance/verkoop?id='.$target['id'].'">Verkoopfactuur openen</a>';
+        elseif($row['status']==='exact'&&($target['type']??null)==='expense')
+          $link=' <a href="/office-test/finance/administratie?tab=purchases&amp;posting='.$target['id'].'">Boeking openen</a>';
+      }
+      $html .= '<tr><td>'.self::e($transaction['booking_date'] ?? '').'</td><td>'.self::e($transaction['description'] ?? '').'</td><td>'.self::e($transaction['amount'] ?? '').' '.self::e($transaction['currency'] ?? '').'</td><td>'.($ref===''?'—':'<code>'.self::e($ref).'</code>').'</td><td>'.self::e($label).$link.'</td></tr>';
     }
-    if(count($snapshot['transactions']??[])>100)$html.='</tbody></table></div><p>Maximaal 100 aangeleverde mutaties getoond. Dit is geen volledige bankreconciliatie.</p></section>';
-    else $html.='</tbody></table></div></section>';
+    $html.='</tbody></table></div><p>Maximaal 100 aangeleverde mutaties getoond. Dit is geen volledige bankreconciliatie.</p></section>';
     return $html;
   }
 }

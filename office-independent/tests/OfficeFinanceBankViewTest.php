@@ -37,7 +37,10 @@ use Brebo\Office\Finance\OfficeFinanceBankPanel;
 
 function bankCheck(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);}
 function bankBlocked(callable $fn):void{try{$fn();}catch(DomainException|InvalidArgumentException $e){return;}throw new RuntimeException('Expected bank check rejection');}
-$db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$dsn=getenv('OFFICE_BANK_REFERENCE_TEST_DSN')?:'sqlite::memory:';
+if(!in_array($dsn,['sqlite::memory:','mysql:host=127.0.0.1;port=3306;dbname=finance_bank_reference_ci;charset=utf8mb4'],true))throw new RuntimeException('Disposable bank test database required');
+$db=new PDO($dsn,getenv('OFFICE_BANK_REFERENCE_TEST_USER')?:null,getenv('OFFICE_BANK_REFERENCE_TEST_PASSWORD')?:null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+if($dsn!=='sqlite::memory:'&&($db->query('SELECT DATABASE()')->fetchColumn()!=='finance_bank_reference_ci'||(int)$db->query('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')->fetchColumn()!==0))throw new RuntimeException('Fresh isolated bank test database required');
 $db->exec("CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER);
 CREATE TABLE office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT);
 CREATE TABLE office_project_memberships(operator_id INTEGER,project_id INTEGER,permission TEXT);
@@ -46,7 +49,7 @@ CREATE TABLE office_finance_posting_lines(posting_id INTEGER,office_project_id I
 CREATE TABLE office_finance_sales_invoice(id INTEGER PRIMARY KEY,operator_id INTEGER,office_project_id INTEGER,status TEXT,paid_cents INTEGER);
 CREATE TABLE office_finance_sales_receipt(invoice_id INTEGER,amount_cents INTEGER,receipt_date TEXT,evidence_reference TEXT);
 CREATE TABLE office_finance_cash_plan(id INTEGER PRIMARY KEY,operator_id INTEGER,office_project_id INTEGER,status TEXT,direction TEXT,account_bucket TEXT);
-CREATE TABLE office_finance_cash_records(bank_reference TEXT PRIMARY KEY,entity_type TEXT,entity_id INTEGER,account_bucket TEXT,amount_cents INTEGER,payment_date TEXT);
+CREATE TABLE office_finance_cash_records(bank_reference VARCHAR(160) PRIMARY KEY,entity_type TEXT,entity_id INTEGER,account_bucket TEXT,amount_cents INTEGER,payment_date TEXT);
 INSERT INTO office_operator_accounts VALUES(1,1),(2,1),(3,0),(4,1);
 INSERT INTO office_module_permissions VALUES(1,'finance','read'),(1,'finance','bank_read'),(2,'finance','read'),(3,'finance','read'),(3,'finance','bank_read'),(4,'finance','read'),(4,'finance','bank_read');
 INSERT INTO office_project_memberships VALUES(1,10,'read'),(4,20,'manage');
@@ -78,7 +81,7 @@ putenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED=enabled');
 $mutation=static function(string $id,string $amount,array $replace=[]):array{
     return array_replace(['provider'=>'moneybird','transaction_id'=>'moneybird:acct:'.$id,
         'source_mutation_id'=>$id,'financial_account_id'=>'acct','amount'=>$amount,'currency'=>'EUR',
-        'booking_date'=>'2026-11-05','description'=>'Fixture <script>'], $replace);
+        'booking_date'=>'2026-11-05','description'=>'Fixture <script>','matching_status'=>'unverified'], $replace);
 };
 $bank=['provider'=>'moneybird','balances_available'=>false,'accounts'=>[['id'=>'acct','name'=>'Fixture','identifier'=>'NLTEST','currency'=>'EUR']],
     'transactions'=>[
@@ -104,6 +107,11 @@ bankCheck(array_column($check['rows'],'status')===$expected,'Exact reference, di
 $valid=$bank;$valid['transactions']=array_slice($bank['transactions'],0,19);
 $check=OfficeBankReferenceCheck::read($db,'1',$valid,'2026-11-05');
 bankCheck($check['rows'][0]['status']==='exact'&&$check['rows'][0]['reference']==='moneybird:acct:expense','Exact cents despite trailing zero decimals');
+bankCheck($check['rows'][0]['target']===['type'=>'expense','id'=>1]
+    &&$check['rows'][1]['target']===['type'=>'sale','id'=>1]
+    &&$check['rows'][2]['target']===['type'=>'sale','id'=>2]
+    &&!isset($check['rows'][3]['target'],$check['rows'][7]['target'],$check['rows'][8]['target'],$check['rows'][10]['target'])
+    ,'Only matched and visible Office invoice/expense targets');
 $other=OfficeBankReferenceCheck::read($db,'4',$valid,'2026-11-05');
 bankCheck($other['rows'][0]['status']==='no_visible_reference'&&$other['rows'][7]['status']==='exact'
     &&$other['rows'][14]['status']==='receipt_only','Only full authorized project scope');
@@ -120,12 +128,34 @@ bankBlocked(fn()=>OfficeBankReferenceCheck::read($db,'1',$bad,'2026-11-05'));
 $long=$valid;$long['transactions']=array_fill(0,101,$mutation('long','1.00'));
 $limit=OfficeBankReferenceCheck::read($db,'1',$long,'2026-11-05');
 bankCheck($limit['shown']===100&&$limit['limited'],'Bounded bank comparison');
+$long['transactions'][0]=$valid['transactions'][0];
+$long['transactions'][100]=$valid['transactions'][0];
+$limit=OfficeBankReferenceCheck::read($db,'1',$long,'2026-11-05');
+bankCheck($limit['rows'][0]['status']==='not_verifiable','Duplicate outside display limit invalidates visible reference');
+require_once dirname(__DIR__).'/src/Finance/OfficeMoneybirdBankSnapshot.php';
+$raw=['status'=>'ok','provider'=>'moneybird','bank'=>['balances_available'=>false,'accounts'=>[
+    ['id'=>'acct','currency'=>'EUR'],['id'=>'float','currency'=>'EUR'],['id'=>'twice','currency'=>'EUR'],['id'=>'twice','currency'=>'XXX']],
+    'transactions'=>[
+      ['id'=>'expense','financial_account_id'=>'acct','amount'=>'-60.00','date'=>'2026-11-05'],
+      ['id'=>'expense','financial_account_id'=>'acct','amount'=>'bad','date'=>'2026-11-05'],
+      ['id'=>'sale','financial_account_id'=>'acct','amount'=>'50.00','date'=>'2026-11-05'],
+      ['id'=>'float','financial_account_id'=>'float','amount'=>5.2,'date'=>'2026-11-05'],
+      ['id'=>'duplicate_account','financial_account_id'=>'twice','amount'=>'10.00','date'=>'2026-11-05']
+    ]]];
+$normalized=\Brebo\Office\Finance\OfficeMoneybirdBankSnapshot::fromIntegrationApi($raw);
+bankCheck(count($normalized['transactions'])===4
+    &&$normalized['transactions'][0]['matching_status']==='ambiguous_source'
+    &&$normalized['transactions'][0]['amount']==='-60.00','Raw duplicate cannot overwrite exact bank evidence');
+$normalizedCheck=OfficeBankReferenceCheck::read($db,'1',$normalized,'2026-11-05');
+bankCheck(array_column($normalizedCheck['rows'],'status')===['not_verifiable','exact','not_verifiable','not_verifiable'],'Normalized raw ambiguity and floating point are never matchable');
 bankCheck($before===$db->query('SELECT SUM(paid_cents) FROM office_finance_sales_invoice')->fetchColumn()
     &&$count===$db->query('SELECT COUNT(*) FROM office_finance_cash_records')->fetchColumn()&&!$db->inTransaction(),'Comparison does not write or leave open transaction');
 $panel=OfficeFinanceBankPanel::render($valid,$check);
 bankCheck(str_contains($panel,'Zichtbare registratie komt overeen')&&str_contains($panel,'Geen zichtbare registratie op deze referentie')
     &&str_contains($panel,'Afwijkende registratie; controleren')&&str_contains($panel,'moneybird:acct:expense')
-    &&str_contains($panel,'&lt;script&gt;')&&!str_contains($panel,'<script>')&&str_contains($panel,'Geen automatische betalingsbevestiging'),'Safe reconciliation labels and copyable reference');
+    &&str_contains($panel,'&lt;script&gt;')&&!str_contains($panel,'<script>')&&str_contains($panel,'Geen automatische betalingsbevestiging')
+    &&str_contains($panel,'posting=1')&&str_contains($panel,'verkoop?id=1')&&!str_contains($panel,'posting=2')
+    &&str_contains($panel,'Getoonde mutaties:')&&str_contains($panel,'Dit is geen volledige bankreconciliatie'),'Safe reconciliation labels, scope-bound links and copyable reference');
 $data['bank_snapshot']=$valid;$data['bank_reference_check']=$check;$data['bank_read_allowed']=true;$data['project']=null;
 bankCheck(str_contains(OfficeFinanceView::render($data,'payments'),'Zichtbare registratie komt overeen'),'Authorized organisation bank view');
 $data['bank_read_allowed']=false;

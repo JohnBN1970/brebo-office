@@ -43,7 +43,8 @@ final class OfficeBankReferenceCheck
     private static function mutation(array $row,array $accounts,string $today): ?array
     {
         $ref=$row['transaction_id']??null;$id=$row['source_mutation_id']??null;$account=$row['financial_account_id']??null;
-        if (($row['provider']??null)!=='moneybird'||!is_string($id)||!is_string($account)||!is_string($ref)
+        if (($row['provider']??null)!=='moneybird'||($row['matching_status']??null)!=='unverified'
+            ||!is_string($id)||!is_string($account)||!is_string($ref)
             || !preg_match('/^[A-Za-z0-9_-]{1,55}$/D',$id)||!preg_match('/^[A-Za-z0-9_-]{1,55}$/D',$account)
             || $ref!=='moneybird:'.$account.':'.$id
             || ($row['currency']??null)!=='EUR'||($accounts[$account]??null)!=='EUR') return null;
@@ -66,16 +67,16 @@ final class OfficeBankReferenceCheck
             $id=$account['id'];
             $accounts[$id]=array_key_exists($id,$accounts)?null:($account['currency']??null);
         }
-        // Scope the comparison to exactly the rows rendered in the bank panel.
-        $rows=array_values(array_slice($snapshot['transactions'],0,self::LIMIT));
-        $parsed=[];$occurrences=[];
-        foreach ($rows as $index=>$row) {
-            $m=is_array($row)?self::mutation($row,$accounts,$today):null;
-            $parsed[$index]=$m;
-            // Count even invalid duplicates: contradictory source rows must not show a match.
+        // Compare only displayed rows, but detect duplicates throughout the delivered source,
+        // including rows beyond the visible limit and malformed second occurrences.
+        $occurrences=[];
+        foreach($snapshot['transactions'] as $row){
             $ref=is_array($row)?($row['transaction_id']??null):null;
             if(is_string($ref))$occurrences[$ref]=($occurrences[$ref]??0)+1;
         }
+        $rows=array_values(array_slice($snapshot['transactions'],0,self::LIMIT));
+        $parsed=[];
+        foreach($rows as $index=>$row)$parsed[$index]=is_array($row)?self::mutation($row,$accounts,$today):null;
         $refs=[];
         foreach ($parsed as $m) if($m!==null&&($occurrences[$m['reference']]??0)===1) $refs[]=$m['reference'];
         $cash=[];$receipts=[];
@@ -97,7 +98,17 @@ final class OfficeBankReferenceCheck
                 $result[$index]=['status'=>self::INVALID];continue;
             }
             $ref=$m['reference'];
-            $result[$index]=['status'=>self::classify($m,$cash[$ref]??[],$receipts[$ref]??[]),'reference'=>$ref];
+            $c=$cash[$ref]??[];$r=$receipts[$ref]??[];
+            $status=self::classify($m,$c,$r);
+            $result[$index]=['status'=>$status,'reference'=>$ref];
+            // Only already-visible matched records get a link; unmatched and conflicting
+            // rows never receive an entity identifier or inferred allocation.
+            $target=null;
+            if($status===self::EXACT&&in_array($c[0]['entity_type'],['sale','expense'],true))
+                $target=['type'=>$c[0]['entity_type'],'id'=>filter_var($c[0]['entity_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])];
+            elseif($status===self::RECEIPT_ONLY)
+                $target=['type'=>'sale','id'=>filter_var($r[0]['invoice_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])];
+            if($target!==null&&is_int($target['id']))$result[$index]['target']=$target;
         }
         return ['rows'=>$result,'shown'=>count($rows),'limited'=>count($snapshot['transactions'])>self::LIMIT];
     }

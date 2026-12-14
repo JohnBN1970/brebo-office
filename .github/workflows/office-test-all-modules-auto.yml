@@ -458,6 +458,15 @@ jobs:
           set -euo pipefail
           php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_HOUR_EVIDENCE_CI_USER"), getenv("OFFICE_HOUR_EVIDENCE_CI_PASSWORD")); $db->exec("CREATE DATABASE finance_hour_evidence_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
           php office-independent/tests/OfficePurchaseHourEvidenceMigrationTest.php
+      - name: Verify exact Moneybird reference comparison on isolated MariaDB
+        env:
+          OFFICE_BANK_REFERENCE_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=finance_bank_reference_ci;charset=utf8mb4
+          OFFICE_BANK_REFERENCE_TEST_USER: root
+          OFFICE_BANK_REFERENCE_TEST_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_BANK_REFERENCE_TEST_USER"), getenv("OFFICE_BANK_REFERENCE_TEST_PASSWORD")); $db->exec("CREATE DATABASE finance_bank_reference_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeFinanceBankViewTest.php
       - name: Verify Finance editor and debtor interactions
         run: |
           set -euo pipefail
