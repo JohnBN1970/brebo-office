@@ -1,5 +1,8 @@
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**14 december 2026 — OnSite mobiele melding [#2546](https://github.com/JohnBN1970/brebo-office/issues/2546), geblokkeerd:** browserherstel #2551 gemerged en VPS-release `2638c28e` bevestigd. iPhone houdt melding lokaal; POST blijft HTTP 503 en serverlog meldt RuntimeException. Opdrachtgever bevestigt Linux-opslagrechten r/w/x, CLI-modules en fictieve syntactisch geldige Bearer-token geeft 401 device_not_linked (runtime, DB, opslaginitialisatie en tokenlookup bereikt). Exacte uitzondering in daadwerkelijke verwerking nog niet vastgesteld. Gerichte allowlist-diagnostiek in API logt uitsluitend bekende interne foutcodes, geen vrije exceptiontekst, token, pad of payload; HTTP-respons en beveiligingsgrenzen ongewijzigd. CI/merge/VPS en herproef vereist; geen schema, flags, appbuild of productie gewijzigd.
+
+
 **Bijgewerkt 10 dec 2026.** Dit is het centrale bouwstatusoverzicht voor alle ontwikkelkanalen. GitHub en de actieve Office-test-release blijven leidend. De hoofdactiviteit is nu functioneel afbouwen en verbinden; de uitgevoerde sanering en concrete herstelpunten blijven hieronder traceerbaar.
 
 **13 december 2026 · [#2499](https://github.com/JohnBN1970/brebo-office/issues/2499)** — Sandbox-broker met expliciete beheerstart, SDK-adapter, eigen Git-branch en private voortgang. [PR #2500](https://github.com/JohnBN1970/brebo-office/pull/2500): echte geïsoleerde VPS-SDK/API-proef geslaagd, P2 SQLite-lock hersteld, 15/15 brokertests, PR- en push-CI en exacte-head herreview op `0d7c69e6` groen. In controle: gecombineerde integratie-CI en herreview, permanente installatie onder brokeridentiteit en ingelogde Sandbox-acceptatie nog vereist. Geen productieactivering.
