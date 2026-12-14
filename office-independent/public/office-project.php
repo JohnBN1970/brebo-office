@@ -969,6 +969,8 @@ if ($calculationScopes === null) {
   }
   $scopeHtml .= '</tbody></table>';
 }
+$inzetReviewUrl = '';
+$inzetCanApprove = false;
 $inzetHtml = '<section id="inzet-uren"><h2>Inzet · urencontrole</h2>';
 if (!\Brebo\Office\Intake\OfficeMount::isTest()) {
   $inzetHtml .= '<p>Urencontrole wordt voorbereid in de testomgeving.</p>';
@@ -976,22 +978,64 @@ if (!\Brebo\Office\Intake\OfficeMount::isTest()) {
   try {
     require_once dirname(__DIR__) . '/src/Inzet/OnSitePresenceProjector.php';
     require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetHoursOverview.php';
+    require_once dirname(__DIR__) . '/src/Inzet/OnSiteOfficeZoneProjectAccess.php';
+    require_once dirname(__DIR__) . '/src/Inzet/OfficeOnSiteReviewPresentation.php';
+    $reviewPresentation = \Brebo\Office\Inzet\OfficeOnSiteReviewPresentation::class;
     $inzetOverview = (new \Brebo\Office\Inzet\OfficeInzetHoursOverview($db))->forProject($operator->operatorId, $projectId);
     if (!$inzetOverview['available']) {
-      $inzetHtml .= '<p>OnSite-registraties zijn nog niet aangesloten. De testdatabase bevat nog geen klokregistratietabel.</p>';
+      $inzetHtml .= '<p>OnSite-registraties zijn nog niet aangesloten.</p>';
     } else {
-      $inzetHtml .= '<p>Alle registraties zijn ter controle; hier worden nog geen uren goedgekeurd.</p>';
-      $inzetHtml .= '<table><thead><tr><th>Medewerker</th><th>In</th><th>Uit</th><th>Geregistreerde uren</th><th>Status</th></tr></thead><tbody>';
-      foreach ($inzetOverview['sessions'] as $session) {
-        $inzetHtml .= '<tr><td>' . (int)$session['person_id'] . '</td><td>' . $escape((string)$session['started_at'])
-          . '</td><td>' . $escape((string)$session['ended_at']) . '</td><td>'
-          . number_format(((int)$session['duration_seconds']) / 3600, 2, ',', '.')
-          . '</td><td>Te controleren</td></tr>';
+      $nativeEvidence = array_key_exists('active', $inzetOverview);
+      $reviewAvailable = $nativeEvidence && getenv('OFFICE_TEST_PRESENCE_REVIEW_ENABLED') === 'enabled'
+        && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED') === 'enabled'
+        && (new \Brebo\Office\Inzet\OnSiteOfficeZoneProjectAccess($db))->canManage($operator->operatorId, $projectId);
+      $decisions = [];
+      $decisionAvailable = false;
+      if ($nativeEvidence) {
+        try {
+          $decisionQuery = $db->prepare("SELECT d.in_event_id,d.out_event_id,d.status,d.reviewed_seconds
+              FROM office_onsite_hours_decisions d WHERE d.project_id=?
+              AND EXISTS(SELECT 1 FROM office_project_memberships m JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
+                  WHERE m.project_id=d.project_id AND m.operator_id=? AND m.permission IN ('read','manage')) LIMIT 10001");
+          $decisionQuery->execute([$projectId,$operator->operatorId]);
+          $decisionRows = $decisionQuery->fetchAll(PDO::FETCH_ASSOC);
+          if(count($decisionRows)<=10000) {
+            foreach($decisionRows as $decision) $decisions[$reviewPresentation::anchor($decision['in_event_id'],$decision['out_event_id'])]=$decision;
+            $decisionAvailable=true;
+          }
+        } catch (Throwable $unavailable) { /* Never invent pending or approved status. */ }
       }
-      if ($inzetOverview['sessions'] === []) $inzetHtml .= '<tr><td colspan="5">Nog geen complete aanwezigheidssessies.</td></tr>';
+      if($reviewAvailable) $inzetReviewUrl='/office-test/inzet/onsite/uren-beoordelen?id='.(int)$projectId;
+      $inzetCanApprove=$reviewAvailable && $decisionAvailable && getenv('OFFICE_TEST_ONSITE_HOURS_APPROVAL_ENABLED')==='enabled';
+      if($inzetReviewUrl!=='') {
+        $inzetHtml .= '<p><a class="project-hours-action" href="'.$escape($inzetReviewUrl).'">'.($inzetCanApprove?'Uren beoordelen':'Aanwezigheid controleren').'</a></p>';
+      }
+      $inzetHtml .= '<p>Bruto aanwezigheid is geen goedgekeurde werktijd. '.($inzetCanApprove?'Beoordeel per registratie via de bestaande beveiligde urencontrole.':'Goedkeuren is voor dit account of deze omgeving niet beschikbaar.').'</p>';
+      $inzetHtml .= '<table><thead><tr><th>Medewerker</th><th>In (lokaal)</th><th>Uit (lokaal)</th><th>Bruto (u:mm)</th><th>Goedgekeurd</th><th>Status</th><th>Actie</th></tr></thead><tbody>';
+      foreach ($inzetOverview['sessions'] as $session) {
+        $seconds=(int)$session['duration_seconds'];
+        $anomaly=$reviewPresentation::exception($seconds);
+        $anchor=$reviewPresentation::anchor((string)$session['in_event_id'],(string)$session['out_event_id']);
+        $decision=$decisions[$anchor]??null;
+        $status=$decision['status']??null;
+        $label=$status==='approved'?'Goedgekeurd':($status==='rejected'?'Afgekeurd':($anomaly?'Afwijking: ongeldige sessieduur':($decisionAvailable?'Te beoordelen':'Beoordelingsstatus onbekend')));
+        $action='—';
+        if($inzetReviewUrl!=='') {
+          $canAct=$inzetCanApprove && $decision===null && (!$anomaly || getenv('OFFICE_TEST_ONSITE_REJECTION_SCHEMA_VERIFIED')==='enabled');
+          $week=$reviewPresentation::week((string)$session['started_at'],(string)$session['ended_at']);
+          $action='<a href="'.$escape($inzetReviewUrl.'&week='.$week.'#'.$anchor.($canAct?'-actie':'')).'">'.($canAct?($anomaly?'Afwijking beoordelen':'Beoordelen'):'Bekijken').'</a>';
+        }
+        $inzetHtml .= '<tr'.($anomaly?' class="project-hours-exception"':'').'><td>' . (int)$session['person_id'] . '</td><td>' . $escape($reviewPresentation::local((string)$session['started_at'])->format('d-m-Y H:i'))
+          . '</td><td>' . $escape($reviewPresentation::local((string)$session['ended_at'])->format('d-m-Y H:i')) . '</td><td>'
+          . $escape($reviewPresentation::duration($seconds))
+          . '</td><td>'.($status==='approved'?$escape($reviewPresentation::duration((int)$decision['reviewed_seconds'])):($status==='rejected'?'0:00':'—')).'</td><td>'.$escape($label).'</td><td>'.$action.'</td></tr>';
+      }
+      if ($inzetOverview['sessions'] === []) $inzetHtml .= '<tr><td colspan="7">Nog geen complete aanwezigheidssessies.</td></tr>';
       $inzetHtml .= '</tbody></table><h3>Afwijkingen</h3>';
+      $longSessions=count(array_filter($inzetOverview['sessions'],static fn(array $session):bool=>$reviewPresentation::exception((int)$session['duration_seconds'])));
+      if($longSessions>0) $inzetHtml.='<p class="project-hours-exception">! '.$longSessions.' ongeldige sessieduur/-duren. Geen normale goedkeuring mogelijk; beoordeel de oorspronkelijke registratie afzonderlijk.</p>';
       if ($inzetOverview['exceptions'] === []) {
-        $inzetHtml .= '<p>Geen afwijkingen geregistreerd.</p>';
+        if($longSessions===0)$inzetHtml .= '<p>Geen afwijkingen geregistreerd.</p>';
       } else {
         $inzetHtml .= '<table><thead><tr><th>Medewerker</th><th>Gebeurtenis</th><th>Afwijking</th></tr></thead><tbody>';
         foreach ($inzetOverview['exceptions'] as $exception) {
@@ -1604,9 +1648,9 @@ $arbeidInzetHtml = '<div id="project-arbeid-inzet"><h2>Arbeid &amp; Inzet</h2>'
   . '<div class="modules">'
   . '<div class="module"><strong>Personeelsplanning</strong><small>Projectteam, beschikbaarheid en geplande diensten. De weekkalender gebruikt de bestaande geautoriseerde Inzet-gegevens.</small><p><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten?view=inzet&tab=planning') . '">Weekplanning openen</a></p><p><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/inzet/projectkaart?id=' . (int) $projectId) . '">Projectteam en zones</a></p></div>'
   . '<div class="module"><strong>OnSite · urencontrole</strong><small>Registraties beoordelen en, indien geactiveerd en bevoegd, goedkeuren en boeken.</small><p>'
-  . (\Brebo\Office\Intake\OfficeMount::isTest()
-      ? '<a href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/inzet/aanwezigheid?id=' . (int) $projectId) . '">Aanwezigheid controleren</a>'
-      : 'Aanwezigheidscontrole alleen beschikbaar in Office-test.')
+  . ($inzetReviewUrl !== ''
+      ? '<a class="project-hours-action" href="' . $escape($inzetReviewUrl) . '">' . ($inzetCanApprove?'Uren beoordelen':'Aanwezigheid controleren') . '</a>'
+      : 'Beoordelingsfunctie niet beschikbaar voor dit project of account.')
   . '</p></div>'
   . '</div>' . $projectWeekHtml . $inzetHtml . '</div>';
 $financialSectionHtml = '<section id="project-financieel" aria-label="Contract en financiële afspraken">'
