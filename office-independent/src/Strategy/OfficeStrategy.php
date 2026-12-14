@@ -59,6 +59,10 @@ final class OfficeStrategy
             if(!$a->allows('read')||($action!=='read'&&!$a->allows('draft_edit')))throw new DomainException('Finance-recht vereist voor dit dossier.');
         }
     }
+    public function can(string $actor,string $action,string $kind): bool
+    {
+        try{$this->requireAccess($actor,$action,$kind);return true;}catch(\Throwable){return false;}
+    }
     private static function validId(string $id): bool{return preg_match('/^[a-f0-9]{32}$/D',$id)===1;}
     private static function text(mixed $v,int $limit,bool $required=false): string
     {
@@ -130,7 +134,7 @@ final class OfficeStrategy
     private function decode(array $r): array
     {
         if(!hash_equals($r['payload_hash'],hash('sha256',$r['payload_json'])))throw new RuntimeException('Strategiedossier-integriteit.');
-        $r['payload']=json_decode($r['payload_json'],true,32,JSON_THROW_ON_ERROR);$r['revision']=(int)$r['revision'];$r['plan_year']=(int)$r['plan_year'];
+        $r['payload']=json_decode($r['payload_json'],true,32,JSON_THROW_ON_ERROR);$r['revision']=(int)$r['revision'];$r['plan_year']=(int)$r['plan_year'];$r['released']=($r['publication_json']??null)!==null;
         unset($r['payload_json'],$r['publication_json'],$r['publication_hash']);return $r;
     }
     public function get(string $actor,string $id): ?array
@@ -211,7 +215,10 @@ final class OfficeStrategy
                 $state='draft';$author=$actor;
             }else{
                 $p=$old['payload'];[$mid,$mr,$mh]=[$old['marketing_id'],$old['marketing_revision'],$old['marketing_hash']];
-                if(in_array($action,['submit','approve','release'],true)&&!$this->sourceCurrent($old,$action==='release'))throw new DomainException('De gekoppelde marketingrevisie is gewijzigd of nog niet goedgekeurd.');
+                if(in_array($action,['submit','approve','release'],true)){
+                    if(!$this->sourceCurrent($old,$action==='release'))throw new DomainException('De gekoppelde marketingrevisie is gewijzigd of nog niet goedgekeurd.');
+                    if($mid!==null)$this->marketing($actor,$mid,$p['year']);
+                }
                 if(in_array($action,['approve','return','reject','defer'],true)&&hash_equals($author,$actor))throw new DomainException('Vierogen: eigen dossier niet beoordelen.');
                 $state=match($action){
                     'submit'=>$state==='draft'?'review':null,
@@ -223,6 +230,7 @@ final class OfficeStrategy
                 };
                 if($state===null)throw new DomainException('Ongeldige statusovergang.');
                 if($action==='release'){
+                    if($raw['publication_json']!==null)throw new DomainException('Deze revisie is al vrijgegeven.');
                     $public=[];
                     foreach(self::milestones($p['milestone_text'],$p['year'],$today) as $m)if($m['release']){
                         $public[]=array_intersect_key($m,array_flip(['label','start','end','actual_start','expected','done']));
@@ -267,7 +275,7 @@ final class OfficeStrategy
         self::label($m['label']);
         // Re-use date validation; dummy evidence is never read or emitted.
         self::milestones(implode('|',array_values($m)).'|Vrijgegeven|ja',$year,$today);
-        $status=$m['done']!==''?'afgerond':(($today>$m['end']||($m['expected']!==''&&$m['expected']>$m['end']))?'vertraagd':($m['actual_start']!==''?($m['expected']!==''&&$m['expected']>=$today?'op schema':'in uitvoering'):($today>$m['start']?'aandacht nodig':'gepland')));
+        $status=$m['done']!==''?'afgerond':(($today>$m['end']||($m['expected']!==''&&$m['expected']>$m['end']))?'vertraagd':($m['actual_start']!==''?($m['expected']!==''?($m['expected']>=$today?'op schema':'aandacht nodig'):'in uitvoering'):($today>$m['start']?'aandacht nodig':'gepland')));
         $months=[];
         for($i=1;$i<=12;$i++){
             $first=sprintf('%04d-%02d-01',$year,$i);$last=(new \DateTimeImmutable($first))->format('Y-m-t');
