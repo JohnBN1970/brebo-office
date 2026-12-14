@@ -54,7 +54,7 @@ try {
         ], JSON_THROW_ON_ERROR)];
     };
     $client = new OfficeMarketingAiClient($transport, static fn(): int => $now, static fn(): string => $id);
-    foreach (array_keys(OfficeMarketingContentDraft::TYPES) as $type) {
+    foreach (array_keys(array_diff_key(OfficeMarketingContentDraft::TYPES,['annual_plan'=>true])) as $type) {
         $input = $draft;
         $input['content_type'] = $type;
         if ($type === 'website_project') $input['project_id'] = 51;
@@ -69,6 +69,9 @@ try {
     }
 
     $before = count($calls);
+    $privatePlan = array_replace($draft,['content_type'=>'annual_plan','plan_brand'=>'Fictief merk','plan_year'=>'2030']);
+    $denied(static fn() => $client->propose('17', $privatePlan), 'Internal annual plan reached external AI');
+    $expect(count($calls) === $before, 'Private annual plan reached the AI transport');
     foreach (['0', '-1', '1e2', '01', '', '99999999999999999999'] as $actor) $denied(static fn() => $client->propose($actor, $draft), 'Invalid actor was accepted');
     $denied(static fn() => $client->propose('17', $draft + ['landing_url' => 'http://example.test/']), 'Invalid draft bypassed validation');
     $oversized = $draft;
