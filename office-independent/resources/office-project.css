@@ -338,3 +338,7 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 .office-project-page .project-onsite-photo figcaption{font-size:.875rem;margin-top:6px}
 .office-project-page .project-onsite-canvas :is(form,fieldset,textarea,select){min-width:0;max-width:100%}
 @media(max-width:850px){.office-project-page .project-onsite-canvas{grid-template-columns:minmax(0,1fr)}.office-project-page .project-onsite-canvas>#onsite-inbox{grid-column:1;grid-row:1}.office-project-page .project-onsite-canvas>#onsite-outbound{grid-column:1;grid-row:2}}
+
+/* Project hours: explicit review action and visually distinct evidence exceptions. */
+.office-project-page .project-hours-action{display:inline-flex;align-items:center;padding:8px 14px;border:1px solid var(--office-blue,#175a91);border-radius:8px;font-weight:650;color:var(--office-blue,#175a91);text-decoration:none}
+.office-project-page .project-hours-exception{color:inherit;outline:2px solid #b64040;outline-offset:-2px;font-weight:600}

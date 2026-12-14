@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Brebo\Office\Inzet;
 
+require_once __DIR__.'/OfficeOnSiteReviewPresentation.php';
+
 /** Escape and render evidence-only presence review without time approval controls. */
 final class OnSitePresenceReviewView {
   public static function render(array $review): string {
@@ -41,7 +43,9 @@ final class OnSitePresenceReviewView {
         if ($deducted>0) $status.=' · '.sprintf('%d:%02d',intdiv($deducted,3600),intdiv($deducted%3600,60)).' niet goedgekeurd';
       }
       if ($status==='Afgekeurd' && !empty($item['review_reason'])) $status.=' · '.$item['review_reason'];
-      $html.='<tr><td>'.$escape($item['person_id']??'').'</td><td>'.$escape($item['project_id']??'')
+      $anchor=OfficeOnSiteReviewPresentation::anchor((string)($item['arrival_event_id']??''),(string)($item['departure_event_id']??''));
+      if(OfficeOnSiteReviewPresentation::exception($duration)&&!in_array($status,['Goedgekeurd','Afgekeurd'],true)&&($item['review_status']??null)!=='approved'&&($item['review_status']??null)!=='rejected')$status='! Afwijking: ongeldige sessieduur';
+      $html.='<tr id="'.$escape($anchor).'"><td>'.$escape($item['person_id']??'').'</td><td>'.$escape($item['project_id']??'')
         .'</td><td>'.$escape($item['zone_id']??'').'</td><td>'.$escape($local($item['entered_at']??''))
         .'</td><td>'.$escape($local($item['left_at']??'')).'</td><td>'.$escape(sprintf('%d:%02d',intdiv(max(0,$duration),3600),intdiv(max(0,$duration)%3600,60)))
         .'</td><td>'.$escape($status).'</td></tr>';
