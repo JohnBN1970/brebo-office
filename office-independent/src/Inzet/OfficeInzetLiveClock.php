@@ -22,9 +22,13 @@ final class OfficeInzetLiveClock
         $day=$now->setTime(0,0)->getTimestamp();
         $until=$now->setTime(0,0)->modify('+1 day')->getTimestamp();
         $windows=OfficeInzetStandardTime::windows($day,$until);
-        // Conservative default until a verified CompanyControl overtime grant source is wired.
+        // Only explicitly active CompanyControl grants may extend the standard window.
         $windowStart=$now->setTime(6,0)->getTimestamp();
         $windowEnd=$now->setTime(18,0)->getTimestamp();
+        $grantAvailable=false;
+        $grantCheck=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='office_inzet_overtime_grants'");
+        $grantAvailable=(int)$grantCheck->fetchColumn()===1;
+        $grantQuery=$grantAvailable?$db->prepare("SELECT MAX(allowed_until) FROM office_inzet_overtime_grants WHERE project_id=? AND person_id=? AND work_date=? AND status='active' AND allowed_until>?"):null;
         if(count($projects)>100)throw new \RuntimeException('Te brede klokscope');
         $check=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='office_onsite_event_inbox'");
         if((int)$check->fetchColumn()!==1)throw new \RuntimeException('OnSite inbox niet beschikbaar');
@@ -66,14 +70,23 @@ final class OfficeInzetLiveClock
                     $rows[$key]['status']='review';continue;
                 }
                 // Yesterday's open IN must never restart today's clock.
-                if($start<$day||$asOf>=$windowEnd){$rows[$key]['status']='review';continue;}
+                $allowedEnd=$windowEnd;
+                if($grantQuery!==null){
+                    $grantQuery->execute([$id,$person,$now->format('Y-m-d'),$now->format('Y-m-d').' 18:00:00']);
+                    $granted=$grantQuery->fetchColumn();
+                    if(is_string($granted)&&$granted!==''){
+                        $grantEnd=OfficeInzetCalendar::timestamp($granted);
+                        if($grantEnd>$windowEnd&&$grantEnd<$until)$allowedEnd=$grantEnd;
+                    }
+                }
+                if($start<$day||$asOf>=$allowedEnd){$rows[$key]['status']='review';continue;}
                 $rows[$key]['status']='active';
                 $rows[$key]['active_since']=max($start,$windowStart);
                 $rows[$key]['session_seconds']=max(0,$asOf-max($start,$windowStart));
                 $measurement=OfficeInzetStandardTime::measure(max($start,$windowStart),max($windowStart,$asOf));
                 $rows[$key]['active_today_seconds']=$measurement['gross_seconds'];
                 $rows[$key]['active_pause_seconds']=$measurement['pause_seconds'];
-                $rows[$key]['tick_until']=$windowEnd;
+                $rows[$key]['tick_until']=$allowedEnd;
             }
         }
         // Never add two active clocks for the same person in the visible scope.
