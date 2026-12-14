@@ -29,6 +29,18 @@ try {
   if($operator===null){if($json||$method==='POST'){http_response_code(401);exit;}header('Location: '.OfficeMount::route('inloggen'),true,302);exit;}
   $active=$db->prepare('SELECT 1 FROM office_operator_accounts WHERE id=? AND active = 1');$active->execute([$operator->operatorId]);
   if($active->fetchColumn()===false){http_response_code(403);exit;}
+  // A distinct employee presentation: do not even compute the private KPI suite.
+  if($monitor&&($_GET['mode']??null)==='strategy'){
+    if($method!=='GET'){http_response_code(405);exit;}
+    require_once dirname(__DIR__).'/src/Strategy/OfficeStrategy.php';
+    require_once dirname(__DIR__).'/src/Strategy/OfficeStrategyView.php';
+    $today=\Brebo\Office\Strategy\OfficeStrategy::today();
+    $year=$_GET['year']??substr($today,0,4);
+    if(!is_string($year)||!preg_match('/^20[0-9]{2}$/D',$year))throw new InvalidArgumentException();
+    $data=(new \Brebo\Office\Strategy\OfficeStrategy($db))->publicTimeline((string)$operator->operatorId,(int)$year,$today);
+    if($json){header('Content-Type: application/json; charset=utf-8');echo json_encode($data,JSON_THROW_ON_ERROR);exit;}
+    header('Content-Type: text/html; charset=utf-8');echo \Brebo\Office\Strategy\OfficeStrategyView::wallboard($data,$script);exit;
+  }
   $suite=(new OfficeDashboardKpis($db))->suite($operator->operatorId);
   if($view==='finance'&&!$suite['finance']){http_response_code(403);exit('Geen Finance-toegang.');}
   $widgets=Catalog::visible($suite['widgets'],$monitor);
@@ -117,7 +129,7 @@ if($view==='finance'){
   echo \Brebo\Office\Finance\OfficeFinanceDashboard::render($suite['finance_data'],static fn(string $path,array $query=[]):string=>'/office-test/'.$path.($query?'?'.http_build_query($query):''));
 }
 if($monitor){
-  echo '<section class="office-dash-monitor" data-wallboard data-boards="'.$e(implode(',',array_keys($boardState['boards']))).'"><h2>Kantooroverzicht</h2><p>Alleen vrijgegeven tellingen van projecten, kwaliteit en risico’s.</p><div class="office-dash-toolbar"><button type="button" data-fullscreen>Volledig scherm</button><button type="button" data-present aria-pressed="false">Presentatiemodus</button><span>Verversing elke minuut</span></div>';
+  echo '<section class="office-dash-monitor" data-wallboard data-boards="'.$e(implode(',',array_keys($boardState['boards']))).'"><h2>Kantooroverzicht</h2><p>Alleen vrijgegeven tellingen van projecten, kwaliteit en risico’s.</p><div class="office-dash-toolbar"><button type="button" data-fullscreen>Volledig scherm</button><button type="button" data-present aria-pressed="false">Presentatiemodus</button><span>Verversing elke minuut</span><a href="?view=wallboard&amp;mode=strategy">Onze doelstellingen · strategische tijdlijn</a></div>';
 }
 $groups=$view==='projects'
   ? ['Projectoverzicht'=>['projects','critical','waiting'],'Inzet en uren'=>['planned','approved'],'Werkbegroting en opdracht'=>['budget','contract']]

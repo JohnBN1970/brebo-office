@@ -119,6 +119,7 @@ $routes = [
   '/office-test/' => 'office-home.php',
   '/office-test/inloggen' => 'office-login.php',
   '/office-test/uitloggen' => 'office-logout.php',
+  '/office-test/directie' => 'office-strategy.php',
   '/office-test/mijn-dashboard' => 'office-personal-dashboard.php',
   '/office-test/email' => 'office-email.php',
   '/office-test/mail/controle' => 'office-mail-review.php',
