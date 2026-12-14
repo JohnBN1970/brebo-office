@@ -47,6 +47,11 @@ if($requestedRecipe==='new'&&$recipeEditor===null&&!$libraryRequested&&$requeste
     try{$recipeEditor=\Brebo\Office\Calculation\OfficeCalcStandardRecipeCatalog::editorInput($requestedTemplate);}
     catch(DomainException $error){$libraryError=$error->getMessage();}
 }
+if($requestedRecipe==='new'&&$recipeEditor===null&&!$libraryRequested&&$requestedTemplate===''&&$recipeElements!==[]){
+    // Retain the existing expert path for a manually authored, already-linked recipe.
+    $recipeEditor=['recipe_instance_id'=>bin2hex(random_bytes(8)),'recipe_name'=>'','recipe_quantity'=>'','width_m'=>'','height_m'=>'',
+        'lines'=>[['key'=>'montage','description'=>'','cost_type'=>'labor','unit'=>'uur','basis'=>'source','factor'=>'','unit_cost'=>'','norm_source'=>'']]];
+}
 $recipeOpen=true;
 $recipeDwellingSourceStates=[];
 echo '<details id="calc-recipes" class="calc-section calc-recipe-panel"'.($recipeOpen?' open':'').'><summary>Bouwdeelrecepten · '.count($recipeGroups).'</summary><section class="panel">';
