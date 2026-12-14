@@ -187,7 +187,7 @@ if ($largeResult['request_id'] < 1) throw new RuntimeException('kozijnklaar_larg
 foreach ([
  'office_intake_requests' => 3,
  'office_intake_events' => 3,
- 'office_intake_signed_nonces' => 5,
+ 'office_intake_signed_nonces' => 6,
  'office_intake_kozijnklaar_details' => 2,
 ] as $table => $expected) {
  if ((int) $db->query('SELECT COUNT(*) FROM '.$table)->fetchColumn() !== $expected) {
