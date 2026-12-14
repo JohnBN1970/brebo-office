@@ -516,4 +516,6 @@ if (getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_INSTALL') === 'enabled') {
     require_once $candidate.'/src/Documents/OfficeMarketMonitor.php';
     require_once $candidate.'/src/Documents/OfficeMarketMonitorSchema.php';
     echo "OFFICE_TEST_MARKET_MONITOR_SCHEMA=".\Brebo\Office\Documents\OfficeMarketMonitorSchema::migrate($db,true)."\n";
+    require_once $candidate.'/src/Documents/OfficeMarketIndex.php';
+    echo "OFFICE_TEST_MARKET_INDEX_SCHEMA=".\Brebo\Office\Documents\OfficeMarketIndex::migrate($db,true)."\n";
 }

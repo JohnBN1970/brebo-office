@@ -128,10 +128,17 @@ final class OfficeNavigation {
       && self::routeAvailable('/office-test/beheer/ai-kennis');
   }
   public static function marketMonitorVisible():bool {
-    return getenv('OFFICE_BASE_PATH')==='/office-test'
-      && getenv('OFFICE_TEST_MARKET_MONITOR_ENABLED')==='enabled'
-      && getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_VERIFIED')==='enabled'
-      && self::routeAvailable('/office-test/beheer/marktmonitor');
+    if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_MARKET_MONITOR_ENABLED')!=='enabled'
+        ||getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_VERIFIED')!=='enabled'||!self::routeAvailable('/office-test/beheer/marktmonitor'))return false;
+    try{
+      foreach(['OfficeMount.php','WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInterface.php',
+          'WebsiteOfficeCrmSessionRepository.php','WebsiteOfficeCrmCookieSessionProvider.php'] as $file)require_once __DIR__.'/'.$file;
+      require_once dirname(__DIR__).'/Documents/OfficeMarketMonitor.php';
+      $dsn=getenv('OFFICE_INTAKE_PDO_DSN');if(!is_string($dsn)||!str_starts_with($dsn,'mysql:'))return false;
+      $db=new \PDO($dsn,getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION]);
+      $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
+      return $operator!==null&&(new \Brebo\Office\Documents\OfficeMarketMonitor($db))->allows((string)$operator->operatorId);
+    }catch(\Throwable){return false;}
   }
   public static function governanceVisible():bool {
     return getenv('OFFICE_BASE_PATH')==='/office-test'

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use Brebo\Office\Documents\OfficeMarketMonitor;
+use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView};
 use Brebo\Office\Intake\{OfficeMount,WebsiteOfficeCrmCookieSessionProvider,WebsiteOfficeCrmSessionRepository};
 
 header('Cache-Control: no-store, private');
@@ -12,6 +12,8 @@ header('Referrer-Policy: no-referrer');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
 $src=dirname(__DIR__).'/src/';
 require_once $src.'Documents/OfficeMarketMonitor.php';
+require_once $src.'Documents/OfficeMarketIndex.php';
+require_once $src.'Documents/OfficeMarketIndexView.php';
 $path=OfficeMarketMonitor::ROUTE;
 if (!OfficeMarketMonitor::enabled() || parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)!==$path) {
     http_response_code(404); exit('Marktmonitor niet beschikbaar.');
@@ -21,7 +23,7 @@ if (!is_string($host)||$host===''||!hash_equals($host,(string)($_SERVER['HTTP_HO
     || empty($_SERVER['HTTPS'])||$_SERVER['HTTPS']==='off') {http_response_code(403);exit;}
 if (!in_array($method,['GET','POST'],true)) {header('Allow: GET, POST');http_response_code(405);exit;}
 if ($method==='POST' && (!hash_equals('https://'.$host,(string)($_SERVER['HTTP_ORIGIN']??''))
-    || (int)($_SERVER['CONTENT_LENGTH']??0)>4096)) {http_response_code(403);exit;}
+    || (int)($_SERVER['CONTENT_LENGTH']??0)>8192)) {http_response_code(403);exit;}
 try {
     foreach (['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider'] as $name) require_once $src.'Intake/'.$name.'.php';
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',
@@ -38,16 +40,33 @@ try {
     if (!is_string($date)) throw new InvalidArgumentException('Ongeldige week.');
     $week=OfficeMarketMonitor::selectedWeek($date,$now);
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
-    $csrf=$monitor->allows($actor,'import') && is_string($secret) && strlen($secret)>=32
-        ? OfficeMarketMonitor::csrf($operator->sessionId,$secret) : null;
+    $csrf=is_string($secret) && strlen($secret)>=32 ? OfficeMarketMonitor::csrf($operator->sessionId,$secret) : null;
+    $index=new OfficeMarketIndex($db);$scenario=null;
+    $return=$path.'?week='.$week->format('Y-m-d');
     if ($method==='POST') {
-        $source=$_POST['source']??null; $token=$_POST['csrf']??null;
-        if ($csrf===null||!is_string($token)||!hash_equals($csrf,$token)) {http_response_code(403);exit('Import niet toegestaan.');}
-        if (!is_string($source)||!isset(OfficeMarketMonitor::SOURCES[$source])||OfficeMarketMonitor::SOURCES[$source][2]===null) {
-            http_response_code(400);exit('Bron niet geconfigureerd.');
-        }
-        $monitor->importForOperator($actor,$source,$now);
-        header('Location: '.$path.'?week='.$week->format('Y-m-d'),true,303);exit;
+        $token=$_POST['csrf']??null;$action=$_POST['action']??'import';
+        if ($csrf===null||!is_string($token)||!hash_equals($csrf,$token)) {http_response_code(403);exit('Actie niet toegestaan.');}
+        if ($action==='import') {
+            if (!$monitor->allows($actor,'import')) {http_response_code(403);exit('Import niet toegestaan.');}
+            $source=$_POST['source']??null;
+            if (!is_string($source)||!isset(OfficeMarketMonitor::SOURCES[$source])||OfficeMarketMonitor::SOURCES[$source][2]===null) {http_response_code(400);exit('Bron niet geconfigureerd.');}
+            $monitor->importForOperator($actor,$source,$now);
+            header('Location: '.$return,true,303);exit;
+        } elseif ($action==='index_create') {
+            if(!$monitor->allows($actor,'index_create')){http_response_code(403);exit('Indexinvoer niet toegestaan.');}
+            $index->create($actor,$_POST,$now);
+            header('Location: '.$return.'#indices',true,303);exit;
+        } elseif ($action==='index_review') {
+            if(!$monitor->allows($actor,'index_review')){http_response_code(403);exit('Indexbeoordeling niet toegestaan.');}
+            $id=$_POST['id']??null;$hash=$_POST['hash']??null;$decision=$_POST['decision']??null;$reason=$_POST['reason']??null;
+            if(!is_string($id)||!preg_match('/^[1-9][0-9]{0,15}$/D',$id)||!is_string($hash)||!is_string($decision)||!is_string($reason))throw new InvalidArgumentException();
+            $index->review($actor,(int)$id,$hash,$decision,$reason);
+            header('Location: '.$return.'#indices',true,303);exit;
+        } elseif ($action==='index_scenario') {
+            foreach(['scenario_scope','from','to']as$field)if(!is_string($_POST[$field]??null))throw new InvalidArgumentException();
+            if(!is_array($_POST['cost']??null))throw new InvalidArgumentException();
+            $scenario=$index->scenario($actor,$_POST['scenario_scope'],$_POST['from'],$_POST['to'],$_POST['cost']);
+        } else {http_response_code(400);exit('Onbekende actie.');}
     }
     $sources=$monitor->sourceStatus($actor); $rows=$monitor->week($actor,$week);
     $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
@@ -71,9 +90,12 @@ try {
         echo '<article class="office-dash-card"><h3>'.$e($source['publisher'].' · '.$source['label']).'</h3><strong>'.$e($status[$source['status']]??'Onbekend').'</strong><p><a rel="noopener noreferrer" href="'.$e($source['documentation']).'">Bron en documentatie</a></p>';
         if ($run!==null) echo '<p>Laatst opgehaald: '.$e($local($run['retrieved_at'])).' · '.$e($run['item_count']).' geldige records · '.$e($run['invalid_count']).' ongeldig</p>';
         if ($run!==null&&$run['error_message']!==null) echo '<p role="status">'.$e($run['error_message']).'</p>';
-        if ($csrf!==null&&$source['feed']!==null) echo '<form method="post" action="'.$path.'?week='.$week->format('Y-m-d').'"><input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="source" value="'.$e($code).'"><button type="submit">Bron opnieuw ophalen</button></form>';
+        if ($csrf!==null&&$monitor->allows($actor,'import')&&$source['feed']!==null) echo '<form method="post" action="'.$path.'?week='.$week->format('Y-m-d').'"><input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="source" value="'.$e($code).'"><button type="submit">Bron opnieuw ophalen</button></form>';
         echo '</article>';
     }
-    echo '</div></section></main></body></html>';
-} catch (InvalidArgumentException) {http_response_code(400);echo 'Ongeldige weekselectie.';}
+    echo '</div></section>';
+    echo OfficeMarketIndexView::render($index,$monitor,$actor,$csrf,$scenario,$return);
+    echo '</main></body></html>';
+} catch (InvalidArgumentException $e) {http_response_code(400);echo 'Ongeldige invoer. Controleer de periode en bronvelden.';}
+catch (DomainException $e) {http_response_code(409);echo 'Actie niet beschikbaar of bron/revisie gewijzigd. Open de monitor opnieuw.';}
 catch (Throwable $e) {error_log('Office market monitor unavailable: '.$e::class);http_response_code(503);echo 'Marktmonitor tijdelijk niet beschikbaar.';}

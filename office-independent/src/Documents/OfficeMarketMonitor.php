@@ -19,7 +19,7 @@ final class OfficeMarketMonitor
         'cbs-bouw' => ['CBS', 'Bouwen en wonen', 'https://www.cbs.nl/nl-nl/rss-feeds/bouwen-en-wonen', 'https://www.cbs.nl/nl-nl/rss-feeds', 'www.cbs.nl'],
         'cbs-prijzen' => ['CBS', 'Prijzen', 'https://www.cbs.nl/nl-nl/rss-feeds/prijzen', 'https://www.cbs.nl/nl-nl/rss-feeds', 'www.cbs.nl'],
         'cbs-arbeid' => ['CBS', 'Arbeid en inkomen', 'https://www.cbs.nl/nl-nl/rss-feeds/arbeid-en-inkomen', 'https://www.cbs.nl/nl-nl/rss-feeds', 'www.cbs.nl'],
-        'iplo' => ['IPLO', 'Regelgeving en leefomgeving', 'https://iplo.nl/nieuws/?rss=true', 'https://iplo.nl/actueel/rss-feeds/', 'iplo.nl'],
+        'iplo' => ['IPLO', 'Regelgeving en leefomgeving', 'https://iplo.nl/nieuws/?rss=true', 'https://iplo.nl/actueel/abonneren/', 'iplo.nl'],
         'rvo' => ['RVO', 'Subsidies en verduurzaming', null, 'https://data.overheid.nl/dataset/nieuwsberichten-rvo-nl', 'www.rvo.nl'],
         'koop' => ['KOOP', 'Officiële bekendmakingen', null, 'https://data.overheid.nl/dataset/officiele-bekendmakingen', 'www.officielebekendmakingen.nl'],
         'eib' => ['EIB', 'Bouwmarkt en onderzoek', null, 'https://www.eib.nl/', 'www.eib.nl'],
@@ -39,7 +39,7 @@ final class OfficeMarketMonitor
     public function allows(string $actor, string $permission = 'read'): bool
     {
         if (!self::enabled() || !preg_match('/^[1-9][0-9]{0,18}$/D', $actor)
-            || !in_array($permission, ['read', 'import'], true)) return false;
+            || !in_array($permission, ['read', 'import', 'index_create', 'index_review'], true)) return false;
         $q = $this->db->prepare("SELECT COUNT(DISTINCT p.permission) FROM office_module_permissions p
             JOIN office_operator_accounts a ON a.id=p.operator_id AND a.active=1
             WHERE p.operator_id=? AND p.module='market_monitor' AND p.permission IN ('read', ?)");
