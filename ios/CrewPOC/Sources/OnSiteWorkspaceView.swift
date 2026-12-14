@@ -96,6 +96,10 @@ struct OnSiteWorkspaceView: View {
             }
             if OnSiteConfiguration.isOfficeTest {
                 Section("Mijn werk") {
+                    NavigationLink { OnSiteOfficeMessagesView() } label: {
+                        Label("Ontvangen berichten", systemImage: "envelope")
+                    }
+                    .accessibilityIdentifier("onsite.office-messages.open")
                     NavigationLink { OnSiteWorkPackagesView() } label: {
                         Label("Mijn werkpakketten", systemImage: "clipboard")
                     }
