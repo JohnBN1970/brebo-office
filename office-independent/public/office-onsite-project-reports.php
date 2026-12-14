@@ -42,9 +42,16 @@ try{
     $repo=Runtime::reports($db);
     $outbound=OnSiteOfficeMessages::enabled()?Runtime::messages($db):null;
     $url='/office-test/projecten/onsite-meldingen?id='.$project;
-    if($method==='GET'&&isset($_GET['photo'],$_GET['event'])){
-        $file=$repo->managerPhoto($operatorId,$project,(string)$_GET['event'],$id($_GET['photo']));
-        header('Content-Type: image/jpeg');
+    if($method==='GET'&&isset($_GET['event'])&&(isset($_GET['photo'])||isset($_GET['document'])||isset($_GET['voice']))){
+        $types=array_intersect(['photo','document','voice'],array_keys($_GET));
+        if(count($types)!==1)throw new InvalidArgumentException('invalid_attachment');
+        $type=reset($types);
+        $file=$type==='photo'
+            ?$repo->managerPhoto($operatorId,$project,(string)$_GET['event'],$id($_GET[$type]))
+            :$repo->managerAttachment($operatorId,$project,(string)$_GET['event'],$id($_GET[$type]));
+        $expected=match($type){'photo'=>'image/jpeg','document'=>'application/pdf','voice'=>'audio/wav'};
+        if($file['mime_type']!==$expected)throw new DomainException('invalid_attachment_type');
+        header('Content-Type: '.$expected);
         header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode($file['filename']));
         header('Content-Length: '.filesize($file['path']));
         readfile($file['path']);exit;
@@ -145,6 +152,14 @@ try{
         foreach($row['photos'] as $photo){
             $link=$url.'&event='.rawurlencode($row['event_id']).'&photo='.(int)$photo['document_id'];
             echo '<p><a href="'.$h($link).'">Projectfoto '.$h($photo['position']).' openen</a></p>';
+        }
+        foreach($row['documents'] as $document){
+            $link=$url.'&event='.rawurlencode($row['event_id']).'&document='.(int)$document['document_id'];
+            echo '<p><a href="'.$h($link).'">Document: '.$h($document['original_filename']).' downloaden</a></p>';
+        }
+        foreach($row['voice'] as $voice){
+            $link=$url.'&event='.rawurlencode($row['event_id']).'&voice='.(int)$voice['document_id'];
+            echo '<p><a href="'.$h($link).'">Spraakopname downloaden (WAV)</a></p>';
         }
         if($row['reviewed_at']!==null)echo '<p><strong>Beoordeeld '.$h($row['reviewed_at']).' UTC</strong></p><p>'.nl2br($h($row['review_note']),false).'</p>';
         else echo '<form method="post" action="'.$h($url).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="review"><input type="hidden" name="event" value="'.$h($row['event_id']).'"><label>Interne beoordeling / vervolgactie <textarea name="note" rows="3" maxlength="2000" required></textarea></label><button type="submit">Beoordeling vastleggen</button></form>';
