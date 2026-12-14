@@ -24,8 +24,8 @@ INSERT INTO office_finance_invoice_lines VALUES(1,1,1,'Material','1','100','100.
 CREATE TABLE office_finance_invoice_events(id INTEGER PRIMARY KEY,invoice_id INTEGER,event_type TEXT,operator_id TEXT,event_data TEXT);
 CREATE TABLE office_inzet_people(id INTEGER PRIMARY KEY);INSERT INTO office_inzet_people VALUES(7);
 CREATE TABLE office_onsite_event_inbox(event_id TEXT,person_id INTEGER,project_id TEXT,occurred_at_utc TEXT);INSERT INTO office_onsite_event_inbox VALUES('in',7,'10','2026-11-02T07:00:00Z'),('out',7,'10','2026-11-02T08:30:00Z');
-CREATE TABLE office_inzet_approved_hours(id INTEGER PRIMARY KEY,person_id INTEGER,project_id INTEGER,work_date TEXT,approved_seconds INTEGER,approved_at TEXT);INSERT INTO office_inzet_approved_hours VALUES(1,7,10,'2026-11-02',5400,'2026-11-03');
-CREATE TABLE office_inzet_actual_labour_costs(id INTEGER PRIMARY KEY,approved_hours_id INTEGER,project_id INTEGER,work_date TEXT,amount_cents INTEGER,source_sha256 TEXT);
+CREATE TABLE office_inzet_approved_hours(id INTEGER PRIMARY KEY,person_id INTEGER,project_id INTEGER,work_date TEXT,approved_seconds INTEGER,approved_at TEXT,source_sha256 CHAR(64));INSERT INTO office_inzet_approved_hours VALUES(1,7,10,'2026-11-02',5400,'2026-11-03','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+CREATE TABLE office_inzet_actual_labour_costs(id INTEGER PRIMARY KEY,approved_hours_id INTEGER,project_id INTEGER,work_date TEXT,amount_cents INTEGER,source_sha256 CHAR(64),person_id INTEGER,approved_seconds INTEGER);
 CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY,display_name TEXT,legal_name TEXT,email TEXT,invoice_email TEXT,offer_email TEXT,street TEXT,postal_code TEXT,city TEXT,country_code TEXT,vat_number TEXT,status TEXT);
 INSERT INTO office_crm_relations VALUES(4,'Client','Client BV','general@example.com','invoice@example.com','offer@example.com','Street 1','1234AB','Town','NL','NL123','active');
 CREATE TABLE office_crm_contact_people(id INTEGER PRIMARY KEY,given_name TEXT,family_name TEXT,email TEXT,status TEXT);INSERT INTO office_crm_contact_people VALUES(8,'Jan','Test','jan@example.com','active');
@@ -47,7 +47,7 @@ ok($other->projectPurchases(20)['postings']===[],'Other project has no purchase 
 rejects(fn()=>$l->bookPurchase(1,Amounts::hash($purchase),$today));rejects(fn()=>$other->get($pid));
 rejects(fn()=>$l->payment('expense',$pid,1,'21','2026-11-03','PAY-X','g',$today));ok((int)$l->get($pid)['paid_cents']===0,'Wrong bucket rolls back');
 $l->payment('expense',$pid,1,'20','2026-11-03','PAY-1','g',$today);rejects(fn()=>$l->reverse($pid,2,'Wrong supplier'));rejects(fn()=>$l->payment('expense',$pid,2,'1','2026-11-03','PAY-1','regular',$today));ok((int)$l->get($pid)['paid_cents']===2000,'Unique bank reference rolls back all state');
-ok(count($l->hoursChoices())===1,'Canonical approved hours visible');$l->rate(7,'2026-01-01','40.00','Confirmed salary basis',$today);rejects(fn()=>$l->valueHours(1,1,$today));ok(count($l->hoursChoices())===1,'Blocked Finance valuation does not create a posting');$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256) VALUES(1,1,10,'2026-11-02',6000,'test-evidence')");ok(count($l->hoursChoices())===0,'Canonical labour cost excludes already valued approval');
+ok(count($l->hoursChoices())===1,'Canonical approved hours visible');$l->rate(7,'2026-01-01','40.00','Confirmed salary basis',$today);rejects(fn()=>$l->valueHours(1,1,$today));ok(count($l->hoursChoices())===1,'Blocked Finance valuation does not create a posting');$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds) VALUES(1,1,10,'2026-11-02',6000,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',7,5400)");ok(count($l->hoursChoices())===0,'Canonical labour cost excludes already valued approval');
 $input=['date'=>'2026-11-02','category'=>'overhead','project_id'=>'','net'=>'10.00','vat'=>'2.10','reference'=>'OH-1','description'=>'Office expense','command_key'=>str_repeat('a',32),'cash_due'=>'yes','due_date'=>'2026-11-20'];$oid=$l->manual($input,$today);rejects(fn()=>$l->manual($input,$today));
 $transient=$input;$transient['command_key']=str_repeat('b',32);$transient['reference']='Correction';$cid=$l->manual($transient,$today);$l->reverse($cid,1,'Duplicate supplier document');ok($l->get($cid)['status']==='reversed','Correction preserves original snapshot');
 $service=new OfficeSalesService($db,'1');ok(OfficeSalesParties::billing($db,10)['contact_id']===8,'Canonical project debtor and primary contact');
@@ -67,6 +67,39 @@ $r=$report->read($today);ok($r['gross_margin_cents']===null&&$r['forecast']===nu
 $planning->opening('2026-11-01','Bank closing',['a'=>['reference'=>'Ordinary bank','bucket'=>'regular','balance'=>'1000'],'b'=>['reference'=>'Blocked account','bucket'=>'g','balance'=>'100']],$today);
 $r=$report->read($today);$report->confirm(['source_hash'=>$r['source_hash'],'costs_complete'=>'yes','hours_complete'=>'yes','overhead_complete'=>'yes','cash_complete'=>'yes','reference'=>'Checked all native records'],$today);
 $r=$report->read($today);ok($r['gross_margin_cents']===-6000&&$r['operating_result_cents']===-7000,'Canonical labour costs included once in margin and operating result');
+// Both the company result and the work-budget reader reject the same stale evidence.
+require_once dirname(__DIR__).'/src/Inzet/OfficeActualLabourCostProjectReader.php';
+$reader=new \Brebo\Office\Inzet\OfficeActualLabourCostProjectReader($db);
+$verified=$r;
+$assertStale=static function(string $why)use($report,$reader,$today,$verified,$db):void{
+    $stale=$report->read($today);
+    ok($stale['valuation_stale']&&$stale['labor_cents']===null&&$stale['gross_margin_cents']===null
+        &&$stale['operating_result_cents']===null&&!$stale['cost_review_ready']
+        &&$stale['source_hash']!==$verified['source_hash'],$why);
+    rejects(fn()=>$reader->forProject(10,$today));
+    rejects(fn()=>$report->confirm(['source_hash'=>$stale['source_hash'],'hours_complete'=>'yes','reference'=>'Synthetic confirmation'],$today));
+    ok((new Report($db,'2'))->read($today)['labor_cents']===0,'Other project does not expose stale valuation');
+};
+$db->prepare("UPDATE office_inzet_approved_hours SET source_sha256=? WHERE id=1")->execute([str_repeat('A',64)]);
+$assertStale('Same seconds and amount but different case-exact approval hash invalidates the review');
+$db->prepare("UPDATE office_inzet_approved_hours SET source_sha256=? WHERE id=1")->execute([str_repeat('a',64)]);
+$db->exec('UPDATE office_inzet_approved_hours SET approved_seconds=5399 WHERE id=1');
+$assertStale('Changed approval duration invalidates confirmed result');
+$db->exec('UPDATE office_inzet_approved_hours SET approved_seconds=5400,person_id=8 WHERE id=1');
+$assertStale('Changed approval person invalidates confirmed result');
+$db->exec('UPDATE office_inzet_approved_hours SET person_id=7,project_id=20 WHERE id=1');
+$assertStale('Changed approval project invalidates confirmed result');
+$db->exec('UPDATE office_inzet_approved_hours SET project_id=10,source_sha256=NULL WHERE id=1');
+$assertStale('Missing approval hash is not a confirmed cost');
+$db->prepare("UPDATE office_inzet_approved_hours SET source_sha256=? WHERE id=1")->execute([str_repeat('a',64)]);
+$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds)
+    SELECT 90,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds FROM office_inzet_actual_labour_costs WHERE id=1");
+$assertStale('Duplicate active valuation never yields a confirmed sum');
+$db->exec('DELETE FROM office_inzet_actual_labour_costs WHERE id=90');
+ok($report->read($today)['source_hash']===$verified['source_hash']
+    &&$report->read($today)['operating_result_cents']===-7000
+    &&$reader->forProject(10,$today)['actual_cost_cents']===6000,'Restored exact source produces the same result and project valuation');
+echo "FINANCE_SHARED_LABOUR_INTEGRITY_PASS\n";
 $f=$r['forecast']['horizons'][30];ok($f['opening']===['regular'=>101100,'g'=>8000],'Verified actual cash since closing balance');ok($f['ending']===['regular'=>95790,'g'=>8000],'30 day cash: partial receipts, G payment, purchase, overhead and partial plan');
 $otherInput=$input;$otherInput['project_id']='20';$otherInput['category']='direct';$otherInput['command_key']=str_repeat('c',32);$other->manual($otherInput,$today);
 $r=$report->read($today);ok($r['forecast']===null&&str_contains(implode(' ',$r['forecast_reasons']),'scope'),'No company balance with incomplete ACL scope');
@@ -75,6 +108,9 @@ require dirname(__DIR__).'/src/Finance/Center/View.php';require dirname(__DIR__)
 putenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED=enabled');$parties=new \Brebo\Office\Finance\Center\Parties($db,'1');$before=$parties->current(10);$parties->bind(10,4,Amounts::hash($before));rejects(fn()=>(new \Brebo\Office\Finance\Center\Parties($db,'2'))->bind(10,4,Amounts::hash($before)));rejects(fn()=>$parties->bind(10,4,'old'));
 $r['bank_access']=true;$r['customers']=$service->customers();$r['project_parties']=[10=>$parties->current(10)];$r['purchase_preview']=$purchase;$r['posting_preview']=$l->get($pid);
 foreach(['overview','purchases','hours','payments','planning','review','customers'] as $tab){$html=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,$tab,str_repeat('a',32),'Invalid <script>input</script>',['description'=>'<script>value</script>']);ok(!str_contains($html,'<script>input</script>')&&!str_contains($html,'<script>value</script>'),'Escaped UI');ok(str_contains($html,'Financiële administratie'),'All administrative pages render');}
+$investmentResult=\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',"2027-01;100;0;0\n2027-02;0;100;0");
+$investmentHtml=\Brebo\Office\Finance\Center\View::render(array_replace($r,['investment_preview'=>$investmentResult,'investment_rows'=>'<script>unsafe</script>','investment_start'=>'2027-01']),$l->projects(),'CSRF',false,'investments',str_repeat('a',32));
+ok(str_contains($investmentHtml,'2027-02-28')&&str_contains($investmentHtml,'Kasstroomtijdlijn')&&!str_contains($investmentHtml,'<script>unsafe</script>'),'Read-only investment preview with escaped input and dated break-even');
 $purchaseHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'purchases',str_repeat('a',32));
 ok(str_contains($purchaseHtml,'Inkoopfacturen')&&str_contains($purchaseHtml,'Openstaand')&&str_contains($purchaseHtml,'/office-test/assets/office-finance-center.css'),'Purchase register and central CSS');
 $receiptHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'payments',str_repeat('a',32));
@@ -164,11 +200,7 @@ $sources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'1');
 $noFinance=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'3');
 $otherSources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'2');
 $day='2026-12-10';
-// Existing compact Finance fixture omitted these two canonical valuation columns.
-$db->exec('ALTER TABLE office_inzet_actual_labour_costs ADD COLUMN person_id INTEGER');
-$db->exec('ALTER TABLE office_inzet_actual_labour_costs ADD COLUMN approved_seconds INTEGER');
-$db->exec('UPDATE office_inzet_actual_labour_costs SET person_id=7,approved_seconds=5400 WHERE id=1');
-$db->exec("INSERT INTO office_inzet_approved_hours VALUES(2,7,10,'2026-12-03',3600,'2026-12-04'),(3,7,20,'2026-12-03',7200,'2026-12-04'),(4,7,10,'2026-12-11',3600,'2026-12-12')");
+$db->exec("INSERT INTO office_inzet_approved_hours VALUES(2,7,10,'2026-12-03',3600,'2026-12-04','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),(3,7,20,'2026-12-03',7200,'2026-12-04','cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'),(4,7,10,'2026-12-11',3600,'2026-12-12','dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd')");
 $hours=$sources->approvedHours(10,$day);
 ok($hours['seconds']===9000&&$hours['entries']===2&&$hours['months'][0]['cumulative_seconds']===5400
     &&$hours['months'][1]['cumulative_seconds']===9000,'Approved history includes unvalued hours, excludes future and other projects');
@@ -231,3 +263,160 @@ ok($otherSources->planning(20,$day)['active']===1,'Other project has own activit
 $planHtml=$view::progress('<p>Fixture plan</p>',$base,$planStatus);
 ok(str_contains($planHtml,'1 / 4')&&str_contains($planHtml,'geen gewogen fysieke uitvoeringspercentages')&&!str_contains($planHtml,'style='),'Planning graph uses actual counts and no invented physical percentage');
 echo "PROJECT_DASHBOARD_CANONICAL_SOURCES_PASS\n";
+
+// Optional evidence from the purchase booking, not a financial input to approval.
+$db->exec(\Brebo\Office\Finance\Center\PurchaseHourEvidence::schema(!$mysql));
+$db->exec("ALTER TABLE office_inzet_people ADD COLUMN display_name VARCHAR(200)");
+$db->exec("UPDATE office_inzet_people SET display_name='Leverancier A' WHERE id=7");
+$db->exec("INSERT INTO office_inzet_people(id,display_name) VALUES(8,'Leverancier B'),(9,'Eigen medewerker')");
+$db->exec("INSERT INTO office_inzet_approved_hours VALUES
+    (5,8,10,'2026-11-02',3600,'2026-11-03','eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'),(6,9,10,'2026-11-02',2700,'2026-11-03','ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff')");
+$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds) VALUES
+    (2,5,10,'2026-11-02',4500,'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',8,3600),(3,6,10,'2026-11-02',3500,'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',9,2700)");
+$db->exec("INSERT INTO office_finance_invoices VALUES
+    (91,'91','Inhuur A BV','INHUUR-91','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1'),
+    (92,'91','Inhuur A BV','INHUUR-92','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1'),
+    (93,'92','Inhuur B BV','INHUUR-93','2026-11-18','2026-12-19','EUR','45.00','9.45','54.45','draft','1'),
+    (94,NULL,'Inhuur A BV','INHUUR-94','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1')");
+$db->exec("INSERT INTO office_finance_invoice_lines VALUES
+    (91,91,1,'Inhuur','1','60','60.00','12.60',10),(92,92,1,'Inhuur','1','60','60.00','12.60',10),
+    (93,93,1,'Inhuur','1','45','45.00','9.45',10),(94,94,1,'Inhuur','1','60','60.00','12.60',10)");
+$evidence=\Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,'1');
+$invoice=$l->purchase(91);
+$invoiceB=$l->purchase(93);
+$unassigned=$l->purchase(94);
+ok($evidence->choices($invoice)===[],'Missing attribution schema fails closed');
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',['1:'.str_repeat('f',64)]));
+ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===14000,'Missing proof never suppresses mixed crew costs');
+$db->exec(\Brebo\Office\Finance\Center\PurchaseHourEvidence::attributionSchema(!$mysql));
+ok($evidence->choices($invoice)===[],'Missing document registry fails closed');
+$db->exec("CREATE TABLE office_document_originals(id INTEGER PRIMARY KEY,storage_key VARCHAR(255),sha256 VARCHAR(64),byte_size BIGINT,storage_provider VARCHAR(40));
+CREATE TABLE office_documents(id INTEGER PRIMARY KEY,original_id INTEGER,original_filename VARCHAR(255),lifecycle_status VARCHAR(24));
+CREATE TABLE office_document_contexts(document_id INTEGER,context_type VARCHAR(24),context_id VARCHAR(128));
+CREATE TABLE office_test_site_administrators(operator_id INTEGER PRIMARY KEY);
+INSERT INTO office_test_site_administrators VALUES(1);
+INSERT INTO office_document_contexts VALUES(201,'project','10'),(202,'project','10'),(203,'project','20'),(204,'project','10'),(204,'project','20')");
+putenv('OFFICE_BASE_PATH=/office-test');
+$root=sys_get_temp_dir().'/finance-hour-evidence-'.bin2hex(random_bytes(8));mkdir($root,0700);
+register_shutdown_function(static function()use($root):void{
+    if(!is_dir($root))return;
+    $files=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+    foreach($files as $file){if($file->isDir())rmdir($file->getPathname());else unlink($file->getPathname());}
+    rmdir($root);
+});
+putenv('OFFICE_DOCUMENT_STORAGE_ROOT='.$root);
+$storage=new \Brebo\Office\Documents\OfficePrivateFileStorage($root);
+$sourceFiles=[];
+foreach([201=>'Supplier A exact row 1',202=>'Supplier B exact row 1',203=>'Other project',204=>'Multiple contexts'] as $documentId=>$bytes){
+    $path=$root.'/fixture-'.$documentId;file_put_contents($path,$bytes);
+    $original=$storage->put($path);$sourceFiles[$documentId]=$original;
+    $db->prepare('INSERT INTO office_document_originals VALUES(?,?,?,?,?)')->execute([$documentId,$original['storage_key'],$original['sha256'],$original['size'],$original['storage_provider']]);
+    $db->prepare('INSERT INTO office_documents VALUES(?,?,?,?)')->execute([$documentId,$documentId,'Source-'.$documentId.'.txt','active']);
+}
+ok($evidence->choices($invoice)===[],'Empty attribution schema fails closed');
+$sourceHash=function(int $id)use($db):string{
+    $q=$db->prepare('SELECT id,project_id,person_id,work_date,approved_seconds,approved_at FROM office_inzet_approved_hours WHERE id=?');
+    $q->execute([$id]);$h=$q->fetch(PDO::FETCH_ASSOC);
+    return Amounts::hash([(int)$h['id'],(int)$h['project_id'],(int)$h['person_id'],(string)$h['work_date'],(int)$h['approved_seconds'],(string)$h['approved_at']]);
+};
+ok($evidence->canReview($invoice)&&!$evidence->canReview($unassigned),'Native invoice identity required for review');
+ok(!\Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,'2')->canReview($invoice),'Unauthorized reviewer blocked');
+$reviewSources=$evidence->reviewSources($invoice);
+ok(count($reviewSources['documents'])===2,'Only single-project source documents visible');
+rejects(fn()=>$evidence->previewReview(91,1,203,'page 1'));
+rejects(fn()=>$evidence->previewReview(91,1,204,'page 1'));
+rejects(fn()=>$evidence->previewReview(91,3,201,'page 1'));
+rejects(fn()=>\Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,'2')->previewReview(91,1,201,'page 1'));
+$reviewA=$evidence->previewReview(91,1,201,'fixture-A/row-1');
+$reviewB=$evidence->previewReview(93,5,202,'fixture-B/row-1');
+ok($reviewA['supplier_id']==='91'&&$reviewA['person_id']===7&&$reviewA['source_sha256']===$sourceFiles[201]['sha256'],'Preview uses server-side invoice, approval and immutable source');
+ok($evidence->choices($invoice)===[],'Preview alone records nothing');
+rejects(fn()=>$evidence->confirmReview(91,1,201,'fixture-A/row-1',str_repeat('f',64),'Checked document'));
+$db->exec("UPDATE office_finance_invoices SET supplier_name='Renamed' WHERE id=91");
+rejects(fn()=>$evidence->confirmReview(91,1,201,'fixture-A/row-1',$reviewA['review_hash'],'Checked document'));
+$db->exec("UPDATE office_finance_invoices SET supplier_name='Inhuur A BV' WHERE id=91");
+$db->exec("DELETE FROM office_test_site_administrators WHERE operator_id=1");
+rejects(fn()=>$evidence->confirmReview(91,1,201,'fixture-A/row-1',$reviewA['review_hash'],'Checked document'));
+$db->exec("INSERT INTO office_test_site_administrators VALUES(1)");
+$evidence->confirmReview(91,1,201,'fixture-A/row-1',$reviewA['review_hash'],'Confirmed exact supplier A, person, project, date and hours in original');
+$evidence->confirmReview(93,5,202,'fixture-B/row-1',$reviewB['review_hash'],'Confirmed exact supplier B, person, project, date and hours in original');
+ok((int)$db->query("SELECT COUNT(*) FROM office_finance_invoice_events WHERE event_type='supplier_hour_attribution_verified'")->fetchColumn()===2,'Human source confirmation audited');
+rejects(fn()=>$evidence->previewReview(93,1,202,'fixture-B/row-2'));
+$dup=$evidence->previewReview(91,6,201,'fixture-A/row-1');
+rejects(fn()=>$evidence->confirmReview(91,6,201,'fixture-A/row-1',$dup['review_hash'],'Duplicate original row'));
+$reviewData=$report->read($day);$reviewData['purchase_preview']=$invoice;$reviewData['purchase_hour_review_allowed']=true;$reviewData['purchase_hour_review_sources']=$reviewSources;$reviewData['purchase_hour_review_preview']=$reviewA;
+$reviewHtml=\Brebo\Office\Finance\Center\View::render($reviewData,$l->projects(),'CSRF',true,'purchases',str_repeat('a',32));
+ok(str_contains($reviewHtml,'confirm_hour_attribution')&&str_contains($reviewHtml,'review_hash')&&str_contains($reviewHtml,'Source-201.txt'),'Explicit second confirmation shown in review mode');
+unset($reviewData['purchase_hour_review_allowed'],$reviewData['purchase_hour_review_sources'],$reviewData['purchase_hour_review_preview']);
+$ordinaryHtml=\Brebo\Office\Finance\Center\View::render($reviewData,$l->projects(),'CSRF',true,'purchases',str_repeat('a',32));
+ok(!str_contains($ordinaryHtml,'confirm_hour_attribution')&&!str_contains($ordinaryHtml,'Eigen medewerker'),'No mixed-crew review data in ordinary purchase view');
+$choicesA=$evidence->choices($invoice,'2026-W45');
+$choicesB=$evidence->choices($invoiceB,'2026-W45');
+ok(count($choicesA)===1&&(int)$choicesA[0]['id']===1&&$choicesA[0]['display_name']==='Leverancier A'
+    &&count($choicesB)===1&&(int)$choicesB[0]['id']===5,'Mixed crew: only the exact verified supplier is selectable in same project and week');
+ok($evidence->choices($invoice,'2026-W44')===[]&&$evidence->choices($unassigned)===[],'Wrong week or absent supplier ID never matches by name');
+ok(\Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,'2')->choices($invoice)===[],'No project permission exposes no crew evidence');
+$token=$choicesA[0]['token'];$tokenB=$choicesB[0]['token'];
+$db->exec("UPDATE office_finance_invoices SET supplier_name='Other identity' WHERE id=91");
+$renamed=$l->purchase(91);
+ok($evidence->choices($renamed)===[],'Same native ID but changed supplier identity fails closed');
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($renamed),$day,'0',[$token]));
+$db->exec("UPDATE office_finance_invoices SET supplier_name='Inhuur A BV' WHERE id=91");
+$db->exec("INSERT INTO office_document_contexts VALUES(201,'project','20')");
+ok($evidence->choices($invoice)===[],'Changed document scope removes evidence from selection');
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+$db->exec("DELETE FROM office_document_contexts WHERE document_id=201 AND context_id='20'");
+$sourcePath=$storage->authorizedPath($sourceFiles[201]['storage_key']);
+$sourceBytes=file_get_contents($sourcePath);file_put_contents($sourcePath,'tampered fixture');
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+file_put_contents($sourcePath,$sourceBytes);
+
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$tokenB]));
+rejects(fn()=>$l->bookPurchase(93,Amounts::hash($invoiceB),$day,'0',[$token]));
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',['6:'.$sourceHash(6)]));
+rejects(fn()=>$l->bookPurchase(94,Amounts::hash($unassigned),$day,'0',[$token]));
+$db->exec("UPDATE office_finance_purchase_hour_attributions SET work_date='2026-11-03' WHERE approved_hours_id=1");
+ok($evidence->choices($invoice)===[],'Different work date cannot be attributed');
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+$db->exec("UPDATE office_finance_purchase_hour_attributions SET work_date='2026-11-02',project_id=20 WHERE approved_hours_id=1");
+ok($evidence->choices($invoice)===[],'Different project cannot be attributed');
+$db->exec("UPDATE office_finance_purchase_hour_attributions SET project_id=10,person_id=9 WHERE approved_hours_id=1");
+ok($evidence->choices($invoice)===[],'Different person cannot be attributed');
+$db->exec("UPDATE office_finance_purchase_hour_attributions SET person_id=7 WHERE approved_hours_id=1");
+$updatedReview=$evidence->previewReview(91,1,201,'fixture-A/corrected');
+$evidence->confirmReview(91,1,201,'fixture-A/corrected',$updatedReview['review_hash'],'Confirmed corrected source locator');
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+$token=$evidence->choices($invoice)[0]['token'];
+$db->exec("UPDATE office_finance_purchase_hour_attributions SET approval_hash='".str_repeat('c',64)."' WHERE approved_hours_id=1");
+ok($evidence->choices($invoice)===[],'Changed approval identity is no longer verified');
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+$db->prepare("UPDATE office_finance_purchase_hour_attributions SET approval_hash=? WHERE approved_hours_id=1")->execute([$sourceHash(1)]);
+$token=$evidence->choices($invoice)[0]['token'];
+rejects(fn()=>(new Ledger($db,'2'))->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+ok($l->purchase(91)['status']==='draft'&&$l->purchase(93)['status']==='draft'
+    &&$budgetLabour->forProject(10,$day)['actual_cost_cents']===14000,'Rejected evidence changes neither invoice nor labour costs');
+$withoutEvidence=$l->bookPurchase(94,Amounts::hash($unassigned),$day);
+ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===14000,'Ordinary booking without evidence leaves labour unchanged');
+$l->reverse($withoutEvidence,1,'Synthetic no-evidence correction');
+$amountBefore=$report->read($day);$hoursBefore=$sources->approvedHours(10,$day);
+$linked=$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]);
+$after=$report->read($day);
+ok((int)$l->get($linked)['gross_cents']===7260,'Link cannot change the supplier amount');
+ok($after['direct_cents']===$amountBefore['direct_cents']+6000
+    &&$after['labor_cents']===$amountBefore['labor_cents']-6000,'Booked invoice replaces only verified supplier A labour valuation');
+ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===8000
+    &&$budgetLabour->forProject(10,'2026-11-17')['actual_cost_cents']===14000
+    &&$sources->valuedLabor(10,$day)['cents']===8000
+    &&$sources->approvedHours(10,$day)['seconds']===$hoursBefore['seconds'],'Supplier B and own labour remain, approved hours and pre-booking dates remain intact');
+ok($evidence->choices($l->purchase(92))===[]&&count($evidence->choices($invoiceB))===1,'Only A evidence consumed; B remains available');
+rejects(fn()=>$l->bookPurchase(92,Amounts::hash($l->purchase(92)),$day,'0',[$token]));
+ok($l->purchase(92)['status']==='draft','Same hours cannot cover another active invoice');
+$l->reverse($linked,1,'Synthetic correction');
+$snapshot=json_decode($l->get($linked)['snapshot_json'],true,32,JSON_THROW_ON_ERROR);
+ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===14000
+    &&count($snapshot['approved_hour_evidence'])===1
+    &&$snapshot['approved_hour_evidence'][0][6]['supplier_id']==='91'
+    &&$snapshot['approved_hour_evidence'][0][6]['source_reference']==='fixture-A/corrected'
+    &&count($evidence->choices($l->purchase(92)))===1&&count($evidence->choices($invoiceB))===1,
+    'Reversal releases only A evidence and retains the verified original source');
+echo "PURCHASE_HOUR_EVIDENCE_MIXED_CREW_PASS\n";

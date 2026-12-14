@@ -65,7 +65,7 @@ final class MaterialMailCatalogueSource
             $archive=(new OfficeCompressedSource())->read($row['filename'],$bytes,$entry);
             $bytes=$archive['bytes']??'';unset($archive['bytes']);
         }
-        $result=['attachment_id'=>$attachment,'filename'=>$row['filename'],'archive'=>$archive];
+        $result=['attachment_id'=>$attachment,'message_id'=>(int)$row['message_id'],'filename'=>$row['filename'],'archive'=>$archive];
         return [$result,$bytes];
     }
 

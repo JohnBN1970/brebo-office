@@ -74,3 +74,12 @@ html[data-office-theme=night] .office-innovation-page.office-ui .idea-businessca
 .office-innovation-report .report-print{overflow-wrap:anywhere}
 .office-innovation-report .report-print td{overflow-wrap:anywhere}
 @media print{.office-innovation-report .idea-report-toolbar{display:none}}
+
+/* Shared investment-scenario cards; the surrounding module owns access and save state. */
+.office-investment-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:12px 0}
+.office-investment-kpi-grid .office-investment-kpi{min-width:0;padding:16px;border:1px solid var(--office-line,GrayText);border-radius:10px;background:var(--office-raised,Canvas);color:var(--office-ink,CanvasText);display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
+.office-investment-kpi-grid .office-investment-kpi span{font-weight:650;font-size:.88rem}
+.office-investment-kpi-grid .office-investment-kpi strong{font-size:clamp(1.25rem,2.1vw,1.9rem);line-height:1.2;font-variant-numeric:tabular-nums;color:var(--office-ink,CanvasText)}
+.office-investment-kpi-grid .office-investment-kpi small{font-size:.82rem;color:var(--office-muted,CanvasText)}
+.office-investment-kpi-grid .office-investment-kpi[data-tone=negative]{border-left:4px solid #c66754}
+.office-innovation-page .idea-businesscase-result{margin:16px 0 0;scroll-margin-top:24px}

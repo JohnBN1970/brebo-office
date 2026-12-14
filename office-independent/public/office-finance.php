@@ -636,6 +636,17 @@ try {
       } catch (\Throwable $bankError) {
         $data['bank_snapshot'] = null;
       }
+      // This separate, read-only comparison must never hide an otherwise available bank snapshot.
+      if($view==='payments'&&$projectId===null&&is_array($data['bank_snapshot'])
+          &&getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'
+          &&getenv('OFFICE_SALES_SCHEMA_VERIFIED')==='enabled'){
+        try {
+          $today=(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
+          $data['bank_reference_check']=\Brebo\Office\Finance\OfficeBankReferenceCheck::read($db,$operator->operatorId,$data['bank_snapshot'],$today);
+        } catch (\Throwable $referenceError) {
+          $data['bank_reference_check']=null;
+        }
+      }
     }
   }
 

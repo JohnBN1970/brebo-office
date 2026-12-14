@@ -81,6 +81,9 @@ foreach ($boxes as $box) {
       }
     }
   }
+  $ingest->reconcileCrmReceipts((int)$box['id']);
 }
+$crm=$ingest->crmReceiptMetrics();
+echo "MAIL_CRM_RECEIPT_STATUS={$crm['status']}\nMAIL_CRM_RECEIPT_RECORDED={$crm['recorded']}\nMAIL_CRM_RECEIPT_EXISTING={$crm['existing']}\nMAIL_CRM_RECEIPT_DEFERRED={$crm['failures']}\n";
 echo "MAILDIR_PROCESSED=$processed\nMAILDIR_FAILURES=$failures\n";
 exit($failures ? 1 : 0);

@@ -78,6 +78,15 @@ final class OfficeSalesService {
     if($pdf===null)require_once __DIR__.'/OfficeSalesPdf.php';
     return ['bytes'=>$pdf??OfficeSalesPdf::render($row),'archived'=>$pdf!==null];
   }
+  /** Generate a local XML export of an authorized, already-issued invoice. */
+  public function ubl(int $id): string {
+    $row=$this->get($id);
+    require_once __DIR__.'/OfficeSalesUbl.php';
+    // Existing archive integrity checks remain in force; do not silently
+    // export an invoice with a corrupt or missing previously archived PDF.
+    $this->pdf($id);
+    return OfficeSalesUbl::render($row);
+  }
   public function pdfMetadata(int $id): ?array {
     $this->get($id);
     return OfficeSalesIssuedDocument::metadata($this->db,$id);

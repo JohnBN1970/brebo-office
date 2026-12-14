@@ -167,6 +167,35 @@ function mailCatalogueFixture(PDO $db,string $root):array
     $add(137,21,'gecontroleerde-rollback-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Schroeven;65,00;st;100;0\nZZ-ROLLBACK-CI;Fictief;99,99;st;1;0");
     $add(138,21,'gecontroleerde-afwijkende-identiteit-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\n000123;Andere schroeven;70,00;st;100;0");
     $add(139,21,'gecontroleerde-verpakking-ci.csv',"Artikelcode;Omschrijving;Prijs;Eenheid;Prijs per;Korting\nPACK-CI;Fictieve schroeven;30,00;st;100;0");
+    $add(140,21,'sales-new-supplier.xml',str_replace('Leverancier B','Unieke nieuwe groothandel',salesPublishXml('2026-12-05',[1=>'20.00'],'1234567890142')));
+    $add(141,21,'sales-existing-relation.xml',str_replace('Leverancier B','Geen leverancier',salesPublishXml('2026-12-05',[1=>'20.00'],'1234567890159')));
+    $add(142,21,'sales-onboarding-rollback.xml',str_replace('Leverancier B','Rollback Groothandel',salesPublishXml('2026-12-05',[1=>'20.00'],'1234567890166')));
+    $add(143,21,'sales-invalid-gln-onboarding.xml',str_replace('Leverancier B','Ongeldige bron',salesPublishXml('2026-12-05',[1=>'20.00'],'1234567890123')));
+    $add(144,21,'sales-changed-gln-onboarding.xml',str_replace('Leverancier B','Unieke nieuwe groothandel',salesPublishXml('2026-12-06',[1=>'20.00'],'1234567890173')));
+    $add(145,21,'sales-existing-bound-supplier.xml',str_replace('Leverancier B','Andere bronbenaming',salesPublishXml('2026-12-06',[1=>'20.00'],'1234567890180')));
+    $add(146,21,'sales-existing-bound-conflict.xml',str_replace('Leverancier B','Leverancier A',salesPublishXml('2026-12-06',[1=>'20.00'],'1234567890197')));
+    // Recognition must not depend on an attachment or the subject containing a price-list term.
+    $db->exec("UPDATE office_crm_relations SET email='orders@ci-supplier.example' WHERE id=11");
+    $db->exec("UPDATE office_crm_relations SET invoice_email='billing@ci-supplier-b.example' WHERE id=12");
+    $db->exec("INSERT INTO office_crm_contact_people(given_name,family_name,email) VALUES('CI','Contact','contact@ci-customer.example')");
+    $contact=(int)$db->lastInsertId();
+    $db->exec("INSERT INTO office_crm_relation_contacts(relation_id,contact_id,is_primary) VALUES(13,$contact,1)");
+    $db->exec("UPDATE office_mail_messages SET sender='Leverancier A <orders@ci-supplier.example>' WHERE id IN (121,145)");
+    $mailOnly=$db->prepare("INSERT INTO office_mail_messages(id,mailbox_id,source_id,source_hash,subject,sender,body_text,received_at) VALUES(?,?,?,?,?,?,?,'2026-12-13 09:00:00')");
+    foreach([
+        [201,21,'Normale e-mail','Leverancier A <orders@ci-supplier.example>','Hallo'],
+        [202,21,'Vraag','CI Contact <contact@ci-customer.example>','Zonder bijlage'],
+        [203,21,'Doorsturen: bericht','Medewerker <catalogues@fixture.test>',"---------- Doorgestuurd bericht ----------\nVan: Leverancier A <orders@ci-supplier.example>\nOnderwerp: Bericht"],
+        [204,21,'FW: bericht','Medewerker <catalogues@fixture.test>','Geen oorspronkelijke afzender'],
+        [205,21,'Kennismaking','Nieuwe relatie <nieuw@ci-new.example>','Zonder bijlage'],
+        [206,23,'Prive','Leverancier A <orders@ci-supplier.example>','Prive'],
+        [207,22,'Verborgen','Leverancier A <orders@ci-supplier.example>','Niet toegankelijk'],
+        [208,21,'Factuur','billing@ci-supplier-b.example','Zonder bijlage'],
+        [209,21,'Vraag','support@ci-supplier.example','Zelfde domein, ander adres'],
+        [210,21,'Intern','catalogues@fixture.test','Intern bericht']
+    ]as[$mid,$box,$subject,$sender,$body]){
+        $mailOnly->execute([$mid,$box,'ci-'.$mid,hash('sha256','ci-'.$mid),$subject,$sender,$body]);
+    }
     echo "OFFICE_COMPRESSED_CATALOGUE_CONTRACT=PASS\n";
     return $tokens;
 }
@@ -535,4 +564,116 @@ function salesPublishHttpFixture(PDO $db,array $tokens,Closure $request,Closure 
         &&!str_contains($current['body'],'0,1825'),'current catalogue displays the latest approved price');
     $expect($snapshot()===$updated,'catalogue reads leave history unchanged');
     echo "MATERIAL_SALES_VERSION_PUBLICATION_HTTP=PASS\n";
+}
+
+
+function salesSupplierOnboardingHttpFixture(PDO $db,array $tokens,Closure $request,Closure $expect,Closure $hidden):void
+{
+    $actor=$tokens['21'];$query='?view=mail_catalogues';
+    $snapshot=static fn():array=>$db->query("SELECT
+        (SELECT COUNT(*) FROM office_crm_relations) relations,
+        (SELECT COUNT(*) FROM office_crm_relation_roles) roles,
+        (SELECT COUNT(*) FROM office_crm_external_identities) identities,
+        (SELECT COUNT(*) FROM brebo_supplier) suppliers,
+        (SELECT COUNT(*) FROM office_material_supplier_events) events,
+        (SELECT COUNT(*) FROM brebo_article) articles,
+        (SELECT COUNT(*) FROM brebo_article_price) prices,
+        (SELECT COUNT(*) FROM brebo_catalog_import) imports")->fetch(PDO::FETCH_ASSOC);
+    $prices=static fn():array=>array_intersect_key($snapshot(),array_flip(['articles','prices','imports']));
+    $read=static fn(int $id):array=>$request($actor,[],$query.'&attachment_id='.$id);
+    $before=$snapshot();$priceBefore=$prices();
+    $expect(!str_contains($read(140)['body'],'Leverancier aanmaken en vergelijken'),'no onboarding for material importer without site administration');
+    $db->exec("INSERT INTO office_test_site_administrators(operator_id) VALUES('21'),('22')");
+    try{
+        $first=$read(140);$expect($first['status']===200&&str_contains($first['body'],'Leverancier aanmaken en vergelijken')&&str_contains($first['body'],'Unieke nieuwe groothandel'),'new source-bound supplier proposal');
+        $post=static function(array $view,int $id,string $choice='new',int $relation=0)use($hidden):array{
+            return ['action'=>'sales_supplier_onboard','csrf'=>$hidden($view['body'],'csrf'),'attachment_id'=>(string)$id,
+                'entry'=>$hidden($view['body'],'entry'),'archive_sha256'=>$hidden($view['body'],'archive_sha256'),
+                'entry_sha256'=>$hidden($view['body'],'entry_sha256'),'relation_choice'=>$choice,'relation_id'=>(string)$relation,
+                'supplier_code'=>'','onboard_q'=>'','confirm'=>'1'];
+        };
+        $make=$post($first,140);
+        $expect($snapshot()===$before,'GET onboarding proposal is read only');
+        $expect($request($actor,array_replace($make,['confirm'=>'0']),$query.'&attachment_id=140')['status']===422,'explicit confirmation required');
+        $expect($request($actor,array_replace($make,['csrf'=>'bad']),$query)['status']===403,'onboarding CSRF');
+        $expect($request($actor,$make,$query,'https://other.test')['status']===403,'onboarding origin');
+        $expect($request($tokens['22'],$make,$query)['status']===422,'site administrator without mailbox ACL cannot onboard source');
+        $expect($request($actor,array_replace($make,['entry_sha256'=>str_repeat('0',64)]),$query)['status']===422,'changed original hash blocked');
+        $expect($request($actor,$make,$query,'https://office-materials.test',true)['status']===403,'unreconciled source blocks onboarding');
+        $expect($snapshot()===$before,'rejected actions leave all tables unchanged');
+        $expect($request($actor,$make,$query)['status']===303,'new relation, role, GLN and supplier binding created in one action');
+        $relation=(int)$db->query("SELECT id FROM office_crm_relations WHERE display_name='Unieke nieuwe groothandel'")->fetchColumn();
+        $supplier=(int)$db->query("SELECT supplier_id FROM office_material_supplier_events WHERE relation_id=".$relation)->fetchColumn();
+        $expect($relation>0&&$supplier>0,'native CRM and canonical supplier');
+        $expect((int)$db->query("SELECT relation_id FROM office_crm_external_identities WHERE provider_code='sales005_gln' AND external_id='1234567890142'")->fetchColumn()===$relation,'exact GLN stored in existing CRM identities');
+        $expect((int)$db->query("SELECT COUNT(*) FROM office_crm_relation_roles WHERE relation_id=".$relation." AND role_code='supplier'")->fetchColumn()===1,'supplier role created');
+        $expect((int)$db->query("SELECT COUNT(*) FROM office_crm_relations WHERE id=".$relation." AND legal_name IS NULL AND chamber_of_commerce IS NULL AND country_code IS NULL AND email IS NULL")->fetchColumn()===1,'no invented company details');
+        $expect((int)$db->query("SELECT COUNT(*) FROM office_material_supplier_events WHERE supplier_id=".$supplier." AND reason LIKE '%1234567890142%' AND reason LIKE '%".$make['entry_sha256']."%'")->fetchColumn()===1,'source hash and GLN audited with binding');
+        $after=$snapshot();$expect($request($actor,$make,$query)['status']===422&&$snapshot()===$after,'stale new confirmation cannot create duplicate relation');
+        $known=$read(140);$expect(str_contains($known['body'],'Leverancier koppelen en vergelijken')&&!str_contains($known['body'],'Leverancier aanmaken en vergelijken'),'registered GLN reuses existing relation proposal');
+        $reuse=$post($known,140,'existing',$relation);
+        $expect($request($actor,$reuse,$query)['status']===303&&$snapshot()===$after,'existing bound supplier reused without duplicate writes');
+        $compare=$request($actor,[],$query.'&attachment_id=140&sales_supplier_id='.$supplier);
+        $expect($compare['status']===200&&str_contains($compare['body'],'Nieuwe prijsregels bij nieuwe artikelen'),'same source can continue to full comparison');
+        $changed=$request($actor,[],$query.'&attachment_id=144&sales_supplier_id='.$supplier);
+        $expect($changed['status']===422&&str_contains($changed['body'],'GLN wijkt af'),'registered GLN enforced before first price publication');
+        $existing=$read(141);$expect($existing['status']===200&&str_contains($existing['body'],'Geen leverancier (#13')&&!str_contains($existing['body'],'Leverancier aanmaken en vergelijken'),'existing CRM company proposed even without supplier role');
+        $existingPost=$post($existing,141,'existing',13);
+        $beforeExisting=$snapshot();
+        $expect($request($actor,array_replace($existingPost,['relation_choice'=>'new','relation_id'=>'0']),$query)['status']===422&&$snapshot()===$beforeExisting,'possible duplicate blocks new CRM relation');
+        $searched=$request($actor,[],$query.'&attachment_id=141&onboard_q=onvindbare-ci-relatie');
+        $expect($searched['status']===200&&!str_contains($searched['body'],'Leverancier aanmaken en vergelijken'),'manual search cannot hide original duplicate guard');
+        $expect($request($actor,array_replace($existingPost,['relation_choice'=>'new','relation_id'=>'0','onboard_q'=>'onvindbare-ci-relatie']),$query)['status']===422&&$snapshot()===$beforeExisting,'manual search cannot bypass duplicate guard');
+        $expect($request($actor,$existingPost,$query)['status']===303,'existing CRM company extended and bound');
+        $expect((int)$db->query("SELECT COUNT(*) FROM office_crm_relation_roles WHERE relation_id=13 AND role_code='supplier'")->fetchColumn()===1,'existing company gets supplier role');
+        $expect((int)$db->query("SELECT COUNT(*) FROM office_crm_relations WHERE display_name='Geen leverancier'")->fetchColumn()===1,'existing CRM identity retained');
+        $bad=$read(143);$expect(!str_contains($bad['body'],'Leverancier aanmaken en vergelijken'),'invalid GLN cannot be used for onboarding');
+        // A pre-existing canonical supplier must also retain the first explicitly confirmed GLN.
+        // The XML uses a different name: the original e-mail provides the CRM candidate.
+        $bound=$read(145);
+        $expect($bound['status']===200&&str_contains($bound['body'],'Leverancier A (#11')&&!str_contains($bound['body'],'Leverancier aanmaken en vergelijken'),'email recognition prevents duplicate supplier even when XML name differs');
+        $boundBefore=$snapshot();
+        $expect($request($actor,$post($bound,145,'existing',11),$query)['status']===303,'existing supplier accepts first explicit GLN confirmation');
+        $boundAfter=$snapshot();
+        $expect($boundAfter['relations']===$boundBefore['relations']&&$boundAfter['suppliers']===$boundBefore['suppliers']&&$boundAfter['events']===$boundBefore['events'],'existing supplier reused without duplicate binding or audit overwrite');
+        $expect((int)$db->query("SELECT relation_id FROM office_crm_external_identities WHERE provider_code='sales005_gln' AND external_id='1234567890180'")->fetchColumn()===11,'first GLN for existing supplier persisted');
+        $expect((int)$db->query("SELECT COUNT(*) FROM office_crm_external_identities WHERE provider_code='sales005_gln_evidence' AND relation_id=11 AND external_id LIKE '145:21:%'")->fetchColumn()===1,'source and actor evidence retained');
+        $existingSupplier=(int)$db->query("SELECT supplier_id FROM office_material_supplier_events WHERE relation_id=11")->fetchColumn();
+        $conflict=$request($actor,[],$query.'&attachment_id=146&sales_supplier_id='.$existingSupplier);
+        $expect($conflict['status']===422&&str_contains($conflict['body'],'GLN wijkt af'),'existing supplier cannot publish with a different GLN after explicit confirmation');
+        $rollback=$post($read(142),142);$beforeRollback=$snapshot();
+        $db->exec("CREATE TRIGGER fixture_fail_supplier_onboard BEFORE INSERT ON office_material_supplier_events FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI forced supplier binding failure'");
+        try{$expect($request($actor,$rollback,$query)['status']===503,'binding failure surfaced');}
+        finally{$db->exec('DROP TRIGGER fixture_fail_supplier_onboard');}
+        $expect($snapshot()===$beforeRollback,'CRM creation, role, supplier and GLN all roll back on binding failure');
+        $expect($prices()===$priceBefore,'onboarding never publishes articles or prices');
+    }finally{$db->exec("DELETE FROM office_test_site_administrators WHERE operator_id IN ('21','22')");}
+    echo "MATERIAL_SALES_SUPPLIER_ONBOARDING_HTTP=PASS\n";
+}
+
+
+function allBusinessMailCrmRecognitionFixture(PDO $db,array $tokens,Closure $request,Closure $expect):void
+{
+    require_once __DIR__.'/../src/Crm/OfficeCrmMailRelationCandidates.php';
+    $env=['OFFICE_BASE_PATH'=>'/office-test','OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED'=>'enabled','OFFICE_TEST_CRM_ENABLED'=>'enabled','OFFICE_CRM_AUTH_MODE'=>'session_only','OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED'=>'enabled'];
+    $prior=[];foreach($env as$key=>$value){$prior[$key]=getenv($key);putenv($key.'='.$value);}
+    try{
+        $svc=new \Brebo\Office\Crm\OfficeCrmMailRelationCandidates($db);
+        $before=$db->query('SELECT COUNT(*) FROM office_crm_relations')->fetchColumn();
+        $r=$svc->forMessages(range(201,210),'21',static fn(string $id):bool=>true);
+        $expect($r[201]['status']==='known_supplier'&&(string)$r[201]['candidates'][0]['id']==='11','regular mail without attachment finds existing supplier');
+        $expect($r[202]['status']==='known_relation'&&(string)$r[202]['candidates'][0]['id']==='13','contact email finds CRM company');
+        $expect($r[203]['status']==='review'&&$r[203]['forwarded']&&$r[203]['address']==='orders@ci-supplier.example','forwarded origin is a proposal and not the forwarder');
+        $expect($r[204]['status']==='unverified'&&!$r[204]['may_create'],'ambiguous forwarded message cannot create a relation');
+        $expect($r[205]['status']==='unknown'&&$r[205]['may_create'],'unknown external sender can propose new relation');
+        $expect(!isset($r[206],$r[207])&&!isset($r[206])&&!isset($r[207]),'personal and unauthorized mail excluded');
+        $expect($r[208]['status']==='known_supplier'&&(string)$r[208]['candidates'][0]['id']==='12','invoice address recognized');
+        $expect($r[209]['status']==='review'&&!$r[209]['may_create'],'same business domain is a possible existing relation');
+        $expect($r[210]['status']==='internal'&&!$r[210]['may_create'],'internal mail never proposes new supplier');
+        $expect($svc->forMessages([201],'22',static fn(string $id):bool=>true)===[],'mailbox rights checked within recognition');
+        $expect($db->query('SELECT COUNT(*) FROM office_crm_relations')->fetchColumn()===$before,'recognition is read only');
+        $list=$request($tokens['21'],[],'?view=mail_catalogues');
+        $expect($list['status']===200&&str_contains($list['body'],'CRM-herkenning e-mail')&&str_contains($list['body'],'Bekende leverancier')&&str_contains($list['body'],'Leverancier A'),'materials list shares general mail recognition');
+        echo "OFFICE_ALL_BUSINESS_MAIL_CRM_RECOGNITION=PASS\n";
+    }finally{foreach($prior as$key=>$value){if($value===false)putenv($key);else putenv($key.'='.$value);}}
 }

@@ -36,6 +36,7 @@ require_once $src.'/Approval/OfficeInnovationIdea.php';
 require_once $src.'/Approval/OfficeInnovationIdeaRepository.php';
 require_once $src.'/Approval/OfficeInnovationFeasibility.php';
 require_once $src.'/Approval/OfficeInnovationBusinessCase.php';
+require_once $src.'/Finance/OfficeInvestmentScenarioView.php';
 try {
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',
         getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',
@@ -264,7 +265,13 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <a class="idea-button" href="<?= $h($cardUrl) ?>">Dossier openen</a>
 </article><?php endforeach; ?></section><?php endforeach; ?></div>
 <?php elseif($admin): ?>
-<?php $idea=$selectedIdea;$state=$idea['status'];$detailUrl=$boardUrl.'&idea='.$idea['id']; ?>
+<?php
+$idea=$selectedIdea;$state=$idea['status'];$detailUrl=$boardUrl.'&idea='.$idea['id'];
+$previewForIdea=$feasibilityPreview!==null&&$feasibilityPreview['idea_id']===$idea['id']&&$feasibilityPreview['revision']===(int)$idea['revision'];
+$scenarioDraft=$previewForIdea&&$feasibilityPreview['mode']==='businesscase'?$feasibilityPreview['scenario']:null;
+$savedScenario=$savedBusinessCase!==null?OfficeInnovationBusinessCase::fromSavedNote($savedBusinessCase['assessment']):null;
+$scenarioResult=$scenarioDraft??$savedScenario;
+?>
 <section class="idea-panel idea-dossier-header">
 <a class="idea-button" href="<?= $h($boardUrl) ?>">Terug naar innovatieboard</a>
 <h2><?= $h($idea['title']) ?></h2>
@@ -278,6 +285,14 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <a class="idea-button" href="<?= $h($detailUrl.'&revision='.$idea['revision'].'&view=feasibility-word') ?>">Concept-Word</a></div>
 <p class="idea-muted">Rapport uit opgeslagen revisie <?= $h($idea['revision']) ?>. Niet-opgeslagen formulierwijzigingen worden niet opgenomen.</p>
 <?php endif; ?>
+<?php if($scenarioResult!==null): ?>
+<section id="businesscase-result" class="idea-businesscase-result" data-scenario-state="<?= $scenarioDraft!==null?'draft':'saved' ?>" aria-label="Businesscaseresultaat">
+<h3><?= $scenarioDraft!==null?'Businesscase — concept, nog niet opgeslagen':'Businesscase — opgeslagen scenario' ?></h3>
+<?php if($scenarioDraft!==null): ?><p class="idea-muted">Berekend met de ingevoerde bedragen. <?= $scenarioDraft['assumptions']===''?'Nog niet onderbouwd. ':'' ?>Niet financieel geverifieerd. Het rapport bevat uitsluitend de opgeslagen revisie.</p>
+<?php else: ?><p class="idea-muted">Herberekend uit de opgeslagen scenarionotitie, revisie <?= $h($savedBusinessCase['revision']) ?>. Niet financieel geverifieerd; geen investeringsbesluit.</p><?php endif; ?>
+<?= \Brebo\Office\Finance\OfficeInvestmentScenarioView::render($scenarioResult) ?>
+</section>
+<?php elseif($savedBusinessCase!==null): ?><p class="idea-muted">De opgeslagen businesscasenotitie is niet eenduidig herberekenbaar. Bekijk de notitie of bereken opnieuw; er worden geen KPI's verzonnen.</p><?php endif; ?>
 </section>
 <div class="idea-dossier-grid">
 <section class="idea-card idea-dossier-context"><h2>Idee en onderbouwing</h2><h3>Probleem of kans</h3><p><?= $h($idea['problem']) ?></p>
@@ -331,23 +346,22 @@ $id=bin2hex(random_bytes(16));$csrf=OfficeInnovationIdea::csrf($operator->sessio
 <section class="idea-businesscase" id="businesscase" aria-labelledby="businesscase-heading"><h3 id="businesscase-heading">Businesscase berekenen</h3>
 <p class="idea-muted">Lokaal rekenvoorbeeld op basis van handmatige invoer. Vul elk bedrag bewust in; 0 is een echte aanname, niet onbekend. Geen AI, automatische opslag of investeringsbesluit.</p>
 <?php $scenarioId=bin2hex(random_bytes(16)); ?>
-<form method="post" action="<?= $h($detailUrl) ?>">
+<form method="post" action="<?= $h($detailUrl.'#businesscase-result') ?>">
 <input type="hidden" name="form_action" value="businesscase_preview">
 <input type="hidden" name="idea_id" value="<?= $h($idea['id']) ?>">
 <input type="hidden" name="expected_revision" value="<?= $h($idea['revision']) ?>">
 <input type="hidden" name="research_id" value="<?= $h($scenarioId) ?>">
 <input type="hidden" name="research_csrf" value="<?= $h(OfficeInnovationFeasibility::csrf($operator->sessionId,$idea['id'],(int)$idea['revision'],$scenarioId)) ?>">
 <div class="idea-grid">
-<div class="idea-field"><label for="scenario-investment">Initiële investering (EUR excl. btw)</label><input id="scenario-investment" name="investment" inputmode="decimal" maxlength="11" required></div>
-<div class="idea-field"><label for="scenario-benefit">Jaarlijkse opbrengst of besparing (EUR)</label><input id="scenario-benefit" name="annual_benefit" inputmode="decimal" maxlength="11" required></div>
-<div class="idea-field"><label for="scenario-cost">Jaarlijkse extra exploitatiekosten (EUR)</label><input id="scenario-cost" name="annual_cost" inputmode="decimal" maxlength="11" required></div>
-<div class="idea-field"><label for="scenario-horizon">Looptijd (1–20 jaar)</label><input id="scenario-horizon" name="horizon" type="number" min="1" max="20" required></div>
+<div class="idea-field"><label for="scenario-investment">Initiële investering (EUR excl. btw)</label><input id="scenario-investment" name="investment" inputmode="decimal" maxlength="11" required value="<?= $scenarioDraft!==null?$h(\Brebo\Office\Finance\OfficeInvestmentScenario::inputAmount($scenarioDraft['investment'])):'' ?>"></div>
+<div class="idea-field"><label for="scenario-benefit">Jaarlijkse opbrengst of besparing (EUR)</label><input id="scenario-benefit" name="annual_benefit" inputmode="decimal" maxlength="11" required value="<?= $scenarioDraft!==null?$h(\Brebo\Office\Finance\OfficeInvestmentScenario::inputAmount($scenarioDraft['annual_benefit'])):'' ?>"></div>
+<div class="idea-field"><label for="scenario-cost">Jaarlijkse extra exploitatiekosten (EUR)</label><input id="scenario-cost" name="annual_cost" inputmode="decimal" maxlength="11" required value="<?= $scenarioDraft!==null?$h(\Brebo\Office\Finance\OfficeInvestmentScenario::inputAmount($scenarioDraft['annual_cost'])):'' ?>"></div>
+<div class="idea-field"><label for="scenario-horizon">Looptijd (1–20 jaar)</label><input id="scenario-horizon" name="horizon" type="number" min="1" max="20" required value="<?= $scenarioDraft!==null?$h($scenarioDraft['horizon']):'' ?>"></div>
 </div>
-<div class="idea-field"><label for="scenario-assumptions">Grondslag, bronnen en onzekerheden (optioneel)</label><textarea id="scenario-assumptions" name="assumptions" maxlength="1000" placeholder="Toelichting kan ook later worden toegevoegd."></textarea><p class="idea-muted">Zonder toelichting wordt de berekening aangeduid als nog niet onderbouwd.</p></div>
+<div class="idea-field"><label for="scenario-assumptions">Grondslag, bronnen en onzekerheden (optioneel)</label><textarea id="scenario-assumptions" name="assumptions" maxlength="1000" placeholder="Toelichting kan ook later worden toegevoegd."><?= $scenarioDraft!==null?$h($scenarioDraft['assumptions']):'' ?></textarea><p class="idea-muted">Zonder toelichting wordt de berekening aangeduid als nog niet onderbouwd.</p></div>
 <button class="idea-button idea-businesscase-action" type="submit">Businesscase berekenen</button>
 </form></section>
 <?php endif; ?>
-<?php $previewForIdea=$feasibilityPreview!==null&&$feasibilityPreview['idea_id']===$idea['id']&&$feasibilityPreview['revision']===(int)$idea['revision']; ?>
 <?php if($previewForIdea): ?><div class="idea-alert" role="status"><strong><?= $feasibilityPreview['mode']==='businesscase'?'Businesscaseconcept berekend — nog niet opgeslagen.':'Onderzoeksconcept voorbereid — nog niet opgeslagen.' ?></strong><p><?= $feasibilityPreview['mode']==='businesscase'?'Controleer de invoer, berekening, grondslag en onzekerheden.':'Controleer en vul feiten, bronnen, peildata, tegenbewijs en toetscriteria aan.' ?> Onderstaande beoordeling is alleen een bewerkbaar concept. De huidige opgeslagen beoordeling blijft ongewijzigd tot je bewust opslaat.</p><?php if(($idea['assessment']??'')!==''): ?><details><summary>Huidige opgeslagen beoordeling (behouden in historie)</summary><pre><?= $h($idea['assessment']) ?></pre></details><?php endif; ?></div><?php endif; ?>
 <?php if($previewForIdea&&is_array($feasibilityPreview['research']??null)): ?>
 <?php $research=$feasibilityPreview['research']; ?>

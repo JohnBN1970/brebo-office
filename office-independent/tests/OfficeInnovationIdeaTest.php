@@ -215,6 +215,42 @@ $missingNote=$scenarioInput;unset($missingNote['assumptions']);
 ideaVerify($businessClass::calculate($missingNote)['annual_net']===600000&&str_contains($businessClass::note($missingNote,4),'Nog niet onderbouwd:'),'omitted optional note accepted');
 $scenarioNote=$businessClass::note($scenarioInput,4);
 ideaVerify(str_starts_with($scenarioNote,Idea::BUSINESSCASE_HEADER."\n")&&str_contains($scenarioNote,'EUR 18.000,00')&&strlen($scenarioNote)<=4000,'scenario note uses existing bounded review contract');
+$sharedClass=\Brebo\Office\Finance\OfficeInvestmentScenario::class;
+ideaVerify($sharedClass::calculate($scenarioInput)===$businessClass::calculate($scenarioInput),'innovation delegates to shared investment calculator');
+
+$plannedRows=[
+    ['month'=>'2027-01','investment'=>'100','benefit'=>'0','cost'=>'0'],
+    ['month'=>'2027-02','investment'=>'0','benefit'=>'120','cost'=>'0'],
+    ['month'=>'2027-03','investment'=>'100','benefit'=>'0','cost'=>'0'],
+    ['month'=>'2027-04','investment'=>'0','benefit'=>'90','cost'=>'10'],
+];
+$plannedInput=['start_month'=>'2027-01','months'=>4,'cash_flows'=>$plannedRows];
+$planned=$sharedClass::calculateTimeline($plannedInput);
+ideaVerify($planned['investment']===20000&&$planned['net_over_horizon']===0&&$planned['peak_funding']===10000&&$planned['payback_date']==='2027-04-30','dated staged investment and sustained break-even');
+ideaVerify($planned['timeline'][1]['cumulative']===2000&&$planned['timeline'][2]['cumulative']===-8000,'temporary crossing is not final payback');
+$short=$sharedClass::calculateTimeline(['start_month'=>'2027-01','months'=>3,'cash_flows'=>array_slice($plannedRows,0,3)]);
+ideaVerify($short['payback_date']===null,'unrecovered investment has no date');
+$zero=$sharedClass::calculateTimeline(['start_month'=>'2028-02','months'=>1,'cash_flows'=>[['month'=>'2028-02','investment'=>'0','benefit'=>'10','cost'=>'0']]]);
+ideaVerify($zero['payback_date']===null&&$zero['timeline'][0]['month_end']==='2028-02-29','zero investment and leap month');
+ideaDenied(fn()=>$sharedClass::calculateTimeline(array_replace($plannedInput,['months'=>5])),'missing month rejected');
+$badRows=$plannedRows;$badRows[1]['month']='2027-01';
+ideaDenied(fn()=>$sharedClass::calculateTimeline(array_replace($plannedInput,['cash_flows'=>$badRows])),'duplicate month rejected');
+$badRows=$plannedRows;$badRows[0]['investment']='-1';
+ideaDenied(fn()=>$sharedClass::calculateTimeline(array_replace($plannedInput,['cash_flows'=>$badRows])),'negative input rejected');
+
+$cards=$sharedClass::cards($sharedClass::calculate($scenarioInput));
+ideaVerify(array_column($cards,'value')===['€ 6.000,00','2,00 jaar','€ 18.000,00'],'shared exact KPI values');
+$negativeCards=$sharedClass::cards($sharedClass::calculate(array_replace($scenarioInput,['annual_benefit'=>'1000'])));
+ideaVerify($negativeCards[1]['value']==='Geen'&&$negativeCards[0]['tone']==='negative'&&$negativeCards[2]['tone']==='negative','negative scenario not shown as a successful payback');
+$zeroCards=$sharedClass::cards($sharedClass::calculate(array_replace($scenarioInput,['investment'=>'0'])));
+ideaVerify($zeroCards[1]['value']==='N.v.t.','zero initial investment does not fabricate payback');
+$longCards=$sharedClass::cards($sharedClass::calculate(array_replace($scenarioInput,['horizon'=>'1'])));
+ideaVerify($longCards[1]['tone']==='negative'&&str_contains($longCards[1]['detail'],'buiten'),'payback outside horizon flagged');
+$restored=$businessClass::fromSavedNote($scenarioNote);
+ideaVerify($restored!==null&&$restored['annual_net']===600000&&$restored['net_over_horizon']===1800000,'saved note amounts are independently recalculated');
+ideaVerify($businessClass::fromSavedNote(str_replace('EUR 18.000,00','EUR 999.000,00',$scenarioNote))===null,'inconsistent saved totals never become KPI cards');
+ideaVerify($businessClass::fromSavedNote(str_replace('Initiële investering: EUR 12.000,00','Initiële investering: EUR 2.000,00',$scenarioNote))===null,'edited input with stale total denied');
+ideaVerify($businessClass::fromSavedNote(Idea::BUSINESSCASE_HEADER."\nFictieve onvolledige notitie")===null,'incomplete note denied');
 $sample=['revision'=>5,'title'=>'Fictief haalbaarheidsidee','category'=>'process','status'=>'feasibility','priority'=>'normal',
     'problem'=>'Fictief probleem','proposal'=>'Fictieve oplossing','benefit'=>'Mogelijke besparing','assessment'=>'','decision_reason'=>''];
 $reportClass=\Brebo\Office\Documents\OfficeInnovationReport::class;
