@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView,OfficeMarketReview,OfficeMarketReviewView,OfficeMarketWeekReport,OfficeMarketImpact,OfficeMarketImpactView};
+use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView,OfficeMarketReview,OfficeMarketReviewView,OfficeMarketWeekReport,OfficeMarketImpact,OfficeMarketImpactView,OfficeMarketImpactFinance,OfficeMarketImpactFinanceView};
 use Brebo\Office\Intake\{OfficeMount,WebsiteOfficeCrmCookieSessionProvider,WebsiteOfficeCrmSessionRepository};
 
 header('Cache-Control: no-store, private');
@@ -18,6 +18,8 @@ require_once $src.'Documents/OfficeMarketReview.php';
 require_once $src.'Documents/OfficeMarketReviewView.php';
 require_once $src.'Documents/OfficeMarketImpact.php';
 require_once $src.'Documents/OfficeMarketImpactView.php';
+require_once $src.'Documents/OfficeMarketImpactFinance.php';
+require_once $src.'Documents/OfficeMarketImpactFinanceView.php';
 $path=OfficeMarketMonitor::ROUTE;
 if (!OfficeMarketMonitor::enabled() || parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)!==$path) {
     http_response_code(404); exit('Marktmonitor niet beschikbaar.');
@@ -52,7 +54,7 @@ try {
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
     $csrf=is_string($secret) && strlen($secret)>=32 ? OfficeMarketMonitor::csrf($operator->sessionId,$secret) : null;
     $index=new OfficeMarketIndex($db);$review=new OfficeMarketReview($db);$scenario=null;
-    $impact=new OfficeMarketImpact($db);$impactHtml='';
+    $impact=new OfficeMarketImpact($db);$finance=new OfficeMarketImpactFinance($db);$impactHtml='';
     $return=$path.'?week='.$week->format('Y-m-d');
     $format=$_GET['format']??'';
     if($format!==''){
@@ -70,6 +72,13 @@ try {
         if(!is_int($id))throw new InvalidArgumentException();
         $row=$impact->read($actor,$id);
         $impactHtml=OfficeMarketImpactView::proposal($row,$csrf!==null&&$impact->can($actor,'impact_review'),$csrf??'',$return,$actor);
+        if($finance->ready()){
+            if(isset($_GET['finance'])){
+                $fid=filter_var($_GET['finance'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                if(!is_int($fid))throw new InvalidArgumentException();
+                $impactHtml.=OfficeMarketImpactFinanceView::stored($finance->read($actor,$fid,$id),$csrf!==null&&$finance->can($actor,'impact_finance_review'),$actor,$csrf??'',$return);
+            }else $impactHtml.=OfficeMarketImpactFinanceView::forms($row,$finance->history($actor,$id),$csrf!==null&&$finance->can($actor,'impact_finance_create'),$csrf??'',$return);
+        }
     }
     if ($method==='POST') {
         $token=$_POST['csrf']??null;$action=$_POST['action']??'import';
@@ -122,6 +131,27 @@ try {
                 $preview=$impact->preview($actor,$pub,$kind,$scope,$offset,$operator->sessionId,$secret);
                 $impactHtml=OfficeMarketImpactView::preview($preview,$history,$csrf,$return);
             }else $impactHtml='<section class="office-dash-panel" id="impact">'.OfficeMarketImpactView::history($history,$return).'</section>';
+        } elseif (in_array($action,['impact_finance_preview','impact_finance_capture'],true)) {
+            if(!$finance->can($actor,'impact_finance_create')){http_response_code(403);exit('Financiële impactinvoer niet toegestaan.');}
+            $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if(!is_int($id)||!is_array($_POST['cost']??null))throw new InvalidArgumentException();
+            foreach(['hash','candidate_ref','scenario_scope','from','to','basis_note'] as $field)if(!is_string($_POST[$field]??null))throw new InvalidArgumentException();
+            $args=[$actor,$id,$_POST['hash'],$_POST['candidate_ref'],$_POST['scenario_scope'],$_POST['from'],$_POST['to'],$_POST['cost'],$_POST['basis_note']];
+            if($action==='impact_finance_capture'){
+                if(!is_string($_POST['preview_hash']??null))throw new InvalidArgumentException();
+                $fid=$finance->capture(...[...$args,$_POST['preview_hash']]);
+                header('Location: '.$return.'&impact='.$id.'&finance='.$fid.'#impact-finance',true,303);exit;
+            }
+            $data=$finance->preview(...$args);
+            $impactHtml=OfficeMarketImpactFinanceView::preview($data,$csrf,$return);
+        } elseif ($action==='impact_finance_review') {
+            if(!$finance->can($actor,'impact_finance_review')){http_response_code(403);exit('Financiële impactbeoordeling niet toegestaan.');}
+            $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $pid=filter_var($_POST['proposal_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if(!is_int($id)||!is_int($pid))throw new InvalidArgumentException();
+            foreach(['hash','decision','reason'] as $field)if(!is_string($_POST[$field]??null))throw new InvalidArgumentException();
+            $finance->review($actor,$id,$pid,$_POST['hash'],$_POST['decision'],$_POST['reason']);
+            header('Location: '.$return.'&impact='.$pid.'&finance='.$id.'#impact-finance',true,303);exit;
         } elseif ($action==='impact_review') {
             if(!$impact->can($actor,'impact_review')){http_response_code(403);exit('Impactbeoordeling niet toegestaan.');}
             $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);

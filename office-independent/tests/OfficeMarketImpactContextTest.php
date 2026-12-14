@@ -54,6 +54,8 @@ $db->exec('UPDATE office_maintenance_dossiers SET revision=2 WHERE building_id=1
 $check($c->load('1','maintenance',100)['local']['context_sha256']!==$maintenance['local']['context_sha256'],'Maintenance revision changes token');
 $calc=$c->load('1','calculation',1);
 $check($calc['local']['mapping']['r1']['baseline_cents']===2500&&$calc['candidates'][0]===['ref'=>'r1','kind'=>'line','label'=>'Kozijn'],'Canonical Calc cost and minimized projection');
+$check($calc['local']['mapping']['r1']['component_cents']===['labor'=>0,'material'=>2500,'equipment'=>0,'subcontract'=>0,'other'=>0],'Canonical component cents');
+$check(Context::componentCents(['labor'=>'0.005','material'=>'0.005','equipment'=>'0','subcontract'=>'0','other'=>'0'])===['labor'=>1,'material'=>0,'equipment'=>0,'subcontract'=>0,'other'=>0],'Largest remainder reconciles exact rounded total');
 $deny(fn()=>$c->load('2','calculation',1));$db->exec('INSERT INTO office_calc_crm_draft_collaborators VALUES(1,2)');
 $check($c->load('2','calculation',1)['local']['context_sha256']===$calc['local']['context_sha256'],'Explicit collaborator access');
 $db->exec("UPDATE calculation_lines SET material_unit_cost='13.00' WHERE id=1");

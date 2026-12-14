@@ -1,0 +1,162 @@
+<?php
+declare(strict_types=1);
+namespace Brebo\Office\Documents;
+
+use PDO;
+use DomainException;
+use RuntimeException;
+
+require_once __DIR__.'/OfficeMarketImpact.php';
+require_once __DIR__.'/OfficeMarketIndex.php';
+
+/** One finding/record per scenario: recipe costs and their lines are never summed twice. */
+final class OfficeMarketImpactFinance
+{
+    public const MIGRATION='market-impact-finance-20261214-v1';
+    private const TABLE='office_market_impact_finance';
+    private const COLUMNS=['id','proposal_id','candidate_ref','proposal_sha256','payload','content_sha256','author_id','created_at','status','reviewer_id','reviewed_at','review_reason'];
+    private readonly OfficeMarketImpact $impact;
+    private readonly OfficeMarketIndex $index;
+    public function __construct(private readonly PDO $db){$this->impact=new OfficeMarketImpact($db);$this->index=new OfficeMarketIndex($db);}
+    private static function ddl():string{
+        return "CREATE TABLE IF NOT EXISTS office_market_impact_finance (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            proposal_id BIGINT UNSIGNED NOT NULL,candidate_ref VARCHAR(8) NOT NULL,
+            proposal_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,payload MEDIUMTEXT NOT NULL,
+            content_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,author_id BIGINT UNSIGNED NOT NULL,
+            created_at DATETIME NOT NULL,status VARCHAR(16) NOT NULL,reviewer_id BIGINT UNSIGNED NULL,
+            reviewed_at DATETIME NULL,review_reason VARCHAR(1000) NULL,
+            UNIQUE KEY market_finance_content (content_sha256),KEY market_finance_history(proposal_id,id),
+            CONSTRAINT market_finance_proposal FOREIGN KEY(proposal_id) REFERENCES office_market_impact_proposals(id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
+    }
+    private static function ledger(PDO $db):mixed{
+        $q=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');$q->execute([self::MIGRATION]);return $q->fetchColumn();
+    }
+    private static function present(PDO $db):bool{
+        return $db->query("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_market_impact_finance'")->fetchColumn()!==false;
+    }
+    private static function verified(PDO $db):bool{
+        $cols=$db->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_market_impact_finance' ORDER BY ORDINAL_POSITION")->fetchAll(PDO::FETCH_COLUMN);
+        $keys=$db->query("SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_market_impact_finance' AND INDEX_NAME='market_finance_content' AND NON_UNIQUE=0 ORDER BY SEQ_IN_INDEX")->fetchAll(PDO::FETCH_COLUMN);
+        $fks=$db->query("SELECT CONCAT(COLUMN_NAME,':',REFERENCED_TABLE_NAME) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_market_impact_finance' AND REFERENCED_COLUMN_NAME='id' ORDER BY COLUMN_NAME")->fetchAll(PDO::FETCH_COLUMN);
+        $engine=$db->query("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_market_impact_finance'")->fetchColumn();
+        return $cols===self::COLUMNS&&$keys===['content_sha256']&&$fks===['proposal_id:office_market_impact_proposals']&&$engine==='InnoDB';
+    }
+    public static function registered(PDO $db):bool{return hash_equals(hash('sha256',self::ddl()),(string)self::ledger($db))&&self::verified($db);}
+    public static function migrate(PDO $db,bool $apply):string{
+        if(PHP_SAPI!=='cli'||$db->inTransaction()||$db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'
+            ||!in_array($db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','u213420663_office_test'],true))throw new RuntimeException('MARKET_FINANCE_TEST_ONLY');
+        if(!OfficeMarketImpact::registered($db)||!OfficeMarketIndex::registered($db))throw new RuntimeException('MARKET_FINANCE_DEPENDENCIES');
+        if((int)$db->query("SELECT GET_LOCK('office_market_finance_schema',0)")->fetchColumn()!==1)throw new RuntimeException('MARKET_FINANCE_SCHEMA_BUSY');
+        try{
+            $prior=self::ledger($db);
+            if($prior!==false){if(!self::registered($db))throw new RuntimeException('MARKET_FINANCE_SCHEMA_MISMATCH');return 'VERIFIED';}
+            if(self::present($db))throw new RuntimeException('MARKET_FINANCE_UNREGISTERED_SCHEMA');
+            if(!$apply)return 'PENDING';
+            $db->exec(self::ddl());
+            if(!self::verified($db))throw new RuntimeException('MARKET_FINANCE_SCHEMA_UNVERIFIED');
+            $db->prepare('INSERT INTO office_development_migrations(migration_id,checksum) VALUES (?,?)')->execute([self::MIGRATION,hash('sha256',self::ddl())]);
+            return 'VERIFIED';
+        }finally{$db->query("SELECT RELEASE_LOCK('office_market_finance_schema')");}
+    }
+    public function ready():bool{try{return $this->impact->ready()&&$this->index->ready()&&self::registered($this->db);}catch(\Throwable){return false;}}
+    public function can(string $actor,string $permission):bool{return $this->ready()&&$this->impact->can($actor,$permission);}
+    private function access(string $actor,string $permission):void{if(!$this->can($actor,$permission))throw new DomainException('Financieel impactrecht ontbreekt.');}
+    private static function json(array $data):string{return json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);}
+    private static function integer(mixed $v):?int{
+        if(is_int($v))return $v>=0?$v:null;
+        return is_string($v)&&preg_match('/^(0|[1-9][0-9]{0,15})$/D',$v)?(int)$v:null;
+    }
+    private static function note(mixed $v):string{
+        if(!is_string($v)||trim($v)===''||strlen($v)>1000||preg_match('//u',$v)!==1||preg_match('/[\x00-\x1f\x7f]/',$v))throw new \InvalidArgumentException('Geef de grondslag en toepasselijkheid aan.');
+        return trim($v);
+    }
+    public static function amounts(array $item,array $raw):array{
+        $baseline=$item['baseline_cents']??null;
+        if(!is_int($baseline)||$baseline<=0)throw new DomainException('Geen positieve gecontroleerde financiële grondslag; geen berekening.');
+        if(count($raw)!==5||array_diff_key(OfficeMarketIndex::COMPONENTS,$raw)||array_diff_key($raw,OfficeMarketIndex::COMPONENTS))throw new \InvalidArgumentException('Vul de vijf componenten in.');
+        $canonical=$item['component_cents']??null;$calc=in_array($item['kind'],['line','recipe'],true);
+        if($calc&&!is_array($canonical))throw new DomainException('Canonieke kostensplitsing ontbreekt.');
+        $result=[];
+        foreach(OfficeMarketIndex::COMPONENTS as $code=>$label){
+            $value=$raw[$code];if(!is_array($value))throw new \InvalidArgumentException('Ongeldige component.');
+            $cents=$calc?($canonical[$code]??null):self::integer($value['cents']??null);
+            if(!is_int($cents)||$cents<0||$cents>10000000000)throw new \InvalidArgumentException('Bedrag ontbreekt of buiten rekenbereik.');
+            $base=self::integer($value['base']??null);$target=self::integer($value['target']??null);
+            $result[$code]=['cents'=>$cents,'base'=>$cents>0?$base:null,'target'=>$cents>0?$target:null];
+        }
+        if(array_sum(array_column($result,'cents'))!==$baseline)throw new DomainException('De vijf kostencomponenten sluiten niet aan op het geregistreerde bedrag.');
+        return $result;
+    }
+    private static function finding(array $proposal,string $ref):array{
+        if(!preg_match('/^r(?:[1-9]|[12][0-9]|30)$/D',$ref))throw new \InvalidArgumentException('Ongeldige referentie.');
+        foreach($proposal['data']['result']['findings'] as $finding){
+            if($finding['ref']===$ref)return $proposal['data']['context']['mapping'][$ref];
+        }
+        throw new DomainException('Geen bevinding voor dit record.');
+    }
+    private function lock(callable $work):mixed{
+        if((int)$this->db->query("SELECT GET_LOCK('office_market_monitor_import',0)")->fetchColumn()!==1)throw new DomainException('Bron of impactregister wordt bijgewerkt.');
+        try{return $work();}finally{$this->db->query("SELECT RELEASE_LOCK('office_market_monitor_import')");}
+    }
+    public function prepare(string $actor,int $proposalId,string $expected,string $ref,string $scope,string $from,string $to,array $raw,string $basis):array{
+        $this->access($actor,'impact_finance_create');
+        $proposal=$this->impact->read($actor,$proposalId);
+        if(!$proposal['current']||$proposal['status']!=='approved'||!hash_equals($proposal['content_sha256'],$expected))throw new DomainException('Actueel onafhankelijk beoordeeld impactvoorstel vereist.');
+        if($proposal['scope_kind']==='maintenance'&&!in_array($scope,['maintenance','renovation'],true))throw new DomainException('Onderhoud of renovatie vereist; geen nieuwbouwindex.');
+        $item=self::finding($proposal,$ref);$inputs=self::amounts($item,$raw);
+        $basis=self::note($basis);
+        $scenario=$this->index->scenario($actor,$scope,$from,$to,$inputs);
+        return ['proposal_id'=>$proposalId,'proposal_sha256'=>$proposal['content_sha256'],'source_sha256'=>$proposal['source_sha256'],
+            'context_sha256'=>$proposal['context_sha256'],'candidate_ref'=>$ref,'item'=>$item,'basis_note'=>$basis,'inputs'=>$inputs,'scenario'=>$scenario];
+    }
+    public function preview(string $actor,int $proposalId,string $expected,string $ref,string $scope,string $from,string $to,array $raw,string $basis):array{
+        return $this->lock(fn()=>$this->prepare($actor,$proposalId,$expected,$ref,$scope,$from,$to,$raw,$basis));
+    }
+    public function capture(string $actor,int $proposalId,string $expected,string $ref,string $scope,string $from,string $to,array $raw,string $basis,string $previewHash):int{
+        return $this->lock(function()use($actor,$proposalId,$expected,$ref,$scope,$from,$to,$raw,$basis,$previewHash):int{
+            $data=$this->prepare($actor,$proposalId,$expected,$ref,$scope,$from,$to,$raw,$basis);
+            if($data['scenario']['status']==='blocked')throw new DomainException('Ontbrekend indexbewijs blokkeert vastlegging.');
+            $json=self::json($data);$hash=hash('sha256',$json);
+            if(!hash_equals($hash,$previewHash)||strlen($json)>150000)throw new DomainException('Grondslag of indexbewijs is gewijzigd; reken opnieuw.');
+            $q=$this->db->prepare('SELECT id FROM office_market_impact_finance WHERE content_sha256=?');$q->execute([$hash]);$id=$q->fetchColumn();
+            if($id!==false)return (int)$id;
+            $q=$this->db->prepare('INSERT INTO office_market_impact_finance(proposal_id,candidate_ref,proposal_sha256,payload,content_sha256,author_id,created_at,status) VALUES (?,?,?,?,?,?,?,?)');
+            $q->execute([$proposalId,$ref,$expected,$json,$hash,$actor,gmdate('Y-m-d H:i:s'),'pending']);return (int)$this->db->lastInsertId();
+        });
+    }
+    public static function previewHash(array $data):string{return hash('sha256',self::json($data));}
+    public function history(string $actor,int $proposal):array{
+        $this->access($actor,'read');$this->impact->read($actor,$proposal);
+        $q=$this->db->prepare('SELECT id,candidate_ref,status,created_at,author_id FROM office_market_impact_finance WHERE proposal_id=? ORDER BY id DESC LIMIT 50');
+        $q->execute([$proposal]);return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+    public function read(string $actor,int $id,int $proposalId):array{
+        $this->access($actor,'read');
+        $proposal=$this->impact->read($actor,$proposalId);
+        $q=$this->db->prepare('SELECT * FROM office_market_impact_finance WHERE id=? AND proposal_id=?');$q->execute([$id,$proposalId]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$row||!hash_equals($row['content_sha256'],hash('sha256',$row['payload'])))throw new DomainException('Financieel voorstel ontbreekt.');
+        $data=json_decode($row['payload'],true,32,JSON_THROW_ON_ERROR);
+        if(!is_array($data)||($data['proposal_id']??null)!==$proposalId||($data['proposal_sha256']??null)!==$row['proposal_sha256'])throw new DomainException('Ongeldig financieel bewijs.');
+        $current=$proposal['current']&&$proposal['status']==='approved'&&hash_equals($proposal['content_sha256'],$row['proposal_sha256']);
+        if($current){
+            $s=$data['scenario'];$new=$this->index->scenario($actor,$s['scope'],$s['from'],$s['to'],$data['inputs']);
+            $current=hash_equals(hash('sha256',self::json($s)),hash('sha256',self::json($new)));
+        }
+        $row['current']=$current;$row['data']=$data;unset($row['payload']);return $row;
+    }
+    public function review(string $actor,int $id,int $proposalId,string $expected,string $decision,string $reason):void{
+        $this->access($actor,'impact_finance_review');
+        if(!in_array($decision,['approved','rejected'],true)||!preg_match('/^[a-f0-9]{64}$/D',$expected))throw new \InvalidArgumentException('Ongeldige financiële beoordeling.');
+        $reason=self::note($reason);
+        $this->lock(function()use($actor,$id,$proposalId,$expected,$decision,$reason):void{
+            $this->access($actor,'impact_finance_review');$row=$this->read($actor,$id,$proposalId);
+            if(!$row['current']||$row['status']!=='pending'||(string)$row['author_id']===$actor||!hash_equals($row['content_sha256'],$expected))
+                throw new DomainException('Financieel voorstel verouderd, eigen invoer of al beoordeeld.');
+            $q=$this->db->prepare('UPDATE office_market_impact_finance SET status=?,reviewer_id=?,reviewed_at=?,review_reason=? WHERE id=? AND status=? AND content_sha256=?');
+            $q->execute([$decision,$actor,gmdate('Y-m-d H:i:s'),$reason,$id,'pending',$expected]);
+            if($q->rowCount()!==1)throw new DomainException('Beoordeling is gewijzigd.');
+        });
+    }
+}

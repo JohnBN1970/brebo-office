@@ -6,6 +6,7 @@ require_once __DIR__.'/../src/Documents/OfficeMarketIndex.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketReview.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpact.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpactView.php';
+require_once __DIR__.'/../src/Documents/OfficeMarketImpactFinance.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketWeekReport.php';
 require_once __DIR__.'/../src/Documents/OfficePdfWriter.php';
 require_once __DIR__.'/../src/Documents/OfficeReportPdfRenderer.php';
@@ -169,6 +170,23 @@ try {
     try{$impact->read('3',$iid);throw new LogicException('Inactive');}catch(DomainException){$check(true,'Inactive access blocked');}
     $impact->review('2',$iid,$ir['content_sha256'],'approved','Fictieve onafhankelijke beoordeling');
     $check($impact->read('1',$iid)['status']==='approved'&&$db->query('SELECT title FROM office_projects WHERE id=10')->fetchColumn()==='Changed during call','Approval never changes project');
+    $financeClass=\Brebo\Office\Documents\OfficeMarketImpactFinance::class;
+    $check($financeClass::migrate($db,false)==='PENDING','Financial migration plan');
+    $check($financeClass::migrate($db,true)==='VERIFIED','Financial migration apply');
+    $created[]='office_market_impact_finance';
+    $check($financeClass::migrate($db,true)==='VERIFIED','Financial migration repeat');
+    $db->exec("INSERT INTO office_module_permissions VALUES (1,'market_monitor','impact_finance_create'),(1,'market_monitor','impact_finance_review'),(2,'market_monitor','impact_finance_review')");
+    $financial=new $financeClass($db);
+    $raw=[];foreach(Index::COMPONENTS as $code=>$name)$raw[$code]=['cents'=>'0','base'=>'','target'=>''];
+    $raw['labor']=['cents'=>'10001','base'=>(string)$base,'target'=>(string)$revision];
+    $item=['kind'=>'line','baseline_cents'=>10001,'component_cents'=>['labor'=>10001,'material'=>0,'equipment'=>0,'subcontract'=>0,'other'=>0]];
+    $raw['labor']['cents']='999999';$inputs=$financeClass::amounts($item,$raw);
+    $check($inputs['labor']['cents']===10001,'Canonical Calc cost cannot be changed by form');
+    $check($index->scenario('2','maintenance','2026-10','2026-11',$inputs)['after_cents']===10701,'Native amount uses reviewed index service');
+    try{$financeClass::amounts(['kind'=>'measure','baseline_cents'=>10001],$raw);throw new LogicException('Unreconciled allocation');}catch(DomainException){$check(true,'Manual split must match registered amount');}
+    $raw['labor']['cents']='10001';
+    $check($financeClass::amounts(['kind'=>'measure','baseline_cents'=>10001],$raw)['labor']['cents']===10001,'Explicit MJOP split reconciles');
+    try{$financial->preview('1',$iid,$ir['content_sha256'],'r1','maintenance','2026-10','2026-11',$raw,'CI');throw new LogicException('No project cost baseline');}catch(DomainException){$check(true,'No unsupported project amount');}
     $db->exec("UPDATE office_projects SET title='New revision' WHERE id=10");
     $check(!$impact->read('1',$iid)['current'],'Approved evidence visibly stale after domain revision');
     $db->exec("DELETE FROM office_project_memberships WHERE project_id=10 AND operator_id=2");

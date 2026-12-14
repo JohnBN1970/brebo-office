@@ -522,4 +522,6 @@ if (getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_INSTALL') === 'enabled') {
     echo "OFFICE_TEST_MARKET_REVIEW_SCHEMA=".\Brebo\Office\Documents\OfficeMarketReview::migrate($db,true)."\n";
     require_once $candidate.'/src/Documents/OfficeMarketImpact.php';
     echo "OFFICE_TEST_MARKET_IMPACT_SCHEMA=".\Brebo\Office\Documents\OfficeMarketImpact::migrate($db,true)."\n";
+    require_once $candidate.'/src/Documents/OfficeMarketImpactFinance.php';
+    echo "OFFICE_TEST_MARKET_FINANCE_SCHEMA=".\Brebo\Office\Documents\OfficeMarketImpactFinance::migrate($db,true)."\n";
 }

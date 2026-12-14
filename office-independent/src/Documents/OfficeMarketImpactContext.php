@@ -26,6 +26,23 @@ final class OfficeMarketImpactContext
         return ['kind'=>$kind,'record_id'=>$id,'label'=>self::label($label),'record_sha256'=>self::hash($evidence),
             'baseline_cents'=>$cents,'baseline_kind'=>$basis];
     }
+    /** Allocate fractional cents by largest remainder; the five rounded components reconcile to the rounded canonical total. */
+    public static function componentCents(array $components):?array{
+        $codes=['labor','material','equipment','subcontract','other'];
+        if(count($components)!==5||array_diff($codes,array_keys($components)))return null;
+        $sum='0.00000000';$floors=[];$fractions=[];
+        foreach($codes as $code){
+            $value=(string)$components[$code];
+            if(!preg_match('/^[0-9]{1,14}(?:\.[0-9]{1,8})?$/D',$value))return null;
+            $sum=bcadd($sum,$value,8);$scaled=bcmul($value,'100',8);
+            $floors[$code]=(int)bcadd($scaled,'0',0);$fractions[$code]=bcsub($scaled,(string)$floors[$code],8);
+        }
+        $total=self::cents($sum);if($total===null)return null;
+        $remaining=$total-array_sum($floors);
+        uasort($fractions,static fn(string $a,string $b):int=>bccomp($b,$a,8));
+        foreach(array_keys($fractions) as $key){if($remaining<=0)break;++$floors[$key];--$remaining;}
+        return $remaining===0?$floors:null;
+    }
     public function load(string $actor,string $kind,int $scopeId,int $offset=0):array{
         if(!preg_match('/^[1-9][0-9]{0,15}$/D',$actor)||!isset(self::KINDS[$kind])||$scopeId<1
             ||$offset<0||$offset>9990||$offset%30!==0)throw new \InvalidArgumentException('Ongeldige dossierselectie.');
@@ -63,20 +80,23 @@ final class OfficeMarketImpactContext
         foreach($state['lines'] as $line){
             if($line['rule_type']==='note')continue;
             $items[]=self::item('line',(string)$line['line_id'],(string)$line['description'],$line,
-                self::cents((string)$line['direct_total']),'Directe kosten, excl. btw en opslagen');
+                self::cents((string)$line['direct_total']),'Directe kosten, excl. btw en opslagen')
+                +['component_cents'=>self::componentCents($line['effective_component_totals'])];
             $details=json_decode((string)($line['source_details']??''),true);
             $meta=is_array($details)?($details['_office_recipe_v1']??null):null;
             $id=is_array($meta)?($meta['instance_id']??null):null;
             $name=is_array($meta)?($meta['input']['recipe_name']??null):null;
             if(is_string($id)&&preg_match('/^[A-Za-z0-9_-]{1,32}$/D',$id)&&str_starts_with((string)$line['line_id'],'rcp-'.$id.'-')&&is_string($name)&&trim($name)!==''){
-                if(!isset($recipes[$id]))$recipes[$id]=['name'=>$name,'lines'=>[],'cost'=>'0.00000000'];
+                if(!isset($recipes[$id]))$recipes[$id]=['name'=>$name,'lines'=>[],'cost'=>'0.00000000','components'=>array_fill_keys(['labor','material','equipment','subcontract','other'],'0.00000000')];
                 $recipes[$id]['lines'][]=$line;
                 $recipes[$id]['cost']=bcadd($recipes[$id]['cost'],(string)$line['direct_total'],8);
+                foreach($line['effective_component_totals'] as $component=>$amount)$recipes[$id]['components'][$component]=bcadd($recipes[$id]['components'][$component],(string)$amount,8);
             }
         }
         $groups=[];
         foreach($recipes as $id=>$recipe)$groups[]=self::item('recipe',(string)$id,$recipe['name'],$recipe['lines'],
-            self::cents($recipe['cost']),'Receptkosten omvatten de onderliggende regels; niet dubbeltellen');
+            self::cents($recipe['cost']),'Receptkosten omvatten de onderliggende regels; niet dubbeltellen')
+            +['component_cents'=>self::componentCents($recipe['components'])];
         return ['revision'=>$state['token'],'items'=>array_merge($groups,$items)];
     }
     private static function native():void{
