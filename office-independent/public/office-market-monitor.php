@@ -1,14 +1,14 @@
 <?php
 declare(strict_types=1);
 
-use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView,OfficeMarketReview,OfficeMarketReviewView,OfficeMarketWeekReport};
+use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView,OfficeMarketReview,OfficeMarketReviewView,OfficeMarketWeekReport,OfficeMarketImpact,OfficeMarketImpactView};
 use Brebo\Office\Intake\{OfficeMount,WebsiteOfficeCrmCookieSessionProvider,WebsiteOfficeCrmSessionRepository};
 
 header('Cache-Control: no-store, private');
 header('Content-Type: text/html; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header('Referrer-Policy: no-referrer');
+header('Referrer-Policy: same-origin');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
 $src=dirname(__DIR__).'/src/';
 require_once $src.'Documents/OfficeMarketMonitor.php';
@@ -16,6 +16,8 @@ require_once $src.'Documents/OfficeMarketIndex.php';
 require_once $src.'Documents/OfficeMarketIndexView.php';
 require_once $src.'Documents/OfficeMarketReview.php';
 require_once $src.'Documents/OfficeMarketReviewView.php';
+require_once $src.'Documents/OfficeMarketImpact.php';
+require_once $src.'Documents/OfficeMarketImpactView.php';
 $path=OfficeMarketMonitor::ROUTE;
 if (!OfficeMarketMonitor::enabled() || parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)!==$path) {
     http_response_code(404); exit('Marktmonitor niet beschikbaar.');
@@ -24,8 +26,14 @@ $host=getenv('OFFICE_PUBLIC_HOST'); $method=$_SERVER['REQUEST_METHOD']??'';
 if (!is_string($host)||$host===''||!hash_equals($host,(string)($_SERVER['HTTP_HOST']??''))
     || empty($_SERVER['HTTPS'])||$_SERVER['HTTPS']==='off') {http_response_code(403);exit;}
 if (!in_array($method,['GET','POST'],true)) {header('Allow: GET, POST');http_response_code(405);exit;}
-if ($method==='POST' && (!hash_equals('https://'.$host,(string)($_SERVER['HTTP_ORIGIN']??''))
-    || (int)($_SERVER['CONTENT_LENGTH']??0)>16384)) {http_response_code(403);exit;}
+if ($method==='POST') {
+    $expected='https://'.$host;$origin=$_SERVER['HTTP_ORIGIN']??null;$site=$_SERVER['HTTP_SEC_FETCH_SITE']??null;$referer=$_SERVER['HTTP_REFERER']??null;
+    if (is_string($origin)&&$origin!==''&&$origin!=='null') {
+        if(!hash_equals($expected,$origin)){http_response_code(403);exit;}
+    } elseif (in_array($site,['cross-site','same-site'],true)) {http_response_code(403);exit;}
+    elseif ($site!=='same-origin'&&!(is_string($referer)&&str_starts_with($referer,$expected.'/'))&&!is_string($_POST['csrf']??null)) {http_response_code(403);exit;}
+    if((int)($_SERVER['CONTENT_LENGTH']??0)>16384){http_response_code(413);exit;}
+}
 try {
     foreach (['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider'] as $name) require_once $src.'Intake/'.$name.'.php';
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',
@@ -44,6 +52,7 @@ try {
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
     $csrf=is_string($secret) && strlen($secret)>=32 ? OfficeMarketMonitor::csrf($operator->sessionId,$secret) : null;
     $index=new OfficeMarketIndex($db);$review=new OfficeMarketReview($db);$scenario=null;
+    $impact=new OfficeMarketImpact($db);$impactHtml='';
     $return=$path.'?week='.$week->format('Y-m-d');
     $format=$_GET['format']??'';
     if($format!==''){
@@ -55,6 +64,12 @@ try {
         $pdf=\Brebo\Office\Documents\OfficeReportPdfRenderer::render(OfficeMarketWeekReport::build($snapshot),$id);
         header('Content-Type: application/pdf');header('Content-Disposition: attachment; filename="marktmonitor-'.$week->format('Y-m-d').'-concept-'.$id.'.pdf"');
         echo $pdf;exit;
+    }
+    if ($method==='GET'&&isset($_GET['impact'])) {
+        $id=filter_var($_GET['impact'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!is_int($id))throw new InvalidArgumentException();
+        $row=$impact->read($actor,$id);
+        $impactHtml=OfficeMarketImpactView::proposal($row,$csrf!==null&&$impact->can($actor,'impact_review'),$csrf??'',$return,$actor);
     }
     if ($method==='POST') {
         $token=$_POST['csrf']??null;$action=$_POST['action']??'import';
@@ -89,6 +104,30 @@ try {
         } elseif ($action==='report_capture') {
             if(!$monitor->allows($actor,'report_create')){http_response_code(403);exit('Rapportvastlegging niet toegestaan.');}
             $review->capture($actor,$week,$now);header('Location: '.$return.'#weekrapport',true,303);exit;
+        } elseif (in_array($action,['impact_preview','impact_request','impact_history'],true)) {
+            $kind=$_POST['context_kind']??null;
+            $pub=filter_var($_POST['publication']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $scope=filter_var($_POST['scope_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $offset=filter_var($_POST['offset']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>9990]]);
+            if(!is_string($kind)||!is_int($pub)||!is_int($scope)||!is_int($offset))throw new InvalidArgumentException();
+            if($action==='impact_request'){
+                if(!$impact->canRequest($actor)){http_response_code(403);exit('Impactaanvraag niet toegestaan.');}
+                $ticket=$_POST['ticket']??null;if(!is_string($ticket))throw new InvalidArgumentException();
+                $id=$impact->request($actor,$pub,$kind,$scope,$offset,$operator->sessionId,$secret,$ticket,($_POST['consent']??null)==='yes');
+                header('Location: '.$return.'&impact='.$id.'#impact',true,303);exit;
+            }
+            $history=$impact->history($actor,$pub,$kind,$scope,$offset);
+            if($action==='impact_preview'){
+                if(!$impact->canRequest($actor)){http_response_code(403);exit('Impactaanvraag niet toegestaan.');}
+                $preview=$impact->preview($actor,$pub,$kind,$scope,$offset,$operator->sessionId,$secret);
+                $impactHtml=OfficeMarketImpactView::preview($preview,$history,$csrf,$return);
+            }else $impactHtml='<section class="office-dash-panel" id="impact">'.OfficeMarketImpactView::history($history,$return).'</section>';
+        } elseif ($action==='impact_review') {
+            if(!$impact->can($actor,'impact_review')){http_response_code(403);exit('Impactbeoordeling niet toegestaan.');}
+            $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $hash=$_POST['hash']??null;$decision=$_POST['decision']??null;$reason=$_POST['reason']??null;
+            if(!is_int($id)||!is_string($hash)||!is_string($decision)||!is_string($reason))throw new InvalidArgumentException();
+            $impact->review($actor,$id,$hash,$decision,$reason);header('Location: '.$return.'&impact='.$id.'#impact',true,303);exit;
         } elseif ($action==='index_scenario') {
             foreach(['scenario_scope','from','to']as$field)if(!is_string($_POST[$field]??null))throw new InvalidArgumentException();
             if(!is_array($_POST['cost']??null))throw new InvalidArgumentException();
@@ -101,6 +140,7 @@ try {
     $local=static fn(string $utc):string=>(new DateTimeImmutable($utc,new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Europe/Amsterdam'))->format('d-m-Y H:i');
     echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Markt- &amp; Kennismonitor · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-dashboard.css"></head><body><main class="office-dashboard-page">';
     echo '<h1>Markt- &amp; Kennismonitor</h1><p>Openbare bronpublicaties voor gebouwonderhoud en renovatie. Dit is een bronselectie, geen goedgekeurd advies of indexering.</p>';
+    echo $impactHtml;
     echo '<section class="office-dash-panel"><h2>Weekoverzicht</h2><p>'.$e($week->modify('-7 days')->format('d-m-Y H:i')).' tot '.$e($week->format('d-m-Y H:i')).' (Amsterdam). Historische publicatiedatumselectie op de laatst bekende revisie; geen uitgegeven rapport.</p><nav class="office-dash-tabs" aria-label="Weekhistorie">';
     if ($week>=OfficeMarketMonitor::weekEnd($now)->modify('-5 years +7 days')) echo '<a href="?week='.$week->modify('-7 days')->format('Y-m-d').'">Vorige week</a>';
     if ($week<OfficeMarketMonitor::weekEnd($now)) echo '<a href="?week='.$week->modify('+7 days')->format('Y-m-d').'">Volgende week</a><a href="'.$path.'">Actueel</a>';
@@ -109,6 +149,10 @@ try {
     foreach ($rows as $row) {
         echo '<article class="office-dash-panel"><h3>'.$e($row['title']).'</h3><p>'.$e($row['category']).' · '.$e($row['publisher']).' · '.($row['source_code']==='rvo'?'bron-datering (created) ':'publicatie ').$e($local($row['published_at'])).($row['source_changed_at']!==null?' · gewijzigd bij bron '.$e($local($row['source_changed_at'])):'').'</p>';
         echo OfficeMarketReviewView::article($review,$monitor,$actor,$row,$csrf,$return);
+        if($csrf!==null&&$impact->ready()){
+            $latest=$review->history($actor,(int)$row['id'])[0]??null;
+            echo OfficeMarketImpactView::selector((int)$row['id'],$csrf,$return,$impact->canRequest($actor)&&($latest['status']??null)==='approved');
+        }
         echo '<p><a rel="noopener noreferrer" href="'.$e($row['url']).'">Open oorspronkelijke bron</a> · opgehaald '.$e($local($row['retrieved_at'])).'</p><details><summary>Bronbewijs</summary><p>Revisie-ID '.$e($row['id']).' · inhoud SHA-256 '.$e($row['content_sha256']).' · import SHA-256 '.$e($row['response_sha256']).'</p></details></article>';
     }
     echo '</section><section class="office-dash-panel"><h2>Bronnenregister · actuele importstatus</h2><p>Bij bronuitval blijven eerder opgeslagen revisies bestaan. Niet-geconfigureerde bronnen tellen niet mee als gecontroleerd.</p><div class="office-dash-grid" data-columns="2">';

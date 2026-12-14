@@ -5,6 +5,7 @@ require_once __DIR__.'/../src/Documents/OfficeMarketMonitorSchema.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketIndex.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketReview.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpact.php';
+require_once __DIR__.'/../src/Documents/OfficeMarketImpactView.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketWeekReport.php';
 require_once __DIR__.'/../src/Documents/OfficePdfWriter.php';
 require_once __DIR__.'/../src/Documents/OfficeReportPdfRenderer.php';
@@ -144,6 +145,8 @@ try {
     $impact=new $impactClass($db,$answer);$pub=(int)$source['id'];$session='fixture-session';$secret=str_repeat('s',32);
     $p=$impact->preview('1',$pub,'project',10,0,$session,$secret);
     $check($calls===0,'Preview does not call provider');
+    $view=\Brebo\Office\Documents\OfficeMarketImpactView::preview($p,[],'fixture-csrf','/office-test/beheer/marktmonitor?week=2026-12-14');
+    $check(str_contains($view,'name="consent"')&&str_contains($view,'name="ticket"')&&str_contains($view,'name="action" value="impact_request"')&&!str_contains($view,'Private CI title'),'Explicit preview form excludes private project title');
     try{$impact->request('1',$pub,'project',10,0,$session,$secret,$p['ticket'],false);throw new LogicException('No consent');}catch(DomainException){$check(true,'Consent required');}
     try{$impact->request('1',$pub,'project',10,0,'different',$secret,$p['ticket'],true);throw new LogicException('Invalid session');}catch(DomainException){$check(true,'Preview bound to session');}
     try{$impact->preview('2',$pub,'project',10,0,$session,$secret);throw new LogicException('No create grant');}catch(DomainException){$check(true,'Separate impact create grant');}
@@ -158,6 +161,10 @@ try {
     $iid=$impact->request('1',$pub,'project',10,0,$session,$secret,$p['ticket'],true);
     $check($impact->request('1',$pub,'project',10,0,$session,$secret,$p['ticket'],true)===$iid&&$calls===2,'Exact repeat does not call provider twice');
     $ir=$impact->read('2',$iid);$check($ir['status']==='pending'&&$ir['current'],'Proposal persisted pending');
+    $render=\Brebo\Office\Documents\OfficeMarketImpactView::proposal($ir,true,'fixture-csrf','/office-test/beheer/marktmonitor?week=2026-12-14','2');
+    $check(str_contains($render,'name="action" value="impact_review"')&&str_contains($render,'Geen vastgesteld impactbedrag'),'Review view separates suggestion and amount');
+    $own=\Brebo\Office\Documents\OfficeMarketImpactView::proposal($ir,true,'fixture-csrf','/office-test/beheer/marktmonitor','1');
+    $check(!str_contains($own,'name="action" value="impact_review"'),'No self-review button');
     try{$impact->review('1',$iid,$ir['content_sha256'],'approved','Zelf');throw new LogicException('Self review');}catch(DomainException){$check(true,'Self-review blocked');}
     try{$impact->read('3',$iid);throw new LogicException('Inactive');}catch(DomainException){$check(true,'Inactive access blocked');}
     $impact->review('2',$iid,$ir['content_sha256'],'approved','Fictieve onafhankelijke beoordeling');
