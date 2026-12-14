@@ -347,3 +347,5 @@ Oudere modulemomentopnamen, PR-lijsten en testdetails zijn herleidbaar in [de vo
 
 ### Finance investeringsplanning #2536 — in bouw
 14 december 2026: eerste bronbatch breidt bestaande OfficeInvestmentScenario uit met expliciete maandkasstromen, gespreide investeringen, cumulatief saldo, maximale netto financieringsbehoefte en duurzaam break-even op maandultimo. Geen tweede calculator, boeking, UI, dossieropslag of besluitvrijgave. CI, integratie, gebruikersacceptatie en vervolgschermen nog open.
+
+14 december 2026: #2538 uitgebreid met niet-opgeslagen maandprognose in bestaande FinanceCenter-tab Investeringen, bestaande leesrechten en CSRF, KPI's en chronologische tabel; geen boeking, opslag of goedkeuring. Nieuwe CI en ingelogde acceptatie vereist.
