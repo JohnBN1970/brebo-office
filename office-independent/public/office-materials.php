@@ -30,7 +30,7 @@ try{
    if($type==='project'&&ctype_digit($actor)&&ctype_digit($id))return (new \Brebo\Office\Project\OfficeNativeProjectAccess($db))->canRead((int)$actor,(int)$id);
    return false;
   });
-  return new \Brebo\Office\Materials\MaterialDocumentSource($db,$storage,$gate,new \Brebo\Office\Materials\MaterialSourceReader(\Brebo\Office\Materials\MaterialManagedExtraction::fromEnvironment()));
+  return new \Brebo\Office\Materials\MaterialDocumentSource($db,$storage,$gate,new \Brebo\Office\Materials\MaterialSourceReader(\Brebo\Office\Materials\MaterialManagedExtraction::fromEnvironment(),true));
  };
  $storeUpload=static function(string $path,string $filename,string $mime)use($db):int{
   // Fail before storing a binary when the central registry has not been installed.
@@ -101,7 +101,7 @@ try{
     }
     if($mapping===[])throw new DomainException('Koppel minimaal één bronkolom.');
     $selected=array_filter($matrix,static fn($key):bool=>is_int($key)&&$key>=$first-1,ARRAY_FILTER_USE_KEY);
-    $proposal=(new \Brebo\Office\Materials\MaterialImportRows())->proposeTable($selected,$mapping);
+    $proposal=(new \Brebo\Office\Materials\MaterialImportRows(true))->proposeTable($selected,$mapping);
     $proposal['source']=$original['source'];$proposal['matrix']=$matrix;$proposal['unmapped_tables']=$original['unmapped_tables']??[];
     $_SESSION['material_reviews'][$reviewToken]['proposal']=$proposal;
    }elseif(($_POST['action']??'')==='preview'){

@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-foreach(['MaterialImportRows','MaterialCatalogStore','MaterialCatalogPublisher','PdoMaterialCatalogStore','OfficeMaterialAccess','MaterialInvoiceSource']as$class)require_once __DIR__.'/../src/Materials/'.$class.'.php';
+foreach(['MaterialImportRows','MaterialSourceReader','MaterialCatalogStore','MaterialCatalogPublisher','PdoMaterialCatalogStore','OfficeMaterialAccess','MaterialInvoiceSource']as$class)require_once __DIR__.'/../src/Materials/'.$class.'.php';
 require_once __DIR__.'/../src/Finance/OfficeFinanceAccess.php';
 use Brebo\Office\Materials\{MaterialImportRows,MaterialCatalogPublisher,PdoMaterialCatalogStore,MaterialInvoiceSource,OfficeMaterialAccess};
 function catalogueExpect(bool $yes,string $message):void{if(!$yes)throw new RuntimeException($message);}
@@ -68,6 +68,22 @@ catalogueReject(fn()=>(new MaterialImportRows())->approve(array_replace($variant
 $old=$read->currentLinearStock((int)$ids[0]['id'],(int)$ids[0]['price_id'],'2026-12-12');
 $publisher->publish('alice',1,$source,[array_replace($row,['article_code'=>'L4000','unit'=>'m','price'=>'21','price_date'=>'2026-12-11','price_quantity'=>'1','source_price_unit'=>'handelslengte','use_per_price_unit'=>'4'])],1005);
 catalogueExpect($read->currentLinearStock((int)$ids[0]['id'],(int)$ids[0]['price_id'],'2026-12-12')===null&&$old['unit_price']==='20.0000','superseded selection rejected; captured revision unchanged');
+// The existing generic price/profile path must not acquire an unsupported
+// mapping merely because a supplier file also contains technical columns.
+$technicalCsv="Artikelcode;Omschrijving;Prijs;Eenheid;Profielcode;Handelslengte mm;Stuks per verpakking;Zaagprijsbasis\nL4000;Fictief profiel;18;m;wood-44x69;4000;1;handelslengte";
+$generic=(new \Brebo\Office\Materials\MaterialSourceReader())->read('fixture.csv','text/csv',$technicalCsv);
+$manual=(new \Brebo\Office\Materials\MaterialSourceReader(null,true))->read('fixture.csv','text/csv',$technicalCsv);
+catalogueExpect(count($generic['rows'])===1&&count($manual['rows'])===1,'both source review modes retain the material row');
+foreach(['stock_profile_key','stock_length_mm','stock_pack_size','stock_price_basis'] as $field){
+    catalogueExpect(!array_key_exists($field,$generic['mapping'])&&!array_key_exists($field,$generic['rows'][0]),'generic recognition retains its original field contract');
+    catalogueExpect(array_key_exists($field,$manual['mapping'])&&array_key_exists($field,$manual['rows'][0]),'explicit technical review recognizes stock columns');
+}
+catalogueExpect($manual['rows'][0]['stock_length_mm']==='4000'&&$manual['rows'][0]['approved']===false,'recognized geometry is not approval');
+$rejected=false;
+try{(new MaterialImportRows())->proposeTable([['4000']],['stock_length_mm'=>0]);}catch(InvalidArgumentException){$rejected=true;}
+catalogueExpect($rejected,'generic mapping rejects unsupported technical fields');
+$explicit=(new MaterialImportRows(true))->proposeTable([['4000']],['stock_length_mm'=>0]);
+catalogueExpect($explicit['rows'][0]['stock_length_mm']==='4000'&&$explicit['rows'][0]['approved']===false,'technical mapping requires explicit opt-in and remains unapproved');
 echo "MATERIAL_LINEAR_STOCK_REVIEW=PASS\n";
 $before=(int)$db->query('SELECT COUNT(*) FROM brebo_catalog_import')->fetchColumn();
 $mismatch=array_replace($row,['unit'=>'doos']);catalogueReject(fn()=>$publisher->publish('alice',1,['sha256'=>str_repeat('c',64),'reference'=>'office:document:125'],[$mismatch],1004));catalogueExpect((int)$db->query('SELECT COUNT(*) FROM brebo_catalog_import')->fetchColumn()===$before,'unit mismatch rolls back');
