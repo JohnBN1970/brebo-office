@@ -78,6 +78,16 @@ try {
     $status=match($code){'device_not_linked'=>401,'event_conflict'=>409,'report_rate_limit'=>429,default=>403};
     $reply($status,['ok'=>false,'error'=>$code]);
 }catch(Throwable $e){
-    error_log('OnSite project report failure: '.$e::class);
+    // Log only known internal codes; never log exception text, credentials, payloads or paths.
+    $safeCodes=['project_reports_not_available','database_unavailable','invalid_database_scope',
+        'private_storage_root_unavailable','storage_must_be_outside_webroot','office_messages_not_enabled',
+        'photo_processing_unavailable','photo_allocation_failed','photo_resize_failed','photo_encode_failed',
+        'document_temp_failed','document_write_failed','hash_failed','unsafe_storage_target',
+        'temporary_file_failed','open_failed','copy_failed','integrity_check_failed','storage_commit_failed',
+        'unsafe_storage_lock','storage_lock_failed','stored_original_integrity_failed',
+        'storage_directory_creation_failed','unsafe_storage_directory','original_metadata_conflict','original_unavailable'];
+    $code=$e instanceof RuntimeException && in_array($e->getMessage(),$safeCodes,true)
+        ? $e->getMessage() : 'unclassified';
+    error_log('OnSite project report failure: '.$e::class.' code='.$code);
     $reply(503,['ok'=>false,'error'=>'reports_unavailable']);
 }

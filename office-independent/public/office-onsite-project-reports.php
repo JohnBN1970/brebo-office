@@ -11,7 +11,8 @@ header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header('Referrer-Policy: no-referrer');
+// Same-origin HTML form POSTs need a real Origin; cross-origin referrers stay suppressed.
+header('Referrer-Policy: same-origin');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $fail=static function(int $code,string $message): never {http_response_code($code);exit($message);};
 $method=$_SERVER['REQUEST_METHOD']??'';
@@ -52,7 +53,8 @@ try{
         $expected=match($type){'photo'=>'image/jpeg','document'=>'application/pdf','voice'=>'audio/wav'};
         if($file['mime_type']!==$expected)throw new DomainException('invalid_attachment_type');
         header('Content-Type: '.$expected);
-        header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode($file['filename']));
+        $disposition=$type==='photo'&&($_GET['download']??'')!=='1'?'inline':'attachment';
+        header("Content-Disposition: ".$disposition."; filename*=UTF-8''".rawurlencode($file['filename']));
         header('Content-Length: '.filesize($file['path']));
         readfile($file['path']);exit;
     }
@@ -96,9 +98,10 @@ try{
         if(!$stillAuthorized)$fail(403,'Geen toegang tot deze melding.');
     }else $rows=$repo->forManager($operatorId,$project);
     echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OnSite projectmeldingen</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page"><main><section>';
-    echo '<p><a href="/office-test/projecten/detail?id='.$project.'&amp;tab=dossier">Terug naar projectdossier</a></p><h1>OnSite projectmeldingen</h1><p class="project-muted">Project '.$project.' · ontvangen berichten van medewerkers. Beoordelen is geen bestel-, kwaliteits- of opleveringsgoedkeuring.</p>';
+    echo '<p><a href="/office-test/projecten/detail?id='.$project.'&amp;tab=overzicht">Terug naar project</a></p><h1>OnSite · Communicatie</h1><p class="project-muted">Project '.$project.' · ontvangen berichten van medewerkers. Beoordelen is geen bestel-, kwaliteits- of opleveringsgoedkeuring.</p>';
     if(($_GET['saved']??'')==='1')echo '<p role="status">Beoordeling vastgelegd.</p>';
-    echo '<article class="project-panel" id="onsite-outbound"><h2>Verzend naar OnSite</h2>';
+    echo '<nav class="project-tool-links" aria-label="OnSite communicatie"><a href="#onsite-inbox">Inbox</a><a href="#onsite-outbound">Nieuw bericht</a><a href="#onsite-sent">Verzonden</a></nav>';
+    echo '<div class="project-onsite-canvas"><aside class="project-panel" id="onsite-outbound"><h2>Verzend naar OnSite</h2>';
     if($outbound===null)echo '<p>Rechtstreeks verzenden nog niet vrijgegeven op Office-test. Werkpakketten behouden hun bestaande vrijgave.</p>';
     else {
         $mailbox=$outbound->managementView($operatorId,$project);
@@ -116,7 +119,7 @@ try{
         foreach($mailbox['documents'] as $doc)echo '<label><input type="checkbox" name="documents[]" value="'.$h($doc['id']).'"> '.$h($doc['title'].' · '.$doc['mime_type']).'</label>';
         if(!OnSiteOfficeMessages::audioEnabled())echo '<p>Spraakbestanden blijven uitgeschakeld tot de afzonderlijke audiovrijgave.</p>';
         echo '</fieldset><button type="submit"'.($mailbox['people']===[]?' disabled':'').'>Verzend naar OnSite</button></form>';
-        echo '<h3>Verzonden berichten</h3>';
+        echo '<h3 id="onsite-sent">Verzonden berichten</h3>';
         if($mailbox['sent']===[])echo '<p>Geen uitgaande berichten.</p>';
         foreach($mailbox['sent'] as $sent){
             echo '<details><summary>'.$h($sent['sent_at']).' UTC · '.$h(mb_strimwidth($sent['body'],0,72,'…','UTF-8')).'</summary><p>'.nl2br($h($sent['body']),false).'</p>';
@@ -130,10 +133,10 @@ try{
             echo '</tbody></table></details>';
         }
     }
-    echo '</article>';
+    echo '</aside><section id="onsite-inbox" aria-label="Ontvangen meldingen"><h2>Inbox</h2>';
     if($rows===[])echo '<p>Geen meldingen ontvangen.</p>';
     foreach($rows as $row){
-        echo '<article class="project-panel"><h2>'.$h($kinds[$row['kind']]??$row['kind']).' · '.$h($row['display_name']).'</h2>';
+        echo '<article class="project-panel" id="melding-'.$h($row['event_id']).'"><h2>'.$h($kinds[$row['kind']]??$row['kind']).' · '.$h($row['display_name']).'</h2>';
         echo '<p class="project-muted">'.$h($row['received_at']).' UTC · '.$h($row['source_language']??'Taal onbekend').' · '.$h($row['package_code']??'Algemeen project');
         if($row['release_revision']!==null)echo ' · revisie '.$h($row['release_revision']);
         echo '</p><p><strong>Originele tekst</strong></p><p>'.nl2br($h($row['original_text']),false).'</p>';
@@ -151,7 +154,7 @@ try{
         }
         foreach($row['photos'] as $photo){
             $link=$url.'&event='.rawurlencode($row['event_id']).'&photo='.(int)$photo['document_id'];
-            echo '<p><a href="'.$h($link).'">Projectfoto '.$h($photo['position']).' openen</a></p>';
+            echo '<figure class="project-onsite-photo"><a href="'.$h($link).'" target="_blank" rel="noopener"><img src="'.$h($link).'" loading="lazy" decoding="async" alt="Projectfoto '.$h($photo['position']).'"></a><figcaption><a href="'.$h($link).'&amp;download=1">Download foto '.$h($photo['position']).'</a></figcaption></figure>';
         }
         foreach($row['documents'] as $document){
             $link=$url.'&event='.rawurlencode($row['event_id']).'&document='.(int)$document['document_id'];
@@ -165,7 +168,7 @@ try{
         else echo '<form method="post" action="'.$h($url).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="review"><input type="hidden" name="event" value="'.$h($row['event_id']).'"><label>Interne beoordeling / vervolgactie <textarea name="note" rows="3" maxlength="2000" required></textarea></label><button type="submit">Beoordeling vastleggen</button></form>';
         echo '</article>';
     }
-    echo '</section></main></body></html>';
+    echo '</section></div></section></main></body></html>';
 }catch(InvalidArgumentException $e){$fail(422,'Ongeldige gegevens.');}
 catch(DomainException $e){$fail(403,'Geen toegang of melding reeds beoordeeld.');}
 catch(Throwable $e){error_log('Office OnSite reports failure: '.$e::class);$fail(503,'OnSite-meldingen tijdelijk niet beschikbaar.');}

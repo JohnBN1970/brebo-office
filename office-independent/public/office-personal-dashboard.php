@@ -106,6 +106,10 @@ if($view==='finance')echo '<link rel="stylesheet" href="/office-test/assets/offi
 echo '</head><body><main class="office-dashboard-page"><div class="office-dash-heading"><div><h1>'.$titles[$view].'</h1><p>'.$e($descriptions[$view]).'</p></div></div><nav class="office-dash-tabs" aria-label="Dashboards">';
 foreach($titles as $key=>$title){if($key==='finance'&&!$suite['finance'])continue;echo '<a href="/office-test/mijn-dashboard?view='.$key.'"'.($view===$key?' aria-current="page"':'').'>'.$e($title).'</a>';}
 echo '</nav>';
+if($view==='projects'){
+    require_once dirname(__DIR__).'/src/Dashboard/OfficeProjectActivity.php';
+    echo \Brebo\Office\Dashboard\OfficeProjectActivity::panel($db,(string)$operator->operatorId,'office-dash-panel');
+}
 if($view==='finance'){
   // The existing financial dashboard owns the figures, draft counts and work
   // queue. The same widgets remain available in the personal dashboard builder.

@@ -4,7 +4,7 @@ header('Cache-Control: no-store, private');
 header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if (!in_array($method,['GET','POST'],true)) { header('Allow: GET, POST'); http_response_code(405); exit; }
 if (getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled' || getenv('OFFICE_CRM_AUTH_MODE')!=='session_only'
@@ -71,7 +71,7 @@ if ($method==='POST') {
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             if (isset($result['issued'],$result['draft'])) {
                 $preview=\Brebo\Office\Crm\OfficeDealCustomerIntakePanel::preview($db,$id,(int)$operator->operatorId,$_SESSION['crm_opportunity_csrf'],$result['issued'],$result['draft']);
-                echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Klantuitnodiging · Office</title><style>body{font:15px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:760px;margin:24px auto;background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:24px}label{display:block;margin:14px 0}input:not([type=hidden]):not([type=checkbox]),textarea,select{box-sizing:border-box;width:100%;font:inherit;padding:10px;border:1px solid #cbd5e1;border-radius:6px}button{font:inherit;background:#175a91;color:#fff;border:0;border-radius:6px;padding:12px 16px}a{color:#175a91}</style></head><body><main>'.$preview.'</main></body></html>';
+                echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Klantuitnodiging · Office</title><link rel="stylesheet" href="/office-test/assets/office-forms.css"></head><body class="office-deal-invitation"><main>'.$preview.'</main></body></html>';
                 exit;
             }
             $_SESSION['deal_customer_intake_notice']=['id'=>$id,'message'=>$result['notice']];
@@ -574,9 +574,12 @@ if (\Brebo\Office\Intake\OfficeMount::isTest() && getenv('OFFICE_CRM_LEADS_SCHEM
         $leadOriginHtml = '<p>Leadherkomst tijdelijk niet beschikbaar.</p>';
     }
 }
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deal · BREBO Office</title><style>body{font:15px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:1440px;margin:auto;padding:24px}section,.deal-head,.panel{background:white;border:1px solid #dbe1e8;border-radius:12px;padding:24px;margin-bottom:16px}h1{margin:8px 0}h2{font-size:19px}label{display:block;margin:14px 0}select,input:not([type=hidden]),textarea{padding:10px;width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:6px}button{padding:10px 16px;background:#175a91;color:white;border:0;border-radius:6px}a{color:#175a91}.phases,.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.phases span,.tabs a{padding:10px 14px;border-radius:6px;background:#edf2f7;text-decoration:none}.phases .active,.tabs .active{background:#175a91;color:white}.workspace-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px}.metrics{display:flex;gap:24px;flex-wrap:wrap}.metrics div{min-width:130px}.metrics small{display:block;color:#526478}.metrics strong{font-size:20px}@media(max-width:760px){.workspace-grid{grid-template-columns:1fr}main{padding:12px}}.phases{flex-wrap:nowrap;gap:0;overflow-x:auto;padding:4px 0 8px}.phases span{flex:1 0 auto;min-width:90px;text-align:center;padding:14px 22px 14px 28px;margin-left:-12px;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%,14px 50%);border-radius:0;color:#fff;opacity:.65;font-weight:600}.phases span:first-child{margin-left:0;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%);padding-left:16px}.phases span.active{opacity:1;box-shadow:inset 0 -5px 0 rgba(0,0,0,.35);font-weight:800}.phases .phase-prospect{background:#475569}.phases .phase-opportunity{background:#1d4ed8}.phases .phase-proposal{background:#0e7490}.phases .phase-negotiation{background:#6d28d9}.phases .phase-onhold{background:#a16207}.phases .phase-won{background:#15803d}.phases .phase-lost{background:#b91c1c}.deal-head{border-color:#dbe1e8;border-radius:8px}.workspace-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}.workspace-grid .panel{margin:0;padding:20px;border:1px solid #dbe1e8;border-radius:8px;box-shadow:none;min-width:0}.panel h2{font-size:16px;font-weight:650;margin:0 0 16px;padding-bottom:12px;border-bottom:1px solid #e8ecf0}.panel label{font-size:13px;font-weight:600;color:#475569}.panel input,.panel textarea,.panel select{margin-top:6px;font:inherit;font-weight:400;color:#19293a;background:#fff}.panel button{cursor:pointer}.panel button:focus-visible,.panel a:focus-visible{outline:2px solid #175a91;outline-offset:3px}main>section.workspace-body{background:transparent;border:0;padding:0}.workspace-body>.panel{margin-top:20px;border-radius:8px}.workspace-body>.panel h2{margin-top:0}@media(max-width:760px){.workspace-grid{grid-template-columns:1fr}}.contact-row{border-top:1px solid #e8ecf0;padding:12px 0}.contact-row p{margin:4px 0;color:#526478;overflow-wrap:anywhere}.panel h3{font-size:16px;margin:0 0 8px}.commercial-fields{display:grid;grid-template-columns:1fr;gap:5px;margin:0}.commercial-fields dt{font-size:13px;color:#526478}.commercial-fields dd{margin:0 0 12px;font-weight:600;overflow-wrap:anywhere}</style></head><body><main><header class="deal-head"><a href="/office-test/crm/verkoopkansen">← Deals</a><h1>'.$h($item['title']).'</h1><p>Deal #'.$id.' · Revisie '.(int)$item['revision'].'</p>'.$leadOriginHtml.'<div class="phases" aria-label="Dealfasen">';
-foreach (['prospect','opportunity','proposal','negotiation','onhold','won','lost'] as $phase) echo '<span class="phase-'.$h($phase).($item['stage']===$phase?' active':'').'"'.($item['stage']===$phase?' aria-current="step"':'').'>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($phase)).'</span>';
-echo '</div><div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Dataversie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deal · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-forms.css"></head><body class="office-deal-detail"><main><header class="deal-head"><a href="/office-test/crm/verkoopkansen">← Deals</a><h1>'.$h($item['title']).'</h1><p>Deal #'.$id.' · Revisie '.(int)$item['revision'].'</p>'.$leadOriginHtml;
+require_once dirname(__DIR__).'/src/Intake/OfficePhaseChevronView.php';
+$dealPhases=[];
+foreach (['prospect','opportunity','proposal','negotiation','onhold','won','lost'] as $phase) $dealPhases[$phase]=\Brebo\Office\Crm\OfficeCrmFunnel::label($phase);
+echo \Brebo\Office\Intake\OfficePhaseChevronView::render($dealPhases,(string)$item['stage'],'Dealfasen');
+echo '<div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Dataversie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
 foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.($tab===$key?' class="active" aria-current="page"':'').'>'.$h($label).'</a>';
 echo '</nav></header><section class="workspace-body">';
 if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
@@ -625,7 +628,7 @@ if ($tab==='historie') {
             };
             if (!$rows) echo '<p>Nog geen geregistreerde mutaties.</p>';
             foreach ($rows as $row) {
-                echo '<div style="border-bottom:1px solid #dbe1e8;padding:12px 0;overflow-wrap:anywhere"><strong>'.$h($labels[$row['field_code']]??$row['field_code']).'</strong><p><del>'.$h($format($row['old_value'])).'</del> → '.$h($format($row['new_value'])).'</p><small>'.$h($row['changed_at']).' · Account #'.(int)$row['actor_id'].' · Dataversie '.(int)$row['data_version'].' · '.$h($row['source']).'</small></div>';
+                echo '<div class="office-dossier-history-row"><strong>'.$h($labels[$row['field_code']]??$row['field_code']).'</strong><p><del>'.$h($format($row['old_value'])).'</del> → '.$h($format($row['new_value'])).'</p><small>'.$h($row['changed_at']).' · Account #'.(int)$row['actor_id'].' · Dataversie '.(int)$row['data_version'].' · '.$h($row['source']).'</small></div>';
             }
             if (count($rows)===100) echo '<p>Laatste 100 mutaties weergegeven.</p>';
         } catch (Throwable $e) {echo '<p>Wijzigingshistorie tijdelijk niet beschikbaar.</p>';}
@@ -686,7 +689,7 @@ if ($operator->canEditCrm && $item['status']==='open' && !in_array($item['stage'
     $error=$_SESSION['deal_commercial_error']??null;
     if (is_array($error) && $error['id']===$id) {
         unset($_SESSION['deal_commercial_error']);
-        echo '<p role="alert" style="color:#b91c1c">Commerciële gegevens niet opgeslagen. Controleer de invoer en actuele revisie.</p>';
+        echo '<p role="alert" class="office-dossier-error">Commerciële gegevens niet opgeslagen. Controleer de invoer en actuele revisie.</p>';
         if ((int)$error['revision']===(int)$item['revision']) $values=array_replace($values,$error['fields']);
     }
     echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
@@ -706,7 +709,7 @@ if (getenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED')==='enabled') {
         if (($_SESSION['deal_category_error']??null)===$id) {unset($_SESSION['deal_category_error']);echo '<p role="alert">Categorieën niet opgeslagen. Controleer de actuele Deal en probeer opnieuw.</p>';}
         if ($editable) echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
         foreach ($catalog as $code=>$label) {
-            if ($editable) echo '<label style="display:flex;align-items:center;gap:8px"><input style="width:auto" type="checkbox" name="categories[]" value="'.$h($code).'"'.(in_array($code,$categories,true)?' checked':'').'>'.$h($label).'</label>';
+            if ($editable) echo '<label class="office-dossier-choice"><input type="checkbox" name="categories[]" value="'.$h($code).'"'.(in_array($code,$categories,true)?' checked':'').'>'.$h($label).'</label>';
             elseif (in_array($code,$categories,true)) echo '<p>'.$h($label).'</p>';
         }
         if ($editable) echo '<button name="action" value="save_deal_categories">Categorieën opslaan</button></form>';
@@ -729,7 +732,7 @@ if (getenv('OFFICE_CRM_DEAL_TEAM_SCHEMA_VERIFIED')==='enabled') {
         if (is_array($validation) && (int)$validation['id']===$id) {
             unset($_SESSION['deal_team_validation']);
             if ($editable && (int)$validation['revision']===(int)$item['revision']) {
-                echo '<p role="alert" style="color:#991b1b;background:#fef2f2;padding:12px;border:1px solid #fecaca;border-radius:6px">Vervanger moet een andere medewerker zijn. Kies een andere medewerker of laat Vervanger voorlopig leeg.</p>';
+                echo '<p role="alert" class="office-dossier-error office-dossier-error-box">Vervanger moet een andere medewerker zijn. Kies een andere medewerker of laat Vervanger voorlopig leeg.</p>';
                 $available=array_column($people,null,'id');
                 foreach ($validation['team'] as $role=>$person) {
                     if ($person===null) unset($team[$role]);
