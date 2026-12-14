@@ -83,7 +83,8 @@ export function extractMarketWeekResult(request:MarketWeekRequest,raw:unknown):M
     if(/https?:\/\/|www\./i.test(line))return fail();
     const fields=line.split("|").map(s=>s.trim());
     if(fields.length!==11||fields.some(s=>!s||encoder.encode(s).byteLength>350))return fail();
-    const [category,publication_date,classification,summary,relevance,reserve,lifespan,quality,execution,action,uncertainty]=fields;
+    // Length and all eleven nonempty, bounded fields were checked immediately above.
+    const [category,publication_date,classification,summary,relevance,reserve,lifespan,quality,execution,action,uncertainty]=fields as [string,string,string,string,string,string,string,string,string,string,string];
     // Date-only evidence: Monday publications go in the following edition, as in the feed monitor.
     if(!marketWeekCategories.some(v=>v===category)||!marketWeekClassifications.some(v=>v===classification)||
       !validDate(publication_date)||publication_date<marketWeekStart(request.week_end)||publication_date>=request.week_end||

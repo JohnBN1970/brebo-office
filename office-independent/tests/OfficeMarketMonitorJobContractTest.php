@@ -29,15 +29,17 @@ $installer=file_get_contents($root.'/deployment/vps/market-monitor-install.sh');
 foreach(['ROOT_REQUIRED','PRIVATE_ROOT_COPY_REQUIRED','ACTIVE_RELEASE_MISMATCH','flock -n 9','REVIEWED_BLOB_MISMATCH','MARKET_BACKUP=PASS','gzip -t','--install-units','MARKET_UNITS=INSTALLED_NOT_STARTED'] as $guard)
     if(!str_contains($installer,$guard))throw new RuntimeException('Missing install guard: '.$guard);
 if(str_contains($installer,'systemctl enable')||str_contains($installer,'systemctl start'))throw new RuntimeException('Unit installer must not activate runtime');
+$chain=file_get_contents($root.'/src/Documents/OfficeMarketSchemaChain.php');
+foreach(['OfficeMarketImpactFinance','OfficeMarketIndex'] as $retired)
+    if(str_contains($installer,$retired)||str_contains($chain,$retired)||str_contains($cli,$retired))
+        throw new RuntimeException('Retired financial schema remains in active installer: '.$retired);
 foreach([
     ['src/Documents/OfficeMarketImpact.php','16b96925c888a5647caddb3505039ad0a9242de8'],
     ['src/Documents/OfficeMarketImpactContext.php','9fca94a9a1cf5a2cbc2586c8fdc1440edccfa647'],
-    ['src/Documents/OfficeMarketImpactFinance.php','9626bbf50e4548222c2d17e549c34f1e169c925d'],
-    ['src/Documents/OfficeMarketIndex.php','83ee0708b404877c5d7637211e01a4fbae128e9d'],
     ['src/Documents/OfficeMarketMonitor.php','9d3bab6528232cbc0ee2faf1d7e69e92c2313423'],
     ['src/Documents/OfficeMarketMonitorSchema.php','74885d11aacc120e75069b4e45dce01a01850a63'],
-    ['src/Documents/OfficeMarketReview.php','d50802509b278b40d7b8a82111018352a88c8b20'],
-    ['src/Documents/OfficeMarketSchemaChain.php','6800c09d498da6d85356570265c06401afd17d96'],
+    ['src/Documents/OfficeMarketReview.php','d02591593256ca0f1ebbb1d9a0c45dc3f8d440d9'],
+    ['src/Documents/OfficeMarketSchemaChain.php','db5e7c149b05313264916a0684824b3ac0656c31'],
     ['deployment/vps/brebo-office-test-market-monitor.service','03a6c5edb92838dffd94161b89d71a76fe5b1e4b'],
     ['deployment/vps/brebo-office-test-market-monitor.timer','f274bf5b5f969cebf1b35fbf9c4f30f2de84ad8b'],
 ] as [$relative,$hash]){

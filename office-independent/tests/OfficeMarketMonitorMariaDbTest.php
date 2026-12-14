@@ -33,11 +33,16 @@ try {
         $db->exec('CREATE TABLE '.$name.' '.$definition);$created[]=$name;
     }
     $chain=\Brebo\Office\Documents\OfficeMarketSchemaChain::class;
-    $pendingSchemaPlan=['MONITOR'=>'PENDING','INDEX'=>'PENDING','REVIEW'=>'PENDING','IMPACT'=>'PENDING','FINANCE'=>'PENDING'];
+    $pendingSchemaPlan=['MONITOR'=>'PENDING','REVIEW'=>'PENDING','IMPACT'=>'PENDING'];
     $check($chain::run($db)===$pendingSchemaPlan,'Complete initial read-only chain plan');
     $check((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===0,'No ledger write in plan');
+    $db->exec('CREATE TABLE office_market_impact_proposals (id INT PRIMARY KEY)');$created[]='office_market_impact_proposals';
+    try{$chain::run($db);throw new LogicException('Orphan table');}catch(RuntimeException $e){$check($e->getMessage()==='MARKET_CHAIN_ORPHAN_TABLE_IMPACT','Orphan active schema blocks chain before DDL');}
+    $db->exec('DROP TABLE office_market_impact_proposals');array_pop($created);
+    // Legacy schemas are not touched by the live plan; explicit legacy fixtures below
+    // are isolated disposable test setup for regression of the retired apply boundary.
     $db->exec('CREATE TABLE office_market_impact_finance (id INT PRIMARY KEY)');$created[]='office_market_impact_finance';
-    try{$chain::run($db);throw new LogicException('Orphan table');}catch(RuntimeException $e){$check($e->getMessage()==='MARKET_CHAIN_ORPHAN_TABLE_FINANCE','Orphan schema blocks entire chain before DDL');}
+    $check($chain::run($db)===$pendingSchemaPlan,'Retired financial table excluded from installer plan');
     $db->exec('DROP TABLE office_market_impact_finance');array_pop($created);
     $check(Schema::migrate($db,false)==='PENDING','Read-only plan');
     $check(Schema::migrate($db,true)==='VERIFIED','Install');
@@ -430,7 +435,7 @@ try {
     $revisionManual=$monitor->registerManual('1','eib',[...$manual,'title'=>'Renovatie CI handmatig herzien'],$now);
     $check($revisionManual['publication_id']!==$manualId&&$monitor->publication('2',$manualId)===null,'Manual revision makes old evidence stale');
     $verified=array_fill_keys(array_keys($pendingSchemaPlan),'VERIFIED');
-    $check($chain::run($db)===$verified&&$chain::run($db,true)===$verified,'Verified five-stage chain and idempotent application');
+    $check($chain::run($db)===$verified&&$chain::run($db,true)===$verified,'Verified source/review/read-context chain and idempotent application');
     $weekly=new ReflectionMethod(Monitor::class,'runWeeklyWithTransport');$calls=0;
     $fetch=static function(string $source)use(&$calls,$xml,$rvo):string{
         ++$calls;
@@ -484,11 +489,21 @@ try {
     $none=$researchResult;$none['status']='no_sources';$none['items']=[];
     $empty=$runResearch->invoke($review,$now,static fn()=>$none);
     $check($empty['analysis_status']==='no_sources','No source result is not fabricated news');
+    $failedAgain=$runResearch->invoke($review,$now,static fn()=>throw new RuntimeException('CI provider down again'));
+    $check($failedAgain['snapshot_id']!==$failed['snapshot_id']&&$review->latestScheduled('2',$week)['data']['analysis_status']==='research_failed','Recurring failure after no-source edition remains latest');
+    $check($runResearch->invoke($review,$now,static fn()=>throw new RuntimeException('CI same outage'))===$failedAgain,'Immediate unchanged failure is idempotent');
     $generated=$runResearch->invoke($review,$now,$provider);
     $check($generated['analysis_status']==='sources_found'&&$researchCalls===1,'Automatic public analysis captured');
     $generatedSnapshot=$review->snapshot('2',$week,$generated['snapshot_id']);
     $check($generatedSnapshot['data']['research']===$researchResult&&$review->latestScheduled('2',$week)===$generatedSnapshot,'Week report binds research and immutable proof');
     $check($runResearch->invoke($review,$now,$provider)===$generated&&$researchCalls===1,'Same successful week does not call provider twice');
+    putenv('OFFICE_TEST_AI_MARKET_WEEK_ENABLED=disabled');
+    $off=$runResearch->invoke($review,$now,$provider);
+    $check($off['analysis_status']==='not_enabled'&&$researchCalls===1,'Disabled research state visible without provider call');
+    putenv('OFFICE_TEST_AI_MARKET_WEEK_ENABLED=enabled');
+    $restored=$runResearch->invoke($review,$now,$provider);
+    $check($restored['snapshot_id']!==$generated['snapshot_id']&&$researchCalls===1&&$review->latestScheduled('2',$week)['data']['analysis_status']==='sources_found','Reactivation reuses validated research but records latest state');
+    $check($review->snapshot('2',$week,$generated['snapshot_id'])===$generatedSnapshot,'Original research edition immutable');
     $check($review->snapshot('2',$week,$autoId)===$auto,'Older source-only history unchanged');
     $html=\Brebo\Office\Documents\OfficeMarketReviewView::weeklyResearch($review,'2',$week,'/office-test/beheer/marktmonitor');
     $check(str_contains($html,'CI fictieve prijswaarneming')&&str_contains($html,'https://www.cbs.nl/voorbeeld')&&str_contains($html,'MJOP-reserveringen'),'Dashboard displays source-bound practical analysis');

@@ -15,8 +15,8 @@ describe("public weekly sector research",()=>{
   });
   it("binds a dated development to an actual tool annotation",()=>{
     const result=extractMarketWeekResult(request,raw(line,[citation]));
-    expect(result.items[0].sources).toEqual([{url:citation.url,title:citation.title}]);
-    expect(result.items[0].reserve).toBe("Mogelijk hoger");
+    expect(result.items[0]!.sources).toEqual([{url:citation.url,title:citation.title}]);
+    expect(result.items[0]!.reserve).toBe("Mogelijk hoger");
     expect(result.human_review_required).toBe(true);
     expect(extractMarketWeekResult(request,raw(line,[])).items).toEqual([]);
   });

@@ -202,6 +202,18 @@ final class OfficeMarketReview
             $data['origin']='scheduled';
             $data['analysis_status']=$analysisStatus;
             if($research!==null)$data['research']=$research;
+            // Keep the latest automatic edition authoritative even if a previous state recurs.
+            // Repeating the same immediately preceding content remains idempotent.
+            $last=$this->db->prepare('SELECT id,payload,content_sha256 FROM office_market_week_snapshots WHERE week_end=? AND author_id=0 ORDER BY id DESC LIMIT 1');
+            $last->execute([$data['week_end']]);$previous=$last->fetch(PDO::FETCH_ASSOC);
+            if($previous){
+                if(!hash_equals($previous['content_sha256'],hash('sha256',$previous['payload'])))throw new DomainException('MARKET_SNAPSHOT_UNAVAILABLE');
+                $priorData=json_decode($previous['payload'],true,32,JSON_THROW_ON_ERROR);
+                if(!is_array($priorData)||($priorData['week_end']??null)!==$data['week_end'])throw new DomainException('MARKET_SNAPSHOT_UNAVAILABLE');
+                unset($priorData['previous_edition']);
+                if(self::json($priorData)===self::json($data))return (int)$previous['id'];
+                $data['previous_edition']=(int)$previous['id'];
+            }
             $payload=self::json($data);
             if(strlen($payload)>200000)throw new RuntimeException('MARKET_WEEK_TOO_LARGE');
             $hash=hash('sha256',$payload);

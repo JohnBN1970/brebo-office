@@ -35,12 +35,10 @@ copy_reviewed(){
 }
 copy_reviewed "$release/src/Documents/OfficeMarketImpact.php" "$stage/Documents/OfficeMarketImpact.php" 16b96925c888a5647caddb3505039ad0a9242de8
 copy_reviewed "$release/src/Documents/OfficeMarketImpactContext.php" "$stage/Documents/OfficeMarketImpactContext.php" 9fca94a9a1cf5a2cbc2586c8fdc1440edccfa647
-copy_reviewed "$release/src/Documents/OfficeMarketImpactFinance.php" "$stage/Documents/OfficeMarketImpactFinance.php" 9626bbf50e4548222c2d17e549c34f1e169c925d
-copy_reviewed "$release/src/Documents/OfficeMarketIndex.php" "$stage/Documents/OfficeMarketIndex.php" 83ee0708b404877c5d7637211e01a4fbae128e9d
 copy_reviewed "$release/src/Documents/OfficeMarketMonitor.php" "$stage/Documents/OfficeMarketMonitor.php" 9d3bab6528232cbc0ee2faf1d7e69e92c2313423
 copy_reviewed "$release/src/Documents/OfficeMarketMonitorSchema.php" "$stage/Documents/OfficeMarketMonitorSchema.php" 74885d11aacc120e75069b4e45dce01a01850a63
-copy_reviewed "$release/src/Documents/OfficeMarketReview.php" "$stage/Documents/OfficeMarketReview.php" d50802509b278b40d7b8a82111018352a88c8b20
-copy_reviewed "$release/src/Documents/OfficeMarketSchemaChain.php" "$stage/Documents/OfficeMarketSchemaChain.php" 6800c09d498da6d85356570265c06401afd17d96
+copy_reviewed "$release/src/Documents/OfficeMarketReview.php" "$stage/Documents/OfficeMarketReview.php" d02591593256ca0f1ebbb1d9a0c45dc3f8d440d9
+copy_reviewed "$release/src/Documents/OfficeMarketSchemaChain.php" "$stage/Documents/OfficeMarketSchemaChain.php" db5e7c149b05313264916a0684824b3ac0656c31
 cat > "$stage/run.php" <<'PHP'
 <?php
 declare(strict_types=1);

@@ -7,18 +7,16 @@ use RuntimeException;
 
 require_once __DIR__.'/OfficeMarketMonitor.php';
 require_once __DIR__.'/OfficeMarketMonitorSchema.php';
-require_once __DIR__.'/OfficeMarketImpactFinance.php';
+require_once __DIR__.'/OfficeMarketImpact.php';
 
-/** One explicit additive migration chain, shared by the central installer and the VPS plan/apply/verify route. */
+/** Evidence, review and optional read-context only. Retired financial schemas are never installed here. */
 final class OfficeMarketSchemaChain
 {
     private static function steps():array{
         return [
             'MONITOR'=>[OfficeMarketMonitorSchema::class,OfficeMarketMonitor::MIGRATION,['office_market_imports','office_market_publications']],
-            'INDEX'=>[OfficeMarketIndex::class,OfficeMarketIndex::MIGRATION,['office_market_index_revisions']],
             'REVIEW'=>[OfficeMarketReview::class,OfficeMarketReview::MIGRATION,['office_market_assessments','office_market_week_snapshots']],
             'IMPACT'=>[OfficeMarketImpact::class,OfficeMarketImpact::MIGRATION,['office_market_impact_proposals']],
-            'FINANCE'=>[OfficeMarketImpactFinance::class,OfficeMarketImpactFinance::MIGRATION,['office_market_impact_finance']],
         ];
     }
     private static function access(PDO $db):void{
