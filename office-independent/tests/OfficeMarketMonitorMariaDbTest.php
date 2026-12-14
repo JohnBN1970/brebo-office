@@ -10,6 +10,7 @@ require_once __DIR__.'/../src/Documents/OfficeMarketImpactFinance.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketSchemaChain.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketCalcTransfer.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketReportTransfer.php';
+require_once __DIR__.'/../src/Documents/OfficeMarketDmjopTransfer.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketWeekReport.php';
 require_once __DIR__.'/../src/Documents/OfficePdfWriter.php';
 require_once __DIR__.'/../src/Documents/OfficeReportPdfRenderer.php';
@@ -386,6 +387,54 @@ try {
     $check($audit['event_kind']==='line_saved'&&str_contains($audit['reason'],$cfr['content_sha256']),'Native Calc history carries finance evidence');
     try{$ct->apply('1',$cfid,$cid,$cfr['content_sha256'],$ch);throw new LogicException('Duplicate Calc apply');}catch(DomainException){$check(true,'Applied evidence now stale; no duplicate update');}
     $check((int)$db->query('SELECT COUNT(*) FROM office_calc_crm_draft_changes WHERE draft_id=20')->fetchColumn()===1,'No duplicate history');
+    // Native DMJOP alternative: one asset, unchanged maintenance planning and reserves.
+    $db->exec("INSERT INTO office_buildings VALUES(101,'CI DMJOP','CI street','0000AA','CI city',1)");
+    $db->exec('INSERT INTO office_project_buildings VALUES(10,101)');
+    $dmjop=$d;
+    $policy=\Brebo\Office\Maintenance\OfficeMaintenancePolicy::example();
+    $policy['name']='CI DMJOP';$policy['plan_type']='dmjop';
+    $dmjop['maintenance_policy']=\Brebo\Office\Maintenance\OfficeMaintenancePolicy::save(null,$policy);
+    $dmjop=\Brebo\Office\Maintenance\OfficeMaintenanceInput::validate($dmjop);
+    $assetScenario='duurzaam';
+    $dmjop=\Brebo\Office\Maintenance\OfficeMaintenanceDmjop::saveAsset($dmjop,[
+        'scenario_id'=>$assetScenario,'measure_id'=>'m1','source_hash'=>\Brebo\Office\Maintenance\OfficeMaintenanceDmjop::sourceHash($dmjop,$assetScenario),
+        'method'=>'straight_line','source'=>'CI investering','acquisition_cents'=>100000,'residual_cents'=>10000,
+        'economic_life_years'=>10,'technical_life_years'=>20,'start_year'=>2027]);
+    $repo->save(1,101,$dmjop,0,'save_dmjop_asset');
+    $assetBefore=$repo->load(1,101)['dossier'];
+    $da=static function(array $payload)use($check):array{
+        $check($payload['candidates'][2]===['ref'=>'r3','kind'=>'dmjop_asset','label'=>'CI Onderhoud'],'DMJOP provider projection remains aliased');
+        return ['humanReviewRequired'=>true,'suggestedTools'=>[],'source'=>['source_sha256'=>$payload['source_sha256'],'context_sha256'=>$payload['context_sha256']],
+            'marketImpact'=>['human_review_required'=>true,'limitations'=>'Fictieve CI-uitkomst','findings'=>[['ref'=>'r3','relevance'=>'possible','financial_direction'=>'increase_possible',
+            'quality'=>'Toetsen','lifespan'=>'Geen nieuwe levensduur vastgesteld','execution'=>'Controleren','reason'=>'Fictieve bron','next_check'=>'Controleer toepasselijkheid']]]];
+    };
+    $di=new $impactClass($db,$da);$dp=$di->preview('1',$pub,'maintenance',101,0,$session,$secret);
+    $did=$di->request('1',$pub,'maintenance',101,0,$session,$secret,$dp['ticket'],true);
+    $dr=$di->read('2',$did);$di->review('2',$did,$dr['content_sha256'],'approved','CI DMJOP bron akkoord');
+    $assetRaw=$raw;$assetRaw['labor']['cents']='100000';
+    $dfArgs=['1',$did,$dr['content_sha256'],'r3','maintenance','2026-10','2026-11',$assetRaw,'CI onderbouwde aanschafwaardesplitsing'];
+    $df=$financial->preview(...$dfArgs);$dfid=$financial->capture(...[...$dfArgs,$financeClass::previewHash($df)]);
+    $dfr=$financial->read('2',$dfid,$did);$financial->review('2',$dfid,$did,$dfr['content_sha256'],'approved','CI onafhankelijke investeringsbeoordeling');
+    $dt=new \Brebo\Office\Documents\OfficeMarketDmjopTransfer($db);
+    try{$dt->preview('2',$dfid,$did,$dfr['content_sha256']);throw new LogicException('No DMJOP apply permission');}catch(DomainException){$check(true,'DMJOP apply grant required');}
+    $dprev=$dt->preview('1',$dfid,$did,$dfr['content_sha256']);$dhash=$financeClass::previewHash($dprev);
+    $check($dprev['old_schedule']['acquisition_cents']===100000&&$dprev['new_schedule']['acquisition_cents']===108000
+        &&$dprev['old_schedule']['years'][0]['depreciation_cents']===9000&&$dprev['new_schedule']['years'][0]['depreciation_cents']===9800,
+        'Exact native depreciation comparison');
+    try{$dt->apply('1',$dfid,$did,$dfr['content_sha256'],str_repeat('0',64));throw new LogicException('Forged DMJOP preview');}catch(DomainException){$check(true,'DMJOP preview binding');}
+    $db->exec("INSERT INTO office_maintenance_reports(report_id,building_id,dossier_revision,scenario_id,snapshot,sha256,created_by_operator_id) VALUES('ci-dmjop-issued',101,1,'duurzaam','immutable-ci-dmjop',SHA2('immutable-ci-dmjop',256),1)");
+    $dsaved=$dt->apply('1',$dfid,$did,$dfr['content_sha256'],$dhash);
+    $assetAfter=$repo->load(1,101)['dossier'];
+    $check($dsaved['revision']===2&&$assetAfter['dmjop_assets'][$assetScenario]===$assetBefore['dmjop_assets'][$assetScenario]
+        &&$assetAfter['dmjop_assets'][$dsaved['scenario_id']]['m1']['acquisition_cents']===108000,'Native DMJOP stores new alternative without overwriting existing asset');
+    $oldPlan=\Brebo\Office\Maintenance\OfficeMaintenancePlan::build($assetBefore,$assetScenario);
+    $newPlan=\Brebo\Office\Maintenance\OfficeMaintenancePlan::build($assetAfter,$dsaved['scenario_id']);
+    $check($oldPlan['summary']===$newPlan['summary']&&$oldPlan['occurrences']===$newPlan['occurrences']
+        &&$oldPlan['years']===$newPlan['years'],'No second expense, reserve or planning mutation');
+    $check($newPlan['dmjop']['assets'][0]['status']==='assessed'&&$newPlan['dmjop']['assets'][0]['schedule']['years'][0]['depreciation_cents']===9800,'Native DMJOP projection current');
+    $check($db->query("SELECT snapshot FROM office_maintenance_reports WHERE report_id='ci-dmjop-issued'")->fetchColumn()==='immutable-ci-dmjop'
+        &&$db->query('SELECT action FROM office_maintenance_revisions WHERE building_id=101 AND revision=2')->fetchColumn()==='save_dmjop_asset','Original issued evidence and native audit preserved');
+    try{$dt->apply('1',$dfid,$did,$dfr['content_sha256'],$dhash);throw new LogicException('Duplicate DMJOP apply');}catch(DomainException){$check(true,'Repeated transfer cannot mutate twice');}
     $db->exec("UPDATE office_projects SET title='New revision' WHERE id=10");
     $check(!$impact->read('1',$iid)['current'],'Approved evidence visibly stale after domain revision');
     $db->exec("DELETE FROM office_project_memberships WHERE project_id=10 AND operator_id=2");

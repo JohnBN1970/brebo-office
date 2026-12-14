@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView,OfficeMarketReview,OfficeMarketReviewView,OfficeMarketWeekReport,OfficeMarketImpact,OfficeMarketImpactView,OfficeMarketImpactFinance,OfficeMarketImpactFinanceView,OfficeMarketCalcTransfer,OfficeMarketReportTransfer};
+use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView,OfficeMarketReview,OfficeMarketReviewView,OfficeMarketWeekReport,OfficeMarketImpact,OfficeMarketImpactView,OfficeMarketImpactFinance,OfficeMarketImpactFinanceView,OfficeMarketCalcTransfer,OfficeMarketReportTransfer,OfficeMarketDmjopTransfer};
 use Brebo\Office\Intake\{OfficeMount,WebsiteOfficeCrmCookieSessionProvider,WebsiteOfficeCrmSessionRepository};
 
 header('Cache-Control: no-store, private');
@@ -22,6 +22,7 @@ require_once $src.'Documents/OfficeMarketImpactFinance.php';
 require_once $src.'Documents/OfficeMarketImpactFinanceView.php';
 require_once $src.'Documents/OfficeMarketCalcTransfer.php';
 require_once $src.'Documents/OfficeMarketReportTransfer.php';
+require_once $src.'Documents/OfficeMarketDmjopTransfer.php';
 $path=OfficeMarketMonitor::ROUTE;
 if (!OfficeMarketMonitor::enabled() || parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)!==$path) {
     http_response_code(404); exit('Marktmonitor niet beschikbaar.');
@@ -164,6 +165,19 @@ try {
             }
             $data=$finance->preview(...$args);
             $impactHtml=OfficeMarketImpactFinanceView::preview($data,$csrf,$return);
+        } elseif (in_array($action,['impact_dmjop_preview','impact_dmjop_apply'],true)) {
+            if(!$finance->can($actor,'impact_finance_apply')){http_response_code(403);exit('Overdracht naar DMJOP niet toegestaan.');}
+            $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $pid=filter_var($_POST['proposal_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $hash=$_POST['hash']??null;if(!is_int($id)||!is_int($pid)||!is_string($hash))throw new InvalidArgumentException();
+            $transfer=new OfficeMarketDmjopTransfer($db);
+            if($action==='impact_dmjop_apply'){
+                if(($_POST['confirm']??null)!=='yes'||!is_string($_POST['preview_hash']??null))throw new InvalidArgumentException();
+                $saved=$transfer->apply($actor,$id,$pid,$hash,$_POST['preview_hash']);
+                header('Location: /office-test/onderhoud?building_id='.$saved['building_id'].'&scenario_id='.rawurlencode($saved['scenario_id']),true,303);exit;
+            }
+            $data=$transfer->preview($actor,$id,$pid,$hash);
+            $impactHtml=OfficeMarketImpactFinanceView::dmjopPreview($data,$csrf,$return);
         } elseif (in_array($action,['impact_calc_preview','impact_calc_apply'],true)) {
             if(!$finance->can($actor,'impact_finance_apply')){http_response_code(403);exit('Overdracht naar Calc niet toegestaan.');}
             $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);

@@ -64,7 +64,22 @@ final class OfficeMarketImpactFinanceView
         if($apply&&$row['current']&&$row['status']==='approved'&&$row['data']['item']['kind']==='line'
             &&$row['data']['scenario']['status']==='reviewed_measurement_scenario')
             $h.='<form method="post" action="'.self::e($url).'#impact-finance">'.self::hidden('csrf',$csrf).self::hidden('action','impact_calc_preview').self::hidden('id',$row['id']).self::hidden('proposal_id',$row['proposal_id']).self::hidden('hash',$row['content_sha256']).'<button>Prijswijziging concept-Calc voorbereiden</button></form>';
+        if($apply&&$row['current']&&$row['status']==='approved'&&$row['data']['item']['kind']==='dmjop_asset'
+            &&$row['data']['scenario']['status']==='reviewed_measurement_scenario')
+            $h.='<form method="post" action="'.self::e($url).'#impact-finance">'.self::hidden('csrf',$csrf).self::hidden('action','impact_dmjop_preview').self::hidden('id',$row['id']).self::hidden('proposal_id',$row['proposal_id']).self::hidden('hash',$row['content_sha256']).'<button>DMJOP-afschrijvingsalternatief voorbereiden</button></form>';
         return $h.'</section>';
+    }
+    public static function dmjopPreview(array $data,string $csrf,string $url):string{
+        $old=$data['old_schedule'];$new=$data['new_schedule'];
+        $h='<section class="office-dash-panel" id="impact-finance"><h2>Nieuw DMJOP-afschrijvingsalternatief</h2><p>'.self::e($data['label']).' · bronalternatief '.self::e($data['source_scenario']).'</p><p>De native DMJOP-rekenkern heeft één investering herberekend. Restwaarde, technische en economische levensduur en aanvangsjaar blijven ongewijzigd. De technische planning, kasstromen en MJOP-reserve wijzigen niet.</p><p>Andere investeringen ('.self::e($data['other_asset_count']).'), energiemodellen en subsidiegrondslagen worden niet automatisch overgenomen. Het nieuwe scenario is geen volledige nieuwe DMJOP-beoordeling.</p><table><thead><tr><th>Investering</th><th>Bestaand</th><th>Nieuw alternatief</th></tr></thead><tbody>';
+        foreach(['acquisition_cents'=>'Aanschafwaarde','residual_cents'=>'Restwaarde','depreciable_cents'=>'Afschrijfbare waarde'] as $key=>$label)
+            $h.='<tr><th>'.self::e($label).'</th><td>'.self::money($old[$key]).'</td><td>'.self::money($new[$key]).'</td></tr>';
+        $h.='</tbody></table><p>Economische levensduur: '.self::e($old['economic_life_years']).' jaar · technische levensduur: '.self::e($old['technical_life_years']).' jaar · start '.self::e($old['start_year']).'.</p><table><thead><tr><th>Jaar</th><th>Bestaande afschrijving</th><th>Nieuwe afschrijving</th><th>Nieuwe boekwaarde einde jaar</th></tr></thead><tbody>';
+        foreach($old['years'] as $i=>$year)$h.='<tr><th>'.self::e($year['year']).'</th><td>'.self::money($year['depreciation_cents']).'</td><td>'.self::money($new['years'][$i]['depreciation_cents']).'</td><td>'.self::money($new['years'][$i]['closing_cents']).'</td></tr>';
+        return $h.'</tbody></table><form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','impact_dmjop_apply')
+            .self::hidden('id',$data['id']).self::hidden('proposal_id',$data['proposal_id']).self::hidden('hash',$data['financial_sha256'])
+            .self::hidden('preview_hash',OfficeMarketImpactFinance::previewHash($data))
+            .'<label><input type="checkbox" name="confirm" value="yes" required> Ik geef akkoord om deze afzonderlijke afschrijvingsvergelijking als nieuw alternatief op te slaan, zonder de bestaande scenario’s te wijzigen.</label><button>Opslaan via DMJOP</button></form></section>';
     }
     public static function calcPreview(array $data,string $csrf,string $url):string{
         $h='<section class="office-dash-panel" id="impact-finance"><h2>Conceptcalculatie · prijswijziging voorvertoning</h2><p>'.self::e($data['label']).' · '.self::e($data['quantity'].' '.$data['unit']).'</p><p>Alleen deze gewone handmatige conceptregel, via de bestaande Calc-werkbank en revisiehistorie. Geen wijziging in hoeveelheid, eenheid, btw, recept, prijsbibliotheek, uitgegeven offerte of werkbegroting.</p><table><thead><tr><th>Component</th><th>Oud per eenheid (€)</th><th>Nieuw per eenheid (€)</th></tr></thead><tbody>';
