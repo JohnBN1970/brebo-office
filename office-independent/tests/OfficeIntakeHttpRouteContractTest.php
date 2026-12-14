@@ -21,9 +21,12 @@ foreach ([
     "getenv('OFFICE_INTAKE_RECEIVER_ENABLED') !== 'enabled'",
     "'POST'",
     "'HTTPS'",
-    "strlen(\$raw) > 8192",
+    "\$source === 'kozijnklaar' && !\$kozijnKlaarEnabled",
+    "\$maxBytes = \$source === 'kozijnklaar' ? 49152 : 8192",
+    "strlen(\$raw) > \$maxBytes",
     "OFFICE_INTAKE_SECRET_WEBSITE",
     "OFFICE_INTAKE_SECRET_EMAIL",
+    "OFFICE_INTAKE_SECRET_KOZIJNKLAAR",
     "u213420663_office_test",
     "OfficeIntakeSecureReceiver",
 ] as $expected) {
