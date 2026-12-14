@@ -20,7 +20,7 @@ final class OfficeMarketMonitor
         'cbs-prijzen' => ['CBS', 'Prijzen', 'https://www.cbs.nl/nl-nl/rss-feeds/prijzen', 'https://www.cbs.nl/nl-nl/rss-feeds', 'www.cbs.nl'],
         'cbs-arbeid' => ['CBS', 'Arbeid en inkomen', 'https://www.cbs.nl/nl-nl/rss-feeds/arbeid-en-inkomen', 'https://www.cbs.nl/nl-nl/rss-feeds', 'www.cbs.nl'],
         'iplo' => ['IPLO', 'Regelgeving en leefomgeving', 'https://iplo.nl/nieuws/?rss=true', 'https://iplo.nl/actueel/abonneren/', 'iplo.nl'],
-        'rvo' => ['RVO', 'Subsidies en verduurzaming', null, 'https://data.overheid.nl/dataset/nieuwsberichten-rvo-nl', 'www.rvo.nl'],
+        'rvo' => ['RVO', 'Subsidies en verduurzaming', 'https://www.rvo.nl/api/v1/opendata/articles', 'https://data.overheid.nl/dataset/nieuwsberichten-rvo-nl', 'www.rvo.nl'],
         'koop' => ['KOOP', 'Officiële bekendmakingen', null, 'https://data.overheid.nl/dataset/officiele-bekendmakingen', 'www.officielebekendmakingen.nl'],
         'eib' => ['EIB', 'Bouwmarkt en onderzoek', null, 'https://www.eib.nl/', 'www.eib.nl'],
         'branche' => ['Bouwend Nederland', 'Brancheontwikkelingen', null, 'https://www.bouwendnederland.nl/', 'www.bouwendnederland.nl'],
@@ -39,7 +39,7 @@ final class OfficeMarketMonitor
     public function allows(string $actor, string $permission = 'read'): bool
     {
         if (!self::enabled() || !preg_match('/^[1-9][0-9]{0,18}$/D', $actor)
-            || !in_array($permission, ['read', 'import', 'index_create', 'index_review'], true)) return false;
+            || !in_array($permission, ['read', 'import', 'index_create', 'index_review', 'assessment_create', 'assessment_review', 'report_create'], true)) return false;
         $q = $this->db->prepare("SELECT COUNT(DISTINCT p.permission) FROM office_module_permissions p
             JOIN office_operator_accounts a ON a.id=p.operator_id AND a.active=1
             WHERE p.operator_id=? AND p.module='market_monitor' AND p.permission IN ('read', ?)");
@@ -100,7 +100,7 @@ final class OfficeMarketMonitor
             CURLOPT_FOLLOWLOCATION => false, CURLOPT_MAXREDIRS => 0,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 8,
-            CURLOPT_PROXY => '', CURLOPT_HTTPHEADER => ['Accept: application/rss+xml, application/xml, text/xml'],
+            CURLOPT_PROXY => '', CURLOPT_HTTPHEADER => [$source==='rvo'?'Accept: application/json':'Accept: application/rss+xml, application/xml, text/xml'],
             CURLOPT_USERAGENT => 'CompanyControl-MarketMonitor/1.0',
             CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body): int {
                 if (strlen($body)+strlen($chunk) > 1048576) return 0;
@@ -124,6 +124,7 @@ final class OfficeMarketMonitor
             || strlen($body) > 1048576 || preg_match('/<!\s*(DOCTYPE|ENTITY)/i', $body)) {
             throw new RuntimeException('SOURCE_XML_REJECTED');
         }
+        if ($source==='rvo') return self::parseRvo($body,$now);
         $previous = libxml_use_internal_errors(true);
         try {
             $xml = simplexml_load_string($body, \SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOCDATA);
@@ -157,11 +158,40 @@ final class OfficeMarketMonitor
                 $published = self::utc($date);
                 $publisher = self::SOURCES[$source][0];
                 $hash = hash('sha256', json_encode([$publisher, $url, $title, $published], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-                $rows[$hash] = ['publisher'=>$publisher, 'url'=>$url, 'title'=>$title, 'published'=>$published, 'hash'=>$hash];
+                $rows[$hash] = ['publisher'=>$publisher, 'url'=>$url, 'title'=>$title, 'published'=>$published, 'changed'=>null, 'hash'=>$hash];
             }
             if (count($items) > 0 && $rows === []) throw new RuntimeException('SOURCE_NO_VALID_ITEMS');
             return ['rows'=>array_values($rows), 'invalid'=>$invalid];
         } finally { libxml_clear_errors(); libxml_use_internal_errors($previous); }
+    }
+
+    /** RVO's created and changed fields are source timestamps, not verified legal publication or commencement dates. */
+    private static function parseRvo(string $body,DateTimeImmutable $now): array
+    {
+        $items=json_decode($body,true,16,JSON_THROW_ON_ERROR);
+        if(!is_array($items)||!array_is_list($items)||count($items)>500)throw new RuntimeException('SOURCE_JSON_INVALID');
+        $date=static function(mixed $value)use($now):?DateTimeImmutable{
+            if(!is_string($value)||!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/D',$value))return null;
+            $result=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:sP',$value);$errors=DateTimeImmutable::getLastErrors();
+            return $result&&($errors===false||(!$errors['warning_count']&&!$errors['error_count']))&&$result<=$now?$result:null;
+        };
+        $rows=[];$invalid=0;
+        foreach($items as $item){
+            if(!is_array($item)||($item['type']??null)!=='article'||!is_string($item['title']??null)||!is_string($item['url']??null)){
+                $invalid++;continue;
+            }
+            $title=trim($item['title']);$path=$item['url'];$created=$date($item['created']??null);$changed=$date($item['changed']??null);
+            if($title===''||strlen($title)>1000||preg_match('//u',$title)!==1||preg_match('/[\x00-\x1f\x7f]/',$title)
+                ||!str_starts_with($path,'/nieuws/')||strlen($path)>2000||preg_match('/[\x00-\x20\x7f\\\\]/',$path)||!$created||!$changed){
+                $invalid++;continue;
+            }
+            $url=explode('#','https://www.rvo.nl'.$path,2)[0];$published=self::utc($created);$modified=self::utc($changed);
+            $hash=hash('sha256',json_encode(['RVO',$url,$title,$published,$modified],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+            $rows[$hash]=['publisher'=>'RVO','url'=>$url,'title'=>$title,'published'=>$published,'changed'=>$modified,'hash'=>$hash];
+        }
+        if($items!==[]&&$rows===[])throw new RuntimeException('SOURCE_NO_VALID_ITEMS');
+        // The observed public endpoint returns an array; complete weekly coverage/pagination has not been verified.
+        return ['rows'=>array_values($rows),'invalid'=>$invalid,'coverage_unverified'=>true];
     }
 
     /** Manual import uses live grants; CLI may call only the explicit test job. */
@@ -199,7 +229,8 @@ final class OfficeMarketMonitor
                 $payloadHash = hash('sha256', $body);
                 $result = self::parse($source, $body, $now);
                 $rows = $result['rows']; $invalid = $result['invalid'];
-                if ($invalid > 0) $status = 'partial';
+                if ($invalid > 0 || ($result['coverage_unverified']??false)===true) $status = 'partial';
+                if (($result['coverage_unverified']??false)===true) $error='Dekking/paginering niet geverifieerd';
             } catch (\Throwable) {
                 $status = 'failed'; $error = 'Ophalen of valideren mislukt';
             }
@@ -213,13 +244,13 @@ final class OfficeMarketMonitor
                 // Under the exclusive import lock, repeated content keeps the original evidence.
                 $exists = $this->db->prepare('SELECT id FROM office_market_publications WHERE content_sha256=?');
                 $add = $this->db->prepare('INSERT INTO office_market_publications
-                    (import_id,publisher,url,url_sha256,title,published_at,content_sha256)
-                    VALUES (?,?,?,?,?,?,?)');
+                    (import_id,publisher,url,url_sha256,title,published_at,source_changed_at,content_sha256)
+                    VALUES (?,?,?,?,?,?,?,?)');
                 $inserted = 0;
                 foreach ($rows as $row) {
                     $exists->execute([$row['hash']]);
                     if ($exists->fetchColumn() !== false) continue;
-                    $add->execute([$runId,$row['publisher'],$row['url'],hash('sha256',$row['url']),$row['title'],$row['published'],$row['hash']]);
+                    $add->execute([$runId,$row['publisher'],$row['url'],hash('sha256',$row['url']),$row['title'],$row['published'],$row['changed'],$row['hash']]);
                     $inserted++;
                 }
                 $this->db->commit();
@@ -264,6 +295,21 @@ final class OfficeMarketMonitor
         return null;
     }
 
+    // RVO's explicit change timestamp wins over out-of-order imports. RSS revisions retain import order.
+    private const CURRENT = "NOT EXISTS (SELECT 1 FROM office_market_publications newer
+        WHERE newer.publisher=p.publisher AND newer.url_sha256=p.url_sha256
+        AND ((newer.source_changed_at IS NOT NULL AND p.source_changed_at IS NOT NULL
+            AND (newer.source_changed_at>p.source_changed_at OR (newer.source_changed_at=p.source_changed_at AND newer.id>p.id)))
+            OR ((newer.source_changed_at IS NULL OR p.source_changed_at IS NULL) AND newer.id>p.id)))";
+
+    public function publication(string $actor,int $id): ?array
+    {
+        if (!$this->ready()||!$this->allows($actor)||$id<1)throw new \DomainException('MARKET_READ_DENIED');
+        $q=$this->db->prepare('SELECT p.*,i.source_code,i.retrieved_at,i.response_sha256 FROM office_market_publications p
+            JOIN office_market_imports i ON i.id=p.import_id WHERE p.id=? AND '.self::CURRENT);
+        $q->execute([$id]);$row=$q->fetch(PDO::FETCH_ASSOC);return $row?:null;
+    }
+
     public function week(string $actor, DateTimeImmutable $end): array
     {
         if (!$this->ready() || !$this->allows($actor)) throw new \DomainException('MARKET_READ_DENIED');
@@ -271,10 +317,10 @@ final class OfficeMarketMonitor
         // Old editions remain in storage; this is a live historical publication-date view, not an issued report.
         $q = $this->db->prepare('SELECT p.*, i.source_code,i.retrieved_at,i.response_sha256
             FROM office_market_publications p JOIN office_market_imports i ON i.id=p.import_id
-            WHERE p.published_at>=? AND p.published_at<?
-            AND NOT EXISTS (SELECT 1 FROM office_market_publications newer
-                WHERE newer.publisher=p.publisher AND newer.url_sha256=p.url_sha256 AND newer.id>p.id)
-            ORDER BY p.published_at DESC,p.id DESC LIMIT 500');
+            WHERE GREATEST(p.published_at,COALESCE(p.source_changed_at,p.published_at))>=?
+            AND GREATEST(p.published_at,COALESCE(p.source_changed_at,p.published_at))<?
+            AND '.self::CURRENT.'
+            ORDER BY GREATEST(p.published_at,COALESCE(p.source_changed_at,p.published_at)) DESC,p.id DESC LIMIT 500');
         $q->execute([self::utc($end->modify('-7 days')),self::utc($end)]);
         $rows = [];
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) {

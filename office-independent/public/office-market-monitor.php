@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView};
+use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketIndexView,OfficeMarketReview,OfficeMarketReviewView,OfficeMarketWeekReport};
 use Brebo\Office\Intake\{OfficeMount,WebsiteOfficeCrmCookieSessionProvider,WebsiteOfficeCrmSessionRepository};
 
 header('Cache-Control: no-store, private');
@@ -14,6 +14,8 @@ $src=dirname(__DIR__).'/src/';
 require_once $src.'Documents/OfficeMarketMonitor.php';
 require_once $src.'Documents/OfficeMarketIndex.php';
 require_once $src.'Documents/OfficeMarketIndexView.php';
+require_once $src.'Documents/OfficeMarketReview.php';
+require_once $src.'Documents/OfficeMarketReviewView.php';
 $path=OfficeMarketMonitor::ROUTE;
 if (!OfficeMarketMonitor::enabled() || parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)!==$path) {
     http_response_code(404); exit('Marktmonitor niet beschikbaar.');
@@ -23,7 +25,7 @@ if (!is_string($host)||$host===''||!hash_equals($host,(string)($_SERVER['HTTP_HO
     || empty($_SERVER['HTTPS'])||$_SERVER['HTTPS']==='off') {http_response_code(403);exit;}
 if (!in_array($method,['GET','POST'],true)) {header('Allow: GET, POST');http_response_code(405);exit;}
 if ($method==='POST' && (!hash_equals('https://'.$host,(string)($_SERVER['HTTP_ORIGIN']??''))
-    || (int)($_SERVER['CONTENT_LENGTH']??0)>8192)) {http_response_code(403);exit;}
+    || (int)($_SERVER['CONTENT_LENGTH']??0)>16384)) {http_response_code(403);exit;}
 try {
     foreach (['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider'] as $name) require_once $src.'Intake/'.$name.'.php';
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',
@@ -41,8 +43,19 @@ try {
     $week=OfficeMarketMonitor::selectedWeek($date,$now);
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
     $csrf=is_string($secret) && strlen($secret)>=32 ? OfficeMarketMonitor::csrf($operator->sessionId,$secret) : null;
-    $index=new OfficeMarketIndex($db);$scenario=null;
+    $index=new OfficeMarketIndex($db);$review=new OfficeMarketReview($db);$scenario=null;
     $return=$path.'?week='.$week->format('Y-m-d');
+    $format=$_GET['format']??'';
+    if($format!==''){
+        if($method!=='GET'||$format!=='pdf'||!is_string($_GET['snapshot']??null)||!preg_match('/^[1-9][0-9]{0,15}$/D',$_GET['snapshot']))throw new InvalidArgumentException();
+        $id=(int)$_GET['snapshot'];$snapshot=$review->snapshot($actor,$week,$id);
+        require_once $src.'Documents/OfficeMarketWeekReport.php';
+        require_once $src.'Documents/OfficePdfWriter.php';
+        require_once $src.'Documents/OfficeReportPdfRenderer.php';
+        $pdf=\Brebo\Office\Documents\OfficeReportPdfRenderer::render(OfficeMarketWeekReport::build($snapshot),$id);
+        header('Content-Type: application/pdf');header('Content-Disposition: attachment; filename="marktmonitor-'.$week->format('Y-m-d').'-concept-'.$id.'.pdf"');
+        echo $pdf;exit;
+    }
     if ($method==='POST') {
         $token=$_POST['csrf']??null;$action=$_POST['action']??'import';
         if ($csrf===null||!is_string($token)||!hash_equals($csrf,$token)) {http_response_code(403);exit('Actie niet toegestaan.');}
@@ -62,6 +75,20 @@ try {
             if(!is_string($id)||!preg_match('/^[1-9][0-9]{0,15}$/D',$id)||!is_string($hash)||!is_string($decision)||!is_string($reason))throw new InvalidArgumentException();
             $index->review($actor,(int)$id,$hash,$decision,$reason);
             header('Location: '.$return.'#indices',true,303);exit;
+        } elseif ($action==='assessment_create'||$action==='assessment_review') {
+            if(!$monitor->allows($actor,$action)){http_response_code(403);exit('Bronbeoordeling niet toegestaan.');}
+            $id=$_POST['id']??null;$hash=$_POST['hash']??null;
+            if(!is_string($id)||!preg_match('/^[1-9][0-9]{0,15}$/D',$id)||!is_string($hash))throw new InvalidArgumentException();
+            if($action==='assessment_create')$review->create($actor,(int)$id,$hash,$_POST);
+            else{
+                $decision=$_POST['decision']??null;$reason=$_POST['reason']??null;
+                if(!is_string($decision)||!is_string($reason))throw new InvalidArgumentException();
+                $review->review($actor,(int)$id,$hash,$decision,$reason);
+            }
+            header('Location: '.$return,true,303);exit;
+        } elseif ($action==='report_capture') {
+            if(!$monitor->allows($actor,'report_create')){http_response_code(403);exit('Rapportvastlegging niet toegestaan.');}
+            $review->capture($actor,$week,$now);header('Location: '.$return.'#weekrapport',true,303);exit;
         } elseif ($action==='index_scenario') {
             foreach(['scenario_scope','from','to']as$field)if(!is_string($_POST[$field]??null))throw new InvalidArgumentException();
             if(!is_array($_POST['cost']??null))throw new InvalidArgumentException();
@@ -80,8 +107,8 @@ try {
     echo '</nav>';
     if (!$rows) echo '<p>Geen relevante bronpublicaties beschikbaar voor deze week. Controleer bronstatus; dit betekent niet dat er geen ontwikkelingen waren.</p>';
     foreach ($rows as $row) {
-        echo '<article class="office-dash-panel"><h3>'.$e($row['title']).'</h3><p>'.$e($row['category']).' · '.$e($row['publisher']).' · publicatie '.$e($local($row['published_at'])).'</p>';
-        echo '<p>Bronstatus inhoud: nog niet beoordeeld. Geen uitspraak over definitieve regelgeving, prognose of financiële gevolgen.</p>';
+        echo '<article class="office-dash-panel"><h3>'.$e($row['title']).'</h3><p>'.$e($row['category']).' · '.$e($row['publisher']).' · '.($row['source_code']==='rvo'?'bron-datering (created) ':'publicatie ').$e($local($row['published_at'])).($row['source_changed_at']!==null?' · gewijzigd bij bron '.$e($local($row['source_changed_at'])):'').'</p>';
+        echo OfficeMarketReviewView::article($review,$monitor,$actor,$row,$csrf,$return);
         echo '<p><a rel="noopener noreferrer" href="'.$e($row['url']).'">Open oorspronkelijke bron</a> · opgehaald '.$e($local($row['retrieved_at'])).'</p><details><summary>Bronbewijs</summary><p>Revisie-ID '.$e($row['id']).' · inhoud SHA-256 '.$e($row['content_sha256']).' · import SHA-256 '.$e($row['response_sha256']).'</p></details></article>';
     }
     echo '</section><section class="office-dash-panel"><h2>Bronnenregister · actuele importstatus</h2><p>Bij bronuitval blijven eerder opgeslagen revisies bestaan. Niet-geconfigureerde bronnen tellen niet mee als gecontroleerd.</p><div class="office-dash-grid" data-columns="2">';
@@ -95,6 +122,7 @@ try {
     }
     echo '</div></section>';
     echo OfficeMarketIndexView::render($index,$monitor,$actor,$csrf,$scenario,$return);
+    echo OfficeMarketReviewView::reports($review,$monitor,$actor,$week,$csrf,$return);
     echo '</main></body></html>';
 } catch (InvalidArgumentException $e) {http_response_code(400);echo 'Ongeldige invoer. Controleer de periode en bronvelden.';}
 catch (DomainException $e) {http_response_code(409);echo 'Actie niet beschikbaar of bron/revisie gewijzigd. Open de monitor opnieuw.';}

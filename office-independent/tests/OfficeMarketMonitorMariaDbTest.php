@@ -3,7 +3,11 @@ declare(strict_types=1);
 require_once __DIR__.'/../src/Documents/OfficeMarketMonitor.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketMonitorSchema.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketIndex.php';
-use Brebo\Office\Documents\{OfficeMarketMonitor as Monitor, OfficeMarketMonitorSchema as Schema, OfficeMarketIndex as Index};
+require_once __DIR__.'/../src/Documents/OfficeMarketReview.php';
+require_once __DIR__.'/../src/Documents/OfficeMarketWeekReport.php';
+require_once __DIR__.'/../src/Documents/OfficePdfWriter.php';
+require_once __DIR__.'/../src/Documents/OfficeReportPdfRenderer.php';
+use Brebo\Office\Documents\{OfficeMarketMonitor as Monitor, OfficeMarketMonitorSchema as Schema, OfficeMarketIndex as Index, OfficeMarketReview as Review, OfficeMarketWeekReport as WeekReport, OfficeReportPdfRenderer};
 $dsn=getenv('OFFICE_MARKET_CI_DSN');
 if ($dsn!=='mysql:host=127.0.0.1;port=3307;dbname=brebo_office_test;charset=utf8mb4') throw new RuntimeException('Disposable local database required');
 $db=new PDO($dsn,getenv('OFFICE_MARKET_CI_USER')?:'',getenv('OFFICE_MARKET_CI_PASSWORD')?:'',
@@ -87,6 +91,39 @@ try {
     $check(Index::adjust(1,20000,30000)===2,'Exact half-up rounding');
     try{Index::units('1e2');throw new LogicException('Scientific notation accepted');}catch(InvalidArgumentException){$check(true,'Strict decimal parsing');}
     try{$index->history('3');throw new LogicException('Inactive access');}catch(DomainException){$check(true,'Index ACL inactive denied');}
+    $rvo=[['type'=>'article','title'=>'SVVE fictieve CI-bron','url'=>'/nieuws/ci-svve','created'=>'2026-12-10T12:00:00+00:00','changed'=>'2026-12-12T12:00:00+00:00']];
+    $importRvo=$method->invoke($monitor,'rvo',$now,'1',static fn()=>json_encode($rvo,JSON_THROW_ON_ERROR));
+    $check($importRvo['status']==='partial'&&$importRvo['inserted']===1,'RVO coverage remains incomplete');
+    $older=[...$rvo[0],'title'=>'SVVE oudere fictieve bron','changed'=>'2026-12-11T12:00:00+00:00'];
+    $method->invoke($monitor,'rvo',$now,'1',static fn()=>json_encode([$older],JSON_THROW_ON_ERROR));
+    $week=Monitor::weekEnd($now);$weekRows=$monitor->week('2',$week);
+    $check(count($weekRows)===2&&$weekRows[0]['title']==='SVVE fictieve CI-bron','Older RVO result cannot replace newer source revision');
+    $check(Review::migrate($db,false)==='PENDING','Review read-only migration');
+    $check(Review::migrate($db,true)==='VERIFIED','Review migration');
+    $created[]='office_market_assessments';$created[]='office_market_week_snapshots';
+    $check(Review::migrate($db,true)==='VERIFIED','Review idempotent migration');
+    $db->exec("INSERT INTO office_module_permissions VALUES (1,'market_monitor','assessment_create'),(1,'market_monitor','assessment_review'),(1,'market_monitor','report_create'),(2,'market_monitor','assessment_review')");
+    $review=new Review($db);$source=$weekRows[1];$input=['classification'=>'technical','summary'=>'CI renovatiebron','consequence'=>'Controleer fictieve bouwdelen','action_text'=>'Beoordeel fictief concept','official_url'=>''];
+    try{$review->create('1',(int)$source['id'],$source['content_sha256'],[...$input,'classification'=>'definitive_rule']);throw new LogicException('Definitive classification without official source');}catch(InvalidArgumentException){$check(true,'Official reference required');}
+    $aid=$review->create('1',(int)$source['id'],$source['content_sha256'],$input);
+    $check($review->create('1',(int)$source['id'],$source['content_sha256'],$input)===$aid,'Assessment deduplicated');
+    $assessment=$review->history('1',(int)$source['id'])[0];
+    try{$review->review('1',$aid,$assessment['content_sha256'],'approved','Self');throw new LogicException('Self approval');}catch(DomainException){$check(true,'Assessment self review denied');}
+    try{$review->capture('2',$week,$now);throw new LogicException('Read-only capture');}catch(DomainException){$check(true,'Report capture grant required');}
+    $review->review('2',$aid,$assessment['content_sha256'],'approved','CI independent review');
+    $snapshotId=$review->capture('1',$week,$now);
+    $check($review->capture('1',$week,$now)===$snapshotId,'Identical week evidence idempotent');
+    $snapshot=$review->snapshot('2',$week,$snapshotId);
+    $check($snapshot['data']['rows'][1]['assessment']['id']===$aid,'Source-linked reviewed consequence in snapshot');
+    $report=WeekReport::build($snapshot);
+    $check($report['status']==='draft'&&str_contains(json_encode($report,JSON_THROW_ON_ERROR),'Controleer fictieve bouwdelen'),'Existing report contract carries reviewed consequence');
+    $pdf=OfficeReportPdfRenderer::render($report,$snapshotId);
+    $check(str_starts_with($pdf,'%PDF-'),'Existing report PDF renderer');
+    $newAssessment=$review->create('1',(int)$source['id'],$source['content_sha256'],[...$input,'summary'=>'Nieuw CI concept']);
+    $method->invoke($monitor,'cbs-bouw',$now,'1',static fn()=>str_replace('Renovatie bron','Renovatie derde bronrevisie',$xml));
+    $pending=$db->query('SELECT content_sha256 FROM office_market_assessments WHERE id='.(int)$newAssessment)->fetchColumn();
+    try{$review->review('2',$newAssessment,$pending,'approved','Stale');throw new LogicException('Old publication approved');}catch(DomainException){$check(true,'Source revision change blocks pending assessment');}
+    $check($review->snapshot('2',$week,$snapshotId)===$snapshot,'Historical weekly snapshot unchanged after reimport');
     putenv('OFFICE_TEST_MARKET_MONITOR_ENABLED=disabled');
     $check(!$monitor->ready() && !$monitor->allows('1'),'Disabled fail closed');
     echo "MARKET_MONITOR_DB_PASS=$n\n";

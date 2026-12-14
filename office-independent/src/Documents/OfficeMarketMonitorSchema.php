@@ -9,7 +9,7 @@ final class OfficeMarketMonitorSchema
 {
     private const TABLES = [
         'office_market_imports' => ['id','source_code','actor_id','retrieved_at','status','response_sha256','item_count','invalid_count','error_message'],
-        'office_market_publications' => ['id','import_id','publisher','url','url_sha256','title','published_at','content_sha256'],
+        'office_market_publications' => ['id','import_id','publisher','url','url_sha256','title','published_at','source_changed_at','content_sha256'],
     ];
 
     public static function statements(): array
@@ -27,7 +27,7 @@ final class OfficeMarketMonitorSchema
                 id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 import_id BIGINT UNSIGNED NOT NULL, publisher VARCHAR(40) NOT NULL,
                 url VARCHAR(2048) NOT NULL, url_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
-                title VARCHAR(1000) NOT NULL, published_at DATETIME NOT NULL,
+                title VARCHAR(1000) NOT NULL, published_at DATETIME NOT NULL, source_changed_at DATETIME NULL,
                 content_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
                 UNIQUE KEY market_content (content_sha256),
                 KEY market_url_revisions (publisher,url_sha256,id), KEY market_week (published_at,id),

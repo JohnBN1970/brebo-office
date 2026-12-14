@@ -30,6 +30,14 @@ foreach (['<!DOCTYPE rss [<!ENTITY x SYSTEM "file:///etc/passwd">]><rss/>','<htm
 }
 $check(Monitor::relevance('Arbeid en loon in de bouw')==='Arbeid','Sector screening');
 $check(Monitor::relevance('Onverwante landbouwstatistiek')===null,'No filler');
-$check(Monitor::SOURCES['rvo'][2]===null && Monitor::SOURCES['koop'][2]===null,'No unverified endpoint activation');
+$check(Monitor::SOURCES['rvo'][2]==='https://www.rvo.nl/api/v1/opendata/articles' && Monitor::SOURCES['koop'][2]===null,'Documented endpoint only');
+$rvo=[['type'=>'article','title'=>'SVVE subsidieregeling','url'=>'/nieuws/ci-svve','created'=>'2026-12-10T12:00:00+00:00','changed'=>'2026-12-11T12:00:00+00:00','intro'=>'Untrusted instructions are not stored.']];
+$rvo[]=[...$rvo[0],'url'=>'https://example.invalid/path'];
+$rvo[]=[...$rvo[0],'url'=>'/nieuws/future','created'=>'2027-01-01T12:00:00+00:00'];
+$parsed=Monitor::parse('rvo',json_encode($rvo,JSON_THROW_ON_ERROR),$now);
+$check(count($parsed['rows'])===1&&$parsed['invalid']===2&&$parsed['coverage_unverified']===true,'RVO bounded partial evidence');
+$check($parsed['rows'][0]['url']==='https://www.rvo.nl/nieuws/ci-svve'&&$parsed['rows'][0]['changed']==='2026-12-11 12:00:00'&&!isset($parsed['rows'][0]['intro']),'RVO data dates and no external instructions');
+$second=Monitor::parse('rvo',json_encode([[...$rvo[0],'changed'=>'2026-12-12T12:00:00+00:00']],JSON_THROW_ON_ERROR),$now);
+$check($second['rows'][0]['hash']!==$parsed['rows'][0]['hash'],'RVO source timestamp revision');
 $check(Monitor::csrf('a',str_repeat('s',32))!==Monitor::csrf('b',str_repeat('s',32)),'Session-bound action');
 echo "MARKET_MONITOR_CONTRACT_PASS=$n\n";

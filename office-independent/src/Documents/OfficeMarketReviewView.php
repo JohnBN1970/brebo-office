@@ -1,0 +1,46 @@
+<?php
+declare(strict_types=1);
+namespace Brebo\Office\Documents;
+
+final class OfficeMarketReviewView
+{
+    private static function e(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
+    private static function hidden(string $name,mixed $value):string{return '<input type="hidden" name="'.self::e($name).'" value="'.self::e($value).'">';}
+    public static function article(OfficeMarketReview $review,OfficeMarketMonitor $monitor,string $actor,array $row,?string $csrf,string $url):string{
+        if(!$review->ready())return '<p>Beoordelingsschema nog niet geverifieerd.</p>';
+        $history=$review->history($actor,(int)$row['id']);$latest=$history[0]??null;
+        $h='';
+        if($latest&&$latest['status']==='approved'&&hash_equals($latest['source_sha256'],$row['content_sha256'])){
+            $h.='<p><strong>'.self::e(OfficeMarketReview::CLASSES[$latest['classification']]).'</strong> · onafhankelijk beoordeelde notitie '.self::e($latest['id']).'</p><p>'.self::e($latest['summary']).'</p><p><strong>Praktische consequentie:</strong> '.self::e($latest['consequence']).'</p><p><strong>Vervolgactie:</strong> '.self::e($latest['action_text']).'</p>';
+            if($latest['official_url']!==null)$h.='<p><a rel="noopener noreferrer" href="'.self::e($latest['official_url']).'">Officiële referentie</a> (inwerkingtreding apart toetsen)</p>';
+        }else{
+            $h.='<p>Broninhoud niet onafhankelijk beoordeeld'.($latest?' · laatste notitie: '.self::e($latest['status']):'').'. Geen vastgestelde juridische, financiële of technische gevolgen.</p>';
+        }
+        if($history){
+            $h.='<details><summary>Beoordelingshistorie</summary>';
+            foreach($history as $a){
+                $h.='<p><strong>Notitie '.self::e($a['id']).' · '.self::e($a['status']).'</strong> · auteur '.self::e($a['author_id']).' · '.self::e($a['created_at']).' UTC</p><p>'.self::e(OfficeMarketReview::CLASSES[$a['classification']]).' · '.self::e($a['summary']).' · '.self::e($a['consequence']).' · '.self::e($a['action_text']).'</p>';
+                if($a['reviewer_id']!==null)$h.='<p>Beoordelaar '.self::e($a['reviewer_id']).' · '.self::e($a['reviewed_at']).' UTC · '.self::e($a['review_reason']).'</p>';
+            }
+            $h.='</details>';
+        }
+        if($csrf!==null&&$monitor->allows($actor,'assessment_review')&&$latest&&$latest['status']==='pending'&&(string)$latest['author_id']!==$actor){
+            $h.='<form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','assessment_review').self::hidden('id',$latest['id']).self::hidden('hash',$latest['content_sha256']).'<label>Beoordelingsmotivering <input name="reason" required maxlength="1000"></label><button name="decision" value="approved">Notitie goedkeuren</button> <button name="decision" value="rejected">Afwijzen</button></form>';
+        }
+        if($csrf!==null&&$monitor->allows($actor,'assessment_create')){
+            $h.='<details><summary>Bronnotitie opstellen of reviseren</summary><form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','assessment_create').self::hidden('id',$row['id']).self::hidden('hash',$row['content_sha256']).'<label>Classificatie <select name="classification">';
+            foreach(OfficeMarketReview::CLASSES as $code=>$label)$h.='<option value="'.self::e($code).'">'.self::e($label).'</option>';
+            $h.='</select></label><label>Officiële referentie (verplicht bij definitieve regel) <input name="official_url" type="url" maxlength="1000"></label><label>Wat is gebeurd? <input name="summary" required maxlength="2000"></label><label>Praktische consequentie / toepasselijkheid <input name="consequence" required maxlength="2000"></label><label>Aanbevolen actie <input name="action_text" required maxlength="1000"></label><button>Als te beoordelen notitie opslaan</button></form></details>';
+        }
+        return $h;
+    }
+    public static function reports(OfficeMarketReview $review,OfficeMarketMonitor $monitor,string $actor,\DateTimeImmutable $week,?string $csrf,string $url):string{
+        $h='<section class="office-dash-panel" id="weekrapport"><h2>Wekelijkse managementrapportage</h2>';
+        if(!$review->ready())return $h.'<p>Rapportsnapshot-schema nog niet geverifieerd.</p></section>';
+        $h.='<p>Leg de bronstatus en actuele beoordelingen onveranderlijk vast. De PDF gebruikt het bestaande Rapportagestudio-rapportcontract; dit is een concept, geen formeel uitgegeven rapport.</p>';
+        if($csrf!==null&&$monitor->allows($actor,'report_create'))$h.='<form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','report_capture').'<button>Weekconcept vastleggen</button></form>';
+        $list=$review->snapshots($actor,$week);if(!$list)$h.='<p>Nog geen vastgelegd weekconcept.</p>';
+        foreach($list as $row)$h.='<p>Vastlegging '.self::e($row['id']).' · '.self::e($row['created_at']).' UTC · SHA-256 '.self::e($row['content_sha256']).' <a href="'.self::e($url.'&snapshot='.$row['id'].'&format=pdf').'">Concept-PDF downloaden</a></p>';
+        return $h.'</section>';
+    }
+}
