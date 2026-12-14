@@ -1,0 +1,11 @@
+[Unit]
+Description=Check one explicitly queued development request at a time
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+Unit=brebo-office-test-development-dispatch.service
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

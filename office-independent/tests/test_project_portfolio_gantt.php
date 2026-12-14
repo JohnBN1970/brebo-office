@@ -22,7 +22,18 @@ checkGantt(str_contains($html, 'Project &lt;test&gt;'), 'project title escaped')
 checkGantt(!str_contains($html, 'Project <test>'), 'raw HTML rejected');
 checkGantt(str_contains($html, '/office-test/projecten/detail?id=7'), 'detail route');
 checkGantt(str_contains($html, 'Levering vertraagd'), 'critical note available');
-checkGantt(str_contains($html, 'background:#b91c1c'), 'critical project has red bar');
+checkGantt(str_contains($html, 'portfolio-gantt-bar-critical'), 'critical project has red bar class');
+checkGantt(!preg_match('/<style\b|\sstyle\s*=/i',$html), 'native planschema must not render inline CSS');
+$origin=(new DateTimeImmutable('today'))->modify('monday this week')->modify('-14 days');
+$start=(new DateTimeImmutable('today'))->modify('-7 days');
+$end=(new DateTimeImmutable('today'))->modify('+14 days');
+$left=max(0,min(84,(int)$origin->diff($start)->format('%r%a')));
+$right=max(0,min(84,(int)$origin->diff($end)->format('%r%a')+1));
+$todayDay=(int)$origin->diff(new DateTimeImmutable('today'))->format('%r%a');
+checkGantt(str_contains($html,'x1="'.$todayDay.'" y1="0" x2="'.$todayDay.'" y2="42"'),'standline geometry preserves source date');
+checkGantt(str_contains($html,'<rect x="'.$left.'" y="13" width="'.($right-$left).'" height="17"/>'),'inclusive source dates and clipped SVG geometry');
+$legacy=OfficeProjectPortfolioGantt::render($projects,'/office');
+checkGantt(str_contains($legacy,'background:#b91c1c')&&str_contains($legacy,'style="--today:'),'legacy mount keeps existing presentation');
 checkGantt(str_contains($html, 'Planning nog niet beschikbaar'), 'missing dates explicitly reported');
 checkGantt(str_contains($html, 'In wacht'), 'status label');
 $unsafe = OfficeProjectPortfolioGantt::render([
@@ -39,7 +50,7 @@ $invalid = OfficeProjectPortfolioGantt::render([
    'planned_start'=>'2026-02-30','planned_end'=>'2026-03-02'],
 ], '/office-test');
 checkGantt(str_contains($invalid, 'Planning nog niet beschikbaar'), 'invalid schedule never rendered as valid');
-checkGantt(!str_contains($invalid, 'portfolio-gantt-bar"'), 'invalid schedule has no bar');
+checkGantt(!str_contains($invalid, 'class="portfolio-gantt-bar '), 'invalid schedule has no bar');
 $phases = OfficeProjectPortfolioGantt::render([
   ['id'=>11,'title'=>'Faseproject','status'=>'concept',
    'planned_start'=>(new DateTimeImmutable('today'))->modify('-7 days')->format('Y-m-d'),

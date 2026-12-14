@@ -96,11 +96,12 @@ final class MaterialSourceReader
                 }
                 $formula=false;
                 for($i=0;$i<$zip->numFiles;$i++)if(preg_match('~^xl/worksheets/sheet[0-9]+\.xml$~',(string)$zip->getNameIndex($i))){
-                    $content=$zip->getFromIndex($i);$this->xml((string)$content);if(preg_match('/<f(?:\s|>)/',(string)$content))$formula=true;
+                    $content=$zip->getFromIndex($i);$xml=$this->xml((string)$content);
+                    if($xml->xpath('//*[local-name()="f"]'))$formula=true;
                 }
             }finally{$zip->close();}
             require_once dirname(__DIR__).'/Inzet/OnSiteXlsxCellReader.php';
-            $book=(new \Brebo\Office\Inzet\OnSiteXlsxCellReader())->read($path,2000,30000000);$rows=[];$issues=[];$unmapped=[];
+            $book=(new \Brebo\Office\Inzet\OnSiteXlsxCellReader())->read($path,2000,30000000);$rows=[];$issues=[];$unmapped=[];$nonempty=0;$single=null;
             foreach($book['cells']as$sheet=>$cells){
                 $matrix=[];
                 foreach($cells as$address=>$value){
@@ -110,12 +111,19 @@ final class MaterialSourceReader
                 }
                 ksort($matrix);foreach($matrix as&$row)ksort($row);unset($row);
                 $proposal=(new MaterialImportRows())->proposeTable($matrix,[],$defaults);
+                if($matrix!==[]){
+                    $nonempty++;
+                    $single=$nonempty===1?['matrix'=>$matrix,'mapping'=>$proposal['mapping'],'profile_first_data_row'=>$proposal['profile_first_data_row']??null,'profile_sheet'=>(string)$sheet]:null;
+                }
                 foreach($proposal['rows']as$row){$row['source_row']=$sheet.':'.$row['source_row'];$rows[]=$row;}
                 foreach($proposal['issues']as$issue)$issues[]=$sheet.': '.$issue;
                 if($proposal['rows']===[]&&$matrix!==[])$unmapped[]=['sheet'=>$sheet,'matrix'=>$matrix];
             }
             if($formula)$issues[]='Excel bevat formules: getoonde cachewaarden zijn niet opnieuw berekend en moeten worden gecontroleerd.';
-            return ['status'=>'review','rows'=>$rows,'issues'=>$issues,'source_hash'=>hash('sha256',$bytes),'method'=>'xlsx','unmapped_tables'=>$unmapped,'matrix'=>$rows===[]?($unmapped[0]['matrix']??[]):[]];
+            $result=['status'=>'review','rows'=>$rows,'issues'=>$issues,'source_hash'=>hash('sha256',$bytes),'method'=>'xlsx','unmapped_tables'=>$unmapped,'matrix'=>$rows===[]?($unmapped[0]['matrix']??[]):[]];
+            // Retain the exact source table only for a single nonempty sheet.
+            // Multisheet proposals keep their original, complete review boundary.
+            return $nonempty===1&&is_array($single)?array_replace($result,$single):$result;
         }finally{@unlink($path);}
     }
 }

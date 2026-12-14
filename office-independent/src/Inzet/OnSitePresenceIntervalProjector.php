@@ -22,7 +22,7 @@ final class OnSitePresenceIntervalProjector {
       if (!in_array($event['event_kind'], ['in','out'], true)) {
         throw new InvalidArgumentException('invalid_presence_transition');
       }
-      $event['timestamp'] = (new DateTimeImmutable((string)$event['occurred_at_utc']))->getTimestamp();
+      $event['timestamp'] = (new DateTimeImmutable((string)$event['occurred_at_utc'],new \DateTimeZone('UTC')))->getTimestamp();
       $ordered[] = $event;
     }
     usort($ordered, static fn(array $a,array $b):int =>

@@ -1,0 +1,77 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../src/Strategy/OfficeStrategy.php';
+require_once __DIR__.'/../src/Strategy/OfficeStrategyView.php';
+use Brebo\Office\Strategy\OfficeStrategy as S;
+use Brebo\Office\Strategy\OfficeStrategyView as V;
+use Brebo\Office\Finance\Center\InvestmentPreview;
+function expectStrategy(bool $v,string $why):void{if(!$v)throw new RuntimeException($why);}
+function denyStrategy(callable $fn):void{try{$fn();}catch(DomainException|InvalidArgumentException){return;}throw new RuntimeException('Expected strategy denial');}
+set_error_handler(static function(int $n,string $s):never{throw new RuntimeException($s);});
+$dsn=getenv('OFFICE_STRATEGY_TEST_DSN')?:'sqlite::memory:';$mysql=$dsn!=='sqlite::memory:';
+if($mysql&&$dsn!=='mysql:host=127.0.0.1;port=3307;dbname=office_strategy_ci;charset=utf8mb4')throw new RuntimeException('Disposable test DB only');
+$db=new PDO($dsn,$mysql?'root':null,$mysql?'fixture-root-only':null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+$db->exec('CREATE TABLE office_operator_accounts(id VARCHAR(32) PRIMARY KEY,active INTEGER)');
+$db->exec('CREATE TABLE office_module_permissions(operator_id VARCHAR(32),module VARCHAR(32),permission VARCHAR(32),PRIMARY KEY(operator_id,module,permission))');
+$db->exec("INSERT INTO office_operator_accounts VALUES('1',1),('2',1),('3',1),('4',0),('5',1)");
+foreach(['1','2'] as $actor)foreach(['strategy'=>['read','edit','review','publish'],'finance'=>['read','draft_edit'],'marketing'=>['read','edit','review']] as $module=>$permissions)foreach($permissions as $permission)$db->prepare('INSERT INTO office_module_permissions VALUES(?,?,?)')->execute([$actor,$module,$permission]);
+$db->exec("INSERT INTO office_module_permissions VALUES('5','strategy','read'),('4','strategy','read'),('3','strategy','edit')");
+if($mysql){
+    $db->exec('CREATE TABLE office_development_migrations(migration_id VARCHAR(190) PRIMARY KEY,checksum CHAR(64),applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)');
+    require_once __DIR__.'/../../scripts/deployment/office_test_strategy_migration.php';
+    officeTestMigrateStrategy($db,realpath(__DIR__.'/..'));officeTestMigrateStrategy($db,realpath(__DIR__.'/..'));
+    $db->exec(file_get_contents(__DIR__.'/../schema/20261209_marketing_content_revisions.sql'));
+}else{
+    $columns=array_map(static fn($c)=>$c.($c==='revision'||$c==='plan_year'?' INTEGER':' TEXT'),S::COLUMNS);
+    $db->exec('CREATE TABLE office_strategy_revisions('.implode(',',$columns).',PRIMARY KEY(dossier_id,revision))');
+    $db->exec('CREATE TABLE office_marketing_content_revisions(content_id TEXT,revision INTEGER,actor_id TEXT,content_author_id TEXT,project_id INTEGER,action TEXT,state TEXT,draft_json TEXT,content_hash TEXT,reviewed_revision INTEGER,approved_by TEXT,note TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(content_id,revision))');
+}
+foreach(['OFFICE_TEST_STRATEGY_ENABLED','OFFICE_TEST_STRATEGY_SCHEMA_VERIFIED','OFFICE_CRM_SESSION_MODE','OFFICE_TEST_MARKETING_ENABLED','OFFICE_TEST_CRM_ENABLED','OFFICE_LOGIN_ENABLED','OFFICE_CRM_LEADS_SCHEMA_VERIFIED','OFFICE_MARKETING_CONTENT_SCHEMA_VERIFIED'] as $flag)putenv($flag.'=enabled');
+putenv('OFFICE_BASE_PATH=/office-test');putenv('OFFICE_CRM_AUTH_MODE=session_only');
+$store=new S($db);$today='2027-03-15';$id=str_repeat('a',32);$parent=str_repeat('b',32);$inv=str_repeat('c',32);$linked=str_repeat('d',32);$mid=str_repeat('e',32);
+$p=['kind'=>'business','year'=>'2027','title'=>'PRIVE FICTIEF DOSSIER 987654','owner'=>'PRIVE EIGENAAR','goal'=>'PRIVE MARGE 99999','assumptions'=>'PRIVATE BRON','milestone_text'=>"Website gereed|2027-01-01|2027-02-28|2027-01-05|2027-02-20|2027-02-20|PRIVE BEWIJS 54321|ja\nShowroom gereed|2027-03-01|2027-04-30|2027-03-02|2027-05-01||PRIVATE PROGNOSE|ja\nCampagne starten|2027-06-01|2027-06-30|||||nee"];
+expectStrategy(!$store->allows('3','edit')&&!$store->allows('4'),'Unapproved or inactive actor granted access');
+denyStrategy(fn()=>$store->save('3',$id,0,$p,$today));
+denyStrategy(fn()=>$store->save('1',$id,0,array_replace($p,['milestone_text'=>'Budget 100|2027-01-01|2027-02-01|||||ja']),$today));
+denyStrategy(fn()=>$store->save('1',$id,0,array_replace($p,['milestone_text'=>'Website gereed|2027-01-01|2027-02-01|2027-03-20|||Evidence|ja']),$today));
+denyStrategy(fn()=>$store->save('1',$id,0,array_replace($p,['milestone_text'=>'Website gereed|2027-01-01|2027-02-01|2027-01-01||||ja']),$today));
+$r=$store->save('1',$id,0,$p,$today);
+expectStrategy($r['revision']===1&&$r['state']==='draft','Draft not saved');
+denyStrategy(fn()=>$store->get('3',$id));denyStrategy(fn()=>$store->get('4',$id));denyStrategy(fn()=>$store->save('1',$id,0,$p,$today));
+expectStrategy($store->publicTimeline('3',2027,$today)['rows']===[],'Draft leaked');
+$store->transition('1',$id,1,'submit','',$today);
+denyStrategy(fn()=>$store->save('1',$id,2,$p,$today));denyStrategy(fn()=>$store->transition('1',$id,2,'approve','Eigen besluit',$today));
+$store->transition('2',$id,2,'approve','Onafhankelijke proef',$today);
+expectStrategy($store->baseline('1',$id)['revision']===3,'Original baseline not anchored');
+denyStrategy(fn()=>$store->transition('5',$id,3,'release','Publicatie',$today));
+$store->transition('1',$id,3,'release','Alleen twee vrijgegeven medewerkersmijlpalen',$today);
+$data=$store->publicTimeline('3',2027,$today);$json=json_encode($data,JSON_THROW_ON_ERROR);
+expectStrategy(count($data['rows'])===2&&$data['rows'][0]['status']==='afgerond'&&$data['rows'][1]['status']==='vertraagd','Status or release filter incorrect');
+expectStrategy($data['rows'][0]['months'][0]==='planned'&&$data['rows'][0]['months'][1]==='planned'&&$data['rows'][0]['months'][2]==='empty','Real planned dates not projected');
+foreach(['PRIVE','PRIVATE','987654','99999','54321',$id,'Campagne starten'] as $needle)expectStrategy(!str_contains($json,$needle)&&!str_contains(V::wallboard($data,''),$needle),'Private material leaked: '.$needle);
+denyStrategy(fn()=>$store->transition('1',$id,4,'release','Dubbel',$today));
+$store->transition('1',$id,4,'withdraw','Ingetrokken',$today);
+expectStrategy($store->publicTimeline('3',2027,$today)['rows']===[],'Withdrawal leaked');
+$store->transition('1',$id,5,'release','Herbevestigd',$today);
+$store->save('1',$id,6,array_replace($p,['goal'=>'Gewijzigde grondslag']),$today);
+expectStrategy($store->publicTimeline('3',2027,$today)['rows']===[]&&$store->baseline('1',$id)['revision']===3,'Changed source retained public release or lost original baseline');
+$store->save('1',$parent,0,array_replace($p,['kind'=>'investment_year','milestone_text'=>'','title'=>'Fictief investeringsjaarplan']),$today);
+$ip=array_replace($p,['kind'=>'investment','parent_id'=>$parent,'start_month'=>'2027-01','cash_flows'=>"2027-01;100;0;20;15\n2027-02;0;150;30;25",'milestone_text'=>'']);
+$ir=$store->save('1',$inv,0,$ip,$today);
+expectStrategy(InvestmentPreview::calculate($ir['payload']['start_month'],$ir['payload']['cash_flows'])['total_economic_outlay']===19000,'Finance calculation not reused');
+denyStrategy(fn()=>$store->get('5',$inv));
+expectStrategy(!in_array($inv,array_column($store->catalogue('5',2027),'dossier_id'),true),'Finance record leaked through catalogue');
+$store->transition('1',$inv,1,'submit','',$today);$store->transition('2',$inv,2,'approve','Onafhankelijk',$today);
+$store->save('1',$inv,3,array_replace($ip,['cash_flows'=>"2027-01;120;0;20;15\n2027-02;0;150;30;25"]),$today);
+expectStrategy($store->baseline('1',$inv)['payload']['cash_flows']===$ip['cash_flows'],'Original approved investment changed');
+$marketing=new \Brebo\Office\Marketing\OfficeMarketingContentStore($db,(new \Brebo\Office\Marketing\OfficeMarketingAccess($db))->allows(...));
+$md=['content_type'=>'annual_plan','title'=>'Fictief marketingplan','plan_brand'=>'Fictief merk','plan_year'=>'2027','source_facts'=>'Fictief','source_reference'=>'Fictief','audience'=>'Fictief','goal'=>'Fictief','body'=>'Fictief','plan_kpis'=>'Fictief','plan_channels'=>'Fictief','plan_owners'=>'Fictief','plan_budget'=>'media|Test|10','plan_campaigns'=>'2027-01-01|2027-02-01|Test|10|Fictief'];
+$marketing->save('1',$mid,0,$md);$marketing->transition('1',$mid,1,'submit');$marketing->transition('2',$mid,2,'approve');
+$store->save('1',$linked,0,array_replace($p,['marketing_id'=>$mid]),$today);
+$store->transition('1',$linked,1,'submit','',$today);$store->transition('2',$linked,2,'approve','Onafhankelijk',$today);$store->transition('1',$linked,3,'release','Beoordeeld',$today);
+expectStrategy(count($store->publicTimeline('3',2027,$today)['rows'])===2,'Exact approved marketing source missing');
+$marketing->save('1',$mid,3,array_replace($md,['body'=>'Gewijzigd']));
+expectStrategy($store->publicTimeline('3',2027,$today)['rows']===[],'Changed marketing source did not withdraw wallboard release');
+denyStrategy(fn()=>$store->publicTimeline('4',2027,$today));
+putenv('OFFICE_TEST_STRATEGY_SCHEMA_VERIFIED=disabled');expectStrategy(!$store->publicTimeline('3',2027,$today)['available'],'Schema gate ignored');
+echo "OFFICE_STRATEGY_REGRESSION_PASS\n";

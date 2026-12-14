@@ -22,7 +22,7 @@ final class OfficeReportApprovalStatus
         );
 
         $query=$this->pdo->prepare(
-            'SELECT status,revision,submitted_by,
+            'SELECT status,revision,snapshot_hash,submitted_by,
                     submitted_at,reviewed_by,
                     reviewed_at,review_comment
              FROM office_report_approvals

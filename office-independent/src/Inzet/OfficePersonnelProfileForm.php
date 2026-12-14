@@ -38,19 +38,15 @@ final class OfficePersonnelProfileForm {
     };
     $languages = ['nl' => 'Nederlands', 'en' => 'English', 'pl' => 'Polski', 'ro' => 'Română', 'tr' => 'Türkçe', 'de' => 'Deutsch'];
     $skills = ['Glaszetten', 'Kozijnmontage', 'Timmeren', 'Schilderen', 'Kitten', 'Projectleiding'];
-    $grid = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;align-items:start';
-    $field = 'display:flex;flex-direction:column;gap:6px;font-weight:600;color:#25364a';
-    $control = 'width:100%;max-width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;color:#475569;font:inherit';
-    $html = '<section aria-label="Medewerkersdossier" style="border:1px solid #dbe1e8;border-radius:12px;padding:clamp(16px,3vw,28px);margin:18px 0;background:#fff">'
-      . '<h3 style="margin:0 0 8px">Medewerkersdossier · ' . $e($displayName) . '</h3>'
-      . '<p style="margin:0 0 8px;color:#475569">Personeelsnummer: <strong>' . $e($personnelNumber ?: 'Niet toegewezen') . '</strong></p>'
-      . '<p style="margin:0 0 12px;color:#475569">Status: <strong>' . ($active === true ? 'Actief' : ($active === false ? 'Inactief' : 'Nog niet bevestigd')) . '</strong></p>'
-      . '<p style="margin:0 0 20px;color:#64748b">Conceptweergave. Opslaan en OnSite-activatie zijn nog niet beschikbaar vanuit dit formulier.</p>'
-      . '<fieldset disabled style="border:0;margin:0;padding:0;min-width:0">'
-      . '<section style="margin-bottom:24px"><h4 style="margin:0 0 14px">Dienstverband</h4><label style="display:flex;align-items:center;gap:10px"><input type="checkbox" name="active" value="1"' . ($active === true ? ' checked' : '') . '> Actief</label></section>'
-      . '<section style="margin-bottom:24px"><h4 style="margin:0 0 14px">Contactgegevens</h4>'
-      . '<style>.phone-flag{display:none}.phone-code-picker:has(select option[value="NL"]:checked) .phone-flag-NL,.phone-code-picker:has(select option[value="BE"]:checked) .phone-flag-BE,.phone-code-picker:has(select option[value="DE"]:checked) .phone-flag-DE,.phone-code-picker:has(select option[value="PL"]:checked) .phone-flag-PL,.phone-code-picker:has(select option[value="RO"]:checked) .phone-flag-RO,.phone-code-picker:has(select option[value="TR"]:checked) .phone-flag-TR{display:inline-flex}.phone-code-picker{display:flex;align-items:center;gap:10px;border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;padding:0 10px}.phone-code-picker select{border:0;background:transparent;min-width:0;flex:1;padding:10px 0;font:inherit;color:#475569}.phone-code-picker select:focus{outline:2px solid #175a91;outline-offset:2px}</style>'
-      . '<div style="' . $grid . '"><label style="' . $field . '">Landcode telefoon<span class="phone-code-picker">';
+    $html = '<section aria-label="Medewerkersdossier" class="office-personnel-preview">'
+      . '<h3>Medewerkersdossier · ' . $e($displayName) . '</h3>'
+      . '<p class="office-personnel-meta">Personeelsnummer: <strong>' . $e($personnelNumber ?: 'Niet toegewezen') . '</strong></p>'
+      . '<p class="office-personnel-meta">Status: <strong>' . ($active === true ? 'Actief' : ($active === false ? 'Inactief' : 'Nog niet bevestigd')) . '</strong></p>'
+      . '<p class="office-personnel-hint">Conceptweergave. Opslaan en OnSite-activatie zijn nog niet beschikbaar vanuit dit formulier.</p>'
+      . '<fieldset disabled class="office-personnel-preview-fields">'
+      . '<section class="office-personnel-fieldset"><h4>Dienstverband</h4><label class="office-personnel-check"><input type="checkbox" name="active" value="1"' . ($active === true ? ' checked' : '') . '> Actief</label></section>'
+      . '<section class="office-personnel-fieldset"><h4>Contactgegevens</h4>'
+      . '<div class="office-personnel-grid"><label class="office-personnel-field">Landcode telefoon<span class="phone-code-picker">';
     foreach ($countries as $code => [$name, $dial]) {
       $html .= '<span class="phone-flag phone-flag-' . $e($code) . '">' . $flag($code) . '</span>';
     }
@@ -58,27 +54,27 @@ final class OfficePersonnelProfileForm {
     foreach ($countries as $code => [$name, $dial]) {
       $html .= '<option value="' . $e($code) . '"' . ($code === 'NL' ? ' selected' : '') . '>' . $e($name . ' (' . $dial . ')') . '</option>';
     }
-    $html .= '</select></span></label><label style="' . $field . '">Telefoonnummer<input name="phone_number" type="tel" autocomplete="tel" placeholder="06 12345678" style="' . $control . '"></label></div></section>'
-      . '<section style="margin-bottom:24px"><h4 style="margin:0 0 14px">Nationaliteit en taal</h4><div style="' . $grid . '">'
-      . '<label style="' . $field . '">Nationaliteit<select name="nationality" style="' . $control . '"><option value="">Kies nationaliteit</option>';
+    $html .= '</select></span></label><label class="office-personnel-field">Telefoonnummer<input name="phone_number" type="tel" autocomplete="tel" placeholder="06 12345678"></label></div></section>'
+      . '<section class="office-personnel-fieldset"><h4>Nationaliteit en taal</h4><div class="office-personnel-grid">'
+      . '<label class="office-personnel-field">Nationaliteit<select name="nationality"><option value="">Kies nationaliteit</option>';
     foreach ($countries as $code => [$name, $dial]) {
       $html .= '<option value="' . $e($code) . '">' . $e($name) . '</option>';
     }
     $html .= '</select></label>'
-      . '<label style="' . $field . '">Voorkeurstaal<select name="preferred_language" style="' . $control . '">';
+      . '<label class="office-personnel-field">Voorkeurstaal<select name="preferred_language">';
     foreach ($languages as $code => $label) {
       $html .= '<option value="' . $e($code) . '">' . $e($label) . '</option>';
     }
     $html .= '</select></label></div></section>'
-      . '<section style="margin-bottom:24px"><h4 style="margin:0 0 14px">Skills</h4>'
-      . '<div style="' . $grid . '">';
+      . '<section class="office-personnel-fieldset"><h4>Skills</h4>'
+      . '<div class="office-personnel-grid">';
     foreach ($skills as $skill) {
-      $html .= '<label style="display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #e2e8f0;border-radius:7px">'
+      $html .= '<label class="office-personnel-check office-personnel-skill">'
         . '<input type="checkbox" name="skills[]" value="' . $e($skill) . '"> ' . $e($skill) . '</label>';
     }
-    $html .= '</div></section><section><h4 style="margin:0 0 14px">Certificaten</h4>'
-      . '<div style="' . $grid . '"><label style="' . $field . '">VCA geldig tot<input type="date" name="vca_expiry" style="' . $control . '"></label></div></section>'
-      . '</fieldset><p style="margin:20px 0 0;color:#64748b">Gevoelige identiteitsgegevens worden pas toegevoegd met afzonderlijke toegangscontrole.</p>'
+    $html .= '</div></section><section><h4>Certificaten</h4>'
+      . '<div class="office-personnel-grid"><label class="office-personnel-field">VCA geldig tot<input type="date" name="vca_expiry"></label></div></section>'
+      . '</fieldset><p class="office-personnel-hint">Gevoelige identiteitsgegevens worden pas toegevoegd met afzonderlijke toegangscontrole.</p>'
       . '</section>';
     return $html;
   }

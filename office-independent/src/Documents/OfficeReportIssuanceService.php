@@ -33,6 +33,81 @@ final class OfficeReportIssuanceService
         private readonly Closure $resolvePhoto
     ) {}
 
+    /** Building issuance reuses the central sequence and receipt. The approved
+     * PDF is never rendered again, renumbered internally or re-registered. */
+    public function issueBuilding(string $actor,int $building,string $report,int $revision,string $expectedSnapshotHash):array
+    {
+        require_once dirname(__DIR__).'/Maintenance/OfficeMaintenanceReportApprovalSource.php';
+        require_once __DIR__.'/OfficeReportBuildingIssuanceSchema.php';
+        foreach(['OFFICE_TEST_REPORT_ISSUANCE_ENABLED','OFFICE_TEST_REPORT_ISSUANCE_SCHEMA_VERIFIED',
+            'OFFICE_TEST_REPORT_APPROVAL_ENABLED','OFFICE_TEST_REPORT_APPROVAL_SCHEMA_VERIFIED',
+            'OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED','OFFICE_TEST_BUILDING_REPORT_APPROVAL_SCHEMA_VERIFIED',
+            'OFFICE_TEST_BUILDING_REPORT_ISSUANCE_ENABLED','OFFICE_TEST_BUILDING_REPORT_ISSUANCE_SCHEMA_VERIFIED'] as $flag)
+            if(getenv($flag)!=='enabled')throw new RuntimeException('report_issuance_disabled');
+        if(getenv('OFFICE_BASE_PATH')!=='/office-test'||!OfficeReportBuildingApprovalSchema::ready($this->db)
+            ||!OfficeReportBuildingIssuanceSchema::ready($this->db))throw new RuntimeException('report_issuance_disabled');
+        if(!preg_match('/^[1-9][0-9]*$/D',$actor)||(string)(int)$actor!==$actor||$building<1||$revision<1
+            ||!preg_match('/^MJOP-[0-9]{8}-[a-f0-9]{16}$/D',$report)||!preg_match('/^[a-f0-9]{64}$/D',$expectedSnapshotHash))
+            throw new InvalidArgumentException('invalid_issuance_context');
+        if($this->db->inTransaction())throw new RuntimeException('issuance_requires_own_transaction');
+        $this->db->beginTransaction();
+        try{
+            $this->authorization->requireAccess($actor,'building',(string)$building,'issue');
+            $source=(new \Brebo\Office\Maintenance\OfficeMaintenanceReportApprovalSource($this->db))
+                ->read((int)$actor,$building,$report,$revision,true);
+            if(!hash_equals($source['sha256'],$expectedSnapshotHash))throw new RuntimeException('approved_snapshot_changed');
+            $q=$this->db->prepare("SELECT * FROM office_report_approvals WHERE context_type='building' AND context_id=? AND report_id=? AND revision=? FOR UPDATE");
+            $q->execute([(string)$building,$report,$revision]);$approval=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$approval||$approval['status']!=='approved')throw new RuntimeException('report_not_approved');
+            if(!hash_equals((string)$approval['snapshot_hash'],$source['sha256']))throw new RuntimeException('approved_snapshot_changed');
+            OfficeReportApprovalAuthorization::requireIndependentReviewer((string)$approval['reviewed_by'],$source['author'],(string)$approval['submitted_by']);
+            $archive=$source['archive'];
+            $manifestHash=self::buildingManifestHash($source);
+            $store=new OfficeReportIssuanceStore($this->db);
+            $existing=$store->readBuilding($building,$report,$revision);
+            if($existing!==null){
+                self::requireBuildingReceipt($existing,$source);
+                $this->authorization->requireAccess($actor,'building',(string)$building,'issue');
+                $this->db->commit();return $existing;
+            }
+            // Same server-side administration as Report Studio; never from POST.
+            $administration=($this->resolveAdministration)((string)$building);
+            if(!is_string($administration)||!preg_match('/^[A-Z0-9_-]{1,40}$/D',$administration))
+                throw new RuntimeException('report_administration_unavailable');
+            $year=(int)(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Amsterdam')))->format('Y');
+            $number=(new OfficeReportNumberRegistry($this->db))->reserveBuilding($administration,$building,$report,$revision,$actor,$year);
+            $store->insertBuilding($building,$report,$revision,$administration,$number,$archive['document_id'],$source['sha256'],$manifestHash,$archive['sha256'],$actor);
+            $receipt=$store->readBuilding($building,$report,$revision);
+            if($receipt===null)throw new RuntimeException('issuance_receipt_missing');
+            self::requireBuildingReceipt($receipt,$source);
+            $this->authorization->requireAccess($actor,'building',(string)$building,'issue');
+            $this->db->commit();return $receipt;
+        }catch(Throwable $error){
+            if($this->db->inTransaction())$this->db->rollBack();
+            throw $error;
+        }
+    }
+
+    /** Archive identity is the building-specific manifest; captured photos and
+     * exact PDF digest are already covered by the immutable snapshot digest. */
+    public static function buildingManifestHash(array $source):string
+    {
+        $a=$source['archive'];
+        return hash('sha256',json_encode(['maintenance-pdf-archive-v1',$source['sha256'],$a['document_id'],$a['sha256'],$a['byte_size']],JSON_THROW_ON_ERROR));
+    }
+
+    public static function requireBuildingReceipt(array $receipt,array $source):void
+    {
+        if(($receipt['project_id']??null)!==''||(int)($receipt['building_id']??0)!==$source['building_id']
+            ||($receipt['report_id']??null)!==$source['report_id']||(int)($receipt['revision']??0)!==$source['revision']
+            ||(int)($receipt['document_id']??0)!==$source['archive']['document_id']
+            ||!hash_equals((string)($receipt['pdf_hash']??''),$source['archive']['sha256'])
+            ||!hash_equals((string)($receipt['snapshot_hash']??''),$source['sha256'])
+            ||!hash_equals((string)($receipt['manifest_hash']??''),self::buildingManifestHash($source))
+            ||!preg_match('/^R[0-9]{4}-[0-9]{6,}$/D',(string)($receipt['report_number']??'')))
+            throw new RuntimeException('approved_snapshot_changed');
+    }
+
     public function issue(
         string $actor,
         string $project,

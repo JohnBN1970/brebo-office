@@ -32,6 +32,7 @@ $routes = [
 ];
 if (!is_string($path) || !isset($routes[$path])) { http_response_code(404); exit; }
 $section = $routes[$path];
+if ($section === 'content' && ($_GET['view'] ?? null) === 'jaarplan') $section = 'plan';
 if ($method === 'POST' && !in_array($section, ['editor','monitoring'], true)) { header('Allow: GET'); http_response_code(405); exit; }
 if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 160000) { http_response_code(413); exit('Het formulier is te groot.'); }
 
@@ -61,6 +62,7 @@ try {
     $canRead = $access->allows($actor, 'read');
     $canEdit = $access->allows($actor, 'edit');
     $canReview = $access->allows($actor, 'review');
+    if ($section === 'plan' && !$canRead) { http_response_code(403); exit('Geen toegang tot interne jaarplannen.'); }
     $url = static function (string $route, array $query = []): string {
         if (!preg_match('~^[a-z0-9/-]*$~D', $route)) throw new InvalidArgumentException('Ongeldige route.');
         return OfficeMount::basePath().'/'.ltrim($route, '/').($query === [] ? '' : '?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986));
@@ -120,12 +122,14 @@ try {
         } elseif ($method === 'GET') {
             $type = $_GET['type'] ?? 'website';
             if (!is_string($type) || !isset(OfficeMarketingContentView::TYPES[$type])) { http_response_code(400); exit('Ongeldig soort content.'); }
+            if ($type === 'annual_plan' && !$canRead) { http_response_code(403); exit('Geen toegang tot interne jaarplannen.'); }
             if (isset($_GET['bron'])) {
                 if (!$storageReady || !is_string($_GET['bron']) || !is_string($_GET['revisie'] ?? null)) throw new InvalidArgumentException('Ongeldige bronrevisie.');
                 $source = $store->read($actor, $_GET['bron']);
                 if ($source === null || $source['state'] !== 'approved' || (string)$source['revision'] !== $_GET['revisie']) {
                     http_response_code(409); exit('De gekozen bronrevisie is niet meer de huidige goedgekeurde inhoud.');
                 }
+                if ($type === 'annual_plan' || $source['draft']['content_type'] === 'annual_plan') { http_response_code(403); exit('Een intern jaarplan mag niet als publicatiebron worden hergebruikt.'); }
                 $draft = $source['draft'];
                 // Keep bounded source facts intact; a valid 20k-character article
                 // must not be copied into the shorter 12k source-facts field.
@@ -136,6 +140,7 @@ try {
                 $message = 'De goedgekeurde bron is overgenomen als nieuw concept. Beoordeel de tekst opnieuw voor het gekozen kanaal.';
             }
             $draft['content_type'] = $type;
+            if ($type === 'annual_plan') $draft = OfficeMarketingContentDraft::validate($draft);
             if (isset($_GET['project'])) {
                 $project = filter_var($_GET['project'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
                 if (!is_int($project) || !$access->canReadProject($actor, $project)) { http_response_code(403); exit('Geen toegang tot dit project.'); }
@@ -151,6 +156,13 @@ try {
                 || ($saved !== null && !hash_equals($id, $postId))) throw new InvalidArgumentException('Ongeldige conceptrevisie.');
             $id = $postId;
             try {
+                $savedPlan = ($saved['draft']['content_type'] ?? '') === 'annual_plan';
+                $postedPlan = ($_POST['content_type'] ?? '') === 'annual_plan';
+                if (($savedPlan || $postedPlan) && !$canRead) throw new DomainException('marketing_access_denied');
+                if ($saved !== null && !in_array($action,['submit','approve','return','archive'],true) && $savedPlan !== $postedPlan) {
+                    throw new DomainException('marketing_access_denied');
+                }
+                if (($savedPlan || $postedPlan) && in_array($action,['ai','prompt'],true)) throw new DomainException('marketing_access_denied');
                 if (in_array($action, ['submit','approve','return','archive'], true)) {
                     if (!$storageReady || $saved === null) throw new RuntimeException('marketing_storage_unavailable');
                     if ($saved['revision'] !== $expected) throw new RuntimeException('marketing_revision_conflict');
@@ -168,6 +180,7 @@ try {
                     try { $import = json_decode((string)file_get_contents($upload['tmp_name']), true, 32, JSON_THROW_ON_ERROR); }
                     catch (JsonException) { throw new InvalidArgumentException('Het bestand bevat geen geldig CompanyControl-concept.'); }
                     if (!is_array($import) || ($import['format'] ?? '') !== 'companycontrol-marketing-draft-v1' || !is_array($import['draft'] ?? null)) throw new InvalidArgumentException('Het bestand is geen CompanyControl-marketingconcept.');
+                    if (($import['draft']['content_type'] ?? '') === 'annual_plan' && !$canRead) throw new DomainException('marketing_access_denied');
                     $draft = OfficeMarketingContentDraft::validate($import['draft']);
                     $message = 'Het bestand is geopend als nieuw, onopgeslagen concept. Goedkeuringen en publicatiestatus worden niet geïmporteerd.';
                 } else $draft = OfficeMarketingContentDraft::validate($_POST);
@@ -219,24 +232,33 @@ try {
                 };
             }
         }
+        if (($draft['content_type'] ?? '') === 'annual_plan' && !$canRead) { http_response_code(403); exit('Geen toegang tot interne jaarplannen.'); }
         if (is_int($draft['project_id']) && !$access->canReadProject($actor, $draft['project_id'])) { http_response_code(403); exit('Geen toegang tot dit project.'); }
         if ($saved !== null) $history = $store->history($actor, $id);
         $draftJson = json_encode($draft, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $hasUnsavedChanges = $saved !== null && (!is_string($draftJson) || !hash_equals($saved['content_hash'], hash('sha256', $draftJson)));
-        $section = match ($draft['content_type']) { 'google_ads','social'=>'campaigns', 'website_project'=>'projects', default=>'content' };
+        $section = match ($draft['content_type']) { 'google_ads','social'=>'campaigns', 'website_project'=>'projects', 'annual_plan'=>'plan', default=>'content' };
         $projectContext = is_int($draft['project_id']) ? $draft['project_id'] : null;
+        $planResults=null;
+        if($section==='plan' && $saved!==null && $saved['state']==='approved' && !$hasUnsavedChanges && !$revisionConflict && $canRead) {
+            require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingAnnualPlanResults.php';
+            $planResults=(new \Brebo\Office\Marketing\OfficeMarketingAnnualPlanResults($db))->measure($saved['draft'],
+                OfficeMarketingAvailability::intakeAttributionReady(),getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED')==='enabled');
+        }
         $content = OfficeMarketingContentView::editor($draft, $options + [
+            'plan_results'=>$planResults,
             'saved'=>$saved,'content_id'=>$id,'action_url'=>$url(ltrim(substr($path, strlen('/office-test/')), '/'), $saved === null ? [] : ['id'=>$id]),
             'can_save'=>$storageReady && $canEdit && !$revisionConflict, 'ai_ready'=>OfficeMarketingAvailability::aiReady() && $access->allows($actor, 'ai', $projectContext) && $canEdit && !$revisionConflict,
             'expected_revision'=>$expected ?? ($saved['revision'] ?? 0),'revision_conflict'=>$revisionConflict,'has_unsaved_changes'=>$hasUnsavedChanges,
             'error'=>$error,'message'=>$message,'prompt'=>$prompt,'proposal'=>$proposal,'history'=>$history,
         ]);
-        $title = 'Marketingredactie';
-        $intro = 'Schrijf, controleer en bekijk content voor website, zoekmachines, Google Ads en social media.';
+        $title = $section === 'plan' ? 'Intern marketingjaarplan' : 'Marketingredactie';
+        $intro = $section === 'plan' ? 'Beheer strategie, begroting en planning. Uitsluitend intern.' : 'Schrijf, controleer en bekijk content voor website, zoekmachines, Google Ads en social media.';
     } else {
-        $data = $storageReady && $canRead ? $store->catalogue($actor) : ['items'=>[],'limited'=>false];
+        $data = $storageReady && $canRead ? $store->catalogue($actor,$section==='plan'?'plan':'public') : ['items'=>[],'limited'=>false];
         $content = OfficeMarketingContentView::catalogue($data, $options + ['section'=>$section]);
         [$title, $intro] = match ($section) {
+            'plan'=>['Marketingjaarplannen','Beheer interne strategie, doelen, begroting en campagnekalender per merk en jaar.'],
             'campaigns'=>['Campagnes & social', 'Werk campagnes en berichten uit vanuit dezelfde goedgekeurde inhoud.'],
             'projects'=>['Websiteprojecten', 'Marketing beheert de openbare presentatie van bestaande Office-projecten.'],
             default=>['Content & SEO', 'Beheer webteksten, vindbaarheid en herbruikbare content in één redactie.'],
