@@ -36,3 +36,6 @@ Bestaande ondertekende `/v1/agent/propose`, budget/replay-guard en niet-opslag p
 - [49259126284](https://github.com/JohnBN1970/brebo-office/actions/runs/49259126284): indexregister en scenario's.
 - [49259845170](https://github.com/JohnBN1970/brebo-office/actions/runs/49259845170): RVO, bronbeoordeling en weekconcept-PDF.
 Alle drie: browser/core/AI/source gate geslaagd; release- en acceptatiejobs op ontwikkelbranch overgeslagen, geen Office-test-uitrol.
+
+## Native impactcontext (in bouw)
+Herbruikbare read-only adapter voor concept-Calc, receptmetadata, MJOP/DMJOP en projectbouwdelen. Hergebruikt de bestaande domeinrechten en Calc-revisietoken; lokale recordidentiteiten, hashes en financiële grondslag worden gescheiden van maximaal 30 gealiaste kandidaatlabels. Geen gegevensverzending of wijziging door deze adapter. CI op de vorige AI-protocolhead 875f97cb is groen: https://github.com/JohnBN1970/brebo-office/actions/runs/49260653110. Nieuwe dossiercontexttests nog te verifiëren; gebruikerspreview, opslag en beoordeling volgen.

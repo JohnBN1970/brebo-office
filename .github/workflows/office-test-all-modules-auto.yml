@@ -105,6 +105,7 @@ jobs:
         run: |
           php office-independent/tests/OfficeMarketMonitorTest.php
           php office-independent/tests/OfficeMarketMonitorMariaDbTest.php
+          php office-independent/tests/OfficeMarketImpactContextTest.php
       - name: Verify connected Marketing workspace and intake boundaries
         run: |
           set -euo pipefail
