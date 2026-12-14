@@ -316,7 +316,8 @@ private struct OfficeMessageAlbumView: View {
     var body: some View {
         NavigationStack {
             VStack {
-                if let image { OfficeZoomablePhoto(image: image).id(selected) }
+                if let image { OfficeZoomablePhoto(image: image, previous: index > 0 ? { move(-1) } : nil,
+                                                     next: index + 1 < album.photos.count ? { move(1) } : nil).id(selected) }
                 else if failed { ContentUnavailableView("Foto niet beschikbaar", systemImage: "photo") }
                 else { ProgressView("Foto ophalen").frame(maxHeight: .infinity) }
                 HStack {
@@ -359,12 +360,24 @@ private struct OfficeMessageAlbumView: View {
 
 private struct OfficeZoomablePhoto: UIViewRepresentable {
     let image: UIImage
+    var previous: (() -> Void)? = nil
+    var next: (() -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> UIScrollView {
         let scroll = UIScrollView()
         scroll.minimumZoomScale = 1; scroll.maximumZoomScale = 6
         scroll.delegate = context.coordinator
         scroll.backgroundColor = .black
+        context.coordinator.scroll = scroll
+        context.coordinator.previous = previous
+        context.coordinator.next = next
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let swipe = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swipe(_:)))
+            swipe.direction = direction
+            swipe.delegate = context.coordinator
+            scroll.addGestureRecognizer(swipe)
+            scroll.panGestureRecognizer.require(toFail: swipe)
+        }
         let photo = context.coordinator.photo
         photo.contentMode = .scaleAspectFit
         photo.image = image
@@ -381,13 +394,26 @@ private struct OfficeZoomablePhoto: UIViewRepresentable {
         return scroll
     }
     func updateUIView(_ scroll: UIScrollView, context: Context) {
+        context.coordinator.previous = previous
+        context.coordinator.next = next
         if context.coordinator.photo.image !== image {
             scroll.setZoomScale(1, animated: false)
             context.coordinator.photo.image = image
         }
     }
-    final class Coordinator: NSObject, UIScrollViewDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         let photo = UIImageView()
+        weak var scroll: UIScrollView?
+        var previous: (() -> Void)?
+        var next: (() -> Void)?
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let scroll, scroll.zoomScale <= 1.01, let swipe = gestureRecognizer as? UISwipeGestureRecognizer else { return false }
+            return swipe.direction == .left ? next != nil : previous != nil
+        }
+        @objc func swipe(_ recognizer: UISwipeGestureRecognizer) {
+            guard let scroll, scroll.zoomScale <= 1.01 else { return }
+            if recognizer.direction == .left { next?() } else { previous?() }
+        }
     }
 }
