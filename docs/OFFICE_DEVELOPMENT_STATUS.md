@@ -1,5 +1,7 @@
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**14 december 2026 — Marketingjaarplan [#2562](https://github.com/JohnBN1970/brebo-office/issues/2562), in bouw:** intern merkjaarplan met strategie, KPI's, kanaalplanning, eigenaar, exacte centenbegroting en campagnekalender in het bestaande revisieregister; aparte interne weergave, bestaande Marketingrechten, vierogen en geblokkeerde AI/publicatiehergebruik. Alleen fictieve testdata in Git; werkelijke begroting blijft private invoer. Branch `feature/marketing-annual-plan-2562`; CI, merge, VPS en ingelogde acceptatie open. Werkelijke kosten, merkidentiteit/attributie, externe kanaalverbindingen en uitvoering nog open.
+
 **14 december 2026 — Kwaliteit: historische databasefout niet meer reproduceerbaar; diagnostiek in controle:** operatorcontrole op VPS bevestigt alle 13 onderzochte tabellen aanwezig; incident 6e7cb66c6974ada9 heeft laatste wijziging 10 december 16:02:29 CET, [bronrelease](https://github.com/JohnBN1970/brebo-office/actions/runs/49293358923/job/151667812838) herhaalde uitsluitend die oude melding. Opdrachtgever bevestigt 14 december dat Kwaliteit ingelogd opent. Historische leesblokkade opgeheven; aanmaken, restpunten en fotoregistratie nog niet functioneel geaccepteerd. Eén bestaande read-only VPS-probe voor centrale workflow en handmatige bridge, met incident-UTC, tijdvensterclassificatie en onderscheid anonieme/ingelogde proef. Geen incident wissen, geen DDL, flag-, recht- of productiewijziging. Zelftests toegevoegd; CI/merge/VPS-uitvoer nog te bewijzen.
 
 

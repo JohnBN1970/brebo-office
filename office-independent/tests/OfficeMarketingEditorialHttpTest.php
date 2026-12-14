@@ -361,6 +361,33 @@ try {
     $expect(str_contains($fixtures['marketing-12build'],'FICTIEF-12B-301'),'12Build fixture did not read stored fictitious intake');
     $expect(str_contains($fixtures['marketing-monitoring'],'Fictieve websitecontrole'),'Monitoring fixture did not use the safe session observation');
     $expect($rowCount()===8,'Unexpected revision side effect in the editorial HTTP chain');
+    $planRoute='/office-test/marketing/content?view=jaarplan';
+    $expect($request('9',$planRoute)['status']===403 && $request('9',$new.'?type=annual_plan')['status']===403,'Private annual plan access leaked to CRM-only reader');
+    $planPage=$request('7',$new.'?type=annual_plan');
+    $expect($planPage['status']===200 && !$hasAction($planPage['body'],'ai') && !$hasAction($planPage['body'],'prompt'),'Plan editor exposed external AI');
+    $planFields=['title'=>'Fictief intern plan','plan_brand'=>'Testmerk','plan_year'=>'2030','audience'=>'Testdoelgroep','goal'=>'Testdoel',
+        'body'=>'Fictieve strategie','source_facts'=>'Fictieve bronfeiten','source_reference'=>'fixture:plan',
+        'plan_kpis'=>'Fictieve KPI','plan_channels'=>'Fictieve kanalen','plan_owners'=>'Fictieve eigenaar',
+        'plan_budget'=>"media | Fictieve ads | 100,20\nwerkzaamheden | Test | 50,01",
+        'plan_campaigns'=>'2030-01-01 | 2030-03-31 | Fictieve campagne | 99,99 | Test'];
+    $planId=$form($planPage['body'])['fields']['content_id'];
+    $expect($post('7',$planPage['body'],'ai',$planFields)['status']===403,'Private plan was allowed into AI');
+    $planPreview=$post('7',$planPage['body'],'preview',$planFields);
+    $expect($planPreview['status']===200 && str_contains($planPreview['body'],'150,21') && str_contains($planPreview['body'],'0,21'),'Plan preview totals missing');
+    $shell($planPreview['body']);
+    $expect($post('7',$planPage['body'],'save',$planFields)['status']===303,'Plan persistence failed');
+    $planEdit='/office-test/marketing/content/bewerken?id='.$planId;
+    $planSaved=$request('7',$planEdit);
+    $expect($planSaved['status']===200 && $latest($planId)['draft']['plan_brand']==='Testmerk','Plan did not reopen');
+    $expect($request('9',$planEdit)['status']===403,'Unauthorized plan read');
+    $expect($post('7',$planSaved['body'],'save',['content_type'=>'website'])['status']===403,'Plan was convertible into public content');
+    $expect(!str_contains($request('7','/office-test/marketing/content')['body'],'Fictief intern plan'),'Plan appeared in public-content catalogue');
+    $expect(str_contains($request('7',$planRoute)['body'],'Fictief intern plan'),'Plan missing from internal catalogue');
+    $expect($post('7',$planSaved['body'],'submit',[],'mk-review-form')['status']===303,'Plan submit failed');
+    $pending=$request('8',$planEdit);
+    $expect($post('8',$pending['body'],'approve',[],'mk-review-form')['status']===303,'Independent plan approval failed');
+    $expect($request('7',$new.'?type=website&bron='.$planId.'&revisie=3')['status']===403,'Approved internal plan was reusable as public copy');
+    $fixtures['marketing-annual-plan']=$planPreview['body'];
     if(($argv[1]??'')==='--fixtures') {
         $target=$argv[2]??'';
         if($target==='' || (!is_dir($target) && !mkdir($target,0700,true))) throw new RuntimeException('Fixture output directory unavailable');

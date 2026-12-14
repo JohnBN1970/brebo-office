@@ -65,6 +65,9 @@ final class OfficeMarketingContentStore
         self::validId($id);
         $draft = OfficeMarketingContentDraft::validate($draft);
         return $this->change($actor, $id, $expected, static function (?array $current) use ($draft, $actor): array {
+            if ($current !== null && ($current['draft']['content_type'] === 'annual_plan') !== ($draft['content_type'] === 'annual_plan')) {
+                throw new RuntimeException('marketing_private_plan_type_locked');
+            }
             if (in_array($current['state'] ?? '', ['review', 'archived'], true)) throw new RuntimeException('marketing_content_locked');
             return ['draft' => $draft, 'state' => 'draft', 'action' => $current === null ? 'created' : 'edited',
                 'content_author_id' => $actor, 'reviewed_revision' => null, 'approved_by' => null, 'note' => ''];
