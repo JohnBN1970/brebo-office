@@ -76,6 +76,16 @@ try {
   if ($id===false) throw new DomainException('Factuur niet beschikbaar.');
   if($saveFailed)$id=$postedId>0?$postedId:null;
   $invoice=$id===null?null:$service->get($id);
+  if (($_GET['download']??'')==='ubl') {
+    if($method!=='GET'||$invoice===null)throw new DomainException('Factuur niet beschikbaar.');
+    try{$xml=$service->ubl((int)$invoice['id']);}
+    catch(InvalidArgumentException|DomainException $e){http_response_code(409);header('Content-Type: text/plain; charset=utf-8');exit($e->getMessage());}
+    header('X-Office-Document-Source: generated-export');
+    header('Content-Type: application/xml; charset=utf-8');
+    header('Content-Disposition: attachment; filename="BREBO-factuur-'.(int)$invoice['id'].'.xml"');
+    header('Content-Length: '.strlen($xml));
+    echo $xml;exit;
+  }
   if (($_GET['download']??'')==='pdf' || ($_GET['preview']??'')==='pdf') {
     if ($method!=='GET' || $invoice===null) throw new DomainException('Factuur niet beschikbaar.');
     $document=$service->pdf((int)$invoice['id']);$pdf=$document['bytes'];

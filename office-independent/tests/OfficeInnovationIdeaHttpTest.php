@@ -266,6 +266,9 @@ try{
     [$code,$scenarioHtml]=$request(73,$scenarioForm);
     $must($code===200&&str_contains($scenarioHtml,'Businesscaseconcept berekend')&&str_contains($scenarioHtml,'data-save-state="draft"')
         &&str_contains($scenarioHtml,'EUR 18.000,00'),'local_scenario_preview');
+    $must(str_contains($scenarioHtml,'data-scenario-state="draft"')&&str_contains($scenarioHtml,'€ 6.000,00')
+        &&str_contains($scenarioHtml,'2,00 jaar')&&str_contains($scenarioHtml,'€ 18.000,00')
+        &&str_contains($scenarioHtml,'value="12000,00"'),'draft_kpis_and_input_values_visible');
     $must((int)$db->query('SELECT COUNT(*) FROM office_innovation_idea_events')->fetchColumn()===$eventsBefore,'scenario_preview_no_write');
     $doc=new DOMDocument();$previous=libxml_use_internal_errors(true);$doc->loadHTML('<?xml encoding="UTF-8" ?>'.$scenarioHtml);
     libxml_clear_errors();libxml_use_internal_errors($previous);
@@ -276,6 +279,8 @@ try{
     [$code,$scenarioSaved]=$request(73,null,$detailQuery);
     $must($code===200&&str_contains($scenarioSaved,'Businesscase (opgeslagen)')&&str_contains($scenarioSaved,'Opgeslagen onderzoeken · 2')
         &&str_contains($scenarioSaved,'data-save-state="saved"'),'scenario_and_research_retained');
+    $must(str_contains($scenarioSaved,'data-scenario-state="saved"')&&str_contains($scenarioSaved,'€ 18.000,00')
+        &&str_contains($scenarioSaved,'Herberekend uit de opgeslagen scenarionotitie, revisie 17'),'saved_kpis_reopen_with_revision');
     [$code]=$request(73,$scenarioForm);$must($code===409,'stale_scenario_revision_denied');
     $reportQuery=$detailQuery.'&revision=17&view=feasibility-report';
     [$code,$reportHtml]=$request(73,null,$reportQuery);
@@ -321,6 +326,13 @@ try{
     [$code,$optionalReport]=$request(73,null,$detailQuery.'&revision=19&view=feasibility-report');
     $must($code===200&&str_contains($optionalReport,'Nog niet onderbouwd: geen grondslag of bronnen opgegeven.')
         &&str_contains($optionalReport,'EUR 18.000,00'),'optional_scenario_report_preserves_unknown_basis');
+    // A manually edited inconsistent note remains readable, but does not publish misleading KPI cards.
+    $repo->transition('73',['actor_operator_id'=>73,'idea_uuid'=>$submit['request_id'],'event_uuid'=>bin2hex(random_bytes(16)),
+        'status'=>'feasibility','priority'=>'normal','assessment'=>str_replace('EUR 18.000,00','EUR 999.000,00',$optionalNote),
+        'reason'=>'','expected_revision'=>19]);
+    [$code,$inconsistentHtml]=$request(73,null,$detailQuery);
+    $must($code===200&&!str_contains($inconsistentHtml,'data-scenario-state="saved"')
+        &&str_contains($inconsistentHtml,'niet eenduidig herberekenbaar'),'edited_inconsistent_note_does_not_create_kpis');
     echo "OFFICE_INNOVATION_IDEA_HTTP=PASS checks=".$checks."\n";
 }finally{
     if(is_resource($process)){proc_terminate($process);proc_close($process);}
