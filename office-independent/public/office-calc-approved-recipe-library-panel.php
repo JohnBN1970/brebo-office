@@ -1,7 +1,11 @@
 <?php
 declare(strict_types=1);
 // Only inside the authenticated recipe workbench; existing comparison reader owns all ACLs.
-if(!isset($h,$draft,$workbenchUrl)||!is_array($comparison??null)||empty($comparison['references_available']))return;
+if(!isset($h,$draft,$workbenchUrl))return;
+if(!is_array($comparison??null)||empty($comparison['references_available'])){
+    echo '<section id="calc-recipe-library" class="panel"><h3>Receptenbibliotheek · goedgekeurde referenties</h3><p role="status">Goedgekeurde referenties zijn voor deze calculatie momenteel niet beschikbaar. Controleer de bestaande referentiebron en toegangsrechten.</p></section>';
+    return;
+}
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcApprovedRecipeLibrary.php';
 $libraryReference=$comparison['from'];
 $libraryOptions=$comparison['references']['options']??[];
@@ -18,6 +22,7 @@ $libraryLink=static function(int $page)use($workbenchUrl,$draft,$comparison,$lib
         'compare_to'=>'current','compare_reference_search'=>$comparison['references']['search']??'','compare_reference_page'=>$page],'','&',PHP_QUERY_RFC3986).'#calc-recipe-library';
 };
 echo '<p class="muted">'.(int)($comparison['references']['count']??0).' toegankelijke offerteversies · pagina '.$libraryPage.' van '.$libraryPages.'</p>';
+if((int)($comparison['references']['count']??0)===0)echo '<p role="status">Geen toegankelijke goedgekeurde offerteversies gevonden.</p>';
 if($libraryPage>1)echo '<a href="'.$h($libraryLink($libraryPage-1)).'">Nieuwere referenties</a> ';
 if($libraryPage<$libraryPages)echo '<a href="'.$h($libraryLink($libraryPage+1)).'">Oudere referenties</a>';
 if(isset($libraryReference['reference'])){

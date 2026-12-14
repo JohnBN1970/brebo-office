@@ -1,7 +1,11 @@
 <?php
 declare(strict_types=1);
 // Rendered only inside the authenticated workbench. This file is not a route.
-if (!isset($repo,$draft,$actor,$rights,$h,$csrf,$expectedRevision,$workbenchUrl) || !$repo::linkedRecipesAvailable()) return;
+if (!isset($repo,$draft,$actor,$rights,$h,$csrf,$expectedRevision,$workbenchUrl)) return;
+if (!$repo::linkedRecipesAvailable()) {
+    echo '<section id="calc-recipes" class="panel"><h2>Bouwdeelrecepten</h2><p class="calc-alert" role="status">Bouwdeelrecepten zijn nog niet beschikbaar. De vereiste gebouw-, calculatie- of materiaalkoppeling is niet vrijgegeven. Laat de beheerder de bestaande schema- en functievoorwaarden controleren.</p><p>Er worden geen recepten opgeslagen of toegepast zolang deze voorwaarden ontbreken.</p></section>';
+    return;
+}
 $recipeText=static fn(mixed $value):string=>is_scalar($value)?(string)$value:'';
 $recipeEscape=static fn(mixed $value):string=>$h($recipeText($value));
 $recipeBasisLabels=['source'=>'Bouwdeelhoeveelheid','item'=>'Aantal elementen','perimeter_m'=>'Totale omtrek (m)','area_m2'=>'Totale oppervlakte (m²)','line'=>'Benodigde hoeveelheid van andere regel'];
@@ -37,11 +41,12 @@ if($requestedRecipe==='new'&&$recipeEditor===null&&!$libraryRequested)$recipeEdi
     'recipe_instance_id'=>bin2hex(random_bytes(8)),'recipe_name'=>'','recipe_quantity'=>'','width_m'=>'','height_m'=>'',
     'lines'=>[['key'=>'montage','description'=>'','cost_type'=>'labor','unit'=>'uur','basis'=>'source','factor'=>'','unit_cost'=>'','norm_source'=>'']],
 ];
-$recipeOpen=$recipeEditor!==null||$recipeGroups!==[]||$libraryRequested||isset($_GET['compare_from']);
+$recipeOpen=true;
 $recipeDwellingSourceStates=[];
 echo '<details id="calc-recipes" class="calc-section calc-recipe-panel"'.($recipeOpen?' open':'').'><summary>Bouwdeelrecepten · '.count($recipeGroups).'</summary><section class="panel">';
 echo '<p>Een recept bundelt werkzaamheden voor een bestaand bouwdeel. Aantal, maatvoering en normen rekenen alle gekoppelde regels door. Bewerkbare aannames en gekozen prijsbronnen blijven bij deze calculatie bewaard.</p>';
 echo '<p class="calc-context-links"><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id=new#calc-recipes">Recept toevoegen</a><a href="/office-test/materialen" target="_blank" rel="noopener">Materialenprijslijst en import</a></p>';
+if($recipeGroups===[])echo '<p role="status">Er zijn nog geen bouwdeelrecepten in deze calculatie. Voeg een recept toe op een gekoppeld bouwdeel.</p>';
 require __DIR__.'/office-calc-approved-recipe-library-panel.php';
 if($libraryError!=='')echo '<p class="calc-alert" role="alert">'.$recipeEscape($libraryError).'</p>';
 foreach($recipeGroups as $group){
