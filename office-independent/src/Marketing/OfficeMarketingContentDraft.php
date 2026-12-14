@@ -15,6 +15,7 @@ final class OfficeMarketingContentDraft
         'website_project' => 'Websiteproject',
         'google_ads' => 'Google Ads',
         'social' => 'Social media',
+        'annual_plan' => 'Intern marketingjaarplan',
     ];
 
     public const SOCIAL_PLATFORMS = [
@@ -66,6 +67,10 @@ final class OfficeMarketingContentDraft
             $values[$key] = $scalar($input[$key] ?? '');
         }
         $values['social_platform'] = $scalar($input['social_platform'] ?? 'linkedin', 'linkedin');
+        if ($values['content_type'] === 'annual_plan') {
+            require_once __DIR__.'/OfficeMarketingAnnualPlan.php';
+            foreach (OfficeMarketingAnnualPlan::FIELDS as $key => $_) $values[$key] = $scalar($input[$key] ?? '');
+        }
         return $values;
     }
 
@@ -138,6 +143,11 @@ final class OfficeMarketingContentDraft
             }
         }
         $draft['scheduled_at'] = $scheduled;
+        if ($type === 'annual_plan') {
+            require_once __DIR__.'/OfficeMarketingAnnualPlan.php';
+            if ($draft['project_id'] !== null) throw new InvalidArgumentException('Een intern merkjaarplan heeft geen projectkoppeling.');
+            $draft += OfficeMarketingAnnualPlan::normalize($input);
+        }
         return $draft;
     }
 
@@ -153,6 +163,9 @@ final class OfficeMarketingContentDraft
         foreach (['title' => 'Vul een titel in.', 'source_facts' => 'Leg de controleerbare bronfeiten vast.',
             'source_reference' => 'Voeg een herleidbare bronverwijzing toe.'] as $key => $message) {
             if (trim($draft[$key]) === '') $errors[] = $message;
+        }
+        if ($draft['content_type'] === 'annual_plan') {
+            return array_merge($errors, OfficeMarketingAnnualPlan::reviewErrors($draft));
         }
         if ($draft['content_type'] === 'website_project' && $draft['project_id'] === null) {
             $errors[] = 'Koppel het websiteproject aan een bestaand Office-project.';

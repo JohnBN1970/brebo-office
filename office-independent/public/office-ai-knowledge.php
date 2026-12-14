@@ -73,7 +73,7 @@ try {
             try{
                 $observation=$actualsService->prepare($actor,(int)$project,$actualsDate);
                 if($observation===null||!is_string($secret)||strlen($secret)<32){
-                    $actualsPanel='<p>Geen volledig vergelijkbare vastgelegde urenbasis en goedgekeurde projecturen beschikbaar.</p>';
+                    $actualsPanel='<p>Geen volledig vergelijkbare vastgelegde urenbasis en beoordeelde netto kloktijd beschikbaar.</p>';
                 }else{
                     $escapeActuals=static fn(string $v):string=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
                     $actualsCsrf=\Brebo\Office\WorkingBudget\ProjectActualsKnowledge::token($operator->sessionId,$secret,(int)$project,$observation['hash']);

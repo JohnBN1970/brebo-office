@@ -5,6 +5,7 @@ use PDO;
 require_once __DIR__.'/OfficeSalesBilling.php';
 require_once __DIR__.'/OfficeSalesApproval.php';
 require_once __DIR__.'/OfficeSalesParties.php';
+require_once __DIR__.'/OfficeSalesIssuedDocument.php';
 
 /** Office owns customer snapshots, lines, totals and history. No invoice imports. */
 final class OfficeSalesService {
@@ -42,7 +43,19 @@ final class OfficeSalesService {
     $params=[$this->operatorId,$this->operatorId];
     if($projectId!==null){$sql.=' AND i.office_project_id=?';$params[]=$projectId;}
     $q=$this->db->prepare($sql.' ORDER BY i.id DESC LIMIT 200');
-    $q->execute($params); return array_map(OfficeSalesBilling::defaults(...),$q->fetchAll(PDO::FETCH_ASSOC));
+    $q->execute($params); $rows=array_map(OfficeSalesBilling::defaults(...),$q->fetchAll(PDO::FETCH_ASSOC));
+    // Only attach approvals for the already authorized, current list rows.
+    if(OfficeSalesApproval::enabled()&&$rows!==[]){
+      $ids=array_column($rows,'id');
+      $q=$this->db->prepare('SELECT * FROM office_finance_sales_approvals WHERE invoice_id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
+      $q->execute($ids);$approvals=[];
+      foreach($q->fetchAll(PDO::FETCH_ASSOC) as $approval)$approvals[(int)$approval['invoice_id']]=$approval;
+      foreach($rows as &$row){
+        $approval=$approvals[(int)$row['id']]??null;
+        if($approval&&(int)$approval['invoice_revision']===(int)$row['revision']&&hash_equals($approval['content_hash'],OfficeSalesApproval::hash($row)))$row['_approval']=$approval;
+      }unset($row);
+    }
+    return $rows;
   }
 
   public function get(int $id, bool $write = false): array {
@@ -52,6 +65,31 @@ final class OfficeSalesService {
     if (!$row || ($row['office_project_id']===null && (string)$row['operator_id']!==$this->operatorId)) throw new \DomainException('Factuur niet beschikbaar.');
     $this->project($row['office_project_id']===null ? null : (int)$row['office_project_id']);
     $row=OfficeSalesBilling::defaults($row);if(OfficeSalesApproval::enabled()){$q=$this->db->prepare('SELECT * FROM office_finance_sales_approvals WHERE invoice_id=?');$q->execute([$id]);$approval=$q->fetch(PDO::FETCH_ASSOC);if($approval&&(int)$approval['invoice_revision']===(int)$row['revision']&&hash_equals($approval['content_hash'],OfficeSalesApproval::hash($row)))$row['_approval']=$approval;}return $row;
+  }
+
+  /** Read an archived issued Office document, otherwise an explicitly unarchived export. */
+  public function pdf(int $id): array {
+    $row=$this->get($id);
+    $pdf=OfficeSalesIssuedDocument::read($this->db,$row);
+    if($pdf===null){
+      $q=$this->db->prepare("SELECT 1 FROM office_finance_sales_audit WHERE invoice_id=? AND event='issued_pdf_archived'");$q->execute([$id]);
+      if($q->fetchColumn()!==false)throw new \RuntimeException('Vastgezette uitgifte-PDF ontbreekt.');
+    }
+    if($pdf===null)require_once __DIR__.'/OfficeSalesPdf.php';
+    return ['bytes'=>$pdf??OfficeSalesPdf::render($row),'archived'=>$pdf!==null];
+  }
+  /** Generate a local XML export of an authorized, already-issued invoice. */
+  public function ubl(int $id): string {
+    $row=$this->get($id);
+    require_once __DIR__.'/OfficeSalesUbl.php';
+    // Existing archive integrity checks remain in force; do not silently
+    // export an invoice with a corrupt or missing previously archived PDF.
+    $this->pdf($id);
+    return OfficeSalesUbl::render($row);
+  }
+  public function pdfMetadata(int $id): ?array {
+    $this->get($id);
+    return OfficeSalesIssuedDocument::metadata($this->db,$id);
   }
 
   public static function totals(array $lines,string $mode='excl'): array {return OfficeSalesBilling::totals($lines,$mode);}
@@ -66,11 +104,13 @@ final class OfficeSalesService {
     $this->authorize();
     $this->project($projectId);
     if(!$this->termsAvailable())return [];
+    require_once dirname(__DIR__).'/Project/OfficeProjectContractRepository.php';
+    $billable = \Brebo\Office\Project\OfficeProjectContractRepository::billableStatusesSql();
     $sql="SELECT t.id,t.term_number,t.description,t.percentage,t.amount,t.due_date,c.contract_number,c.office_project_id,p.title AS project_title
       FROM office_project_terms t JOIN office_project_contracts c ON c.id=t.contract_id JOIN office_projects p ON p.id=c.office_project_id
       LEFT JOIN office_finance_sales_context x ON x.source_term_id=t.id
       WHERE x.invoice_id IS NULL AND t.amount>0 AND c.contract_amount>0 AND c.currency='EUR'
-      AND t.status NOT IN ('cancelled','canceled','void','paid','invoiced') AND c.status NOT IN ('cancelled','canceled','void')
+      AND t.status NOT IN ('cancelled','canceled','void','paid','invoiced') AND c.status IN ($billable)
       AND EXISTS(SELECT 1 FROM office_project_memberships m WHERE m.project_id=p.id AND m.operator_id=? AND m.permission IN ('read','manage'))";
     $params=[$this->operatorId];
     if ($projectId!==null) {
@@ -87,7 +127,12 @@ final class OfficeSalesService {
     $q=$this->db->prepare("SELECT t.id,t.contract_id,t.term_number,t.description,t.percentage,t.amount,t.status AS term_status,t.due_date,c.office_project_id,c.contract_number,c.contract_amount,c.currency,c.status AS contract_status,p.title AS project_title
       FROM office_project_terms t JOIN office_project_contracts c ON c.id=t.contract_id JOIN office_projects p ON p.id=c.office_project_id WHERE t.id=?".($lock&&$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$q->execute([$id]);$term=$q->fetch(PDO::FETCH_ASSOC);
     if(!$term)throw new \DomainException('Termijn niet beschikbaar.');$this->project((int)$term['office_project_id']);
-    if($term['currency']!=='EUR'||in_array($term['term_status'],['cancelled','canceled','void','paid','invoiced'],true)||in_array($term['contract_status'],['cancelled','canceled','void'],true))throw new \DomainException('Deze termijn is niet beschikbaar voor een nieuwe factuur.');
+    require_once dirname(__DIR__).'/Project/OfficeProjectContractRepository.php';
+    if ($term['currency'] !== 'EUR' || (float)$term['amount'] <= 0 || (float)$term['contract_amount'] <= 0
+        || in_array($term['term_status'], ['cancelled','canceled','void','paid','invoiced'], true)
+        || !in_array($term['contract_status'], \Brebo\Office\Project\OfficeProjectContractRepository::BILLABLE_STATUSES, true)) {
+      throw new \DomainException('Deze termijn is niet beschikbaar voor een nieuwe factuur.');
+    }
     return $term;
   }
 
@@ -193,6 +238,55 @@ final class OfficeSalesService {
     return (int)$row['paid_cents']>0 ? 'partially_paid' : 'sent';
   }
 
+  /** Display only: payment status must not authorize a transport or receipt action. */
+  public static function displayStatus(array $row,string $today): string {
+    $status=(string)$row['status'];
+    if($status==='draft'&&!isset($row['_unsaved'])){
+      if(($row['_approval']['state']??null)==='approved')return 'approved';
+      if(($row['_approval']['state']??null)==='pending')return 'approval_pending';
+    }
+    if(in_array($status,['sent','reminder_sending','reconciliation_required'],true)&&!empty($row['invoice_number'])){
+      $row['status']='sent';
+      return self::status($row,$today);
+    }
+    return self::status($row,$today);
+  }
+
+  /** Local persisted evidence, not a live health check or an external invoice import. */
+  public static function moneybirdStatus(array $row): array {
+    $status=(string)$row['status'];
+    if($status==='reconciliation_required')return ['tone'=>'attention','label'=>'Controle vereist','detail'=>'De verzenduitkomst is onzeker. Controleer de bestaande poging in Moneybird; niet opnieuw verzenden.'];
+    if(in_array($status,['sending','reminder_sending'],true))return ['tone'=>'attention','label'=>'In behandeling','detail'=>'De verzendopdracht is vastgelegd; de bevestiging ontbreekt nog. Niet opnieuw verzenden.'];
+    if(in_array($status,['draft','archived'],true))return ['tone'=>'neutral','label'=>'Nog niet verzonden','detail'=>'Er is nog geen bevestigde factuuruitgifte naar Moneybird.'];
+    $provider=json_decode((string)($row['provider_json']??''),true);
+    if(is_array($provider)&&!empty($provider['invoice_id'])&&!empty($row['invoice_number'])&&$provider['invoice_id']!==$row['invoice_number'])
+      return ['tone'=>'error','label'=>'Koppelingsfout','detail'=>'Het opgeslagen Moneybird-factuurnummer wijkt af van het Office-factuurnummer. Controleer de koppeling; niet opnieuw verzenden.'];
+    if($status==='sent'&&is_array($provider)&&!empty($row['invoice_number'])&&($provider['invoice_id']??null)===$row['invoice_number']
+      &&is_string($provider['id']??null)&&preg_match('/^\d+$/D',$provider['id'])&&!empty($provider['sent_at'])
+      &&in_array($provider['state']??null,['open','late','reminded','pending_payment'],true))
+      return ['tone'=>'confirmed','label'=>'Bevestigd','detail'=>'De uitgifte is eerder bevestigd en lokaal geregistreerd. Dit is geen actuele controle van Moneybird of de bank.'];
+    return ['tone'=>'attention','label'=>'Controle vereist','detail'=>'Een volledige lokale verzendbevestiging ontbreekt. Controleer de bestaande koppeling.'];
+  }
+
+  /** Append an internal note to the existing audit history, not to the invoice or PDF. */
+  public function addInternalNote(int $id,int $revision,string $note): void {
+    $note=trim($note);
+    if($note===''||strlen($note)>2000||!preg_match('//u',$note)||preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f]/',$note))throw new \InvalidArgumentException('Vul een interne notitie in (maximaal 2000 bytes).');
+    $this->authorize(true);$this->db->beginTransaction();
+    try{
+      if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){$q=$this->db->prepare('SELECT id FROM office_finance_sales_invoice WHERE id=? FOR UPDATE');$q->execute([$id]);}
+      $row=$this->get($id,true);
+      if((int)$row['revision']!==$revision)throw new \DomainException('Factuur gewijzigd; laad opnieuw.');
+      $this->audit($id,'internal_note_added',['note'=>$note]);$this->db->commit();
+    }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+  }
+
+  public function auditHistory(int $id): array {
+    $this->get($id);
+    $q=$this->db->prepare('SELECT event,operator_id,detail_json,created_at FROM office_finance_sales_audit WHERE invoice_id=? ORDER BY id DESC LIMIT 200');
+    $q->execute([$id]);return $q->fetchAll(PDO::FETCH_ASSOC);
+  }
+
   /** Freeze the reviewed Office payload before any provider call. */
   public function prepare(int $id, int $revision, string $operation, string $recipient, string $message, array $taxMap, string $today): int {
     $this->authorize(true);
@@ -205,12 +299,12 @@ final class OfficeSalesService {
       if ($operation==='invoice' && ($row['status']!=='draft' || (int)$row['gross_cents']<=0)) throw new \DomainException('Alleen een positief concept kan worden verzonden.');
       if ($operation==='reminder' && (self::status($row,$today)!=='overdue' || $row['last_reminder_date']===$today)) throw new \DomainException('Alleen vervallen openstaande facturen kunnen worden herinnerd; maximaal eenmaal per dag.');
       if ($operation==='invoice') {
+        if(getenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED')==='enabled'&&!OfficeSalesIssuedDocument::available($this->db))throw new \DomainException('Uitgiftearchief ontbreekt. Verzending is geblokkeerd.');
         if((int)$row['g_cents']>0&&!OfficeSalesBilling::validGiban((string)$row['g_iban']))throw new \DomainException('Vul eerst het bevestigde G-rekeningnummer in.');
         if((int)($row['source_term_id']??0)>0){
           if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){$lock=$this->db->prepare('SELECT id FROM office_project_contracts WHERE id=? FOR UPDATE');$lock->execute([$row['source_contract_id']]);}
           $term=$this->sourceTerm((int)$row['source_term_id'],true);
           if(json_encode($term,JSON_THROW_ON_ERROR)!==$row['source_snapshot'])throw new \DomainException('De brontermijn is gewijzigd; controleer en sla het concept opnieuw op.');
-          if(!in_array($term['contract_status'],['signed','accepted','approved','active','confirmed'],true))throw new \DomainException('Het contract is nog niet vrijgegeven voor verzending.');
           $summary=$this->contractSummary($term,$id,(int)$row['net_cents'],(int)$row['gross_cents'],$row['term_percent_units']===null?null:(int)$row['term_percent_units']);
           if(!$summary['coverage_complete'])throw new \DomainException('Koppel eerdere gefactureerde termijnen voordat deze termijn wordt verzonden.');
           $this->db->prepare('UPDATE office_finance_sales_context SET summary_json=? WHERE invoice_id=?')->execute([json_encode($summary,JSON_THROW_ON_ERROR),$id]);
@@ -271,6 +365,11 @@ final class OfficeSalesService {
       $q=$this->db->prepare("UPDATE office_finance_sales_invoice SET status='sent',provider_json=?,invoice_number=?,reminder_count=reminder_count+?,last_reminder_date=?,updated_at=? WHERE id=? AND status=?");
       $q->execute([json_encode($provider,JSON_THROW_ON_ERROR),$provider['invoice_id'],$reminder?1:0,$reminder?$today:$row['last_reminder_date'],gmdate('c'),$row['id'],$reminder?'reminder_sending':'sending']);
       if ($q->rowCount()!==1) throw new \RuntimeException('Factuurstatus gewijzigd tijdens verzending.');
+      if(!$reminder&&getenv('OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED')==='enabled'&&!OfficeSalesIssuedDocument::available($this->db))throw new \RuntimeException('Uitgiftearchief ontbreekt.');
+      if(!$reminder&&OfficeSalesIssuedDocument::available($this->db)){
+        OfficeSalesIssuedDocument::archive($this->db,$this->get((int)$row['id'],true),$deliveryId);
+        $this->audit((int)$row['id'],'issued_pdf_archived',['delivery_id'=>$deliveryId]);
+      }
       $this->audit((int)$row['id'],$delivery['operation'].'_sent',['delivery_id'=>$deliveryId]); $this->db->commit();
     } catch (\Throwable $e) {
       if ($this->db->inTransaction()) $this->db->rollBack();

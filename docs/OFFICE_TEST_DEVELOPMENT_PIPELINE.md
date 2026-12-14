@@ -4,25 +4,39 @@ De opdrachtgever geeft een functionele opdracht, beoordeelt het resultaat op Off
 
 ## Technische route
 
-1. Werk vanaf de actuele `develop` op `feature/*` of `fix/*`. Open een PR naar `develop`.
+1. Werk vanaf de actuele `develop` op `feature/*` of `fix/*`. Bundel samenhangende deel-PR's vóór integratie in één leidende batch-PR naar `develop`.
 2. De bestaande workflow `office-test-all-modules-auto.yml` voert de bronpoort uit: samenvoegtests, PHP-lint en startdossier-regressies. Feature- en PR-jobs krijgen geen Hostinger-secrets.
-3. Integreer uitsluitend nadat alle relevante checks geslaagd zijn en volgens de daadwerkelijk ingestelde branchregels. De ChatGPT-sessie voert dit uit; vraag de opdrachtgever niet om een handmatige merge.
+3. Integreer de gehele batch onder het centrale integratieslot en merge één keer nadat alle relevante gecombineerde checks geslaagd zijn en volgens de daadwerkelijk ingestelde branchregels. De ChatGPT-sessie voert dit uit; vraag de opdrachtgever niet om een handmatige merge.
 4. Een push op `develop` start dezelfde centrale workflow. Met `VPS_OFFICE_TEST_DEPLOY_ENABLED=true` gebruikt deze Environment `office-test-vps`, de bestaande releaselock en een exacte commitrelease. De shared-hostingjob met Environment `office-test` wordt dan overgeslagen. Handmatig opnieuw uitvoeren gaat via `workflow_dispatch` van dezelfde centrale workflow.
 5. De shared-hostinginstaller (`deploy_office_test.sh`) bewaart runtime-aanpassingen met een driewegsamenvoeging en blokkeert bij conflicten. De VPS-installer (`deploy_office_test_vps.sh`) bouwt daarentegen een nieuwe release uit Git-archives; deze roept de reconciler niet aan. Verwijder onzekere runtime-afhankelijkheden dus nooit op basis van alleen een ontbrekende bronverwijzing. Reconcileer ze expliciet vóór volledige bronvervanging.
 6. De geregistreerde additieve migratierunner wordt door de shared-hostingroute gebruikt voor `u213420663_office_test`; checksums beschermen reeds toegepaste migraties. De huidige VPS-deployer voert deze runner niet uit. VPS-schema’s en activatie op `brebo_office_test` vereisen de bestaande gerichte preflight en bevoegde uitvoeringsroute. Geen schema als volledig vervangen of actief aanmerken zonder bewijs; geen blind uitvoeren van SQL-bestanden of ongecontroleerde migraties.
 7. Bewaar de vorige configuratie en release. Activeer de nieuwe private root atomair, voer echte HTTP-acceptatie uit en zet bij mislukking de vorige configuratie/release terug. Additieve tabellen blijven aanwezig; destructieve downmigraties zijn niet toegestaan.
 8. Controleer het daadwerkelijke jobresultaat. De shared-hostingroute publiceert `office-test-inventory.txt` en `office-test-acceptance.txt`. De VPS-route meldt release-SHA, HTTP en CSS-controles in het releaselog; een overgeslagen shared-hostingacceptatie is geen VPS-gebruikersacceptatie. Een groene bronpoort of SHA-match betekent geen functionele acceptatie.
 
+### Historische governance-incidenten onderscheiden
+
+De centrale VPS-release en de bestaande handmatige read-only command bridge gebruiken dezelfde `scripts/deployment/check_office_test_governance_readiness.sh`. `GOVERNANCE_INCIDENT_STATUS=HISTORICAL` betekent dat het laatst bewaarde incident vóór het huidige probevenster is geschreven; geen bewijs van een actuele storing, maar ook geen zelfstandig bewijs van herstel. `OBSERVED_IN_PROBE_WINDOW` vereist nader onderzoek; eenzelfde seconde aan de grens telt conservatief mee. `NOT_AVAILABLE`, `INVALID`, `SNAPSHOT_CHANGED`, `SNAPSHOT_UNAVAILABLE` en `TIMESTAMP_OUTSIDE_WINDOW` zijn geen succesvolle functionaliteitscontrole. De probe bewaart het incidentbestand ongewijzigd en publiceert alleen vaste gevalideerde velden en UTC-tijd; tijdloze nginx-fragmenten krijgen expliciet `GOVERNANCE_LOG_HISTORY_UNDATED=`. HTTP 302 toont alleen de loginbeveiliging; `QUALITY_AUTHENTICATED_ACCEPTANCE=NOT_VERIFIED_BY_PROBE` blijft expliciet. De centrale CI voert de zelftest met fictieve bestanden uit. Geen nieuwe workflow, migratie of bevoegdheid.
+
+### Verplichte centrale CSS-bronpoort
+
+De bestaande core-regressie van `office-test-all-modules-auto.yml` voert `python3 scripts/ci/check_companycontrol_inline_css.py --self-test` uit. Op elke PR naar develop vergelijkt dezelfde workflow de checkout met de exacte PR-base-SHA; op een develop-push wordt vergeleken met de vorige event-SHA. Een ontbrekend Git-object of nieuw/gewijzigd inline patroon laat de bestaande core-job falen; de release mag dan niet doorgaan. De checkout bewaart hiervoor de directe ouders (`fetch-depth: 2`); meerdere commits buiten de reguliere mergeprocedure worden niet stilzwijgend geaccepteerd.
+
+Scope: tracked PHP/HTML/Twig/JS/TS en vergelijkbare webbronnen in `office-independent`, `packages`, `integration-api`, `ios` en `android`, zonder testfixtures, docs, vendor/build-uitvoer of losse CSS-bestanden. Native app-layoutcode en afzonderlijke Drupal/website-thema's zijn geen CSS-bronnen in deze poort. De controle vergelijkt exacte inline fragmenten per bestand, inclusief duplicaten en gewijzigde bestaande fragmenten. Nieuwe of gekopieerde bestanden hebben geen impliciete vrijstelling. Bestaande ongewijzigde schuld blokkeert andere wijzigingen niet.
+
+De inventarisatie (`python3 scripts/ci/check_companycontrol_inline_css.py --inventory`) rapporteert aantallen per bestand en totaal, zonder runtimegegevens of broninhoud te publiceren. Ze draait bij wijziging van de guard en bij handmatige uitvoering van de bestaande workflow. Gebruik de uitkomst voor modulegewijze sanering onder #2037; hergebruik de centrale externe assets. Dit is een statische patrooncontrole, geen garantie op afwezigheid van alle runtime CSS-injectie; behoud de bestaande browser- en ingelogde acceptatie. Bij een terecht noodzakelijke uitzondering eerst inhoudelijke beoordeling; geen algemene bypass. De bestaande #1878-inventarisatiebranch hoeft niet blind gemerged te worden en er komt geen aparte CSS-workflow.
+
 ### Centrale mergewachtrij
 
-**Doel:** gelijktijdige functionele batches behouden en voorkomen dat een reeds groene batch eindeloos opnieuw op develop moet worden geïntegreerd. Besluit opdrachtgever 11 december 2026. De [wachtrij #2408](https://github.com/JohnBN1970/brebo-office/issues/2408) is de enige gezamenlijke intake voor mergegereed werk. De GitHub-repository is persoonlijk eigendom; de native GitHub Merge Queue is hier niet beschikbaar. De onderstaande afspraak is coöperatief, geen nieuwe workflow, branchbeschermingsregel of automatische merge.
+**Besluit opdrachtgever 13 december 2026:** de eerdere PR-voor-PR-wachtrij wordt een centraal integratieslot voor functionele batches. Parallel bouwen, gerichte branchtests en reviews blijven toegestaan. Bundel samenhangende PR's in één leidende integratiebranch/PR per batch, één gecombineerde integratie-CI, één develop-merge en één bestaande Office-test-release. De vaste [issue #2408](https://github.com/JohnBN1970/brebo-office/issues/2408) is de enige gezamenlijke intake en bevat het actuele besluit. Geen nieuwe workflow, branchbeschermingsregel of automatische merge; de coöperatieve Git-ref blijft het enige exclusieve slot.
 
-1. Bouw, review en test onafhankelijk op feature-/fix-branches. Meld alleen een open niet-draft PR naar develop met alle relevante PR- en push-checks geslaagd op de exacte head, opgeloste reviewpunten en inhoudelijke vrijgave aan. Plaats in #2408 een commentaar `READY #<PR> <volledige head-SHA>`. Alleen aanmeldingen door bevoegde repositoryschrijvers tellen. Houd volgorde van de GitHub-commentaartijd/ID aan. Een niet meer actuele head, gesloten PR of expliciete `WITHDRAW #<PR> <head-SHA>` maakt de oude aanmelding ongeldig. Een gewijzigde batch meldt zich na hertest opnieuw aan.
-2. Lees de huidige commit van `coordination/office-test-merge`. Deze uitsluitend voor coördinatie bedoelde ref wordt nooit gemerged, uitgerold of als basis voor functionele code gebruikt. De eerste commitregel is `OFFICE-MERGE-SLOT v1 FREE` of `OFFICE-MERGE-SLOT v1 CLAIM #<PR> <aangemelde head-SHA>`. Onbekende toestand, ontbrekende ref of onleesbare queue: niet mergen; herstel expliciet. Maak alleen vanuit FREE voor de oudste geldige ticket een claim-commit met dezelfde tree, huidige slot-SHA als parent en de genoemde CLAIM-regel. Update de ref via een fast-forward met expected_sha gelijk aan de gelezen slot-SHA. Een conflicterende update faalt; lees opnieuw, nooit force-push. De claim-SHA is het unieke reserveringsbewijs. Registreer deze ook in de queue-issue. De initiële reservering is #2405.
-3. Tijdens CLAIM blijft develop voor andere ontwikkelkanalen gesloten voor merges; bouw en test verder op eigen branches. De gereserveerde batch integreert actuele develop één keer, behoudt bijdragen van anderen en controleert de gecombineerde head. Integratie-only commits onder deze claim hoeven niet opnieuw aan te sluiten achteraan; inhoudelijke uitbreidingen gaan naar een nieuwe aanmelding na vrijgave van het slot. Controleer direct vóór merge de actuele slot-SHA, exacte PR-head, ontwikkelbasis, alle relevante CI, reviewstatus en branchregels. Merge uitsluitend via de gewone PR-merge met expected_head_sha, niet via een rechtstreekse push op develop. Geen uitrolrechten, secrets of bypass toevoegen.
-4. Houd het slot tijdens relevante lopende integratie-CI vast, zodat andere kanalen de basis niet verplaatsen. Bij daadwerkelijk mislukte checks/conflict of intrekking: registreer blokkade, trek de aanmelding in en geef slot vrij; corrigeer buiten het slot. Een beëindigde chat laat de reservering leesbaar achter, geen achtergrondwerk. Een andere bevoegde sessie mag de exact geteste PR met deze reservering vrijgeven of de integratie na expliciete overdracht hervatten. Geen automatische claim-expiratie of lock-steal; bij twijfel over gelijktijdige wijzigingen eerst bewijs/overdracht vastleggen.
-5. Na een bevestigde merge (of aangetoonde intrekking/blokkade) registreer PR, head en merge-SHA of reden in #2408. Maak een nieuwe commit met onveranderde tree, huidige claim-SHA als parent en `OFFICE-MERGE-SLOT v1 FREE` als eerste regel. Update met expected_sha = claim-SHA en zonder force-push; geen oudere claim vrijgeven. Daarna mag de oudste volgende geldige ticket claimen.
-6. De bestaande develop-pushpipeline en VPS-releaselock blijven leidend voor uitrol; geen wachtrij-commit mag deze activeren. Een oudere, aantoonbaar superseded release is geen eigen geslaagde uitrol; controleer dat de actuele uitgerolde SHA de merge bevat. Leg gebruikersacceptatie en beperkingen vast in de centrale ontwikkelstatus en de functionele PR. Productie blijft apart.
+1. **Bundelen buiten het slot.** Selecteer compatibele, inhoudelijk samenhangende wijzigingen met een expliciet batchmanifest: leidende PR, opgenomen PR-nummers en exacte heads, afhankelijkheden, beschikbare functionele test- en reviewbewijzen, resterende risico's en eventuele uitsluitingen. Controleer overlap, reconcilieer gedeelde bestanden en bewaar oorspronkelijke bron-/testbestanden en commitgeschiedenis waar mogelijk; verklaar elke gewijzigde conflictresolutie. Houd afzonderlijke autorisatie-, configuratie- en schemagates intact. Onderliggende PR's zijn geen eigen mergetickets; markeer opgenomen PR's zo nodig als draft en sluit ze administratief pas na bewijs van de gezamenlijke merge. Laat niet-samenhangende/onrijpe wijzigingen buiten de batch. Een urgente of zelfstandige wijziging mag met vastgelegde reden een batch van één zijn.
+2. **Eén aanmelding.** Meld alleen de open niet-draft leidende PR naar develop met `READY #<PR> <volledige head-SHA>` en batchmanifest/bewijslinks aan in #2408. Losse deel-PR's kunnen `CANDIDATE #<PR> <head-SHA>` melden; dat is geen verplichte stap of reservering. Relevante branchtests, beschikbare PR-/push-CI, inhoudelijke vrijgave en opgeloste reviewpunten moeten aantoonbaar zijn. Als PR-CI uitsluitend wegens mergeconflict niet kan starten, vermeld dat expliciet; alle vereiste gecombineerde PR-/push-controles moeten vóór de werkelijke merge alsnog slagen. Geen verplichte controle overslaan. Alleen meldingen van bevoegde repositoryschrijvers tellen. Batchprioriteit volgt het oudste geldige opgenomen ticket volgens GitHub-commentaartijd/ID; oudere onverenigbare gereed zijnde batches niet stilzwijgend passeren. Gewijzigde head of scope vóór claim maakt de oude aanmelding ongeldig; opnieuw aanmelden. `WITHDRAW #<PR> <head-SHA>` trekt een aanmelding in.
+3. **Eén exclusief slot.** Lees de actuele commit van `coordination/office-test-merge`. Deze uitsluitend voor coördinatie bedoelde ref wordt nooit gemerged, uitgerold of als basis voor functionele code gebruikt. De eerste commitregel blijft `OFFICE-MERGE-SLOT v1 FREE` of `OFFICE-MERGE-SLOT v1 CLAIM #<leidende-PR> <aangemelde head-SHA>`. Onbekende toestand, ontbrekende ref of onleesbare issue: niet mergen; herstel expliciet. Maak alleen vanuit FREE voor de oudste geldige batch een claim-commit met dezelfde tree, huidige slot-SHA als parent en de genoemde CLAIM-regel. Update via fast-forward met expected_sha gelijk aan de gelezen slot-SHA; conflicterende update faalt, lees opnieuw, nooit force-push. De claim-SHA is het unieke reserveringsbewijs; registreer claim en vastgelegde leden in #2408.
+4. **Eén gecombineerde integratie.** Onder CLAIM blijft develop voor andere ontwikkelkanalen gesloten voor merges; bouw/test verder op eigen branches. Integreer actuele develop op de leidende branch, behoud bijdragen van anderen en controleer de volledige gecombineerde head. Integratie-only herstel en hertests onder dezelfde claim zijn toegestaan; nieuwe functionele onderdelen of gewijzigde scope vereisen vrijgave en nieuwe aanmelding. Controleer direct vóór merge de actuele slot-SHA, exacte PR-head, ontwikkelbasis, alle relevante CI, reviewstatus/-voorwaarden, opgeloste bevindingen en branchregels. Merge uitsluitend via de gewone PR-merge met expected_head_sha, niet via rechtstreekse push op develop. Geen uitrolrechten, secrets, reviewvrijstelling of bypass toevoegen.
+5. **Vrijgave en bewijs.** Houd het slot tijdens relevante lopende integratie-CI vast. Bij mislukte checks/conflict of intrekking: registreer blokkade, trek de aanmelding in en geef slot vrij; corrigeer buiten het slot. Een beëindigde chat laat de reservering leesbaar achter, geen achtergrondwerk. Een andere bevoegde sessie mag de exact geteste batch met deze reservering vrijgeven of de integratie na expliciete overdracht hervatten. Geen automatische claim-expiratie of lock-steal. Na bevestigde merge (of aangetoonde intrekking/blokkade): registreer leidende PR, opgenomen PR's/heads, merge-SHA of reden in #2408. Maak een nieuwe commit met onveranderde tree, huidige claim-SHA als parent en `OFFICE-MERGE-SLOT v1 FREE` als eerste regel. Update met expected_sha = claim-SHA zonder force-push; geen oudere claim vrijgeven. Sluit onderliggende PR's alleen na bewezen gezamenlijke merge met verwijzing naar het mergebewijs; voorkom dubbele merges.
+6. **Eén uitrol.** De bestaande develop-pushpipeline en VPS-releaselock blijven leidend. Geen coördinatiecommit mag de uitrol activeren. Een oudere aantoonbaar superseded release is geen eigen geslaagde uitrol; controleer dat de actuele uitgerolde SHA de batchmerge bevat. Leg gebruikersacceptatie, deelresultaten en beperkingen vast in de centrale ontwikkelstatus en de leidende PR. Productie blijft apart.
+
+**Overgang:** bestaande actieve claims worden ongewijzigd afgehandeld. Eerder geldige READY-meldingen blijven kandidaatbewijs met hun oorspronkelijke prioriteit; groepeer waar compatibel en leg de nieuwe leidende PR en samenstelling expliciet vast. Eerste toepassing: FTD #2468 omvat #2470. De vaste v1-ref en bestaande branchbeveiliging blijven ongewijzigd.
 
 **Beperking:** deze procedure is door de Git-ref atomair voor samenwerkende kanalen, maar verhindert geen directe merge door een kanaal dat de afspraak niet toepast. Branchbescherming, bronpoort, reviews en productiegrenzen blijven ongewijzigd. Een echte technisch afgedwongen native wachtrij vereist een daarvoor geschikte repository en beheerconfiguratie; die wordt niet stilzwijgend gewijzigd.
 
@@ -52,6 +66,77 @@ Historische remote onderhoudsworkflows krijgen geen automatische ontwikkeltrigge
 - Runtime-only afhankelijkheden zijn nog niet allemaal als bron in GitHub gereconcilieerd. Alleen de shared-hostinginstaller heeft de beschreven driewegsamenvoeging; neem geen impliciet behoud door de VPS-installer aan. Verwijderingen en conflicten vragen een expliciete technische reconciliatie door de uitvoerder.
 - De huidige migratie- en acceptatieroute bevat het startdossier als eerste scenario. Voeg nieuwe modulemigraties en functionele scenario's aan deze centrale route toe, niet via losse deployments.
 
+
+### Office-test PDF-archief voor verkoopfacturen
+
+De centrale VPS-uitrol installeert broncode. Een bevoegde VPS-beheerder kan de afzonderlijke archiefmigratie plannen, toepassen en verifiëren. Gebruik de actieve, geteste release en de gereviewde Git-blobs uit de bestaande broncache. Kopieer de bestanden als beheerder met de aangegeven eigenaar en rechten.
+
+```bash
+set -euo pipefail
+SALES_PDF_SHA="$(basename "$(readlink -f /srv/brebo/office-test/current)")"
+[[ "$SALES_PDF_SHA" =~ ^[a-f0-9]{40}$ ]]
+test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$SALES_PDF_SHA"
+SALES_PDF_REPO=/srv/brebo/office-test/shared/source-cache/repo
+SALES_PDF_STAGING="$(mktemp -d)"
+trap 'rm -rf -- "$SALES_PDF_STAGING"' EXIT
+install_reviewed_sales_pdf_file() {
+    local source="$1" destination="$2" mode="$3" blob="$4"
+    git -C "$SALES_PDF_REPO" show "$SALES_PDF_SHA:$source" > "$SALES_PDF_STAGING/$destination"
+    test "$(git hash-object "$SALES_PDF_STAGING/$destination")" = "$blob"
+    sudo install -o root -g root -m "$mode" "$SALES_PDF_STAGING/$destination" "/usr/local/sbin/$destination"
+    test "$(sudo git hash-object "/usr/local/sbin/$destination")" = "$blob"
+}
+install_reviewed_sales_pdf_file office-independent/deployment/vps/sales-issued-pdf-migrate.sh office-test-sales-issued-pdf-migrate.sh 0700 1ca53b00fc18729e0ceb43f78163307324381c3d
+install_reviewed_sales_pdf_file office-independent/deployment/vps/sql/sales-issued-pdf.sql office-test-sales-issued-pdf.sql 0600 260213edbdf9e0465554268e5f7038bb0b668584
+install_reviewed_sales_pdf_file scripts/deployment/office_test_finance_preflight.sql office-test-sales-finance-preflight.sql 0600 c2470e46adcbf8f89b5534d0ddf98aaca0f88885
+sudo /usr/local/sbin/office-test-sales-issued-pdf-migrate.sh --plan "$SALES_PDF_SHA"
+```
+
+Bij `SALES_PDF_SCHEMA=PENDING` voert bevoegd beheer de bestaande bevestigde schema-installatieroute uit. De installer maakt eerst een private, gzip-gecontroleerde backup. Een afwijkend of gedeeltelijk geregistreerd schema vereist beoordeling.
+
+```bash
+sudo /usr/local/sbin/office-test-sales-issued-pdf-migrate.sh --apply "$SALES_PDF_SHA" CONFIRM-OFFICE-TEST-SALES-PDF
+sudo /usr/local/sbin/office-test-sales-issued-pdf-migrate.sh --verify "$SALES_PDF_SHA"
+```
+
+Verwacht `SALES_PDF_SCHEMA=VERIFIED`. De aanmaak gebruikt dezelfde migratie-ID en checksum als de bestaande Office-test-migratierunner. De optie `OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED=enabled` is daarna afzonderlijk via het bestaande testpoolbeheer beschikbaar. De praktijkproef gebruikt een fictieve uitgegeven termijnfactuur en controleert de Office-PDF en controlehash voor en na een testontvangst.
+
+### Finance leveranciersurenbewijs — bevoegde VPS-schema-installatie
+
+De bestaande centrale Office-test-release levert de broncode van #2450; de VPS-release schrijft zelf geen DDL. De additieve migratie `finance-purchase-hour-evidence-20261214-v1` heeft precies twee tabellen, gebruikt de bestaande migratieledger en is alleen bedoeld voor de native testdatabase. De applicatie gebruikt urenbewijs in MariaDB pas na geregistreerde installatie. Een ontbrekend schema laat reguliere inkoopboeking en arbeidswaardering intact; gedeeltelijk, afwijkend of ongeregistreerd actief bewijs vereist beoordeling.
+
+Pas uitvoeren na groene gecombineerde tests, review, merge en bewezen actieve VPS-release. Bevoegd beheer kopieert uitsluitend de gereviewde Git-blobs uit de actieve release naar root-owned bestanden; voer nooit PHP vanuit de deploy-beschrijfbare releasemap als root uit. Deze route is geen extra deployworkflow en verandert geen FPM-flags of productie.
+
+```bash
+set -euo pipefail
+FIN_SHA="$(basename "$(readlink -f /srv/brebo/office-test/current)")"
+[[ "$FIN_SHA" =~ ^[a-f0-9]{40}$ ]]
+test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$FIN_SHA"
+FIN_REPO=/srv/brebo/office-test/shared/source-cache/repo
+FIN_STAGE="$(mktemp -d)"
+trap 'rm -rf -- "$FIN_STAGE"' EXIT
+install_reviewed_fin_hour_file() {
+    local source="$1" destination="$2" blob="$3"
+    git -C "$FIN_REPO" show "$FIN_SHA:$source" > "$FIN_STAGE/$destination"
+    test "$(git hash-object "$FIN_STAGE/$destination")" = "$blob"
+    sudo install -o root -g root -m 0700 "$FIN_STAGE/$destination" "/usr/local/sbin/$destination"
+    test "$(sudo git hash-object "/usr/local/sbin/$destination")" = "$blob"
+}
+install_reviewed_fin_hour_file office-independent/src/Finance/Center/PurchaseHourEvidenceSchema.php office-test-purchase-hour-evidence-schema.php 056661b4a980055764216eb1a01232d6a836b15a
+install_reviewed_fin_hour_file office-independent/deployment/vps/purchase-hour-evidence-migrate.php office-test-purchase-hour-evidence-migrate.php c5836eb7f0ba959fe5c64e0eb3d53b044d46c26a
+sudo php /usr/local/sbin/office-test-purchase-hour-evidence-migrate.php --plan "$FIN_SHA"
+```
+
+Bij `PURCHASE_HOUR_EVIDENCE_MIGRATION=finance-purchase-hour-evidence-20261214-v1:PENDING`, na beoordeling van de preflight en uitsluitend met bevoegde bevestiging:
+
+```bash
+sudo php /usr/local/sbin/office-test-purchase-hour-evidence-migrate.php --apply "$FIN_SHA" CONFIRM-OFFICE-TEST-PURCHASE-HOUR-EVIDENCE
+sudo php /usr/local/sbin/office-test-purchase-hour-evidence-migrate.php --verify "$FIN_SHA"
+```
+
+Verwacht `PURCHASE_HOUR_EVIDENCE_SCHEMA=VERIFIED`. De installatie controleert de parenttabellen, exacte kolomtypen, primaire/unieke sleutels en posting-FK; maakt onder een lock eerst een private gzip-gecontroleerde backup. Een bestaand niet-geregistreerd schema, ontbrekende parent, checksum- of structuurafwijking stopt zonder nieuwe aanmaak. Geen blind herstel of DDL vanuit HTTP. De oude shared-hostingroute installeert deze native VPS-migratie niet.
+
+Praktijkacceptatie: fictieve leverancier A, leverancier B en eigen medewerker op één project en dezelfde week. Gebruik een bestaand exclusief projectdocument en een factuur met bewezen native leveranciers-ID; beheerder bevestigt bronlocatie en herkomst apart. Alleen A selecteerbaar bij A; boeking laat factuurtotaal, btw/G-splitsing en operationele uren intact; kosten B/eigen blijven staan; tegenboeken geeft uitsluitend A weer vrij. Zonder gecontroleerde herkomst, native ID of schema geen uitsluiting. Een nog ontbrekende leveranciers-ID wordt niet door naamvergelijking of SQL ingevuld. Registreer uitkomst bij #2450.
 
 ### OnSite persoonlijke werkpakketten — bevoegde VPS-schema-installatie
 
@@ -109,6 +194,34 @@ Bij PENDING en volledige preflight, met expliciete bevestiging:
 Verwacht `ONSITE_PROJECT_REPORTS_SCHEMA=VERIFIED`. Geen automatische FPM-wijziging. Activeer pas daarna de twee nieuwe testflags `OFFICE_TEST_ONSITE_REPORTS_SCHEMA_VERIFIED=enabled` en `OFFICE_TEST_ONSITE_REPORTS_ENABLED=enabled` via bestaande bevoegde FPM-beheerroute, na backup en syntaxcontrole. De native project-, OnSite- en pakket-schemagates en private documentopslag blijven verplicht. Gebruik uitsluitend fictieve gegevens voor de ingelogde acceptatie. Test twee medewerkers, een andere projectmanager, herhaalde ontvangst, fotodownload, pakketintrekking, materiaalaanvraag zonder bestelling en beoordeling. Bewaar origineel transcript; nog geen echte audio of externe vertaling zonder afzonderlijke privacy-/provideracceptatie. Een mislukte DB-transactie kan een ongeregistreerd immutable bestand achterlaten; reconcileer veilig via bestaande opslagbeheer, verwijder niet blind een gedeelde hash.
 
 
+### OnSite uitgaande projectberichten — geregistreerde vervolgmigratie (#2546)
+
+De bestaande rapportmigratie moet eerst VERIFIED zijn. De additieve migratie `onsite-office-messages-20261214-v1` voegt uitsluitend expliciet verzonden berichten, persoonlijke ontvangst-/leesbevestigingen en verwijzingen naar bestaande private documenten toe. Interne historische beoordelingsnotities blijven intern. De centrale MariaDB-rapportfixture oefent ook deze migratie en rechten/retourketen. Geen nieuwe workflow, geen DDL op HTTP-verzoek.
+
+Pas na groene CI, reguliere merge, actieve Office-test-release en expliciete bevoegde rootvrijgave:
+
+    set -euo pipefail
+    ONSITE_SHA="$(basename "$(readlink -f /srv/brebo/office-test/current)")"
+    [[ "$ONSITE_SHA" =~ ^[a-f0-9]{40}$ ]]
+    test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$ONSITE_SHA"
+    ROOT="/srv/brebo/office-test/releases/$ONSITE_SHA/deployment/vps"
+    test "$(git hash-object "$ROOT/OfficeOnSiteOfficeMessagesSchema.php")" = 9724a84ef5debe329bfc185c241283fe88c8f1b3
+    test "$(git hash-object "$ROOT/onsite-office-messages-migrate.php")" = 48920987999381854d8403dea535f3cf766b351f
+    sudo install -o root -g root -m 0700 "$ROOT/OfficeOnSiteOfficeMessagesSchema.php" /usr/local/sbin/office-test-onsite-office-messages-schema.php
+    sudo install -o root -g root -m 0700 "$ROOT/onsite-office-messages-migrate.php" /usr/local/sbin/office-test-onsite-office-messages-migrate.php
+    test "$(sudo git hash-object /usr/local/sbin/office-test-onsite-office-messages-schema.php)" = 9724a84ef5debe329bfc185c241283fe88c8f1b3
+    test "$(sudo git hash-object /usr/local/sbin/office-test-onsite-office-messages-migrate.php)" = 48920987999381854d8403dea535f3cf766b351f
+    sudo php /usr/local/sbin/office-test-onsite-office-messages-migrate.php --plan "$ONSITE_SHA"
+
+Bij PENDING en volledige preflight, met expliciete bevestiging:
+
+    sudo php /usr/local/sbin/office-test-onsite-office-messages-migrate.php --apply "$ONSITE_SHA" CONFIRM-OFFICE-TEST-ONSITE-OFFICE-MESSAGES
+    sudo php /usr/local/sbin/office-test-onsite-office-messages-migrate.php --verify "$ONSITE_SHA"
+
+Verwacht `ONSITE_OFFICE_MESSAGES_SCHEMA=VERIFIED`. Via de bestaande bevoegde FPM-beheerroute pas na verificatie `OFFICE_TEST_ONSITE_OFFICE_MESSAGES_SCHEMA_VERIFIED=enabled` en `OFFICE_TEST_ONSITE_OFFICE_MESSAGES_ENABLED=enabled` vrijgeven, met behoud van alle bestaande rapport-/pakket-/native-gates. Houd `OFFICE_TEST_ONSITE_OFFICE_MESSAGE_AUDIO_ENABLED` uit totdat het bewaarbeleid en de toegang tot originele audio zijn goedgekeurd; alleen al geregistreerde WAV-bestanden worden geselecteerd, geen automatische opname of externe AI-verwerking.
+
+Acceptatie: vanuit Dossier → OnSite-meldingen → Verzend naar OnSite, kies fictieve medewerker A of een expliciet gekozen ploeg, schrijf tekst/OK, selecteer bestaande private PDF/JPEG/PNG (maximaal vijf; 25 MiB per bestand). Optioneel antwoord op een bestaande melding alleen aan de oorspronkelijke melder. Controleer Verzonden vóór ophalen, Ontvangen na gevalideerde app-ontvangst, Gelezen na expliciete knop; herhaalde verzending/receipt moet idempotent zijn. Controleer beide apps, A/B-isolatie, projectwisseling, intrekking, gewijzigde documentcontext en foutstatus bij ontbrekende vrijgave. Oude interne notities worden niet gepubliceerd. Pushnotificatie, opname van nieuwe audio rechtstreeks vanuit Office en gebruik met echte gegevens zijn nog niet vrijgegeven. Geen productie.
+
 ### OnSite gecombineerde medewerkersapp en taalservice (#2375)
 
 Beide native apps worden vanuit één PR op actuele develop geïntegreerd; geen parallelle productie- of mobiele ontwikkelstraat. De bestaande centrale bronpoort bewaakt PHP, MariaDB en Integration API-fixtures; native iOS/Android-build, simulator- en toestelacceptatie blijven aanvullende vrijgavevoorwaarden. De werkpakket- en rapportmigraties hierboven moeten eerst via bevoegd VPS-beheer aantoonbaar geverifieerd zijn. Een succesvolle bronpoort met overgeslagen VPS-job bewijst geen uitrol.
@@ -118,3 +231,82 @@ De nieuwe taalservice verwerkt echte inhoud alleen na afzonderlijke privacy-/pro
 Acceptatie met fictieve werknemers A en B: A en B krijgen alleen eigen project/pakketrevisie, ook zonder klokzone; trek toegang A in en controleer actuele weigering. Bevestig lezen en private PDF/foto. Neem een fictieve spraakmelding op, controleer taal, origineel, technische maten en onzekerheid; vertaal de vrijgegeven instructie naar ingestelde taal en toon origineel. Verstuur tekst/twee foto's/materiaalaanvraag, onderbreek de verbinding, herstart en controleer versleutelde herverzending met dezelfde UUID, exact één ontvangst en geen kruiselingse gegevens bij toestelwissel. Projectleider ziet origineel en kan na expliciete toestemming NL-voorstel opvragen en menselijke beoordeling registreren. Materiaalaanvraag is geen inkooporder. Initiële begrenzing: 30 seconden PCM, maximaal twee foto's, één onbevestigde melding per toestel, bestaande taalveldcapaciteit acht tekens. Geen vrijgaveclaim zonder echte toestel- en Office-test-proef.
 
 Aanvullende native acceptatie voor voorlezen: lees de originele Nederlandse werkinstructie en een gecontroleerd vertaalvoorstel voor in de gekozen taal, stop handmatig, wissel werkpakket en zet de app op de achtergrond. Geen terugval naar een andere taal bij ontbrekende stem. Android gebruikt uitsluitend geïnstalleerde stemmen die geen netwerk vereisen; iOS gebruikt de systeemspraakfunctie. Voorleesfunctie schrijft geen bevestiging en is geen bewijs dat een medewerker de instructie heeft begrepen. Fysieke toestelproef en taalstemmen vereist.
+
+
+## Innovatie AI-bronnenonderzoek: afzonderlijke activering (#2492)
+
+[#2515](https://github.com/JohnBN1970/brebo-office/pull/2515) is uitgerold
+naar Office-test: [49141720630](https://github.com/JohnBN1970/brebo-office/actions/runs/49141720630),
+actieve SHA `924b1c8e9d4f89fb47d3b23f4685a56401259079`, innovatie HTTP
+46/46. De echte gedeelde Worker is niet automatisch gepubliceerd.
+Geen tweede deploymentworkflow, geen testdata in productie.
+
+1. Bevoegd beheer installeert uitsluitend de gereviewde blob van
+   `office-independent/deployment/vps/innovation-ai-preflight.php` als
+   root-owned 0700 bestand
+   `/usr/local/sbin/office-test-innovation-ai-preflight.php`.
+   Controleer de exacte blob vóór installatie; voer geen deploy-writable
+   bestand als root uit. Gebruik de werkelijk actieve, beoordeelde
+   Office-test-release-SHA.
+2. Voer lokaal uit: `sudo php /usr/local/sbin/office-test-innovation-ai-preflight.php --check <actieve-40-teken-SHA>`.
+   Deze controle leest alleen de release-identiteit en het root-private
+   testpoolbestand. Hij toont geen geheimen, verandert geen flags en doet
+   geen netwerkverzoek. Een geïnterpoleerd geheim of afwijkende pool
+   vereist handmatige runtimecontrole; configuratie is geen FPM-bewijs.
+3. Afzonderlijke bevoegde goedkeuring voor publicatie van de gedeelde Worker
+   via de bestaande beschermde Integration API-release. Behoud andere
+   bindings en geheimen. Controleer het account, model, privacy/retentie,
+   webtoestemming en kostenbewaking; de technische budgetreservering is
+   geen factuurplafond. Workerflags staan in
+   [Integration API README](../integration-api/README.md).
+4. Na die vrijgave en Worker-publicatie kan bevoegd beheer optioneel
+   `--probe <actieve-40-teken-SHA> CONFIRM-OFFICE-TEST-INNOVATION-ROUTE-PROBE`
+   gebruiken. Dit is een ondertekende, **opzettelijk ongeldige** aanvraag
+   aan de bestaande Worker met alleen kind `innovation_web_research`.
+   Er is geen vraag, toestemming of AI-aanroep. Alleen de specifieke
+   400-fout met overeenkomend request-ID bewijst route en Workerflags;
+   een generieke oude 400, 401 of 404 is geen geslaagde controle.
+   Geen productie-uitrol of flagwijziging door de preflight.
+5. Pas na afzonderlijke privacygoedkeuring en bewezen Worker-route
+   activeert bevoegd beheer de vereiste flags in uitsluitend
+   `/etc/php/8.3/fpm/pool.d/brebo-office-test.conf`:
+   `OFFICE_TEST_INNOVATION_IDEAS_ENABLED`,
+   `OFFICE_TEST_AI_PROPOSALS_ENABLED`,
+   `OFFICE_TEST_AI_INNOVATION_ENABLED`,
+   `OFFICE_TEST_AI_INNOVATION_PRIVACY_VERIFIED`,
+   `OFFICE_TEST_AI_INNOVATION_WEB_ENABLED`,
+   `OFFICE_TEST_AI_INNOVATION_WEB_PRIVACY_VERIFIED`.
+   Behoud expliciet disabled totdat beheer dit bewust vrijgeeft.
+   Gebruik bestaande private backup, syntaxcontrole en reload; geen
+   productietestpool of automatische wijziging. Herhaal de lokale check.
+6. Ingelogde bevoegde acceptatie in een fictief idee (geen bestaande
+   vertrouwelijke innovatie): kies een algemene, openbare vraag, bijv.
+   "Welke openbare bronnen beschrijven het reinigen van regenwaterafvoeren
+   in Nederland?" en bevestig beide toestemmingen. Voer één gerichte
+   bronzoekactie uit. Bewijs echte bronlinks, peildatum, geen
+   automatische opslag, bewuste opslag en heropenen/historie. Test ook
+   zonder toestemming. Geen zoekresultaat of providerfout is geen PASS.
+   Bij een fout: webfunctie in de testpool uitschakelen via bevoegd
+   beheer, behoud eerdere lokale beoordeling; onderzoek zonder
+   vertrouwelijke gegevens. Geen automatisch GO/NO-GO of productie.
+
+
+### CompanyControl Sandbox: vaste bevoegde brokerinstaller (#2521)
+
+De centrale develop-uitrol van #2521 is aantoonbaar actief op `84384739dd8872f827169cc613bfcf342e6f3662` ([VPS-bewijs](https://github.com/JohnBN1970/brebo-office/actions/runs/49152465470/job/151203114180)). De root-beheerde ontwikkelservice is afzonderlijk. Gebruik de vaste, afgebakende `office-independent/deployment/vps/companycontrol-development-install.sh` in plaats van telkens een lang terminalscript. Installeer uitsluitend een onafhankelijke gereviewde, immutable Git-blob als root-owned `/usr/local/sbin/office-test-companycontrol-development-install` (0700); controleer de hash van de private kopie met de reviewbron, en voer geen script rechtstreeks vanuit de door deploy beschrijfbare releasemap uit.
+
+De helper biedt `--plan <actieve-SHA>` (alleen lezen), `--apply <actieve-SHA> CONFIRM-OFFICE-TEST-DEVELOPMENT` en `--verify <actieve-SHA>`. Alleen de twee vastgepinde gereviewde #2521-brokerbestanden, twee expliciete Sandbox-flags en een beperkte drop-in voor de bestaande SDK-credential/timeout zijn toegestaan. De actieve release en overige SDK-blobs moeten overeenkomen; een nieuwere release mag alleen dezelfde gereviewde bestanden leveren. De bestaande timer, brokeridentiteit en credentials blijven behouden. Een lopende dispatch wordt nooit onderbroken. Private configuratie- en SQLite-backup, foutafhandeling, herstel van serviceconfiguratie en idempotente verificatie zijn inbegrepen; geen automatische DB-rollback, algemene root-shell, productie of nieuwe workflow. Ingelogde ketenacceptatie met een nieuwe fictieve opdracht blijft vereist.
+
+Dit is een eerste vaste installatieroute, geen generieke geprivilegieerde auto-updater. Voor latere andere componenten is een afzonderlijk gereviewde vaste operatie of onafhankelijke root-vertrouwde, ondertekende allowlist nodig. Geef webserver, GitHub-deployidentiteit en Codex geen algemene sudo- of rootbevoegdheid.
+
+
+### Fase 28 — AI-voorstel vóór bouw
+
+Behoud de eerder bewezen fase-27-service en dezelfde vaste installer. Na merge en bevestigde
+Sandbox-uitrol kan bevoegd beheer de gereviewde helper met de nieuwe vastgepinde broker- en
+build-blobs via dezelfde plan/apply/verify-route installeren. De private ledger wordt
+additief uitgebreid met development_plans; geen uitvoering bij een actieve of onzekere
+planclaim of build. Alleen een openbaar goedgekeurde, ontvangen eigen opdracht kan met
+afzonderlijke toestemming een AI-voorstel krijgen; de UI geeft de capability pas weer
+na brokerupdate. Geen automatische productie of GitHub-codepublicatie; de bestaande
+centrale ontwikkelstraat blijft leidend. Zie de SDK-handleiding voor de scope en beperkingen.

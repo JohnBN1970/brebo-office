@@ -37,6 +37,9 @@ jobs:
           MAIL_TEST_PASSWORD: ci-mail-only
         run: |
           php office-independent/tests/mail-registration-integration.php
+          php -l office-independent/bin/office-maildir-import.php
+          php office-independent/tests/OfficeMaildirAttachmentTest.php
+          python3 office-independent/tests/test_mail_import_runtime.py
 
       - name: Run mailbox password API regression
         run: |

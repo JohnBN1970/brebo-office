@@ -47,22 +47,22 @@ final class OfficeInzetWeekMoneyDemo {
       ['Margepercentage',$totalValue>0?number_format(($totalValue-$totalCost)/$totalValue*100,1,',','.').'%':'—'],
       ['Medewerkers', (string)count($people)],
     ];
-    $out='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:16px 0">';
+    $out='<div class="inzet-kpis">';
     foreach ($cards as [$label,$value]) {
-      $out.='<div style="border:1px solid #dbe4ed;background:#f0f5fa;border-radius:12px;padding:14px"><div style="font-size:12px;color:#526477">'.$escape($label).'</div><div style="font-size:24px;font-weight:800;color:#185b8f;margin:8px 0">'.$escape($value).'</div></div>';
+      $out.='<div class="inzet-kpi"><span>'.$escape($label).'</span><strong>'.$escape($value).'</strong></div>';
     }
-    $out.='</div><h3>Medewerkers · financiële weekweergave</h3><div style="overflow-x:auto"><table style="width:100%;min-width:850px;border-spacing:5px"><thead><tr><th>Medewerker</th>';
+    $out.='</div><h3>Medewerkers · financiële weekweergave</h3><div class="inzet-review-scroll"><table class="inzet-review-table"><thead><tr><th>Medewerker</th>';
     foreach ($days as $date) $out.='<th>'.$escape(['ma','di','wo','do','vr','za','zo'][(int)$date->format('N')-1].' '.$date->format('d-m')).'</th>';
     $out.='<th>Totaal inkoop</th></tr></thead><tbody>';
     ksort($people);
     foreach ($people as $person=>$data) {
-      $out.='<tr><th style="text-align:left">Medewerker #'.(int)$person.'</th>';
+      $out.='<tr><th scope="row">Medewerker #'.(int)$person.'</th>';
       foreach ($days as $date) {
         $cost=(float)($data['days'][$date->format('Y-m-d')]??0);
-        $out.='<td style="background:#f4f6fa;border-radius:8px;text-align:center;padding:10px">'.$escape($money($cost)).'</td>';
+        $out.='<td class="inzet-review-day">'.$escape($money($cost)).'</td>';
       }
       $out.='<td>'.$escape($money($data['cost'])).'</td></tr>';
-      $detail='<table style="width:100%"><thead><tr><th>Project</th><th>Inkoop</th><th>Calculatiewaarde</th><th>Brutomarge</th></tr></thead><tbody>';
+      $detail='<table class="inzet-review-detail"><thead><tr><th>Project</th><th>Inkoop</th><th>Calculatiewaarde</th><th>Brutomarge</th></tr></thead><tbody>';
       foreach ($projects[$person]??[] as $project=>$values) {
         $detail.='<tr><td>'.$escape((string)($projectNames[$project]??('Project #'.$project))).'</td><td>'.$escape($money($values['cost'])).'</td><td>'.$escape($money($values['value'])).'</td><td>'.$escape($money($values['value']-$values['cost'])).'</td></tr>';
       }

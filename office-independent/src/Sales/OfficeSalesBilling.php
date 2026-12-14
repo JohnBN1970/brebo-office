@@ -86,7 +86,10 @@ final class OfficeSalesBilling {
   public static function termAmount(array $term,string $percentage): array {
     $contract=self::cents((string)$term['contract_amount']);$planned=self::cents((string)$term['amount']);$units=trim($percentage)===''?null:self::percent($percentage,4);
     if($contract<=0||$contract>999999999999||$planned<=0)throw new \DomainException('Deze termijn heeft geen bruikbare aanneemsom.');
-    $amount=$units===null?$planned:intdiv($contract*$units+500000,1000000);
+    $recorded = isset($term['percentage']) ? self::percent((string)$term['percentage'], 4) : null;
+    $amount = $units === null || $units === $recorded
+      ? $planned
+      : intdiv($contract * $units + 500000, 1000000);
     if($amount<=0||$amount>$contract||$amount>999999999)throw new \InvalidArgumentException('Het termijnpercentage past niet bij de aanneemsom.');
     return ['net_cents'=>$amount,'term_percent_units'=>$units];
   }

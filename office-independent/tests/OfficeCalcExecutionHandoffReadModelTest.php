@@ -61,6 +61,25 @@ $insert=$db->prepare('INSERT INTO office_calc_work_budget_lines(baseline_id,sour
 foreach($mapped as$line)$insert->execute([$line['line_id'],$line['cost_type'],$line['quantity'],$line['unit_cost_cents'],$line['unit_cost_cents'],$line['activity_ref'],$line['quantity_decimal'],$line['unit_cost_decimal'],$line['budget_decimal']]);
 $reader=new LockedBaselineLines($db);$baseline=$reader->forProject(701);
 $expect($baseline['execution_snapshot']===$cost['execution_snapshot']&&$baseline['lines'][0]['execution']['source_row_id']==='501','Locked baseline resolves original exact binding');
+require_once __DIR__.'/../src/WorkingBudget/OfficeProjectMaterialPreparation.php';
+$db->exec("CREATE TABLE office_project_memberships(project_id INTEGER,operator_id INTEGER,permission TEXT);
+    CREATE TABLE office_project_wbs_nodes(id INTEGER PRIMARY KEY,project_id INTEGER,revision INTEGER,code TEXT DEFAULT 'WP',title TEXT DEFAULT 'Werkpakket');
+    INSERT INTO office_operator_accounts VALUES(8,1,1),(9,0,1);
+    INSERT INTO office_project_memberships VALUES(701,7,'manage'),(701,8,'read'),(701,9,'manage'),(702,7,'manage');
+    INSERT INTO office_project_wbs_nodes(id,project_id,revision) VALUES(11,701,2),(12,702,1),(13,701,1)");
+$preparation=new \Brebo\Office\WorkingBudget\OfficeProjectMaterialPreparation($db);
+$prep=$preparation->forWorkPackage(7,701,11,2);
+$expect($prep['baseline_id']===801&&$prep['material_count']===1&&$prep['materials'][0]['source_row_id']==='501'
+    &&$prep['materials'][0]['physical_quantity']==='1.2345'&&$prep['materials'][0]['article_code']==='Code A'
+    &&$prep['materials'][0]['cutting_basis']===null&&$prep['approved_for_execution']===false
+    &&$prep['scope']==='whole_project_not_allocated_to_work_package','Authorized accepted preparation uses frozen quantities without claiming allocation or cutting approval');
+$expect(!isset($prep['materials'][0]['unit_price'])&&!isset($prep['materials'][0]['price_source'])&&!isset($prep['materials'][0]['budget_cents']),'Preparation omits financial values');
+$reject(fn()=>$preparation->forWorkPackage(8,701,11,2),'Read-only operator gained preparation manager rights');
+$reject(fn()=>$preparation->forWorkPackage(9,701,11,2),'Inactive operator gained preparation access');
+$reject(fn()=>$preparation->forWorkPackage(7,701,12,1),'Cross-project node used');
+$reject(fn()=>$preparation->forWorkPackage(7,701,11,1),'Old WBS revision used');
+$expect($preparation->forWorkPackage(7,702,12,1)===null,'No accepted baseline is not an invented zero budget');
+echo "OFFICE_PROJECT_MATERIAL_PREPARATION=PASS\n";
 $view=(new ProjectBudgetReadModel($db))->forAuthorizedProject(701);
 $html=ProjectBudgetPanel::render($view);
 $expect(str_contains($html,'1,2345')&&str_contains($html,'Fysiek &lt;materiaal&gt;')&&!str_contains($html,'Fysiek <materiaal>'),'Real budget panel shows exact escaped physical evidence');
@@ -139,6 +158,70 @@ if($fixtureDirectory!==null){
 }
 $db->exec("UPDATE office_quotations SET version=99,status='draft';DELETE FROM calculation_lines");
 $expect($reader->forProject(701)===$baseline,'Current quotation header or deleted current source rows do not replace history');
+$expect($preparation->forWorkPackage(7,701,11,2)===$prep,'Project material preparation reads immutable acceptance even after deleting current Calc rows');
+// Existing release/document contracts on the same accepted-source fixture.
+require_once __DIR__.'/../src/Inzet/OnSiteDeviceTokenRepository.php';
+require_once __DIR__.'/../src/Inzet/OnSiteWorkPackageRepository.php';
+$db->sqliteCreateFunction('UTC_TIMESTAMP',static fn():string=>'2026-12-12 00:00:00',0);
+foreach([
+    'office_projects(id INTEGER PRIMARY KEY)',
+    'office_inzet_people(id INTEGER PRIMARY KEY,display_name TEXT,active INTEGER)',
+    'office_inzet_project_team(project_id INTEGER,person_id INTEGER,role_label TEXT)',
+    'office_onsite_device_tokens(token_hash TEXT,person_id INTEGER,revoked_at TEXT,expires_at TEXT)',
+    'office_document_originals(id INTEGER PRIMARY KEY,sha256 TEXT,storage_provider TEXT,storage_key TEXT)',
+    'office_documents(id INTEGER PRIMARY KEY,original_id INTEGER,title TEXT,original_filename TEXT,mime_type TEXT,lifecycle_status TEXT)',
+    'office_document_contexts(document_id INTEGER,context_type TEXT,context_id TEXT)',
+    'office_document_sources(document_id INTEGER,source_system TEXT,source_external_id TEXT)',
+    'office_onsite_package_releases(project_id INTEGER,wbs_node_id INTEGER,release_revision INTEGER,wbs_revision INTEGER,instructions TEXT,released_by INTEGER,released_at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(project_id,wbs_node_id,release_revision))',
+    'office_onsite_package_recipients(project_id INTEGER,wbs_node_id INTEGER,release_revision INTEGER,person_id INTEGER,acknowledged_at TEXT)',
+    'office_onsite_package_documents(project_id INTEGER,wbs_node_id INTEGER,release_revision INTEGER,document_id INTEGER,original_id INTEGER,category TEXT)'
+] as $table)$db->exec('CREATE TABLE '.$table);
+$db->exec("INSERT INTO office_projects VALUES(701),(702);
+    INSERT INTO office_inzet_people VALUES(101,'Fictief A',1),(102,'Fictief B',1);
+    INSERT INTO office_inzet_project_team VALUES(701,101,'monteur'),(701,102,'monteur')");
+$tokenA=str_repeat('A',43);$tokenB=str_repeat('B',43);
+foreach([101=>$tokenA,102=>$tokenB] as $person=>$token)$db->prepare('INSERT INTO office_onsite_device_tokens(token_hash,person_id) VALUES(?,?)')->execute([hash('sha256',$token),$person]);
+foreach([1,2,3,4] as $document){
+    $db->prepare("INSERT INTO office_document_originals VALUES(?,?,'office_private',?)")->execute([$document,str_repeat(dechex($document),64),'fixture/'.$document]);
+    $db->prepare("INSERT INTO office_documents VALUES(?,?,?,?,'application/pdf','active')")->execute([$document,$document,'Fictieve zaaglijst '.$document,'fixture-'.$document.'.pdf']);
+    $db->prepare("INSERT INTO office_document_contexts VALUES(?,'project',?)")->execute([$document,$document===4?'702':'701']);
+}
+$packages=new \Brebo\Office\Inzet\OnSiteWorkPackageRepository($db);
+$review=['confirmed'=>true,'baseline_id'=>801,'source_row_id'=>'501','source_sha256'=>$prep['source_sha256'],
+    'document_id'=>1,'document_sha256'=>str_repeat('1',64)];
+$release=static fn(array $r,int $node=11,int $rev=2,int $previous=0,int $doc=1):int=>$packages->release(7,701,$node,$rev,$previous,'Controleer de vrijgegeven stuklijst.',[101],[$doc=>'instruction'],$r);
+$reject(fn()=>$release(array_replace($review,['confirmed'=>false])),'Unconfirmed technical release');
+$reject(fn()=>$release(array_replace($review,['source_sha256'=>str_repeat('0',64)])),'Stale accepted source');
+$reject(fn()=>$release(array_replace($review,['document_sha256'=>str_repeat('0',64)])),'Changed technical attachment');
+$reject(fn()=>$release(array_replace($review,['source_row_id'=>'502'])),'Labor row cannot allocate as material');
+$reject(fn()=>$release(array_replace($review,['document_id'=>4,'document_sha256'=>str_repeat('4',64)]),11,2,0,4),'Foreign technical document');
+$expect($release($review)===1,'Existing OnSite release records exact manually reviewed file');
+$expect($reader->forProject(701)===$baseline,'Technical release never changes work budget');
+$expect(count($packages->forDevice($tokenA))===1&&$packages->forDevice($tokenB)===[],'Only selected person sees technical release');
+$expect($packages->authorizedDocument($tokenA,701,11,1,1)['category']==='instruction','Exact reviewed attachment downloadable');
+$reject(fn()=>$packages->authorizedDocument($tokenB,701,11,1,1),'Non-recipient cannot read technical document');
+$packages->acknowledge($tokenA,701,11,1);
+$expect($db->query('SELECT acknowledged_at FROM office_onsite_package_recipients')->fetchColumn()!==null,'Exact technical release acknowledgement');
+$reject(fn()=>$packages->release(7,701,11,2,1,'Without renewed review',[101],[1=>'instruction']),'Technical file cannot be silently republished');
+$second=array_replace($review,['document_id'=>2,'document_sha256'=>str_repeat('2',64)]);
+$reject(fn()=>$release($second,13,1,0,2),'One accepted material row cannot allocate to a second WBS node');
+$expect($release($second,11,2,1,2)===2,'New exact technical revision on same assigned work package');
+$reject(fn()=>$packages->authorizedDocument($tokenA,701,11,1,1),'Superseded technical revision no longer downloadable');
+$db->exec('UPDATE office_documents SET original_id=3 WHERE id=2');
+$expect($packages->forDevice($tokenA)===[],'Changed technical document hides entire package');
+$reject(fn()=>$packages->acknowledge($tokenA,701,11,2),'Changed original cannot be acknowledged');
+$db->exec('UPDATE office_documents SET original_id=2 WHERE id=2');
+$db->exec("INSERT INTO office_document_contexts VALUES(2,'personnel','101')");
+$expect($packages->forDevice($tokenA)===[],'Additional private context hides technical package');
+$db->exec("DELETE FROM office_document_contexts WHERE document_id=2 AND context_type='personnel'");
+$db->exec("INSERT INTO office_calc_work_budget_baselines VALUES(802,1,2,'2026-12-12 00:00:00')");
+$expect($packages->forDevice($tokenA)===[],'New baseline requires renewed technical review');
+$reject(fn()=>$packages->authorizedDocument($tokenA,701,11,2,2),'Stale baseline technical download denied');
+$db->exec('DELETE FROM office_calc_work_budget_baselines WHERE id=802');
+$expect(count($packages->forDevice($tokenA))===1&&$reader->forProject(701)===$baseline,'Reconciled exact source restores visibility without modifying budget');
+$expect($packages->release(7,701,11,2,2,'',[],[2=>'instruction'])===3&&$packages->forDevice($tokenA)===[],'Withdrawal allowed without re-review');
+$expect((int)$db->query("SELECT COUNT(*) FROM office_document_sources WHERE source_system='office_cutting_review_v1'")->fetchColumn()===2,'Immutable review provenance, rejected writes leave no receipt');
+echo "OFFICE_ONSITE_TECHNICAL_DOCUMENT_RELEASE=PASS\n";
 $db->prepare('UPDATE office_calc_crm_acceptance_transfers SET accepted_revision=?')->execute(['quotation-'.$quotation.'-v2-'.str_repeat('a',64)]);
 $reject(fn()=>$reader->forProject(701),'Accepted hash mismatch blocks');
 $db->prepare('UPDATE office_calc_crm_acceptance_transfers SET accepted_revision=?')->execute([$reference]);

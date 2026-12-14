@@ -19,6 +19,7 @@ $assert(str_contains($source,"CALC_BACKUP_RESTORE=NOT_TESTED"),'backup is not a 
 $assert(str_contains($source,"OfficeCalcWorkbenchSchemaPlan::plan("),'registered schema plan');
 $assert(str_contains($source,"OfficeCalcWorkbenchSchemaPlan::source("),'reviewed SQL checksum registry');
 $assert(str_contains($source,"CALC_FPM_FLAGS=UNCHANGED"),'no silent FPM activation');
+$assert(str_contains($source,"'unit_catalog'=>['OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED']"),'unit migration and premature-flag guard use the same feature identity');
 $backupAt=strpos($source,'CALC_BACKUP=PRIVATE_GZIP_VERIFIED');
 $ddlAt=strpos($source,'$db->exec($statement)');
 $assert($backupAt!==false && $ddlAt!==false && $backupAt<$ddlAt,'backup before first possible DDL');

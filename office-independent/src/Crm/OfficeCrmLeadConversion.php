@@ -39,6 +39,8 @@ final class OfficeCrmLeadConversion
                 (relation_id,title,stage,status) VALUES (?,?,'prospect','open')");
             $insert->execute([$customerRelationId,$lead['title']]);
             $opportunityId = (int)$this->db->lastInsertId();
+            require_once dirname(__DIR__).'/Process/OfficeLeadQualification.php';
+            \Brebo\Office\Process\OfficeLeadQualification::seedDealCategories($this->db,$leadId,$opportunityId,$actorId);
             $update = $this->db->prepare("UPDATE office_crm_leads
                 SET relation_id=?,converted_opportunity_id=?,converted_at=NOW(),status='converted',stage='converted'
                 WHERE id=? AND status='active' AND converted_opportunity_id IS NULL");

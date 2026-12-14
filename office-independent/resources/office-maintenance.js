@@ -114,3 +114,76 @@
   });
 
 })();
+
+/* Native keyboard range + pointer dragging of the whole three-position block. */
+document.querySelectorAll('[data-mjop-policy-track]').forEach(track => {
+  const input = track.querySelector('[data-mjop-policy-range]');
+  const cells = [...track.querySelectorAll('.mjop-policy-scale > span')];
+  if (!input || input.disabled || cells.length !== 9) return;
+  const refresh = () => {
+    const start = Number(input.value);
+    cells.forEach((cell, index) => {
+      const offset = index + 1 - start;
+      cell.removeAttribute('data-ri-level');
+      cell.textContent = '·';
+      if (offset >= 0 && offset <= 2) {
+        cell.dataset.riLevel = String(offset);
+        cell.textContent = ['H','G','L'][offset];
+      }
+    });
+    input.setAttribute('aria-valuetext', [start,start+1,start+2].join(', '));
+  };
+  let pointer = null, offset = 0;
+  track.addEventListener('pointerdown', event => {
+    if (event.target === input || event.button !== 0) return;
+    const rect = track.querySelector('.mjop-policy-scale').getBoundingClientRect();
+    const cell = Math.max(1, Math.min(9, Math.floor((event.clientX - rect.left) / rect.width * 9) + 1));
+    offset = Math.max(0, Math.min(2, cell - Number(input.value)));
+    pointer = event.pointerId;
+    track.setPointerCapture(pointer);
+    input.value = String(Math.max(1,Math.min(7,cell-offset)));
+    refresh();
+    event.preventDefault();
+  });
+  track.addEventListener('pointermove', event => {
+    if (pointer !== event.pointerId) return;
+    const rect = track.querySelector('.mjop-policy-scale').getBoundingClientRect();
+    input.value = String(Math.max(1,Math.min(7,Math.floor((event.clientX - rect.left) / rect.width * 9)+1-offset)));
+    refresh();
+  });
+  const stop = event => { if(pointer===event.pointerId) pointer=null; };
+  track.addEventListener('pointerup', stop);
+  track.addEventListener('pointercancel', stop);
+  input.addEventListener('input', refresh);
+  refresh();
+});
+
+
+/* Search the authorized catalogue locally without replacing or submitting the editor. */
+document.querySelectorAll('[data-mjop-catalogue]').forEach(root => {
+  const search = root.querySelector('[data-mjop-catalogue-search]');
+  const count = root.querySelector('[data-mjop-catalogue-count]');
+  const groups = [...root.querySelectorAll('[data-mjop-catalogue-group]')];
+  if (!search || !count) return;
+  const initial = new Map(groups.map(group => [group, group.open]));
+  const rows = groups.map(group => [...group.querySelectorAll('[data-mjop-catalogue-row]')]);
+  const total = rows.reduce((sum, group) => sum + group.length, 0);
+  search.addEventListener('input', () => {
+    const phrase = search.value.trim().toLocaleLowerCase('nl');
+    const words = phrase.split(/\s+/).filter(Boolean);
+    let visible = 0;
+    groups.forEach((group, index) => {
+      let matches = 0;
+      rows[index].forEach(row => {
+        const text = row.textContent.toLocaleLowerCase('nl');
+        const show = words.every(word => text.includes(word));
+        row.hidden = !show;
+        if (show) matches++;
+      });
+      visible += matches;
+      group.hidden = matches === 0;
+      group.open = phrase ? matches > 0 : initial.get(group);
+    });
+    count.textContent = visible + ' van ' + total + ' bouwdeelcodes';
+  });
+});

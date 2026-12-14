@@ -10,6 +10,10 @@ namespace Brebo\Office\Finance;
  */
 final class OfficeMoneybirdBankSnapshot {
 
+  private static function stringValue(mixed $value): string {
+    return is_string($value)||is_int($value)?(string)$value:'';
+  }
+
   /**
    * @param array<string,mixed> $payload
    * @return array{provider:string,accounts:list<array<string,string>>,transactions:list<array<string,string>>,balances_available:bool}
@@ -23,32 +27,44 @@ final class OfficeMoneybirdBankSnapshot {
       || !is_array($bank['accounts'] ?? null) || !is_array($bank['transactions'] ?? null)) {
       throw new \InvalidArgumentException('Incomplete bank snapshot');
     }
-    $accounts = [];
+    $accounts = [];$accountOccurrences=[];
     foreach ($bank['accounts'] as $account) {
       if (!is_array($account)) continue;
-      $id = trim((string)($account['id'] ?? ''));
-      $currency = strtoupper(trim((string)($account['currency'] ?? '')));
-      if ($id === '' || !preg_match('/^[A-Z]{3}$/D', $currency)) continue;
-      $accounts[$id] = ['id'=>$id,'name'=>(string)($account['name'] ?? ''),'identifier'=>(string)($account['identifier'] ?? ''),'currency'=>$currency];
+      $id = trim(self::stringValue($account['id'] ?? null));
+      if ($id==='') continue;
+      $accountOccurrences[$id]=($accountOccurrences[$id]??0)+1;
+      $currency = strtoupper(trim(self::stringValue($account['currency'] ?? null)));
+      if (!preg_match('/^[A-Z]{3}$/D', $currency) || isset($accounts[$id])) continue;
+      $accounts[$id] = ['id'=>$id,'name'=>self::stringValue($account['name'] ?? null),'identifier'=>self::stringValue($account['identifier'] ?? null),'currency'=>$currency];
     }
-    $transactions = [];
+    $transactions = [];$mutationOccurrences=[];
     foreach ($bank['transactions'] as $mutation) {
       if (!is_array($mutation)) continue;
-      $id = trim((string)($mutation['id'] ?? ''));
-      $accountId = trim((string)($mutation['financial_account_id'] ?? ''));
-      $amount = trim((string)($mutation['amount'] ?? ''));
-      if ($id === '' || !isset($accounts[$accountId]) || !preg_match('/^-?\\d+(?:\\.\\d{1,4})?$/D', $amount)) continue;
+      $id = trim(self::stringValue($mutation['id'] ?? null));
+      $accountId = trim(self::stringValue($mutation['financial_account_id'] ?? null));
+      if ($id===''||$accountId==='') continue;
       $key = 'moneybird:' . $accountId . ':' . $id;
+      $mutationOccurrences[$key]=($mutationOccurrences[$key]??0)+1;
+      // Do not turn a binary floating-point value into exact payment evidence.
+      // Keep the readable row if possible, but mark it ineligible for comparison.
+      $rawAmount=$mutation['amount']??null;
+      $amount=trim(is_float($rawAmount)?(string)$rawAmount:self::stringValue($rawAmount));
+      if (!isset($accounts[$accountId]) || !preg_match('/^-?\d+(?:\.\d{1,4})?$/D', $amount) || isset($transactions[$key])) continue;
       $transactions[$key] = [
         'provider'=>'moneybird','transaction_id'=>$key,'source_mutation_id'=>$id,
         'financial_account_id'=>$accountId,'amount'=>$amount,
         'currency'=>$accounts[$accountId]['currency'],
-        'booking_date'=>(string)($mutation['date'] ?? ''),
-        'description'=>(string)($mutation['message'] ?? ''),
+        'booking_date'=>self::stringValue($mutation['date'] ?? null),
+        'description'=>self::stringValue($mutation['message'] ?? null),
         'end_to_end_id'=>'','counterparty_iban'=>'',
-        'matching_status'=>'unverified',
+        'matching_status'=>is_float($rawAmount)?'invalid_source_amount':'unverified',
       ];
     }
+    // The old projection deduplicated by overwriting. Preserve the first readable
+    // occurrence and mark ambiguity even if a duplicate row itself was malformed.
+    foreach($transactions as $key=>&$row)if($mutationOccurrences[$key]!==1
+        ||($accountOccurrences[$row['financial_account_id']]??0)!==1)$row['matching_status']='ambiguous_source';
+    unset($row);
     return ['provider'=>'moneybird','accounts'=>array_values($accounts),'transactions'=>array_values($transactions),'balances_available'=>false];
   }
 }

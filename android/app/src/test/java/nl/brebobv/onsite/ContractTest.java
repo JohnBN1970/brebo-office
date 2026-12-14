@@ -58,6 +58,28 @@ public class ContractTest {
         assertEquals(text,String.join("",chunks));
         for(String chunk:chunks){assertTrue(chunk.length()<=3500);assertFalse(Character.isHighSurrogate(chunk.charAt(chunk.length()-1)));}
     }
+    @Test public void reportAttachmentsPreserveOriginalPayloadAndRejectInvalidInput() throws Exception {
+        byte[] bytes="%PDF-1.4\n%%EOF\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        ReportAttachments.Pdf pdf=new ReportAttachments.Pdf("Tekening.pdf",bytes);
+        byte[] voice=VoiceCaptureDialog.canonicalWave(new byte[6400]);
+        JSONObject original=new JSONObject().put("original_text","").put("photos",new JSONArray());
+        JSONObject legacy=ReportAttachments.append(new JSONObject(original.toString()),0,null,null);
+        assertEquals(original.toString(),legacy.toString());
+        JSONObject report=ReportAttachments.append(original,0,pdf,voice);
+        JSONObject document=report.getJSONArray("documents").getJSONObject(0);
+        assertEquals("Tekening.pdf",document.getString("filename"));
+        assertArrayEquals(bytes,java.util.Base64.getDecoder().decode(document.getString("base64")));
+        assertArrayEquals(voice,java.util.Base64.getDecoder().decode(report.getString("voice")));
+        assertEquals(2,ReportAttachments.count(0,pdf,voice));
+        try{new ReportAttachments.Pdf("../bad.pdf",bytes);fail("Path traversal");}catch(java.io.IOException expected){}
+        try{new ReportAttachments.Pdf("bad.pdf",new byte[]{1,2});fail("Wrong content");}catch(java.io.IOException expected){}
+        try{ReportAttachments.append(new JSONObject(),1,pdf,voice);fail("Too many attachments");}catch(IllegalArgumentException expected){}
+        try{ReportAttachments.append(new JSONObject(),0,null,new byte[6444]);fail("Wrong wave");}catch(IllegalArgumentException expected){}
+        try{ReportAttachments.append(new JSONObject().put("text","x".repeat(4_300_000)),0,pdf,null);fail("Oversized payload");}catch(IllegalArgumentException expected){}
+        assertArrayEquals(bytes,ReportAttachments.read(new java.io.ByteArrayInputStream(bytes),bytes.length));
+        try{ReportAttachments.read(new java.io.ByteArrayInputStream(bytes),bytes.length-1);fail("Oversized provider content");}catch(java.io.IOException expected){}
+    }
+
     @org.junit.Test public void speechWaveContract() throws Exception {
         byte[] wave=VoiceCaptureDialog.canonicalWave(new byte[6400]);
         org.junit.Assert.assertEquals(6444,wave.length);

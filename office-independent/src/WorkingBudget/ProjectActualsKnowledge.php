@@ -12,6 +12,7 @@ require_once __DIR__.'/ProjectActualsComparison.php';
 require_once dirname(__DIR__).'/Finance/OfficeFinanceAccess.php';
 require_once dirname(__DIR__).'/Documents/OfficeAiKnowledgeAccess.php';
 require_once dirname(__DIR__).'/Documents/OfficeAiKnowledgeStore.php';
+require_once dirname(__DIR__).'/Inzet/OfficeInzetActualTime.php';
 
 /** Explicit, idempotent transfer of a factual hours observation to the existing draft/review store. */
 final class ProjectActualsKnowledge
@@ -32,11 +33,17 @@ final class ProjectActualsKnowledge
         $this->authorize($actor,$project);
         $baseline=(new LockedBaselineLines($this->db))->forProject($project);
         if($baseline===null||$baseline['execution_snapshot']===null)return null;
-        $approved=(new \Brebo\Office\Project\OfficeProjectDashboardSources($this->db,$actor))->approvedHours($project,$date);
+        if(getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')!=='enabled')return null;
+        try{
+            $clock=\Brebo\Office\Inzet\OfficeInzetActualTime::forProject($this->db,$actor,$project,$date);
+        }catch(\Throwable $error){
+            error_log('Office actuals reviewed clock unavailable: '.$error::class);
+            return null;
+        }
         return ProjectActualsComparison::knowledgeDraft(ProjectActualsComparison::build([
             'project_id'=>$project,'baseline_id'=>$baseline['baseline_id'],'baseline_version'=>$baseline['version_number'],
             'execution_snapshot'=>$baseline['execution_snapshot'],'cost_lines'=>$baseline['lines']
-        ],$approved,null,$date));
+        ],$clock,null,$date));
     }
 
     public static function token(string $session,string $secret,int $project,string $hash):string

@@ -144,6 +144,8 @@ if ($method==='POST') {
                 }
             }
             if ($leadId>0) {
+                require_once dirname(__DIR__).'/src/Process/OfficeLeadQualification.php';
+                \Brebo\Office\Process\OfficeLeadQualification::seedDealCategories($db,$leadId,$id,(string)$operator->operatorId);
                 $update=$db->prepare("UPDATE office_crm_leads SET converted_opportunity_id=?,converted_at=NOW(),status='converted' WHERE id=? AND converted_opportunity_id IS NULL");
                 $update->execute([$id,$leadId]);
                 if ($update->rowCount()!==1) throw new DomainException('Lead is al omgezet.');
