@@ -148,7 +148,7 @@ struct OnSiteOfficeMessagesView: View {
     @MainActor private func load() async {
         guard active && !busy else { return }
         invalidate()
-        guard let token = OnSiteSecureStore.deviceToken() else { error = "Toestel niet gekoppeld."; return }
+        guard let token = OnSiteSecureStore.deviceToken() else { self.error = "Toestel niet gekoppeld."; return }
         let request = generation
         loading = true
         do {
@@ -158,11 +158,11 @@ struct OnSiteOfficeMessagesView: View {
             let pending = result.filter { $0.receivedAt == nil }.map(\.id)
             if !pending.isEmpty {
                 do { try await client.acknowledgeOfficeMessages(pending, action: "received", deviceToken: token) }
-                catch { if current(request, token) { error = "Berichten opgehaald, ontvangst nog niet bevestigd. Vernieuw om opnieuw te proberen." } }
+                catch { if current(request, token) { self.error = "Berichten opgehaald, ontvangst nog niet bevestigd. Vernieuw om opnieuw te proberen." } }
             }
             if current(request, token) { loading = false }
         } catch {
-            if current(request, token) { loading = false; error = "Ontvangen berichten niet beschikbaar. Controleer de Office-test-vrijgave en verbinding." }
+            if current(request, token) { loading = false; self.error = "Ontvangen berichten niet beschikbaar. Controleer de Office-test-vrijgave en verbinding." }
         }
     }
     @MainActor private func markRead(_ message: OnSiteOfficeMessage) async {
@@ -172,7 +172,7 @@ struct OnSiteOfficeMessagesView: View {
         do {
             try await client.acknowledgeOfficeMessages([message.id], action: "read", deviceToken: token)
             if current(request, token) { confirmedRead.insert(message.id); busy = false }
-        } catch { if current(request, token) { busy = false; error = "Leesbevestiging niet verzonden. Probeer opnieuw." } }
+        } catch { if current(request, token) { busy = false; self.error = "Leesbevestiging niet verzonden. Probeer opnieuw." } }
     }
     @MainActor private func open(_ document: OnSiteOfficeAttachment, message: OnSiteOfficeMessage) async {
         guard active, !loading, !busy, let token = OnSiteSecureStore.deviceToken() else { return }
@@ -181,7 +181,7 @@ struct OnSiteOfficeMessagesView: View {
         do {
             let data = try await client.downloadOfficeMessageAttachment(message, document: document, deviceToken: token)
             if current(request, token) { preview = OfficeMessagePreview(title: document.title, mime: document.mimeType, data: data); busy = false }
-        } catch { if current(request, token) { busy = false; error = "Bijlage niet beschikbaar. Vernieuw de vrijgave." } }
+        } catch { if current(request, token) { busy = false; self.error = "Bijlage niet beschikbaar. Vernieuw de vrijgave." } }
     }
 }
 
@@ -208,8 +208,8 @@ private struct OfficeMessagePreviewView: View {
                             player?.stop()
                             let audio = try AVAudioPlayer(data: item.data)
                             player = audio
-                            if !audio.play() { error = "Afspelen niet gelukt." }
-                        } catch { error = "Afspelen niet gelukt." }
+                            if !audio.play() { self.error = "Afspelen niet gelukt." }
+                        } catch { self.error = "Afspelen niet gelukt." }
                     }
                     Button("Stop") { player?.stop() }
                     if let error { Text(error) }
