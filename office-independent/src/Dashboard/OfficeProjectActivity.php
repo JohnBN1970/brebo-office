@@ -7,12 +7,29 @@ use PDO;
 /** Live projection; no duplicate notification ledger, no implied personal read state. */
 final class OfficeProjectActivity
 {
+    /** Match the existing private project-document read scope; no filename or content leaves it. */
+    private static function attachmentCount(string $mime): string
+    {
+        if(!in_array($mime,['image/jpeg','application/pdf','audio/wav'],true))throw new \LogicException('unsupported_activity_mime');
+        return "(SELECT COUNT(*) FROM office_onsite_report_documents x
+            JOIN office_documents d ON d.id=x.document_id AND d.original_id=x.original_id
+            JOIN office_document_originals o ON o.id=d.original_id
+            WHERE x.event_id=r.event_id AND d.lifecycle_status='active'
+            AND d.mime_type='".$mime."' AND o.storage_provider='office_private'
+            AND EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=d.id
+                AND c.context_type='project' AND c.context_id=CAST(r.project_id AS CHAR))
+            AND NOT EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=d.id
+                AND NOT (c.context_type='project' AND c.context_id=CAST(r.project_id AS CHAR))))";
+    }
+
     public static function rows(PDO $db, string $operator): array
     {
-        if ($operator === '' || strlen($operator)>128) return [];
-        $q=$db->prepare("SELECT r.event_id,r.project_id,p.title,r.kind,r.received_at,r.reviewed_at,
-            (SELECT COUNT(*) FROM office_onsite_report_documents x JOIN office_documents d ON d.id=x.document_id AND d.original_id=x.original_id
-             WHERE x.event_id=r.event_id AND d.lifecycle_status='active' AND d.mime_type='image/jpeg') AS photos
+        // The destination OnSite manager route requires a canonical numeric account.
+        if(!preg_match('/^[1-9][0-9]{0,18}$/D',$operator)||(string)(int)$operator!==$operator)return [];
+        $q=$db->prepare("SELECT r.event_id,r.project_id,p.title,r.kind,r.received_at,r.reviewed_at,"
+            .self::attachmentCount('image/jpeg')." AS photos,"
+            .self::attachmentCount('application/pdf')." AS documents,"
+            .self::attachmentCount('audio/wav')." AS voice
             FROM office_onsite_project_reports r JOIN office_projects p ON p.id=r.project_id
             WHERE EXISTS (SELECT 1 FROM office_project_memberships m JOIN office_operator_accounts a ON a.id=m.operator_id
               WHERE m.project_id=p.id AND m.operator_id=? AND m.permission='manage' AND a.active=1)
@@ -25,15 +42,21 @@ final class OfficeProjectActivity
     {
         $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         $labels=['progress'=>'Voortgangsmelding','question'=>'Vraag','defect'=>'Gebrekmelding','safety'=>'Veiligheidsmelding','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
-        $html='<section class="'.$e($panel).'" aria-label="Nieuwe activiteiten"><h2>Nieuwe activiteiten</h2><p>Recente OnSite-meldingen van jouw projecten, maximaal 20. Openstaande beoordelingen eerst.</p><ul class="office-activity-list">';
+        $pending=count(array_filter($rows,static fn(array $r):bool=>$r['reviewed_at']===null));
+        $html='<section class="'.$e($panel).' office-activity-panel" aria-label="Nieuwe activiteiten"><h2>Nieuwe activiteiten</h2>'
+            .'<p>Recente OnSite-meldingen van jouw beheerprojecten, maximaal 20. '.$pending.' van de getoonde meldingen nog te beoordelen.</p><ul class="office-activity-list">';
         foreach($rows as $r){
             $id=(int)$r['project_id'];$event=(string)$r['event_id'];
-            if($id<1||!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D',$event))continue;
+            if($id<1||!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D',$event))continue;
             $title=$labels[$r['kind']]??'Projectmelding';
-            $photos=(int)$r['photos'];
-            if($photos>0)$title.=' · '.$photos.($photos===1?' foto':' foto’s');
-            $url='/office-test/projecten/onsite-meldingen?id='.$id.'&event='.rawurlencode($event).'#melding-'.$event;
-            $html.='<li><a href="'.$e($url).'"><strong>'.$e($title).'</strong></a><p>'.$e($r['title']).' · '.$e($r['received_at']).' UTC</p><small>'.($r['reviewed_at']===null?'Actie vereist · nog niet beoordeeld':'Beoordeeld · ter informatie').'</small></li>';
+            foreach([['photos','foto','foto’s'],['documents','document','documenten'],['voice','spraakbericht','spraakberichten']] as [$key,$one,$many]){
+                $n=(int)($r[$key]??0);
+                if($n>0)$title.=' · '.$n.' '.($n===1?$one:$many);
+            }
+            $url='/office-test/projecten/onsite-meldingen?id='.$id.'#melding-'.$event;
+            $local=(new \DateTimeImmutable((string)$r['received_at'],new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/Brussels'))->format('d-m-Y H:i');
+            $open=$r['reviewed_at']===null;
+            $html.='<li data-review="'.($open?'pending':'reviewed').'"><a href="'.$e($url).'"><strong>'.$e($title).'</strong></a><p>'.$e($r['title']).' · '.$e($local).'</p><small>'.($open?'Actie vereist · nog niet beoordeeld':'Beoordeeld · ter informatie').'</small></li>';
         }
         if(!$rows)$html.='<li>Geen recente OnSite-activiteiten binnen jouw projectrechten.</li>';
         return $html.'</ul></section>';
