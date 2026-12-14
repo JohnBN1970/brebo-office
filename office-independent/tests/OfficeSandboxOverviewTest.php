@@ -84,7 +84,7 @@ check(str_contains($handler,'cc-request-review-v1:')&&str_contains($handler,"'ac
 $aiPlanStart=strpos($handler,'<h3>AI-ontwikkelvoorstel</h3>');
 $technicalStart=strpos($handler,'Technische beheeropties (alleen indien nodig)');
 check($aiPlanStart!==false&&$technicalStart!==false&&$aiPlanStart<$technicalStart,'AI-first, technical fallback secondary');
-check(str_contains($handler,'cc-ai-plan-v1:')&&str_contains($handler,'Laat AI de opdracht beoordelen')&&str_contains($handler,'Akkoord en vrijgeven voor ontwikkeling')&&str_contains($handler,"'authorize_analysis'=>true")&&str_contains($handler,"'plan_seq'=>(int)"),'separate exact proposal approval and data consent');
+check(str_contains($handler,'cc-ai-plan-v2:')&&str_contains($handler,'Laat AI de opdracht beoordelen')&&str_contains($handler,'Akkoord en vrijgeven voor ontwikkeling')&&str_contains($handler,"'authorize_analysis'=>true")&&str_contains($handler,"'authorize_source_analysis'=>true")&&str_contains($handler,'sdk_source_plan_enabled')&&str_contains($handler,"'plan_seq'=>(int)"),'separate exact proposal approval and data consent');
 $planForm=substr($handler,$aiPlanStart,$technicalStart-$aiPlanStart);
 check(!str_contains($planForm,'name="scope"')&&!str_contains($planForm,'name="instruction"')&&!str_contains($planForm,'name="notes"'),'no manual technical fields for AI plan');
 $requestView=file_get_contents($root.'/public/office-development-request.php');

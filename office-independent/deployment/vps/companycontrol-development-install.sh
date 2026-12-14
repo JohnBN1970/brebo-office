@@ -29,8 +29,8 @@ key="$config/codex-api-key"
 github_key="$config/github-issues-token"
 broker_file="$lib/companycontrol-development-broker.py"
 build_file="$lib/codex/build.py"
-broker_blob=087d1b8ea91fbe3323f9a756e00d5328557b07a0
-build_blob=7eab22478f898d0124616cf98ffe937d630adadb
+broker_blob=015f70911d4728fd59e0b65daf7105fba23ac18c
+build_blob=95a92cb552a8bd45c88862c7e7802969e33b17c2
 
 root_dir(){
   [[ -d "$1" && ! -L "$1" && $(realpath -e "$1") == "$1" && $(stat -c '%u' "$1") == 0 ]] || fail ROOT_MANAGED_DIRECTORY_REQUIRED

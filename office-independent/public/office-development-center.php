@@ -52,13 +52,13 @@ if ($method==='POST'&&in_array($_POST['action']??null,['request-plan','approve-p
     if (!is_string($id)||!preg_match('/\A[a-f0-9]{32}\z/D',$id)||!is_string($seq)
         ||!preg_match('/\A[0-9]{1,15}\z/D',$seq)||($action==='request-plan'&&$seq!=='0')
         ||($action==='approve-plan'&&(int)$seq<1)
-        ||!is_string($token)||!hash_equals(hash_hmac('sha256','cc-ai-plan-v1:'.$action.':'.$release.':'.$id.':'.$seq,$operator->sessionId),$token)
+        ||!is_string($token)||!hash_equals(hash_hmac('sha256','cc-ai-plan-v2:'.$action.':'.$release.':'.$id.':'.$seq,$operator->sessionId),$token)
         ||($_POST['plan_ack']??null)!=='yes') {http_response_code(422);exit('Bevestig het voorstel en de beschreven gegevensdeling.');}
     try {
         require_once $src.'/Approval/OfficeDevelopmentRequest.php';
         if (OfficeSandboxOverview::release(dirname(__DIR__))!==$release) {http_response_code(409);exit('Sandboxversie gewijzigd.');}
         $data=['action'=>$action,'id'=>$id,'actor'=>$operator->operatorId,'release'=>$release];
-        $data+= $action==='request-plan'?['authorize_analysis'=>true]:['plan_seq'=>(int)$seq,'authorize_sdk'=>true];
+        $data+= $action==='request-plan'?['authorize_analysis'=>true,'authorize_source_analysis'=>true]:['plan_seq'=>(int)$seq,'authorize_sdk'=>true];
         $receipt=\Brebo\Office\Approval\OfficeDevelopmentRequest::call($data);
         if (($receipt['id']??null)!==$id
             ||($action==='request-plan'&&!is_int($receipt['plan_seq']??null))
@@ -220,7 +220,7 @@ if ($release!==null&&getenv('OFFICE_TEST_DEVELOPMENT_REQUESTS_ENABLED')==='enabl
 <p><?= nl2br($h($item['review_notes']??'')) ?></p>
 <?php endif; ?>
 <?php
-$canPlan=($item['sdk_plan_enabled']??false)===true&&($item['phase']??null)===null&&$release!==null
+$canPlan=($item['sdk_source_plan_enabled']??false)===true&&($item['phase']??null)===null&&$release!==null
     &&($item['state']??null)==='submitted'&&($item['delivery']??null)==='public-consent'
     &&isset($item['external_id'])&&(int)$item['external_id']>0&&(int)$item['external_id']!==2498;
 $planCurrent=($item['plan_release']??null)===$release
@@ -232,12 +232,12 @@ $planState=$item['plan_state']??null;
 <h3>AI-ontwikkelvoorstel</h3>
 <?php if ($planCurrent&&$planState==='ready'):
     $planSeq=(string)$item['plan_seq'];
-    $planToken=hash_hmac('sha256','cc-ai-plan-v1:approve-plan:'.$release.':'.$item['id'].':'.$planSeq,$operator->sessionId);
+    $planToken=hash_hmac('sha256','cc-ai-plan-v2:approve-plan:'.$release.':'.$item['id'].':'.$planSeq,$operator->sessionId);
 ?>
 <p><strong>Voorgestelde aanpak</strong> · <?= nl2br($h($item['plan_explanation']??'')) ?></p>
 <p><strong>Bestand:</strong> <code><?= $h($item['plan_scope']??'') ?></code></p>
 <p><strong>Voorgestelde wijziging:</strong> <?= nl2br($h($item['plan_instruction']??'')) ?></p>
-<p class="sandbox-muted">Dit AI-voorstel is gebaseerd op de opdracht en publieke bestandsnamen, niet op een volledige technische haalbaarheidstoets. Controleer het voorgestelde bestand en de wijziging. Alleen de getoonde bron en instructie worden bij akkoord naar Codex gestuurd.</p>
+<p class="sandbox-muted">Dit AI-voorstel is gebaseerd op de opdracht en geselecteerde publieke bronpassages, niet op een volledige technische haalbaarheidstoets. Controleer het voorgestelde bestand en de wijziging. Alleen de getoonde bron en instructie worden bij akkoord naar Codex gestuurd.</p>
 <form method="post" action="/office-test/instellingen/ontwikkelen">
 <input type="hidden" name="action" value="approve-plan"><input type="hidden" name="request_id" value="<?= $h($item['id']) ?>">
 <input type="hidden" name="release" value="<?= $h($release) ?>"><input type="hidden" name="plan_seq" value="<?= $h($planSeq) ?>"><input type="hidden" name="csrf" value="<?= $h($planToken) ?>">
@@ -248,10 +248,10 @@ $planState=$item['plan_state']??null;
 <?php elseif ($planCurrent&&in_array($planState,['attention','needs-review'],true)): ?>
 <p role="status"><strong>Ontwikkelaar nodig.</strong> <?= $h($item['plan_explanation']??'') ?></p>
 <?php else:
-    $planToken=hash_hmac('sha256','cc-ai-plan-v1:request-plan:'.$release.':'.$item['id'].':0',$operator->sessionId);
+    $planToken=hash_hmac('sha256','cc-ai-plan-v2:request-plan:'.$release.':'.$item['id'].':0',$operator->sessionId);
 ?>
 <p><?= $planState!==null?'De vorige beoordeling hoort niet bij deze versie of beslissing. ':'' ?>Laat AI een voorstel maken. Geen bestandsnamen of bouwinstructies zelf invullen.</p>
-<p class="sandbox-muted">Met onderstaande knop geef je toestemming om uitsluitend de openbaar goedgekeurde opdrachttekst, module/type en publieke toegestane bestandsnamen naar Codex te sturen voor beoordeling. Er wordt niets gebouwd of gepubliceerd.</p>
+<p class="sandbox-muted">Met onderstaande knop geef je toestemming om uitsluitend de openbaar goedgekeurde opdrachttekst, module/type en lokaal geselecteerde passages uit toegestane publieke bronbestanden naar Codex te sturen voor beoordeling. Je geeft expliciet toestemming voor deze broncodeanalyse. Er wordt niets gebouwd of gepubliceerd.</p>
 <form method="post" action="/office-test/instellingen/ontwikkelen">
 <input type="hidden" name="action" value="request-plan"><input type="hidden" name="request_id" value="<?= $h($item['id']) ?>">
 <input type="hidden" name="release" value="<?= $h($release) ?>"><input type="hidden" name="plan_seq" value="0"><input type="hidden" name="csrf" value="<?= $h($planToken) ?>">
