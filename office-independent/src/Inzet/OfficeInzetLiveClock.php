@@ -7,6 +7,8 @@ use DateTimeImmutable;
 use DateTimeZone;
 use PDO;
 
+require_once __DIR__.'/OfficeInzetOvertimePolicy.php';
+
 /** Provisional presence from the authenticated native OnSite inbox.
  * Standard deduction is a rule-based estimate, not observed break evidence. */
 final class OfficeInzetLiveClock
@@ -70,15 +72,19 @@ final class OfficeInzetLiveClock
                     $rows[$key]['status']='review';continue;
                 }
                 // Yesterday's open IN must never restart today's clock.
-                $allowedEnd=$windowEnd;
+                $grantEnd=null;
                 if($grantQuery!==null){
                     $grantQuery->execute([$id,$person,$now->format('Y-m-d'),$now->format('Y-m-d').' 18:00:00']);
                     $granted=$grantQuery->fetchColumn();
-                    if(is_string($granted)&&$granted!==''){
-                        $grantEnd=OfficeInzetCalendar::timestamp($granted);
-                        if($grantEnd>$windowEnd&&$grantEnd<$until)$allowedEnd=$grantEnd;
+                    if(is_string($granted)&&$granted!=='') {
+                        $grantEnd=(new DateTimeImmutable($granted,new DateTimeZone('Europe/Brussels')));
                     }
                 }
+                $allowedEnd=OfficeInzetOvertimePolicy::effectiveEnd(
+                    (new DateTimeImmutable('@'.$windowEnd))->setTimezone($now->getTimezone()),
+                    $grantEnd,
+                    (new DateTimeImmutable('@'.$until))->setTimezone($now->getTimezone())
+                )->getTimestamp();
                 if($start<$day){$rows[$key]['status']='review';continue;}
                 // Freeze at the currently effective authorization end. A revoked
                 // grant never permits the clock to keep advancing past 18:00.
