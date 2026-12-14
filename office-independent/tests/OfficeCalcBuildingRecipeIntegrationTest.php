@@ -215,6 +215,45 @@ $expect($token()===$beforeDependent,'Dependency insertion failed nonatomically')
 $repo->saveLineProperties(1,7,'rcp-dependent-parent',['actual_quantity'=>''],$rights,$token());
 $repo->saveBuildingRecipe(1,7,19,2,$linked,$rights,$token(),$materials);
 
+// Packaged templates can be added to the canonical calculation before a building exists.
+require_once __DIR__.'/../src/Calculation/OfficeCalcStandardRecipeCatalog.php';
+$templates=\\Brebo\\Office\\Calculation\\OfficeCalcStandardRecipeCatalog::all();
+$expect(count($templates)>=4,'Packaged standard recipe library is present');
+$templateCodes=array_column($templates,'code');
+$expect(count($templateCodes)===count(array_unique($templateCodes)),'Packaged recipe codes are unique');
+foreach($templates as $template){
+    $expect($template['version']===1&&$template['lines']!==[],'Versioned template has calculation rules');
+    foreach($template['lines'] as $line){
+        $expect(in_array($line['cost_type'],['labor','material','equipment','subcontract','other'],true)
+            &&$line['basis']==='source'&&$line['unit_cost']==='0.0000','Template line has a typed parameter and no invented price');
+    }
+}
+$standalone=\\Brebo\\Office\\Calculation\\OfficeCalcStandardRecipeCatalog::editorInput('kozijn-vervangen');
+$standalone['recipe_quantity']='16';
+$linksBefore=(int)$db->query('SELECT COUNT(*) FROM office_calc_line_building_sources')->fetchColumn();
+$repo->saveBuildingRecipe(1,7,0,0,$standalone,$rights,$token(),$materials);
+$standaloneGroup=array_values(array_filter($repo->recipeGroups(1,7,$rights),static fn(array $g):bool=>$g['instance_id']===$standalone['recipe_instance_id']))[0];
+$standaloneCount=(int)$db->query('SELECT COUNT(*) FROM calculation_lines')->fetchColumn();
+$expect($standaloneGroup['source']['id']===0&&$standaloneGroup['source']['building_id']===0
+    &&$standaloneGroup['quantity']==='16.0000'&&$standaloneGroup['labor_hours']==='32.0000'
+    &&$standaloneGroup['template_origin']['code']==='kozijn-vervangen'
+    &&count($standaloneGroup['canonical_lines'])===7,'Standard recipe saved and parametrically calculated without a building');
+$expect((int)$db->query('SELECT COUNT(*) FROM office_calc_line_building_sources')->fetchColumn()===$linksBefore,
+    'Unbound template does not invent a building source');
+$standalone['recipe_quantity']='17';
+$repo->saveBuildingRecipe(1,7,0,0,$standalone,$rights,$token(),$materials);
+$standaloneGroup=array_values(array_filter($repo->recipeGroups(1,7,$rights),static fn(array $g):bool=>$g['instance_id']===$standalone['recipe_instance_id']))[0];
+$expect($standaloneGroup['quantity']==='17.0000'&&$standaloneGroup['labor_hours']==='34.0000'
+    &&(int)$db->query('SELECT COUNT(*) FROM calculation_lines')->fetchColumn()===$standaloneCount,
+    'Changing standalone template quantity recalculates without duplicate canonical lines');
+$standalone['recipe_quantity']='';
+$repo->saveBuildingRecipe(1,7,19,2,$standalone,$rights,$token(),$materials);
+$standaloneGroup=array_values(array_filter($repo->recipeGroups(1,7,$rights),static fn(array $g):bool=>$g['instance_id']===$standalone['recipe_instance_id']))[0];
+$linksAfter=(int)$db->query('SELECT COUNT(*) FROM office_calc_line_building_sources')->fetchColumn();
+$expect($standaloneGroup['source']['id']===19&&$standaloneGroup['quantity']==='16.0000'
+    &&$standaloneGroup['labor_hours']==='32.0000'&&$linksAfter===$linksBefore+7,
+    'Existing standalone recipe binds to a matching building element and follows its quantity');
+
 // Locked accepted versions cannot be regenerated, and incomplete labor edits cannot erase norms.
 $reject(fn() => $repo->save(1,7,'rcp-windows-labor','labor','Montage',1,4500,null,$rights,$token(),'Ontbrekende uren','99','45','uur'), 'Labor metadata silently discarded');
 $db->exec("UPDATE calculation_versions SET status='accepted'");
