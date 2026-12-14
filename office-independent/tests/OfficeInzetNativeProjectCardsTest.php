@@ -43,3 +43,8 @@ try {
   // Expected.
 }
 echo "Native Office Inzet project cards and escaping OK\n";
+
+if(!str_contains($withTeam,'<details class="inzet-planning"')||str_contains($withTeam,'<details open')
+ ||substr_count($withTeam,'<article class="inzet-layout-9">')!==2
+ ||!str_contains($withTeam,'class="inzet-team-member"'))throw new RuntimeException('Projects should be compact and collapsed, with each team inside its own project');
+echo "INZET_COMPACT_PROJECTS_PASS\n";

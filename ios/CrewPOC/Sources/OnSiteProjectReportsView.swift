@@ -1,6 +1,9 @@
 import SwiftUI
 import UIKit
 import CryptoKit
+import UniformTypeIdentifiers
+import PhotosUI
+import ImageIO
 
 struct OnSiteReportReceipt: Codable, Identifiable {
     let eventId: String
@@ -61,6 +64,43 @@ struct OnSiteReportMaterial {
     }
 }
 
+struct OnSiteReportDocument {
+    static let maxBytes = 3_000_000
+    let filename: String
+    let bytes: Data
+
+    func dictionary() throws -> [String: String] {
+        guard !filename.isEmpty, filename.utf8.count <= 200,
+              filename == filename.trimmingCharacters(in: .whitespacesAndNewlines),
+              !filename.contains("/"), !filename.contains("\\"),
+              !filename.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }),
+              filename.lowercased().hasSuffix(".pdf"), bytes.count <= Self.maxBytes,
+              bytes.starts(with: Data("%PDF-".utf8)),
+              Data(bytes.suffix(1024)).range(of: Data("%%EOF".utf8)) != nil else {
+            throw OnSiteAPIError.server("Kies een geldig PDF-bestand van maximaal 3 MB.")
+        }
+        return ["filename": filename, "base64": bytes.base64EncodedString()]
+    }
+
+    static func read(_ url: URL) throws -> Self {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var data = Data()
+        while data.count <= maxBytes {
+            let count = min(65_536, maxBytes + 1 - data.count)
+            guard count > 0 else { break }
+            let chunk = try handle.read(upToCount: count) ?? Data()
+            if chunk.isEmpty { break }
+            data.append(chunk)
+        }
+        let file = Self(filename: url.lastPathComponent, bytes: data)
+        _ = try file.dictionary()
+        return file
+    }
+}
+
 enum OnSiteReportPayload {
     static let contract = "onsite-project-report-v1"
     static let limit = 4_300_000
@@ -74,11 +114,11 @@ enum OnSiteReportPayload {
     }
     static func make(event: UUID = UUID(), project: String, package: OnSiteWorkPackage?,
                      kind: OnSiteReportKind, original: String, language: String, material: OnSiteReportMaterial,
-                     photos: [Data]) throws -> Data {
+                     photos: [Data], document: OnSiteReportDocument? = nil, voice: Data? = nil) throws -> Data {
         guard project.range(of: #"^[1-9][0-9]{0,18}$"#, options: .regularExpression) != nil,
               package == nil || package?.projectId == project,
-              photos.count <= 2, photos.allSatisfy({ !$0.isEmpty && $0.count <= 1_500_000 }) else {
-            throw OnSiteAPIError.server("Ongeldige projectkeuze of foto.")
+              photos.count + (document == nil ? 0 : 1) + (voice == nil ? 0 : 1) <= 2, photos.allSatisfy({ !$0.isEmpty && $0.count <= 1_500_000 }) else {
+            throw OnSiteAPIError.server("Ongeldige projectkeuze of bijlage.")
         }
         let source = language.trimmingCharacters(in: .whitespacesAndNewlines)
         guard source.isEmpty || (source.utf8.count <= 64 &&
@@ -86,19 +126,28 @@ enum OnSiteReportPayload {
             throw OnSiteAPIError.server("Gebruik een geldige taalcode, bijvoorbeeld uk, ar of zh-Hant, of laat leeg.")
         }
         let body = try text(original, limit: 8000, blank: true)
-        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty || kind == .materialRequest else {
-            throw OnSiteAPIError.server("Schrijf een bericht, maak een foto of vul een materiaalaanvraag in.")
+        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty || document != nil || voice != nil || kind == .materialRequest else {
+            throw OnSiteAPIError.server("Schrijf een bericht, voeg een foto, PDF of spraakopname toe of vul een materiaalaanvraag in.")
         }
         let node: Any = package.map { $0.wbsNodeId as Any } ?? NSNull()
         let revision: Any = package.map { $0.releaseRevision as Any } ?? NSNull()
         let sourceValue: Any = source.isEmpty ? NSNull() : source as Any
         let materialValue: Any = kind == .materialRequest ? try material.dictionary() as Any : NSNull()
-        let json = try JSONSerialization.data(withJSONObject: [
+        var fields: [String: Any] = [
             "contract": contract, "event_id": event.uuidString.lowercased(), "project_id": project,
             "wbs_node_id": node, "release_revision": revision, "kind": kind.rawValue,
             "source_language": sourceValue, "original_text": body, "material_request": materialValue,
             "photos": photos.map { $0.base64EncodedString() }
-        ], options: [.sortedKeys, .withoutEscapingSlashes])
+        ]
+        if let document { fields["documents"] = [try document.dictionary()] }
+        if let voice {
+            guard voice.count >= 6444, voice.count <= 960044,
+                  try OnSitePCM.wave(Data(voice.dropFirst(44))) == voice else {
+                throw OnSiteAPIError.server("Ongeldige spraakopname.")
+            }
+            fields["voice"] = voice.base64EncodedString()
+        }
+        let json = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
         guard json.count <= limit else { throw OnSiteAPIError.server("Melding te groot.") }
         return json
     }
@@ -248,6 +297,10 @@ struct OnSiteReportView: View {
     @State private var language = ""
     @State private var material = OnSiteReportMaterial()
     @State private var photos: [Data] = []
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var document: OnSiteReportDocument?
+    @State private var voiceAttachment: Data?
+    @State private var chooseDocument = false
     @State private var camera = false
     @State private var voice = false
     @State private var initialVoicePresented = false
@@ -256,6 +309,7 @@ struct OnSiteReportView: View {
     @State private var error: String?
     @State private var receipts: [OnSiteReportReceipt] = []
     @State private var receiptError = false
+    private var attachmentCount: Int { photos.count + (document == nil ? 0 : 1) + (voiceAttachment == nil ? 0 : 1) }
 
     var body: some View {
         Form {
@@ -286,9 +340,17 @@ struct OnSiteReportView: View {
                 }
                 Section("Bericht") {
                     TextField("Schrijf of dicteer een bericht", text: $text, axis: .vertical).lineLimit(4...9)
-                    Button { voice = true } label: { Label("Inspreken en vertalen", systemImage: "mic.circle") }
+                    Button { voice = true } label: { Label("Inspreken / spraakbericht", systemImage: "mic.circle") }
                         .disabled(package == nil && project.isEmpty)
                         .accessibilityIdentifier("onsite.report.voice")
+                    if voiceAttachment != nil {
+                        HStack {
+                            Label("Spraakopname bijgevoegd", systemImage: "waveform")
+                            Spacer()
+                            Button(role: .destructive) { voiceAttachment = nil } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                        }
+                        Text("De opname wordt pas bij Verzenden opgeslagen in het projectdossier.").font(.caption)
+                    }
                     if speechDraftReady {
                         Label("Spraaktekst klaar. Controleer en verzend de melding hieronder.", systemImage: "text.bubble")
                             .font(.callout)
@@ -320,13 +382,29 @@ struct OnSiteReportView: View {
                         }
                     }
                     Button { camera = true } label: { Label("Foto maken", systemImage: "camera") }
-                        .disabled(photos.count >= 2 || !UIImagePickerController.isSourceTypeAvailable(.camera))
-                    Text("Maximaal 2 foto's. Office verwijdert technische fotometadata.").font(.caption)
+                        .disabled(selectedPhoto != nil || attachmentCount >= 2 || !UIImagePickerController.isSourceTypeAvailable(.camera))
+                    PhotosPicker(selection: $selectedPhoto, matching: .images, photoLibrary: .shared()) {
+                        Label("Foto kiezen uit galerij", systemImage: "photo.on.rectangle")
+                    }
+                    .disabled(selectedPhoto != nil || attachmentCount >= 2 || (package?.projectId ?? project).isEmpty)
+                    .accessibilityIdentifier("onsite.report.gallery")
+                    if selectedPhoto != nil { ProgressView("Foto voorbereiden…") }
+                    Text("Maximaal 2 bijlagen samen. Office verwijdert technische fotometadata.").font(.caption)
+                }
+                Section("Documenten") {
+                    if let document {
+                        HStack {
+                            Label(document.filename, systemImage: "doc.fill")
+                            Spacer()
+                            Button(role: .destructive) { self.document = nil } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                        }
+                    }
+                    Button { chooseDocument = true } label: { Label("PDF toevoegen", systemImage: "paperclip") }
+                        .disabled(selectedPhoto != nil || document != nil || attachmentCount >= 2)
+                        .accessibilityIdentifier("onsite.report.document")
+                    Text("Eén PDF van maximaal 3 MB. Melding inclusief alle bijlagen maximaal 4,3 MB.").font(.caption)
                 }
                 if let error { Text(error).foregroundStyle(.secondary) }
-                Button { Task { await submit() } } label: { Label("Verzend naar CompanyControl", systemImage: "paperplane.fill") }
-                    .disabled(package == nil && project.isEmpty)
-                    .accessibilityIdentifier("onsite.report.send")
             }
             Section("Mijn meldingen") {
                 if receipts.isEmpty { Text(receiptError ? "Ontvangsten niet beschikbaar." : "Geen ontvangen meldingen.") }
@@ -337,6 +415,19 @@ struct OnSiteReportView: View {
                     }
                 }
                 Button("Ontvangsten vernieuwen") { Task { await loadReceipts() } }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !delivery.pending && !delivery.busy {
+                Button { Task { await submit() } } label: {
+                    Label("Verzend naar CompanyControl", systemImage: "paperplane.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(selectedPhoto != nil || (package == nil && project.isEmpty))
+                .accessibilityIdentifier("onsite.report.send")
+                .padding()
+                .background(.regularMaterial)
             }
         }
         .navigationTitle("Melding doorgeven")
@@ -350,6 +441,10 @@ struct OnSiteReportView: View {
             }
             await loadReceipts()
         }
+        .task(id: selectedPhoto) {
+            guard let item = selectedPhoto else { return }
+            await importPhoto(item)
+        }
         .sheet(isPresented: $voice) {
             NavigationStack {
                 OnSiteVoiceCaptureView(projectName: package?.title ?? projects.first(where: { $0.id == project })?.name ?? "Project",
@@ -359,29 +454,81 @@ struct OnSiteReportView: View {
                         language = empty ? (detected ?? "") : ""
                         speechDraftReady = true
                         voice = false
-                    })
+                    }, onAttach: (attachmentCount < 2 || voiceAttachment != nil) ? { data in
+                        voiceAttachment = data
+                        voice = false
+                    } : nil)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Sluiten") { voice = false } } }
             }
         }
         .sheet(isPresented: $camera) {
             OnSiteReportCamera { image in
                 camera = false
-                guard let image, photos.count < 2 else { return }
+                guard let image, attachmentCount < 2 else { return }
                 do { photos.append(try Self.jpeg(image)) } catch { self.error = error.localizedDescription }
             }.ignoresSafeArea()
+        }
+        .fileImporter(isPresented: $chooseDocument, allowedContentTypes: [.pdf]) { result in
+            do {
+                guard !delivery.pending, !delivery.busy, attachmentCount < 2 else { return }
+                document = try OnSiteReportDocument.read(result.get())
+                error = nil
+            } catch { self.error = error.localizedDescription }
         }
         .confirmationDialog("Lokale melding verwijderen?", isPresented: $discardConfirm, titleVisibility: .visible) {
             Button("Verwijderen", role: .destructive) { delivery.discard() }
             Button("Annuleren", role: .cancel) {}
         } message: { Text("Een eventueel al ontvangen melding in Office wordt niet verwijderd.") }
     }
+    @MainActor private func importPhoto(_ item: PhotosPickerItem) async {
+        defer { if selectedPhoto == item { selectedPhoto = nil } }
+        let target = package?.projectId ?? project
+        guard let token = OnSiteSecureStore.deviceToken(), !target.isEmpty, attachmentCount < 2 else { return }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self) else {
+                throw OnSiteAPIError.server("Foto niet beschikbaar.")
+            }
+            guard !Task.isCancelled, selectedPhoto == item, OnSiteSecureStore.deviceToken() == token,
+                  target == (package?.projectId ?? project), !delivery.pending, !delivery.busy, attachmentCount < 2 else { return }
+            photos.append(try Self.galleryJPEG(data))
+            error = nil
+        } catch {
+            if !Task.isCancelled, selectedPhoto == item, OnSiteSecureStore.deviceToken() == token {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    // Decode at thumbnail size before the normal metadata-free JPEG conversion.
+    static func galleryJPEG(_ data: Data) throws -> Data {
+        guard !data.isEmpty, data.count <= 30_000_000,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width <= 20_000, height <= 20_000 else {
+            throw OnSiteAPIError.server("Foto niet bruikbaar of te groot.")
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1600,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw OnSiteAPIError.server("Foto niet bruikbaar.")
+        }
+        return try jpeg(UIImage(cgImage: image))
+    }
+
     @MainActor private func submit() async {
+        guard selectedPhoto == nil else { return }
         do {
             let payload = try OnSiteReportPayload.make(project: package?.projectId ?? project, package: package,
-                kind: kind, original: text, language: language, material: material, photos: photos)
+                kind: kind, original: text, language: language, material: material, photos: photos, document: document, voice: voiceAttachment)
             error = nil
             if await delivery.enqueue(payload) {
-                text = ""; photos = []; material = OnSiteReportMaterial(); language = ""; speechDraftReady = false
+                text = ""; photos = []; document = nil; voiceAttachment = nil; material = OnSiteReportMaterial(); language = ""; speechDraftReady = false
             }
             await loadReceipts()
         } catch { self.error = error.localizedDescription }

@@ -18,14 +18,27 @@ $db->exec("CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active I
   INSERT INTO office_buildings VALUES(11,'Gedeeld <gebouw>','Teststraat 11','1234 AB','Testplaats',1),(12,'Verborgen gebouw','Teststraat 12','1234 AB','Testplaats',1),(13,'Registergebouw','Teststraat 13','1234 AB','Testplaats',1);
   INSERT INTO office_project_buildings VALUES(101,11),(102,11),(102,12),(102,13);
   INSERT INTO office_building_register_grants VALUES(13,17);");
+// Fictitious Mail fixture. Neither SMTP nor any real mailbox is used.
+$db->exec("CREATE TABLE office_mail_mailboxes(id INTEGER PRIMARY KEY,address TEXT,label TEXT,mailbox_type TEXT,active INTEGER,owner_operator_id TEXT);
+  CREATE TABLE office_mail_mailbox_access(mailbox_id INTEGER,operator_id TEXT,can_read INTEGER);
+  CREATE TABLE office_mail_messages(id INTEGER PRIMARY KEY,mailbox_id INTEGER,sender TEXT,recipient TEXT,subject TEXT,received_at TEXT,body_text TEXT,classification_status TEXT);
+  CREATE TABLE office_mail_board_routes(message_id INTEGER PRIMARY KEY,module_key TEXT,suggested_module TEXT,suggestion_reason TEXT);
+  CREATE TABLE office_mail_attachments(id INTEGER PRIMARY KEY,message_id INTEGER,filename TEXT,content_type TEXT,byte_size INTEGER,sha256 TEXT,private_storage_key TEXT);
+  INSERT INTO office_mail_mailboxes VALUES(1,'inbox@example.invalid','Verzamelbox','functional',1,NULL),(2,'priv@example.invalid','Verborgen account','personal',1,'18');
+  INSERT INTO office_mail_mailbox_access VALUES(1,'17',1);
+  INSERT INTO office_mail_messages VALUES(71,1,'supplier@example.invalid','inbox@example.invalid','Factuur <proef>','2026-12-12 10:00:00','Fictieve factuurtekst & controle.','new'),(72,2,'other@example.invalid','priv@example.invalid','Verborgen privemail','2026-12-12 10:01:00','Verborgen inhoud.','new');
+  INSERT INTO office_mail_board_routes VALUES(71,'nieuw','finance','Fictief voorstel');");
 $token=bin2hex(random_bytes(32));
 $q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 $q->execute([hash('sha256',$token),'17',gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=realpath(__DIR__.'/..');
 $router='<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH); '
-  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php"]; '
+  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php","/office-test/projecten"=>"office-projects.php","/office-test/email"=>"office-email.php","/office-test/projecten/onsite-meldingen"=>"office-onsite-project-reports.php","/office-test/projecten/werkpakketten"=>"office-onsite-work-package-management.php"]; '
   .'if(!isset($routes[$path])){http_response_code(404);exit;} '
+  .'if(in_array($path,["/office-test/projecten/onsite-meldingen","/office-test/projecten/werkpakketten"],true)){putenv("OFFICE_PUBLIC_HOST=office-test.brebobv.nl");foreach(["OFFICE_ONSITE_SCHEMA_VERIFIED","OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED","OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED","OFFICE_TEST_ONSITE_WORKPACKAGES_ENABLED","OFFICE_TEST_ONSITE_REPORTS_SCHEMA_VERIFIED","OFFICE_TEST_ONSITE_REPORTS_ENABLED"] as $flag)putenv($flag."=enabled");} '
+  .'if($path==="/office-test/projecten"){putenv("OFFICE_TEST_INZET_SHIFTS_ENABLED=enabled");putenv("OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_TEST_INZET_SHIFT_FORM_PREVIEW=enabled");putenv("OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED=disabled");putenv("OFFICE_ONSITE_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_INZET_CLOSED_HOLIDAYS=");} '
   .'if($path==="/office-test/calculatie/start"){putenv("OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED=enabled");putenv("OFFICE_CALC_CRM_SCHEMA_VERIFIED=enabled");putenv("OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED=enabled");} '
+  .'if($path==="/office-test/email"){putenv("OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_CSRF_SECRET=fictitious-local-fixture-key-32-chars");putenv("OFFICE_MAIL_STATES_SCHEMA_VERIFIED=disabled");putenv("OFFICE_MAIL_DRAFTS_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_MAIL_CONTEXT_LINKS_ENABLED=disabled");putenv("OFFICE_MAIL_OUTBOUND_ENABLED=disabled");putenv("OFFICE_MAIL_TRANSPORT_ENABLED=disabled");putenv("OFFICE_TEST_CRM_ENABLED=disabled");putenv("OFFICE_NATIVE_PROJECTS_ENABLED=disabled");putenv("OFFICE_TEST_AI_PROPOSALS_ENABLED=enabled");putenv("OFFICE_TEST_AI_MAIL_ENABLED=enabled");putenv("OFFICE_TEST_AI_MAIL_PRIVACY_VERIFIED=enabled");putenv("OFFICE_TEST_AI_MAIL_PDF_ENABLED=disabled");putenv("OFFICE_INTEGRATION_SHARED_SECRET=");putenv("DOCUMENT_EXTRACTION_TOKEN=");putenv("BREBO_DOCUMENT_EXTRACTION_ENDPOINT=");} '
   .'require '.var_export($root.'/src/Intake/OfficeNavigation.php',true).'; '
   .'\\Brebo\\Office\\Intake\\OfficeNavigation::register(); '
   .'require '.var_export($root.'/public/',true).'.$routes[$path];';
@@ -59,13 +72,36 @@ try{
     if($connection){fclose($connection);break;}
     usleep(50000);
   }
-  $request=static function(string $path,?string $cookie,string $hostOverride='')use($address):array{
-    $context=stream_context_create(['http'=>['ignore_errors'=>true,'follow_location'=>0,'timeout'=>5,
-      'header'=>implode("\r\n",array_filter([$cookie===null?'':'Cookie: office_test_session='.$cookie,$hostOverride===''?'':'Host: '.$hostOverride]))]]);
+  $request=static function(string $path,?string $cookie,string $hostOverride='',?array $post=null,?string $origin=null)use($address):array{
+    $options=['ignore_errors'=>true,'follow_location'=>0,'timeout'=>5,
+      'header'=>implode("\r\n",array_filter([$cookie===null?'':'Cookie: office_test_session='.$cookie,$hostOverride===''?'':'Host: '.$hostOverride,
+        $post===null?'':'Content-Type: application/x-www-form-urlencoded',$origin===null?'':'Origin: '.$origin]))];
+    if($post!==null){$options['method']='POST';$options['content']=http_build_query($post);}
+    $context=stream_context_create(['http'=>$options]);
     $body=file_get_contents('http://'.$address.$path,false,$context);
     preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$match);
     return [(int)($match[1]??0),(string)$body,$http_response_header??[]];
   };
+  // Real OnSite handlers: SQLite deliberately fails the MySQL scope guard.
+  // No report/package writes are possible in this fixture. Check the actual
+  // response policy and ensure the strict Origin guard still fails closed.
+  foreach ([
+    '/office-test/projecten/onsite-meldingen?id=101'=>'OnSite-meldingen tijdelijk niet beschikbaar.',
+    '/office-test/projecten/werkpakketten?id=101'=>'Werkpakketten tijdelijk niet beschikbaar.',
+  ] as $route=>$unavailable) {
+    [$status,$body,$headers]=$request($route,null,'office-test.brebobv.nl');
+    $must($status===503&&$body===$unavailable,'OnSite GET did not reach isolated DB guard: '.$route);
+    $policies=array_values(array_filter($headers,static fn($h)=>stripos($h,'Referrer-Policy:')===0));
+    $must(count($policies)===1&&strtolower(trim($policies[0]))==='referrer-policy: same-origin','OnSite form suppresses legitimate Origin: '.$route);
+    $must(str_contains(implode(' ',$headers),"form-action 'self'"),'OnSite form CSP weakened: '.$route);
+    foreach ([null,'null','https://foreign.example.invalid','https://office-test.brebobv.nl.evil.invalid','http://office-test.brebobv.nl'] as $origin) {
+      [$status,$body]=$request($route,null,'office-test.brebobv.nl',['csrf'=>'invalid'],$origin);
+      $must($status===403&&$body==='Ongeldige oorsprong.','OnSite accepted missing/null/foreign Origin: '.$route);
+    }
+    [$status,$body]=$request($route,null,'office-test.brebobv.nl',['csrf'=>'invalid'],'https://office-test.brebobv.nl');
+    $must($status===503&&$body===$unavailable,'Legitimate same-origin POST did not reach isolated DB guard: '.$route);
+  }
+  echo "ONSITE_FORM_ORIGIN_HTTP_CONTRACT=PASS\n";
   [$status,$home,$headers]=$request('/office-test/',$token);
   $must($status===200&&str_contains($home,'</html>'),'Authenticated home did not render completely');
   $must(str_contains($home,'Welkom in CompanyControl')&&str_contains($home,'href="/office-test/assets/office-home.css"'),'Home branding or external styling missing');
@@ -74,6 +110,30 @@ try{
   $must(str_contains($home,'Toegestaan &lt;project&gt;')&&!str_contains($home,'Verborgen projectnaam'),'Home project visibility or escaping failed');
   foreach(['/office-test/gebouwen','/office-test/calculatie','/office-test/crm/relaties']as$url)$must(str_contains($home,'href="'.$url.'"'),'Home lost existing entrypoint '.$url);
   foreach(['/office-test/crm/bedrijven','/office-test/calculatie-offertes','/office-test/informatie']as$url)$must(!str_contains($home,'href="'.$url.'"'),'Home advertises an unavailable destination');
+
+  [$mailStatus,$mailInbox]=$request('/office-test/email',$token);
+  $must($mailStatus===200&&str_contains($mailInbox,'office-mail-page')&&str_contains($mailInbox,'Factuur &lt;proef&gt;'),'Authorized native Mail inbox fixture missing');
+  $must(!str_contains($mailInbox,'Verborgen privemail')&&!str_contains($mailInbox,'Verborgen account')&&!str_contains($mailInbox,'<style>'),'Mailbox ACL or external CSS contract failed');
+  [$mailStatus,$mailReader]=$request('/office-test/email?inspect_mail=71',$token);
+  $must($mailStatus===200&&str_contains($mailReader,'Fictieve factuurtekst &amp; controle.')&&str_contains($mailReader,'mail-reading'),'Authorized native Mail reader fixture missing');
+  [$mailStatus,$privateReader]=$request('/office-test/email?inspect_mail=72',$token);
+  $must($mailStatus===200&&!str_contains($privateReader,'Verborgen inhoud.')&&!str_contains($privateReader,'Verborgen privemail'),'Private direct selection leaked');
+  $must(str_contains($mailReader,'Lees en herken')&&str_contains($mailReader,'business_confirmation')&&!str_contains($privateReader,'Lees en herken'),'Explicit AI action shown outside authorized reader');
+  $must(preg_match('/name="csrf" value="([a-f0-9]{64})"/',$mailReader,$mailToken)===1,'Mail AI CSRF field missing');
+  $aiPost=['action'=>'mail_ai_preview','csrf'=>$mailToken[1],'message_id'=>'71','business_confirmation'=>'1','attachment_id'=>''];
+  $must($request('/office-test/email',$token,'',$aiPost,'https://foreign.example.invalid')[0]===403,'Foreign AI request accepted');
+  $must($request('/office-test/email',$token,'',array_replace($aiPost,['csrf'=>'invalid']),'https://'.$address)[0]===403,'Missing AI CSRF accepted');
+  $must($request('/office-test/email',$token,'',array_replace($aiPost,['business_confirmation'=>'0']),'https://'.$address)[0]===422,'Missing explicit confirmation accepted');
+  $must($request('/office-test/email',$token,'',array_replace($aiPost,['message_id'=>'72']),'https://'.$address)[0]===403,'Private AI POST accepted');
+  $must($request('/office-test/email',$token,'',array_replace($aiPost,['attachment_id'=>'99']),'https://'.$address)[0]===403,'Disabled PDF AI request accepted');
+  // No positive HTTP request calls the live provider; the domain fixture tests the positive path with fake transports.
+  if(($argv[1]??null)==='--fixtures'&&isset($argv[2])){
+    if(!is_dir($argv[2])&&!mkdir($argv[2],0700,true))throw new RuntimeException('Cannot create mail browser fixture directory');
+    foreach(['mail-inbox'=>$mailInbox,'mail-reader'=>$mailReader] as $name=>$html){
+      $fixture=str_replace('</head>','<!-- COMPANYCONTROL TEST FIXTURE: isolated authorized Mail --></head>',$html);
+      $must(file_put_contents($argv[2].'/'.$name.'.html',$fixture)!==false,'Cannot write Mail browser fixture');
+    }
+  }
 
   [$status,$building]=$request('/office-test/gebouwen?id=11',$token);
   $must($status===200&&str_contains($building,'</html>'),'Authorized building did not render completely');
@@ -205,7 +265,39 @@ try{
   $must($status===302,'Inactive account retained register access');
   [$status]=$request('/office-test/documenten',$token);
   $must($status===302,'Inactive account retained document access');
-  echo "Office workspace HTTP links, scope isolation and source availability OK\n";
+  // Separate authorized fixture, created only after the existing access cases.
+  $db->exec("INSERT INTO office_operator_accounts VALUES(19,1,1);
+    INSERT INTO office_projects VALUES(103,'FICT-103','Weekproject','active');
+    INSERT INTO office_project_memberships VALUES(19,103,'manage');
+    CREATE TABLE office_inzet_people(id INTEGER PRIMARY KEY,display_name TEXT,personnel_number TEXT,active INTEGER);
+    CREATE TABLE office_inzet_project_team(project_id INTEGER,person_id INTEGER);
+    CREATE TABLE office_inzet_shifts(id INTEGER PRIMARY KEY,project_id INTEGER,person_id INTEGER,starts_at TEXT,ends_at TEXT,status TEXT);
+    CREATE TABLE office_inzet_availability(person_id INTEGER,starts_at TEXT,ends_at TEXT,availability_kind TEXT);
+    INSERT INTO office_inzet_people VALUES(701,'Testmedewerker','TEST-701',1),(702,'Verborgen medewerker','TEST-702',1);
+    INSERT INTO office_inzet_project_team VALUES(103,701),(102,702);
+    INSERT INTO office_inzet_shifts VALUES(1,103,701,'2026-12-07 06:00:00','2026-12-07 10:00:00','planned'),
+      (2,103,701,'2026-12-08 06:00:00','2026-12-08 14:00:00','planned'),
+      (3,103,701,'2026-12-09 06:00:00','2026-12-09 16:00:00','planned'),
+      (4,102,702,'2026-12-07 06:00:00','2026-12-07 14:00:00','planned');");
+  $inzetToken=bin2hex(random_bytes(32));
+  $q->execute([hash('sha256',$inzetToken),'19',gmdate('Y-m-d H:i:s',time()+3600)]);
+  [$status,$inzet]=$request('/office-test/projecten?view=inzet&tab=planning&year=2026&week=50',$inzetToken);
+  $must($status===200&&str_contains($inzet,'Weekplanning 2026-W50')&&str_contains($inzet,'TEST-701'),'Native Inzet week route not populated');
+  $must(!preg_match('/<style\b/i',$inzet)&&substr_count($inzet,'href="/office-test/assets/office-theme.css"')===1,'Inzet must not emit a legacy local stylesheet');
+  $must(!preg_match('/style="[^"]*background\s*:/i',$inzet),'Inzet planning retained fixed inline surface colors');
+  $must(!str_contains($inzet,'Verborgen medewerker')&&!str_contains($inzet,'TEST-702'),'Inzet fixture leaked inaccessible employee');
+  $must(strpos($inzet,'class="inzet-week"')<strpos($inzet,'<details class="inzet-planning"'),'Week roster must be before collapsed project teams');
+  foreach(['inzet-status-green','inzet-status-orange','inzet-status-red','inzet-status-neutral'] as $state)$must(str_contains($inzet,$state),'Inzet status fixture missing '.$state);
+  [$status,$inzetDashboard]=$request('/office-test/projecten?view=inzet&tab=overzicht&year=2026&week=50',$inzetToken);
+  $must($status===200&&str_contains($inzetDashboard,'class="inzet-dash-grid"')&&str_contains($inzetDashboard,'Geplande uren'),'Real Inzet dashboard fixture missing');
+  $must(!preg_match('/<style\b/i',$inzetDashboard)&&substr_count($inzetDashboard,'href="/office-test/assets/office-theme.css"')===1,'Dashboard retained a parallel theme');
+  if(($argv[1]??null)==='--fixtures'&&isset($argv[2])) {
+    $fixture=str_replace('</head>','<!-- COMPANYCONTROL TEST FIXTURE: isolated authorized Inzet dashboard --></head>',$inzetDashboard);
+    $must(file_put_contents($argv[2].'/inzet-dashboard.html',$fixture)!==false,'Cannot write Inzet dashboard browser fixture');
+    $fixture=str_replace('</head>','<!-- COMPANYCONTROL TEST FIXTURE: isolated authorized Inzet roster --></head>',$inzet);
+    $must(file_put_contents($argv[2].'/inzet-planning.html',$fixture)!==false,'Cannot write Inzet browser fixture');
+  }
+  echo "Office workspace HTTP links, scope isolation, Inzet layout and source availability OK\n";
 }finally{
   proc_terminate($process);proc_close($process);
   foreach(glob($dir.'/*')?:[]as$file)unlink($file);

@@ -6,6 +6,7 @@ final class OfficeMarketingLayout
 {
     public const SECTIONS = [
         'results' => ['Resultaten', 'marketing'],
+        'plan' => ['Jaarplannen', 'marketing/content', ['view'=>'jaarplan']],
         'content' => ['Content & SEO', 'marketing/content'],
         'campaigns' => ['Campagnes & social', 'marketing/campagnes'],
         'projects' => ['Websiteprojecten', 'marketing/websiteprojecten'],
@@ -27,8 +28,9 @@ final class OfficeMarketingLayout
     public static function navigation(string $active, callable $url): string
     {
         $html = '<nav class="mk-section-nav" aria-label="Marketingonderdelen">';
-        foreach (self::SECTIONS as $key => [$label, $path]) {
-            $html .= '<a href="'.self::h($url($path)).'"'.($key === $active ? ' aria-current="page"' : '').'>'.self::h($label).'</a>';
+        foreach (self::SECTIONS as $key => $definition) {
+            [$label,$path] = $definition;
+            $html .= '<a href="'.self::h($url($path, $definition[2] ?? [])).'"'.($key === $active ? ' aria-current="page"' : '').'>'.self::h($label).'</a>';
         }
         return $html.'</nav>';
     }

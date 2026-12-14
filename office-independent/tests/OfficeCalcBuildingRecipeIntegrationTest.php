@@ -73,6 +73,9 @@ $reject(fn() => $repo->saveBuildingRecipe(1,8,19,2,$input,$rights,$initial,$mate
 $reject(fn() => $repo->saveBuildingRecipe(1,7,20,2,$input,$rights,$initial,$materials), 'Cross-building recipe accepted');
 $reject(fn() => $repo->saveBuildingRecipe(1,7,19,1,$input,$rights,$initial,$materials), 'Stale building revision accepted');
 $expect($token() === $initial, 'Rejected recipe changed draft');
+$forged=$input;$forged['library_origin']=['selector'=>'approved:1:1','instance_id'=>'other','recipe_hash'=>str_repeat('a',64),'source_hash'=>str_repeat('b',64),'confirmed'=>'1'];
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,19,2,$forged,$rights,$initial,$materials),'Unavailable approved-reference source cannot be forged into recipe');
+$expect($token()===$initial&&!$db->inTransaction(),'Failed source verification rolls back target transaction');
 $repo->saveBuildingRecipe(1,7,19,2,$input,$rights,$initial,$materials);
 $group = $repo->recipeGroups(1,7,$rights)[0];
 $expect($group['quantity'] === '16.0000' && $group['labor_hours'] === '24.0000' && $group['direct_cost'] === '2640.00000000', '16 element persisted total');

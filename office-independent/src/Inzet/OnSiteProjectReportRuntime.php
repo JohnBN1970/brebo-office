@@ -31,6 +31,13 @@ final class OnSiteProjectReportRuntime
         $db->exec("SET time_zone = '+00:00'");
         return $db;
     }
+    public static function messages(PDO $db): OnSiteOfficeMessages {
+        $root=dirname(__DIR__);
+        foreach(['Inzet/OnSiteDeviceTokenRepository','Inzet/OnSiteOfficeMessages','Documents/OfficePrivateFileStorage'] as $file)
+            require_once $root.'/'.$file.'.php';
+        if(!OnSiteOfficeMessages::enabled())throw new RuntimeException('office_messages_not_enabled');
+        return new OnSiteOfficeMessages($db,new OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT')));
+    }
     public static function reports(PDO $db): OnSiteProjectReports {
         $root=dirname(__DIR__);
         foreach(['Inzet/OnSiteDeviceTokenRepository','Inzet/OnSiteProjectReports','Project/OfficeNativeProjectAccess',

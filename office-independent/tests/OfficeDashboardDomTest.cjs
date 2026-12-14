@@ -47,5 +47,12 @@ Object.defineProperty(monitor.window.document,'hidden',{value:false,configurable
 monitor.window.fetch=async()=>({ok:true,json:async()=>({widgets:[project,{state:'invalid'}],columns:2,updated:'Updated'})});
 await refresh();assert.equal(monitor.window.document.querySelector('.office-dash-grid').childElementCount,0);
 monitor.window.fetch=async()=>({ok:false});await refresh();assert.equal(monitor.window.document.querySelector('.office-dash-grid').childElementCount,0);assert.match(monitor.window.document.querySelector('[role=status]').textContent,/Niet beschikbaar/);
-monitor.window.close();dom.window.close();blocked.window.close();console.log('OFFICE_DASHBOARD_DOM_PASS');
+const strategy=new JSDOM('<section data-strategy-board><table><thead><tr><th>Label</th>'+Array(12).fill('<th>Month</th>').join('')+'</tr></thead><tbody data-strategy-rows><tr><td>Stale</td></tr></tbody></table><p data-strategy-status></p></section>',{url:'https://office.test/office-test/mijn-dashboard?view=wallboard&mode=strategy&year=2027',runScripts:'outside-only',pretendToBeVisual:true});
+let strategyRefresh;strategy.window.setInterval=fn=>{strategyRefresh=fn;};strategy.window.AbortSignal.timeout=()=>undefined;
+const milestone={label:'Website gereed',start:'2027-01-01',end:'2027-03-31',actual_start:'2027-01-05',expected:'2027-03-25',done:'',status:'op schema',months:[...Array(3).fill('planned'),...Array(9).fill('empty')]};
+strategy.window.fetch=async()=>({ok:true,json:async()=>({available:true,year:2027,today:'2027-02-01',rows:[milestone],private_budget:'SECRET 1234',private_note:'SECRET NOTE'})});
+strategy.window.eval(dashboard);await strategyRefresh();assert.equal(strategy.window.document.querySelector('[data-strategy-rows] tr th').textContent,'Website gereed');assert.equal(strategy.window.document.querySelectorAll('td[data-phase=planned]').length,3);assert.equal(strategy.window.document.querySelector('[data-current-month=yes]').textContent,'Month');assert(!strategy.window.document.body.textContent.includes('SECRET'));assert.equal(strategy.window.document.querySelector('[style]'),null);
+strategy.window.fetch=async()=>({ok:true,json:async()=>({available:true,year:2027,today:'2027-02-01',rows:[{...milestone,label:'Budget 100000'}]})});await strategyRefresh();assert.equal(strategy.window.document.querySelector('[data-strategy-rows]').childElementCount,0);
+strategy.window.fetch=async()=>({ok:false});await strategyRefresh();assert.equal(strategy.window.document.querySelector('[data-strategy-rows]').childElementCount,0);
+strategy.window.close();monitor.window.close();dom.window.close();blocked.window.close();console.log('OFFICE_DASHBOARD_DOM_PASS');
 })().catch(e=>{console.error(e);process.exit(1);});

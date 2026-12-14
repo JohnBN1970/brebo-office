@@ -219,6 +219,45 @@ struct OnSiteAPIClient {
         return result.receipt
     }
 
+    private func officeMessageRequest(deviceToken: String, document: OnSiteOfficeAttachment? = nil, message: OnSiteOfficeMessage? = nil) throws -> URLRequest {
+        var request = try workPackageRequest(deviceToken: deviceToken)
+        var components = URLComponents(url: endpointURL("/api/onsite/v1/reports"), resolvingAgainstBaseURL: false)!
+        var items = [URLQueryItem(name: "mailbox", value: "1")]
+        if let document, let message {
+            guard message.valid, document.valid, message.documents.contains(where: { $0.id == document.id }) else { throw OnSiteAPIError.invalidResponse }
+            items += [URLQueryItem(name: "message_id", value: message.id), URLQueryItem(name: "document_id", value: document.id)]
+        } else if document != nil || message != nil { throw OnSiteAPIError.invalidResponse }
+        components.queryItems = items
+        request.url = components.url
+        return request
+    }
+    func officeMessages(deviceToken: String) async throws -> [OnSiteOfficeMessage] {
+        let request = try officeMessageRequest(deviceToken: deviceToken)
+        let data = try await packageData(request, limit: 900_000)
+        let result = try JSONDecoder().decode(OnSiteOfficeMessagesResponse.self, from: data)
+        guard result.valid else { throw OnSiteAPIError.invalidResponse }
+        return result.messages
+    }
+    func acknowledgeOfficeMessages(_ ids: [String], action: String, deviceToken: String) async throws {
+        guard !ids.isEmpty, ids.count <= 100, Set(ids).count == ids.count,
+              ids.allSatisfy(OnSiteOfficeMessage.validId), ["received", "read"].contains(action) else { throw OnSiteAPIError.invalidResponse }
+        var request = try officeMessageRequest(deviceToken: deviceToken)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "contract": OnSiteOfficeMessagesResponse.contractName, "action": action, "message_ids": ids
+        ])
+        let data = try await packageData(request, limit: 16_000)
+        let result = try JSONDecoder().decode(OnSiteOfficeReceiptResponse.self, from: data)
+        guard result.matches(ids, action: action) else { throw OnSiteAPIError.invalidResponse }
+    }
+    func downloadOfficeMessageAttachment(_ message: OnSiteOfficeMessage, document: OnSiteOfficeAttachment, deviceToken: String) async throws -> Data {
+        let request = try officeMessageRequest(deviceToken: deviceToken, document: document, message: message)
+        let data = try await packageData(request, limit: document.byteSize, document: true)
+        guard data.count == document.byteSize else { throw OnSiteAPIError.invalidResponse }
+        return data
+    }
+
     func projectReportReceipts(deviceToken: String) async throws -> [OnSiteReportReceipt] {
         var request = try workPackageRequest(deviceToken: deviceToken)
         request.url = endpointURL("/api/onsite/v1/reports")

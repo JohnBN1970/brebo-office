@@ -27,7 +27,7 @@ final class OfficeReportIssuanceHandler
             return [403,['error'=>'invalid_csrf']];
         }
 
-        if ($type!=='project'
+        if (!in_array($type,['project','building'],true)
             || ($post['approval_action']??null)!=='issue') {
             return [400,['error'=>'invalid_issuance_action']];
         }
@@ -42,12 +42,15 @@ final class OfficeReportIssuanceHandler
             return [400,['error'=>'invalid_revision']];
         }
 
+        $expected=$post['snapshot_hash']??null;
+        if($type==='building'&&(!preg_match('/^[1-9][0-9]*$/D',$id)||(string)(int)$id!==$id
+            ||!is_string($expected)||!preg_match('/^[a-f0-9]{64}$/D',$expected)))
+            return [400,['error'=>'invalid_issuance_context']];
         try {
             return [
                 200,
-                $this->service->issue(
-                    $actor,$id,$report,$revision
-                )
+                $type==='building'?$this->service->issueBuilding($actor,(int)$id,$report,$revision,$expected)
+                    :$this->service->issue($actor,$id,$report,$revision)
             ];
         } catch (\InvalidArgumentException $error) {
             return [400,['error'=>'invalid_issuance_context']];
@@ -66,7 +69,8 @@ final class OfficeReportIssuanceHandler
                 'report_not_approved',
                 'approved_snapshot_changed',
                 'approved_photo_manifest_changed',
-                'approval_manifest_missing'=>409,
+                'approval_manifest_missing',
+                'maintenance_pdf_archive_required'=>409,
 
                 default=>503
             };

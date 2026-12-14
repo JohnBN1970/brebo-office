@@ -47,3 +47,18 @@ if (!str_contains($migrate,'OFFICE_TEST_ONSITE_REJECTION_SCHEMA_PASS')
 }
 echo "ONSITE_READINESS_CONTRACT_OK\n";
 echo "LABOUR_ATOMIC_APPROVAL_CONTRACT_OK\n";
+
+$importReview=file_get_contents(dirname(__DIR__).'/public/office-inzet-import-review.php');
+$theme=file_get_contents(dirname(__DIR__).'/resources/office-theme.css');
+foreach ([$page,$importReview,$rendered] as $source) {
+    if (preg_match('/<style\b|\sstyle\s*=/i',$source)) throw new RuntimeException('Inline CSS in review presentation');
+}
+foreach ([$page,$importReview] as $source) {
+    if (!str_contains($source,"style-src 'self';")) throw new RuntimeException('Review must require external styles');
+}
+if (substr_count($rendered,'class="office-review-scroll"')!==3
+    || !str_contains($page,'aria-label="Weekoverzicht uren"') || !str_contains($theme,'.office-review-scroll')
+    || !str_contains($theme,'.office-review-decision') || !str_contains($theme,'.office-inzet-import-page')) {
+    throw new RuntimeException('Missing central responsive review styles');
+}
+echo "INZET_ONSITE_REVIEW_EXTERNAL_CSS=PASS\n";

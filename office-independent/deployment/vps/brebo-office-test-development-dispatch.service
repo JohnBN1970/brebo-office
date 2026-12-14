@@ -1,0 +1,26 @@
+[Unit]
+Description=CompanyControl Sandbox bounded issue delivery
+After=network-online.target brebo-office-test-development.service
+Wants=network-online.target
+Requires=brebo-office-test-development.service
+ConditionPathExists=/etc/brebo-office-test-development/dispatch.env
+
+[Service]
+Type=oneshot
+User=brebo-office-test-development
+Group=brebo-office-test-development
+EnvironmentFile=/etc/brebo-office-test-development/dispatch.env
+LoadCredential=github-issues-token:/etc/brebo-office-test-development/github-issues-token
+ExecStart=/usr/bin/python3 /usr/local/libexec/brebo-office-test-development/companycontrol-development-broker.py dispatch-one
+StateDirectory=brebo-office-test-development
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+TimeoutStartSec=45

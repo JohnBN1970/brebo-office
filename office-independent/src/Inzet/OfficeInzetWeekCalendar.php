@@ -42,12 +42,12 @@ final class OfficeInzetWeekCalendar {
       ['40-uursreferentie', $reference ? number_format($hours / $reference * 100, 1, ',', '.') . '%' : '—', 'Geen geverifieerde planning'],
       ['Totale afwijking', $reference ? (($hours - $reference >= 0 ? '+' : '') . number_format($hours - $reference, 2, ',', '.') . ' u') : '—', 'Verschil met 40 uur per actieve medewerker'],
     ];
-    $out = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:16px 0">';
+    $out = '<div class="inzet-kpis">';
     foreach ($values as [$label,$value,$note]) {
-      $out .= '<div style="border:1px solid #dbe4ed;background:linear-gradient(150deg,#ffffff,#f0f5fa);border-radius:12px;padding:14px;box-shadow:0 3px 10px #142b4410">';
-      $out .= '<div style="font-size:12px;color:#526477;font-weight:650">' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</div>';
-      $out .= '<div style="font-size:25px;font-weight:800;color:#185b8f;margin:8px 0">' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '</div>';
-      $out .= '<div style="font-size:11px;color:#64748b">' . htmlspecialchars($note, ENT_QUOTES, 'UTF-8') . '</div></div>';
+      $out .= '<div class="inzet-kpi">';
+      $out .= '<span>' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</span>';
+      $out .= '<strong>' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '</strong>';
+      $out .= '<small>' . htmlspecialchars($note, ENT_QUOTES, 'UTF-8') . '</small></div>';
     }
     return $out . '</div>';
   }
@@ -82,14 +82,14 @@ final class OfficeInzetWeekCalendar {
       }
     }
     ksort($byPerson);
-    $out = '<div style="overflow-x:auto"><table style="width:100%;min-width:850px;border-collapse:separate;border-spacing:5px"><thead><tr><th style="text-align:left">Medewerker</th>';
+    $out = '<div class="inzet-review-scroll"><table class="inzet-review-table"><thead><tr><th>Medewerker</th>';
     foreach ($days as $date) {
       $out .= '<th>' . $escape(['ma','di','wo','do','vr','za','zo'][(int)$date->format('N')-1] . ' ' . $date->format('d-m')) . '</th>';
     }
     $out .= '<th>Totaal</th></tr></thead><tbody>';
     foreach ($byPerson as $person => $values) {
       $total = array_sum($values);
-      $out .= '<tr><th style="text-align:left">Medewerker #' . $person . '</th>';
+      $out .= '<tr><th scope="row">Medewerker #' . $person . '</th>';
       foreach ($days as $key => $date) {
         $seconds = $values[$key] ?? 0;
         $reference = (int)$date->format('N') <= 5 ? 8 * 3600 : 0;
@@ -98,29 +98,29 @@ final class OfficeInzetWeekCalendar {
         // A read-only OnSite registration is not an approval. Never show green
         // (approved) or red (rejected) without actual approval evidence.
         // Blue = registered; amber = above the 8-hour weekday reference.
-        $color = $reference > 0 && $seconds > $reference ? '#d59b25' : '#426ca8';
-        $out .= '<td style="min-width:92px;background:#f4f6fa;padding:8px;border-radius:8px">';
-        $out .= '<div style="height:12px;background:#dbe1e8;border-radius:9px;overflow:hidden"><div style="width:' . $fill . '%;height:100%;background:' . $color . '"></div></div>';
-        $out .= '<div style="font-size:12px;text-align:center;margin-top:5px">' . number_format($seconds / 3600, 2, ',', '.') . ' u';
+        $status = $reference > 0 && $seconds > $reference ? 'over' : 'registered';
+        $out .= '<td class="inzet-review-day inzet-review-'.$status.'">';
+        $out .= '<progress class="inzet-review-progress" max="100" value="'.$fill.'" aria-label="Geregistreerd aandeel dagreferentie"></progress>';
+        $out .= '<div class="inzet-review-value">' . number_format($seconds / 3600, 2, ',', '.') . ' u';
         $out .= $percent === null ? ' / vrij' : ' / 8 u (' . number_format($percent, 1, ',', '.') . '%)';
         $out .= '</div></td>';
       }
-      $out .= '<td style="white-space:nowrap">' . number_format($total / 3600, 2, ',', '.') . ' u</td></tr>';
+      $out .= '<td class="inzet-review-total">' . number_format($total / 3600, 2, ',', '.') . ' u</td></tr>';
       if (isset($byProject[$person])) {
         $projectRows = '';
         foreach ($byProject[$person] as $projectId => $projectDays) {
-          $projectRows .= '<tr><th style="text-align:left;padding-left:18px">' . $escape((string)($projectNames[$projectId] ?? ('Project #' . $projectId))) . '</th>';
+          $projectRows .= '<tr><th scope="row">' . $escape((string)($projectNames[$projectId] ?? ('Project #' . $projectId))) . '</th>';
           foreach ($days as $dayKey => $date) {
             $seconds = $projectDays[$dayKey] ?? 0;
             $share = ($values[$dayKey] ?? 0) > 0 ? min(100, $seconds / $values[$dayKey] * 100) : 0;
-            $projectRows .= '<td style="background:#f4f6fa;padding:8px"><div style="height:12px;background:#dbe1e8;border-radius:9px;overflow:hidden"><div style="height:100%;width:' . round($share, 1) . '%;background:#426ca8"></div></div><div style="text-align:center;font-size:12px">' . number_format($seconds / 3600, 2, ',', '.') . ' u</div></td>';
+            $projectRows .= '<td class="inzet-review-day inzet-review-registered"><progress class="inzet-review-progress" max="100" value="' . round($share, 1) . '" aria-label="Aandeel projecturen"></progress><div class="inzet-review-value">' . number_format($seconds / 3600, 2, ',', '.') . ' u</div></td>';
           }
           $projectRows .= '<td>' . number_format(array_sum($projectDays) / 3600, 2, ',', '.') . ' u</td></tr>';
         }
-        $out .= '<tr><td colspan="9"><details><summary style="cursor:pointer">▸ Projecten van medewerker #' . $person . '</summary><table style="width:100%;table-layout:fixed"><tbody>' . $projectRows . '</tbody></table></details></td></tr>';
+        $out .= '<tr><td colspan="9"><details><summary>▸ Projecten van medewerker #' . $person . '</summary><table class="inzet-review-table inzet-review-detail"><tbody>' . $projectRows . '</tbody></table></details></td></tr>';
       }
     }
     if ($byPerson === []) $out .= '<tr><td colspan="9">Geen afgeronde OnSite-sessies in deze week.</td></tr>';
-    return $out . '</tbody></table></div><p style="font-size:12px">Blauw = geregistreerde OnSite-uren (nog niet goedgekeurd); geel = boven de 8-uursreferentie op werkdagen; grijs = resterende referentieruimte. Groen en rood worden pas gebruikt als daadwerkelijke goedkeuring of afkeuring bekend is. Dit is geen geverifieerde planning of urenfiattering. Overuren blijven als percentage boven 100% zichtbaar.</p>';
+    return $out . '</tbody></table></div><p class="inzet-source-note">Blauw = geregistreerde OnSite-uren (nog niet goedgekeurd); geel = boven de 8-uursreferentie op werkdagen; grijs = resterende referentieruimte. Groen en rood worden pas gebruikt als daadwerkelijke goedkeuring of afkeuring bekend is. Dit is geen geverifieerde planning of urenfiattering. Overuren blijven als percentage boven 100% zichtbaar.</p>';
   }
 }
