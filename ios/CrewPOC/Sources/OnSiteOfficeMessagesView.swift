@@ -2,6 +2,7 @@ import SwiftUI
 import PDFKit
 import UIKit
 import AVFoundation
+import ImageIO
 
 struct OnSiteOfficeAttachment: Decodable, Identifiable {
     let id: String
@@ -12,6 +13,7 @@ struct OnSiteOfficeAttachment: Decodable, Identifiable {
         case id, title
         case mimeType = "mime_type", byteSize = "byte_size"
     }
+    var isPhoto: Bool { ["image/jpeg", "image/png"].contains(mimeType) }
     var valid: Bool {
         id.range(of: "^[1-9][0-9]{0,18}$", options: .regularExpression) != nil &&
         byteSize > 0 && byteSize <= 25 * 1024 * 1024 &&
@@ -85,6 +87,7 @@ struct OnSiteOfficeMessagesView: View {
     @State private var busy = false
     @State private var active = false
     @State private var preview: OfficeMessagePreview?
+    @State private var album: OfficeMessageAlbum?
     private let client = OnSiteAPIClient()
 
     var body: some View {
@@ -103,7 +106,21 @@ struct OnSiteOfficeMessagesView: View {
                     Text(message.sentAt + " UTC").font(.caption)
                     if message.replyEventId != nil { Label("Antwoord op jouw melding", systemImage: "arrowshape.turn.up.left") }
                     if !message.body.isEmpty { Text(message.body) }
-                    ForEach(message.documents) { document in
+                    let photos = message.documents.filter(\.isPhoto)
+                    if !photos.isEmpty {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
+                            ForEach(photos) { photo in
+                                Button {
+                                    album = OfficeMessageAlbum(message: message, photos: photos, selected: photo.id)
+                                } label: {
+                                    OfficeMessagePhotoTile(message: message, photo: photo, generation: generation)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Open foto " + photo.title)
+                            }
+                        }
+                    }
+                    ForEach(message.documents.filter { !$0.isPhoto }) { document in
                         Button {
                             Task { await open(document, message: message) }
                         } label: { Label(document.title, systemImage: document.mimeType == "audio/wav" ? "waveform" : "doc") }
@@ -135,11 +152,14 @@ struct OnSiteOfficeMessagesView: View {
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Sluiten") { preview = nil } } }
             }
         }
+        .sheet(item: $album) { item in
+            OfficeMessageAlbumView(album: item, generation: generation)
+        }
         .accessibilityIdentifier("onsite.office-messages")
     }
 
     @MainActor private func invalidate() {
-        generation = UUID(); messages = []; confirmedRead = []; preview = nil
+        generation = UUID(); messages = []; confirmedRead = []; preview = nil; album = nil
         loading = false; busy = false; error = nil
     }
     @MainActor private func current(_ request: UUID, _ token: String) -> Bool {
@@ -200,7 +220,7 @@ private struct OfficeMessagePreviewView: View {
             if item.mime == "application/pdf", let document = PDFDocument(data: item.data) {
                 OfficeMessagePDFView(document: document)
             } else if ["image/jpeg", "image/png"].contains(item.mime), let image = UIImage(data: item.data) {
-                ScrollView { Image(uiImage: image).resizable().scaledToFit() }
+                OfficeZoomablePhoto(image: image)
             } else if item.mime == "audio/wav" {
                 VStack(spacing: 16) {
                     Button("Spraakbericht afspelen") {
@@ -227,4 +247,147 @@ private struct OfficeMessagePDFView: UIViewRepresentable {
         return view
     }
     func updateUIView(_ uiView: PDFView, context: Context) { uiView.document = document }
+}
+
+private struct OfficeMessageAlbum: Identifiable {
+    let message: OnSiteOfficeMessage
+    let photos: [OnSiteOfficeAttachment]
+    let selected: String
+    var id: String { message.id }
+}
+
+private func officePhoto(_ data: Data, maximum: Int) -> UIImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceCreateThumbnailWithTransform: true,
+              kCGImageSourceThumbnailMaxPixelSize: maximum
+          ] as CFDictionary) else { return nil }
+    return UIImage(cgImage: image)
+}
+
+/// Private in-memory image; each request uses the current device grant.
+private struct OfficeMessagePhotoTile: View {
+    let message: OnSiteOfficeMessage
+    let photo: OnSiteOfficeAttachment
+    let generation: UUID
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var image: UIImage?
+    @State private var failed = false
+    var body: some View {
+        VStack {
+            Group {
+                if let image { Image(uiImage: image).resizable().scaledToFit() }
+                else if failed { Label("Foto niet beschikbaar", systemImage: "photo").font(.caption) }
+                else { ProgressView() }
+            }
+            .frame(height: 110)
+            Text(photo.title).font(.caption).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .task(id: generation) {
+            image = nil; failed = false
+            guard let token = OnSiteSecureStore.deviceToken() else { failed = true; return }
+            do {
+                let data = try await OnSiteAPIClient().downloadOfficeMessageAttachment(message, document: photo, deviceToken: token)
+                guard !Task.isCancelled, OnSiteSecureStore.deviceToken() == token, scenePhase == .active else { return }
+                image = officePhoto(data, maximum: 480); failed = image == nil
+            } catch {
+                if !Task.isCancelled && OnSiteSecureStore.deviceToken() == token && scenePhase == .active { failed = true }
+            }
+        }
+        .onDisappear { image = nil }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { image = nil } }
+    }
+}
+
+private struct OfficeMessageAlbumView: View {
+    let album: OfficeMessageAlbum
+    let generation: UUID
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var selected: String
+    @State private var image: UIImage?
+    @State private var failed = false
+    init(album: OfficeMessageAlbum, generation: UUID) {
+        self.album = album; self.generation = generation
+        _selected = State(initialValue: album.selected)
+    }
+    var body: some View {
+        NavigationStack {
+            VStack {
+                if let image { OfficeZoomablePhoto(image: image).id(selected) }
+                else if failed { ContentUnavailableView("Foto niet beschikbaar", systemImage: "photo") }
+                else { ProgressView("Foto ophalen").frame(maxHeight: .infinity) }
+                HStack {
+                    Button { move(-1) } label: { Label("Vorige", systemImage: "chevron.left") }
+                        .disabled(index == 0)
+                    Spacer()
+                    Text("\(index + 1) / \(album.photos.count)").monospacedDigit()
+                    Spacer()
+                    Button { move(1) } label: { Label("Volgende", systemImage: "chevron.right") }
+                        .disabled(index + 1 >= album.photos.count)
+                }.padding()
+            }
+            .navigationTitle(album.photos[index].title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Sluiten") { dismiss() } } }
+            .task(id: selected) { await load(selected) }
+        }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { image = nil; dismiss() } }
+        .onDisappear { image = nil }
+    }
+    private var index: Int { album.photos.firstIndex { $0.id == selected } ?? 0 }
+    private func move(_ step: Int) {
+        let next = index + step
+        guard album.photos.indices.contains(next) else { return }
+        image = nil; failed = false; selected = album.photos[next].id
+    }
+    @MainActor private func load(_ id: String) async {
+        image = nil; failed = false
+        guard let photo = album.photos.first(where: { $0.id == id }),
+              let token = OnSiteSecureStore.deviceToken() else { failed = true; return }
+        do {
+            let data = try await OnSiteAPIClient().downloadOfficeMessageAttachment(album.message, document: photo, deviceToken: token)
+            guard !Task.isCancelled, selected == id, OnSiteSecureStore.deviceToken() == token, scenePhase == .active else { return }
+            image = officePhoto(data, maximum: 4096); failed = image == nil
+        } catch {
+            if !Task.isCancelled && selected == id && OnSiteSecureStore.deviceToken() == token && scenePhase == .active { failed = true }
+        }
+    }
+}
+
+private struct OfficeZoomablePhoto: UIViewRepresentable {
+    let image: UIImage
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> UIScrollView {
+        let scroll = UIScrollView()
+        scroll.minimumZoomScale = 1; scroll.maximumZoomScale = 6
+        scroll.delegate = context.coordinator
+        scroll.backgroundColor = .black
+        let photo = context.coordinator.photo
+        photo.contentMode = .scaleAspectFit
+        photo.image = image
+        photo.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(photo)
+        NSLayoutConstraint.activate([
+            photo.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            photo.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            photo.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            photo.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            photo.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+            photo.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor)
+        ])
+        return scroll
+    }
+    func updateUIView(_ scroll: UIScrollView, context: Context) {
+        if context.coordinator.photo.image !== image {
+            scroll.setZoomScale(1, animated: false)
+            context.coordinator.photo.image = image
+        }
+    }
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        let photo = UIImageView()
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
+    }
 }
