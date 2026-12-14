@@ -223,3 +223,41 @@ $small=DwellingPrices::build([$tinyLine],[$tiny],$source,null,'0.01',static fn(i
 if($small['homes'][101]['direct_cents']!=='1'||$small['homes'][102]['direct_cents']!=='0')throw new RuntimeException('Exact deterministic cent balance');
 if(!str_contains(DwellingPrices::render($prices),'data-dwelling-price-home="101"')||!str_contains(DwellingPrices::metrics($prices),'€ 312,50'))throw new RuntimeException('Visible dwelling KPI and address breakdown missing');
 echo "OFFICE_CALC_DWELLING_PRICE_SUMMARY=PASS\n";
+
+
+/* A disabled recipe feature must render a useful status, not an empty tab. */
+(function (): void {
+    $repo = new class {
+        public static function linkedRecipesAvailable(): bool { return false; }
+    };
+    $draft=1;$actor=1;$rights=static fn()=>false;
+    $h=static fn(string $v):string=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $csrf='fixture';$expectedRevision='fixture';$workbenchUrl='/office-test/calculatie/samenwerken';
+    ob_start();
+    require dirname(__DIR__).'/public/office-calc-crm-recipe-panel.php';
+    $html=ob_get_clean();
+    if(!str_contains($html,'id="calc-recipes"')||!str_contains($html,'role="status"')
+        ||!str_contains($html,'Bouwdeelrecepten zijn nog niet beschikbaar')||str_contains($html,'<form'))
+        throw new RuntimeException('Disabled recipes must show a status without write controls');
+    $comparison=null;
+    ob_start();
+    require dirname(__DIR__).'/public/office-calc-approved-recipe-library-panel.php';
+    $html=ob_get_clean();
+    if(!str_contains($html,'id="calc-recipe-library"')||!str_contains($html,'role="status"')||str_contains($html,'<form'))
+        throw new RuntimeException('Unavailable reference library must show a status without controls');
+    $repo = new class {
+        public static function linkedRecipesAvailable(): bool { return true; }
+    };
+    $buildingElements=[];$recipeGroups=[];
+    $oldGet=$_GET;$oldPost=$_POST;$_GET=[];$_POST=[];
+    $comparison=null;
+    try {
+        ob_start();
+        require dirname(__DIR__).'/public/office-calc-crm-recipe-panel.php';
+        $html=ob_get_clean();
+    } finally { $_GET=$oldGet;$_POST=$oldPost; }
+    if(!str_contains($html,'class="calc-section calc-recipe-panel" open')||!str_contains($html,'Er zijn nog geen bouwdeelrecepten')
+        ||!str_contains($html,'Recept toevoegen')||!str_contains($html,'id="calc-recipe-library"'))
+        throw new RuntimeException('Enabled empty recipe workspace must open and show next actions');
+})();
+echo "OFFICE_CALC_RECIPE_EMPTY_STATE=PASS\n";
