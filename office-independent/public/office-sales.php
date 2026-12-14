@@ -54,6 +54,9 @@ try {
         if($id<1)throw new DomainException('Sla eerst het concept op.');
         if($action==='request_approval')$service->requestApproval($id,$revision,(string)($_POST['recipient']??''),(string)($_POST['message']??''));
         else{if(($_POST['confirmed']??'')!=='yes')throw new DomainException('Goedkeuring niet bevestigd.');$service->approve($id,$revision);}
+      } elseif ($action==='internal_note') {
+        if($id<1||!is_string($_POST['note']??null))throw new DomainException('Notitie ontbreekt.');
+        $service->addInternalNote($id,$revision,$_POST['note']);
       } elseif ($action==='receipt') {
         if (($_POST['confirmed']??'')!=='yes' || $id<1) throw new DomainException('Ontvangst niet bevestigd.');
         if(\Brebo\Office\Sales\OfficeSalesApproval::enabled()){
@@ -73,6 +76,16 @@ try {
   if ($id===false) throw new DomainException('Factuur niet beschikbaar.');
   if($saveFailed)$id=$postedId>0?$postedId:null;
   $invoice=$id===null?null:$service->get($id);
+  if (($_GET['download']??'')==='ubl') {
+    if($method!=='GET'||$invoice===null)throw new DomainException('Factuur niet beschikbaar.');
+    try{$xml=$service->ubl((int)$invoice['id']);}
+    catch(InvalidArgumentException|DomainException $e){http_response_code(409);header('Content-Type: text/plain; charset=utf-8');exit($e->getMessage());}
+    header('X-Office-Document-Source: generated-export');
+    header('Content-Type: application/xml; charset=utf-8');
+    header('Content-Disposition: attachment; filename="BREBO-factuur-'.(int)$invoice['id'].'.xml"');
+    header('Content-Length: '.strlen($xml));
+    echo $xml;exit;
+  }
   if (($_GET['download']??'')==='pdf' || ($_GET['preview']??'')==='pdf') {
     if ($method!=='GET' || $invoice===null) throw new DomainException('Factuur niet beschikbaar.');
     $document=$service->pdf((int)$invoice['id']);$pdf=$document['bytes'];
@@ -83,7 +96,7 @@ try {
     header('Content-Length: '.strlen($pdf));
     echo $pdf; exit;
   }
-  if($invoice!==null)$invoice['_issued_document']=$service->pdfMetadata((int)$invoice['id']);
+  if($invoice!==null){$invoice['_issued_document']=$service->pdfMetadata((int)$invoice['id']);$invoice['_office_history']=$service->auditHistory((int)$invoice['id']);}
   $draftPreview=null;$new=isset($_GET['new']);$termSelector=isset($_GET['terms']);
   if(isset($_GET['from_term'])){
     if(!$canWrite||$invoice!==null)throw new DomainException('Termijn niet beschikbaar.');

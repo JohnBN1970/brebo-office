@@ -221,3 +221,15 @@ De centrale develop-uitrol van #2521 is aantoonbaar actief op `84384739dd8872f82
 De helper biedt `--plan <actieve-SHA>` (alleen lezen), `--apply <actieve-SHA> CONFIRM-OFFICE-TEST-DEVELOPMENT` en `--verify <actieve-SHA>`. Alleen de twee vastgepinde gereviewde #2521-brokerbestanden, twee expliciete Sandbox-flags en een beperkte drop-in voor de bestaande SDK-credential/timeout zijn toegestaan. De actieve release en overige SDK-blobs moeten overeenkomen; een nieuwere release mag alleen dezelfde gereviewde bestanden leveren. De bestaande timer, brokeridentiteit en credentials blijven behouden. Een lopende dispatch wordt nooit onderbroken. Private configuratie- en SQLite-backup, foutafhandeling, herstel van serviceconfiguratie en idempotente verificatie zijn inbegrepen; geen automatische DB-rollback, algemene root-shell, productie of nieuwe workflow. Ingelogde ketenacceptatie met een nieuwe fictieve opdracht blijft vereist.
 
 Dit is een eerste vaste installatieroute, geen generieke geprivilegieerde auto-updater. Voor latere andere componenten is een afzonderlijk gereviewde vaste operatie of onafhankelijke root-vertrouwde, ondertekende allowlist nodig. Geef webserver, GitHub-deployidentiteit en Codex geen algemene sudo- of rootbevoegdheid.
+
+
+### Fase 28 — AI-voorstel vóór bouw
+
+Behoud de eerder bewezen fase-27-service en dezelfde vaste installer. Na merge en bevestigde
+Sandbox-uitrol kan bevoegd beheer de gereviewde helper met de nieuwe vastgepinde broker- en
+build-blobs via dezelfde plan/apply/verify-route installeren. De private ledger wordt
+additief uitgebreid met development_plans; geen uitvoering bij een actieve of onzekere
+planclaim of build. Alleen een openbaar goedgekeurde, ontvangen eigen opdracht kan met
+afzonderlijke toestemming een AI-voorstel krijgen; de UI geeft de capability pas weer
+na brokerupdate. Geen automatische productie of GitHub-codepublicatie; de bestaande
+centrale ontwikkelstraat blijft leidend. Zie de SDK-handleiding voor de scope en beperkingen.

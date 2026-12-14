@@ -184,6 +184,112 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(build.run_authorized(self.outbox, provider, broker.now, True, "test-key"), "idle")
         self.assertEqual(self.outbox.listing("19")["requests"][0]["phase"], "attention")
 
+    def test_ai_proposal_requires_consent_and_exact_approval(self):
+        spec = importlib.util.spec_from_file_location("build", ROOT / "deployment/vps/codex/build.py")
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        provider = Provider("public")
+        provider.issue_state = lambda number, rid: "open"
+        r = self.request(mode="public-consent")
+        self.outbox.submit(r)
+        self.assertEqual(self.outbox.dispatch_one(provider, True), "submitted")
+        data = dict(action="request-plan", id=r["id"], actor="19", release="a"*40, authorize_analysis=True)
+        with self.assertRaises(ValueError):
+            self.outbox.request_plan(data)
+        self.outbox.sdk_release_enabled = True
+        for changes in ({"actor":"20"}, {"authorize_analysis":False}, {"scope":"docs/example.md"}):
+            with self.assertRaises(ValueError):
+                self.outbox.request_plan(data | changes)
+        receipt = self.outbox.request_plan(data)
+        self.assertEqual(self.outbox.request_plan(data), receipt)
+        seq = receipt["plan_seq"]
+        approval = dict(action="approve-plan",id=r["id"],actor="19",release="a"*40,plan_seq=seq,authorize_sdk=True)
+        with self.assertRaises(ValueError):
+            self.outbox.approve_plan(approval)
+        self.assertEqual(build.run_plan(self.outbox,provider,broker.now,True,None,broker.valid_scope,broker.valid_instruction),"idle")
+        calls = []
+        def proposal(task, key, active, valid_scope, valid_instruction):
+            self.assertTrue(active())
+            self.assertEqual(task["description"],r["description"])
+            self.assertEqual(task["release"],"a"*40)
+            calls.append(task["seq"])
+            return "ready","docs/example.md","Verduidelijk fictieve tekst.","Documentatievoorstel."
+        build.propose = proposal
+        worker = lambda: build.run_plan(self.outbox,provider,broker.now,True,"fixture",broker.valid_scope,broker.valid_instruction)
+        self.assertEqual(broker.dispatch_cycle(self.outbox,provider,True,False,True,worker),("open","plan-ready"))
+        self.assertEqual(worker(),"idle")
+        self.assertEqual(calls,[seq])
+        row = self.outbox.listing("19")["requests"][0]
+        self.assertEqual((row["plan_state"],row["plan_scope"],row["phase"]),("ready","docs/example.md",None))
+        self.assertEqual(self.outbox.listing("20")["requests"],[])
+        with self.outbox.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM builds").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM request_reviews").fetchone()[0],0)
+        for changes in ({"actor":"20"}, {"plan_seq":seq+1}, {"release":"b"*40},
+                        {"authorize_sdk":False}, {"instruction":"Overschrijf voorstel."}):
+            with self.assertRaises(ValueError):
+                self.outbox.approve_plan(approval | changes)
+        result = self.outbox.approve_plan(approval)
+        self.assertEqual(result["phase"],"release-queued")
+        self.assertEqual(self.outbox.approve_plan(approval),result)
+        with self.outbox.db() as db:
+            auth = db.execute("SELECT * FROM build_authorizations").fetchone()
+            self.assertEqual((auth["scope"],auth["instruction"],auth["release"]),
+                             ("docs/example.md","Verduidelijk fictieve tekst.","a"*40))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM builds").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM request_reviews").fetchone()[0],1)
+        build.develop = lambda directory,task,instruction,key,active: "b"*40
+        self.assertEqual(build.run_authorized(self.outbox,provider,broker.now,True,"fixture"),"build-built")
+        self.assertEqual(self.outbox.approve_plan(approval)["phase"],"built")
+
+    def test_ai_proposal_stale_and_nonpublic_blocked(self):
+        spec = importlib.util.spec_from_file_location("build", ROOT / "deployment/vps/codex/build.py")
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        self.outbox.sdk_release_enabled = True
+        provider = Provider("public")
+        provider.issue_state = lambda number, rid: "open"
+        self.outbox.submit(self.request(1,mode="local"))
+        with self.assertRaises(ValueError):
+            self.outbox.request_plan(dict(action="request-plan",id=f"{1:032x}",actor="19",release="a"*40,authorize_analysis=True))
+        r = self.request(2,mode="public-consent",title="Fictieve tweede aanvraag",description="Fictieve tweede tekst")
+        self.outbox.submit(r)
+        self.outbox.dispatch_one(provider,True)
+        data = dict(action="request-plan",id=r["id"],actor="19",release="a"*40,authorize_analysis=True)
+        seq = self.outbox.request_plan(data)["plan_seq"]
+        build.propose = lambda *a: ("ready","docs/example.md","Fictieve instructie.","Voorstel.")
+        self.assertEqual(build.run_plan(self.outbox,provider,broker.now,False,"fixture",broker.valid_scope,broker.valid_instruction),"plan-attention")
+        self.assertEqual(build.run_plan(self.outbox,provider,broker.now,True,"fixture",broker.valid_scope,broker.valid_instruction),"idle")
+        with self.assertRaises(ValueError):
+            self.outbox.approve_plan(dict(action="approve-plan",id=r["id"],actor="19",release="a"*40,plan_seq=seq,authorize_sdk=True))
+        seq = self.outbox.request_plan(data | {"release":"b"*40})["plan_seq"]
+        self.assertEqual(build.run_plan(self.outbox,provider,broker.now,True,"fixture",broker.valid_scope,broker.valid_instruction),"plan-ready")
+        self.outbox.review(dict(action="review",id=r["id"],actor="19",release="b"*40,decision="rejected",notes="Andere beoordeling.",expected=0))
+        with self.assertRaises(ValueError):
+            self.outbox.approve_plan(dict(action="approve-plan",id=r["id"],actor="19",release="b"*40,plan_seq=seq,authorize_sdk=True))
+        with self.outbox.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM builds").fetchone()[0],0)
+
+    def test_ai_proposal_schema_and_exact_catalog(self):
+        spec = importlib.util.spec_from_file_location("build", ROOT / "deployment/vps/codex/build.py")
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        build.git = lambda *a: ("100644 blob a 128\tdocs/example.md\0"
+                               "120000 blob b 10\tdocs/link.md\0"
+                               "100644 blob c 70000\tdocs/huge.md\0"
+                               "100644 blob d 10\toffice-independent/public/index.php\0")
+        paths = build.eligible_paths(self.temp.name,broker.valid_scope)
+        self.assertEqual(paths,["docs/example.md"])
+        validate = lambda p: build.validate_proposal(json.dumps(p),paths,broker.valid_scope,broker.valid_instruction)
+        plan = dict(scope=paths[0],instruction="Verbeter tekst.",explanation="Documentatie.")
+        self.assertEqual(validate(plan),("ready",paths[0],"Verbeter tekst.","Documentatie."))
+        self.assertEqual(validate(dict(scope=None,instruction=None,explanation="Meerdere bestanden."))[0],"needs-review")
+        for changed in ({"scope":"docs/nonexistent.md"},{"scope":"docs/link.md"},{"scope":"docs/../secret.md"},
+                        {"instruction":"@private"},{"instruction":" "},{"explanation":""},{"extra":"bad"},
+                        {"scope":None}):
+            with self.assertRaises(ValueError):
+                validate(plan | changed)
+
     def test_development_installer_invocation_boundary(self):
         installer = ROOT / "deployment/vps/companycontrol-development-install.sh"
         subprocess.run(["bash", "-n", str(installer)], check=True)

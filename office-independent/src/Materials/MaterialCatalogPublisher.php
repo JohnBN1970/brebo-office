@@ -7,7 +7,10 @@ final class MaterialCatalogPublisher
 {
     public function __construct(private readonly MaterialCatalogStore $store,private readonly MaterialImportRows $normalizer,private readonly \Closure $canImport){}
 
-    public function publish(string $actorId,int $supplierId,array $source,array $input,int $now):array
+    /** Optional source-specific guard runs inside the existing supplier-locked
+     * transaction, before writes. It may return only an already-imported
+     * result for a proven idempotent replay. */
+    public function publish(string $actorId,int $supplierId,array $source,array $input,int $now,?\Closure $guard=null):array
     {
         if(($this->canImport)($actorId)!==true)throw new \DomainException('Geen materiaalimportrecht.');
         if($actorId===''||strlen($actorId)>128||$supplierId<1||$now<1)throw new \InvalidArgumentException('Ongeldige materiaalreviewcontext.');
@@ -25,10 +28,18 @@ final class MaterialCatalogPublisher
         if($rows===[])throw new \DomainException('Selecteer en controleer minimaal één materiaalregel.');
         usort($rows,static fn(array $a,array $b):int=>[$a['article_code'],$a['price_date'],$a['currency']]<=>[$b['article_code'],$b['price_date'],$b['currency']]);
         $hash=hash('sha256',json_encode([$supplierId,$source['sha256'],$source['reference'],$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
-        return $this->store->transaction(function()use($actorId,$supplierId,$source,$rows,$hash,$now):array{
+        return $this->store->transaction(function()use($actorId,$supplierId,$source,$rows,$hash,$now,$guard):array{
             $supplier=$this->store->lockSupplier($supplierId);
             if(($supplier['active']??0)!=1)throw new \DomainException('Leverancier is niet actief.');
             foreach($rows as$row)if(mb_strtolower(trim((string)$supplier['name']))!==mb_strtolower($row['supplier']))throw new \DomainException('Herkende leverancier wijkt af van de gekozen leverancier. Controleer de koppeling.');
+            if($guard!==null){
+                $replay=$guard($supplier,$rows);
+                if($replay!==null){
+                    if(!is_array($replay)||($replay['status']??null)!=='already_imported'||!is_int($replay['import_id']??null)||$replay['import_id']<1||!is_int($replay['records']??null)||$replay['records']<1)
+                        throw new \LogicException('Ongeldige brongebonden publicatiecontrole.');
+                    return $replay;
+                }
+            }
             $existing=$this->store->importByHash($hash);
             if($existing!==null)return ['status'=>'already_imported','import_id'=>(int)$existing['id'],'records'=>(int)$existing['record_count']];
             $importId=$this->store->createImport($supplierId,$hash,$source,$rows,$now);$created=0;
