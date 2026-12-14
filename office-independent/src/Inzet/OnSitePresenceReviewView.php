@@ -18,7 +18,7 @@ final class OnSitePresenceReviewView {
     $html='<section class="onsite-presence-review"><h2>Aanwezigheidscontrole</h2>'
       .'<p>Automatisch geregistreerde aanwezigheid is bewijsmateriaal, geen goedgekeurde uren.</p>';
     $html.='<h3>Lopende aanwezigheid</h3><p>De teller is indicatief totdat vertrek is bevestigd. De pagina ververst automatisch.</p>';
-    $html.='<table><thead><tr><th>Medewerker</th><th>Project</th><th>Zone</th><th>Start (lokaal)</th><th>Lopende duur</th><th>Status</th></tr></thead><tbody>';
+    $html.='<div class="office-review-scroll" role="region" aria-label="Lopende aanwezigheid" tabindex="0"><table><thead><tr><th>Medewerker</th><th>Project</th><th>Zone</th><th>Start (lokaal)</th><th>Lopende duur</th><th>Status</th></tr></thead><tbody>';
     foreach (($review['active']??[]) as $item) {
       $started = (string)($item['entered_at']??'');
       // OnSite event timestamps are UTC even when the server timezone differs.
@@ -30,7 +30,7 @@ final class OnSitePresenceReviewView {
         .'</td><td><time class="onsite-live-duration" data-start="'.$escape($startSeconds).'">'.$escape(sprintf('%d:%02d:%02d',intdiv($duration,3600),intdiv($duration%3600,60),$duration%60))
         .'</time></td><td>Aanwezig (nog niet goedgekeurd)</td></tr>';
     }
-    $html.='</tbody></table><h3>Afgeronde aanwezigheidsintervallen</h3><table><thead><tr>'
+    $html.='</tbody></table></div><h3>Afgeronde aanwezigheidsintervallen</h3><div class="office-review-scroll" role="region" aria-label="Afgeronde aanwezigheidsintervallen" tabindex="0"><table><thead><tr>'
       .'<th>Medewerker</th><th>Project</th><th>Zone</th><th>Aankomst (lokaal)</th><th>Vertrek (lokaal)</th><th>Duur</th><th>Status</th>'
       .'</tr></thead><tbody>';
     foreach (($review['intervals']??[]) as $item) {
@@ -50,7 +50,7 @@ final class OnSitePresenceReviewView {
         .'</td><td>'.$escape($local($item['left_at']??'')).'</td><td>'.$escape(sprintf('%d:%02d',intdiv(max(0,$duration),3600),intdiv(max(0,$duration)%3600,60)))
         .'</td><td>'.$escape($status).'</td></tr>';
     }
-    $html.='</tbody></table><h3>Afwijkingen</h3><table><thead><tr><th>Type</th><th>Gebeurtenis</th></tr></thead><tbody>';
+    $html.='</tbody></table></div><h3>Afwijkingen</h3><div class="office-review-scroll" role="region" aria-label="Afwijkingen" tabindex="0"><table><thead><tr><th>Type</th><th>Gebeurtenis</th></tr></thead><tbody>';
     $labels=['overlapping_arrival'=>'Dubbele aankomst','departure_without_arrival'=>'Vertrek zonder aankomst',
       'missing_departure'=>'Ontbrekend vertrek','zone_mismatch'=>'Afwijkende zone',
       'nonpositive_interval'=>'Ongeldig tijdsinterval'];
@@ -58,6 +58,6 @@ final class OnSitePresenceReviewView {
       $reason=(string)($item['reason']??'');
       $html.='<tr><td>'.$escape($labels[$reason]??$reason).'</td><td>'.$escape($item['event_id']??'').'</td></tr>';
     }
-    return $html.'</tbody></table></section>';
+    return $html.'</tbody></table></div></section>';
   }
 }
