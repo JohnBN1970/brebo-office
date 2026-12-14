@@ -628,8 +628,9 @@ final class OfficeCalcCrmDraftLineRepository
 
     public static function linkedRecipesAvailable(): bool
     {
-        if (!self::recipeAvailable() || !self::recipesAvailable()) return false;
-        return getenv('OFFICE_CALC_DRAFT_MATERIALS_ENABLED') === 'enabled';
+        // Building linkage and material price lookup are independent capabilities.
+        // Manual prices remain valid when the optional catalogue adapter is off.
+        return self::recipeAvailable() && self::recipesAvailable();
     }
 
     /** One transaction owns recipe expansion, immutable price snapshots, canonical rows and audit. */
