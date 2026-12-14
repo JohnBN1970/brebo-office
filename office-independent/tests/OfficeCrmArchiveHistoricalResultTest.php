@@ -17,8 +17,8 @@ foreach ([
 "CREATE TABLE office_finance_posting_lines(id INTEGER,posting_id INTEGER,office_project_id INTEGER,category TEXT,net_cents INTEGER)",
 "CREATE TABLE office_finance_invoices(id INTEGER,supplier_name TEXT,invoice_number TEXT,invoice_date TEXT,total TEXT,status TEXT,created_by INTEGER)",
 "CREATE TABLE office_finance_invoice_lines(invoice_id INTEGER,office_project_id INTEGER)",
-"CREATE TABLE office_inzet_approved_hours(id INTEGER,person_id INTEGER,project_id INTEGER,approved_seconds INTEGER,approved_at TEXT,work_date TEXT)",
-"CREATE TABLE office_inzet_actual_labour_costs(id INTEGER,approved_hours_id INTEGER,project_id INTEGER,work_date TEXT,amount_cents INTEGER,source_sha256 TEXT,approved_seconds INTEGER)",
+"CREATE TABLE office_inzet_approved_hours(id INTEGER,person_id INTEGER,project_id INTEGER,approved_seconds INTEGER,approved_at TEXT,work_date TEXT,source_sha256 CHAR(64))",
+"CREATE TABLE office_inzet_actual_labour_costs(id INTEGER,approved_hours_id INTEGER,project_id INTEGER,work_date TEXT,amount_cents INTEGER,source_sha256 CHAR(64),approved_seconds INTEGER,person_id INTEGER)",
 "CREATE TABLE office_finance_cash_plan(id INTEGER,operator_id INTEGER,due_date TEXT)",
 "CREATE TABLE office_finance_period_reviews(id INTEGER,operator_id INTEGER,through_date TEXT,source_hash TEXT,costs_complete INTEGER,hours_complete INTEGER,overhead_complete INTEGER,cash_complete INTEGER)",
 "INSERT INTO office_crm_relations VALUES(1,'active')",
@@ -28,8 +28,8 @@ foreach ([
 "INSERT INTO office_finance_sales_invoice VALUES(1,1,1,10,'A','2026-01-01','2026-02-01',10000,12100,12100,'sent',1,'{}')",
 "INSERT INTO office_finance_postings VALUES(1,1,'2026-01-02',1,'booked','purchase')",
 "INSERT INTO office_finance_posting_lines VALUES(1,1,10,'direct',2000),(2,1,10,'overhead',500)",
-"INSERT INTO office_inzet_approved_hours VALUES(1,1,10,3600,'2026-01-02','2026-01-02')",
-"INSERT INTO office_inzet_actual_labour_costs VALUES(1,1,10,'2026-01-02',3000,'fixture',3600)"
+"INSERT INTO office_inzet_approved_hours VALUES(1,1,10,3600,'2026-01-02','2026-01-02','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')",
+"INSERT INTO office_inzet_actual_labour_costs VALUES(1,1,10,'2026-01-02',3000,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',3600,1)"
 ] as $sql) $db->exec($sql);
 $report=new Report($db,'1');
 $initial=$report->read('2026-11-28');

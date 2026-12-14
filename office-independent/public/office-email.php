@@ -668,6 +668,9 @@ header('Content-Type: text/html; charset=utf-8');
 <div class="candidate-panel" aria-label="CRM-relatieherkenning">
 <h3>CRM-relatieherkenning</h3>
 <p><strong><?= htmlspecialchars(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($openedCrmRecognition),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong></p>
+<?php if(isset($openedCrmRecognition['receipt_checked_at'])):?>
+<p class="muted">Automatische importcontrole: <?= htmlspecialchars($openedCrmRecognition['receipt_checked_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?> UTC. Het getoonde relatievoorstel is opnieuw gecontroleerd tegen het actuele CRM.</p>
+<?php endif?>
 <?php if($openedCrmRecognition['forwarded']):?><p>Doorgestuurd bericht. Oorspronkelijke afzender uit berichttekst: <?= htmlspecialchars($openedCrmRecognition['address']?:'niet eenduidig',ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>. Controleer deze identiteit; de doorstuurder is niet automatisch de leverancier.</p><?php endif?>
 <?php if($crmRelationCandidates!==[]):?><ul><?php foreach($crmRelationCandidates as$c):?>
 <li><a href="/office-test/crm/relaties/detail?id=<?= urlencode($c['id']) ?>"><?= htmlspecialchars($c['display_name'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></a> · <?= $c['supplier']?'Leverancier':'Geen leveranciersrol' ?> · <?= htmlspecialchars($c['status'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?> — <?= htmlspecialchars($c['reason'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></li>
