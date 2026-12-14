@@ -160,6 +160,14 @@ try {
     $must(str_contains($detail,'WEB-1 &lt;script&gt;') && !str_contains($detail,'WEB-1 <script>'),'Source request was not escaped');
     $must(str_contains($detail,'intake-koppelen?lead_id=101'),'Lead lost contextual intake action');
     $detailXp=$xpath($detail);
+    $must($detailXp->query('//body[contains(@class,"office-lead-detail")]')->length===1
+        && $detailXp->query('//nav[@aria-label="Leadwerkruimte"]/a[@aria-current="page"]')->length===1
+        && $detailXp->query('//div[@aria-label="Leadfasen"]/span[@aria-current="step"]')->length===1
+        && str_contains($detail,'/office-test/assets/office-forms.css')
+        && !str_contains($detail,'/crm/aanvragen/stijl.css'),'Lead dossier lost the shared theme, tabs or source phase');
+    $must($detailXp->query('//nav[@aria-label="Leadwerkruimte"]/a')->length===1,'Disabled tabs must not be advertised');
+    [$fallbackStatus,$fallback]=$request('/office-test/crm/aanvragen/detail?id=101&tab=kwalificatie');
+    $must($fallbackStatus===200 && str_contains($fallback,'winter_2026'),'Unavailable lead tab did not fall back to overview');
     $marketing=$detailXp->query('//a[normalize-space(.)="← Marketingresultaten"]')->item(0)->getAttribute('href');
     parse_str((string)parse_url($marketing,PHP_URL_QUERY),$back);
     $must($back===['bron'=>'website','campagne'=>$campaign,'jaar'=>'2026'],'Lead Marketing return context lost');

@@ -88,3 +88,71 @@ html[data-office-theme=night] .office-form-page main .office-form-errors { color
   .office-form-page main .office-record-form fieldset { padding: 14px; }
   .office-form-page main .office-form-actions { align-items: stretch; }
 }
+
+
+/* Shared phase indicator for CRM and Projects. A highlighted step reports source
+   state, never completion of earlier steps. Horizontal scrolling is local. */
+.office-phase-chevron{display:flex;flex-wrap:nowrap;gap:0;align-items:stretch;overflow-x:auto;max-width:100%;min-width:0;margin:16px 0;padding:4px 0 8px;overscroll-behavior-inline:contain}
+.office-phase-chevron>span{box-sizing:border-box;flex:1 0 auto;min-width:105px;text-align:center;padding:12px 21px 12px 27px;margin-left:-12px;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%,14px 50%);background:var(--phase-color,#475569);color:#fff;font-size:13px;font-weight:600;line-height:1.45;white-space:nowrap;opacity:.82}
+.office-phase-chevron>span:first-child{margin-left:0;padding-left:16px;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%)}
+.office-phase-chevron>span.active{opacity:1;font-weight:800;box-shadow:inset 0 -5px 0 #0006;text-decoration:underline;text-underline-offset:3px}
+.office-phase-chevron :is(.phase-prospect,.phase-new,.phase-initiatie,.phase-junk){--phase-color:#475569}
+.office-phase-chevron :is(.phase-opportunity,.phase-contacted,.phase-voorbereiding){--phase-color:#1d4ed8}
+.office-phase-chevron :is(.phase-proposal,.phase-uitvoering){--phase-color:#0e7490}
+.office-phase-chevron :is(.phase-negotiation,.phase-oplevering){--phase-color:#6d28d9}
+.office-phase-chevron :is(.phase-onhold,.phase-onderhoud){--phase-color:#92400e}
+.office-phase-chevron :is(.phase-won,.phase-qualified,.phase-accepted,.phase-converted,.phase-gereed){--phase-color:#166534}
+.office-phase-chevron :is(.phase-lost,.phase-rejected){--phase-color:#b91c1c}
+.office-phase-note{font-size:13px;color:var(--office-muted,#526378);margin:0 0 12px}
+
+/* Lead dossier follows the Deal workspace: central theme, header, real tabs,
+   and responsive panels. Never apply these styles to the Lead board or lists. */
+body.office-lead-detail{margin:0;color:var(--office-ink,#14243c);background:var(--office-ground,#f3f6fa);font:14px/1.55 system-ui,sans-serif;color-scheme:light}
+html[data-office-theme=night] body.office-lead-detail{color-scheme:dark}
+body.office-lead-detail .office-shell>main,body.office-lead-detail>main{width:100%;max-width:none;min-width:0;margin:0;padding:clamp(12px,2vw,24px)}
+.office-lead-detail main *, .office-lead-detail main *::before,.office-lead-detail main *::after{box-sizing:border-box}
+.office-lead-detail main .office-dossier-head,.office-lead-detail main .office-dossier-panel{min-width:0;max-width:100%;background:var(--office-surface,#fff);color:var(--office-ink,#14243c);border:1px solid var(--office-line,#dbe1e8);border-radius:8px;padding:20px;margin:0 0 16px;overflow-wrap:anywhere}
+.office-lead-detail main .office-dossier-head h1{margin:8px 0 2px;font-size:clamp(21px,2vw,29px)}
+.office-lead-detail .office-dossier-meta{margin:0;color:var(--office-muted,#526378)}
+.office-lead-detail .office-dossier-actions{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:10px 0}
+.office-lead-detail .office-dossier-actions>p,.office-lead-detail .office-dossier-actions>form{margin:0}
+.office-lead-detail .office-dossier-actions details[open]{flex-basis:100%;max-width:100%;overflow-x:auto}
+.office-lead-detail .office-dossier-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0}
+.office-lead-detail .office-dossier-tabs a{display:block;padding:9px 14px;border:1px solid var(--office-line,#dbe1e8);border-radius:6px;background:var(--office-raised,#edf2f7);color:var(--office-ink,#14243c);text-decoration:none;font-weight:600}
+.office-lead-detail .office-dossier-tabs a[aria-current=page]{background:#175a91;color:#fff;border-color:#175a91}
+html[data-office-theme=night] body.office-lead-detail .office-dossier-tabs a[aria-current=page]{color:#fff}
+.office-lead-detail .office-dossier-workspace{min-width:0}
+.office-lead-detail .office-dossier-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.office-lead-detail .office-dossier-grid>.office-dossier-panel{margin:0}
+.office-lead-detail .office-dossier-wide{grid-column:1/-1}
+.office-lead-detail .office-dossier-panel :is(h2,h3){font-size:16px;color:var(--office-ink,#14243c);margin:0 0 16px;padding-bottom:10px;border-bottom:1px solid var(--office-line,#dbe1e8)}
+.office-lead-detail .office-dossier-panel :is(p,label,legend,dt,dd,small,strong,summary){color:inherit}
+.office-lead-detail .office-dossier-facts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:10px 16px;margin:0}
+.office-lead-detail .office-dossier-facts dt{color:var(--office-muted,#526378);font-weight:500;margin:0}
+.office-lead-detail .office-dossier-facts dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.office-lead-detail .office-dossier-description{white-space:pre-wrap;margin:0}
+.office-lead-detail .office-dossier-panel form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;max-width:none;width:100%;min-width:0;margin:0}
+.office-lead-detail .office-dossier-panel fieldset{display:grid;gap:12px;min-width:0;max-width:100%;border:1px solid var(--office-line,#dbe1e8);border-radius:8px;padding:14px;margin:0}
+.office-lead-detail .office-dossier-panel legend{padding:0 6px;font-weight:700;font-size:14px}
+.office-lead-detail .office-dossier-panel label{display:flex;flex-direction:column;gap:5px;min-width:0;margin:0;font-weight:600;font-size:13px}
+.office-lead-detail .office-dossier-panel label>br{display:none}
+.office-lead-detail .office-dossier-panel fieldset>p{margin:0}
+.office-lead-detail .office-dossier-panel :is(input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea){display:block;width:100%;min-width:0;max-width:100%;min-height:40px;padding:9px 11px;border:1px solid var(--office-line,#b8c5d3);border-radius:6px;background:var(--office-surface,#fff);color:var(--office-ink,#14243c);font:inherit;font-weight:400}
+.office-lead-detail .office-dossier-panel textarea{min-height:75px;resize:vertical}
+.office-lead-detail .office-dossier-panel label:has(input:is([type=checkbox],[type=radio])){flex-direction:row;align-items:flex-start;gap:8px}
+.office-lead-detail .office-dossier-panel input:is([type=checkbox],[type=radio]){width:18px;height:18px;min-height:18px;max-width:18px;margin:2px 0 0;padding:0;flex:0 0 auto;accent-color:#175a91}
+.office-lead-detail main :is(.office-dossier-panel,.office-dossier-actions) button{justify-self:start;max-width:100%;min-height:40px;padding:9px 14px;background:#175a91;color:#fff;border:1px solid #175a91;border-radius:6px;white-space:normal;font:inherit;font-weight:650;cursor:pointer}
+.office-lead-detail main :is(input,select,textarea,button,summary,a):focus-visible{outline:2px solid var(--office-blue,#175a91);outline-offset:3px}
+.office-lead-detail .office-dossier-optional,.office-lead-detail .office-fr201 details{min-width:0;margin:14px 0 0}
+.office-lead-detail .office-dossier-optional summary,.office-lead-detail .office-fr201 summary{cursor:pointer;font-weight:650;padding:8px 0}
+.office-lead-detail .office-building-choice-list{display:grid;gap:8px;max-height:250px;overflow:auto;padding:3px}
+.office-lead-detail .office-dossier-optional fieldset:has(input[name^="new_building"]){grid-template-columns:repeat(2,minmax(0,1fr))}
+.office-lead-detail .office-dossier-optional fieldset:has(input[name^="new_building"])>p:has(button),.office-lead-detail .office-dossier-optional fieldset:has(input[name^="new_building"])>p:not(:has(input)),.office-lead-detail .office-dossier-optional fieldset:has(input[name^="new_building"])>label,.office-lead-detail .office-dossier-optional fieldset:has(input[name^="new_building"])>button{grid-column:1/-1}
+.office-lead-detail .office-fr201-fields,.office-lead-detail .office-fr201-services{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;min-width:0}
+.office-lead-detail .office-fr201 h4{margin:0;font-size:14px}
+.office-lead-detail .office-fr201-actions{border-top:1px solid var(--office-line,#dbe1e8);padding-top:12px}
+.office-lead-detail .office-fr201-actions p{margin:6px 0}
+.office-lead-detail main table{width:100%;border-collapse:collapse}
+.office-lead-detail main :is(th,td){text-align:left;padding:8px;border-bottom:1px solid var(--office-line,#dbe1e8)}
+@media(max-width:850px){.office-lead-detail .office-dossier-grid,.office-lead-detail .office-fr201-fields,.office-lead-detail .office-fr201-services,.office-lead-detail .office-dossier-optional fieldset:has(input[name^="new_building"]){grid-template-columns:minmax(0,1fr)}}
+@media(max-width:480px){.office-lead-detail main .office-dossier-head,.office-lead-detail main .office-dossier-panel{padding:12px}.office-lead-detail .office-dossier-facts{grid-template-columns:1fr;gap:4px}.office-lead-detail .office-dossier-facts dd{margin-bottom:8px}}

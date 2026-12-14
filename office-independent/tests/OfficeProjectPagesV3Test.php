@@ -63,6 +63,16 @@ assert(str_contains($controller,'OfficeProjectWorkspace::navigation($projectUrl,
 assert(str_contains($controller,'Vrijgeven aan OnSite'));
 assert(str_contains($controller,'$activeTab === \'wbs-rbs\''));
 assert(str_contains($controller,'OfficeProjectKickstartFormView::render'));
+$phaseHtml=$workspace::phaseChevron('active');
+assert(substr_count($phaseHtml,'aria-current="step"')===1);
+assert(str_contains($phaseHtml,'class="phase-uitvoering active" aria-current="step"'));
+assert(!str_contains($phaseHtml,'<form') && !str_contains($phaseHtml,'<button'));
+assert(str_contains($workspace::phaseChevron('preparation'),'phase-voorbereiding active'));
+assert(str_contains($workspace::phaseChevron('completed'),'phase-gereed active'));
+assert(!str_contains($workspace::phaseChevron('cancelled'),'aria-current="step"'));
+assert(!str_contains($workspace::phaseChevron('unknown'),'aria-current="step"'));
+assert(str_contains($controller,'OfficeProjectWorkspace::phaseChevron((string)($project[\'status\']??\'\'))'));
+assert(str_contains($controller,'/office-test/assets/office-forms.css'));
 echo "PROJECT_WORKSPACE_NAVIGATION_OK\n";
 
 require_once __DIR__.'/../src/Project/OfficeProjectDossier.php';

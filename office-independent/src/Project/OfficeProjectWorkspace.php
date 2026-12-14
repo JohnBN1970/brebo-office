@@ -78,6 +78,12 @@ final class OfficeProjectWorkspace
             .'<span class="project-workspace-status" aria-label="Projectstatus">'.$e($status).'</span></div>';
     }
 
+    public static function phaseChevron(string $status): string
+    {
+        require_once dirname(__DIR__).'/Intake/OfficePhaseChevronView.php';
+        return \Brebo\Office\Intake\OfficePhaseChevronView::project($status);
+    }
+
     public static function navigation(string $base, string $active, array $available): string
     {
         $e=static fn(string $value):string=>htmlspecialchars($value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
