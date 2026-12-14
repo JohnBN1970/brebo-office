@@ -1,0 +1,21 @@
+# Kozijn Klaar — intakecontract v1 (testvoorbereiding #2575)
+
+Hergebruik van `OfficeCanonicalIntakeAdapter`, `OfficeCanonicalIntakeBuildingHandoff` en `OfficeCanonicalIntakeRepository`. Geen nieuwe CRM- of intake-master. De huidige HTTP-ontvanger blijft ongewijzigd: alleen bestaande website-/emailbronnen; Kozijn Klaar niet actief. Voor de volgende batch zijn een geregistreerde additieve migratie, schema-audit, onafhankelijke bronsecret, gecontroleerde testtransportlimiet en expliciete opt-in vereist.
+
+## Contract
+
+De vertrouwde toekomstige adapter levert uitsluitend `source=kozijnklaar`, stabiele `request_id`, `disciplines=["levering_montage"]` en `kozijnklaar_details`. De eerste testversie accepteert geen contactgegevens, adres, relatie-/gebouw-ID, attributie, uploads of prijsvelden. Alleen fictieve gegevens. Een latere commerciële versie vereist een afzonderlijke gecontroleerde uitbreiding voor identiteit en toestemming/grondslag.
+
+```json
+{"source":"kozijnklaar","request_id":"KK-FICTIEF-1","disciplines":["levering_montage"],"kozijnklaar_details":{"version":"kozijnklaar-intake-v1","designs":[{"id":1,"product":"kozijn","width_mm":1500,"height_mm":1400,"material":"Kunststof","layout":"two","color":"antraciet","quantity":2,"location":"Woonkamer"}],"benefit":{"version":"klikvoordeel-demo-v1","answers":{"dimensions":"yes","photos":"unknown","combined":null,"flexible":"no","clear":"yes"}},"situation":"Bestaande woning","notes":"Fictief"}}
+```
+
+- Ontwerp-id positief en uniek binnen aanvraag; volgorde blijft behouden. Maximaal 30 regels, 1–100 stuks per regel. Breedte 400–6000 mm, hoogte 400–3500 mm, typeafhankelijke indeling, uitsluitend huidige websitekeuzes. Maten blijven indicatief.
+- Ruimte maximaal 60 Unicode-codepunten, toelichting maximaal 500, geen besturingscodes behalve regeleinden/tabs in toelichting. Geen stil afkappen. Alle vijf antwoordvelden expliciet, ook null (niet ingevuld). Voorbereidingsantwoorden zijn zelfrapportage, geen kortingsrecht.
+- Server berekent aantallen en indicatief totaaloppervlak exact in gehele mm², zonder float of browserwaarde. Antwoorden en contractversies bewaard; status `benefit_review=not_assessed`, geen korting, offerte, boeking of klant-/projectaanmaak.
+- Genormaliseerde JSON (vaste sleutelvolgorde, onveranderde ontwerpvolgorde) plus SHA-256 opgeslagen in één aan de canonieke aanvraag gekoppeld detailrecord. Dezelfde bestaande transactie vergrendelt de canonieke aanvraag en bewaart aanvraag, disciplines, event en detail. Exacte retry behoudt hetzelfde request-ID; afwijking, ontbrekende detailrecord of beschadigde hash wordt geweigerd. Ontbrekend schema veroorzaakt rollback. Geen DDL in applicatiepad.
+- Maximaal 32768 bytes voor de opgeslagen genormaliseerde details. De 30-regelproef omvat maximale maten, aantallen en vier-byte Unicode. De algemene 8192-byte HTTP-grens blijft intact; voordat bronactivatie mogelijk is moet een expliciete brongebonden begrenzing ook de volledige transport-envelope, HMAC, nonce en rate limiting afdekken.
+
+## Bewijs en grenzen
+
+Bestaande adapter- en MySQL-integratiecontroles uitgebreid: maximale invoer, manipulatie, exacte totalen, rollback bij ontbrekend detailschema, idempotentie, conflicten, read-back. Het aparte schema-voorstel wordt alleen in de disposable CI-fixture geïnstalleerd. Geen migratierunner-/VPS- of HTTP-activering in deze batch. CRM-weergave en geautoriseerde toegang, brug naar website, testtransport, definitieve kortingsregels en margebewaking zijn vervolgwerk. Volg centraal integratieslot #2408; geen productie.
