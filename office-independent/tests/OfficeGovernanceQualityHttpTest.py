@@ -268,22 +268,45 @@ with tempfile.TemporaryDirectory(prefix="office-quality-http-") as directory:
         check(original_path.read_bytes() == original_pdf, "immutable source PDF unchanged")
         print(f"QUALITY_PDF_MARKER_HTTP_PASS={COUNT-begin}", flush=True)
 
+    def wait_for_server():
+        for _ in range(50):
+            try:
+                with socket.create_connection(("127.0.0.1",port),timeout=.1):
+                    return
+            except OSError:
+                time.sleep(.1)
+        raise RuntimeError("quality fixture server failed to start")
+
     with (tmp/"server.log").open("w") as log:
         process = subprocess.Popen([PHP,"-S",host,"-t",str(webroot),str(router)],env=env,stdout=log,stderr=log)
         try:
-            for _ in range(50):
-                try:
-                    with socket.create_connection(("127.0.0.1",port),timeout=.1):
-                        break
-                except OSError:
-                    time.sleep(.1)
-            else:
-                raise RuntimeError("quality fixture server failed to start")
+            wait_for_server()
             workflow("quality","CI Quality Lifecycle")
             restpoint = workflow("restpunt","CI Restpoint Lifecycle",photos=True)
             print(f"QUALITY_RESTPOINT_HTTP_PASS={COUNT}",flush=True)
             drawing_workflow(restpoint)
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+        # Restart the exact same fixture with the marker feature gates disabled.
+        # This is not a request-driven flag override and never affects live Office.
+        disabled_env = dict(env, OFFICE_TEST_RESTPOINT_MARKERS_SCHEMA_VERIFIED="disabled",
+                            OFFICE_TEST_RESTPOINT_PDF_ENABLED="disabled")
+        process = subprocess.Popen([PHP,"-S",host,"-t",str(webroot),str(router)],env=disabled_env,stdout=log,stderr=log)
+        try:
+            wait_for_server()
+            dest = PATH + CONTEXT + "&id=" + restpoint
+            content = page(dest, "101")
+            check("Projecttekeningen" not in content and "CI Drawing A" not in content and "Fotodossier" in content,
+                  "disabled markers hide drawings but retain photo dossier")
+            data = dict(project_id="10", building_id="100", restpoint_id=restpoint,
+                        csrf=field(content,"csrf"), document_id=str(drawings["own"]),
+                        marker_operation="create", page="1", x="120000", y="230000")
+            for action in ["save_drawing_marker","save_photo_marker"]:
+                post("101", dict(data, action=action), 403, action + " disabled gate enforced")
             subprocess.run([PHP,str(FIXTURE),"verify"],check=True)
+            print("QUALITY_MARKER_DISABLED_GATES=PASS",flush=True)
             print(f"QUALITY_FULL_HTTP_PASS={COUNT}",flush=True)
         finally:
             process.terminate()
