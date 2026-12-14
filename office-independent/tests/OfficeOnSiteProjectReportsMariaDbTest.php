@@ -182,4 +182,6 @@ try{
     $reject(fn()=>$repo->submit($tokens[101],$payload),'revoked device cannot replay');
     $check(!OnSiteProjectReportRuntime::enabled(),'new feature disabled without all test gates');
     echo "ONSITE_PROJECT_REPORTS_MARIADB_PASS checks=".$checks."\n";
+    require_once __DIR__.'/OfficeOnSiteOfficeMessagesFixture.php';
+    verifyOnSiteOfficeMessages($db,$root,$storage,$tokens,$doc,$event(1));
 }finally{$cleanup($folder);}
