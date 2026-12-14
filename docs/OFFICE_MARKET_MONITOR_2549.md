@@ -1,3 +1,11 @@
+## VPS-installatie — runtimecorrectie 14 december 2026
+
+Bronintegratie #2550 gemerged op `a265dc1`; [VPS-release](https://github.com/JohnBN1970/brebo-office/actions/runs/49323904745/job/151776464124) SHA-match PASS. Opdrachtgever bevestigt backup en alle drie schema's VERIFIED, private jobconfiguratie aangemaakt, units geïnstalleerd maar niet gestart. De werkelijke VPS heeft `brebo-deploy` UID 1000, primaire GID 1000 (groep brebo), geen groep brebo-deploy. De eerste transient probe faalde met 216/GROUP. Zonder expliciete Group= bereikte de probe PHP en de Worker maar meldde UNCONFIRMED (exit 2). Dat bewijst geen werkende AI-route.
+
+De broncorrectie laat systemd uitsluitend de bestaande primaire groep van de ongewijzigde non-root gebruiker gebruiken. De gepinde installer mag alleen de exacte oude #2550-serviceblob vervangen, met inactieve service, inactieve/uitgeschakelde timer, bestaande root-eigenaar en geen drop-ins. Geen groupadd, usermod, nieuwe grant, database-DDL of automatische service-/timerstart. Onbekende unitverschillen blijven geblokkeerd. Na groene CI, merge en bewezen actieve release: installeer de nieuwe root-private helper via de beoordeelde blob; herhaal uitsluitend --verify en --install-units. Herhaal niet de reeds geslaagde schema-apply.
+
+Resterend: de Worker-route en live bronanalyse. UNCONFIRMED kan een oude of afwijkende response betekenen; niet als bewezen ontbrekende flag of providerfout classificeren. De gedeelde Worker heeft alleen een afzonderlijk beschermde productie-deployroute. Geen productie- of timeractivering. De algemene Kennismodel-overdracht blijft apart geblokkeerd door bestaande project-ACL.
+
 ## Acceptatievoorbereiding — 14 december 2026
 
 [CI 49298722954](https://github.com/JohnBN1970/brebo-office/actions/runs/49298722954) volledig groen op `0da7e1b` (AI/API, core, browser, bronpoort). Vervolgbatch: daadwerkelijke native Office-sessie + HTTP-controller + disposable MariaDB, geautoriseerde weekweergave en PDF, weekhistorie, bronuitval, CSRF, ingetrokken rechten/sessie en geweigerde legacy acties, ook met oude grants. Geen live internet in deze CI; alle inhoud is expliciet fictief. De geselecteerde editie toont nu de daarin vastgelegde bronstatus los van het actuele bronregister.
