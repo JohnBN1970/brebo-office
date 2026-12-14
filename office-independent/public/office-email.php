@@ -72,6 +72,8 @@ try {
   $csrfToken = '';
   $duplicateCandidates = [];
   $crmRelationCandidates = [];
+  $crmMailRecognition = [];
+  $openedCrmRecognition = null;
   $buildingProjectCandidates = ['buildings'=>[], 'projects'=>[]];
   $buildingRecognitionStatus = 'not_checked';
   $crmRecognitionStatus = 'not_checked';
@@ -454,6 +456,14 @@ try {
         : $board->cards($operatorId, 1);
       $allFolderCounts = $mailView === 'inbox'
         ? $board->folderCounts($operatorId, $selectedMailbox, $mailStatesEnabled) : [];
+      require_once dirname(__DIR__).'/src/Crm/OfficeCrmMailRelationCandidates.php';
+      $crmRecognizer=new \Brebo\Office\Crm\OfficeCrmMailRelationCandidates($db);
+      // One bounded, ACL-scoped batch for this page, independent of subject, route or attachments.
+      try {
+        $crmMailRecognition=$crmRecognizer->forMessages(array_column($boardCards,'id'),$operatorId,static fn(string $id):bool=>true);
+      } catch (Throwable $crmRecognitionError) {
+        error_log('office_mail_crm_page_recognition_unavailable: '.$crmRecognitionError::class);
+      }
       if ($mailStatesEnabled) {
         $stateStmt = $db->prepare("SELECT s.message_id,s.folder,s.is_read FROM office_mail_message_states s
           JOIN office_mail_messages m ON m.id=s.message_id JOIN office_mail_mailboxes b ON b.id=m.mailbox_id
@@ -589,9 +599,11 @@ try {
             require_once dirname(__DIR__) . '/src/Crm/OfficeCrmMailRelationCandidates.php';
             try {
               // CRM currently grants active Office operators access to the relation list.
-              $crmRelationCandidates = (new \Brebo\Office\Crm\OfficeCrmMailRelationCandidates($db))
-                ->forSender((string)$selectedCard['sender'], static fn(string $relationId): bool => true);
-              $crmRecognitionStatus = 'checked';
+              $openedCrmRecognition=$crmMailRecognition[$selectedMailId]??($crmRecognizer->forMessages([$selectedMailId],$operatorId,static fn(string $id):bool=>true)[$selectedMailId]??null);
+              if($openedCrmRecognition!==null){
+                $crmRelationCandidates=$openedCrmRecognition['candidates'];
+                $crmRecognitionStatus='checked';
+              }
             } catch (Throwable $crmRecognitionError) {
               error_log('office_mail_crm_recognition_unavailable: ' . $crmRecognitionError::class);
               $crmRecognitionStatus = 'unavailable';
@@ -652,6 +664,20 @@ header('Content-Type: text/html; charset=utf-8');
 <h2><?= htmlspecialchars((string)$openedMessage['subject'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></h2>
 <p><strong>Van:</strong> <?= htmlspecialchars((string)$openedMessage['sender'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
 <p><strong>Aan:</strong> <?= htmlspecialchars((string)$openedMessage['recipient'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
+<?php if($openedCrmRecognition!==null): ?>
+<div class="candidate-panel" aria-label="CRM-relatieherkenning">
+<h3>CRM-relatieherkenning</h3>
+<p><strong><?= htmlspecialchars(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($openedCrmRecognition),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong></p>
+<?php if($openedCrmRecognition['forwarded']):?><p>Doorgestuurd bericht. Oorspronkelijke afzender uit berichttekst: <?= htmlspecialchars($openedCrmRecognition['address']?:'niet eenduidig',ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>. Controleer deze identiteit; de doorstuurder is niet automatisch de leverancier.</p><?php endif?>
+<?php if($crmRelationCandidates!==[]):?><ul><?php foreach($crmRelationCandidates as$c):?>
+<li><a href="/office-test/crm/relaties/detail?id=<?= urlencode($c['id']) ?>"><?= htmlspecialchars($c['display_name'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></a> · <?= $c['supplier']?'Leverancier':'Geen leveranciersrol' ?> · <?= htmlspecialchars($c['status'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?> — <?= htmlspecialchars($c['reason'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></li>
+<?php endforeach?></ul><?php endif?>
+<?php if($openedCrmRecognition['may_create']&&getenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED')==='enabled'):?>
+<p><a href="/office-test/crm/relaties/nieuw?mail_message_id=<?= (int)$selectedMailId ?>">Nieuwe relatie voorstellen vanuit deze e-mail</a></p>
+<?php endif?>
+<p class="muted">Herkenning is een voorstel; nooit automatisch een leveranciersrol, nieuwe relatie of dossierkoppeling.</p>
+</div>
+<?php elseif($crmRecognitionStatus==='unavailable'):?><p class="muted">CRM-relatieherkenning tijdelijk niet beschikbaar.</p><?php endif?>
 <p class="muted"><?= htmlspecialchars((string)$openedMessage['received_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
 <hr>
 <div class="mail-reader-tools"><button type="button" id="mail-print">Bericht afdrukken</button><button type="button" id="mail-copy-body">Berichttekst kopiëren</button><span id="mail-reader-feedback" role="status" aria-live="polite"></span></div>
@@ -850,11 +876,8 @@ if ($quotationCompose !== '' && is_string($_GET['recipient'] ?? null)) {
 <div class="candidate-panel"><h3>Automatische dubbelingencontrole - bericht #<?= (int)$selectedMailId ?></h3>
 <p class="muted">Dit zijn uitsluitend mogelijke vervolgberichten met dezelfde afzender en hetzelfde onderwerp. Er wordt niets automatisch gekoppeld of aangemaakt.</p>
 <h4>CRM-relatieherkenning</h4>
-<?php if ($crmRecognitionStatus === 'checked'): ?>
-<?php if ($crmRelationCandidates === []): ?><p>Geen bestaande actieve CRM-relatie op dit afzenderadres gevonden.</p>
-<?php else: ?><ul><?php foreach ($crmRelationCandidates as $relationCandidate): ?>
-<li><a href="/office-test/crm/relaties/detail?id=<?= urlencode((string)$relationCandidate['id']) ?>"><?= htmlspecialchars((string)$relationCandidate['display_name'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8') ?></a> — <?= htmlspecialchars((string)$relationCandidate['reason'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8') ?></li>
-<?php endforeach; ?></ul><?php endif; ?>
+<?php if ($crmRecognitionStatus === 'checked'&&$openedCrmRecognition!==null): ?>
+<p><?= htmlspecialchars(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($openedCrmRecognition),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>. Zie de relatievoorstellen bij het geopende bericht.</p>
 <?php elseif ($crmRecognitionStatus === 'unavailable'): ?><p>CRM-herkenning tijdelijk niet beschikbaar; e-mailcontrole blijft actief.</p>
 <?php else: ?><p>CRM-herkenning niet actief of geen toegang (privéberichten worden niet gecontroleerd).</p><?php endif; ?>
 <h4>Dossiervoorstellen: gebouwen en projecten</h4>
@@ -963,6 +986,7 @@ $folderLabels=['inbox'=>'Postvak IN','unread'=>'Ongelezen','drafts'=>'Concepten'
 <a class="mail-inbox-item<?= (int)$cardState['is_read']===0 ? ' is-unread' : '' ?>" data-read="<?= (int)$cardState['is_read'] ?>" data-date="<?= htmlspecialchars((string)$card['received_at'],ENT_QUOTES,'UTF-8') ?>" data-sender="<?= htmlspecialchars((string)$card['sender'],ENT_QUOTES,'UTF-8') ?>" data-subject="<?= htmlspecialchars((string)$card['subject'],ENT_QUOTES,'UTF-8') ?>" href="/office-test/email?inspect_mail=<?= (int)$card['id'] ?>&amp;folder=<?= $mailFolder ?>#mailbord">
 <strong><?= htmlspecialchars((string)$card['subject'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong>
 <span><?= htmlspecialchars((string)$card['sender'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></span>
+<?php if(isset($crmMailRecognition[(int)$card['id']])):?><small><?= htmlspecialchars(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($crmMailRecognition[(int)$card['id']]),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif?>
 <small class="mail-inbox-meta"><time datetime="<?= htmlspecialchars((string)$card['received_at'],ENT_QUOTES,'UTF-8') ?>"><?= htmlspecialchars((string)$card['received_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></time><span><?= htmlspecialchars((string)$card['module_key'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></span></small>
 </a>
 <?php endforeach; ?>
@@ -981,6 +1005,7 @@ $folderLabels=['inbox'=>'Postvak IN','unread'=>'Ongelezen','drafts'=>'Concepten'
 <strong><?= htmlspecialchars((string)$card['subject'], ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong>
 <p><a href="/office-test/email?inspect_mail=<?= (int)$card['id'] ?>#mailbord">Open e-mail en herkenning</a></p>
 <p><?= htmlspecialchars((string)$card['sender'], ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></p>
+<?php if(isset($crmMailRecognition[(int)$card['id']])):?><small><?= htmlspecialchars(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($crmMailRecognition[(int)$card['id']]),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif?>
 <?php if (!empty($card['suggested_module'])): ?><small>AI-voorstel: <?= htmlspecialchars((string)$card['suggested_module'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small><?php endif; ?>
 <?php if ($key !== 'prive'): ?><form method="post" action="/office-test/email">
 <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES,'UTF-8') ?>">
