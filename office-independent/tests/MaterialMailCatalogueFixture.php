@@ -597,6 +597,9 @@ function salesSupplierOnboardingHttpFixture(PDO $db,array $tokens,Closure $reque
         $existingPost=$post($existing,141,'existing',13);
         $beforeExisting=$snapshot();
         $expect($request($actor,array_replace($existingPost,['relation_choice'=>'new','relation_id'=>'0']),$query)['status']===422&&$snapshot()===$beforeExisting,'possible duplicate blocks new CRM relation');
+        $searched=$request($actor,[],$query.'&attachment_id=141&onboard_q=onvindbare-ci-relatie');
+        $expect($searched['status']===200&&!str_contains($searched['body'],'Leverancier aanmaken en vergelijken'),'manual search cannot hide original duplicate guard');
+        $expect($request($actor,array_replace($existingPost,['relation_choice'=>'new','relation_id'=>'0','onboard_q'=>'onvindbare-ci-relatie']),$query)['status']===422&&$snapshot()===$beforeExisting,'manual search cannot bypass duplicate guard');
         $expect($request($actor,$existingPost,$query)['status']===303,'existing CRM company extended and bound');
         $expect((int)$db->query("SELECT COUNT(*) FROM office_crm_relation_roles WHERE relation_id=13 AND role_code='supplier'")->fetchColumn()===1,'existing company gets supplier role');
         $expect((int)$db->query("SELECT COUNT(*) FROM office_crm_relations WHERE display_name='Geen leverancier'")->fetchColumn()===1,'existing CRM identity retained');

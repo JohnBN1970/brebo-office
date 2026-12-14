@@ -171,11 +171,17 @@ final class MaterialSupplierRegistry
     /** Name matches are only suggestions, including inactive records. */
     private function crmMatches(string $name,string $search='',bool $lock=false):array{
         $key=self::nameKey($name);$search=mb_substr(trim($search),0,120);
-        return $this->query("SELECT id,display_name,relation_kind,status FROM office_crm_relations
-            WHERE LOCATE(?,LOWER(display_name))>0 OR LOCATE(?,LOWER(COALESCE(legal_name,'')))>0
-                OR (?<>'' AND (LOCATE(?,LOWER(display_name))>0 OR CAST(id AS CHAR)=?))
-            ORDER BY display_name,id LIMIT 51".($lock?' FOR UPDATE':''),
-            [$key,$key,$search,mb_strtolower($search),$search])->fetchAll(PDO::FETCH_ASSOC);
+        $tail=" ORDER BY display_name,id LIMIT 51".($lock?' FOR UPDATE':'');
+        $select="SELECT id,display_name,relation_kind,status FROM office_crm_relations WHERE ";
+        if($search!=='')return $this->query($select."LOCATE(?,LOWER(display_name))>0
+            OR LOCATE(?,LOWER(COALESCE(legal_name,'')))>0 OR CAST(id AS CHAR)=?".$tail,
+            [mb_strtolower($search),mb_strtolower($search),$search])->fetchAll(PDO::FETCH_ASSOC);
+        // Keep the original-name duplicate guard independent of a manual search.
+        // Also recognize an existing short company name contained in the source.
+        return $this->query($select."LOCATE(?,LOWER(display_name))>0 OR LOCATE(?,LOWER(COALESCE(legal_name,'')))>0
+            OR (CHAR_LENGTH(TRIM(display_name))>=3 AND LOCATE(LOWER(TRIM(display_name)),?)>0)
+            OR (CHAR_LENGTH(TRIM(COALESCE(legal_name,'')))>=3 AND LOCATE(LOWER(TRIM(legal_name)),?)>0)".$tail,
+            [$key,$key,mb_strtolower($name),mb_strtolower($name)])->fetchAll(PDO::FETCH_ASSOC);
     }
 
     private function registeredGlnRelation(string $gln):?int{
@@ -186,14 +192,15 @@ final class MaterialSupplierRegistry
     /** Existing approved SALES evidence takes precedence over a name suggestion. */
     private function salesHistoryOwner(string $gln,?int $supplier=null):?int{
         require_once __DIR__.'/MaterialSalesPricePlan.php';
-        $q=$this->query("SELECT ci.supplier_id,r.source_json FROM brebo_catalog_import ci
-            JOIN brebo_material_import_reviews r ON r.catalog_import_id=ci.id
+        $q=$this->query("SELECT ci.supplier_id,
+            CASE WHEN JSON_VALID(r.source_json) AND JSON_TYPE(JSON_EXTRACT(r.source_json,'$.metadata.supplier_gln'))='STRING'
+                 THEN JSON_UNQUOTE(JSON_EXTRACT(r.source_json,'$.metadata.supplier_gln')) ELSE NULL END AS supplier_gln
+            FROM brebo_catalog_import ci JOIN brebo_material_import_reviews r ON r.catalog_import_id=ci.id
             WHERE ci.standard=? AND ci.status='actief' ORDER BY ci.id DESC LIMIT 10001",[MaterialSalesPricePlan::STANDARD]);
         $owner=null;$count=0;
         while($row=$q->fetch(PDO::FETCH_ASSOC)){
             if(++$count>10000)throw new DomainException('Eerdere SALES-identiteiten vereisen afzonderlijke controle.');
-            $data=json_decode($row['source_json'],true,32);
-            $prior=$data['metadata']['supplier_gln']??null;
+            $prior=$row['supplier_gln']??null;
             if(!is_string($prior))throw new DomainException('Eerdere SALES-identiteit vereist controle.');
             $id=(int)$row['supplier_id'];
             if($supplier!==null&&$id===$supplier&&!hash_equals($prior,$gln))throw new DomainException('GLN wijkt af van eerder goedgekeurde leverancier.');
@@ -285,7 +292,7 @@ final class MaterialSupplierRegistry
             }
             if($code!==''&&$this->query('SELECT 1 FROM brebo_supplier WHERE code=? AND active=1',[$code])->fetchColumn()===false)
                 throw new DomainException('Kies een actieve bestaande cataloguscode.');
-            $reason='SALES005 bronbevestiging; GLN '.$plan['gln'].'; mailbijlage '.$attachment.'; XML SHA256 '.$entryHash;
+            $reason='SALES005 bronbevestiging; GLN '.$plan['gln'].'; mailbijlage '.$attachment.'; archief SHA256 '.$archiveHash.'; XML SHA256 '.$entryHash;
             $supplier=$this->bindLocked($relation,$code===''?'create':'link',$code,$reason);
             $this->assertSalesGln($supplier,$plan['gln']);
             $owner=$this->salesHistoryOwner($plan['gln'],$supplier);
