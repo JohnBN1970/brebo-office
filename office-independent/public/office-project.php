@@ -1469,7 +1469,7 @@ if ($activeTab === 'oplevering' && (getenv('OFFICE_TEST_GOVERNANCE_ENABLED') !==
                   $mq->execute([$p['id'],$photo['document_id']]);
                   $color=match($p['status']){'accepted'=>'#18743d','recheck'=>'#a45a00',default=>'#b42318'};
                   foreach ($mq->fetchAll(PDO::FETCH_ASSOC) as $m) {
-                    $reportHtml.='<span style="position:absolute;left:'.((int)$m['x_millionths']/10000).'%;top:'.((int)$m['y_millionths']/10000).'%;transform:translate(-50%,-50%);border-radius:50%;padding:4px;background:'.$color.';color:white">'.(int)$p['id'].'</span>';
+                    $reportHtml.=\Brebo\Office\Project\OfficeProjectWorkspace::reportMarker((int)$p['id'],(int)$m['x_millionths'],(int)$m['y_millionths'],(string)$p['status']);
                   }
                 }
                 $reportHtml.='</a>';
@@ -1490,7 +1490,7 @@ if ($activeTab === 'oplevering' && (getenv('OFFICE_TEST_GOVERNANCE_ENABLED') !==
               $reportHtml.='<figure><figcaption>'.$escape((string)$first['title']).' — pagina '.(int)$first['page_number'].'</figcaption><a href="'.$escape($viewer).'" class="project-report-image"><img loading="lazy" class="project-report-drawing" src="'.$escape($viewer.'&render=1').'" alt="Tekeningpagina">';
               $color=match($p['status']){'accepted'=>'#18743d','recheck'=>'#a45a00',default=>'#b42318'};
               foreach ($markers as $m) {
-                $reportHtml.='<span style="position:absolute;left:'.((int)$m['x_millionths']/10000).'%;top:'.((int)$m['y_millionths']/10000).'%;transform:translate(-50%,-50%);border-radius:50%;padding:4px;background:'.$color.';color:white">'.(int)$p['id'].'</span>';
+                $reportHtml.=\Brebo\Office\Project\OfficeProjectWorkspace::reportMarker((int)$p['id'],(int)$m['x_millionths'],(int)$m['y_millionths'],(string)$p['status']);
               }
               $reportHtml.='</a></figure>';
             }

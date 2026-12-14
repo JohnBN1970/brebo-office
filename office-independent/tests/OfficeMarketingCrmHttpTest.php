@@ -160,6 +160,7 @@ try {
     $must(str_contains($detail,'WEB-1 &lt;script&gt;') && !str_contains($detail,'WEB-1 <script>'),'Source request was not escaped');
     $must(str_contains($detail,'intake-koppelen?lead_id=101'),'Lead lost contextual intake action');
     $detailXp=$xpath($detail);
+    $must($detailXp->query('//style|//*[@style]')->length===0,'Lead dossier rendered inline CSS');
     $must($detailXp->query('//body[contains(@class,"office-lead-detail")]')->length===1
         && $detailXp->query('//nav[@aria-label="Leadwerkruimte"]/a[@aria-current="page"]')->length===1
         && $detailXp->query('//div[@aria-label="Leadfasen"]/span[@aria-current="step"]')->length===1
@@ -176,6 +177,11 @@ try {
     [$status,$deal]=$request('/office-test/crm/verkoopkansen/fase?id=701&tab=historie');
     $must($status===200 && str_contains($deal,'href="/office-test/crm/aanvragen/detail?id=107"') && str_contains($deal,'jaar=2025'),'Deal original lead/Marketing context lost');
     $must(!str_contains($deal,'Omgezette lead <test>'),'Deal origin title not escaped');
+    $dealXp=$xpath($deal);
+    $must($dealXp->query('//style|//*[@style]')->length===0
+        && $dealXp->query('//body[contains(@class,"office-deal-detail")]')->length===1
+        && $dealXp->query('//link[@rel="stylesheet"][@href="/office-test/assets/office-forms.css"]')->length===1,
+        'Deal dossier must use only central external CSS');
 
     [$status,$new]=$request('/office-test/crm/aanvragen/nieuw?'.http_build_query(['campagne'=>$campaign,'bron'=>'social_media']));
     $newXp=$xpath($new);

@@ -84,6 +84,19 @@ final class OfficeProjectWorkspace
         return \Brebo\Office\Intake\OfficePhaseChevronView::project($status);
     }
 
+    /** Project report overlay: geometry is data, CSS lives in office-project.css. */
+    public static function reportMarker(int $id,int $x,int $y,string $status): string
+    {
+        if ($id < 1 || $x < 0 || $x > 1000000 || $y < 0 || $y > 1000000) return '';
+        $cx=number_format($x/10000,4,'.','').'%';
+        $cy=number_format($y/10000,4,'.','').'%';
+        $class=match($status) {'accepted'=>'accepted','recheck'=>'recheck',default=>'open'};
+        $radius=max(12,4+strlen((string)$id)*4);
+        return '<svg class="project-report-markers" aria-hidden="true" focusable="false" width="100%" height="100%">'
+            .'<circle class="project-report-marker-'.$class.'" cx="'.$cx.'" cy="'.$cy.'" r="'.$radius.'"/>'
+            .'<text x="'.$cx.'" y="'.$cy.'" dy=".35em">'.$id.'</text></svg>';
+    }
+
     public static function navigation(string $base, string $active, array $available): string
     {
         $e=static fn(string $value):string=>htmlspecialchars($value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
