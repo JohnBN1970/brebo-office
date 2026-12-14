@@ -15,6 +15,27 @@ try {
 // Optional, explicitly installed collector runtime. Do not silently drop other
 // active functional mailboxes; the old runtime stays compatible until migrated.
 $collector=getenv('OFFICE_MAIL_IMPORT_COLLECTOR');
+$sharedStorage=getenv('OFFICE_MAIL_IMPORT_SHARED_STORAGE')==='enabled';
+
+// Only the non-root collector in the explicit split-identity layout may use
+// this callback. No credential forwarding and no shell interpolation.
+function verifySharedMailOriginal(?string $key):void {
+  if (!function_exists('proc_open')||($key!==null&&!preg_match('#^originals/([a-f0-9]{2})/[a-f0-9]{64}$#D',$key)))
+    throw new RuntimeException('mail_attachment_storage_acl_blocked');
+  $command=['/usr/bin/python3',__DIR__.'/../deployment/vps/office-test-mail-import-runtime.py',
+    $key===null?'--shared-storage-check':'--shared-storage-original'];
+  if($key!==null)$command[]=$key;
+  $process=proc_open($command,[0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file','/dev/null','w']],
+    $pipes,'/',['PATH'=>'/usr/bin:/bin','LANG'=>'C.UTF-8','OFFICE_BASE_PATH'=>'/office-test','OFFICE_MAIL_IMPORT_SHARED_STORAGE'=>'enabled']);
+  if(!is_resource($process))throw new RuntimeException('mail_attachment_storage_acl_blocked');
+  $result=stream_get_contents($pipes[1],256);
+  fclose($pipes[1]);
+  if(proc_close($process)!==0||trim((string)$result)!=='MAIL_SHARED_STORAGE=PASS')
+    throw new RuntimeException('mail_attachment_storage_acl_blocked');
+}
+if($sharedStorage&&$collector===false){
+  fwrite(STDERR,"MAIL_IMPORT_PREFLIGHT=BLOCKED\n");exit(2);
+}
 try {
   $boxes=$db->query("SELECT id,address FROM office_mail_mailboxes WHERE active=1 AND mailbox_type='functional' AND gateway_ref IS NOT NULL AND address LIKE '%@testmail.brebobv.nl'")->fetchAll(PDO::FETCH_ASSOC);
 } catch (PDOException) {
@@ -29,7 +50,15 @@ if ($collector!==false) {
       ||!is_dir($storageRoot)||fileowner($storageRoot)!==posix_geteuid()||!is_writable($storageRoot)) {
     fwrite(STDERR,"MAIL_IMPORT_PREFLIGHT=BLOCKED\n");exit(2);
   }
-  new \Brebo\Office\Documents\OfficePrivateFileStorage($storageRoot);
+  try {
+    new \Brebo\Office\Documents\OfficePrivateFileStorage($storageRoot);
+    if($sharedStorage){
+      if($storageRoot!=='/srv/brebo/private/office-test-mail')throw new RuntimeException('mail_attachment_storage_acl_blocked');
+      verifySharedMailOriginal(null);
+    }
+  } catch(Throwable) {
+    fwrite(STDERR,"MAIL_IMPORT_PREFLIGHT=SHARED_STORAGE_BLOCKED\n");exit(2);
+  }
 }
 if (($argv[1]??'')==='--verify-collector') {
   if ($collector===false)exit(2);
@@ -58,7 +87,8 @@ foreach ($boxes as $box) {
         if ($msg['attachments'] !== []) {
           $storageRoot = getenv('OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT');
           if (!is_string($storageRoot) || $storageRoot === '') throw new RuntimeException('mail_attachment_storage_not_configured');
-          $storage = new \Brebo\Office\Documents\OfficePrivateFileStorage($storageRoot);
+          $storage = new \Brebo\Office\Documents\OfficePrivateFileStorage($storageRoot,
+            $sharedStorage ? static fn(string $key)=>verifySharedMailOriginal($key) : null);
         }
         $ingest->storeWithAttachments((int)$box['id'],[
           'source_id'=>'maildir:'.hash('sha256',$raw),
@@ -74,7 +104,7 @@ foreach ($boxes as $box) {
         // Only fixed codes; never log raw provider/database errors, mail text or filenames.
         $known=['mail_attachment_storage_not_configured','private_storage_root_unavailable','storage_must_be_outside_webroot',
           'storage_directory_creation_failed','unsafe_storage_directory','temporary_file_failed','open_failed','copy_failed',
-          'storage_commit_failed','stored_original_integrity_failed','mail_attachment_metadata_conflict','mail_attachment_write_failed',
+          'storage_commit_failed','stored_original_integrity_failed','mail_attachment_storage_acl_blocked','mail_attachment_metadata_conflict','mail_attachment_write_failed',
           'mail_attachment_integrity_failed','invalid_mail_attachment','mail_attachment_bytes_limit'];
         $reason=$e instanceof PDOException?'database_error':(in_array($e->getMessage(),$known,true)?$e->getMessage():'unclassified');
         error_log('maildir_import_failed mailbox='.(int)$box['id'].' type='.$e::class.' reason='.$reason);

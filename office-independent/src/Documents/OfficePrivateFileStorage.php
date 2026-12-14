@@ -11,7 +11,10 @@ final class OfficePrivateFileStorage
 {
     private string $root;
 
-    public function __construct(string $root)
+    /** Optional verified-original callback for the isolated shared mail ACL.
+     * Other callers retain the original private 0700/0600 storage contract.
+     */
+    public function __construct(string $root, private readonly ?\Closure $afterVerifiedStore = null)
     {
         if ($root === '' || !str_starts_with($root, '/')) {
             throw new \InvalidArgumentException('absolute_storage_root_required');
@@ -100,6 +103,11 @@ final class OfficePrivateFileStorage
         if (!is_file($target) || is_link($target) || !hash_equals($hash, (string) hash_file('sha256', $target))) {
             throw new \RuntimeException('stored_original_integrity_failed');
         }
+        // The optional mail-only policy grants the existing named HTTP
+        // reader access to this hash-verified original before SQL registration.
+        if ($this->afterVerifiedStore !== null) {
+            ($this->afterVerifiedStore)($key);
+        }
         return ['storage_provider' => 'office_private', 'storage_key' => $key,
             'sha256' => $hash, 'size' => (int) filesize($target)];
     }
@@ -128,6 +136,11 @@ final class OfficePrivateFileStorage
         if (is_link($directory)) {
             throw new \RuntimeException('unsafe_storage_directory');
         }
-        @chmod($directory, 0700);
+        // chmod(0700) masks the explicitly provisioned named HTTP ACL.
+        // Shared mail directories are still created privately above; their
+        // access is verified by the scoped callback, never by a broad chmod.
+        if ($this->afterVerifiedStore === null) {
+            @chmod($directory, 0700);
+        }
     }
 }

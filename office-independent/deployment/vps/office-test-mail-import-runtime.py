@@ -1,11 +1,15 @@
 #!/usr/bin/python3
-"""Root-owned bootstrap ONLY. Never execute deploy-writable PHP with root rights.
+"""Root-owned collector bootstrap; scoped storage helper runs only unprivileged.
+Never execute deploy-writable PHP or Python with root rights.
 
 Explicitly scoped to the existing functional Office-test collector. Root only
 checks trusted config and grants descriptor-pinned read ACLs. The same importer
-and DB transaction then run permanently as the PHP-FPM user.
+and DB transaction then run permanently as the existing deploy/import user.
+The split HTTP identity only has the existing named private storage ACL.
 """
 import errno
+import grp
+import hashlib
 import os
 import pwd
 import re
@@ -19,6 +23,10 @@ POOL = Path("/etc/php/8.3/fpm/pool.d/brebo-office-test.conf")
 IMPORT = "/srv/brebo/office-test/current/bin/office-maildir-import.php"
 COLLECTOR = "beheer@testmail.brebobv.nl"
 USER = "brebo-deploy"
+POOL_USER = "brebo-office-test"
+SHARED_ROOT = "/srv/brebo/private/office-test-mail"
+SHARED_MODE = "OFFICE_MAIL_IMPORT_SHARED_STORAGE"
+ACL_UNDEFINED_ID = 0xffffffff
 REQUIRED = ("OFFICE_INTAKE_PDO_DSN", "OFFICE_INTAKE_DB_USER",
             "OFFICE_INTAKE_DB_PASSWORD", "OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT")
 OPTIONAL = ("OFFICE_MAIL_BOARD_SCHEMA_VERIFIED", "OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED",
@@ -64,8 +72,11 @@ def pool_environment(text):
             if match[1] in values:
                 raise Blocked("POOL_DUPLICATE_SETTING")
             values[match[1]] = literal(match[2])
-    if props != {"user": USER, "group": "brebo"}:
+    # The current VPS intentionally separates the HTTP and import identities.
+    # Retain the former single-user layout only for its private 0700 storage.
+    if props not in ({"user": USER, "group": "brebo"}, {"user": POOL_USER, "group": "brebo"}):
         raise Blocked("POOL_IDENTITY_MISMATCH")
+    shared = props["user"] == POOL_USER
     if any(not values.get(key) for key in REQUIRED):
         raise Blocked("POOL_IMPORT_SETTINGS_MISSING")
     if values.get("OFFICE_BASE_PATH", "/office-test") != "/office-test":
@@ -78,7 +89,12 @@ def pool_environment(text):
     root = values["OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT"]
     if not re.fullmatch(r"/[A-Za-z0-9_./-]+", root) or root in ("/", "/var", "/srv", "/tmp"):
         raise Blocked("STORAGE_PATH_INVALID")
+    if shared and root != SHARED_ROOT:
+        raise Blocked("SHARED_STORAGE_ROOT_MISMATCH")
     env = {key: values[key] for key in REQUIRED + OPTIONAL if key in values}
+    # Derived from the exact trusted pool identity, never copied from pool flags.
+    if shared:
+        env[SHARED_MODE] = "enabled"
     env.update(OFFICE_BASE_PATH="/office-test", OFFICE_TEST_MAIL_DELIVERY_ENABLED="enabled",
                OFFICE_MAIL_IMPORT_COLLECTOR=COLLECTOR, PATH="/usr/bin:/bin", LANG="C.UTF-8")
     return env
@@ -93,9 +109,9 @@ def private_root_config():
             raise Blocked("POOL_TOO_LARGE")
         return pool_environment(stream.read())
 
-def acl_entries(fd):
+def acl_entries(fd, attribute="system.posix_acl_access"):
     try:
-        data = os.getxattr(fd, "system.posix_acl_access")
+        data = os.getxattr(fd, attribute)
     except OSError as exc:
         if exc.errno == errno.ENODATA:
             return []
@@ -138,6 +154,137 @@ def grant(fd, uid, permission, *, empty_lock=False, apply=True):
                    check=True,timeout=10)
     if needs_acl(os.fstat(fd).st_mode,acl_entries(fd),uid,permission):
         raise Blocked("ACL_VERIFY_FAILED")
+
+def shared_identities():
+    writer = pwd.getpwnam(USER)
+    reader = pwd.getpwnam(POOL_USER)
+    group = grp.getgrnam("brebo").gr_gid
+    if not writer.pw_uid or not reader.pw_uid or not group or writer.pw_uid == reader.pw_uid or writer.pw_gid != group:
+        raise Blocked("SHARED_STORAGE_IDENTITY_INVALID")
+    return writer.pw_uid, reader.pw_uid, group
+
+def expected_shared_acl(reader, owner=7, permission=7):
+    return [(1,owner,ACL_UNDEFINED_ID),(2,permission,reader),(4,0,ACL_UNDEFINED_ID),
+            (16,permission,ACL_UNDEFINED_ID),(32,0,ACL_UNDEFINED_ID)]
+
+def assert_shared_root(fd, writer, reader, group):
+    s=os.fstat(fd)
+    expected=sorted(expected_shared_acl(reader))
+    if (not stat.S_ISDIR(s.st_mode) or s.st_uid!=writer or s.st_gid!=group
+            or stat.S_IMODE(s.st_mode)!=0o2770
+            or sorted(acl_entries(fd))!=expected
+            or sorted(acl_entries(fd,"system.posix_acl_default"))!=expected):
+        raise Blocked("SHARED_STORAGE_ROOT_ACL_MISMATCH")
+
+def open_shared_root(writer, reader, group):
+    if os.path.realpath(SHARED_ROOT)!=SHARED_ROOT:
+        raise Blocked("SHARED_STORAGE_ROOT_MISMATCH")
+    fd=os.open(SHARED_ROOT,DIR_FLAGS)
+    try:
+        assert_shared_root(fd,writer,reader,group)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def shared_original_access(fd, writer, reader, group, directory):
+    """Inspect one descriptor. Accept only private owner or the named FPM ACL.
+    In particular, never expand a mask over dormant group/other grants."""
+    s=os.fstat(fd)
+    owner=7 if directory else 6
+    if (not (stat.S_ISDIR(s.st_mode) if directory else stat.S_ISREG(s.st_mode))
+            or s.st_uid!=writer or s.st_gid!=group
+            or (stat.S_IMODE(s.st_mode)&0o700)!=owner<<6
+            or s.st_mode&0o007
+            or s.st_mode&(stat.S_ISUID|stat.S_ISVTX)
+            or (not directory and (s.st_nlink!=1 or s.st_mode&stat.S_ISGID))):
+        raise Blocked("SHARED_ORIGINAL_IDENTITY_INVALID")
+    if directory:
+        default=acl_entries(fd,"system.posix_acl_default")
+        if default and sorted(default)!=sorted(expected_shared_acl(reader)):
+            raise Blocked("SHARED_ORIGINAL_DEFAULT_ACL_INVALID")
+    entries=acl_entries(fd)
+    if not entries:
+        if s.st_mode&0o070:
+            raise Blocked("SHARED_ORIGINAL_ACL_INVALID")
+        return 0
+    base={(1,owner,ACL_UNDEFINED_ID),(4,0,ACL_UNDEFINED_ID),(32,0,ACL_UNDEFINED_ID)}
+    if len(entries)!=5 or not base.issubset(set(entries)):
+        raise Blocked("SHARED_ORIGINAL_ACL_INVALID")
+    named=[p for tag,p,ident in entries if tag==2 and ident==reader and 0<=p<=7]
+    masks=[p for tag,p,ident in entries if tag==16 and ident==ACL_UNDEFINED_ID and 0<=p<=7]
+    if len(named)!=1 or len(masks)!=1:
+        raise Blocked("SHARED_ORIGINAL_ACL_INVALID")
+    return named[0]&masks[0]
+
+def grant_shared_original(fd, writer, reader, group, directory):
+    effective=shared_original_access(fd,writer,reader,group,directory)
+    # Keep an already authorized writable directory; never add write on a new
+    # hash directory. Original file content is exposed read-only to HTTP.
+    if (directory and effective in (5,7)) or (not directory and effective==4):
+        return
+    mode="r-x" if directory else "r--"
+    subprocess.run(["/usr/bin/setfacl","-m",f"u:{reader}:{mode},m::{mode}","--",f"/proc/self/fd/{fd}"],
+                   pass_fds=(fd,),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                   check=True,timeout=10)
+    if shared_original_access(fd,writer,reader,group,directory)!=(5 if directory else 4):
+        raise Blocked("SHARED_ORIGINAL_ACL_VERIFY_FAILED")
+
+def publish_shared_original(rootfd, key, writer, reader, group):
+    match=re.fullmatch(r"originals/([0-9a-f]{2})/([0-9a-f]{64})",key)
+    if not match or match[1]!=match[2][:2]:
+        raise Blocked("SHARED_ORIGINAL_KEY_INVALID")
+    assert_shared_root(rootfd,writer,reader,group)
+    descriptors=[]
+    try:
+        parent=os.open("originals",DIR_FLAGS,dir_fd=rootfd);descriptors.append(parent)
+        prefix=os.open(match[1],DIR_FLAGS,dir_fd=parent);descriptors.append(prefix)
+        fd=os.open(match[2],FILE_FLAGS,dir_fd=prefix);descriptors.append(fd)
+        # Validate all descriptors before changing any ACL. Do not repair
+        # root-owned historical files or paths with unknown grants.
+        for directory in (parent,prefix):
+            shared_original_access(directory,writer,reader,group,True)
+        shared_original_access(fd,writer,reader,group,False)
+        before=os.fstat(fd)
+        if before.st_size>26214400:
+            raise Blocked("SHARED_ORIGINAL_SIZE_INVALID")
+        digest=hashlib.sha256()
+        total=0
+        with os.fdopen(os.dup(fd),"rb") as stream:
+            for chunk in iter(lambda:stream.read(1048576),b""):
+                total+=len(chunk)
+                if total>26214400:
+                    raise Blocked("SHARED_ORIGINAL_SIZE_INVALID")
+                digest.update(chunk)
+        after=os.fstat(fd)
+        if (total!=before.st_size or before.st_size!=after.st_size
+                or before.st_mtime_ns!=after.st_mtime_ns or before.st_ctime_ns!=after.st_ctime_ns
+                or digest.hexdigest()!=match[2]):
+            raise Blocked("SHARED_ORIGINAL_INTEGRITY_INVALID")
+        for directory in (parent,prefix):
+            grant_shared_original(directory,writer,reader,group,True)
+        grant_shared_original(fd,writer,reader,group,False)
+    finally:
+        for fd in reversed(descriptors):
+            os.close(fd)
+
+def shared_storage_cli():
+    # Invoked by the existing unprivileged PHP importer, not by root. The
+    # release copy may be deploy-writable; no root code is loaded from it.
+    writer,reader,group=shared_identities()
+    if (os.getuid()!=writer or os.geteuid()!=writer or os.getgid()!=group or os.getegid()!=group
+            or os.environ.get("OFFICE_BASE_PATH")!="/office-test" or os.environ.get(SHARED_MODE)!="enabled"):
+        raise Blocked("SHARED_STORAGE_CLI_SCOPE_INVALID")
+    args=sys.argv[1:]
+    if args!=["--shared-storage-check"] and not (len(args)==2 and args[0]=="--shared-storage-original"):
+        raise Blocked("SHARED_STORAGE_CLI_SCOPE_INVALID")
+    fd=open_shared_root(writer,reader,group)
+    try:
+        if len(args)==2:
+            publish_shared_original(fd,args[1],writer,reader,group)
+        print("MAIL_SHARED_STORAGE=PASS")
+    finally:
+        os.close(fd)
 
 def open_dir(parent, name, owner):
     fd=os.open(name,DIR_FLAGS,dir_fd=parent)
@@ -214,7 +361,10 @@ def main():
     if os.path.realpath(root)!=root or not os.path.isdir(root):
         raise Blocked("STORAGE_OWNER_INVALID")
     storage=os.stat(root)
-    if storage.st_uid!=user.pw_uid or storage.st_mode & 0o077:
+    if env.get(SHARED_MODE)=="enabled":
+        fd=open_shared_root(*shared_identities())
+        os.close(fd)
+    elif storage.st_uid!=user.pw_uid or storage.st_mode & 0o077:
         raise Blocked("STORAGE_OWNER_INVALID")
     if any(root==path or root.startswith(path+"/") for path in
            (active_release,"/srv/brebo/office-test/releases","/var/www")):
@@ -242,7 +392,10 @@ def main():
 
 if __name__=="__main__":
     try:
-        main()
+        if sys.argv[1:2] in (["--shared-storage-check"],["--shared-storage-original"]):
+            shared_storage_cli()
+        else:
+            main()
     except Blocked as exc:
         print("MAIL_IMPORT_RUNTIME_ERROR="+str(exc),file=sys.stderr)
         sys.exit(2)
