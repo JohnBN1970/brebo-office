@@ -112,10 +112,10 @@ enum OnSiteReportPayload {
     }
     static func make(event: UUID = UUID(), project: String, package: OnSiteWorkPackage?,
                      kind: OnSiteReportKind, original: String, language: String, material: OnSiteReportMaterial,
-                     photos: [Data], document: OnSiteReportDocument? = nil) throws -> Data {
+                     photos: [Data], document: OnSiteReportDocument? = nil, voice: Data? = nil) throws -> Data {
         guard project.range(of: #"^[1-9][0-9]{0,18}$"#, options: .regularExpression) != nil,
               package == nil || package?.projectId == project,
-              photos.count + (document == nil ? 0 : 1) <= 2, photos.allSatisfy({ !$0.isEmpty && $0.count <= 1_500_000 }) else {
+              photos.count + (document == nil ? 0 : 1) + (voice == nil ? 0 : 1) <= 2, photos.allSatisfy({ !$0.isEmpty && $0.count <= 1_500_000 }) else {
             throw OnSiteAPIError.server("Ongeldige projectkeuze of bijlage.")
         }
         let source = language.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -124,8 +124,8 @@ enum OnSiteReportPayload {
             throw OnSiteAPIError.server("Gebruik een geldige taalcode, bijvoorbeeld uk, ar of zh-Hant, of laat leeg.")
         }
         let body = try text(original, limit: 8000, blank: true)
-        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty || document != nil || kind == .materialRequest else {
-            throw OnSiteAPIError.server("Schrijf een bericht, voeg een foto of PDF toe of vul een materiaalaanvraag in.")
+        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty || document != nil || voice != nil || kind == .materialRequest else {
+            throw OnSiteAPIError.server("Schrijf een bericht, voeg een foto, PDF of spraakopname toe of vul een materiaalaanvraag in.")
         }
         let node: Any = package.map { $0.wbsNodeId as Any } ?? NSNull()
         let revision: Any = package.map { $0.releaseRevision as Any } ?? NSNull()
@@ -138,6 +138,13 @@ enum OnSiteReportPayload {
             "photos": photos.map { $0.base64EncodedString() }
         ]
         if let document { fields["documents"] = [try document.dictionary()] }
+        if let voice {
+            guard voice.count >= 6444, voice.count <= 960044,
+                  try OnSitePCM.wave(Data(voice.dropFirst(44))) == voice else {
+                throw OnSiteAPIError.server("Ongeldige spraakopname.")
+            }
+            fields["voice"] = voice.base64EncodedString()
+        }
         let json = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
         guard json.count <= limit else { throw OnSiteAPIError.server("Melding te groot.") }
         return json
@@ -289,6 +296,7 @@ struct OnSiteReportView: View {
     @State private var material = OnSiteReportMaterial()
     @State private var photos: [Data] = []
     @State private var document: OnSiteReportDocument?
+    @State private var voiceAttachment: Data?
     @State private var chooseDocument = false
     @State private var camera = false
     @State private var voice = false
@@ -298,6 +306,7 @@ struct OnSiteReportView: View {
     @State private var error: String?
     @State private var receipts: [OnSiteReportReceipt] = []
     @State private var receiptError = false
+    private var attachmentCount: Int { photos.count + (document == nil ? 0 : 1) + (voiceAttachment == nil ? 0 : 1) }
 
     var body: some View {
         Form {
@@ -328,9 +337,17 @@ struct OnSiteReportView: View {
                 }
                 Section("Bericht") {
                     TextField("Schrijf of dicteer een bericht", text: $text, axis: .vertical).lineLimit(4...9)
-                    Button { voice = true } label: { Label("Inspreken en vertalen", systemImage: "mic.circle") }
+                    Button { voice = true } label: { Label("Inspreken / spraakbericht", systemImage: "mic.circle") }
                         .disabled(package == nil && project.isEmpty)
                         .accessibilityIdentifier("onsite.report.voice")
+                    if voiceAttachment != nil {
+                        HStack {
+                            Label("Spraakopname bijgevoegd", systemImage: "waveform")
+                            Spacer()
+                            Button(role: .destructive) { voiceAttachment = nil } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                        }
+                        Text("De opname wordt pas bij Verzenden opgeslagen in het projectdossier.").font(.caption)
+                    }
                     if speechDraftReady {
                         Label("Spraaktekst klaar. Controleer en verzend de melding hieronder.", systemImage: "text.bubble")
                             .font(.callout)
@@ -362,7 +379,7 @@ struct OnSiteReportView: View {
                         }
                     }
                     Button { camera = true } label: { Label("Foto maken", systemImage: "camera") }
-                        .disabled(photos.count + (document == nil ? 0 : 1) >= 2 || !UIImagePickerController.isSourceTypeAvailable(.camera))
+                        .disabled(attachmentCount >= 2 || !UIImagePickerController.isSourceTypeAvailable(.camera))
                     Text("Maximaal 2 bijlagen samen. Office verwijdert technische fotometadata.").font(.caption)
                 }
                 Section("Documenten") {
@@ -374,7 +391,7 @@ struct OnSiteReportView: View {
                         }
                     }
                     Button { chooseDocument = true } label: { Label("PDF toevoegen", systemImage: "paperclip") }
-                        .disabled(document != nil || photos.count >= 2)
+                        .disabled(document != nil || attachmentCount >= 2)
                         .accessibilityIdentifier("onsite.report.document")
                     Text("Eén PDF van maximaal 3 MB. Melding inclusief alle bijlagen maximaal 4,3 MB.").font(.caption)
                 }
@@ -414,20 +431,23 @@ struct OnSiteReportView: View {
                         language = empty ? (detected ?? "") : ""
                         speechDraftReady = true
                         voice = false
-                    })
+                    }, onAttach: (attachmentCount < 2 || voiceAttachment != nil) ? { data in
+                        voiceAttachment = data
+                        voice = false
+                    } : nil)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Sluiten") { voice = false } } }
             }
         }
         .sheet(isPresented: $camera) {
             OnSiteReportCamera { image in
                 camera = false
-                guard let image, photos.count + (document == nil ? 0 : 1) < 2 else { return }
+                guard let image, attachmentCount < 2 else { return }
                 do { photos.append(try Self.jpeg(image)) } catch { self.error = error.localizedDescription }
             }.ignoresSafeArea()
         }
         .fileImporter(isPresented: $chooseDocument, allowedContentTypes: [.pdf]) { result in
             do {
-                guard !delivery.pending, !delivery.busy, photos.count < 2 else { return }
+                guard !delivery.pending, !delivery.busy, attachmentCount < 2 else { return }
                 document = try OnSiteReportDocument.read(result.get())
                 error = nil
             } catch { self.error = error.localizedDescription }
@@ -440,10 +460,10 @@ struct OnSiteReportView: View {
     @MainActor private func submit() async {
         do {
             let payload = try OnSiteReportPayload.make(project: package?.projectId ?? project, package: package,
-                kind: kind, original: text, language: language, material: material, photos: photos, document: document)
+                kind: kind, original: text, language: language, material: material, photos: photos, document: document, voice: voiceAttachment)
             error = nil
             if await delivery.enqueue(payload) {
-                text = ""; photos = []; document = nil; material = OnSiteReportMaterial(); language = ""; speechDraftReady = false
+                text = ""; photos = []; document = nil; voiceAttachment = nil; material = OnSiteReportMaterial(); language = ""; speechDraftReady = false
             }
             await loadReceipts()
         } catch { self.error = error.localizedDescription }
