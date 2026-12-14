@@ -7,7 +7,8 @@ body.office-form-page {
 }
 .office-form-page *, .office-form-page *::before, .office-form-page *::after { box-sizing: border-box; }
 .office-form-page > main { max-width: 1040px; margin: 24px auto; padding: 24px; }
-.office-form-page main .office-record-card {
+.office-form-page main .office-record-card,
+.office-calc-launch-page > .office-calc-launch-card {
   max-width: 1100px;
   min-width: 0;
   padding: clamp(16px, 2.5vw, 28px);
@@ -191,3 +192,11 @@ body.office-deal-invitation>main,body.office-deal-invitation .office-shell>main{
 body.office-deal-invitation main form.office-dossier-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 @media(max-width:850px){.office-deal-detail main .workspace-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:480px){.office-deal-detail main :is(.deal-head,.panel),.office-deal-detail .workspace-body>section:not(.panel),body.office-deal-invitation>main,body.office-deal-invitation .office-shell>main{padding:12px}}
+
+
+/* Existing Calc adapter, shared record-form surface and action treatment. */
+.office-calc-launch-page > .office-calc-launch-card{max-width:640px;width:calc(100% - 32px);margin:clamp(20px,8vh,80px) auto;min-width:0}
+.office-calc-launch-page > .office-calc-launch-card button{min-height:44px;padding:10px 18px;border:1px solid #175a91;border-radius:7px;background:#175a91;color:#fff;font:inherit;font-weight:650;cursor:pointer}
+.office-calc-launch-page > .office-calc-launch-card button:disabled{opacity:.6;cursor:wait}
+.office-calc-launch-page > .office-calc-launch-card button:focus-visible{outline:3px solid var(--office-blue,#175a91);outline-offset:3px}
+.office-calc-launch-page > .office-calc-launch-card [role=status]{margin:16px 0 0;overflow-wrap:anywhere}

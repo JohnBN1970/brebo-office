@@ -6,7 +6,7 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
 $nonce=base64_encode(random_bytes(18));
-header("Content-Security-Policy: default-src 'none'; script-src 'nonce-".$nonce."'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; script-src 'nonce-".$nonce."'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method=$_SERVER['REQUEST_METHOD']??'';
 if (!in_array($method,['GET','POST'],true)) {http_response_code(405);header('Allow: GET, POST');exit;}
 $approvalsEnabled=getenv('OFFICE_TEST_ONSITE_HOURS_APPROVAL_ENABLED')==='enabled';
@@ -232,20 +232,18 @@ $localTime=static function(mixed $value):string {
 };
 header('Content-Type: text/html; charset=utf-8');
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
- .'<title>Aanwezigheidscontrole · BREBO Office</title><style>body{font:16px system-ui;margin:2rem auto;max-width:1100px;padding:1rem;color:#243244}'
- .'table{width:100%;border-collapse:collapse;margin-bottom:2rem}th,td{padding:.7rem;border-bottom:1px solid #ccd5df;text-align:left}'
- .'section{padding:1rem}a{color:#245b8a}</style></head><body><main>'
+ .'<title>Aanwezigheidscontrole · BREBO Office</title></head><body class="office-onsite-review-page"><main>'
  .'<p><a href="/office-test/projecten/detail?id='.$id.'&amp;tab=arbeid-inzet">← Arbeid &amp; Inzet · project '.$escape($id).'</a></p>'
  .'<h1>Inzet · project '.$escape($id).'</h1>'
  .'<h2>Weekoverzicht</h2><form method="get"><input type="hidden" name="id" value="'.$escape($id).'">'
  .'<label>Week <input type="week" name="week" value="'.$escape($weekRaw).'"></label> <button type="submit">Toon week</button></form>'
  .'<p>Week vanaf '.$escape($weekStart->format('d-m-Y')).' · afgeronde registraties in deze week. Sessies die in een vorige week begonnen staan ter afzonderlijke beoordeling in de vertrekweek; ze worden niet bij de normale weektotalen opgeteld.</p>'
- .'<table><thead><tr><th>Medewerker</th><th>Bruto kloktijd</th><th>Standaardpauze</th><th>Netto kloktijd</th><th>Goedgekeurde normuren</th><th>Nacalculatie (beoordeeld)</th><th>Verschil netto/norm</th><th>Afgekeurd</th><th>Niet goedgekeurd</th><th>Te beoordelen</th></tr></thead><tbody>'
+ .'<div class="office-review-scroll" role="region" aria-label="Weekoverzicht uren" tabindex="0"><table><thead><tr><th>Medewerker</th><th>Bruto kloktijd</th><th>Standaardpauze</th><th>Netto kloktijd</th><th>Goedgekeurde normuren</th><th>Nacalculatie (beoordeeld)</th><th>Verschil netto/norm</th><th>Afgekeurd</th><th>Niet goedgekeurd</th><th>Te beoordelen</th></tr></thead><tbody>'
  .implode('',array_map(static function(string $person,array $values) use ($escape):string {
    $format=static fn(int $seconds):string=>sprintf('%d:%02d',intdiv($seconds,3600),intdiv($seconds%3600,60));
    return '<tr><td>'.$escape($person).'</td><td>'.$format($values['registered']).'</td><td>'.($values['net_incomplete']?'Controle nodig':$format($values['standard_pause'])).'</td><td>'.($values['net_incomplete']?'Controle nodig':$format($values['actual_net'])).'</td><td>'.$format($values['approved']).'</td><td>'.($values['approved_incomplete']?'Controle nodig':$format($values['actual_approved'])).'</td><td>'.($values['approved_incomplete']?'Controle nodig':(($values['variance']<0?'-':($values['variance']>0?'+':'')).$format(abs($values['variance'])))).'</td><td>'.$format($values['rejected']).'</td><td>'.$format($values['not_approved']).'</td><td>'.$format($values['pending']).'</td></tr>';
  },array_keys($weekly),array_values($weekly)))
- .'</tbody></table>'
+ .'</tbody></table></div>'
  .\Brebo\Office\Inzet\OnSitePresenceReviewView::render($review)
  .($approvalsEnabled ? '<h2>Bulkgoedkeuring</h2><p>Selecteer maximaal 25 nog niet beoordeelde registraties. Normale goedkeuring vult maximaal 8 uur per medewerker per dag, ook over meerdere projecten. Kortere netto registraties tellen naar rato; afwijkingen worden afzonderlijk beoordeeld. Bulkacties worden per registratie geboekt; bij een fout stopt de verwerking en wordt het aantal voltooide boekingen gemeld.</p>'
  .'<form method="post"><input type="hidden" name="id" value="'.$escape($id).'"><input type="hidden" name="week" value="'.$escape($weekRaw).'"><input type="hidden" name="csrf" value="'.$escape($_SESSION['office_onsite_review_csrf']).'">'
@@ -253,7 +251,7 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
    if (isset($interval['review_status']) || ($interval['elapsed_seconds']??0)<1 || ($interval['elapsed_seconds']??0)>86400
        || \Brebo\Office\Inzet\OfficeOnSiteReviewPresentation::local((string)$interval['entered_at'])<$weekStart) return '';
    $key=hash('sha256',(string)$interval['arrival_event_id'].'|'.(string)$interval['departure_event_id']);
-   return '<label style="display:block"><input type="checkbox" name="pairs[]" value="'.$escape($key).'"> Medewerker '.$escape($interval['person_id']).' · '.$escape($localTime($interval['entered_at']??'')).' – '.$escape($localTime($interval['left_at']??'')).' · '.round($interval['elapsed_seconds']/3600,2).' uur</label>';
+   return '<label class="office-review-check"><input type="checkbox" name="pairs[]" value="'.$escape($key).'"> Medewerker '.$escape($interval['person_id']).' · '.$escape($localTime($interval['entered_at']??'')).' – '.$escape($localTime($interval['left_at']??'')).' · '.round($interval['elapsed_seconds']/3600,2).' uur</label>';
  },$review['intervals']??[]))
  .'<button type="submit" name="review_action" value="bulk_approve">Selectie goedkeuren volgens dagreferentie</button></form>'
  .(isset($_GET['bulk_approved'])?'<p role="status">Bulkgoedkeuring verwerkt: '.$escape($_GET['bulk_approved']).' registraties.</p>':'') : '')
@@ -268,7 +266,7 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
    if ($presentation::exception((int)($interval['elapsed_seconds']??0))) {
      if ((int)($interval['elapsed_seconds']??0)<1 || getenv('OFFICE_TEST_ONSITE_REJECTION_SCHEMA_VERIFIED')!=='enabled') return '';
      // A verified, excessive pair may be rejected but never approved/booked.
-     return '<form method="post" id="'.$escape($anchor).'-actie" action=""><input type="hidden" name="id" value="'.$escape($id).'">'
+     return '<form class="office-review-decision" method="post" id="'.$escape($anchor).'-actie" action=""><input type="hidden" name="id" value="'.$escape($id).'">'
        .'<input type="hidden" name="week" value="'.$escape($weekRaw).'"><input type="hidden" name="csrf" value="'.$escape($_SESSION['office_onsite_review_csrf']).'">'
        .'<input type="hidden" name="in_event_id" value="'.$escape($interval['arrival_event_id']).'"><input type="hidden" name="out_event_id" value="'.$escape($interval['departure_event_id']).'">'
        .'<p><strong>! Afwijking: medewerker '.$escape($interval['person_id']).' · '.$escape($localTime($interval['entered_at'])).' – '.$escape($localTime($interval['left_at'])).' · '.$escape($presentation::duration((int)$interval['elapsed_seconds'])).' bruto. Goedkeuren niet toegestaan.</strong></p>'
@@ -280,7 +278,7 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
    $time=\Brebo\Office\Inzet\OfficeInzetStandardTime::measure($start,$end);
    $hm=static fn(int $s)=>sprintf('%d:%02d:%02d',intdiv($s,3600),intdiv($s%3600,60),$s%60);
    $proposal=min($time['net_seconds'],\Brebo\Office\Inzet\OfficeInzetStandardTime::DAY_SECONDS);
-   return '<form method="post" id="'.$escape($anchor).'-actie" action=""><input type="hidden" name="id" value="'.$escape($id).'">'
+   return '<form class="office-review-decision" method="post" id="'.$escape($anchor).'-actie" action=""><input type="hidden" name="id" value="'.$escape($id).'">'
      .'<input type="hidden" name="week" value="'.$escape($weekRaw).'"><input type="hidden" name="csrf" value="'.$escape($_SESSION['office_onsite_review_csrf']).'">'
      .'<input type="hidden" name="in_event_id" value="'.$escape($interval['arrival_event_id']).'">'
      .'<input type="hidden" name="out_event_id" value="'.$escape($interval['departure_event_id']).'">'
