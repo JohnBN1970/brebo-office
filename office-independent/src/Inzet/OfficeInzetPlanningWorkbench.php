@@ -50,8 +50,18 @@ final class OfficeInzetPlanningWorkbench {
         $people[$personKey][$day->format('Y-m-d')][] = $row;
       }
     }
+    $ftdByDay=[];
+    foreach($calendarSnapshot['ftd_comparison']['rows']??[] as $comparison){
+      if(!in_array($comparison['project_id'],$authorizedProjectIds,true))continue;
+      $ftdByDay[$comparison['person_id']][$comparison['work_date']][]=$comparison;
+    }
+    $ftdSeconds=static function(?int $seconds):string {
+      if($seconds===null)return 'Onbekend';
+      $sign=$seconds<0?'-':'';$seconds=abs($seconds);
+      return $sign.sprintf('%d:%02d:%02d',intdiv($seconds,3600),intdiv($seconds%3600,60),$seconds%60);
+    };
     // Actual hours are visible even when the employee has no planned shift.
-    foreach (array_unique(array_merge(array_keys($approvedMinutes??[]),array_keys($registeredMinutes??[]),array_keys($personNames))) as $id) {
+    foreach (array_unique(array_merge(array_keys($approvedMinutes??[]),array_keys($registeredMinutes??[]),array_keys($personNames),array_keys($ftdByDay))) as $id) {
       $id=(int)$id;
       if($id<1)continue;
       $key='person:'.$id;
@@ -106,18 +116,18 @@ final class OfficeInzetPlanningWorkbench {
           : ($capacity===null ? 'neutral' : ($difference === null ? ($calendar!==null&&$capacity>0&&$dayMinutes>0 ? ($percent>=90?'orange':($calendarSnapshot['availability']!==null?'green':'neutral')) : 'neutral')
           : (abs($difference) <= 30 ? 'green' : (abs($difference) <= 60 ? 'orange' : 'red'))));
         $palette = [
-          'neutral'=>['#2563eb','#eff6ff',$capacity===null?'Dagreferentie niet beschikbaar':'Nog geen OnSite-vergelijking'],
-          'green'=>['#15803d','#f0fdf4',$difference===null?'Binnen dagreferentie; nog niet vergeleken':'Binnen 30 minuten afwijking'],
-          'orange'=>['#c2410c','#fff7ed',$difference===null?'Capaciteit bijna volledig benut':'Afwijking 31 tot 60 minuten'],
-          'red'=>['#b91c1c','#fef2f2',$absenceConflict?'Conflict met verlof of niet-beschikbaarheid':($over?($capacity===0?'Inzet op niet-beschikbare dag':'Overbezetting boven 100%'):'Afwijking groter dan 60 minuten')],
+          'neutral'=>$capacity===null?'Dagreferentie niet beschikbaar':($dayMinutes===0&&$registered===null?'Niet ingepland':'Nog geen OnSite-vergelijking'),
+          'green'=>$difference===null?'Binnen dagreferentie; nog niet vergeleken':'Binnen 30 minuten afwijking',
+          'orange'=>$difference===null?'Capaciteit bijna volledig benut':'Afwijking 31 tot 60 minuten',
+          'red'=>$absenceConflict?'Conflict met verlof of niet-beschikbaarheid':($over?($capacity===0?'Inzet op niet-beschikbare dag':'Overbezetting boven 100%'):'Afwijking groter dan 60 minuten'),
         ];
-        [$barColor,$cellColor,$statusLabel] = $palette[$severity];
-        $html .= '<td class="inzet-status-' . $severity . '" style="vertical-align:top;min-width:105px;background:' . $cellColor . '">'
+        $statusLabel = $palette[$severity];
+        $html .= '<td class="inzet-status-' . $severity . '">'
           . '<div class="inzet-day-capacity" aria-label="Gepland ' . $escape($hours) . ' uur, ' . ($percent===null?'dagreferentie onbekend':$percent . '% van dagreferentie') . '">'
           . '<small>Gepland: ' . $escape($hours) . ' u (' . ($percent===null?'referentie onbekend':$percent.'%') . ')</small>'
-          . '<small style="display:block;color:' . $barColor . '">' . $escape($statusLabel) . '</small>'
+          . '<small class="inzet-status-label">' . $escape($statusLabel) . '</small>'
           . '<div class="inzet-layout-6" role="img" aria-label="' . ($percent===null?'dagreferentie onbekend':$percent.'% van dagreferentie') . '; ' . $escape($statusLabel) . '">'
-          . '<div style="height:100%;width:' . $barWidth . '%;background:' . $barColor . '"></div></div></div>';
+          . '<progress class="inzet-capacity-fill" max="100" value="' . $barWidth . '" aria-label="' . $escape($statusLabel) . '"></progress></div></div>';
         if($calendar!==null) {
           if($calendar['holiday']!=='')$html.='<small class="inzet-layout-4">'.$escape($calendar['holiday']).'</small>';
           if($calendar['absence']!=='')$html.='<small class="inzet-layout-4">'.$escape($calendar['absence']).($calendar['full_absence']?'':' · deel van dag').'</small>';
@@ -132,6 +142,27 @@ final class OfficeInzetPlanningWorkbench {
           $difference = $actualMinutes - $dayMinutes;
           $html .= '<small class="inzet-layout-4">OnSite goedgekeurd: ' . number_format($actualMinutes / 60, 2, ',', '.')
             . ' u · Afwijking: ' . ($difference > 0 ? '+' : '') . number_format($difference / 60, 2, ',', '.') . ' u</small>';
+        }
+        foreach($ftdByDay[$personId][$date]??[] as $comparison){
+          $label=match($comparison['state']){
+            'outside_margin'=>'ROOD · Buiten ingestelde marge',
+            'inside_margin'=>'Binnen ingestelde marge · geen vrijgave',
+            'source_stale'=>'Verlopen FTD-bron',
+            'source_review'=>'FTD-bron vereist beoordeling',
+            'source_missing'=>'FTD-bron ontbreekt',
+            'claim_missing'=>'Geschreven uren ontbreken',
+            'clock_review'=>'Klokbron onvolledig of nog open',
+            'tolerance_missing'=>'Marge niet ingesteld',
+            'precision_review'=>'Exacte decimalen beoordelen',
+            default=>'Broncontrole vereist',
+          };
+          $written=$comparison['written_hours_decimal']===null?'Onbekend':str_replace('.',',',$comparison['written_hours_decimal']).' u';
+          $delta=$comparison['difference_seconds'];
+          $html.='<details class="inzet-layout-7"><summary class="inzet-status-label">'.$escape($projectNames[$comparison['project_id']]??('Project #'.$comparison['project_id'])).' · '.$escape($label).'</summary>'
+            .'<small class="inzet-layout-4">FTD geschreven: '.$escape($written).'</small>'
+            .'<small class="inzet-layout-4">OnSite netto (u:m:s): '.$escape($ftdSeconds($comparison['onsite_net_seconds'])).'</small>'
+            .'<small class="inzet-layout-4">Verschil geschreven − netto: '.$escape(($delta!==null&&$delta>0?'+':'').$ftdSeconds($delta)).'</small>'
+            .'<small class="inzet-layout-4">Alleen-lezen bronvergelijking; geen Office-goedkeuring.</small></details>';
         }
         foreach ($shiftsByDay[$date] ?? [] as $shift) {
           $html .= '<div class="inzet-layout-7">'
@@ -191,12 +222,11 @@ final class OfficeInzetPlanningWorkbench {
     }
     $escape = static fn(mixed $value): string =>
       htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    $html = '<section class="inzet-planning" aria-labelledby="inzet-planning-heading">'
-      . '<h2 id="inzet-planning-heading">Projectteams en planning</h2>'
-      . '<p>Kies een project om de bestaande project- en gebouwgegevens te bekijken. '
-      . 'Het weekrooster verschijnt hieronder zodra de Office-testkoppeling is vrijgegeven.</p>';
+    $html = '<details class="inzet-planning" aria-labelledby="inzet-planning-heading">'
+      . '<summary id="inzet-planning-heading">Projectteams en planning <span>'.count($projects).' projecten</span></summary>'
+      . '<p>Projectgegevens en gekoppelde medewerkers binnen jouw rechten.</p>';
     if ($projects === []) {
-      return $html . '<p>Geen projecten beschikbaar binnen jouw rechten.</p></section>';
+      return $html . '<p>Geen projecten beschikbaar binnen jouw rechten.</p></details>';
     }
     $html .= '<div class="inzet-project-cards inzet-layout-8">';
     foreach ($projects as $project) {
@@ -211,8 +241,7 @@ final class OfficeInzetPlanningWorkbench {
         . '<small class="inzet-layout-10">' . $escape($code) . '</small>'
         . '<h3 class="inzet-layout-11"><a href="' . $escape($url) . '">' . $escape($title !== '' ? $title : 'Project #' . $id) . '</a></h3>'
         . '<p class="inzet-layout-11">Status: ' . $escape($status !== '' ? $status : 'Onbekend') . '</p>'
-        . '<small>' . (is_int($buildings) ? $buildings : 0) . ' gekoppelde gebouwen</small>'
-        . '</article>';
+        . '<small>' . (is_int($buildings) ? $buildings : 0) . ' gekoppelde gebouwen</small>';
       if (array_key_exists($id, $projectTeams) && is_array($projectTeams[$id])) {
         require_once __DIR__ . '/OfficeInzetProjectTeamView.php';
         $editPrefix = getenv('OFFICE_TEST_INZET_PERSONNEL_WRITE_ENABLED') === 'enabled'
@@ -221,7 +250,8 @@ final class OfficeInzetPlanningWorkbench {
           ? $basePath . '/projecten?view=inzet&profile_project=' . $id . '&profile_person=' : null;
         $html .= OfficeInzetProjectTeamView::render($projectTeams[$id], $title, $editPrefix);
       }
+      $html .= '</article>';
     }
-    return $html . '</div></section>';
+    return $html . '</div></details>';
   }
 }

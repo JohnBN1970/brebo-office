@@ -367,15 +367,35 @@ try {
         'edit'=>is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '',
         'submitted'=>$method === 'POST' && $error !== '' ? $_POST : [],
     ];
-    if($method==='GET'&&$context['can_manage']&&!$jsonRequested
-        &&!isset($_GET['view'])&&!isset($_GET['report'])&&in_array($tab,['inspection','defects','measures'],true)&&$context['edit']===''){
+    if(($method==='GET'||$error!=='')&&$context['can_manage']&&!$jsonRequested
+        &&!isset($_GET['view'])&&!isset($_GET['report'])&&in_array($tab,['inspection','defects','measures'],true)){
         $context['reference_library']=['available'=>false,'message'=>'Bronbibliotheken nog niet privé geactiveerd. Handmatige registratie blijft beschikbaar.'];
         if(getenv('OFFICE_TEST_MJOP_REFERENCE_ENABLED')==='enabled'){
             require_once $src.'Maintenance/OfficeMaintenanceReferenceLibrary.php';
             try{
                 $library=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::load((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT'));
-                $context['reference_library']=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::workspace($library,$state['dossier'],$tab,$_GET);
-                $context['reference_defaults']=$context['reference_library']['draft'];
+                // Minimal navigation metadata, after building and manage authorization.
+                $context['reference_parts']=array_values(array_map(static fn(array $row):array=>['code'=>$row['code'],'description'=>$row['description']],$library['parts']));
+                $context['reference_library']=null;
+                if($method==='GET'){
+                    $query=$_GET;$referenceTab=$tab;$edit=$context['edit'];
+                    $newContext=false;
+                    if($tab==='inspection'&&preg_match('/^(new-defect|new-measure|new-measure-for-defect):(.+)$/D',$edit,$m)){
+                        $referenceTab=$m[1]==='new-defect'?'defects':'measures';
+                        $newContext=true;$query=[];
+                        if($m[1]==='new-measure-for-defect'){
+                            foreach($state['dossier']['defects'] as $row)if($row['id']===$m[2]){
+                                $query=['reference_element'=>$row['element_id'],'reference_defect'=>$row['id']];break;
+                            }
+                        }else $query=['reference_element'=>$m[2]];
+                    }
+                    if($edit===''||$newContext){
+                        if($referenceTab!=='inspection'&&!array_key_exists('reference_element',$query))
+                            $query['reference_element']=$context['part']!==''?$context['part']:($state['dossier']['elements'][0]['id']??'');
+                        $context['reference_library']=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::workspace($library,$state['dossier'],$referenceTab,$query);
+                        $context['reference_defaults']=$context['reference_library']['draft'];
+                    }
+                }
             }catch(Throwable $e){
                 error_log('MJOP reference library: '.get_class($e));
                 $context['reference_library']=['available'=>false,'message'=>'Bronbibliotheek of selectie niet beschikbaar. Controleer de private import en kies opnieuw.'];

@@ -72,6 +72,7 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test'
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 $maintenanceAssets = [
   '/office-test/assets/office-maintenance.css' => ['office-maintenance.css','text/css'],
+  '/office-test/assets/office-stock.css' => ['office-stock.css','text/css'],
   '/office-test/assets/office-maintenance.js' => ['office-maintenance.js','application/javascript'],
 ];
 if (is_string($path) && isset($maintenanceAssets[$path])) {
@@ -97,8 +98,15 @@ if (isset($calculationAssets[$path]) && in_array($_SERVER['REQUEST_METHOD'] ?? '
   exit;
 }
 
+// Explicit test-only route; handler repeats host, DB and feature gates.
+if ($path === '/office-test/api/customer-intake/v1/request') {
+  require $private . '/public/office-deal-customer-intake-api.php';
+  exit;
+}
 $routes = [
   '/office-test/materialen' => 'office-materials.php',
+  '/office-test/resources/voorraad' => 'office-stock.php',
+  '/office-test/instellingen/voorraad' => 'office-stock.php',
   '/office-test/onderhoud' => 'office-maintenance.php',
   '/office-test/beheer/ai-kennis' => 'office-ai-knowledge.php',
   '/office-test/calculatie' => 'office-calc-crm-workbench.php',
@@ -143,6 +151,7 @@ $routes = [
   '/office-test/finance/concept' => 'office-finance-draft.php',
   '/office-test/inzet/dienst/nieuw' => 'office-inzet-shift-create.php',
   '/office-test/inzet/importcontrole' => 'office-inzet-import-review.php',
+  '/office-test/instellingen/integraties/ftd' => 'office-ftd-project-import.php',
   '/office-test/inzet/dienst/annuleren' => 'office-inzet-shift-cancel.php',
   '/office-test/inzet/dienst/verplaatsen' => 'office-inzet-shift-reschedule.php',
   '/office-test/inzet/aanwezigheid' => 'office-onsite-presence-review.php',

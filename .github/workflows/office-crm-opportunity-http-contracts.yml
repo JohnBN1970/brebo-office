@@ -8,6 +8,18 @@ on:
       - 'office-independent/deployment/hostinger/install-office-crm-opportunities-test.php'
       - 'office-independent/deployment/sql/office-crm-deal-intake.sql'
       - 'office-independent/src/Crm/OfficeCrmDealIntake.php'
+      - 'office-independent/src/Crm/OfficeDealQuestionnaire.php'
+      - 'office-independent/src/Crm/OfficeDealCustomer*.php'
+      - 'office-independent/deployment/sql/office-crm-deal-customer-intake.sql'
+      - 'scripts/deployment/office_test_deal_customer_intake_migration.php'
+      - 'office-independent/tests/OfficeDealCustomerIntakeMySqlTest.php'
+      - 'office-independent/tests/OfficeDealCustomerIntakeHttpContractTest.php'
+      - 'office-independent/public/office-deal-customer-intake-api.php'
+      - 'office-independent/public/index.php'
+      - 'office-independent/src/Process/OfficeLeadQualification.php'
+      - 'office-independent/src/Process/OfficeFr201*.php'
+      - 'office-independent/public/crm-new-requests.php'
+      - 'office-independent/tests/OfficeLeadDealQuestionnaireTest.php'
       - 'office-independent/src/Intake/OfficeNavigation.php'
       - 'office-independent/tests/OfficeCrmOpportunityHttpContractsTest.php'
       - 'office-independent/tests/OfficeCrmDealIntakeMySqlTest.php'
@@ -51,5 +63,11 @@ jobs:
           php -l office-independent/src/Crm/OfficeCrmDealIntake.php
           php -l scripts/deployment/office_test_deal_intake_migration.php
           php office-independent/tests/OfficeCrmOpportunityHttpContractsTest.php
+          php office-independent/tests/OfficeLeadDealQuestionnaireTest.php
+          php office-independent/tests/test_fr201_form_view.php
+          php office-independent/tests/test_process_form_fr201_readonly.php
+          php office-independent/tests/test_process_form_fr201_crm_integration.php
+          php office-independent/tests/test_process_form_fr201_partial_revision.php
+          php office-independent/tests/OfficeDealCustomerIntakeHttpContractTest.php
           php office-independent/tests/OfficeCrmDealIntakeMySqlTest.php
           php office-independent/tests/OfficeCrmDealIntakeVpsMigrationContractTest.php

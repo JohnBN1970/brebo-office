@@ -54,7 +54,15 @@ final class OfficeFinanceDashboard {
     $h.=self::metric('Brutomarge',$margin,$margin===null?'Kostengrondslag nog te bevestigen':'Omzet − directe kosten − arbeid · excl. btw',$margin===null?'neutral':($margin<0?'red':'green'),$admin.'?tab=review','◈');
     $h.=self::metric('Bedrijfsresultaat YTD',$result,$result===null?'Kosten en overhead nog te bevestigen':'Brutomarge − overhead · excl. btw',$result===null?'neutral':($result<0?'red':'green'),$admin.'?tab=review','≋');
     $h.=self::metric('Openstaande verkoopfacturen',$v('outstanding_gross_cents'),isset($s['overdue_gross_cents'])?'Waarvan vervallen: '.self::money((int)$s['overdue_gross_cents']).' · incl. btw':'Verzonden facturen minus ontvangsten · incl. btw','amber',$sale,'◷');
-    $h.=self::metric('Te factureren',$v('unbilled_net_cents'),'Resterende vrijgegeven aanneemsom · excl. btw','purple',$sale.'?terms=1','▤');
+    $contractNote = 'Resterende vrijgegeven aanneemsom · excl. btw';
+    if (($s['draft_contract_count'] ?? 0) > 0) {
+      $contractNote = $v('unbilled_net_cents') === null
+        ? 'Conceptcontracten aanwezig. Controleer de contractvrijgave en het termijnschema.'
+        : $contractNote.' · conceptcontracten buiten het bedrag';
+    }
+    $termLink = $sale.'?terms=1';
+    if ((int)($data['project']['office_project_id'] ?? 0) > 0) $termLink .= '&project_id='.(int)$data['project']['office_project_id'];
+    $h.=self::metric('Te factureren',$v('unbilled_net_cents'),$contractNote,'purple',$termLink,'▤');
     if($bankAllowed){[$total,$note]=self::bankTotal($data);$h.=self::metric('Totaal banksaldo',$total,$note,$total===null?'neutral':($total<0?'red':'teal'),$url('finance/betaalcentrum'),'◉');}
     else $h.=self::metric('Conceptfacturen',$v('draft_gross_cents'),($available&&isset($s['draft_count'])?(int)$s['draft_count'].' concepten · nog geen omzet · incl. btw':'Concepten nog niet beschikbaar'),'purple',$sale,'▤');
     $h.='</div><div class="fd-chart-grid"><section class="fd-panel"><div class="fd-panel-head"><div><span class="fd-eyebrow">ONTWIKKELING</span><h3>Omzet & geboekte kosten</h3></div><span class="fd-tag">Excl. btw</span></div>'.self::monthly($c,$today).'<p class="fd-note">Laatste maximaal zes maanden van dit jaar. Geboekte kosten bevatten directe kosten, gewaardeerde uren en overhead; concepten tellen niet mee.</p></section>';

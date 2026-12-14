@@ -11,8 +11,8 @@ concurrency:
   group: office-test-central-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  validate:
-    name: Office-test source gate
+  core:
+    name: Office-test core regression
     runs-on: ubuntu-latest
     services:
       report-db:
@@ -54,15 +54,6 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: integration-api/package-lock.json
-      - name: Verify Calc and Marketing AI proposal and Integration API contracts
-        working-directory: integration-api
-        run: |
-          set -euo pipefail
-          npm ci
-          npm run typecheck
-          npm run test
-          npx vitest run --config vitest.marketing.config.ts
-          npm run deploy:dry-run
       - name: Verify Hostinger deployment shell syntax
         run: bash -n scripts/deployment/deploy_office_test.sh
       - name: Verify VPS deployment shell syntax
@@ -90,6 +81,22 @@ jobs:
           set -euo pipefail
           find office-independent scripts/deployment -type f -name '*.php' -print0 | xargs -0 -r -n 1 -P 4 php -l > /tmp/php-lint.log || { grep -v 'No syntax errors' /tmp/php-lint.log; exit 1; }
           echo OFFICE_SOURCE_LINT_PASS
+      - name: Verify native innovation register with authenticated HTTP on isolated MySQL
+        env:
+          OFFICE_INNOVATION_CI_DSN: mysql:host=127.0.0.1;port=3307;dbname=brebo_office_test;charset=utf8mb4
+          OFFICE_INNOVATION_CI_USER: innovation_ci
+          OFFICE_INNOVATION_CI_PASSWORD: innovation_ci_fixture
+        run: |
+          set -euo pipefail
+          php <<'PHP'
+          <?php
+          $db = new PDO('mysql:host=127.0.0.1;port=3307;charset=utf8mb4', 'root', 'fixture-root-only', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec('CREATE DATABASE brebo_office_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+          $db->exec("CREATE USER 'innovation_ci'@'%' IDENTIFIED BY 'innovation_ci_fixture'");
+          $db->exec("GRANT ALL ON brebo_office_test.* TO 'innovation_ci'@'%'");
+          PHP
+          php office-independent/tests/OfficeInnovationIdeaTest.php
+          php office-independent/tests/OfficeInnovationIdeaHttpTest.php
       - name: Verify connected Marketing workspace and intake boundaries
         run: |
           set -euo pipefail
@@ -187,12 +194,38 @@ jobs:
           set -euo pipefail
           php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_ONSITE_REPORT_TEST_USER"), getenv("OFFICE_ONSITE_REPORT_TEST_PASSWORD")); $db->exec("CREATE DATABASE onsite_project_reports_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
           php office-independent/tests/OfficeOnSiteProjectReportsMariaDbTest.php
+      - name: Verify physical stock, audit and concurrent reservations on isolated MariaDB
+        env:
+          OFFICE_STOCK_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_stock_ledger_ci;charset=utf8mb4
+          OFFICE_STOCK_CI_USER: root
+          OFFICE_STOCK_CI_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_STOCK_CI_USER"), getenv("OFFICE_STOCK_CI_PASSWORD")); $db->exec("CREATE DATABASE office_stock_ledger_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/StockLedgerMariaDbTest.php
       - name: Verify canonical Calc building truth reader
         run: php office-independent/tests/OfficeCalcBuildingTruthReaderTest.php
       - name: Verify canonical native building columns
         run: php office-independent/tests/OfficeCanonicalBuildingColumnsContractTest.php
       - name: Verify existing project-to-building linking
         run: php office-independent/tests/OfficeProjectExistingBuildingLinkContractTest.php
+      - name: Verify private native Calc Access review contract
+        run: |
+          python3 scripts/ci/test_calc_access_preview.py
+          python3 scripts/ci/test_calc_access_archive.py
+          php office-independent/tests/OfficeArchiveUploadTest.php
+          php -l scripts/calc/process_uploaded_archive.php
+          python3 scripts/ci/test_uploaded_archive_processing.py
+          python3 scripts/ci/test_project_document_evidence.py
+          php office-independent/tests/OfficeArchiveAddressReviewTest.php
+          php office-independent/tests/OfficeArchiveBuildingApplyTest.php
+          # Runner Python and the fixed VPS worker entrypoint must both
+          # execute the raw metadata guards and decoder/worker regressions.
+          python3 --version
+          /usr/bin/python3 --version
+          /usr/bin/python3 scripts/ci/test_calc_access_archive.py
+          /usr/bin/python3 scripts/ci/test_uploaded_archive_processing.py
+          python3 scripts/ci/test_archive_worker_release.py
       - name: Verify Calc housing quantity read contract
         run: |
           php office-independent/tests/OfficeCalcHousingQuantityReaderTest.php
@@ -340,6 +373,45 @@ jobs:
           python3 -c 'from pathlib import Path; print(Path("office-independent/src/Project/Projectmanager/integrated-v27.html").read_text().split("<script>", 1)[1].split("</script>", 1)[0])' | node --check
       - name: Validate native project detail repository
         run: php office-independent/tests/OfficeNativeProjectRepositoryTest.php
+      - name: Validate FTD project import preview
+        run: |
+          php office-independent/tests/OfficeFtdProjectImportPreviewTest.php
+          php office-independent/tests/OfficeFtdProjectTransferTest.php
+      - name: Validate FTD written hours reception and variance
+        run: php office-independent/tests/OfficeFtdHoursSnapshotTest.php
+      - name: Validate FTD personnel identity preview
+        run: php office-independent/tests/OfficeFtdPersonImportPreviewTest.php
+      - name: Verify reviewed FTD personnel links on isolated MariaDB
+        env:
+          OFFICE_FTD_PERSON_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_ftd_person_ci;charset=utf8mb4
+          OFFICE_FTD_PERSON_CI_USER: root
+          OFFICE_FTD_PERSON_CI_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_FTD_PERSON_CI_USER"), getenv("OFFICE_FTD_PERSON_CI_PASSWORD")); $db->exec("CREATE DATABASE office_ftd_person_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeFtdPersonLinkStoreMariaDbTest.php
+      - name: Validate FTD read-only transport and snapshot reconciliation
+        run: php office-independent/tests/OfficeFtdHoursSyncTest.php
+      - name: Validate FTD week comparison and cross-project clock evidence
+        run: php office-independent/tests/OfficeFtdWeekComparisonTest.php
+      - name: Verify private FTD source snapshots and watermark on isolated MariaDB
+        env:
+          OFFICE_FTD_SNAPSHOT_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_ftd_hours_ci;charset=utf8mb4
+          OFFICE_FTD_SNAPSHOT_CI_USER: root
+          OFFICE_FTD_SNAPSHOT_CI_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_FTD_SNAPSHOT_CI_USER"), getenv("OFFICE_FTD_SNAPSHOT_CI_PASSWORD")); $db->exec("CREATE DATABASE office_ftd_hours_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeFtdHoursSnapshotStoreMariaDbTest.php
+      - name: Verify authorized FTD week source on isolated MariaDB
+        env:
+          OFFICE_FTD_WEEK_CI: enabled
+          OFFICE_FTD_WEEK_CI_USER: root
+          OFFICE_FTD_WEEK_CI_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_FTD_WEEK_CI_USER"), getenv("OFFICE_FTD_WEEK_CI_PASSWORD")); $db->exec("CREATE DATABASE u213420663_office_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeFtdWeekSourceMariaDbTest.php
       - name: Verify maintenance registration, scenario finance and authenticated HTTP
         env:
           MJOP_SCHEMA_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=brebo_office_test;charset=utf8mb4
@@ -411,20 +483,9 @@ jobs:
           php office-independent/tests/OfficeVpsDashboardActivationTest.php
           php office-independent/tests/OfficePersonalDashboardIntegrationTest.php
           php office-independent/tests/OfficePersonalDashboardRouteTest.php
+          php office-independent/tests/OfficeMailAiPreviewTest.php
           php office-independent/tests/OfficeWorkspaceLinksHttpTest.php
           SALES_JSDOM_MODULE="$RUNNER_TEMP/sales-dom/node_modules/jsdom" node office-independent/tests/OfficeDashboardDomTest.cjs
-      - name: Verify CompanyControl workspace readability in Chromium
-        env:
-          OFFICE_WORKSPACE_BROWSER_ARTIFACTS: ${{ runner.temp }}/companycontrol-workspace-browser
-        run: python3 scripts/ci/test_companycontrol_workspace_browser.py
-      - name: Preserve CompanyControl browser evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: companycontrol-workspace-browser
-          path: ${{ runner.temp }}/companycontrol-workspace-browser
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Validate CRM project handoff against both persisted mapping paths
         run: php office-independent/tests/OfficeCrmProjectHandoffTest.php
       - name: Validate native CRM direct project adapter
@@ -445,6 +506,66 @@ jobs:
           python3 -m py_compile office-independent/deployment/hostinger/mount-project-detail-v3.py
           for file in office-independent/tests/test_project_kickstart_*.php office-independent/tests/test_project_execution_start_gate.php; do php "$file"; done
           python3 office-independent/tests/test_project_kickstart_mount.py
+  integration_api:
+    name: Office-test AI and API regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: integration-api/package-lock.json
+      - name: Verify Calc and Marketing AI proposal and Integration API contracts
+        working-directory: integration-api
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run typecheck
+          npm run test
+          npx vitest run --config vitest.marketing.config.ts
+          npm run deploy:dry-run
+
+  workspace_browser:
+    name: Office-test workspace browser regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, bcmath, curl, zip, simplexml, gd
+          coverage: none
+      - name: Verify CompanyControl workspace readability in Chromium
+        env:
+          OFFICE_WORKSPACE_BROWSER_ARTIFACTS: ${{ runner.temp }}/companycontrol-workspace-browser
+        run: python3 scripts/ci/test_companycontrol_workspace_browser.py
+      - name: Preserve CompanyControl browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: companycontrol-workspace-browser
+          path: ${{ runner.temp }}/companycontrol-workspace-browser
+          if-no-files-found: ignore
+          retention-days: 7
+
+  validate:
+    name: Office-test source gate
+    runs-on: ubuntu-latest
+    needs: [core, integration_api, workspace_browser]
+    if: always()
+    steps:
+      - name: Require every regression group to succeed
+        env:
+          CORE: ${{ needs.core.result }}
+          API: ${{ needs.integration_api.result }}
+          BROWSER: ${{ needs.workspace_browser.result }}
+        run: |
+          set -euo pipefail
+          test "$CORE" = success
+          test "$API" = success
+          test "$BROWSER" = success
+          echo OFFICE_SOURCE_GATE_PASS
   inventory:
     name: Office-test deployment and acceptance
     environment: office-test

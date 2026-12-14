@@ -114,6 +114,27 @@ if ((int)$unique!==1) throw new RuntimeException('ACTUAL_LABOUR_UNIQUE_INDEX_MIS
 $labourRecord=$db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id,checksum) VALUES (?,?)');
 $labourRecord->execute([$labourMigrationId,$labourChecksum]);
 echo "OFFICE_TEST_ACTUAL_LABOUR_SCHEMA_PASS\n";
+// Only add the sales PDF archive where the native sales registration already exists.
+if((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_finance_sales_invoice'")->fetchColumn()===1){
+    require_once $candidate.'/src/Sales/OfficeSalesIssuedDocument.php';
+    $issuedSql=\Brebo\Office\Sales\OfficeSalesIssuedDocument::schema();
+    if(!str_starts_with($issuedSql,'CREATE TABLE IF NOT EXISTS office_finance_sales_issued_document ('))throw new RuntimeException('UNREVIEWED_SALES_PDF_MIGRATION');
+    $issuedId='sales-issued-pdf-v1';$issuedHash=hash('sha256',$issuedSql);
+    $lookup=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');$lookup->execute([$issuedId]);$previous=$lookup->fetchColumn();
+    if($previous!==false&&!hash_equals((string)$previous,$issuedHash))throw new RuntimeException('SALES_PDF_MIGRATION_CHECKSUM_CHANGED');
+    $columns=$db->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_finance_sales_issued_document' ORDER BY ORDINAL_POSITION")->fetchAll(PDO::FETCH_COLUMN);
+    $expected=['invoice_id','invoice_number','delivery_id','pdf_bytes','sha256','archived_at'];
+    if($columns!==[]&&$columns!==$expected)throw new RuntimeException('SALES_PDF_SCHEMA_MISMATCH');
+    $db->exec($issuedSql);
+    $columns=$db->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_finance_sales_issued_document' ORDER BY ORDINAL_POSITION")->fetchAll(PDO::FETCH_COLUMN);
+    if($columns!==$expected)throw new RuntimeException('SALES_PDF_SCHEMA_UNVERIFIED');
+    $types=$db->query("SELECT COLUMN_NAME,DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_finance_sales_issued_document'")->fetchAll(PDO::FETCH_KEY_PAIR);
+    if(($types['pdf_bytes']??'')!=='longblob')throw new RuntimeException('SALES_PDF_BLOB_UNVERIFIED');
+    $unique=$db->query("SELECT MIN(COLUMN_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_finance_sales_issued_document' AND NON_UNIQUE=0 GROUP BY INDEX_NAME HAVING COUNT(*)=1")->fetchAll(PDO::FETCH_COLUMN);
+    if(!in_array('invoice_id',$unique,true)||!in_array('delivery_id',$unique,true))throw new RuntimeException('SALES_PDF_UNIQUE_UNVERIFIED');
+    $db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id,checksum) VALUES (?,?)')->execute([$issuedId,$issuedHash]);
+    echo "OFFICE_TEST_SALES_PDF_SCHEMA_PASS\n";
+}else echo "OFFICE_TEST_SALES_PDF_SCHEMA_SKIPPED_NO_SALES\n";
 echo "OFFICE_TEST_ADDITIVE_MIGRATIONS_PASS\n";
 
 // Read gate for the existing locked Calc baseline. No new or parallel budget tables.
@@ -418,4 +439,65 @@ officeTestMigrateMarketingContent($db, $candidate);
 // Office-test installer; the VPS requires its separate approved DB preflight.
 require_once __DIR__.'/office_test_deal_intake_migration.php';
 officeTestMigrateDealIntake($db, $candidate);
+require_once __DIR__.'/office_test_deal_customer_intake_migration.php';
+officeTestMigrateDealCustomerIntake($db, $candidate);
 
+// Stock reservations require the independently verified procurement parents.
+// Install only through the existing isolated test installer after explicit approval.
+if (getenv('OFFICE_TEST_STOCK_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_stock_ledger_migration.php';
+    officeTestMigrateStockLedger($db, $candidate);
+}
+
+// Explicitly approved isolated FTD identity migration; no runtime activation.
+if (getenv('OFFICE_TEST_FTD_PROJECT_MAPPING_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_ftd_project_link_migration.php';
+    officeTestMigrateFtdProjectLinks($db, $candidate);
+}
+
+// Explicitly approved isolated FTD person links; no runtime activation.
+if (getenv('OFFICE_TEST_FTD_PERSON_LINK_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_ftd_person_link_migration.php';
+    officeTestMigrateFtdPersonLinks($db, $candidate);
+}
+
+// Internal innovation ideas are Office-owned business data, not broker/outbox records.
+// Explicit isolated-schema opt-in only; no runtime feature activation is performed here.
+if (getenv('OFFICE_TEST_INNOVATION_IDEAS_SCHEMA_INSTALL') === 'enabled') {
+    require_once $candidate.'/src/Approval/OfficeInnovationIdeaSchema.php';
+    $innovationStatements=\Brebo\Office\Approval\OfficeInnovationIdeaSchema::statements();
+    $innovationTables=array_keys(\Brebo\Office\Approval\OfficeInnovationIdeaSchema::COLUMNS);
+    if (count($innovationStatements)!==2 || $innovationTables!==[
+        'office_innovation_ideas','office_innovation_idea_events'
+    ]) throw new RuntimeException('UNREVIEWED_INNOVATION_IDEA_MIGRATION');
+    foreach ($innovationStatements as $index=>$statement) {
+        if (!str_starts_with($statement,'CREATE TABLE IF NOT EXISTS '.$innovationTables[$index].' (')
+            || !str_ends_with($statement,'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4')) {
+            throw new RuntimeException('UNREVIEWED_INNOVATION_IDEA_DDL');
+        }
+    }
+    $present=$db->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+        AND TABLE_NAME IN ('office_innovation_ideas','office_innovation_idea_events')")->fetchAll(PDO::FETCH_COLUMN);
+    if ($present!==[] && count($present)!==2) throw new RuntimeException('PARTIAL_INNOVATION_IDEA_SCHEMA');
+    $id=\Brebo\Office\Approval\OfficeInnovationIdeaSchema::MIGRATION;
+    $checksum=hash('sha256',implode(';',$innovationStatements));
+    $lookup=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+    $lookup->execute([$id]);$previous=$lookup->fetchColumn();
+    if ($previous!==false&&!hash_equals((string)$previous,$checksum)) {
+        throw new RuntimeException('INNOVATION_IDEA_MIGRATION_CHECKSUM_CHANGED');
+    }
+    if ($present===[] && $previous!==false) throw new RuntimeException('REGISTERED_INNOVATION_IDEA_SCHEMA_MISSING');
+    if ($present!==[] && $previous===false) throw new RuntimeException('UNREGISTERED_INNOVATION_IDEA_SCHEMA');
+    foreach ($innovationStatements as $statement) $db->exec($statement);
+    if (!\Brebo\Office\Approval\OfficeInnovationIdeaSchema::ready($db)) {
+        throw new RuntimeException('INNOVATION_IDEA_SCHEMA_UNVERIFIED');
+    }
+    $db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id,checksum) VALUES (?,?)')
+        ->execute([$id,$checksum]);
+    echo "OFFICE_TEST_INNOVATION_IDEA_SCHEMA_PASS\n";
+}
+// Private FTD source evidence: install only after explicit isolated test-DB approval.
+if (getenv('OFFICE_TEST_FTD_HOURS_SNAPSHOT_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_ftd_hours_snapshot_migration.php';
+    officeTestMigrateFtdHoursSnapshots($db, $candidate);
+}

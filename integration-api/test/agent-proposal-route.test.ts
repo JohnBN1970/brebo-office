@@ -86,3 +86,140 @@ describe("signed maintenance editorial proposals",()=>{
     expect((await worker.fetch(await request(data,id),editorial)).status).toBe(409);
   });
 });
+
+
+describe("signed mail read proposals",()=>{
+  const flags={...enabled,OFFICE_AGENT_MAIL_READ_ENABLED:"enabled",OFFICE_AGENT_MAIL_PRIVACY_VERIFIED:"enabled"};
+  async function mail(sourceText="Fictieve factuur. Factuurnummer 123456. Totaal incl. BTW: 121,00") {
+    return {kind:"mail_read",actorId:"7",messageId:"71",sourceSha256:await sha256Hex(sourceText),attachmentSha256:"a".repeat(64),sourceTruncated:false,business_review_confirmed:true,sourceText};
+  }
+  it("uses the existing HMAC, both privacy flags, exact source hash, and no tools",async()=>{
+    const data=await mail();
+    expect((await worker.fetch(await request(data),enabled)).status).toBe(404);
+    const privacyDisabled = {...flags,OFFICE_AGENT_MAIL_PRIVACY_VERIFIED:""};
+    expect((await worker.fetch(await request(data),privacyDisabled)).status).toBe(404);
+    expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(data),headers:{"Content-Type":"application/json"}}),flags)).status).toBe(401);
+    for(const bad of [{...data,business_review_confirmed:false},{...data,actorId:"0"},{...data,attachmentSha256:"bad"},{...data,sourceText:"changed"},{...data,sender:"not-approved@example.invalid"},{...data,sourceText:"x".repeat(12001),sourceSha256:await sha256Hex("x".repeat(12001))}]){
+      expect((await worker.fetch(await request(bad),flags)).status).toBe(400);
+    }
+    const id=crypto.randomUUID();
+    const response=await worker.fetch(await request(data,id),flags);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({status:"ok",request_id:id,proposal:{humanReviewRequired:true,suggestedTools:[],mailObservation:{intent:"invoice",evidence:"Factuurnummer 123456",human_review_required:true},invoiceFields:{supplier:null,invoice_number:{value:"123456",evidence:"Factuurnummer 123456"},amount_inc_vat:{value:"121,00",evidence:"Totaal incl. BTW: 121,00"}},source:{actorId:"7",messageId:"71",sourceSha256:data.sourceSha256,attachmentSha256:data.attachmentSha256,sourceTruncated:false}}});
+    expect((await worker.fetch(await request(data,id),flags)).status).toBe(409);
+  });
+  it("rejects invented evidence, malformed provider output and exhausted budget",async()=>{
+    expect((await worker.fetch(await request(await mail("Fictief bericht zonder factuurreferentie")),flags)).status).toBe(502);
+    expect((await worker.fetch(await request(await mail("Providerfout fictief")),flags)).status).toBe(502);
+    const guard=env.USAGE_GUARD.getByName("mail-budget-"+crypto.randomUUID());
+    const exhausted={...flags,MONTHLY_TOKEN_BUDGET:"1",USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    expect((await worker.fetch(await request(await mail()),exhausted)).status).toBe(429);
+  });
+});
+
+
+describe("signed innovation research proposals",()=>{
+  const flags={...enabled,OFFICE_AGENT_INNOVATION_ENABLED:"enabled",OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED:"enabled"};
+  async function idea(question="Fictieve algemene vraag over een werkproces.") {
+    return {kind:"innovation_feasibility",category:"process",question,questionSha256:await sha256Hex(question),public_scope_confirmed:true};
+  }
+  it("requires signed opt-in and returns only a complete unverified proposal",async()=>{
+    const data=await idea();
+    expect((await worker.fetch(await request(data),enabled)).status).toBe(404);
+    const privacyDisabled={...flags,OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED:""};
+    expect((await worker.fetch(await request(data),privacyDisabled)).status).toBe(404);
+    expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(data),headers:{"Content-Type":"application/json"}}),flags)).status).toBe(401);
+    const id=crypto.randomUUID();
+    const response=await worker.fetch(await request(data,id),flags);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store, private");
+    const result=await response.json() as {proposal:{innovationFeasibility:{criteria:Record<string,unknown>}}};
+    expect(result).toMatchObject({status:"ok",request_id:id,proposal:{humanReviewRequired:true,suggestedTools:[],source:{category:data.category,questionSha256:data.questionSha256},innovationFeasibility:{human_review_required:true,criteria:{technical:{hypothesis:"Fictieve aanname."},subsidy:{counterpoint:"Fictief tegenargument."},pilot:{verification:"Meet de proef en toets de grens."}}}}});
+    expect(Object.keys(result.proposal.innovationFeasibility.criteria)).toHaveLength(10);
+    expect((await worker.fetch(await request(data,id),flags)).status).toBe(409);
+  });
+  it("rejects foreign dossier fields, altered question, missing consent, bad provider output and exhausted budget",async()=>{
+    const data=await idea();
+    for(const bad of [{...data,public_scope_confirmed:false},{...data,ideaId:"1"},{...data,projectId:"31"},
+      {...data,category:"unknown"},{...data,question:"Changed question"},{...data,question:"x".repeat(301),questionSha256:await sha256Hex("x".repeat(301))}]){
+      expect((await worker.fetch(await request(bad),flags)).status).toBe(400);
+    }
+    expect((await worker.fetch(await request(await idea("Providerfout fictief")),flags)).status).toBe(502);
+    const guard=env.USAGE_GUARD.getByName("innovation-budget-"+crypto.randomUUID());
+    const exhausted={...flags,MONTHLY_TOKEN_BUDGET:"1",USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    expect((await worker.fetch(await request(data),exhausted)).status).toBe(429);
+  });
+});
+
+
+describe("signed bounded innovation public-source research",()=>{
+  const flags={...enabled,OFFICE_AGENT_INNOVATION_ENABLED:"enabled",OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED:"enabled",
+    OFFICE_AGENT_INNOVATION_WEB_ENABLED:"enabled",OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED:"enabled"};
+  async function data(question="Fictieve openbare onderzoeksvraag over materiaal."){
+    return {kind:"innovation_web_research",category:"material",criterion:"technical",question,
+      questionSha256:await sha256Hex(question),public_scope_confirmed:true};
+  }
+  it("uses a separate web privacy gate and only retrieved citation metadata",async()=>{
+    const input=await data();
+    expect((await worker.fetch(await request(input),enabled)).status).toBe(404);
+    for(const flag of ["OFFICE_AGENT_INNOVATION_WEB_ENABLED","OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED","OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED"]){
+      expect((await worker.fetch(await request(input),{...flags,[flag]:"disabled"})).status).toBe(404);
+    }
+    const id=crypto.randomUUID();
+    const result=await worker.fetch(await request(input,id),flags);
+    expect(result.status).toBe(200);
+    expect(result.headers.get("Cache-Control")).toBe("no-store, private");
+    expect(await result.json()).toMatchObject({status:"ok",proposal:{humanReviewRequired:true,suggestedTools:[],
+      source:{category:"material",criterion:"technical",questionSha256:input.questionSha256},
+      innovationWebResearch:{status:"sources_found",sources:[{url:"https://example.org/research",title:"Fictieve bron"}],
+        segments:[{text:"Fictieve bronbevinding",citations:[1]},{text:". Tegenbewijs en vervolgproef nog te beoordelen.",citations:[]}]}}});
+    expect((await worker.fetch(await request(input,id),flags)).status).toBe(409);
+  });
+  it("provides all ten fixed public criteria for the bounded overview",async()=>{
+    const input={...await data("Fictieve brede openbare scan"),criterion:"overview"};
+    const guard=env.USAGE_GUARD.getByName("innovation-overview-"+crypto.randomUUID());
+    const isolated={...flags,USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    const response=await worker.fetch(await request(input),isolated);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({proposal:{source:{criterion:"overview"},innovationWebResearch:{status:"sources_found"}}});
+  });
+  it("rejects foreign context, invalid source/offset and lack of an actual search; discards uncited prose",async()=>{
+    const input=await data();
+    for(const bad of [{...input,criterion:"unknown"},{...input,public_scope_confirmed:false},{...input,ideaId:"1"},{...input,question:"Fictief gewijzigd"}]){
+      expect((await worker.fetch(await request(bad),flags)).status).toBe(400);
+    }
+    for(const question of ["Ongeldigebron fictieve vraag","Ongeldigeindex fictieve vraag","Zonderzoekactie fictieve vraag"]){
+      expect((await worker.fetch(await request(await data(question)),flags)).status).toBe(502);
+    }
+    const response=await worker.fetch(await request(await data("Zonderbron fictieve vraag")),flags);
+    expect(response.status).toBe(200);
+    const result=await response.json();
+    expect(result).toMatchObject({proposal:{innovationWebResearch:{status:"no_sources",sources:[]}}});
+    expect(JSON.stringify(result)).not.toContain("Fictieve bronbevinding");
+  });
+  it("reserves extra usage before any public search and respects timeout",async()=>{
+    const guard=env.USAGE_GUARD.getByName("innovation-web-budget-"+crypto.randomUUID());
+    const exhausted={...flags,MONTHLY_TOKEN_BUDGET:"10000",USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    expect((await worker.fetch(await request(await data()),exhausted)).status).toBe(429);
+    expect((await worker.fetch(await request(await data("Timeout fictieve webvraag")),flags)).status).toBe(504);
+  });
+});
+
+
+describe("innovation route readiness without a provider request",()=>{
+  it("distinguishes the live web contract, even when no AI budget can be spent",async()=>{
+    const probe={kind:"innovation_web_research"};
+    const guard=env.USAGE_GUARD.getByName("innovation-readiness-"+crypto.randomUUID());
+    const flags={...enabled,OFFICE_AGENT_INNOVATION_ENABLED:"enabled",OFFICE_AGENT_INNOVATION_PRIVACY_VERIFIED:"enabled",
+      OFFICE_AGENT_INNOVATION_WEB_ENABLED:"enabled",OFFICE_AGENT_INNOVATION_WEB_PRIVACY_VERIFIED:"enabled",
+      MONTHLY_TOKEN_BUDGET:"1",USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+    const id=crypto.randomUUID();
+    const response=await worker.fetch(await request(probe,id),flags);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({status:"error",request_id:id,error:{code:"invalid_request",message:"Invalid public research request."}});
+    const webDisabled={...flags,OFFICE_AGENT_INNOVATION_WEB_ENABLED:"disabled"};
+    expect((await worker.fetch(await request(probe),webDisabled)).status).toBe(404);
+    expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(probe),headers:{"Content-Type":"application/json"}}),flags)).status).toBe(401);
+  });
+});

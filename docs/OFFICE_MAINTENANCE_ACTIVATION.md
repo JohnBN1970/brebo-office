@@ -42,7 +42,7 @@ Gebruik na de geslaagde merge de actuele, op Office-test bevestigde release-SHA.
 ```bash
 export MJOP_RELEASE_SHA="VUL_HIER_DE_VOLLEDIGE_ACTIEVE_40_TEKENS_SHA_IN"
 SOURCE="/srv/brebo/office-test/releases/${MJOP_RELEASE_SHA}/deployment/vps/maintenance-migrate.php"
-EXPECTED_BLOB="8f86ef07874cb471e2cfe7636d38a43dfb93cc9d"
+EXPECTED_BLOB="472d26e7db4a0328cf313cfc63a3016aa89540e6"
 test "$(git hash-object "$SOURCE")" = "$EXPECTED_BLOB" || exit 1
 sudo install -o root -g root -m 0700 "$SOURCE" /usr/local/sbin/office-test-maintenance-migrate.php
 test "$(sudo git hash-object /usr/local/sbin/office-test-maintenance-migrate.php)" = "$EXPECTED_BLOB" || exit 1
@@ -61,6 +61,38 @@ sudo php /usr/local/sbin/office-test-maintenance-migrate.php --verify "$MJOP_REL
 De planning wijzigt niets. Bij de installatie wordt **eerst** een privé-back-up van `brebo_office_test` in `/var/backups/brebo-office-test` aangemaakt en de gzip-integriteit gecontroleerd; herstel is daarmee nog niet beproefd. Alleen daarna mag de bestaande migratiecode exact drie additieve tabellen en zo nodig de migratieledger aanleggen. Controleer na uitvoering expliciet `MJOP_SCHEMA=VERIFIED`, de aanwezige externe sleutels en de checksumregistratie. Na een gedeeltelijke MySQL-DDL-installatie niet blind herhalen: de CLI blokkeert dit voor handmatige inspectie.
 
 De MJOP-controller gebruikt geen extra MJOP-featureflag. Hij vereist wél de bestaande Office-test-sessie, het autorisatiemodel voor gebouwen en de reeds geverifieerde native-projectconfiguratie. **Schakel die projectflags niet automatisch in** om een ontbrekende schema-/rechtegrens te passeren. Zowel broncode als database-installatie blijven uitsluitend op Office-test; productie en website worden niet gewijzigd.
+
+### Volledige rapportketen — aanvullende VPS-schema-activering
+
+De functionele keten #2433–#2446 is gemerged. Uitgifte en verzending blijven gesloten totdat de bevoegde schema-installatie en testvrijgave zijn uitgevoerd. De bestaande root-CLI is uitgebreid; geen tweede migratierunner of extra automatische deploymentworkflow. Gebruik pas de hierboven beschreven installatie van de gereviewde helper zodra ook deze activeringsbatch is gemerged en de actieve VPS-release is bevestigd. De hash hierboven hoort bij de nieuwe helper, niet bij een oudere release.
+
+1. Voer eerst `--plan` en `--verify` voor het bestaande onderhoudsschema uit. Als de drie oorspronkelijke tabellen aantoonbaar nog ontbreken, gebruik uitsluitend de reeds beschreven `--apply`-route met back-up. De rapportketen weigert een onbevestigd of afwijkend onderhoudsschema.
+2. De bestaande private documentopslag en het centrale documentregister, rapportgoedkeurings-, nummerings-, uitgifte- en outbound-mailschema moeten vooraf aanwezig zijn. Een ontbrekende tabel, afwijkende sleutel, checksum of contextconstraint is een blokkade, geen opdracht om ongetoetste SQL te importeren. De helper maakt geen accounts, grants, centrale basistabellen of mailboxen aan.
+3. Controleer het plan en voer alleen bij een passend plan de aanvullende migraties uit als bevoegde beheerder:
+
+```bash
+sudo php /usr/local/sbin/office-test-maintenance-migrate.php --plan-report-chain "$MJOP_RELEASE_SHA"
+```
+
+Verwacht `MJOP_PLAN_ONLY=YES NO_WRITES=YES` en drie afzonderlijke `MJOP_REPORT_MIGRATION=... STATE=PENDING` of `VERIFIED` regels. Het plan is een read-only preflight; iedere geregistreerde migratie controleert vervolgens zijn eigen exacte structuur, checksum en lock vóór DDL.
+
+```bash
+sudo php /usr/local/sbin/office-test-maintenance-migrate.php --apply-report-chain "$MJOP_RELEASE_SHA" CONFIRM-OFFICE-TEST-REPORT-CHAIN && \
+sudo php /usr/local/sbin/office-test-maintenance-migrate.php --verify-report-chain "$MJOP_RELEASE_SHA"
+```
+
+De drie bestaande, hash-gepinde migratieklassen worden in een exclusieve root-private directory gekopieerd voordat PHP-dependencies worden geladen. `--apply-report-chain` vereist een geverifieerd onderhoudsschema en actieve testrelease, gebruikt een exclusieve activatielock en hergebruikt de private gzip-gecontroleerde back-up vóór de eerste DDL. Uitvoering: `report-building-context-20261212-v1` → `report-building-issuance-20261212-v1` → `mail-building-report-evidence-20261212-v1`. Dit zijn uitsluitend de bestaande geregistreerde additieve migraties. Bij tussentijdse mislukking: stop, bewaar de back-up, inspecteer de exacte schema- en ledgerstatus; geen blinde herhaling, geen destructieve rollback of wijziging van flags. `MJOP_REPORT_CHAIN_SCHEMA=VERIFIED` is het vereiste eindbewijs. Een geslaagde gzip-controle is geen beproefde restore.
+
+### Testvrijgave en acceptatie van de rapportketen
+
+De CLI wijzigt geen FPM-configuratie. Controleer bestaande private opslag, documentrechten, actieve testpool, onafhankelijke gebruikers en werkende centrale rapport-/maildiensten. Zet uitsluitend de benodigde flags in de geïsoleerde Office-test-pool aan via de bestaande bevoegde FPM-beheerroute, na backup en syntaxcontrole. Een expliciete disabled blijft leidend; geen algemene bypass. Controleer de centrale prerequisites afzonderlijk:
+
+- Archief: `OFFICE_TEST_MJOP_PDF_ARCHIVE_ENABLED=enabled`.
+- Goedkeuring: `OFFICE_TEST_REPORT_APPROVAL_ENABLED`, `OFFICE_TEST_REPORT_APPROVAL_SCHEMA_VERIFIED`, `OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED`, `OFFICE_TEST_BUILDING_REPORT_APPROVAL_SCHEMA_VERIFIED` op `enabled` na verificatie.
+- Uitgifte: `OFFICE_TEST_REPORT_ISSUANCE_ENABLED`, `OFFICE_TEST_REPORT_ISSUANCE_SCHEMA_VERIFIED`, `OFFICE_TEST_BUILDING_REPORT_ISSUANCE_ENABLED`, `OFFICE_TEST_BUILDING_REPORT_ISSUANCE_SCHEMA_VERIFIED` op `enabled` na verificatie.
+- Verzending: `OFFICE_TEST_BUILDING_REPORT_MAIL_ENABLED`, `OFFICE_TEST_BUILDING_REPORT_MAIL_SCHEMA_VERIFIED` op `enabled` uitsluitend na verificatie en bestaande, expliciet vrijgegeven `OFFICE_MAIL_OUTBOUND_ENABLED`. Activeer geen externe transporten of nieuwe mailboxen automatisch. Werkelijke mailverzending vereist afzonderlijke expliciete toestemming en gecontroleerde testontvanger.
+
+Gebruik fictief gebouw/dossier en twee onafhankelijke testoperators. Leg rapport vast, controleer exacte PDF-hash en exclusieve gebouwcontext, dien in met bevoegde opsteller, controleer geweigerde zelfgoedkeuring, laat tweede operator goedkeuren, geef definitief uit met bestaande R-nummerreeks; controleer identieke document-ID en PDF-bytes bij herhaalde uitgifte. Verouderde bron, onjuiste hash en onbevoegde gebruiker moeten blokkeren. Voor verzending: controleer formulier, mailboxrechten en expliciete ontvangerbevestiging zonder echte mail; de bestaande disposable CI-fixture bewijst de gesimuleerde transportacceptatie, unknown-status en dubbele-verzendblokkade. Een echte mailacceptatie en ontvangst zijn afzonderlijke bewijzen. Controleer ook een bestaande projectrapportage zodat de uitbreidingen die keten niet verstoren. Leg release-SHA, alle drie migratie-ID's, testflagstatus en ingelogde acceptatie vast in de centrale ontwikkelstatus.
 
 ### Huidige bevoegdheidsgrens
 

@@ -55,3 +55,5 @@ Na herbevestiging van de GitHub-identiteit is de develop-regel opgeslagen en opn
 4. Een productierelease heeft afzonderlijk akkoord nodig en, door de ingestelde zelfreviewpreventie, een goedkeurder die verschilt van de startende identiteit. Productie is in deze opdracht bewust niet gereleased.
 
 De actuele uitvoeringsinstructies staan in [OFFICE_TEST_DEVELOPMENT_PIPELINE.md](OFFICE_TEST_DEVELOPMENT_PIPELINE.md) en het repository-`AGENTS.md`.
+
+Deze wijziging betreft uitsluitend de documentatie en maakt deel uit van de gecontroleerde CompanyControl Codex-acceptatietest voor issue #2501.
