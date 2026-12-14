@@ -33,8 +33,9 @@ $q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 $q->execute([hash('sha256',$token),'17',gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=realpath(__DIR__.'/..');
 $router='<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH); '
-  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php","/office-test/projecten"=>"office-projects.php","/office-test/email"=>"office-email.php"]; '
+  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php","/office-test/projecten"=>"office-projects.php","/office-test/email"=>"office-email.php","/office-test/projecten/onsite-meldingen"=>"office-onsite-project-reports.php","/office-test/projecten/werkpakketten"=>"office-onsite-work-package-management.php"]; '
   .'if(!isset($routes[$path])){http_response_code(404);exit;} '
+  .'if(in_array($path,["/office-test/projecten/onsite-meldingen","/office-test/projecten/werkpakketten"],true)){putenv("OFFICE_PUBLIC_HOST=office-test.brebobv.nl");foreach(["OFFICE_ONSITE_SCHEMA_VERIFIED","OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED","OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED","OFFICE_TEST_ONSITE_WORKPACKAGES_ENABLED","OFFICE_TEST_ONSITE_REPORTS_SCHEMA_VERIFIED","OFFICE_TEST_ONSITE_REPORTS_ENABLED"] as $flag)putenv($flag."=enabled");} '
   .'if($path==="/office-test/projecten"){putenv("OFFICE_TEST_INZET_SHIFTS_ENABLED=enabled");putenv("OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_TEST_INZET_SHIFT_FORM_PREVIEW=enabled");putenv("OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED=disabled");putenv("OFFICE_ONSITE_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_INZET_CLOSED_HOLIDAYS=");} '
   .'if($path==="/office-test/calculatie/start"){putenv("OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED=enabled");putenv("OFFICE_CALC_CRM_SCHEMA_VERIFIED=enabled");putenv("OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED=enabled");} '
   .'if($path==="/office-test/email"){putenv("OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_CSRF_SECRET=fictitious-local-fixture-key-32-chars");putenv("OFFICE_MAIL_STATES_SCHEMA_VERIFIED=disabled");putenv("OFFICE_MAIL_DRAFTS_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_MAIL_CONTEXT_LINKS_ENABLED=disabled");putenv("OFFICE_MAIL_OUTBOUND_ENABLED=disabled");putenv("OFFICE_MAIL_TRANSPORT_ENABLED=disabled");putenv("OFFICE_TEST_CRM_ENABLED=disabled");putenv("OFFICE_NATIVE_PROJECTS_ENABLED=disabled");putenv("OFFICE_TEST_AI_PROPOSALS_ENABLED=enabled");putenv("OFFICE_TEST_AI_MAIL_ENABLED=enabled");putenv("OFFICE_TEST_AI_MAIL_PRIVACY_VERIFIED=enabled");putenv("OFFICE_TEST_AI_MAIL_PDF_ENABLED=disabled");putenv("OFFICE_INTEGRATION_SHARED_SECRET=");putenv("DOCUMENT_EXTRACTION_TOKEN=");putenv("BREBO_DOCUMENT_EXTRACTION_ENDPOINT=");} '
@@ -81,6 +82,26 @@ try{
     preg_match('/\s(\d{3})\s/',$http_response_header[0]??'',$match);
     return [(int)($match[1]??0),(string)$body,$http_response_header??[]];
   };
+  // Real OnSite handlers: SQLite deliberately fails the MySQL scope guard.
+  // No report/package writes are possible in this fixture. Check the actual
+  // response policy and ensure the strict Origin guard still fails closed.
+  foreach ([
+    '/office-test/projecten/onsite-meldingen?id=101'=>'OnSite-meldingen tijdelijk niet beschikbaar.',
+    '/office-test/projecten/werkpakketten?id=101'=>'Werkpakketten tijdelijk niet beschikbaar.',
+  ] as $route=>$unavailable) {
+    [$status,$body,$headers]=$request($route,null,'office-test.brebobv.nl');
+    $must($status===503&&$body===$unavailable,'OnSite GET did not reach isolated DB guard: '.$route);
+    $policies=array_values(array_filter($headers,static fn($h)=>stripos($h,'Referrer-Policy:')===0));
+    $must(count($policies)===1&&strtolower(trim($policies[0]))==='referrer-policy: same-origin','OnSite form suppresses legitimate Origin: '.$route);
+    $must(str_contains(implode(' ',$headers),"form-action 'self'"),'OnSite form CSP weakened: '.$route);
+    foreach ([null,'null','https://foreign.example.invalid','https://office-test.brebobv.nl.evil.invalid','http://office-test.brebobv.nl'] as $origin) {
+      [$status,$body]=$request($route,null,'office-test.brebobv.nl',['csrf'=>'invalid'],$origin);
+      $must($status===403&&$body==='Ongeldige oorsprong.','OnSite accepted missing/null/foreign Origin: '.$route);
+    }
+    [$status,$body]=$request($route,null,'office-test.brebobv.nl',['csrf'=>'invalid'],'https://office-test.brebobv.nl');
+    $must($status===503&&$body===$unavailable,'Legitimate same-origin POST did not reach isolated DB guard: '.$route);
+  }
+  echo "ONSITE_FORM_ORIGIN_HTTP_CONTRACT=PASS\n";
   [$status,$home,$headers]=$request('/office-test/',$token);
   $must($status===200&&str_contains($home,'</html>'),'Authenticated home did not render completely');
   $must(str_contains($home,'Welkom in CompanyControl')&&str_contains($home,'href="/office-test/assets/office-home.css"'),'Home branding or external styling missing');

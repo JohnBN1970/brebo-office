@@ -11,7 +11,8 @@ header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header('Referrer-Policy: no-referrer');
+// Same-origin HTML form POSTs need a real Origin; cross-origin referrers stay suppressed.
+header('Referrer-Policy: same-origin');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $fail=static function(int $code,string $message): never {http_response_code($code);exit($message);};
 $method=$_SERVER['REQUEST_METHOD']??'';
