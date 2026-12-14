@@ -59,13 +59,9 @@ if ($method==='POST') {
     if (!$errors) {
         try {
             $db->beginTransaction();
-            $cols=['relation_kind','display_name','legal_name','chamber_of_commerce','vat_number','email','phone','street','postal_code','city','country_code'];
-            $stmt=$db->prepare('INSERT INTO office_crm_relations ('.implode(',',$cols).') VALUES ('.implode(',',array_fill(0,count($cols),'?')).')');
-            $stmt->execute(array_map(static fn($key)=>$values[$key]!==''?$values[$key]:null,$cols));
-            $id=(int)$db->lastInsertId();
+            require_once dirname(__DIR__).'/src/Crm/OfficeCrmRelationWriter.php';
+            $id=(new \Brebo\Office\Crm\OfficeCrmRelationWriter($db))->create($values,$selected);
             if ($typeService!==null) $typeService->save($id,(string)($_POST['relation_type']??''));
-            $roleStmt=$db->prepare('INSERT INTO office_crm_relation_roles (relation_id,role_code) VALUES (?,?)');
-            foreach ($selected as $role) $roleStmt->execute([$id,$role]);
             if ($hasContact) {
                 $stmt=$db->prepare('INSERT INTO office_crm_contact_people (given_name,family_name,email,phone) VALUES (?,?,?,?)');
                 $stmt->execute([$values['given_name'],$values['family_name'],$values['contact_email']?:null,$values['contact_phone']?:null]);

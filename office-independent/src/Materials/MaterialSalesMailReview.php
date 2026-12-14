@@ -118,6 +118,8 @@ final class MaterialSalesMailReview
     private function compare(array $supplier,array $loaded):array
     {
         $source=$loaded['source'];$metadata=$source['metadata'];
+        // A source-onboarded GLN must agree with the confirmed CRM identity.
+        (new MaterialSupplierRegistry($this->db,''))->assertSalesGln($supplier['id'],$metadata['supplier_gln']);
         // Read approved SALES provenance across all suppliers; no automatic
         // GLN relationship creation. A later source cannot change a proven GLN.
         $previous=$this->query("SELECT ci.id,ci.supplier_id,ci.source_hash,r.source_json

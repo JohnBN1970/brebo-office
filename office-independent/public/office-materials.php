@@ -67,13 +67,23 @@ try{
  }
  $mailRequested=($_GET['view']??'')==='mail_catalogues';
  $salesPublish=$mailRequested&&($_SERVER['REQUEST_METHOD']??'')==='POST'&&($_POST['action']??'')==='sales_publish';
- if($mailRequested&&($_SERVER['REQUEST_METHOD']??'')!=='GET'&&!$salesPublish){header('Allow: GET, POST');http_response_code(405);exit;}
+ $salesOnboard=$mailRequested&&($_SERVER['REQUEST_METHOD']??'')==='POST'&&($_POST['action']??'')==='sales_supplier_onboard';
+ if($mailRequested&&($_SERVER['REQUEST_METHOD']??'')!=='GET'&&!$salesPublish&&!$salesOnboard){header('Allow: GET, POST');http_response_code(405);exit;}
  if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
   if(!$canImport){http_response_code(403);exit('Geen recht om materialen te importeren.');}
   $access->requireImport($operator->operatorId);
   if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['material_csrf'],$_POST['csrf'])){http_response_code(403);exit('Ongeldige materiaalreview.');}
   try{
-   if($salesPublish){
+   if($salesOnboard){
+    if(!$nativeCatalog||!$nativeReady||!$registry->canOnboardSales()
+       ||!is_string($_SERVER['HTTP_ORIGIN']??null)||!hash_equals('https://'.getenv('OFFICE_PUBLIC_HOST'),$_SERVER['HTTP_ORIGIN'])){http_response_code(403);exit('Geen bevoegd CRM- en leveranciersbeheer.');}
+    $attachmentId=filter_var($_POST['attachment_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $relation=filter_var($_POST['relation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+    foreach(['entry','archive_sha256','entry_sha256','relation_choice','supplier_code','onboard_q','confirm']as$field)if(!is_string($_POST[$field]??null))throw new DomainException('Leveranciersbevestiging is onvolledig.');
+    if(!is_int($attachmentId)||!is_int($relation)||$_POST['confirm']!=='1'||mb_strlen($_POST['onboard_q'])>120)throw new DomainException('Bevestig de gekozen CRM-leverancier en bronidentiteit.');
+    $supplierId=$registry->onboardSales($attachmentId,$_POST['entry'],$_POST['archive_sha256'],$_POST['entry_sha256'],$_POST['relation_choice'],$relation,$_POST['supplier_code'],$_POST['onboard_q']);
+    header('Location: /office-test/materialen?'.http_build_query(['view'=>'mail_catalogues','attachment_id'=>$attachmentId,'entry'=>$_POST['entry'],'sales_supplier_id'=>$supplierId]),true,303);exit;
+   }elseif($salesPublish){
     if(!$nativeCatalog||!$nativeReady||!\Brebo\Office\Materials\MaterialSalesMailReview::publicationEnabled()
        ||!is_string($_SERVER['HTTP_ORIGIN']??null)||!hash_equals('https://'.getenv('OFFICE_PUBLIC_HOST'),$_SERVER['HTTP_ORIGIN'])){http_response_code(403);exit('SALES-publicatie is niet toegestaan.');}
     $supplierId=filter_var($_POST['supplier_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -272,8 +282,9 @@ try{
   &&preg_match('/^[1-9][0-9]{0,18}$/D',$operator->operatorId)===1;
  $mailView=($_GET['view']??'')==='mail_catalogues'&&$reviewToken==='';
  if($mailView&&!$mailAvailable){http_response_code(403);exit('Geen toegang tot zakelijke materiaalbronnen.');}
- if($mailView&&($_SERVER['REQUEST_METHOD']??'')!=='GET'&&!$salesPublish){header('Allow: GET, POST');http_response_code(405);exit;}
+ if($mailView&&($_SERVER['REQUEST_METHOD']??'')!=='GET'&&!$salesPublish&&!$salesOnboard){header('Allow: GET, POST');http_response_code(405);exit;}
  $mailCandidates=[];$mailPreview=null;$mailError='';$salesPlan=null;$salesError='';$salesSupplierId=null;
+ $onboarding=null;$onboardingError='';$onboardSearch=is_string($_GET['onboard_q']??null)?mb_substr(trim($_GET['onboard_q']),0,120):'';
  if($mailView){
   try{
    $mailSource=new \Brebo\Office\Materials\MaterialMailCatalogueSource($db);
@@ -284,6 +295,10 @@ try{
     $mailPage=filter_var($_GET['mail_page']??'0',FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>199]]);
     if(!is_int($attachment)||!is_int($mailPage)||($entry!==null&&(!is_string($entry)||strlen($entry)>512)))throw new DomainException('Ongeldige bronselectie.');
     $mailPreview=$mailSource->read($operator->operatorId,$attachment,$entry,$mailPage);
+    if(isset($mailPreview['catalogue'])&&!isset($_GET['sales_supplier_id'])&&$registry->canOnboardSales()){
+     try{$onboarding=$registry->salesOnboardingProposal($mailPreview,$onboardSearch);}
+     catch(DomainException|InvalidArgumentException $error){$onboardingError=$error->getMessage();}
+    }
     if(isset($_GET['sales_supplier_id'])&&isset($mailPreview['catalogue'])){
      try{
       $salesSupplierId=filter_var($_GET['sales_supplier_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -362,7 +377,36 @@ header('Content-Type: text/html; charset=utf-8');
 <?php foreach($catalogue['issues']as$issue):?><p class="material-warning"><?=$h($issue)?></p><?php endforeach?>
 <p class="muted">De tabel hieronder toont letterlijke bronwaarden. Gebruik de volledige prijsvergelijking voor de omgerekende netto prijs per gebruikseenheid. Afwijkende of niet eenduidige prijsconstructies blokkeren publicatie.</p>
 <h3>Prijsversie vergelijken</h3>
-<?php if($importSuppliers===[]):?><p class="material-warning">Koppel eerst de actieve CRM-leverancier op het tabblad Leveranciers.</p><?php else:?>
+<?php if(is_array($onboarding)):?>
+<section class="stock-panel"><h4>Leverancier uit deze bron koppelen of aanmaken</h4>
+<p>Bronidentiteit: <strong><?=$h($onboarding['name'])?></strong> · GLN <?=$h($onboarding['gln'])?>. Controleer de bedrijfsidentiteit. Office gebruikt de bestaande CRM-relatie en materialenbibliotheek; er worden nog geen artikelen of prijzen gepubliceerd.</p>
+<form method="get" action="/office-test/materialen" class="stock-search">
+<input type="hidden" name="view" value="mail_catalogues"><input type="hidden" name="attachment_id" value="<?=$h($mailPreview['attachment_id'])?>"><input type="hidden" name="entry" value="<?=$h($archive['entry'])?>">
+<label>Zoek een bestaande CRM-relatie<input name="onboard_q" maxlength="120" value="<?=$h($onboardSearch)?>"></label><button type="submit">Zoeken</button></form>
+<?php if(count($onboarding['relations'])>50):?><p class="material-warning">Meer dan 50 mogelijke relaties; zoek specifieker. Nieuwe aanmaak is geblokkeerd.</p><?php endif?>
+<?php $choices=array_values(array_filter(array_slice($onboarding['relations'],0,50),static fn(array $r):bool=>$r['status']==='active'&&in_array($r['relation_kind'],['company','organization'],true)));?>
+<?php if($onboarding['relations']!==[]):?><p>Mogelijke bestaande relaties (naam is een voorstel, geen automatische match): <?php foreach(array_slice($onboarding['relations'],0,50)as$r):?><span><?=$h($r['display_name'].' (#'.$r['id'].', '.$r['status'].')')?>; </span><?php endforeach?></p><?php endif?>
+<?php if($choices!==[]||$onboarding['can_create']):?>
+<form method="post" action="?<?=$h(http_build_query($baseQuery+['entry'=>$archive['entry'],'onboard_q'=>$onboardSearch]))?>">
+<input type="hidden" name="action" value="sales_supplier_onboard"><input type="hidden" name="csrf" value="<?=$h($_SESSION['material_csrf'])?>">
+<input type="hidden" name="attachment_id" value="<?=$h($mailPreview['attachment_id'])?>"><input type="hidden" name="entry" value="<?=$h($archive['entry'])?>">
+<input type="hidden" name="archive_sha256" value="<?=$h($archive['archive_sha256'])?>"><input type="hidden" name="entry_sha256" value="<?=$h($archive['entry_sha256'])?>">
+<input type="hidden" name="onboard_q" value="<?=$h($onboardSearch)?>">
+<?php if($choices!==[]):?><input type="hidden" name="relation_choice" value="existing">
+<label>Bestaande bedrijfsrelatie<select name="relation_id" required><option value="">Selecteer relatie</option><?php foreach($choices as$r):?><option value="<?=$h($r['id'])?>"><?=$h($r['display_name'].' (#'.$r['id'].')')?></option><?php endforeach?></select></label>
+<p>Voeg zo nodig de leveranciersrol toe; behoud alle andere CRM-gegevens en rollen.</p>
+<?php else:?><input type="hidden" name="relation_choice" value="new"><input type="hidden" name="relation_id" value="0">
+<p>Nieuwe bedrijfsrelatie met leveranciersrol: <strong><?=$h($onboarding['name'])?></strong>. Onbekende adres-, KvK- en contactgegevens blijven leeg.</p><?php endif?>
+<?php if($onboarding['legacy']!==[]):?><label>Bestaande cataloguscode (alleen indien deze exact bij de gekozen leverancier hoort)<input name="supplier_code" maxlength="64" list="sales-onboarding-codes" autocomplete="off"></label>
+<datalist id="sales-onboarding-codes"><?php foreach(array_slice($onboarding['legacy'],0,50)as$s):?><option value="<?=$h($s['code'])?>"><?=$h($s['name'])?></option><?php endforeach?></datalist>
+<p class="muted">Bestaande actieve catalogusleveranciers moeten eerst worden gereconcilieerd. Laat de code leeg om een reeds gekoppelde leverancier te gebruiken of, na reconciliatie, een nieuwe code aan te maken.</p>
+<?php else:?><input type="hidden" name="supplier_code" value=""><?php endif?>
+<label><input type="checkbox" name="confirm" value="1" required> Ik heb de naam, GLN en mogelijke bestaande relaties gecontroleerd en bevestig deze leverancierskoppeling.</label>
+<button type="submit"><?=$choices!==[]?'Leverancier koppelen en vergelijken':'Leverancier aanmaken en vergelijken'?></button></form>
+<?php else:?><p class="material-warning">Geen eenduidige actieve bedrijfsrelatie beschikbaar. Controleer bestaande relaties voordat een nieuwe leverancier wordt aangemaakt.</p><?php endif?>
+</section>
+<?php elseif($onboardingError!==''):?><p class="material-warning"><?=$h($onboardingError)?></p><?php endif?>
+<?php if($importSuppliers===[]):?><p class="material-warning">Er is nog geen actieve gekoppelde CRM-leverancier. Gebruik de bronactie hierboven of het tabblad Leveranciers (bevoegd CRM- en leveranciersbeheer vereist).</p><?php else:?>
 <form method="get" action="/office-test/materialen">
 <input type="hidden" name="view" value="mail_catalogues"><input type="hidden" name="attachment_id" value="<?=$h($mailPreview['attachment_id'])?>"><input type="hidden" name="entry" value="<?=$h($archive['entry'])?>">
 <label>Gekoppelde leverancier<select name="sales_supplier_id" required><option value="">Selecteer leverancier</option><?php foreach($importSuppliers as$s):?><option value="<?=$h($s['id'])?>"<?=$salesSupplierId===(int)$s['id']?' selected':''?>><?=$h($s['name'])?></option><?php endforeach?></select></label>

@@ -100,6 +100,13 @@ final class MaterialSupplierRegistry
         if((int)$this->db->query("SELECT GET_LOCK('office_test_material_supplier_bind',5)")->fetchColumn()!==1)throw new DomainException('Leveranciersbeheer is bezet. Probeer opnieuw.');
         try{
             $this->db->beginTransaction();$this->requireManage();
+            $supplier=$this->bindLocked($relation,$mode,$code,$reason);
+            $this->db->commit();return $supplier;
+        }catch(Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
+        finally{$this->db->query("SELECT RELEASE_LOCK('office_test_material_supplier_bind')");}
+    }
+    private function bindLocked(int $relation,string $mode,string $code,string $reason):int{
+            if(!$this->db->inTransaction())throw new DomainException('Leverancierstransactie vereist.');
             $r=$this->query("SELECT r.id,r.display_name FROM office_crm_relations r
                 JOIN office_crm_relation_roles roles ON roles.relation_id=r.id AND roles.role_code='supplier'
                 WHERE r.id=? AND r.status='active' FOR UPDATE",[$relation])->fetch(PDO::FETCH_ASSOC);
@@ -129,6 +136,161 @@ final class MaterialSupplierRegistry
             $this->query('INSERT INTO office_crm_external_identities(provider_code,external_id,relation_id) VALUES(?,?,?)',[self::PROVIDER,(string)$supplier,$relation]);
             $this->query('INSERT INTO office_material_supplier_events(supplier_id,relation_id,actor_operator_id,action,supplier_code,supplier_name,relation_name,reason) VALUES(?,?,?,?,?,?,?,?)',
                 [$supplier,$relation,$this->actor,$mode,$code,$supplierName,$name,$reason]);
+            return $supplier;
+    }
+
+    /** Source-bound onboarding is an explicitly authorized CRM write. */
+    public function canOnboardSales():bool{
+        return $this->canManage()&&getenv('OFFICE_TEST_CRM_ENABLED')==='enabled'
+            &&getenv('OFFICE_CRM_AUTH_MODE')==='session_only'
+            &&getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED')==='enabled'
+            &&getenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED')==='enabled';
+    }
+
+    private function salesIdentity(array $preview):array{
+        require_once __DIR__.'/MaterialSalesPricePlan.php';
+        $archive=$preview['archive']??[];$catalogue=$preview['catalogue']??[];
+        $meta=$catalogue['metadata']??[];$scope=$catalogue['scope']??[];
+        if(($archive['status']??null)!=='read'||($meta['root']??null)!=='PriceCatalogue'
+            ||($meta['namespace']??null)!==MaterialSalesCataloguePreview::SALES_NAMESPACE
+            ||($scope['groups']??null)!==1||($scope['suppliers']??null)!==1
+            ||($scope['ungrouped_articles']??null)!==0||($scope['foreign_articles']??null)!==0
+            ||count($scope['supplier_name']??[])!==1||count($scope['supplier_gln']??[])!==1)
+            throw new DomainException('Leveranciersaanmaak vereist één eenduidige SALES005-leveranciersidentiteit.');
+        $name=self::clean($scope['supplier_name'][0],255);
+        $gln=MaterialSalesPricePlan::gln($scope['supplier_gln'][0]);
+        return ['name'=>$name,'gln'=>$gln];
+    }
+
+    private static function nameKey(string $name):string{
+        $parts=preg_split('/[^\p{L}\p{N}]+/u',mb_strtolower($name),-1,PREG_SPLIT_NO_EMPTY);
+        foreach($parts?:[] as $part)if(mb_strlen($part)>=3)return $part;
+        return mb_strtolower($name);
+    }
+
+    /** Name matches are only suggestions, including inactive records. */
+    private function crmMatches(string $name,string $search='',bool $lock=false):array{
+        $key=self::nameKey($name);$search=mb_substr(trim($search),0,120);
+        return $this->query("SELECT id,display_name,relation_kind,status FROM office_crm_relations
+            WHERE LOCATE(?,LOWER(display_name))>0 OR LOCATE(?,LOWER(COALESCE(legal_name,'')))>0
+                OR (?<>'' AND (LOCATE(?,LOWER(display_name))>0 OR CAST(id AS CHAR)=?))
+            ORDER BY display_name,id LIMIT 51".($lock?' FOR UPDATE':''),
+            [$key,$key,$search,mb_strtolower($search),$search])->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private function registeredGlnRelation(string $gln):?int{
+        $id=$this->query("SELECT relation_id FROM office_crm_external_identities WHERE provider_code='sales005_gln' AND external_id=?",[$gln])->fetchColumn();
+        return $id===false?null:(int)$id;
+    }
+
+    /** Existing approved SALES evidence takes precedence over a name suggestion. */
+    private function salesHistoryOwner(string $gln,?int $supplier=null):?int{
+        require_once __DIR__.'/MaterialSalesPricePlan.php';
+        $q=$this->query("SELECT ci.supplier_id,r.source_json FROM brebo_catalog_import ci
+            JOIN brebo_material_import_reviews r ON r.catalog_import_id=ci.id
+            WHERE ci.standard=? AND ci.status='actief' ORDER BY ci.id DESC LIMIT 10001",[MaterialSalesPricePlan::STANDARD]);
+        $owner=null;$count=0;
+        while($row=$q->fetch(PDO::FETCH_ASSOC)){
+            if(++$count>10000)throw new DomainException('Eerdere SALES-identiteiten vereisen afzonderlijke controle.');
+            $data=json_decode($row['source_json'],true,32);
+            $prior=$data['metadata']['supplier_gln']??null;
+            if(!is_string($prior))throw new DomainException('Eerdere SALES-identiteit vereist controle.');
+            $id=(int)$row['supplier_id'];
+            if($supplier!==null&&$id===$supplier&&!hash_equals($prior,$gln))throw new DomainException('GLN wijkt af van eerder goedgekeurde leverancier.');
+            if(hash_equals($prior,$gln)){
+                if($owner!==null&&$owner!==$id)throw new DomainException('GLN heeft meerdere eerdere leveranciers; controleer de identiteit.');
+                $owner=$id;
+            }
+        }
+        return $owner;
+    }
+
+    /** Read-only proposal. The caller must pass a preview from the protected source reader. */
+    public function salesOnboardingProposal(array $preview,string $search=''):array{
+        if(!$this->canOnboardSales())throw new DomainException('Bevoegd CRM- en leveranciersbeheer vereist.');
+        $identity=$this->salesIdentity($preview);
+        $glnRelation=$this->registeredGlnRelation($identity['gln']);
+        $history=$this->salesHistoryOwner($identity['gln']);
+        if($history!==null){
+            $binding=$this->relationForSupplier($history);
+            if(!$binding)throw new DomainException('Eerdere GLN-leverancier moet eerst worden gereconcilieerd.');
+            if($glnRelation!==null&&$glnRelation!==(int)$binding['id'])throw new DomainException('GLN-identiteiten conflicteren.');
+            $glnRelation=(int)$binding['id'];
+        }
+        $matches=$this->crmMatches($identity['name'],$search);
+        if($glnRelation!==null)$matches=$this->query('SELECT id,display_name,relation_kind,status FROM office_crm_relations WHERE id=?',[$glnRelation])->fetchAll(PDO::FETCH_ASSOC);
+        $canCreate=$glnRelation===null&&$matches===[]&&$this->crmMatches($identity['name'])===[];
+        $legacy=$this->query("SELECT s.code,s.name FROM brebo_supplier s
+            WHERE s.active=1 AND NOT EXISTS(SELECT 1 FROM office_material_supplier_events e WHERE e.supplier_id=s.id)
+            ORDER BY s.name,s.id LIMIT 51")->fetchAll(PDO::FETCH_ASSOC);
+        return $identity+['relations'=>$matches,'can_create'=>$canCreate,'legacy'=>$legacy,'known_relation'=>$glnRelation];
+    }
+
+    /** Enforce an earlier explicitly registered GLN in addition to the price ledger. */
+    public function assertSalesGln(int $supplier,string $gln):void{
+        $binding=$this->relationForSupplier($supplier);
+        if(!$binding)throw new DomainException('Leverancier is niet aan CRM gekoppeld.');
+        $relation=(int)$binding['id'];$registered=$this->registeredGlnRelation($gln);
+        if($registered!==null&&$registered!==$relation)throw new DomainException('GLN is gekoppeld aan een andere CRM-leverancier.');
+        if($this->query("SELECT 1 FROM office_crm_external_identities WHERE provider_code='sales005_gln' AND relation_id=? AND external_id<>? LIMIT 1",[$relation,$gln])->fetchColumn()!==false)
+            throw new DomainException('GLN wijkt af van de eerder bevestigde CRM-leverancier.');
+    }
+
+    /** Verify the original source again and make CRM role, canonical binding
+     * and GLN identity atomic. No price, article, or mailbox writes. */
+    public function onboardSales(int $attachment,string $entry,string $archiveHash,string $entryHash,string $choice,int $relation,string $code,string $search):int{
+        if(!$this->canOnboardSales())throw new DomainException('Bevoegd CRM- en leveranciersbeheer vereist.');
+        if($attachment<1||strlen($entry)>512||!preg_match('/^[a-f0-9]{64}$/D',$archiveHash)
+            ||!preg_match('/^[a-f0-9]{64}$/D',$entryHash)||!in_array($choice,['new','existing'],true))
+            throw new DomainException('Ongeldige leveranciersbevestiging.');
+        $code=self::clean($code,64,false);
+        if($this->db->inTransaction())throw new DomainException('Leveranciersbeheer vereist een eigen transactie.');
+        if((int)$this->db->query("SELECT GET_LOCK('office_test_material_supplier_bind',5)")->fetchColumn()!==1)throw new DomainException('Leveranciersbeheer is bezet.');
+        try{
+            $this->db->beginTransaction();
+            if(!$this->canOnboardSales())throw new DomainException('Bevoegdheid gewijzigd.');
+            require_once __DIR__.'/MaterialMailCatalogueSource.php';
+            require_once dirname(__DIR__).'/Crm/OfficeCrmRelationWriter.php';
+            $preview=(new MaterialMailCatalogueSource($this->db))->read($this->actor,$attachment,$entry,0);
+            if(!hash_equals($preview['archive']['archive_sha256']??'',$archiveHash)||!hash_equals($preview['archive']['entry_sha256']??'',$entryHash))
+                throw new DomainException('Bron is gewijzigd. Controleer de oorspronkelijke bijlage opnieuw.');
+            $plan=$this->salesOnboardingProposal($preview,$search);
+            $writer=new \Brebo\Office\Crm\OfficeCrmRelationWriter($this->db);
+            if($choice==='new'){
+                if($relation!==0||!$plan['can_create']||$this->crmMatches($plan['name'],'',true)!==[])
+                    throw new DomainException('Mogelijke bestaande relatie gevonden. Selecteer de bestaande relatie.');
+                if($code===''&&$this->query("SELECT 1 FROM brebo_supplier WHERE LOCATE(?,LOWER(name))>0 LIMIT 1",[self::nameKey($plan['name'])])->fetchColumn()!==false)
+                    throw new DomainException('Mogelijke bestaande catalogusleverancier gevonden. Controleer de bestaande code.');
+                $relation=$writer->create(['relation_kind'=>'company','display_name'=>$plan['name']],['supplier']);
+            }else{
+                $ids=array_map('intval',array_column($plan['relations'],'id'));
+                if($relation<1||!in_array($relation,$ids,true))throw new DomainException('Kies een getoonde CRM-relatie.');
+                $r=$this->query('SELECT relation_kind,status FROM office_crm_relations WHERE id=? FOR UPDATE',[$relation])->fetch(PDO::FETCH_ASSOC);
+                if(!$r||$r['status']!=='active'||!in_array($r['relation_kind'],['company','organization'],true))throw new DomainException('Kies een actieve bedrijfsrelatie.');
+                $writer->addSupplierRole($relation);
+            }
+            $registered=$this->registeredGlnRelation($plan['gln']);
+            if($registered!==null&&$registered!==$relation)throw new DomainException('GLN is al gekoppeld.');
+            $binding=$this->query("SELECT supplier_id FROM office_material_supplier_events WHERE relation_id=?",[$relation])->fetchColumn();
+            if($binding!==false){
+                if($code!==''||!$this->importAllowed((int)$binding))throw new DomainException('Bestaande leverancierskoppeling vereist controle.');
+                if($this->query('SELECT 1 FROM brebo_supplier WHERE id=? AND active=1',[$binding])->fetchColumn()===false)
+                    throw new DomainException('Bestaande catalogusleverancier is niet actief.');
+                $supplier=(int)$binding;
+                $this->assertSalesGln($supplier,$plan['gln']);
+                $owner=$this->salesHistoryOwner($plan['gln'],$supplier);
+                if($owner!==null&&$owner!==$supplier)throw new DomainException('GLN hoort bij een andere eerdere leverancier.');
+                // Already bound: reuse, without creating an unaudited new GLN binding.
+                $this->db->commit();return $supplier;
+            }
+            if($code!==''&&$this->query('SELECT 1 FROM brebo_supplier WHERE code=? AND active=1',[$code])->fetchColumn()===false)
+                throw new DomainException('Kies een actieve bestaande cataloguscode.');
+            $reason='SALES005 bronbevestiging; GLN '.$plan['gln'].'; mailbijlage '.$attachment.'; XML SHA256 '.$entryHash;
+            $supplier=$this->bindLocked($relation,$code===''?'create':'link',$code,$reason);
+            $this->assertSalesGln($supplier,$plan['gln']);
+            $owner=$this->salesHistoryOwner($plan['gln'],$supplier);
+            if($owner!==null&&$owner!==$supplier)throw new DomainException('GLN hoort bij een andere eerdere leverancier.');
+            if($registered===null)$this->query("INSERT INTO office_crm_external_identities(provider_code,external_id,relation_id) VALUES('sales005_gln',?,?)",[$plan['gln'],$relation]);
             $this->db->commit();return $supplier;
         }catch(Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
         finally{$this->db->query("SELECT RELEASE_LOCK('office_test_material_supplier_bind')");}
