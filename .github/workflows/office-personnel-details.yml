@@ -9,6 +9,8 @@ on:
       - 'office-independent/src/Inzet/OfficePersonnelStatusAction.php'
       - 'office-independent/src/Inzet/OfficePersonnelCreateAction.php'
       - 'office-independent/src/Inzet/OfficePersonnelDetailsReadForm.php'
+      - 'office-independent/src/Inzet/OfficePersonnelProfileForm.php'
+      - 'office-independent/tests/OfficePersonnelProfileFormTest.php'
       - 'office-independent/public/office-personnel-details-save.php'
       - 'office-independent/public/office-personnel.php'
       - 'office-independent/tests/OfficePersonnelDetailsContractTest.php'
@@ -47,6 +49,7 @@ jobs:
           php office-independent/tests/OfficePersonnelDetailsActionTest.php
           php office-independent/tests/OfficePersonnelDetailsReadFormTest.php
           php office-independent/tests/OfficePersonnelPageIntegrationContractTest.php
+          php office-independent/tests/OfficePersonnelProfileFormTest.php
 
   personnel-details-mysql:
     runs-on: ubuntu-latest
