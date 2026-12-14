@@ -1959,6 +1959,19 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
                 $workBudgetTabHtml .= '<p>Materiaal &amp; Inkoop tijdelijk niet beschikbaar.</p>';
             }
         }
+        if (getenv('OFFICE_BASE_PATH')==='/office-test'
+            &&getenv('OFFICE_TEST_STOCK_ENABLED')==='enabled'
+            &&getenv('OFFICE_TEST_STOCK_SCHEMA_VERIFIED')==='enabled') {
+            try {
+                require_once dirname(__DIR__).'/src/WorkingBudget/ProjectStockCustodyReadModel.php';
+                $stockCustody=(new \Brebo\Office\WorkingBudget\ProjectStockCustodyReadModel($db))
+                    ->forProject((int)$operator->operatorId,(int)$projectId);
+                $workBudgetTabHtml.=\Brebo\Office\WorkingBudget\ProjectStockCustodyReadModel::render($stockCustody);
+            } catch (\Throwable $stockCustodyError) {
+                error_log('Office project stock custody unavailable: '.get_class($stockCustodyError));
+                $workBudgetTabHtml.='<p>Voorraadpositie niet beschikbaar: controleer modulevrijgave en leesrechten.</p>';
+            }
+        }
     } catch (\Throwable $workBudgetError) {
         error_log('Office work budget panel unavailable: ' . get_class($workBudgetError));
         $workBudgetTabHtml .= '<p>Werkbegroting tijdelijk niet beschikbaar.</p>';
