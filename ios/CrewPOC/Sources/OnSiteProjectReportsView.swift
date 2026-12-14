@@ -405,9 +405,6 @@ struct OnSiteReportView: View {
                     Text("Eén PDF van maximaal 3 MB. Melding inclusief alle bijlagen maximaal 4,3 MB.").font(.caption)
                 }
                 if let error { Text(error).foregroundStyle(.secondary) }
-                Button { Task { await submit() } } label: { Label("Verzend naar CompanyControl", systemImage: "paperplane.fill") }
-                    .disabled(selectedPhoto != nil || (package == nil && project.isEmpty))
-                    .accessibilityIdentifier("onsite.report.send")
             }
             Section("Mijn meldingen") {
                 if receipts.isEmpty { Text(receiptError ? "Ontvangsten niet beschikbaar." : "Geen ontvangen meldingen.") }
@@ -418,6 +415,19 @@ struct OnSiteReportView: View {
                     }
                 }
                 Button("Ontvangsten vernieuwen") { Task { await loadReceipts() } }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !delivery.pending && !delivery.busy {
+                Button { Task { await submit() } } label: {
+                    Label("Verzend naar CompanyControl", systemImage: "paperplane.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(selectedPhoto != nil || (package == nil && project.isEmpty))
+                .accessibilityIdentifier("onsite.report.send")
+                .padding()
+                .background(.regularMaterial)
             }
         }
         .navigationTitle("Melding doorgeven")
