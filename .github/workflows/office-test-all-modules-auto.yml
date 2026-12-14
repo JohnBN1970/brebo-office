@@ -47,6 +47,8 @@ jobs:
           fetch-depth: 2
       - name: Verify central CSS guard
         run: python3 scripts/ci/check_companycontrol_inline_css.py --self-test
+      - name: Verify shallow checkout CSS base recovery
+        run: python3 scripts/ci/test_css_guard_shallow_base.py
       - name: Reject new or changed inline CSS in CompanyControl
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
         env:
@@ -54,7 +56,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$CSS_BASE"
+          [[ "$CSS_BASE" =~ ^[0-9a-f]{40}$ ]]
+          # The event base can predate the shallow checkout of the regenerated PR merge.
+          if ! git cat-file -e "$CSS_BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --no-recurse-submodules --depth=1 origin "$CSS_BASE"
+          fi
           git cat-file -e "$CSS_BASE^{commit}"
           python3 scripts/ci/check_companycontrol_inline_css.py --base "$CSS_BASE"
           if ! git diff --quiet "$CSS_BASE" HEAD -- scripts/ci/check_companycontrol_inline_css.py; then
