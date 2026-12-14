@@ -7,7 +7,7 @@ if (!$repo::recipesAvailable()) {
     return;
 }
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcStandardRecipeCatalog.php';
-$standardRecipeTemplates=\\Brebo\\Office\\Calculation\\OfficeCalcStandardRecipeCatalog::all();
+$standardRecipeTemplates=\Brebo\Office\Calculation\OfficeCalcStandardRecipeCatalog::all();
 $recipeText=static fn(mixed $value):string=>is_scalar($value)?(string)$value:'';
 $recipeEscape=static fn(mixed $value):string=>$h($recipeText($value));
 $recipeBasisLabels=['source'=>'Bouwdeelhoeveelheid','item'=>'Aantal elementen','perimeter_m'=>'Totale omtrek (m)','area_m2'=>'Totale oppervlakte (m²)','line'=>'Benodigde hoeveelheid van andere regel'];
@@ -44,7 +44,7 @@ if($libraryRequested){
 }
 $requestedTemplate=is_string($_GET['template_code']??null)?trim($_GET['template_code']):'';
 if($requestedRecipe==='new'&&$recipeEditor===null&&!$libraryRequested&&$requestedTemplate!==''){
-    try{$recipeEditor=\\Brebo\\Office\\Calculation\\OfficeCalcStandardRecipeCatalog::editorInput($requestedTemplate);}
+    try{$recipeEditor=\Brebo\Office\Calculation\OfficeCalcStandardRecipeCatalog::editorInput($requestedTemplate);}
     catch(DomainException $error){$libraryError=$error->getMessage();}
 }
 $recipeOpen=true;
