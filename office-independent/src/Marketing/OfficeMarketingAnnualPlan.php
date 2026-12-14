@@ -47,8 +47,18 @@ final class OfficeMarketingAnnualPlan
             $budget[]=['category'=>$category,'label'=>$label,'cents'=>$cents];
             if ($category==='media') $media+=$cents; else $work+=$cents;
         }
-        $seen=[];
-        foreach (self::rows($plan['plan_campaigns'] ?? '',5,'campagnes') as [$start,$end,$label,$amount,$note]) {
+        $seen=[]; $seenIds=[];
+        foreach (self::rows($plan['plan_campaigns'] ?? '',5,'campagnes',6) as $columns) {
+            [$start,$end,$label,$amount,$note]=$columns;
+            $reference=$columns[5]??'';
+            $campaignId=null;
+            if ($reference!=='') {
+                $campaignId=filter_var($reference,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                if (!preg_match('/^[1-9][0-9]{0,18}$/D',$reference) || !is_int($campaignId) || isset($seenIds[$campaignId])) {
+                    throw new InvalidArgumentException('Gebruik een uniek, positief bestaand intake-campagne-ID per campagneregel, of laat het leeg.');
+                }
+                $seenIds[$campaignId]=true;
+            }
             if (($plan['plan_year'] ?? '') === '' || !self::validDate($start,$plan['plan_year'])
                 || !self::validDate($end,$plan['plan_year']) || $start>$end || $label==='' || mb_strlen($label)>160 || mb_strlen($note)>500) {
                 throw new InvalidArgumentException('Campagne: geldige begin- en einddatum binnen het planjaar | naam | mediabudget | toelichting.');
@@ -56,7 +66,7 @@ final class OfficeMarketingAnnualPlan
             $key=mb_strtolower($label);
             if(isset($seen[$key])) throw new InvalidArgumentException('Dubbele campagnenaam: '.$label.'.');
             $seen[$key]=true; $cents=self::cents($amount); $allocated+=$cents;
-            $campaigns[]=['start'=>$start,'end'=>$end,'label'=>$label,'cents'=>$cents,'note'=>$note];
+            $campaigns[]=['start'=>$start,'end'=>$end,'label'=>$label,'cents'=>$cents,'note'=>$note,'campaign_id'=>$campaignId];
         }
         usort($campaigns,static fn(array $a,array $b):int=>[$a['start'],$a['end'],$a['label']]<=>[$b['start'],$b['end'],$b['label']]);
         return ['budget'=>$budget,'campaigns'=>$campaigns,'media'=>$media,'work'=>$work,
@@ -76,13 +86,13 @@ final class OfficeMarketingAnnualPlan
         return $errors;
     }
 
-    private static function rows(string $text,int $columns,string $label): array
+    private static function rows(string $text,int $columns,string $label,?int $alternative=null): array
     {
         $rows=[];
         foreach (preg_split('/\r\n|\r|\n/',$text) ?: [] as $line) {
             if(trim($line)==='') continue;
             $row=array_map('trim',explode('|',$line));
-            if(count($row)!==$columns || count($rows)>=100) throw new InvalidArgumentException('Controleer het formaat en maximum van 100 regels voor '.$label.'.');
+            if((count($row)!==$columns && count($row)!==$alternative) || count($rows)>=100) throw new InvalidArgumentException('Controleer het formaat en maximum van 100 regels voor '.$label.'.');
             $rows[]=$row;
         }
         return $rows;

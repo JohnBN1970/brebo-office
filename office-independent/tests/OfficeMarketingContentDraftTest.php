@@ -86,6 +86,10 @@ $assert(Draft::reviewErrors($over)!==[],'Overspent plan passed review');
 foreach (['plan_budget'=>'media | Test | -0.01','plan_campaigns'=>'2031-01-01 | 2031-02-01 | Test | 1 | Test','plan_year'=>'203x','project_id'=>42] as $key=>$value) {
     $reject(array_replace($plan,[$key=>$value]),'Invalid annual plan accepted: '.$key);
 }
+$withId=$plan;$withId['plan_campaigns'].=' | 123';
+$assert(\Brebo\Office\Marketing\OfficeMarketingAnnualPlan::summary(Draft::validate($withId))['campaigns'][0]['campaign_id']===123,'Explicit intake ID lost');
+$reject(array_replace($withId,['plan_campaigns'=>$withId['plan_campaigns']."\n2030-04-01 | 2030-04-30 | Second | 0 | Test | 123"]),'Duplicate intake ID accepted');
+$reject(array_replace($plan,['plan_campaigns'=>$plan['plan_campaigns'].' | 0']),'Zero intake ID accepted');
 $assert(!array_key_exists('plan_budget',Draft::validate($base+['plan_budget'=>'private'])),'Existing public draft shape changed');
 require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingContentPrompt.php';
 try { \Brebo\Office\Marketing\OfficeMarketingContentPrompt::build($plan); throw new RuntimeException('Private plan reached external prompt'); }

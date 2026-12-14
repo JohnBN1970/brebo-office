@@ -61,8 +61,8 @@ final class OfficeMarketingContentView
                     $draft = $item['draft'];
                     $html .= '<li><div><a href="'.self::h($url('marketing/content/bewerken', ['id'=>$item['content_id']])).'"><strong>'.self::h($draft['title'] ?: 'Concept zonder titel').'</strong></a>'
                         .'<p class="mk-note">'.self::h(self::TYPES[$draft['content_type']]).' · '.self::h(self::STATES[$item['state']]).' · revisie '.(int)$item['revision'].'</p>'
-                        .'<p class="mk-note">'.self::h($draft['campaign'] === '' ? 'Geen campagne gekozen' : $draft['campaign']).'</p></div>'
-                        .'<span class="mk-badge">Niet gepubliceerd vanuit CompanyControl</span></li>';
+                        .'<p class="mk-note">'.self::h($draft['content_type']==='annual_plan' ? $draft['plan_brand'].' · '.$draft['plan_year'] : ($draft['campaign'] === '' ? 'Geen campagne gekozen' : $draft['campaign'])).'</p></div>'
+                        .'<span class="mk-badge">'.($draft['content_type']==='annual_plan'?'Intern plan':'Niet gepubliceerd vanuit CompanyControl').'</span></li>';
                 }
                 $html .= '</ol>';
             }
@@ -123,7 +123,7 @@ final class OfficeMarketingContentView
                 .self::input('source_reference','Interne bronverwijzing',$draft['source_reference'],500)
                 .'</div></fieldset><fieldset class="mk-panel"'.($locked?' disabled':'').'><legend>Begroting en campagnekalender</legend><div class="mk-editor-grid">'
                 .self::textarea('plan_budget','Begrotingsregels (€ excl. btw)',$draft['plan_budget']??'',12000,8,'Per regel: media of werkzaamheden | omschrijving | eurobedrag. Bijvoorbeeld media | Zoekadvertenties | 1250,50',true)
-                .self::textarea('plan_campaigns','Campagneperiodes en mediatoewijzing',$draft['plan_campaigns']??'',12000,8,'Per regel: JJJJ-MM-DD | JJJJ-MM-DD | naam | eurobedrag | toelichting. Alleen bedragen binnen het planjaar.',true)
+                .self::textarea('plan_campaigns','Campagneperiodes en mediatoewijzing',$draft['plan_campaigns']??'',12000,8,'Per regel: JJJJ-MM-DD | JJJJ-MM-DD | naam | eurobedrag | toelichting. Optioneel zesde veld: bestaand intake-campagne-ID (geen Google Ads-ID). Alleen bedragen binnen het planjaar.',true)
                 .'</div></fieldset>';
         } else {
             $html .= '<fieldset class="mk-panel"'.($locked ? ' disabled' : '').'><legend>Onderwerp en doel</legend><div class="mk-editor-grid">'
@@ -200,7 +200,7 @@ final class OfficeMarketingContentView
         }
         if (($options['prompt'] ?? '') !== '') $html .= '<section class="mk-panel"><h2>AI-schrijfopdracht</h2><textarea class="mk-prompt" readonly rows="12" aria-label="AI-schrijfopdracht">'.self::h($options['prompt']).'</textarea><p class="mk-note">Dit is de opdrachttekst, geen door AI gegenereerd voorstel.</p></section>';
         if (($options['proposal'] ?? '') !== '') $html .= '<section class="mk-panel"><h2>AI-voorstel ter beoordeling</h2><div class="mk-preview-copy">'.nl2br(self::h($options['proposal'])).'</div><p class="mk-note">Controleer feiten en toon voordat je tekst overneemt. Er is niets opgeslagen of gepubliceerd.</p></section>';
-        $html .= OfficeMarketingContentPreview::render($draft, ['url'=>$url]);
+        $html .= OfficeMarketingContentPreview::render($draft, ['url'=>$url,'plan_results'=>$options['plan_results']??null]);
         if (($options['history'] ?? []) !== []) {
             $html .= '<details class="mk-panel"><summary>Wijzigingshistorie</summary><ol class="mk-history">';
             foreach ($options['history'] as $row) $html .= '<li>Revisie '.(int)$row['revision'].' · '.self::h(self::STATES[$row['state']]).' · '.self::h($row['created_at']).' UTC · gebruiker '.self::h($row['actor_id']).($row['note'] !== '' ? ' · '.self::h($row['note']) : '').'</li>';

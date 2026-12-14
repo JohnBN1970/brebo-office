@@ -104,4 +104,15 @@ $store->save('7',$planId,0,$plan);
 $throws(fn()=>$store->save('7',$planId,1,OfficeMarketingContentDraft::validate(['title'=>'Openbare tekst'])), 'marketing_private_plan_type_locked');
 $throws(fn()=>$store->read('9',$planId), 'marketing_access_denied');
 $throws(fn()=>$store->transition('7',$planId,1,'submit'), 'marketing_review_incomplete');
+// Public drafts must not crowd the private year-plan catalogue out of its bounded list.
+for($i=1000;$i<=1201;$i++) {
+    $id=str_pad(dechex($i),32,'0',STR_PAD_LEFT);
+    $public=OfficeMarketingContentDraft::validate(['title'=>'Fictieve openbare tekst']);
+    $json=json_encode($public,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    $statement=$db->prepare("INSERT INTO office_marketing_content_revisions(content_id,revision,actor_id,content_author_id,action,state,draft_json,content_hash,note,created_at) VALUES (?,1,'7','7','created','draft',?,?,'','2040-01-01 00:00:00')");
+    $statement->execute([$id,$json,hash('sha256',$json)]);
+}
+$plans=$store->catalogue('7','plan');
+$expect(count($plans['items'])===1 && $plans['items'][0]['content_id']===$planId && !$plans['limited'],'Public content crowded private plans out of catalogue');
+$expect(!in_array($planId,array_column($store->catalogue('7','public')['items'],'content_id'),true),'Private plan entered public catalogue');
 echo 'MARKETING_CONTENT_STORE='.($mysql ? 'MYSQL' : 'SQLITE').":PASS\n";

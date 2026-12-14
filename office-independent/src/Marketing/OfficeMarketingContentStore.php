@@ -21,7 +21,7 @@ final class OfficeMarketingContentStore
     }
 
     /** Bounded list; drafts outside current project rights are never returned. */
-    public function catalogue(string $actor): array
+    public function catalogue(string $actor,string $scope='all'): array
     {
         $this->requireAccess($actor, 'read', null);
         $projectScope = 'r.project_id IS NULL';
@@ -33,10 +33,19 @@ final class OfficeMarketingContentStore
                 WHERE p.id=r.project_id AND a.id=? AND a.active=1 AND m.permission IN ('read','manage'))";
             $params[] = $actor;
         }
+        if (!in_array($scope,['all','plan','public'],true)) throw new \InvalidArgumentException('marketing_catalogue_scope');
+        $typeScope='';
+        if ($scope!=='all') {
+            $type=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
+                ? "JSON_UNQUOTE(JSON_EXTRACT(r.draft_json,'$.content_type'))"
+                : "json_extract(r.draft_json,'$.content_type')";
+            $typeScope=' AND '.$type.($scope==='plan'?' = ?':' <> ?');
+            $params[]='annual_plan';
+        }
         $query = $this->db->prepare('SELECT r.* FROM office_marketing_content_revisions r
             JOIN (SELECT content_id,MAX(revision) AS revision FROM office_marketing_content_revisions
                   GROUP BY content_id) latest ON latest.content_id=r.content_id AND latest.revision=r.revision
-            WHERE ('.$projectScope.') ORDER BY r.created_at DESC,r.content_id LIMIT 201');
+            WHERE ('.$projectScope.')'.$typeScope.' ORDER BY r.created_at DESC,r.content_id LIMIT 201');
         $query->execute($params);
         $rows = [];
         $raw = $query->fetchAll(PDO::FETCH_ASSOC);

@@ -107,3 +107,5 @@
 
 /* Internal annual plan uses the existing marketing tokens. */
 .mk-plan-table{overflow-x:auto;margin:12px 0 24px}.mk-plan-table table{border-collapse:collapse;width:100%;min-width:420px}.mk-plan-table th,.mk-plan-table td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--office-line,#e2e8f0);vertical-align:top}.mk-plan-table th{color:var(--office-muted,#64748b)}
+
+.mk-plan-calendar th,.mk-plan-calendar td{text-align:center;white-space:nowrap}.mk-plan-calendar th:first-child{text-align:left;white-space:normal;min-width:160px}.mk-plan-calendar .mk-plan-active{color:var(--office-blue,#1769a6);font-weight:800;background:color-mix(in srgb,var(--office-blue,#1769a6) 13%,transparent)}

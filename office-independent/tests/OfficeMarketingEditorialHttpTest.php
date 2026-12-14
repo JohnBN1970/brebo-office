@@ -387,6 +387,10 @@ try {
     $pending=$request('8',$planEdit);
     $expect($post('8',$pending['body'],'approve',[],'mk-review-form')['status']===303,'Independent plan approval failed');
     $expect($request('7',$new.'?type=website&bron='.$planId.'&revisie=3')['status']===403,'Approved internal plan was reusable as public copy');
+    $approvedPlan=$request('7',$planEdit);
+    $expect($approvedPlan['status']===200 && str_contains($approvedPlan['body'],'Campagnes per maand') && str_contains($approvedPlan['body'],'Werkelijke campagnegegevens uit CRM-intake'),'Approved plan lacked calendar or results');
+    $expect($dom($approvedPlan['body'])->query('//table[@aria-label="Werkelijke campagneresultaten"]//td[contains(.,"Niet gekoppeld")]')->length===1,'Unassigned ID displayed results');
+    $shell($approvedPlan['body']);
     $fixtures['marketing-annual-plan']=$planPreview['body'];
     if(($argv[1]??'')==='--fixtures') {
         $target=$argv[2]??'';

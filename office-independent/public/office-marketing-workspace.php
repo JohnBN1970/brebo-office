@@ -239,7 +239,14 @@ try {
         $hasUnsavedChanges = $saved !== null && (!is_string($draftJson) || !hash_equals($saved['content_hash'], hash('sha256', $draftJson)));
         $section = match ($draft['content_type']) { 'google_ads','social'=>'campaigns', 'website_project'=>'projects', 'annual_plan'=>'plan', default=>'content' };
         $projectContext = is_int($draft['project_id']) ? $draft['project_id'] : null;
+        $planResults=null;
+        if($section==='plan' && $saved!==null && $saved['state']==='approved' && !$hasUnsavedChanges && !$revisionConflict && $canRead) {
+            require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingAnnualPlanResults.php';
+            $planResults=(new \Brebo\Office\Marketing\OfficeMarketingAnnualPlanResults($db))->measure($saved['draft'],
+                OfficeMarketingAvailability::intakeAttributionReady(),getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED')==='enabled');
+        }
         $content = OfficeMarketingContentView::editor($draft, $options + [
+            'plan_results'=>$planResults,
             'saved'=>$saved,'content_id'=>$id,'action_url'=>$url(ltrim(substr($path, strlen('/office-test/')), '/'), $saved === null ? [] : ['id'=>$id]),
             'can_save'=>$storageReady && $canEdit && !$revisionConflict, 'ai_ready'=>OfficeMarketingAvailability::aiReady() && $access->allows($actor, 'ai', $projectContext) && $canEdit && !$revisionConflict,
             'expected_revision'=>$expected ?? ($saved['revision'] ?? 0),'revision_conflict'=>$revisionConflict,'has_unsaved_changes'=>$hasUnsavedChanges,
@@ -248,7 +255,7 @@ try {
         $title = $section === 'plan' ? 'Intern marketingjaarplan' : 'Marketingredactie';
         $intro = $section === 'plan' ? 'Beheer strategie, begroting en planning. Uitsluitend intern.' : 'Schrijf, controleer en bekijk content voor website, zoekmachines, Google Ads en social media.';
     } else {
-        $data = $storageReady && $canRead ? $store->catalogue($actor) : ['items'=>[],'limited'=>false];
+        $data = $storageReady && $canRead ? $store->catalogue($actor,$section==='plan'?'plan':'public') : ['items'=>[],'limited'=>false];
         $content = OfficeMarketingContentView::catalogue($data, $options + ['section'=>$section]);
         [$title, $intro] = match ($section) {
             'plan'=>['Marketingjaarplannen','Beheer interne strategie, doelen, begroting en campagnekalender per merk en jaar.'],
