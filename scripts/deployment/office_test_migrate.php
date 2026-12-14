@@ -517,3 +517,9 @@ if (getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_INSTALL') === 'enabled') {
     foreach(\Brebo\Office\Documents\OfficeMarketSchemaChain::run($db,true) as $component=>$result)
         echo "OFFICE_TEST_MARKET_".$component."_SCHEMA=".$result."\n";
 }
+
+// Strategy register is an explicit test-only additive installation, not an activation.
+if (getenv('OFFICE_TEST_STRATEGY_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_strategy_migration.php';
+    officeTestMigrateStrategy($db,$candidate);
+}

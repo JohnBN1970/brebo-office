@@ -253,8 +253,8 @@ final class OfficeStrategy
         if(!$q->fetchColumn())throw new DomainException('Aanmelden vereist.');
         if(!self::enabled()||!self::ready($this->db))return ['available'=>false,'year'=>$year,'today'=>$today,'rows'=>[]];
         $q=$this->db->prepare("SELECT r.marketing_id,r.marketing_revision,r.marketing_hash,r.publication_json,r.publication_hash FROM office_strategy_revisions r WHERE r.plan_year=? AND r.state='approved' AND r.action='release' AND r.publication_json IS NOT NULL AND NOT EXISTS (SELECT 1 FROM office_strategy_revisions n WHERE n.dossier_id=r.dossier_id AND n.revision>r.revision) ORDER BY r.dossier_id LIMIT 201");
-        $q->execute([$year]);$rows=[];
-        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
+        $q->execute([$year]);$rows=[];$records=$q->fetchAll(PDO::FETCH_ASSOC);
+        foreach(array_slice($records,0,200) as $r){
             if(!$this->sourceCurrent($r,true))continue;
             if(!hash_equals($r['publication_hash'],hash('sha256',$r['publication_json'])))continue;
             try{
@@ -265,7 +265,7 @@ final class OfficeStrategy
             }catch(\Throwable){continue;}
         }
         usort($rows,static fn($a,$b)=>[$a['start'],$a['label']]<=>[$b['start'],$b['label']]);
-        return ['available'=>true,'year'=>$year,'today'=>$today,'rows'=>array_slice($rows,0,120),'limited'=>count($rows)>120];
+        return ['available'=>true,'year'=>$year,'today'=>$today,'rows'=>array_slice($rows,0,120),'limited'=>count($records)>200||count($rows)>120];
     }
     private static function publicRow(array $m,int $year,string $today): ?array
     {

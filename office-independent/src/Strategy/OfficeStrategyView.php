@@ -74,6 +74,14 @@ final class OfficeStrategyView
         }
         $out.='</section>';
         if($r){
+            if($kind==='investment_year'){
+                $out.='<section class="office-dash-panel"><h2>Gekoppelde investeringen</h2>';
+                foreach($parents as $child)if($child['kind']==='investment'&&$child['payload']['parent_id']===$id){
+                    $out.='<p><a href="'.$h(self::url(['id'=>$child['dossier_id']])).'">'.$h($child['payload']['title']).'</a> · '.$h(OfficeStrategy::STATES[$child['state']]).'</p>';
+                }
+                $out.='<p>Losse dossiers kunnen een overlappende grondslag hebben; geen onbewezen jaartotaal.</p></section>';
+            }
+            if($kind==='investment'&&($p['parent_id']??'')!=='')foreach($parents as $parent)if($parent['dossier_id']===$p['parent_id'])$out.='<p>Investeringsjaarplan: <a href="'.$h(self::url(['id'=>$parent['dossier_id']])).'">'.$h($parent['payload']['title']).'</a></p>';
             foreach($marketing as $m)if($m['content_id']===$r['marketing_id']){
                 $out.='<section class="office-dash-panel"><h2>Marketingjaarplan – bronrevisie</h2>';
                 if($m['revision']===(int)$r['marketing_revision']&&hash_equals($m['content_hash'],$r['marketing_hash'])){
@@ -103,7 +111,7 @@ final class OfficeStrategyView
             if($state==='draft'&&$store->can($actor,'edit',$kind))$buttons['submit']='Ter beoordeling';
             if($state==='review'&&$r['author_id']!==$actor&&$store->can($actor,'review',$kind))$buttons+=['approve'=>'Goedkeuren','return'=>'Terugsturen','reject'=>'Afwijzen','defer'=>'Uitstellen'];
             if($state==='approved'&&$store->can($actor,'publish',$kind))$buttons[$r['released']?'withdraw':'release']=$r['released']?'Wallboardvrijgave intrekken':'Mijlpalen vrijgeven op wallboard';
-            if($buttons&&$csrf!==''){
+            if($buttons&&$csrf!==''&&$error===''){
                 $out.='<section class="office-dash-panel"><h2>Besluit en vrijgave</h2><p>Een besluit betreft de opgeslagen revisie. Vrijgave toont uitsluitend de gemarkeerde medewerkersteksten en datums. Geen financiële goedkeuring, betaling of externe publicatie door een wallboardvrijgave.</p><form method="post" action="'.$action.'">'.$hidden.self::field('Motivering (privé)','reason','',true);
                 $out.='<label><input type="checkbox" name="confirmed" value="yes" required> Ik heb de exacte revisie en zichtbaarheid gecontroleerd.</label><div class="office-strategy-actions">';
                 foreach($buttons as $k=>$label)$out.='<button name="action" value="'.$k.'">'.$h($label).'</button>';
@@ -131,7 +139,7 @@ final class OfficeStrategyView
             foreach(['actual_start','expected','done'] as $k)$out.='<td>'.$h($m[$k]!==''?$m[$k]:'—').'</td>';
             $out.='<td data-goal-status="'.$h($m['status']).'">'.$h(ucfirst($m['status'])).'</td></tr>';
         }
-        $out.='</tbody></table></div><p role="status" data-strategy-status>'.$h(!$data['available']?'Strategische planning niet beschikbaar.':(!$data['rows']?'Nog geen vrijgegeven doelstellingen.':'Peildatum '.$today)).'</p></section>';
+        $out.='</tbody></table></div><p role="status" data-strategy-status>'.$h(!$data['available']?'Strategische planning niet beschikbaar.':(!$data['rows']?'Nog geen vrijgegeven doelstellingen.':'Peildatum '.$today.(!empty($data['limited'])?' · Weergavelimiet bereikt.':'') )).'</p></section>';
         return str_replace('</body>','<script>'.$script.'</script></body>',self::page('KPI Wallboard · Strategie',$out));
     }
 }
