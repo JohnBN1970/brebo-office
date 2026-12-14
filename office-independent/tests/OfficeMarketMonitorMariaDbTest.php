@@ -175,7 +175,7 @@ try {
     $check($financeClass::migrate($db,true)==='VERIFIED','Financial migration apply');
     $created[]='office_market_impact_finance';
     $check($financeClass::migrate($db,true)==='VERIFIED','Financial migration repeat');
-    $db->exec("INSERT INTO office_module_permissions VALUES (1,'market_monitor','impact_finance_create'),(1,'market_monitor','impact_finance_review'),(2,'market_monitor','impact_finance_review')");
+    $db->exec("INSERT INTO office_module_permissions VALUES (1,'market_monitor','impact_finance_create'),(1,'market_monitor','impact_finance_review'),(2,'market_monitor','impact_finance_review'),(1,'market_monitor','impact_finance_apply')");
     $financial=new $financeClass($db);
     $raw=[];foreach(Index::COMPONENTS as $code=>$name)$raw[$code]=['cents'=>'0','base'=>'','target'=>''];
     $raw['labor']=['cents'=>'10001','base'=>(string)$base,'target'=>(string)$revision];
@@ -199,8 +199,12 @@ try {
     $ms=\Brebo\Office\Maintenance\OfficeMaintenanceSchema::class;
     foreach($ms::statements('mysql') as $sql)$db->exec($sql);
     foreach(array_keys($ms::COLUMNS) as $table)$created[]=$table;
-    $d=['elements'=>[['id'=>'e1','name'=>'CI Kozijn','replacement_cost_cents'=>50000]],
-        'measures'=>[['id'=>'m1','description'=>'CI Onderhoud','unit_cost_cents'=>10001]]];
+    require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceInput.php';
+    $d=\Brebo\Office\Maintenance\OfficeMaintenanceInput::defaults(2026);
+    $d['settings']['horizon']=3;$d['settings']['include_vat']=false;
+    $d['elements']=[['id'=>'e1','code'=>'31','name'=>'CI Kozijn','replacement_cost_cents'=>50000]];
+    $d['measures']=[['id'=>'m1','element_id'=>'e1','description'=>'CI Onderhoud','quantity'=>1,'unit'=>'st','unit_cost_cents'=>10001,'first_year'=>2027,'cycle_years'=>0,'source'=>'CI raming']];
+    $d=\Brebo\Office\Maintenance\OfficeMaintenanceInput::validate($d);
     $q=$db->prepare('INSERT INTO office_maintenance_dossiers(building_id,revision,payload,created_by_operator_id,updated_by_operator_id) VALUES(100,1,?,1,1)');
     $q->execute([json_encode($d,JSON_THROW_ON_ERROR)]);
     $maintenanceAnswer=static function(array $payload)use($check):array{
@@ -225,9 +229,31 @@ try {
     try{$financial->review('1',$fid,$mid,$fr['content_sha256'],'approved','Self');throw new LogicException('Financial self approval');}catch(DomainException){$check(true,'Financial four eyes');}
     $financial->review('2',$fid,$mid,$fr['content_sha256'],'approved','CI finance review');
     $check($financial->read('1',$fid,$mid)['status']==='approved'&&(int)$db->query('SELECT revision FROM office_maintenance_dossiers WHERE building_id=100')->fetchColumn()===1,'Financial approval never changes native dossier');
+    try{$financial->previewMaintenance('2',$fid,$mid,$fr['content_sha256']);throw new LogicException('No apply grant');}catch(DomainException){$check(true,'Separate native apply grant');}
+    $transfer=$financial->previewMaintenance('1',$fid,$mid,$fr['content_sha256']);
+    $check($transfer['old_summary']['total_cents']===10001&&$transfer['new_summary']['total_cents']===10701,'Native MJOP calculates full alternative and reserve');
+    try{$financial->applyMaintenance('1',$fid,$mid,$fr['content_sha256'],str_repeat('0',64));throw new LogicException('Forged transfer');}catch(DomainException){$check(true,'Native transfer requires exact preview');}
+    // Invalidate one preview before application, then rebuild on a newly reviewed index.
     $later=$index->create('1',$make('labor','2026-11','108'),$now);
     $check(!$financial->read('1',$fid,$mid)['current'],'New index revision invalidates current financial evidence');
     $check($financial->read('1',$fid,$mid)['data']['scenario']['after_cents']===10701,'Old financial evidence retained');
+    try{$financial->applyMaintenance('1',$fid,$mid,$fr['content_sha256'],$financeClass::previewHash($transfer));throw new LogicException('Stale transfer');}catch(DomainException){$check(true,'Revised index blocks native apply');}
+    $approve($later);$raw['labor']['target']=(string)$later;
+    $args=['1',$mid,$hash,'r2','maintenance','2026-10','2026-11',$raw,'CI nieuw beoordeeld indexbewijs'];
+    $f2=$financial->preview(...$args);$fid2=$financial->capture(...[...$args,$financeClass::previewHash($f2)]);
+    $fr2=$financial->read('2',$fid2,$mid);$financial->review('2',$fid2,$mid,$fr2['content_sha256'],'approved','CI nieuwe index gecontroleerd');
+    $transfer=$financial->previewMaintenance('1',$fid2,$mid,$fr2['content_sha256']);
+    // Existing issued report snapshot must remain byte-identical.
+    $db->exec("INSERT INTO office_maintenance_reports(report_id,building_id,dossier_revision,scenario_id,snapshot,sha256,created_by_operator_id) VALUES('ci-issued',100,1,'basis','immutable-ci-report',SHA2('immutable-ci-report',256),1)");
+    $saved=$financial->applyMaintenance('1',$fid2,$mid,$fr2['content_sha256'],$financeClass::previewHash($transfer));
+    $check($saved['revision']===2&&$saved['scenario_id']===$transfer['scenario_id'],'Native service saves new scenario in one revision');
+    $repo=new \Brebo\Office\Maintenance\OfficeMaintenanceRepository($db);
+    $native=$repo->load(1,100)['dossier'];$basePlan=\Brebo\Office\Maintenance\OfficeMaintenancePlan::build($native,'basis');
+    $alternative=\Brebo\Office\Maintenance\OfficeMaintenancePlan::build($native,$saved['scenario_id']);
+    $check($basePlan['summary']['total_cents']===10001&&$alternative['summary']['total_cents']===10801&&$native['measures'][0]['unit_cost_cents']===10001,'Native base plan and unit price unchanged; new alternative accurate');
+    $check($db->query("SELECT snapshot FROM office_maintenance_reports WHERE report_id='ci-issued'")->fetchColumn()==='immutable-ci-report','Issued report unchanged');
+    $check($db->query('SELECT action FROM office_maintenance_revisions WHERE building_id=100 AND revision=2')->fetchColumn()==='save_scenario','Native audit history');
+    try{$financial->applyMaintenance('1',$fid2,$mid,$fr2['content_sha256'],$financeClass::previewHash($transfer));throw new LogicException('Repeated stale application');}catch(DomainException){$check(true,'Repeat cannot mutate a second time');}
     $db->exec("UPDATE office_projects SET title='New revision' WHERE id=10");
     $check(!$impact->read('1',$iid)['current'],'Approved evidence visibly stale after domain revision');
     $db->exec("DELETE FROM office_project_memberships WHERE project_id=10 AND operator_id=2");

@@ -53,11 +53,24 @@ final class OfficeMarketImpactFinanceView
         }
         return $h.'</section>';
     }
-    public static function stored(array $row,bool $review,string $actor,string $csrf,string $url):string{
+    public static function stored(array $row,bool $review,string $actor,string $csrf,string $url,bool $apply=false):string{
         $h='<section class="office-dash-panel" id="impact-finance"><h2>Financieel voorstel '.self::e($row['id']).'</h2><p>'.self::e($row['status']).' · '.($row['current']?'Actueel bewijs':'Verouderd bewijs; niet meer gebruiken').'</p>'.self::result($row['data']).'<p>SHA-256 '.self::e($row['content_sha256']).' · auteur '.self::e($row['author_id']).' · '.self::e($row['created_at']).' UTC</p>';
         if($row['reviewer_id']!==null)$h.='<p>Beoordeeld door '.self::e($row['reviewer_id']).' · '.self::e($row['review_reason']).'</p>';
         if($review&&$row['current']&&$row['status']==='pending'&&(string)$row['author_id']!==$actor)
             $h.='<form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','impact_finance_review').self::hidden('id',$row['id']).self::hidden('proposal_id',$row['proposal_id']).self::hidden('hash',$row['content_sha256']).'<label>Motivering <input name="reason" required maxlength="1000"></label><button name="decision" value="approved">Scenario beoordelen: akkoord</button> <button name="decision" value="rejected">Afwijzen</button></form>';
+        if($apply&&$row['current']&&$row['status']==='approved'&&$row['data']['item']['kind']==='measure'
+            &&$row['data']['scenario']['status']==='reviewed_measurement_scenario')
+            $h.='<form method="post" action="'.self::e($url).'#impact-finance">'.self::hidden('csrf',$csrf).self::hidden('action','impact_maintenance_preview').self::hidden('id',$row['id']).self::hidden('proposal_id',$row['proposal_id']).self::hidden('hash',$row['content_sha256']).'<button>Nieuw MJOP-alternatief voorbereiden</button></form>';
         return $h.'</section>';
+    }
+    public static function maintenancePreview(array $data,string $csrf,string $url):string{
+        $h='<section class="office-dash-panel" id="impact-finance"><h2>Nieuw MJOP-alternatief · voorvertoning</h2><p>De native MJOP-rekenkern heeft de alternatieve planning doorgerekend. Basisplan en eerder uitgegeven rapporten worden niet gewijzigd. De gemeten indexfactor wordt uitsluitend toegepast op de geselecteerde maatregel binnen hetzelfde prijspeiljaar.</p><p>Eenheidsprijs '.self::money($data['unit_before_cents']).' → '.self::money($data['unit_after_cents']).' · kostenfactor '.self::e(number_format($data['factor_bps']/100,2,',','.')).'%</p><table><thead><tr><th>Volledig MJOP</th><th>Basis</th><th>Nieuw alternatief</th></tr></thead><tbody>';
+        foreach(['total_cents'=>'Uitgaven planperiode','required_annual_contribution_cents'=>'Benodigde jaarstorting','minimum_balance_cents'=>'Laagste reserve','funding_gap_cents'=>'Reservetekort','closing_balance_cents'=>'Eindreserve'] as $key=>$label)
+            $h.='<tr><th>'.self::e($label).'</th><td>'.self::money($data['old_summary'][$key]).'</td><td>'.self::money($data['new_summary'][$key]).'</td></tr>';
+        $h.='</tbody></table><form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','impact_maintenance_apply')
+            .self::hidden('id',$data['id']).self::hidden('proposal_id',$data['proposal_id']).self::hidden('hash',$data['financial_sha256'])
+            .self::hidden('preview_hash',OfficeMarketImpactFinance::previewHash($data))
+            .'<label><input type="checkbox" name="confirm" value="yes" required> Ik geef akkoord om dit als nieuw alternatief op te slaan, zonder het technische basisplan te wijzigen.</label><button>Opslaan via MJOP</button></form></section>';
+        return $h;
     }
 }

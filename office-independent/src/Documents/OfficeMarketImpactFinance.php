@@ -153,6 +153,90 @@ final class OfficeMarketImpactFinance
         }
         $row['current']=$current;$row['data']=$data;unset($row['payload']);return $row;
     }
+    /** Controlled processing only into a NEW native maintenance alternative. The base plan and issued snapshots are not edited. */
+    private function maintenanceAlternative(string $actor,int $id,int $proposalId,string $expected):array{
+        $this->access($actor,'impact_finance_apply');$row=$this->read($actor,$id,$proposalId);
+        if(!$row['current']||$row['status']!=='approved'||!hash_equals($row['content_sha256'],$expected))
+            throw new DomainException('Actueel financieel akkoord vereist.');
+        $data=$row['data'];$s=$data['scenario'];$item=$data['item'];
+        $proposal=$this->impact->read($actor,$proposalId);
+        if($proposal['scope_kind']!=='maintenance'||$item['kind']!=='measure'||$s['status']!=='reviewed_measurement_scenario')
+            throw new DomainException('Alleen een gemeten, goedgekeurd maatregelscenario kan naar een nieuw MJOP-alternatief.');
+        require_once dirname(__DIR__).'/Maintenance/OfficeMaintenanceRepository.php';
+        $building=(int)$proposal['scope_id'];$repo=new \Brebo\Office\Maintenance\OfficeMaintenanceRepository($this->db);
+        $state=$repo->load((int)$actor,$building);$d=$state['dossier'];
+        if(!hash_equals($proposal['data']['context']['revision'],OfficeMarketImpactContext::hash(['revision'=>$state['revision'],'dossier'=>$d])))
+            throw new DomainException('Onderhoudsdossier is gewijzigd.');
+        $year=(string)$d['settings']['price_year'];
+        if(substr($s['from'],0,4)!==$year||substr($s['to'],0,4)!==$year)
+            throw new DomainException('Beide perioden moeten binnen het prijspeiljaar van het MJOP liggen; anders kan indexering dubbelen.');
+        $measures=array_column($d['measures'],null,'id');$measure=$measures[$item['record_id']]??null;
+        $before=$s['before_cents'];$after=$s['after_cents'];
+        if(!$measure||$measure['unit_cost_cents']!==$before||!is_int($after)||$after<=0||$before===$after)
+            throw new DomainException('Maatregelgrondslag ontbreekt of er is geen prijsverschil.');
+        $factor=intdiv($after*10000+intdiv($before,2),$before);
+        // Existing planner stores basis points, not arbitrary money overrides.
+        // Block if the reviewed unit cost cannot be represented to the cent.
+        if($factor<1||$factor>100000||intdiv($before*$factor+5000,10000)!==$after)
+            throw new DomainException('Indexscenario past niet exact in de native kostenfactor; gebruik de onderhoudswerkbank voor een nieuwe prijsgrondslag.');
+        foreach($d['cost_factors']??[] as $f){
+            if($f['enabled']&&($f['scope']==='plan'||($f['scope']==='measure'&&$f['target_id']===$measure['id'])||($f['scope']==='scenario'&&$f['target_id']==='basis')))
+                throw new DomainException('Bestaande kostenfactoren vereisen eerst inhoudelijke beoordeling om dubbeltelling te vermijden.');
+        }
+        $scenarios=array_column($d['scenarios'],null,'id');$alternative=$scenarios['basis']??null;
+        if(!$alternative)throw new DomainException('Basisscenario ontbreekt.');
+        $altId='market-'.$id.'-'.substr($expected,0,12);
+        if(isset($scenarios[$altId]))throw new DomainException('Dit scenario is al overgedragen.');
+        $found=false;
+        foreach($alternative['measure_overrides'] as &$override){
+            if($override['measure_id']!==$measure['id'])continue;
+            if(!$override['enabled']||$override['cost_factor_bps']!==10000)
+                throw new DomainException('De basismaatregel heeft al een afwijkende kostenfactor of is uitgesloten.');
+            $override['cost_factor_bps']=$factor;$found=true;
+        }
+        unset($override);
+        if(!$found)$alternative['measure_overrides'][]=['measure_id'=>$measure['id'],'year'=>null,'enabled'=>true,'cost_factor_bps'=>$factor];
+        $alternative['id']=$altId;$alternative['name']='Marktscenario #'.$id;
+        $alternative['description']='Beoordeeld marktvoorstel '.$proposalId.'; financieel bewijs '.$id.' SHA-256 '.$expected
+            .'; bron '.$data['source_sha256'].'; '. $s['from'].' tot '.$s['to'].'; prijspeil '.$year
+            .'; maatregel '.$measure['id'].'; goedgekeurde eenheidsprijs '.$before.' → '.$after.' eurocent. '.$data['basis_note'];
+        $candidate=$d;$candidate['scenarios'][]=$alternative;
+        $candidate=\Brebo\Office\Maintenance\OfficeMaintenanceInput::validate($candidate);
+        $old=\Brebo\Office\Maintenance\OfficeMaintenancePlan::build($d,'basis');
+        $new=\Brebo\Office\Maintenance\OfficeMaintenancePlan::build($candidate,$altId);
+        if(count($old['occurrences'])!==count($new['occurrences']))throw new DomainException('Uitvoeringsplanning zou wijzigen.');
+        $matched=0;
+        foreach($old['occurrences'] as $i=>$o){
+            $n=$new['occurrences'][$i];
+            if($o['measure_id']!==$n['measure_id']||$o['year']!==$n['year'])throw new DomainException('Uitvoeringsplanning zou wijzigen.');
+            if($o['measure_id']!==$measure['id']){
+                if($o['total_cents']!==$n['total_cents']||$o['base_ex_vat_cents']!==$n['base_ex_vat_cents'])
+                    throw new DomainException('Een andere maatregel zou financieel wijzigen.');
+            }else{
+                ++$matched;
+                if((int)round($measure['quantity']*$after,0,PHP_ROUND_HALF_UP)!==$n['base_ex_vat_cents'])
+                    throw new DomainException('Native kostenfactor rondt de geraamde hoeveelheid anders af; geen automatische verwerking.');
+            }
+        }
+        if($matched===0)throw new DomainException('De maatregel valt buiten de planperiode; geen effect in het huidige MJOP.');
+        $preview=['id'=>$id,'proposal_id'=>$proposalId,'financial_sha256'=>$expected,'building_id'=>$building,'revision'=>$state['revision'],
+            'scenario_id'=>$altId,'measure_id'=>$measure['id'],'factor_bps'=>$factor,'unit_before_cents'=>$before,'unit_after_cents'=>$after,
+            'old_summary'=>$old['summary'],'new_summary'=>$new['summary'],'dossier_sha256'=>OfficeMarketImpactContext::hash($candidate)];
+        return ['preview'=>$preview,'dossier'=>$candidate,'repository'=>$repo];
+    }
+    public function previewMaintenance(string $actor,int $id,int $proposalId,string $expected):array{
+        return $this->lock(fn()=>$this->maintenanceAlternative($actor,$id,$proposalId,$expected)['preview']);
+    }
+    public function applyMaintenance(string $actor,int $id,int $proposalId,string $expected,string $previewHash):array{
+        return $this->lock(function()use($actor,$id,$proposalId,$expected,$previewHash):array{
+            $result=$this->maintenanceAlternative($actor,$id,$proposalId,$expected);$preview=$result['preview'];
+            if(!hash_equals(self::previewHash($preview),$previewHash))throw new DomainException('Native scenario is gewijzigd; bekijk de voorvertoning opnieuw.');
+            // The domain service independently rechecks building manage ACL and expected revision under row lock,
+            // validates all plans and references, saves one revision and writes the native history.
+            $revision=$result['repository']->save((int)$actor,$preview['building_id'],$result['dossier'],$preview['revision'],'save_scenario');
+            return ['building_id'=>$preview['building_id'],'scenario_id'=>$preview['scenario_id'],'revision'=>$revision];
+        });
+    }
     public function review(string $actor,int $id,int $proposalId,string $expected,string $decision,string $reason):void{
         $this->access($actor,'impact_finance_review');
         if(!in_array($decision,['approved','rejected'],true)||!preg_match('/^[a-f0-9]{64}$/D',$expected))throw new \InvalidArgumentException('Ongeldige financiële beoordeling.');

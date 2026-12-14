@@ -76,7 +76,7 @@ try {
             if(isset($_GET['finance'])){
                 $fid=filter_var($_GET['finance'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
                 if(!is_int($fid))throw new InvalidArgumentException();
-                $impactHtml.=OfficeMarketImpactFinanceView::stored($finance->read($actor,$fid,$id),$csrf!==null&&$finance->can($actor,'impact_finance_review'),$actor,$csrf??'',$return);
+                $impactHtml.=OfficeMarketImpactFinanceView::stored($finance->read($actor,$fid,$id),$csrf!==null&&$finance->can($actor,'impact_finance_review'),$actor,$csrf??'',$return,$csrf!==null&&$finance->can($actor,'impact_finance_apply'));
             }else $impactHtml.=OfficeMarketImpactFinanceView::forms($row,$finance->history($actor,$id),$csrf!==null&&$finance->can($actor,'impact_finance_create'),$csrf??'',$return);
         }
     }
@@ -144,6 +144,18 @@ try {
             }
             $data=$finance->preview(...$args);
             $impactHtml=OfficeMarketImpactFinanceView::preview($data,$csrf,$return);
+        } elseif (in_array($action,['impact_maintenance_preview','impact_maintenance_apply'],true)) {
+            if(!$finance->can($actor,'impact_finance_apply')){http_response_code(403);exit('Overdracht naar MJOP niet toegestaan.');}
+            $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $pid=filter_var($_POST['proposal_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $hash=$_POST['hash']??null;if(!is_int($id)||!is_int($pid)||!is_string($hash))throw new InvalidArgumentException();
+            if($action==='impact_maintenance_apply'){
+                if(($_POST['confirm']??null)!=='yes'||!is_string($_POST['preview_hash']??null))throw new InvalidArgumentException();
+                $saved=$finance->applyMaintenance($actor,$id,$pid,$hash,$_POST['preview_hash']);
+                header('Location: /office-test/onderhoud?building_id='.$saved['building_id'].'&scenario_id='.rawurlencode($saved['scenario_id']),true,303);exit;
+            }
+            $data=$finance->previewMaintenance($actor,$id,$pid,$hash);
+            $impactHtml=OfficeMarketImpactFinanceView::maintenancePreview($data,$csrf,$return);
         } elseif ($action==='impact_finance_review') {
             if(!$finance->can($actor,'impact_finance_review')){http_response_code(403);exit('Financiële impactbeoordeling niet toegestaan.');}
             $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
