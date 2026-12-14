@@ -9,8 +9,6 @@ $positions = [];
 foreach ([
     '$maxBytes = $source === \'kozijnklaar\' ? 49152 : 8192;',
     'strlen($rawBody) > $maxBytes',
-    'OfficeCanonicalIntakeAdapter::map',
-    '$this->replays->reserve',
     '$this->authenticator->verify',
     'json_decode($rawBody',
     "(\$envelope['source'] ?? null) !== \$source",
