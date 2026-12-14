@@ -140,6 +140,6 @@ final class OfficeStrategyView
             $out.='<td data-goal-status="'.$h($m['status']).'">'.$h(ucfirst($m['status'])).'</td></tr>';
         }
         $out.='</tbody></table></div><p role="status" data-strategy-status>'.$h(!$data['available']?'Strategische planning niet beschikbaar.':(!$data['rows']?'Nog geen vrijgegeven doelstellingen.':'Peildatum '.$today.(!empty($data['limited'])?' · Weergavelimiet bereikt.':'') )).'</p></section>';
-        return str_replace('</body>','<script>'.$script.'</script></body>',self::page('KPI Wallboard · Strategie',$out));
+        return str_replace(['Directie &amp; Strategie · afgeschermde bedrijfsregie','</body>'],['Bedrijfsdoelen · medewerkersweergave','<script>'.$script.'</script></body>'],self::page('KPI Wallboard · Strategie',$out));
     }
 }

@@ -55,7 +55,7 @@
           if(data.today.slice(0,7)===String(data.year)+'-'+String(i).padStart(2,'0'))el.dataset.currentMonth='yes';
           else delete el.dataset.currentMonth;
         }
-        status.textContent=!data.available?'Strategische planning niet beschikbaar.':(!data.rows.length?'Nog geen vrijgegeven doelstellingen.':'Peildatum '+data.today);
+        status.textContent=!data.available?'Strategische planning niet beschikbaar.':(!data.rows.length?'Nog geen vrijgegeven doelstellingen.':'Peildatum '+data.today+(data.limited?' · Weergavelimiet bereikt.':''));
       } catch (_) { clear(); status.textContent='Planning niet beschikbaar. Open Office opnieuw.'; }
       finally { refreshing=false; }
     };

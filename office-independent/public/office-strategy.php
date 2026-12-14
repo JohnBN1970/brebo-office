@@ -47,13 +47,14 @@ try{
             if($action!=='variance'){header('Location: '.View::url(['id'=>$id]),true,303);exit;}
         }catch(DomainException|InvalidArgumentException $e){
             http_response_code(422);$error=$e->getMessage();
-            if($action==='save'&&$row===null){
+            if($action==='save'){
                 foreach(['kind','year','title','owner','goal','assumptions','marketing_id','parent_id','start_month','cash_flows','milestone_text'] as $k)if(is_string($_POST[$k]??null))$p[$k]=substr($_POST[$k],0,48000);
-                if(!isset(OfficeStrategy::KINDS[$p['kind']])||!$store->can($actor,'edit',$p['kind']))$p['kind']='business';
+                if($row){$p['kind']=$row['kind'];$p['year']=$row['plan_year'];}
+                elseif(!isset(OfficeStrategy::KINDS[$p['kind']])||!$store->can($actor,'edit',$p['kind']))$p['kind']='business';
             }
         }
     }
-    $marketing=$store->marketingPlans($actor);$year=(int)($row['plan_year']??$p['year']);$items=$store->catalogue($actor,$year);
+    $marketing=$store->marketingPlans($actor);$year=(int)($row['plan_year']??$p['year']);if($year<2000||$year>2099)$year=(int)substr($today,0,4);$p['year']=$year;$items=$store->catalogue($actor,$year);
     header('Content-Type: text/html; charset=utf-8');
     if($row||$new||$method==='POST'){
         if(!$row&&!$store->allows($actor,'edit')){http_response_code(403);exit;}
