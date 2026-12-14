@@ -377,6 +377,15 @@ jobs:
           for test in OfficeFinanceBankViewTest OfficeFinanceCenterTest OfficeFinanceCostReadinessTest OfficeFinanceDashboardTest OfficeFinanceOverviewTest OfficeFinanceSalesOverviewTest OfficeSalesBillingTest OfficeSalesPdfTest OfficeSalesServiceTest OfficeNavigationV2Test OfficeFinanceNavigationAccessTest OfficeProjectContractServiceTest OfficeProjectFinanceControlsTest; do
             php "office-independent/tests/$test.php"
           done
+      - name: Verify supplier hour evidence schema and booking locks on isolated MariaDB
+        env:
+          OFFICE_HOUR_EVIDENCE_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=finance_hour_evidence_ci;charset=utf8mb4
+          OFFICE_HOUR_EVIDENCE_CI_USER: root
+          OFFICE_HOUR_EVIDENCE_CI_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_HOUR_EVIDENCE_CI_USER"), getenv("OFFICE_HOUR_EVIDENCE_CI_PASSWORD")); $db->exec("CREATE DATABASE finance_hour_evidence_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficePurchaseHourEvidenceMigrationTest.php
       - name: Verify Finance editor and debtor interactions
         run: |
           set -euo pipefail

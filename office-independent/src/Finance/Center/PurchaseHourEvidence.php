@@ -7,6 +7,7 @@ use Brebo\Office\Finance\OfficeFinanceAccess;
 use Brebo\Office\Approval\OfficeTestSiteAdministratorAccess;
 use Brebo\Office\Documents\OfficePrivateFileStorage;
 
+require_once __DIR__.'/PurchaseHourEvidenceSchema.php';
 require_once dirname(__DIR__).'/OfficeFinanceAccess.php';
 require_once dirname(__DIR__,2).'/Approval/OfficeTestSiteAdministratorAccess.php';
 require_once dirname(__DIR__,2).'/Documents/OfficePrivateFileStorage.php';
@@ -14,63 +15,30 @@ require_once dirname(__DIR__,2).'/Documents/OfficePrivateFileStorage.php';
 /** Links approved time as evidence, not as a price or a second booked cost. */
 final class PurchaseHourEvidence
 {
-    public const TABLE = 'office_finance_purchase_hour_evidence';
-    public const ATTRIBUTIONS = 'office_finance_purchase_hour_attributions';
+    public const TABLE = PurchaseHourEvidenceSchema::TABLE;
+    public const ATTRIBUTIONS = PurchaseHourEvidenceSchema::ATTRIBUTIONS;
 
-    // Attribution is separate from time approval. A reviewed source must bind the
-    // native invoice supplier ID, person, project, date and exact approved row.
-    // Never derive supplier identity from a name, role label or an imported claim.
-    public static function attributionSchema(bool $sqlite = false): string
+    public static function attributionSchema(bool $sqlite=false): string
     {
-        $id = $sqlite ? 'INTEGER' : 'BIGINT UNSIGNED';
-        return 'CREATE TABLE IF NOT EXISTS '.self::ATTRIBUTIONS." (
-            approved_hours_id $id NOT NULL PRIMARY KEY,
-            supplier_id $id NOT NULL,
-            supplier_identity_hash CHAR(64) NOT NULL,
-            review_invoice_id $id NOT NULL,
-            source_document_id $id NOT NULL,
-            project_id $id NOT NULL,
-            person_id $id NOT NULL,
-            work_date DATE NOT NULL,
-            approval_hash CHAR(64) NOT NULL,
-            source_sha256 CHAR(64) NOT NULL,
-            source_reference VARCHAR(255) NOT NULL,
-            verified_by VARCHAR(128) NOT NULL,
-            verified_at VARCHAR(32) NOT NULL,
-            UNIQUE (source_sha256,source_reference)
-        )".($sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+        return PurchaseHourEvidenceSchema::attribution($sqlite);
     }
 
-    public static function schema(bool $sqlite = false): string
+    public static function schema(bool $sqlite=false): string
     {
-        $id = $sqlite ? 'INTEGER' : 'BIGINT UNSIGNED';
-        return 'CREATE TABLE IF NOT EXISTS '.self::TABLE." (
-            approved_hours_id $id NOT NULL PRIMARY KEY,
-            posting_id $id NOT NULL,
-            FOREIGN KEY (posting_id) REFERENCES office_finance_postings(id)
-        )".($sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+        return PurchaseHourEvidenceSchema::evidence($sqlite);
     }
 
     public static function available(PDO $db): bool
     {
-        return self::tableExists($db,self::TABLE);
+        return PurchaseHourEvidenceSchema::registered($db);
     }
 
     public static function attributionAvailable(PDO $db): bool
     {
+        if (!self::available($db)) return false;
         foreach ([self::ATTRIBUTIONS,'office_documents','office_document_originals','office_document_contexts'] as $table)
-            if (!self::tableExists($db,$table)) return false;
+            if (!PurchaseHourEvidenceSchema::tableExists($db,$table)) return false;
         return true;
-    }
-
-    private static function tableExists(PDO $db,string $table): bool
-    {
-        $sql = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
-            ? "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"
-            : 'SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?';
-        $q = $db->prepare($sql);
-        $q->execute([$table]);
-        return $q->fetchColumn() !== false;
     }
 
     /** Approved hours remain operationally visible. Suppress only their financial duplication. */
