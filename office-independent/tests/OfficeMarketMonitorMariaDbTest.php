@@ -263,6 +263,21 @@ try {
     $pending=$db->query('SELECT content_sha256 FROM office_market_assessments WHERE id='.(int)$newAssessment)->fetchColumn();
     try{$review->review('2',$newAssessment,$pending,'approved','Stale');throw new LogicException('Old publication approved');}catch(DomainException){$check(true,'Source revision change blocks pending assessment');}
     $check($review->snapshot('2',$week,$snapshotId)===$snapshot,'Historical weekly snapshot unchanged after reimport');
+    $manual=['title'=>'Renovatie CI handmatig','url'=>'https://www.eib.nl/ci-bron','date'=>'2026-12-14'];
+    try{$monitor->registerManual('1','eib',$manual,$now);throw new LogicException('Manual grant absent');}catch(DomainException){$check(true,'Separate manual source grant');}
+    $db->exec("INSERT INTO office_module_permissions VALUES (1,'market_monitor','manual_source_create'),(2,'market_monitor','assessment_create')");
+    $entry=$monitor->registerManual('1','eib',$manual,$now);$manualId=$entry['publication_id'];
+    $check($entry['inserted']===1&&$monitor->registerManual('1','eib',$manual,$now)['inserted']===0,'Manual idempotency');
+    $mpub=$monitor->publication('2',$manualId);
+    $check($mpub['import_status']==='manual'&&$mpub['import_actor']==='1'&&$mpub['response_sha256']===null,'Manual provenance not fabricated HTTP evidence');
+    $check($monitor->sourceStatus('2')['eib']['status']==='not_configured','Manual source is not automatic coverage');
+    $check(!in_array($manualId,array_map('intval',array_column($monitor->week('2',Monitor::weekEnd($now)),'id')),true),'Monday date-only excluded before cutoff');
+    $check(in_array($manualId,array_map('intval',array_column($monitor->week('2',Monitor::weekEnd($now->modify('+7 days'))),'id')),true),'Monday date-only placed next week');
+    $maid=$review->create('2',$manualId,$mpub['content_sha256'],$input);
+    $ma=$review->history('1',$manualId)[0];
+    try{$review->review('1',$maid,$ma['content_sha256'],'approved','Own source');throw new LogicException('Own manual source approval');}catch(DomainException){$check(true,'Manual source author cannot approve independently');}
+    $revisionManual=$monitor->registerManual('1','eib',[...$manual,'title'=>'Renovatie CI handmatig herzien'],$now);
+    $check($revisionManual['publication_id']!==$manualId&&$monitor->publication('2',$manualId)===null,'Manual revision makes old evidence stale');
     $weekly=new ReflectionMethod(Monitor::class,'runWeeklyWithTransport');$calls=0;
     $fetch=static function(string $source)use(&$calls,$xml,$rvo):string{
         ++$calls;

@@ -42,5 +42,17 @@ $check(count($parsed['rows'])===1&&$parsed['invalid']===2&&$parsed['coverage_unv
 $check($parsed['rows'][0]['url']==='https://www.rvo.nl/nieuws/ci-svve'&&$parsed['rows'][0]['changed']==='2026-12-11 12:00:00'&&!isset($parsed['rows'][0]['intro']),'RVO data dates and no external instructions');
 $second=Monitor::parse('rvo',json_encode([[...$rvo[0],'changed'=>'2026-12-12T12:00:00+00:00']],JSON_THROW_ON_ERROR),$now);
 $check($second['rows'][0]['hash']!==$parsed['rows'][0]['hash'],'RVO source timestamp revision');
+$manual=Monitor::manualEvidence('koop',['title'=>'Regelgeving bouw','url'=>'https://zoek.officielebekendmakingen.nl/stcrt-2026-123.html#top','date'=>'2026-12-11'],$now);
+$check($manual['url']==='https://zoek.officielebekendmakingen.nl/stcrt-2026-123.html'&&$manual['published']==='2026-12-11 00:00:00','Manual date-only evidence');
+foreach([
+    ['koop','https://example.invalid/stcrt-2026-1.html','2026-12-11'],
+    ['koop','https://zoek.officielebekendmakingen.nl/uitgebreidzoeken','2026-12-11'],
+    ['eib','https://www.eib.nl/ci','2026-12-32'],
+    ['branche','https://www.bouwendnederland.nl/nieuws/ci','2027-01-01'],
+    ['cbs-bouw','https://www.cbs.nl/ci','2026-12-11'],
+] as [$source,$url,$date]){
+    try{Monitor::manualEvidence($source,['title'=>'CI','url'=>$url,'date'=>$date],$now);throw new LogicException('Invalid manual evidence');}
+    catch(InvalidArgumentException){$check(true,'Manual source boundary');}
+}
 $check(Monitor::csrf('a',str_repeat('s',32))!==Monitor::csrf('b',str_repeat('s',32)),'Session-bound action');
 echo "MARKET_MONITOR_CONTRACT_PASS=$n\n";

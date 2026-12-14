@@ -24,7 +24,7 @@ final class OfficeMarketReviewView
             }
             $h.='</details>';
         }
-        if($csrf!==null&&$monitor->allows($actor,'assessment_review')&&$latest&&$latest['status']==='pending'&&(string)$latest['author_id']!==$actor){
+        if($csrf!==null&&$monitor->allows($actor,'assessment_review')&&$latest&&$latest['status']==='pending'&&(string)$latest['author_id']!==$actor&&!(($row['import_status']??null)==='manual'&&($row['import_actor']??null)===$actor)){
             $h.='<form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','assessment_review').self::hidden('id',$latest['id']).self::hidden('hash',$latest['content_sha256']).'<label>Beoordelingsmotivering <input name="reason" required maxlength="1000"></label><button name="decision" value="approved">Notitie goedkeuren</button> <button name="decision" value="rejected">Afwijzen</button></form>';
         }
         if($csrf!==null&&$monitor->allows($actor,'assessment_create')){

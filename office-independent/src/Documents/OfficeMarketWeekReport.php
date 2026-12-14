@@ -17,7 +17,7 @@ final class OfficeMarketWeekReport
         };
         $chapter=static function(string $title,array $blocks)use(&$chapters,&$serial):void{$chapters[]=['id'=>'market-chapter-'.(++$serial),'title'=>$title,'blocks'=>$blocks];};
         $reviewed=count(array_filter($data['rows'],static fn($r)=>is_array($r['assessment']??null)));
-        $incomplete=count(array_filter($data['sources'],static fn($s)=>$s['status']!=='ok'));
+        $incomplete=count(array_filter($data['sources'],static fn($s)=>$s['status']!=='ok'||($s['scheduled']['status']??null)!=='ok'));
         $chapter('Managementsamenvatting',[
             $block('CONCEPT - geen definitieve juridische, technische of financiële vrijgave. Week eindigend '.$data['week_end'].' 08:00 Europe/Amsterdam.'),
             $block('Vastlegging '.$meta['id'].' · '.$meta['created_at'].' UTC · SHA-256 '.$meta['content_sha256']),
@@ -28,9 +28,11 @@ final class OfficeMarketWeekReport
         foreach($data['rows'] as $row){
             $items[]=$block($row['title'],'heading');
             $items[]=$block($row['category'].' · '.$row['publisher'].' · bronrevisie '.$row['id'].' · '.$row['content_sha256']);
-            $items[]=$block(($row['source_code']==='rvo'?'Bron-datering (created): ':'Publicatie UTC: ').$row['published_at']
+            $manual=($row['import_status']??null)==='manual';
+            $items[]=$block($manual?'Publicatiedatum (tijd onbekend): '.substr($row['published_at'],0,10).' · handmatig geregistreerd '.$row['retrieved_at'].' UTC · operator '.$row['import_actor']:
+                (($row['source_code']==='rvo'?'Bron-datering (created): ':'Publicatie UTC: ').$row['published_at']
                 .($row['source_changed_at']!==null?' · wijzigingsdatum bron UTC: '.$row['source_changed_at']:'')
-                .' · opgehaald '.$row['retrieved_at'].' UTC');
+                .' · opgehaald '.$row['retrieved_at'].' UTC'));
             $items[]=$block('Bron: '.$row['url']);
             $a=$row['assessment']??null;
             if($a!==null){
@@ -53,7 +55,8 @@ final class OfficeMarketWeekReport
             $run=$source['run'];
             $sources[]=$block($source['publisher'].' · '.$source['label'].' · '.$source['status']
                 .($run?' · '.$run['retrieved_at'].' UTC · '.$run['item_count'].' geldige en '.$run['invalid_count'].' ongeldige records':' · geen importbewijs')
-                .($run&&$run['error_message']!==null?' · '.$run['error_message']:'')."\n".$source['documentation']);
+                .($run&&$run['error_message']!==null?' · '.$run['error_message']:'')
+                .(!empty($source['scheduled'])?' · geplande week '.$source['scheduled']['week_end'].' '.$source['scheduled']['status']:' · geen gepland importbewijs voor deze week')."\n".$source['documentation']);
         }
         $chapter('Bronnenstatus bij vastlegging',$sources);
         $report=['schema_version'=>1,'status'=>'draft','title'=>'Markt- & Kennismonitor · '.$data['week_end'],'report_type'=>'free','chapters'=>$chapters];

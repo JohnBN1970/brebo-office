@@ -89,6 +89,11 @@ try {
             if (!is_string($source)||!isset(OfficeMarketMonitor::SOURCES[$source])||OfficeMarketMonitor::SOURCES[$source][2]===null) {http_response_code(400);exit('Bron niet geconfigureerd.');}
             $monitor->importForOperator($actor,$source,$now);
             header('Location: '.$return,true,303);exit;
+        } elseif ($action==='manual_source_create') {
+            if(!$monitor->allows($actor,'manual_source_create')){http_response_code(403);exit('Bronregistratie niet toegestaan.');}
+            $source=$_POST['source']??null;if(!is_string($source))throw new InvalidArgumentException();
+            $monitor->registerManual($actor,$source,$_POST,$now);
+            header('Location: '.$return,true,303);exit;
         } elseif ($action==='index_create') {
             if(!$monitor->allows($actor,'index_create')){http_response_code(403);exit('Indexinvoer niet toegestaan.');}
             $index->create($actor,$_POST,$now);
@@ -189,19 +194,20 @@ try {
     echo '</nav>';
     if (!$rows) echo '<p>Geen relevante bronpublicaties beschikbaar voor deze week. Controleer bronstatus; dit betekent niet dat er geen ontwikkelingen waren.</p>';
     foreach ($rows as $row) {
-        echo '<article class="office-dash-panel"><h3>'.$e($row['title']).'</h3><p>'.$e($row['category']).' · '.$e($row['publisher']).' · '.($row['source_code']==='rvo'?'bron-datering (created) ':'publicatie ').$e($local($row['published_at'])).($row['source_changed_at']!==null?' · gewijzigd bij bron '.$e($local($row['source_changed_at'])):'').'</p>';
+        $manual=($row['import_status']??null)==='manual';
+        echo '<article class="office-dash-panel"><h3>'.$e($row['title']).'</h3><p>'.$e($row['category']).' · '.$e($row['publisher']).' · '.($manual?'publicatiedatum '.$e(substr($row['published_at'],0,10)).' (tijd onbekend; handmatig geregistreerd)':(($row['source_code']==='rvo'?'bron-datering (created) ':'publicatie ').$e($local($row['published_at'])).($row['source_changed_at']!==null?' · gewijzigd bij bron '.$e($local($row['source_changed_at'])):''))).'</p>';
         echo OfficeMarketReviewView::article($review,$monitor,$actor,$row,$csrf,$return);
         if($csrf!==null&&$impact->ready()){
             $latest=$review->history($actor,(int)$row['id'])[0]??null;
             echo OfficeMarketImpactView::selector((int)$row['id'],$csrf,$return,$impact->canRequest($actor)&&($latest['status']??null)==='approved');
         }
-        echo '<p><a rel="noopener noreferrer" href="'.$e($row['url']).'">Open oorspronkelijke bron</a> · opgehaald '.$e($local($row['retrieved_at'])).'</p><details><summary>Bronbewijs</summary><p>Revisie-ID '.$e($row['id']).' · inhoud SHA-256 '.$e($row['content_sha256']).' · import SHA-256 '.$e($row['response_sha256']).'</p></details></article>';
+        echo '<p><a rel="noopener noreferrer" href="'.$e($row['url']).'">Open oorspronkelijke bron</a> · '.($manual?'geregistreerd door '.$e($row['import_actor']).' op ':'opgehaald ').$e($local($row['retrieved_at'])).'</p><details><summary>Bronbewijs</summary><p>Revisie-ID '.$e($row['id']).' · inhoud SHA-256 '.$e($row['content_sha256']).' · '.($manual?'geen automatisch importbewijs':'import SHA-256 '.$e($row['response_sha256'])).'</p></details></article>';
     }
     echo '</section><section class="office-dash-panel"><h2>Bronnenregister · actuele importstatus</h2><p>Bij bronuitval blijven eerder opgeslagen revisies bestaan. Niet-geconfigureerde bronnen tellen niet mee als gecontroleerd.</p><div class="office-dash-grid" data-columns="2">';
     foreach ($sources as $code=>$source) {
         $run=$source['run'];
         echo '<article class="office-dash-card"><h3>'.$e($source['publisher'].' · '.$source['label']).'</h3><strong>'.$e($status[$source['status']]??'Onbekend').'</strong><p><a rel="noopener noreferrer" href="'.$e($source['documentation']).'">Bron en documentatie</a></p>';
-        if ($run!==null) echo '<p>Laatst opgehaald: '.$e($local($run['retrieved_at'])).' · '.$e($run['item_count']).' geldige records · '.$e($run['invalid_count']).' ongeldig</p>';
+        if ($run!==null) echo '<p>'.($run['status']==='manual'?'Laatst handmatig geregistreerd: ':'Laatst opgehaald: ').$e($local($run['retrieved_at'])).' · '.$e($run['item_count']).' geldige records · '.$e($run['invalid_count']).' ongeldig</p>';
         if ($run!==null&&$run['error_message']!==null) echo '<p role="status">'.$e($run['error_message']).'</p>';
         $job=$source['scheduled'];
         if($source['feed']!==null){
@@ -209,6 +215,9 @@ try {
             if($job===null)echo '<p>Geen geplande import aangetoond.</p>';
             else echo '<p>Geplande week '.$e($job['week_end']).' · '.$e($status[$job['status']]??$job['status']).' · '.$e($local($job['retrieved_at'])).'</p>';
             if($job===null||$job['week_end']!==$latest)echo '<p role="status">Voor de actuele week is nog geen geplande import geregistreerd.</p>';
+        }
+        if($csrf!==null&&$monitor->allows($actor,'manual_source_create')&&isset(OfficeMarketMonitor::MANUAL_HOSTS[$code])){
+            echo '<details><summary>Openbare bron handmatig registreren</summary><p>Geen scraping of automatische brondekking. Registreer uitsluitend de oorspronkelijke titel, concrete bronlink en publicatiedatum. De inhoud wordt apart beoordeeld. Maandagpublicaties zonder tijd komen in de volgende week.</p><form method="post" action="'.$e($return).'"><input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="action" value="manual_source_create"><input type="hidden" name="source" value="'.$e($code).'"><label>Titel <input name="title" maxlength="1000" required></label><label>Publicatielink <input name="url" type="url" maxlength="2048" required></label><label>Publicatiedatum <input name="date" type="date" required></label><button>Bronbewijs registreren</button></form></details>';
         }
         if ($csrf!==null&&$monitor->allows($actor,'import')&&$source['feed']!==null) echo '<form method="post" action="'.$path.'?week='.$week->format('Y-m-d').'"><input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="source" value="'.$e($code).'"><button type="submit">Bron opnieuw ophalen</button></form>';
         echo '</article>';

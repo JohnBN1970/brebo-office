@@ -146,6 +146,8 @@ final class OfficeMarketReview
             if(!$a||$a['status']!=='pending'||(int)$a['current_revision']!==1||(string)$a['author_id']===$actor||!hash_equals($a['content_sha256'],$expected))throw new DomainException('MARKET_REVIEW_CONFLICT');
             $source=$this->monitor->publication($actor,(int)$a['publication_id']);
             if(!$source||!hash_equals($source['content_sha256'],$a['source_sha256']))throw new DomainException('MARKET_SOURCE_CHANGED');
+            if(($source['import_status']??null)==='manual'&&($source['import_actor']??null)===$actor)
+                throw new DomainException('MARKET_MANUAL_SOURCE_SELF_REVIEW');
             $q=$this->db->prepare('UPDATE office_market_assessments SET status=?,reviewer_id=?,reviewed_at=?,review_reason=? WHERE id=? AND status=?');
             $q->execute([$decision,$actor,gmdate('Y-m-d H:i:s'),$reason,$id,'pending']);
             if($q->rowCount()!==1)throw new DomainException('MARKET_REVIEW_CONFLICT');
@@ -159,7 +161,7 @@ final class OfficeMarketReview
             $row['assessment']=($latest&&$latest['status']==='approved'&&hash_equals($row['content_sha256'],$latest['source_sha256']))?$latest:null;
         }
         unset($row);
-        return ['week_end'=>$week->format('Y-m-d'),'sources'=>$this->monitor->sourceStatus($actor),'rows'=>$rows];
+        return ['week_end'=>$week->format('Y-m-d'),'sources'=>$this->monitor->sourceStatus($actor,$week),'rows'=>$rows];
     }
     public function capture(string $actor,DateTimeImmutable $week,DateTimeImmutable $now):int{
         $this->access($actor,'report_create');
