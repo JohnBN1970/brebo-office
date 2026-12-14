@@ -50,6 +50,20 @@ final class OfficeMarketReviewView
             default=>'Alleen bronselectie; inhoudsanalyse nog niet uitgevoerd.',
         };
         $h.='<p role="status">'.self::e($label).'</p>';
+        // Show evidence captured with the selected edition, not today's mutable source register.
+        $coverage=['ok'=>0,'partial'=>0,'failed'=>0,'not_configured'=>0,'not_imported'=>0];
+        foreach($data['sources'] as $source){
+            $state=$source['feed']===null?'not_configured':($source['scheduled']['status']??'not_imported');
+            $coverage[isset($coverage[$state])?$state:'not_imported']++;
+        }
+        $h.='<details><summary>Dekking van deze editie: '.$coverage['ok'].' volledig opgehaald, '.$coverage['partial'].' gedeeltelijk, '.$coverage['failed'].' bronuitval, '.($coverage['not_imported']+$coverage['not_configured']).' niet opgehaald/geconfigureerd</summary>';
+        foreach($data['sources'] as $source){
+            $state=$source['feed']===null?'niet geconfigureerd':match($source['scheduled']['status']??null){
+                'ok'=>'opgehaald','partial'=>'onvolledig','failed'=>'Bronuitval',default=>'geen geplande import aangetoond',
+            };
+            $h.='<p>'.self::e($source['publisher'].' · '.$source['label'].' · '.$state).'</p>';
+        }
+        $h.='</details>';
         if($status==='sources_found'&&is_array($data['research']??null)){
             foreach($data['research']['items'] as $item){
                 $h.='<article class="office-dash-card"><h3>'.self::e($item['summary']).'</h3><p>'.self::e($item['category'].' · '.$item['classification'].' · '.$item['publication_date']).' (datum volgens bronanalyse)</p>';

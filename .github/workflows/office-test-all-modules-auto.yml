@@ -105,6 +105,7 @@ jobs:
         run: |
           php office-independent/tests/OfficeMarketMonitorTest.php
           php office-independent/tests/OfficeMarketMonitorMariaDbTest.php
+          php office-independent/tests/OfficeMarketMonitorAuthenticatedHttpTest.php
           php office-independent/tests/OfficeMarketImpactContextTest.php
           php office-independent/tests/OfficeMarketMonitorJobContractTest.php
           bash -n office-independent/deployment/vps/market-monitor-install.sh

@@ -39,8 +39,7 @@ try {
         [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
     if ($operator===null) {
-        // The weekly sector monitor is advisory only. Legacy financial/index actions are not dispatched.
-    if ($method==='POST') {http_response_code(401);exit;}
+        if ($method==='POST') {http_response_code(401);exit;}
         header('Location: '.OfficeMount::route('inloggen'),true,302);exit;
     }
     $actor=(string)$operator->operatorId; $monitor=new OfficeMarketMonitor($db);
@@ -72,6 +71,7 @@ try {
         $impactHtml=OfficeMarketImpactView::proposal($row,$csrf!==null&&$impact->can($actor,'impact_review'),$csrf??'',$return,$actor);
 
     }
+    // The weekly sector monitor is advisory only. Legacy financial/index actions are not dispatched.
     if ($method==='POST') {
         $token=$_POST['csrf']??null;$action=$_POST['action']??'import';
         if ($csrf===null||!is_string($token)||!hash_equals($csrf,$token)) {http_response_code(403);exit('Actie niet toegestaan.');}
