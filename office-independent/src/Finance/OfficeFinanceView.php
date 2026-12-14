@@ -59,7 +59,7 @@ final class OfficeFinanceView {
       }
 
       
-      $html .= '<div class="finance-dossier-layout">';
+      $html .= '<nav class="finance-dossier-actions" aria-label="Factuuracties"><a href="/office-test/finance/administratie?tab=purchases">Terug naar inkoopregister</a><a href="'.$e($url('finance/administratie',['tab'=>'purchases','purchase'=>(int)$dossier['invoice']['id']])).'">Boekingscontrole</a></nav><div class="finance-dossier-layout">';
       $html .= '<div class="finance-dossier-pdf"><section><h2>Originele factuur</h2>';
       if (count($dossier['documents']) === 1) {
         $pdfUrl = $url('finance/dossier', [
@@ -74,12 +74,12 @@ final class OfficeFinanceView {
       $html .= '</section></div><div class="finance-dossier-details">';
       $invoice = $dossier['invoice'];
       $html .= '<section><h2>Inkoopfactuur '.$e($invoice['invoice_number']).'</h2>';
-      $html .= '<p class="muted">Office-test · Concept · Niet geboekt of betaalbaar.</p>';
+      $html .= '<p class="muted">Office-test · Concept · Niet geboekt of betaalbaar.</p><div class="finance-dossier-total"><span>Factuurtotaal incl. btw</span><strong>'.$e($invoice['currency']??'EUR').' '.$e(number_format((float)$invoice['total'],2,',','.')).'</strong></div>';
       if(!empty($data['can_import_materials']))$html.='<p><a href="'.$e(OfficeMount::route('materialen',['invoice_id'=>(int)$invoice['id']])).'">Materiaalregels naar de vaste prijslijst</a></p>';
       if (!empty($data['can_edit_dossier'])) {
       $html .= '<form method="post" action="'.$e($url('finance/dossier', ['id'=>(int)$invoice['id']])).'">';
       $html .= '<input type="hidden" name="csrf" value="'.$e($data['upload_csrf'] ?? '').'">';
-      $html .= '<input type="hidden" name="action" value="save_header">';
+      $html .= '<input type="hidden" name="action" value="save_header"><div class="finance-dossier-header-grid">';
       foreach ([
         'supplier_name' => 'Leverancier',
         'invoice_number' => 'Factuurnummer',
@@ -88,10 +88,10 @@ final class OfficeFinanceView {
       ] as $field => $label) {
         $type = in_array($field, ['invoice_date','due_date'], true) ? 'date' : 'text';
         $required = in_array($field, ['supplier_name','invoice_number'], true) ? ' required' : '';
-        $html .= '<label for="dossier-'.$field.'">'.$e($label).'</label>';
-        $html .= '<input id="dossier-'.$field.'" name="'.$field.'" type="'.$type.'" value="'.$e($invoice[$field] ?? '').'"'.$required.'>';
+        $html .= '<div><label for="dossier-'.$field.'">'.$e($label).'</label>';
+        $html .= '<input id="dossier-'.$field.'" name="'.$field.'" type="'.$type.'" value="'.$e($invoice[$field] ?? '').'"' .$required.'></div>';
       }
-      $html .= '<p><button type="submit">Opslaan als concept</button></p>';
+      $html .= '</div><p><button type="submit">Opslaan als concept</button></p>';
       $html .= '</form>';
       } else {
         $html .= '<p><strong>Leverancier:</strong> '.$e($invoice['supplier_name']).'</p>';
@@ -530,17 +530,47 @@ JS;
     if (!OfficeMount::isTest() || !isset($data['upload_csrf'])) return '<p>Alleen beschikbaar in test.</p>';
     $action = self::e(OfficeMount::route('finance/nieuw'));
     $csrf = self::e($data['upload_csrf']);
-    $html = '<section><h2>Nieuwe inkoopfactuur</h2><p>PDF, JPG of PNG (max. 10 MB). Alleen conceptopslag; geen verzending naar Moneybird.</p>';
-    if (($_GET['uploaded'] ?? '') === '1') $html .= '<p role="status">Concept opgeslagen; nog niet verwerkt.</p>';
-    $html .= '<form method="post" enctype="multipart/form-data" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><label>Document <input type="file" name="invoice_file" accept=".pdf,.jpg,.jpeg,.png" required></label><button>Nieuwe factuur uploaden</button></form></section>';
-    $html .= '<section><h2>Mijn conceptfacturen</h2><p>Privé opgeslagen; nog niet uitgelezen of geboekt.</p>';
+    $html = '<section><h2>Inkoopfacturen toevoegen</h2><p>Maximaal 20 PDF-, JPG- of PNG-bestanden per keer, elk maximaal 10 MB; de serverlimiet kan lager zijn. Elk document wordt een privéconcept, niet automatisch geboekt.</p>';
+    if(!empty($data['can_upload_drafts'])){
+      $html .= '<form method="post" enctype="multipart/form-data" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" id="finance-expected-count" name="expected_count" value=""><label>Documenten selecteren of hier slepen <input id="finance-upload-files" type="file" name="invoice_file[]" accept=".pdf,.jpg,.jpeg,.png" multiple required></label><button>Facturen uploaden</button></form>';
+      $nonce=self::e($data['finance_script_nonce']??'');
+      if($nonce!=='')$html.='<script nonce="'.$nonce.'">(function(){const f=document.getElementById("finance-upload-files"),n=document.getElementById("finance-expected-count");f.addEventListener("change",function(){n.value=String(f.files.length);f.setCustomValidity(f.files.length>20?"Selecteer maximaal 20 bestanden per keer.":"");});})();</script>';
+    }
+    if(!empty($data['upload_batch_results'])){
+      $html.='<h3>Verwerkingsresultaat</h3><div class="table"><table><thead><tr><th>Bestand</th><th>Resultaat</th></tr></thead><tbody>';
+      foreach($data['upload_batch_results'] as $row){
+        $html.='<tr><td>'.self::e($row['name']).'</td><td>'.self::e($row['message']);
+        if(isset($row['id']))$html.=' <a href="'.self::e(OfficeMount::route('finance/concept',['id'=>$row['id']])).'">Concept openen</a>';
+        $html.='</td></tr>';
+      }
+      $html.='</tbody></table></div>';
+    }
+    $html.='</section>';
+    if(array_key_exists('finance_mail_candidates',$data)&&!empty($data['can_upload_drafts'])){
+      $html.='<section><h2>Toevoegen vanuit zakelijke e-mail</h2><p>Selecteer maximaal 20 factuurbijlagen. Alleen toegankelijke zakelijke mailboxen; documenten worden niet automatisch als factuur aangemerkt.</p>';
+      if(empty($data['finance_mail_candidates']))$html.='<p>'.(!empty($data['finance_mail_unavailable'])?'Mailbron tijdelijk niet beschikbaar.':'Geen geschikte bijlagen beschikbaar.').'</p>';
+      else{
+        $html.='<form method="post" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" name="action" value="import_mail"><div class="table"><table><thead><tr><th>Sel.</th><th>Bijlage</th><th>Onderwerp</th><th>Ontvangen</th></tr></thead><tbody>';
+        foreach($data['finance_mail_candidates'] as $row)$html.='<tr><td><input type="checkbox" name="mail_attachment_ids[]" value="'.(int)$row['id'].'" aria-label="Bijlage selecteren"></td><td>'.self::e($row['filename']).'</td><td>'.self::e($row['subject']).'</td><td>'.self::e($row['received_at']).'</td></tr>';
+        $html.='</tbody></table></div><button type="submit">Geselecteerde bijlagen toevoegen</button></form>';
+      }
+      $html.='</section>';
+    }
+    $html .= '<section><h2>Mijn conceptfacturen</h2><p>Privéconcepten. Uitlezen levert uitsluitend voorstellen op; boeking vereist afzonderlijke controle.</p>';
     if (empty($data['drafts'])) return $html . '<p>Geen concepten gevonden.</p></section>';
-    $html .= '<div class="table"><table><thead><tr><th>Concept</th><th>Aangemaakt UTC</th><th>Type</th><th>Status</th></tr></thead><tbody>';
+    $write=!empty($data['can_upload_drafts']);
+    $queued=!empty($data['extraction_queue_enabled']);
+    if($queued)$html.='<p>Wachtrij actief: maximaal 20 concepten per selectie. Vernieuw voor de actuele status. Mislukte of onderbroken pogingen worden niet automatisch herhaald.</p>';
+    if($write)$html.='<form method="post" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" name="action" value="extract_batch">';
+    $html .= '<div class="table"><table><thead><tr>'.($write?'<th>Selectie</th>':'').'<th>Concept</th><th>Aangemaakt UTC</th><th>Type</th><th>Herkenning</th><th>Controle</th></tr></thead><tbody>';
     foreach ($data['drafts'] as $draft) {
       $link = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
-      $html .= '<tr><td><a href="'.$link.'">'.self::e(substr($draft['id'], 0, 12)).'</a></td><td>'.self::e($draft['created_at']).'</td><td>'.self::e($draft['mime']).'</td><td>'.self::e($draft['status']).'</td></tr>';
+      $extraction=match($draft['queue_state']??''){'queued'=>'In wachtrij','running'=>'Wordt uitgelezen','failed'=>'Mislukt; opnieuw selecteren','interrupted'=>'Onderbroken; opnieuw selecteren','denied'=>'Toegang of broncontrole geweigerd',default=>match($draft['extraction_status']??''){'extracted'=>'Uitgelezen','no_text'=>'Geen tekst',default=>'Nog niet uitgelezen'}};
+      $html .= '<tr>'.($write?'<td><input type="checkbox" name="draft_ids[]" value="'.self::e($draft['id']).'" aria-label="Concept selecteren"></td>':'').'<td><a href="'.$link.'">'.self::e(($draft['original_name']??'')?:substr($draft['id'],0,12)).'</a></td><td>'.self::e($draft['created_at']).'</td><td>'.self::e($draft['mime']).'</td><td>'.self::e($extraction).'</td><td>'.self::e($draft['status']).'</td></tr>';
     }
-    return $html . '</tbody></table></div></section>';
+    $html.='</tbody></table></div>';
+    if($write)$html.='<button type="submit">'.($queued?'Geselecteerde concepten in wachtrij plaatsen (max. 20)':'Geselecteerde concepten uitlezen (max. 2)').'</button></form>';
+    return $html.'</section>';
   }
 
   private static function draft(array $data): string {
@@ -552,6 +582,7 @@ JS;
     $html .= '<p><a href="'.$src.'" target="_blank" rel="noopener noreferrer">Document openen</a></p>';
     if ($draft['mime'] === 'application/pdf') $html .= '<iframe title="Factuurdocument" src="'.$src.'" class="finance-document-frame"></iframe>';
     else $html .= '<img src="'.$src.'" alt="Geüpload factuurdocument" class="finance-document-image">';
+    if(($draft['source_kind']??'')==='functional_mail_attachment')$html.='<p>Bron: zakelijke e-mailbijlage (origineel onveranderd).</p>';
     $extraction = $draft['extraction'] ?? null;
     $action = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
     $csrf = self::e($data['upload_csrf'] ?? '');
