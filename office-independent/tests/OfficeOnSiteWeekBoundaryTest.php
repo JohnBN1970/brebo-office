@@ -101,7 +101,14 @@ $stale=$clock::read($db,'reader',[['id'=>7]],new DateTimeImmutable('2026-11-17 1
 $staleByPerson=array_column($stale['rows'],null,'person_id');
 if($staleByPerson[1]['status']!=='review'||$staleByPerson[1]['session_seconds']!==0)throw new RuntimeException('Stale open evidence was counted as labour');
 $markup=$clock::render('fixtureNonce',7);
-if(!str_contains($markup,'live_project=7')||!str_contains($markup,'nonce="fixtureNonce"')||!str_contains($markup,'Netto werktijd loopt mee'))throw new RuntimeException('Live view scope/nonce/provisional label missing');
+if(!str_contains($markup,'live_project=7')||!str_contains($markup,'nonce="fixtureNonce"')||!str_contains($markup,'Netto uren zijn voorlopig.'))throw new RuntimeException('Live view scope/nonce/provisional label missing');
+$summaryStart=strpos($markup,'<table class="inzet-live-summary">');
+$detailsStart=strpos($markup,'<details class="inzet-live-details">');
+if($summaryStart===false||$detailsStart===false||$summaryStart>=$detailsStart||str_contains($markup,'<details open'))throw new RuntimeException('Live summary must precede collapsed details');
+$compact=substr($markup,$summaryStart,$detailsStart-$summaryStart);
+if(substr_count($compact,'<th ')!==2||!str_contains($compact,'>Project</th>')||!str_contains($compact,'>Netto uren</th>')||str_contains($compact,'Medewerker'))throw new RuntimeException('Compact live view must show only project and net hours');
+foreach(['data-clock-summary','data-clock-rows','data-clock-updated','inzet-live-status-text','stale?\'neutral\'','\'orange\'','\'green\'','\'red\'','summary.replaceChildren(compact)','summary.replaceChildren();','setInterval(poll,15000)'] as $contract)if(!str_contains($markup,$contract))throw new RuntimeException('Live clock presentation contract missing: '.$contract);
+if(!str_contains($markup,'09:30–09:45')||!str_contains($markup,'Netto vandaag')||!str_contains($markup,'Aanwezig sinds'))throw new RuntimeException('Live details lost original information');
 echo "ONSITE_LIVE_CLOCK_PASS\n";
 
 require_once __DIR__.'/../src/Inzet/OfficeInzetStandardTime.php';
@@ -138,3 +145,72 @@ $ambiguousClock=$clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new
 $ambiguousRows=array_column($ambiguousClock['rows'],null,'person_id');
 if($ambiguousRows[3]['status']!=='review'||$ambiguousRows[3]['closed_seconds']!==0)throw new RuntimeException('Disputed closed session silently became complete');
 echo "ONSITE_ACTUAL_VS_NORM_AND_AMBIGUITY_PASS\n";
+
+ // Isolated fixture: the live display is bounded, the original IN/OUT evidence is not.
+$db->exec('DELETE FROM office_onsite_event_inbox');
+putenv('OFFICE_ONSITE_LIVE_START');
+putenv('OFFICE_ONSITE_LIVE_END');
+$q->execute(['window-in',3,'7','z','in','2026-11-20T04:30:00Z']);
+$at=static function(string $time)use($clock,$db,$localZone):array {
+    return $clock::read($db,'reader',[['id'=>7,'title'=>'Testproject']],new DateTimeImmutable($time,$localZone));
+};
+$early=$at('2026-11-20 05:59:50');
+$before=$early['rows'][0];
+if($before['status']!=='waiting'||$before['active_today_seconds']!==0
+  ||$before['tick_from']!==$ts('2026-11-20 06:00:00')||$before['tick_until']!==$ts('2026-11-20 18:00:00'))
+    throw new RuntimeException('Live time before opening or interpolation bounds incorrect');
+$opening=$at('2026-11-20 06:00:00')['rows'][0];
+$morning=$at('2026-11-20 07:00:00')['rows'][0];
+if($opening['status']!=='active'||$opening['active_today_seconds']!==0
+  ||$morning['active_today_seconds']!==3600||$morning['session_seconds']!==3600)
+    throw new RuntimeException('Early presence did not start counting at configured opening');
+$last=$at('2026-11-20 17:59:50')['rows'][0];
+$closing=$at('2026-11-20 18:00:00')['rows'][0];
+$evening=$at('2026-11-20 23:00:00')['rows'][0];
+if($last['status']!=='active'||$last['tick_until']!==$ts('2026-11-20 18:00:00')
+  ||$closing['status']!=='capped'||$evening!==$closing
+  ||$closing['active_today_seconds']!==43200||$closing['active_pause_seconds']!==3600)
+    throw new RuntimeException('Missing OUT did not freeze at the closing boundary');
+$next=$at('2026-11-21 06:30:00')['rows'][0];
+if($next['status']!=='review'||$next['active_today_seconds']!==0||$next['session_seconds']!==0)
+    throw new RuntimeException('Previous-day IN restarted a live clock');
+if((int)$db->query('SELECT COUNT(*) FROM office_onsite_event_inbox')->fetchColumn()!==1)
+    throw new RuntimeException('Live projection fabricated OUT evidence');
+$q->execute(['window-out',3,'7','z','out','2026-11-20T18:00:00Z']);
+$closed=$at('2026-11-20 20:00:00')['rows'][0];
+if($closed['status']!=='closed'||!$closed['outside_window']||$closed['closed_seconds']!==43200
+  ||$closed['closed_pause_seconds']!==3600)
+    throw new RuntimeException('Late OUT lost capped total or outside-window indication');
+$raw=$overview->forProject('reader',7)['sessions'][0];
+if($raw['duration_seconds']!==48600)
+    throw new RuntimeException('Actual duration was silently truncated');
+$q->execute(['late-in',3,'7','z','in','2026-11-21T17:30:00Z']);
+$late=$at('2026-11-21 19:00:00')['rows'][0];
+if($late['status']!=='capped'||$late['active_today_seconds']!==0)
+    throw new RuntimeException('IN after closing produced hours');
+$q->execute(['late-out',3,'7','z','out','2026-11-21T18:30:00Z']);
+$q->execute(['normal-in',3,'7','z','in','2026-11-22T06:15:00Z']);
+$q->execute(['normal-out',3,'7','z','out','2026-11-22T15:00:00Z']);
+$normal=$at('2026-11-22 16:01:00')['rows'][0];
+if($normal['status']!=='closed'||$normal['closed_seconds']!==31500||$normal['outside_window'])
+    throw new RuntimeException('Normal actual OUT no longer stops the clock');
+putenv('OFFICE_ONSITE_LIVE_START=07:30');
+putenv('OFFICE_ONSITE_LIVE_END=16:30');
+$custom=$at('2026-11-22 17:00:00');
+if($custom['rows'][0]['closed_seconds']!==30600||$custom['day_window']['start_label']!=='07:30'||$custom['day_window']['end_label']!=='16:30')
+    throw new RuntimeException('Configured window did not replace defaults');
+putenv('OFFICE_ONSITE_LIVE_END=07:00');
+try {$at('2026-11-22 17:00:00');throw new RuntimeException('Reversed live window accepted');}catch(DomainException $expected){}
+putenv('OFFICE_ONSITE_LIVE_START=6:00');
+try {$at('2026-11-22 17:00:00');throw new RuntimeException('Invalid live time accepted');}catch(DomainException $expected){}
+putenv('OFFICE_ONSITE_LIVE_START');
+putenv('OFFICE_ONSITE_LIVE_END');
+foreach(['2026-03-29','2026-10-25'] as $date) {
+    $bounds=$clock::dayWindow(new DateTimeImmutable($date.' 12:00:00',$localZone));
+    if($bounds['start']!==$ts($date.' 06:00:00')||$bounds['end']!==$ts($date.' 18:00:00')
+      ||$bounds['end']-$bounds['start']!==43200)throw new RuntimeException('Local DST boundary incorrect');
+}
+if(!str_contains($markup,'row.tick_from')||!str_contains($markup,'Math.min(estimate,row.tick_until)')
+  ||!str_contains($markup,'Automatisch gestopt')||!str_contains($markup,'Wacht op starttijd'))
+    throw new RuntimeException('Browser interpolation/stop labels missing');
+echo "ONSITE_DAILY_CLOCK_WINDOW_PASS\n";
