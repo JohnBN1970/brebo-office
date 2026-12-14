@@ -89,6 +89,43 @@ sudo /usr/local/sbin/office-test-sales-issued-pdf-migrate.sh --verify "$SALES_PD
 
 Verwacht `SALES_PDF_SCHEMA=VERIFIED`. De aanmaak gebruikt dezelfde migratie-ID en checksum als de bestaande Office-test-migratierunner. De optie `OFFICE_SALES_ISSUED_ARCHIVE_REQUIRED=enabled` is daarna afzonderlijk via het bestaande testpoolbeheer beschikbaar. De praktijkproef gebruikt een fictieve uitgegeven termijnfactuur en controleert de Office-PDF en controlehash voor en na een testontvangst.
 
+### Finance leveranciersurenbewijs — bevoegde VPS-schema-installatie
+
+De bestaande centrale Office-test-release levert de broncode van #2450; de VPS-release schrijft zelf geen DDL. De additieve migratie `finance-purchase-hour-evidence-20261214-v1` heeft precies twee tabellen, gebruikt de bestaande migratieledger en is alleen bedoeld voor de native testdatabase. De applicatie gebruikt urenbewijs in MariaDB pas na geregistreerde installatie. Een ontbrekend schema laat reguliere inkoopboeking en arbeidswaardering intact; gedeeltelijk, afwijkend of ongeregistreerd actief bewijs vereist beoordeling.
+
+Pas uitvoeren na groene gecombineerde tests, review, merge en bewezen actieve VPS-release. Bevoegd beheer kopieert uitsluitend de gereviewde Git-blobs uit de actieve release naar root-owned bestanden; voer nooit PHP vanuit de deploy-beschrijfbare releasemap als root uit. Deze route is geen extra deployworkflow en verandert geen FPM-flags of productie.
+
+```bash
+set -euo pipefail
+FIN_SHA="$(basename "$(readlink -f /srv/brebo/office-test/current)")"
+[[ "$FIN_SHA" =~ ^[a-f0-9]{40}$ ]]
+test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$FIN_SHA"
+FIN_REPO=/srv/brebo/office-test/shared/source-cache/repo
+FIN_STAGE="$(mktemp -d)"
+trap 'rm -rf -- "$FIN_STAGE"' EXIT
+install_reviewed_fin_hour_file() {
+    local source="$1" destination="$2" blob="$3"
+    git -C "$FIN_REPO" show "$FIN_SHA:$source" > "$FIN_STAGE/$destination"
+    test "$(git hash-object "$FIN_STAGE/$destination")" = "$blob"
+    sudo install -o root -g root -m 0700 "$FIN_STAGE/$destination" "/usr/local/sbin/$destination"
+    test "$(sudo git hash-object "/usr/local/sbin/$destination")" = "$blob"
+}
+install_reviewed_fin_hour_file office-independent/src/Finance/Center/PurchaseHourEvidenceSchema.php office-test-purchase-hour-evidence-schema.php 056661b4a980055764216eb1a01232d6a836b15a
+install_reviewed_fin_hour_file office-independent/deployment/vps/purchase-hour-evidence-migrate.php office-test-purchase-hour-evidence-migrate.php c5836eb7f0ba959fe5c64e0eb3d53b044d46c26a
+sudo php /usr/local/sbin/office-test-purchase-hour-evidence-migrate.php --plan "$FIN_SHA"
+```
+
+Bij `PURCHASE_HOUR_EVIDENCE_MIGRATION=finance-purchase-hour-evidence-20261214-v1:PENDING`, na beoordeling van de preflight en uitsluitend met bevoegde bevestiging:
+
+```bash
+sudo php /usr/local/sbin/office-test-purchase-hour-evidence-migrate.php --apply "$FIN_SHA" CONFIRM-OFFICE-TEST-PURCHASE-HOUR-EVIDENCE
+sudo php /usr/local/sbin/office-test-purchase-hour-evidence-migrate.php --verify "$FIN_SHA"
+```
+
+Verwacht `PURCHASE_HOUR_EVIDENCE_SCHEMA=VERIFIED`. De installatie controleert de parenttabellen, exacte kolomtypen, primaire/unieke sleutels en posting-FK; maakt onder een lock eerst een private gzip-gecontroleerde backup. Een bestaand niet-geregistreerd schema, ontbrekende parent, checksum- of structuurafwijking stopt zonder nieuwe aanmaak. Geen blind herstel of DDL vanuit HTTP. De oude shared-hostingroute installeert deze native VPS-migratie niet.
+
+Praktijkacceptatie: fictieve leverancier A, leverancier B en eigen medewerker op één project en dezelfde week. Gebruik een bestaand exclusief projectdocument en een factuur met bewezen native leveranciers-ID; beheerder bevestigt bronlocatie en herkomst apart. Alleen A selecteerbaar bij A; boeking laat factuurtotaal, btw/G-splitsing en operationele uren intact; kosten B/eigen blijven staan; tegenboeken geeft uitsluitend A weer vrij. Zonder gecontroleerde herkomst, native ID of schema geen uitsluiting. Een nog ontbrekende leveranciers-ID wordt niet door naamvergelijking of SQL ingevuld. Registreer uitkomst bij #2450.
+
 ### OnSite persoonlijke werkpakketten — bevoegde VPS-schema-installatie
 
 De broncode van #2371 is achter twee eigen flags geïntegreerd. Het standaard VPS-releasepad schrijft geen database-DDL. De geregistreerde additieve migratie `onsite-workpackages-20261210-v1` gebruikt de bestaande centrale migratieledger, WBS, personeelsadministratie, devicecredentials en documentregister. De nieuwe class en CLI worden getest via de bestaande centrale MariaDB-fixture; geen extra deployworkflow. Pas uitvoeren na geslaagde PR, merge en bewezen actieve VPS-release. De bevoegde beheerder gebruikt een root-owned kopie van uitsluitend de gereviewde bronbestanden; geen PHP vanuit de door deploy beschrijfbare releasemap uitvoeren als root.

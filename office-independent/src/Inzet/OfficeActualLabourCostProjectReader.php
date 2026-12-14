@@ -22,6 +22,10 @@ final class OfficeActualLabourCostProjectReader
             $sql.=' AND c.work_date<=?';
             $params[]=$throughDate;
         }
+        require_once dirname(__DIR__).'/Finance/Center/PurchaseHourEvidence.php';
+        $uncovered=\Brebo\Office\Finance\Center\PurchaseHourEvidence::uncovered($this->db,'c.approved_hours_id',$throughDate===null?null:'?');
+        $sql.=$uncovered;
+        if ($throughDate !== null && $uncovered !== '') $params[]=$throughDate;
         $q=$this->db->prepare($sql);
         $q->execute($params);
         $row=$q->fetch(PDO::FETCH_ASSOC);
