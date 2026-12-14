@@ -134,7 +134,8 @@ try {
      if (!is_string($reason) || trim($reason)==='' || mb_strlen(trim($reason),'UTF-8')>1000) {
        http_response_code(400);exit('Afkeuren vereist een opmerking van maximaal 1000 tekens.');
      }
-     $service->reject($id,$in,$out,$operator->operatorId,$reason);
+     try {$service->reject($id,$in,$out,$operator->operatorId,$reason);}
+     catch (DomainException $error) {http_response_code(409);exit('Afkeuren niet mogelijk: controleer de registratie, bevoegdheid en beoordelingsstatus.');}
      header('Location: ?id='.$id.$returnQuery.'&rejected=1',true,303);
    } elseif ($action==='approve') {
      try {$service->approve($id,$in,$out,$operator->operatorId,$correctedSeconds,$pauseMinutes,true);}
