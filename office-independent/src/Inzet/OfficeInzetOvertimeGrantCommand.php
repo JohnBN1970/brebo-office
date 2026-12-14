@@ -29,6 +29,14 @@ final class OfficeInzetOvertimeGrantCommand
             $end <= $day->setTime(18, 0) || $end >= $day->modify('+1 day')) {
             throw new RuntimeException('Overtime end must be after 18:00 on the selected workday');
         }
+        // Grant must exist before the authorized overtime window begins.
+        $current = new DateTimeImmutable('now', new DateTimeZone('Europe/Brussels'));
+        if ($current >= $day->setTime(18, 0)) {
+            throw new RuntimeException('Overtime must be authorized before 18:00');
+        }
+        if ($day->format('Y-m-d') < $current->format('Y-m-d')) {
+            throw new RuntimeException('Backdated overtime authorization prohibited');
+        }
         $reason = trim($reason);
         if ($reason === '' || strlen($reason) > 500 || ($personId !== null && $personId < 1)) {
             throw new RuntimeException('Reason and eligible employee required');
@@ -57,8 +65,17 @@ final class OfficeInzetOvertimeGrantCommand
             $audit = $this->db->prepare("INSERT INTO office_inzet_overtime_grant_audit
                 (grant_id,revision,action,actor,recorded_at,snapshot_json)
                 VALUES (?,1,'grant',?,UTC_TIMESTAMP(),?)");
+            // Team membership rows are locked above. Reject overlapping active
+            // grants rather than silently choosing the longest authorization.
+            $existing = $this->db->prepare("SELECT id FROM office_inzet_overtime_grants
+                WHERE project_id=? AND person_id=? AND work_date=? AND status='active'
+                LIMIT 1 FOR UPDATE");
             $ids = [];
             foreach ($people as $person) {
+                $existing->execute([$projectId,$person,$date]);
+                if ($existing->fetchColumn()) {
+                    throw new RuntimeException('Active overtime grant already exists for this employee and day');
+                }
                 $insert->execute([$projectId,$person,$date,$end->format('Y-m-d H:i:s'),
                     $personId === null ? 'team' : 'individual',$operatorId,$reason]);
                 $id = (int)$this->db->lastInsertId();
