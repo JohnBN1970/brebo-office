@@ -365,3 +365,6 @@ Oudere modulemomentopnamen, PR-lijsten en testdetails zijn herleidbaar in [de vo
 14 december 2026: eerste bronbatch breidt bestaande OfficeInvestmentScenario uit met expliciete maandkasstromen, gespreide investeringen, cumulatief saldo, maximale netto financieringsbehoefte en duurzaam break-even op maandultimo. Geen tweede calculator, boeking, UI, dossieropslag of besluitvrijgave. CI, integratie, gebruikersacceptatie en vervolgschermen nog open.
 
 14 december 2026: #2538 uitgebreid met niet-opgeslagen maandprognose in bestaande FinanceCenter-tab Investeringen, bestaande leesrechten en CSRF, KPI's en chronologische tabel; geen boeking, opslag of goedkeuring. Nieuwe CI en ingelogde acceptatie vereist.
+
+### Finance inkoopwerkplek #2554 — in bouw
+14 december 2026: eerste bronbatch brengt zichtbare inkoopconcepten en geboekte inkoopfacturen samen in één compacte FinanceCenter-lijst met vervaldatum, leverancier, bronbedrag, openstaand saldo, status en bestaande detailroutes. Overige boekingen apart; geen nieuwe registeropslag of betaalactie. CI, integratie en ingelogde acceptatie open. PDF-detail, mailintake, bulkverwerking en selectie/filters volgen; niet als gerealiseerd claimen.

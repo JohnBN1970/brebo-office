@@ -113,6 +113,9 @@ $investmentHtml=\Brebo\Office\Finance\Center\View::render(array_replace($r,['inv
 ok(str_contains($investmentHtml,'2027-02-28')&&str_contains($investmentHtml,'Kasstroomtijdlijn')&&!str_contains($investmentHtml,'<script>unsafe</script>'),'Read-only investment preview with escaped input and dated break-even');
 $purchaseHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'purchases',str_repeat('a',32));
 ok(str_contains($purchaseHtml,'Inkoopfacturen')&&str_contains($purchaseHtml,'Openstaand')&&str_contains($purchaseHtml,'/office-test/assets/office-finance-center.css'),'Purchase register and central CSS');
+$registerFixture=array_replace($r,['purchase_choices'=>[['id'=>999,'supplier_name'=>'<script>supplier</script>','invoice_number'=>'SYNTH-DRAFT','invoice_date'=>'2026-11-02','due_date'=>'2026-11-20','currency'=>'EUR','total'=>'10.00']],'postings'=>[]]);
+$registerHtml=\Brebo\Office\Finance\Center\View::render($registerFixture,$l->projects(),'CSRF',false,'purchases',str_repeat('a',32));
+ok(str_contains($registerHtml,'purchase-register')&&str_contains($registerHtml,'SYNTH-DRAFT')&&str_contains($registerHtml,'purchase=999')&&str_contains($registerHtml,'purchase-status-draft')&&!str_contains($registerHtml,'<script>supplier</script>')&&!str_contains($registerHtml,'class="purchase-add"'),'Compact register preserves authorized draft link, escaping and read-only action boundary');
 $receiptHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'payments',str_repeat('a',32));
 ok(!str_contains($receiptHtml,'name="entity_type" value="expense"')&&str_contains($receiptHtml,'?tab=purchases'),'Outgoing payments belong to purchase register');
 $unpaid=$r['posting_preview'];$unpaid['status']='booked';$unpaid['cash_due']=1;$unpaid['paid_cents']=0;$unpaid['gross_cents']=10000;$r['posting_preview']=$unpaid;
