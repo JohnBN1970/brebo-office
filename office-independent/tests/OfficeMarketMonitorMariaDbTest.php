@@ -8,6 +8,7 @@ require_once __DIR__.'/../src/Documents/OfficeMarketImpact.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpactView.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpactFinance.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketSchemaChain.php';
+require_once __DIR__.'/../src/Documents/OfficeMarketCalcTransfer.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketWeekReport.php';
 require_once __DIR__.'/../src/Documents/OfficePdfWriter.php';
 require_once __DIR__.'/../src/Documents/OfficeReportPdfRenderer.php';
@@ -263,6 +264,56 @@ try {
     $check($db->query("SELECT snapshot FROM office_maintenance_reports WHERE report_id='ci-issued'")->fetchColumn()==='immutable-ci-report','Issued report unchanged');
     $check($db->query('SELECT action FROM office_maintenance_revisions WHERE building_id=100 AND revision=2')->fetchColumn()==='save_scenario','Native audit history');
     try{$financial->applyMaintenance('1',$fid2,$mid,$fr2['content_sha256'],$financeClass::previewHash($transfer));throw new LogicException('Repeated stale application');}catch(DomainException){$check(true,'Repeat cannot mutate a second time');}
+    // Native Calc transfer after separate reviewed impact and finance evidence.
+    $db->exec('ALTER TABLE office_operator_accounts ADD can_edit_crm INT NOT NULL DEFAULT 1');
+    foreach([
+        'office_crm_opportunities'=>'(id BIGINT PRIMARY KEY,revision INT,stage VARCHAR(30),status VARCHAR(20))',
+        'office_calc_crm_drafts'=>'(id BIGINT PRIMARY KEY,opportunity_id BIGINT,crm_revision INT,project_id BIGINT NULL,created_by BIGINT,calculation_id BIGINT)',
+        'office_calc_crm_draft_collaborators'=>'(draft_id BIGINT,operator_id BIGINT)',
+        'office_calc_crm_draft_changes'=>'(id BIGINT AUTO_INCREMENT PRIMARY KEY,draft_id BIGINT,actor_id BIGINT,event_kind VARCHAR(30),reason VARCHAR(1000),before_json MEDIUMTEXT,after_json MEDIUMTEXT,content_hash CHAR(64),created_at DATETIME)',
+        'calculations'=>'(id BIGINT PRIMARY KEY,office_project_id BIGINT NULL,office_calculation_id BIGINT,status VARCHAR(20))',
+        'calculation_versions'=>'(id BIGINT PRIMARY KEY,calculation_id BIGINT,version_no INT,status VARCHAR(20),direct_cost DECIMAL(20,8))',
+        'calculation_lines'=>'(id BIGINT PRIMARY KEY,version_id BIGINT,sort_order INT,line_type VARCHAR(20),code VARCHAR(100),description VARCHAR(500),unit VARCHAR(32),quantity DECIMAL(10,4),labour_unit_cost DECIMAL(12,4),material_unit_cost DECIMAL(12,4),equipment_unit_cost DECIMAL(12,4),subcontracting_unit_cost DECIMAL(12,4),other_unit_cost DECIMAL(12,4),source_details TEXT NULL)'
+    ] as $table=>$definition){$db->exec('CREATE TABLE '.$table.' '.$definition);$created[]=$table;}
+    foreach(['OFFICE_TEST_CRM_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'] as $flag)putenv($flag.'=enabled');
+    putenv('OFFICE_CRM_AUTH_MODE=session_only');
+    $db->exec("INSERT INTO office_crm_opportunities VALUES(20,1,'proposal','open')");
+    $db->exec("INSERT INTO office_calc_crm_drafts VALUES(20,20,1,NULL,1,20)");
+    $db->exec('INSERT INTO office_calc_crm_draft_collaborators VALUES(20,2)');
+    $db->exec("INSERT INTO calculations VALUES(20,NULL,20,'draft')");
+    $db->exec("INSERT INTO calculation_versions VALUES(20,20,1,'draft',100.00)");
+    $db->exec("INSERT INTO calculation_lines VALUES(20,20,1,'item','L:market-line','CI handmatig','st',2,50,0,0,0,0,NULL)");
+    $calcAnswer=static function(array $payload)use($check):array{
+        $check($payload['candidates']===[['ref'=>'r1','kind'=>'line','label'=>'CI handmatig']],'Minimal native Calc projection');
+        return ['humanReviewRequired'=>true,'suggestedTools'=>[],'source'=>['source_sha256'=>$payload['source_sha256'],'context_sha256'=>$payload['context_sha256']],
+            'marketImpact'=>['human_review_required'=>true,'limitations'=>'Fictieve CI-uitkomst','findings'=>[['ref'=>'r1','relevance'=>'possible','financial_direction'=>'increase_possible',
+            'quality'=>'Toetsen','lifespan'=>'Onbekend','execution'=>'Controleren','reason'=>'Fictieve bron','next_check'=>'Controleer toepasselijkheid']]]];
+    };
+    $ciImpact=new $impactClass($db,$calcAnswer);$ciPreview=$ciImpact->preview('1',$pub,'calculation',20,0,$session,$secret);
+    $cid=$ciImpact->request('1',$pub,'calculation',20,0,$session,$secret,$ciPreview['ticket'],true);
+    $cr=$ciImpact->read('2',$cid);$ciImpact->review('2',$cid,$cr['content_sha256'],'approved','CI Calc bron akkoord');
+    $calcArgs=['1',$cid,$cr['content_sha256'],'r1','maintenance','2026-10','2026-11',$raw,'CI gecontroleerde Calc prijsperiode'];
+    $cf=$financial->preview(...$calcArgs);$cfid=$financial->capture(...[...$calcArgs,$financeClass::previewHash($cf)]);
+    $cfr=$financial->read('2',$cfid,$cid);$financial->review('2',$cfid,$cid,$cfr['content_sha256'],'approved','CI onafhankelijke Calc prijsbeoordeling');
+    $ct=new \Brebo\Office\Documents\OfficeMarketCalcTransfer($db);
+    try{$ct->preview('2',$cfid,$cid,$cfr['content_sha256']);throw new LogicException('No Calc apply grant');}catch(DomainException){$check(true,'Calc apply grant required');}
+    $cp=$ct->preview('1',$cfid,$cid,$cfr['content_sha256']);$ch=$financeClass::previewHash($cp);
+    $check($cp['before_cents']===10000&&$cp['after_cents']===10800&&$cp['new_unit_costs']['labor']==='54.0000','Exact native unit price preview');
+    try{$ct->apply('1',$cfid,$cid,$cfr['content_sha256'],str_repeat('0',64));throw new LogicException('Forged Calc preview');}catch(DomainException){$check(true,'Calc preview binding');}
+    $db->exec("UPDATE office_crm_opportunities SET revision=2 WHERE id=20");
+    try{$ct->apply('1',$cfid,$cid,$cfr['content_sha256'],$ch);throw new LogicException('Changed Deal');}catch(DomainException){$check(true,'Changed Deal blocks native price update');}
+    $db->exec("UPDATE office_crm_opportunities SET revision=1 WHERE id=20");
+    $db->exec("UPDATE calculation_versions SET status='locked' WHERE id=20");
+    try{$ct->apply('1',$cfid,$cid,$cfr['content_sha256'],$ch);throw new LogicException('Locked Calc');}catch(DomainException){$check(true,'Locked Calc blocks native transfer');}
+    $db->exec("UPDATE calculation_versions SET status='draft' WHERE id=20");
+    $check($ct->apply('1',$cfid,$cid,$cfr['content_sha256'],$ch)===20,'Native Calc saves approved price');
+    $check((string)$db->query('SELECT labour_unit_cost FROM calculation_lines WHERE id=20')->fetchColumn()==='54.0000'
+        &&bccomp((string)$db->query('SELECT direct_cost FROM calculation_versions WHERE id=20')->fetchColumn(),'108',8)===0
+        &&(int)$db->query('SELECT COUNT(*) FROM calculation_lines WHERE version_id=20')->fetchColumn()===1,'Canonical Calc price and total changed once');
+    $audit=$db->query('SELECT event_kind,reason FROM office_calc_crm_draft_changes WHERE draft_id=20')->fetch(PDO::FETCH_ASSOC);
+    $check($audit['event_kind']==='line_saved'&&str_contains($audit['reason'],$cfr['content_sha256']),'Native Calc history carries finance evidence');
+    try{$ct->apply('1',$cfid,$cid,$cfr['content_sha256'],$ch);throw new LogicException('Duplicate Calc apply');}catch(DomainException){$check(true,'Applied evidence now stale; no duplicate update');}
+    $check((int)$db->query('SELECT COUNT(*) FROM office_calc_crm_draft_changes WHERE draft_id=20')->fetchColumn()===1,'No duplicate history');
     $db->exec("UPDATE office_projects SET title='New revision' WHERE id=10");
     $check(!$impact->read('1',$iid)['current'],'Approved evidence visibly stale after domain revision');
     $db->exec("DELETE FROM office_project_memberships WHERE project_id=10 AND operator_id=2");

@@ -61,7 +61,18 @@ final class OfficeMarketImpactFinanceView
         if($apply&&$row['current']&&$row['status']==='approved'&&$row['data']['item']['kind']==='measure'
             &&$row['data']['scenario']['status']==='reviewed_measurement_scenario')
             $h.='<form method="post" action="'.self::e($url).'#impact-finance">'.self::hidden('csrf',$csrf).self::hidden('action','impact_maintenance_preview').self::hidden('id',$row['id']).self::hidden('proposal_id',$row['proposal_id']).self::hidden('hash',$row['content_sha256']).'<button>Nieuw MJOP-alternatief voorbereiden</button></form>';
+        if($apply&&$row['current']&&$row['status']==='approved'&&$row['data']['item']['kind']==='line'
+            &&$row['data']['scenario']['status']==='reviewed_measurement_scenario')
+            $h.='<form method="post" action="'.self::e($url).'#impact-finance">'.self::hidden('csrf',$csrf).self::hidden('action','impact_calc_preview').self::hidden('id',$row['id']).self::hidden('proposal_id',$row['proposal_id']).self::hidden('hash',$row['content_sha256']).'<button>Prijswijziging concept-Calc voorbereiden</button></form>';
         return $h.'</section>';
+    }
+    public static function calcPreview(array $data,string $csrf,string $url):string{
+        $h='<section class="office-dash-panel" id="impact-finance"><h2>Conceptcalculatie · prijswijziging voorvertoning</h2><p>'.self::e($data['label']).' · '.self::e($data['quantity'].' '.$data['unit']).'</p><p>Alleen deze gewone handmatige conceptregel, via de bestaande Calc-werkbank en revisiehistorie. Geen wijziging in hoeveelheid, eenheid, btw, recept, prijsbibliotheek, uitgegeven offerte of werkbegroting.</p><table><thead><tr><th>Component</th><th>Oud per eenheid (€)</th><th>Nieuw per eenheid (€)</th></tr></thead><tbody>';
+        foreach(OfficeMarketIndex::COMPONENTS as $key=>$label)$h.='<tr><th>'.self::e($label).'</th><td>'.self::e(str_replace('.',',',$data['old_unit_costs'][$key])).'</td><td>'.self::e(str_replace('.',',',$data['new_unit_costs'][$key])).'</td></tr>';
+        return $h.'</tbody></table><p>Directe regelkosten: '.self::money($data['before_cents']).' → '.self::money($data['after_cents']).'</p><form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','impact_calc_apply')
+            .self::hidden('id',$data['id']).self::hidden('proposal_id',$data['proposal_id']).self::hidden('hash',$data['financial_sha256'])
+            .self::hidden('preview_hash',OfficeMarketImpactFinance::previewHash($data))
+            .'<label><input type="checkbox" name="confirm" value="yes" required> Ik geef akkoord voor deze exacte prijswijziging in de open conceptcalculatie.</label><button>Opslaan via Calc</button></form></section>';
     }
     public static function maintenancePreview(array $data,string $csrf,string $url):string{
         $h='<section class="office-dash-panel" id="impact-finance"><h2>Nieuw MJOP-alternatief · voorvertoning</h2><p>De native MJOP-rekenkern heeft de alternatieve planning doorgerekend. Basisplan en eerder uitgegeven rapporten worden niet gewijzigd. De gemeten indexfactor wordt uitsluitend toegepast op de geselecteerde maatregel binnen hetzelfde prijspeiljaar.</p><p>Eenheidsprijs '.self::money($data['unit_before_cents']).' → '.self::money($data['unit_after_cents']).' · kostenfactor '.self::e(number_format($data['factor_bps']/100,2,',','.')).'%</p><table><thead><tr><th>Volledig MJOP</th><th>Basis</th><th>Nieuw alternatief</th></tr></thead><tbody>';
