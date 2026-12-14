@@ -21,6 +21,8 @@ require_once __DIR__.'/office_test_calc_commercial_migration.php';
 officeTestMigrateCalcCommercial($db,$candidate);
 require_once __DIR__.'/office_test_calc_structure_migration.php';
 officeTestMigrateCalcStructure($db,$candidate);
+require_once __DIR__.'/office_test_calc_units_migration.php';
+officeTestMigrateCalcUnits($db,$candidate);
 require_once __DIR__.'/office_test_calc_ai_proposals_migration.php';
 officeTestMigrateCalcAiProposals($db,$candidate);
 $id='project-kickstart-v1';$hash=hash_file('sha256',$schema);
