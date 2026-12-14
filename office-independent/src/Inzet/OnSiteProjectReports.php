@@ -17,6 +17,7 @@ final class OnSiteProjectReports
     private const KINDS=['progress','question','defect','safety','material_request','ready'];
     public const MAX_BODY_BYTES=4300000;
     private const MAX_PHOTO_BYTES=1500000;
+    private const MAX_PDF_BYTES=3000000;
     public function __construct(private readonly PDO $db,private readonly OfficePrivateFileStorage $storage) {}
 
     private static function id(mixed $value): int {
@@ -54,7 +55,9 @@ final class OnSiteProjectReports
     }
     private static function input(array $input): array {
         $keys=['contract','event_id','project_id','wbs_node_id','release_revision','kind','source_language','original_text','material_request','photos'];
-        if(count($input)!==count($keys)||array_diff(array_keys($input),$keys)!==[]||($input['contract']??null)!=='onsite-project-report-v1')
+        // Optional additive PDF field; the original v1 payload and hash remain valid.
+        if(array_diff($keys,array_keys($input))!==[]||array_diff(array_keys($input),array_merge($keys,['documents']))!==[]
+            ||($input['contract']??null)!=='onsite-project-report-v1')
             throw new InvalidArgumentException('invalid_report_contract');
         $kind=$input['kind'];
         if(!is_string($kind)||!in_array($kind,self::KINDS,true))throw new InvalidArgumentException('invalid_kind');
@@ -74,11 +77,33 @@ final class OnSiteProjectReports
                 throw new InvalidArgumentException('invalid_photo_encoding');
             $decoded[]=$bytes;$hashes[]=hash('sha256',$bytes);
         }
+        $documents=array_key_exists('documents',$input)?$input['documents']:[];
+        if(!is_array($documents)||!array_is_list($documents)||count($documents)>1||count($documents)+count($decoded)>2)
+            throw new InvalidArgumentException('invalid_documents');
+        $files=[];$fileHashes=[];
+        foreach($documents as $document){
+            if(!is_array($document)||count($document)!==2||!isset($document['filename'],$document['base64']))
+                throw new InvalidArgumentException('invalid_document');
+            $name=self::text($document['filename'],200);
+            if(trim($name)!==$name||preg_match('~[\\\\/]~u',$name)||preg_match('/[\\x00-\\x1F\\x7F]/',$name)
+                ||!str_ends_with(strtolower($name),'.pdf'))throw new InvalidArgumentException('invalid_filename');
+            $encoded=$document['base64'];
+            if(!is_string($encoded)||strlen($encoded)>4000000)throw new InvalidArgumentException('document_too_large');
+            $bytes=base64_decode($encoded,true);
+            if(!is_string($bytes)||strlen($bytes)>self::MAX_PDF_BYTES||base64_encode($bytes)!==$encoded
+                ||!str_starts_with($bytes,'%PDF-')||!str_contains(substr($bytes,-1024),'%%EOF')
+                ||(new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes)!=='application/pdf')
+                throw new InvalidArgumentException('invalid_pdf');
+            $files[]=['filename'=>$name,'bytes'=>$bytes];
+            $fileHashes[]=['filename'=>$name,'sha256'=>hash('sha256',$bytes)];
+        }
         $text=self::text($input['original_text'],8000,true);
-        if(trim($text)===''&&$decoded===[]&&$material===null)throw new InvalidArgumentException('empty_report');
-        return ['event_id'=>self::event($input['event_id']),'project_id'=>self::id($input['project_id']),
+        if(trim($text)===''&&$decoded===[]&&$files===[]&&$material===null)throw new InvalidArgumentException('empty_report');
+        $data=['event_id'=>self::event($input['event_id']),'project_id'=>self::id($input['project_id']),
             'wbs_node_id'=>$node,'release_revision'=>$rev,'kind'=>$kind,'source_language'=>self::language($input['source_language']),
             'original_text'=>$text,'material_request'=>$material,'photo_hashes'=>$hashes,'photos'=>$decoded];
+        if($files!==[]){$data['document_hashes']=$fileHashes;$data['documents']=$files;}
+        return $data;
     }
     /** Re-encode validated raster photos. No filenames, EXIF, GPS, or raw upload stored. */
     private function storePhoto(string $bytes): array {
@@ -107,9 +132,20 @@ final class OnSiteProjectReports
         }
     }
 
+    /** Original PDF bytes are private, immutable, never interpreted by this endpoint. */
+    private function storePdf(string $bytes): array {
+        $tmp=tempnam(sys_get_temp_dir(),'onsite-pdf-');
+        if(!is_string($tmp))throw new RuntimeException('document_temp_failed');
+        try {
+            if(!chmod($tmp,0600)||file_put_contents($tmp,$bytes)!==strlen($bytes))
+                throw new RuntimeException('document_write_failed');
+            return $this->storage->put($tmp);
+        }finally{@unlink($tmp);}
+    }
+
     /** Device token determines the person. A retry of the same accepted event is idempotent. */
     public function submit(string $token,array $input): array {
-        $data=self::input($input);$photos=$data['photos'];unset($data['photos']);
+        $data=self::input($input);$photos=$data['photos'];$documents=$data['documents']??[];unset($data['photos'],$data['documents']);
         $hash=hash('sha256',json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
         $project=$data['project_id'];$event=$data['event_id'];$node=$data['wbs_node_id'];$rev=$data['release_revision'];
         $this->db->beginTransaction();
@@ -147,6 +183,14 @@ final class OnSiteProjectReports
                 $original=$this->one('SELECT original_id FROM office_documents WHERE id=?',[$id]);
                 $this->execute('INSERT INTO office_onsite_report_documents(event_id,position,document_id,original_id) VALUES(?,?,?,?)',[$event,$position,$id,$original['original_id']]);
             }
+            foreach($documents as $i=>$document){
+                $position=count($photos)+$i+1;
+                $stored=$this->storePdf($document['bytes']);
+                $id=$registry->register($stored,$document['filename'],$document['filename'],'application/pdf','onsite_project_report',$event.':'.$position);
+                $registry->attachContext($id,'project',(string)$project,'origin');
+                $original=$this->one('SELECT original_id FROM office_documents WHERE id=?',[$id]);
+                $this->execute('INSERT INTO office_onsite_report_documents(event_id,position,document_id,original_id) VALUES(?,?,?,?)',[$event,$position,$id,$original['original_id']]);
+            }
             $receipt=$this->one('SELECT received_at FROM office_onsite_project_reports WHERE event_id=?',[$event]);
             $this->db->commit();
             return ['event_id'=>$event,'received_at'=>$receipt['received_at'],'duplicate'=>false];
@@ -178,7 +222,11 @@ final class OnSiteProjectReports
         foreach($rows as &$row){
             $row['material_request']=$row['material_request_json']===null?null:json_decode($row['material_request_json'],true,16,JSON_THROW_ON_ERROR);
             unset($row['material_request_json']);
-            $row['photos']=$this->execute('SELECT position,document_id FROM office_onsite_report_documents WHERE event_id=? ORDER BY position',[$row['event_id']])->fetchAll(PDO::FETCH_ASSOC);
+            $attachments=$this->execute('SELECT a.position,a.document_id,d.original_filename,d.mime_type FROM office_onsite_report_documents a
+                JOIN office_documents d ON d.id=a.document_id AND d.original_id=a.original_id
+                WHERE a.event_id=? ORDER BY a.position',[$row['event_id']])->fetchAll(PDO::FETCH_ASSOC);
+            $row['photos']=array_values(array_filter($attachments,static fn($a)=>$a['mime_type']==='image/jpeg'));
+            $row['documents']=array_values(array_filter($attachments,static fn($a)=>$a['mime_type']==='application/pdf'));
         }
         unset($row);return $rows;
     }
@@ -193,12 +241,17 @@ final class OnSiteProjectReports
         if($q->rowCount()!==1)throw new DomainException('report_not_found_or_reviewed');
     }
     public function managerPhoto(int $operator,int $project,string $event,int $document): array {
+        $file=$this->managerAttachment($operator,$project,$event,$document);
+        if($file['mime_type']!=='image/jpeg')throw new DomainException('report_photo_not_found');
+        return $file;
+    }
+    public function managerAttachment(int $operator,int $project,string $event,int $document): array {
         $this->requireManager($operator,$project);$event=self::event($event);
         if(!$this->one('SELECT d.document_id FROM office_onsite_report_documents d
             JOIN office_onsite_project_reports r ON r.event_id=d.event_id
             JOIN office_documents doc ON doc.id=d.document_id AND doc.original_id=d.original_id
             WHERE r.project_id=? AND r.event_id=? AND d.document_id=?',[$project,$event,$document]))
-            throw new DomainException('report_photo_not_found');
+            throw new DomainException('report_attachment_not_found');
         return (new \Brebo\Office\Documents\OfficeProjectDocumentService($this->db,$this->storage,new OfficeDocumentRegistry($this->db),
             new OfficeNativeProjectAccess($this->db)))->authorizedDownload($operator,$project,$document);
     }
