@@ -53,10 +53,21 @@ final class OfficeSalesPdf {
     $height=$width*0.3;
     $this->page.=sprintf("q %.2F 0 0 %.2F %.2F %.2F cm /Logo Do Q\n",$width,$height,$x,842-$top-$height);
   }
+  /** Vector A4 background: visible pastel BREBO blue, light center, lilac.
+   *  Keep the shading in DeviceRGB and below all invoice content on every page.
+   *  No raster page background, external asset, or runtime dependency.
+   */
+  private static function paperWash(): string {
+    return '<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 842 595 0] /BBox [0 0 595 842] /Domain [0 1] /Extend [true true]'
+      .' /Function << /FunctionType 3 /Domain [0 1] /Functions ['
+      .' << /FunctionType 2 /Domain [0 1] /C0 [0.737255 0.874510 0.976471] /C1 [0.945098 0.960784 0.988235] /N 1 >>'
+      .' << /FunctionType 2 /Domain [0 1] /C0 [0.945098 0.960784 0.988235] /C1 [0.878431 0.784314 0.949020] /N 1 >>'
+      .' ] /Bounds [0.5] /Encode [0 1 0 1] >> >>';
+  }
   private static function date(string $date): string {return (new \DateTimeImmutable($date))->format('d-m-Y');}
   private function heading(array $invoice,bool $first): void {
     if($this->page!=='')$this->pages[]=$this->page;
-    $this->page="0.12 g\n";
+    $this->page="q /PaperWash sh Q\n0.12 g\n";
     $draft=($invoice['invoice_number']??'')==='';
     $this->logo(35,43,172.5);
     $company=[['BREBO Bouw en Advies B.V.',56,true],['Plaza 25A',72,false],['4782 SL Moerdijk',88,false],['085 - 500 38 38',119,false],['info@brebobv.nl',135,false],['brebobv.nl',151,false],['KvK: 92123139',182,false],['BTW: NL865894607.B01',198,false],['IBAN: NL19 ABNA 0894 3515 67',214,false]];
@@ -148,13 +159,13 @@ final class OfficeSalesPdf {
     }
     $logo=json_decode(file_get_contents(__DIR__.'/brebo-logo.rgb.json'),true,8,JSON_THROW_ON_ERROR);
     $image=base64_decode($logo['data'],true);if($image===false)throw new \RuntimeException('Invalid logo');
-    $objects[5]='<< /Type /XObject /Subtype /Image /Width '.(int)$logo['width'].' /Height '.(int)$logo['height'].' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length '.strlen($image)." >>\nstream\n".$image."\nendstream";
+    $objects[5]='<< /Type /XObject /Subtype /Image /Width '.(int)$logo['width'].' /Height '.(int)$logo['height'].' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask [255 255 255 255 255 255] /Filter /FlateDecode /Length '.strlen($image)." >>\nstream\n".$image."\nendstream";
     $kids=[];$count=count($pdf->pages);
     foreach($pdf->pages as $index=>$content){
       $pdf->page='';$pdf->text(159,796,'Op onze facturen zijn onze algemene voorwaarden van toepassing.',8);$pdf->logo(496,805,65);
       if($count>1)$pdf->text(35,817,($index+1).' / '.$count,8);$content.=$pdf->page;
       $pageId=10+$index*2;$streamId=$pageId+1;$kids[]=$pageId.' 0 R';
-      $objects[$pageId]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Logo 5 0 R >> >> /Contents '.$streamId.' 0 R >>';
+      $objects[$pageId]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Logo 5 0 R >> /Shading << /PaperWash '.self::paperWash().' >> >> /Contents '.$streamId.' 0 R >>';
       $objects[$streamId]='<< /Length '.strlen($content)." >>\nstream\n".$content.'endstream';
     }
     $objects[2]='<< /Type /Pages /Kids ['.implode(' ',$kids).'] /Count '.$count.' >>';
