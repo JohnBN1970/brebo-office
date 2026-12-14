@@ -62,7 +62,7 @@ function stockCustodyReadModelTest(
         stockExpect($row['actual_consumption_milli']===null&&$row['actual_consumption_cost_cents']===null,
             'Issued material is never represented as actual consumption or cost');
         $html=ProjectStockCustodyReadModel::render($view);
-        stockExpect(str_contains($html,'Magazijn ontvangen')&&str_contains($html,'Magazijn vrijgegeven')
+        stockExpect(str_contains($html,'Magazijn ontvangen')&&str_contains($html,'Ontvangst vrijgegeven')
             &&str_contains($html,'Netto uitgegeven')&&str_contains($html,'Werkelijk verbruik')
             &&str_contains($html,'Niet vastgesteld')&&str_contains($html,'niet werkelijk verwerkt materiaal')
             &&!str_contains($html,'style='),'Central stock custody panel is explicit and uses external CSS');

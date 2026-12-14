@@ -283,7 +283,7 @@ final class ProjectStockCustodyReadModel
         if ($data['historical_baseline_count']>0) $html.='<p role="status">Voorraadregistraties uit eerdere begrotingen zijn apart gehouden ('.$e($data['historical_baseline_count']).' begrotingen).</p>';
         if ($data['unmatched_count']>0) $html.='<p role="status">Niet vergelijkbare materiaalregels: '.$e($data['unmatched_count']).'. Geen volledige materiaaldekking vastgesteld.</p>';
         if ($data['rows']===[]) return $html.'<p>Geen vergelijkbare fysieke materiaalregels.</p></section>';
-        $html.='<table><thead><tr><th>Begrotingsregel / artikel</th><th>Eenheid</th><th>Begroot</th><th>Magazijn ontvangen</th><th>Gereserveerd</th><th>Uitgegeven</th><th>Retour</th><th>Magazijn vrijgegeven</th><th>Netto uitgegeven</th><th>Werkelijk verbruik</th></tr></thead><tbody>';
+        $html.='<table><thead><tr><th>Begrotingsregel / artikel</th><th>Eenheid</th><th>Begroot</th><th>Magazijn ontvangen</th><th>Gereserveerd</th><th>Uitgegeven</th><th>Retour</th><th>Ontvangst vrijgegeven</th><th>Netto uitgegeven</th><th>Werkelijk verbruik</th></tr></thead><tbody>';
         foreach ($data['rows'] as $row) {
             $html.='<tr><th scope="row">'.$e($row['source_line_id']).' - '.$e($row['article_code']).' '.$e($row['specification']).'</th><td>'.$e($row['unit']).'</td><td>'.$e(OfficeStockWorkspace::format($row['budget_milli'])).'</td>';
             foreach (['warehouse_received_milli','reserved_milli','issued_milli','returned_milli','released_receipt_milli','net_issued_milli'] as $field)
