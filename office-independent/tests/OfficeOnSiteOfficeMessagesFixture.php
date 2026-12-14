@@ -95,7 +95,7 @@ function verifyOnSiteOfficeMessages(PDO $db,string $root,OfficePrivateFileStorag
         $repo->acknowledge($tokens[101],[$group],'read');
         $check(count($repo->forDevice($tokens[102]))===1&&$repo->forDevice($tokens[102])[0]['read_at']===null,'separate group receipts');
         $registry=new OfficeDocumentRegistry($db);
-        $registry->attachContext($pdfId,'project','20','related');
+        $registry->attachContext($pdfId,'project','20','supporting');
         $reject(fn()=>$repo->authorizedAttachment($tokens[101],$id,$pdfId),'additional context revokes download');
         $check(count(array_values(array_filter($repo->forDevice($tokens[101]),fn($m)=>$m['message_id']===$id))[0]['documents'])===1,'revoked metadata hidden');
         putenv('OFFICE_TEST_ONSITE_OFFICE_MESSAGE_AUDIO_ENABLED=enabled');
