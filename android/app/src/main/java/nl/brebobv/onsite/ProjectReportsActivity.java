@@ -217,7 +217,7 @@ public final class ProjectReportsActivity extends Activity {
             if(result==ReportOutbox.Outcome.RETRY)SyncWorker.schedule(this);
             runOnUiThread(()->{
                 if(!sameDevice())return;
-                busy=false;send.setEnabled(true);
+                busy=false;send.setEnabled(true);updateAttachmentControls();
                 status.setText(result==ReportOutbox.Outcome.RECEIVED?"Ontvangen door CompanyControl.":result==ReportOutbox.Outcome.BLOCKED?"Melding vereist aandacht.":result==ReportOutbox.Outcome.EMPTY?"Geen openstaande verzending.":"Nog niet ontvangen. Veilig bewaard voor opnieuw verzenden.");
                 refreshPending();loadReceipts();
             });
@@ -364,7 +364,7 @@ public final class ProjectReportsActivity extends Activity {
     private static byte[] jpeg(File file)throws Exception{
         try(InputStream input=new FileInputStream(file)){return jpeg(ReportAttachments.read(input,ReportAttachments.MAX_IMAGE));}
     }
-    private static byte[] jpeg(byte[] bytes)throws Exception{
+    static byte[] jpeg(byte[] bytes)throws Exception{
         if(bytes.length<1||bytes.length>ReportAttachments.MAX_IMAGE)throw new IOException("Invalid image file");
         BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
         if(opts.outWidth<1||opts.outHeight<1||Math.max(opts.outWidth,opts.outHeight)>20000)throw new IOException("Invalid image");
@@ -375,8 +375,11 @@ public final class ProjectReportsActivity extends Activity {
         Bitmap scaled=null;
         try{
             // Camera orientation is in EXIF. Correct it before the metadata-free re-encode.
-            android.media.ExifInterface exif=new android.media.ExifInterface(new ByteArrayInputStream(bytes));
-            int orientation=exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,android.media.ExifInterface.ORIENTATION_NORMAL);
+            int orientation=android.media.ExifInterface.ORIENTATION_NORMAL;
+            try{
+                android.media.ExifInterface exif=new android.media.ExifInterface(new ByteArrayInputStream(bytes));
+                orientation=exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,orientation);
+            }catch(IOException ignored){/* A decoded image need not contain readable EXIF. */}
             Matrix matrix=new Matrix();
             switch(orientation){
                 case 2:matrix.setScale(-1,1);break;
