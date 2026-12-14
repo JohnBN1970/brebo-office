@@ -602,7 +602,7 @@ if ($inzetView) {
           $manageablePeople = (new \Brebo\Office\Inzet\OfficeInzetManageablePeopleRepository($db))
             ->listForOperator($operator->operatorId, (int)$selectedProject['id']);
           if ($manageablePeople === []) {
-              echo '<p>Er zijn nog geen actieve medewerkers aan dit project gekoppeld. Koppel eerst medewerkers aan het project.</p>';
+              echo '<p>Geen actieve medewerkers gekoppeld.</p>';
             } elseif (getenv('OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED') === 'enabled') {
             require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetSessionCsrf.php';
             require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetAuthenticatedShiftAction.php';

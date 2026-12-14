@@ -15,15 +15,17 @@ import java.util.Objects;
 /** Foreground 16 kHz PCM capture, bounded local playback and consent-bound language preview. */
 final class VoiceCaptureDialog {
     interface UseTranscript { void accept(String original,String language); }
+    interface AttachVoice { void accept(byte[] wave); }
     private final Activity activity;
     private final String project;
     private final UseTranscript onUse;
+    private final AttachVoice onAttach;
     private AlertDialog dialog;
     private AudioRecord recorder;
     private MediaPlayer player;
     private File playbackFile;
     private TextView status,result;
-    private Button record,stop,play,discard,translate,use;
+    private Button record,stop,play,discard,translate,use,attach;
     private byte[] wave;
     private String sourceText,detectedLanguage;
     private volatile boolean recording;
@@ -31,7 +33,10 @@ final class VoiceCaptureDialog {
     private volatile int generation;
 
     VoiceCaptureDialog(Activity activity){this(activity,null,null);}
-    VoiceCaptureDialog(Activity activity,String project,UseTranscript onUse){this.activity=activity;this.project=project;this.onUse=onUse;}
+    VoiceCaptureDialog(Activity activity,String project,UseTranscript onUse){this(activity,project,onUse,null);}
+    VoiceCaptureDialog(Activity activity,String project,UseTranscript onUse,AttachVoice onAttach){
+        this.activity=activity;this.project=project;this.onUse=onUse;this.onAttach=onAttach;
+    }
 
     void show(){
         close();
@@ -45,6 +50,11 @@ final class VoiceCaptureDialog {
         play=button(layout,"Terugluisteren",this::play);
         discard=button(layout,"Verwijder opname",()->{clearAudio();status.setText("Geen opname");controls();});
         if(project!=null&&Api.isCurrentOfficeTest()){
+            if(onAttach!=null)attach=button(layout,"Opname als bijlage toevoegen",()->{
+                if(wave==null||recorder!=null||player!=null||processing)return;
+                byte[] audio=wave.clone();
+                close();onAttach.accept(audio);
+            });
             translate=button(layout,"Naar tekst en Nederlands",()->new AlertDialog.Builder(activity)
                 .setTitle("Opname laten verwerken?")
                 .setMessage("De opname wordt via CompanyControl naar de goedgekeurde AI-taalservice gestuurd. Controleer het transcript en de vertaling.")
@@ -55,7 +65,9 @@ final class VoiceCaptureDialog {
             });
         }
         TextView info=new TextView(activity);
-        info.setText(project==null?"Maximaal 30 seconden. Lokale opname; sluit om deze te verwijderen.":"Maximaal 30 seconden. Verwerking alleen na jouw bevestiging; originele tekst blijft leidend.");
+        info.setText(project==null?"Maximaal 30 seconden. Lokale opname; sluit om deze te verwijderen.":
+            onAttach==null?"Maximaal 30 seconden. Verwerking alleen na jouw bevestiging; originele tekst blijft leidend.":
+            "Maximaal 30 seconden. Voeg de opname bewust toe als bijlage. Pas bij Verzenden wordt deze privé in het projectdossier opgeslagen, zonder AI-verwerking. Tekstherkenning is een afzonderlijke keuze.");
         layout.addView(info);
         ScrollView scroll=new ScrollView(activity);scroll.addView(layout);
         dialog=new AlertDialog.Builder(activity).setTitle("Inspreken").setView(scroll).setNegativeButton("Sluiten",null).create();
@@ -178,6 +190,7 @@ final class VoiceCaptureDialog {
         play.setEnabled(wave!=null&&recorder==null&&!processing);
         play.setText(player==null?"Terugluisteren":"Stop afspelen");
         discard.setEnabled(wave!=null&&recorder==null&&!processing);
+        if(attach!=null)attach.setEnabled(wave!=null&&recorder==null&&player==null&&!processing);
         if(translate!=null)translate.setEnabled(wave!=null&&recorder==null&&player==null&&!processing);
         if(use!=null)use.setEnabled(sourceText!=null&&onUse!=null&&!processing);
     }
