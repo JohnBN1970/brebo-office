@@ -63,6 +63,26 @@ assert(str_contains($controller,'OfficeProjectWorkspace::navigation($projectUrl,
 assert(str_contains($controller,'Vrijgeven aan OnSite'));
 assert(str_contains($controller,'$activeTab === \'wbs-rbs\''));
 assert(str_contains($controller,'OfficeProjectKickstartFormView::render'));
+$phaseHtml=$workspace::phaseChevron('active');
+assert(substr_count($phaseHtml,'aria-current="step"')===1);
+assert(str_contains($phaseHtml,'class="phase-uitvoering active" aria-current="step"'));
+assert(!str_contains($phaseHtml,'<form') && !str_contains($phaseHtml,'<button'));
+assert(str_contains($workspace::phaseChevron('preparation'),'phase-voorbereiding active'));
+assert(str_contains($workspace::phaseChevron('completed'),'phase-gereed active'));
+assert(!str_contains($workspace::phaseChevron('cancelled'),'aria-current="step"'));
+assert(!str_contains($workspace::phaseChevron('unknown'),'aria-current="step"'));
+assert(str_contains($controller,'OfficeProjectWorkspace::phaseChevron((string)($project[\'status\']??\'\'))'));
+assert(str_contains($controller,'/office-test/assets/office-forms.css'));
+$marker=$workspace::reportMarker(42,123456,789012,'accepted');
+assert(str_contains($marker,'cx="12.3456%" cy="78.9012%"'));
+assert(str_contains($marker,'project-report-marker-accepted'));
+assert(!str_contains($marker,'style=') && !str_contains($marker,'<style'));
+assert($workspace::reportMarker(42,-1,100,'open')==='');
+assert(str_contains($workspace::reportMarker(42,0,1000000,'recheck'),'project-report-marker-recheck'));
+assert(str_contains($workspace::reportMarker(42,0,0,'<unsafe>'),'project-report-marker-open'));
+assert(!str_contains($controller,' style="'));
+$projectStyles=file_get_contents(__DIR__.'/../resources/office-project.css');
+assert(str_contains($projectStyles,'.project-report-markers') && str_contains($projectStyles,'.project-report-marker-accepted'));
 echo "PROJECT_WORKSPACE_NAVIGATION_OK\n";
 
 require_once __DIR__.'/../src/Project/OfficeProjectDossier.php';
@@ -105,4 +125,51 @@ assert(str_contains($categories,'category=email&amp;q=a%26b'));
 assert(substr_count($categories,'aria-current="page"')===1);
 assert(substr_count($dossierClass::categoryNavigation(42,'vgm','toolbox'),'class="project-category-card"')===5);
 assert($dossierClass::categoryNavigation(42,'extra-werk')==='');
+$onsiteRoute='/office-test/projecten/onsite-meldingen?id=42';
+$enabledCategories=$dossierClass::categoryNavigation(42,'dossier','spraak','',true);
+assert(substr_count($enabledCategories,'class="project-category-card"')===10);
+assert(substr_count($enabledCategories,'aria-current="page"')===1);
+assert(!str_contains($enabledCategories,$onsiteRoute));
+assert(substr_count($controller,'class="project-onsite-action"')===1);
+assert(!str_contains($categories,'onsite-meldingen'));
+assert(!str_contains($dossierClass::categoryNavigation(42,'vgm','toolbox','',true),'onsite-meldingen'));
+assert(!isset($dossierClass::forTab('dossier')['onsite-meldingen']));
+assert(str_contains($dossierClass::speechNotice(42,'spraak',true,true),'OnSite-functie bovenaan'));
+assert(str_contains($dossierClass::speechNotice(42,'spraak',false,true),'nog niet vrijgegeven'));
+assert(!str_contains($dossierClass::speechNotice(42,'spraak',false,false),$onsiteRoute));
+assert(!str_contains($dossierClass::speechNotice(42,'spraak',false,false),'nog niet vrijgegeven'));
+assert($dossierClass::speechNotice(42,'foto',true,true)==='');
 echo "PROJECT_WORKSPACE_CONTENT_CARDS_OK\n";
+
+$onsiteController=file_get_contents(__DIR__.'/../public/office-onsite-project-reports.php');
+assert(str_contains($onsiteController,'project-onsite-canvas'));
+assert(str_contains($onsiteController,'project-onsite-photo'));
+assert(str_contains($onsiteController,'loading="lazy"'));
+assert(str_contains($onsiteController,'managerPhoto($operatorId,$project'));
+assert(str_contains($onsiteController,"?'inline':'attachment'"));
+echo "PROJECT_ONSITE_CANVAS_CONTRACT_OK\n";
+
+
+// Native portfolio list, board and planschema share the deployed external assets.
+// Keep all existing tests on authorization-independent rendering and source data.
+require_once __DIR__.'/../src/Project/OfficeProjectPortfolioKanban.php';
+require_once __DIR__.'/../src/Project/OfficeProjectPortfolioGantt.php';
+$portfolioController=file_get_contents(__DIR__.'/../public/office-projects.php');
+$portfolioCss=file_get_contents(__DIR__.'/../resources/office-project.css');
+$themeCss=file_get_contents(__DIR__.'/../resources/office-theme.css');
+$portfolioList=V::render($rows,'/office-test');
+$portfolioBoard=\Brebo\Office\Project\OfficeProjectPortfolioKanban::render($rows,'/office-test');
+$portfolioPlan=\Brebo\Office\Project\OfficeProjectPortfolioGantt::render($rows,'/office-test');
+foreach ([$portfolioList,$portfolioBoard,$portfolioPlan] as $nativeHtml) {
+    assert(!preg_match('/<style\b|\sstyle\s*=/i',$nativeHtml));
+    assert(str_contains($nativeHtml,'/office-test/projecten/detail?id=1'));
+    assert(!str_contains($nativeHtml,'<script>'));
+}
+assert(str_contains($portfolioBoard,'Fase nog niet vastgesteld'));
+assert(str_contains($portfolioList,'office-traffic-dot-gray'));
+assert(str_contains($portfolioPlan,'Planning nog niet beschikbaar'));
+assert(str_contains($portfolioController,'href="/office-test/assets/office-project.css"'));
+assert(str_contains($portfolioController,"style-src 'self';"));
+foreach (['office-portfolio-page','office-portfolio-list-header','office-kanban-card','portfolio-gantt-bar-critical','portfolio-gantt-standline'] as $class) assert(str_contains($portfolioCss,$class));
+foreach (['office-traffic-dot-red','office-traffic-dot-orange','office-traffic-dot-green','office-traffic-dot-gray','office-inzet-supplier-weeks'] as $class) assert(str_contains($themeCss,$class));
+echo "PROJECT_PORTFOLIO_EXTERNAL_CSS_OK\n";

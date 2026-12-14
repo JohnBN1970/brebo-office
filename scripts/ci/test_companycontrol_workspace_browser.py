@@ -32,15 +32,15 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = (
     "projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero",
     "marketing", "marketing-empty", "marketing-unavailable",
-    "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
+    "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring", "marketing-annual-plan",
     "project-dashboard", "project-dashboard-hours", "project-dashboard-progress",
-    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start",
+    "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start", "inzet-planning", "inzet-dashboard", "mail-inbox", "mail-reader", "sales-invoice",
 )
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
     for name in (
         "office-dashboard.css", "office-finance-dashboard.css", "office-navigation.css",
-        "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css", "office-marketing-editor.js", "office-project.css",
+        "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css", "office-marketing-editor.js", "office-project.css", "office-sales.css",
     )
 }
 VERSIONED_ASSETS = {
@@ -108,6 +108,12 @@ def inline_assets(source: str) -> str:
         tag = match.group(0)
         attribute = "src" if re.match(r"<img\b", tag, re.I) else "href"
         source = re.search(r"\b" + attribute + r'=["\']([^"\']+)["\']', tag)
+        if source and re.search(r'\bclass=["\']brand-logo["\']', tag) and source[1].startswith("data:image/png;base64,"):
+            # Native invoice renderer already embeds the repository's BREBO logo.
+            data = base64.b64decode(source[1].split(",", 1)[1], validate=True)
+            if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise AssertionError("Invalid native BREBO PNG")
+            return tag
         if source is None or source[1] not in IMAGE_ASSETS:
             raise AssertionError(f"Unknown fixture image: {tag}")
         path, mime = IMAGE_ASSETS[source[1]]
@@ -141,8 +147,11 @@ window.addEventListener('load', () => setTimeout(() => {
   const isExecution = config.fixture === 'project-execution';
   const isProjectWorkspace = config.fixture.startsWith('project-');
   const isCalcStart = config.fixture === 'calc-start';
+  const isInzet = config.fixture.startsWith('inzet-');
+  const isMail = config.fixture.startsWith('mail-');
+  const isSales = config.fixture === 'sales-invoice';
   const isMarketingResults = ['marketing','marketing-empty','marketing-unavailable'].includes(config.fixture);
-  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : (isCalcStart ? '.office-shell > main' : 'main.office-dashboard-page')));
+  const main = document.querySelector(isMarketing ? 'main.office-marketing-page' : (isProjectWorkspace ? '.office-project-page main' : ((isCalcStart || isInzet || isMail || isSales) ? '.office-shell > main' : 'main.office-dashboard-page')));
   check(!!main && visible(main), 'Main workspace missing or hidden');
   if (isMarketing) check(document.querySelectorAll('main.office-marketing-page').length === 1, 'Marketing main duplicated');
   check(document.body.classList.contains('office-ui'), 'Shared workspace body theme missing');
@@ -196,7 +205,7 @@ window.addEventListener('load', () => setTimeout(() => {
   const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
   check(documentWidth <= innerWidth + 2, 'Document overflows by ' + (documentWidth - innerWidth) + 'px');
   const cards = [...document.querySelectorAll(isMarketing && !isMarketingResults ? '.mk-panel,.mk-kpi' : '.office-dash-card,.fd-kpi,.fd-work-item,.mk-kpi,.office-work-budget__kpi,.project-workspace-tile,.project-handover-metric')].filter(visible);
-  if (!isCalcStart) check(cards.length > 0, 'No visible dashboard cards');
+  if (!isCalcStart && !isInzet && !isMail && !isSales) check(cards.length > 0, 'No visible dashboard cards');
   if (isProjectWorkspace) {
     const primary = document.querySelector('nav.project-workspace-nav[aria-label="Projectdossier onderdelen"]');
     const work = document.querySelector('nav.project-workspace-nav[aria-label="Werkonderdelen"]');
@@ -291,9 +300,11 @@ window.addEventListener('load', () => setTimeout(() => {
   const controls = [...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(visible);
   for (const control of controls) {
     const labels = [...(control.labels || [])].filter(visible);
-    check(labels.some(label => label.textContent.trim().length > 0), 'Visible control has no visible label: ' + name(control));
+    check(labels.some(label => label.textContent.trim().length > 0) || (isSales && !!control.getAttribute('aria-label')?.trim()), 'Visible control has no visible label: ' + name(control));
     const bounds = control.getBoundingClientRect();
-    check(bounds.left >= -1 && bounds.right <= innerWidth + 1, 'Control extends outside viewport: ' + name(control));
+    const salesScroll = isSales && control.closest('.invoice-paper .scroll');
+    const contained = salesScroll && salesScroll.scrollWidth > salesScroll.clientWidth + 2 && salesScroll.getBoundingClientRect().right <= innerWidth + 1 && getComputedStyle(salesScroll).overflowX === 'auto';
+    check(contained || (bounds.left >= -1 && bounds.right <= innerWidth + 1), 'Control extends outside viewport: ' + name(control));
     // A native single-line input scrolls long values internally. Its own box and
     // line height must still fit; wrapped textarea content must not overflow.
     const singleLine = control.matches('input:not([type=checkbox]):not([type=radio])');
@@ -310,6 +321,27 @@ window.addEventListener('load', () => setTimeout(() => {
     check(main?.textContent.includes('Nul voor deze selectie'), 'Known zero lacks its label');
   }
   if (config.fixture === 'builder') check(!!document.querySelector('[data-data-state=unavailable]'), 'Missing source state lost');
+  if (isSales) {
+    const paper = main?.querySelector('.invoice-paper');
+    const region = paper?.querySelector('.scroll');
+    const style = paper && getComputedStyle(paper);
+    check(visible(paper) && style.backgroundImage.includes('linear-gradient') && style.backgroundImage.includes('rgb(188, 223, 249)') && style.backgroundImage.includes('rgb(241, 245, 252)') && style.backgroundImage.includes('rgb(224, 200, 242)'), 'Soft BREBO paper gradient missing in active theme');
+    check(style?.backgroundColor === 'rgb(255, 255, 255)', 'Paper has lost the light readable base');
+    check(visible(main?.querySelector('.invoice-sidebar .sales-financial-status')) && visible(main?.querySelector('.sales-moneybird')), 'Financial status or Moneybird flag missing');
+    check(region?.tabIndex === 0 && region?.getAttribute('aria-label') === 'Factuurregels', 'Invoice table needs a named keyboard scroll region');
+    check(region && region.getBoundingClientRect().right <= innerWidth + 1, 'Invoice table escapes the paper');
+    if (config.width >= 1440) {
+      check(region && region.scrollWidth <= region.clientWidth + 2, 'Desktop invoice lines still require horizontal scrolling');
+    } else if (region && region.scrollWidth > region.clientWidth + 2) {
+      region.scrollLeft = region.scrollWidth;
+      check(region.scrollLeft > 0, 'Narrow invoice columns cannot be reached');
+      region.scrollLeft = 0;
+    }
+    check(document.querySelector('#sales-gross')?.textContent === '€ 3.025,00', 'Term amount changed in visual update');
+    const moneybird = main?.querySelector('.sales-moneybird');
+    moneybird?.querySelector('summary')?.click();
+    check(moneybird?.open && moneybird.textContent.includes('Nog niet verzonden'), 'Moneybird explanation does not open');
+  }
   if (config.fixture === 'finance') {
     check(document.querySelectorAll('.fd').length === 1, 'Duplicate financial overview');
     check(visible(document.querySelector('svg.fd-donut')), 'Native invoice data did not render a debtor chart');
@@ -385,6 +417,34 @@ window.addEventListener('load', () => setTimeout(() => {
     check(!!document.querySelector('.mk-content-preview'), 'Editorial preview missing');
     check(!document.querySelector('.mk-content-preview img,.mk-content-preview script'), 'Private preview loads external content');
   }
+  if (config.fixture === 'marketing-annual-plan') {
+    const form=document.querySelector('[data-marketing-editor]');
+    const budget=form?.querySelector('[data-plan-row-editor=plan_budget]');
+    const campaign=form?.querySelector('[data-plan-row-editor=plan_campaigns]');
+    check(!!budget && !!campaign,'Structured annual plan editors missing');
+    check(budget?.querySelectorAll('[data-plan-row]').length===2 && campaign?.querySelectorAll('[data-plan-row]').length===1,'Imported plan rows changed');
+    check(document.querySelectorAll('.mk-plan-calendar .mk-plan-active').length===3,'Campaign calendar month allocation incorrect');
+    check(!form?.querySelector('button[value=ai],button[value=prompt]'),'Internal plan exposed external AI actions');
+    for(const region of document.querySelectorAll('.mk-plan-table')) {
+      check(region.getBoundingClientRect().right<=innerWidth+1 && getComputedStyle(region).overflowX==='auto','Plan table escapes its scroll region');
+    }
+    const raw=form?.elements.namedItem('plan_budget');
+    if(budget && raw) {
+      const original=raw.value;
+      budget.querySelector('[data-plan-add]')?.click();
+      const last=budget.querySelector('[data-plan-row]:last-child');
+      check(!!last && budget.querySelectorAll('[data-plan-row]').length===3,'Cannot add a budget row');
+      const label=last?.querySelector('[data-plan-field="1"]');
+      const amount=last?.querySelector('[data-plan-field="2"]');
+      if(label && amount) {
+        label.value='Fictieve extra regel';label.dispatchEvent(new Event('input',{bubbles:true}));
+        amount.value='12,50';amount.dispatchEvent(new Event('input',{bubbles:true}));
+        check(raw.value.includes('media | Fictieve extra regel | 12,50'),'Row editing did not update canonical submitted form');
+      }
+      last?.querySelector('[data-plan-remove]')?.click();
+      check(raw.value===original,'Removing temporary budget row changed original values');
+    }
+  }
   if (config.fixture === 'marketing-12build') {
     check(!!document.querySelector('[data-integration-state=unverified]'), '12Build connection incorrectly claimed verified');
     check(document.querySelectorAll('.mk-kpi').length === 4, '12Build stored intake summary missing');
@@ -398,6 +458,40 @@ window.addEventListener('load', () => setTimeout(() => {
   check(!/\b(?:undefined|NaN|Fatal error|Uncaught|Warning:)\b/.test(main?.innerText || ''), 'Undefined or runtime diagnostic text displayed');
   check(window.__workspaceRuntimeErrors.length === 0, 'JavaScript errors: ' + window.__workspaceRuntimeErrors.join('; '));
 
+  if (config.fixture==='inzet-dashboard') {
+    const cards=main.querySelector('.inzet-kpis');
+    const grid=main.querySelector('.inzet-dash-grid');
+    check(cards?.querySelectorAll('.inzet-kpi').length===7 && getComputedStyle(cards).display==='grid','Central Inzet dashboard KPI grid missing');
+    check(!!grid && getComputedStyle(grid).display==='grid','Central Inzet dashboard worklist grid missing');
+    check(main.querySelector('.inzet-tabs [aria-current=page]')?.textContent==='Dashboard','Active dashboard tab missing');
+    for(const panel of main.querySelectorAll('.inzet-kpi,.inzet-dash-panel'))check(panel.scrollWidth<=panel.clientWidth+2,'Inzet dashboard panel overflows');
+  }
+  if (config.fixture==='inzet-planning') {
+    const roster=main.querySelector('.inzet-week');
+    const teams=main.querySelector('details.inzet-planning');
+    check(visible(roster) && !!teams && !teams.open, 'Roster missing or project teams not collapsed');
+    check(!!roster && !!teams && !!(roster.compareDocumentPosition(teams)&Node.DOCUMENT_POSITION_FOLLOWING),'Roster must precede project teams');
+    check(main.querySelector('.inzet-tabs [aria-current=page]')?.textContent==='Arbeidsplanning','Active Inzet tab not accessible');
+    const scroll=roster?.querySelector('.inzet-layout-2');
+    check(!!scroll && getComputedStyle(scroll).overflowX==='auto' && scroll.getBoundingClientRect().right<=innerWidth+1,'Roster not contained in its own scroll region');
+    if(config.width<=760)check(scroll?.scrollWidth>scroll?.clientWidth,'Mobile roster lost horizontal scrolling');
+    for(const state of ['green','orange','red','neutral'])check(!!roster?.querySelector('td.inzet-status-'+state),'Missing status '+state);
+    if(teams){teams.open=true;check(visible(teams.querySelector('.inzet-team-member')),'Authorized project team cannot be expanded');}
+  }
+
+  if (isMail) {
+    check(document.body.classList.contains('office-mail-page'), 'Native mail scope missing');
+    const panel = document.querySelector(config.fixture === 'mail-inbox' ? '.mail-inbox-panel' : '.mail-reading');
+    check(visible(panel), 'Native mail panel missing');
+    check(visible(document.querySelector('.mail-toolbar')), 'Mail search toolbar missing');
+    if (config.fixture === 'mail-inbox') {
+      check(visible(document.querySelector('.mail-folder-nav')) && visible(document.querySelector('.mail-inbox-item')), 'Mail navigation or stored message missing');
+      check(document.querySelector('.mail-inbox-item')?.textContent.includes('Factuur <proef>'), 'Mail subject lost');
+    } else {
+      check(document.querySelector('.mail-body')?.textContent.includes('Fictieve factuurtekst & controle.'), 'Stored reader text lost');
+      check(visible(document.querySelector('.mail-attachments')), 'Attachment section missing');
+    }
+  }
   // Contrast of the real computed colors on opaque card surfaces. Financial
   // figures are large text; labels and source notes must meet normal text contrast.
   const rgb = color => (color.match(/[\d.]+/g) || []).map(Number);
@@ -410,7 +504,7 @@ window.addEventListener('load', () => setTimeout(() => {
     }
     return 'rgb(255,255,255)';
   };
-  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small')].filter(visible);
+  const contrastTargets = [...document.querySelectorAll('.office-dash-card > strong,.office-dash-card > span:first-child,.office-dash-card small,.fd-kpi > strong,.fd-kpi-top > span:first-child,.fd-kpi p,.office-dash-tabs a[aria-current=page],.mk-kpi-label,.mk-kpi-value,.mk-kpi-note,.mk-muted,.mk-note,.mk-empty,.mk-filters label,.mk-row-metrics dt,.mk-intake-counts dt,.mk-intro,.mk-eyebrow,.mk-overview .mk-section-heading p,.mk-field,.mk-field small,.mk-section-nav a,.mk-preview-note,.mk-preview-label,.office-work-budget__kpi strong,.office-work-budget__kpi span,.office-work-budget > h2,.office-work-budget > h3,.office-work-budget > p,.office-budget-execution h3,.office-budget-execution h4,.office-budget-execution p,.office-budget-execution td,.office-budget-execution small,.office-budget-execution summary,.project-workspace-tile-label,.project-workspace-tile-description,.project-workspace-status,.project-workspace-heading p,.project-handover-metric small,.project-handover-metric strong,.project-package-card h3,.project-package-card-head small,.project-package-description,.project-category-card span,.project-dossier-entry h3,.project-dossier-entry-meta small,.inzet-tabs a,.inzet-week h2,.inzet-week p,.inzet-week th,.inzet-week small,.inzet-week .inzet-layout-7 strong,.inzet-planning summary,.inzet-planning p,.inzet-planning h3 a,.inzet-planning small,.inzet-project-team h2,.inzet-team-member strong,.inzet-team-edit,.inzet-kpi span,.inzet-kpi strong,.inzet-kpi small,.inzet-dash-panel h3,.inzet-dash-action,.inzet-dash-panel p,.inzet-chart h4,.inzet-source-note,.mail-toolbar label,.mail-toolbar a,.mail-toolbar .muted,.mail-folder-nav summary,.mail-folder-nav a,.mail-folder-nav small,.mail-inbox-heading strong,.mail-inbox-heading small,.mail-inbox-filters label,.mail-inbox-item strong,.mail-inbox-item span,.mail-inbox-meta,.mail-pagination span,.mail-feature-note,.mail-reading h2,.mail-reading p,.mail-body,.mail-attachments h3,.mail-attachments p,.mail-reader-tools button')].filter(visible);
   for (const target of contrastTargets) {
     const style = getComputedStyle(target);
     const a = luminance(style.color), b = luminance(background(target));
@@ -492,6 +586,27 @@ def main() -> None:
             if result.returncode:
                 raise RuntimeError(f"Native view fixture generation failed ({route_test}):\n{result.stdout}\n{result.stderr}")
             print(result.stdout.strip())
+        result = subprocess.run(
+            [php, str(ROOT / "office-independent/tests/OfficeSalesBillingTest.php"), "--workspace-fixture", str(fixtures / "sales-invoice.html")],
+            cwd=ROOT, capture_output=True, text=True, timeout=60,
+        )
+        if result.returncode:
+            raise RuntimeError(f"Native sales fixture generation failed:\n{result.stdout}\n{result.stderr}")
+        print(result.stdout.strip())
+        # Preserve native PDF render examples alongside the existing browser artifacts.
+        # These are generated by the production renderer using only fictitious data.
+        if artifacts:
+            for name, args in (
+                ("OfficeSalesPdfTest.php", ["--pdf-fixtures", str(artifacts)]),
+                ("OfficeSalesBillingTest.php", ["--sample", str(artifacts / "sales-term-example.pdf")]),
+            ):
+                result = subprocess.run(
+                    [php, str(ROOT / "office-independent/tests" / name), *args],
+                    cwd=ROOT, capture_output=True, text=True, timeout=60,
+                )
+                if result.returncode:
+                    raise RuntimeError(f"Native PDF fixture generation failed ({name}):\n{result.stdout}\n{result.stderr}")
+                print(result.stdout.strip())
         for fixture in FIXTURES:
             source = (fixtures / f"{fixture}.html").read_text()
             if "COMPANYCONTROL TEST FIXTURE" not in source or "office-shell" not in source:

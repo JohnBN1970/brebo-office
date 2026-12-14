@@ -15,3 +15,11 @@ if (!str_contains($form, 'action="/office-test/personeel/medewerkers"')) {
   throw new RuntimeException('Form action does not match routed page');
 }
 echo "Personnel page integration contract OK\n";
+
+$css=file_get_contents(dirname(__DIR__).'/resources/office-theme.css');
+if (preg_match('/<style\b|\sstyle\s*=/i',$page) || str_contains($page,'OfficeRecordActions::styles()')
+    || !str_contains($page,'class="office-personnel-page"') || !str_contains($page,"style-src 'self';")
+    || !str_contains($css,'.office-record-actions') || !str_contains($form,'class="office-personnel-edit"')) {
+    throw new RuntimeException('Personnel page must use central CSS for dossier and action bar');
+}
+echo "PERSONNEL_PAGE_EXTERNAL_CSS=PASS\n";

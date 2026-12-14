@@ -17,6 +17,7 @@ final class OfficeDashboardCatalog {
       'overdue'=>['Vervallen verkoopfacturen','finance','money',false,'/finance/verkoop'],
       'creditors'=>['Open geboekte inkoopfacturen','finance','money',false,'/finance/administratie'],
       'documents'=>['Actieve projectdocumenten','quality','number',false,'/documenten'],
+      'market_monitor'=>['Markt- & Kennismonitor','quality','number',false,'/beheer/marktmonitor'],
       'drafts'=>['Conceptfacturen','finance','number',false,'/finance/verkoop'],
       'quality'=>['Open kwaliteitsacties','quality','number',true,'/kwaliteit'],
       'deviations'=>['Kwaliteitsafwijkingen','quality','number',true,'/kwaliteit'],

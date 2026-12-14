@@ -14,6 +14,7 @@ final class OfficeMarketingContentPrompt
     {
         require_once __DIR__.'/OfficeMarketingContentDraft.php';
         $draft = OfficeMarketingContentDraft::validate($input);
+        if ($draft['content_type'] === 'annual_plan') throw new InvalidArgumentException('Een intern jaarplan wordt niet aan de externe AI-redactie doorgegeven.');
         $format = match ($draft['content_type']) {
             'website' => 'Maak een webtekst met heldere kop, alinea’s, oproep tot actie en afzonderlijke voorstellen voor SEO-titel en metaomschrijving.',
             'website_project' => 'Maak een projectverhaal met gebouwvraag, gekozen aanpak en uitsluitend aantoonbaar gerealiseerde resultaten. Een projectkoppeling is geen bewijs van een resultaat.',

@@ -15,7 +15,12 @@ final class OfficeRestpointDocumentResolver
         $q=$this->db->prepare('SELECT 1 FROM office_project_buildings WHERE project_id=? AND building_id=?');
         $q->execute([$project,$building]);
         if (!$q->fetchColumn()) return null;
-        $file=$this->documents->authorizedDownload((int)$actor,$project,$document);
+        try {
+            $file=$this->documents->authorizedDownload((int)$actor,$project,$document);
+        } catch (\RuntimeException $error) {
+            if (in_array($error->getMessage(),['project_access_denied','document_not_found','additional_context_authorization_required'],true)) return null;
+            throw $error;
+        }
         if ($file['mime_type']==='application/pdf') {
             if ($this->pdf===null) return null;
             $this->pdf->render($file['path'],$page);

@@ -139,19 +139,26 @@ final class OfficeProjectDashboardView
         return $html.'</nav><div id="project-chart">'.$content.'</div></section>';
     }
 
-    public static function hours(?int $registered,?int $approved,string $base,?string $budget=null,?array $history=null,?int $valued=null): string
+    public static function hours(?int $registered,?int $approved,string $base,?string $budget=null,?array $history=null,?int $valued=null,?array $actual=null): string
     {
         $format=static fn(?int $seconds):string=>$seconds===null?'—':number_format($seconds/3600,2,',','.').' uur';
         $budgetLabel=$budget===null?'—':number_format((float)$budget,2,',','.').' uur';
         $html='<div class="project-chart-content"><h3>Urenbewaking</h3><div class="project-chart-totals">'
             .self::metric('Begrote uren',$budgetLabel,'Vergrendelde geaccepteerde calculatie')
             .self::metric('Goedgekeurde uren',$format($approved),'Canonieke urenregistratie')
-            .self::metric('Gewaardeerde uren',$format($valued),'Financiële arbeidswaardering').'</div>';
+            .self::metric('Gewaardeerde uren',$format($valued),'Financiële arbeidswaardering')
+            .self::metric('Nacalculatie netto',$format($actual['net_seconds']??null),'Beoordeelde oorspronkelijke kloktijd minus standaardpauzes').'</div>';
         $values=[];
-        foreach($history['months']??[] as $m)$values[]=['label'=>substr($m['period'],5,2).'/'.substr($m['period'],2,2),'value'=>$m['cumulative_seconds']];
-        if($values===[]&&$approved!==null)$values[]=['label'=>'Goedgekeurd','value'=>$approved];
-        if($values!==[])$html.=self::limitColumns('hours','Cumulatief goedgekeurde uren versus totaalbudget',$values,$budget===null?null:(float)$budget*3600,static fn($v)=>number_format($v/3600,2,',','.').' uur','Urenbudget');
-        else $html.='<p class="project-chart-empty">Geen goedgekeurd urentotaal beschikbaar voor vergelijking.</p>';
+        foreach(($actual??$history)['months']??[] as $m)$values[]=['label'=>substr($m['period'],5,2).'/'.substr($m['period'],2,2),'value'=>$m['cumulative_seconds']];
+        if($values===[]&&$actual!==null)$values[]=['label'=>'Netto','value'=>$actual['net_seconds']];
+        elseif($values===[]&&$approved!==null)$values[]=['label'=>'Goedgekeurd','value'=>$approved];
+        if($values!==[])$html.=self::limitColumns('hours',$actual!==null?'Nacalculatie netto klokuren versus totaalbudget':'Cumulatief goedgekeurde uren versus totaalbudget',$values,$budget===null?null:(float)$budget*3600,static fn($v)=>number_format($v/3600,2,',','.').' uur','Urenbudget');
+        if($values===[])$html.='<p class="project-chart-empty">Geen gecontroleerd urentotaal beschikbaar voor vergelijking.</p>';
+        if($actual!==null) {
+            $html.='<p class="project-muted">Bruto kloktijd: '.self::e($format($actual['gross_seconds'])).' · standaardpauzes: '.self::e($format($actual['pause_seconds']))
+                .' · netto beoordeelde kloktijd: '.self::e($format($actual['net_seconds'])).' · normgoedkeuring: '.self::e($format($actual['approved_seconds']))
+                .' · afwijking: '.($actual['variance_seconds']>0?'+':'').self::e($format($actual['variance_seconds'])).'. Bron: oorspronkelijke IN/OUT-paren, '.$actual['entries'].' beoordeelde registraties, vaste beleidsversie '.self::e($actual['policy']).'.</p>';
+        }
         if($history!==null){
             $html.='<p class="project-muted">Peildatum '.self::e($history['as_of']).' · '.(int)$history['entries'].' goedgekeurde urenboekingen.</p>';
             if($history['months']!==[]){
@@ -161,7 +168,7 @@ final class OfficeProjectDashboardView
             }
         }
         if($registered!==null) $html.='<p class="project-muted">OnSite-aanwezigheid uit de zichtbare sessies: '.self::e($format($registered)).'. Aanwezigheid is geen goedkeuring.</p>';
-        return $html.'<p class="project-muted">De begrote uren betreffen de volledige vastgestelde projectomvang, niet een tijdgefaseerde planning. Niet-gewaardeerde goedgekeurde uren tellen wel mee in het werkelijke urentotaal.</p><a href="'.self::e($base.'&tab=arbeid-inzet').'">Inzet openen</a></div>';
+        return $html.'<p class="project-muted">De begrote uren betreffen de volledige vastgestelde projectomvang, niet een tijdgefaseerde planning. Goedgekeurde normuren en financiële waardering blijven afzonderlijk van netto klokuren voor nacalculatie.</p><a href="'.self::e($base.'&tab=arbeid-inzet').'">Inzet openen</a></div>';
     }
 
     public static function progress(string $planHtml,string $base,?array $planning=null): string

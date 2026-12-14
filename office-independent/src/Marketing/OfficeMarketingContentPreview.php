@@ -20,6 +20,11 @@ final class OfficeMarketingContentPreview
                 .'<p role="status">'.self::h($error->getMessage()).'</p></section>';
         }
         $type = $draft['content_type'];
+        if ($type === 'annual_plan') {
+            require_once __DIR__.'/OfficeMarketingLayout.php';
+            require_once __DIR__.'/OfficeMarketingAnnualPlanView.php';
+            return OfficeMarketingAnnualPlanView::render($draft,$options);
+        }
         $title = trim($draft['title']) !== '' ? $draft['title'] : 'Titel nog niet ingevuld';
         $html = '<section class="mk-content-preview" data-content-type="'.self::h($type).'" aria-label="Conceptvoorbeeld">'
             .'<header class="mk-preview-heading"><p class="mk-preview-label">Concept · '.self::h(OfficeMarketingContentDraft::TYPES[$type]).'</p>'
