@@ -22,4 +22,11 @@ foreach (['Opdracht en gewenste uitkomst','Gebouw, materialen en bewijsstukken',
 foreach (['desired_result','scope','location','materials','quantities','documents','planning','uncertainties'] as $field) {
     if (substr_count($html, 'name="fr201['.$field.']"') !== 1) throw new RuntimeException('Missing or duplicate intake field: '.$field);
 }
+foreach (['office-fr201-fields','office-fr201-services','office-fr201-actions'] as $component) {
+    if (!str_contains($html,$component)) throw new RuntimeException('Missing responsive FR-201 component: '.$component);
+}
+require_once dirname(__DIR__).'/src/Intake/OfficePhaseChevronView.php';
+$phase=\Brebo\Office\Intake\OfficePhaseChevronView::class;
+$leadPhase=$phase::render($phase::leadSteps('accepted'),'accepted','Leadfasen');
+if (substr_count($leadPhase,'aria-current="step"')!==1 || !str_contains($leadPhase,'Geaccepteerd (historisch)') || str_contains($leadPhase,'<button')) throw new RuntimeException('Lead phase indication not source based');
 echo "FR-201 form view OK\n";
