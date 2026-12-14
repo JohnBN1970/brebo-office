@@ -109,6 +109,38 @@ putenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED=enabled');$parties=new \Brebo\Office\
 $r['bank_access']=true;$r['customers']=$service->customers();$r['project_parties']=[10=>$parties->current(10)];$r['purchase_preview']=$purchase;$r['posting_preview']=$l->get($pid);
 foreach(['overview','purchases','hours','payments','planning','review','customers'] as $tab){$html=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,$tab,str_repeat('a',32),'Invalid <script>input</script>',['description'=>'<script>value</script>']);ok(!str_contains($html,'<script>input</script>')&&!str_contains($html,'<script>value</script>'),'Escaped UI');ok(str_contains($html,'Financiële administratie'),'All administrative pages render');}
 $investmentResult=\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',"2027-01;100;0;0\n2027-02;0;100;0");
+$splitInvestment=\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',"2027-01;120;0;20;15\n2027-02;0;200;30;25");
+ok($splitInvestment['investment']===12000&&$splitInvestment['cost']===5000&&$splitInvestment['internal_allocation']===4000,'Investment cost split totals');
+ok($splitInvestment['peak_funding']===14000&&$splitInvestment['total_planned_cash_outflow']===17000&&$splitInvestment['total_economic_outlay']===21000,'Internal allocations not included in cash funding');
+ok($splitInvestment['net_over_horizon']===3000&&$splitInvestment['economic_net_over_horizon']===-1000&&$splitInvestment['timeline'][1]['economic_cumulative']===-1000,'Economic and cash result distinguish exact cents');
+ok($splitInvestment['payback_date']==='2027-02-28','Cash break-even unchanged by internal allocations');
+foreach(["2027-01;0;0;0;0\n2027-02;0;0;0","2027-01;0;0;0;-1","2027-01;0;0;0;","2027-01;0;0;0;1.001"] as $invalidInvestmentRows){
+    $rejected=false;
+    try{\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',$invalidInvestmentRows);}
+    catch(InvalidArgumentException){$rejected=true;}
+    ok($rejected,'Invalid internal allocation or mixed format accepted');
+}
+$splitHtml=\Brebo\Office\Finance\Center\InvestmentPreview::render(['investment_preview'=>$splitInvestment],'CSRF');
+ok(str_contains($splitHtml,'Interne kostentoerekening')&&str_contains($splitHtml,'Totale bedrijfseconomische grondslag')&&str_contains($splitHtml,'Cumulatief incl. intern'),'Split forecast missing from existing investment preview');
+$varianceBudget=\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',"2027-01;120;0;20;15\n2027-02;0;200;30;25\n2027-03;0;100;40;10");
+$variance=\Brebo\Office\Finance\Center\InvestmentVariance::compare($varianceBudget,"2027-01;125;0;22;15\n2027-03;0;110;35;12",'Fictieve afgesloten maanden','2027-04-01');
+ok($variance['observed_months']===2&&$variance['planned_months']===3,'Variance coverage');
+ok($variance['summary']['cost']['annual_budget']===9000&&$variance['summary']['cost']['comparable_budget']===6000&&$variance['summary']['cost']['actual']===5700&&$variance['summary']['cost']['variance']===-300&&$variance['summary']['cost']['tone']==='favorable','Only matched months compared');
+ok($variance['months'][0]['values']['investment']['variance']===500&&$variance['months'][0]['values']['investment']['tone']==='unfavorable','Cost overrun not favorable');
+ok($variance['months'][1]['values']['benefit']['actual']===null&&$variance['months'][1]['values']['benefit']['variance']===null,'Missing month must not be zero');
+ok($variance['months'][0]['values']['benefit']['actual']===0&&$variance['months'][0]['values']['benefit']['percent']===null,'Known zero and undefined denominator');
+ok($variance['summary']['economic_net']['variance']===600&&$variance['summary']['net']['variance']===800,'Internal allocation separate from cash variance');
+$noVariance=\Brebo\Office\Finance\Center\InvestmentVariance::compare($varianceBudget,'','','2027-04-01');
+ok($noVariance['summary']['cost']['actual']===null&&$noVariance['summary']['cost']['comparable_budget']===null,'Missing source presented as zero');
+foreach([["2027-04;0;0;0;0",'Fixture','2027-05-01'],["2027-03;0;0;0;0",'Fixture','2027-03-15'],["2027-01;0;0;0;0\n2027-01;0;0;0;0",'Fixture','2027-04-01'],["2027-01;0;0;0;0",'','2027-04-01'],["2027-01;0;0;0",'Fixture','2027-04-01']] as [$actualRows,$source,$cutoff]){
+    $rejected=false;
+    try{\Brebo\Office\Finance\Center\InvestmentVariance::compare($varianceBudget,$actualRows,$source,$cutoff);}catch(InvalidArgumentException){$rejected=true;}
+    ok($rejected,'Invalid variance accepted');
+}
+$varianceHtml=\Brebo\Office\Finance\Center\InvestmentPreview::render(['investment_preview'=>$varianceBudget,'investment_variance'=>$variance],'CSRF');
+ok(str_contains($varianceHtml,'Verschillenrapport')&&str_contains($varianceHtml,'Realisatie onbekend')&&str_contains($varianceHtml,'niet tegen de boekhouding geverifieerd'),'Variance report labels missing');
+$hostileVariance=\Brebo\Office\Finance\Center\InvestmentVariance::compare($varianceBudget,'2027-01;0;0;0;0','<script>unsafe</script>','2027-04-01');
+ok(!str_contains(\Brebo\Office\Finance\Center\InvestmentVariance::render($hostileVariance),'<script>unsafe</script>'),'Variance source escaped');
 $investmentHtml=\Brebo\Office\Finance\Center\View::render(array_replace($r,['investment_preview'=>$investmentResult,'investment_rows'=>'<script>unsafe</script>','investment_start'=>'2027-01']),$l->projects(),'CSRF',false,'investments',str_repeat('a',32));
 ok(str_contains($investmentHtml,'2027-02-28')&&str_contains($investmentHtml,'Kasstroomtijdlijn')&&!str_contains($investmentHtml,'<script>unsafe</script>'),'Read-only investment preview with escaped input and dated break-even');
 $purchaseHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'purchases',str_repeat('a',32));
