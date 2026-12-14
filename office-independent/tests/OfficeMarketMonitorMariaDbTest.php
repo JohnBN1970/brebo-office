@@ -4,6 +4,7 @@ require_once __DIR__.'/../src/Documents/OfficeMarketMonitor.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketMonitorSchema.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketIndex.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketReview.php';
+require_once __DIR__.'/../src/Documents/OfficeMarketReviewView.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpact.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpactView.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpactFinance.php';
