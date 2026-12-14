@@ -35,11 +35,13 @@ final class OfficeMarketMonitor
             && getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_VERIFIED') === 'enabled';
     }
 
-    /** Explicit native module grants: read is required for every interactive operation. */
+    /** Explicit native module grants: read is required for every interactive operation.
+     * Operational market apply is intentionally not an allowed permission, even for an old grant.
+     */
     public function allows(string $actor, string $permission = 'read'): bool
     {
         if (!self::enabled() || !preg_match('/^[1-9][0-9]{0,18}$/D', $actor)
-            || !in_array($permission, ['read', 'import', 'index_create', 'index_review', 'assessment_create', 'assessment_review', 'report_create', 'impact_create', 'impact_review', 'impact_finance_create', 'impact_finance_review', 'impact_finance_apply', 'manual_source_create'], true)) return false;
+            || !in_array($permission, ['read', 'import', 'index_create', 'index_review', 'assessment_create', 'assessment_review', 'report_create', 'impact_create', 'impact_review', 'impact_finance_create', 'impact_finance_review', 'manual_source_create'], true)) return false;
         $q = $this->db->prepare("SELECT COUNT(DISTINCT p.permission) FROM office_module_permissions p
             JOIN office_operator_accounts a ON a.id=p.operator_id AND a.active=1
             WHERE p.operator_id=? AND p.module='market_monitor' AND p.permission IN ('read', ?)");
@@ -368,6 +370,11 @@ final class OfficeMarketMonitor
     public function sourceStatus(string $actor,?DateTimeImmutable $week=null): array
     {
         if (!$this->ready() || !$this->allows($actor)) throw new \DomainException('MARKET_READ_DENIED');
+        return $this->sourceStatusData($week);
+    }
+
+    private function sourceStatusData(?DateTimeImmutable $week): array
+    {
         $q = $this->db->prepare('SELECT status,retrieved_at,item_count,invalid_count,error_message,response_sha256
             FROM office_market_imports WHERE source_code=? ORDER BY id DESC LIMIT 1');
         $scheduled=$this->db->prepare("SELECT actor_id,status,retrieved_at FROM office_market_imports
@@ -417,6 +424,22 @@ final class OfficeMarketMonitor
     public function week(string $actor, DateTimeImmutable $end): array
     {
         if (!$this->ready() || !$this->allows($actor)) throw new \DomainException('MARKET_READ_DENIED');
+        return $this->weekData($end);
+    }
+
+    /** CLI-only public evidence projection; no impersonated operator, dossier or write access. */
+    public function scheduledWeekEvidence(DateTimeImmutable $now): array
+    {
+        $this->scheduledAccess();
+        $end=self::weekEnd($now);
+        $sources=$this->sourceStatusData($end);
+        if (!array_filter($sources,static fn(array $s):bool=>($s['scheduled']['week_end']??null)===$end->format('Y-m-d')))
+            throw new \DomainException('MARKET_WEEK_IMPORT_REQUIRED');
+        return ['week_end'=>$end->format('Y-m-d'),'sources'=>$sources,'rows'=>$this->weekData($end)];
+    }
+
+    private function weekData(DateTimeImmutable $end): array
+    {
         // One latest known revision per URL, then date/relevance screening.
         // Old editions remain in storage; this is a live historical publication-date view, not an issued report.
         $q = $this->db->prepare('SELECT p.*, i.source_code,i.retrieved_at,i.response_sha256,i.status AS import_status,i.actor_id AS import_actor

@@ -15,11 +15,16 @@ foreach([
     [$cli,'posix_geteuid()===0'],
     [$cli,'dbname=brebo_office_test'],
     [$cli,'MARKET_JOB_PREFLIGHT=PASS'],
+    [$cli,'->captureScheduled($now)'],
+    [$cli,'MARKET_WEEK_ANALYSIS=SOURCE_SCREENING_ONLY'],
     [$cli,"'partial'=>2"],
 ] as [$source,$needle]){
     if(!str_contains($source,$needle))throw new RuntimeException('Missing market job boundary: '.$needle);
 }
 if(str_contains($service,'User=root')||str_contains($service,'SuccessExitStatus=2'))throw new RuntimeException('Unsafe job identity or hidden partial coverage');
+$route=file_get_contents($root.'/public/office-market-monitor.php');
+foreach(['impact_finance_apply','impact_maintenance_apply','impact_calc_apply','impact_dmjop_apply','impact_finance_create','index_create'] as $retired)
+    if(str_contains($route,$retired))throw new RuntimeException('Retired market action exposed: '.$retired);
 $installer=file_get_contents($root.'/deployment/vps/market-monitor-install.sh');
 foreach(['ROOT_REQUIRED','PRIVATE_ROOT_COPY_REQUIRED','ACTIVE_RELEASE_MISMATCH','flock -n 9','REVIEWED_BLOB_MISMATCH','MARKET_BACKUP=PASS','gzip -t','--install-units','MARKET_UNITS=INSTALLED_NOT_STARTED'] as $guard)
     if(!str_contains($installer,$guard))throw new RuntimeException('Missing install guard: '.$guard);
@@ -29,9 +34,9 @@ foreach([
     ['src/Documents/OfficeMarketImpactContext.php','9fca94a9a1cf5a2cbc2586c8fdc1440edccfa647'],
     ['src/Documents/OfficeMarketImpactFinance.php','9626bbf50e4548222c2d17e549c34f1e169c925d'],
     ['src/Documents/OfficeMarketIndex.php','83ee0708b404877c5d7637211e01a4fbae128e9d'],
-    ['src/Documents/OfficeMarketMonitor.php','c014e37470381e2ed291a20f87bcdd2ab97359b3'],
+    ['src/Documents/OfficeMarketMonitor.php','9d3bab6528232cbc0ee2faf1d7e69e92c2313423'],
     ['src/Documents/OfficeMarketMonitorSchema.php','74885d11aacc120e75069b4e45dce01a01850a63'],
-    ['src/Documents/OfficeMarketReview.php','27e66351aba5e8b7d67875be3e76119dfb7def7c'],
+    ['src/Documents/OfficeMarketReview.php','9fec348141b6702df52a8a5785c00f46fc0292d4'],
     ['src/Documents/OfficeMarketSchemaChain.php','6800c09d498da6d85356570265c06401afd17d96'],
     ['deployment/vps/brebo-office-test-market-monitor.service','03a6c5edb92838dffd94161b89d71a76fe5b1e4b'],
     ['deployment/vps/brebo-office-test-market-monitor.timer','f274bf5b5f969cebf1b35fbf9c4f30f2de84ad8b'],

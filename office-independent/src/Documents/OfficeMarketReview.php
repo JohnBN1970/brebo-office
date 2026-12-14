@@ -177,6 +177,32 @@ final class OfficeMarketReview
             $q->execute([$week->format('Y-m-d'),$payload,$hash,$actor,gmdate('Y-m-d H:i:s')]);return (int)$this->db->lastInsertId();
         });
     }
+    /** System-only capture of actual imported evidence; it never creates or approves an assessment.
+     * Author 0 is a reserved system marker, not an operator and not usable for interactive ACLs.
+     */
+    public function captureScheduled(DateTimeImmutable $now):int{
+        if(PHP_SAPI!=='cli'||getenv('OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED')!=='enabled'||!$this->ready())
+            throw new DomainException('MARKET_SCHEDULED_REPORT_DENIED');
+        return $this->lock(function()use($now):int{
+            $data=$this->monitor->scheduledWeekEvidence($now);
+            $latest=$this->db->prepare('SELECT * FROM office_market_assessments WHERE publication_id=? ORDER BY id DESC LIMIT 1');
+            foreach($data['rows'] as &$row){
+                $latest->execute([(int)$row['id']]);$a=$latest->fetch(PDO::FETCH_ASSOC);
+                $row['assessment_status']=$a['status']??'not_reviewed';
+                $row['assessment']=$a&&$a['status']==='approved'&&hash_equals($row['content_sha256'],$a['source_sha256'])?$a:null;
+            }
+            unset($row);
+            $data['origin']='scheduled';
+            $data['analysis_status']='source_screening_only';
+            $payload=self::json($data);
+            if(strlen($payload)>200000)throw new RuntimeException('MARKET_WEEK_TOO_LARGE');
+            $hash=hash('sha256',$payload);
+            $q=$this->db->prepare('SELECT id FROM office_market_week_snapshots WHERE content_sha256=?');$q->execute([$hash]);$prior=$q->fetchColumn();
+            if($prior!==false)return (int)$prior;
+            $q=$this->db->prepare('INSERT INTO office_market_week_snapshots(week_end,payload,content_sha256,author_id,created_at) VALUES (?,?,?,?,?)');
+            $q->execute([$data['week_end'],$payload,$hash,0,gmdate('Y-m-d H:i:s')]);return (int)$this->db->lastInsertId();
+        });
+    }
     public function snapshots(string $actor,DateTimeImmutable $week):array{
         $this->access($actor,'read');
         $q=$this->db->prepare('SELECT id,content_sha256,author_id,created_at FROM office_market_week_snapshots WHERE week_end=? ORDER BY id DESC LIMIT 30');

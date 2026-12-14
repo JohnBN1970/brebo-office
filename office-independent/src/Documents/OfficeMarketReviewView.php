@@ -41,7 +41,7 @@ final class OfficeMarketReviewView
         if($csrf!==null&&$monitor->allows($actor,'report_create'))$h.='<form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','report_capture').'<button>Weekconcept vastleggen</button></form>';
         $list=$review->snapshots($actor,$week);if(!$list)$h.='<p>Nog geen vastgelegd weekconcept.</p>';
         foreach($list as $row){
-            $h.='<p>Vastlegging '.self::e($row['id']).' · '.self::e($row['created_at']).' UTC · SHA-256 '.self::e($row['content_sha256']).' <a href="'.self::e($url.'&snapshot='.$row['id'].'&format=pdf').'">Concept-PDF downloaden</a></p>';
+            $h.='<p>'.((string)$row['author_id']==='0'?'Automatisch bronconcept (inhoudsanalyse nog niet uitgevoerd)':'Handmatige vastlegging').' '.self::e($row['id']).' · '.self::e($row['created_at']).' UTC · SHA-256 '.self::e($row['content_sha256']).' <a href="'.self::e($url.'&snapshot='.$row['id'].'&format=pdf').'">Concept-PDF downloaden</a></p>';
             if($transfer&&$csrf!==null)$h.='<details><summary>Openen in Rapportagestudio</summary><p>Kies bewust een bestaand intern projectarchief. De algemene marktrapportage wordt toegankelijk volgens de projectrechten. Er wordt geen project aangemaakt.</p><form method="post" action="'.self::e($url).'#report-transfer">'.self::hidden('csrf',$csrf).self::hidden('action','report_transfer_preview').self::hidden('snapshot_id',$row['id']).self::hidden('source_hash',$row['content_sha256']).'<label>Project-ID van intern archief <input name="project_id" type="number" min="1" required></label><button>Overdracht controleren</button></form></details>';
         }
         return $h.'</section>';

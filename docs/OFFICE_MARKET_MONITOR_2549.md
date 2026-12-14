@@ -1,3 +1,13 @@
+# Leidende scope-correctie — 14 december 2026
+
+Zie [#2549](https://github.com/JohnBN1970/brebo-office/issues/2549). De wekelijkse sectorupdate (maandag 08:00 Europe/Amsterdam) is het doel. Geen indexeringscentrum of operationele mutaties aan Calc, recepten, MJOP/DMJOP, offertes of werkbegrotingen. Oude bouwinformatie hieronder is historie, geen actuele vrijgave.
+
+- Opvolging van commit 1838a84: de oude operationele HTTP-acties blijven weg; ook een eventueel bestaand `impact_finance_apply`-recht geeft geen toegang meer tot native overdrachten. De native scenario- en overdrachtstests toetsen nu expliciet weigering en ongewijzigde dossiers. Historische code blijft geïsoleerd; geen uitbreiding daarvan.
+- De maandagjob legt na de import automatisch een bronconcept vast in de bestaande weekhistorie (maximaal vijf kandidaten, actuele bronstatus, bestaande beoordeelde notities). Systeem-auteur 0 is uitsluitend een gereserveerde marker voor CLI-vastlegging; geen operator of menselijke goedkeuring. Identieke inhoud wordt niet opnieuw opgeslagen; een gewijzigde bronstatus krijgt een eigen revisie. De job vereist alleen het bron- en reviewschema. Onvolledigheid en bronuitval blijven zichtbaar en behouden hun bestaande exitstatus.
+- Dit is **nog geen afgeronde automatische sectoranalyse**: de bronadapter bewaart hoofdzakelijk kop, URL en datum. De nieuwe vastlegging meldt expliciet `source_screening_only`. Volgende stap: toegestane inhoudsverzameling uit echte openbare bronnen, brongebonden analyse via de bestaande AI-engine, selectie en onderbouwde praktische consequenties met expliciete onzekerheid. Geen ongelezen bron als bevestigd feit behandelen. Herstart, historische bronstatus, privacy-/providergrens en ingelogde Office-test-acceptatie aantonen. Oude financiële schemaonderdelen en grants verder isoleren uit de installer vóór vrijgave. Geen merge of VPS-activering totdat de opdracht aantoonbaar is vervuld.
+
+---
+
 # Markt- & Kennismonitor — #2549, eerste bouwbatch
 
 Deze wijziging is een afgebakende bronbasis, geen vrijgegeven marktadvies. De bestaande CompanyControl-router, native sessie, modulepermissies, dashboardcatalogus en centrale ontwikkelstraat blijven eigenaar. Geen parallel platform, eigen deploymentworkflow of productiehandeling.

@@ -313,30 +313,23 @@ try {
     $financial->review('2',$fid,$mid,$fr['content_sha256'],'approved','CI finance review');
     $check($financial->read('1',$fid,$mid)['status']==='approved'&&(int)$db->query('SELECT revision FROM office_maintenance_dossiers WHERE building_id=100')->fetchColumn()===1,'Financial approval never changes native dossier');
     try{$financial->previewMaintenance('2',$fid,$mid,$fr['content_sha256']);throw new LogicException('No apply grant');}catch(DomainException){$check(true,'Separate native apply grant');}
-    $transfer=$financial->previewMaintenance('1',$fid,$mid,$fr['content_sha256']);
-    $check($transfer['old_summary']['total_cents']===10001&&$transfer['new_summary']['total_cents']===10701,'Native MJOP calculates full alternative and reserve');
-    try{$financial->applyMaintenance('1',$fid,$mid,$fr['content_sha256'],str_repeat('0',64));throw new LogicException('Forged transfer');}catch(DomainException){$check(true,'Native transfer requires exact preview');}
-    // Invalidate one preview before application, then rebuild on a newly reviewed index.
+    $check(!$monitor->allows('1','impact_finance_apply'),'Retired apply permission denied even with legacy database grant');
+    try{$financial->previewMaintenance('1',$fid,$mid,$fr['content_sha256']);throw new LogicException('Legacy MJOP preview');}catch(DomainException){$check(true,'Legacy MJOP preview blocked');}
     $later=$index->create('1',$make('labor','2026-11','108'),$now);
     $check(!$financial->read('1',$fid,$mid)['current'],'New index revision invalidates current financial evidence');
     $check($financial->read('1',$fid,$mid)['data']['scenario']['after_cents']===10701,'Old financial evidence retained');
-    try{$financial->applyMaintenance('1',$fid,$mid,$fr['content_sha256'],$financeClass::previewHash($transfer));throw new LogicException('Stale transfer');}catch(DomainException){$check(true,'Revised index blocks native apply');}
     $approve($later);$raw['labor']['target']=(string)$later;
     $args=['1',$mid,$hash,'r2','maintenance','2026-10','2026-11',$raw,'CI nieuw beoordeeld indexbewijs'];
     $f2=$financial->preview(...$args);$fid2=$financial->capture(...[...$args,$financeClass::previewHash($f2)]);
     $fr2=$financial->read('2',$fid2,$mid);$financial->review('2',$fid2,$mid,$fr2['content_sha256'],'approved','CI nieuwe index gecontroleerd');
-    $transfer=$financial->previewMaintenance('1',$fid2,$mid,$fr2['content_sha256']);
-    // Existing issued report snapshot must remain byte-identical.
     $db->exec("INSERT INTO office_maintenance_reports(report_id,building_id,dossier_revision,scenario_id,snapshot,sha256,created_by_operator_id) VALUES('ci-issued',100,1,'basis','immutable-ci-report',SHA2('immutable-ci-report',256),1)");
-    $saved=$financial->applyMaintenance('1',$fid2,$mid,$fr2['content_sha256'],$financeClass::previewHash($transfer));
-    $check($saved['revision']===2&&$saved['scenario_id']===$transfer['scenario_id'],'Native service saves new scenario in one revision');
+    $before=$db->query('SELECT payload FROM office_maintenance_dossiers WHERE building_id=100')->fetchColumn();
+    try{$financial->applyMaintenance('1',$fid2,$mid,$fr2['content_sha256'],str_repeat('0',64));throw new LogicException('Legacy MJOP apply');}catch(DomainException){$check(true,'Approved financial evidence cannot apply MJOP');}
+    $check((int)$db->query('SELECT revision FROM office_maintenance_dossiers WHERE building_id=100')->fetchColumn()===1
+        &&$db->query('SELECT payload FROM office_maintenance_dossiers WHERE building_id=100')->fetchColumn()===$before
+        &&$db->query("SELECT snapshot FROM office_maintenance_reports WHERE report_id='ci-issued'")->fetchColumn()==='immutable-ci-report','MJOP dossier and issued report byte-identical');
+    require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceRepository.php';
     $repo=new \Brebo\Office\Maintenance\OfficeMaintenanceRepository($db);
-    $native=$repo->load(1,100)['dossier'];$basePlan=\Brebo\Office\Maintenance\OfficeMaintenancePlan::build($native,'basis');
-    $alternative=\Brebo\Office\Maintenance\OfficeMaintenancePlan::build($native,$saved['scenario_id']);
-    $check($basePlan['summary']['total_cents']===10001&&$alternative['summary']['total_cents']===10801&&$native['measures'][0]['unit_cost_cents']===10001,'Native base plan and unit price unchanged; new alternative accurate');
-    $check($db->query("SELECT snapshot FROM office_maintenance_reports WHERE report_id='ci-issued'")->fetchColumn()==='immutable-ci-report','Issued report unchanged');
-    $check($db->query('SELECT action FROM office_maintenance_revisions WHERE building_id=100 AND revision=2')->fetchColumn()==='save_scenario','Native audit history');
-    try{$financial->applyMaintenance('1',$fid2,$mid,$fr2['content_sha256'],$financeClass::previewHash($transfer));throw new LogicException('Repeated stale application');}catch(DomainException){$check(true,'Repeat cannot mutate a second time');}
     // Native Calc transfer after separate reviewed impact and finance evidence.
     $db->exec('ALTER TABLE office_operator_accounts ADD can_edit_crm INT NOT NULL DEFAULT 1');
     foreach([
@@ -370,23 +363,12 @@ try {
     $cfr=$financial->read('2',$cfid,$cid);$financial->review('2',$cfid,$cid,$cfr['content_sha256'],'approved','CI onafhankelijke Calc prijsbeoordeling');
     $ct=new \Brebo\Office\Documents\OfficeMarketCalcTransfer($db);
     try{$ct->preview('2',$cfid,$cid,$cfr['content_sha256']);throw new LogicException('No Calc apply grant');}catch(DomainException){$check(true,'Calc apply grant required');}
-    $cp=$ct->preview('1',$cfid,$cid,$cfr['content_sha256']);$ch=$financeClass::previewHash($cp);
-    $check($cp['before_cents']===10000&&$cp['after_cents']===10800&&$cp['new_unit_costs']['labor']==='54.0000','Exact native unit price preview');
-    try{$ct->apply('1',$cfid,$cid,$cfr['content_sha256'],str_repeat('0',64));throw new LogicException('Forged Calc preview');}catch(DomainException){$check(true,'Calc preview binding');}
-    $db->exec("UPDATE office_crm_opportunities SET revision=2 WHERE id=20");
-    try{$ct->apply('1',$cfid,$cid,$cfr['content_sha256'],$ch);throw new LogicException('Changed Deal');}catch(DomainException){$check(true,'Changed Deal blocks native price update');}
-    $db->exec("UPDATE office_crm_opportunities SET revision=1 WHERE id=20");
-    $db->exec("UPDATE calculation_versions SET status='locked' WHERE id=20");
-    try{$ct->apply('1',$cfid,$cid,$cfr['content_sha256'],$ch);throw new LogicException('Locked Calc');}catch(DomainException){$check(true,'Locked Calc blocks native transfer');}
-    $db->exec("UPDATE calculation_versions SET status='draft' WHERE id=20");
-    $check($ct->apply('1',$cfid,$cid,$cfr['content_sha256'],$ch)===20,'Native Calc saves approved price');
-    $check((string)$db->query('SELECT labour_unit_cost FROM calculation_lines WHERE id=20')->fetchColumn()==='54.0000'
-        &&bccomp((string)$db->query('SELECT direct_cost FROM calculation_versions WHERE id=20')->fetchColumn(),'108',8)===0
-        &&(int)$db->query('SELECT COUNT(*) FROM calculation_lines WHERE version_id=20')->fetchColumn()===1,'Canonical Calc price and total changed once');
-    $audit=$db->query('SELECT event_kind,reason FROM office_calc_crm_draft_changes WHERE draft_id=20')->fetch(PDO::FETCH_ASSOC);
-    $check($audit['event_kind']==='line_saved'&&str_contains($audit['reason'],$cfr['content_sha256']),'Native Calc history carries finance evidence');
-    try{$ct->apply('1',$cfid,$cid,$cfr['content_sha256'],$ch);throw new LogicException('Duplicate Calc apply');}catch(DomainException){$check(true,'Applied evidence now stale; no duplicate update');}
-    $check((int)$db->query('SELECT COUNT(*) FROM office_calc_crm_draft_changes WHERE draft_id=20')->fetchColumn()===1,'No duplicate history');
+    try{$ct->preview('1',$cfid,$cid,$cfr['content_sha256']);throw new LogicException('Legacy Calc preview');}catch(DomainException){$check(true,'Legacy Calc preview blocked');}
+    try{$ct->apply('1',$cfid,$cid,$cfr['content_sha256'],str_repeat('0',64));throw new LogicException('Legacy Calc apply');}catch(DomainException){$check(true,'Approved financial evidence cannot apply Calc');}
+    $check((string)$db->query('SELECT labour_unit_cost FROM calculation_lines WHERE id=20')->fetchColumn()==='50.0000'
+        &&bccomp((string)$db->query('SELECT direct_cost FROM calculation_versions WHERE id=20')->fetchColumn(),'100',8)===0
+        &&(int)$db->query('SELECT COUNT(*) FROM calculation_lines WHERE version_id=20')->fetchColumn()===1
+        &&(int)$db->query('SELECT COUNT(*) FROM office_calc_crm_draft_changes WHERE draft_id=20')->fetchColumn()===0,'Calc price, total, lines and history unchanged');
     // Native DMJOP alternative: one asset, unchanged maintenance planning and reserves.
     $db->exec("INSERT INTO office_buildings VALUES(101,'CI DMJOP','CI street','0000AA','CI city',1)");
     $db->exec('INSERT INTO office_project_buildings VALUES(10,101)');
@@ -417,24 +399,12 @@ try {
     $dfr=$financial->read('2',$dfid,$did);$financial->review('2',$dfid,$did,$dfr['content_sha256'],'approved','CI onafhankelijke investeringsbeoordeling');
     $dt=new \Brebo\Office\Documents\OfficeMarketDmjopTransfer($db);
     try{$dt->preview('2',$dfid,$did,$dfr['content_sha256']);throw new LogicException('No DMJOP apply permission');}catch(DomainException){$check(true,'DMJOP apply grant required');}
-    $dprev=$dt->preview('1',$dfid,$did,$dfr['content_sha256']);$dhash=$financeClass::previewHash($dprev);
-    $check($dprev['old_schedule']['acquisition_cents']===100000&&$dprev['new_schedule']['acquisition_cents']===108000
-        &&$dprev['old_schedule']['years'][0]['depreciation_cents']===9000&&$dprev['new_schedule']['years'][0]['depreciation_cents']===9800,
-        'Exact native depreciation comparison');
-    try{$dt->apply('1',$dfid,$did,$dfr['content_sha256'],str_repeat('0',64));throw new LogicException('Forged DMJOP preview');}catch(DomainException){$check(true,'DMJOP preview binding');}
+    try{$dt->preview('1',$dfid,$did,$dfr['content_sha256']);throw new LogicException('Legacy DMJOP preview');}catch(DomainException){$check(true,'Legacy DMJOP preview blocked');}
     $db->exec("INSERT INTO office_maintenance_reports(report_id,building_id,dossier_revision,scenario_id,snapshot,sha256,created_by_operator_id) VALUES('ci-dmjop-issued',101,1,'duurzaam','immutable-ci-dmjop',SHA2('immutable-ci-dmjop',256),1)");
-    $dsaved=$dt->apply('1',$dfid,$did,$dfr['content_sha256'],$dhash);
-    $assetAfter=$repo->load(1,101)['dossier'];
-    $check($dsaved['revision']===2&&$assetAfter['dmjop_assets'][$assetScenario]===$assetBefore['dmjop_assets'][$assetScenario]
-        &&$assetAfter['dmjop_assets'][$dsaved['scenario_id']]['m1']['acquisition_cents']===108000,'Native DMJOP stores new alternative without overwriting existing asset');
-    $oldPlan=\Brebo\Office\Maintenance\OfficeMaintenancePlan::build($assetBefore,$assetScenario);
-    $newPlan=\Brebo\Office\Maintenance\OfficeMaintenancePlan::build($assetAfter,$dsaved['scenario_id']);
-    $check($oldPlan['summary']===$newPlan['summary']&&$oldPlan['occurrences']===$newPlan['occurrences']
-        &&$oldPlan['years']===$newPlan['years'],'No second expense, reserve or planning mutation');
-    $check($newPlan['dmjop']['assets'][0]['status']==='assessed'&&$newPlan['dmjop']['assets'][0]['schedule']['years'][0]['depreciation_cents']===9800,'Native DMJOP projection current');
-    $check($db->query("SELECT snapshot FROM office_maintenance_reports WHERE report_id='ci-dmjop-issued'")->fetchColumn()==='immutable-ci-dmjop'
-        &&$db->query('SELECT action FROM office_maintenance_revisions WHERE building_id=101 AND revision=2')->fetchColumn()==='save_dmjop_asset','Original issued evidence and native audit preserved');
-    try{$dt->apply('1',$dfid,$did,$dfr['content_sha256'],$dhash);throw new LogicException('Duplicate DMJOP apply');}catch(DomainException){$check(true,'Repeated transfer cannot mutate twice');}
+    try{$dt->apply('1',$dfid,$did,$dfr['content_sha256'],str_repeat('0',64));throw new LogicException('Legacy DMJOP apply');}catch(DomainException){$check(true,'Approved financial evidence cannot apply DMJOP');}
+    $check($repo->load(1,101)['dossier']===$assetBefore
+        &&(int)$db->query('SELECT revision FROM office_maintenance_dossiers WHERE building_id=101')->fetchColumn()===1
+        &&$db->query("SELECT snapshot FROM office_maintenance_reports WHERE report_id='ci-dmjop-issued'")->fetchColumn()==='immutable-ci-dmjop','DMJOP asset, plan and issued report unchanged');
     $db->exec("UPDATE office_projects SET title='New revision' WHERE id=10");
     $check(!$impact->read('1',$iid)['current'],'Approved evidence visibly stale after domain revision');
     $db->exec("DELETE FROM office_project_memberships WHERE project_id=10 AND operator_id=2");
@@ -469,17 +439,28 @@ try {
         return $xml;
     };
     try{$weekly->invoke($monitor,$now,$fetch);throw new LogicException('Disabled scheduled job');}catch(DomainException){$check(true,'Scheduled flag is separate');}
+    try{$review->captureScheduled($now);throw new LogicException('Disabled scheduled snapshot');}catch(DomainException){$check(true,'Scheduled snapshot gate');}
     putenv('OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED=enabled');
+    try{$review->captureScheduled($now);throw new LogicException('Snapshot before source import');}catch(DomainException){$check(true,'Scheduled evidence required');}
     $batch=$weekly->invoke($monitor,$now,$fetch);
     $check($batch['week_end']==='2026-12-14'&&$batch['status']==='failed'&&$calls===5,'Bounded weekly import and source failure');
     $check($batch['sources']['eib']['status']==='not_configured'&&$batch['sources']['rvo']['status']==='partial','Unconfigured/partial coverage visible');
     $check($monitor->sourceStatus('1')['cbs-bouw']['scheduled']['week_end']==='2026-12-14','Scheduled week evidence visible');
+    $autoId=$review->captureScheduled($now);$auto=$review->snapshot('2',$week,$autoId);
+    $check((string)$auto['metadata']['author_id']==='0'&&$auto['data']['origin']==='scheduled'
+        &&$auto['data']['analysis_status']==='source_screening_only'&&count($auto['data']['rows'])<=5
+        &&$auto['data']['sources']['iplo']['scheduled']['status']==='failed','Automatic report records actual source failure and no unproved analysis');
+    $check($review->captureScheduled($now)===$autoId,'Identical automatic snapshot idempotent');
+    try{$review->snapshot('3',$week,$autoId);throw new LogicException('Unauthorized scheduled snapshot');}catch(DomainException){$check(true,'Automatic snapshot read ACL');}
+    WeekReport::build($auto);
     $repeatFetch=static function(string $source)use(&$calls,$check):string{
         ++$calls;$check($source==='iplo','Only the failed source is retried in same week');
         return '<rss><channel><item><title>Renovatie CI</title><link>https://iplo.nl/ci</link><pubDate>Fri, 11 Dec 2026 10:00:00 +0100</pubDate></item></channel></rss>';
     };
     $again=$weekly->invoke($monitor,$now,$repeatFetch);
     $check($again['status']==='partial'&&$calls===6&&$again['sources']['cbs-bouw']['skipped']&&$again['sources']['rvo']['skipped'],'Same week retries only failed sources');
+    $autoRetry=$review->captureScheduled($now);
+    $check($autoRetry!==$autoId&&$review->snapshot('2',$week,$autoId)===$auto,'Retry creates separate immutable evidence revision');
     $third=$weekly->invoke($monitor,$now,$repeatFetch);
     $check($third['status']==='partial'&&$calls===6,'Repeated completed attempt makes no network requests');
     $check((int)$db->query("SELECT COUNT(*) FROM office_market_imports WHERE actor_id='scheduled:2026-12-14'")->fetchColumn()===6,'Distinct attempt ledger');

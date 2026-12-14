@@ -21,6 +21,7 @@ final class OfficeMarketWeekReport
         $chapter('Managementsamenvatting',[
             $block('CONCEPT - geen definitieve juridische, technische of financiële vrijgave. Week eindigend '.$data['week_end'].' 08:00 Europe/Amsterdam.'),
             $block('Vastlegging '.$meta['id'].' · '.$meta['created_at'].' UTC · SHA-256 '.$meta['content_sha256']),
+            $block(($data['origin']??null)==='scheduled'?'Automatisch bronconcept. AI-inhoudsanalyse nog niet uitgevoerd; alleen bronselectie en eventuele reeds onafhankelijk beoordeelde notities.':'Handmatige vastlegging van bronselectie en beoordelingen.'),
             $block(count($data['rows']).' bronkandidaten; '.$reviewed.' onafhankelijk beoordeeld. '.$incomplete.' bronnen niet volledig opgehaald of geconfigureerd. Ontbrekend bewijs is geen nulontwikkeling.'),
             $block('Controleer bronuitval, toepasselijkheid en eventuele inwerkingtreding. Geen automatische prijs-, MJOP-, calculatie- of werkbegrotingswijziging.'),
         ]);

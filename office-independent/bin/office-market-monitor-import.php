@@ -1,12 +1,12 @@
 <?php
 declare(strict_types=1);
-use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketReview,OfficeMarketImpact,OfficeMarketImpactFinance};
+use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketReview};
 if(PHP_SAPI!=='cli'||($argv[1]??'')!=='OFFICE-TEST'||count($argv)>3
     ||(count($argv)===3&&$argv[2]!=='--check')||!function_exists('posix_geteuid')||posix_geteuid()===0){
     fwrite(STDERR,"MARKET_JOB_TEST_NONROOT_REQUIRED\n");exit(1);
 }
 require_once __DIR__.'/../src/Documents/OfficeMarketMonitor.php';
-require_once __DIR__.'/../src/Documents/OfficeMarketImpactFinance.php';
+require_once __DIR__.'/../src/Documents/OfficeMarketReview.php';
 if(!OfficeMarketMonitor::enabled()||getenv('OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED')!=='enabled'){
     fwrite(STDERR,"MARKET_JOB_DISABLED\n");exit(1);
 }
@@ -17,11 +17,13 @@ try{
         ||$user!=='brebo_office_test'||!is_string($pass)||$pass==='')throw new RuntimeException('MARKET_TEST_CONFIG_REQUIRED');
     $db=new PDO($dsn,$user,$pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     $monitor=new OfficeMarketMonitor($db);
-    if(!$monitor->ready()||!OfficeMarketIndex::registered($db)||!OfficeMarketReview::registered($db)
-        ||!OfficeMarketImpact::registered($db)||!OfficeMarketImpactFinance::registered($db))
+    if(!$monitor->ready()||!OfficeMarketReview::registered($db))
         throw new RuntimeException('MARKET_SCHEMA_NOT_READY');
     if(($argv[2]??'')==='--check'){echo "MARKET_JOB_PREFLIGHT=PASS\n";exit(0);}
-    $result=$monitor->runWeekly(new DateTimeImmutable('now'));
+    $now=new DateTimeImmutable('now');
+    $result=$monitor->runWeekly($now);
+    $snapshot=(new OfficeMarketReview($db))->captureScheduled($now);
+    echo 'MARKET_WEEK_SNAPSHOT='.$snapshot."\nMARKET_WEEK_ANALYSIS=SOURCE_SCREENING_ONLY\n";
     foreach($result['sources'] as $code=>$source)echo $code.' '.json_encode($source,JSON_THROW_ON_ERROR)."\n";
     echo 'MARKET_WEEK='.$result['week_end']."\nMARKET_WEEK_STATUS=".strtoupper($result['status'])."\n";
     // Incomplete coverage remains visible in systemd and the source register.
