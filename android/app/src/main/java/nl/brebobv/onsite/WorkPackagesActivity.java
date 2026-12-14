@@ -32,6 +32,9 @@ public final class WorkPackagesActivity extends Activity {
     private File pdfFile;
     private Bitmap rendered;
     private ReadAloud reader;
+    private boolean mailbox;
+    private android.media.MediaPlayer messageAudio;
+    private File audioFile;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -44,6 +47,7 @@ public final class WorkPackagesActivity extends Activity {
         scroll.addView(root);
         setContentView(scroll);
         reader=new ReadAloud(this);
+        mailbox=getIntent().getBooleanExtra("office_mailbox",false);
     }
     @Override public void onResume() {
         super.onResume();
@@ -55,7 +59,7 @@ public final class WorkPackagesActivity extends Activity {
         }
         load();
     }
-    @Override public void onPause() { if(reader!=null)reader.stop(); super.onPause(); }
+    @Override public void onPause() { if(reader!=null)reader.stop(); if(messageAudio!=null){try{messageAudio.pause();}catch(Exception ignored){}} super.onPause(); }
     @Override public void onStop() {
         visible=false; generation++; closePreview(); root.removeAllViews(); token=null;
         super.onStop();
@@ -71,13 +75,14 @@ public final class WorkPackagesActivity extends Activity {
         Button view=new Button(this);view.setText(text);view.setAllCaps(false);view.setOnClickListener(v->action.run());
         root.addView(view,new LinearLayout.LayoutParams(-1,-2));
     }
-    private void clear(String title) { if(reader!=null)reader.stop(); root.removeAllViews();label("Mijn werkpakketten",25);label(title,16); }
+    private void clear(String title) { if(reader!=null)reader.stop(); root.removeAllViews();label(mailbox?"Ontvangen berichten":"Mijn werkpakketten",25);label(title,16); }
     private String currentToken() { try { return new Vault(this).token(); } catch(Exception e) { return null; } }
     private boolean current(int request,String expected) {
         return visible && request==generation && expected!=null && Objects.equals(expected,token) &&
             Objects.equals(expected,currentToken()) && !isFinishing();
     }
     private void load() {
+        if(mailbox){loadMailbox();return;}
         int request=++generation;String expected=token;
         clear("Werkpakketten ophalen…");
         io.execute(()->{
@@ -98,6 +103,73 @@ public final class WorkPackagesActivity extends Activity {
             }catch(Exception e){
                 runOnUiThread(()->{if(current(request,expected)){clear("Werkpakketten zijn niet beschikbaar.");button("Opnieuw",this::load);}});
             }
+        });
+    }
+    private void loadMailbox(){
+        int request=++generation;String expected=token;
+        clear("Berichten ophalen…");
+        io.execute(()->{
+            try{
+                JSONArray messages=new Api().officeMessages(expected);
+                runOnUiThread(()->{
+                    if(!current(request,expected))return;
+                    clear(messages.length()==0?"Geen persoonlijke berichten.":"Kies een bericht");
+                    button("Vernieuwen",this::loadMailbox);
+                    java.util.List<String> pending=new java.util.ArrayList<>();
+                    for(int i=0;i<messages.length();i++){
+                        JSONObject m=messages.optJSONObject(i);
+                        if(m==null)continue;
+                        if(m.isNull("received_at"))pending.add(m.optString("message_id"));
+                        String state=m.isNull("read_at")?"Ongelezen":"Gelezen";
+                        button(state+" · "+m.optString("project_title")+" · "+m.optString("sent_at"),()->showMessage(m));
+                    }
+                    label("Maximaal 100 berichten, ongelezen eerst.",13);
+                    if(!pending.isEmpty())io.execute(()->{
+                        try{new Api().acknowledgeOfficeMessages(expected,pending,"received");}
+                        catch(Exception e){runOnUiThread(()->{if(current(request,expected))Toast.makeText(this,"Ontvangst nog niet bevestigd. Vernieuw om opnieuw te proberen.",Toast.LENGTH_LONG).show();});}
+                    });
+                });
+            }catch(Exception e){runOnUiThread(()->{if(current(request,expected)){clear("Berichten niet beschikbaar. Controleer Office-test-vrijgave en verbinding.");button("Opnieuw",this::loadMailbox);}});}
+        });
+    }
+    private void showMessage(JSONObject m){
+        if(!current(generation,token))return;
+        clear(m.optString("project_title"));
+        button("Terug naar berichten",this::loadMailbox);
+        label(m.optString("sender")+" · "+m.optString("sent_at")+" UTC",14);
+        if(!m.isNull("reply_event_id"))label("Antwoord op jouw melding",14);
+        label(m.optString("body"),18);
+        JSONArray docs=m.optJSONArray("documents");
+        if(docs!=null)for(int i=0;i<docs.length();i++){
+            JSONObject doc=docs.optJSONObject(i);
+            if(doc!=null)button(doc.optString("title"),()->openMessageDocument(m,doc));
+        }
+        if(m.isNull("read_at"))button("Ik heb dit gelezen",()->acknowledgeMessage(m));
+        else label("Gelezen",16);
+        label("Leesbevestiging is geen uren- of werkgoedkeuring.",13);
+    }
+    private void acknowledgeMessage(JSONObject m){
+        int request=++generation;String expected=token;
+        clear("Leesbevestiging verzenden…");
+        io.execute(()->{
+            try{
+                new Api().acknowledgeOfficeMessages(expected,java.util.Collections.singletonList(m.getString("message_id")),"read");
+                runOnUiThread(()->{if(current(request,expected))loadMailbox();});
+            }catch(Exception e){runOnUiThread(()->{if(current(request,expected)){showMessage(m);label("Leesbevestiging niet verzonden. Probeer opnieuw.",16);}});}
+        });
+    }
+    private void openMessageDocument(JSONObject m,JSONObject doc){
+        int request=++generation;String expected=token;
+        clear("Bijlage ophalen…");
+        io.execute(()->{
+            try{
+                byte[] data=new Api().downloadOfficeMessage(expected,m.getString("message_id"),doc);
+                runOnUiThread(()->{
+                    if(!current(request,expected))return;
+                    showMessage(m);
+                    try{showPreview(doc,data);}catch(Exception e){closePreview();label("Bijlage kan niet worden weergegeven.",16);}
+                });
+            }catch(Exception e){runOnUiThread(()->{if(current(request,expected)){showMessage(m);label("Bijlage niet beschikbaar. Vernieuw de vrijgave.",16);}});}
         });
     }
     private void showPackage(JSONObject p) {
@@ -238,6 +310,18 @@ public final class WorkPackagesActivity extends Activity {
             rendered=BitmapFactory.decodeByteArray(data,0,data.length,options);
             if(rendered==null)throw new IllegalArgumentException("Invalid image");
             ImageView image=new ImageView(this);image.setAdjustViewBounds(true);image.setImageBitmap(rendered);panel.addView(image);
+        }else if(mailbox&&"audio/wav".equals(mime)&&data.length<=960044){
+            File[] leftovers=getCacheDir().listFiles((dir,name)->name.startsWith("onsite-office-audio-")&&name.endsWith(".wav"));
+            if(leftovers!=null)for(File old:leftovers)old.delete();
+            audioFile=File.createTempFile("onsite-office-audio-",".wav",getCacheDir());
+            try(FileOutputStream output=new FileOutputStream(audioFile)){output.write(data);}
+            messageAudio=new android.media.MediaPlayer();
+            messageAudio.setDataSource(audioFile.getAbsolutePath());messageAudio.prepare();
+            Button play=new Button(this),stop=new Button(this);
+            play.setText("Spraakbericht afspelen");stop.setText("Stop");
+            play.setOnClickListener(v->{try{messageAudio.seekTo(0);messageAudio.start();}catch(Exception e){Toast.makeText(this,"Afspelen niet gelukt.",Toast.LENGTH_SHORT).show();}});
+            stop.setOnClickListener(v->{try{messageAudio.pause();messageAudio.seekTo(0);}catch(Exception ignored){}});
+            panel.addView(play);panel.addView(stop);
         }else if("text/plain".equals(mime)&&data.length<=1024*1024){
             TextView text=new TextView(this);text.setText(new String(data,StandardCharsets.UTF_8));panel.addView(text);
         }else throw new IllegalArgumentException("Unsupported preview");
@@ -252,6 +336,8 @@ public final class WorkPackagesActivity extends Activity {
         if(dialog!=null)dialog.dismiss();releaseDocument();
     }
     private void releaseDocument(){
+        if(messageAudio!=null){messageAudio.release();messageAudio=null;}
+        if(audioFile!=null){audioFile.delete();audioFile=null;}
         if(pdf!=null){pdf.close();pdf=null;}
         if(pdfFd!=null){try{pdfFd.close();}catch(Exception ignored){}pdfFd=null;}
         if(pdfFile!=null){pdfFile.delete();pdfFile=null;}
