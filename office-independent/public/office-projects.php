@@ -632,6 +632,10 @@ if ($inzetView) {
               (int)$selectedProject['id'], $manageablePeople,
               '/office-test/inzet/overwerk', $overtimeToken
             );
+            echo \Brebo\Office\Inzet\OfficeInzetOvertimeGrantForm::renderRevocations(
+              $db, (string)$operator->operatorId, (int)$selectedProject['id'],
+              '/office-test/inzet/overwerk', $overtimeToken
+            );
           }
         }
       }
