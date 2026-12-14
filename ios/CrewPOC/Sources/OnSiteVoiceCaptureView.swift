@@ -8,6 +8,7 @@ struct OnSiteVoiceCaptureView: View {
     let projectName: String
     var projectId: String? = nil
     var onUse: ((String, String?) -> Void)? = nil
+    var onAttach: ((Data) -> Void)? = nil
     @State private var processing = false
     @State private var consent = false
     @State private var result: OnSiteLanguageResult?
@@ -35,6 +36,14 @@ struct OnSiteVoiceCaptureView: View {
                               systemImage: capture.isPlaying ? "stop.circle" : "play.circle")
                     }
                     Button("Verwijder opname", role: .destructive) { capture.clear(); result = nil; generation = UUID() }
+                    if let onAttach, projectId != nil && OnSiteConfiguration.isOfficeTest {
+                        Button {
+                            do { onAttach(try capture.canonicalWave()) }
+                            catch { processingError = "Geen bruikbare spraakopname. Neem opnieuw op." }
+                        } label: { Label("Opname als bijlage toevoegen", systemImage: "paperclip") }
+                        .disabled(processing || capture.isPlaying)
+                        .accessibilityIdentifier("onsite.voice.attach")
+                    }
                     if projectId != nil && OnSiteConfiguration.isOfficeTest {
                         Button { consent = true } label: { Label("Naar tekst en Nederlands", systemImage: "text.bubble") }.disabled(processing || capture.isPlaying)
                     }
@@ -43,7 +52,7 @@ struct OnSiteVoiceCaptureView: View {
                 Text("Spraakopname")
             } footer: {
                 if projectId != nil && onUse != nil && OnSiteConfiguration.isOfficeTest {
-                    Text("Maximaal 30 seconden. Opnemen is nog niet verzenden. Laat na toestemming de tekst herkennen, gebruik de oorspronkelijke tekst in je melding en druk daarna op Verzend naar CompanyControl.")
+                    Text("Maximaal 30 seconden. Opnemen is nog niet verzenden. Voeg de opname toe als bijlage of laat na toestemming de tekst herkennen. Druk daarna op Verzend naar CompanyControl.")
                 } else {
                     Text("Maximaal 30 seconden. Dit is een lokale opname, geen projectmelding. De opname wordt niet naar Office verzonden.")
                 }
@@ -51,7 +60,9 @@ struct OnSiteVoiceCaptureView: View {
             if processing { ProgressView("Taal herkennen en vertalen") }
             if projectId != nil && onUse != nil && OnSiteConfiguration.isOfficeTest {
                 Section("Verzending") {
-                    Text("Alleen de gecontroleerde tekst gaat als projectmelding naar CompanyControl. De tijdelijke audio-opname wordt niet aan de melding gekoppeld.")
+                    Text(onAttach == nil
+                         ? "Alleen de gecontroleerde tekst kan in deze melding worden gebruikt."
+                         : "Een bijgevoegde opname wordt bij Verzenden als privébestand in het projectdossier opgeslagen, zonder AI-verwerking. Tekstherkenning is een afzonderlijke keuze.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
