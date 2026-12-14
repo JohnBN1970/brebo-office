@@ -97,6 +97,14 @@ jobs:
           PHP
           php office-independent/tests/OfficeInnovationIdeaTest.php
           php office-independent/tests/OfficeInnovationIdeaHttpTest.php
+      - name: Verify market-monitor feed contracts and isolated source-evidence migration
+        env:
+          OFFICE_MARKET_CI_DSN: mysql:host=127.0.0.1;port=3307;dbname=brebo_office_test;charset=utf8mb4
+          OFFICE_MARKET_CI_USER: innovation_ci
+          OFFICE_MARKET_CI_PASSWORD: innovation_ci_fixture
+        run: |
+          php office-independent/tests/OfficeMarketMonitorTest.php
+          php office-independent/tests/OfficeMarketMonitorMariaDbTest.php
       - name: Verify connected Marketing workspace and intake boundaries
         run: |
           set -euo pipefail

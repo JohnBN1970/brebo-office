@@ -1,0 +1,79 @@
+<?php
+declare(strict_types=1);
+
+use Brebo\Office\Documents\OfficeMarketMonitor;
+use Brebo\Office\Intake\{OfficeMount,WebsiteOfficeCrmCookieSessionProvider,WebsiteOfficeCrmSessionRepository};
+
+header('Cache-Control: no-store, private');
+header('Content-Type: text/html; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: no-referrer');
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+$src=dirname(__DIR__).'/src/';
+require_once $src.'Documents/OfficeMarketMonitor.php';
+$path=OfficeMarketMonitor::ROUTE;
+if (!OfficeMarketMonitor::enabled() || parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)!==$path) {
+    http_response_code(404); exit('Marktmonitor niet beschikbaar.');
+}
+$host=getenv('OFFICE_PUBLIC_HOST'); $method=$_SERVER['REQUEST_METHOD']??'';
+if (!is_string($host)||$host===''||!hash_equals($host,(string)($_SERVER['HTTP_HOST']??''))
+    || empty($_SERVER['HTTPS'])||$_SERVER['HTTPS']==='off') {http_response_code(403);exit;}
+if (!in_array($method,['GET','POST'],true)) {header('Allow: GET, POST');http_response_code(405);exit;}
+if ($method==='POST' && (!hash_equals('https://'.$host,(string)($_SERVER['HTTP_ORIGIN']??''))
+    || (int)($_SERVER['CONTENT_LENGTH']??0)>4096)) {http_response_code(403);exit;}
+try {
+    foreach (['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider'] as $name) require_once $src.'Intake/'.$name.'.php';
+    $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',
+        [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+    $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
+    if ($operator===null) {
+        if ($method==='POST') {http_response_code(401);exit;}
+        header('Location: '.OfficeMount::route('inloggen'),true,302);exit;
+    }
+    $actor=(string)$operator->operatorId; $monitor=new OfficeMarketMonitor($db);
+    if (!$monitor->allows($actor)) {http_response_code(403);exit('Geen toegang tot Markt- & Kennismonitor.');}
+    if (!$monitor->ready()) {http_response_code(503);exit('Het gecontroleerde bronnenschema is niet beschikbaar.');}
+    $now=new DateTimeImmutable('now'); $date=$_GET['week']??'';
+    if (!is_string($date)) throw new InvalidArgumentException('Ongeldige week.');
+    $week=OfficeMarketMonitor::selectedWeek($date,$now);
+    $secret=getenv('OFFICE_CL204_CSRF_SECRET');
+    $csrf=$monitor->allows($actor,'import') && is_string($secret) && strlen($secret)>=32
+        ? OfficeMarketMonitor::csrf($operator->sessionId,$secret) : null;
+    if ($method==='POST') {
+        $source=$_POST['source']??null; $token=$_POST['csrf']??null;
+        if ($csrf===null||!is_string($token)||!hash_equals($csrf,$token)) {http_response_code(403);exit('Import niet toegestaan.');}
+        if (!is_string($source)||!isset(OfficeMarketMonitor::SOURCES[$source])||OfficeMarketMonitor::SOURCES[$source][2]===null) {
+            http_response_code(400);exit('Bron niet geconfigureerd.');
+        }
+        $monitor->importForOperator($actor,$source,$now);
+        header('Location: '.$path.'?week='.$week->format('Y-m-d'),true,303);exit;
+    }
+    $sources=$monitor->sourceStatus($actor); $rows=$monitor->week($actor,$week);
+    $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $status=['ok'=>'Opgehaald','partial'=>'Onvolledig','failed'=>'Bronuitval','not_configured'=>'Adapter nog niet geconfigureerd','not_imported'=>'Nog niet opgehaald'];
+    $local=static fn(string $utc):string=>(new DateTimeImmutable($utc,new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Europe/Amsterdam'))->format('d-m-Y H:i');
+    echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Markt- &amp; Kennismonitor · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-dashboard.css"></head><body><main class="office-dashboard-page">';
+    echo '<h1>Markt- &amp; Kennismonitor</h1><p>Openbare bronpublicaties voor gebouwonderhoud en renovatie. Dit is een bronselectie, geen goedgekeurd advies of indexering.</p>';
+    echo '<section class="office-dash-panel"><h2>Weekoverzicht</h2><p>'.$e($week->modify('-7 days')->format('d-m-Y H:i')).' tot '.$e($week->format('d-m-Y H:i')).' (Amsterdam). Historische publicatiedatumselectie op de laatst bekende revisie; geen uitgegeven rapport.</p><nav class="office-dash-tabs" aria-label="Weekhistorie">';
+    if ($week>=OfficeMarketMonitor::weekEnd($now)->modify('-5 years +7 days')) echo '<a href="?week='.$week->modify('-7 days')->format('Y-m-d').'">Vorige week</a>';
+    if ($week<OfficeMarketMonitor::weekEnd($now)) echo '<a href="?week='.$week->modify('+7 days')->format('Y-m-d').'">Volgende week</a><a href="'.$path.'">Actueel</a>';
+    echo '</nav>';
+    if (!$rows) echo '<p>Geen relevante bronpublicaties beschikbaar voor deze week. Controleer bronstatus; dit betekent niet dat er geen ontwikkelingen waren.</p>';
+    foreach ($rows as $row) {
+        echo '<article class="office-dash-panel"><h3>'.$e($row['title']).'</h3><p>'.$e($row['category']).' · '.$e($row['publisher']).' · publicatie '.$e($local($row['published_at'])).'</p>';
+        echo '<p>Bronstatus inhoud: nog niet beoordeeld. Geen uitspraak over definitieve regelgeving, prognose of financiële gevolgen.</p>';
+        echo '<p><a rel="noopener noreferrer" href="'.$e($row['url']).'">Open oorspronkelijke bron</a> · opgehaald '.$e($local($row['retrieved_at'])).'</p><details><summary>Bronbewijs</summary><p>Revisie-ID '.$e($row['id']).' · inhoud SHA-256 '.$e($row['content_sha256']).' · import SHA-256 '.$e($row['response_sha256']).'</p></details></article>';
+    }
+    echo '</section><section class="office-dash-panel"><h2>Bronnenregister · actuele importstatus</h2><p>Bij bronuitval blijven eerder opgeslagen revisies bestaan. Niet-geconfigureerde bronnen tellen niet mee als gecontroleerd.</p><div class="office-dash-grid" data-columns="2">';
+    foreach ($sources as $code=>$source) {
+        $run=$source['run'];
+        echo '<article class="office-dash-card"><h3>'.$e($source['publisher'].' · '.$source['label']).'</h3><strong>'.$e($status[$source['status']]??'Onbekend').'</strong><p><a rel="noopener noreferrer" href="'.$e($source['documentation']).'">Bron en documentatie</a></p>';
+        if ($run!==null) echo '<p>Laatst opgehaald: '.$e($local($run['retrieved_at'])).' · '.$e($run['item_count']).' geldige records · '.$e($run['invalid_count']).' ongeldig</p>';
+        if ($run!==null&&$run['error_message']!==null) echo '<p role="status">'.$e($run['error_message']).'</p>';
+        if ($csrf!==null&&$source['feed']!==null) echo '<form method="post" action="'.$path.'?week='.$week->format('Y-m-d').'"><input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="source" value="'.$e($code).'"><button type="submit">Bron opnieuw ophalen</button></form>';
+        echo '</article>';
+    }
+    echo '</div></section></main></body></html>';
+} catch (InvalidArgumentException) {http_response_code(400);echo 'Ongeldige weekselectie.';}
+catch (Throwable $e) {error_log('Office market monitor unavailable: '.$e::class);http_response_code(503);echo 'Marktmonitor tijdelijk niet beschikbaar.';}

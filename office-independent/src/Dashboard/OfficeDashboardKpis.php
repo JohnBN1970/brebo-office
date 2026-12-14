@@ -120,6 +120,19 @@ final class OfficeDashboardKpis {
       $q=$this->db->prepare("SELECT COUNT(DISTINCT d.id) FROM office_documents d JOIN office_document_originals o ON o.id=d.original_id JOIN office_document_contexts c ON c.document_id=d.id WHERE d.lifecycle_status='active' AND o.storage_provider='office_private' AND c.context_type='project' AND EXISTS (SELECT 1 FROM office_project_memberships m JOIN office_operator_accounts a ON a.id=m.operator_id WHERE m.operator_id=? AND a.active=1 AND m.permission IN ('read','manage') AND CAST(m.project_id AS CHAR)=c.context_id) AND NOT EXISTS (SELECT 1 FROM office_document_contexts extra WHERE extra.document_id=d.id AND NOT (extra.context_type=c.context_type AND extra.context_id=c.context_id))");$q->execute([$operatorId]);return (int)$q->fetchColumn();
     });
     $put('documents',$documents,'Actieve bestanden met uitsluitend één toegankelijke projectcontext');
+    require_once __DIR__.'/../Documents/OfficeMarketMonitor.php';
+    $market=new \Brebo\Office\Documents\OfficeMarketMonitor($this->db);
+    if ($read(fn()=>$market->allows($operatorId))===true) {
+      $marketState=$read(function()use($market,$operatorId,$now){
+        if (!$market->ready()) return null;
+        $sources=$market->sourceStatus($operatorId);
+        $rows=$market->week($operatorId,\Brebo\Office\Documents\OfficeMarketMonitor::weekEnd($now));
+        return ['count'=>count($rows),'incomplete'=>count(array_filter($sources,static fn($s)=>$s['status']!=='ok'))];
+      });
+      $put('market_monitor',$marketState['count']??null,
+        $marketState===null?'Bronregister niet beschikbaar':('Weekselectie · '.$marketState['incomplete'].' bronnen niet volledig opgehaald of geconfigureerd'),
+        $marketState===null||$marketState['incomplete']>0?'yellow':'neutral');
+    }
     return ['widgets'=>$widgets,'projects'=>$projects,'finance'=>$finance,'finance_data'=>$financeData,'budget_rows'=>$budgetRows];
   }
 }
