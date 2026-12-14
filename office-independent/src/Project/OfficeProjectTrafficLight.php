@@ -35,9 +35,12 @@ final class OfficeProjectTrafficLight {
     }
     return ['color'=>'gray','label'=>'Onbekend','reason'=>'Planning of risicostatus onvoldoende vastgesteld'];
   }
-  public static function render(array $project): string {
+  public static function render(array $project, bool $externalStyles = true): string {
     $light = self::assess($project);
     $e = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    if ($externalStyles) {
+      return '<span class="office-traffic-light" title="'.$e($light['reason']).'" aria-label="'.$e($light['label'].': '.$light['reason']).'"><span aria-hidden="true" class="office-traffic-dot office-traffic-dot-'.$e($light['color']).'"></span><span>'.$e($light['label']).'</span></span>';
+    }
     $colors = ['red'=>'#b91c1c','orange'=>'#b45309','green'=>'#15803d','gray'=>'#64748b'];
     return '<span class="office-traffic-light" title="'.$e($light['reason']).'" aria-label="'.$e($light['label'].': '.$light['reason']).'" style="display:inline-flex;align-items:center;gap:7px;cursor:help"><span aria-hidden="true" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:'.$colors[$light['color']].'"></span><span>'.$e($light['label']).'</span></span>';
   }

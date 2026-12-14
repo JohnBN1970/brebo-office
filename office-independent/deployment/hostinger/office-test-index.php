@@ -72,6 +72,7 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test'
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 $maintenanceAssets = [
   '/office-test/assets/office-maintenance.css' => ['office-maintenance.css','text/css'],
+  '/office-test/assets/office-project.css' => ['office-project.css','text/css'],
   '/office-test/assets/office-stock.css' => ['office-stock.css','text/css'],
   '/office-test/assets/office-maintenance.js' => ['office-maintenance.js','application/javascript'],
 ];

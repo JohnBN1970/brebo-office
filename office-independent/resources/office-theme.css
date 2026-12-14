@@ -499,3 +499,13 @@ body.office-mail-page main #mail-ai .mail-invoice-fields { display:grid;grid-tem
 body.office-mail-page main #mail-ai .mail-invoice-fields dt { font-weight:600; }
 body.office-mail-page main #mail-ai .mail-invoice-fields dd { margin:0;min-width:0;overflow-wrap:anywhere; }
 @media (max-width:620px) { body.office-mail-page main #mail-ai .mail-invoice-fields { grid-template-columns:minmax(0,1fr);gap:3px; } body.office-mail-page main #mail-ai .mail-invoice-fields dd { margin-bottom:8px; } }
+
+
+/* Shared risk indicator and Inzet supplier register: use semantic classes. */
+.office-ui .office-traffic-light{display:inline-flex;align-items:center;gap:7px;cursor:help;max-width:100%}
+.office-ui .office-traffic-dot{display:inline-block;width:12px;height:12px;border-radius:50%;flex:none;background:#64748b}
+.office-ui .office-traffic-dot-red{background:#b91c1c}
+.office-ui .office-traffic-dot-orange{background:#b45309}
+.office-ui .office-traffic-dot-green{background:#15803d}
+.office-ui .office-traffic-dot-gray{background:#64748b}
+.office-ui .office-inzet-supplier-weeks{margin-top:20px;min-width:0;overflow-x:auto}
