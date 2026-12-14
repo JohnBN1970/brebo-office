@@ -513,15 +513,7 @@ if (getenv('OFFICE_TEST_MAIL_CRM_RECEIPT_SCHEMA_INSTALL') === 'enabled') {
 
 // Explicit test-only source evidence. No automatic runtime activation or permission grants.
 if (getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_INSTALL') === 'enabled') {
-    require_once $candidate.'/src/Documents/OfficeMarketMonitor.php';
-    require_once $candidate.'/src/Documents/OfficeMarketMonitorSchema.php';
-    echo "OFFICE_TEST_MARKET_MONITOR_SCHEMA=".\Brebo\Office\Documents\OfficeMarketMonitorSchema::migrate($db,true)."\n";
-    require_once $candidate.'/src/Documents/OfficeMarketIndex.php';
-    echo "OFFICE_TEST_MARKET_INDEX_SCHEMA=".\Brebo\Office\Documents\OfficeMarketIndex::migrate($db,true)."\n";
-    require_once $candidate.'/src/Documents/OfficeMarketReview.php';
-    echo "OFFICE_TEST_MARKET_REVIEW_SCHEMA=".\Brebo\Office\Documents\OfficeMarketReview::migrate($db,true)."\n";
-    require_once $candidate.'/src/Documents/OfficeMarketImpact.php';
-    echo "OFFICE_TEST_MARKET_IMPACT_SCHEMA=".\Brebo\Office\Documents\OfficeMarketImpact::migrate($db,true)."\n";
-    require_once $candidate.'/src/Documents/OfficeMarketImpactFinance.php';
-    echo "OFFICE_TEST_MARKET_FINANCE_SCHEMA=".\Brebo\Office\Documents\OfficeMarketImpactFinance::migrate($db,true)."\n";
+    require_once $candidate.'/src/Documents/OfficeMarketSchemaChain.php';
+    foreach(\Brebo\Office\Documents\OfficeMarketSchemaChain::run($db,true) as $component=>$result)
+        echo "OFFICE_TEST_MARKET_".$component."_SCHEMA=".$result."\n";
 }

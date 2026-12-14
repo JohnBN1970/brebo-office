@@ -7,6 +7,7 @@ require_once __DIR__.'/../src/Documents/OfficeMarketReview.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpact.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpactView.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketImpactFinance.php';
+require_once __DIR__.'/../src/Documents/OfficeMarketSchemaChain.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketWeekReport.php';
 require_once __DIR__.'/../src/Documents/OfficePdfWriter.php';
 require_once __DIR__.'/../src/Documents/OfficeReportPdfRenderer.php';
@@ -28,10 +29,18 @@ try {
     ] as $name=>$definition) {
         $db->exec('CREATE TABLE '.$name.' '.$definition);$created[]=$name;
     }
+    $chain=\Brebo\Office\Documents\OfficeMarketSchemaChain::class;
+    $pending=['MONITOR'=>'PENDING','INDEX'=>'PENDING','REVIEW'=>'PENDING','IMPACT'=>'PENDING','FINANCE'=>'PENDING'];
+    $check($chain::run($db)===$pending,'Complete initial read-only chain plan');
+    $check((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===0,'No ledger write in plan');
+    $db->exec('CREATE TABLE office_market_impact_finance (id INT PRIMARY KEY)');$created[]='office_market_impact_finance';
+    try{$chain::run($db);throw new LogicException('Orphan table');}catch(RuntimeException $e){$check($e->getMessage()==='MARKET_CHAIN_ORPHAN_TABLE_FINANCE','Orphan schema blocks entire chain before DDL');}
+    $db->exec('DROP TABLE office_market_impact_finance');array_pop($created);
     $check(Schema::migrate($db,false)==='PENDING','Read-only plan');
     $check(Schema::migrate($db,true)==='VERIFIED','Install');
     $created[]='office_market_imports';$created[]='office_market_publications';
     $check(Schema::migrate($db,true)==='VERIFIED','Idempotent install');
+    $check($chain::run($db)===array_replace($pending,['MONITOR'=>'VERIFIED']),'Resumable chain plan after verified predecessor');
     $db->exec('INSERT INTO office_operator_accounts VALUES (1,1),(2,1),(3,0),(4,1)');
     $db->exec("INSERT INTO office_module_permissions VALUES (1,'market_monitor','read'),(1,'market_monitor','import'),(2,'market_monitor','read'),(3,'market_monitor','read'),(3,'market_monitor','import'),(4,'market_monitor','import')");
     $monitor=new Monitor($db);
@@ -278,6 +287,8 @@ try {
     try{$review->review('1',$maid,$ma['content_sha256'],'approved','Own source');throw new LogicException('Own manual source approval');}catch(DomainException){$check(true,'Manual source author cannot approve independently');}
     $revisionManual=$monitor->registerManual('1','eib',[...$manual,'title'=>'Renovatie CI handmatig herzien'],$now);
     $check($revisionManual['publication_id']!==$manualId&&$monitor->publication('2',$manualId)===null,'Manual revision makes old evidence stale');
+    $verified=array_fill_keys(array_keys($pending),'VERIFIED');
+    $check($chain::run($db)===$verified&&$chain::run($db,true)===$verified,'Verified five-stage chain and idempotent application');
     $weekly=new ReflectionMethod(Monitor::class,'runWeeklyWithTransport');$calls=0;
     $fetch=static function(string $source)use(&$calls,$xml,$rvo):string{
         ++$calls;
