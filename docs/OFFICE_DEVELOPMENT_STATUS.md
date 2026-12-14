@@ -1,5 +1,8 @@
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**14 december 2026 — Activiteiten op Mijn werkplek / Mijn dashboard, in bouw:** bestaande OnSite-bron leest maximaal twintig recente meldingen van eigen actieve beheerprojecten, open beoordeling eerst, bundelt geautoriseerde private foto's, PDF en spraak per melding. Directe ankerlink in de bestaande inbox, centrale CSS, geen dubbele opslag of verzonnen persoonlijke leesstatus. MariaDB-fixtures voor ACL, reviewstatus, bijlagen en uitsluiting van berichtinhoud toegevoegd. CI/merge/VPS en ingelogde acceptatie open. Algemene dossierupdates, persoonlijk ongelezen, notificatiebel en overige modules nog niet aangesloten. Geen productie of nieuwe schema's.
+
+
 **14 december 2026 — P0 projecturen beoordelen [#2457](https://github.com/JohnBN1970/brebo-office/issues/2457), in bouw:** opdrachtgever toont project Inzet zonder beoordelingsactie en 29,59 uur bruto (12 dec 23:57 UTC tot 14 dec 05:32 UTC = 29:35). Projectoverzicht leest werkelijke beoordelingsbeslissingen, toont lokale tijden en u:mm, markeert ongeldige sessieduur en koppelt de bevoegde manager direct aan bestaande urenbeoordeling per afgesloten registratie. Over weekgrens gesloten sessies worden in vertrekweek zichtbaar; geen opname in normale weektotalen van die week. Boven 24 uur uitsluitend gemotiveerd afkeuren van geverifieerd IN/UIT-paar, zonder boeking; goedkeuringsgrens, originele klokdata, projectrechten, bestaande flags en vierogenbeleid blijven intact. Bronregressies toegevoegd, CI/merge/VPS en ingelogde acceptatie open. Geen nieuw urenregister of productie. Volledige inline weekwerkplek, vergelijking geschreven/geklokte uren en afzonderlijke correctie-/herindienketen blijven vervolgwerk.
 
 
