@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import BreboCrewPOC
 
 final class OnSiteProjectReportsTests: XCTestCase {
@@ -65,6 +66,22 @@ final class OnSiteProjectReportsTests: XCTestCase {
         let token = "pdf-fixture-device-token"
         try OnSiteReportOutbox.enqueue(payload, token: token)
         XCTAssertEqual(try OnSiteReportOutbox.pending(token)?.payload, payload)
+    }
+    @MainActor
+    func testSelectedGalleryImageUsesBoundedJpegPipeline() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 2000, height: 1000), format: format).image { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 2000, height: 1000))
+        }
+        let bytes = try XCTUnwrap(image.pngData())
+        let jpeg = try OnSiteReportView.galleryJPEG(bytes)
+        let result = try XCTUnwrap(UIImage(data: jpeg))
+        XCTAssertEqual(result.size.width, 1600)
+        XCTAssertEqual(result.size.height, 800)
+        XCTAssertLessThanOrEqual(jpeg.count, 1_500_000)
+        XCTAssertThrowsError(try OnSiteReportView.galleryJPEG(Data("not an image".utf8)))
     }
     func testVoiceOnlyReportWithoutTranscription() throws {
         let wave = try OnSitePCM.wave(Data(repeating: 0, count: 6400))
