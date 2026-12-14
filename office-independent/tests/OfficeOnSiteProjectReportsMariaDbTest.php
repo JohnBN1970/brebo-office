@@ -207,6 +207,26 @@ try{
     $reject(fn()=>$repo->managerAttachment(1,20,$event(6),$pdfId),'cross-project document read denied');
     $reject(fn()=>$repo->managerPhoto(3,20,$event(6),$pdfId),'PDF cannot be served as photo');
     $check(count($repo->forDevice($tokens[103]))===1,'personal PDF receipt');
+    // A deliberately attached voice note needs no AI/provider/translation flags.
+    $samples=str_repeat(chr(0),6400);
+    $wave='RIFF'.pack('V',strlen($samples)+36).'WAVEfmt '.pack('VvvVVvv',16,1,1,16000,32000,2,16)
+        .'data'.pack('V',strlen($samples)).$samples;
+    $voiceReport=$request(7,['project_id'=>'20','wbs_node_id'=>null,'release_revision'=>null,
+        'original_text'=>'','voice'=>base64_encode($wave)]);
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($voiceReport,['voice'=>base64_encode('not audio')])),'invalid voice rejected');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($voiceReport,['photos'=>[$photo,$photo]])),'voice attachment bound');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($voiceReport,['project_id'=>'10'])),'voice cross-project denied');
+    $voiceReceipt=$repo->submit($tokens[103],$voiceReport);
+    $check($voiceReceipt['event_id']===$event(7)&&!$voiceReceipt['duplicate'],'voice-only report receipt');
+    $check($repo->submit($tokens[103],$voiceReport)['duplicate']===true,'voice retry idempotent');
+    $voiceRows=array_column($repo->forManager(3,20),null,'event_id');
+    $voiceRow=$voiceRows[$event(7)];
+    $check($voiceRow['photos']===[]&&$voiceRow['documents']===[]&&count($voiceRow['voice'])===1,'voice separate from photos and documents');
+    $voiceId=(int)$voiceRow['voice'][0]['document_id'];
+    $voiceFile=$repo->managerAttachment(3,20,$event(7),$voiceId);
+    $check($voiceFile['mime_type']==='audio/wav'&&file_get_contents($voiceFile['path'])===$wave,'exact private voice download');
+    $reject(fn()=>$repo->managerAttachment(1,20,$event(7),$voiceId),'cross-project voice read denied');
+    $check(count($repo->forDevice($tokens[103]))===2,'personal voice receipt');
     $check(!OnSiteProjectReportRuntime::enabled(),'new feature disabled without all test gates');
     echo "ONSITE_PROJECT_REPORTS_MARIADB_PASS checks=".$checks."\n";
 }finally{$cleanup($folder);}
