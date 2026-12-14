@@ -127,6 +127,19 @@ final class OfficeNavigation {
       && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled'
       && self::routeAvailable('/office-test/beheer/ai-kennis');
   }
+  public static function marketMonitorVisible():bool {
+    if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_MARKET_MONITOR_ENABLED')!=='enabled'
+        ||getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_VERIFIED')!=='enabled'||!self::routeAvailable('/office-test/beheer/marktmonitor'))return false;
+    try{
+      foreach(['OfficeMount.php','WebsiteCrmOperatorContext.php','WebsiteCrmOperatorSessionProviderInterface.php',
+          'WebsiteOfficeCrmSessionRepository.php','WebsiteOfficeCrmCookieSessionProvider.php'] as $file)require_once __DIR__.'/'.$file;
+      require_once dirname(__DIR__).'/Documents/OfficeMarketMonitor.php';
+      $dsn=getenv('OFFICE_INTAKE_PDO_DSN');if(!is_string($dsn)||!str_starts_with($dsn,'mysql:'))return false;
+      $db=new \PDO($dsn,getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION]);
+      $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
+      return $operator!==null&&(new \Brebo\Office\Documents\OfficeMarketMonitor($db))->allows((string)$operator->operatorId);
+    }catch(\Throwable){return false;}
+  }
   public static function governanceVisible():bool {
     return getenv('OFFICE_BASE_PATH')==='/office-test'
       && getenv('OFFICE_TEST_GOVERNANCE_ENABLED')==='enabled'
@@ -219,7 +232,7 @@ final class OfficeNavigation {
       ]:[],self::governanceVisible()?[['Inkoop','/office-test/inkoop']]:[])],
       ['Werkbanken','werkbanken',$workbenchLinks],
       ['Documenten & communicatie','informatie',$informationLinks],
-      ['Kennis & kwaliteit','kennis',array_merge(self::knowledgeVisible()?[['AI & Kennismodel','/office-test/beheer/ai-kennis']]:[],self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[])],
+      ['Kennis & kwaliteit','kennis',array_merge(self::knowledgeVisible()?[['AI & Kennismodel','/office-test/beheer/ai-kennis']]:[],self::marketMonitorVisible()?[['Markt- & Kennismonitor','/office-test/beheer/marktmonitor']]:[],self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[])],
       ['Innovatie','innovatie',self::innovationVisible()?[['Ideeënbus','/office-test/ideeenbus']]:[]],
     ];
     $selected='werkplek';
@@ -238,7 +251,7 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/ideeenbus'))$selected='innovatie';
     elseif(str_starts_with($path,'/office-test/inkoop')||str_starts_with($path,'/office-test/finance'))$selected='bedrijfsvoering';
     elseif(str_starts_with($path,'/office-test/informatie'))$selected='informatie';
-    elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos')||$path==='/office-test/beheer/ai-kennis')$selected='kennis';
+    elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos')||$path==='/office-test/beheer/ai-kennis'||$path==='/office-test/beheer/marktmonitor')$selected='kennis';
     // Select the canonical overview while the user is in one of its own tabs or actions.
     // Normalize only the navigation comparison; do not alter request parameters.
     $activePath=$path;
@@ -416,6 +429,7 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/inzet/')||($path==='/office-test/projecten'&&($query['view']??'')==='inzet'))$module='Inzet';
     elseif($path==='/office-test/mijn-dashboard')$module='Mijn dashboard';
     elseif($path==='/office-test/beheer/ai-kennis')$module='AI & Kennismodel';
+    elseif($path==='/office-test/beheer/marktmonitor')$module='Markt- & Kennismonitor';
     elseif($path==='/office-test/instellingen/voorraad')$module='Voorraadbeheer';
     elseif(in_array($path,['/office-test/instellingen/ontwikkelen','/office-test/instellingen/ontwikkelen/opdracht'],true))$module='Ontwikkelcentrum';
     // Test-only role preview: presentation context, never an authorization identity.

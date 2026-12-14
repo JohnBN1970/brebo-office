@@ -5,6 +5,10 @@ import { KnowledgeEngine } from "./agent-knowledge";
 import { createAgentProvider, translateOnSiteText, observeMaintenancePhoto } from "./openai";
 import { maintenancePhotoRequestSchema } from "./agent-maintenance-photo";
 import { maintenanceTextRequestSchema } from "./agent-maintenance-text";
+import { marketImpactRequestSchema } from "./agent-market-impact";
+import { marketWeekRequestSchema, MARKET_WEEK_RESERVATION } from "./agent-market-week";
+import { researchMarketWeek } from "./openai";
+import { proposeMarketImpact } from "./openai";
 import { rewriteMaintenanceText, readMailProposal } from "./openai";
 import { mailReadRequestSchema } from "./agent-mail-read";
 import { innovationFeasibilityRequestSchema, innovationWebRequestSchema, INNOVATION_WEB_EXTRA_RESERVATION } from "./agent-innovation-feasibility";
@@ -341,6 +345,47 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
     }catch(error){
       if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
       if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+
+  if(raw && typeof raw==="object" && "kind" in raw && raw.kind==="market_week_research"){
+    const marketFlags=env as Env & { OFFICE_AGENT_MARKET_WEEK_ENABLED?:string; OFFICE_AGENT_MARKET_WEEK_PUBLIC_VERIFIED?:string };
+    if(marketFlags.OFFICE_AGENT_MARKET_WEEK_ENABLED!=="enabled"||marketFlags.OFFICE_AGENT_MARKET_WEEK_PUBLIC_VERIFIED!=="enabled")
+      return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed=marketWeekRequestSchema.safeParse(raw);
+    if(!parsed.success)return errorResponse(400,"invalid_request","Invalid weekly market research request.",requestId);
+    const usageError=await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength,MARKET_WEEK_RESERVATION);
+    if(usageError)return usageError;
+    try{
+      const result=await researchMarketWeek(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{
+        text:"Openbare sectoranalyse; menselijke controle vereist.",suggestedTools:[],humanReviewRequired:true,
+        marketWeekResearch:result,source:{week_end:parsed.data.week_end}
+      }},{headers:{"Cache-Control":"no-store, private"}});
+    }catch(error){
+      if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+  if (raw && typeof raw === "object" && "kind" in raw && raw.kind === "market_impact") {
+    const marketFlags = env as Env & { OFFICE_AGENT_MARKET_IMPACT_ENABLED?: string; OFFICE_AGENT_MARKET_IMPACT_PRIVACY_VERIFIED?: string };
+    if (marketFlags.OFFICE_AGENT_MARKET_IMPACT_ENABLED !== "enabled" || marketFlags.OFFICE_AGENT_MARKET_IMPACT_PRIVACY_VERIFIED !== "enabled")
+      return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed = marketImpactRequestSchema.safeParse(raw);
+    if (!parsed.success) return errorResponse(400,"invalid_request","Invalid market impact request.",requestId);
+    const usageError = await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength);
+    if (usageError) return usageError;
+    try {
+      const result = await proposeMarketImpact(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{
+        text:"Concept impactanalyse, menselijke beoordeling verplicht.",suggestedTools:[],humanReviewRequired:true,
+        marketImpact:result,source:{source_sha256:parsed.data.source_sha256,context_sha256:parsed.data.context_sha256}
+      }},{headers:{"Cache-Control":"no-store, private"}});
+    } catch (error) {
+      if (error instanceof ProviderTimeoutError) return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if (error instanceof ProviderResponseError) return errorResponse(502,"provider_error","AI provider failed.",requestId);
       throw error;
     }
   }
