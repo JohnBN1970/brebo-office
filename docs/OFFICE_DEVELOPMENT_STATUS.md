@@ -1,5 +1,8 @@
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**14 december 2026 — Activiteiten op Mijn werkplek / Mijn dashboard, in bouw:** bestaande OnSite-bron leest maximaal twintig recente meldingen van eigen actieve beheerprojecten, open beoordeling eerst, bundelt geautoriseerde private foto's, PDF en spraak per melding. Directe ankerlink in de bestaande inbox, centrale CSS, geen dubbele opslag of verzonnen persoonlijke leesstatus. MariaDB-fixtures voor ACL, reviewstatus, bijlagen en uitsluiting van berichtinhoud toegevoegd. CI/merge/VPS en ingelogde acceptatie open. Algemene dossierupdates, persoonlijk ongelezen, notificatiebel en overige modules nog niet aangesloten. Geen productie of nieuwe schema's.
+
+
 **14 december 2026 — OnSite ontvangst en projectcanvas [#2546](https://github.com/JohnBN1970/brebo-office/issues/2546), in bouw:** iPhone→Office ontvangst fysiek bevestigd na eigendomscorrectie private originals (ORIGINALS_WRITE=PASS; [bewijs](https://github.com/JohnBN1970/brebo-office/issues/2546#issuecomment-7696690487)); diagnose #2552 gemerged als 06db07fe. Eerste UX-batch: OnSite als projectkopactie in plaats van dossiercategorie, inbox en uitgaande communicatie op één responsief scherm, foto inline via bestaande managerPhoto-ACL en optionele download. Geen nieuwe opslag of appwijziging. Bronregressies aangepast; CI, integratie, uitrol en echte fotoacceptatie open. Volledige projectcanvas-sanering, native berichtdetails/retourketen en duurzame opslagrechten volgen nog; geen productie.
 
 
