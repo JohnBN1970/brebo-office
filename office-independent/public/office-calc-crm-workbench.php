@@ -650,7 +650,7 @@ if($materialSource!==null){
     try{if($materialQuery!=='')$materialRows=$catalog->search($materialQuery,null,(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'),reviewedOnly:true);}catch(Throwable){$materialWarning='De prijslijst is tijdelijk niet beschikbaar. Probeer de materiaalkeuze later opnieuw.';}
     $materialRows=array_slice($materialRows,0,50);
 }
-if($collaboration!==null && $repo::linkedRecipesAvailable()){
+if($collaboration!==null && $repo::recipesAvailable()){
     try{$recipeGroups=$repo->recipeGroups($draft,$actor,$rights);}catch(DomainException $error){$actionError=$error->getMessage();}catch(Throwable){$actionError='Recepten zijn tijdelijk niet beschikbaar.';}
 }
 if($collaboration!==null && getenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED')==='enabled'){
