@@ -66,6 +66,23 @@ final class OnSiteProjectReportsTests: XCTestCase {
         try OnSiteReportOutbox.enqueue(payload, token: token)
         XCTAssertEqual(try OnSiteReportOutbox.pending(token)?.payload, payload)
     }
+    func testVoiceOnlyReportWithoutTranscription() throws {
+        let wave = try OnSitePCM.wave(Data(repeating: 0, count: 6400))
+        let payload = try OnSiteReportPayload.make(project: "10", package: nil, kind: .progress,
+            original: "", language: "", material: OnSiteReportMaterial(), photos: [], voice: wave)
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        XCTAssertEqual(body["voice"] as? String, wave.base64EncodedString())
+        XCTAssertEqual(body["original_text"] as? String, "")
+        XCTAssertThrowsError(try OnSiteReportPayload.make(project: "10", package: nil, kind: .progress,
+            original: "", language: "", material: OnSiteReportMaterial(), photos: [], voice: Data([1])))
+        XCTAssertThrowsError(try OnSiteReportPayload.make(project: "10", package: nil, kind: .progress,
+            original: "", language: "", material: OnSiteReportMaterial(), photos: [Data([1]), Data([2])], voice: wave))
+        let token = "voice-fixture-device-token"
+        OnSiteReportOutbox.clear()
+        defer { OnSiteReportOutbox.clear() }
+        try OnSiteReportOutbox.enqueue(payload, token: token)
+        XCTAssertEqual(try OnSiteReportOutbox.pending(token)?.payload, payload)
+    }
     func testEncryptedOutboxCannotBeReadByDifferentIdentityOrOverwritten() throws {
         OnSiteReportOutbox.clear()
         defer { OnSiteReportOutbox.clear() }
