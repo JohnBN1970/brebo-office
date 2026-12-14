@@ -134,7 +134,7 @@ try {
     foreach (['17','18'] as $operator) {
         [$status, $body] = $request($hoursPath, $operator);
         $must($status===200 && str_contains($body, '</html>'), 'Authenticated project detail did not render');
-        foreach (['<td>301</td>','2026-11-16T08:00:00Z','2026-11-16T10:00:00Z','<td>2,00</td>','Te controleren'] as $evidence) {
+        foreach (['<td>301</td>','datetime="2026-11-16T08:00:00Z">16-11-2026 09:00</time>','datetime="2026-11-16T10:00:00Z">16-11-2026 11:00</time>','<td>2:00</td>','Beoordelingsstatus onbekend','Goedkeuren is voor dit account of deze omgeving niet beschikbaar.'] as $evidence) {
             $must(str_contains($body, $evidence), 'Authenticated hours missing expected evidence: '.$evidence);
         }
         $must(!str_contains($body, 'Urenoverzicht tijdelijk niet beschikbaar')
