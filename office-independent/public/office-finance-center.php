@@ -19,6 +19,12 @@ try{
       $v=static fn(string $key):string=>is_string($_POST[$key]??null)?$_POST[$key]:'';$id=static fn(string $key='id'):int=>\Brebo\Office\Finance\Center\Amounts::id($_POST[$key]??null);$action=$v('action');
       if($action==='payment'&&$v('entity_type')==='expense')$tab='purchases';
       switch($action){
+        case 'preview_hour_attribution':
+          $reviewPreview=\Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,$actor)->previewReview($id(),$id('review_hour_id'),$id('review_document_id'),$v('review_source_reference'));
+          $reviewPurchase=$id();$tab='purchases';break;
+        case 'confirm_hour_attribution':
+          \Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,$actor)->confirmReview($id(),$id('review_hour_id'),$id('review_document_id'),$v('review_source_reference'),$v('review_hash'),$v('review_reason'));
+          $reviewedPurchase=$id();$tab='purchases';break;
         case 'book_purchase':
           $tokens=$_POST['approved_hours']??[];
           if(!is_array($tokens)||!array_is_list($tokens))throw new InvalidArgumentException('Ongeldige selectie van uren.');
@@ -36,15 +42,23 @@ try{
         case 'review':$report->confirm($_POST,$today);$tab='overview';break;
         default:throw new InvalidArgumentException('Onbekende actie.');
       }
-      header('Location: /office-test/finance/administratie?tab='.rawurlencode($tab).(isset($bookedPurchase)?'&posting='.$bookedPurchase:($action==='payment'&&$v('entity_type')==='expense'?'&posting='.$id():'')),true,303);exit;
+      if(!isset($reviewPreview)){header('Location: /office-test/finance/administratie?tab='.rawurlencode($tab).(isset($reviewedPurchase)?'&purchase='.$reviewedPurchase:(isset($bookedPurchase)?'&posting='.$bookedPurchase:($action==='payment'&&$v('entity_type')==='expense'?'&posting='.$id():''))),true,303);exit;}
     }catch(InvalidArgumentException|DomainException $e){$error=$e->getMessage();$posted=$_POST;}catch(PDOException $e){$error='De registratie is niet opgeslagen. Controleer of de bron, bankreferentie of kostprijs al is verwerkt; laad de actuele stand opnieuw.';$posted=$_POST;}
   }
   $data=$report->read($today);$data['bank_access']=$ledger->bankAccess();
-  if(isset($_GET['purchase'])){$data['purchase_preview']=$ledger->purchase(\Brebo\Office\Finance\Center\Amounts::id($_GET['purchase']));if($write&&\Brebo\Office\Finance\Center\PurchaseHourEvidence::available($db)){
+  if(isset($reviewPurchase)||isset($_GET['purchase'])){$data['purchase_preview']=$ledger->purchase($reviewPurchase??\Brebo\Office\Finance\Center\Amounts::id($_GET['purchase']));if($write&&\Brebo\Office\Finance\Center\PurchaseHourEvidence::available($db)){
     $week=is_string($_GET['hour_week']??null)?$_GET['hour_week']:'';
     $data['purchase_hour_week']=$week;
     try{$data['purchase_hour_choices']=\Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,$actor)->choices($data['purchase_preview'],$week);}
     catch(InvalidArgumentException $e){$data['purchase_hour_message']=$e->getMessage();}
+    $evidence=\Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,$actor);
+    if($evidence->canReview($data['purchase_preview'])){
+      $data['purchase_hour_review_allowed']=true;
+      if(($_GET['review_attribution']??'')==='1'||isset($reviewPreview)){
+        $data['purchase_hour_review_sources']=$evidence->reviewSources($data['purchase_preview']);
+        if(isset($reviewPreview))$data['purchase_hour_review_preview']=$reviewPreview;
+      }
+    }
   }}if(isset($_GET['posting']))$data['posting_preview']=$ledger->get(\Brebo\Office\Finance\Center\Amounts::id($_GET['posting']));
   if($tab==='customers'){$data['customers']=$ledger->sales()->customers();$data['project_parties']=[];foreach($ledger->projects() as $project)$data['project_parties'][(int)$project['office_project_id']]=(new \Brebo\Office\Finance\Center\Parties($db,$actor))->current((int)$project['office_project_id']);}
   header('Content-Type: text/html; charset=utf-8');echo \Brebo\Office\Finance\Center\View::render($data,$ledger->projects(),$csrf,$write,$tab,(string)$_SESSION['center_command'],$error,$posted);
