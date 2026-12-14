@@ -5,6 +5,8 @@ import { KnowledgeEngine } from "./agent-knowledge";
 import { createAgentProvider, translateOnSiteText, observeMaintenancePhoto } from "./openai";
 import { maintenancePhotoRequestSchema } from "./agent-maintenance-photo";
 import { maintenanceTextRequestSchema } from "./agent-maintenance-text";
+import { marketImpactRequestSchema } from "./agent-market-impact";
+import { proposeMarketImpact } from "./openai";
 import { rewriteMaintenanceText, readMailProposal } from "./openai";
 import { mailReadRequestSchema } from "./agent-mail-read";
 import { innovationFeasibilityRequestSchema, innovationWebRequestSchema, INNOVATION_WEB_EXTRA_RESERVATION } from "./agent-innovation-feasibility";
@@ -341,6 +343,26 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
     }catch(error){
       if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
       if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+  if (raw && typeof raw === "object" && "kind" in raw && raw.kind === "market_impact") {
+    const marketFlags = env as Env & { OFFICE_AGENT_MARKET_IMPACT_ENABLED?: string; OFFICE_AGENT_MARKET_IMPACT_PRIVACY_VERIFIED?: string };
+    if (marketFlags.OFFICE_AGENT_MARKET_IMPACT_ENABLED !== "enabled" || marketFlags.OFFICE_AGENT_MARKET_IMPACT_PRIVACY_VERIFIED !== "enabled")
+      return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed = marketImpactRequestSchema.safeParse(raw);
+    if (!parsed.success) return errorResponse(400,"invalid_request","Invalid market impact request.",requestId);
+    const usageError = await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength);
+    if (usageError) return usageError;
+    try {
+      const result = await proposeMarketImpact(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{
+        text:"Concept impactanalyse, menselijke beoordeling verplicht.",suggestedTools:[],humanReviewRequired:true,
+        marketImpact:result,source:{source_sha256:parsed.data.source_sha256,context_sha256:parsed.data.context_sha256}
+      }},{headers:{"Cache-Control":"no-store, private"}});
+    } catch (error) {
+      if (error instanceof ProviderTimeoutError) return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if (error instanceof ProviderResponseError) return errorResponse(502,"provider_error","AI provider failed.",requestId);
       throw error;
     }
   }

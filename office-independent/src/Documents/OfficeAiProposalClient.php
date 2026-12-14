@@ -72,6 +72,22 @@ final class OfficeAiProposalClient {
     return self::send($payload);
   }
 
+  /** Market impact transport; caller must verify actual record ACL and explicit projection consent. */
+  public static function proposeMarketImpact(array $payload): array {
+    if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_MARKET_MONITOR_ENABLED')!=='enabled'
+        ||getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_VERIFIED')!=='enabled'
+        ||getenv('OFFICE_TEST_AI_MARKET_IMPACT_ENABLED')!=='enabled'||getenv('OFFICE_TEST_AI_MARKET_IMPACT_PRIVACY_VERIFIED')!=='enabled'
+        ||($payload['kind']??null)!=='market_impact'||($payload['context_share_confirmed']??null)!==true) {
+      throw new \RuntimeException('AI market impact request denied.');
+    }
+    $result=self::send($payload);
+    $source=$result['source']??null;
+    if(!is_array($source)||($source['source_sha256']??null)!==($payload['source_sha256']??null)
+        ||($source['context_sha256']??null)!==($payload['context_sha256']??null)
+        ||($result['marketImpact']['human_review_required']??null)!==true) throw new \RuntimeException('AI market impact revision not confirmed.');
+    return $result;
+  }
+
   private static function send(array $payload): array {
     if (!function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
     if (getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled' || (isset($payload['projectId']) && (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled'))) throw new \RuntimeException('AI disabled.');
