@@ -5,7 +5,7 @@ $dsn=getenv('GOVERNANCE_QUALITY_TEST_DSN');
 $user=getenv('GOVERNANCE_QUALITY_TEST_USER');
 $password=getenv('GOVERNANCE_QUALITY_TEST_PASSWORD');
 if (PHP_SAPI!=='cli' || $dsn!=='mysql:host=127.0.0.1;port=3306;dbname=governance_quality_ci;charset=utf8mb4'
-    || $user!=='quality_ci' || $password!=='quality_ci_fixture' || !in_array($argv[1]??'', ['seed','verify'], true)) {
+    || $user!=='quality_ci' || $password!=='quality_ci_fixture' || !in_array($argv[1]??'', ['seed','seed-drawings','verify'], true)) {
     throw new RuntimeException('DISPOSABLE_QUALITY_FIXTURE_REQUIRED');
 }
 $db=new PDO($dsn,$user,$password,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
@@ -62,6 +62,25 @@ if ($argv[1]==='seed') {
     echo "QUALITY_HTTP_FIXTURE_READY\n";
     exit;
 }
+if ($argv[1]==='seed-drawings') {
+    // Fixture-only binary generated in Python; never accept arbitrary live paths.
+    $dir=realpath($argv[2]??'');
+    if (!is_string($dir) || !preg_match('~^/tmp/office-quality-http-[A-Za-z0-9_-]+$~D',$dir)
+        || !is_file($dir.'/fixture.pdf') || is_link($dir.'/fixture.pdf') || is_link($dir.'/private')
+        || (int)$db->query('SELECT COUNT(*) FROM office_documents')->fetchColumn()!==0) throw new RuntimeException('DRAWING_FIXTURE_SCOPE');
+    require_once $root.'/src/Documents/OfficePrivateFileStorage.php';
+    $storage=new \Brebo\Office\Documents\OfficePrivateFileStorage($dir.'/private');
+    $stored=$storage->put($dir.'/fixture.pdf');
+    $registry=new OfficeDocumentRegistry($db);
+    $ids=[];
+    foreach (['own'=>['CI Drawing A',[10]],'foreign'=>['CI Drawing B',[20]],'mixed'=>['CI Restricted Drawing',[10,20]]] as $key=>[$title,$projects]) {
+        $id=$registry->register($stored,$title,'fixture.pdf','application/pdf','quality_ci_fixture');
+        foreach($projects as $project) $registry->attachContext($id,'project',(string)$project,'origin');
+        $ids[$key]=$id;
+    }
+    echo json_encode($ids,JSON_THROW_ON_ERROR).PHP_EOL;
+    exit;
+}
 $rows=$db->query('SELECT * FROM office_quality_checks ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
 $check(count($rows)===2,'two records only; rejected and replayed requests do not create extras');
 [$quality,$restpoint]=$rows;
@@ -75,9 +94,19 @@ $check((int)$db->query('SELECT COUNT(*) FROM office_governance_commands')->fetch
 $photos=$db->query('SELECT p.restpoint_id,p.photo_role,p.created_by,d.mime_type,o.storage_provider,o.sha256,c.context_id,c.context_type FROM office_restpoint_photos p JOIN office_documents d ON d.id=p.document_id JOIN office_document_originals o ON o.id=d.original_id JOIN office_document_contexts c ON c.document_id=d.id ORDER BY p.id')->fetchAll(PDO::FETCH_ASSOC);
 $check(count($photos)===3 && array_column($photos,'photo_role')===['before','after','review'] && array_column($photos,'created_by')===['101','101','102'],'three correctly attributed photo roles');
 foreach($photos as $photo) $check((int)$photo['restpoint_id']===(int)$restpoint['id'] && $photo['mime_type']==='image/png' && $photo['storage_provider']==='office_private' && $photo['context_type']==='project' && $photo['context_id']==='10','canonical private project document link');
-$check((int)$db->query('SELECT COUNT(*) FROM office_documents')->fetchColumn()===3 && (int)$db->query('SELECT COUNT(*) FROM office_document_originals')->fetchColumn()===1,'no invalid upload documents; immutable identical binary deduplicated');
-$markers=$db->query('SELECT * FROM office_restpoint_document_markers')->fetchAll(PDO::FETCH_ASSOC);
-$check(count($markers)===1 && (int)$markers[0]['revision']===3 && (int)$markers[0]['active']===0 && (int)$markers[0]['x_millionths']===400000 && (int)$markers[0]['y_millionths']===500000,'marker create move remove preserves final coordinates and history');
-$events=$db->query('SELECT event_type FROM office_restpoint_document_marker_events ORDER BY revision')->fetchAll(PDO::FETCH_COLUMN);
-$check($events===['created','moved','removed'],'marker event revisions exact');
+$check((int)$db->query('SELECT COUNT(*) FROM office_documents')->fetchColumn()===6 && (int)$db->query('SELECT COUNT(*) FROM office_document_originals')->fetchColumn()===2,'no invalid upload documents; immutable identical binary deduplicated');
+$markers=$db->query('SELECT m.*,d.mime_type,d.title,d.original_id AS source_original FROM office_restpoint_document_markers m JOIN office_documents d ON d.id=m.document_id ORDER BY m.id')->fetchAll(PDO::FETCH_ASSOC);
+$check(count($markers)===3,'only authorized photo and two PDF page markers persisted');
+[$photoMarker,$pageOne,$pageTwo]=$markers;
+$check($photoMarker['mime_type']==='image/png' && (int)$photoMarker['revision']===3 && (int)$photoMarker['active']===0 && (int)$photoMarker['x_millionths']===400000 && (int)$photoMarker['y_millionths']===500000,'photo marker create move remove preserves final coordinates and history');
+foreach ([$pageOne,$pageTwo] as $marker) $check($marker['mime_type']==='application/pdf' && $marker['title']==='CI Drawing A' && (int)$marker['original_id']===(int)$marker['source_original'] && (int)$marker['restpoint_id']===(int)$restpoint['id'],'PDF marker bound to exact authorized original and restpoint');
+$check((int)$pageOne['page_number']===1 && (int)$pageOne['revision']===1 && (int)$pageOne['active']===1 && (int)$pageOne['x_millionths']===120000 && (int)$pageOne['y_millionths']===230000,'page one remains active and unaffected by page two mutations');
+$check((int)$pageTwo['page_number']===2 && (int)$pageTwo['revision']===3 && (int)$pageTwo['active']===0 && (int)$pageTwo['x_millionths']===650000 && (int)$pageTwo['y_millionths']===750000,'page two marker move and removal preserve coordinates');
+$q=$db->prepare('SELECT event_type FROM office_restpoint_document_marker_events WHERE marker_id=? ORDER BY revision');
+foreach ([[$photoMarker,['created','moved','removed']],[$pageOne,['created']],[$pageTwo,['created','moved','removed']]] as [$marker,$expected]) {
+    $q->execute([$marker['id']]);
+    $check($q->fetchAll(PDO::FETCH_COLUMN)===$expected,'marker event revisions exact');
+}
+$check((int)$db->query('SELECT COUNT(*) FROM office_restpoint_document_marker_events')->fetchColumn()===7,'no unauthorized or stale marker audit events');
+echo "QUALITY_PDF_MARKER_PERSISTENCE=PASS\n";
 echo "QUALITY_RESTPOINT_PERSISTENCE=PASS\n";

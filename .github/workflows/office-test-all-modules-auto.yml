@@ -476,7 +476,7 @@ jobs:
           php office-independent/tests/LegacyMaterialPriceAdapterTest.php
       - name: Validate governance integration
         run: php office-independent/tests/OfficeGovernanceIntegrationTest.php
-      - name: Verify quality, restpoints and protected photos against disposable MariaDB HTTP
+      - name: Verify quality, restpoints, protected photos and PDF markers against disposable MariaDB HTTP
         env:
           GOVERNANCE_QUALITY_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=governance_quality_ci;charset=utf8mb4
           GOVERNANCE_QUALITY_TEST_USER: quality_ci
@@ -490,6 +490,11 @@ jobs:
           $db->exec("CREATE USER 'quality_ci'@'%' IDENTIFIED BY 'quality_ci_fixture'");
           $db->exec("GRANT ALL ON governance_quality_ci.* TO 'quality_ci'@'%'");
           PHP
+          if ! test -x /usr/bin/pdftoppm; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends poppler-utils
+          fi
+          test -x /usr/bin/pdftoppm && test -x /usr/bin/timeout && test -x /usr/bin/prlimit
           python3 office-independent/tests/OfficeGovernanceQualityHttpTest.py
       - name: Validate native work budget and costs
         run: |

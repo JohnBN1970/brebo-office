@@ -18,10 +18,20 @@ final class OfficeRestpointPdfRenderer
         if (!mkdir($dir,0700)) throw new \RuntimeException('Tijdelijke opslag niet beschikbaar.');
         try {
             $target=$dir.'/page';
+            $diagnostic=$dir.'/renderer.stderr';
             $command=['/usr/bin/timeout','--kill-after=2s','15s','/usr/bin/prlimit','--as=536870912','--fsize=16777216','--cpu=12','--','/usr/bin/pdftoppm','-f',(string)$page,'-l',(string)$page,'-singlefile','-scale-to','2400','-png',$path,$target];
-            $process=proc_open($command,[0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file','/dev/null','w']],$pipes,$dir);
+            $process=proc_open($command,[0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file',$diagnostic,'w']],$pipes,$dir,['LC_ALL'=>'C','PATH'=>'/usr/bin:/bin']);
             if (!is_resource($process)) throw new \RuntimeException('PDF-renderdienst niet beschikbaar.');
             $status=proc_close($process);
+            // Poppler returns 99 for an out-of-range first page. Recognize only
+            // this fixed numeric diagnostic, never expose arbitrary parser errors.
+            if ($status===99 && is_file($diagnostic)) {
+                $detail=file_get_contents($diagnostic,false,null,0,512);
+                if (is_string($detail) && preg_match('/^Wrong page range given: the first page \(([0-9]+)\) can not be after the last page \(([0-9]+)\)\.\s*$/D',$detail,$bounds)
+                    && (int)$bounds[1]===$page && (int)$bounds[2]<$page) {
+                    throw new \InvalidArgumentException('PDF-pagina bestaat niet.');
+                }
+            }
             $output=$target.'.png';
             if ($status!==0 || !is_file($output) || filesize($output)>16777216) throw new \RuntimeException('PDF-pagina niet beschikbaar.');
             $info=@getimagesize($output);
