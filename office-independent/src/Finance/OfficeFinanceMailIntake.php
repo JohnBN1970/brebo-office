@@ -31,7 +31,7 @@ final class OfficeFinanceMailIntake {
     foreach($rows as &$row)unset($row['private_storage_key'],$row['sha256']);unset($row);
     return $rows;
   }
-  public function import(string $actor,array $ids,string $root):array {
+  public function import(string $actor,array $ids,string $root,?callable $automaticSourceCheck=null):array {
     $this->requireAccess($actor);
     if(!array_is_list($ids)||count($ids)<1||count($ids)>OfficeFinanceUploadBatch::LIMIT)throw new \InvalidArgumentException('Selecteer 1 tot 20 mailbijlagen.');
     $selected=[];
@@ -43,10 +43,18 @@ final class OfficeFinanceMailIntake {
       if(count($rows)!==1){$results[]=['name'=>'Bijlage #'.$id,'status'=>'error','message'=>'Niet beschikbaar of niet toegestaan.'];continue;}
       $row=$rows[0];$name=(string)$row['filename'];
       try{
+        if($automaticSourceCheck!==null&&!$automaticSourceCheck($id)){$results[]=['name'=>$name,'status'=>'error','message'=>'Automatische bronselectie niet meer geldig.'];continue;}
+        if($automaticSourceCheck!==null){
+          // Do not create another private concept if this original is already registered.
+          $known=$this->db->prepare('SELECT 1 FROM office_finance_invoice_documents WHERE sha256=? LIMIT 1');
+          $known->execute([$row['sha256']]);
+          if($known->fetchColumn()!==false){$results[]=['name'=>$name,'status'=>'duplicate_registered','message'=>'Document reeds geregistreerd.'];continue;}
+        }
         $file=$storage->authorizedPath((string)$row['private_storage_key']);$size=(int)$row['byte_size'];$sha=(string)$row['sha256'];
         if(filesize($file)!==$size||!hash_equals($sha,(string)hash_file('sha256',$file)))throw new \RuntimeException('Mailbijlage-integriteit');
         $source=['kind'=>'functional_mail_attachment','attachment_id'=>$id,'message_id'=>(int)$row['message_id'],'sha256'=>$sha];
-        $result=OfficeFinanceUploadBatch::store([['name'=>$name,'tmp_name'=>$file,'error'=>UPLOAD_ERR_OK,'size'=>$size,'source'=>$source]],$root,$actor,static fn(string $path):bool=>$path===$file&&is_file($path)&&!is_link($path),copy(...));
+        if($automaticSourceCheck!==null)$source['automatic_intake']=true;
+        $result=OfficeFinanceUploadBatch::store([['name'=>$name,'tmp_name'=>$file,'error'=>UPLOAD_ERR_OK,'size'=>$size,'source'=>$source]],$root,$actor,static fn(string $path):bool=>$path===$file&&is_file($path)&&!is_link($path),copy(...),$automaticSourceCheck!==null);
         $results[]=$result[0];
       }catch(\RuntimeException|\InvalidArgumentException $e){$results[]=['name'=>$name,'status'=>'error','message'=>'Bijlage niet opgeslagen; controleer bron en toegang.'];}
     }

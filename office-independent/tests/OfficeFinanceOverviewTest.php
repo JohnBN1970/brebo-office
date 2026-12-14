@@ -118,4 +118,27 @@ try{
   $html=OfficeFinanceView::render(['upload_csrf'=>'fixture','can_upload_drafts'=>true,'extraction_queue_enabled'=>true,'drafts'=>[['id'=>$ids[0],'created_at'=>'2026-12-14','mime'=>'application/pdf','status'=>'uploaded_not_processed','queue_state'=>'queued']]],'new');
   if(!str_contains($html,'In wachtrij')||!str_contains($html,'max. 20'))throw new RuntimeException('Durable queue UI');
 }finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.draft-*')?:[])as$path)if(is_file($path))unlink($path);rmdir($root);}
+require_once dirname(__DIR__).'/src/Finance/OfficeFinanceAutomaticMailIntake.php';
+$autoClass=\Brebo\Office\Finance\OfficeFinanceAutomaticMailIntake::class;
+if(!$autoClass::looksLikeInvoice(['filename'=>'factuur123.pdf','subject'=>'Levering'])||
+  $autoClass::looksLikeInvoice(['filename'=>'factuur123.pdf','subject'=>'Betalingsherinnering'])||
+  $autoClass::looksLikeInvoice(['filename'=>'voorwaarden.pdf','subject'=>'Documenten'])||
+  $autoClass::looksLikeInvoice(['filename'=>'factuur.zip','subject'=>'Factuur']))throw new RuntimeException('Automatic mail conservative recognition');
+$fixtureDb->exec("ALTER TABLE office_mail_messages ADD COLUMN classification_status TEXT DEFAULT 'unprocessed';
+  CREATE TABLE office_mail_board_routes(message_id INTEGER,module_key TEXT,suggested_module TEXT,suggestion_reason TEXT,changed_by_operator_id INTEGER);
+  CREATE TABLE office_finance_invoice_documents(sha256 TEXT);
+  INSERT INTO office_mail_board_routes VALUES(1,'finance','finance','Voorstel op basis van gecontroleerde Zoho-map',NULL),(2,'finance','finance','Voorstel op basis van gecontroleerde Zoho-map',NULL)");
+$auto=new $autoClass($fixtureDb,'1',1,'2026-12-01');
+$auto->preflight();
+if(!$auto->eligible(1)||$auto->eligible(2))throw new RuntimeException('Automatic mail explicit mailbox and route');
+$fixtureDb->exec("UPDATE office_mail_board_routes SET suggestion_reason='Voorlopige trefwoordherkenning' WHERE message_id=1");
+if($auto->eligible(1))throw new RuntimeException('Keyword route alone allowed automatic intake');
+$fixtureDb->exec("UPDATE office_mail_board_routes SET changed_by_operator_id=1 WHERE message_id=1");
+if(!$auto->eligible(1))throw new RuntimeException('Explicit manual Finance route');
+$fixtureDb->exec("INSERT INTO office_mail_attachments VALUES(3,1,'extra.pdf',12,'hash','key','application/pdf')");
+if($auto->eligible(1))throw new RuntimeException('Multiple attachments must remain manual');
+$fixtureDb->exec("DELETE FROM office_mail_attachments WHERE id=3;UPDATE office_mail_board_routes SET module_key='crm' WHERE message_id=1");
+if($auto->eligible(1))throw new RuntimeException('Rerouted source not revoked');
+$fixtureDb->exec("UPDATE office_mail_board_routes SET module_key='finance' WHERE message_id=1;UPDATE office_mail_messages SET classification_status='rejected' WHERE id=1");
+if($auto->eligible(1))throw new RuntimeException('Rejected mail intake allowed');
 echo "OFFICE_FINANCE_OVERVIEW_OK\n";

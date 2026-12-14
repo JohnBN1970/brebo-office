@@ -13,7 +13,7 @@ final class OfficeFinanceUploadBatch {
     $rows=[];foreach($input['name'] as $i=>$name){$row=[];foreach($fields as $field)$row[$field]=$input[$field][$i];$rows[]=$row;}
     return $rows;
   }
-  public static function store(array $rows,string $root,string $actor,callable $isUploaded,callable $move): array {
+  public static function store(array $rows,string $root,string $actor,callable $isUploaded,callable $move,bool $exclusiveHash=false): array {
     if(count($rows)<1||count($rows)>self::LIMIT)throw new \InvalidArgumentException('Selecteer maximaal 20 bestanden per keer.');
     if($root===''||!is_dir($root)||!is_writable($root)||is_link($root))throw new \RuntimeException('Private opslag ontbreekt.');
     $lockPath=$root.'/.finance-upload.lock';
@@ -35,6 +35,7 @@ final class OfficeFinanceUploadBatch {
         if($source!==null&&(!is_array($source)||!is_string($source['sha256']??null)||!hash_equals($hash,$source['sha256']))){$result['message']='Broncontrole mislukt.';$results[]=$result;continue;}
         $duplicate=self::duplicate($root,$actor,$hash);
         if($duplicate!==null){$results[]=['name'=>$name,'status'=>'duplicate','message'=>'Identiek privéconcept bestaat al.','id'=>$duplicate];continue;}
+        if($exclusiveHash&&self::duplicate($root,null,$hash)!==null){$results[]=['name'=>$name,'status'=>'duplicate_other','message'=>'Document bestaat al in de verwerking.'];continue;}
         $filename=bin2hex(random_bytes(24)).'.'.$types[$mime];$destination=$root.'/'.$filename;
         $id=bin2hex(random_bytes(16));$meta=$root.'/'.$id.'.json';$temp=null;
         try{
@@ -53,12 +54,12 @@ final class OfficeFinanceUploadBatch {
       return $results;
     }finally{fclose($lock);}
   }
-  private static function duplicate(string $root,string $actor,string $hash): ?string {
+  private static function duplicate(string $root,?string $actor,string $hash): ?string {
     foreach(glob($root.'/*.json')?:[] as $path){
       if(is_link($path)||!is_file($path))continue;
       $id=basename($path,'.json');if(!preg_match('/^[a-f0-9]{32}$/D',$id))continue;
       $row=json_decode((string)file_get_contents($path),true);
-      if(!is_array($row)||($row['id']??null)!==$id||(string)($row['operator_id']??'')!==$actor||!is_string($row['sha256']??null)||!hash_equals($hash,$row['sha256']))continue;
+      if(!is_array($row)||($row['id']??null)!==$id||($actor!==null&&(string)($row['operator_id']??'')!==$actor)||!is_string($row['sha256']??null)||!hash_equals($hash,$row['sha256']))continue;
       $name=$row['file']??null;if(!is_string($name)||!preg_match('/^[a-f0-9]{48}\.(pdf|jpg|png)$/D',$name))continue;
       $file=$root.'/'.$name;if(is_link($file)||!is_file($file))continue;
       $stored=hash_file('sha256',$file);if($stored!==false&&hash_equals($hash,$stored))return $id;
