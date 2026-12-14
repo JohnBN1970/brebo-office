@@ -69,6 +69,18 @@ final class OfficeCalcReviewedCuttingPreview
             ||$geometry['source_reference']!==$source['source_reference']
             ||bccomp($geometry['quantity'],$source['quantity'],4)!==0)
             throw new DomainException('De beoordeelde maatvoering of bronrevisie is gewijzigd. Controleer het bouwdeel en herbereken het recept.');
+        // The metadata-only geometry reader is not evidence that the private
+        // original still exists and matches the reviewed bytes. Reuse its
+        // authorized download path; no duplicate storage or document reader.
+        $original=$documents->download($actor,$draft,(int)$source['building_id'],(int)$geometry['document_id']);
+        if(!str_contains($geometry['source_reference'],':'.$original['sha256'].':takeoff:')
+            ||(isset($geometry['document_context_hash'])&&$geometry['document_context_hash']!==$original['context_hash'])
+            ||$documents->reviewedGeometry($actor,$draft,(int)$source['building_id'],(int)$source['id'])!==$geometry)
+            throw new DomainException('De oorspronkelijke documentbron of maatvoering is gewijzigd. Start een nieuwe beoordeling.');
+        // Keep only the verified context hash, not the original bytes, in the
+        // read-only proposal and its confirmation token.
+        $geometry['document_context_hash']=$original['context_hash'];
+        unset($original);
         $width=self::mm($geometry['width_m']??null);$height=self::mm($geometry['height_m']??null);
         $count=$geometry['quantity'];
         if(!is_string($count)||preg_match('/^[0-9]{1,6}(?:\.[0-9]{1,4})?$/D',$count)!==1

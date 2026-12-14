@@ -127,6 +127,17 @@ try {
         'price_source_type'=>'article','source_reference'=>'sales:price:'.$anchorPrice,'cost_components'=>$group['lines'][0]['cost_components'],'direct_total'=>$group['lines'][0]['cost_total']]];
     $resolve=static fn(array $groups):array=>\Brebo\Office\Calculation\OfficeCalcReviewedCuttingPreview::resolve($service,$materialSource,7,1,$groups,'test:wood','2026-12-12');
     $resolved=$resolve([$group]);
+    $cutSourceHash=$proposal['documents'][1]['sha256'];
+    $cutOriginalPath=$storage->authorizedPath('originals/'.substr($cutSourceHash,0,2).'/'.$cutSourceHash);
+    $cutOriginalBytes=file_get_contents($cutOriginalPath);
+    $assert(is_string($cutOriginalBytes)&&$resolved['geometry']['document_context_hash']===$proposal['documents'][1]['context_hash'],'Cutting confirmation retains the verified original context');
+    try {
+        file_put_contents($cutOriginalPath,str_repeat('x',strlen($cutOriginalBytes)));
+        $reject(fn()=>$resolve([$group]),'Same-size corrupted original bytes must block cutting proposals');
+    } finally {
+        file_put_contents($cutOriginalPath,$cutOriginalBytes);
+    }
+    $assert($resolve([$group])['token']===$resolved['token'],'Restored verified source retains the same proposal token');
     $parameters=['kerf_mm'=>3,'end_trim_mm'=>5,'min_reusable_mm'=>300,'max_handling_mm'=>6500];
     $cut=static fn(array $r,array $variants=[],?string $token=null,bool $confirmed=true):array=>\Brebo\Office\Calculation\OfficeCalcReviewedCuttingPreview::propose($materialSource,7,$r,$variants,$parameters,'2026-12-12',$token??$r['token'],$confirmed);
     $result=$cut($resolved,[$alternativeId.':'.$alternativePrice]);

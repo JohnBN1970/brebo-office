@@ -1,5 +1,7 @@
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**14 december 2026 — Calc technisch zaagvoorstel #2432, in controle:** bronbundel #2429/#2431/#2432 op `5b21970f` bestaande PR- en push-CI groen. Aanvullende broncontrole: bestaand read-only voorstel verifieert oorspronkelijke private documentbytes via de bestaande geautoriseerde download, bronhash en herlezing van actuele maatvoering; context-hash opgenomen in bevestigingstoken. Fictieve regressie voor beschadigde originele bytes bij ongewijzigde grootte en herstel, geen financiële of voorraadmutatie. Nieuwe exacte-head CI, samenvoeging met #2426/#2443 na bewezen merge, actuele catalogusreconciliatie en praktijkacceptatie nog vereist. Geen nieuwe opslag, vrijgave, schema of productie.
+
 **Bijgewerkt 10 dec 2026.** Dit is het centrale bouwstatusoverzicht voor alle ontwikkelkanalen. GitHub en de actieve Office-test-release blijven leidend. De hoofdactiviteit is nu functioneel afbouwen en verbinden; de uitgevoerde sanering en concrete herstelpunten blijven hieronder traceerbaar.
 
 ## Bouwstatus per onderdeel
