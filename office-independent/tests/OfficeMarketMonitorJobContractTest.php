@@ -20,4 +20,24 @@ foreach([
     if(!str_contains($source,$needle))throw new RuntimeException('Missing market job boundary: '.$needle);
 }
 if(str_contains($service,'User=root')||str_contains($service,'SuccessExitStatus=2'))throw new RuntimeException('Unsafe job identity or hidden partial coverage');
+$installer=file_get_contents($root.'/deployment/vps/market-monitor-install.sh');
+foreach(['ROOT_REQUIRED','PRIVATE_ROOT_COPY_REQUIRED','ACTIVE_RELEASE_MISMATCH','flock -n 9','REVIEWED_BLOB_MISMATCH','MARKET_BACKUP=PASS','gzip -t','--install-units','MARKET_UNITS=INSTALLED_NOT_STARTED'] as $guard)
+    if(!str_contains($installer,$guard))throw new RuntimeException('Missing install guard: '.$guard);
+if(str_contains($installer,'systemctl enable')||str_contains($installer,'systemctl start'))throw new RuntimeException('Unit installer must not activate runtime');
+foreach([
+    ['src/Documents/OfficeMarketImpact.php','16b96925c888a5647caddb3505039ad0a9242de8'],
+    ['src/Documents/OfficeMarketImpactContext.php','9fca94a9a1cf5a2cbc2586c8fdc1440edccfa647'],
+    ['src/Documents/OfficeMarketImpactFinance.php','9626bbf50e4548222c2d17e549c34f1e169c925d'],
+    ['src/Documents/OfficeMarketIndex.php','83ee0708b404877c5d7637211e01a4fbae128e9d'],
+    ['src/Documents/OfficeMarketMonitor.php','c014e37470381e2ed291a20f87bcdd2ab97359b3'],
+    ['src/Documents/OfficeMarketMonitorSchema.php','74885d11aacc120e75069b4e45dce01a01850a63'],
+    ['src/Documents/OfficeMarketReview.php','27e66351aba5e8b7d67875be3e76119dfb7def7c'],
+    ['src/Documents/OfficeMarketSchemaChain.php','6800c09d498da6d85356570265c06401afd17d96'],
+    ['deployment/vps/brebo-office-test-market-monitor.service','03a6c5edb92838dffd94161b89d71a76fe5b1e4b'],
+    ['deployment/vps/brebo-office-test-market-monitor.timer','f274bf5b5f969cebf1b35fbf9c4f30f2de84ad8b'],
+] as [$relative,$hash]){
+    $bytes=file_get_contents($root.'/'.$relative);
+    if(!hash_equals($hash,sha1('blob '.strlen($bytes)."\0".$bytes))||!str_contains($installer,$hash))
+        throw new RuntimeException('Reviewed install pin mismatch: '.$relative);
+}
 echo "MARKET_JOB_CONTRACT_PASS\n";

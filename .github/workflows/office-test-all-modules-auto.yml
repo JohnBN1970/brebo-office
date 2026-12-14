@@ -107,6 +107,7 @@ jobs:
           php office-independent/tests/OfficeMarketMonitorMariaDbTest.php
           php office-independent/tests/OfficeMarketImpactContextTest.php
           php office-independent/tests/OfficeMarketMonitorJobContractTest.php
+          bash -n office-independent/deployment/vps/market-monitor-install.sh
       - name: Verify connected Marketing workspace and intake boundaries
         run: |
           set -euo pipefail
