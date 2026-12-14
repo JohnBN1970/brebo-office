@@ -471,6 +471,21 @@ jobs:
           php office-independent/tests/LegacyMaterialPriceAdapterTest.php
       - name: Validate governance integration
         run: php office-independent/tests/OfficeGovernanceIntegrationTest.php
+      - name: Verify quality, restpoints and protected photos against disposable MariaDB HTTP
+        env:
+          GOVERNANCE_QUALITY_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=governance_quality_ci;charset=utf8mb4
+          GOVERNANCE_QUALITY_TEST_USER: quality_ci
+          GOVERNANCE_QUALITY_TEST_PASSWORD: quality_ci_fixture
+        run: |
+          set -euo pipefail
+          php <<'PHP'
+          <?php
+          $db = new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4', 'root', 'report_ci_root', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec('CREATE DATABASE governance_quality_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+          $db->exec("CREATE USER 'quality_ci'@'%' IDENTIFIED BY 'quality_ci_fixture'");
+          $db->exec("GRANT ALL ON governance_quality_ci.* TO 'quality_ci'@'%'");
+          PHP
+          python3 office-independent/tests/OfficeGovernanceQualityHttpTest.py
       - name: Validate native work budget and costs
         run: |
           set -euo pipefail
