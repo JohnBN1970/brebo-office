@@ -5,13 +5,14 @@ namespace Brebo\Office\Finance\Center;
 require_once dirname(__DIR__).'/OfficeInvestmentScenario.php';
 use Brebo\Office\Finance\OfficeInvestmentScenario;
 use InvalidArgumentException;
+require_once __DIR__.'/InvestmentVariance.php';
 
 final class InvestmentPreview
 {
     public static function calculate(string $start,string $text): array
     {
         if(strlen($text)>24000)throw new InvalidArgumentException('De invoer is te lang.');
-        $rows=[];$economicRows=[];$allocations=[];$columns=null;
+        $rows=[];$allocations=[];$columns=null;
         foreach(preg_split('/\R/',trim($text))?:[] as $line){
             $parts=array_map('trim',explode(';',$line));
             $columns??=count($parts);
@@ -50,7 +51,11 @@ final class InvestmentPreview
             .'<p>Gebruik vier velden voor de bestaande kasprognose, of vijf velden om interne toerekening apart te houden. Interne toerekening is alleen voor kosten die elders al in de liquiditeitsplanning zitten of geen extra kasuitgave veroorzaken. Nieuwe loonkosten horen bij externe/extra kasuitgaven. Neem directe projectkosten óf in de kosten óf in de netto-opbrengst op, niet beide.</p>'
             .'<form method="post" action="?tab=investments"><input type="hidden" name="action" value="investment_preview"><input type="hidden" name="csrf" value="'.$e($csrf).'">'
             .'<label>Startmaand<input type="month" name="start_month" required value="'.$e($data['investment_start']??'').'"></label>'
-            .'<label>Maand; investering; opbrengst; externe/extra kaskosten; optionele interne toerekening<textarea name="cash_flows" rows="8" maxlength="24000" required placeholder="2027-01; 10000; 0; 500; 200">'.$e($data['investment_rows']??'').'</textarea></label><button>Bereken prognose</button></form></section>';
+            .'<label>Maand; investering; opbrengst; externe/extra kaskosten; optionele interne toerekening<textarea name="cash_flows" rows="8" maxlength="24000" required placeholder="2027-01; 10000; 0; 500; 200">'.$e($data['investment_rows']??'').'</textarea></label>'
+            .'<h3>Verschillenrapport (optioneel)</h3><p>Voer alleen afgeronde maanden in met dezelfde grondslag en kolommen als hierboven. Laat onbekende maanden weg. Vul een echte nul expliciet in. De cijfers worden niet opgeslagen of als boekhoudkundig geverifieerd behandeld.</p>'
+            .'<label>Realisatie per maand<textarea name="investment_actual_rows" rows="6" maxlength="24000">'.$e($data['investment_actual_rows']??'').'</textarea></label>'
+            .'<label>Bronverwijzing realisatie<input name="investment_actual_source" maxlength="500" value="'.$e($data['investment_actual_source']??'').'"></label>'
+            .'<button>Bereken prognose en verschillen</button></form></section>';
         $r=$data['investment_preview']??null;
         if(!is_array($r))return $h;
         $split=array_key_exists('internal_allocation',$r);
@@ -77,6 +82,8 @@ final class InvestmentPreview
             foreach($keys as $k)$h.='<td'.($row[$k]<0?' class="investment-negative"':'').'>'.$e($money($row[$k])).'</td>';
             $h.='</tr>';
         }
-        return $h.'</tbody></table></section>';
+        $h.='</tbody></table></section>';
+        if(is_array($data['investment_variance']??null))$h.=InvestmentVariance::render($data['investment_variance']);
+        return $h;
     }
 }
