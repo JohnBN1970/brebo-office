@@ -786,9 +786,16 @@ final class OfficeCalcCrmDraftLineRepository
             if($packageOrigin!==null&&($rows!==[]||$source['building_id']!==$packageOrigin['target_building_id']
                 ||$source['housing_type_id']!==$packageOrigin['target_housing_type_id']))
                 throw new DomainException('Alle pakketonderdelen moeten bij hetzelfde gekozen doelgebouw en woningtype horen.');
-            $templateOrigin = $templateOrigin ?? ($previous['template_origin'] ?? null);
-            if ($unbound && (array_key_exists('dwelling_application',$input) || $packageOrigin !== null))
-                throw new DomainException('Koppel een standaardrecept eerst aan een bron voordat een woningpakket wordt toegepast.');
+            $previousTemplate = $previous['template_origin'] ?? null;
+            if ($previousTemplate !== null && $templateOrigin !== null
+                && (($previousTemplate['code'] ?? null) !== ($templateOrigin['code'] ?? null)
+                    || (int)($previousTemplate['version'] ?? 0) !== (int)($templateOrigin['version'] ?? 0)))
+                throw new DomainException('Een receptinstantie behoudt haar oorspronkelijke standaardsjabloon. Maak een nieuwe instantie voor een ander sjabloon.');
+            $templateOrigin = $templateOrigin ?? $previousTemplate;
+            if ($templateOrigin !== null && (string)$source['unit'] !== (string)$templateOrigin['unit'])
+                throw new DomainException('De gekozen bouwdeeleenheid komt niet overeen met de eenheid van het standaardsjabloon.');
+            if ($unbound && (array_key_exists('dwelling_application',$input) || $packageOrigin !== null || array_key_exists('library_origin',$input)))
+                throw new DomainException('Koppel een standaardrecept eerst aan een bron voordat een woningpakket of projectreferentie wordt toegepast.');
             $libraryOrigin=$previous['library_origin']??null;
             if(array_key_exists('library_origin',$input)){
                 if($rows!==[]||!is_array($input['library_origin']))
