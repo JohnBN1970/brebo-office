@@ -213,6 +213,27 @@ try {
     }
     $same($byId($intake['recent_requests'], 104)['lead_id'], 2, 'Historical verified link disappeared on archive.');
 
+    require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingAnnualPlanResults.php';
+    $annual=['plan_year'=>'2026','plan_campaigns'=>"2026-01-01 | 2026-03-31 | Fictief A | 0 | Test | 9000\n2026-01-01 | 2026-12-31 | Fictief B | 0 | Test | 55\n2026-01-01 | 2026-12-31 | Fictief C | 0 | Test | 1234\n2026-01-01 | 2026-12-31 | Fictief D | 0 | Test"];
+    $reader=new \Brebo\Office\Marketing\OfficeMarketingAnnualPlanResults($db);
+    $db->reads=[];$db->reading=true;
+    $disabled=$reader->measure($annual,false,true);
+    $same($db->reads,[],'Unverified intake schema was accessed');
+    $same($disabled[9000]['requests'],null,'Disabled measurement presented zero');
+    $measured=$reader->measure($annual,true,true);
+    $same($measured[9000],['available'=>true,'requests'=>2,'leads'=>1,'deals'=>1,'won'=>1],'Explicit campaign measurement or verified link count incorrect');
+    $same($measured[55],['available'=>true,'requests'=>1,'leads'=>1,'deals'=>1,'won'=>0],'Lost deal counted as won');
+    $same($measured[1234],['available'=>true,'requests'=>0,'leads'=>0,'deals'=>0,'won'=>0],'Known empty measurement not zero');
+    $same(count($measured),3,'Unassigned campaign was assigned a fabricated ID');
+    $partial=$reader->measure($annual,true,false);
+    $same($partial[9000]['deals'],null,'Unverified deals showed zero');
+    $same($partial[9000]['leads'],1,'Unavailable deals erased known leads');
+    $db->reading=false;
+    $insert('office_intake_requests',[[111,'website','duplicate-lead','2026-03-31 23:59:59'],[112,'website','out-of-period','2026-04-01 00:00:00']]);
+    $insert('office_intake_attribution',[[111,9000,'website','organic'],[112,9000,'website','organic']]);
+    $insert('office_intake_lead_links',[[111,1,'reviewer','2026-04-01'],[112,2,'reviewer','2026-04-01']]);
+    $same($reader->measure($annual,true,true)[9000],['available'=>true,'requests'=>3,'leads'=>1,'deals'=>1,'won'=>1],'Repeated lead or campaign period boundary incorrect');
+
     foreach (['office_intake_attribution', 'office_intake_lead_links', 'office_intake_requests'] as $missingTable) {
         $db->exec('DROP TABLE '.$missingTable);
         $partial = $read(2026, null, null, true);
