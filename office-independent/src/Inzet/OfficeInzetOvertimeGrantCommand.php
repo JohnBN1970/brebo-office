@@ -8,6 +8,8 @@ use DateTimeZone;
 use PDO;
 use RuntimeException;
 
+require_once __DIR__.'/OfficeInzetOvertimePolicy.php';
+
 /**
  * Server-side CompanyControl overtime grants. The caller must additionally
  * enforce its existing session CSRF and route-level ACL before invoking this.
@@ -23,20 +25,7 @@ final class OfficeInzetOvertimeGrantCommand
         if ($operatorId === '' || strlen($operatorId) > 128 || $projectId < 1) {
             throw new RuntimeException('Invalid operator or project');
         }
-        $day = DateTimeImmutable::createFromFormat('!Y-m-d', $date, new DateTimeZone('Europe/Brussels'));
-        $end = DateTimeImmutable::createFromFormat('!Y-m-d H:i', $date.' '.$until, new DateTimeZone('Europe/Brussels'));
-        if (!$day || $day->format('Y-m-d') !== $date || !$end || $end->format('Y-m-d H:i') !== $date.' '.$until ||
-            $end <= $day->setTime(18, 0) || $end >= $day->modify('+1 day')) {
-            throw new RuntimeException('Overtime end must be after 18:00 on the selected workday');
-        }
-        // Grant must exist before the authorized overtime window begins.
-        $current = new DateTimeImmutable('now', new DateTimeZone('Europe/Brussels'));
-        if ($current >= $day->setTime(18, 0)) {
-            throw new RuntimeException('Overtime must be authorized before 18:00');
-        }
-        if ($day->format('Y-m-d') < $current->format('Y-m-d')) {
-            throw new RuntimeException('Backdated overtime authorization prohibited');
-        }
+        [$day, $end] = OfficeInzetOvertimePolicy::validateGrant($date, $until, new DateTimeImmutable('now', new DateTimeZone('Europe/Brussels')));
         $reason = trim($reason);
         if ($reason === '' || strlen($reason) > 500 || ($personId !== null && $personId < 1)) {
             throw new RuntimeException('Reason and eligible employee required');
