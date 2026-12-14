@@ -307,7 +307,7 @@ try {
     }
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
       || !hash_equals((string)$_SESSION['finance_upload_csrf'], (string)($_POST['csrf'] ?? ''))
-      || !isset($_FILES['invoice_file']) || !is_array($_FILES['invoice_file'])) {
+      || (!(isset($_FILES['invoice_file']) && is_array($_FILES['invoice_file'])) && !($view==='new'&&($_POST['action']??null)==='import_mail'))) {
       http_response_code(403);
       exit('Upload geweigerd.');
     }
@@ -316,10 +316,16 @@ try {
       $root=realpath($storage);$webroot=realpath($_SERVER['DOCUMENT_ROOT']??'/');
       if($root===false||$webroot===false||is_link($storage)||$root===$webroot||str_starts_with($root,$webroot.'/')){http_response_code(503);exit('Private uploadopslag niet ingericht.');}
       try{
+        if(($_POST['action']??null)==='import_mail'){
+          $ids=$_POST['mail_attachment_ids']??null;
+          if(!is_array($ids))throw new \InvalidArgumentException('Selecteer mailbijlagen.');
+          $results=(new \Brebo\Office\Finance\OfficeFinanceMailIntake($db))->import((string)$operator->operatorId,$ids,$root);
+        }else{
         $rows=\Brebo\Office\Finance\OfficeFinanceUploadBatch::files($_FILES['invoice_file']);
         $expected=$_POST['expected_count']??'';
         if($expected!==''&&(!is_string($expected)||!ctype_digit($expected)||(int)$expected!==count($rows)))throw new \InvalidArgumentException('Niet alle geselecteerde bestanden ontvangen. Verklein de batch.');
         $results=\Brebo\Office\Finance\OfficeFinanceUploadBatch::store($rows,$root,(string)$operator->operatorId,is_uploaded_file(...),move_uploaded_file(...));
+        }
       }catch(\InvalidArgumentException $e){http_response_code(400);exit(htmlspecialchars($e->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));}
       $_SESSION['finance_upload_batch']=['actor'=>(string)$operator->operatorId,'rows'=>$results];
       header('Location: '.\Brebo\Office\Intake\OfficeMount::route('finance/nieuw',['uploaded'=>'1']),true,303);exit;
@@ -497,6 +503,7 @@ try {
     require_once dirname(__DIR__) . '/src/Finance/OfficeInvoiceExtractionProposal.php';
     $data['draft'] = ['id'=>$draftId,'created_at'=>$record['created_at'] ?? '', 'status'=>$record['status'] ?? '', 'mime'=>$mime,'review'=>is_array($record['review'] ?? null) ? $record['review'] : [], 'extraction'=>is_array($record['extraction'] ?? null) ? $record['extraction'] : null, 'proposals'=>is_string($record['extraction']['text'] ?? null) ? \Brebo\Office\Finance\OfficeInvoiceExtractionProposal::fromText($record['extraction']['text']) : []];
     require_once dirname(__DIR__) . '/src/Finance/OfficeInvoiceLineProposal.php';
+    $data['draft']['source_kind']=($record['source']['kind']??'')==='functional_mail_attachment'?'functional_mail_attachment':'upload';
     $data['draft']['line_proposals'] = is_string($record['extraction']['text'] ?? null)
       ? \Brebo\Office\Finance\OfficeInvoiceLineProposal::fromText($record['extraction']['text']) : [];
     // Advisory scan: same operator's private drafts, not imported invoices.
@@ -565,6 +572,10 @@ try {
     $batch=$_SESSION['finance_upload_batch']??null;
     if(is_array($batch)&&($batch['actor']??null)===(string)$operator->operatorId)$data['upload_batch_results']=$batch['rows']??[];
     unset($_SESSION['finance_upload_batch']);
+    if($data['can_upload_drafts']&&getenv('OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED')==='enabled'){
+      try{$data['finance_mail_candidates']=(new \Brebo\Office\Finance\OfficeFinanceMailIntake($db))->candidates((string)$operator->operatorId);}
+      catch(\Throwable $mailError){$data['finance_mail_candidates']=[];$data['finance_mail_unavailable']=true;}
+    }
     if ($storage !== '' && is_dir($storage) && !is_link($storage)) {
       foreach (glob(rtrim($storage, '/') . '/*.json') ?: [] as $metadataFile) {
         if (!is_file($metadataFile) || is_link($metadataFile)) continue;

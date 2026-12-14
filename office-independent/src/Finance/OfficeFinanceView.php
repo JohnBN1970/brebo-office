@@ -546,6 +546,16 @@ JS;
       $html.='</tbody></table></div>';
     }
     $html.='</section>';
+    if(array_key_exists('finance_mail_candidates',$data)&&!empty($data['can_upload_drafts'])){
+      $html.='<section><h2>Toevoegen vanuit zakelijke e-mail</h2><p>Selecteer maximaal 20 factuurbijlagen. Alleen toegankelijke zakelijke mailboxen; documenten worden niet automatisch als factuur aangemerkt.</p>';
+      if(empty($data['finance_mail_candidates']))$html.='<p>'.(!empty($data['finance_mail_unavailable'])?'Mailbron tijdelijk niet beschikbaar.':'Geen geschikte bijlagen beschikbaar.').'</p>';
+      else{
+        $html.='<form method="post" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" name="action" value="import_mail"><div class="table"><table><thead><tr><th>Sel.</th><th>Bijlage</th><th>Onderwerp</th><th>Ontvangen</th></tr></thead><tbody>';
+        foreach($data['finance_mail_candidates'] as $row)$html.='<tr><td><input type="checkbox" name="mail_attachment_ids[]" value="'.(int)$row['id'].'" aria-label="Bijlage selecteren"></td><td>'.self::e($row['filename']).'</td><td>'.self::e($row['subject']).'</td><td>'.self::e($row['received_at']).'</td></tr>';
+        $html.='</tbody></table></div><button type="submit">Geselecteerde bijlagen toevoegen</button></form>';
+      }
+      $html.='</section>';
+    }
     $html .= '<section><h2>Mijn conceptfacturen</h2><p>Privé opgeslagen; nog niet uitgelezen of geboekt.</p>';
     if (empty($data['drafts'])) return $html . '<p>Geen concepten gevonden.</p></section>';
     $html .= '<div class="table"><table><thead><tr><th>Concept</th><th>Aangemaakt UTC</th><th>Type</th><th>Status</th></tr></thead><tbody>';
@@ -565,6 +575,7 @@ JS;
     $html .= '<p><a href="'.$src.'" target="_blank" rel="noopener noreferrer">Document openen</a></p>';
     if ($draft['mime'] === 'application/pdf') $html .= '<iframe title="Factuurdocument" src="'.$src.'" class="finance-document-frame"></iframe>';
     else $html .= '<img src="'.$src.'" alt="Geüpload factuurdocument" class="finance-document-image">';
+    if(($draft['source_kind']??'')==='functional_mail_attachment')$html.='<p>Bron: zakelijke e-mailbijlage (origineel onveranderd).</p>';
     $extraction = $draft['extraction'] ?? null;
     $action = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
     $csrf = self::e($data['upload_csrf'] ?? '');

@@ -31,6 +31,8 @@ final class OfficeFinanceUploadBatch {
         if(!isset($types[$mime])){$result['message']='Alleen PDF, JPG en PNG toegestaan.';$results[]=$result;continue;}
         $hash=hash_file('sha256',$tmp);
         if($hash===false){$result['message']='Bestandscontrole mislukt.';$results[]=$result;continue;}
+        $source=$file['source']??null;
+        if($source!==null&&(!is_array($source)||!is_string($source['sha256']??null)||!hash_equals($hash,$source['sha256']))){$result['message']='Broncontrole mislukt.';$results[]=$result;continue;}
         $duplicate=self::duplicate($root,$actor,$hash);
         if($duplicate!==null){$results[]=['name'=>$name,'status'=>'duplicate','message'=>'Identiek privéconcept bestaat al.','id'=>$duplicate];continue;}
         $filename=bin2hex(random_bytes(24)).'.'.$types[$mime];$destination=$root.'/'.$filename;
@@ -38,6 +40,7 @@ final class OfficeFinanceUploadBatch {
         try{
           if(!$move($tmp,$destination)||!chmod($destination,0600)||!hash_equals($hash,(string)hash_file('sha256',$destination)))throw new \RuntimeException('Upload niet opgeslagen.');
           $record=['id'=>$id,'file'=>$filename,'mime'=>$mime,'sha256'=>$hash,'created_at'=>gmdate('c'),'operator_id'=>$actor,'status'=>'uploaded_not_processed','original_name'=>$name];
+          if($source!==null)$record['source']=$source;
           $temp=tempnam($root,'.finance-meta-');
           if($temp===false||!chmod($temp,0600)||file_put_contents($temp,json_encode($record,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE),LOCK_EX)===false||!rename($temp,$meta))throw new \RuntimeException('Conceptregistratie mislukt.');
           $results[]=['name'=>$name,'status'=>'stored','message'=>'Concept opgeslagen.','id'=>$id];
