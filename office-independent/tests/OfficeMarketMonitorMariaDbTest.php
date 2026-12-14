@@ -464,6 +464,36 @@ try {
     $third=$weekly->invoke($monitor,$now,$repeatFetch);
     $check($third['status']==='partial'&&$calls===6,'Repeated completed attempt makes no network requests');
     $check((int)$db->query("SELECT COUNT(*) FROM office_market_imports WHERE actor_id='scheduled:2026-12-14'")->fetchColumn()===6,'Distinct attempt ledger');
+    // Public research uses a fixed date-only payload and retains failure evidence.
+    $runResearch=new ReflectionMethod(Review::class,'runScheduledResearchWithProvider');
+    $researchCalls=0;
+    $researchItem=['category'=>'materiaal','publication_date'=>'2026-12-10','classification'=>'meting',
+        'summary'=>'CI fictieve prijswaarneming','relevance'=>'Raming toetsen','reserve'=>'Mogelijk hoger','lifespan'=>'Onbekend',
+        'quality'=>'Geen bewijs','execution'=>'Levertermijn toetsen','action'=>'Actuele offerte vragen','uncertainty'=>'Geen onderhoudsindex vastgesteld',
+        'sources'=>[['url'=>'https://www.cbs.nl/voorbeeld','title'=>'CI bron']]];
+    $researchResult=['status'=>'sources_found','human_review_required'=>true,'search_calls'=>1,'items'=>[$researchItem],'response_sha256'=>str_repeat('a',64)];
+    $provider=static function(string $date)use(&$researchCalls,$researchResult,$check):array{++$researchCalls;$check($date==='2026-12-14','Only public week sent to provider');return $researchResult;};
+    $disabled=$runResearch->invoke($review,$now,$provider);
+    $check($disabled['analysis_status']==='not_enabled'&&$researchCalls===0,'Separate public research activation required');
+    foreach(['OFFICE_TEST_AI_PROPOSALS_ENABLED','OFFICE_TEST_AI_MARKET_WEEK_ENABLED','OFFICE_TEST_AI_MARKET_WEEK_PUBLIC_VERIFIED'] as $flag)putenv($flag.'=enabled');
+    $failed=$runResearch->invoke($review,$now,static fn()=>throw new RuntimeException('CI provider down'));
+    $check($failed['analysis_status']==='research_failed','Provider failure visibly retained');
+    $bad=$researchResult;$bad['items'][0]['sources'][0]['url']='https://www.cbs.nl.evil.example/voorbeeld';
+    $badResult=$runResearch->invoke($review,$now,static fn()=>$bad);
+    $check($badResult['analysis_status']==='research_failed','Untrusted source rejected at Office boundary');
+    $none=$researchResult;$none['status']='no_sources';$none['items']=[];
+    $empty=$runResearch->invoke($review,$now,static fn()=>$none);
+    $check($empty['analysis_status']==='no_sources','No source result is not fabricated news');
+    $generated=$runResearch->invoke($review,$now,$provider);
+    $check($generated['analysis_status']==='sources_found'&&$researchCalls===1,'Automatic public analysis captured');
+    $generatedSnapshot=$review->snapshot('2',$week,$generated['snapshot_id']);
+    $check($generatedSnapshot['data']['research']===$researchResult&&$review->latestScheduled('2',$week)===$generatedSnapshot,'Week report binds research and immutable proof');
+    $check($runResearch->invoke($review,$now,$provider)===$generated&&$researchCalls===1,'Same successful week does not call provider twice');
+    $check($review->snapshot('2',$week,$autoId)===$auto,'Older source-only history unchanged');
+    $html=\Brebo\Office\Documents\OfficeMarketReviewView::weeklyResearch($review,'2',$week,'/office-test/beheer/marktmonitor');
+    $check(str_contains($html,'CI fictieve prijswaarneming')&&str_contains($html,'https://www.cbs.nl/voorbeeld')&&str_contains($html,'MJOP-reserveringen'),'Dashboard displays source-bound practical analysis');
+    $check(str_contains(json_encode(WeekReport::build($generatedSnapshot),JSON_THROW_ON_ERROR),'Actuele offerte vragen'),'Native PDF contract contains automatic analysis');
+    try{$review->latestScheduled('3',$week);throw new LogicException('Unauthorized weekly research');}catch(DomainException){$check(true,'Research inherits read ACL');}
     $next=$weekly->invoke($monitor,$now->modify('+7 days'),$fetch);
     $check($next['week_end']==='2026-12-21'&&$calls===11,'New week imports again');
     putenv('OFFICE_TEST_MARKET_MONITOR_ENABLED=disabled');

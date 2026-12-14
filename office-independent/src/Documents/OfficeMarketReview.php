@@ -180,11 +180,18 @@ final class OfficeMarketReview
     /** System-only capture of actual imported evidence; it never creates or approves an assessment.
      * Author 0 is a reserved system marker, not an operator and not usable for interactive ACLs.
      */
-    public function captureScheduled(DateTimeImmutable $now):int{
+    public function captureScheduled(DateTimeImmutable $now,?array $research=null,string $analysisStatus='source_screening_only'):int{
         if(PHP_SAPI!=='cli'||getenv('OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED')!=='enabled'||!$this->ready())
             throw new DomainException('MARKET_SCHEDULED_REPORT_DENIED');
-        return $this->lock(function()use($now):int{
+        return $this->lock(function()use($now,$research,$analysisStatus):int{
             $data=$this->monitor->scheduledWeekEvidence($now);
+            require_once __DIR__.'/OfficeMarketWeeklyResearch.php';
+            if($research!==null){
+                $research=OfficeMarketWeeklyResearch::validate($research,OfficeMarketMonitor::weekEnd($now));
+                if($analysisStatus!==$research['status'])throw new DomainException('MARKET_RESEARCH_STATUS');
+            }elseif(!in_array($analysisStatus,['source_screening_only','not_enabled','research_failed'],true)){
+                throw new DomainException('MARKET_RESEARCH_STATUS');
+            }
             $latest=$this->db->prepare('SELECT * FROM office_market_assessments WHERE publication_id=? ORDER BY id DESC LIMIT 1');
             foreach($data['rows'] as &$row){
                 $latest->execute([(int)$row['id']]);$a=$latest->fetch(PDO::FETCH_ASSOC);
@@ -193,7 +200,8 @@ final class OfficeMarketReview
             }
             unset($row);
             $data['origin']='scheduled';
-            $data['analysis_status']='source_screening_only';
+            $data['analysis_status']=$analysisStatus;
+            if($research!==null)$data['research']=$research;
             $payload=self::json($data);
             if(strlen($payload)>200000)throw new RuntimeException('MARKET_WEEK_TOO_LARGE');
             $hash=hash('sha256',$payload);
@@ -202,6 +210,50 @@ final class OfficeMarketReview
             $q=$this->db->prepare('INSERT INTO office_market_week_snapshots(week_end,payload,content_sha256,author_id,created_at) VALUES (?,?,?,?,?)');
             $q->execute([$data['week_end'],$payload,$hash,0,gmdate('Y-m-d H:i:s')]);return (int)$this->db->lastInsertId();
         });
+    }
+    /** Separate lock: network activity never holds the source import transaction.
+     * Successful source-bound research is reused on explicit same-week retry; source status can still change.
+     */
+    public function runScheduledResearch(DateTimeImmutable $now):array{
+        require_once __DIR__.'/OfficeAiProposalClient.php';
+        return $this->runScheduledResearchWithProvider($now,OfficeAiProposalClient::researchMarketWeek(...));
+    }
+    private function runScheduledResearchWithProvider(DateTimeImmutable $now,callable $provider):array{
+        require_once __DIR__.'/OfficeMarketWeeklyResearch.php';
+        $this->monitor->scheduledWeekEvidence($now);
+        if(!$this->ready()||$this->db->inTransaction())throw new DomainException('MARKET_RESEARCH_DENIED');
+        if((int)$this->db->query("SELECT GET_LOCK('office_market_week_research',0)")->fetchColumn()!==1)
+            throw new DomainException('MARKET_RESEARCH_BUSY');
+        try{
+            $week=OfficeMarketMonitor::weekEnd($now);$research=null;$status='not_enabled';
+            if(OfficeMarketWeeklyResearch::enabled()){
+                $q=$this->db->prepare('SELECT payload,content_sha256 FROM office_market_week_snapshots WHERE week_end=? AND author_id=0 ORDER BY id DESC LIMIT 50');
+                $q->execute([$week->format('Y-m-d')]);
+                foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+                    if(!hash_equals($row['content_sha256'],hash('sha256',$row['payload'])))throw new DomainException('MARKET_SNAPSHOT_UNAVAILABLE');
+                    $prior=json_decode($row['payload'],true,32,JSON_THROW_ON_ERROR);
+                    if(is_array($prior)&&($prior['week_end']??null)===$week->format('Y-m-d')
+                        &&in_array($prior['analysis_status']??null,['sources_found','no_sources'],true)&&is_array($prior['research']??null)){
+                        // Retry no_sources deliberately; an inconclusive scan is not a completed sector result.
+                        if($prior['analysis_status']==='sources_found'){
+                            $research=OfficeMarketWeeklyResearch::validate($prior['research'],$week);break;
+                        }
+                    }
+                }
+                if($research===null){
+                    try{$research=OfficeMarketWeeklyResearch::validate($provider($week->format('Y-m-d')),$week);}
+                    catch(\Throwable){$research=null;}
+                }
+                $status=$research['status']??'research_failed';
+            }
+            return ['snapshot_id'=>$this->captureScheduled($now,$research,$status),'analysis_status'=>$status];
+        }finally{$this->db->query("SELECT RELEASE_LOCK('office_market_week_research')");}
+    }
+    public function latestScheduled(string $actor,DateTimeImmutable $week):?array{
+        $this->access($actor,'read');
+        $q=$this->db->prepare('SELECT id FROM office_market_week_snapshots WHERE week_end=? AND author_id=0 ORDER BY id DESC LIMIT 1');
+        $q->execute([$week->format('Y-m-d')]);$id=$q->fetchColumn();
+        return $id===false?null:$this->snapshot($actor,$week,(int)$id);
     }
     public function snapshots(string $actor,DateTimeImmutable $week):array{
         $this->access($actor,'read');

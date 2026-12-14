@@ -1,3 +1,11 @@
+## Vervolg — automatische openbare weekanalyse
+
+[CI 49295345041](https://github.com/JohnBN1970/brebo-office/actions/runs/49295345041) is groen voor `1e681d4` (bronconcept en geblokkeerde native apply). Deze vervolgbatch koppelt de maandagjob via het bestaande HMAC-/usagebudget-/proposalcontract aan een vaste openbare webscan. Het verzoek bevat uitsluitend de afgesloten week; geen dossier, klant, project, vrije zoekvraag of uitvoerende tool. Maximaal vier zoekcalls, vijf ontwikkelingen, elf velden per ontwikkeling; alleen geselecteerde Nederlandse bronhosts en daadwerkelijke toolcitatie-annotaties. Datum-only selectie volgt de bestaande maandaggrens; de bronanalyse is geen onafhankelijke verificatie van publicatiedatum, toepasselijkheid of bronclaim. Geen verzonnen bronlinks; ontbrekend/ongeldig bewijs en provideruitval zijn zichtbaar.
+
+- Office-jobflags: `OFFICE_TEST_AI_PROPOSALS_ENABLED`, `OFFICE_TEST_AI_MARKET_WEEK_ENABLED`, `OFFICE_TEST_AI_MARKET_WEEK_PUBLIC_VERIFIED`, bestaande monitor/schema/jobflags en private HMAC-secret. Worker: bestaande proposal-gate plus `OFFICE_AGENT_MARKET_WEEK_ENABLED` en `OFFICE_AGENT_MARKET_WEEK_PUBLIC_VERIFIED`. Niet automatisch geactiveerd; geen nieuwe provider of sleutel.
+- Bestaande week-snapshots en rapportagecontract: immutable brongebonden AI-concept, antwoordhash, broncitaten, expliciete onzekerheid en afzonderlijke bronstatus; nieuwste automatische editie direct zichtbaar, export via bestaande PDF. Geslaagde week hergebruikt bij herstart, no_sources en provideruitval kunnen opnieuw worden geprobeerd; geen operationele schrijfactie. Geen volledige marktdekking claim.
+- Geselecteerde bronhosts en live provider/modelcompatibiliteit, echte weekscan, handmatige bevoegde herstart van de gehele keten en ingelogde Office-test-acceptatie nog te verifiëren. Financiële schemastructuur uit de oude draft nog te isoleren. Nieuwe CI vereist; geen merge, deploy of timerstart.
+
 # Leidende scope-correctie — 14 december 2026
 
 Zie [#2549](https://github.com/JohnBN1970/brebo-office/issues/2549). De wekelijkse sectorupdate (maandag 08:00 Europe/Amsterdam) is het doel. Geen indexeringscentrum of operationele mutaties aan Calc, recepten, MJOP/DMJOP, offertes of werkbegrotingen. Oude bouwinformatie hieronder is historie, geen actuele vrijgave.

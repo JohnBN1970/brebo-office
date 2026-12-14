@@ -34,6 +34,34 @@ final class OfficeMarketReviewView
         }
         return $h;
     }
+    public static function weeklyResearch(OfficeMarketReview $review,string $actor,\DateTimeImmutable $week,string $url):string{
+        require_once __DIR__.'/OfficeMarketWeeklyResearch.php';
+        $h='<section class="office-dash-panel" id="sectorupdate"><h2>Wekelijkse sectorupdate</h2>';
+        if(!$review->ready())return $h.'<p>Weekschema nog niet geverifieerd.</p></section>';
+        $snapshot=$review->latestScheduled($actor,$week);
+        if($snapshot===null)return $h.'<p>Nog geen automatische weekronde vastgelegd.</p></section>';
+        $data=$snapshot['data'];$status=$data['analysis_status']??'source_screening_only';
+        $h.='<p>Week '.self::e($data['week_end']).' · bijgewerkt '.self::e($snapshot['metadata']['created_at']).' UTC · <a href="'.self::e($url.'&snapshot='.$snapshot['metadata']['id'].'&format=pdf').'">Concept-PDF</a></p>';
+        $label=match($status){
+            'sources_found'=>'AI-concept met openbare broncitaten. Publicatiedata, juistheid en toepasselijkheid nog onafhankelijk te controleren; geen volledige marktdekking gegarandeerd.',
+            'no_sources'=>'Geen bruikbare gedateerde broncitaten gevonden. Dat bewijst niet dat er geen ontwikkelingen waren.',
+            'research_failed'=>'Automatische inhoudsanalyse mislukt of niet bevestigd. Het bronregister blijft beschikbaar.',
+            'not_enabled'=>'Automatische inhoudsanalyse is nog niet geactiveerd.',
+            default=>'Alleen bronselectie; inhoudsanalyse nog niet uitgevoerd.',
+        };
+        $h.='<p role="status">'.self::e($label).'</p>';
+        if($status==='sources_found'&&is_array($data['research']??null)){
+            foreach($data['research']['items'] as $item){
+                $h.='<article class="office-dash-card"><h3>'.self::e($item['summary']).'</h3><p>'.self::e($item['category'].' · '.$item['classification'].' · '.$item['publication_date']).' (datum volgens bronanalyse)</p>';
+                foreach(OfficeMarketWeeklyResearch::FIELDS as $key=>$title)if($key!=='summary')
+                    $h.='<p><strong>'.self::e($title).':</strong> '.self::e($item[$key]).'</p>';
+                $h.='<p><strong>Bronnen:</strong> ';
+                foreach($item['sources'] as $source)$h.='<a rel="noopener noreferrer" href="'.self::e($source['url']).'">'.self::e($source['title']).'</a> ';
+                $h.='</p></article>';
+            }
+        }
+        return $h.'</section>';
+    }
     public static function reports(OfficeMarketReview $review,OfficeMarketMonitor $monitor,string $actor,\DateTimeImmutable $week,?string $csrf,string $url,bool $transfer=false):string{
         $h='<section class="office-dash-panel" id="weekrapport"><h2>Wekelijkse managementrapportage</h2>';
         if(!$review->ready())return $h.'<p>Rapportsnapshot-schema nog niet geverifieerd.</p></section>';
@@ -41,7 +69,7 @@ final class OfficeMarketReviewView
         if($csrf!==null&&$monitor->allows($actor,'report_create'))$h.='<form method="post" action="'.self::e($url).'">'.self::hidden('csrf',$csrf).self::hidden('action','report_capture').'<button>Weekconcept vastleggen</button></form>';
         $list=$review->snapshots($actor,$week);if(!$list)$h.='<p>Nog geen vastgelegd weekconcept.</p>';
         foreach($list as $row){
-            $h.='<p>'.((string)$row['author_id']==='0'?'Automatisch bronconcept (inhoudsanalyse nog niet uitgevoerd)':'Handmatige vastlegging').' '.self::e($row['id']).' · '.self::e($row['created_at']).' UTC · SHA-256 '.self::e($row['content_sha256']).' <a href="'.self::e($url.'&snapshot='.$row['id'].'&format=pdf').'">Concept-PDF downloaden</a></p>';
+            $h.='<p>'.((string)$row['author_id']==='0'?'Automatische weekvastlegging':'Handmatige vastlegging').' '.self::e($row['id']).' · '.self::e($row['created_at']).' UTC · SHA-256 '.self::e($row['content_sha256']).' <a href="'.self::e($url.'&snapshot='.$row['id'].'&format=pdf').'">Concept-PDF downloaden</a></p>';
             if($transfer&&$csrf!==null)$h.='<details><summary>Openen in Rapportagestudio</summary><p>Kies bewust een bestaand intern projectarchief. De algemene marktrapportage wordt toegankelijk volgens de projectrechten. Er wordt geen project aangemaakt.</p><form method="post" action="'.self::e($url).'#report-transfer">'.self::hidden('csrf',$csrf).self::hidden('action','report_transfer_preview').self::hidden('snapshot_id',$row['id']).self::hidden('source_hash',$row['content_sha256']).'<label>Project-ID van intern archief <input name="project_id" type="number" min="1" required></label><button>Overdracht controleren</button></form></details>';
         }
         return $h.'</section>';

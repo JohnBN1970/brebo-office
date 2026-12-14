@@ -39,7 +39,7 @@ copy_reviewed "$release/src/Documents/OfficeMarketImpactFinance.php" "$stage/Doc
 copy_reviewed "$release/src/Documents/OfficeMarketIndex.php" "$stage/Documents/OfficeMarketIndex.php" 83ee0708b404877c5d7637211e01a4fbae128e9d
 copy_reviewed "$release/src/Documents/OfficeMarketMonitor.php" "$stage/Documents/OfficeMarketMonitor.php" 9d3bab6528232cbc0ee2faf1d7e69e92c2313423
 copy_reviewed "$release/src/Documents/OfficeMarketMonitorSchema.php" "$stage/Documents/OfficeMarketMonitorSchema.php" 74885d11aacc120e75069b4e45dce01a01850a63
-copy_reviewed "$release/src/Documents/OfficeMarketReview.php" "$stage/Documents/OfficeMarketReview.php" 9fec348141b6702df52a8a5785c00f46fc0292d4
+copy_reviewed "$release/src/Documents/OfficeMarketReview.php" "$stage/Documents/OfficeMarketReview.php" d50802509b278b40d7b8a82111018352a88c8b20
 copy_reviewed "$release/src/Documents/OfficeMarketSchemaChain.php" "$stage/Documents/OfficeMarketSchemaChain.php" 6800c09d498da6d85356570265c06401afd17d96
 cat > "$stage/run.php" <<'PHP'
 <?php

@@ -22,10 +22,12 @@ try{
     if(($argv[2]??'')==='--check'){echo "MARKET_JOB_PREFLIGHT=PASS\n";exit(0);}
     $now=new DateTimeImmutable('now');
     $result=$monitor->runWeekly($now);
-    $snapshot=(new OfficeMarketReview($db))->captureScheduled($now);
-    echo 'MARKET_WEEK_SNAPSHOT='.$snapshot."\nMARKET_WEEK_ANALYSIS=SOURCE_SCREENING_ONLY\n";
+    $research=(new OfficeMarketReview($db))->runScheduledResearch($now);
+    echo 'MARKET_WEEK_SNAPSHOT='.$research['snapshot_id']."\nMARKET_WEEK_ANALYSIS=".strtoupper($research['analysis_status'])."\n";
     foreach($result['sources'] as $code=>$source)echo $code.' '.json_encode($source,JSON_THROW_ON_ERROR)."\n";
     echo 'MARKET_WEEK='.$result['week_end']."\nMARKET_WEEK_STATUS=".strtoupper($result['status'])."\n";
     // Incomplete coverage remains visible in systemd and the source register.
+    if($research['analysis_status']==='research_failed')exit(1);
+    if($research['analysis_status']!=='sources_found'&&$result['status']==='ok')exit(2);
     exit(match($result['status']){'ok'=>0,'partial'=>2,default=>1});
 }catch(Throwable){fwrite(STDERR,"MARKET_JOB_UNAVAILABLE\n");exit(1);}

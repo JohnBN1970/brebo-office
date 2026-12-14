@@ -145,8 +145,9 @@ try {
     $local=static fn(string $utc):string=>(new DateTimeImmutable($utc,new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Europe/Amsterdam'))->format('d-m-Y H:i');
     echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Markt- &amp; Kennismonitor · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-dashboard.css"></head><body><main class="office-dashboard-page">';
     echo '<h1>Markt- &amp; Kennismonitor</h1><p>Openbare bronpublicaties voor gebouwonderhoud en renovatie. Dit is een bronselectie, geen goedgekeurd advies of indexering.</p>';
+    echo OfficeMarketReviewView::weeklyResearch($review,$actor,$week,$return);
     echo $impactHtml;
-    echo '<section class="office-dash-panel"><h2>Weekoverzicht</h2><p>'.$e($week->modify('-7 days')->format('d-m-Y H:i')).' tot '.$e($week->format('d-m-Y H:i')).' (Amsterdam). Historische publicatiedatumselectie op de laatst bekende revisie; geen uitgegeven rapport.</p><nav class="office-dash-tabs" aria-label="Weekhistorie">';
+    echo '<section class="office-dash-panel"><h2>Aanvullende bronkandidaten</h2><p>'.$e($week->modify('-7 days')->format('d-m-Y H:i')).' tot '.$e($week->format('d-m-Y H:i')).' (Amsterdam). Historische publicatiedatumselectie op de laatst bekende revisie; geen uitgegeven rapport.</p><nav class="office-dash-tabs" aria-label="Weekhistorie">';
     if ($week>=OfficeMarketMonitor::weekEnd($now)->modify('-5 years +7 days')) echo '<a href="?week='.$week->modify('-7 days')->format('Y-m-d').'">Vorige week</a>';
     if ($week<OfficeMarketMonitor::weekEnd($now)) echo '<a href="?week='.$week->modify('+7 days')->format('Y-m-d').'">Volgende week</a><a href="'.$path.'">Actueel</a>';
     echo '</nav>';

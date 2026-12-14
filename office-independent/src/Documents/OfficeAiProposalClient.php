@@ -88,6 +88,20 @@ final class OfficeAiProposalClient {
     return $result;
   }
 
+  /** CLI-only fixed public week scan; no internal records or arbitrary search input. */
+  public static function researchMarketWeek(string $week): array {
+    require_once __DIR__.'/OfficeMarketMonitor.php';
+    require_once __DIR__.'/OfficeMarketWeeklyResearch.php';
+    if(PHP_SAPI!=='cli'||!OfficeMarketMonitor::enabled()||getenv('OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED')!=='enabled'
+        ||!OfficeMarketWeeklyResearch::enabled())throw new \RuntimeException('AI market week request denied.');
+    $date=OfficeMarketMonitor::selectedWeek($week,new \DateTimeImmutable('now'));
+    if($date->format('Y-m-d')!==$week)throw new \RuntimeException('Market week denied.');
+    $result=self::send(['kind'=>'market_week_research','week_end'=>$week,'public_scope_confirmed'=>true]);
+    if(($result['source']['week_end']??null)!==$week||!is_array($result['marketWeekResearch']??null))
+        throw new \RuntimeException('Market research week not confirmed.');
+    return OfficeMarketWeeklyResearch::validate($result['marketWeekResearch'],$date);
+  }
+
   private static function send(array $payload): array {
     if (!function_exists('curl_init')) throw new \RuntimeException('AI is nog niet geconfigureerd.');
     if (getenv('OFFICE_TEST_AI_PROPOSALS_ENABLED')!=='enabled' || (isset($payload['projectId']) && (getenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED')!=='enabled' || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED')!=='enabled'))) throw new \RuntimeException('AI disabled.');

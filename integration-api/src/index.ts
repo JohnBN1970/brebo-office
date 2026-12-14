@@ -6,6 +6,8 @@ import { createAgentProvider, translateOnSiteText, observeMaintenancePhoto } fro
 import { maintenancePhotoRequestSchema } from "./agent-maintenance-photo";
 import { maintenanceTextRequestSchema } from "./agent-maintenance-text";
 import { marketImpactRequestSchema } from "./agent-market-impact";
+import { marketWeekRequestSchema, MARKET_WEEK_RESERVATION } from "./agent-market-week";
+import { researchMarketWeek } from "./openai";
 import { proposeMarketImpact } from "./openai";
 import { rewriteMaintenanceText, readMailProposal } from "./openai";
 import { mailReadRequestSchema } from "./agent-mail-read";
@@ -339,6 +341,27 @@ async function agentProposal(request: Request, env: Env, path: string, requestId
       return Response.json({status:"ok",request_id:requestId,proposal:{
         text:"Concept onderzoeksopzet; geen bronnen geverifieerd.",suggestedTools:[],humanReviewRequired:true,
         innovationFeasibility:result,source:{category:parsed.data.category,questionSha256:parsed.data.questionSha256}
+      }},{headers:{"Cache-Control":"no-store, private"}});
+    }catch(error){
+      if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);
+      if(error instanceof ProviderResponseError)return errorResponse(502,"provider_error","AI provider failed.",requestId);
+      throw error;
+    }
+  }
+
+  if(raw && typeof raw==="object" && "kind" in raw && raw.kind==="market_week_research"){
+    const marketFlags=env as Env & { OFFICE_AGENT_MARKET_WEEK_ENABLED?:string; OFFICE_AGENT_MARKET_WEEK_PUBLIC_VERIFIED?:string };
+    if(marketFlags.OFFICE_AGENT_MARKET_WEEK_ENABLED!=="enabled"||marketFlags.OFFICE_AGENT_MARKET_WEEK_PUBLIC_VERIFIED!=="enabled")
+      return errorResponse(404,"not_found","Endpoint not found.",requestId);
+    const parsed=marketWeekRequestSchema.safeParse(raw);
+    if(!parsed.success)return errorResponse(400,"invalid_request","Invalid weekly market research request.",requestId);
+    const usageError=await reserveAgentUsage(env,requestId,new TextEncoder().encode(body).byteLength,MARKET_WEEK_RESERVATION);
+    if(usageError)return usageError;
+    try{
+      const result=await researchMarketWeek(parsed.data,env);
+      return Response.json({status:"ok",request_id:requestId,proposal:{
+        text:"Openbare sectoranalyse; menselijke controle vereist.",suggestedTools:[],humanReviewRequired:true,
+        marketWeekResearch:result,source:{week_end:parsed.data.week_end}
       }},{headers:{"Cache-Control":"no-store, private"}});
     }catch(error){
       if(error instanceof ProviderTimeoutError)return errorResponse(504,"provider_timeout","AI provider timed out.",requestId);

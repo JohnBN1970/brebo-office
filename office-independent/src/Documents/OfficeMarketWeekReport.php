@@ -18,13 +18,34 @@ final class OfficeMarketWeekReport
         $chapter=static function(string $title,array $blocks)use(&$chapters,&$serial):void{$chapters[]=['id'=>'market-chapter-'.(++$serial),'title'=>$title,'blocks'=>$blocks];};
         $reviewed=count(array_filter($data['rows'],static fn($r)=>is_array($r['assessment']??null)));
         $incomplete=count(array_filter($data['sources'],static fn($s)=>$s['status']!=='ok'||($s['scheduled']['status']??null)!=='ok'));
+        require_once __DIR__.'/OfficeMarketWeeklyResearch.php';
+        $research=$data['research']??null;
+        $analysisStatus=$data['analysis_status']??'source_screening_only';
+        $analysisLabel=match($analysisStatus){
+            'sources_found'=>'Automatisch openbare-bronnenconcept; broncitaten aanwezig, inhoud en publicatiedata onafhankelijk te controleren.',
+            'no_sources'=>'Automatische zoekronde: geen bruikbare gedateerde broncitaten; geen uitspraak over afwezigheid van ontwikkelingen.',
+            'research_failed'=>'Automatische inhoudsanalyse niet beschikbaar; bronconcept behouden.',
+            'not_enabled'=>'Automatische inhoudsanalyse niet geactiveerd; bronconcept behouden.',
+            default=>'Alleen bronselectie en eventuele reeds onafhankelijk beoordeelde notities.',
+        };
         $chapter('Managementsamenvatting',[
             $block('CONCEPT - geen definitieve juridische, technische of financiële vrijgave. Week eindigend '.$data['week_end'].' 08:00 Europe/Amsterdam.'),
             $block('Vastlegging '.$meta['id'].' · '.$meta['created_at'].' UTC · SHA-256 '.$meta['content_sha256']),
-            $block(($data['origin']??null)==='scheduled'?'Automatisch bronconcept. AI-inhoudsanalyse nog niet uitgevoerd; alleen bronselectie en eventuele reeds onafhankelijk beoordeelde notities.':'Handmatige vastlegging van bronselectie en beoordelingen.'),
+            $block(($data['origin']??null)==='scheduled'?$analysisLabel:'Handmatige vastlegging van bronselectie en beoordelingen.'),
             $block(count($data['rows']).' bronkandidaten; '.$reviewed.' onafhankelijk beoordeeld. '.$incomplete.' bronnen niet volledig opgehaald of geconfigureerd. Ontbrekend bewijs is geen nulontwikkeling.'),
             $block('Controleer bronuitval, toepasselijkheid en eventuele inwerkingtreding. Geen automatische prijs-, MJOP-, calculatie- of werkbegrotingswijziging.'),
         ]);
+        if($analysisStatus==='sources_found'&&is_array($research)){
+            $developments=[];
+            foreach($research['items'] as $item){
+                $developments[]=$block($item['summary'],'heading');
+                $developments[]=$block($item['category'].' · '.$item['classification'].' · publicatiedatum volgens bronanalyse '.$item['publication_date']);
+                foreach(OfficeMarketWeeklyResearch::FIELDS as $key=>$label)if($key!=='summary')$developments[]=$block($label.': '.$item[$key]);
+                foreach($item['sources'] as $source)$developments[]=$block('Bron: '.$source['title']."\n".$source['url']);
+            }
+            $developments[]=$block('AI-brononderzoek: '.$research['search_calls'].' zoekacties · antwoordbewijs SHA-256 '.$research['response_sha256'].'. Geen garantie op volledige marktdekking.');
+            $chapter('Wekelijkse sectoranalyse (AI-concept)',$developments);
+        }
         $items=[];$actions=[];
         foreach($data['rows'] as $row){
             $items[]=$block($row['title'],'heading');
@@ -48,7 +69,7 @@ final class OfficeMarketWeekReport
             }
         }
         if(!$items)$items[]=$block('Geen relevante kandidaten vastgelegd; controleer de bronstatus.');
-        $chapter('Ontwikkelingen en consequenties',$items);
+        $chapter('Aanvullend bronregister en beoordeelde notities',$items);
         if(!$actions)$actions[]=$block('Herstel ontbrekende bronnen en beoordeel nieuwe publicaties.');
         $chapter('Aanbevolen vervolgstappen',$actions);
         $sources=[];
