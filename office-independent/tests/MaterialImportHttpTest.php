@@ -134,6 +134,7 @@ try{
  supplierProfilesHttpFixture($db,$mailCatalogueTokens,$request,$expect,$hidden);
  genericMailPublicationHttpFixture($db,$mailCatalogueTokens,$request,$expect,$hidden);
  salesPublishHttpFixture($db,$mailCatalogueTokens,$request,$expect,$hidden);
+ allBusinessMailCrmRecognitionFixture($db,$mailCatalogueTokens,$request,$expect);
  salesSupplierOnboardingHttpFixture($db,$mailCatalogueTokens,$request,$expect,$hidden);
  echo "MATERIAL_HTTP_MYSQL=PASS\n";
 }catch(Throwable $e){

@@ -225,8 +225,17 @@ final class MaterialSupplierRegistry
             $glnRelation=(int)$binding['id'];
         }
         $matches=$this->crmMatches($identity['name'],$search);
+        require_once dirname(__DIR__).'/Crm/OfficeCrmMailRelationCandidates.php';
+        $mailId=(int)($preview['message_id']??0);
+        $mailRecognition=(new \Brebo\Office\Crm\OfficeCrmMailRelationCandidates($this->db))
+            ->forMessages([$mailId],$this->actor,static fn(string $id):bool=>true)[$mailId]??null;
+        if($mailRecognition===null)throw new DomainException('Oorspronkelijke zakelijke e-mail kan niet worden gecontroleerd.');
+        $mailMatches=$mailRecognition['candidates'];
+        $combined=[];
+        foreach(array_merge($matches,$mailMatches)as$m)$combined[(string)$m['id']]=$m;
+        $matches=array_values($combined);
         if($glnRelation!==null)$matches=$this->query('SELECT id,display_name,relation_kind,status FROM office_crm_relations WHERE id=?',[$glnRelation])->fetchAll(PDO::FETCH_ASSOC);
-        $canCreate=$glnRelation===null&&$matches===[]&&$this->crmMatches($identity['name'])===[];
+        $canCreate=$glnRelation===null&&$matches===[]&&$mailMatches===[]&&$this->crmMatches($identity['name'])===[];
         $legacy=$this->query("SELECT s.code,s.name FROM brebo_supplier s
             WHERE s.active=1 AND NOT EXISTS(SELECT 1 FROM office_material_supplier_events e WHERE e.supplier_id=s.id)
             ORDER BY s.name,s.id LIMIT 51")->fetchAll(PDO::FETCH_ASSOC);
@@ -241,6 +250,23 @@ final class MaterialSupplierRegistry
         if($registered!==null&&$registered!==$relation)throw new DomainException('GLN is gekoppeld aan een andere CRM-leverancier.');
         if($this->query("SELECT 1 FROM office_crm_external_identities WHERE provider_code='sales005_gln' AND relation_id=? AND external_id<>? LIMIT 1",[$relation,$gln])->fetchColumn()!==false)
             throw new DomainException('GLN wijkt af van de eerder bevestigde CRM-leverancier.');
+    }
+
+    /** Store the first explicit GLN confirmation and its source reference atomically.
+     * The immutable original attachment supplies the archive SHA; the evidence key
+     * also retains the selected XML SHA, message attachment and approving operator.
+     * Never overwrite the original supplier-binding event.
+     */
+    private function confirmSalesGln(int $relation,string $gln,int $attachment,string $entryHash):void{
+        $registered=$this->registeredGlnRelation($gln);
+        if($registered!==null){
+            if($registered!==$relation)throw new DomainException('GLN is al gekoppeld.');
+            return;
+        }
+        $this->query("INSERT INTO office_crm_external_identities(provider_code,external_id,relation_id) VALUES('sales005_gln',?,?)",[$gln,$relation]);
+        $evidence=$attachment.':'.$this->actor.':'.$entryHash;
+        if(strlen($evidence)>128)throw new DomainException('Bronidentiteit is te lang.');
+        $this->query("INSERT INTO office_crm_external_identities(provider_code,external_id,relation_id) VALUES('sales005_gln_evidence',?,?)",[$evidence,$relation]);
     }
 
     /** Verify the original source again and make CRM role, canonical binding
@@ -287,7 +313,8 @@ final class MaterialSupplierRegistry
                 $this->assertSalesGln($supplier,$plan['gln']);
                 $owner=$this->salesHistoryOwner($plan['gln'],$supplier);
                 if($owner!==null&&$owner!==$supplier)throw new DomainException('GLN hoort bij een andere eerdere leverancier.');
-                // Already bound: reuse, without creating an unaudited new GLN binding.
+                // Also retain the first source-bound GLN confirmation for a pre-existing binding.
+                $this->confirmSalesGln($relation,$plan['gln'],$attachment,$entryHash);
                 $this->db->commit();return $supplier;
             }
             if($code!==''&&$this->query('SELECT 1 FROM brebo_supplier WHERE code=? AND active=1',[$code])->fetchColumn()===false)
@@ -297,7 +324,7 @@ final class MaterialSupplierRegistry
             $this->assertSalesGln($supplier,$plan['gln']);
             $owner=$this->salesHistoryOwner($plan['gln'],$supplier);
             if($owner!==null&&$owner!==$supplier)throw new DomainException('GLN hoort bij een andere eerdere leverancier.');
-            if($registered===null)$this->query("INSERT INTO office_crm_external_identities(provider_code,external_id,relation_id) VALUES('sales005_gln',?,?)",[$plan['gln'],$relation]);
+            $this->confirmSalesGln($relation,$plan['gln'],$attachment,$entryHash);
             $this->db->commit();return $supplier;
         }catch(Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
         finally{$this->db->query("SELECT RELEASE_LOCK('office_test_material_supplier_bind')");}

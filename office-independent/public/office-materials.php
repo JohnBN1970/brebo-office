@@ -283,18 +283,27 @@ try{
  $mailView=($_GET['view']??'')==='mail_catalogues'&&$reviewToken==='';
  if($mailView&&!$mailAvailable){http_response_code(403);exit('Geen toegang tot zakelijke materiaalbronnen.');}
  if($mailView&&($_SERVER['REQUEST_METHOD']??'')!=='GET'&&!$salesPublish&&!$salesOnboard){header('Allow: GET, POST');http_response_code(405);exit;}
- $mailCandidates=[];$mailPreview=null;$mailError='';$salesPlan=null;$salesError='';$salesSupplierId=null;
+ $mailCandidates=[];$mailPreview=null;$mailError='';$salesPlan=null;$salesError='';$salesSupplierId=null;$mailCrmRecognition=[];$mailCrmRecognizer=null;
  $onboarding=null;$onboardingError='';$onboardSearch=is_string($_GET['onboard_q']??null)?mb_substr(trim($_GET['onboard_q']),0,120):'';
  if($mailView){
   try{
    $mailSource=new \Brebo\Office\Materials\MaterialMailCatalogueSource($db);
    $mailCandidates=$mailSource->candidates($operator->operatorId);
+   require_once dirname(__DIR__).'/src/Crm/OfficeCrmMailRelationCandidates.php';
+   $mailCrmRecognizer=new \Brebo\Office\Crm\OfficeCrmMailRelationCandidates($db);
+   try{$mailCrmRecognition=$mailCrmRecognizer->forMessages(array_column($mailCandidates,'message_id'),$operator->operatorId,static fn(string $id):bool=>true);}
+   catch(Throwable $recognitionError){error_log('office_material_mail_crm_recognition_unavailable: '.$recognitionError::class);}
    if(isset($_GET['attachment_id'])){
     $attachment=filter_var($_GET['attachment_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $entry=$_GET['entry']??null;
     $mailPage=filter_var($_GET['mail_page']??'0',FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>199]]);
     if(!is_int($attachment)||!is_int($mailPage)||($entry!==null&&(!is_string($entry)||strlen($entry)>512)))throw new DomainException('Ongeldige bronselectie.');
     $mailPreview=$mailSource->read($operator->operatorId,$attachment,$entry,$mailPage);
+    $sourceMailId=$mailPreview['message_id'];
+    if(!isset($mailCrmRecognition[$sourceMailId])){
+     try{$mailCrmRecognition+=$mailCrmRecognizer->forMessages([$sourceMailId],$operator->operatorId,static fn(string $id):bool=>true);}
+     catch(Throwable $recognitionError){error_log('office_material_mail_crm_recognition_unavailable: '.$recognitionError::class);}
+    }
     if(isset($mailPreview['catalogue'])&&!isset($_GET['sales_supplier_id'])&&$registry->canOnboardSales()){
      try{$onboarding=$registry->salesOnboardingProposal($mailPreview,$onboardSearch);}
      catch(DomainException|InvalidArgumentException $error){$onboardingError=$error->getMessage();}
@@ -347,12 +356,18 @@ header('Content-Type: text/html; charset=utf-8');
 <?php if($mailView):?>
 <section class="stock-panel"><h2>Ontvangen prijslijsten</h2><p class="muted">Mogelijke prijslijstbronnen uit originele zakelijke mailbijlagen, zonder downloaden of opnieuw uploaden. SALES-XML gebruikt de specifieke cataloguscontrole. Andere ondersteunde bestanden gebruiken de bestaande materiaalherkenning, uitsluitend na expliciete bevestiging. ZIP en gzip worden begrensd uitgelezen; kies bij meerdere bestanden het gewenste onderdeel.</p>
 <?php if($mailError!==''):?><p class="material-warning" role="alert"><?=$h($mailError)?></p><?php endif?>
-<div class="table"><table><thead><tr><th>Ontvangen</th><th>Onderwerp</th><th>Bestand</th><th>Bytes</th><th>Actie</th></tr></thead><tbody>
-<?php foreach($mailCandidates as$candidate):?><tr><td><?=$h($candidate['received_at'])?></td><td><?=$h($candidate['subject'])?></td><td><?=$h($candidate['filename'])?></td><td><?=$h($candidate['byte_size'])?></td><td><a href="?<?=$h(http_build_query(['view'=>'mail_catalogues','attachment_id'=>$candidate['id']]))?>">Bron controleren</a></td></tr><?php endforeach?>
-<?php if($mailCandidates===[]):?><tr><td colspan="5">Geen toegankelijke zakelijke bijlagen met ondersteund materiaalbronformaat gevonden.</td></tr><?php endif?>
+<div class="table"><table><thead><tr><th>Ontvangen</th><th>Onderwerp</th><th>CRM-herkenning e-mail</th><th>Bestand</th><th>Bytes</th><th>Actie</th></tr></thead><tbody>
+<?php foreach($mailCandidates as$candidate):$recognition=$mailCrmRecognition[(int)$candidate['message_id']]??null;?><tr><td><?=$h($candidate['received_at'])?></td><td><?=$h($candidate['subject'])?></td><td><?php if($recognition!==null):?><strong><?=$h(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($recognition))?></strong><?php if(in_array($recognition['status'],['known_supplier','known_relation'],true)):?> · <?=$h($recognition['candidates'][0]['display_name'])?><?php endif?><br><a href="/office-test/email?inspect_mail=<?=(int)$candidate['message_id']?>#mailbord">E-mail en CRM controleren</a><?php else:?>Niet vastgesteld<?php endif?></td><td><?=$h($candidate['filename'])?></td><td><?=$h($candidate['byte_size'])?></td><td><a href="?<?=$h(http_build_query(['view'=>'mail_catalogues','attachment_id'=>$candidate['id']]))?>">Bron controleren</a></td></tr><?php endforeach?>
+<?php if($mailCandidates===[]):?><tr><td colspan="6">Geen toegankelijke zakelijke bijlagen met ondersteund materiaalbronformaat gevonden.</td></tr><?php endif?>
 </tbody></table></div><p class="muted">Maximaal 50 recente passende bijlagen; selectie vereist mailbox- en materiaalimportrecht.</p></section>
 <?php if(is_array($mailPreview)):$archive=$mailPreview['archive'];$baseQuery=['view'=>'mail_catalogues','attachment_id'=>$mailPreview['attachment_id']];?>
 <section class="stock-panel"><h2><?=$h($mailPreview['filename'])?></h2>
+<?php $sourceRecognition=$mailCrmRecognition[(int)$mailPreview['message_id']]??null;if($sourceRecognition!==null):?>
+<div><h3>Leveranciersherkenning vanuit de e-mail</h3><p><strong><?=$h(\Brebo\Office\Crm\OfficeCrmMailRelationCandidates::label($sourceRecognition))?></strong> · <?=$h($sourceRecognition['address']?:'Afzender niet eenduidig')?></p>
+<?php if($sourceRecognition['forwarded']):?><p>Oorspronkelijke afzender uit doorgestuurde tekst: controleren, niet automatisch koppelen aan de doorstuurder.</p><?php endif?>
+<?php foreach($sourceRecognition['candidates']as$c):?><p><a href="/office-test/crm/relaties/detail?id=<?=$h($c['id'])?>"><?=$h($c['display_name'])?></a> · <?=$c['supplier']?'Leverancier':'Geen leveranciersrol'?> · <?=$h($c['reason'])?></p><?php endforeach?>
+<p><a href="/office-test/email?inspect_mail=<?=(int)$mailPreview['message_id']?>#mailbord">Open oorspronkelijke e-mail en CRM-voorstellen</a></p></div>
+<?php endif?>
 <p>Bronintegriteit gecontroleerd. <?=$h($archive['format'])?> · <?=$h($archive['archive_bytes'])?> bytes origineel · <?=$h($archive['expanded_bytes'])?> bytes uitgepakt.</p>
 <?php if($archive['status']==='selection_required'):?><h3>Kies het bronbestand</h3><div class="table"><table><thead><tr><th>Archiefbestand</th><th>Bytes</th><th>Actie</th></tr></thead><tbody>
 <?php foreach($archive['entries']as$entry):?><tr><td><?=$h($entry['name'])?></td><td><?=$h($entry['size'])?></td><td><a href="?<?=$h(http_build_query($baseQuery+['entry'=>$entry['name']]))?>">Controleren</a></td></tr><?php endforeach?>
