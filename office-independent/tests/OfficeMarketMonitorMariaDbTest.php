@@ -187,6 +187,47 @@ try {
     $raw['labor']['cents']='10001';
     $check($financeClass::amounts(['kind'=>'measure','baseline_cents'=>10001],$raw)['labor']['cents']===10001,'Explicit MJOP split reconciles');
     try{$financial->preview('1',$iid,$ir['content_sha256'],'r1','maintenance','2026-10','2026-11',$raw,'CI');throw new LogicException('No project cost baseline');}catch(DomainException){$check(true,'No unsupported project amount');}
+    // Real native maintenance repository/ACL and an immutable approved impact,
+    // with an explicit one-record cost distribution. No live AI transport.
+    foreach([
+        'office_buildings'=>'(id BIGINT UNSIGNED PRIMARY KEY,building_name VARCHAR(100),street_address VARCHAR(100),postal_code VARCHAR(12),city VARCHAR(100),active INT) ENGINE=InnoDB',
+        'office_project_buildings'=>'(project_id BIGINT,building_id BIGINT)',
+    ] as $table=>$definition){$db->exec('CREATE TABLE '.$table.' '.$definition);$created[]=$table;}
+    $db->exec("INSERT INTO office_buildings VALUES(100,'CI building','CI street','0000AA','CI city',1)");
+    $db->exec('INSERT INTO office_project_buildings VALUES(10,100)');
+    require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceSchema.php';
+    $ms=\Brebo\Office\Maintenance\OfficeMaintenanceSchema::class;
+    foreach($ms::statements('mysql') as $sql)$db->exec($sql);
+    foreach(array_keys($ms::COLUMNS) as $table)$created[]=$table;
+    $d=['elements'=>[['id'=>'e1','name'=>'CI Kozijn','replacement_cost_cents'=>50000]],
+        'measures'=>[['id'=>'m1','description'=>'CI Onderhoud','unit_cost_cents'=>10001]]];
+    $q=$db->prepare('INSERT INTO office_maintenance_dossiers(building_id,revision,payload,created_by_operator_id,updated_by_operator_id) VALUES(100,1,?,1,1)');
+    $q->execute([json_encode($d,JSON_THROW_ON_ERROR)]);
+    $maintenanceAnswer=static function(array $payload)use($check):array{
+        $check($payload['candidates'][1]===['ref'=>'r2','kind'=>'measure','label'=>'CI Onderhoud'],'Provider only receives aliased maintenance record');
+        return ['humanReviewRequired'=>true,'suggestedTools'=>[],'source'=>['source_sha256'=>$payload['source_sha256'],'context_sha256'=>$payload['context_sha256']],
+            'marketImpact'=>['human_review_required'=>true,'limitations'=>'Fictieve CI-uitkomst','findings'=>[['ref'=>'r2','relevance'=>'possible','financial_direction'=>'increase_possible',
+            'quality'=>'Toetsen','lifespan'=>'Onbekend','execution'=>'Controleren','reason'=>'Fictieve bron','next_check'=>'Controleer toepasselijkheid']]]];
+    };
+    $mi=new $impactClass($db,$maintenanceAnswer);$mp=$mi->preview('1',$pub,'maintenance',100,0,$session,$secret);
+    $mid=$mi->request('1',$pub,'maintenance',100,0,$session,$secret,$mp['ticket'],true);
+    $mr=$mi->read('2',$mid);$mi->review('2',$mid,$mr['content_sha256'],'approved','CI bron en maatregel gecontroleerd');
+    $hash=$mr['content_sha256'];$args=['1',$mid,$hash,'r2','maintenance','2026-10','2026-11',$raw,'CI onderbouwde componenten'];
+    $f=$financial->preview(...$args);
+    $check($f['scenario']['after_cents']===10701&&$f['scenario']['difference_cents']===700,'Full maintenance scenario from canonical amount');
+    try{$financial->capture(...[...$args,str_repeat('0',64)]);throw new LogicException('Forged preview');}catch(DomainException){$check(true,'Financial capture binds exact preview');}
+    try{$financial->preview('2',$mid,$hash,'r2','maintenance','2026-10','2026-11',$raw,'CI');throw new LogicException('No finance create grant');}catch(DomainException){$check(true,'Financial create grant required');}
+    try{$financial->preview('1',$mid,$hash,'r2','new_build','2026-10','2026-11',$raw,'CI');throw new LogicException('New build on MJOP');}catch(DomainException){$check(true,'Maintenance scope boundary');}
+    $fh=$financeClass::previewHash($f);$fid=$financial->capture(...[...$args,$fh]);
+    $check($financial->capture(...[...$args,$fh])===$fid,'Idempotent financial snapshot');
+    $fr=$financial->read('2',$fid,$mid);
+    $check($fr['current']&&$fr['status']==='pending'&&(int)$fr['data']['scenario']['rows']['labor']['target']['id']===$revision,'Immutable source index proof');
+    try{$financial->review('1',$fid,$mid,$fr['content_sha256'],'approved','Self');throw new LogicException('Financial self approval');}catch(DomainException){$check(true,'Financial four eyes');}
+    $financial->review('2',$fid,$mid,$fr['content_sha256'],'approved','CI finance review');
+    $check($financial->read('1',$fid,$mid)['status']==='approved'&&(int)$db->query('SELECT revision FROM office_maintenance_dossiers WHERE building_id=100')->fetchColumn()===1,'Financial approval never changes native dossier');
+    $later=$index->create('1',$make('labor','2026-11','108'),$now);
+    $check(!$financial->read('1',$fid,$mid)['current'],'New index revision invalidates current financial evidence');
+    $check($financial->read('1',$fid,$mid)['data']['scenario']['after_cents']===10701,'Old financial evidence retained');
     $db->exec("UPDATE office_projects SET title='New revision' WHERE id=10");
     $check(!$impact->read('1',$iid)['current'],'Approved evidence visibly stale after domain revision');
     $db->exec("DELETE FROM office_project_memberships WHERE project_id=10 AND operator_id=2");

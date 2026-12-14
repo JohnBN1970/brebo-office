@@ -98,7 +98,14 @@ final class OfficeMarketImpactFinance
     }
     private function lock(callable $work):mixed{
         if((int)$this->db->query("SELECT GET_LOCK('office_market_monitor_import',0)")->fetchColumn()!==1)throw new DomainException('Bron of impactregister wordt bijgewerkt.');
-        try{return $work();}finally{$this->db->query("SELECT RELEASE_LOCK('office_market_monitor_import')");}
+        try{
+            // The index service acquires this same session lock recursively. Keep it
+            // until the capture/review finishes so a competing index revision cannot
+            // slip between its calculation and the evidence write.
+            if((int)$this->db->query("SELECT GET_LOCK('office_market_index_write',0)")->fetchColumn()!==1)
+                throw new DomainException('Indexregister wordt bijgewerkt.');
+            try{return $work();}finally{$this->db->query("SELECT RELEASE_LOCK('office_market_index_write')");}
+        }finally{$this->db->query("SELECT RELEASE_LOCK('office_market_monitor_import')");}
     }
     public function prepare(string $actor,int $proposalId,string $expected,string $ref,string $scope,string $from,string $to,array $raw,string $basis):array{
         $this->access($actor,'impact_finance_create');
