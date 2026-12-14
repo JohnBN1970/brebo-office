@@ -109,7 +109,7 @@ for($i=1000;$i<=1201;$i++) {
     $id=str_pad(dechex($i),32,'0',STR_PAD_LEFT);
     $public=OfficeMarketingContentDraft::validate(['title'=>'Fictieve openbare tekst']);
     $json=json_encode($public,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
-    $statement=$db->prepare("INSERT INTO office_marketing_content_revisions(content_id,revision,actor_id,content_author_id,action,state,draft_json,content_hash,note,created_at) VALUES (?,1,'7','7','created','draft',?,?,'','2040-01-01 00:00:00')");
+    $statement=$db->prepare("INSERT INTO office_marketing_content_revisions(content_id,revision,actor_id,content_author_id,action,state,draft_json,content_hash,note,created_at) VALUES (?,1,'7','7','created','draft',?,?,'','2031-01-01 00:00:00')");
     $statement->execute([$id,$json,hash('sha256',$json)]);
 }
 $plans=$store->catalogue('7','plan');
