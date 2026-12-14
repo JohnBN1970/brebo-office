@@ -107,15 +107,24 @@ assert(substr_count($dossierClass::categoryNavigation(42,'vgm','toolbox'),'class
 assert($dossierClass::categoryNavigation(42,'extra-werk')==='');
 $onsiteRoute='/office-test/projecten/onsite-meldingen?id=42';
 $enabledCategories=$dossierClass::categoryNavigation(42,'dossier','spraak','',true);
-assert(substr_count($enabledCategories,'class="project-category-card"')===11);
+assert(substr_count($enabledCategories,'class="project-category-card"')===10);
 assert(substr_count($enabledCategories,'aria-current="page"')===1);
-assert(str_contains($enabledCategories,'href="'.$onsiteRoute.'"'));
+assert(!str_contains($enabledCategories,$onsiteRoute));
+assert(substr_count($controller,'class="project-onsite-action"')===1);
 assert(!str_contains($categories,'onsite-meldingen'));
 assert(!str_contains($dossierClass::categoryNavigation(42,'vgm','toolbox','',true),'onsite-meldingen'));
 assert(!isset($dossierClass::forTab('dossier')['onsite-meldingen']));
-assert(str_contains($dossierClass::speechNotice(42,'spraak',true,true),$onsiteRoute));
+assert(str_contains($dossierClass::speechNotice(42,'spraak',true,true),'OnSite-functie bovenaan'));
 assert(str_contains($dossierClass::speechNotice(42,'spraak',false,true),'nog niet vrijgegeven'));
 assert(!str_contains($dossierClass::speechNotice(42,'spraak',false,false),$onsiteRoute));
 assert(!str_contains($dossierClass::speechNotice(42,'spraak',false,false),'nog niet vrijgegeven'));
 assert($dossierClass::speechNotice(42,'foto',true,true)==='');
 echo "PROJECT_WORKSPACE_CONTENT_CARDS_OK\n";
+
+$onsiteController=file_get_contents(__DIR__.'/../public/office-onsite-project-reports.php');
+assert(str_contains($onsiteController,'project-onsite-canvas'));
+assert(str_contains($onsiteController,'project-onsite-photo'));
+assert(str_contains($onsiteController,'loading="lazy"'));
+assert(str_contains($onsiteController,'managerPhoto($operatorId,$project'));
+assert(str_contains($onsiteController,"?'inline':'attachment'"));
+echo "PROJECT_ONSITE_CANVAS_CONTRACT_OK\n";

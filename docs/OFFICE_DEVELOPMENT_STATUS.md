@@ -1,5 +1,8 @@
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**14 december 2026 — OnSite ontvangst en projectcanvas [#2546](https://github.com/JohnBN1970/brebo-office/issues/2546), in bouw:** iPhone→Office ontvangst fysiek bevestigd na eigendomscorrectie private originals (ORIGINALS_WRITE=PASS; [bewijs](https://github.com/JohnBN1970/brebo-office/issues/2546#issuecomment-7696690487)); diagnose #2552 gemerged als 06db07fe. Eerste UX-batch: OnSite als projectkopactie in plaats van dossiercategorie, inbox en uitgaande communicatie op één responsief scherm, foto inline via bestaande managerPhoto-ACL en optionele download. Geen nieuwe opslag of appwijziging. Bronregressies aangepast; CI, integratie, uitrol en echte fotoacceptatie open. Volledige projectcanvas-sanering, native berichtdetails/retourketen en duurzame opslagrechten volgen nog; geen productie.
+
+
 **14 december 2026 — OnSite mobiele melding [#2546](https://github.com/JohnBN1970/brebo-office/issues/2546), geblokkeerd:** browserherstel #2551 gemerged en VPS-release `2638c28e` bevestigd. iPhone houdt melding lokaal; POST blijft HTTP 503 en serverlog meldt RuntimeException. Opdrachtgever bevestigt Linux-opslagrechten r/w/x, CLI-modules en fictieve syntactisch geldige Bearer-token geeft 401 device_not_linked (runtime, DB, opslaginitialisatie en tokenlookup bereikt). Exacte uitzondering in daadwerkelijke verwerking nog niet vastgesteld. Gerichte allowlist-diagnostiek in API logt uitsluitend bekende interne foutcodes, geen vrije exceptiontekst, token, pad of payload; HTTP-respons en beveiligingsgrenzen ongewijzigd. CI/merge/VPS en herproef vereist; geen schema, flags, appbuild of productie gewijzigd.
 
 
