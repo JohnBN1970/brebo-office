@@ -30,7 +30,7 @@ github_key="$config/github-issues-token"
 broker_file="$lib/companycontrol-development-broker.py"
 build_file="$lib/codex/build.py"
 broker_blob=015f70911d4728fd59e0b65daf7105fba23ac18c
-build_blob=4bc245c88f443bfdf8d883766afdfcadb39e6608
+build_blob=95a92cb552a8bd45c88862c7e7802969e33b17c2
 
 root_dir(){
   [[ -d "$1" && ! -L "$1" && $(realpath -e "$1") == "$1" && $(stat -c '%u' "$1") == 0 ]] || fail ROOT_MANAGED_DIRECTORY_REQUIRED
