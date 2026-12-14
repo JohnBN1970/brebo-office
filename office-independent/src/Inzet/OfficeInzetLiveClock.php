@@ -11,6 +11,29 @@ use PDO;
  * Standard deduction is a rule-based estimate, not observed break evidence. */
 final class OfficeInzetLiveClock
 {
+    /** Separate live-display policy; never changes the raw evidence or approval norm. */
+    public static function dayWindow(DateTimeImmutable $day): array
+    {
+        $day=$day->setTimezone(new DateTimeZone('Europe/Brussels'));
+        $start=getenv('OFFICE_ONSITE_LIVE_START');
+        $end=getenv('OFFICE_ONSITE_LIVE_END');
+        $start=$start===false?'06:00':$start;
+        $end=$end===false?'18:00':$end;
+        foreach([$start,$end] as $time) {
+            if(!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$time))
+                throw new \DomainException('Ongeldig OnSite-dagvenster');
+        }
+        if($start>=$end)throw new \DomainException('Ongeldig OnSite-dagvenster');
+        [$sh,$sm]=array_map('intval',explode(':',$start));
+        [$eh,$em]=array_map('intval',explode(':',$end));
+        $from=$day->setTime($sh,$sm);
+        $to=$day->setTime($eh,$em);
+        // Reject non-existent local times at a daylight-saving transition.
+        if($from->format('H:i')!==$start||$to->format('H:i')!==$end)
+            throw new \DomainException('Ongeldig lokaal OnSite-dagvenster');
+        return ['start'=>$from->getTimestamp(),'end'=>$to->getTimestamp(),'start_label'=>$start,'end_label'=>$end];
+    }
+
     public static function read(PDO $db,string $operator,array $projects,?DateTimeImmutable $now=null): array
     {
         require_once dirname(__DIR__).'/Project/OfficeNativeProjectAccess.php';
@@ -21,7 +44,9 @@ final class OfficeInzetLiveClock
         $asOf=$now->getTimestamp();
         $day=$now->setTime(0,0)->getTimestamp();
         $until=$now->setTime(0,0)->modify('+1 day')->getTimestamp();
-        $windows=OfficeInzetStandardTime::windows($day,$until);
+        $window=self::dayWindow($now);
+        $from=$window['start'];$to=$window['end'];
+        $windows=OfficeInzetStandardTime::windows($from,$to);
         if(count($projects)>100)throw new \RuntimeException('Te brede klokscope');
         $check=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='office_onsite_event_inbox'");
         if((int)$check->fetchColumn()!==1)throw new \RuntimeException('OnSite inbox niet beschikbaar');
@@ -35,7 +60,7 @@ final class OfficeInzetLiveClock
             if(!$evidence['available']||!array_key_exists('active',$evidence))throw new \RuntimeException('Geen native klokbron');
             $title=(string)($project['title']??('Project #'.$id));
             $row=static fn(int $person):array=>['person_id'=>$person,'project_id'=>$id,'project'=>$title,'closed_seconds'=>0,'active_since'=>null,
-                    'active_today_seconds'=>0,'session_seconds'=>0,'closed_pause_seconds'=>0,'active_pause_seconds'=>0,'tick_until'=>0,'status'=>'closed','start_label'=>''];
+                    'active_today_seconds'=>0,'session_seconds'=>0,'closed_pause_seconds'=>0,'active_pause_seconds'=>0,'tick_from'=>0,'tick_until'=>0,'status'=>'closed','outside_window'=>false,'start_label'=>''];
             $ambiguous=OfficeInzetActualTime::disputed($evidence);
             foreach($evidence['sessions'] as $session) {
                 $person=(int)$session['person_id'];
@@ -48,7 +73,13 @@ final class OfficeInzetLiveClock
                 if($end>$asOf||$end-$start>86400||$end<=$start||isset($ambiguous[(string)$session['in_event_id']])) {
                     $rows[$key]['status']='review';continue;
                 }
-                $measurement=OfficeInzetStandardTime::measure(max($start,$day),min($end,$until));
+                if($start<$day) {
+                    $rows[$key]['status']='review';continue;
+                }
+                $rows[$key]['outside_window']=$rows[$key]['outside_window']||$start<$from||$end>$to;
+                $effectiveStart=max($start,$from);
+                $effectiveEnd=max($effectiveStart,min($end,$to));
+                $measurement=OfficeInzetStandardTime::measure($effectiveStart,$effectiveEnd);
                 $rows[$key]['closed_seconds']+=$measurement['gross_seconds'];
                 $rows[$key]['closed_pause_seconds']+=$measurement['pause_seconds'];
             }
@@ -59,16 +90,20 @@ final class OfficeInzetLiveClock
                 $opens[$person][]=$key;
                 $start=OfficeInzetCalendar::timestamp((string)$entry['entered_at']);
                 $rows[$key]['start_label']=(new DateTimeImmutable('@'.$start))->setTimezone($now->getTimezone())->format('d-m H:i');
-                if($start>$asOf||$asOf-$start>=86400||isset($ambiguous[(string)$entry['arrival_event_id']])||$rows[$key]['status']==='review') {
+                if($start>$asOf||$start<$day||$asOf-$start>=86400||isset($ambiguous[(string)$entry['arrival_event_id']])||$rows[$key]['status']==='review') {
                     $rows[$key]['status']='review';continue;
                 }
-                $rows[$key]['status']='active';
+                $effectiveStart=max($start,$from);
+                $effectiveEnd=max($effectiveStart,min($asOf,$to));
+                $rows[$key]['status']=$asOf>=$to?'capped':($asOf<$from?'waiting':'active');
                 $rows[$key]['active_since']=$start;
-                $rows[$key]['session_seconds']=$asOf-$start;
-                $measurement=OfficeInzetStandardTime::measure(max($start,$day),$asOf);
+                $rows[$key]['outside_window']=$rows[$key]['outside_window']||$start<$from||$start>=$to;
+                $measurement=OfficeInzetStandardTime::measure($effectiveStart,$effectiveEnd);
+                $rows[$key]['session_seconds']=$measurement['gross_seconds'];
                 $rows[$key]['active_today_seconds']=$measurement['gross_seconds'];
                 $rows[$key]['active_pause_seconds']=$measurement['pause_seconds'];
-                $rows[$key]['tick_until']=min($start+86400,$until);
+                $rows[$key]['tick_from']=$effectiveStart;
+                $rows[$key]['tick_until']=$to;
             }
         }
         // Never add two active clocks for the same person in the visible scope.
@@ -88,7 +123,7 @@ final class OfficeInzetLiveClock
         unset($entry);
         $rows=array_values($rows);
         usort($rows,static fn($a,$b)=>strcmp($a['name'],$b['name'])?:($a['project_id']<=>$b['project_id']));
-        return ['as_of'=>$asOf,'date'=>$now->format('Y-m-d'),'rows'=>$rows,'breaks_available'=>false,'policy'=>OfficeInzetStandardTime::POLICY,'break_windows'=>$windows];
+        return ['as_of'=>$asOf,'date'=>$now->format('Y-m-d'),'rows'=>$rows,'breaks_available'=>false,'policy'=>OfficeInzetStandardTime::POLICY,'break_windows'=>$windows,'day_window'=>$window];
     }
 
     /** Same-origin read-only refresh. Never reload or overwrite an editable form. */
@@ -97,9 +132,9 @@ final class OfficeInzetLiveClock
         $e=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         $url='/office-test/projecten?view=inzet&live_clock=1'.($project===null?'':'&live_project='.$project);
         $html='<section class="project-panel inzet-live-panel" data-onsite-clock-url="'.$e($url).'"><h3>OnSite · lopende klokregistraties</h3>'
-            .'<p>Bruto kloktijd blijft intact. Netto werktijd loopt mee onder aftrek van verstreken standaardpauzes (09:30–09:45, 12:00–12:30, 14:30–14:45). Dit is voorlopig; de normdag wordt pas bij beoordeling geboekt.</p>'
+            .'<p>Originele klokregistraties blijven behouden. Netto werktijd loopt mee binnen het ingestelde dagvenster, onder aftrek van verstreken standaardpauzes (09:30–09:45, 12:00–12:30, 14:30–14:45). Dit is voorlopig; de normdag wordt pas bij beoordeling geboekt.</p>'
             .'<p data-clock-status role="status">Klokbron ophalen…</p><div class="project-table-scroll"><table><thead><tr>'
-            .'<th>Medewerker</th><th>Project</th><th>Status</th><th>Aanwezig sinds</th><th>Lopende bruto klok</th><th>Bruto vandaag</th><th>Standaardpauze</th><th>Netto vandaag</th></tr></thead><tbody data-clock-rows></tbody></table></div>'
+            .'<th>Medewerker</th><th>Project</th><th>Status</th><th>Aanwezig sinds</th><th>Lopende bruto klok</th><th>Bruto binnen venster</th><th>Standaardpauze</th><th>Netto vandaag</th></tr></thead><tbody data-clock-rows></tbody></table></div>'
             .'<noscript>Live weergave vereist JavaScript.</noscript></section>';
         $script=<<<'JS'
 (function(){
@@ -115,21 +150,29 @@ final class OfficeInzetLiveClock
     if(!sample)return;
     const age=Math.max(0,(performance.now()-received)/1000);
     const stale=age>35;
-    note.textContent=stale?'Verbinding niet actueel; klok stilgezet.':'Gecontroleerd '+new Date(sample.as_of*1000).toLocaleTimeString('nl-NL',{timeZone:'Europe/Brussels'})+' · '+sample.rows.length+' medewerker-projectcombinaties';
+    const windowLabel=sample.day_window.start_label+'–'+sample.day_window.end_label;
+    note.textContent=stale?'Verbinding niet actueel; klok stilgezet.':'Dagvenster '+windowLabel+' · Gecontroleerd '+new Date(sample.as_of*1000).toLocaleTimeString('nl-NL',{timeZone:'Europe/Brussels'})+' · '+sample.rows.length+' medewerker-projectcombinaties';
     const fragment=document.createDocumentFragment(), personRows=new Map();
     for(const row of sample.rows){
       const tr=document.createElement('tr');
-      const delta=row.status==='active'?Math.min(age,35,Math.max(0,row.tick_until-sample.as_of)):0;
-      const review=row.status==='review'||(row.status==='active'&&sample.as_of+delta>=row.tick_until);
-      const clock=review?'Controle nodig':row.status==='active'?duration(row.session_seconds+delta):'—';
+      const open=['active','waiting','capped'].includes(row.status);
+      const running=['active','waiting'].includes(row.status);
+      const estimate=sample.as_of+Math.min(age,35);
+      const deltaStart=Math.max(sample.as_of,row.tick_from);
+      const deltaEnd=Math.min(estimate,row.tick_until);
+      const delta=running?Math.max(0,deltaEnd-deltaStart):0;
+      const capped=row.status==='capped'||(running&&estimate>=row.tick_until);
+      const waiting=running&&!capped&&estimate<row.tick_from;
+      const review=row.status==='review';
+      const clock=review?'Controle nodig':open?duration(row.session_seconds+delta):'—';
       const gross=row.closed_seconds+row.active_today_seconds+delta;
       const windows=sample.break_windows||[];
-      const additionalPause=windows.reduce((sum,w)=>sum+Math.max(0,Math.min(sample.as_of+delta,w[1])-Math.max(sample.as_of,w[0])),0);
+      const additionalPause=running?windows.reduce((sum,w)=>sum+Math.max(0,Math.min(deltaEnd,w[1])-Math.max(deltaStart,w[0])),0):0;
       const pause=row.closed_pause_seconds+row.active_pause_seconds+additionalPause;
       const total=review?'Onvolledig':duration(gross);
       const net=review?'Onvolledig':duration(gross-pause);
-      const inBreak=windows.some(w=>sample.as_of+delta>=w[0]&&sample.as_of+delta<w[1]);
-      const state=review?'Controle nodig':row.status==='active'?(stale?'Laatste stand':inBreak?'Standaardpauze':'Ingeklokt'):'Uitgeklokt';
+      const inBreak=windows.some(w=>estimate>=w[0]&&estimate<w[1]);
+      const state=review?'Controle nodig':capped?'Automatisch gestopt – uitklok ontbreekt':stale&&open?'Laatste stand':waiting?'Wacht op starttijd':open?(inBreak?'Standaardpauze':'Ingeklokt'):row.outside_window?'Buiten werktijd – controle':'Uitgeklokt';
       const values=[row.name,row.project,state,row.start_label||'—',clock,total,review?'—':duration(pause),net];
       for(const value of values){const td=document.createElement('td');td.textContent=String(value);tr.append(td);}
       fragment.append(tr);
@@ -150,7 +193,7 @@ final class OfficeInzetLiveClock
       const response=await fetch(root.dataset.onsiteClockUrl,{credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'}});
       if(!response.ok||!(response.headers.get('content-type')||'').includes('application/json'))throw Error('clock');
       const data=await response.json();
-      if(!Number.isFinite(data.as_of)||typeof data.date!=='string'||!Array.isArray(data.rows))throw Error('clock');
+      if(!Number.isFinite(data.as_of)||typeof data.date!=='string'||!Array.isArray(data.rows)||!data.day_window||typeof data.day_window.start_label!=='string'||typeof data.day_window.end_label!=='string')throw Error('clock');
       sample=data;received=performance.now();render();
     }catch(error){
       sample=null;tbody.replaceChildren();
