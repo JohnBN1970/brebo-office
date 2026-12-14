@@ -138,6 +138,7 @@ public final class MainActivity extends Activity {
                 });
             button("Projecten en meldingen synchroniseren",()->{SyncWorker.schedule(this);message("Synchronisatie aangevraagd.");});
             if(Api.isCurrentOfficeTest()) {
+                button("Ontvangen berichten",()->startActivity(new Intent(this,WorkPackagesActivity.class).putExtra("office_mailbox",true)));
                 button("Mijn werkpakketten",()->startActivity(new Intent(this,WorkPackagesActivity.class)));
                 button("Melding, foto of materiaal",()->startActivity(new Intent(this,ProjectReportsActivity.class)));
             }
