@@ -4,6 +4,7 @@ require_once __DIR__.'/../src/Documents/OfficeMarketMonitor.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketMonitorSchema.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketIndex.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketReview.php';
+require_once __DIR__.'/../src/Documents/OfficeMarketImpact.php';
 require_once __DIR__.'/../src/Documents/OfficeMarketWeekReport.php';
 require_once __DIR__.'/../src/Documents/OfficePdfWriter.php';
 require_once __DIR__.'/../src/Documents/OfficeReportPdfRenderer.php';
@@ -119,6 +120,52 @@ try {
     $check($report['status']==='draft'&&str_contains(json_encode($report,JSON_THROW_ON_ERROR),'Controleer fictieve bouwdelen'),'Existing report contract carries reviewed consequence');
     $pdf=OfficeReportPdfRenderer::render($report,$snapshotId);
     $check(str_starts_with($pdf,'%PDF-'),'Existing report PDF renderer');
+    $impactClass=\Brebo\Office\Documents\OfficeMarketImpact::class;
+    $check($impactClass::migrate($db,false)==='PENDING','Impact migration plan');
+    $check($impactClass::migrate($db,true)==='VERIFIED','Impact migration apply');
+    $created[]='office_market_impact_proposals';
+    $check($impactClass::migrate($db,true)==='VERIFIED','Impact migration idempotent');
+    foreach([
+        'office_projects'=>'(id BIGINT PRIMARY KEY,code VARCHAR(50),title VARCHAR(100),status VARCHAR(20))',
+        'office_project_memberships'=>'(project_id BIGINT,operator_id BIGINT,permission VARCHAR(20))'
+    ] as $name=>$def){$db->exec('CREATE TABLE '.$name.' '.$def);$created[]=$name;}
+    $db->exec("INSERT INTO office_projects VALUES (10,'CI-ONLY','Private CI title','active')");
+    $db->exec("INSERT INTO office_project_memberships VALUES (10,1,'manage'),(10,2,'manage'),(10,3,'manage')");
+    $db->exec("INSERT INTO office_module_permissions VALUES (1,'market_monitor','impact_create'),(1,'market_monitor','impact_review'),(2,'market_monitor','impact_review')");
+    foreach(['OFFICE_NATIVE_PROJECTS_ENABLED','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED','OFFICE_TEST_AI_PROPOSALS_ENABLED','OFFICE_TEST_AI_MARKET_IMPACT_ENABLED','OFFICE_TEST_AI_MARKET_IMPACT_PRIVACY_VERIFIED'] as $flag)putenv($flag.'=enabled');
+    putenv('OFFICE_BUILDING_ELEMENTS_SCHEMA_VERIFIED=disabled');
+    $calls=0;
+    $answer=static function(array $payload)use(&$calls,$check):array{
+        ++$calls;$check($payload['candidates']===[['ref'=>'r1','kind'=>'project','label'=>'Project (status: active)']],'Minimal aliased projection');
+        return ['humanReviewRequired'=>true,'suggestedTools'=>[],'source'=>['source_sha256'=>$payload['source_sha256'],'context_sha256'=>$payload['context_sha256']],
+            'marketImpact'=>['human_review_required'=>true,'limitations'=>'Fictieve CI-uitkomst','findings'=>[['ref'=>'r1','relevance'=>'possible','financial_direction'=>'unknown',
+            'quality'=>'Toetsen','lifespan'=>'Onbekend','execution'=>'Controleren','reason'=>'Fictieve bron','next_check'=>'Controleer toepasselijkheid']]]];
+    };
+    $impact=new $impactClass($db,$answer);$pub=(int)$source['id'];$session='fixture-session';$secret=str_repeat('s',32);
+    $p=$impact->preview('1',$pub,'project',10,0,$session,$secret);
+    $check($calls===0,'Preview does not call provider');
+    try{$impact->request('1',$pub,'project',10,0,$session,$secret,$p['ticket'],false);throw new LogicException('No consent');}catch(DomainException){$check(true,'Consent required');}
+    try{$impact->request('1',$pub,'project',10,0,'different',$secret,$p['ticket'],true);throw new LogicException('Invalid session');}catch(DomainException){$check(true,'Preview bound to session');}
+    try{$impact->preview('2',$pub,'project',10,0,$session,$secret);throw new LogicException('No create grant');}catch(DomainException){$check(true,'Separate impact create grant');}
+    $db->exec("UPDATE office_projects SET title='Changed before consent' WHERE id=10");
+    try{$impact->request('1',$pub,'project',10,0,$session,$secret,$p['ticket'],true);throw new LogicException('Stale preview');}catch(DomainException){$check(true,'Stale preview rejected before transport');}
+    $check($calls===0,'No external call on denied preview');
+    $p=$impact->preview('1',$pub,'project',10,0,$session,$secret);
+    $changing=new $impactClass($db,static function(array $payload)use($db,$answer):array{$result=$answer($payload);$db->exec("UPDATE office_projects SET title='Changed during call' WHERE id=10");return $result;});
+    try{$changing->request('1',$pub,'project',10,0,$session,$secret,$p['ticket'],true);throw new LogicException('Stale response');}catch(DomainException){$check(true,'Dossier change during AI prevents persistence');}
+    $check((int)$db->query('SELECT COUNT(*) FROM office_market_impact_proposals')->fetchColumn()===0,'No stale proposal persisted');
+    $p=$impact->preview('1',$pub,'project',10,0,$session,$secret);
+    $iid=$impact->request('1',$pub,'project',10,0,$session,$secret,$p['ticket'],true);
+    $check($impact->request('1',$pub,'project',10,0,$session,$secret,$p['ticket'],true)===$iid&&$calls===2,'Exact repeat does not call provider twice');
+    $ir=$impact->read('2',$iid);$check($ir['status']==='pending'&&$ir['current'],'Proposal persisted pending');
+    try{$impact->review('1',$iid,$ir['content_sha256'],'approved','Zelf');throw new LogicException('Self review');}catch(DomainException){$check(true,'Self-review blocked');}
+    try{$impact->read('3',$iid);throw new LogicException('Inactive');}catch(DomainException){$check(true,'Inactive access blocked');}
+    $impact->review('2',$iid,$ir['content_sha256'],'approved','Fictieve onafhankelijke beoordeling');
+    $check($impact->read('1',$iid)['status']==='approved'&&$db->query('SELECT title FROM office_projects WHERE id=10')->fetchColumn()==='Changed during call','Approval never changes project');
+    $db->exec("UPDATE office_projects SET title='New revision' WHERE id=10");
+    $check(!$impact->read('1',$iid)['current'],'Approved evidence visibly stale after domain revision');
+    $db->exec("DELETE FROM office_project_memberships WHERE project_id=10 AND operator_id=2");
+    try{$impact->read('2',$iid);throw new LogicException('Revoked domain rights');}catch(DomainException){$check(true,'Domain revocation applies to proposal history');}
     $newAssessment=$review->create('1',(int)$source['id'],$source['content_sha256'],[...$input,'summary'=>'Nieuw CI concept']);
     $method->invoke($monitor,'cbs-bouw',$now,'1',static fn()=>str_replace('Renovatie bron','Renovatie derde bronrevisie',$xml));
     $pending=$db->query('SELECT content_sha256 FROM office_market_assessments WHERE id='.(int)$newAssessment)->fetchColumn();

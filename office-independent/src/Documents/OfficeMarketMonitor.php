@@ -39,7 +39,7 @@ final class OfficeMarketMonitor
     public function allows(string $actor, string $permission = 'read'): bool
     {
         if (!self::enabled() || !preg_match('/^[1-9][0-9]{0,18}$/D', $actor)
-            || !in_array($permission, ['read', 'import', 'index_create', 'index_review', 'assessment_create', 'assessment_review', 'report_create'], true)) return false;
+            || !in_array($permission, ['read', 'import', 'index_create', 'index_review', 'assessment_create', 'assessment_review', 'report_create', 'impact_create', 'impact_review'], true)) return false;
         $q = $this->db->prepare("SELECT COUNT(DISTINCT p.permission) FROM office_module_permissions p
             JOIN office_operator_accounts a ON a.id=p.operator_id AND a.active=1
             WHERE p.operator_id=? AND p.module='market_monitor' AND p.permission IN ('read', ?)");
