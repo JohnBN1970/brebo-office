@@ -22,3 +22,7 @@ Bestaande adapter- en MySQL-integratiecontroles uitgebreid: maximale invoer, man
 
 ## Expliciete testmigratie
 `office-independent/deployment/vps/install-office-kozijnklaar-intake-test.php` is CLI-only, vereist expliciete `OFFICE_KOZIJNKLAAR_INTAKE_SCHEMA_INSTALL=explicit`, exact native VPS testdatabase `brebo_office_test`, bestaande canonieke intake- en nonce-tabellen en afwezige doeltabel. Geen HTTP-DDL of automatische installatie. DDL is additief en MySQL auto-commit; controleer de volledige preflight en inspecteer gedeeltelijke installatie bij fout.
+
+
+## End-to-end bewijs
+De MySQL handoff-test en secure receiver-test voeren nu ook een volledig fictieve Kozijn Klaar-aanvraag uit via HMAC-authenticatie, bestaande nonceguard, canonical adapter, building handoff en repository. Ze controleren exacte read-back/hash, retry en replay, payloadconflict en een geldige 30-ontwerp-envelope groter dan 8 KiB (bronlimiet 48 KiB). Website/email behouden 8 KiB. Alleen disposable MySQL in CI; geen VPS/Office-test-schema-installatie of bronactivatie.
