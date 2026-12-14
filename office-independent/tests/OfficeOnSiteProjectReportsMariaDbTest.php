@@ -180,6 +180,33 @@ try{
     $db->exec('UPDATE office_onsite_device_tokens SET revoked_at=UTC_TIMESTAMP() WHERE person_id=101');
     $reject(fn()=>$repo->forDevice($tokens[101]),'revoked device denied');
     $reject(fn()=>$repo->submit($tokens[101],$payload),'revoked device cannot replay');
+    // PDF-only report uses the same private registry, authorization and receipt ledger.
+    $pdf="%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+    $document=['filename'=>'Fictieve tekening.pdf','base64'=>base64_encode($pdf)];
+    $docReport=$request(6,['project_id'=>'20','wbs_node_id'=>null,'release_revision'=>null,
+        'original_text'=>'','documents'=>[$document]]);
+    $reject(fn()=>$repo->submit($tokens[101],$docReport),'revoked device cannot submit PDF');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['project_id'=>'10'])),'PDF cross-project denied');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['documents'=>[
+        ['filename'=>'../bad.pdf','base64'=>base64_encode($pdf)]]])),'unsafe filename denied');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['documents'=>[
+        ['filename'=>'bad.pdf','base64'=>base64_encode('not a PDF')]]])),'wrong document content denied');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['photos'=>[$photo,$photo]])),'total attachment bound');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['documents'=>[$document,$document]])),'PDF count bound');
+    $docReceipt=$repo->submit($tokens[103],$docReport);
+    $check($docReceipt['event_id']===$event(6)&&!$docReceipt['duplicate'],'PDF-only report receipt');
+    $check($repo->submit($tokens[103],$docReport)['duplicate']===true,'PDF retry idempotent');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['documents'=>[
+        ['filename'=>'changed.pdf','base64'=>base64_encode($pdf)]]])),'PDF changed retry denied');
+    $docRows=$repo->forManager(3,20);
+    $check(count($docRows)===1&&$docRows[0]['photos']===[]&&count($docRows[0]['documents'])===1
+      &&$docRows[0]['documents'][0]['original_filename']===$document['filename'],'PDF separate from photos');
+    $pdfId=(int)$docRows[0]['documents'][0]['document_id'];
+    $pdfFile=$repo->managerAttachment(3,20,$event(6),$pdfId);
+    $check($pdfFile['mime_type']==='application/pdf'&&file_get_contents($pdfFile['path'])===$pdf,'exact private PDF download');
+    $reject(fn()=>$repo->managerAttachment(1,20,$event(6),$pdfId),'cross-project document read denied');
+    $reject(fn()=>$repo->managerPhoto(3,20,$event(6),$pdfId),'PDF cannot be served as photo');
+    $check(count($repo->forDevice($tokens[103]))===1,'personal PDF receipt');
     $check(!OnSiteProjectReportRuntime::enabled(),'new feature disabled without all test gates');
     echo "ONSITE_PROJECT_REPORTS_MARIADB_PASS checks=".$checks."\n";
 }finally{$cleanup($folder);}
