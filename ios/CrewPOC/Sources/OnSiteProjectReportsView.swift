@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CryptoKit
+import UniformTypeIdentifiers
 
 struct OnSiteReportReceipt: Codable, Identifiable {
     let eventId: String
@@ -61,6 +62,43 @@ struct OnSiteReportMaterial {
     }
 }
 
+struct OnSiteReportDocument {
+    static let maxBytes = 3_000_000
+    let filename: String
+    let bytes: Data
+
+    func dictionary() throws -> [String: String] {
+        guard !filename.isEmpty, filename.utf8.count <= 200,
+              filename == filename.trimmingCharacters(in: .whitespacesAndNewlines),
+              !filename.contains("/"), !filename.contains("\\"),
+              !filename.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }),
+              filename.lowercased().hasSuffix(".pdf"), bytes.count <= Self.maxBytes,
+              bytes.starts(with: Data("%PDF-".utf8)),
+              Data(bytes.suffix(1024)).range(of: Data("%%EOF".utf8)) != nil else {
+            throw OnSiteAPIError.server("Kies een geldig PDF-bestand van maximaal 3 MB.")
+        }
+        return ["filename": filename, "base64": bytes.base64EncodedString()]
+    }
+
+    static func read(_ url: URL) throws -> Self {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var data = Data()
+        while data.count <= maxBytes {
+            let count = min(65_536, maxBytes + 1 - data.count)
+            guard count > 0 else { break }
+            let chunk = try handle.read(upToCount: count) ?? Data()
+            if chunk.isEmpty { break }
+            data.append(chunk)
+        }
+        let file = Self(filename: url.lastPathComponent, bytes: data)
+        _ = try file.dictionary()
+        return file
+    }
+}
+
 enum OnSiteReportPayload {
     static let contract = "onsite-project-report-v1"
     static let limit = 4_300_000
@@ -74,11 +112,11 @@ enum OnSiteReportPayload {
     }
     static func make(event: UUID = UUID(), project: String, package: OnSiteWorkPackage?,
                      kind: OnSiteReportKind, original: String, language: String, material: OnSiteReportMaterial,
-                     photos: [Data]) throws -> Data {
+                     photos: [Data], document: OnSiteReportDocument? = nil) throws -> Data {
         guard project.range(of: #"^[1-9][0-9]{0,18}$"#, options: .regularExpression) != nil,
               package == nil || package?.projectId == project,
-              photos.count <= 2, photos.allSatisfy({ !$0.isEmpty && $0.count <= 1_500_000 }) else {
-            throw OnSiteAPIError.server("Ongeldige projectkeuze of foto.")
+              photos.count + (document == nil ? 0 : 1) <= 2, photos.allSatisfy({ !$0.isEmpty && $0.count <= 1_500_000 }) else {
+            throw OnSiteAPIError.server("Ongeldige projectkeuze of bijlage.")
         }
         let source = language.trimmingCharacters(in: .whitespacesAndNewlines)
         guard source.isEmpty || (source.utf8.count <= 64 &&
@@ -86,19 +124,21 @@ enum OnSiteReportPayload {
             throw OnSiteAPIError.server("Gebruik een geldige taalcode, bijvoorbeeld uk, ar of zh-Hant, of laat leeg.")
         }
         let body = try text(original, limit: 8000, blank: true)
-        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty || kind == .materialRequest else {
-            throw OnSiteAPIError.server("Schrijf een bericht, maak een foto of vul een materiaalaanvraag in.")
+        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty || document != nil || kind == .materialRequest else {
+            throw OnSiteAPIError.server("Schrijf een bericht, voeg een foto of PDF toe of vul een materiaalaanvraag in.")
         }
         let node: Any = package.map { $0.wbsNodeId as Any } ?? NSNull()
         let revision: Any = package.map { $0.releaseRevision as Any } ?? NSNull()
         let sourceValue: Any = source.isEmpty ? NSNull() : source as Any
         let materialValue: Any = kind == .materialRequest ? try material.dictionary() as Any : NSNull()
-        let json = try JSONSerialization.data(withJSONObject: [
+        var fields: [String: Any] = [
             "contract": contract, "event_id": event.uuidString.lowercased(), "project_id": project,
             "wbs_node_id": node, "release_revision": revision, "kind": kind.rawValue,
             "source_language": sourceValue, "original_text": body, "material_request": materialValue,
             "photos": photos.map { $0.base64EncodedString() }
-        ], options: [.sortedKeys, .withoutEscapingSlashes])
+        ]
+        if let document { fields["documents"] = [try document.dictionary()] }
+        let json = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
         guard json.count <= limit else { throw OnSiteAPIError.server("Melding te groot.") }
         return json
     }
@@ -248,6 +288,8 @@ struct OnSiteReportView: View {
     @State private var language = ""
     @State private var material = OnSiteReportMaterial()
     @State private var photos: [Data] = []
+    @State private var document: OnSiteReportDocument?
+    @State private var chooseDocument = false
     @State private var camera = false
     @State private var voice = false
     @State private var initialVoicePresented = false
@@ -320,8 +362,21 @@ struct OnSiteReportView: View {
                         }
                     }
                     Button { camera = true } label: { Label("Foto maken", systemImage: "camera") }
-                        .disabled(photos.count >= 2 || !UIImagePickerController.isSourceTypeAvailable(.camera))
-                    Text("Maximaal 2 foto's. Office verwijdert technische fotometadata.").font(.caption)
+                        .disabled(photos.count + (document == nil ? 0 : 1) >= 2 || !UIImagePickerController.isSourceTypeAvailable(.camera))
+                    Text("Maximaal 2 bijlagen samen. Office verwijdert technische fotometadata.").font(.caption)
+                }
+                Section("Documenten") {
+                    if let document {
+                        HStack {
+                            Label(document.filename, systemImage: "doc.fill")
+                            Spacer()
+                            Button(role: .destructive) { self.document = nil } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                        }
+                    }
+                    Button { chooseDocument = true } label: { Label("PDF toevoegen", systemImage: "paperclip") }
+                        .disabled(document != nil || photos.count >= 2)
+                        .accessibilityIdentifier("onsite.report.document")
+                    Text("Eén PDF van maximaal 3 MB. Melding inclusief alle bijlagen maximaal 4,3 MB.").font(.caption)
                 }
                 if let error { Text(error).foregroundStyle(.secondary) }
                 Button { Task { await submit() } } label: { Label("Verzend naar CompanyControl", systemImage: "paperplane.fill") }
@@ -366,9 +421,16 @@ struct OnSiteReportView: View {
         .sheet(isPresented: $camera) {
             OnSiteReportCamera { image in
                 camera = false
-                guard let image, photos.count < 2 else { return }
+                guard let image, photos.count + (document == nil ? 0 : 1) < 2 else { return }
                 do { photos.append(try Self.jpeg(image)) } catch { self.error = error.localizedDescription }
             }.ignoresSafeArea()
+        }
+        .fileImporter(isPresented: $chooseDocument, allowedContentTypes: [.pdf]) { result in
+            do {
+                guard !delivery.pending, !delivery.busy, photos.count < 2 else { return }
+                document = try OnSiteReportDocument.read(result.get())
+                error = nil
+            } catch { self.error = error.localizedDescription }
         }
         .confirmationDialog("Lokale melding verwijderen?", isPresented: $discardConfirm, titleVisibility: .visible) {
             Button("Verwijderen", role: .destructive) { delivery.discard() }
@@ -378,10 +440,10 @@ struct OnSiteReportView: View {
     @MainActor private func submit() async {
         do {
             let payload = try OnSiteReportPayload.make(project: package?.projectId ?? project, package: package,
-                kind: kind, original: text, language: language, material: material, photos: photos)
+                kind: kind, original: text, language: language, material: material, photos: photos, document: document)
             error = nil
             if await delivery.enqueue(payload) {
-                text = ""; photos = []; material = OnSiteReportMaterial(); language = ""; speechDraftReady = false
+                text = ""; photos = []; document = nil; material = OnSiteReportMaterial(); language = ""; speechDraftReady = false
             }
             await loadReceipts()
         } catch { self.error = error.localizedDescription }
