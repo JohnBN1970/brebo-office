@@ -107,7 +107,7 @@ foreach($recipeGroups as $group){
 }
 if($recipeEditor!==null){
     $templateCode=is_string($recipeEditor['template_code']??null)?trim($recipeEditor['template_code']):'';
-    $templateInfo=$templateCode!==''?\\Brebo\\Office\\Calculation\\OfficeCalcStandardRecipeCatalog::find($templateCode):null;
+    $templateInfo=$templateCode!==''?\Brebo\Office\Calculation\OfficeCalcStandardRecipeCatalog::find($templateCode):null;
     if($templateInfo!==null && $libraryCandidate===null)
         $recipeElements=array_filter($recipeElements,static fn(array $entry):bool=>(string)$entry['unit']===$templateInfo['unit']);
     if($libraryCandidate!==null){
