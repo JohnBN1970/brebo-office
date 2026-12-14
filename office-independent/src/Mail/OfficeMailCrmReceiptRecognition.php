@@ -40,7 +40,7 @@ final class OfficeMailCrmReceiptRecognition
         if(!$this->available())return;
         try{
             if($mailbox<1||$message<1||$this->db->inTransaction()
-                ||!in_array($this->db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','office_material_import_test'],true))
+                ||!in_array($this->db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','u213420663_office_test','office_material_import_test'],true))
                 throw new RuntimeException('receipt_scope');
             $q=$this->db->prepare("SELECT m.source_hash,m.crm_receipt_checked_at,m.crm_receipt_json
                 FROM office_mail_messages m JOIN office_mail_mailboxes b ON b.id=m.mailbox_id
@@ -72,7 +72,7 @@ final class OfficeMailCrmReceiptRecognition
         if(!$this->available())return;
         try{
             if($mailbox<1||$limit<1||$limit>100||$this->db->inTransaction()
-                ||!in_array($this->db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','office_material_import_test'],true))
+                ||!in_array($this->db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','u213420663_office_test','office_material_import_test'],true))
                 throw new RuntimeException('receipt_scope');
             $q=$this->db->prepare("SELECT m.id FROM office_mail_messages m JOIN office_mail_mailboxes b ON b.id=m.mailbox_id
                 WHERE m.mailbox_id=? AND b.active=1 AND b.mailbox_type='functional'

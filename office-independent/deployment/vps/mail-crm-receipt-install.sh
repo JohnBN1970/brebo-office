@@ -18,7 +18,7 @@ test "$(stat -c '%U:%a' "$backup_dir")" = root:700
 stage="$(mktemp -d /run/office-mail-crm-receipt-XXXXXXXX)"
 trap 'rm -rf -- "$stage"' EXIT
 cp "$release/deployment/vps/mail-crm-receipt-migrate.php" "$stage/migrate.php"
-test "$(git hash-object "$stage/migrate.php")" = 7085588886ef2e4bc91d472c3bcc2aef824a6784
+test "$(git hash-object "$stage/migrate.php")" = 4008963d453c2fcb5801766353e16e324296cfa6
 php -l "$stage/migrate.php"
 cat > "$stage/run.php" <<'PHP'
 <?php

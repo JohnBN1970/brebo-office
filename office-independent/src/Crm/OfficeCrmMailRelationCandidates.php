@@ -178,7 +178,7 @@ final class OfficeCrmMailRelationCandidates
     public function forIngestedMessage(int $mailbox,int $message):?array
     {
         if(PHP_SAPI!=='cli'||!self::receiptEnabled()||$mailbox<1||$message<1
-            ||!in_array($this->db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','office_material_import_test'],true))return null;
+            ||!in_array($this->db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','u213420663_office_test','office_material_import_test'],true))return null;
         $q=$this->db->prepare("SELECT m.id,m.sender,m.subject,LEFT(COALESCE(m.body_text,''),8192) AS body_text,m.source_hash
             FROM office_mail_messages m JOIN office_mail_mailboxes b ON b.id=m.mailbox_id
             WHERE m.id=? AND m.mailbox_id=? AND b.active=1 AND b.mailbox_type='functional'");

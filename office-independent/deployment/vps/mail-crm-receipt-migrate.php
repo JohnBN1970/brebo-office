@@ -4,7 +4,7 @@ declare(strict_types=1);
 function mailCrmReceiptMigrate(PDO $db,bool $apply):string
 {
     if(PHP_SAPI!=='cli'||$db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'||$db->inTransaction())throw new RuntimeException('CLI_MYSQL_REQUIRED');
-    if(!in_array($db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','office_material_import_test'],true))
+    if(!in_array($db->query('SELECT DATABASE()')->fetchColumn(),['brebo_office_test','u213420663_office_test','office_material_import_test'],true))
         throw new RuntimeException('TEST_DATABASE_REQUIRED');
     $id='office-mail-crm-receipt-20261214-v1';
     $ddl="ALTER TABLE office_mail_messages
