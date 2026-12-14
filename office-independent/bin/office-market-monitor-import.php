@@ -2,7 +2,7 @@
 declare(strict_types=1);
 use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketReview};
 if(PHP_SAPI!=='cli'||($argv[1]??'')!=='OFFICE-TEST'||count($argv)>3
-    ||(count($argv)===3&&$argv[2]!=='--check')||!function_exists('posix_geteuid')||posix_geteuid()===0){
+    ||(count($argv)===3&&!in_array($argv[2],['--check','--check-worker'],true))||!function_exists('posix_geteuid')||posix_geteuid()===0){
     fwrite(STDERR,"MARKET_JOB_TEST_NONROOT_REQUIRED\n");exit(1);
 }
 require_once __DIR__.'/../src/Documents/OfficeMarketMonitor.php';
@@ -20,6 +20,12 @@ try{
     if(!$monitor->ready()||!OfficeMarketReview::registered($db))
         throw new RuntimeException('MARKET_SCHEMA_NOT_READY');
     if(($argv[2]??'')==='--check'){echo "MARKET_JOB_PREFLIGHT=PASS\n";exit(0);}
+    if(($argv[2]??'')==='--check-worker'){
+        require_once __DIR__.'/../src/Documents/OfficeAiProposalClient.php';
+        $status=\Brebo\Office\Documents\OfficeAiProposalClient::checkMarketWeekRoute();
+        echo 'MARKET_WORKER_ROUTE='.$status."\n";
+        exit($status==='READY'?0:2);
+    }
     $now=new DateTimeImmutable('now');
     $result=$monitor->runWeekly($now);
     $research=(new OfficeMarketReview($db))->runScheduledResearch($now);

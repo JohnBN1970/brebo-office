@@ -15,6 +15,9 @@ foreach([
     [$cli,'posix_geteuid()===0'],
     [$cli,'dbname=brebo_office_test'],
     [$cli,'MARKET_JOB_PREFLIGHT=PASS'],
+    [$cli,'--check-worker'],
+    [$cli,'::checkMarketWeekRoute()'],
+    [$cli,'MARKET_WORKER_ROUTE='],
     [$cli,'->runScheduledResearch($now)'],
     [$cli,'MARKET_WEEK_ANALYSIS='],
     [$cli,"'partial'=>2"],
@@ -22,6 +25,12 @@ foreach([
     if(!str_contains($source,$needle))throw new RuntimeException('Missing market job boundary: '.$needle);
 }
 if(str_contains($service,'User=root')||str_contains($service,'SuccessExitStatus=2'))throw new RuntimeException('Unsafe job identity or hidden partial coverage');
+require_once $root.'/src/Documents/OfficeAiProposalClient.php';
+if(\Brebo\Office\Documents\OfficeAiProposalClient::checkMarketWeekRoute()!=='LOCAL_DISABLED')
+    throw new RuntimeException('Market readiness must fail closed with no local activation');
+$ai=file_get_contents($root.'/src/Documents/OfficeAiProposalClient.php');
+foreach(["self::send(['kind'=>'market_week_research'],true)","Invalid weekly market research request.","DISABLED_OR_MISSING","AUTH_REJECTED"] as $guard)
+    if(!str_contains($ai,$guard))throw new RuntimeException('Missing signed market readiness boundary: '.$guard);
 $route=file_get_contents($root.'/public/office-market-monitor.php');
 foreach(['impact_finance_apply','impact_maintenance_apply','impact_calc_apply','impact_dmjop_apply','impact_finance_create','index_create'] as $retired)
     if(str_contains($route,$retired))throw new RuntimeException('Retired market action exposed: '.$retired);

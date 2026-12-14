@@ -1,3 +1,13 @@
+## Vrijgavevoorbereiding — geteste ondertekende zoekroute
+
+[CI 49296814864](https://github.com/JohnBN1970/brebo-office/actions/runs/49296814864) bevestigt `d0b6b9e`: AI/API, browser, core en bronpoort geslaagd; beide deploymentjobs overgeslagen op featurebranch. Deze vervolgbatch test de echte Worker-route met uitsluitend fictief outbound providertransport. Bewijscriteria: aparte opt-ins, HMAC, replay, strikt datum-only publiek verzoek, toegestane bronhosts, citaatmetadata, budget, bronloos resultaat, ongeldige bron, provideruitval en timeout.
+
+De bestaande niet-root Office-test CLI krijgt `OFFICE-TEST --check-worker`: een HMAC-ondertekend, bewust incompleet marktverzoek. Exacte route-specifieke HTTP 400 met overeenkomende request-id is bewijs voor live route/flags, niet voor provider of inhoud. Geen providerzoekcall of AI-budgetreservering. Vaste statuswaarden: READY, LOCAL_DISABLED, DISABLED_OR_MISSING, AUTH_REJECTED, UNCONFIRMED, UNAVAILABLE. De normale maandagjob behoudt lokale preflight en registreert bron-/provideruitval; deze afzonderlijke diagnose blokkeert geen vastlegging van uitval.
+
+**Externe vrijgavegrens:** de bestaande `.github/workflows/integration-api-deploy.yml` gebruikt uitsluitend Environment production. Er is geen bewezen afzonderlijke test-Worker-uitrolroute. Geen deployment of activering van de gedeelde productie-Worker zonder bevoegd afzonderlijk akkoord. De uiteindelijke praktijkproef vereist een geautoriseerd uitgerolde Worker-route, bestaande private configuratie, exacte Office-test release, backup-gated schema-installatie, lokale opt-ins, expliciete systemd-service-start via bevoegde operator, bron-/providerbewijs en ingelogde acceptatie. Geen automatische productiehandeling of nieuwe deploymentworkflow.
+
+**Kennismodel:** het bestaande `OfficeAiKnowledgeAccess` staat uitsluitend projectkennis toe; company-scope vereist een gezaghebbende administratieresolver. De weekhistorie blijft brongebonden in de marktmonitor. Geen fictief project of omzeiling van kennisrechten om algemene sectorkennis als goedgekeurde kennisregel op te slaan. Een expliciete veilige koppeling naar algemene bedrijfskennis is nog niet bewezen.
+
 ## Technisch vervolg — scopezuivere installatie en revisievolgorde
 
 - Eerste automatische-analyse-CI [49296332516](https://github.com/JohnBN1970/brebo-office/actions/runs/49296332516): AI/API-typecheck rood vanwege strict indexed access; exact elf velden worden al op lengte en inhoud gecontroleerd. De tupletypering volgt die bestaande controle; assertions blijven intact. Geen versoepeling van het providercontract.
