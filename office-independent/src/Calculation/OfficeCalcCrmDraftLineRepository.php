@@ -618,12 +618,18 @@ final class OfficeCalcCrmDraftLineRepository
         }
     }
 
-    public static function linkedRecipesAvailable(): bool
+    /** Standard recipe templates belong to the package and do not require a building link. */
+    public static function recipesAvailable(): bool
     {
-        if (!self::recipeAvailable()) return false;
-        foreach (['OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED','OFFICE_CALC_DRAFT_MATERIALS_ENABLED'] as $flag)
+        foreach (['OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'] as $flag)
             if (getenv($flag) !== 'enabled') return false;
         return true;
+    }
+
+    public static function linkedRecipesAvailable(): bool
+    {
+        if (!self::recipeAvailable() || !self::recipesAvailable()) return false;
+        return getenv('OFFICE_CALC_DRAFT_MATERIALS_ENABLED') === 'enabled';
     }
 
     /** One transaction owns recipe expansion, immutable price snapshots, canonical rows and audit. */
@@ -728,8 +734,16 @@ final class OfficeCalcCrmDraftLineRepository
         require_once __DIR__.'/OfficeCalcLineRules.php';
         require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
         require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
-        if (!self::linkedRecipesAvailable() || $draft < 1 || $actor < 1 || $element < 1 || $revision < 1 || !$this->db->inTransaction())
-            throw new DomainException('Gekoppelde recepten zijn niet beschikbaar.');
+        $unbound = $element === 0 && $revision === 0;
+        if (!self::recipesAvailable() || $draft < 1 || $actor < 1
+            || (($element === 0) !== ($revision === 0))
+            || (!$unbound && !self::linkedRecipesAvailable()) || !$this->db->inTransaction())
+            throw new DomainException('Recepten zijn niet beschikbaar of de bronkoppeling is ongeldig.');
+        require_once __DIR__.'/OfficeCalcStandardRecipeCatalog.php';
+        $templateCode = is_string($input['template_code'] ?? null) ? trim($input['template_code']) : '';
+        $templateOrigin = $templateCode !== '' ? OfficeCalcStandardRecipeCatalog::origin($templateCode) : null;
+        if ($unbound && $templateOrigin === null)
+            throw new DomainException('Kies eerst een standaardrecept uit de meegeleverde bibliotheek.');
         $instance = $input['recipe_instance_id'] ?? '';
         if (!is_string($instance) || !preg_match('/^[A-Za-z0-9_-]{1,32}$/D', $instance)) throw new DomainException('Ongeldig receptnummer.');
         $lock = $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
@@ -741,27 +755,40 @@ final class OfficeCalcCrmDraftLineRepository
             $before = $audit->state($draft);
             $audit->expect($expected, $before);
             $version = $this->version($draft, true);
-            $q = $this->db->prepare('SELECT e.* FROM office_building_elements e
-                JOIN office_crm_deal_buildings b ON b.building_id=e.building_id
-                JOIN office_calc_crm_drafts d ON d.opportunity_id=b.opportunity_id
-                LEFT JOIN office_housing_types h ON h.id=e.housing_type_id AND h.building_id=e.building_id
-                WHERE d.id=? AND e.id=? AND (e.housing_type_id IS NULL OR h.id IS NOT NULL)'.$lock);
-            $q->execute([$draft, $element]);
-            $source = $q->fetch(PDO::FETCH_ASSOC);
-            if (!$source || (int)$source['revision'] !== $revision)
-                throw new DomainException('Het bouwdeel is gewijzigd of hoort niet bij deze Deal. Open de calculatie opnieuw.');
-            $source = ['id' => (int)$source['id'], 'building_id' => (int)$source['building_id'], 'revision' => (int)$source['revision'],
-                'housing_type_id' => $source['housing_type_id'] === null ? null : (int)$source['housing_type_id'],
-                'quantity' => (string)$source['quantity'], 'unit' => (string)$source['unit'], 'description' => (string)$source['description'],
-                'source_kind' => (string)($source['source_kind'] ?? ''), 'source_reference' => (string)($source['source_reference'] ?? '')];
+            if ($unbound) {
+                $source = OfficeCalcStandardRecipeCatalog::source($templateCode);
+            } else {
+                $q = $this->db->prepare('SELECT e.* FROM office_building_elements e
+                    JOIN office_crm_deal_buildings b ON b.building_id=e.building_id
+                    JOIN office_calc_crm_drafts d ON d.opportunity_id=b.opportunity_id
+                    LEFT JOIN office_housing_types h ON h.id=e.housing_type_id AND h.building_id=e.building_id
+                    WHERE d.id=? AND e.id=? AND (e.housing_type_id IS NULL OR h.id IS NOT NULL)'.$lock);
+                $q->execute([$draft, $element]);
+                $source = $q->fetch(PDO::FETCH_ASSOC);
+                if (!$source || (int)$source['revision'] !== $revision)
+                    throw new DomainException('Het bouwdeel is gewijzigd of hoort niet meer bij deze Deal. Open de calculatie opnieuw.');
+                $source = ['id' => (int)$source['id'], 'building_id' => (int)$source['building_id'], 'revision' => (int)$source['revision'],
+                    'housing_type_id' => $source['housing_type_id'] === null ? null : (int)$source['housing_type_id'],
+                    'quantity' => (string)$source['quantity'], 'unit' => (string)$source['unit'], 'description' => (string)$source['description'],
+                    'source_kind' => (string)($source['source_kind'] ?? ''), 'source_reference' => (string)($source['source_reference'] ?? '')];
+            }
             $rows = $this->recipeRows($version, $instance);
             $previous = $rows === [] ? null : self::recipeMetadata($rows[0]);
-            if ($rows !== [] && ($previous === null || (int)($previous['source']['id'] ?? 0) !== $element
-                || (int)($previous['source']['building_id'] ?? 0) !== $source['building_id']))
-                throw new DomainException('Dit receptnummer hoort bij een ander bouwdeel.');
+            if ($rows !== []) {
+                $previousSource = is_array($previous['source'] ?? null) ? $previous['source'] : [];
+                $previousElement = (int)($previousSource['id'] ?? 0);
+                $previousBuilding = (int)($previousSource['building_id'] ?? 0);
+                $mayBindTemplate = $previousElement === 0 && $element > 0;
+                if ($previous === null || ($previousElement !== $element && !$mayBindTemplate)
+                    || ($previousElement > 0 && $previousBuilding !== (int)$source['building_id']))
+                    throw new DomainException('Dit receptnummer hoort bij een andere bron.');
+            }
             if($packageOrigin!==null&&($rows!==[]||$source['building_id']!==$packageOrigin['target_building_id']
                 ||$source['housing_type_id']!==$packageOrigin['target_housing_type_id']))
                 throw new DomainException('Alle pakketonderdelen moeten bij hetzelfde gekozen doelgebouw en woningtype horen.');
+            $templateOrigin = $templateOrigin ?? ($previous['template_origin'] ?? null);
+            if ($unbound && (array_key_exists('dwelling_application',$input) || $packageOrigin !== null))
+                throw new DomainException('Koppel een standaardrecept eerst aan een bron voordat een woningpakket wordt toegepast.');
             $libraryOrigin=$previous['library_origin']??null;
             if(array_key_exists('library_origin',$input)){
                 if($rows!==[]||!is_array($input['library_origin']))
@@ -769,8 +796,8 @@ final class OfficeCalcCrmDraftLineRepository
                 require_once __DIR__.'/OfficeCalcApprovedRecipeLibrary.php';
                 $libraryOrigin=OfficeCalcApprovedRecipeLibrary::verifyApplication($this->db,$draft,$actor,$rights,$input['library_origin'],$source,$input);
             }
-            $dwellingRequest = array_key_exists('dwelling_application', $input) ? $input['dwelling_application']
-                : ($previous['input']['dwelling_application'] ?? null);
+            $dwellingRequest = $unbound ? null : (array_key_exists('dwelling_application', $input) ? $input['dwelling_application']
+                : ($previous['input']['dwelling_application'] ?? null));
             if ($dwellingRequest === null && is_array($previous['input']['dwelling_application'] ?? null))
                 throw new DomainException('Kies expliciet Gebouwbron om de woningtoepassing te wissen.');
             if ($dwellingRequest !== null) {
@@ -830,6 +857,7 @@ final class OfficeCalcCrmDraftLineRepository
                 'input' => $projection['input'], 'price_snapshots' => $priceSnapshots, 'rate_snapshots' => $rateSnapshots,
                 'reviewed_by' => $actor, 'reviewed_at' => gmdate('c')];
             if($libraryOrigin!==null)$metadata['library_origin']=$libraryOrigin;
+            if($templateOrigin!==null)$metadata['template_origin']=$templateOrigin;
             $savedPackage=$packageOrigin??($previous['housing_package_origin']??null);
             if($savedPackage!==null)$metadata['housing_package_origin']=$savedPackage;
             $metadata['snapshot_hash'] = hash('sha256', json_encode($metadata, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
@@ -860,7 +888,9 @@ final class OfficeCalcCrmDraftLineRepository
                 }
                 $kept[$id] = true;
                 $this->db->prepare('DELETE FROM office_calc_line_building_sources WHERE calculation_line_id=?')->execute([$id]);
-                $this->db->prepare('INSERT INTO office_calc_line_building_sources(calculation_line_id,building_id,building_element_id,building_element_revision) VALUES(?,?,?,?)')->execute([$id,$source['building_id'],$element,$revision]);
+                if ($element > 0) {
+                    $this->db->prepare('INSERT INTO office_calc_line_building_sources(calculation_line_id,building_id,building_element_id,building_element_revision) VALUES(?,?,?,?)')->execute([$id,$source['building_id'],$element,$revision]);
+                }
                 $priceSource = $line['price_source'];
                 $details = $priceSource === null ? [] : json_decode((string)$priceSource['source_details'], true, 512, JSON_THROW_ON_ERROR);
                 $details[OfficeCalcBuildingRecipe::METADATA_KEY] = $metadata;
@@ -882,7 +912,9 @@ final class OfficeCalcCrmDraftLineRepository
                 }
                 if (getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED') === 'enabled') {
                     $q = $this->db->prepare('UPDATE calculation_lines SET calc_net_quantity=?,calc_material_loss_percent=NULL,calc_extra_labor_hours=NULL,calc_quantity_source_ref=? WHERE id=?');
-                    $q->execute([$line['canonical_quantity'], 'building_element:'.$element.':'.$revision, $id]);
+                    $quantitySource = $element > 0 ? 'building_element:'.$element.':'.$revision
+                        : 'standard_recipe:'.$templateOrigin['code'].'@'.$templateOrigin['version'];
+                    $q->execute([$line['canonical_quantity'], $quantitySource, $id]);
                 }
             }
             foreach ($rows as $row) if (!isset($kept[(int)$row['id']])) {
@@ -892,7 +924,10 @@ final class OfficeCalcCrmDraftLineRepository
                 $this->db->prepare('DELETE FROM calculation_lines WHERE id=? AND version_id=?')->execute([$row['id'], $version]);
             }
             $this->refreshDirectCost($version);
-            $audit->record($draft, $actor, 'line_saved', 'Bouwdeelrecept '.$projection['name'].' · '.count($kept).' regels · bronrevisie '.$revision, $before, $audit->state($draft));
+            $auditLabel = $element > 0
+                ? 'Bouwdeelrecept '.$projection['name'].' · '.count($kept).' regels · bronrevisie '.$revision
+                : 'Standaardrecept '.$projection['name'].' · '.count($kept).' regels · nog niet aan gebouw gekoppeld';
+            $audit->record($draft, $actor, 'line_saved', $auditLabel, $before, $audit->state($draft));
             if ($afterSave !== null) $afterSave($this->db, $instance, $version);
             return $instance;
     }
@@ -900,7 +935,7 @@ final class OfficeCalcCrmDraftLineRepository
     /** Current financial values come from canonical rows, not from the recipe input snapshot. */
     public function recipeGroups(int $draft, int $actor, callable $rights): array
     {
-        if (!self::linkedRecipesAvailable()) return [];
+        if (!self::recipesAvailable()) return [];
         require_once __DIR__.'/OfficeCalcBuildingRecipe.php';
         $lines = $this->list($draft, $actor, $rights);
         $groups = [];
@@ -914,6 +949,7 @@ final class OfficeCalcCrmDraftLineRepository
                 $group = OfficeCalcBuildingRecipe::calculate($metadata['input'], $metadata['source'], $prices);
                 $group['snapshot_hash'] = (string)($metadata['snapshot_hash'] ?? '');
                 $group['library_origin'] = $metadata['library_origin'] ?? null;
+                $group['template_origin'] = $metadata['template_origin'] ?? null;
                 $group['housing_package_origin'] = $metadata['housing_package_origin'] ?? null;
                 $group['canonical_lines'] = [];
                 $group['direct_cost'] = '0.00000000';
