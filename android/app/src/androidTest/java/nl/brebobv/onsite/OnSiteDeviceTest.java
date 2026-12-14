@@ -208,6 +208,21 @@ public class OnSiteDeviceTest {
         new Vault(context).clear();
         assertNull(ReportOutbox.read(context,token));
     }
+    @Test public void selectedGalleryImageUsesBoundedJpegPipeline() throws Exception {
+        android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(2000,1000,android.graphics.Bitmap.Config.ARGB_8888);
+        image.eraseColor(android.graphics.Color.BLUE);
+        java.io.ByteArrayOutputStream png=new java.io.ByteArrayOutputStream();
+        try{assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,png));}
+        finally{image.recycle();}
+        byte[] jpeg=ProjectReportsActivity.jpeg(png.toByteArray());
+        assertTrue(jpeg.length<=1_500_000);
+        android.graphics.Bitmap decoded=android.graphics.BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
+        assertNotNull(decoded);
+        try{assertEquals(1600,decoded.getWidth());assertEquals(800,decoded.getHeight());}
+        finally{decoded.recycle();}
+        try{ProjectReportsActivity.jpeg(new byte[]{1,2,3});fail("Invalid gallery image");}
+        catch(java.io.IOException expected){}
+    }
     @Test public void privatePdfAndVoiceSurviveEncryptedReportRetry() throws Exception {
         String token="fixture-device-token-for-attachments";
         new Vault(context).save(token);
