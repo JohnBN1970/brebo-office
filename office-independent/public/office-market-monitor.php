@@ -203,6 +203,13 @@ try {
         echo '<article class="office-dash-card"><h3>'.$e($source['publisher'].' · '.$source['label']).'</h3><strong>'.$e($status[$source['status']]??'Onbekend').'</strong><p><a rel="noopener noreferrer" href="'.$e($source['documentation']).'">Bron en documentatie</a></p>';
         if ($run!==null) echo '<p>Laatst opgehaald: '.$e($local($run['retrieved_at'])).' · '.$e($run['item_count']).' geldige records · '.$e($run['invalid_count']).' ongeldig</p>';
         if ($run!==null&&$run['error_message']!==null) echo '<p role="status">'.$e($run['error_message']).'</p>';
+        $job=$source['scheduled'];
+        if($source['feed']!==null){
+            $latest=OfficeMarketMonitor::weekEnd($now)->format('Y-m-d');
+            if($job===null)echo '<p>Geen geplande import aangetoond.</p>';
+            else echo '<p>Geplande week '.$e($job['week_end']).' · '.$e($status[$job['status']]??$job['status']).' · '.$e($local($job['retrieved_at'])).'</p>';
+            if($job===null||$job['week_end']!==$latest)echo '<p role="status">Voor de actuele week is nog geen geplande import geregistreerd.</p>';
+        }
         if ($csrf!==null&&$monitor->allows($actor,'import')&&$source['feed']!==null) echo '<form method="post" action="'.$path.'?week='.$week->format('Y-m-d').'"><input type="hidden" name="csrf" value="'.$e($csrf).'"><input type="hidden" name="source" value="'.$e($code).'"><button type="submit">Bron opnieuw ophalen</button></form>';
         echo '</article>';
     }

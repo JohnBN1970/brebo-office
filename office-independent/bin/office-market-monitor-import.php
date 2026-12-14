@@ -1,24 +1,29 @@
 <?php
 declare(strict_types=1);
-use Brebo\Office\Documents\OfficeMarketMonitor;
-if (PHP_SAPI!=='cli' || ($argv[1]??'')!=='OFFICE-TEST' || count($argv)!==2) {
-    http_response_code(403); exit(1);
+use Brebo\Office\Documents\{OfficeMarketMonitor,OfficeMarketIndex,OfficeMarketReview,OfficeMarketImpact,OfficeMarketImpactFinance};
+if(PHP_SAPI!=='cli'||($argv[1]??'')!=='OFFICE-TEST'||count($argv)>3
+    ||(count($argv)===3&&$argv[2]!=='--check')||!function_exists('posix_geteuid')||posix_geteuid()===0){
+    fwrite(STDERR,"MARKET_JOB_TEST_NONROOT_REQUIRED\n");exit(1);
 }
 require_once __DIR__.'/../src/Documents/OfficeMarketMonitor.php';
-if (!OfficeMarketMonitor::enabled() || getenv('OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED')!=='enabled') exit(1);
-try {
-    $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',
-        [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+require_once __DIR__.'/../src/Documents/OfficeMarketImpactFinance.php';
+if(!OfficeMarketMonitor::enabled()||getenv('OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED')!=='enabled'){
+    fwrite(STDERR,"MARKET_JOB_DISABLED\n");exit(1);
+}
+try{
+    // This is the VPS job boundary, not the general web PDO configuration.
+    $dsn=getenv('OFFICE_INTAKE_PDO_DSN');$user=getenv('OFFICE_INTAKE_DB_USER');$pass=getenv('OFFICE_INTAKE_DB_PASSWORD');
+    if(!is_string($dsn)||!preg_match('/^mysql:host=(?:localhost|127\.0\.0\.1);(?:port=3306;)?dbname=brebo_office_test;charset=utf8mb4$/D',$dsn)
+        ||$user!=='brebo_office_test'||!is_string($pass)||$pass==='')throw new RuntimeException('MARKET_TEST_CONFIG_REQUIRED');
+    $db=new PDO($dsn,$user,$pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     $monitor=new OfficeMarketMonitor($db);
-    if (!$monitor->ready()) throw new RuntimeException('MARKET_SCHEMA_NOT_READY');
-    $failed=false;
-    foreach (OfficeMarketMonitor::SOURCES as $code=>$source) {
-        if ($source[2]===null) {echo $code." NOT_CONFIGURED\n";continue;}
-        try {
-            $result=$monitor->scheduledImport($code,new DateTimeImmutable('now'));
-            echo $code.' '.json_encode($result,JSON_THROW_ON_ERROR)."\n";
-            if ($result['status']!=='ok') $failed=true;
-        } catch (Throwable) {echo $code." IMPORT_FAILED\n";$failed=true;}
-    }
-    exit($failed?1:0);
-} catch (Throwable $e) {fwrite(STDERR,"MARKET_JOB_UNAVAILABLE\n");exit(1);}
+    if(!$monitor->ready()||!OfficeMarketIndex::registered($db)||!OfficeMarketReview::registered($db)
+        ||!OfficeMarketImpact::registered($db)||!OfficeMarketImpactFinance::registered($db))
+        throw new RuntimeException('MARKET_SCHEMA_NOT_READY');
+    if(($argv[2]??'')==='--check'){echo "MARKET_JOB_PREFLIGHT=PASS\n";exit(0);}
+    $result=$monitor->runWeekly(new DateTimeImmutable('now'));
+    foreach($result['sources'] as $code=>$source)echo $code.' '.json_encode($source,JSON_THROW_ON_ERROR)."\n";
+    echo 'MARKET_WEEK='.$result['week_end']."\nMARKET_WEEK_STATUS=".strtoupper($result['status'])."\n";
+    // Incomplete coverage remains visible in systemd and the source register.
+    exit(match($result['status']){'ok'=>0,'partial'=>2,default=>1});
+}catch(Throwable){fwrite(STDERR,"MARKET_JOB_UNAVAILABLE\n");exit(1);}

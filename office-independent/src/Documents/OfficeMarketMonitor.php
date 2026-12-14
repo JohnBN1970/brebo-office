@@ -201,12 +201,59 @@ final class OfficeMarketMonitor
         return $this->import($source, $now, $actor, self::fetch(...));
     }
 
+    public static function scheduledActor(DateTimeImmutable $now): string
+    {
+        return 'scheduled:'.self::weekEnd($now)->format('Y-m-d');
+    }
+
+    private function scheduledAccess(): void
+    {
+        if(PHP_SAPI!=='cli'||getenv('OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED')!=='enabled'||!$this->ready())
+            throw new \DomainException('MARKET_JOB_DENIED');
+    }
+
     public function scheduledImport(string $source, DateTimeImmutable $now): array
     {
-        if (PHP_SAPI !== 'cli' || getenv('OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED') !== 'enabled') {
-            throw new \DomainException('MARKET_JOB_DENIED');
-        }
-        return $this->import($source, $now, 'scheduled', self::fetch(...));
+        $this->scheduledAccess();
+        return $this->import($source,$now,self::scheduledActor($now),self::fetch(...));
+    }
+
+    /** One bounded batch for the latest completed week; never fabricate a missed historical fetch. */
+    public function runWeekly(DateTimeImmutable $now): array
+    {
+        return $this->runWeeklyWithTransport($now,self::fetch(...));
+    }
+
+    /** Private transport seam for isolated CI fixtures only. */
+    private function runWeeklyWithTransport(DateTimeImmutable $now, callable $fetch): array
+    {
+        $this->scheduledAccess();
+        if($this->db->inTransaction())throw new RuntimeException('MARKET_JOB_OUTER_TRANSACTION');
+        if((int)$this->db->query("SELECT GET_LOCK('office_market_weekly_job',0)")->fetchColumn()!==1)
+            throw new RuntimeException('MARKET_WEEKLY_JOB_BUSY');
+        try{
+            $actor=self::scheduledActor($now);$results=[];$incomplete=false;$failed=false;
+            $prior=$this->db->prepare("SELECT status,item_count,invalid_count FROM office_market_imports
+                WHERE source_code=? AND actor_id=? ORDER BY id DESC LIMIT 1");
+            foreach(self::SOURCES as $code=>$source){
+                if($source[2]===null){$results[$code]=['status'=>'not_configured','skipped'=>true];$incomplete=true;continue;}
+                $prior->execute([$code,$actor]);$previous=$prior->fetch(PDO::FETCH_ASSOC);
+                // Failed transport can be retried by a subsequent explicit service start.
+                // A captured partial result is retained; use authorized manual reimport for a source refresh.
+                if($previous&&in_array($previous['status'],['ok','partial'],true)){
+                    $result=['status'=>$previous['status'],'inserted'=>0,'items'=>(int)$previous['item_count'],
+                        'invalid'=>(int)$previous['invalid_count'],'skipped'=>true];
+                }else{
+                    try{$result=$this->import($code,$now,$actor,$fetch)+['skipped'=>false];}
+                    catch(\Throwable){$result=['status'=>'failed','skipped'=>false];}
+                }
+                $results[$code]=$result;
+                if($result['status']==='failed')$failed=true;
+                if($result['status']!=='ok')$incomplete=true;
+            }
+            return ['week_end'=>self::weekEnd($now)->format('Y-m-d'),
+                'status'=>$failed?'failed':($incomplete?'partial':'ok'),'sources'=>$results];
+        }finally{$this->db->query("SELECT RELEASE_LOCK('office_market_weekly_job')");}
     }
 
     /** One source per transaction; injected transport is used by isolated tests, not HTTP inputs. */
@@ -270,11 +317,15 @@ final class OfficeMarketMonitor
         if (!$this->ready() || !$this->allows($actor)) throw new \DomainException('MARKET_READ_DENIED');
         $q = $this->db->prepare('SELECT status,retrieved_at,item_count,invalid_count,error_message,response_sha256
             FROM office_market_imports WHERE source_code=? ORDER BY id DESC LIMIT 1');
+        $scheduled=$this->db->prepare("SELECT actor_id,status,retrieved_at FROM office_market_imports
+            WHERE source_code=? AND actor_id LIKE 'scheduled:%' ORDER BY id DESC LIMIT 1");
         $result = [];
         foreach (self::SOURCES as $code=>$source) {
             $q->execute([$code]); $run = $q->fetch(PDO::FETCH_ASSOC);
+            $scheduled->execute([$code]);$job=$scheduled->fetch(PDO::FETCH_ASSOC);
             $result[$code] = ['publisher'=>$source[0], 'label'=>$source[1], 'feed'=>$source[2], 'documentation'=>$source[3],
-                'status'=>$source[2]===null?'not_configured':($run['status']??'not_imported'), 'run'=>$run?:null];
+                'status'=>$source[2]===null?'not_configured':($run['status']??'not_imported'), 'run'=>$run?:null,
+                'scheduled'=>$job?['week_end'=>substr($job['actor_id'],10),'status'=>$job['status'],'retrieved_at'=>$job['retrieved_at']]:null];
         }
         return $result;
     }

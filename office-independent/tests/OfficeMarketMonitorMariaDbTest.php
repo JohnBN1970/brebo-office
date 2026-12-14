@@ -263,6 +263,30 @@ try {
     $pending=$db->query('SELECT content_sha256 FROM office_market_assessments WHERE id='.(int)$newAssessment)->fetchColumn();
     try{$review->review('2',$newAssessment,$pending,'approved','Stale');throw new LogicException('Old publication approved');}catch(DomainException){$check(true,'Source revision change blocks pending assessment');}
     $check($review->snapshot('2',$week,$snapshotId)===$snapshot,'Historical weekly snapshot unchanged after reimport');
+    $weekly=new ReflectionMethod(Monitor::class,'runWeeklyWithTransport');$calls=0;
+    $fetch=static function(string $source)use(&$calls,$xml,$rvo):string{
+        ++$calls;
+        if($source==='rvo')return json_encode($rvo,JSON_THROW_ON_ERROR);
+        if($source==='iplo')throw new RuntimeException('CI outage');
+        return $xml;
+    };
+    try{$weekly->invoke($monitor,$now,$fetch);throw new LogicException('Disabled scheduled job');}catch(DomainException){$check(true,'Scheduled flag is separate');}
+    putenv('OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED=enabled');
+    $batch=$weekly->invoke($monitor,$now,$fetch);
+    $check($batch['week_end']==='2026-12-14'&&$batch['status']==='failed'&&$calls===5,'Bounded weekly import and source failure');
+    $check($batch['sources']['eib']['status']==='not_configured'&&$batch['sources']['rvo']['status']==='partial','Unconfigured/partial coverage visible');
+    $check($monitor->sourceStatus('1')['cbs-bouw']['scheduled']['week_end']==='2026-12-14','Scheduled week evidence visible');
+    $repeatFetch=static function(string $source)use(&$calls,$check):string{
+        ++$calls;$check($source==='iplo','Only the failed source is retried in same week');
+        return '<rss><channel><item><title>Renovatie CI</title><link>https://iplo.nl/ci</link><pubDate>Fri, 11 Dec 2026 10:00:00 +0100</pubDate></item></channel></rss>';
+    };
+    $again=$weekly->invoke($monitor,$now,$repeatFetch);
+    $check($again['status']==='partial'&&$calls===6&&$again['sources']['cbs-bouw']['skipped']&&$again['sources']['rvo']['skipped'],'Same week retries only failed sources');
+    $third=$weekly->invoke($monitor,$now,$repeatFetch);
+    $check($third['status']==='partial'&&$calls===6,'Repeated completed attempt makes no network requests');
+    $check((int)$db->query("SELECT COUNT(*) FROM office_market_imports WHERE actor_id='scheduled:2026-12-14'")->fetchColumn()===6,'Distinct attempt ledger');
+    $next=$weekly->invoke($monitor,$now->modify('+7 days'),$fetch);
+    $check($next['week_end']==='2026-12-21'&&$calls===11,'New week imports again');
     putenv('OFFICE_TEST_MARKET_MONITOR_ENABLED=disabled');
     $check(!$monitor->ready() && !$monitor->allows('1'),'Disabled fail closed');
     echo "MARKET_MONITOR_DB_PASS=$n\n";
