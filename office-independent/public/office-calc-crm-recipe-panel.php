@@ -137,10 +137,12 @@ if($recipeEditor!==null){
     }else{
         $selectedElement=(int)($recipeEditor['element_id']??($recipeEditingGroup['source']['id']??($_GET['recipe_element']??0)));
         $libraryElementRequired=$libraryCandidate!==null&&!isset($recipeElements[(int)($recipeEditor['element_id']??0)]);
+        $manualBuildingRequired=$templateCode===''&&$recipeEditingGroup===null&&$libraryCandidate===null;
         if($selectedElement>0&&!isset($recipeElements[$selectedElement]))$selectedElement=0;
-        if($libraryElementRequired&&$recipeElements!==[])$selectedElement=(int)array_key_first($recipeElements);
+        if(($libraryElementRequired||$manualBuildingRequired)&&$selectedElement===0&&$recipeElements!==[])$selectedElement=(int)array_key_first($recipeElements);
         $selectedRevision=(int)($recipeEditor['element_revision']??($recipeElements[$selectedElement]['revision']??0));
         $recipeEditingLinked=$recipeEditingGroup!==null&&(int)($recipeEditingGroup['source']['id']??0)>0;
+        $elementRequired=$libraryElementRequired||$manualBuildingRequired;
         $recipeDocumentGeometry=null;$recipeDocumentNotice='';
         if($selectedElement>0&&isset($documentTakeoff)&&$documentTakeoff!==null&&!$libraryElementRequired){
             try{
@@ -185,8 +187,8 @@ if($recipeEditor!==null){
         echo '<input type="hidden" name="action" value="save_building_recipe"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="recipe_instance_id" value="'.$recipeEscape($recipeEditor['recipe_instance_id']??'').'"><input type="hidden" name="element_revision" value="'.($libraryElementRequired?'':$selectedRevision).'">';
         if($templateCode!=='')echo '<input type="hidden" name="template_code" value="'.$recipeEscape($templateCode).'">';
         $elementDisabled=$recipeEditingLinked||$libraryElementRequired;
-        echo '<div class="calc-recipe-fields"><label>Gebouw en bouwdeel (optioneel)<select data-recipe-element'.($elementDisabled?' disabled':' name="element_id"'.($libraryElementRequired?' required':'')).'>';
-        if(!$libraryElementRequired)echo '<option value="0"'.($selectedElement===0?' selected':'').'>Nog niet gekoppeld · later parametrisch koppelen</option>';
+        echo '<div class="calc-recipe-fields"><label>Gebouw en bouwdeel'.($elementRequired?'':' (optioneel)').'<select data-recipe-element'.($elementDisabled?' disabled':' name="element_id"'.($elementRequired?' required':'')).'>';
+        if(!$elementRequired)echo '<option value="0"'.($selectedElement===0?' selected':'').'>Nog niet gekoppeld · later parametrisch koppelen</option>';
         if($libraryElementRequired)echo '<option value="" selected disabled>Kies het nieuwe bouwdeel</option>';
         foreach($recipeElements as $id=>$entry)echo '<option value="'.$id.'" data-revision="'.(int)$entry['revision'].'" data-quantity="'.$recipeEscape($entry['quantity']).'" data-unit="'.$recipeEscape($entry['unit']).'"'.($id===$selectedElement?' selected':'').'>'.$recipeEscape($entry['source_building_name'].' · '.$entry['element_code'].' · '.$entry['description']).'</option>';
         echo '</select>'.($elementDisabled?'<input type="hidden" name="element_id" value="'.$selectedElement.'">':'').'</label><label>Receptnaam<input name="recipe_name" maxlength="160" value="'.$recipeEscape($recipeEditor['recipe_name']??'').'" required placeholder="Bijvoorbeeld: gevel schilderen, dak isoleren of leiding aanleggen"></label>';
