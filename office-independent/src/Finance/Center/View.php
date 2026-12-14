@@ -12,8 +12,8 @@ final class View {
     return '<details><summary>Gecontroleerde betaling registreren</summary><p>Dit registreert een werkelijk ontvangen of betaald bedrag uit de bankadministratie.</p>'.self::start('payment',$csrf,['entity_type'=>$type,'id'=>$p['id'],'revision'=>$p['revision']]).self::input('amount','Bedrag').self::input('date','Betaaldatum',$today,'date').self::input('reference','Unieke banktransactiereferentie').'<label>Rekeningsoort<select name="bucket"><option value="regular">Gewone rekening</option><option value="g">G-rekening</option></select></label>'.self::end('Betaling registreren').'</details>';
   }
   private static function purchaseHourChoices(array $rows): string {
-    if (!$rows) return '';
-    $h='<details><summary>Goedgekeurde uren koppelen (optioneel)</summary><p>Selecteer alleen volledige registraties die deze factuur dekt. Uren zijn bewijs; het factuurbedrag blijft gelijk.</p>';
+    if (!$rows) return '<p>Geen koppelbare uren met geverifieerde leveranciersherkomst. Zonder urenbewijs blijft de bestaande arbeidswaardering ongewijzigd.</p>';
+    $h='<details><summary>Goedgekeurde leveranciersuren koppelen (optioneel)</summary><p>Alleen uren met geverifieerde leverancier, medewerker, project, werkdatum en goedkeuringsversie zijn beschikbaar. Selecteer volledige registraties die deze factuur dekt. Uren zijn bewijs; het factuurbedrag blijft gelijk.</p>';
     foreach($rows as $row)$h.='<label class="check"><input type="checkbox" name="approved_hours[]" value="'.self::e($row['token']).'"> '.self::e($row['work_date']).' · '.self::e($row['display_name']).' (#'.(int)$row['person_id'].') · '.number_format((int)$row['approved_seconds']/3600,2,',','.').' uur</label>';
     return $h.'</details>';
   }

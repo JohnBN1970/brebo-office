@@ -3,11 +3,35 @@ declare(strict_types=1);
 namespace Brebo\Office\Finance\Center;
 
 use PDO;
+use Brebo\Office\Finance\OfficeFinanceAccess;
+
+require_once dirname(__DIR__).'/OfficeFinanceAccess.php';
 
 /** Links approved time as evidence, not as a price or a second booked cost. */
 final class PurchaseHourEvidence
 {
     public const TABLE = 'office_finance_purchase_hour_evidence';
+    public const ATTRIBUTIONS = 'office_finance_purchase_hour_attributions';
+
+    // Attribution is separate from time approval. A reviewed source must bind the
+    // native invoice supplier ID, person, project, date and exact approved row.
+    // Never derive supplier identity from a name, role label or an imported claim.
+    public static function attributionSchema(bool $sqlite = false): string
+    {
+        $id = $sqlite ? 'INTEGER' : 'BIGINT UNSIGNED';
+        return 'CREATE TABLE IF NOT EXISTS '.self::ATTRIBUTIONS." (
+            approved_hours_id $id NOT NULL PRIMARY KEY,
+            supplier_id $id NOT NULL,
+            project_id $id NOT NULL,
+            person_id $id NOT NULL,
+            work_date DATE NOT NULL,
+            approval_hash CHAR(64) NOT NULL,
+            source_sha256 CHAR(64) NOT NULL,
+            source_reference VARCHAR(255) NOT NULL,
+            verified_by VARCHAR(128) NOT NULL,
+            verified_at VARCHAR(32) NOT NULL
+        )".($sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+    }
 
     public static function schema(bool $sqlite = false): string
     {
@@ -21,11 +45,21 @@ final class PurchaseHourEvidence
 
     public static function available(PDO $db): bool
     {
+        return self::tableExists($db,self::TABLE);
+    }
+
+    public static function attributionAvailable(PDO $db): bool
+    {
+        return self::tableExists($db,self::ATTRIBUTIONS);
+    }
+
+    private static function tableExists(PDO $db,string $table): bool
+    {
         $sql = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
             ? "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"
             : 'SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?';
         $q = $db->prepare($sql);
-        $q->execute([self::TABLE]);
+        $q->execute([$table]);
         return $q->fetchColumn() !== false;
     }
 
@@ -48,6 +82,8 @@ final class PurchaseHourEvidence
 
     private function scope(array $invoice): ?int
     {
+        $access=new OfficeFinanceAccess($this->db,$this->actor);
+        if (!$access->allows() || !$access->allows('draft_edit')) return null;
         $projects = array_unique(array_map(static fn(array $line): int => (int)$line['office_project_id'], $invoice['lines']));
         if (count($projects) !== 1 || reset($projects) < 1) return null;
         $project = reset($projects);
@@ -62,15 +98,39 @@ final class PurchaseHourEvidence
             (int)$row['approved_seconds'], (string)$row['approved_at']];
     }
 
-    private function token(array $row): string
+    private static function supplier(array $invoice): ?string
     {
-        return (int)$row['id'].':'.Amounts::hash($this->source($row));
+        $id=$invoice['supplier_id']??null;
+        if (!is_int($id) && !is_string($id)) return null;
+        $id=(string)$id;
+        return preg_match('/^[1-9][0-9]{0,17}$/D',$id) ? $id : null;
+    }
+
+    private const PROOF_COLUMNS = 'a.supplier_id AS verified_supplier_id,a.approval_hash,a.source_sha256,a.source_reference,a.verified_by,a.verified_at';
+    private const PROOF_JOIN = ' JOIN '.self::ATTRIBUTIONS.' a ON a.approved_hours_id=h.id AND a.project_id=h.project_id AND a.person_id=h.person_id AND a.work_date=h.work_date';
+
+    private function proof(array $row,string $supplier): ?array
+    {
+        if ((string)$row['verified_supplier_id']!==$supplier
+            || !hash_equals(Amounts::hash($this->source($row)),(string)$row['approval_hash'])
+            || !preg_match('/^[a-f0-9]{64}$/D',(string)$row['source_sha256'])
+            || trim((string)$row['source_reference'])==='' || trim((string)$row['verified_by'])===''
+            || trim((string)$row['verified_at'])==='') return null;
+        return ['supplier_id'=>$supplier,'approval_hash'=>(string)$row['approval_hash'],
+            'source_sha256'=>(string)$row['source_sha256'],'source_reference'=>(string)$row['source_reference'],
+            'verified_by'=>(string)$row['verified_by'],'verified_at'=>(string)$row['verified_at']];
+    }
+
+    private function token(array $row,array $proof): string
+    {
+        return (int)$row['id'].':'.Amounts::hash([$this->source($row),$proof]);
     }
 
     public function choices(array $invoice, ?string $week = null): array
     {
-        if (!self::available($this->db) || ($project=$this->scope($invoice)) === null) return [];
-        $params=[$project,$invoice['invoice_date']];
+        if (!self::available($this->db) || !self::attributionAvailable($this->db)
+            || ($supplier=self::supplier($invoice)) === null || ($project=$this->scope($invoice)) === null) return [];
+        $params=[$project,$invoice['invoice_date'],$supplier];
         $between='';
         if ($week!==null && $week!=='') {
             if (!preg_match('/^([0-9]{4})-W(0[1-9]|[1-4][0-9]|5[0-3])$/D',$week,$m)) {
@@ -81,15 +141,21 @@ final class PurchaseHourEvidence
             $between=' AND h.work_date BETWEEN ? AND ?';
             array_push($params,$start->format('Y-m-d'),$start->modify('+6 days')->format('Y-m-d'));
         }
-        $q = $this->db->prepare('SELECT h.id,h.project_id,h.person_id,h.work_date,h.approved_seconds,h.approved_at,p.display_name
-            FROM office_inzet_approved_hours h JOIN office_inzet_people p ON p.id=h.person_id
-            WHERE h.project_id=? AND h.work_date<=?
+        $q = $this->db->prepare('SELECT h.id,h.project_id,h.person_id,h.work_date,h.approved_seconds,h.approved_at,p.display_name,'.self::PROOF_COLUMNS.'
+            FROM office_inzet_approved_hours h JOIN office_inzet_people p ON p.id=h.person_id'.self::PROOF_JOIN.'
+            WHERE h.project_id=? AND h.work_date<=? AND a.supplier_id=?
             AND h.approved_seconds BETWEEN 1 AND 86400'.$between.self::uncovered($this->db,'h.id').'
             ORDER BY h.work_date DESC,h.id DESC LIMIT 501');
         $q->execute($params);
         $rows=$q->fetchAll(PDO::FETCH_ASSOC);
         if(count($rows)>500)throw new \InvalidArgumentException('Te veel registraties. Kies de werkweek van deze factuur.');
-        return array_map(fn(array $r): array => $r+['token'=>$this->token($r)], $rows);
+        $choices=[];
+        foreach ($rows as $row) {
+            $proof=$this->proof($row,$supplier);
+            if ($proof===null) continue;
+            $choices[]=array_intersect_key($row,array_flip(['id','project_id','person_id','work_date','approved_seconds','approved_at','display_name']))+['token'=>$this->token($row,$proof)];
+        }
+        return $choices;
     }
 
     /** Called under the same transaction and invoice lock as final purchase booking. */
@@ -97,7 +163,8 @@ final class PurchaseHourEvidence
     {
         if (!$tokens) return [];
         if (!$this->db->inTransaction() || count($tokens)>500 || !self::available($this->db)
-            || ($project=$this->scope($invoice)) === null) throw new \DomainException('Uren koppelen is alleen beschikbaar voor een factuur op één project dat je beheert.');
+            || !self::attributionAvailable($this->db) || ($supplier=self::supplier($invoice)) === null
+            || ($project=$this->scope($invoice)) === null) throw new \DomainException('Uren koppelen vereist een geverifieerde leverancier en één project dat je beheert.');
         $ids=[];
         foreach ($tokens as $token) {
             if (!is_string($token) || !preg_match('/^([1-9][0-9]{0,17}):[a-f0-9]{64}$/D',$token,$m)
@@ -106,19 +173,20 @@ final class PurchaseHourEvidence
         }
         ksort($ids, SORT_NUMERIC);
         $locks=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
-        $q=$this->db->prepare('SELECT h.id,h.project_id,h.person_id,h.work_date,h.approved_seconds,h.approved_at
-            FROM office_inzet_approved_hours h WHERE h.id=? AND h.project_id=? AND h.work_date<=?
+        $q=$this->db->prepare('SELECT h.id,h.project_id,h.person_id,h.work_date,h.approved_seconds,h.approved_at,'.self::PROOF_COLUMNS.'
+            FROM office_inzet_approved_hours h'.self::PROOF_JOIN.' WHERE h.id=? AND h.project_id=? AND h.work_date<=? AND a.supplier_id=?
             AND h.approved_seconds BETWEEN 1 AND 86400'.$locks);
         $used=$this->db->prepare('SELECT 1 FROM '.self::TABLE.' WHERE approved_hours_id=?'.$locks);
         $evidence=[];
         foreach ($ids as $id=>$token) {
-            $q->execute([$id,$project,$invoice['invoice_date']]);
+            $q->execute([$id,$project,$invoice['invoice_date'],$supplier]);
             $row=$q->fetch(PDO::FETCH_ASSOC); $q->closeCursor();
             $used->execute([$id]); $already=$used->fetchColumn()!==false; $used->closeCursor();
-            if (!$row || $already || !hash_equals($this->token($row),$token)) {
-                throw new \DomainException('Goedgekeurde uren zijn gewijzigd, horen niet bij dit project of zijn al aan een factuur gekoppeld.');
+            $proof=$row ? $this->proof($row,$supplier) : null;
+            if (!$row || $proof===null || $already || !hash_equals($this->token($row,$proof),$token)) {
+                throw new \DomainException('Goedgekeurde uren of leveranciersbewijs zijn gewijzigd, niet geverifieerd voor deze leverancier of al gekoppeld.');
             }
-            $evidence[]=$this->source($row);
+            $evidence[]=[...$this->source($row),$proof];
         }
         return $evidence;
     }

@@ -233,33 +233,90 @@ echo "PROJECT_DASHBOARD_CANONICAL_SOURCES_PASS\n";
 // Optional evidence from the purchase booking, not a financial input to approval.
 $db->exec(\Brebo\Office\Finance\Center\PurchaseHourEvidence::schema(!$mysql));
 $db->exec("ALTER TABLE office_inzet_people ADD COLUMN display_name VARCHAR(200)");
-$db->exec("UPDATE office_inzet_people SET display_name='Testmedewerker' WHERE id=7");
+$db->exec("UPDATE office_inzet_people SET display_name='Leverancier A' WHERE id=7");
+$db->exec("INSERT INTO office_inzet_people(id,display_name) VALUES(8,'Leverancier B'),(9,'Eigen medewerker')");
+$db->exec("INSERT INTO office_inzet_approved_hours VALUES
+    (5,8,10,'2026-11-02',3600,'2026-11-03'),(6,9,10,'2026-11-02',2700,'2026-11-03')");
+$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds) VALUES
+    (2,5,10,'2026-11-02',4500,'fixture-B',8,3600),(3,6,10,'2026-11-02',3500,'fixture-own',9,2700)");
 $db->exec("INSERT INTO office_finance_invoices VALUES
-    (91,'s91','Inhuur BV','INHUUR-91','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1'),
-    (92,'s91','Inhuur BV','INHUUR-92','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1')");
+    (91,'91','Inhuur A BV','INHUUR-91','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1'),
+    (92,'91','Inhuur A BV','INHUUR-92','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1'),
+    (93,'92','Inhuur B BV','INHUUR-93','2026-11-18','2026-12-19','EUR','45.00','9.45','54.45','draft','1'),
+    (94,NULL,'Inhuur A BV','INHUUR-94','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1')");
 $db->exec("INSERT INTO office_finance_invoice_lines VALUES
-    (91,91,1,'Inhuur','1','60','60.00','12.60',10),(92,92,1,'Inhuur','1','60','60.00','12.60',10)");
+    (91,91,1,'Inhuur','1','60','60.00','12.60',10),(92,92,1,'Inhuur','1','60','60.00','12.60',10),
+    (93,93,1,'Inhuur','1','45','45.00','9.45',10),(94,94,1,'Inhuur','1','60','60.00','12.60',10)");
 $evidence=\Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,'1');
 $invoice=$l->purchase(91);
-$option=array_values(array_filter($evidence->choices($invoice),static fn($r)=>(int)$r['id']===1))[0];
-$token=$option['token'];
-ok($option['display_name']==='Testmedewerker' && count($evidence->choices($invoice,'2026-W45'))===1 && $evidence->choices($invoice,'2026-W44')===[],'Week filter only shows approved hours for selected project and week');
-$amountBefore=$report->read($day);
+$invoiceB=$l->purchase(93);
+$unassigned=$l->purchase(94);
+ok($evidence->choices($invoice)===[],'Missing attribution schema fails closed');
 rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',['1:'.str_repeat('f',64)]));
-ok($l->purchase(91)['status']==='draft','Stale hour evidence does not book the invoice');
+ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===14000,'Missing proof never suppresses mixed crew costs');
+$db->exec(\Brebo\Office\Finance\Center\PurchaseHourEvidence::attributionSchema(!$mysql));
+ok($evidence->choices($invoice)===[],'Empty attribution schema fails closed');
+$sourceHash=function(int $id)use($db):string{
+    $q=$db->prepare('SELECT id,project_id,person_id,work_date,approved_seconds,approved_at FROM office_inzet_approved_hours WHERE id=?');
+    $q->execute([$id]);$h=$q->fetch(PDO::FETCH_ASSOC);
+    return Amounts::hash([(int)$h['id'],(int)$h['project_id'],(int)$h['person_id'],(string)$h['work_date'],(int)$h['approved_seconds'],(string)$h['approved_at']]);
+};
+$attribution=$db->prepare('INSERT INTO office_finance_purchase_hour_attributions
+    (approved_hours_id,supplier_id,project_id,person_id,work_date,approval_hash,source_sha256,source_reference,verified_by,verified_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)');
+$attribution->execute([1,91,10,7,'2026-11-02',$sourceHash(1),str_repeat('a',64),'fixture-A/row-1','reviewer-A','2026-11-04T10:00:00Z']);
+$attribution->execute([5,92,10,8,'2026-11-02',$sourceHash(5),str_repeat('b',64),'fixture-B/row-1','reviewer-B','2026-11-04T10:00:00Z']);
+$choicesA=$evidence->choices($invoice,'2026-W45');
+$choicesB=$evidence->choices($invoiceB,'2026-W45');
+ok(count($choicesA)===1&&(int)$choicesA[0]['id']===1&&$choicesA[0]['display_name']==='Leverancier A'
+    &&count($choicesB)===1&&(int)$choicesB[0]['id']===5,'Mixed crew: only the exact verified supplier is selectable in same project and week');
+ok($evidence->choices($invoice,'2026-W44')===[]&&$evidence->choices($unassigned)===[],'Wrong week or absent supplier ID never matches by name');
+ok(\Brebo\Office\Finance\Center\PurchaseHourEvidence::forActor($db,'2')->choices($invoice)===[],'No project permission exposes no crew evidence');
+$token=$choicesA[0]['token'];$tokenB=$choicesB[0]['token'];
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$tokenB]));
+rejects(fn()=>$l->bookPurchase(93,Amounts::hash($invoiceB),$day,'0',[$token]));
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',['6:'.$sourceHash(6)]));
+rejects(fn()=>$l->bookPurchase(94,Amounts::hash($unassigned),$day,'0',[$token]));
+$db->exec("UPDATE office_finance_purchase_hour_attributions SET work_date='2026-11-03' WHERE approved_hours_id=1");
+ok($evidence->choices($invoice)===[],'Different work date cannot be attributed');
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+$db->exec("UPDATE office_finance_purchase_hour_attributions SET work_date='2026-11-02',project_id=20 WHERE approved_hours_id=1");
+ok($evidence->choices($invoice)===[],'Different project cannot be attributed');
+$db->exec("UPDATE office_finance_purchase_hour_attributions SET project_id=10,person_id=9 WHERE approved_hours_id=1");
+ok($evidence->choices($invoice)===[],'Different person cannot be attributed');
+$db->exec("UPDATE office_finance_purchase_hour_attributions SET person_id=7,source_reference='fixture-A/corrected' WHERE approved_hours_id=1");
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+$token=$evidence->choices($invoice)[0]['token'];
+$db->exec("UPDATE office_finance_purchase_hour_attributions SET approval_hash='".str_repeat('c',64)."' WHERE approved_hours_id=1");
+ok($evidence->choices($invoice)===[],'Changed approval identity is no longer verified');
+rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+$db->prepare("UPDATE office_finance_purchase_hour_attributions SET approval_hash=? WHERE approved_hours_id=1")->execute([$sourceHash(1)]);
+$token=$evidence->choices($invoice)[0]['token'];
 rejects(fn()=>(new Ledger($db,'2'))->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]));
+ok($l->purchase(91)['status']==='draft'&&$l->purchase(93)['status']==='draft'
+    &&$budgetLabour->forProject(10,$day)['actual_cost_cents']===14000,'Rejected evidence changes neither invoice nor labour costs');
+$withoutEvidence=$l->bookPurchase(94,Amounts::hash($unassigned),$day);
+ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===14000,'Ordinary booking without evidence leaves labour unchanged');
+$l->reverse($withoutEvidence,1,'Synthetic no-evidence correction');
+$amountBefore=$report->read($day);$hoursBefore=$sources->approvedHours(10,$day);
 $linked=$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]);
 $after=$report->read($day);
 ok((int)$l->get($linked)['gross_cents']===7260,'Link cannot change the supplier amount');
 ok($after['direct_cents']===$amountBefore['direct_cents']+6000
-    &&$after['labor_cents']===$amountBefore['labor_cents']-6000,'Booked invoice replaces only the linked labour valuation in Finance');
-ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===0
-    &&$budgetLabour->forProject(10,'2026-11-17')['actual_cost_cents']===6000
-    &&$sources->approvedHours(10,$day)['seconds']===$hours['seconds'],'Cost is counted once while approved hours and pre-booking dates remain intact');
+    &&$after['labor_cents']===$amountBefore['labor_cents']-6000,'Booked invoice replaces only verified supplier A labour valuation');
+ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===8000
+    &&$budgetLabour->forProject(10,'2026-11-17')['actual_cost_cents']===14000
+    &&$sources->valuedLabor(10,$day)['cents']===8000
+    &&$sources->approvedHours(10,$day)['seconds']===$hoursBefore['seconds'],'Supplier B and own labour remain, approved hours and pre-booking dates remain intact');
+ok($evidence->choices($l->purchase(92))===[]&&count($evidence->choices($invoiceB))===1,'Only A evidence consumed; B remains available');
 rejects(fn()=>$l->bookPurchase(92,Amounts::hash($l->purchase(92)),$day,'0',[$token]));
 ok($l->purchase(92)['status']==='draft','Same hours cannot cover another active invoice');
 $l->reverse($linked,1,'Synthetic correction');
-ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===6000
-    &&count(json_decode($l->get($linked)['snapshot_json'],true)['approved_hour_evidence'])===1,
-    'Reversal releases active evidence without erasing the original record');
-echo "PURCHASE_HOUR_EVIDENCE_PASS\n";
+$snapshot=json_decode($l->get($linked)['snapshot_json'],true,32,JSON_THROW_ON_ERROR);
+ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===14000
+    &&count($snapshot['approved_hour_evidence'])===1
+    &&$snapshot['approved_hour_evidence'][0][6]['supplier_id']==='91'
+    &&$snapshot['approved_hour_evidence'][0][6]['source_reference']==='fixture-A/corrected'
+    &&count($evidence->choices($l->purchase(92)))===1&&count($evidence->choices($invoiceB))===1,
+    'Reversal releases only A evidence and retains the verified original source');
+echo "PURCHASE_HOUR_EVIDENCE_MIXED_CREW_PASS\n";
