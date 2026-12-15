@@ -165,7 +165,7 @@ public final class MainActivity extends Activity {
         for(int i=0;i<TABS.length;i++){
             int tab=i;Button item=new Button(this);
             item.setText(TABS[i]);item.setTextSize(12);item.setAllCaps(false);
-            item.setTag("onsite.tab."+i);item.setSelected(i==selectedTab);
+            item.setTag("onsite.tab."+i);item.setSelected(i==selectedTab);item.setEnabled(!busy);
             item.setTextColor(i==selectedTab?Color.WHITE:INK);
             item.setBackgroundTintList(android.content.res.ColorStateList.valueOf(i==selectedTab?GREEN:0xffe6ece9));
             item.setPadding(dp(2),dp(4),dp(2),dp(4));
@@ -177,7 +177,7 @@ public final class MainActivity extends Activity {
     private void heading(String value){TextView t=text(value,24,INK);t.setTypeface(null,android.graphics.Typeface.BOLD);}
     private static String name(JSONObject project){
         String id=project.optString("id","");
-        return project.optString("name","").isBlank()?"Project "+id:project.optString("name");
+        return project.optString("name","").trim().isEmpty()?"Project "+id:project.optString("name");
     }
     private String projectName(JSONArray assigned,String id){
         for(int i=0;i<assigned.length();i++){
@@ -303,7 +303,7 @@ public final class MainActivity extends Activity {
         text(employee==null?"Naam nog niet opgehaald":employee.optString("display_name",""),21,INK);
         String tag=employee==null?"":employee.optString("language","");
         text("Voorkeurstaal vanuit Office",13,GREEN);
-        text(tag.isBlank()?"Nog niet opgehaald":java.util.Locale.forLanguageTag(tag).getDisplayName(java.util.Locale.forLanguageTag("nl-NL")),17,INK);
+        text(tag.trim().isEmpty()?"Nog niet opgehaald":java.util.Locale.forLanguageTag(tag).getDisplayName(java.util.Locale.forLanguageTag("nl-NL")),17,INK);
         text("Laat de voorkeurstaal zo nodig in CompanyControl aanpassen. Gesproken taal wordt afzonderlijk herkend.",14,MUTED);
         text("LOCATIETOEGANG",13,GREEN);
         text(Zones.allowed(this)?"Automatische aanwezigheid toegestaan":"Locatietoestemming of activering ontbreekt",15,INK);

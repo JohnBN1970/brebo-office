@@ -199,6 +199,28 @@ public class OnSiteDeviceTest {
         new Vault(context).save("emulator-history-device-b");
         try(LocalStore store=new LocalStore(context)){assertTrue(store.history(java.time.Instant.now()).isEmpty());}
     }
+    @Test public void localDatabaseUpgradeKeepsQueuedEvents() throws Exception {
+        context.deleteDatabase("onsite.db");
+        java.io.File file=context.getDatabasePath("onsite.db");
+        if(!file.getParentFile().exists())assertTrue(file.getParentFile().mkdirs());
+        try(android.database.sqlite.SQLiteDatabase old=android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file,null)){
+            old.execSQL("CREATE TABLE events(id TEXT PRIMARY KEY, payload TEXT NOT NULL, error TEXT)");
+            old.execSQL("CREATE TABLE states(zone TEXT PRIMARY KEY, kind TEXT NOT NULL)");
+            String id=java.util.UUID.randomUUID().toString();
+            JSONObject event=Contract.event(zone,"in",id,java.time.Instant.now());
+            old.execSQL("INSERT INTO events(id,payload) VALUES(?,?)",new Object[]{id,event.toString()});
+            old.execSQL("INSERT INTO states(zone,kind) VALUES(?,?)",new Object[]{zone.key(),"in"});
+            old.setVersion(1);
+        }
+        try(LocalStore upgraded=new LocalStore(context)){
+            assertEquals(1,upgraded.pending().size());
+            assertTrue(upgraded.insideZones().contains(zone.key()));
+            String id=upgraded.pending().get(0).getString("event_id");
+            upgraded.ack(id);
+            assertEquals(0,upgraded.count());
+            assertEquals(id,upgraded.history(java.time.Instant.now()).get(0).id());
+        }
+    }
     @Test public void linkedWorkspaceShowsFourTabsAndProjectWithoutZone() throws Exception {
         new Vault(context).save("emulator-workspace-device");
         Zones.prefs(context).edit().putString("bootstrap",
