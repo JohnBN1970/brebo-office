@@ -238,8 +238,41 @@
 .office-login-page .office-login-card :is(input, button):focus-visible { outline: 3px solid #a9c5ff; outline-offset: 3px; }
 .office-login-page .office-login-card [role=alert] { color: #ffd9df; background: #401d2c; border-color: #a85d72; }
 @media (max-width: 480px) {
-  .office-login-page { padding: 20px 14px; }
-  .office-login-page .office-login-card { border-radius: 17px; }
+  .office-login-page { padding: 16px 14px; }
+  .office-login-page .office-login-card {
+    padding: 20px;
+    border-radius: 17px;
+    background: #091224ab;
+  }
+  .office-login-page .office-login-card header { margin-bottom: 20px; }
+  .office-login-page .office-companycontrol-logo { max-width: 230px; }
+  .office-login-page .office-login-environment { margin: 12px 0 8px; }
+  .office-login-page .office-login-tagline { color: #eef4ff; }
+  .office-login-page .office-login-card h1 { margin-bottom: 14px; font-size: 24px; }
+  .office-login-page .office-login-card form { gap: 14px; }
+  .office-login-page .office-login-motion-control { margin-top: 12px; }
+
+  /* CSS travels across the visible portrait globe even when WebKit does not
+     animate SMIL in an SVG background image. No external resources or JS. */
+  @supports selector(body:has(input:checked)) {
+    @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+      .office-login-page:not(:has(#office-login-motion-paused:checked))::before {
+        background:
+          radial-gradient(circle, #eef6ff 0 4px, #8cb4ff 5px, #527fff99 8px, transparent 19px),
+          radial-gradient(circle, #fff 0 3px, #9ad9ff 4px, #397fffaa 7px, transparent 17px),
+          radial-gradient(circle, #e1edff 0 4px, #a4baff 5px, #547aff99 8px, transparent 20px);
+        background-size: 42px 42px, 42px 42px, 44px 44px;
+        background-repeat: no-repeat;
+        animation: office-login-mobile-travel 6s linear infinite;
+      }
+    }
+  }
+}
+@keyframes office-login-mobile-travel {
+  0%, 100% { background-position: -12% 72%, 106% 86%, 48% 48%; }
+  25% { background-position: 28% 58%, 70% 76%, 110% 65%; }
+  50% { background-position: 70% 58%, 25% 80%, 48% 94%; }
+  75% { background-position: 112% 72%, -8% 95%, -12% 65%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .office-login-page::before { content: none; }
