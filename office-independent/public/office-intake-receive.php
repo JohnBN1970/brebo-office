@@ -44,7 +44,10 @@ $photoEnabled = $kozijnKlaarEnabled
 if ($source === 'kozijnklaar-photo' && !$photoEnabled) {
     $fail(404, 'not_found');
 }
-$maxBytes = $source === 'kozijnklaar-photo' ? 14000000 : ($source === 'kozijnklaar' ? 49152 : 8192);
+$maxBytes = $source === 'kozijnklaar' ? 49152 : 8192;
+if ($source === 'kozijnklaar-photo') {
+    $maxBytes = 14000000;
+}
 $raw = file_get_contents('php://input', false, null, 0, $maxBytes + 1);
 if (!is_string($raw) || $raw === '' || strlen($raw) > $maxBytes
     || (isset($_SERVER['CONTENT_LENGTH']) && (int) $_SERVER['CONTENT_LENGTH'] > $maxBytes)) {
