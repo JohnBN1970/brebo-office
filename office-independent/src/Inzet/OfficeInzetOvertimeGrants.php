@@ -108,5 +108,7 @@ final class OfficeInzetOvertimeGrants
         if(!$day || $day->format('Y-m-d')!==$date)throw new DomainException('Ongeldige werkdatum');
         if(!preg_match('/^(?:1[89]|2[0-3]):[0-5][0-9]$/D',$end)||$end<='18:00')throw new DomainException('Ongeldige overwerkeindtijd');
         if(!in_array($scope,['team','individual'],true)||trim($actor)===''||trim($reason)==='')throw new DomainException('Verantwoordelijke en reden vereist');
+        if(strlen(trim($actor))>200 || strlen(trim($reason))>500)throw new DomainException('Verantwoordelijke of reden te lang');
+        if($scope==='individual' && count(array_unique($persons))!==1)throw new DomainException('Individuele vrijgave vereist precies een medewerker');
     }
 }
