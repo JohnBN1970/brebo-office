@@ -18,6 +18,34 @@ $expect($printSource['id']==='calc-print-profiles-20261211-v1'&&$printSource['ch
 $unitSource=OfficeCalcWorkbenchSchemaPlan::source($root,'unit_catalog');
 $expect($unitSource['id']==='calc-unit-catalog-20261212-v1'&&$unitSource['checksum']===hash_file('sha256',$root.'/schema/office-calc-unit-catalog.sql')&&count($unitSource['statements'])===1,'Unit catalog uses the same registered SQL bytes for both installers');
 $expect(in_array('OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED',OfficeCalcWorkbenchSchemaPlan::FLAGS,true),'Unit schema flag is explicitly allowlisted');
+$priceSource=OfficeCalcWorkbenchSchemaPlan::source($root,'price_sources');
+$expect($priceSource['id']==='calc-price-sources-20261215-v1'
+    && $priceSource['checksum']===hash_file('sha256',$root.'/deployment/vps/sql/office-calc-price-sources-20261215.sql')
+    && count($priceSource['statements'])===1,
+    'Canonical Calc price-source migration uses exact reviewed bytes and one additive statement');
+$baseSchema=['tables'=>['calculation_versions'=>'InnoDB','calculation_lines'=>'InnoDB','office_operator_accounts'=>'InnoDB'],
+    'columns'=>[],'indexes'=>[],'foreign_keys'=>[],'collations'=>[],'defaults'=>[],'extras'=>[],'delete_rules'=>[]];
+foreach(['calculation_versions','calculation_lines','office_operator_accounts'] as $table){
+    $baseSchema['columns'][$table]['id']=['type'=>'bigint unsigned','nullable'=>'NO'];
+    $baseSchema['indexes'][$table.'.PRIMARY']=['unique'=>true,'columns'=>['id']];
+}
+$pending=OfficeCalcWorkbenchSchemaPlan::feature($baseSchema,'price_sources');
+$expect($pending['status']==='PENDING'&&count($pending['actions'])===8,
+    'Missing canonical price-source columns are explicitly pending and additive');
+$readySchema=$baseSchema;
+$readyTypes=['price_source_type'=>["enum('manual','article','recipe','supplier_quote')",'NO'],
+    'office_source_id'=>['varchar(128)','YES'],'source_reference'=>['varchar(255)','YES'],
+    'source_supplier'=>['varchar(255)','YES'],'source_unit_price'=>['decimal(19,4)','YES'],
+    'source_price_date'=>['date','YES'],'source_document_id'=>['varchar(128)','YES'],'source_details'=>['text','YES']];
+foreach($readyTypes as $name=>[$type,$nullable])$readySchema['columns']['calculation_lines'][$name]=['type'=>$type,'nullable'=>$nullable];
+$ready=OfficeCalcWorkbenchSchemaPlan::feature($readySchema,'price_sources');
+$expect($ready['status']==='READY'&&$ready['actions']===[]&&$ready['errors']===[],
+    'All eight exact price-source column definitions verify ready');
+$driftSchema=$readySchema;
+$driftSchema['columns']['calculation_lines']['source_details']=['type'=>'varchar(255)','nullable'=>'YES'];
+$drift=OfficeCalcWorkbenchSchemaPlan::feature($driftSchema,'price_sources');
+$expect($drift['status']==='BLOCKED'&&in_array('COLUMN_calculation_lines_source_details',$drift['errors'],true),
+    'Incompatible existing price-source column is blocked, never silently altered');
 $flags=OfficeCalcWorkbenchSchemaPlan::flags("[brebo-office-test]\nenv[OFFICE_INTAKE_DB_PASSWORD] = private-fixture-secret\nenv[OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED] = \"enabled\"\n");
 $expect($flags['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED']==='enabled'&&$flags['OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED']==='unset'&&!str_contains(json_encode($flags),'private-fixture-secret'),'Only whitelisted schema flags enter the report');
 $reject(fn()=>OfficeCalcWorkbenchSchemaPlan::flags("env[OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED] = enabled\nenv[OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED] = disabled"),'Duplicate pool flags cannot hide a disabled value');
