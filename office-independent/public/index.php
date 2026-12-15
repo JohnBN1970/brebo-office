@@ -272,6 +272,11 @@ if ($path === '/office-test/api/onsite/v1/language') {
   require $private . '/public/onsite-employee-language.php';
   exit;
 }
+// Dedicated loopback-only worker bridge; handler repeats host, HMAC, test DB and policy checks.
+if ($path === '/office-test/api/onsite/v1/language-voice') {
+  require $private . '/public/onsite-language-voice.php';
+  exit;
+}
 if ($path === '/office-test/api/onsite/v1/reports') {
   require $private . '/public/onsite-project-reports.php';
   exit;

@@ -124,6 +124,7 @@ function verifyOnSiteOfficeMessages(PDO $db,string $root,OfficePrivateFileStorag
 /** Real isolated MariaDB projection/receipt/ACL tests with a synthetic provider, never external employee content. */
 function verifyOnSiteAutomaticLanguage(PDO $db,string $root,OfficePrivateFileStorage $storage,array $tokens): void {
     require_once $root.'/src/Inzet/OnSiteAutomaticLanguage.php';
+    require_once $root.'/src/Inzet/OnSiteLanguageVoiceBridge.php';
     require_once $root.'/deployment/vps/OfficeOnSiteAutomaticLanguageSchema.php';
     $autoClass=\Brebo\Office\Inzet\OnSiteAutomaticLanguage::class;
     $reports=new \Brebo\Office\Inzet\OnSiteProjectReports($db,$storage);
@@ -180,6 +181,65 @@ function verifyOnSiteAutomaticLanguage(PDO $db,string $root,OfficePrivateFileSto
         $check(!$reports->submit($tokens[101],$input)['duplicate'],'report with text and original WAV delivered before AI');
         $check($reports->submit($tokens[101],$input)['duplicate'],'report retry no duplicate processing');
         $check((int)$db->query('SELECT COUNT(*) FROM office_onsite_language_jobs')->fetchColumn()===4,'two independent report projections');
+        // Exercise the runtime's separate reader connection, not direct storage
+        // access from the worker. Requests are bound to an active DB lock and job.
+        $readerDb=new PDO((string)getenv('OFFICE_ONSITE_REPORT_TEST_DSN'),
+            (string)getenv('OFFICE_ONSITE_REPORT_TEST_USER'),(string)getenv('OFFICE_ONSITE_REPORT_TEST_PASSWORD'),
+            [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+        $readerDb->exec("SET time_zone='+00:00'");
+        $readerAuto=new $autoClass($readerDb);
+        $readerReports=new \Brebo\Office\Inzet\OnSiteProjectReports($readerDb,$storage);
+        $voiceJob=(int)$db->query("SELECT id FROM office_onsite_language_jobs WHERE kind='report_voice'")->fetchColumn();
+        $textJob=(int)$db->query("SELECT id FROM office_onsite_language_jobs WHERE kind='report_text'")->fetchColumn();
+        $owner=(string)$db->query('SELECT CONNECTION_ID()')->fetchColumn();
+        $check($readerAuto->voiceForWorker($voiceJob,$owner,$readerReports)===null,'no WAV read outside worker lock');
+        $bridgeClass=\Brebo\Office\Inzet\OnSiteLanguageVoiceBridge::class;
+        $oldSecret=getenv('OFFICE_TEST_ONSITE_LANGUAGE_VOICE_READER_SECRET');
+        try{
+            $secret=hash('sha256','synthetic voice bridge key');
+            putenv('OFFICE_TEST_ONSITE_LANGUAGE_VOICE_READER_SECRET='.$secret);
+            $body=json_encode(['contract'=>$bridgeClass::CONTRACT,'action'=>'read',
+                'job_id'=>(string)$voiceJob,'lock_owner'=>$owner],JSON_THROW_ON_ERROR);
+            $now=time();$timestamp=(string)$now;
+            $server=['REMOTE_ADDR'=>'127.0.0.1','HTTP_HOST'=>'office-test.brebobv.nl','HTTPS'=>'on',
+                'REQUEST_METHOD'=>'POST','REQUEST_URI'=>$bridgeClass::PATH,
+                'HTTP_X_BREBO_VOICE_TIMESTAMP'=>$timestamp,
+                'HTTP_X_BREBO_VOICE_SIGNATURE'=>hash_hmac('sha256',implode("\n",['POST',$bridgeClass::PATH,
+                    hash('sha256',$body),$timestamp]),$secret)];
+            $check($bridgeClass::authenticated($body,$server,$now),'valid dedicated loopback signature');
+            $check($bridgeClass::input($body)['job_id']===(string)$voiceJob,'strict job contract');
+            $check(!$bridgeClass::authenticated($body.' ',$server,$now),'tampered body denied');
+            $check(!$bridgeClass::authenticated($body,array_replace($server,['REMOTE_ADDR'=>'192.0.2.1','HTTP_X_FORWARDED_FOR'=>'127.0.0.1']),$now),'forwarded address cannot grant access');
+            $check(!$bridgeClass::authenticated($body,array_replace($server,['HTTP_HOST'=>'office.brebobv.nl']),$now),'production host denied');
+            $check(!$bridgeClass::authenticated($body,$server,$now+31),'expired signature denied');
+            $bad=false;try{$bridgeClass::input(json_encode(['contract'=>$bridgeClass::CONTRACT,'action'=>'read',
+                'job_id'=>(string)$voiceJob,'lock_owner'=>$owner,'path'=>'originals/anything']));}catch(Throwable){$bad=true;}
+            $check($bad,'arbitrary path not accepted');
+            putenv('OFFICE_TEST_ONSITE_LANGUAGE_VOICE_READER_SECRET');
+            $check(!$bridgeClass::authenticated($body,$server,$now),'missing local secret fails closed');
+        }finally{if($oldSecret===false)putenv('OFFICE_TEST_ONSITE_LANGUAGE_VOICE_READER_SECRET');
+            else putenv('OFFICE_TEST_ONSITE_LANGUAGE_VOICE_READER_SECRET='.$oldSecret);}
+        $readCalls=0;
+        $reader=static function(int $id,string $lease)use($check,$readerAuto,$readerReports,$owner,$textJob,$wave,$db,$storage,&$readCalls):?string{
+            $check($lease===$owner,'exact worker connection lease');
+            $check($readerAuto->voiceForWorker($id,(string)((int)$owner+1),$readerReports)===null,'wrong connection lease denied');
+            $check($readerAuto->voiceForWorker($textJob,$owner,$readerReports)===null,'nonvoice job denied');
+            if($readCalls===0){
+                $db->exec('UPDATE office_inzet_people SET active=0 WHERE id=101');
+                try{$check($readerAuto->voiceForWorker($id,$lease,$readerReports)===null,'inactive employee denies WAV even under active lock');}
+                finally{$db->exec('UPDATE office_inzet_people SET active=1 WHERE id=101');}
+                $tmp=tempnam(sys_get_temp_dir(),'onsite-unrelated-');
+                if($tmp===false)throw new RuntimeException('fixture_temp_failed');
+                try{
+                    file_put_contents($tmp,'Unrelated private document');
+                    $storage->put($tmp);
+                }finally{unlink($tmp);}
+            }
+            $audio=$readerAuto->voiceForWorker($id,$lease,$readerReports);
+            $check($audio===base64_encode($wave),'exact authorized immutable WAV after ordinary private upload');
+            $readCalls++;
+            return $audio;
+        };
         $calls=[];
         $provider=static function(string $kind,string $value,string $target)use(&$calls):array{
             $calls[]=[$kind,$target];
@@ -188,7 +248,9 @@ function verifyOnSiteAutomaticLanguage(PDO $db,string $root,OfficePrivateFileSto
             return ['status'=>'translated','target_language'=>$target,'detected_languages'=>[$target==='nl'?'en':'nl'],
                 'source_text'=>$original,'translated_text'=>$translation,'human_review_required'=>true];
         };
-        $check($auto->work($reports,$provider)['processed']===3&&$auto->work($reports,$provider)['processed']===1,'bounded worker processes all four synthetic jobs');
+        $check($auto->work(null,$provider,3,$reader)['processed']===3&&$auto->work(null,$provider,3,$reader)['processed']===1,'bounded separate worker processes all four synthetic jobs');
+        $check($readCalls===2,'bridge reads before and after provider');
+        $check($readerAuto->voiceForWorker($voiceJob,$owner,$readerReports)===null,'completed WAV no longer readable via bridge');
         $check(count($calls)===4&&in_array(['speech','nl'],$calls,true),'speech is processed from original attachment once');
         $a=$find($messages->forDevice($tokens[101]),$id);$b=$find($messages->forDevice($tokens[102]),$id);
         $check($a['body']==='Maat 1200 mm'&&$a['automatic_translation']['text']==='Wymiar 1200 mm'&&$a['read_at']!==null,'Polish preference and original/receipt retained');
