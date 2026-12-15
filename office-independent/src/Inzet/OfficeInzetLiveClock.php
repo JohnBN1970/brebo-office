@@ -190,7 +190,7 @@ final class OfficeInzetLiveClock
       projectCell.textContent=row.project;
       const chip=document.createElement('span');
       chip.className='inzet-live-hours inzet-live-'+tone;
-      const accessibleState=stale?'Laatste stand; verbinding niet actueel':state;
+      const accessibleState=stale?'Laatste stand; verbinding niet actueel':tone==='darkgreen'?'Meer dan 8 uur netto gewerkt; '+state:state;
       chip.title=accessibleState;
       const icon=document.createElement('span');icon.setAttribute('aria-hidden','true');icon.textContent=symbol;
       const label=document.createElement('span');label.className='inzet-live-status-text';label.textContent=accessibleState+': ';
