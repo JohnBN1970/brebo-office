@@ -102,6 +102,12 @@ try{
     $must($status===503&&$body===$unavailable,'Legitimate same-origin POST did not reach isolated DB guard: '.$route);
   }
   echo "ONSITE_FORM_ORIGIN_HTTP_CONTRACT=PASS\n";
+  [$status,$body,$headers]=$request('/office-test/?onsite_notifications=1',null);
+  $must($status===401&&json_decode($body,true)===['available'=>false],'Anonymous notification feed must not leak project information');
+  [$status,$body,$headers]=$request('/office-test/?onsite_notifications=1',$token);
+  $must($status===503&&json_decode($body,true)===['available'=>false]
+    &&str_contains(strtolower(implode(' ',$headers)),'no-store'),'Notification feed must fail closed on non-Office-test database/host');
+  echo "ONSITE_NOTIFICATION_HTTP_GUARD=PASS\n";
   [$status,$home,$headers]=$request('/office-test/',$token);
   $must($status===200&&str_contains($home,'</html>'),'Authenticated home did not render completely');
   $must(str_contains($home,'Welkom in CompanyControl')&&str_contains($home,'href="/office-test/assets/office-home.css"'),'Home branding or external styling missing');
