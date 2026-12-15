@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use Brebo\Office\Inzet\{OnSiteProjectReportRuntime,OnSiteOfficeMessages,OnSiteAutomaticLanguage,OnSiteEmployeeLanguageClient};
+use Brebo\Office\Inzet\{OnSiteProjectReportRuntime,OnSiteOfficeMessages,OnSiteAutomaticLanguage,OnSiteEmployeeLanguageClient,OnSiteLanguageVoiceBridge};
 
 if(PHP_SAPI!=='cli'||($argv[1]??'')!=='OFFICE-TEST'||count($argv)>3
     ||(count($argv)===3&&$argv[2]!=='--check')||!function_exists('posix_geteuid')||posix_geteuid()===0){
@@ -10,6 +10,7 @@ if(PHP_SAPI!=='cli'||($argv[1]??'')!=='OFFICE-TEST'||count($argv)>3
 require_once __DIR__.'/../src/Inzet/OnSiteProjectReportRuntime.php';
 require_once __DIR__.'/../src/Inzet/OnSiteOfficeMessages.php';
 require_once __DIR__.'/../src/Inzet/OnSiteAutomaticLanguage.php';
+require_once __DIR__.'/../src/Inzet/OnSiteLanguageVoiceBridge.php';
 require_once __DIR__.'/../deployment/vps/OfficeOnSiteAutomaticLanguageSchema.php';
 try{
     if(!OnSiteAutomaticLanguage::enabled()||OnSiteEmployeeLanguageClient::readiness()!=='configured'
@@ -21,11 +22,13 @@ try{
     if($db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test')throw new RuntimeException('test_db_required');
     $db->exec("SET time_zone='+00:00'");
     if(OfficeOnSiteAutomaticLanguageSchema::plan($db,realpath(dirname(__DIR__)))['status']!=='VERIFIED')throw new RuntimeException('schema_not_verified');
-    $reports=OnSiteProjectReportRuntime::reports($db);
+    $bridge=new OnSiteLanguageVoiceBridge();
+    $bridge->check();
     if(($argv[2]??'')==='--check'){echo "ONSITE_LANGUAGE_WORKER_PREFLIGHT=PASS\n";exit(0);}
     $client=new OnSiteEmployeeLanguageClient();
-    $counts=(new OnSiteAutomaticLanguage($db))->work($reports,
-        static fn(string $kind,string $value,string $target):array=>$kind==='speech'?$client->automaticSpeech($value,$target):$client->automaticTranslate($value,$target));
+    $counts=(new OnSiteAutomaticLanguage($db))->work(null,
+        static fn(string $kind,string $value,string $target):array=>$kind==='speech'?$client->automaticSpeech($value,$target):$client->automaticTranslate($value,$target),
+        3,static fn(int $id,string $owner):?string=>$bridge->read($id,$owner));
     foreach($counts as $key=>$count)echo 'ONSITE_LANGUAGE_'.strtoupper($key).'='.$count.PHP_EOL;
     exit($counts['failed']>0?2:0);
 }catch(Throwable){fwrite(STDERR,"ONSITE_LANGUAGE_WORKER_UNAVAILABLE\n");exit(1);}

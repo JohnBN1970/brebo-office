@@ -90,7 +90,7 @@ final class OnSiteAutomaticLanguage
         }catch(\Throwable){return null;}
     }
     /** Resolve immutable originals and live authorization immediately before and after the provider request. */
-    private function source(array $job,OnSiteProjectReports $reports): ?array {
+    private function source(array $job,?OnSiteProjectReports $reports,?callable $voiceReader=null): ?array {
         $target=(string)$job['target_language'];
         if($job['kind']==='office_text'){
             if(!in_array($target,$this->recipientLanguages($job['office_message_id']),true))return null;
@@ -113,11 +113,38 @@ final class OnSiteAutomaticLanguage
             JOIN office_documents d ON d.id=a.document_id AND d.original_id=a.original_id
             WHERE a.event_id=? AND d.mime_type='audio/wav' AND d.lifecycle_status='active'",[$job['report_event_id']]);
         if(!$doc)return null;
+        // The separate CLI identity never opens private document files.
+        // The loopback reader independently verifies the same job, live ACL,
+        // lock owner and immutable attachment under the existing HTTP identity.
+        if($voiceReader!==null){
+            $encoded=$voiceReader((int)$job['id'],(string)$this->query('SELECT CONNECTION_ID()')->fetchColumn());
+            return $encoded===null?null:['kind'=>'speech','value'=>OnSiteEmployeeLanguageClient::wave($encoded),'target'=>$target];
+        }
+        if($reports===null)throw new RuntimeException('automatic_voice_reader_required');
         $file=$reports->managerAttachment((int)$r['manager'],(int)$r['project_id'],$job['report_event_id'],(int)$doc['document_id']);
         if($file['mime_type']!=='audio/wav')return null;
         $bytes=file_get_contents($file['path'],false,null,0,960045);
         if(!is_string($bytes))throw new RuntimeException('automatic_audio_read_failed');
         return ['kind'=>'speech','value'=>OnSiteEmployeeLanguageClient::wave(base64_encode($bytes)),'target'=>$target];
+    }
+    /** Read only an actively attempted, pending WAV job under the current worker lock.
+     * Caller must authenticate the dedicated local bridge; no arbitrary document ID or path.
+     */
+    public function voiceForWorker(int $id,string $lockOwner,OnSiteProjectReports $reports): ?string {
+        if(!self::enabled()||$id<1||!preg_match('/^[1-9][0-9]{0,18}$/D',$lockOwner))return null;
+        $owner=(string)$this->query("SELECT IS_USED_LOCK('brebo_onsite_automatic_language_v1')")->fetchColumn();
+        if($owner!==$lockOwner)return null;
+        $job=$this->one("SELECT * FROM office_onsite_language_jobs WHERE id=? AND kind='report_voice'
+            AND target_language='nl' AND status='pending' AND attempts BETWEEN 1 AND 3
+            AND next_attempt_at>UTC_TIMESTAMP()",[$id]);
+        if(!$job)return null;
+        $source=$this->source($job,$reports);
+        if($source===null||$source['kind']!=='speech'||!self::enabled())return null;
+        // A revoked lock or completed/replaced job must not return bytes.
+        if((string)$this->query("SELECT IS_USED_LOCK('brebo_onsite_automatic_language_v1')")->fetchColumn()!==$lockOwner
+            ||!$this->one("SELECT id FROM office_onsite_language_jobs WHERE id=? AND kind='report_voice'
+                AND status='pending' AND attempts=? AND next_attempt_at>UTC_TIMESTAMP()",[$id,$job['attempts']]))return null;
+        return $source['value'];
     }
     private function finish(int $id,string $status,?string $languages=null,?string $transcript=null,?string $translation=null): void {
         $this->query('UPDATE office_onsite_language_jobs SET status=?,detected_languages=?,transcript=?,translated_text=? WHERE id=? AND status=\'pending\'',
@@ -128,7 +155,7 @@ final class OnSiteAutomaticLanguage
      * Each attempt is recorded before calling the provider, so crashes cannot loop without a budget.
      * A production caller must use the real gated language client; tests use synthetic transports.
      */
-    public function work(OnSiteProjectReports $reports,callable $provider,int $limit=3): array {
+    public function work(?OnSiteProjectReports $reports,callable $provider,int $limit=3,?callable $voiceReader=null): array {
         $counts=['processed'=>0,'failed'=>0,'denied'=>0,'retry'=>0];
         if(!self::enabled()||$limit<1||$limit>3)throw new RuntimeException('automatic_language_not_enabled');
         if((int)$this->query("SELECT GET_LOCK('brebo_onsite_automatic_language_v1',0)")->fetchColumn()!==1)return $counts;
@@ -141,13 +168,13 @@ final class OnSiteAutomaticLanguage
                 $id=(int)$job['id'];$attempt=(int)$job['attempts']+1;
                 $this->query('UPDATE office_onsite_language_jobs SET attempts=?,next_attempt_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE WHERE id=?',[$attempt,$id]);
                 try{
-                    $source=$this->source($job,$reports);
+                    $source=$this->source($job,$reports,$voiceReader);
                     if($source===null){$this->finish($id,'denied');$counts['denied']++;continue;}
                     if(!self::enabled())break;
                     $result=$provider($source['kind'],$source['value'],$source['target']);
                     if(!self::enabled())break;
                     // Changed assignment, preferred language or attachment: never publish the stale projection.
-                    $current=$this->source($job,$reports);
+                    $current=$this->source($job,$reports,$voiceReader);
                     if($current===null||$current!==$source){$this->finish($id,'denied');$counts['denied']++;continue;}
                     $status=$result['status']??null;$languages=$result['detected_languages']??null;
                     $transcript=$source['kind']==='speech'?($result['source_text']??null):null;
