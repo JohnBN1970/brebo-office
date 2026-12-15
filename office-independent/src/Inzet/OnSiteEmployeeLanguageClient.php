@@ -9,19 +9,51 @@ use InvalidArgumentException;
 /** Server-to-server transport; never forwards device tokens, names or project IDs. */
 final class OnSiteEmployeeLanguageClient
 {
+    /** Separate acceptance-only configuration: one explicitly fictitious project,
+     * one to four fictitious people. Never silently fall back on invalid input.
+     */
+    public const SYNTHETIC_SCOPE='OFFICE_TEST_ONSITE_LANGUAGE_SYNTHETIC_SCOPE';
+
+    public static function syntheticScope(): ?array {
+        $scope=getenv(self::SYNTHETIC_SCOPE);
+        if($scope===false)return null;
+        if(!preg_match('/^([1-9][0-9]{0,18}):([1-9][0-9]{0,18}(?:,[1-9][0-9]{0,18}){0,3})$/D',$scope,$m))
+            throw new RuntimeException('invalid_synthetic_language_scope');
+        $people=explode(',',$m[2]);
+        foreach(array_merge([$m[1]],$people) as $id)
+            if((string)(int)$id!==$id)throw new RuntimeException('invalid_synthetic_language_scope');
+        if(count(array_unique($people))!==count($people))throw new RuntimeException('invalid_synthetic_language_scope');
+        return ['project'=>$m[1],'people'=>$people];
+    }
     public static function enabled(): bool {
-        return getenv('OFFICE_BASE_PATH')==='/office-test'
+        return getenv(self::SYNTHETIC_SCOPE)===false
+            && getenv('OFFICE_BASE_PATH')==='/office-test'
             && getenv('OFFICE_TEST_ONSITE_LANGUAGE_ENABLED')==='enabled'
             && getenv('OFFICE_TEST_ONSITE_LANGUAGE_PRIVACY_VERIFIED')==='enabled';
     }
-    /** Separate organizational processing policy, never a fabricated per-message consent. */
+    /** Real processing keeps the separate organizational policy gates.
+     * Synthetic acceptance never asserts real-data privacy approval.
+     */
     public static function automaticEnabled(): bool {
+        if(getenv(self::SYNTHETIC_SCOPE)!==false){
+            if(getenv('OFFICE_BASE_PATH')!=='/office-test')return false;
+            foreach(['OFFICE_TEST_ONSITE_LANGUAGE_ENABLED','OFFICE_TEST_ONSITE_LANGUAGE_PRIVACY_VERIFIED',
+                'OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_ENABLED','OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED'] as $flag)
+                if(!in_array(getenv($flag),[false,'disabled'],true))return false;
+            try{return self::syntheticScope()!==null;}catch(RuntimeException){return false;}
+        }
         return self::enabled()
             && getenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_ENABLED')==='enabled'
             && getenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED')==='enabled';
     }
     /** Local configuration only; never probes the provider or exposes credentials. */
-    public static function readiness(): string {
+    public static function readiness(bool $automatic=false): string {
+        if($automatic){
+            if(!self::automaticEnabled())return 'disabled';
+            $secret=getenv('OFFICE_INTEGRATION_SHARED_SECRET');
+            return function_exists('curl_init')&&is_string($secret)&&strlen($secret)>=24?'configured':'transport_not_configured';
+        }
+        if(getenv(self::SYNTHETIC_SCOPE)!==false)return 'disabled';
         if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_ONSITE_LANGUAGE_ENABLED')!=='enabled')
             return 'disabled';
         if(getenv('OFFICE_TEST_ONSITE_LANGUAGE_PRIVACY_VERIFIED')!=='enabled')return 'privacy_not_verified';
@@ -60,7 +92,7 @@ final class OnSiteEmployeeLanguageClient
         return strlen($tag)<=64&&preg_match('/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/D',$tag)===1;
     }
     private function send(array $payload,bool $automatic=false): array {
-        if(!self::enabled()||($automatic&&!self::automaticEnabled())||!function_exists('curl_init'))throw new RuntimeException('employee_language_disabled');
+        if(!($automatic?self::automaticEnabled():self::enabled())||!function_exists('curl_init'))throw new RuntimeException('employee_language_disabled');
         $secret=getenv('OFFICE_INTEGRATION_SHARED_SECRET');
         if(!is_string($secret)||strlen($secret)<24)throw new RuntimeException('language_transport_unavailable');
         $path='/v1/onsite/employee/language';
