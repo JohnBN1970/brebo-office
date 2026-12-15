@@ -72,12 +72,22 @@ final class OfficeKozijnKlaarPhotoRegistry
         $this->db->beginTransaction();
         try {
             // Serialize additions for this intake and bind only to Kozijn Klaar.
-            $q = $this->db->prepare("SELECT id FROM office_intake_requests
-                WHERE source = 'kozijnklaar' AND source_request_id = ? FOR UPDATE");
+            $q = $this->db->prepare("SELECT r.id, d.payload_json, d.payload_sha256 FROM office_intake_requests r
+                JOIN office_intake_kozijnklaar_details d ON d.request_id = r.id
+                WHERE r.source = 'kozijnklaar' AND r.source_request_id = ? FOR UPDATE");
             $q->execute([$sourceRequestId]);
-            $id = (int) $q->fetchColumn();
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            $id = (int) ($row['id'] ?? 0);
             if ($id < 1) {
                 throw new \InvalidArgumentException('photo_intake_not_found');
+            }
+            $json = $row['payload_json'];
+            if (!hash_equals($row['payload_sha256'], hash('sha256', $json))) {
+                throw new \RuntimeException('intake_details_integrity_failed');
+            }
+            $details = json_decode($json, true, 32, JSON_THROW_ON_ERROR);
+            if (($details['benefit']['answers']['photos'] ?? null) !== 'yes') {
+                throw new \InvalidArgumentException('photo_answer_not_yes');
             }
             $q = $this->db->prepare('SELECT sha256, document_id FROM office_intake_kozijnklaar_photos WHERE request_id = ?');
             $q->execute([$id]);
