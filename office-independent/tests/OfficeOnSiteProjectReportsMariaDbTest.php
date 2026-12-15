@@ -226,6 +226,14 @@ try{
     $voiceFile=$repo->managerAttachment(3,20,$event(7),$voiceId);
     $check($voiceFile['mime_type']==='audio/wav'&&file_get_contents($voiceFile['path'])===$wave,'exact private voice download');
     $reject(fn()=>$repo->managerAttachment(1,20,$event(7),$voiceId),'cross-project voice read denied');
+    $size=strlen($wave);
+    $check(OnSiteProjectReports::voiceByteRange('bytes=0-1',$size)===[0,1],'audio probe range');
+    $check(OnSiteProjectReports::voiceByteRange('bytes=44-',$size)===[44,$size-1],'audio open end range');
+    $check(OnSiteProjectReports::voiceByteRange('bytes=-16',$size)===[$size-16,$size-1],'audio suffix range');
+    $check(OnSiteProjectReports::voiceByteRange('bytes=0-999999',$size)===[0,$size-1],'audio clamp end range');
+    foreach(['bytes=0-1,4-5','bytes='.$size.'-','bytes=9-3','bytes=-0','bytes=-','items=0-1'] as $invalid)
+        $check(OnSiteProjectReports::voiceByteRange($invalid,$size)===null,'invalid audio range denied');
+    $reject(fn()=>$repo->managerAttachment(3,20,$event(6),$voiceId),'voice cannot be played via unrelated event');
     $check(count($repo->forDevice($tokens[103]))===2,'personal voice receipt');
     require_once $root.'/src/Dashboard/OfficeProjectActivity.php';
     $activity=\Brebo\Office\Dashboard\OfficeProjectActivity::class;
