@@ -90,6 +90,12 @@ public final class ProjectReportsActivity extends Activity {
                 }
             }catch(Exception ignored){}
             projects.setAdapter(adapter(names));composer.addView(projects);
+            String preferred=getIntent().getStringExtra("selected_project_id");
+            if(preferred!=null){
+                int index=projectIds.indexOf(preferred);
+                if(index<=0){finish();return;}
+                projects.setSelection(index);
+            }
         }
         label(composer,"Soort melding",16);
         kind=new Spinner(this);kind.setAdapter(adapter(Arrays.asList(LABELS)));composer.addView(kind);
@@ -123,6 +129,8 @@ public final class ProjectReportsActivity extends Activity {
         label(root,"Mijn meldingen",20);receipts=column(root);
         button(root,"Ontvangsten vernieuwen",this::loadReceipts);
         refreshPending();loadReceipts();
+        if(state==null&&getIntent().getBooleanExtra("start_with_voice",false))
+            root.post(()->{if(!isFinishing()&&sameDevice()&&composer.getVisibility()==View.VISIBLE)openSpeech();});
     }
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
     private static boolean validId(String value){return value!=null&&value.matches("[1-9][0-9]{0,18}");}
@@ -247,7 +255,7 @@ public final class ProjectReportsActivity extends Activity {
         });
     }
     private void openSpeech(){
-        if(!sameDevice()||busy)return;
+        if(!sameDevice()||busy||composer.getVisibility()!=View.VISIBLE)return;
         String project=selectedProject();
         if(!validId(project)){status.setText("Kies eerst een project.");return;}
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){

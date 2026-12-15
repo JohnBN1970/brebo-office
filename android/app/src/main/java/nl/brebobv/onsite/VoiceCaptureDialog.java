@@ -25,7 +25,7 @@ final class VoiceCaptureDialog {
     private MediaPlayer player;
     private File playbackFile;
     private TextView status,result;
-    private Button record,stop,play,discard,translate,use,attach;
+    private Button record,stop,play,discard,translate,use,attach,useBoth;
     private byte[] wave;
     private String sourceText,detectedLanguage;
     private volatile boolean recording;
@@ -50,16 +50,24 @@ final class VoiceCaptureDialog {
         play=button(layout,"Terugluisteren",this::play);
         discard=button(layout,"Verwijder opname",()->{clearAudio();status.setText("Geen opname");controls();});
         if(project!=null&&Api.isCurrentOfficeTest()){
-            if(onAttach!=null)attach=button(layout,"Opname als bijlage toevoegen",()->{
+            TextView guidance=new TextView(activity);
+            guidance.setText("Spreek in je eigen taal. Gebruik de opname in het bericht en verstuur het origineel. CompanyControl verwerkt de taal automatisch zodra die verwerking is vrijgegeven.");
+            layout.addView(guidance);
+            if(onAttach!=null)attach=button(layout,"Gebruik opname in bericht",()->{
                 if(wave==null||recorder!=null||player!=null||processing)return;
                 byte[] audio=wave.clone();
                 close();onAttach.accept(audio);
             });
-            translate=button(layout,"Naar tekst en Nederlands",()->new AlertDialog.Builder(activity)
+            translate=button(layout,"Optioneel: handmatig naar tekst",()->new AlertDialog.Builder(activity)
                 .setTitle("Opname laten verwerken?")
                 .setMessage("De opname wordt via CompanyControl naar de goedgekeurde AI-taalservice gestuurd. Controleer het transcript en de vertaling.")
                 .setNegativeButton("Annuleren",null).setPositiveButton("Herkennen en vertalen",(d,w)->process()).show());
             result=new TextView(activity);layout.addView(result);
+            if(onAttach!=null&&onUse!=null)useBoth=button(layout,"Gebruik tekst én originele opname in melding",()->{
+                if(sourceText==null||wave==null||processing||player!=null)return;
+                String text=sourceText,lang=detectedLanguage;byte[] audio=wave.clone();
+                close();onAttach.accept(audio);onUse.accept(text,lang);
+            });
             use=button(layout,"Gebruik oorspronkelijke tekst in melding",()->{
                 if(sourceText!=null&&onUse!=null){String text=sourceText,lang=detectedLanguage;close();onUse.accept(text,lang);}
             });
@@ -172,7 +180,16 @@ final class VoiceCaptureDialog {
                         (translated==null?"Vertaling onzeker of niet ondersteund.":translated));
                     status.setText("Controleer het transcript en de vertaling.");controls();
                 });
-            }catch(Exception e){activity.runOnUiThread(()->{if(current(request,token)){processing=false;status.setText("Taalservice niet beschikbaar. Opname is niet als projectmelding verzonden.");controls();}});}
+            }catch(Exception e){activity.runOnUiThread(()->{if(current(request,token)){
+                processing=false;
+                String message="De taalservice kon de opname niet verwerken.";
+                if(e instanceof Api.Failure){int code=((Api.Failure)e).status;
+                    if(code==401||code==403)message="Geen toegang tot de taalservice voor dit toestel of project.";
+                    else if(code==413||code==422)message="De taalservice accepteert deze opname niet. Neem opnieuw op.";
+                    else if(code==503)message="Taalservice niet beschikbaar of nog niet vrijgegeven. Controleer de taalstatus in CompanyControl.";
+                }
+                status.setText(message+" Geen projectmelding verzonden. Voeg de originele opname toe of dicteer in het berichtveld.");controls();
+            }});}
         },"onsite-language-preview").start();
     }
     private boolean current(int request,String token){
@@ -193,6 +210,7 @@ final class VoiceCaptureDialog {
         if(attach!=null)attach.setEnabled(wave!=null&&recorder==null&&player==null&&!processing);
         if(translate!=null)translate.setEnabled(wave!=null&&recorder==null&&player==null&&!processing);
         if(use!=null)use.setEnabled(sourceText!=null&&onUse!=null&&!processing);
+        if(useBoth!=null)useBoth.setEnabled(sourceText!=null&&wave!=null&&recorder==null&&player==null&&!processing);
     }
     private void clearAudio(){
         generation++;recording=false;

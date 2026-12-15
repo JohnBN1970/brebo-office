@@ -587,3 +587,24 @@ body.office-mail-page main #mail-ai .mail-invoice-fields dd { margin:0;min-width
 .office-ui .office-traffic-dot-green{background:#15803d}
 .office-ui .office-traffic-dot-gray{background:#64748b}
 .office-ui .office-inzet-supplier-weeks{margin-top:20px;min-width:0;overflow-x:auto}
+
+/* Shared notification center: red open-action badge, short motion only for new arrivals. */
+.office-notifications{position:relative;color:inherit;flex:none}
+.office-notifications>summary{display:flex;align-items:center;justify-content:center;position:relative;cursor:pointer;list-style:none;padding:7px;min-width:40px;min-height:40px}
+.office-notifications>summary::-webkit-details-marker{display:none}
+.office-notifications .office-notification-badge{position:absolute;top:0;right:0;min-width:19px;height:19px;padding:1px 5px;border:2px solid var(--office-surface,#fff);border-radius:20px;background:#c92135;color:#fff;font-size:10px;font-weight:800;text-align:center;line-height:13px;font-variant-numeric:tabular-nums}
+.office-notifications .office-notification-badge[hidden]{display:none}
+.office-notification-panel{position:absolute;z-index:1100;right:0;top:100%;width:min(360px,calc(100vw - 32px));padding:16px;border:1px solid var(--office-line,#d4dfeb);border-radius:12px;background:var(--office-surface,#fff);color:var(--office-ink,#18334c);box-shadow:0 10px 28px #0003}
+.office-ui .office-notification-panel h2{margin:0 0 7px;font-size:18px}
+.office-notification-panel p{margin:0 0 10px}
+.office-notification-panel ul{list-style:none;max-height:340px;overflow:auto;margin:0 0 12px;padding:0}
+.office-notification-panel li{padding:10px 0;border-bottom:1px solid var(--office-line,#d4dfeb)}
+.office-ui .office-notification-panel li a{display:block;color:var(--office-blue,#1769a6);font-size:13px;text-decoration:none}
+.office-ui .office-notification-panel li a:hover{text-decoration:underline}
+.office-notification-panel li small,.office-notification-panel>small{display:block;overflow-wrap:anywhere}
+.office-notification-panel>button{margin:0 8px 8px 0}
+.office-notification-panel>small{margin-top:8px;font-size:11px}
+.office-notifications[data-ringing=true] .office-notification-icon{transform-origin:50% 12%;animation:office-notification-ring .7s ease-in-out 3}
+@keyframes office-notification-ring{0%,100%{transform:rotate(0)}20%,60%{transform:rotate(-18deg)}40%,80%{transform:rotate(18deg)}}
+@media(prefers-reduced-motion:reduce){.office-notifications[data-ringing=true] .office-notification-icon{animation:none}}
+@media(max-width:500px){.office-notification-panel{position:fixed;left:16px;right:16px;top:auto;width:auto}}

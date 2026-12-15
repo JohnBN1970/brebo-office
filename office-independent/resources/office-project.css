@@ -341,6 +341,9 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 .office-project-page .project-onsite-photo{display:inline-block;vertical-align:top;margin:8px 12px 12px 0;width:min(100%,240px)}
 .office-project-page .project-onsite-photo img{display:block;width:100%;height:auto;max-height:240px;object-fit:contain;border-radius:8px;border:1px solid var(--office-line,#dbe1e8)}
 .office-project-page .project-onsite-photo figcaption{font-size:.875rem;margin-top:6px}
+.office-project-page .project-onsite-audio{margin:12px 0;max-width:100%}
+.office-project-page .project-onsite-audio figcaption{font-weight:600;margin-bottom:6px}
+.office-project-page .project-onsite-audio audio{display:block;width:min(100%,420px);max-width:100%}
 .office-project-page .project-onsite-canvas :is(form,fieldset,textarea,select){min-width:0;max-width:100%}
 @media(max-width:850px){.office-project-page .project-onsite-canvas{grid-template-columns:minmax(0,1fr)}.office-project-page .project-onsite-canvas>#onsite-inbox{grid-column:1;grid-row:1}.office-project-page .project-onsite-canvas>#onsite-outbound{grid-column:1;grid-row:2}}
 

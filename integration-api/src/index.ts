@@ -13,7 +13,7 @@ import { rewriteMaintenanceText, readMailProposal } from "./openai";
 import { mailReadRequestSchema } from "./agent-mail-read";
 import { innovationFeasibilityRequestSchema, innovationWebRequestSchema, INNOVATION_WEB_EXTRA_RESERVATION } from "./agent-innovation-feasibility";
 import { proposeInnovationFeasibility, researchInnovationWeb } from "./openai";
-import { languageRequestSchema, employeeLanguageSchema, previewLanguage, type OnSiteEmployeeLanguageEnv } from "./onsite-language";
+import { languageRequestSchema, employeeLanguageSchema, automaticEmployeeLanguageSchema, previewLanguage, type OnSiteEmployeeLanguageEnv } from "./onsite-language";
 import { speechRequestSchema, decodeSpeechWave, speechPreview, MAX_SPEECH_BODY_BYTES } from "./onsite-speech";
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
 import { checkMoneybirdConnection, createAndSendSalesInvoice, getBusinessHealth, listPurchaseInvoices, listSalesInvoices, MoneybirdResponseError, SalesInvoiceDispatch } from "./moneybird";
@@ -479,9 +479,13 @@ async function onsiteEmployeeLanguage(request: Request, env: Env, path: string, 
   const body=await authenticatedJsonBody(request,env,path,requestId,MAX_SPEECH_BODY_BYTES);
   if(body instanceof Response)return body;
   let raw:unknown;try{raw=JSON.parse(body);}catch{return errorResponse(400,"invalid_request","Invalid JSON.",requestId);}
-  const parsed=employeeLanguageSchema.safeParse(raw);
-  if(!parsed.success)return errorResponse(422,"invalid_request","Invalid consent-bound language request.",requestId);
-  const input=parsed.data;
+  const manual=employeeLanguageSchema.safeParse(raw);
+  const automatic=automaticEmployeeLanguageSchema.safeParse(raw);
+  if(!manual.success&&!automatic.success)return errorResponse(422,"invalid_request","Invalid language processing authorization.",requestId);
+  if(automatic.success&&(flags.ONSITE_EMPLOYEE_LANGUAGE_AUTOMATIC_ENABLED!=="enabled"||
+     flags.ONSITE_EMPLOYEE_LANGUAGE_AUTOMATIC_POLICY_VERIFIED!=="enabled"))
+    return errorResponse(503,"onsite_automatic_language_disabled","Automatic language processing is not enabled.",requestId);
+  const input=manual.success?manual.data:automatic.data!;
   let audio:Uint8Array<ArrayBuffer>|null=null;
   if(input.kind==="speech"){
     try{audio=decodeSpeechWave(input.audio_base64);}catch{return errorResponse(422,"invalid_audio","Expected bounded PCM WAV.",requestId);}

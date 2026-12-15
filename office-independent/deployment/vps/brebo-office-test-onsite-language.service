@@ -1,0 +1,19 @@
+[Unit]
+Description=CompanyControl Office-test OnSite automatic language projections
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=brebo-office-test-language
+Group=brebo-office-test-language
+EnvironmentFile=/etc/brebo/office-test-onsite-language.env
+WorkingDirectory=/srv/brebo/office-test/current
+ExecStartPre=/usr/bin/php /srv/brebo/office-test/current/bin/office-onsite-language-worker.php OFFICE-TEST --check
+ExecStart=/usr/bin/php /srv/brebo/office-test/current/bin/office-onsite-language-worker.php OFFICE-TEST
+TimeoutStartSec=330
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077

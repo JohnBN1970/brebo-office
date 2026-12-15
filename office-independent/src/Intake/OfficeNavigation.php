@@ -217,11 +217,11 @@ final class OfficeNavigation {
     $groups=[
       ['Mijn werkplek','werkplek',array_merge([['Startpagina','/office-test/']], (getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED')==='enabled' && getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED')==='enabled') ? [['Mijn dashboard','/office-test/mijn-dashboard']] : [])],
       ['Directie & Strategie','directie',self::strategyVisible()?[['Directieoverzicht','/office-test/directie'],['Ondernemingsplannen','/office-test/directie?view=business'],['Jaarplannen','/office-test/directie?view=plans'],['Investeringsdossiers','/office-test/directie?view=investments']]:[]],
-      ['Marketing','marketing',self::marketingVisible() ? [
+      ['Marketing','marketing',array_merge(self::marketingVisible() ? [
         ['Resultaten','/office-test/marketing'],['Content & SEO','/office-test/marketing/content'],
         ['Campagnes & social','/office-test/marketing/campagnes'],['Websiteprojecten','/office-test/marketing/websiteprojecten'],
         ['12Build','/office-test/marketing/12build'],['Websitecontrole','/office-test/marketing/monitoring']
-      ] : []],
+      ] : [],self::marketMonitorVisible()?[['Markt- & Kennismonitor','/office-test/beheer/marktmonitor']]:[])],
       ['Sales','sales',array_merge(
         $crmAvailable && getenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED')==='enabled' ? [['Leads','/office-test/crm/aanvragen']] : [],
         $crmAvailable && getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED')==='enabled' ? [['Deals','/office-test/crm/verkoopkansen']] : [])],
@@ -246,7 +246,7 @@ final class OfficeNavigation {
       ]:[],self::governanceVisible()?[['Inkoop','/office-test/inkoop']]:[])],
       ['Werkbanken','werkbanken',$workbenchLinks],
       ['Documenten & communicatie','informatie',$informationLinks],
-      ['Kennis & kwaliteit','kennis',array_merge(self::knowledgeVisible()?[['AI & Kennismodel','/office-test/beheer/ai-kennis']]:[],self::marketMonitorVisible()?[['Markt- & Kennismonitor','/office-test/beheer/marktmonitor']]:[],self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[])],
+      ['Kennis & kwaliteit','kennis',array_merge(self::knowledgeVisible()?[['AI & Kennismodel','/office-test/beheer/ai-kennis']]:[],self::governanceVisible()?[['Kwaliteit','/office-test/kwaliteit'],['Risico’s','/office-test/risicos']]:[])],
       ['Innovatie','innovatie',self::innovationVisible()?[['Ideeënbus','/office-test/ideeenbus']]:[]],
     ];
     $selected='werkplek';
@@ -259,14 +259,14 @@ final class OfficeNavigation {
     elseif(str_starts_with($path,'/office-test/crm/'))$selected='relaties';
     elseif(str_starts_with($path,'/office-test/documenten')||str_starts_with($path,'/office-test/email')||str_starts_with($path,'/office-test/mail')||str_starts_with($path,'/office-test/communicatie'))$selected='informatie';
     elseif($path==='/office-test/directie')$selected='directie';
-    elseif(str_starts_with($path,'/office-test/marketing'))$selected='marketing';
+    elseif(str_starts_with($path,'/office-test/marketing')||$path==='/office-test/beheer/marktmonitor')$selected='marketing';
     elseif(str_starts_with($path,'/office-test/inzet/')||str_starts_with($path,'/office-test/projecten'))$selected='projecten';
     elseif(str_starts_with($path,'/office-test/gebouwen'))$selected='gebouwen';
     elseif(str_starts_with($path,'/office-test/personeel')||in_array($path,['/office-test/materialen','/office-test/resources/voorraad'],true))$selected='resources';
     elseif(str_starts_with($path,'/office-test/ideeenbus'))$selected='innovatie';
     elseif(str_starts_with($path,'/office-test/inkoop')||str_starts_with($path,'/office-test/finance'))$selected='bedrijfsvoering';
     elseif(str_starts_with($path,'/office-test/informatie'))$selected='informatie';
-    elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos')||$path==='/office-test/beheer/ai-kennis'||$path==='/office-test/beheer/marktmonitor')$selected='kennis';
+    elseif(str_starts_with($path,'/office-test/kwaliteit')||str_starts_with($path,'/office-test/risicos')||$path==='/office-test/beheer/ai-kennis')$selected='kennis';
     // Select the canonical overview while the user is in one of its own tabs or actions.
     // Normalize only the navigation comparison; do not alter request parameters.
     $activePath=$path;
@@ -460,9 +460,9 @@ final class OfficeNavigation {
       $html=preg_replace('~<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="[^"]*"><button type="submit">Uitloggen</button></form></header>~i','',$html,1)??$html;
     }
     $badge='<span class="office-env-badge">CompanyControl Sandbox · TESTOMGEVING</span>';
-    $bar='<header class="office-app-bar"><div><strong>'.self::h($module).'</strong></div><div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls().'</div></header>';
+    $bar='<header class="office-app-bar"><div><strong>'.self::h($module).'</strong></div><div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls(false,true).'</div></header>';
     if($standaloneCalc){
-      $controls='<div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls().'</div>';
+      $controls='<div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls(false,true).'</div>';
       $html=str_replace('<!--calc-standalone-controls-->',$controls,$html);
     }else{
       $html=preg_replace_callback('~<main\\b[^>]*>~i',static fn($m)=>$m[0].$bar,$html,1)??$html;
@@ -497,7 +497,7 @@ final class OfficeNavigation {
         $result=preg_replace_callback('~</head>~i',static fn()=>$asset.'</head>',$result,1)??$result;
       }
       if((str_contains($result,'data-office-theme="brebo-2026"')||$improve)&&!headers_sent()) {
-        foreach(headers_list() as $header) if(str_starts_with(strtolower($header),'content-security-policy:')) header('Content-Security-Policy: '.OfficeTheme::policy(trim(substr($header,24)),$improve));
+        foreach(headers_list() as $header) if(str_starts_with(strtolower($header),'content-security-policy:')) header('Content-Security-Policy: '.OfficeTheme::policy(trim(substr($header,24)),$improve,str_contains($result,'data-office-notifications="')));
       }
       return $result;});
   }

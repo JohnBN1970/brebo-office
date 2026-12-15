@@ -38,6 +38,29 @@ final class OfficeProjectActivity
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    /** Exact open-action count and bounded metadata only; review is not personal read status. */
+    public static function notificationFeed(PDO $db,string $operator): array
+    {
+        $result=['available'=>true,'operator'=>$operator,'pending'=>0,'items'=>[]];
+        if(!preg_match('/^[1-9][0-9]{0,18}$/D',$operator)||(string)(int)$operator!==$operator)return $result;
+        $q=$db->prepare("SELECT r.event_id,CAST(r.project_id AS CHAR) AS project_id,p.title,r.kind,r.received_at,
+            COUNT(*) OVER () AS pending_count
+            FROM office_onsite_project_reports r JOIN office_projects p ON p.id=r.project_id
+            WHERE r.reviewed_at IS NULL AND EXISTS (
+                SELECT 1 FROM office_project_memberships m JOIN office_operator_accounts a ON a.id=m.operator_id
+                WHERE m.project_id=p.id AND m.operator_id=? AND m.permission='manage' AND a.active=1)
+            ORDER BY r.received_at DESC,r.event_id DESC LIMIT 20");
+        $q->execute([$operator]);
+        $labels=['progress'=>'Voortgangsmelding','question'=>'Vraag','defect'=>'Gebrekmelding','safety'=>'Veiligheidsmelding','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+            $result['pending']=(int)$row['pending_count'];
+            $result['items'][]=['event'=>(string)$row['event_id'],'project'=>(string)$row['project_id'],
+                'title'=>(string)$row['title'],'kind'=>$labels[$row['kind']]??'Projectmelding',
+                'received_at'=>(new \DateTimeImmutable((string)$row['received_at'],new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s\Z')];
+        }
+        return $result;
+    }
+
     public static function render(array $rows, string $panel='panel'): string
     {
         $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');

@@ -38,6 +38,12 @@ export const employeeLanguageSchema = z.discriminatedUnion("kind", [
   z.object({contract:z.literal("onsite-employee-language-v1"),kind:z.literal("speech"),processing_consent:z.literal(true),target_language:language,audio_base64:z.string().min(60).max(1_280_060)}).strict(),
 ]);
 
+// The automatic policy is distinct from a per-message user confirmation.
+export const automaticEmployeeLanguageSchema = z.discriminatedUnion("kind", [
+  languageContentSchema.extend({text:employeeText,contract:z.literal("onsite-employee-language-v1"),kind:z.literal("text"),processing_policy:z.literal("office-automatic-v1")}).strict(),
+  z.object({contract:z.literal("onsite-employee-language-v1"),kind:z.literal("speech"),processing_policy:z.literal("office-automatic-v1"),target_language:language,audio_base64:z.string().min(60).max(1_280_060)}).strict(),
+]);
+
 export const languageResultSchema = z.object({
   status: z.enum(["translated", "uncertain", "unsupported"]),
   detected_language: language.nullable(),
@@ -52,6 +58,8 @@ export const employeeLanguageResultSchema = languageResultSchema.extend({transla
 export type OnSiteEmployeeLanguageEnv = Env & {
   ONSITE_EMPLOYEE_LANGUAGE_ENABLED?: string;
   ONSITE_EMPLOYEE_LANGUAGE_PRIVACY_VERIFIED?: string;
+  ONSITE_EMPLOYEE_LANGUAGE_AUTOMATIC_ENABLED?: string;
+  ONSITE_EMPLOYEE_LANGUAGE_AUTOMATIC_POLICY_VERIFIED?: string;
 };
 
 export type LanguageRequest = z.infer<typeof languageContentSchema>;
