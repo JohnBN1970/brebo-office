@@ -145,7 +145,7 @@ progress.project-progress::-moz-progress-bar { background: #175a91; border-radiu
   color:var(--office-ink,#14243c); font-size:12px; font-weight:650; line-height:1.4;
 }
 .office-project-page main > section > nav.project-workspace-nav {
-  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px;
+  display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px;
   overflow:visible; margin:18px 0; padding:0; border:0;
 }
 .office-project-page main > section > nav.project-workspace-nav.project-work-nav {
