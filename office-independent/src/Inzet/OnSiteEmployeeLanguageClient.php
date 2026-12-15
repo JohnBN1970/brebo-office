@@ -14,6 +14,12 @@ final class OnSiteEmployeeLanguageClient
             && getenv('OFFICE_TEST_ONSITE_LANGUAGE_ENABLED')==='enabled'
             && getenv('OFFICE_TEST_ONSITE_LANGUAGE_PRIVACY_VERIFIED')==='enabled';
     }
+    /** Separate organizational processing policy, never a fabricated per-message consent. */
+    public static function automaticEnabled(): bool {
+        return self::enabled()
+            && getenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_ENABLED')==='enabled'
+            && getenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED')==='enabled';
+    }
     /** Local configuration only; never probes the provider or exposes credentials. */
     public static function readiness(): string {
         if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_ONSITE_LANGUAGE_ENABLED')!=='enabled')
@@ -38,20 +44,28 @@ final class OnSiteEmployeeLanguageClient
     public function speech(string $encoded): array {
         return $this->send(['kind'=>'speech','target_language'=>'nl','audio_base64'=>self::wave($encoded)]);
     }
-    public function translate(string $text,?string $source,string $target): array {
+    public function automaticSpeech(string $encoded,string $target): array {
+        if(!self::language($target))throw new InvalidArgumentException('invalid_target_language');
+        return $this->send(['kind'=>'speech','target_language'=>$target,'audio_base64'=>self::wave($encoded)],true);
+    }
+    public function automaticTranslate(string $text,string $target): array {
+        return $this->translate($text,null,$target,true);
+    }
+    public function translate(string $text,?string $source,string $target,bool $automatic=false): array {
         if(trim($text)===''||strlen($text)>16000||preg_match('//u',$text)!==1
             ||!self::language($target)||($source!==null&&!self::language($source)))throw new InvalidArgumentException('invalid_language_content');
-        return $this->send(['kind'=>'text','text'=>$text,'source_language'=>$source,'target_language'=>$target]);
+        return $this->send(['kind'=>'text','text'=>$text,'source_language'=>$source,'target_language'=>$target],$automatic);
     }
     private static function language(string $tag): bool {
         return strlen($tag)<=64&&preg_match('/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/D',$tag)===1;
     }
-    private function send(array $payload): array {
-        if(!self::enabled()||!function_exists('curl_init'))throw new RuntimeException('employee_language_disabled');
+    private function send(array $payload,bool $automatic=false): array {
+        if(!self::enabled()||($automatic&&!self::automaticEnabled())||!function_exists('curl_init'))throw new RuntimeException('employee_language_disabled');
         $secret=getenv('OFFICE_INTEGRATION_SHARED_SECRET');
         if(!is_string($secret)||strlen($secret)<24)throw new RuntimeException('language_transport_unavailable');
         $path='/v1/onsite/employee/language';
-        $body=json_encode(['contract'=>'onsite-employee-language-v1','processing_consent'=>true]+$payload,
+        $authority=$automatic?['processing_policy'=>'office-automatic-v1']:['processing_consent'=>true];
+        $body=json_encode(['contract'=>'onsite-employee-language-v1']+$authority+$payload,
             JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         if(strlen($body)>1300000)throw new InvalidArgumentException('language_request_too_large');
         $bytes=random_bytes(16);$bytes[6]=chr((ord($bytes[6])&15)|64);$bytes[8]=chr((ord($bytes[8])&63)|128);
