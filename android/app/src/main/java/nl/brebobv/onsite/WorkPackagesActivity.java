@@ -144,7 +144,7 @@ public final class WorkPackagesActivity extends Activity {
         if(!m.isNull("reply_event_id"))label("Antwoord op jouw melding",14);
         JSONObject translation=m.optJSONObject("automatic_translation");
         String original=m.optString("body");
-        String translated=translation==null?"":translation.optString("text","");
+        String translated=translation==null||translation.isNull("text")?"":translation.optString("text","");
         if(translation!=null&&"translated".equals(translation.optString("status"))
             &&translation.optString("language").matches("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*")
             &&translation.optString("language").length()<=8&&!translated.trim().isEmpty()
