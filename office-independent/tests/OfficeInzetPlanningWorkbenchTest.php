@@ -140,7 +140,7 @@ echo "INZET_SINGLE_CENTRAL_CSS_PASS\n";
 
 require_once dirname(__DIR__).'/src/Inzet/OfficeInzetActualTime.php';
 $exactClass=\Brebo\Office\Inzet\OfficeInzetActualTime::class;
-$session=static fn($person,$in,$start,$end)=>['person_id'=>$person,'in_event_id'=>$in,'started_at'=>$start,'ended_at'=>$end];
+$session=static fn($person,$in,$start,$end)=>['person_id'=>$person,'project_id'=>17,'in_event_id'=>$in,'started_at'=>$start,'ended_at'=>$end];
 $evidence=[
   ['available'=>true,'active'=>[],'exceptions'=>[],'sessions'=>[
     $session(55,'a','2026-12-24T06:00:00Z','2026-12-24T15:00:00Z'),
@@ -157,3 +157,13 @@ $week['actual_net_seconds']=[55=>['2026-12-23'=>28800,'2026-12-24'=>28801]];
 $netRoster=\Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek([], [17],2026,52,[],[],null,false,null,null,$week['names'],$week);
 if(substr_count($netRoster,'class="inzet-actual-fill inzet-actual-over"')!==1||!str_contains($netRoster,'08:00:01')||!str_contains($netRoster,'Boven 8 uur'))throw new RuntimeException('Over-eight day bar must use exact net seconds');
 echo "INZET_EXACT_NET_DAY_BARS_PASS\n";
+
+$evidence[0]['sessions'][]=$session(59,'g','2026-12-24T06:00:00Z','2026-12-24T14:59:59Z');
+$evidence[0]['active'][]=['person_id'=>55,'entered_at'=>'2026-12-24T16:00:00Z'];
+$evidence[0]['exceptions'][]=['open_event_id'=>'c'];
+$exact2=$exactClass::closedWeekNetSeconds($evidence,$monday,(new DateTimeImmutable('2026-12-26T00:00:00Z'))->getTimestamp());
+if($exact2[59]['2026-12-24']!==28799||$exact2[55]['2026-12-24']!==null||$exact2[57]['2026-12-24']!==null)throw new RuntimeException('Below-eight, open or disputed evidence incorrect');
+require_once dirname(__DIR__).'/src/Inzet/OfficeInzetWeekCalendar.php';
+$review=\Brebo\Office\Inzet\OfficeInzetWeekCalendar::render($evidence[0]['sessions'],$monday,static fn($s)=>htmlspecialchars($s,ENT_QUOTES,'UTF-8'),[],$exact);
+if(substr_count($review,'class="inzet-actual-fill inzet-actual-over"')!==2||!str_contains($review,'Netto: 08:00:00'))throw new RuntimeException('Urencontrole did not retain separate exact net bars');
+echo "INZET_EXACT_NET_REVIEW_BARS_PASS\n";

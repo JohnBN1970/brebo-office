@@ -145,6 +145,8 @@ final class OfficeInzetPlanningWorkbench {
             $duration=sprintf('%02d:%02d:%02d',intdiv($exact,3600),intdiv($exact%3600,60),$exact%60);
             $html.='<small>Netto daguren (zichtbare projecten): '.$duration.' · '.number_format($exact/288,2,',','.').'%'.($overEight?' · Boven 8 uur':'').'</small>'
               .'<progress class="inzet-actual-fill'.($overEight?' inzet-actual-over':'').'" max="28800" value="'.min(28800,$exact).'" aria-label="Netto daguren; geen goedkeuring"></progress>';
+          } elseif(array_key_exists($date,$calendarSnapshot['actual_net_seconds'][$personId]??[])) {
+            $html.='<small>Netto daguren: controle nodig</small>';
           }
           $html.='</div>';
         }

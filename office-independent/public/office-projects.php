@@ -259,6 +259,7 @@ if ($inzetView) {
       echo '<nav class="inzet-week-navigation" aria-label="Weeknavigatie"><a href="' . $escape($weekUrl($weekStart->modify('-7 days'))) . '">← Vorige week</a><strong>Week ' . $escape($weekStart->format('W / o')) . '</strong><a href="' . $escape($weekUrl($weekStart->modify('+7 days'))) . '">Volgende week →</a></nav>';
       $allProjectSessions = [];
       $projectCalendarRows = [];
+      $netEvidence = [];
       foreach ($projects as $project) {
         $projectId = (int)$project['id'];
         try {
@@ -270,6 +271,7 @@ if ($inzetView) {
           continue;
         }
         if (!$projectResult['available']) continue;
+        if(array_key_exists('active',$projectResult))$netEvidence[$projectId]=$projectResult;
         $projectCalendarRows[$projectId] = ['title'=>(string)$project['title'], 'sessions'=>$projectResult['sessions']];
         foreach ($projectResult['sessions'] as $session) $allProjectSessions[] = $session;
       }
@@ -305,7 +307,17 @@ if ($inzetView) {
       } else {
         echo \Brebo\Office\Inzet\OfficeInzetWeekCalendar::renderKpis($allProjectSessions, $weekStart);
         echo '<h3>Medewerkers · weekoverzicht</h3>';
-        echo \Brebo\Office\Inzet\OfficeInzetWeekCalendar::render($allProjectSessions, $weekStart, $escape, $projectNames);
+        $exactNet=null;
+        if(!$demoMode&&count($netEvidence)===count($projects)&&$netEvidence!==[]) {
+          try {
+            require_once dirname(__DIR__).'/src/Inzet/OfficeInzetActualTime.php';
+            $localMonday=new DateTimeImmutable($weekStart->format('Y-m-d').' 00:00:00',new DateTimeZone('Europe/Brussels'));
+            $exactNet=\Brebo\Office\Inzet\OfficeInzetActualTime::closedWeekNetSeconds($netEvidence,$localMonday,time());
+          } catch(Throwable $netError) {
+            echo '<p role="status">Exacte netto daguren tijdelijk niet beschikbaar.</p>';
+          }
+        }
+        echo \Brebo\Office\Inzet\OfficeInzetWeekCalendar::render($allProjectSessions, $weekStart, $escape, $projectNames,$exactNet);
         echo '<p>Open de projectverdeling onder een medewerker voor de uitsplitsing per werkdag.</p>';
       }
       echo '<h3>Details en afwijkingen per project</h3>';

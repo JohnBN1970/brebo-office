@@ -153,8 +153,7 @@ final class OfficeInzetLiveClock
             .'<details class="inzet-live-details"><summary>Details</summary>'
             .'<p>Netto uren zijn voorlopig. Dagvenster wordt server-side begrensd. Standaardpauzes: 09:30–09:45, 12:00–12:30 en 14:30–14:45. De normdag wordt pas bij beoordeling geboekt; originele IN/OUT-registraties blijven intact.</p>'
             .'<p data-clock-updated></p><div class="project-table-scroll"><table><thead><tr>'
-            .'<th>Medewerker</th><th>Project</th><th>Status</th><th>Aanwezig sinds</th><th>Lopende bruto klok</th><th>Bruto binnen venster</th><th>Standaardpauze</th><th>Netto vandaag</th></tr></thead><tbody data-clock-rows></tbody></table></div></details>'
-            .'<section class="inzet-live-day-bars"><h4>Netto daguren per medewerker</h4><div data-clock-day-bars></div></section>'
+            .'<th>Medewerker</th><th>Project</th><th>Status</th><th>Aanwezig sinds</th><th>Lopende bruto klok</th><th>Bruto binnen venster</th><th>Standaardpauze</th><th>Netto vandaag</th></tr></thead><tbody data-clock-rows></tbody></table></div><section class="inzet-live-day-bars"><h4>Netto daguren per medewerker</h4><div data-clock-day-bars></div></section></details>'
             .'<noscript>Live weergave vereist JavaScript.</noscript></section>';
         $script=<<<'JS'
 (function(){
@@ -219,7 +218,7 @@ final class OfficeInzetLiveClock
       for(const value of values){const td=document.createElement('td');td.textContent=String(value);tr.append(td);}
       fragment.append(tr);
       // Presentation only: use the same validated net duration and status as details.
-      const netSeconds=Math.max(0,gross-pause);
+      const netSeconds=Math.max(0,Math.floor(gross-pause));
       const day=dayTotals.get(row.person_id)||{name:row.name,seconds:0,blocked:false};
       day.seconds+=netSeconds;
       day.blocked=day.blocked||stale||review||capped||waiting||row.outside_window;
@@ -265,6 +264,9 @@ final class OfficeInzetLiveClock
       if(!response.ok||!(response.headers.get('content-type')||'').includes('application/json'))throw Error('clock');
       const data=await response.json();
       if(!Number.isFinite(data.as_of)||typeof data.date!=='string'||!Array.isArray(data.rows)||!data.day_window||typeof data.day_window.start_label!=='string'||typeof data.day_window.end_label!=='string')throw Error('clock');
+      if(sample&&sample.date!==data.date){
+        for(const cell of document.querySelectorAll('[data-onsite-day-person]'))if(cell.dataset.onsiteDayDate===sample.date)cell.textContent='Ververs voor afgesloten daguren';
+      }
       sample=data;received=performance.now();render();
     }catch(error){
       const lastDate=sample?.date||new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Brussels'});
