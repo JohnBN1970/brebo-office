@@ -25,6 +25,60 @@ final class OfficeInzetActualTime
         return $ids;
     }
 
+    /** Overlapping source intervals are not independent worked time. */
+    public static function overlaps(array $intervals): bool
+    {
+        usort($intervals,static fn($a,$b)=>$a[0]<=>$b[0]?:$a[1]<=>$b[1]);
+        $end=null;
+        foreach($intervals as [$start,$finish]) {
+            if($end!==null&&$start<$end)return true;
+            $end=$finish;
+        }
+        return false;
+    }
+
+    /** Exact closed net seconds per employee/local day for the visible project scope.
+     * Unknown, disputed, overlapping and still-open days remain null.
+     * The existing rounded week/approval sources are not changed. */
+    public static function closedWeekNetSeconds(array $evidence,DateTimeImmutable $monday,int $asOf): array
+    {
+        $intervals=[];$invalid=[];
+        foreach($evidence as $project) {
+            if(empty($project['available'])||!array_key_exists('active',$project))throw new \DomainException('Native OnSite bron ontbreekt');
+            $disputed=self::disputed($project);
+            foreach($project['sessions'] as $s) {
+                $person=(int)$s['person_id'];
+                if($person<1)continue;
+                $start=OfficeInzetCalendar::timestamp((string)$s['started_at']);
+                $end=OfficeInzetCalendar::timestamp((string)$s['ended_at']);
+                for($i=0;$i<7;$i++) {
+                    $day=$monday->modify('+'.$i.' days');$date=$day->format('Y-m-d');
+                    $from=max($start,$day->getTimestamp());$to=min($end,$day->modify('+1 day')->getTimestamp());
+                    if($to<=$from)continue;
+                    if($end>$asOf||$end-$start>86400||isset($disputed[(string)$s['in_event_id']]))$invalid[$person][$date]=true;
+                    else $intervals[$person][$date][]=[$from,$to];
+                }
+            }
+            foreach($project['active'] as $a) {
+                $person=(int)$a['person_id'];
+                if($person<1)continue;
+                $start=OfficeInzetCalendar::timestamp((string)$a['entered_at']);
+                for($i=0;$i<7;$i++) {
+                    $day=$monday->modify('+'.$i.' days');
+                    if($start<$day->modify('+1 day')->getTimestamp()&&$asOf>=$day->getTimestamp())
+                        $invalid[$person][$day->format('Y-m-d')]=true;
+                }
+            }
+        }
+        $result=[];
+        foreach($intervals as $person=>$dates)foreach($dates as $date=>$ranges) {
+            if(isset($invalid[$person][$date])||self::overlaps($ranges)){$result[$person][$date]=null;continue;}
+            $result[$person][$date]=array_sum(array_map(static fn($r)=>OfficeInzetStandardTime::measure($r[0],$r[1])['net_seconds'],$ranges));
+        }
+        foreach($invalid as $person=>$dates)foreach($dates as $date=>$unused)$result[$person][$date]=null;
+        return $result;
+    }
+
     /** Approved, paired evidence only. No rounded approved duration is used as actual time. */
     public static function forProject(PDO $db,string $actor,int $project,string $today): array
     {

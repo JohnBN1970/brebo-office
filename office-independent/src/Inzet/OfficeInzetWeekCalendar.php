@@ -51,7 +51,7 @@ final class OfficeInzetWeekCalendar {
     }
     return $out . '</div>';
   }
-  public static function render(array $sessions, \DateTimeImmutable $monday, callable $escape, array $projectNames = []): string {
+  public static function render(array $sessions, \DateTimeImmutable $monday, callable $escape, array $projectNames = [], ?array $exactNet = null): string {
     $days = [];
     for ($i = 0; $i < 7; $i++) {
       $date = $monday->modify('+' . $i . ' days');
@@ -103,7 +103,17 @@ final class OfficeInzetWeekCalendar {
         $out .= '<progress class="inzet-review-progress" max="100" value="'.$fill.'" aria-label="Geregistreerd aandeel dagreferentie"></progress>';
         $out .= '<div class="inzet-review-value">' . number_format($seconds / 3600, 2, ',', '.') . ' u';
         $out .= $percent === null ? ' / vrij' : ' / 8 u (' . number_format($percent, 1, ',', '.') . '%)';
-        $out .= '</div></td>';
+        $out .= '</div>';
+        $net=$exactNet[$person][$key]??null;
+        if(is_int($net)&&$net>=0) {
+          $overEight=$net>28800;
+          $time=sprintf('%02d:%02d:%02d',intdiv($net,3600),intdiv($net%3600,60),$net%60);
+          $out.='<div class="inzet-day-actual"><small>Netto: '.$time.' · '.number_format($net/288,2,',','.').'%'.($overEight?' · Boven 8 uur':'').'</small>'
+            .'<progress class="inzet-actual-fill'.($overEight?' inzet-actual-over':'').'" max="28800" value="'.min(28800,$net).'" aria-label="Netto daguren; geen goedkeuring"></progress></div>';
+        } elseif(array_key_exists($key,$exactNet[$person]??[])) {
+          $out.='<small>Netto daguren: controle nodig</small>';
+        }
+        $out .= '</td>';
       }
       $out .= '<td class="inzet-review-total">' . number_format($total / 3600, 2, ',', '.') . ' u</td></tr>';
       if (isset($byProject[$person])) {
@@ -121,6 +131,6 @@ final class OfficeInzetWeekCalendar {
       }
     }
     if ($byPerson === []) $out .= '<tr><td colspan="9">Geen afgeronde OnSite-sessies in deze week.</td></tr>';
-    return $out . '</tbody></table></div><p class="inzet-source-note">Blauw = geregistreerde OnSite-uren (nog niet goedgekeurd); geel = boven de 8-uursreferentie op werkdagen; grijs = resterende referentieruimte. Groen en rood worden pas gebruikt als daadwerkelijke goedkeuring of afkeuring bekend is. Dit is geen geverifieerde planning of urenfiattering. Overuren blijven als percentage boven 100% zichtbaar.</p>';
+    return $out . '</tbody></table></div><p class="inzet-source-note">Blauw = geregistreerde OnSite-uren (nog niet goedgekeurd); geel = boven de 8-uursreferentie op werkdagen; grijs = resterende referentieruimte. De afzonderlijke netto-urenbalk is groen tot en met 8 uur en donkergroen boven 8 uur; deze kleur geeft geen goedkeuring aan. Dit is geen geverifieerde planning of urenfiattering. Overuren blijven als percentage boven 100% zichtbaar.</p>';
   }
 }
