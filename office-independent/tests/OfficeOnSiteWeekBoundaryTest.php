@@ -214,3 +214,20 @@ if(!str_contains($markup,'row.tick_from')||!str_contains($markup,'Math.min(estim
   ||!str_contains($markup,'Automatisch gestopt')||!str_contains($markup,'Wacht op starttijd'))
     throw new RuntimeException('Browser interpolation/stop labels missing');
 echo "ONSITE_DAILY_CLOCK_WINDOW_PASS\n";
+
+ // Existing native clock fixture: overtime changes the projection only.
+$db->exec('DELETE FROM office_onsite_event_inbox');
+putenv('OFFICE_ONSITE_LIVE_START');putenv('OFFICE_ONSITE_LIVE_END');
+$q->execute(['overtime-in',3,'7','z','in','2026-11-20T06:00:00Z']);
+$overAt=new DateTimeImmutable('2026-11-20 21:00:00',$localZone);
+$plain=$clock::read($db,'reader',[['id'=>7]],$overAt)['rows'][0];
+$grant=$clock::read($db,'reader',[['id'=>7]],$overAt,['7:3'=>[['scope'=>'team','end'=>'20:00']]])['rows'][0];
+$override=$clock::read($db,'reader',[['id'=>7]],$overAt,['7:3'=>[['scope'=>'team','end'=>'20:00'],['scope'=>'individual','end'=>'19:00']]])['rows'][0];
+if($plain['session_seconds']!==39600||$grant['session_seconds']!==46800||$override['session_seconds']!==43200
+ ||$grant['status']!=='capped'||$grant['overtime']!==true||$grant['active_pause_seconds']!==3600
+ ||$override['tick_until']!==$ts('2026-11-20 19:00:00'))throw new RuntimeException('Overtime clock limit or pause calculation incorrect');
+$q->execute(['overtime-out',3,'7','z','out','2026-11-20T19:00:00Z']);
+$closed=$clock::read($db,'reader',[['id'=>7]],$overAt,['7:3'=>[['scope'=>'team','end'=>'19:00']]])['rows'][0];
+if($closed['status']!=='closed'||$closed['closed_seconds']!==43200||$closed['outside_window']!==true
+ ||(int)$db->query('SELECT COUNT(*) FROM office_onsite_event_inbox')->fetchColumn()!==2)throw new RuntimeException('Overtime projection changed original late OUT evidence');
+echo "ONSITE_OVERTIME_CLOCK_PROJECTION_PASS\\n";

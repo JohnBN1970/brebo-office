@@ -157,3 +157,42 @@ if ($db->query('SELECT personnel_number FROM office_inzet_people WHERE id=101')-
 }
 echo "MySQL personnel profile authorized write and unauthorized rejection OK\n";
 echo "MySQL 8 native shift insert, lock, overlap and week read OK\n";
+
+ // Overtime is an independent planning decision, not a shift, attendance or approval.
+require_once $base.'OfficeInzetOvertimeGrants.php';
+require_once $base.'OfficeInzetOvertimeWindow.php';
+$overtime=\Brebo\Office\Inzet\OfficeInzetOvertimeGrants::class;
+$window=\Brebo\Office\Inzet\OfficeInzetOvertimeWindow::class;
+$day='2026-10-21';
+$db->exec("INSERT INTO office_inzet_project_team(project_id,person_id) VALUES(17,102)");
+$sql=file_get_contents(dirname(__DIR__).'/sql/office_inzet_overtime_2539.sql');
+foreach(array_filter(array_map('trim',explode(';',preg_replace('/^--[^\\n]*$/m','',$sql)))) as $statement)$db->exec($statement);
+$check=static function(bool $value,string $message):void {if(!$value)throw new RuntimeException($message);};
+$reject=static function(callable $attempt):void {try{$attempt();}catch(DomainException|RuntimeException $expected){return;}throw new RuntimeException('Invalid overtime operation accepted');};
+$resolve=static function(int $person)use($overtime,$window,$db,$day):string{
+    $grants=$overtime::authorizedForDay($db,$day,[17]);
+    return $window::resolve(new DateTimeImmutable($day,new DateTimeZone('Europe/Brussels')),'18:00',$grants['17:'.$person]??[])['end_label'];
+};
+$reject(fn()=>$overtime::save($db,17,$day,[101],'20:00','individual','intruder','No ACL',[17]));
+$reject(fn()=>$overtime::save($db,17,$day,[101,999],'20:00','team','manager','Invalid team',[17]));
+$check((int)$db->query('SELECT COUNT(*) FROM office_inzet_overtime_grants')->fetchColumn()===0,'Failed team decision was not atomic');
+$overtime::save($db,17,$day,[101,102],'20:00','team','manager','Team work',[17],[101=>0,102=>0]);
+$overtime::save($db,17,$day,[101],'19:00','individual','manager','Individual limit',[17],0);
+$check($resolve(101)==='19:00'&&$resolve(102)==='20:00','Individual override did not take precedence');
+$overtime::save($db,17,$day,[101,102],'21:00','team','manager','Changed team work',[17],[101=>1,102=>1]);
+$check($resolve(101)==='19:00'&&$resolve(102)==='21:00','Team change overwrote individual override');
+$reject(fn()=>$overtime::save($db,17,$day,[101,102],'22:00','team','manager','Stale team revision',[17],[101=>2,102=>1]));
+$check($resolve(102)==='21:00','Stale revision changed the team');
+$overtime::revoke($db,17,$day,101,'manager','Remove team grant',[17],2,'team');
+$check($resolve(101)==='19:00','Team revocation removed individual decision');
+$overtime::revoke($db,17,$day,101,'manager','Remove individual grant',[17],1,'individual');
+$check($resolve(101)==='18:00','Revocation did not restore standard window');
+$reject(fn()=>$overtime::revoke($db,17,$day,102,'intruder','No ACL',[17],2,'team'));
+$reject(fn()=>$overtime::listForPlanning($db,17,$day,$day,[17],'intruder'));
+$check(count($overtime::listForPlanning($db,17,$day,$day,[17],'manager'))===3,'Planning lost revoked decision history');
+$check($overtime::authorizedForDay($db,$day,[99])===[],'Overtime escaped selected project scope');
+$db->exec("UPDATE office_inzet_people SET active=0 WHERE id=102");
+$check($resolve(102)==='18:00','Inactive employee retained live overtime grant');
+$check((int)$db->query('SELECT COUNT(*) FROM office_inzet_overtime_audit')->fetchColumn()===7,'Audit or rollback count incorrect');
+$check((int)$db->query('SELECT COUNT(*) FROM office_inzet_shifts')->fetchColumn()===2,'Overtime mutated existing shift records');
+echo "ONSITE_OVERTIME_SCOPE_REVISION_ACL_AUDIT_MYSQL_PASS\\n";

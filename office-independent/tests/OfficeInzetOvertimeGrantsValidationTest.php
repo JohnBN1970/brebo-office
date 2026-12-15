@@ -29,3 +29,14 @@ foreach ($invalid as $case) {
     throw new RuntimeException('Invalid overtime grant input accepted: '.json_encode($case));
 }
 echo "OnSite overtime grant validation PASS\n";
+
+putenv('OFFICE_ONSITE_LIVE_END=20:00');
+try {
+    $validate->invokeArgs(null,$valid);
+    throw new RuntimeException('Grant at configured end accepted');
+} catch (DomainException $expected) {}
+$custom=$valid;$custom[3]='21:00';$validate->invokeArgs(null,$custom);
+putenv('OFFICE_ONSITE_LIVE_END=16:00');
+$custom[3]='17:00';$validate->invokeArgs(null,$custom);
+putenv('OFFICE_ONSITE_LIVE_END');
+echo "ONSITE_OVERTIME_CONFIGURED_END_VALIDATION_PASS\\n";

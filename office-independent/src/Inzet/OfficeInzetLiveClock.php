@@ -54,7 +54,8 @@ final class OfficeInzetLiveClock
             if(!is_array($grants))throw new \DomainException('Ongeldige overwerkvrijgave');
             return OfficeInzetOvertimeWindow::resolve($now,$window['end_label'],$grants)['end'];
         };
-        $windows=OfficeInzetStandardTime::windows($from,$to);
+        // Include all local-day breaks, also if overtime extends a short standard window.
+        $windows=OfficeInzetStandardTime::windows($from,$until);
         if(count($projects)>100)throw new \RuntimeException('Te brede klokscope');
         $check=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='office_onsite_event_inbox'");
         if((int)$check->fetchColumn()!==1)throw new \RuntimeException('OnSite inbox niet beschikbaar');
@@ -68,7 +69,7 @@ final class OfficeInzetLiveClock
             if(!$evidence['available']||!array_key_exists('active',$evidence))throw new \RuntimeException('Geen native klokbron');
             $title=(string)($project['title']??('Project #'.$id));
             $row=static fn(int $person):array=>['person_id'=>$person,'project_id'=>$id,'project'=>$title,'closed_seconds'=>0,'active_since'=>null,
-                    'active_today_seconds'=>0,'session_seconds'=>0,'closed_pause_seconds'=>0,'active_pause_seconds'=>0,'tick_from'=>0,'tick_until'=>0,'status'=>'closed','outside_window'=>false,'start_label'=>''];
+                    'active_today_seconds'=>0,'session_seconds'=>0,'closed_pause_seconds'=>0,'active_pause_seconds'=>0,'tick_from'=>0,'tick_until'=>0,'status'=>'closed','outside_window'=>false,'start_label'=>'','effective_end'=>$to,'overtime'=>false];
             $ambiguous=OfficeInzetActualTime::disputed($evidence);
             foreach($evidence['sessions'] as $session) {
                 $person=(int)$session['person_id'];
@@ -86,6 +87,7 @@ final class OfficeInzetLiveClock
                 }
                 $dayIntervals[$person][]=[$start,$end];
                 $personTo=$endFor($id,$person);
+                $rows[$key]['effective_end']=$personTo;$rows[$key]['overtime']=$personTo>$to;
                 $rows[$key]['outside_window']=$rows[$key]['outside_window']||$start<$from||$end>$personTo;
                 $effectiveStart=max($start,$from);
                 $effectiveEnd=max($effectiveStart,min($end,$personTo));
@@ -106,6 +108,7 @@ final class OfficeInzetLiveClock
                 if($asOf>$start)$dayIntervals[$person][]=[$start,$asOf];
                 $effectiveStart=max($start,$from);
                 $personTo=$endFor($id,$person);
+                $rows[$key]['effective_end']=$personTo;$rows[$key]['overtime']=$personTo>$to;
                 $effectiveEnd=max($effectiveStart,min($asOf,$personTo));
                 $rows[$key]['status']=$asOf>=$personTo?'capped':($asOf<$from?'waiting':'active');
                 $rows[$key]['active_since']=$start;
@@ -153,7 +156,7 @@ final class OfficeInzetLiveClock
             .'<details class="inzet-live-details"><summary>Details</summary>'
             .'<p>Netto uren zijn voorlopig. Dagvenster wordt server-side begrensd. Standaardpauzes: 09:30–09:45, 12:00–12:30 en 14:30–14:45. De normdag wordt pas bij beoordeling geboekt; originele IN/OUT-registraties blijven intact.</p>'
             .'<p data-clock-updated></p><div class="project-table-scroll"><table><thead><tr>'
-            .'<th>Medewerker</th><th>Project</th><th>Status</th><th>Aanwezig sinds</th><th>Lopende bruto klok</th><th>Bruto binnen venster</th><th>Standaardpauze</th><th>Netto vandaag</th></tr></thead><tbody data-clock-rows></tbody></table></div><section class="inzet-live-day-bars"><h4>Netto daguren per medewerker</h4><div data-clock-day-bars></div></section></details>'
+            .'<th>Medewerker</th><th>Project</th><th>Status</th><th>Aanwezig sinds</th><th>Lopende bruto klok</th><th>Bruto binnen venster</th><th>Standaardpauze</th><th>Netto vandaag</th><th>Dagvenster</th></tr></thead><tbody data-clock-rows></tbody></table></div><section class="inzet-live-day-bars"><h4>Netto daguren per medewerker</h4><div data-clock-day-bars></div></section></details>'
             .'<noscript>Live weergave vereist JavaScript.</noscript></section>';
         $script=<<<'JS'
 (function(){
@@ -214,7 +217,9 @@ final class OfficeInzetLiveClock
       const net=review?'Onvolledig':duration(gross-pause);
       const inBreak=windows.some(w=>estimate>=w[0]&&estimate<w[1]);
       const state=review?'Controle nodig':capped?'Automatisch gestopt – uitklok ontbreekt':stale&&open?'Laatste stand':waiting?'Wacht op starttijd':open?(inBreak?'Standaardpauze':'Ingeklokt'):row.outside_window?'Buiten werktijd – controle':'Uitgeklokt';
-      const values=[row.name,row.project,state,row.start_label||'—',clock,total,review?'—':duration(pause),net];
+      const endLabel=new Date(row.effective_end*1000).toLocaleTimeString('nl-NL',{timeZone:'Europe/Brussels',hour:'2-digit',minute:'2-digit'});
+      const grantLabel=row.overtime?'Overwerk vrijgegeven tot '+endLabel:'Tot '+endLabel;
+      const values=[row.name,row.project,state,row.start_label||'—',clock,total,review?'—':duration(pause),net,grantLabel];
       for(const value of values){const td=document.createElement('td');td.textContent=String(value);tr.append(td);}
       fragment.append(tr);
       // Presentation only: use the same validated net duration and status as details.
@@ -223,13 +228,13 @@ final class OfficeInzetLiveClock
       day.seconds+=netSeconds;
       day.blocked=day.blocked||stale||review||capped||waiting||row.outside_window;
       dayTotals.set(row.person_id,day);
-      const tone=stale?'neutral':review||capped||waiting||row.outside_window||open&&inBreak?'orange':netSeconds>8*3600?'darkgreen':open?'green':'red';
+      const tone=stale?'neutral':review||capped||waiting||row.outside_window||open&&inBreak?'orange':open?'green':'red';
       const symbol=stale?'○':review||capped||row.outside_window?'!':waiting||open&&inBreak?'Ⅱ':open?'●':'■';
       const compactRow=document.createElement('tr'), projectCell=document.createElement('td'), hoursCell=document.createElement('td');
       projectCell.textContent=row.project;
       const chip=document.createElement('span');
       chip.className='inzet-live-hours inzet-live-'+tone;
-      const accessibleState=stale?'Laatste stand; verbinding niet actueel':tone==='darkgreen'?'Meer dan 8 uur netto gewerkt; '+state:state;
+      const accessibleState=stale?'Laatste stand; verbinding niet actueel':state;
       chip.title=accessibleState;
       const icon=document.createElement('span');icon.setAttribute('aria-hidden','true');icon.textContent=symbol;
       const label=document.createElement('span');label.className='inzet-live-status-text';label.textContent=accessibleState+': ';
@@ -239,7 +244,7 @@ final class OfficeInzetLiveClock
       list.push(row.project+': '+state+' · '+net+' netto ('+total+' bruto)');personRows.set(row.person_id,list);
     }
     if(!sample.rows.length){
-      const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=8;td.textContent='Geen zichtbare aanwezigheid vandaag.';tr.append(td);fragment.append(tr);
+      const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=9;td.textContent='Geen zichtbare aanwezigheid vandaag.';tr.append(td);fragment.append(tr);
       const empty=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=2;cell.textContent='Geen registraties vandaag.';empty.append(cell);compact.append(empty);
     }
     tbody.replaceChildren(fragment);

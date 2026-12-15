@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS office_inzet_overtime_grants (
  actor VARCHAR(200) NOT NULL,
  revision INT UNSIGNED NOT NULL DEFAULT 1,
  revoked_at DATETIME NULL,
- PRIMARY KEY(project_id,work_date,person_id),
+ PRIMARY KEY(project_id,work_date,person_id,scope),
  INDEX idx_overtime_day(work_date,project_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -25,5 +25,6 @@ CREATE TABLE IF NOT EXISTS office_inzet_overtime_audit (
  reason VARCHAR(500) NOT NULL,
  revision INT UNSIGNED NOT NULL,
  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE KEY uq_overtime_audit_revision(project_id,work_date,person_id,scope,revision),
  INDEX idx_overtime_audit(project_id,work_date,person_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
