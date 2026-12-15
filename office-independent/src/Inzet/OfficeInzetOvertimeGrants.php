@@ -47,9 +47,10 @@ final class OfficeInzetOvertimeGrants
         self::validate($project,$date,[$person],'18:01','individual',$actor,$reason,$manageableProjects);
         $db->beginTransaction();
         try {
-            $q=$db->prepare('SELECT revision,end_time,scope FROM office_inzet_overtime_grants WHERE project_id=? AND work_date=? AND person_id=? FOR UPDATE');
+            $q=$db->prepare('SELECT revision,end_time,scope,revoked_at FROM office_inzet_overtime_grants WHERE project_id=? AND work_date=? AND person_id=? FOR UPDATE');
             $q->execute([$project,$date,$person]);$row=$q->fetch(PDO::FETCH_ASSOC);
             if(!$row || (int)$row['revision']!==$expectedRevision)throw new RuntimeException('Overwerkvrijgave gewijzigd; ververs de planning');
+            if($row['revoked_at']!==null)throw new DomainException('Overwerkvrijgave is al ingetrokken');
             $db->prepare('UPDATE office_inzet_overtime_grants SET revoked_at=NOW(),actor=?,reason=?,revision=revision+1 WHERE project_id=? AND work_date=? AND person_id=?')->execute([$actor,$reason,$project,$date,$person]);
             $db->prepare('INSERT INTO office_inzet_overtime_audit(project_id,work_date,person_id,action,end_time,scope,actor,reason,revision) VALUES(?,?,?,?,?,?,?,?,?)')->execute([$project,$date,$person,'revoke',$row['end_time'],$row['scope'],$actor,$reason,$expectedRevision+1]);
             $db->commit();
