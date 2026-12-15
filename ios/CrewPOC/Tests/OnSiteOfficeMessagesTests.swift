@@ -24,6 +24,17 @@ final class OnSiteOfficeMessagesTests: XCTestCase {
         XCTAssertFalse(try response(["documents": [["id": "12", "title": "Bad", "mime_type": "text/html", "byte_size": 100]]]).valid)
         XCTAssertFalse(try response(["documents": [["id": "12", "title": "Bad", "mime_type": "audio/wav", "byte_size": 960045]]]).valid)
     }
+    func testAutomaticTranslationKeepsOriginalAndReceipt() throws {
+        let translated = try response(["automatic_translation": ["status":"translated","language":"pl","text":"Dobrze"]])
+        XCTAssertTrue(translated.valid)
+        XCTAssertEqual(translated.messages.first?.body, "OK")
+        XCTAssertEqual(translated.messages.first?.displayBody, "Dobrze")
+        XCTAssertNil(translated.messages.first?.readAt)
+        let pending = try response(["automatic_translation": ["status":"pending","language":"pl","text":NSNull()]])
+        XCTAssertEqual(pending.messages.first?.displayBody, "OK")
+        let invalid = try response(["automatic_translation": ["status":"translated","language":"pl","text":String(repeating:"a",count:4001)]])
+        XCTAssertEqual(invalid.messages.first?.displayBody, "OK")
+    }
     func testPhotoAlbumExcludesNonImageAttachments() throws {
         let docs = [
             ["id":"12","title":"Foto 1","mime_type":"image/jpeg","byte_size":1024] as [String:Any],

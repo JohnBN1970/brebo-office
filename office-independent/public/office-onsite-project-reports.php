@@ -188,7 +188,21 @@ try{
         echo '<p class="project-muted">'.$h($row['received_at']).' UTC · '.$h($row['source_language']??'Taal onbekend').' · '.$h($row['package_code']??'Algemeen project');
         if($row['release_revision']!==null)echo ' · revisie '.$h($row['release_revision']);
         echo '</p><p><strong>Originele tekst</strong></p><p>'.(trim($row['original_text'])===''?'Geen tekst meegestuurd.':nl2br($h($row['original_text']),false)).'</p>';
-        if(OnSiteEmployeeLanguageClient::enabled()&&trim($row['original_text'])!==''){
+        $automatic=array_column($row['automatic_language']??[],null,'kind');
+        foreach($automatic as $projection){
+            $caption=$projection['kind']==='report_voice'?'Automatisch verwerkt spraakbericht':'Automatisch vertaalde tekst';
+            echo '<p><strong>'.$h($caption).' (AI-voorstel)</strong></p>';
+            if(is_string($projection['detected_languages'])){
+                $tags=json_decode($projection['detected_languages'],true);
+                if(is_array($tags)&&$tags!==[])echo '<p>Herkende taal: '.$h(implode(', ',$tags)).'</p>';
+            }
+            if(is_string($projection['transcript'])&&$projection['transcript']!=='')
+                echo '<p>Transcript: '.nl2br($h($projection['transcript']),false).'</p>';
+            if($projection['status']==='translated'&&is_string($projection['translated_text']))
+                echo '<p>'.nl2br($h($projection['translated_text']),false).'</p><p class="project-muted">AI-vertaling: controleer het origineel bij technische maten en veiligheidsinstructies.</p>';
+            else echo '<p role="status">'.($projection['status']==='pending'?'Vertaling wordt voorbereid.':'Vertaling onzeker of niet beschikbaar.').' Het origineel blijft beschikbaar.</p>';
+        }
+        if(!isset($automatic['report_text'])&&OnSiteEmployeeLanguageClient::enabled()&&trim($row['original_text'])!==''){
             if($translationEvent===$row['event_id']){
                 if($translationError)echo '<p role="status">Vertaling tijdelijk niet beschikbaar. De originele melding blijft behouden.</p>';
                 elseif(($translation['status']??null)==='translated')echo '<p><strong>Nederlandse vertaling (AI-voorstel)</strong></p><p>'.nl2br($h($translation['translated_text']),false).'</p><p>Controleer maten, technische termen en veiligheidsinstructies aan de hand van het origineel.</p>';
@@ -222,7 +236,7 @@ try{
                     echo '<p>Controleer het origineel, maten en technische termen. Dit voorstel wordt niet automatisch opgeslagen of verzonden.</p>';
                 }
             }
-            if($languageReadiness==='configured')echo '<form method="post" action="'.$h($url).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="transcribe_voice"><input type="hidden" name="event" value="'.$h($row['event_id']).'"><input type="hidden" name="voice_id" value="'.(int)$voice['document_id'].'"><label><input type="checkbox" name="processing_consent" value="1" required> Verwerk deze opname via de vrijgegeven AI-taalservice</label><button type="submit">Herken taal, maak tekst en vertaal naar Nederlands</button></form>';
+            if(!isset($automatic['report_voice'])&&$languageReadiness==='configured')echo '<form method="post" action="'.$h($url).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="transcribe_voice"><input type="hidden" name="event" value="'.$h($row['event_id']).'"><input type="hidden" name="voice_id" value="'.(int)$voice['document_id'].'"><label><input type="checkbox" name="processing_consent" value="1" required> Verwerk deze opname via de vrijgegeven AI-taalservice</label><button type="submit">Herken taal, maak tekst en vertaal naar Nederlands</button></form>';
         }
         if($row['reviewed_at']!==null)echo '<p><strong>Beoordeeld '.$h($row['reviewed_at']).' UTC</strong></p><p>'.nl2br($h($row['review_note']),false).'</p>';
         else echo '<form method="post" action="'.$h($url).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="review"><input type="hidden" name="event" value="'.$h($row['event_id']).'"><label>Interne beoordeling / vervolgactie <textarea name="note" rows="3" maxlength="2000" required></textarea></label><button type="submit">Beoordeling vastleggen</button></form>';
