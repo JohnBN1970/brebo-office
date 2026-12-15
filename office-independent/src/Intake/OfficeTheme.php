@@ -17,7 +17,7 @@ final class OfficeTheme {
     }
     return $html.'</div>';
   }
-  public static function accountControls(bool $developmentOnly=false): string {
+  public static function accountControls(bool $developmentOnly=false,bool $notifications=false): string {
     if (getenv('OFFICE_LOGIN_ENABLED') !== 'enabled') return '';
     $operator = null;
     $admin = false;
@@ -53,10 +53,31 @@ final class OfficeTheme {
       } catch (\Throwable $e) { /* unavailable context: hide the control */ }
     }
     if ($developmentOnly) return $improve;
-    return $improve.$development.$gear.'<details class="office-account-menu"><summary aria-label="Profiel" title="Profiel"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9" r="3"/><path d="M5 19c1-7 13-7 14 0"/></svg></summary><div class="office-account-panel"><a href="/office-test/mijn-account">Mijn account</a><span>Ingelogd</span><form method="post" action="/office-test/uitloggen"><button type="submit">Uitloggen</button></form></div></details>';
+    $bell='';
+    if($notifications){
+      try{
+        require_once dirname(__DIR__).'/Inzet/OnSiteProjectReportRuntime.php';
+        $runtime=\Brebo\Office\Inzet\OnSiteProjectReportRuntime::class;
+        if(getenv('OFFICE_CRM_SESSION_MODE')==='enabled'&&$runtime::enabled()&&$runtime::correctHost()
+          &&$db->getAttribute(\PDO::ATTR_DRIVER_NAME)==='mysql'
+          &&$db->query('SELECT DATABASE()')->fetchColumn()==='brebo_office_test')
+            $bell=self::notificationControl((string)$operator->operatorId);
+      }catch(\Throwable $e){/* Optional source cannot break navigation. */}
+    }
+    return $improve.$development.$gear.$bell.'<details class="office-account-menu"><summary aria-label="Profiel" title="Profiel"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9" r="3"/><path d="M5 19c1-7 13-7 14 0"/></svg></summary><div class="office-account-panel"><a href="/office-test/mijn-account">Mijn account</a><span>Ingelogd</span><form method="post" action="/office-test/uitloggen"><button type="submit">Uitloggen</button></form></div></details>';
   }
-  /** Add only the exact shared script hash; preserve all other CSP directives. */
-  public static function policy(string $policy,bool $improvementPanel=false): string {
+  /** Presentation only. Authorization remains in the authenticated feed. */
+  public static function notificationControl(string $operator): string {
+    if(!preg_match('/^[1-9][0-9]{0,18}$/D',$operator)||(string)(int)$operator!==$operator)return '';
+    return '<details class="office-notifications" data-office-notifications="'.$operator.'"><summary aria-label="Meldingen" title="Meldingen">'
+      .'<svg class="office-notification-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>'
+      .'<span class="office-notification-badge" data-notification-count hidden aria-hidden="true"></span></summary>'
+      .'<div class="office-notification-panel"><h2>Meldingen</h2><p data-notification-status role="status" aria-live="polite">Meldingen ophalen…</p>'
+      .'<ul data-notification-items></ul><button type="button" data-notification-sound aria-pressed="false">Geluid uit</button>'
+      .'<a href="/office-test/">Naar Mijn werkplek</a><small>OnSite · nog te beoordelen. Openen is geen beoordeling.</small></div></details>';
+  }
+  /** Preserve unrelated CSP restrictions; allow only the same-origin feed on pages with a bell. */
+  public static function policy(string $policy,bool $improvementPanel=false,bool $notifications=false): string {
     // Allow same-origin assets on decorated Office pages without adding unsafe-inline.
     // Preserve explicit restrictions on all unrelated resource types.
     foreach (['style-src','style-src-elem','script-src','script-src-elem','img-src'] as $directive) {
@@ -84,6 +105,21 @@ final class OfficeTheme {
         if(preg_match('/(?:^|;\s*)child-src\s+([^;]*)/',$policy,$match)
           ||preg_match('/(?:^|;\s*)default-src\s+([^;]*)/',$policy,$match))$fallback=trim(str_replace("'none'",'', $match[1]));
         $policy.='; frame-src '.($fallback!==''?$fallback.' ':'').$source;
+      }
+    }
+    if($notifications){
+      // Home is a pre-existing authenticated route. No external connection sources.
+      $source='https://office-test.brebobv.nl/office-test/';
+      $pattern='/(?:^|;\s*)connect-src\s+([^;]*)/';
+      if(preg_match($pattern,$policy)){
+        $policy=preg_replace_callback($pattern,static function($m)use($source){
+          if(str_contains($m[1],"'self'")||str_contains($m[1],$source))return $m[0];
+          return str_replace("'none'",'', $m[0]).' '.$source;
+        },$policy);
+      }else{
+        $fallback='';
+        if(preg_match('/(?:^|;\s*)default-src\s+([^;]*)/',$policy,$match))$fallback=trim(str_replace("'none'",'', $match[1]));
+        $policy.='; connect-src '.($fallback!==''?$fallback.' ':'').$source;
       }
     }
     // Retain the exact shared-script hash for existing inline consumers.

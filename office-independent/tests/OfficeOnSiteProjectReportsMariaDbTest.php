@@ -251,6 +251,14 @@ try{
         &&str_contains($html,'Actie vereist')&&str_contains($html,'Beoordeeld')
         &&!str_contains($html,'Wymiar 1200 mm')&&!str_contains($html,'Fixture B'),
         'activity renders exact links and no report text or unrelated project');
+    $feed=$activity::notificationFeed($db,'1');$feedB=$activity::notificationFeed($db,'3');
+    $check($feed['available']===true&&$feed['operator']==='1'
+        &&$feed['pending']===2&&count($feed['items'])===2,'notification exact pending count and operator scope');
+    $check($feedB['pending']===2&&count($feedB['items'])===2,'notification second manager sees only own project');
+    foreach(['2','4','01'] as $denied)$check($activity::notificationFeed($db,$denied)['items']===[],'notification denies unprivileged operator');
+    $encoded=json_encode($feed,JSON_THROW_ON_ERROR);
+    $check(!str_contains($encoded,'Fixture B')&&!str_contains($encoded,'Wymiar 1200 mm')
+        &&!str_contains($encoded,$event(1))&&!str_contains($encoded,'original_text'),'notification excludes reviewed and private payload');
     $check($activity::panel($db,'1')==='','activity panel disabled without test gates');
     $check(!OnSiteProjectReportRuntime::enabled(),'new feature disabled without all test gates');
     echo "ONSITE_PROJECT_REPORTS_MARIADB_PASS checks=".$checks."\n";

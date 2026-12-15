@@ -460,9 +460,9 @@ final class OfficeNavigation {
       $html=preg_replace('~<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="[^"]*"><button type="submit">Uitloggen</button></form></header>~i','',$html,1)??$html;
     }
     $badge='<span class="office-env-badge">CompanyControl Sandbox · TESTOMGEVING</span>';
-    $bar='<header class="office-app-bar"><div><strong>'.self::h($module).'</strong></div><div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls().'</div></header>';
+    $bar='<header class="office-app-bar"><div><strong>'.self::h($module).'</strong></div><div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls(false,true).'</div></header>';
     if($standaloneCalc){
-      $controls='<div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls().'</div>';
+      $controls='<div class="office-app-controls">'.$badge.$rolePreview.OfficeTheme::controls().OfficeTheme::accountControls(false,true).'</div>';
       $html=str_replace('<!--calc-standalone-controls-->',$controls,$html);
     }else{
       $html=preg_replace_callback('~<main\\b[^>]*>~i',static fn($m)=>$m[0].$bar,$html,1)??$html;
@@ -497,7 +497,7 @@ final class OfficeNavigation {
         $result=preg_replace_callback('~</head>~i',static fn()=>$asset.'</head>',$result,1)??$result;
       }
       if((str_contains($result,'data-office-theme="brebo-2026"')||$improve)&&!headers_sent()) {
-        foreach(headers_list() as $header) if(str_starts_with(strtolower($header),'content-security-policy:')) header('Content-Security-Policy: '.OfficeTheme::policy(trim(substr($header,24)),$improve));
+        foreach(headers_list() as $header) if(str_starts_with(strtolower($header),'content-security-policy:')) header('Content-Security-Policy: '.OfficeTheme::policy(trim(substr($header,24)),$improve,str_contains($result,'data-office-notifications="')));
       }
       return $result;});
   }
