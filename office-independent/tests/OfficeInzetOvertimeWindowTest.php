@@ -29,4 +29,13 @@ foreach ([
     }
     throw new RuntimeException('Invalid grant was accepted');
 }
+// An overtime grant cannot silently cross midnight or use a DST-skipped local time.
+$dstDay = new DateTimeImmutable('2027-03-28 12:00:00', new DateTimeZone('Europe/Brussels'));
+try {
+    OfficeInzetOvertimeWindow::resolve($dstDay, '02:30', []);
+    throw new RuntimeException('Nonexistent DST local time accepted');
+} catch (DomainException $expected) {
+    // Correct: clocks jump from 01:59 to 03:00.
+}
+$check([['scope'=>'team','end'=>'23:59']], '23:59', true);
 echo "OnSite overtime window assertions PASS\n";
