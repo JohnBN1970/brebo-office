@@ -183,7 +183,8 @@ final class OfficeInzetLiveClock
       for(const value of values){const td=document.createElement('td');td.textContent=String(value);tr.append(td);}
       fragment.append(tr);
       // Presentation only: use the same validated net duration and status as details.
-      const tone=stale?'neutral':review||capped||waiting||row.outside_window||open&&inBreak?'orange':open?'green':'red';
+      const netSeconds=Math.max(0,gross-pause);
+      const tone=stale?'neutral':review||capped||waiting||row.outside_window||open&&inBreak?'orange':netSeconds>8*3600?'darkgreen':open?'green':'red';
       const symbol=stale?'○':review||capped||row.outside_window?'!':waiting||open&&inBreak?'Ⅱ':open?'●':'■';
       const compactRow=document.createElement('tr'), projectCell=document.createElement('td'), hoursCell=document.createElement('td');
       projectCell.textContent=row.project;
