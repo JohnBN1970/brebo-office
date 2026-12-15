@@ -59,7 +59,7 @@ final class OfficeInzetLiveClock
         $check=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='office_onsite_event_inbox'");
         if((int)$check->fetchColumn()!==1)throw new \RuntimeException('OnSite inbox niet beschikbaar');
         $repo=new OfficeInzetHoursOverview($db);
-        $rows=[];$seen=[];$opens=[];
+        $rows=[];$seen=[];$opens=[];$dayIntervals=[];
         foreach($projects as $project) {
             $id=(int)($project['id']??0);
             if($id<1||isset($seen[$id]))continue;
@@ -84,6 +84,7 @@ final class OfficeInzetLiveClock
                 if($start<$day) {
                     $rows[$key]['status']='review';continue;
                 }
+                $dayIntervals[$person][]=[$start,$end];
                 $personTo=$endFor($id,$person);
                 $rows[$key]['outside_window']=$rows[$key]['outside_window']||$start<$from||$end>$personTo;
                 $effectiveStart=max($start,$from);
@@ -102,6 +103,7 @@ final class OfficeInzetLiveClock
                 if($start>$asOf||$start<$day||$asOf-$start>=86400||isset($ambiguous[(string)$entry['arrival_event_id']])||$rows[$key]['status']==='review') {
                     $rows[$key]['status']='review';continue;
                 }
+                if($asOf>$start)$dayIntervals[$person][]=[$start,$asOf];
                 $effectiveStart=max($start,$from);
                 $personTo=$endFor($id,$person);
                 $effectiveEnd=max($effectiveStart,min($asOf,$personTo));
@@ -121,6 +123,10 @@ final class OfficeInzetLiveClock
             $rows[$key]['status']='review';$rows[$key]['active_since']=null;
             $rows[$key]['active_today_seconds']=0;$rows[$key]['session_seconds']=0;$rows[$key]['active_pause_seconds']=0;
         }
+        $overlap=[];
+        foreach($dayIntervals as $person=>$intervals)$overlap[$person]=OfficeInzetActualTime::overlaps($intervals);
+        foreach($rows as &$entry)$entry['day_overlap']=$overlap[$entry['person_id']]??false;
+        unset($entry);
         if(count($rows)>1000)throw new \RuntimeException('Klokscope onvolledig');
         $names=[];
         $ids=array_values(array_unique(array_column($rows,'person_id')));
@@ -148,6 +154,7 @@ final class OfficeInzetLiveClock
             .'<p>Netto uren zijn voorlopig. Dagvenster wordt server-side begrensd. Standaardpauzes: 09:30–09:45, 12:00–12:30 en 14:30–14:45. De normdag wordt pas bij beoordeling geboekt; originele IN/OUT-registraties blijven intact.</p>'
             .'<p data-clock-updated></p><div class="project-table-scroll"><table><thead><tr>'
             .'<th>Medewerker</th><th>Project</th><th>Status</th><th>Aanwezig sinds</th><th>Lopende bruto klok</th><th>Bruto binnen venster</th><th>Standaardpauze</th><th>Netto vandaag</th></tr></thead><tbody data-clock-rows></tbody></table></div></details>'
+            .'<section class="inzet-live-day-bars"><h4>Netto daguren per medewerker</h4><div data-clock-day-bars></div></section>'
             .'<noscript>Live weergave vereist JavaScript.</noscript></section>';
         $script=<<<'JS'
 (function(){
@@ -155,11 +162,30 @@ final class OfficeInzetLiveClock
   if(!root)return;
   const tbody=root.querySelector('[data-clock-rows]'),note=root.querySelector('[data-clock-status]');
   const summary=root.querySelector('[data-clock-summary]'),updated=root.querySelector('[data-clock-updated]');
+  const dayBars=root.querySelector('[data-clock-day-bars]');
   let sample=null,received=0,busy=false;
   const duration=value=>{
     const s=Math.max(0,Math.floor(value));
     return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':');
   };
+  function renderDayBar(target,day,showName=false){
+    target.replaceChildren();
+    if(!day)return;
+    const label=document.createElement('small');
+    const prefix=showName?day.name+' · ':'';
+    if(day.blocked){
+      label.textContent=prefix+'Netto daguren: controle nodig';
+      target.append(label);return;
+    }
+    const seconds=Math.max(0,Math.floor(day.seconds));
+    const over=seconds>28800;
+    label.textContent=prefix+'Netto daguren (voorlopig, zichtbare projecten): '+duration(seconds)+' · '+(seconds/288).toLocaleString('nl-NL',{maximumFractionDigits:2})+'%'+(over?' · Boven 8 uur':'');
+    const bar=document.createElement('progress');
+    bar.className='inzet-actual-fill'+(over?' inzet-actual-over':'');
+    bar.max=28800;bar.value=Math.min(seconds,28800);
+    bar.setAttribute('aria-label','Netto daguren; geen goedkeuring');
+    target.append(label,bar);
+  }
   function render(){
     if(!sample)return;
     const age=Math.max(0,(performance.now()-received)/1000);
@@ -168,7 +194,7 @@ final class OfficeInzetLiveClock
     note.textContent=stale?'Verbinding niet actueel; klok stilgezet.':'';
     note.hidden=!stale;
     updated.textContent='Dagvenster '+windowLabel+' · Gecontroleerd '+new Date(sample.as_of*1000).toLocaleTimeString('nl-NL',{timeZone:'Europe/Brussels'})+' · '+sample.rows.length+' registratieregels';
-    const fragment=document.createDocumentFragment(), compact=document.createDocumentFragment(), personRows=new Map();
+    const fragment=document.createDocumentFragment(), compact=document.createDocumentFragment(), personRows=new Map(), dayTotals=new Map();
     for(const row of sample.rows){
       const tr=document.createElement('tr');
       const open=['active','waiting','capped'].includes(row.status);
@@ -179,7 +205,7 @@ final class OfficeInzetLiveClock
       const delta=running?Math.max(0,deltaEnd-deltaStart):0;
       const capped=row.status==='capped'||(running&&estimate>=row.tick_until);
       const waiting=running&&!capped&&estimate<row.tick_from;
-      const review=row.status==='review';
+      const review=row.status==='review'||row.day_overlap===true;
       const clock=review?'Controle nodig':open?duration(row.session_seconds+delta):'—';
       const gross=row.closed_seconds+row.active_today_seconds+delta;
       const windows=sample.break_windows||[];
@@ -194,6 +220,10 @@ final class OfficeInzetLiveClock
       fragment.append(tr);
       // Presentation only: use the same validated net duration and status as details.
       const netSeconds=Math.max(0,gross-pause);
+      const day=dayTotals.get(row.person_id)||{name:row.name,seconds:0,blocked:false};
+      day.seconds+=netSeconds;
+      day.blocked=day.blocked||stale||review||capped||waiting||row.outside_window;
+      dayTotals.set(row.person_id,day);
       const tone=stale?'neutral':review||capped||waiting||row.outside_window||open&&inBreak?'orange':netSeconds>8*3600?'darkgreen':open?'green':'red';
       const symbol=stale?'○':review||capped||row.outside_window?'!':waiting||open&&inBreak?'Ⅱ':open?'●':'■';
       const compactRow=document.createElement('tr'), projectCell=document.createElement('td'), hoursCell=document.createElement('td');
@@ -215,6 +245,13 @@ final class OfficeInzetLiveClock
     }
     tbody.replaceChildren(fragment);
     summary.replaceChildren(compact);
+    dayBars.replaceChildren();
+    for(const day of dayTotals.values()){
+      const item=document.createElement('div');item.className='inzet-day-actual';renderDayBar(item,day,true);dayBars.append(item);
+    }
+    for(const cell of document.querySelectorAll('[data-onsite-day-person]')){
+      if(cell.dataset.onsiteDayDate===sample.date)renderDayBar(cell,dayTotals.get(Number(cell.dataset.onsiteDayPerson)));
+    }
     for(const cell of document.querySelectorAll('[data-onsite-live-person]')){
       if(cell.dataset.onsiteLiveDate!==sample.date){cell.textContent='';continue;}
       cell.textContent=(personRows.get(Number(cell.dataset.onsiteLivePerson))||[]).join(' | ');
@@ -230,7 +267,9 @@ final class OfficeInzetLiveClock
       if(!Number.isFinite(data.as_of)||typeof data.date!=='string'||!Array.isArray(data.rows)||!data.day_window||typeof data.day_window.start_label!=='string'||typeof data.day_window.end_label!=='string')throw Error('clock');
       sample=data;received=performance.now();render();
     }catch(error){
-      sample=null;tbody.replaceChildren();summary.replaceChildren();
+      const lastDate=sample?.date||new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Brussels'});
+      sample=null;tbody.replaceChildren();summary.replaceChildren();dayBars.replaceChildren();
+      for(const cell of document.querySelectorAll('[data-onsite-day-person]'))if(cell.dataset.onsiteDayDate===lastDate)cell.textContent='Netto daguren: bron niet beschikbaar';
       note.hidden=false;updated.textContent='';
       note.textContent='OnSite-klokbron niet beschikbaar. Geen geschatte uren.';
       for(const cell of document.querySelectorAll('[data-onsite-live-person]'))cell.textContent='';

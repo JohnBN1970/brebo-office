@@ -14,7 +14,7 @@ final class OfficeInzetWeekSnapshot
         require_once __DIR__.'/OfficeInzetCalendar.php';
         $monday=OfficeInzetCalendar::monday($year,$week);
         $ids=array_values(array_unique(array_filter(array_map(static fn($p)=>(int)($p['id']??0),$projects),static fn($id)=>$id>0)));
-        $data=['year'=>$year,'week'=>$week,'monday'=>$monday,'planned'=>null,'registered'=>null,'actual_net'=>null,'approved'=>null,'ftd_comparison'=>null,
+        $data=['year'=>$year,'week'=>$week,'monday'=>$monday,'planned'=>null,'registered'=>null,'actual_net'=>null,'actual_net_seconds'=>null,'approved'=>null,'ftd_comparison'=>null,
             'names'=>[],'team'=>null,'availability'=>null,'closed_holidays'=>null,'warnings'=>[]];
         $read=static function(string $label,callable $fn) use (&$data) {
             try { return $fn(); }
@@ -65,6 +65,7 @@ final class OfficeInzetWeekSnapshot
             });
             $data['registered']=$registered['gross']??null;
             $data['actual_net']=$registered['net']??null;
+            if($registered!==null) $data['actual_net_seconds']=$read('Exacte netto daguren',static fn()=>OfficeInzetActualTime::closedWeekNetSeconds($registered['evidence'],$monday,time()));
             if($registered!==null&&$data['actual_net']===null)$data['warnings'][]='Netto klokuren vereisen controle.';
             if (getenv('OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED')==='enabled') {
                 $data['approved']=$read('Goedgekeurde OnSite-uren',static function()use($db,$actor,$ids,$year,$week){

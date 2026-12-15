@@ -137,3 +137,23 @@ if(\Brebo\Office\Intake\OfficeTheme::styles()!=='<style data-office-theme="brebo
 if(!str_contains($canonical,'.inzet-dash-grid')||!str_contains($canonical,'.inzet-workspace')||!str_contains($canonical,'.inzet-status-label'))throw new RuntimeException('Native Inzet presentation rules missing from actual browser stylesheet');
 if(str_contains($traffic,'style=')||str_contains($redTraffic,'style='))throw new RuntimeException('Roster retained local inline styles');
 echo "INZET_SINGLE_CENTRAL_CSS_PASS\n";
+
+require_once dirname(__DIR__).'/src/Inzet/OfficeInzetActualTime.php';
+$exactClass=\Brebo\Office\Inzet\OfficeInzetActualTime::class;
+$session=static fn($person,$in,$start,$end)=>['person_id'=>$person,'in_event_id'=>$in,'started_at'=>$start,'ended_at'=>$end];
+$evidence=[
+  ['available'=>true,'active'=>[],'exceptions'=>[],'sessions'=>[
+    $session(55,'a','2026-12-24T06:00:00Z','2026-12-24T15:00:00Z'),
+    $session(56,'b','2026-12-24T06:00:00Z','2026-12-24T11:00:00Z'),
+    $session(57,'c','2026-12-24T06:00:00Z','2026-12-24T15:00:01Z'),
+    $session(58,'d','2026-12-24T06:00:00Z','2026-12-24T15:00:00Z')]],
+  ['available'=>true,'active'=>[],'exceptions'=>[],'sessions'=>[
+    $session(56,'e','2026-12-24T11:00:00Z','2026-12-24T15:00:01Z'),
+    $session(58,'f','2026-12-24T14:00:00Z','2026-12-24T16:00:00Z')]]
+];
+$exact=$exactClass::closedWeekNetSeconds($evidence,$monday,(new DateTimeImmutable('2026-12-26T00:00:00Z'))->getTimestamp());
+if($exact[55]['2026-12-24']!==28800||$exact[56]['2026-12-24']!==28801||$exact[57]['2026-12-24']!==28801||$exact[58]['2026-12-24']!==null)throw new RuntimeException('Exact net day or cross-project overlap incorrect');
+$week['actual_net_seconds']=[55=>['2026-12-23'=>28800,'2026-12-24'=>28801]];
+$netRoster=\Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek([], [17],2026,52,[],[],null,false,null,null,$week['names'],$week);
+if(substr_count($netRoster,'class="inzet-actual-fill inzet-actual-over"')!==1||!str_contains($netRoster,'08:00:01')||!str_contains($netRoster,'Boven 8 uur'))throw new RuntimeException('Over-eight day bar must use exact net seconds');
+echo "INZET_EXACT_NET_DAY_BARS_PASS\n";

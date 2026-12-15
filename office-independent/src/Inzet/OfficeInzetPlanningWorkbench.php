@@ -137,6 +137,17 @@ final class OfficeInzetPlanningWorkbench {
         if($registered!==null) $html.='<small class="inzet-layout-4">OnSite geregistreerd: '.number_format($registered/60,2,',','.').' u bruto</small>';
         $net=$calendarSnapshot['actual_net'][$personId][$date]??null;
         if($net!==null)$html.='<small class="inzet-layout-4">Netto kloktijd: '.number_format($net/60,2,',','.').' u (standaardpauzes)</small>';
+        if($calendarSnapshot!==null&&$personId>0) {
+          $exact=$calendarSnapshot['actual_net_seconds'][$personId][$date]??null;
+          $html.='<div class="inzet-day-actual" data-onsite-day-person="'.$personId.'" data-onsite-day-date="'.$escape($date).'">';
+          if(is_int($exact)&&$exact>=0) {
+            $overEight=$exact>28800;
+            $duration=sprintf('%02d:%02d:%02d',intdiv($exact,3600),intdiv($exact%3600,60),$exact%60);
+            $html.='<small>Netto daguren (zichtbare projecten): '.$duration.' · '.number_format($exact/288,2,',','.').'%'.($overEight?' · Boven 8 uur':'').'</small>'
+              .'<progress class="inzet-actual-fill'.($overEight?' inzet-actual-over':'').'" max="28800" value="'.min(28800,$exact).'" aria-label="Netto daguren; geen goedkeuring"></progress>';
+          }
+          $html.='</div>';
+        }
         if($registered!==null&&$actualMinutes===null&&$approvedMinutes!==null)$html.='<small class="inzet-layout-4">Geen goedgekeurde uren op deze dag</small>';
         if ($actualMinutes !== null) {
           $difference = $actualMinutes - $dayMinutes;

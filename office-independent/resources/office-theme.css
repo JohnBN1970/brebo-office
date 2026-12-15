@@ -99,6 +99,17 @@ html[data-office-theme=night] .office-ui .inzet-team-warning { color:#ffd18e; }
 .office-ui .inzet-live-hours { display:inline-flex;align-items:center;justify-content:center;gap:6px;max-width:100%;padding:4px 7px;border-radius:6px;font-weight:700;font-variant-numeric:tabular-nums;white-space:normal; }
 .office-ui .inzet-live-green { background:#edf9f0;color:#146339; }
 .office-ui .inzet-live-darkgreen { background:#14532d;color:#ffffff; }
+.office-ui .inzet-day-actual { margin:6px 0; }
+.office-ui .inzet-day-actual:empty { display:none; }
+.office-ui .inzet-day-actual small { display:block;color:var(--office-ink);font-variant-numeric:tabular-nums; }
+.office-ui .inzet-live-day-bars { margin-top:12px; }
+.office-ui .inzet-actual-fill { display:block;width:100%;height:8px;appearance:none;border:0;border-radius:6px;overflow:hidden;background:var(--office-line);--actual-bar:#15803d;color:var(--actual-bar); }
+.office-ui .inzet-actual-fill.inzet-actual-over { --actual-bar:#14532d; }
+html[data-office-theme=night] .office-ui .inzet-actual-fill { --actual-bar:#86efac; }
+html[data-office-theme=night] .office-ui .inzet-actual-fill.inzet-actual-over { --actual-bar:#166534;outline:1px solid #86efac; }
+.office-ui .inzet-actual-fill::-webkit-progress-bar { background:var(--office-line); }
+.office-ui .inzet-actual-fill::-webkit-progress-value { background:var(--actual-bar); }
+.office-ui .inzet-actual-fill::-moz-progress-bar { background:var(--actual-bar); }
 .office-ui .inzet-live-orange { background:#fff4e5;color:#92400e; }
 .office-ui .inzet-live-red { background:#fef2f2;color:#a21c1c; }
 .office-ui .inzet-live-neutral { background:var(--office-raised);color:var(--office-ink); }
