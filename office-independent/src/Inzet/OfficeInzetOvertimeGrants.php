@@ -96,6 +96,16 @@ final class OfficeInzetOvertimeGrants
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    /** Bounded history, visible only to the current project manager. */
+    public static function historyForPlanning(PDO $db,int $project,string $date,string $actor): array
+    {
+        self::day($date);
+        self::assertManage($db,$actor,$project);
+        $q=$db->prepare("SELECT person_id,action,scope,TIME_FORMAT(end_time,'%H:%i') AS end_time,actor,reason,revision,created_at FROM office_inzet_overtime_audit WHERE project_id=? AND work_date=? ORDER BY id DESC LIMIT 100");
+        $q->execute([$project,$date]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     /** Caller supplies only its server-authorized project scope. */
     public static function authorizedForDay(PDO $db,string $date,array $projectIds): array
     {

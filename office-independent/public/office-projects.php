@@ -87,14 +87,15 @@ try {
       }
       require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
       $authorizedOvertime=[];
+      $clockNow=new \DateTimeImmutable('now',new \DateTimeZone('Europe/Brussels'));
       if(getenv('OFFICE_TEST_ONSITE_OVERTIME_ENABLED')==='enabled') {
-        require_once dirname(__DIR__).'/src/Inzet/OfficeInzetOvertimeGrants.php';
+        require_once dirname(__DIR__).'/src/Inzet/OfficeInzetOvertimeAction.php';
+        if(!\Brebo\Office\Inzet\OfficeInzetOvertimeAction::enabled())throw new \RuntimeException('Overwerkschema niet geverifieerd');
         $authorizedOvertime=\Brebo\Office\Inzet\OfficeInzetOvertimeGrants::authorizedForDay(
-          $db,(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Brussels')))->format('Y-m-d'),
-          array_map('intval',array_column($projects,'id'))
+          $db,$clockNow->format('Y-m-d'),array_map('intval',array_column($projects,'id'))
         );
       }
-      echo json_encode(\Brebo\Office\Inzet\OfficeInzetLiveClock::read($db,(string)$operator->operatorId,$projects,null,$authorizedOvertime),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+      echo json_encode(\Brebo\Office\Inzet\OfficeInzetLiveClock::read($db,(string)$operator->operatorId,$projects,$clockNow,$authorizedOvertime),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
     } catch(Throwable $liveError) {
       http_response_code(503);echo '{"error":"clock_unavailable"}';
     }
@@ -544,6 +545,16 @@ if ($inzetView) {
       echo \Brebo\Office\Inzet\OfficeInzetPlanningWorkbench::renderWeek(
         $shifts, $ids, $year, $week, $projectNames, $cancelManageIds, $cancelToken, getenv('OFFICE_TEST_INZET_SHIFT_RESCHEDULE_ENABLED') === 'enabled', $weekSnapshot['approved'], $weekSnapshot['registered'], $weekSnapshot['names'], $weekSnapshot
       );
+      if(getenv('OFFICE_TEST_ONSITE_OVERTIME_ENABLED')==='enabled') {
+        try {
+          require_once dirname(__DIR__).'/src/Inzet/OfficeInzetOvertimePlanning.php';
+          $overtimeSecret=getenv('OFFICE_TEST_INZET_CSRF_SECRET');
+          if(!\Brebo\Office\Inzet\OfficeInzetOvertimeAction::enabled()||!is_string($overtimeSecret)||strlen($overtimeSecret)<32)throw new \RuntimeException('Overwerkvrijgave nog niet beschikbaar');
+          echo \Brebo\Office\Inzet\OfficeInzetOvertimePlanning::render($db,(string)$operator->operatorId,$operator->sessionId,$overtimeSecret,$projects,$year,$week,$_GET);
+        } catch(\Throwable $error) {
+          echo '<p role="status">Overwerkvrijgave niet beschikbaar. Controleer de geverifieerde configuratie.</p>';
+        }
+      }
       $updatedShift = filter_var($_GET['shift_updated'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
       if (getenv('OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED') === 'enabled'
         && getenv('OFFICE_TEST_INZET_SHIFT_RESCHEDULE_ENABLED') === 'enabled'
