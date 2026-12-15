@@ -47,6 +47,9 @@ final class OfficeInzetActualTime
         $q->execute([$project,$today,$actor]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
         if(count($rows)>10000)throw new \DomainException('Nacalculatiebron onvolledig');
         $gross=0;$pause=0;$net=0;$norm=0;$months=[];$seen=[];
+        // Bind the exact reviewed clock pairs, not just totals (which can remain equal after a correction).
+        $proof=hash_init('sha256');
+        hash_update($proof,json_encode(['office-reviewed-clock-v1',$project,$today,OfficeInzetStandardTime::POLICY],JSON_THROW_ON_ERROR)."\n");
         foreach($rows as $d) {
             $key=hash('sha256',$d['in_event_id'].'|'.$d['out_event_id']);
             $s=$byPair[$key]??null;
@@ -64,6 +67,8 @@ final class OfficeInzetActualTime
             $approved=(int)$d['reviewed_seconds'];
             if($approved<0||$approved>$m['gross_seconds'])throw new \DomainException('Ongeldige beoordeling');
             $gross+=$m['gross_seconds'];$pause+=$m['pause_seconds'];$net+=$m['net_seconds'];$norm+=$approved;
+            hash_update($proof,json_encode([(string)$d['in_event_id'],(string)$d['out_event_id'],(string)$d['person_id'],
+                (string)$d['work_date'],$start,$end,$approved,$m['gross_seconds'],$m['pause_seconds'],$m['net_seconds']],JSON_THROW_ON_ERROR)."\n");
             $period=substr($d['work_date'],0,7);
             $months[$period]=($months[$period]??0)+$m['net_seconds'];
         }
@@ -74,6 +79,6 @@ final class OfficeInzetActualTime
         }
         return ['as_of'=>$today,'policy'=>OfficeInzetStandardTime::POLICY,'entries'=>count($rows),
             'gross_seconds'=>$gross,'pause_seconds'=>$pause,'net_seconds'=>$net,'approved_seconds'=>$norm,
-            'variance_seconds'=>$net-$norm,'months'=>array_slice($history,-12)];
+            'variance_seconds'=>$net-$norm,'months'=>array_slice($history,-12),'evidence_sha256'=>hash_final($proof)];
     }
 }

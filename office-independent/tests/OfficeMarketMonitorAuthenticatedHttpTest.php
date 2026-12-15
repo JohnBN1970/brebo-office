@@ -11,6 +11,7 @@ if($db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test')throw ne
 $secret=bin2hex(random_bytes(32));
 $env=['OFFICE_BASE_PATH'=>'/office-test','OFFICE_TEST_MARKET_MONITOR_ENABLED'=>'enabled','OFFICE_TEST_MARKET_MONITOR_SCHEMA_VERIFIED'=>'enabled',
     'OFFICE_TEST_MARKET_MONITOR_JOB_ENABLED'=>'enabled','OFFICE_CL204_CSRF_SECRET'=>$secret,
+    'OFFICE_TEST_MARKETING_ENABLED'=>'disabled',
     'OFFICE_TEST_AI_PROPOSALS_ENABLED'=>'disabled','OFFICE_TEST_AI_MARKET_WEEK_ENABLED'=>'disabled',
     'OFFICE_TEST_REPORT_STUDIO_ENABLED'=>'disabled','OFFICE_TEST_AI_MARKET_IMPACT_ENABLED'=>'disabled',
     'OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>$user,'OFFICE_INTAKE_DB_PASSWORD'=>$password];
@@ -51,6 +52,31 @@ try{
     $id=$review->captureScheduled($now,$research,'sources_found');
     $before=$review->snapshot('702',$week,$id);
     $public=realpath(__DIR__.'/../public');$path=Monitor::ROUTE;
+    // The monitor retains its own session/read gate even with the CRM Marketing feature off.
+    require_once __DIR__.'/../src/Intake/OfficeNavigation.php';
+    $navClass=\Brebo\Office\Intake\OfficeNavigation::class;
+    $originalCookies=$_COOKIE;
+    $originalQuery=$_GET;
+    try {
+        $_GET=['week'=>$date];
+        $_COOKIE=['office_test_session'=>$tokens[702]];
+        $menu=$navClass::mainV2($path);
+        $check(substr_count($menu,'href="'.$path.'"')===1
+            &&str_contains($menu,'aria-current="page" href="'.$path.'">Markt- &amp; Kennismonitor')
+            &&preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Marketing</summary>~sU',$menu)===1
+            &&!str_contains($menu,'href="/office-test/marketing"'),'Monitor is the active, unique Marketing destination independent of Marketing readiness');
+        foreach([703,704,0] as $actor){
+            $_COOKIE=isset($tokens[$actor])?['office_test_session'=>$tokens[$actor]]:[];
+            $check(!str_contains($navClass::mainV2($path),'href="'.$path.'"'),'Monitor navigation rejects missing read permission or inactive session: '.$actor);
+        }
+        $_COOKIE=['office_test_session'=>$tokens[702]];
+        putenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_VERIFIED=disabled');
+        $check(!str_contains($navClass::mainV2($path),'href="'.$path.'"'),'Monitor navigation retains schema gate');
+    } finally {
+        putenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_VERIFIED=enabled');
+        $_COOKIE=$originalCookies;
+        $_GET=$originalQuery;
+    }
     $router='<?php $_SERVER["HTTPS"]=(($_GET["_case"]??"")==="http")?"off":"on";'
         .'putenv("OFFICE_TEST_MARKET_MONITOR_ENABLED=".(($_GET["_case"]??"")==="disabled"?"disabled":"enabled"));'
         .'require '.var_export($public.'/office-market-monitor.php',true).';';
@@ -82,6 +108,9 @@ try{
         &&str_contains($html,'CI reservering toetsen')&&str_contains($html,'Actuele offerte vragen')
         &&str_contains($html,'https://www.cbs.nl/ci-onderhoud')&&!str_contains($html,'<script>'),'Actual authorized view renders escaped, cited practical advice');
     $check(str_contains($html,'Bronuitval')&&str_contains($html,'Dekking van deze editie')&&str_contains($html,'onafhankelijk te controleren'),'Source failure and limits visible in current edition');
+    $reportPosition=strpos($html,'id="weekrapport"');
+    $registerPosition=strpos($html,'<details class="office-dash-panel"><summary>Bronnenregister');
+    $check($reportPosition!==false&&$registerPosition!==false&&$reportPosition<$registerPosition,'Management report precedes the initially collapsed technical source register');
     $check(!str_contains($html,'name="action" value="report_capture"')&&!str_contains($html,'value="impact_finance_apply"'),'Reader has no write or retired apply control');
     [$status,$body,$type]=$request(702,$pdf);
     $check($status===200&&str_starts_with($body,'%PDF-')&&str_starts_with($type,'application/pdf'),'Actual PDF route');

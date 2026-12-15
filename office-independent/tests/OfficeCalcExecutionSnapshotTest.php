@@ -64,4 +64,33 @@ $expect($fractional['effective_quantity']==='1.2345'&&$fractional['unit']==='kg'
     &&$fractional['physical_quantity_reason']==='package_quantity_precision'&&$fractional['recipe']['purchase_quantity']===null,
     'Eight-decimal package product is never silently truncated to physical four-decimal quantity');
 $reject(fn()=>OfficeCalcExecutionSnapshot::validate($snapshot,$financial,str_repeat('a',64)),'Source hash mismatch rejected');
+// Optional frozen source: rectangular document-backed recipe geometry, not a cut approval.
+$rectSource=array_replace($source,['quantity'=>'16.0000','source_reference'=>'office-doc:1:'.str_repeat('a',64).':takeoff:'.str_repeat('b',32).':row:0']);
+$rectInput=['recipe_instance_id'=>'rectangle','recipe_name'=>'Omtrekprofiel','width_m'=>'1.2','height_m'=>'1.5','lines'=>[
+    ['key'=>'profile','description'=>'Profiel','cost_type'=>'material','unit'=>'m','basis'=>'perimeter_m','factor'=>'1','unit_cost'=>'2','loss_pct'=>'10'],
+]];
+$rectProjection=OfficeCalcBuildingRecipe::calculate($rectInput,$rectSource);
+$rectMeta=['instance_id'=>'rectangle','name'=>'Omtrekprofiel','source'=>$rectSource,'input'=>$rectProjection['input'],'price_snapshots'=>[],'rate_snapshots'=>[]];
+$rectMeta['snapshot_hash']=hash('sha256',json_encode($rectMeta,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+$rect=$make(111,['code'=>'M:rcp-rectangle-profile','description'=>'Profiel','quantity'=>$rectProjection['lines'][0]['canonical_quantity'],
+    'source_details'=>json_encode($catalog+[OfficeCalcBuildingRecipe::METADATA_KEY=>$rectMeta]),
+    'price_source_type'=>'article','source_reference'=>'sales:price:93']);
+$rectSnapshot=OfficeCalcExecutionSnapshot::build([$rect],$hash);$basis=$rectSnapshot['rows'][0]['cutting_basis'];
+$expect($basis['width_mm']===1200&&$basis['height_mm']===1500&&$basis['element_count']===16
+    &&$basis['net_perimeter_mm']===86400&&$basis['approved_for_execution']===false&&$basis['measurement_verified_for_cutting']===false
+    &&$basis['source_reference']===$rectSource['source_reference'],'Exact source geometry frozen without pretending to approve cutting');
+$rectFinancial=[['line_id'=>'111-material','quantity_decimal'=>$rect['quantity'],'cost_type'=>'material','description'=>'Profiel','unit_cost_decimal'=>'2.0000']];
+$expect(OfficeCalcExecutionSnapshot::validate($rectSnapshot,$rectFinancial,$hash)===$rectSnapshot,'Frozen cutting basis validates with financial source');
+$bad=$rectSnapshot;$bad['rows'][0]['cutting_basis']['width_mm']=1201;
+$reject(fn()=>OfficeCalcExecutionSnapshot::validate($bad,$rectFinancial,$hash),'Incorrect net geometry rejected');
+$bad=$rectSnapshot;$bad['rows'][0]['cutting_basis']['approved_for_execution']=true;
+$reject(fn()=>OfficeCalcExecutionSnapshot::validate($bad,$rectFinancial,$hash),'Accepted estimate cannot become approved cut instruction');
+$legacyRect=$rectSnapshot;unset($legacyRect['rows'][0]['cutting_basis']);
+$expect(OfficeCalcExecutionSnapshot::validate($legacyRect,$rectFinancial,$hash)===$legacyRect,'Old immutable snapshots remain valid without technical basis');
+$rectMeta['input']['recipe_quantity']='16.0000';unset($rectMeta['snapshot_hash']);
+$rectMeta['snapshot_hash']=hash('sha256',json_encode($rectMeta,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+$override=array_replace($rect,['source_details'=>json_encode($catalog+[OfficeCalcBuildingRecipe::METADATA_KEY=>$rectMeta])]);
+$expect(!isset(OfficeCalcExecutionSnapshot::build([$override],$hash)['rows'][0]['cutting_basis']),'Explicit quantity override must not become full building cutting basis');
+$expect(!isset(OfficeCalcExecutionSnapshot::build([array_replace($rect,['quantity'=>'99.0000'])],$hash)['rows'][0]['cutting_basis']),'Stale formula excluded');
+echo "OFFICE_CALC_ACCEPTED_CUTTING_BASIS=PASS\n";
 echo "OFFICE_CALC_EXECUTION_SNAPSHOT=PASS\n";

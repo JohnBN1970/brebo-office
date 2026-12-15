@@ -148,3 +148,28 @@ assert(str_contains($onsiteController,'loading="lazy"'));
 assert(str_contains($onsiteController,'managerPhoto($operatorId,$project'));
 assert(str_contains($onsiteController,"?'inline':'attachment'"));
 echo "PROJECT_ONSITE_CANVAS_CONTRACT_OK\n";
+
+
+// Native portfolio list, board and planschema share the deployed external assets.
+// Keep all existing tests on authorization-independent rendering and source data.
+require_once __DIR__.'/../src/Project/OfficeProjectPortfolioKanban.php';
+require_once __DIR__.'/../src/Project/OfficeProjectPortfolioGantt.php';
+$portfolioController=file_get_contents(__DIR__.'/../public/office-projects.php');
+$portfolioCss=file_get_contents(__DIR__.'/../resources/office-project.css');
+$themeCss=file_get_contents(__DIR__.'/../resources/office-theme.css');
+$portfolioList=V::render($rows,'/office-test');
+$portfolioBoard=\Brebo\Office\Project\OfficeProjectPortfolioKanban::render($rows,'/office-test');
+$portfolioPlan=\Brebo\Office\Project\OfficeProjectPortfolioGantt::render($rows,'/office-test');
+foreach ([$portfolioList,$portfolioBoard,$portfolioPlan] as $nativeHtml) {
+    assert(!preg_match('/<style\b|\sstyle\s*=/i',$nativeHtml));
+    assert(str_contains($nativeHtml,'/office-test/projecten/detail?id=1'));
+    assert(!str_contains($nativeHtml,'<script>'));
+}
+assert(str_contains($portfolioBoard,'Fase nog niet vastgesteld'));
+assert(str_contains($portfolioList,'office-traffic-dot-gray'));
+assert(str_contains($portfolioPlan,'Planning nog niet beschikbaar'));
+assert(str_contains($portfolioController,'href="/office-test/assets/office-project.css"'));
+assert(str_contains($portfolioController,"style-src 'self';"));
+foreach (['office-portfolio-page','office-portfolio-list-header','office-kanban-card','portfolio-gantt-bar-critical','portfolio-gantt-standline'] as $class) assert(str_contains($portfolioCss,$class));
+foreach (['office-traffic-dot-red','office-traffic-dot-orange','office-traffic-dot-green','office-traffic-dot-gray','office-inzet-supplier-weeks'] as $class) assert(str_contains($themeCss,$class));
+echo "PROJECT_PORTFOLIO_EXTERNAL_CSS_OK\n";

@@ -66,7 +66,16 @@ foreach(['data','hours','tail','structure','recipes','sources','quantities','his
  if(!str_contains($source,'data-calc-tab="'.$sheet.'"')||!str_contains($source,'id="panel-'.$sheet.'"'))throw new RuntimeException('Calc sheet missing: '.$sheet);
 }
 $repositorySource=file_get_contents(dirname(__DIR__).'/src/Calculation/OfficeCalcCrmDraftLineRepository.php');
+$recipePanel=file_get_contents(dirname(__DIR__).'/public/office-calc-crm-recipe-panel.php');
+$standardCatalog=file_get_contents(dirname(__DIR__).'/src/Calculation/OfficeCalcStandardRecipeCatalog.php');
 if(!is_string($repositorySource)||!str_contains($repositorySource,"'cost_components'=>["))throw new RuntimeException('Canonical cost component read model missing');
+foreach(['OfficeCalcStandardRecipeCatalog::all()','template_code','Nog niet gekoppeld · later parametrisch koppelen','Standaardrecept aan calculatie toevoegen','recipesAvailable()'] as $contract){
+ if(!str_contains($recipePanel.$repositorySource,$contract))throw new RuntimeException('Standalone standard recipe contract missing: '.$contract);
+}
+if(!is_string($standardCatalog)||!str_contains($standardCatalog,"'kozijn-vervangen'")||!str_contains($standardCatalog,"'gevel-na-isoleren'"))
+ throw new RuntimeException('Packaged standard recipe templates missing');
+if(str_contains($recipePanel,'Koppel eerst een gebouw met bouwdelen aan deze Deal'))
+ throw new RuntimeException('A building must not be required to add a standard recipe');
 foreach(["'labor'=>(string)","'material'=>(string)","'equipment'=>(string)","'subcontract'=>(string)","'other'=>(string)"] as $component)if(!str_contains($repositorySource,$component))throw new RuntimeException('Missing cost component: '.$component);
 if(!str_contains($source,"line['cost_components']"))throw new RuntimeException('Cost details not linked to canonical values');
 if(!str_contains($repositorySource,'if(is_array($existingRow))')||!str_contains($repositorySource,'$costs[$column]=(string)$existingRow[$column]'))throw new RuntimeException('Editing a cost component must preserve other stored components');
@@ -75,6 +84,14 @@ foreach(['if($costComponents!==null)','array_keys($costComponents)!==array_keys(
  if(!str_contains($repositorySource,$contract))throw new RuntimeException('Atomic mixed-cost save missing: '.$contract);
 }
 if(!str_contains($source,'$components[$kind]=$amount'))throw new RuntimeException('Mixed cost POST validation missing');
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcWorksheetUnitConversion.php';
+$conversion=\Brebo\Office\Calculation\OfficeCalcWorksheetUnitConversion::convert('kg','ton','1500.0000',['labor'=>'0.0010','material'=>'0.0005']);
+if($conversion!==['quantity'=>'1.5000','components'=>['labor'=>'1.0000','material'=>'0.5000']])throw new RuntimeException('Component-level exact conversion failed');
+foreach([['st','m²','10','240'],['m¹','mm','1.0000','0.0001'],['mm','m¹','0.0001','1.0000']] as [$from,$to,$quantity,$price]){
+ try {\Brebo\Office\Calculation\OfficeCalcWorksheetUnitConversion::convert($from,$to,$quantity,['material'=>$price]);}
+ catch (DomainException) {continue;}
+ throw new RuntimeException('Unsupported or lossy conversion did not block');
+}
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcGridRecipeRows.php';
 $lineEntry=static fn(string $id,string $total,array $path):array=>['line'=>['line_id'=>$id,'direct_total'=>$total],'path'=>$path];
 $heading=['heading'=>['id'=>1]];
@@ -125,3 +142,133 @@ if($hiddenModel['direct_total']!==$printModel['direct_total']||$hiddenModel['opt
     array_column($hiddenModel['sections'],'direct')!==array_column($printModel['sections'],'direct'))
     throw new RuntimeException('Visibility changed printed subtotals or direct and option totals');
 echo "NATIVE_CALC_GRID_CONTRACT=PASS\\n";
+
+
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcMeasuredConversion.php';
+use Brebo\Office\Calculation\{OfficeCalcUnitCatalog as UnitCatalog,OfficeCalcMeasuredConversion as MeasuredConversion};
+if(UnitCatalog::physical('m1')!==UnitCatalog::physical('m¹')||UnitCatalog::physical('pakket')!==null||UnitCatalog::physical('montagepakket')!==null)
+    throw new RuntimeException('Fixed physical factors and custom units must stay distinct');
+$geometry=['source_reference'=>'office-doc:1:'.str_repeat('a',64).':takeoff:'.str_repeat('b',32).':row:0',
+    'width_m'=>'1.2','height_m'=>'1.5','area_m2'=>'18.00000000','perimeter_m'=>'54.00000000'];
+$element=['id'=>5,'building_id'=>8,'revision'=>2,'housing_type_id'=>null,'unit'=>'st','quantity'=>'10.0000','source_reference'=>$geometry['source_reference']];
+$line=['line_id'=>'reviewed','unit'=>'st','price_source_type'=>'manual','rule_type'=>'normal','building_element_id'=>5,'source_building_id'=>8,
+    'building_element_revision'=>2,'quantity_source_ref'=>'building_element:5:2','quantity_decimal'=>'10.0000',
+    'cost_components'=>['labor'=>'90','material'=>'18','equipment'=>'0','subcontract'=>'0','other'=>'0'],
+    'labor_driver'=>'hours','labor_hours'=>'18','labor_hourly_rate'=>'50'];
+$area=MeasuredConversion::preview($line,$element,$geometry,'area');
+if($area['quantity']!=='18.0000'||$area['components']['material']!=='10.0000'||$area['components']['labor']!=='50.0000'||$area['labor']['hours']!=='18.0000'||$area['labor']['norm']!=='1.0000'||$area['writes_performed'])
+    throw new RuntimeException('Area total, five costs and labor must reconcile');
+$perimeterLine=array_replace($line,['labor_driver'=>null,'cost_components'=>['labor'=>'0','material'=>'54','equipment'=>'0','subcontract'=>'0','other'=>'0']]);
+$perimeter=MeasuredConversion::preview($perimeterLine,$element,$geometry,'perimeter');
+if($perimeter['quantity']!=='54.0000'||$perimeter['components']['material']!=='10.0000'||$perimeter['unit']!=='m¹')throw new RuntimeException('Perimeter used twice or confused with width');
+foreach([
+ [$line,array_replace($element,['revision'=>3]),$geometry,'area'],
+ [$line,$element,array_replace($geometry,['area_m2'=>'180.00000000']),'area'],
+ [$line,$element,array_replace($geometry,['width_m'=>null]),'area'],
+ [$line,$element,$geometry,'width'],
+ [$line,$element,$geometry,'perimeter'],
+ [array_replace($line,['quantity_decimal'=>'9']),$element,$geometry,'area'],
+] as [$badLine,$badElement,$badGeometry,$badBasis]){
+    $blocked=false;try{MeasuredConversion::preview($badLine,$badElement,$badGeometry,$badBasis);}catch(DomainException){$blocked=true;}
+    if(!$blocked)throw new RuntimeException('Unproven measured conversion accepted');
+}
+echo "OFFICE_CALC_CENTRAL_UNITS_MEASURED_CONVERSION=PASS\n";
+
+
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDwellingPriceSummary.php';
+use Brebo\Office\Calculation\OfficeCalcDwellingPriceSummary as DwellingPrices;
+$makeRecipe=static function(string $name,int $type,int $element,array $weights,string $cost):array{
+    $quantity='0.0000';$objects=[];$current=[];
+    foreach($weights as $id=>$q){
+        $quantity=bcadd($quantity,$q,4);$revision=hash('sha256','home'.$id);
+        $objects[$id]=['dwelling_id'=>$id,'dwelling_code'=>'W'.$id,'dwelling_revision'=>$revision];
+        $current[]=['id'=>$id,'code'=>'W'.$id,'revision'=>$revision];
+    }
+    $line=['line_id'=>'rcp-'.$name.'-work','included'=>true,'rule_type'=>'normal','actual_quantity'=>null,
+        'direct_total'=>$cost,'effective_quantity'=>$quantity,'source_building_id'=>4,'building_element_id'=>$element,'building_element_revision'=>1];
+    $hash=hash('sha256','element'.$element);
+    $recipe=['instance_id'=>$name,'source'=>['id'=>$element,'revision'=>1,'building_id'=>4,'housing_type_id'=>$type],
+        'dwelling_application'=>['mode'=>'selection','building_id'=>4,'housing_type_id'=>$type,'element_id'=>$element,'element_revision'=>1,'source_hash'=>$hash,'objects'=>$objects],
+        'requires_recalculation'=>false,'dwelling_breakdown'=>['required_quantities'=>['work'=>$weights]],
+        'lines'=>[['key'=>'work','formula_canonical_quantity'=>$quantity,'required_quantity'=>$quantity,'requires_recalculation'=>false]],
+        'canonical_lines'=>[$line],'direct_cost'=>$cost];
+    return [$recipe,$line,['building_id'=>4,'housing_type_id'=>$type,'element_revision'=>1,'source_hash'=>$hash,'dwellings'=>$current]];
+};
+[$ra,$la,$ca]=$makeRecipe('a',1,11,[101=>'1.0000',102=>'3.0000'],'400.00000000');
+[$rb,$lb,$cb]=$makeRecipe('b',2,12,[103=>'1.0000'],'300.00000000');
+[$rc,$lc,$cc]=$makeRecipe('c',1,13,[101=>'1.0000'],'100.00000000');
+$shared=['line_id'=>'shared','included'=>true,'rule_type'=>'distributed','direct_total'=>'200.00000000'];
+$option=['line_id'=>'option','included'=>false,'direct_total'=>'0.00000000','option_total'=>'500.00000000'];
+$source=['buildings'=>[['building_id'=>4,'name'=>'Blok 4','count_status'=>'verified','concrete_dwelling_count'=>4,
+    'dwellings'=>[['id'=>101],['id'=>102],['id'=>103],['id'=>104]],
+    'housing_types'=>[['id'=>1,'code'=>'A','name'=>'Type A'],['id'=>2,'code'=>'B','name'=>'Type B']]]]];
+$commercial=['direct_decimal'=>'1000.00000000','totals'=>['direct_cents'=>100000,'sale_cents'=>125000,'commercial_adjustment_cents'=>5000],
+    'recipes'=>[
+        'a'=>['direct_decimal'=>'400.00000000','direct_cents'=>40000,'sale_cents'=>48000,'line_ids'=>[1]],
+        'b'=>['direct_decimal'=>'300.00000000','direct_cents'=>30000,'sale_cents'=>36000,'line_ids'=>[2]],
+        'c'=>['direct_decimal'=>'100.00000000','direct_cents'=>10000,'sale_cents'=>12000,'line_ids'=>[3]]],
+    'non_recipe_lines'=>[['direct_cents'=>20000,'sale_cents'=>24000]]];
+$choices=static fn(int $id):array=>[11=>$ca,12=>$cb,13=>$cc][$id];
+$prices=DwellingPrices::build([$la,$lb,$lc,$shared,$option],[$ra,$rb,$rc],$source,$commercial,'1000.00000000',$choices);
+if($prices['registered_count']!==4||$prices['selected_count']!==3||$prices['basis']!=='register'
+    ||DwellingPrices::average($prices['sale_cents'],$prices['basis_count'])!=='31250'
+    ||$prices['homes'][101]['direct_cents']!=='20000'||$prices['homes'][102]['direct_cents']!=='30000'
+    ||$prices['homes'][101]['sale_cents']!=='24000'||$prices['homes'][102]['sale_cents']!=='36000'
+    ||$prices['types']['4:1']['count']!==2||$prices['types']['4:1']['sale_cents']!=='60000'
+    ||$prices['unassigned_direct_cents']!=='20000'||$prices['unassigned_sale_cents']!=='29000')
+    throw new RuntimeException('Dwelling prices must reconcile costs, selected home deviations, repeated identities and unallocated balance');
+$complete=DwellingPrices::build([$la,$lb,$lc,$option],[$ra,$rb,$rc],$source,null,'800',$choices);
+if(!$complete['complete']||$complete['basis']!=='selected'||$complete['basis_count']!==3||$complete['sale_cents']!==null
+    ||$complete['unassigned_direct_cents']!=='0'||DwellingPrices::average($complete['direct_cents'],3)!=='26667')
+    throw new RuntimeException('Complete selected scope must use unique homes, never the full register');
+$stale=DwellingPrices::build([$la,$lb,$lc,$shared,$option],[$ra,$rb,$rc],$source,$commercial,'1000',
+    static fn(int $id):array=>$id===11?array_replace($ca,['source_hash'=>str_repeat('f',64)]):$choices($id));
+if($stale['unassigned_recipes']!==1||isset($stale['homes'][102])||$stale['unassigned_direct_cents']!=='60000')throw new RuntimeException('Stale recipe cannot attribute prices');
+$denied=$source;$denied['buildings'][0]['count_status']='not_authorized';$denied['buildings'][0]['dwellings']=[];
+$unknown=DwellingPrices::build([$shared],[],$denied,null,'200',$choices);
+if($unknown['basis_count']!==null||DwellingPrices::average($unknown['direct_cents'],$unknown['basis_count'])!==null)throw new RuntimeException('Unauthorized count must remain unknown');
+[$tiny,$tinyLine,$tinyChoices]=$makeRecipe('tiny',1,15,[101=>'1',102=>'1'],'0.01000000');
+$small=DwellingPrices::build([$tinyLine],[$tiny],$source,null,'0.01',static fn(int $id):array=>$tinyChoices);
+if($small['homes'][101]['direct_cents']!=='1'||$small['homes'][102]['direct_cents']!=='0')throw new RuntimeException('Exact deterministic cent balance');
+if(!str_contains(DwellingPrices::render($prices),'data-dwelling-price-home="101"')||!str_contains(DwellingPrices::metrics($prices),'€ 312,50'))throw new RuntimeException('Visible dwelling KPI and address breakdown missing');
+echo "OFFICE_CALC_DWELLING_PRICE_SUMMARY=PASS\n";
+
+
+/* A disabled recipe feature must render a useful status, not an empty tab. */
+(function (): void {
+    $repo = new class {
+        public static function recipesAvailable(): bool { return false; }
+        public static function linkedRecipesAvailable(): bool { return false; }
+    };
+    $draft=1;$actor=1;$rights=static fn()=>false;
+    $h=static fn(string $v):string=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $csrf='fixture';$expectedRevision='fixture';$workbenchUrl='/office-test/calculatie/samenwerken';
+    ob_start();
+    require dirname(__DIR__).'/public/office-calc-crm-recipe-panel.php';
+    $html=ob_get_clean();
+    if(!str_contains($html,'id="calc-recipes"')||!str_contains($html,'role="status"')
+        ||!str_contains($html,'De calculatiesamenwerking is nog niet vrijgegeven')||str_contains($html,'<form'))
+        throw new RuntimeException('Disabled recipes must show a status without write controls');
+    $comparison=null;
+    ob_start();
+    require dirname(__DIR__).'/public/office-calc-approved-recipe-library-panel.php';
+    $html=ob_get_clean();
+    if(!str_contains($html,'id="calc-recipe-library"')||!str_contains($html,'role="status"')||str_contains($html,'<form'))
+        throw new RuntimeException('Unavailable reference library must show a status without controls');
+    $repo = new class {
+        public static function recipesAvailable(): bool { return true; }
+        public static function linkedRecipesAvailable(): bool { return true; }
+    };
+    $buildingElements=[];$recipeGroups=[];
+    $oldGet=$_GET;$oldPost=$_POST;$_GET=[];$_POST=[];
+    $comparison=null;
+    try {
+        ob_start();
+        require dirname(__DIR__).'/public/office-calc-crm-recipe-panel.php';
+        $html=ob_get_clean();
+    } finally { $_GET=$oldGet;$_POST=$oldPost; }
+    if(!str_contains($html,'class="calc-section calc-recipe-panel" open')||!str_contains($html,'Nog geen receptinstanties in deze calculatie')
+        ||!str_contains($html,'Standaardrecept kiezen')||!str_contains($html,'id="calc-recipe-library"'))
+        throw new RuntimeException('Enabled empty recipe workspace must open and show next actions');
+})();
+echo "OFFICE_CALC_RECIPE_EMPTY_STATE=PASS\n";

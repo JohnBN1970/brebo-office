@@ -127,6 +127,11 @@ jobs:
           PHP
           php office-independent/tests/OfficeInnovationIdeaTest.php
           php office-independent/tests/OfficeInnovationIdeaHttpTest.php
+      - name: Verify private strategy revisions and employee timeline in disposable MariaDB
+        run: |
+          set -euo pipefail
+          php -r '$db=new PDO("mysql:host=127.0.0.1;port=3307","root","fixture-root-only",[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$db->exec("CREATE DATABASE office_strategy_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          OFFICE_STRATEGY_TEST_DSN='mysql:host=127.0.0.1;port=3307;dbname=office_strategy_ci;charset=utf8mb4' php office-independent/tests/OfficeStrategyTest.php
       - name: Verify market-monitor feed contracts and isolated source-evidence migration
         env:
           OFFICE_MARKET_CI_DSN: mysql:host=127.0.0.1;port=3307;dbname=brebo_office_test;charset=utf8mb4
@@ -471,7 +476,7 @@ jobs:
           php office-independent/tests/LegacyMaterialPriceAdapterTest.php
       - name: Validate governance integration
         run: php office-independent/tests/OfficeGovernanceIntegrationTest.php
-      - name: Verify quality, restpoints and protected photos against disposable MariaDB HTTP
+      - name: Verify quality, restpoints, protected photos and PDF markers against disposable MariaDB HTTP
         env:
           GOVERNANCE_QUALITY_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=governance_quality_ci;charset=utf8mb4
           GOVERNANCE_QUALITY_TEST_USER: quality_ci
@@ -485,6 +490,11 @@ jobs:
           $db->exec("CREATE USER 'quality_ci'@'%' IDENTIFIED BY 'quality_ci_fixture'");
           $db->exec("GRANT ALL ON governance_quality_ci.* TO 'quality_ci'@'%'");
           PHP
+          if ! test -x /usr/bin/pdftoppm; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends poppler-utils
+          fi
+          test -x /usr/bin/pdftoppm && test -x /usr/bin/timeout && test -x /usr/bin/prlimit
           python3 office-independent/tests/OfficeGovernanceQualityHttpTest.py
       - name: Validate native work budget and costs
         run: |
@@ -546,6 +556,7 @@ jobs:
       - name: Validate dashboard calculations, privacy and preferences
         run: |
           php office-independent/tests/OfficeDashboardSuiteTest.php
+          php office-independent/tests/OfficeStrategyTest.php
           php office-independent/tests/OfficeVpsDashboardActivationTest.php
           php office-independent/tests/OfficePersonalDashboardIntegrationTest.php
           php office-independent/tests/OfficePersonalDashboardRouteTest.php
@@ -565,6 +576,11 @@ jobs:
           php office-independent/tests/OfficeTestProjectRoleSchemaMigrationContractTest.php
           php office-independent/tests/OfficeCrmDirectVpsPreflightContractTest.php
           php -l office-independent/src/Crm/OfficeCrmDirectProjectAcceptance.php
+      - name: Verify native planning Take-off release wiring
+        run: |
+          php office-independent/tests/test_project_planning_takeoff_gate.php
+          php office-independent/tests/test_project_planning_readiness.php
+          php office-independent/tests/test_project_planning_takeoff_wiring.php
       - name: Validate existing core contracts
         run: |
           set -euo pipefail

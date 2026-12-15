@@ -27,7 +27,7 @@ Voer pas na de geslaagde merge, source gate en VPS-uitrol uit op de bevoegde VPS
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat "/srv/brebo/office-test/current/.office-source-sha")" = "$CALC_SHA"
     CALC_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-migrate.php"
-    EXPECTED_BLOB="943b6212414f67ba91e8e06c377f72788b4e3b22"
+    EXPECTED_BLOB="c5726232b9e7798ee913f2f48f2f2ff968ee45f7"
     test "$(git hash-object "$CALC_SOURCE")" = "$EXPECTED_BLOB"
     sudo install -o root -g root -m 0700 "$CALC_SOURCE" /usr/local/sbin/office-test-calc-migrate.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-migrate.php)" = "$EXPECTED_BLOB"
@@ -71,7 +71,7 @@ De in issue #2338 toegevoegde CLI gebruikt een **root-owned beoordeelde kopie** 
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$CALC_SHA"
     FLAG_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-activate-flags.php"
-    FLAG_BLOB="80e2c3b3f767cccff388c8e5d4cea4f4c7ea10"
+    FLAG_BLOB="79e0e89be7dba44fc6829496ca79e8894fe03e4a"
     test "$(git hash-object "$FLAG_SOURCE")" = "$FLAG_BLOB"
     sudo install -o root -g root -m 0700 "$FLAG_SOURCE" /usr/local/sbin/office-test-calc-activate-flags.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-activate-flags.php)" = "$FLAG_BLOB"
@@ -115,3 +115,12 @@ De additieve migratie `calc-print-profiles-20261211-v1` (SHA256 `1a40c0f3ebd520d
 Na groene PR, merge en bewezen actieve VPS-release: volg de bestaande root-only installatiecommando's met de actuele gecontroleerde release-SHA, migrator-blob `943b6212414f67ba91e8e06c377f72788b4e3b22` en activator-blob `80e2c3b3f767cccff388c8e5d4cea4f4c7ea10`. Controleer eerst `--plan`: alle bestaande migraties READY; print_profiles PENDING of READY. Alleen bij correct plan `--apply` met de bestaande expliciete bevestiging, gevolgd door `--verify`. Daarna pas de bijgewerkte flags-CLI. Geen handmatige DDL uit de webapp en geen uitvoering van ongeverifieerde bestanden als root. Shared-hosting en productie blijven buiten deze vrijgave.
 
 Praktijkacceptatie in Office-test met fictieve gegevens: bevoegde sitebeheerder maakt in Calc > Beheer een bedrijfssjabloon met kolomkeuzes, regeldetails en interne notities. Een andere bevoegde calculator gebruikt het sjabloon; deze mag geen sjabloon wijzigen zonder sitebeheerrecht. Een nieuwe revisie laat de oude versie intact. Controleer CSRF, verouderde revisie, concepttoegang, standaardprofielen bij uitgeschakeld schemaflag en ongewijzigde directe kosten en calculatie-audit. Oude sjabloonversie toont de oude indeling op de actuele berekening, niet een historische uitgifte. Klantoffertes, persistente regelbestemmingen en verkoopprijstoerekening vallen buiten deze batch.
+
+
+## Aanvulling: centrale bedrijfseenheden (14 december 2026)
+
+De bestaande Calc-schema-allowlist bevat ook `calc-unit-catalog-20261212-v1` met exact SQL-SHA256 `e289a8bf5c566cc66536922cdd3b875e26d4000696adea081665cc06da735507`. Eén additieve tabel `office_calc_unit_revisions` voor onveranderlijke bedrijfseigen codes/revisies, met operator-FK, primaire sleutel en binaire codecollatie. De shared-hostinginstaller en de bevoegde VPS-plan/verify-route controleren dezelfde SQL, ledger en metadata. Geen automatische schema- of flagactivering door deployment.
+
+De actuele installatiecommando's hierboven gebruiken migrator-blob `c5726232b9e7798ee913f2f48f2f2ff968ee45f7`, schema-plan-blob `2ff01862bff85cc722c63c22a68a5a8a1c3666bf` en activator-blob `79e0e89be7dba44fc6829496ca79e8894fe03e4a`. De gedateerde eerdere pins en aantallen zijn historisch; het huidige schema-plan omvat zes migraties en het afzonderlijke flags-script zeven expliciete schemaflags. Pas na gereviewde merge en bevestigde Office-test-release de root-owned copies actualiseren. Verwacht bij `--plan` bestaande geregistreerde migraties READY en unit_catalog PENDING, REGISTER_EXISTING of READY; iedere afwijking BLOCKED vereist beoordeling. Alleen na afzonderlijke bevestiging en private backup `--apply`, vervolgens `--verify`. Controleer dat `CALC_MIGRATION_unit_catalog=calc-unit-catalog-20261212-v1:READY` en `CALC_SCHEMA=VERIFIED` zijn gemeld. Daarna pas afzonderlijke bevoegde flagactivering via de bestaande flags-CLI; expliciet disabled blijft geblokkeerd.
+
+Praktijkproef: bevoegde sitebeheerder maakt in Calc > Beheer een fictieve bedrijfseenheid en een tweede revisie, controleert rechten en historie, gebruikt de actieve code op een conceptregel, inactiveert de code en verifieert dat historische regels onveranderd blijven. Vaste fysieke eenheden blijven bruikbaar zonder opt-in en er worden geen historische bedragen of hoeveelheden geconverteerd. Geen productie of nieuwe deploymentworkflow.

@@ -26,7 +26,8 @@ final class OfficeIntakeSecureReceiver
         string $nonce,
         int $now
     ): array {
-        if (strlen($rawBody) > 8192 || $rawBody === '') {
+        $maxBytes = $source === 'kozijnklaar' ? 49152 : 8192;
+        if ($rawBody === '' || strlen($rawBody) > $maxBytes) {
             throw new \InvalidArgumentException('intake_payload_size_invalid');
         }
         $this->authenticator->verify($source, $rawBody, $timestamp, $nonce, $signature, $now);

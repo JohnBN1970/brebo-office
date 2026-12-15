@@ -6,12 +6,12 @@ namespace Brebo\Office\Materials;
 final class MaterialSourceReader
 {
     /** @param ?\Closure(string,string,string):array $documentExtractor configured Office extraction adapter */
-    public function __construct(private readonly ?\Closure $documentExtractor=null){}
+    public function __construct(private readonly ?\Closure $documentExtractor=null,private readonly bool $recognizeLinearStock=false){}
 
     public function read(string $filename,string $mime,string $bytes,array $defaults=[]):array
     {
         if($bytes===''||strlen($bytes)>20000000)throw new \DomainException('Bronbestand ontbreekt of is groter dan 20 MB.');
-        $originalHash=hash('sha256',$bytes);$normalizer=new MaterialImportRows();$extension=strtolower(pathinfo($filename,PATHINFO_EXTENSION));
+        $originalHash=hash('sha256',$bytes);$normalizer=new MaterialImportRows($this->recognizeLinearStock);$extension=strtolower(pathinfo($filename,PATHINFO_EXTENSION));
         if(in_array($extension,['csv','tsv','txt'],true)||in_array($mime,['text/plain','text/csv','text/tab-separated-values'],true)){
             if(!mb_check_encoding($bytes,'UTF-8'))$bytes=mb_convert_encoding($bytes,'UTF-8','Windows-1252');
             return $normalizer->proposeText($bytes,$defaults)+['source_hash'=>$originalHash,'status'=>'review'];
@@ -92,7 +92,7 @@ final class MaterialSourceReader
                         }
                         else $lines[]=implode(' ',array_map(static fn($node):string=>(string)$node,$block->xpath('.//*[local-name()="t"]')?:[]));
                     }
-                    return (new MaterialImportRows())->proposeText(implode("\n",$lines),$defaults)+['status'=>'review','source_hash'=>hash('sha256',$bytes),'method'=>'docx'];
+                    return (new MaterialImportRows($this->recognizeLinearStock))->proposeText(implode("\n",$lines),$defaults)+['status'=>'review','source_hash'=>hash('sha256',$bytes),'method'=>'docx'];
                 }
                 $formula=false;
                 for($i=0;$i<$zip->numFiles;$i++)if(preg_match('~^xl/worksheets/sheet[0-9]+\.xml$~',(string)$zip->getNameIndex($i))){
@@ -110,7 +110,7 @@ final class MaterialSourceReader
                     $matrix[(int)$m[2]-1][$column-1]=$value;
                 }
                 ksort($matrix);foreach($matrix as&$row)ksort($row);unset($row);
-                $proposal=(new MaterialImportRows())->proposeTable($matrix,[],$defaults);
+                $proposal=(new MaterialImportRows($this->recognizeLinearStock))->proposeTable($matrix,[],$defaults);
                 if($matrix!==[]){
                     $nonempty++;
                     $single=$nonempty===1?['matrix'=>$matrix,'mapping'=>$proposal['mapping'],'profile_first_data_row'=>$proposal['profile_first_data_row']??null,'profile_sheet'=>(string)$sheet]:null;

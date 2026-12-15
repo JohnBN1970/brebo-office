@@ -107,6 +107,11 @@ if http=$(curl --max-time 15 -sS -o /dev/null -w '%{http_code}' https://office-t
 else
   echo QUALITY_HTTP=TRANSPORT_FAILED
 fi
+if test -x /usr/bin/pdftoppm && test -x /usr/bin/timeout && test -x /usr/bin/prlimit; then
+  echo RESTPOINT_PDF_RENDER_TOOLS=AVAILABLE
+else
+  echo RESTPOINT_PDF_RENDER_TOOLS=MISSING
+fi
 echo QUALITY_AUTHENTICATED_ACCEPTANCE=NOT_VERIFIED_BY_PROBE
 finished=$(date +%s)
 classify_incident /srv/brebo/private/office-test-documents/.governance-latest-incident "$started" "$finished"
