@@ -113,6 +113,7 @@ try {
         'commercial_method'=>['OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED'],
         'print_profiles'=>['OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED'],
         'unit_catalog'=>['OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED'],
+        'price_sources'=>[],
     ];
     $states=OfficeCalcWorkbenchSchemaPlan::plan($db,$release,$features);
     foreach ($features as $feature) {
