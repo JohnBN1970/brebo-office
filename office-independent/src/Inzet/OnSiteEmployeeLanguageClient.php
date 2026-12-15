@@ -14,6 +14,14 @@ final class OnSiteEmployeeLanguageClient
             && getenv('OFFICE_TEST_ONSITE_LANGUAGE_ENABLED')==='enabled'
             && getenv('OFFICE_TEST_ONSITE_LANGUAGE_PRIVACY_VERIFIED')==='enabled';
     }
+    /** Local configuration only; never probes the provider or exposes credentials. */
+    public static function readiness(): string {
+        if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_ONSITE_LANGUAGE_ENABLED')!=='enabled')
+            return 'disabled';
+        if(getenv('OFFICE_TEST_ONSITE_LANGUAGE_PRIVACY_VERIFIED')!=='enabled')return 'privacy_not_verified';
+        $secret=getenv('OFFICE_INTEGRATION_SHARED_SECRET');
+        return function_exists('curl_init')&&is_string($secret)&&strlen($secret)>=24?'configured':'transport_not_configured';
+    }
     public static function wave(string $encoded): string {
         if(strlen($encoded)>1280060)throw new InvalidArgumentException('audio_too_large');
         $audio=base64_decode($encoded,true);

@@ -235,7 +235,9 @@ struct OnSiteWorkspaceView: View {
                     .accessibilityLabel("Naam")
                     .accessibilityValue(displayName)
                     .accessibilityIdentifier("onsite.profile.name")
-                LabeledContent("Taal vanuit Office", value: Locale.current.localizedString(forIdentifier: language) ?? language)
+                LabeledContent("Voorkeurstaal vanuit Office", value: Locale.current.localizedString(forIdentifier: language) ?? language)
+                Text("Laat de voorkeurstaal zo nodig in CompanyControl aanpassen. Gesproken taal wordt afzonderlijk herkend bij een spraakmelding.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Locatietoegang") {
                 LabeledContent("Toestemming", value: locationDescription)

@@ -147,6 +147,13 @@ assert(str_contains($onsiteController,'project-onsite-photo'));
 assert(str_contains($onsiteController,'loading="lazy"'));
 assert(str_contains($onsiteController,'managerPhoto($operatorId,$project'));
 assert(str_contains($onsiteController,"?'inline':'attachment'"));
+assert(str_contains($onsiteController,"media-src 'self'"));
+assert(str_contains($onsiteController,'<audio controls preload="none"'));
+assert(!str_contains($onsiteController,'<audio autoplay'));
+assert(str_contains($onsiteController,'&amp;download=1'));
+assert(str_contains($onsiteController,'voiceByteRange'));
+assert(str_contains($onsiteController,'transcribe_voice'));
+assert(str_contains($onsiteController,'OnSiteEmployeeLanguageClient::readiness()'));
 echo "PROJECT_ONSITE_CANVAS_CONTRACT_OK\n";
 
 

@@ -21,6 +21,10 @@ struct OnSiteVoiceCaptureView: View {
             Section("Project") { Text(projectName) }
             Section {
                 Text(capture.status).accessibilityIdentifier("onsite.voice.status")
+                if projectId != nil && OnSiteConfiguration.isOfficeTest {
+                    Text("Gesproken taal: automatisch herkennen na jouw toestemming. De taal uit Mijn profiel is voor communicatie, niet voor het herkennen van de opname.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if capture.isRecording {
                     Button(role: .destructive) { capture.stop() } label: {
                         Label("Stop opnemen", systemImage: "stop.circle")
@@ -74,6 +78,17 @@ struct OnSiteVoiceCaptureView: View {
                     if let translation = result.translatedText { Text("Voorstel Nederlands").font(.caption); Text(translation) }
                     else { Text("Vertaling onzeker of niet ondersteund. Controleer de oorspronkelijke tekst.").font(.caption) }
                     if let source = result.sourceText, let onUse {
+                        if let onAttach {
+                            Button("Gebruik tekst én originele opname in melding") {
+                                do {
+                                    let wave = try capture.canonicalWave()
+                                    onAttach(wave)
+                                    onUse(source, result.detectedLanguages.count == 1 ? result.detectedLanguages[0] : nil)
+                                } catch { processingError = "Geen bruikbare spraakopname. De tekst kan afzonderlijk worden gebruikt." }
+                            }
+                            .disabled(processing || capture.isPlaying)
+                            .accessibilityIdentifier("onsite.voice.useBoth")
+                        }
                         Button("Gebruik oorspronkelijke tekst in melding") {
                             onUse(source, result.detectedLanguages.count == 1 ? result.detectedLanguages[0] : nil)
                         }
@@ -95,7 +110,11 @@ struct OnSiteVoiceCaptureView: View {
     }
 
     @MainActor private func transcribe() async {
-        guard !processing, let projectId, let token = OnSiteSecureStore.deviceToken() else { return }
+        guard !processing, let projectId else { return }
+        guard let token = OnSiteSecureStore.deviceToken() else {
+            processingError = "Toestel niet gekoppeld. De opname kan niet worden herkend."
+            return
+        }
         let request = generation
         processing = true; defer { processing = false }
         do {
@@ -105,11 +124,17 @@ struct OnSiteVoiceCaptureView: View {
             result = preview; processingError = nil
         } catch {
             guard request == generation, OnSiteSecureStore.deviceToken() == token else { return }
-            if let failure = error as? OnSiteReportHTTPFailure, failure.status == 503 {
-                processingError = "De Office-taalservice is niet beschikbaar of nog niet vrijgegeven. De opname is niet verzonden als projectmelding. Sluit dit scherm om de tekst te schrijven of via het iPhone-toetsenbord te dicteren."
+            if let failure = error as? OnSiteReportHTTPFailure {
+                switch failure.status {
+                case 401, 403: processingError = "Geen toegang tot de taalservice voor dit toestel of project."
+                case 413, 422: processingError = "De taalservice accepteert deze opname niet. Neem opnieuw op."
+                case 503: processingError = "De Office-taalservice is niet beschikbaar of nog niet vrijgegeven. Controleer de taalstatus in CompanyControl."
+                default: processingError = "De taalservice kon de opname niet verwerken."
+                }
             } else {
-                processingError = "De opname kon niet worden verwerkt. Er is geen projectmelding verzonden. Controleer de opname of gebruik het berichtveld."
+                processingError = "De opname kon niet worden verwerkt. Controleer de verbinding of opname."
             }
+            processingError = (processingError ?? "") + " Er is geen projectmelding verzonden. Voeg de originele opname toe of dicteer in het berichtveld."
         }
     }
 }

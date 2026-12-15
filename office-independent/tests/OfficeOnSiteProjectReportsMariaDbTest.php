@@ -226,6 +226,14 @@ try{
     $voiceFile=$repo->managerAttachment(3,20,$event(7),$voiceId);
     $check($voiceFile['mime_type']==='audio/wav'&&file_get_contents($voiceFile['path'])===$wave,'exact private voice download');
     $reject(fn()=>$repo->managerAttachment(1,20,$event(7),$voiceId),'cross-project voice read denied');
+    $size=strlen($wave);
+    $check(OnSiteProjectReports::voiceByteRange('bytes=0-1',$size)===[0,1],'audio probe range');
+    $check(OnSiteProjectReports::voiceByteRange('bytes=44-',$size)===[44,$size-1],'audio open end range');
+    $check(OnSiteProjectReports::voiceByteRange('bytes=-16',$size)===[$size-16,$size-1],'audio suffix range');
+    $check(OnSiteProjectReports::voiceByteRange('bytes=0-999999',$size)===[0,$size-1],'audio clamp end range');
+    foreach(['bytes=0-1,4-5','bytes='.$size.'-','bytes=9-3','bytes=-0','bytes=-','items=0-1'] as $invalid)
+        $check(OnSiteProjectReports::voiceByteRange($invalid,$size)===null,'invalid audio range denied');
+    $reject(fn()=>$repo->managerAttachment(3,20,$event(6),$voiceId),'voice cannot be played via unrelated event');
     $check(count($repo->forDevice($tokens[103]))===2,'personal voice receipt');
     require_once $root.'/src/Dashboard/OfficeProjectActivity.php';
     $activity=\Brebo\Office\Dashboard\OfficeProjectActivity::class;
@@ -243,6 +251,14 @@ try{
         &&str_contains($html,'Actie vereist')&&str_contains($html,'Beoordeeld')
         &&!str_contains($html,'Wymiar 1200 mm')&&!str_contains($html,'Fixture B'),
         'activity renders exact links and no report text or unrelated project');
+    $feed=$activity::notificationFeed($db,'1');$feedB=$activity::notificationFeed($db,'3');
+    $check($feed['available']===true&&$feed['operator']==='1'
+        &&$feed['pending']===2&&count($feed['items'])===2,'notification exact pending count and operator scope');
+    $check($feedB['pending']===2&&count($feedB['items'])===2,'notification second manager sees only own project');
+    foreach(['2','4','01'] as $denied)$check($activity::notificationFeed($db,$denied)['items']===[],'notification denies unprivileged operator');
+    $encoded=json_encode($feed,JSON_THROW_ON_ERROR);
+    $check(!str_contains($encoded,'Fixture B')&&!str_contains($encoded,'Wymiar 1200 mm')
+        &&!str_contains($encoded,$event(1))&&!str_contains($encoded,'original_text'),'notification excludes reviewed and private payload');
     $check($activity::panel($db,'1')==='','activity panel disabled without test gates');
     $check(!OnSiteProjectReportRuntime::enabled(),'new feature disabled without all test gates');
     echo "ONSITE_PROJECT_REPORTS_MARIADB_PASS checks=".$checks."\n";

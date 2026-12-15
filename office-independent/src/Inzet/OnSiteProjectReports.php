@@ -275,6 +275,17 @@ final class OnSiteProjectReports
         return (new \Brebo\Office\Documents\OfficeProjectDocumentService($this->db,$this->storage,new OfficeDocumentRegistry($this->db),
             new OfficeNativeProjectAccess($this->db)))->authorizedDownload($operator,$project,$document);
     }
+    /** Single bounded HTTP byte range for an already authorized PCM attachment. */
+    public static function voiceByteRange(string $header,int $size): ?array {
+        if($size<6444||$size>960044||!preg_match('/^bytes=([0-9]{0,18})-([0-9]{0,18})$/D',$header,$m)
+            ||($m[1]===''&&$m[2]===''))return null;
+        if($m[1]===''){
+            $suffix=(int)$m[2];
+            return $suffix>0?[max(0,$size-$suffix),$size-1]:null;
+        }
+        $start=(int)$m[1];$end=$m[2]===''?$size-1:min((int)$m[2],$size-1);
+        return $start<$size&&$end>=$start?[$start,$end]:null;
+    }
     private function requireManager(int $operator,int $project): void {
         if(!(new OfficeNativeProjectAccess($this->db))->canManage($operator,$project))throw new DomainException('project_manage_denied');
     }

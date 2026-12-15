@@ -38,6 +38,7 @@ public final class SyncWorker extends Worker {
                         } else throw failure;
                     }
                 }
+                store.applyApprovals(bootstrap,java.time.Instant.now());
                 Zones.register(c,bootstrap);
                 // The independent report queue never turns a report into approved hours.
                 ReportOutbox.Outcome report=ReportOutbox.Outcome.EMPTY;

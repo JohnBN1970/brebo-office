@@ -13,7 +13,7 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 // Same-origin HTML form POSTs need a real Origin; cross-origin referrers stay suppressed.
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $fail=static function(int $code,string $message): never {http_response_code($code);exit($message);};
 $method=$_SERVER['REQUEST_METHOD']??'';
 if(!in_array($method,['GET','POST'],true)){header('Allow: GET, POST');$fail(405,'Methode niet toegestaan.');}
@@ -52,10 +52,30 @@ try{
             :$repo->managerAttachment($operatorId,$project,(string)$_GET['event'],$id($_GET[$type]));
         $expected=match($type){'photo'=>'image/jpeg','document'=>'application/pdf','voice'=>'audio/wav'};
         if($file['mime_type']!==$expected)throw new DomainException('invalid_attachment_type');
+        $disposition=in_array($type,['photo','voice'],true)&&($_GET['download']??'')!=='1'?'inline':'attachment';
+        $size=filesize($file['path']);
+        if($type==='voice'){
+            if(!is_int($size)||$size<6444||$size>960044)throw new DomainException('invalid_voice_size');
+            $bytes=file_get_contents($file['path'],false,null,0,960045);
+            if(!is_string($bytes)||strlen($bytes)!==$size)throw new RuntimeException('voice_read_failed');
+            // Use the same canonical PCM validation as upload; no untrusted media type.
+            OnSiteEmployeeLanguageClient::wave(base64_encode($bytes));
+            header('Content-Type: audio/wav');
+            header("Content-Disposition: ".$disposition."; filename*=UTF-8''".rawurlencode($file['filename']));
+            header('Accept-Ranges: bytes');
+            $range=$_SERVER['HTTP_RANGE']??'';
+            if($range!==''){
+                $bounds=is_string($range)?\Brebo\Office\Inzet\OnSiteProjectReports::voiceByteRange($range,$size):null;
+                if($bounds===null){http_response_code(416);header('Content-Range: bytes */'.$size);header('Content-Length: 0');exit;}
+                [$start,$end]=$bounds;
+                http_response_code(206);header('Content-Range: bytes '.$start.'-'.$end.'/'.$size);
+                $bytes=substr($bytes,$start,$end-$start+1);
+            }
+            header('Content-Length: '.strlen($bytes));echo $bytes;exit;
+        }
         header('Content-Type: '.$expected);
-        $disposition=$type==='photo'&&($_GET['download']??'')!=='1'?'inline':'attachment';
         header("Content-Disposition: ".$disposition."; filename*=UTF-8''".rawurlencode($file['filename']));
-        header('Content-Length: '.filesize($file['path']));
+        header('Content-Length: '.$size);
         readfile($file['path']);exit;
     }
     $secret=getenv('OFFICE_TEST_INZET_CSRF_SECRET');
@@ -63,6 +83,7 @@ try{
         throw new RuntimeException('csrf_configuration_missing');
     $csrf=hash_hmac('sha256','office-onsite-project-report:v1:'.$operator->sessionId.':'.$project,$secret);
     $translation=null;$translationEvent=null;$translationError=false;
+    $transcription=null;$transcriptionEvent=null;$transcriptionDocument=null;$transcriptionError=false;
     if($method==='POST'){
         if((int)($_SERVER['CONTENT_LENGTH']??0)>16000)$fail(413,'Formulier te groot.');
         if(!is_string($_POST['csrf']??null)||!hash_equals($csrf,$_POST['csrf'])
@@ -81,6 +102,24 @@ try{
             $repo->review($operatorId,$project,$_POST['event'],$_POST['note']);
             header('Location: '.$url.'&saved=1',true,303);exit;
         }
+        if(($_POST['action']??null)==='transcribe_voice'){
+            if(($_POST['processing_consent']??null)!=='1')$fail(403,'Formulier niet toegestaan.');
+            if(OnSiteEmployeeLanguageClient::readiness()!=='configured')$fail(503,'Taalservice nog niet vrijgegeven of geconfigureerd.');
+            $transcriptionEvent=$_POST['event'];$transcriptionDocument=$id($_POST['voice_id']??null);
+            $readVoice=static function()use($repo,$operatorId,$project,$transcriptionEvent,$transcriptionDocument):string{
+                $file=$repo->managerAttachment($operatorId,$project,$transcriptionEvent,$transcriptionDocument);
+                if($file['mime_type']!=='audio/wav')throw new DomainException('invalid_voice_type');
+                $bytes=file_get_contents($file['path'],false,null,0,960045);
+                if(!is_string($bytes))throw new RuntimeException('voice_read_failed');
+                return OnSiteEmployeeLanguageClient::wave(base64_encode($bytes));
+            };
+            $encoded=$readVoice();
+            try{$transcription=(new OnSiteEmployeeLanguageClient())->speech($encoded);}
+            catch(Throwable $e){$transcriptionError=true;}
+            // Re-evaluate the exact project, document and original bytes after the external call.
+            if(!hash_equals(hash('sha256',$encoded),hash('sha256',$readVoice())))$fail(403,'Opname gewijzigd of niet toegankelijk.');
+            $rows=$repo->forManager($operatorId,$project);
+        }else{
         if(($_POST['action']??null)!=='translate'||($_POST['processing_consent']??null)!=='1')
             $fail(403,'Formulier niet toegestaan.');
         if(!OnSiteEmployeeLanguageClient::enabled())$fail(503,'Taalservice nog niet vrijgegeven.');
@@ -96,6 +135,7 @@ try{
         foreach($rows as $candidate)
             if($candidate['event_id']===$translationEvent&&$candidate['original_text']===$selected['original_text']){$stillAuthorized=true;break;}
         if(!$stillAuthorized)$fail(403,'Geen toegang tot deze melding.');
+        }
     }else $rows=$repo->forManager($operatorId,$project);
     echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OnSite projectmeldingen</title><link rel="stylesheet" href="/office-test/assets/office-project.css"></head><body class="office-project-page"><main><section>';
     echo '<p><a href="/office-test/projecten/detail?id='.$project.'&amp;tab=overzicht">Terug naar project</a></p><h1>OnSite · Communicatie</h1><p class="project-muted">Project '.$project.' · ontvangen berichten van medewerkers. Beoordelen is geen bestel-, kwaliteits- of opleveringsgoedkeuring.</p>';
@@ -134,12 +174,20 @@ try{
         }
     }
     echo '</aside><section id="onsite-inbox" aria-label="Ontvangen meldingen"><h2>Inbox</h2>';
+    $languageReadiness=OnSiteEmployeeLanguageClient::readiness();
+    $languageNotice=match($languageReadiness){
+        'configured'=>'Taalservice lokaal geconfigureerd; werking blijkt pas bij een verwerkingsproef.',
+        'privacy_not_verified'=>'Spraak naar tekst en vertaling wachten op privacyvrijgave.',
+        'transport_not_configured'=>'Taalservice vrijgegeven; serververbinding nog niet volledig geconfigureerd.',
+        default=>'Spraak naar tekst en vertaling zijn nog niet vrijgegeven in Office-test.'
+    };
+    echo '<p class="project-muted" role="status">'.$h($languageNotice).'</p>';
     if($rows===[])echo '<p>Geen meldingen ontvangen.</p>';
     foreach($rows as $row){
         echo '<article class="project-panel" id="melding-'.$h($row['event_id']).'"><h2>'.$h($kinds[$row['kind']]??$row['kind']).' · '.$h($row['display_name']).'</h2>';
         echo '<p class="project-muted">'.$h($row['received_at']).' UTC · '.$h($row['source_language']??'Taal onbekend').' · '.$h($row['package_code']??'Algemeen project');
         if($row['release_revision']!==null)echo ' · revisie '.$h($row['release_revision']);
-        echo '</p><p><strong>Originele tekst</strong></p><p>'.nl2br($h($row['original_text']),false).'</p>';
+        echo '</p><p><strong>Originele tekst</strong></p><p>'.(trim($row['original_text'])===''?'Geen tekst meegestuurd.':nl2br($h($row['original_text']),false)).'</p>';
         if(OnSiteEmployeeLanguageClient::enabled()&&trim($row['original_text'])!==''){
             if($translationEvent===$row['event_id']){
                 if($translationError)echo '<p role="status">Vertaling tijdelijk niet beschikbaar. De originele melding blijft behouden.</p>';
@@ -162,7 +210,19 @@ try{
         }
         foreach($row['voice'] as $voice){
             $link=$url.'&event='.rawurlencode($row['event_id']).'&voice='.(int)$voice['document_id'];
-            echo '<p><a href="'.$h($link).'">Spraakopname downloaden (WAV)</a></p>';
+            echo '<figure class="project-onsite-audio"><figcaption>Originele spraakopname</figcaption><audio controls preload="none" aria-label="Originele spraakopname" src="'.$h($link).'">Gebruik de downloadlink om de opname af te spelen.</audio><p><a href="'.$h($link).'&amp;download=1">Spraakopname downloaden (WAV)</a></p></figure>';
+            if($transcriptionEvent===$row['event_id']&&$transcriptionDocument===(int)$voice['document_id']){
+                if($transcriptionError)echo '<p role="status">Spraakservice tijdelijk niet beschikbaar. De originele opname blijft behouden.</p>';
+                else{
+                    $detected=$transcription['detected_languages']??[];
+                    echo '<p><strong>Herkende taal (AI-voorstel)</strong> '.$h(count($detected)===1?$detected[0]:'Onzeker of meerdere talen').'</p>';
+                    echo '<p><strong>Transcript (AI-voorstel)</strong></p><p>'.nl2br($h($transcription['source_text']??'Geen bruikbare transcriptie.'),false).'</p>';
+                    if(($transcription['status']??null)==='translated')echo '<p><strong>Nederlandse vertaling (AI-voorstel)</strong></p><p>'.nl2br($h($transcription['translated_text']),false).'</p>';
+                    else echo '<p>Vertaling onzeker of niet beschikbaar.</p>';
+                    echo '<p>Controleer het origineel, maten en technische termen. Dit voorstel wordt niet automatisch opgeslagen of verzonden.</p>';
+                }
+            }
+            if($languageReadiness==='configured')echo '<form method="post" action="'.$h($url).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="transcribe_voice"><input type="hidden" name="event" value="'.$h($row['event_id']).'"><input type="hidden" name="voice_id" value="'.(int)$voice['document_id'].'"><label><input type="checkbox" name="processing_consent" value="1" required> Verwerk deze opname via de vrijgegeven AI-taalservice</label><button type="submit">Herken taal, maak tekst en vertaal naar Nederlands</button></form>';
         }
         if($row['reviewed_at']!==null)echo '<p><strong>Beoordeeld '.$h($row['reviewed_at']).' UTC</strong></p><p>'.nl2br($h($row['review_note']),false).'</p>';
         else echo '<form method="post" action="'.$h($url).'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="action" value="review"><input type="hidden" name="event" value="'.$h($row['event_id']).'"><label>Interne beoordeling / vervolgactie <textarea name="note" rows="3" maxlength="2000" required></textarea></label><button type="submit">Beoordeling vastleggen</button></form>';

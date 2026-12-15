@@ -213,6 +213,13 @@ require_once dirname(__DIR__).'/src/Intake/OfficeTheme.php';
 $policy=\Brebo\Office\Intake\OfficeTheme::policy("default-src 'none'; script-src 'none'");
 $hash="'sha256-".base64_encode(hash('sha256',$previewScript,true))."'";
 if (!str_contains($policy,$hash)) throw new RuntimeException('CSP must authorize shared role preview script');
+$bell=\Brebo\Office\Intake\OfficeTheme::notificationControl('17');
+if(!str_contains($bell,'data-office-notifications="17"')||!str_contains($bell,'data-notification-count hidden')
+  ||!str_contains($bell,'aria-pressed="false"')||\Brebo\Office\Intake\OfficeTheme::notificationControl('01')!=='')
+    throw new RuntimeException('Notification control contract');
+$bellPolicy=\Brebo\Office\Intake\OfficeTheme::policy("default-src 'none'; connect-src 'none'; form-action 'self'",false,true);
+if(!str_contains($bellPolicy,'https://office-test.brebobv.nl/office-test/')||!str_contains($bellPolicy,"form-action 'self'")
+  ||str_contains($policy,'connect-src'))throw new RuntimeException('Notification connection permission outside decorated bell pages');
 
 if (OfficeNavigation::decorate($html,'/office-test/projecten',[],403,'text/html')!==$html) throw new RuntimeException('Error responses must be preserved');
 $home='<html><head></head><body><nav aria-label="Hoofdnavigatie">Old</nav><main><h1>Goedemorgen, welkom in Office</h1><p>Mijn werkplek</p></main></body></html>';
