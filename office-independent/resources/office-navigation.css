@@ -173,14 +173,22 @@
   inset: 0;
   pointer-events: none;
   z-index: -1;
-  /* The transparent animated layer shares the globe's 1600 × 1000 viewBox. */
-  background: url("companycontrol-login-motion.svg") center bottom / cover no-repeat;
 }
 .office-login-page .office-login-motion-control { display: none; }
 /* Motion is enabled only where the independent, non-posted pause control works. */
 @supports selector(body:has(input:checked)) {
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    .office-login-page:not(:has(#office-login-motion-paused:checked))::before { content: ""; }
+    /* Same approved CSS trajectory on every viewport; independent of SVG SMIL. */
+    .office-login-page:not(:has(#office-login-motion-paused:checked))::before {
+      content: "";
+      background:
+        radial-gradient(circle, #eef6ff 0 4px, #8cb4ff 5px, #527fff99 8px, transparent 19px),
+        radial-gradient(circle, #fff 0 3px, #9ad9ff 4px, #397fffaa 7px, transparent 17px),
+        radial-gradient(circle, #e1edff 0 4px, #a4baff 5px, #547aff99 8px, transparent 20px);
+      background-size: 42px 42px, 42px 42px, 44px 44px;
+      background-repeat: no-repeat;
+      animation: office-login-travel 6s linear infinite;
+    }
     .office-login-page .office-login-motion-control {
       display: flex;
       align-items: center;
@@ -206,7 +214,7 @@
 .office-login-page .office-login-card {
   width: min(100%, 448px);
   padding: clamp(26px, 5vw, 40px);
-  background: #091224ed;
+  background: #091224ab;
   color: #eaf0ff;
   border: 1px solid #536a9b70;
   border-radius: 22px;
@@ -222,7 +230,7 @@
   letter-spacing: .12em;
   line-height: 1.6;
 }
-.office-login-tagline { margin: 0; color: #bfcced; font-size: 16px; line-height: 1.45; }
+.office-login-tagline { margin: 0; color: #eef4ff; font-size: 16px; line-height: 1.45; }
 .office-login-page .office-login-card h1 { margin: 0 0 22px; color: #fff; font-size: 26px; letter-spacing: -.025em; }
 .office-login-page .office-login-card label { color: #dce5fc; font-size: 14px; }
 .office-login-page .office-login-card input:not([type=hidden]) {
@@ -242,33 +250,16 @@
   .office-login-page .office-login-card {
     padding: 20px;
     border-radius: 17px;
-    background: #091224ab;
   }
   .office-login-page .office-login-card header { margin-bottom: 20px; }
   .office-login-page .office-companycontrol-logo { max-width: 230px; }
   .office-login-page .office-login-environment { margin: 12px 0 8px; }
-  .office-login-page .office-login-tagline { color: #eef4ff; }
   .office-login-page .office-login-card h1 { margin-bottom: 14px; font-size: 24px; }
   .office-login-page .office-login-card form { gap: 14px; }
   .office-login-page .office-login-motion-control { margin-top: 12px; }
 
-  /* CSS travels across the visible portrait globe even when WebKit does not
-     animate SMIL in an SVG background image. No external resources or JS. */
-  @supports selector(body:has(input:checked)) {
-    @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-      .office-login-page:not(:has(#office-login-motion-paused:checked))::before {
-        background:
-          radial-gradient(circle, #eef6ff 0 4px, #8cb4ff 5px, #527fff99 8px, transparent 19px),
-          radial-gradient(circle, #fff 0 3px, #9ad9ff 4px, #397fffaa 7px, transparent 17px),
-          radial-gradient(circle, #e1edff 0 4px, #a4baff 5px, #547aff99 8px, transparent 20px);
-        background-size: 42px 42px, 42px 42px, 44px 44px;
-        background-repeat: no-repeat;
-        animation: office-login-mobile-travel 6s linear infinite;
-      }
-    }
-  }
 }
-@keyframes office-login-mobile-travel {
+@keyframes office-login-travel {
   0%, 100% { background-position: -12% 72%, 106% 86%, 48% 48%; }
   25% { background-position: 28% 58%, 70% 76%, 110% 65%; }
   50% { background-position: 70% 58%, 25% 80%, 48% 94%; }

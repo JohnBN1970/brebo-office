@@ -562,7 +562,7 @@ window.addEventListener('message', event => {{
 </script></body></html>'''
 
 
-def check_portrait_login(browser: str, php: str, work: Path, artifacts: Path | None) -> None:
+def check_responsive_login(browser: str, php: str, work: Path, artifacts: Path | None) -> None:
     """Verify CSS trajectories on the real Sandbox login renderer, not a mock form."""
     php_source = (
         "putenv('OFFICE_BASE_PATH=/office-test');"
@@ -583,10 +583,10 @@ window.addEventListener('load', () => {
   const layer = () => getComputedStyle(document.body, '::before');
   const control = document.querySelector('#office-login-motion-paused');
   const card = document.querySelector('.office-login-card');
-  check(layer().animationName === 'office-login-mobile-travel', 'Mobile CSS motion missing');
-  const motion = () => document.getAnimations().find(a => a.animationName === 'office-login-mobile-travel');
+  check(layer().animationName === 'office-login-travel', 'Shared CSS motion missing');
+  const motion = () => document.getAnimations().find(a => a.animationName === 'office-login-travel');
   const animation = motion();
-  check(!!animation, 'Mobile trajectory is not an actual CSS animation');
+  check(!!animation, 'Shared trajectory is not an actual CSS animation');
   if (animation) {
     animation.pause();
     animation.currentTime = 0;
@@ -597,21 +597,24 @@ window.addEventListener('load', () => {
   }
   check(getComputedStyle(card).backgroundColor === 'rgba(9, 18, 36, 0.67)' ||
         parseFloat(getComputedStyle(card).backgroundColor.split(',').pop()) < 0.75,
-        'Portrait card obscures the globe');
+        'Login card obscures the globe');
   check(card.getBoundingClientRect().width <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
-        'Login overflows portrait viewport');
+        'Login overflows viewport');
+  check(card.getBoundingClientRect().width <= 448 && (innerWidth <= 480 || card.getBoundingClientRect().width === 448),
+        'Desktop form width changed or card is too wide');
   check(document.querySelector('form').contains(control) === false && !control.name,
         'Motion control must not change credential POST');
   control.click();
-  check(layer().content === 'none' && !motion(), 'Pause does not stop portrait animation');
+  check(layer().content === 'none' && !motion(), 'Pause does not stop shared animation');
   control.click();
-  check(layer().animationName === 'office-login-mobile-travel', 'Motion cannot resume');
+  check(layer().animationName === 'office-login-travel', 'Motion cannot resume');
   parent.postMessage({kind: 'companycontrol-workspace-fixture', report: {failures, viewport: innerWidth}}, '*');
 });
 </script>
 """
-    for width, height in ((320, 640), (390, 844), (430, 932)):
-        case = f"login-portrait-{width}"
+    for width, height in ((320, 640), (390, 844), (430, 932), (768, 1024), (1280, 800), (1440, 900), (1920, 1080)):
+        orientation = "PORTRAIT" if width <= 480 else "DESKTOP"
+        case = f"login-{orientation.lower()}-{width}"
         page = work / f"{case}.html"
         page.write_text(source.replace("</body>", checks + "</body>", 1))
         wrapper = work / f"{case}-viewport.html"
@@ -631,7 +634,7 @@ window.addEventListener('load', () => {
         report = json.loads(parser.result)
         if report["failures"] or report["viewport"] != width:
             raise AssertionError(f"{case}: {report}")
-        print(f"COMPANYCONTROL_LOGIN_PORTRAIT {width}x{height}=PASS")
+        print(f"COMPANYCONTROL_LOGIN_{orientation} {width}x{height}=PASS")
 
 
 def main() -> None:
@@ -649,7 +652,7 @@ def main() -> None:
     failures = []
     with tempfile.TemporaryDirectory(prefix="companycontrol-browser-") as temporary:
         work = Path(temporary)
-        check_portrait_login(browser, php, work, artifacts)
+        check_responsive_login(browser, php, work, artifacts)
         fixtures = work / "http-fixtures"
         for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php", "OfficeMarketingEditorialHttpTest.php", "OfficeCalcExecutionHandoffReadModelTest.php", "OfficeWorkspaceLinksHttpTest.php"):
             result = subprocess.run(
