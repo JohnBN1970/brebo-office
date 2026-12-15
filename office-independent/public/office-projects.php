@@ -86,7 +86,15 @@ try {
         $projects=$liveProject->fetchAll(PDO::FETCH_ASSOC);
       }
       require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
-      echo json_encode(\Brebo\Office\Inzet\OfficeInzetLiveClock::read($db,(string)$operator->operatorId,$projects),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+      $authorizedOvertime=[];
+      if(getenv('OFFICE_TEST_ONSITE_OVERTIME_ENABLED')==='enabled') {
+        require_once dirname(__DIR__).'/src/Inzet/OfficeInzetOvertimeGrants.php';
+        $authorizedOvertime=\Brebo\Office\Inzet\OfficeInzetOvertimeGrants::authorizedForDay(
+          $db,(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Brussels')))->format('Y-m-d'),
+          array_map('intval',array_column($projects,'id'))
+        );
+      }
+      echo json_encode(\Brebo\Office\Inzet\OfficeInzetLiveClock::read($db,(string)$operator->operatorId,$projects,null,$authorizedOvertime),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
     } catch(Throwable $liveError) {
       http_response_code(503);echo '{"error":"clock_unavailable"}';
     }
