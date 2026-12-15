@@ -51,14 +51,14 @@ final class VoiceCaptureDialog {
         discard=button(layout,"Verwijder opname",()->{clearAudio();status.setText("Geen opname");controls();});
         if(project!=null&&Api.isCurrentOfficeTest()){
             TextView guidance=new TextView(activity);
-            guidance.setText("Gesproken taal wordt na jouw toestemming automatisch herkend, los van de voorkeurstaal in CompanyControl.");
+            guidance.setText("Spreek in je eigen taal. Gebruik de opname in het bericht en verstuur het origineel. CompanyControl verwerkt de taal automatisch zodra die verwerking is vrijgegeven.");
             layout.addView(guidance);
-            if(onAttach!=null)attach=button(layout,"Opname als bijlage toevoegen",()->{
+            if(onAttach!=null)attach=button(layout,"Gebruik opname in bericht",()->{
                 if(wave==null||recorder!=null||player!=null||processing)return;
                 byte[] audio=wave.clone();
                 close();onAttach.accept(audio);
             });
-            translate=button(layout,"Naar tekst en Nederlands",()->new AlertDialog.Builder(activity)
+            translate=button(layout,"Optioneel: handmatig naar tekst",()->new AlertDialog.Builder(activity)
                 .setTitle("Opname laten verwerken?")
                 .setMessage("De opname wordt via CompanyControl naar de goedgekeurde AI-taalservice gestuurd. Controleer het transcript en de vertaling.")
                 .setNegativeButton("Annuleren",null).setPositiveButton("Herkennen en vertalen",(d,w)->process()).show());

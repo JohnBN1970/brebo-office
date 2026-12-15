@@ -120,6 +120,10 @@ final class OnSiteOfficeMessages
                 VALUES(?,?,?,?)',[$message,$i+1,$doc['id'],$doc['original_id']]);
             $sent=$this->one('SELECT sent_at FROM office_onsite_office_messages WHERE message_id=?',[$message]);
             $this->db->commit();
+            try{
+                require_once __DIR__.'/OnSiteAutomaticLanguage.php';
+                (new OnSiteAutomaticLanguage($this->db))->queueMessage($message,$body);
+            }catch(\Throwable){error_log('OnSite automatic language: message projection unavailable');}
             return ['message_id'=>$message,'sent_at'=>$sent['sent_at'],'duplicate'=>false];
         }catch(\Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
     }
@@ -151,6 +155,11 @@ final class OnSiteOfficeMessages
         foreach($rows as &$row){
             $row['sender']='CompanyControl / Projectleiding';
             $row['documents']=$this->attachmentRows((int)$row['project_id'],$row['message_id']);
+            try{
+                require_once __DIR__.'/OnSiteAutomaticLanguage.php';
+                $translation=(new OnSiteAutomaticLanguage($this->db))->forMessage($row['message_id'],$person);
+                if($translation!==null)$row['automatic_translation']=$translation;
+            }catch(\Throwable){/* Original and receipt remain available. */}
         }
         unset($row);return $rows;
     }

@@ -21,6 +21,19 @@ struct OnSiteOfficeAttachment: Decodable, Identifiable {
         (mimeType != "audio/wav" || byteSize <= 960044)
     }
 }
+struct OnSiteAutomaticMessageTranslation: Decodable {
+    let status: String
+    let language: String
+    let text: String?
+    var usableText: String? {
+        guard status == "translated",
+              language.range(of: "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$", options: .regularExpression) != nil,
+              language.utf8.count <= 8,
+              let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              text.utf8.count <= 4000 else { return nil }
+        return text
+    }
+}
 struct OnSiteOfficeMessage: Decodable, Identifiable {
     let messageId: String
     let projectId: String
@@ -28,6 +41,8 @@ struct OnSiteOfficeMessage: Decodable, Identifiable {
     let sender: String
     let replyEventId: String?
     let body: String
+    let automaticTranslation: OnSiteAutomaticMessageTranslation?
+    var displayBody: String { automaticTranslation?.usableText ?? body }
     let sentAt: String
     let receivedAt: String?
     let readAt: String?
@@ -36,6 +51,7 @@ struct OnSiteOfficeMessage: Decodable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case messageId = "message_id", projectId = "project_id", projectTitle = "project_title"
         case sender, body, documents
+        case automaticTranslation = "automatic_translation"
         case replyEventId = "reply_event_id", sentAt = "sent_at", receivedAt = "received_at", readAt = "read_at"
     }
     static func validId(_ id: String) -> Bool {
@@ -105,7 +121,14 @@ struct OnSiteOfficeMessagesView: View {
                     Text(message.sender).font(.caption).foregroundStyle(.secondary)
                     Text(message.sentAt + " UTC").font(.caption)
                     if message.replyEventId != nil { Label("Antwoord op jouw melding", systemImage: "arrowshape.turn.up.left") }
-                    if !message.body.isEmpty { Text(message.body) }
+                    if !message.displayBody.isEmpty { Text(message.displayBody) }
+                    if message.automaticTranslation?.usableText != nil {
+                        Text("Automatisch vertaald · AI-voorstel").font(.caption).foregroundStyle(.secondary)
+                        DisclosureGroup("Origineel") { Text(message.body) }
+                        Text("Controleer het origineel bij maten en veiligheidsinstructies.").font(.caption).foregroundStyle(.secondary)
+                    } else if let translation = message.automaticTranslation {
+                        Text(translation.status == "pending" ? "Vertaling wordt voorbereid." : "Vertaling niet beschikbaar; origineel getoond.").font(.caption).foregroundStyle(.secondary)
+                    }
                     let photos = message.documents.filter(\.isPhoto)
                     if !photos.isEmpty {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {

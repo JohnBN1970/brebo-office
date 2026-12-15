@@ -212,6 +212,11 @@ final class OnSiteProjectReports
             }
             $receipt=$this->one('SELECT received_at FROM office_onsite_project_reports WHERE event_id=?',[$event]);
             $this->db->commit();
+            // The original receipt is final before optional, separately gated language work.
+            try{
+                require_once __DIR__.'/OnSiteAutomaticLanguage.php';
+                (new OnSiteAutomaticLanguage($this->db))->queueReport($event,trim($data['original_text'])!=='',$voice!==null);
+            }catch(\Throwable){error_log('OnSite automatic language: report projection unavailable');}
             return ['event_id'=>$event,'received_at'=>$receipt['received_at'],'duplicate'=>false];
         }catch(\Throwable $error){
             if($this->db->inTransaction())$this->db->rollBack();
@@ -247,6 +252,10 @@ final class OnSiteProjectReports
             $row['photos']=array_values(array_filter($attachments,static fn($a)=>$a['mime_type']==='image/jpeg'));
             $row['documents']=array_values(array_filter($attachments,static fn($a)=>$a['mime_type']==='application/pdf'));
             $row['voice']=array_values(array_filter($attachments,static fn($a)=>$a['mime_type']==='audio/wav'));
+            try{
+                require_once __DIR__.'/OnSiteAutomaticLanguage.php';
+                $row['automatic_language']=(new OnSiteAutomaticLanguage($this->db))->forReport($row['event_id']);
+            }catch(\Throwable){$row['automatic_language']=[];}
         }
         unset($row);return $rows;
     }

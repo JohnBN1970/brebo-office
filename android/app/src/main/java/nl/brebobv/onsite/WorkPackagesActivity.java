@@ -142,7 +142,21 @@ public final class WorkPackagesActivity extends Activity {
         button("Terug naar berichten",this::loadMailbox);
         label(m.optString("sender")+" · "+m.optString("sent_at")+" UTC",14);
         if(!m.isNull("reply_event_id"))label("Antwoord op jouw melding",14);
-        label(m.optString("body"),18);
+        JSONObject translation=m.optJSONObject("automatic_translation");
+        String original=m.optString("body");
+        String translated=translation==null||translation.isNull("text")?"":translation.optString("text","");
+        if(translation!=null&&"translated".equals(translation.optString("status"))
+            &&translation.optString("language").matches("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*")
+            &&translation.optString("language").length()<=8&&!translated.trim().isEmpty()
+            &&translated.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=4000){
+            label(translated,18);
+            label("Automatisch vertaald · AI-voorstel",13);
+            button("Origineel tonen",()->new android.app.AlertDialog.Builder(this).setTitle("Origineel").setMessage(original).setPositiveButton("Sluiten",null).show());
+            label("Controleer het origineel bij maten en veiligheidsinstructies.",13);
+        }else{
+            label(original,18);
+            if(translation!=null)label("pending".equals(translation.optString("status"))?"Vertaling wordt voorbereid.":"Vertaling niet beschikbaar; origineel getoond.",13);
+        }
         JSONArray docs=m.optJSONArray("documents");
         java.util.List<JSONObject> photos=new java.util.ArrayList<>();
         if(docs!=null)for(int i=0;i<docs.length();i++){

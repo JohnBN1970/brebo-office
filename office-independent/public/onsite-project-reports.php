@@ -37,7 +37,13 @@ try {
         $messages=Runtime::messages($db);
         if($method==='GET'){
             if(count($_GET)===1){
-                $json=json_encode(['ok'=>true,'contract'=>OnSiteOfficeMessages::CONTRACT,'messages'=>$messages->forDevice($match[1])],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+                $rows=$messages->forDevice($match[1]);
+                $json=json_encode(['ok'=>true,'contract'=>OnSiteOfficeMessages::CONTRACT,'messages'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+                if(strlen($json)>900000){
+                    // An additive translation must not cause an otherwise valid original list to fail.
+                    foreach($rows as &$row)unset($row['automatic_translation']);unset($row);
+                    $json=json_encode(['ok'=>true,'contract'=>OnSiteOfficeMessages::CONTRACT,'messages'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+                }
                 if(strlen($json)>900000)$reply(413,['ok'=>false,'error'=>'message_list_too_large']);
                 echo $json;exit;
             }

@@ -113,8 +113,114 @@ function verifyOnSiteOfficeMessages(PDO $db,string $root,OfficePrivateFileStorag
         $reject(fn()=>$repo->authorizedAttachment($tokens[101],$id,$photoId),'revoked device document denied');
         $check((int)$db->query('SELECT COUNT(*) FROM office_onsite_office_messages')->fetchColumn()===3,'no duplicate or failed send persisted');
         echo "ONSITE_OFFICE_MESSAGES_MARIADB_PASS checks=".$checks."\n";
+        verifyOnSiteAutomaticLanguage($db,$root,$storage,$tokens);
     }finally{
         if($flag===false)putenv('OFFICE_TEST_ONSITE_OFFICE_MESSAGE_AUDIO_ENABLED');
         else putenv('OFFICE_TEST_ONSITE_OFFICE_MESSAGE_AUDIO_ENABLED='.$flag);
+    }
+}
+
+
+/** Real isolated MariaDB projection/receipt/ACL tests with a synthetic provider, never external employee content. */
+function verifyOnSiteAutomaticLanguage(PDO $db,string $root,OfficePrivateFileStorage $storage,array $tokens): void {
+    require_once $root.'/src/Inzet/OnSiteAutomaticLanguage.php';
+    require_once $root.'/deployment/vps/OfficeOnSiteAutomaticLanguageSchema.php';
+    $autoClass=\Brebo\Office\Inzet\OnSiteAutomaticLanguage::class;
+    $reports=new \Brebo\Office\Inzet\OnSiteProjectReports($db,$storage);
+    $messages=new OnSiteOfficeMessages($db,$storage);
+    $auto=new $autoClass($db);
+    $checks=0;
+    $check=static function(bool $ok,string $label)use(&$checks):void{
+        if(!$ok)throw new RuntimeException('FAIL automatic language '.$label);$checks++;
+    };
+    $check(OfficeOnSiteAutomaticLanguageSchema::plan($db,$root)['status']==='PENDING','registered additive migration pending');
+    OfficeOnSiteAutomaticLanguageSchema::install($db,$root);
+    OfficeOnSiteAutomaticLanguageSchema::install($db,$root);
+    $check(OfficeOnSiteAutomaticLanguageSchema::plan($db,$root)['status']==='VERIFIED','migration idempotent');
+    $flags=['OFFICE_BASE_PATH'=>'/office-test',
+        'OFFICE_ONSITE_SCHEMA_VERIFIED'=>'enabled','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'enabled',
+        'OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED'=>'enabled','OFFICE_TEST_ONSITE_REPORTS_SCHEMA_VERIFIED'=>'enabled',
+        'OFFICE_TEST_ONSITE_REPORTS_ENABLED'=>'enabled','OFFICE_TEST_ONSITE_OFFICE_MESSAGES_SCHEMA_VERIFIED'=>'enabled',
+        'OFFICE_TEST_ONSITE_OFFICE_MESSAGES_ENABLED'=>'enabled','OFFICE_TEST_PERSONNEL_DETAILS_SCHEMA_VERIFIED'=>'enabled',
+        'OFFICE_TEST_ONSITE_LANGUAGE_ENABLED'=>'enabled','OFFICE_TEST_ONSITE_LANGUAGE_PRIVACY_VERIFIED'=>'enabled',
+        'OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_SCHEMA_VERIFIED'=>'enabled',
+        'OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_ENABLED'=>'enabled','OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED'=>'enabled'];
+    $previous=[];
+    foreach($flags as $key=>$value){$previous[$key]=getenv($key);putenv($key.'='.$value);}
+    try{
+        $db->exec('UPDATE office_onsite_device_tokens SET revoked_at=NULL WHERE person_id=101');
+        $db->exec('INSERT INTO office_inzet_project_team(project_id,person_id) VALUES(10,102)');
+        $db->exec("UPDATE office_inzet_personnel_details SET preferred_language='pl' WHERE person_id=101");
+        $db->exec("INSERT INTO office_inzet_personnel_details(person_id,preferred_language) VALUES(102,'en') ON DUPLICATE KEY UPDATE preferred_language='en'");
+        $check($autoClass::enabled(),'all policy gates present');
+        putenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED');
+        $off=OnSiteOfficeMessages::newId();
+        $check(!$messages->send(1,10,$off,'Origineel zonder automatische vrijgave',[101],[])['duplicate'],'delivery while policy off');
+        $check((int)$db->query('SELECT COUNT(*) FROM office_onsite_language_jobs')->fetchColumn()===0,'no automatic processing or backfill when policy absent');
+        putenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED=enabled');
+
+        $id=OnSiteOfficeMessages::newId();
+        $messages->send(1,10,$id,'Maat 1200 mm',[101,102],[]);
+        $check($messages->send(1,10,$id,'Maat 1200 mm',[102,101],[])['duplicate'],'original send retry remains idempotent');
+        $check((int)$db->query('SELECT COUNT(*) FROM office_onsite_language_jobs')->fetchColumn()===2,'one job per recipient language, no backfill or duplicate');
+        $find=static fn(array $rows,string $id):array=>array_column($rows,null,'message_id')[$id];
+        $a=$find($messages->forDevice($tokens[101]),$id);
+        $check($a['body']==='Maat 1200 mm'&&$a['automatic_translation']===['status'=>'pending','language'=>'pl','text'=>null],'original arrives immediately while translation pending');
+        $messages->acknowledge($tokens[101],[$id],'read');
+        $check($find($messages->forDevice($tokens[101]),$id)['read_at']!==null,'read receipt independent of translation');
+        $check($auto->forMessage($id,'103')===null,'no projection for unassigned nonrecipient');
+
+        $event=OnSiteOfficeMessages::newId();
+        $samples=str_repeat(chr(0),6400);
+        $wave='RIFF'.pack('V',strlen($samples)+36).'WAVEfmt '.pack('VvvVVvv',16,1,1,16000,32000,2,16)
+            .'data'.pack('V',strlen($samples)).$samples;
+        $input=['contract'=>'onsite-project-report-v1','event_id'=>$event,'project_id'=>'10','wbs_node_id'=>null,
+            'release_revision'=>null,'kind'=>'progress','source_language'=>null,'original_text'=>'I need 10 tubes',
+            'material_request'=>null,'photos'=>[],'voice'=>base64_encode($wave)];
+        $check(!$reports->submit($tokens[101],$input)['duplicate'],'report with text and original WAV delivered before AI');
+        $check($reports->submit($tokens[101],$input)['duplicate'],'report retry no duplicate processing');
+        $check((int)$db->query('SELECT COUNT(*) FROM office_onsite_language_jobs')->fetchColumn()===4,'two independent report projections');
+        $calls=[];
+        $provider=static function(string $kind,string $value,string $target)use(&$calls):array{
+            $calls[]=[$kind,$target];
+            $original=$kind==='speech'?'I need 10 tubes':$value;
+            $translation=match($target){'pl'=>'Wymiar 1200 mm','en'=>'Size 1200 mm',default=>'Ik heb 10 kokers nodig'};
+            return ['status'=>'translated','target_language'=>$target,'detected_languages'=>[$target==='nl'?'en':'nl'],
+                'source_text'=>$original,'translated_text'=>$translation,'human_review_required'=>true];
+        };
+        $check($auto->work($reports,$provider)['processed']===3&&$auto->work($reports,$provider)['processed']===1,'bounded worker processes all four synthetic jobs');
+        $check(count($calls)===4&&in_array(['speech','nl'],$calls,true),'speech is processed from original attachment once');
+        $a=$find($messages->forDevice($tokens[101]),$id);$b=$find($messages->forDevice($tokens[102]),$id);
+        $check($a['body']==='Maat 1200 mm'&&$a['automatic_translation']['text']==='Wymiar 1200 mm'&&$a['read_at']!==null,'Polish preference and original/receipt retained');
+        $check($b['automatic_translation']['language']==='en'&&$b['automatic_translation']['text']==='Size 1200 mm'&&$b['read_at']===null,'English recipient receives independent projection and receipt');
+        $r=array_column($reports->forManager(1,10),null,'event_id')[$event];
+        $projections=array_column($r['automatic_language'],null,'kind');
+        $check($r['original_text']==='I need 10 tubes'&&count($r['voice'])===1
+            &&$projections['report_voice']['transcript']==='I need 10 tubes'
+            &&$projections['report_voice']['translated_text']==='Ik heb 10 kokers nodig','original report and separate transcript/translation retained');
+        $check(!isset(array_column($reports->forManager(3,20),null,'event_id')[$event]),'cross-project report projection excluded');
+
+        $failure=OnSiteOfficeMessages::newId();
+        $messages->send(1,10,$failure,'Provider unavailable fixture',[101],[]);
+        $failing=static function():never{throw new RuntimeException('synthetic unavailable');};
+        for($i=0;$i<3;$i++){
+            $q=$db->prepare('UPDATE office_onsite_language_jobs SET next_attempt_at=UTC_TIMESTAMP() WHERE office_message_id=?');
+            $q->execute([$failure]);$auto->work($reports,$failing);
+        }
+        $a=$find($messages->forDevice($tokens[101]),$failure);
+        $check($a['body']==='Provider unavailable fixture'&&$a['automatic_translation']['status']==='failed','bounded retry failure delivers original');
+        $messages->acknowledge($tokens[101],[$failure],'read');
+        $check($find($messages->forDevice($tokens[101]),$failure)['read_at']!==null,'failed translation does not block read');
+
+        $revoked=OnSiteOfficeMessages::newId();$messages->send(1,10,$revoked,'Revoked fixture',[102],[]);
+        $db->exec('DELETE FROM office_inzet_project_team WHERE project_id=10 AND person_id=102');
+        $before=count($calls);
+        $check($auto->work($reports,$provider)['denied']===1&&count($calls)===$before,'removed recipient denies provider call');
+        $check($auto->forMessage($revoked,'102')===null,'removed recipient denies projection');
+        putenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED');
+        $check(!isset($find($messages->forDevice($tokens[101]),$id)['automatic_translation']),'policy withdrawal hides projection without altering original');
+        echo "ONSITE_AUTOMATIC_LANGUAGE_MARIADB_PASS checks=".$checks."\n";
+    }finally{
+        foreach($previous as $key=>$value){if($value===false)putenv($key);else putenv($key.'='.$value);}
     }
 }
