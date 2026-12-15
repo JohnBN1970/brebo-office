@@ -60,6 +60,34 @@ final class OfficeInzetOvertimeGrants
         }
     }
 
+    /**
+     * Read planner decisions only for projects the caller is authorized to manage.
+     * Includes revoked entries so the weekplanning can show their audit state.
+     * Caller must enforce Office session and read authorization.
+     * @return list<array<string,mixed>>
+     */
+    public static function listForPlanning(PDO $db, int $project, string $from, string $until, array $manageableProjects): array
+    {
+        if ($project < 1 || !in_array($project, $manageableProjects, true)) {
+            throw new DomainException('Geen projectbeheerrecht');
+        }
+        $zone = new DateTimeZone('Europe/Brussels');
+        $start = DateTimeImmutable::createFromFormat('!Y-m-d', $from, $zone);
+        $end = DateTimeImmutable::createFromFormat('!Y-m-d', $until, $zone);
+        if (!$start || $start->format('Y-m-d') !== $from ||
+            !$end || $end->format('Y-m-d') !== $until ||
+            $end < $start || $end > $start->modify('+6 days')) {
+            throw new DomainException('Ongeldige planningsperiode');
+        }
+        $query = $db->prepare(
+            'SELECT project_id,work_date,person_id,TIME_FORMAT(end_time,\'%H:%i\') AS end_time,scope,reason,actor,revision,revoked_at '
+            .'FROM office_inzet_overtime_grants WHERE project_id=? AND work_date BETWEEN ? AND ? '
+            .'ORDER BY work_date,person_id'
+        );
+        $query->execute([$project,$from,$until]);
+        return $query->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     /** @return array<string,list<array{scope:string,end:string}>> */
     public static function authorizedForDay(PDO $db,string $date,array $projectIds): array
     {
