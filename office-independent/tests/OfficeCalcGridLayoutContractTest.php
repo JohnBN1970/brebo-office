@@ -66,7 +66,16 @@ foreach(['data','hours','tail','structure','recipes','sources','quantities','his
  if(!str_contains($source,'data-calc-tab="'.$sheet.'"')||!str_contains($source,'id="panel-'.$sheet.'"'))throw new RuntimeException('Calc sheet missing: '.$sheet);
 }
 $repositorySource=file_get_contents(dirname(__DIR__).'/src/Calculation/OfficeCalcCrmDraftLineRepository.php');
+$recipePanel=file_get_contents(dirname(__DIR__).'/public/office-calc-crm-recipe-panel.php');
+$standardCatalog=file_get_contents(dirname(__DIR__).'/src/Calculation/OfficeCalcStandardRecipeCatalog.php');
 if(!is_string($repositorySource)||!str_contains($repositorySource,"'cost_components'=>["))throw new RuntimeException('Canonical cost component read model missing');
+foreach(['OfficeCalcStandardRecipeCatalog::all()','template_code','Nog niet gekoppeld · later parametrisch koppelen','Standaardrecept aan calculatie toevoegen','recipesAvailable()'] as $contract){
+ if(!str_contains($recipePanel.$repositorySource,$contract))throw new RuntimeException('Standalone standard recipe contract missing: '.$contract);
+}
+if(!is_string($standardCatalog)||!str_contains($standardCatalog,"'kozijn-vervangen'")||!str_contains($standardCatalog,"'gevel-na-isoleren'"))
+ throw new RuntimeException('Packaged standard recipe templates missing');
+if(str_contains($recipePanel,'Koppel eerst een gebouw met bouwdelen aan deze Deal'))
+ throw new RuntimeException('A building must not be required to add a standard recipe');
 foreach(["'labor'=>(string)","'material'=>(string)","'equipment'=>(string)","'subcontract'=>(string)","'other'=>(string)"] as $component)if(!str_contains($repositorySource,$component))throw new RuntimeException('Missing cost component: '.$component);
 if(!str_contains($source,"line['cost_components']"))throw new RuntimeException('Cost details not linked to canonical values');
 if(!str_contains($repositorySource,'if(is_array($existingRow))')||!str_contains($repositorySource,'$costs[$column]=(string)$existingRow[$column]'))throw new RuntimeException('Editing a cost component must preserve other stored components');
@@ -228,6 +237,7 @@ echo "OFFICE_CALC_DWELLING_PRICE_SUMMARY=PASS\n";
 /* A disabled recipe feature must render a useful status, not an empty tab. */
 (function (): void {
     $repo = new class {
+        public static function recipesAvailable(): bool { return false; }
         public static function linkedRecipesAvailable(): bool { return false; }
     };
     $draft=1;$actor=1;$rights=static fn()=>false;
@@ -237,7 +247,7 @@ echo "OFFICE_CALC_DWELLING_PRICE_SUMMARY=PASS\n";
     require dirname(__DIR__).'/public/office-calc-crm-recipe-panel.php';
     $html=ob_get_clean();
     if(!str_contains($html,'id="calc-recipes"')||!str_contains($html,'role="status"')
-        ||!str_contains($html,'Bouwdeelrecepten zijn nog niet beschikbaar')||str_contains($html,'<form'))
+        ||!str_contains($html,'De calculatiesamenwerking is nog niet vrijgegeven')||str_contains($html,'<form'))
         throw new RuntimeException('Disabled recipes must show a status without write controls');
     $comparison=null;
     ob_start();
@@ -246,6 +256,7 @@ echo "OFFICE_CALC_DWELLING_PRICE_SUMMARY=PASS\n";
     if(!str_contains($html,'id="calc-recipe-library"')||!str_contains($html,'role="status"')||str_contains($html,'<form'))
         throw new RuntimeException('Unavailable reference library must show a status without controls');
     $repo = new class {
+        public static function recipesAvailable(): bool { return true; }
         public static function linkedRecipesAvailable(): bool { return true; }
     };
     $buildingElements=[];$recipeGroups=[];
@@ -256,8 +267,8 @@ echo "OFFICE_CALC_DWELLING_PRICE_SUMMARY=PASS\n";
         require dirname(__DIR__).'/public/office-calc-crm-recipe-panel.php';
         $html=ob_get_clean();
     } finally { $_GET=$oldGet;$_POST=$oldPost; }
-    if(!str_contains($html,'class="calc-section calc-recipe-panel" open')||!str_contains($html,'Er zijn nog geen bouwdeelrecepten')
-        ||!str_contains($html,'Recept toevoegen')||!str_contains($html,'id="calc-recipe-library"'))
+    if(!str_contains($html,'class="calc-section calc-recipe-panel" open')||!str_contains($html,'Nog geen receptinstanties in deze calculatie')
+        ||!str_contains($html,'Standaardrecept kiezen')||!str_contains($html,'id="calc-recipe-library"'))
         throw new RuntimeException('Enabled empty recipe workspace must open and show next actions');
 })();
 echo "OFFICE_CALC_RECIPE_EMPTY_STATE=PASS\n";
