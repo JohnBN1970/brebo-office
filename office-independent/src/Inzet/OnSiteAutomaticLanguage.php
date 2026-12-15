@@ -32,8 +32,39 @@ final class OnSiteAutomaticLanguage
         $tag=strtolower($value);
         return in_array(explode('-',$tag)[0],['und','mul','zxx'],true)?'nl':$tag;
     }
+    /** Scope is built only from canonical positive integer IDs validated by
+     * syntheticScope(). Never permit a message with mixed real/test recipients.
+     */
+    private static function scopeCondition(string $kind,string $alias): string {
+        $scope=OnSiteEmployeeLanguageClient::syntheticScope();
+        if($scope===null)return '1=1';
+        $people=implode(',',$scope['people']);
+        $project=$scope['project'];
+        if($kind==='report')return "$alias.project_id=$project AND $alias.person_id IN ($people)";
+        if($kind!=='message')throw new RuntimeException('invalid_language_scope_kind');
+        return "$alias.project_id=$project AND EXISTS (SELECT 1 FROM office_onsite_office_message_recipients sr
+            WHERE sr.message_id=$alias.message_id)
+            AND NOT EXISTS (SELECT 1 FROM office_onsite_office_message_recipients sr
+            WHERE sr.message_id=$alias.message_id AND sr.person_id NOT IN ($people))";
+    }
+    private function scopeAllows(string $kind,string $id): bool {
+        if(OnSiteEmployeeLanguageClient::syntheticScope()===null)return true;
+        if($kind==='report')return (bool)$this->one('SELECT r.event_id FROM office_onsite_project_reports r
+            WHERE r.event_id=? AND '.self::scopeCondition('report','r'),[$id]);
+        if($kind==='message')return (bool)$this->one('SELECT m.message_id FROM office_onsite_office_messages m
+            WHERE m.message_id=? AND '.self::scopeCondition('message','m'),[$id]);
+        return false;
+    }
+    private static function jobScope(): string {
+        if(OnSiteEmployeeLanguageClient::syntheticScope()===null)return '';
+        return ' AND ((kind IN (\'report_text\',\'report_voice\') AND EXISTS(
+            SELECT 1 FROM office_onsite_project_reports r WHERE r.event_id=office_onsite_language_jobs.report_event_id
+            AND '.self::scopeCondition('report','r').')) OR (kind=\'office_text\' AND EXISTS(
+            SELECT 1 FROM office_onsite_office_messages m WHERE m.message_id=office_onsite_language_jobs.office_message_id
+            AND '.self::scopeCondition('message','m').')))';
+    }
     private function recipientLanguages(string $message): array {
-        if(!self::personnelEnabled()||!OnSiteOfficeMessages::enabled())return [];
+        if(!self::personnelEnabled()||!OnSiteOfficeMessages::enabled()||!$this->scopeAllows('message',$message))return [];
         $q=$this->query("SELECT d.preferred_language
           FROM office_onsite_office_messages m
           JOIN office_onsite_office_message_recipients r ON r.message_id=m.message_id
@@ -53,6 +84,7 @@ final class OnSiteAutomaticLanguage
     public function queueReport(string $event,bool $text,bool $voice): void {
         if(!self::enabled())return;
         try{
+            if(!$this->scopeAllows('report',$event))return;
             if($text)$this->enqueue($event,null,'report_text','nl');
             if($voice)$this->enqueue($event,null,'report_voice','nl');
         }catch(\Throwable){error_log('OnSite automatic language: report enqueue unavailable');}
@@ -66,14 +98,18 @@ final class OnSiteAutomaticLanguage
     /** Caller already checked the project manager ACL for this exact report. */
     public function forReport(string $event): array {
         if(!self::enabled())return [];
-        try{return $this->query("SELECT kind,target_language,status,detected_languages,transcript,translated_text
-            FROM office_onsite_language_jobs WHERE report_event_id=? AND target_language='nl' ORDER BY kind",[$event])->fetchAll(PDO::FETCH_ASSOC);}
+        try{
+            if(!$this->scopeAllows('report',$event))return [];
+            return $this->query("SELECT kind,target_language,status,detected_languages,transcript,translated_text
+            FROM office_onsite_language_jobs WHERE report_event_id=? AND target_language='nl' ORDER BY kind",[$event])->fetchAll(PDO::FETCH_ASSOC);
+        }
         catch(\Throwable){return [];}
     }
     /** Called only for an already device-authorized mailbox row. Do not return another recipient's language. */
     public function forMessage(string $message,string $person): ?array {
         if(!self::enabled()||!self::personnelEnabled()||!OnSiteOfficeMessages::enabled())return null;
         try{
+            if(!$this->scopeAllows('message',$message))return null;
             $p=$this->one("SELECT d.preferred_language
               FROM office_onsite_office_messages m JOIN office_onsite_office_message_recipients r ON r.message_id=m.message_id
               JOIN office_inzet_project_team t ON t.project_id=m.project_id AND t.person_id=r.person_id
@@ -98,7 +134,8 @@ final class OnSiteAutomaticLanguage
             if(!$m||trim($m['body'])==='')return null;
             return ['kind'=>'text','value'=>$m['body'],'target'=>$target];
         }
-        if($target!=='nl'||!in_array($job['kind'],['report_text','report_voice'],true))return null;
+        if($target!=='nl'||!in_array($job['kind'],['report_text','report_voice'],true)
+            ||!$this->scopeAllows('report',$job['report_event_id']))return null;
         $r=$this->one("SELECT r.project_id,r.original_text,
           (SELECT MIN(m.operator_id) FROM office_project_memberships m
             JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
@@ -136,7 +173,7 @@ final class OnSiteAutomaticLanguage
         if($owner!==$lockOwner)return null;
         $job=$this->one("SELECT * FROM office_onsite_language_jobs WHERE id=? AND kind='report_voice'
             AND target_language='nl' AND status='pending' AND attempts BETWEEN 1 AND 3
-            AND next_attempt_at>UTC_TIMESTAMP()",[$id]);
+            AND next_attempt_at>UTC_TIMESTAMP()".self::jobScope(),[$id]);
         if(!$job)return null;
         $source=$this->source($job,$reports);
         if($source===null||$source['kind']!=='speech'||!self::enabled())return null;
@@ -163,13 +200,14 @@ final class OnSiteAutomaticLanguage
         if(!self::enabled()||$limit<1||$limit>3)throw new RuntimeException('automatic_language_not_enabled');
         if((int)$this->query("SELECT GET_LOCK('brebo_onsite_automatic_language_v1',0)")->fetchColumn()!==1)return $counts;
         try{
-            $this->query("UPDATE office_onsite_language_jobs SET status='failed' WHERE status='pending' AND attempts>=3");
+            $scope=self::jobScope();
+            $this->query("UPDATE office_onsite_language_jobs SET status='failed' WHERE status='pending' AND attempts>=3".$scope);
             $jobs=$this->query("SELECT * FROM office_onsite_language_jobs WHERE status='pending' AND attempts<3
-                AND next_attempt_at<=UTC_TIMESTAMP() ORDER BY id LIMIT ".(int)$limit)->fetchAll(PDO::FETCH_ASSOC);
+                AND next_attempt_at<=UTC_TIMESTAMP()".$scope." ORDER BY id LIMIT ".(int)$limit)->fetchAll(PDO::FETCH_ASSOC);
             foreach($jobs as $job){
                 if(!self::enabled())break;
                 $id=(int)$job['id'];$attempt=(int)$job['attempts']+1;
-                $this->query('UPDATE office_onsite_language_jobs SET attempts=?,next_attempt_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE WHERE id=?',[$attempt,$id]);
+                if($this->query('UPDATE office_onsite_language_jobs SET attempts=?,next_attempt_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE WHERE id=?'.self::jobScope(),[$attempt,$id])->rowCount()!==1)continue;
                 try{
                     $source=$this->source($job,$reports,$voiceReader);
                     if($source===null){$this->finish($id,'denied');$counts['denied']++;continue;}

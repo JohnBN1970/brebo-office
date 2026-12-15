@@ -147,6 +147,8 @@ function verifyOnSiteAutomaticLanguage(PDO $db,string $root,OfficePrivateFileSto
         'OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_SCHEMA_VERIFIED'=>'enabled',
         'OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_ENABLED'=>'enabled','OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED'=>'enabled'];
     $previous=[];
+    $scopeKey=\Brebo\Office\Inzet\OnSiteEmployeeLanguageClient::SYNTHETIC_SCOPE;
+    $previous[$scopeKey]=getenv($scopeKey);putenv($scopeKey);
     foreach($flags as $key=>$value){$previous[$key]=getenv($key);putenv($key.'='.$value);}
     try{
         $db->exec('UPDATE office_onsite_device_tokens SET revoked_at=NULL WHERE person_id=101');
@@ -281,6 +283,54 @@ function verifyOnSiteAutomaticLanguage(PDO $db,string $root,OfficePrivateFileSto
         $check($auto->forMessage($revoked,'102')===null,'removed recipient denies projection');
         putenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED');
         $check(!isset($find($messages->forDevice($tokens[101]),$id)['automatic_translation']),'policy withdrawal hides projection without altering original');
+        // Synthetic acceptance must never enable general employee processing.
+        $clientClass=\Brebo\Office\Inzet\OnSiteEmployeeLanguageClient::class;
+        putenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED=enabled');
+        $outside=OnSiteOfficeMessages::newId();
+        $messages->send(3,20,$outside,'Outside acceptance scope fixture',[103],[]);
+        $q=$db->prepare('SELECT status,attempts FROM office_onsite_language_jobs WHERE office_message_id=?');
+        $q->execute([$outside]);$outsideBefore=$q->fetch(PDO::FETCH_ASSOC);
+        $check($outsideBefore!==false&&$outsideBefore['status']==='pending','existing outside job is pending');
+        $policyFlags=['OFFICE_TEST_ONSITE_LANGUAGE_ENABLED','OFFICE_TEST_ONSITE_LANGUAGE_PRIVACY_VERIFIED',
+            'OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_ENABLED','OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_POLICY_VERIFIED'];
+        foreach($policyFlags as $flag)putenv($flag.'=disabled');
+        putenv($scopeKey.'=10:101');
+        $check($autoClass::enabled()&&!$clientClass::enabled(),'synthetic automatic scope leaves manual provider disabled');
+        $check($clientClass::readiness()==='disabled','manual readiness remains disabled');
+        putenv($scopeKey.'=10:101,101');
+        $check(!$autoClass::enabled()&&!$clientClass::enabled(),'duplicate synthetic IDs fail closed');
+        putenv($scopeKey.'=10:101 OR 1=1');
+        $check(!$autoClass::enabled(),'malformed scope fails closed');
+        putenv($scopeKey.'=10:101');
+        putenv('OFFICE_TEST_ONSITE_LANGUAGE_PRIVACY_VERIFIED=enabled');
+        $check(!$autoClass::enabled(),'synthetic and real flags cannot be combined');
+        putenv('OFFICE_TEST_ONSITE_LANGUAGE_PRIVACY_VERIFIED=disabled');
+        $db->exec('INSERT INTO office_inzet_project_team(project_id,person_id) VALUES(10,102)');
+        $mixed=OnSiteOfficeMessages::newId();
+        $messages->send(1,10,$mixed,'Mixed recipient fixture',[101,102],[]);
+        $other=OnSiteOfficeMessages::newId();
+        $messages->send(3,20,$other,'Outside project fixture',[103],[]);
+        $q->execute([$mixed]);$check($q->fetch()===false,'mixed recipients never queued');
+        $q->execute([$other]);$check($q->fetch()===false,'other project never queued');
+        $outEvent=OnSiteOfficeMessages::newId();
+        $reports->submit($tokens[103],array_replace($input,['event_id'=>$outEvent,'project_id'=>'20']));
+        $eventJobs=$db->prepare('SELECT COUNT(*) FROM office_onsite_language_jobs WHERE report_event_id=?');
+        $eventJobs->execute([$outEvent]);$check((int)$eventJobs->fetchColumn()===0,'other project voice and text never queued');
+        $allowed=OnSiteOfficeMessages::newId();
+        $messages->send(1,10,$allowed,'Maat 1200 mm',[101],[]);
+        $fixtureEvent=OnSiteOfficeMessages::newId();
+        $reports->submit($tokens[101],array_replace($input,['event_id'=>$fixtureEvent]));
+        $eventJobs->execute([$fixtureEvent]);$check((int)$eventJobs->fetchColumn()===2,'explicit synthetic report queued');
+        $before=count($calls);
+        $scopedReader=static fn(int $id,string $lease):?string=>$readerAuto->voiceForWorker($id,$lease,$readerReports);
+        $check($auto->work(null,$provider,3,$scopedReader)['processed']===3&&count($calls)===$before+3,
+            'only explicit synthetic message, text and WAV reach provider');
+        $q->execute([$outside]);$check($q->fetch(PDO::FETCH_ASSOC)===$outsideBefore,'existing outside queue untouched');
+        $check($auto->forMessage($outside,'103')===null&&$auto->forReport($outEvent)===[],'outside projections not exposed');
+        $check($find($messages->forDevice($tokens[101]),$allowed)['automatic_translation']['status']==='translated'
+            &&count($auto->forReport($fixtureEvent))===2,'synthetic projections visible through native receipt and Office report');
+        putenv($scopeKey);
+        $check(!$autoClass::enabled()&&!$clientClass::enabled(),'removing synthetic scope restores disabled policy');
         echo "ONSITE_AUTOMATIC_LANGUAGE_MARIADB_PASS checks=".$checks."\n";
     }finally{
         foreach($previous as $key=>$value){if($value===false)putenv($key);else putenv($key.'='.$value);}
