@@ -230,4 +230,7 @@ $q->execute(['overtime-out',3,'7','z','out','2026-11-20T19:00:00Z']);
 $closed=$clock::read($db,'reader',[['id'=>7]],$overAt,['7:3'=>[['scope'=>'team','end'=>'19:00']]])['rows'][0];
 if($closed['status']!=='closed'||$closed['closed_seconds']!==43200||$closed['outside_window']!==true
  ||(int)$db->query('SELECT COUNT(*) FROM office_onsite_event_inbox')->fetchColumn()!==2)throw new RuntimeException('Overtime projection changed original late OUT evidence');
-echo "ONSITE_OVERTIME_CLOCK_PROJECTION_PASS\\n";
+echo "ONSITE_OVERTIME_CLOCK_PROJECTION_PASS\n";
+
+require __DIR__.'/OfficeInzetOvertimeGrantsValidationTest.php';
+require __DIR__.'/OfficeInzetOvertimeWindowTest.php';
