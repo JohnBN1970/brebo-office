@@ -49,7 +49,7 @@ try {
     $planFile = $release.'/deployment/vps/OfficeCalcWorkbenchSchemaPlan.php';
     if (!is_file($planFile) || is_link($planFile)) calcVpsBlock('SCHEMA_PLAN_SOURCE_MISSING');
     $planBytes = file_get_contents($planFile);
-    $planGitBlob = 'd0254f94d93daae0b97d2ba910d5ab0999158e25';
+    $planGitBlob = '2ff01862bff85cc722c63c22a68a5a8a1c3666bf';
     if (!is_string($planBytes)
         || !hash_equals($planGitBlob, sha1('blob '.strlen($planBytes)."\0".$planBytes))) {
         calcVpsBlock('REVIEWED_SCHEMA_PLAN_BLOB_CHANGED');
