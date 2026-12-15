@@ -144,6 +144,9 @@ final class OnSiteAutomaticLanguage
         if((string)$this->query("SELECT IS_USED_LOCK('brebo_onsite_automatic_language_v1')")->fetchColumn()!==$lockOwner
             ||!$this->one("SELECT id FROM office_onsite_language_jobs WHERE id=? AND kind='report_voice'
                 AND status='pending' AND attempts=? AND next_attempt_at>UTC_TIMESTAMP()",[$id,$job['attempts']]))return null;
+        // Re-evaluate the exact document and live authorization before release.
+        if($this->source($job,$reports)!==$source||!self::enabled()
+            ||(string)$this->query("SELECT IS_USED_LOCK('brebo_onsite_automatic_language_v1')")->fetchColumn()!==$lockOwner)return null;
         return $source['value'];
     }
     private function finish(int $id,string $status,?string $languages=null,?string $transcript=null,?string $translation=null): void {

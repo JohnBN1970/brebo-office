@@ -12,7 +12,7 @@ header('X-Frame-Options: DENY');
 header('Referrer-Policy: no-referrer');
 header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
 $reply=static function(int $code,array $body): never {
-    http_response_code($code);echo json_encode($body,JSON_THROW_ON_ERROR);exit;
+    http_response_code($code);echo json_encode($body,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);exit;
 };
 require_once dirname(__DIR__).'/src/Inzet/OnSiteLanguageVoiceBridge.php';
 require_once dirname(__DIR__).'/src/Inzet/OnSiteProjectReportRuntime.php';

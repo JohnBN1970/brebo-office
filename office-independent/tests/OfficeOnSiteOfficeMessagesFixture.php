@@ -220,12 +220,23 @@ function verifyOnSiteAutomaticLanguage(PDO $db,string $root,OfficePrivateFileSto
         }finally{if($oldSecret===false)putenv('OFFICE_TEST_ONSITE_LANGUAGE_VOICE_READER_SECRET');
             else putenv('OFFICE_TEST_ONSITE_LANGUAGE_VOICE_READER_SECRET='.$oldSecret);}
         $readCalls=0;
-        $reader=static function(int $id,string $lease)use($check,$readerAuto,$readerReports,$owner,$textJob,$wave,&$readCalls):?string{
+        $reader=static function(int $id,string $lease)use($check,$readerAuto,$readerReports,$owner,$textJob,$wave,$db,$storage,&$readCalls):?string{
             $check($lease===$owner,'exact worker connection lease');
             $check($readerAuto->voiceForWorker($id,(string)((int)$owner+1),$readerReports)===null,'wrong connection lease denied');
             $check($readerAuto->voiceForWorker($textJob,$owner,$readerReports)===null,'nonvoice job denied');
+            if($readCalls===0){
+                $db->exec('UPDATE office_inzet_people SET active=0 WHERE id=101');
+                try{$check($readerAuto->voiceForWorker($id,$lease,$readerReports)===null,'inactive employee denies WAV even under active lock');}
+                finally{$db->exec('UPDATE office_inzet_people SET active=1 WHERE id=101');}
+                $tmp=tempnam(sys_get_temp_dir(),'onsite-unrelated-');
+                if($tmp===false)throw new RuntimeException('fixture_temp_failed');
+                try{
+                    file_put_contents($tmp,'Unrelated private document');
+                    $storage->put($tmp);
+                }finally{unlink($tmp);}
+            }
             $audio=$readerAuto->voiceForWorker($id,$lease,$readerReports);
-            $check($audio===base64_encode($wave),'exact authorized immutable WAV from reader');
+            $check($audio===base64_encode($wave),'exact authorized immutable WAV after ordinary private upload');
             $readCalls++;
             return $audio;
         };
