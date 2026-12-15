@@ -34,7 +34,7 @@ final class OfficeInzetLiveClock
         return ['start'=>$from->getTimestamp(),'end'=>$to->getTimestamp(),'start_label'=>$start,'end_label'=>$end];
     }
 
-    public static function read(PDO $db,string $operator,array $projects,?DateTimeImmutable $now=null): array
+    public static function read(PDO $db,string $operator,array $projects,?DateTimeImmutable $now=null,array $authorizedGrants=[]): array
     {
         require_once dirname(__DIR__).'/Project/OfficeNativeProjectAccess.php';
         require_once __DIR__.'/OfficeInzetHoursOverview.php';
@@ -46,6 +46,14 @@ final class OfficeInzetLiveClock
         $until=$now->setTime(0,0)->modify('+1 day')->getTimestamp();
         $window=self::dayWindow($now);
         $from=$window['start'];$to=$window['end'];
+        // Grants must originate from a server-authorized week-planning reader, never request parameters.
+        require_once __DIR__.'/OfficeInzetOvertimeWindow.php';
+        $endFor=static function(int $projectId,int $personId) use($authorizedGrants,$now,$window):int {
+            $key=$projectId.':'.$personId;
+            $grants=$authorizedGrants[$key]??[];
+            if(!is_array($grants))throw new \DomainException('Ongeldige overwerkvrijgave');
+            return OfficeInzetOvertimeWindow::resolve($now,$window['end_label'],$grants)['end'];
+        };
         $windows=OfficeInzetStandardTime::windows($from,$to);
         if(count($projects)>100)throw new \RuntimeException('Te brede klokscope');
         $check=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='office_onsite_event_inbox'");
@@ -76,9 +84,10 @@ final class OfficeInzetLiveClock
                 if($start<$day) {
                     $rows[$key]['status']='review';continue;
                 }
-                $rows[$key]['outside_window']=$rows[$key]['outside_window']||$start<$from||$end>$to;
+                $personTo=$endFor($id,$person);
+                $rows[$key]['outside_window']=$rows[$key]['outside_window']||$start<$from||$end>$personTo;
                 $effectiveStart=max($start,$from);
-                $effectiveEnd=max($effectiveStart,min($end,$to));
+                $effectiveEnd=max($effectiveStart,min($end,$personTo));
                 $measurement=OfficeInzetStandardTime::measure($effectiveStart,$effectiveEnd);
                 $rows[$key]['closed_seconds']+=$measurement['gross_seconds'];
                 $rows[$key]['closed_pause_seconds']+=$measurement['pause_seconds'];
@@ -94,16 +103,17 @@ final class OfficeInzetLiveClock
                     $rows[$key]['status']='review';continue;
                 }
                 $effectiveStart=max($start,$from);
-                $effectiveEnd=max($effectiveStart,min($asOf,$to));
-                $rows[$key]['status']=$asOf>=$to?'capped':($asOf<$from?'waiting':'active');
+                $personTo=$endFor($id,$person);
+                $effectiveEnd=max($effectiveStart,min($asOf,$personTo));
+                $rows[$key]['status']=$asOf>=$personTo?'capped':($asOf<$from?'waiting':'active');
                 $rows[$key]['active_since']=$start;
-                $rows[$key]['outside_window']=$rows[$key]['outside_window']||$start<$from||$start>=$to;
+                $rows[$key]['outside_window']=$rows[$key]['outside_window']||$start<$from||$start>=$personTo;
                 $measurement=OfficeInzetStandardTime::measure($effectiveStart,$effectiveEnd);
                 $rows[$key]['session_seconds']=$measurement['gross_seconds'];
                 $rows[$key]['active_today_seconds']=$measurement['gross_seconds'];
                 $rows[$key]['active_pause_seconds']=$measurement['pause_seconds'];
                 $rows[$key]['tick_from']=$effectiveStart;
-                $rows[$key]['tick_until']=$to;
+                $rows[$key]['tick_until']=$personTo;
             }
         }
         // Never add two active clocks for the same person in the visible scope.
