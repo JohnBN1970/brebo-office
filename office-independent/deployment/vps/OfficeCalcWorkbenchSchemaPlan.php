@@ -19,6 +19,8 @@ final class OfficeCalcWorkbenchSchemaPlan
             'deployment/vps/sql/office-calc-print-profiles-20261211.sql'=>'1a40c0f3ebd520d3c413ca1d5d2267f3d634bc4f613361c3b6879a9e15d3da7f']],
         'unit_catalog'=>['id'=>'calc-unit-catalog-20261212-v1','files'=>[
             'schema/office-calc-unit-catalog.sql'=>'e289a8bf5c566cc66536922cdd3b875e26d4000696adea081665cc06da735507']],
+        'price_sources'=>['id'=>'calc-price-sources-20261215-v1','files'=>[
+            'deployment/vps/sql/office-calc-price-sources-20261215.sql'=>'f79104cbdd92ed41b80f945eec34f73ec37f20dd4ae943211ec9da2614ac1d23']],
     ];
     private const TABLES = ['office_calc_unit_revisions','office_calc_print_profile_revisions','calculation_versions','calculation_lines','office_operator_accounts','office_development_migrations',
         'office_calc_recipe_commercial_overrides','office_calc_version_headings','office_calc_heading_line_links',
@@ -81,7 +83,21 @@ final class OfficeCalcWorkbenchSchemaPlan
             if (($schema['columns'][$table]['id']??null)!==['type'=>'bigint unsigned','nullable'=>'NO']) $errors[]='PREREQUISITE_ID_'.$table;
             if (($schema['indexes'][$table.'.PRIMARY']??null)!==['unique'=>true,'columns'=>['id']]) $errors[]='PREREQUISITE_PRIMARY_'.$table;
         }
-        if ($feature==='unit_catalog') {
+        if ($feature==='price_sources') {
+            $table='calculation_lines';
+            $definitions=[$table=>[
+                'price_source_type'=>["enum('manual','article','recipe','supplier_quote')",'NO'],
+                'office_source_id'=>['varchar(128)','YES'],
+                'source_reference'=>['varchar(255)','YES'],
+                'source_supplier'=>['varchar(255)','YES'],
+                'source_unit_price'=>['decimal(19,4)','YES'],
+                'source_price_date'=>['date','YES'],
+                'source_document_id'=>['varchar(128)','YES'],
+                'source_details'=>['text','YES'],
+            ]];
+            $additive=[$table=>array_keys($definitions[$table])];
+            $indexes=[];$foreign=[];
+        } elseif ($feature==='unit_catalog') {
             $table='office_calc_unit_revisions';
             $definitions=[$table=>[
                 'unit_code'=>['varchar(32)','NO'],'revision'=>['int unsigned','NO'],
