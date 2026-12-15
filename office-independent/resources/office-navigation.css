@@ -168,22 +168,45 @@
   color: #eaf0ff;
 }
 .office-login-page::before {
-  content: "";
-  position: fixed;
+  content: none;
+  position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: -1;
-  background: radial-gradient(ellipse at 68% 63%, #708dff1a, transparent 55%);
-  animation: office-login-atmosphere 12s ease-in-out infinite alternate;
+  /* The transparent animated layer shares the globe's 1600 × 1000 viewBox. */
+  background: url("companycontrol-login-motion.svg") center bottom / cover no-repeat;
 }
-@keyframes office-login-atmosphere {
-  from { opacity: .35; }
-  to { opacity: 1; }
+.office-login-page .office-login-motion-control { display: none; }
+/* Motion is enabled only where the independent, non-posted pause control works. */
+@supports selector(body:has(input:checked)) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .office-login-page:not(:has(#office-login-motion-paused:checked))::before { content: ""; }
+    .office-login-page .office-login-motion-control {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 28px;
+      margin: 20px 0 0;
+      color: #b6c4e3;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .office-login-page .office-login-motion-control input[type=checkbox] {
+      width: 16px;
+      height: 16px;
+      min-height: 0;
+      padding: 0;
+      margin: 0;
+      accent-color: #7892ff;
+    }
+  }
 }
 .office-login-page .office-login-card {
   width: min(100%, 448px);
   padding: clamp(26px, 5vw, 40px);
-  background: #091224f5;
+  background: #091224ed;
   color: #eaf0ff;
   border: 1px solid #536a9b70;
   border-radius: 22px;
@@ -219,7 +242,8 @@
   .office-login-page .office-login-card { border-radius: 17px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .office-login-page::before { animation: none; }
+  .office-login-page::before { content: none; }
+  .office-login-page .office-login-motion-control { display: none; }
 }
 @media (forced-colors: active) {
   .office-login-page { background: Canvas; }

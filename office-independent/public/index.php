@@ -41,6 +41,7 @@ $cssAssets = [
   'companycontrol-logo.png' => 'resources/companycontrol-logo.png',
   'companycontrol-mark.svg' => 'resources/companycontrol-mark.svg',
   'companycontrol-login-globe.svg' => 'resources/companycontrol-login-globe.svg',
+  'companycontrol-login-motion.svg' => 'resources/companycontrol-login-motion.svg',
   'office-theme.js' => 'resources/office-theme.js',
   'office-development-panel.css' => 'resources/office-development-panel.css',
   'office-calculation.css' => 'resources/office-calculation.css',
@@ -79,7 +80,7 @@ if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true) && is_strin
     default => 'text/css; charset=utf-8',
   };
   header('Content-Type: '.$contentType);
-  if (in_array($asset,['companycontrol-logo.png','companycontrol-mark.svg','companycontrol-login-globe.svg'],true)) {
+  if (in_array($asset,['companycontrol-logo.png','companycontrol-mark.svg','companycontrol-login-globe.svg','companycontrol-login-motion.svg'],true)) {
     header('Cache-Control: public, max-age=86400');
   }
   if ($_SERVER['REQUEST_METHOD'] === 'GET') readfile($file);
