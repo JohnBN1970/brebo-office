@@ -158,3 +158,74 @@
 
 /* Preserve the approved artwork; distinguish Sandbox visibly, including on mobile. */
 .office-sandbox-wordmark{display:block;color:#ffdd91;font:750 13px/1.5 system-ui,sans-serif;letter-spacing:.13em;text-transform:uppercase;margin-top:8px}.office-login-environment{color:#805600}.office-ui .office-app-controls .office-env-badge{display:inline-block;white-space:normal;line-height:1.35}.office-ui .office-sandbox-center-link{font-size:13px;font-weight:650;white-space:nowrap}
+
+/* CompanyControl Sandbox login: same-origin artwork, no script or auth changes. */
+.office-login-page {
+  isolation: isolate;
+  position: relative;
+  padding: clamp(24px, 5vh, 60px) 20px;
+  background: #030613 url("companycontrol-login-globe.svg") center bottom / cover no-repeat;
+  color: #eaf0ff;
+}
+.office-login-page::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: radial-gradient(ellipse at 68% 63%, #708dff1a, transparent 55%);
+  animation: office-login-atmosphere 12s ease-in-out infinite alternate;
+}
+@keyframes office-login-atmosphere {
+  from { opacity: .35; }
+  to { opacity: 1; }
+}
+.office-login-page .office-login-card {
+  width: min(100%, 448px);
+  padding: clamp(26px, 5vw, 40px);
+  background: #091224f5;
+  color: #eaf0ff;
+  border: 1px solid #536a9b70;
+  border-radius: 22px;
+  box-shadow: 0 24px 90px #0009, 0 0 70px #5477f21c;
+}
+.office-login-page .office-login-card header { margin-bottom: 30px; text-align: center; }
+.office-login-page .office-companycontrol-logo { max-width: 290px; margin-inline: auto; }
+.office-login-page .office-companycontrol-logo > img { filter: invert(1); mix-blend-mode: screen; }
+.office-login-page .office-login-environment {
+  color: #ffdd91;
+  margin: 20px 0 12px;
+  font-size: 11px;
+  letter-spacing: .12em;
+  line-height: 1.6;
+}
+.office-login-tagline { margin: 0; color: #bfcced; font-size: 16px; line-height: 1.45; }
+.office-login-page .office-login-card h1 { margin: 0 0 22px; color: #fff; font-size: 26px; letter-spacing: -.025em; }
+.office-login-page .office-login-card label { color: #dce5fc; font-size: 14px; }
+.office-login-page .office-login-card input:not([type=hidden]) {
+  min-height: 50px;
+  color: #f3f6ff;
+  background: #101c34;
+  border-color: #445777;
+  font-size: 16px;
+  color-scheme: dark;
+}
+.office-login-page .office-login-card button { min-height: 50px; background: #3558dc; border-color: #7892ff; }
+.office-login-page .office-login-card button:hover { background: #2947bf; }
+.office-login-page .office-login-card :is(input, button):focus-visible { outline: 3px solid #a9c5ff; outline-offset: 3px; }
+.office-login-page .office-login-card [role=alert] { color: #ffd9df; background: #401d2c; border-color: #a85d72; }
+@media (max-width: 480px) {
+  .office-login-page { padding: 20px 14px; }
+  .office-login-page .office-login-card { border-radius: 17px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .office-login-page::before { animation: none; }
+}
+@media (forced-colors: active) {
+  .office-login-page { background: Canvas; }
+  .office-login-page::before { display: none; }
+  .office-login-page .office-companycontrol-logo { background: white; forced-color-adjust: none; }
+  .office-login-page .office-companycontrol-logo > img { filter: none; mix-blend-mode: normal; }
+  .office-login-page .office-login-card { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none; }
+  .office-login-page .office-login-card :is(input, button) { border: 1px solid ButtonText; }
+}
