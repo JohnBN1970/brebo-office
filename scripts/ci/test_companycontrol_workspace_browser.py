@@ -562,6 +562,78 @@ window.addEventListener('message', event => {{
 </script></body></html>'''
 
 
+def check_portrait_login(browser: str, php: str, work: Path, artifacts: Path | None) -> None:
+    """Verify CSS trajectories on the real Sandbox login renderer, not a mock form."""
+    php_source = (
+        "putenv('OFFICE_BASE_PATH=/office-test');"
+        "require 'office-independent/src/Intake/OfficeMount.php';"
+        "require 'office-independent/src/Intake/WebsiteOfficeLoginFormRenderer.php';"
+        "echo (new Brebo\\Office\\Intake\\WebsiteOfficeLoginFormRenderer())->render('fixture',false);"
+    )
+    source = subprocess.check_output([php, "-r", php_source], cwd=ROOT, text=True)
+    source = inline_assets(source)
+    for name in ("companycontrol-login-globe.svg", "companycontrol-login-motion.svg"):
+        encoded = base64.b64encode((ROOT / "office-independent/resources" / name).read_bytes()).decode("ascii")
+        source = source.replace('url("' + name + '")', 'url("data:image/svg+xml;base64,' + encoded + '")')
+    checks = r"""
+<script>
+window.addEventListener('load', () => {
+  const failures = [];
+  const check = (condition, message) => { if (!condition) failures.push(message); };
+  const layer = () => getComputedStyle(document.body, '::before');
+  const control = document.querySelector('#office-login-motion-paused');
+  const card = document.querySelector('.office-login-card');
+  check(layer().animationName === 'office-login-mobile-travel', 'Mobile CSS motion missing');
+  const motion = () => document.getAnimations().find(a => a.animationName === 'office-login-mobile-travel');
+  const animation = motion();
+  check(!!animation, 'Mobile trajectory is not an actual CSS animation');
+  if (animation) {
+    animation.pause();
+    animation.currentTime = 0;
+    const before = layer().backgroundPosition;
+    animation.currentTime = 1500;
+    const after = layer().backgroundPosition;
+    check(before !== after, 'Light points do not change position');
+  }
+  check(getComputedStyle(card).backgroundColor === 'rgba(9, 18, 36, 0.67)' ||
+        parseFloat(getComputedStyle(card).backgroundColor.split(',').pop()) < 0.75,
+        'Portrait card obscures the globe');
+  check(card.getBoundingClientRect().width <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
+        'Login overflows portrait viewport');
+  check(document.querySelector('form').contains(control) === false && !control.name,
+        'Motion control must not change credential POST');
+  control.click();
+  check(layer().content === 'none' && !motion(), 'Pause does not stop portrait animation');
+  control.click();
+  check(layer().animationName === 'office-login-mobile-travel', 'Motion cannot resume');
+  parent.postMessage({kind: 'companycontrol-workspace-fixture', report: {failures, viewport: innerWidth}}, '*');
+});
+</script>
+"""
+    for width, height in ((320, 640), (390, 844), (430, 932)):
+        case = f"login-portrait-{width}"
+        page = work / f"{case}.html"
+        page.write_text(source.replace("</body>", checks + "</body>", 1))
+        wrapper = work / f"{case}-viewport.html"
+        wrapper.write_text(wrapper_for(page, width, "night").replace("height:1200px", f"height:{height}px"))
+        command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+                   "--force-device-scale-factor=1", f"--window-size={max(500, width)},{height+100}",
+                   "--virtual-time-budget=1500", "--dump-dom", "--user-data-dir=" + str(work / f"profile-{case}")]
+        if os.getuid() == 0:
+            command.append("--no-sandbox")
+        if artifacts:
+            command.append("--screenshot=" + str(artifacts / f"{case}.png"))
+        result = subprocess.run(command + [wrapper.as_uri()], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        parser = ResultParser()
+        parser.feed(result.stdout)
+        if result.returncode or not parser.result:
+            raise AssertionError(f"{case}: no valid browser result (exit {result.returncode})")
+        report = json.loads(parser.result)
+        if report["failures"] or report["viewport"] != width:
+            raise AssertionError(f"{case}: {report}")
+        print(f"COMPANYCONTROL_LOGIN_PORTRAIT {width}x{height}=PASS")
+
+
 def main() -> None:
     browser = os.environ.get("OFFICE_WORKSPACE_BROWSER") or shutil.which("google-chrome") or shutil.which("chromium")
     if not browser:
@@ -577,6 +649,7 @@ def main() -> None:
     failures = []
     with tempfile.TemporaryDirectory(prefix="companycontrol-browser-") as temporary:
         work = Path(temporary)
+        check_portrait_login(browser, php, work, artifacts)
         fixtures = work / "http-fixtures"
         for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php", "OfficeMarketingEditorialHttpTest.php", "OfficeCalcExecutionHandoffReadModelTest.php", "OfficeWorkspaceLinksHttpTest.php"):
             result = subprocess.run(
