@@ -103,11 +103,11 @@ try {
         }
     }
     echo "OFFICE_TEST_KOZIJNKLAAR_SCHEMA_PREFLIGHT_OK\n";
-    foreach (\\Brebo\\Office\\Intake\\OfficeCanonicalIntakeSchema::statements() as $sql) {
+    foreach (\Brebo\\Office\\Intake\\OfficeCanonicalIntakeSchema::statements() as $sql) {
         $db->exec($sql);
     }
-    $db->exec(\\Brebo\\Office\\Intake\\OfficeIntakeReplayGuard::schema());
-    foreach (\\Brebo\\Office\\Intake\\OfficeKozijnKlaarIntakeSchema::statements() as $sql) {
+    $db->exec(\Brebo\\Office\\Intake\\OfficeIntakeReplayGuard::schema());
+    foreach (\Brebo\\Office\\Intake\\OfficeKozijnKlaarIntakeSchema::statements() as $sql) {
         $db->exec($sql);
     }
     foreach ($expectedTables as $name) {
