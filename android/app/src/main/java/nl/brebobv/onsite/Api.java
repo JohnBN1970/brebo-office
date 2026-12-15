@@ -42,8 +42,37 @@ final class Api {
             }
         }finally{c.disconnect();}
     }
+    JSONArray officeMessages(String token)throws Exception{
+        if(!isCurrentOfficeTest()||token==null)throw new IOException("Berichten alleen op gekoppeld Office-test.");
+        return OfficeMessageContract.list(call("reports?mailbox=1",token,null));
+    }
+    void acknowledgeOfficeMessages(String token,java.util.List<String> ids,String action)throws Exception{
+        if(!isCurrentOfficeTest()||token==null)throw new IOException("Berichten alleen op gekoppeld Office-test.");
+        OfficeMessageContract.validateReceipt(call("reports?mailbox=1",token,OfficeMessageContract.receipt(ids,action)),ids,action);
+    }
+    byte[] downloadOfficeMessage(String token,String message,JSONObject document)throws Exception{
+        if(!isCurrentOfficeTest()||token==null||!OfficeMessageContract.messageId(message)||!OfficeMessageContract.document(document))
+            throw new IOException("Ongeldige bijlage.");
+        URL url=endpoint(BuildConfig.API_BASE_URL,"reports?mailbox=1&message_id="+message+"&document_id="+document.getString("id"));
+        HttpURLConnection c=(HttpURLConnection)url.openConnection();
+        c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);
+        c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("Accept","application/octet-stream");
+        int limit=document.getInt("byte_size");
+        try{
+            int code=c.getResponseCode();if(code!=200)throw new Failure(code);
+            String type=c.getContentType();
+            if(type==null||!"application/octet-stream".equalsIgnoreCase(type.split(";",2)[0].trim())||c.getContentLengthLong()>limit)
+                throw new IOException("Ongeldige bijlage.");
+            try(InputStream in=c.getInputStream()){
+                ByteArrayOutputStream data=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;
+                while((n=in.read(buffer))!=-1){if(data.size()>limit-n)throw new IOException("Bijlage te groot.");data.write(buffer,0,n);}
+                if(data.size()!=limit)throw new IOException("Onvolledige bijlage.");
+                return data.toByteArray();
+            }
+        }finally{c.disconnect();}
+    }
     JSONObject call(String path, String token, JSONObject body) throws Exception {
-        if ((path.equals("work-packages") || path.equals("reports") || path.equals("language")) && !isCurrentOfficeTest()) throw new IOException("Werkplek alleen op Office-test.");
+        if ((path.equals("work-packages") || path.equals("reports") || path.equals("reports?mailbox=1") || path.equals("language")) && !isCurrentOfficeTest()) throw new IOException("Werkplek alleen op Office-test.");
 
         HttpURLConnection c = (HttpURLConnection) endpoint(BuildConfig.API_BASE_URL, path).openConnection();
         c.setInstanceFollowRedirects(false);
@@ -59,7 +88,7 @@ final class Api {
             }
             int code = c.getResponseCode();
             if (code < 200 || code >= 300) throw new Failure(code);
-            if(path.equals("reports")||path.equals("language")) {
+            if(path.equals("reports")||path.equals("reports?mailbox=1")||path.equals("language")) {
                 String type=c.getContentType();
                 if(type==null||!"application/json".equalsIgnoreCase(type.split(";",2)[0].trim()))throw new IOException("Ongeldige ontvangstbevestiging.");
             }

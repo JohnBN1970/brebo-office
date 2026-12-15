@@ -13,6 +13,18 @@ De opdrachtgever geeft een functionele opdracht, beoordeelt het resultaat op Off
 7. Bewaar de vorige configuratie en release. Activeer de nieuwe private root atomair, voer echte HTTP-acceptatie uit en zet bij mislukking de vorige configuratie/release terug. Additieve tabellen blijven aanwezig; destructieve downmigraties zijn niet toegestaan.
 8. Controleer het daadwerkelijke jobresultaat. De shared-hostingroute publiceert `office-test-inventory.txt` en `office-test-acceptance.txt`. De VPS-route meldt release-SHA, HTTP en CSS-controles in het releaselog; een overgeslagen shared-hostingacceptatie is geen VPS-gebruikersacceptatie. Een groene bronpoort of SHA-match betekent geen functionele acceptatie.
 
+### Historische governance-incidenten onderscheiden
+
+De centrale VPS-release en de bestaande handmatige read-only command bridge gebruiken dezelfde `scripts/deployment/check_office_test_governance_readiness.sh`. `GOVERNANCE_INCIDENT_STATUS=HISTORICAL` betekent dat het laatst bewaarde incident vóór het huidige probevenster is geschreven; geen bewijs van een actuele storing, maar ook geen zelfstandig bewijs van herstel. `OBSERVED_IN_PROBE_WINDOW` vereist nader onderzoek; eenzelfde seconde aan de grens telt conservatief mee. `NOT_AVAILABLE`, `INVALID`, `SNAPSHOT_CHANGED`, `SNAPSHOT_UNAVAILABLE` en `TIMESTAMP_OUTSIDE_WINDOW` zijn geen succesvolle functionaliteitscontrole. De probe bewaart het incidentbestand ongewijzigd en publiceert alleen vaste gevalideerde velden en UTC-tijd; tijdloze nginx-fragmenten krijgen expliciet `GOVERNANCE_LOG_HISTORY_UNDATED=`. HTTP 302 toont alleen de loginbeveiliging; `QUALITY_AUTHENTICATED_ACCEPTANCE=NOT_VERIFIED_BY_PROBE` blijft expliciet. De centrale CI voert de zelftest met fictieve bestanden uit. Geen nieuwe workflow, migratie of bevoegdheid.
+
+### Verplichte centrale CSS-bronpoort
+
+De bestaande core-regressie van `office-test-all-modules-auto.yml` voert `python3 scripts/ci/check_companycontrol_inline_css.py --self-test` uit. Op elke PR naar develop vergelijkt dezelfde workflow de checkout met de exacte PR-base-SHA; op een develop-push wordt vergeleken met de vorige event-SHA. Een ontbrekend Git-object of nieuw/gewijzigd inline patroon laat de bestaande core-job falen; de release mag dan niet doorgaan. De checkout bewaart hiervoor de directe ouders (`fetch-depth: 2`); meerdere commits buiten de reguliere mergeprocedure worden niet stilzwijgend geaccepteerd.
+
+Scope: tracked PHP/HTML/Twig/JS/TS en vergelijkbare webbronnen in `office-independent`, `packages`, `integration-api`, `ios` en `android`, zonder testfixtures, docs, vendor/build-uitvoer of losse CSS-bestanden. Native app-layoutcode en afzonderlijke Drupal/website-thema's zijn geen CSS-bronnen in deze poort. De controle vergelijkt exacte inline fragmenten per bestand, inclusief duplicaten en gewijzigde bestaande fragmenten. Nieuwe of gekopieerde bestanden hebben geen impliciete vrijstelling. Bestaande ongewijzigde schuld blokkeert andere wijzigingen niet.
+
+De inventarisatie (`python3 scripts/ci/check_companycontrol_inline_css.py --inventory`) rapporteert aantallen per bestand en totaal, zonder runtimegegevens of broninhoud te publiceren. Ze draait bij wijziging van de guard en bij handmatige uitvoering van de bestaande workflow. Gebruik de uitkomst voor modulegewijze sanering onder #2037; hergebruik de centrale externe assets. Dit is een statische patrooncontrole, geen garantie op afwezigheid van alle runtime CSS-injectie; behoud de bestaande browser- en ingelogde acceptatie. Bij een terecht noodzakelijke uitzondering eerst inhoudelijke beoordeling; geen algemene bypass. De bestaande #1878-inventarisatiebranch hoeft niet blind gemerged te worden en er komt geen aparte CSS-workflow.
+
 ### Centrale mergewachtrij
 
 **Besluit opdrachtgever 13 december 2026:** de eerdere PR-voor-PR-wachtrij wordt een centraal integratieslot voor functionele batches. Parallel bouwen, gerichte branchtests en reviews blijven toegestaan. Bundel samenhangende PR's in één leidende integratiebranch/PR per batch, één gecombineerde integratie-CI, één develop-merge en één bestaande Office-test-release. De vaste [issue #2408](https://github.com/JohnBN1970/brebo-office/issues/2408) is de enige gezamenlijke intake en bevat het actuele besluit. Geen nieuwe workflow, branchbeschermingsregel of automatische merge; de coöperatieve Git-ref blijft het enige exclusieve slot.
@@ -181,6 +193,34 @@ Bij PENDING en volledige preflight, met expliciete bevestiging:
 
 Verwacht `ONSITE_PROJECT_REPORTS_SCHEMA=VERIFIED`. Geen automatische FPM-wijziging. Activeer pas daarna de twee nieuwe testflags `OFFICE_TEST_ONSITE_REPORTS_SCHEMA_VERIFIED=enabled` en `OFFICE_TEST_ONSITE_REPORTS_ENABLED=enabled` via bestaande bevoegde FPM-beheerroute, na backup en syntaxcontrole. De native project-, OnSite- en pakket-schemagates en private documentopslag blijven verplicht. Gebruik uitsluitend fictieve gegevens voor de ingelogde acceptatie. Test twee medewerkers, een andere projectmanager, herhaalde ontvangst, fotodownload, pakketintrekking, materiaalaanvraag zonder bestelling en beoordeling. Bewaar origineel transcript; nog geen echte audio of externe vertaling zonder afzonderlijke privacy-/provideracceptatie. Een mislukte DB-transactie kan een ongeregistreerd immutable bestand achterlaten; reconcileer veilig via bestaande opslagbeheer, verwijder niet blind een gedeelde hash.
 
+
+### OnSite uitgaande projectberichten — geregistreerde vervolgmigratie (#2546)
+
+De bestaande rapportmigratie moet eerst VERIFIED zijn. De additieve migratie `onsite-office-messages-20261214-v1` voegt uitsluitend expliciet verzonden berichten, persoonlijke ontvangst-/leesbevestigingen en verwijzingen naar bestaande private documenten toe. Interne historische beoordelingsnotities blijven intern. De centrale MariaDB-rapportfixture oefent ook deze migratie en rechten/retourketen. Geen nieuwe workflow, geen DDL op HTTP-verzoek.
+
+Pas na groene CI, reguliere merge, actieve Office-test-release en expliciete bevoegde rootvrijgave:
+
+    set -euo pipefail
+    ONSITE_SHA="$(basename "$(readlink -f /srv/brebo/office-test/current)")"
+    [[ "$ONSITE_SHA" =~ ^[a-f0-9]{40}$ ]]
+    test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$ONSITE_SHA"
+    ROOT="/srv/brebo/office-test/releases/$ONSITE_SHA/deployment/vps"
+    test "$(git hash-object "$ROOT/OfficeOnSiteOfficeMessagesSchema.php")" = 9724a84ef5debe329bfc185c241283fe88c8f1b3
+    test "$(git hash-object "$ROOT/onsite-office-messages-migrate.php")" = 48920987999381854d8403dea535f3cf766b351f
+    sudo install -o root -g root -m 0700 "$ROOT/OfficeOnSiteOfficeMessagesSchema.php" /usr/local/sbin/office-test-onsite-office-messages-schema.php
+    sudo install -o root -g root -m 0700 "$ROOT/onsite-office-messages-migrate.php" /usr/local/sbin/office-test-onsite-office-messages-migrate.php
+    test "$(sudo git hash-object /usr/local/sbin/office-test-onsite-office-messages-schema.php)" = 9724a84ef5debe329bfc185c241283fe88c8f1b3
+    test "$(sudo git hash-object /usr/local/sbin/office-test-onsite-office-messages-migrate.php)" = 48920987999381854d8403dea535f3cf766b351f
+    sudo php /usr/local/sbin/office-test-onsite-office-messages-migrate.php --plan "$ONSITE_SHA"
+
+Bij PENDING en volledige preflight, met expliciete bevestiging:
+
+    sudo php /usr/local/sbin/office-test-onsite-office-messages-migrate.php --apply "$ONSITE_SHA" CONFIRM-OFFICE-TEST-ONSITE-OFFICE-MESSAGES
+    sudo php /usr/local/sbin/office-test-onsite-office-messages-migrate.php --verify "$ONSITE_SHA"
+
+Verwacht `ONSITE_OFFICE_MESSAGES_SCHEMA=VERIFIED`. Via de bestaande bevoegde FPM-beheerroute pas na verificatie `OFFICE_TEST_ONSITE_OFFICE_MESSAGES_SCHEMA_VERIFIED=enabled` en `OFFICE_TEST_ONSITE_OFFICE_MESSAGES_ENABLED=enabled` vrijgeven, met behoud van alle bestaande rapport-/pakket-/native-gates. Houd `OFFICE_TEST_ONSITE_OFFICE_MESSAGE_AUDIO_ENABLED` uit totdat het bewaarbeleid en de toegang tot originele audio zijn goedgekeurd; alleen al geregistreerde WAV-bestanden worden geselecteerd, geen automatische opname of externe AI-verwerking.
+
+Acceptatie: vanuit Dossier → OnSite-meldingen → Verzend naar OnSite, kies fictieve medewerker A of een expliciet gekozen ploeg, schrijf tekst/OK, selecteer bestaande private PDF/JPEG/PNG (maximaal vijf; 25 MiB per bestand). Optioneel antwoord op een bestaande melding alleen aan de oorspronkelijke melder. Controleer Verzonden vóór ophalen, Ontvangen na gevalideerde app-ontvangst, Gelezen na expliciete knop; herhaalde verzending/receipt moet idempotent zijn. Controleer beide apps, A/B-isolatie, projectwisseling, intrekking, gewijzigde documentcontext en foutstatus bij ontbrekende vrijgave. Oude interne notities worden niet gepubliceerd. Pushnotificatie, opname van nieuwe audio rechtstreeks vanuit Office en gebruik met echte gegevens zijn nog niet vrijgegeven. Geen productie.
 
 ### OnSite gecombineerde medewerkersapp en taalservice (#2375)
 

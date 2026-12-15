@@ -39,7 +39,7 @@ final class OfficeProjectPortfolioView
             $html .= '<tr data-project-row><td>' . $escape($project['code'] ?? '') . '</td>'
                 . '<td><a href="' . $escape($url) . '">' . $escape($project['title'] ?? '') . '</a></td>'
                 . '<td>' . $escape(OfficeProjectPageStructure::statusLabel((string) ($project['status'] ?? ''))) . '</td>'
-                . '<td>' . OfficeProjectTrafficLight::render($project) . '</td>'
+                . '<td>' . OfficeProjectTrafficLight::render($project,$basePath==='/office-test') . '</td>'
                 . '<td>' . max(0, (int) ($project['building_count'] ?? 0)) . '</td></tr>';
         }
         if ($visibleRows === 0) $html .= '<tr><td colspan="5">Geen projecten gevonden voor deze selectie.</td></tr>';

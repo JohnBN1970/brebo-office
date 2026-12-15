@@ -43,6 +43,32 @@ jobs:
           --health-interval=10s --health-timeout=5s --health-retries=8
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Verify central CSS guard
+        run: python3 scripts/ci/check_companycontrol_inline_css.py --self-test
+      - name: Verify shallow checkout CSS base recovery
+        run: python3 scripts/ci/test_css_guard_shallow_base.py
+      - name: Reject new or changed inline CSS in CompanyControl
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+        env:
+          CSS_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CSS_BASE" =~ ^[0-9a-f]{40}$ ]]
+          # The event base can predate the shallow checkout of the regenerated PR merge.
+          if ! git cat-file -e "$CSS_BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --no-recurse-submodules --depth=1 origin "$CSS_BASE"
+          fi
+          git cat-file -e "$CSS_BASE^{commit}"
+          python3 scripts/ci/check_companycontrol_inline_css.py --base "$CSS_BASE"
+          if ! git diff --quiet "$CSS_BASE" HEAD -- scripts/ci/check_companycontrol_inline_css.py; then
+            python3 scripts/ci/check_companycontrol_inline_css.py --inventory
+          fi
+      - name: Inventory existing CompanyControl inline CSS on manual audit
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 scripts/ci/check_companycontrol_inline_css.py --inventory
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -62,6 +88,10 @@ jobs:
         run: python3 scripts/ci/test_vps_deploy_ref_race.py
       - name: Verify VPS CRM readiness diagnostics shell syntax
         run: bash -n scripts/deployment/check_office_test_vps_readiness.sh
+      - name: Verify read-only governance incident freshness
+        run: |
+          bash -n scripts/deployment/check_office_test_governance_readiness.sh
+          bash scripts/deployment/check_office_test_governance_readiness.sh --self-test
       - name: Verify Office-test migration statement parameter contracts
         run: python3 scripts/ci/test_office_test_migration_contract.py
       - name: Verify approved OnSite hours against disposable MariaDB
@@ -97,6 +127,23 @@ jobs:
           PHP
           php office-independent/tests/OfficeInnovationIdeaTest.php
           php office-independent/tests/OfficeInnovationIdeaHttpTest.php
+      - name: Verify private strategy revisions and employee timeline in disposable MariaDB
+        run: |
+          set -euo pipefail
+          php -r '$db=new PDO("mysql:host=127.0.0.1;port=3307","root","fixture-root-only",[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$db->exec("CREATE DATABASE office_strategy_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          OFFICE_STRATEGY_TEST_DSN='mysql:host=127.0.0.1;port=3307;dbname=office_strategy_ci;charset=utf8mb4' php office-independent/tests/OfficeStrategyTest.php
+      - name: Verify market-monitor feed contracts and isolated source-evidence migration
+        env:
+          OFFICE_MARKET_CI_DSN: mysql:host=127.0.0.1;port=3307;dbname=brebo_office_test;charset=utf8mb4
+          OFFICE_MARKET_CI_USER: innovation_ci
+          OFFICE_MARKET_CI_PASSWORD: innovation_ci_fixture
+        run: |
+          php office-independent/tests/OfficeMarketMonitorTest.php
+          php office-independent/tests/OfficeMarketMonitorMariaDbTest.php
+          php office-independent/tests/OfficeMarketMonitorAuthenticatedHttpTest.php
+          php office-independent/tests/OfficeMarketImpactContextTest.php
+          php office-independent/tests/OfficeMarketMonitorJobContractTest.php
+          bash -n office-independent/deployment/vps/market-monitor-install.sh
       - name: Verify connected Marketing workspace and intake boundaries
         run: |
           set -euo pipefail
@@ -429,6 +476,26 @@ jobs:
           php office-independent/tests/LegacyMaterialPriceAdapterTest.php
       - name: Validate governance integration
         run: php office-independent/tests/OfficeGovernanceIntegrationTest.php
+      - name: Verify quality, restpoints, protected photos and PDF markers against disposable MariaDB HTTP
+        env:
+          GOVERNANCE_QUALITY_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=governance_quality_ci;charset=utf8mb4
+          GOVERNANCE_QUALITY_TEST_USER: quality_ci
+          GOVERNANCE_QUALITY_TEST_PASSWORD: quality_ci_fixture
+        run: |
+          set -euo pipefail
+          php <<'PHP'
+          <?php
+          $db = new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4', 'root', 'report_ci_root', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec('CREATE DATABASE governance_quality_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+          $db->exec("CREATE USER 'quality_ci'@'%' IDENTIFIED BY 'quality_ci_fixture'");
+          $db->exec("GRANT ALL ON governance_quality_ci.* TO 'quality_ci'@'%'");
+          PHP
+          if ! test -x /usr/bin/pdftoppm; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends poppler-utils
+          fi
+          test -x /usr/bin/pdftoppm && test -x /usr/bin/timeout && test -x /usr/bin/prlimit
+          python3 office-independent/tests/OfficeGovernanceQualityHttpTest.py
       - name: Validate native work budget and costs
         run: |
           set -euo pipefail
@@ -458,6 +525,15 @@ jobs:
           set -euo pipefail
           php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_HOUR_EVIDENCE_CI_USER"), getenv("OFFICE_HOUR_EVIDENCE_CI_PASSWORD")); $db->exec("CREATE DATABASE finance_hour_evidence_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
           php office-independent/tests/OfficePurchaseHourEvidenceMigrationTest.php
+      - name: Verify exact Moneybird reference comparison on isolated MariaDB
+        env:
+          OFFICE_BANK_REFERENCE_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=finance_bank_reference_ci;charset=utf8mb4
+          OFFICE_BANK_REFERENCE_TEST_USER: root
+          OFFICE_BANK_REFERENCE_TEST_PASSWORD: report_ci_root
+        run: |
+          set -euo pipefail
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_BANK_REFERENCE_TEST_USER"), getenv("OFFICE_BANK_REFERENCE_TEST_PASSWORD")); $db->exec("CREATE DATABASE finance_bank_reference_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeFinanceBankViewTest.php
       - name: Verify Finance editor and debtor interactions
         run: |
           set -euo pipefail
@@ -480,6 +556,7 @@ jobs:
       - name: Validate dashboard calculations, privacy and preferences
         run: |
           php office-independent/tests/OfficeDashboardSuiteTest.php
+          php office-independent/tests/OfficeStrategyTest.php
           php office-independent/tests/OfficeVpsDashboardActivationTest.php
           php office-independent/tests/OfficePersonalDashboardIntegrationTest.php
           php office-independent/tests/OfficePersonalDashboardRouteTest.php
@@ -499,6 +576,11 @@ jobs:
           php office-independent/tests/OfficeTestProjectRoleSchemaMigrationContractTest.php
           php office-independent/tests/OfficeCrmDirectVpsPreflightContractTest.php
           php -l office-independent/src/Crm/OfficeCrmDirectProjectAcceptance.php
+      - name: Verify native planning Take-off release wiring
+        run: |
+          php office-independent/tests/test_project_planning_takeoff_gate.php
+          php office-independent/tests/test_project_planning_readiness.php
+          php office-independent/tests/test_project_planning_takeoff_wiring.php
       - name: Validate existing core contracts
         run: |
           set -euo pipefail
@@ -741,29 +823,5 @@ jobs:
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/office_test_vps -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" \
             'bash -s --' "$GITHUB_SHA" < scripts/deployment/check_office_test_vps_readiness.sh
           echo GOVERNANCE_READONLY_DIAGNOSTICS_START
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/office_test_vps -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE'
-          set -euo pipefail
-          root=/srv/brebo/office-test
-          release=$(readlink -f "$root/current")
-          [[ "$release" =~ ^/srv/brebo/office-test/releases/[a-f0-9]{40}$ ]]
-          echo "ACTIVE_RELEASE=${release##*/}"
-          php -l "$release/public/office-governance.php"
-          grep -Fq OFFICE_GOVERNANCE_FAILURE "$release/public/office-governance.php" && echo GOVERNANCE_DIAGNOSTICS=READY || echo GOVERNANCE_DIAGNOSTICS=MISSING
-          if test -w /srv/brebo/private/office-test-documents; then echo DOCUMENT_STORAGE=WRITABLE; else echo DOCUMENT_STORAGE=NOT_WRITABLE; fi
-          echo "QUALITY_HTTP=$(curl --max-time 15 -sS -o /dev/null -w '%{http_code}' https://office-test.brebobv.nl/office-test/kwaliteit)"
-          # Public repository: emit only the fixed diagnostic fields, never raw logs.
-          found=0
-          for log in /var/log/nginx/*error*.log; do
-            if test -r "$log"; then
-              found=1
-              grep -Eo 'OFFICE_GOVERNANCE_FAILURE incident=[a-f0-9]{16} module=quality class=[A-Za-z0-9_\\]+ code=[A-Za-z0-9]+ file=[A-Za-z0-9_.-]+ line=[0-9]+' "$log" | tail -10 || true
-            fi
-          done
-          echo "READABLE_ERROR_LOGS=$found"
-          incident=/srv/brebo/private/office-test-documents/.governance-latest-incident
-          if test -f "$incident" && test ! -L "$incident" && test -r "$incident"; then
-            head -c 512 "$incident" | grep -Ex 'OFFICE_GOVERNANCE_FAILURE incident=[a-f0-9]{16} module=quality class=[A-Za-z0-9_]+ code=[A-Za-z0-9]* file=[A-Za-z0-9_.-]+ line=[0-9]+' || echo PRIVATE_INCIDENT=INVALID
-          else
-            echo PRIVATE_INCIDENT=NOT_AVAILABLE
-          fi
-          REMOTE
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/office_test_vps -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" \
+            'bash -se' < scripts/deployment/check_office_test_governance_readiness.sh

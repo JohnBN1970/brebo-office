@@ -13,11 +13,16 @@ try{
   $actor=$operator->operatorId;$ledger=new \Brebo\Office\Finance\Center\Ledger($db,$actor);$ledger->authorize();$write=(new \Brebo\Office\Finance\OfficeFinanceAccess($db,$actor))->allows('draft_edit');$planning=new \Brebo\Office\Finance\Center\Planning($db,$actor);$report=new \Brebo\Office\Finance\Center\Report($db,$actor);
   if(session_status()!==PHP_SESSION_ACTIVE){session_name('brebo_finance_center');session_set_cookie_params(['secure'=>true,'httponly'=>true,'samesite'=>'Strict','path'=>'/office-test']);session_start();}
   $_SESSION['center_csrf']??=bin2hex(random_bytes(32));$_SESSION['center_command']??=bin2hex(random_bytes(16));$csrf=(string)$_SESSION['center_csrf'];$today=(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');$error='';$posted=[];$tab=is_string($_GET['tab']??null)?$_GET['tab']:'overview';
-  $investmentPreview=null;$investmentRows='';$investmentStart='';
+  $investmentPreview=null;$investmentRows='';$investmentStart='';$investmentVariance=null;$investmentActualRows='';$investmentActualSource='';
   if($method==='POST'&&($_POST['action']??null)==='investment_preview'){
     if(!is_string($_POST['csrf']??null)||!hash_equals($csrf,$_POST['csrf'])){http_response_code(403);exit('Actie niet bevestigd.');}
     $tab='investments';$investmentRows=is_string($_POST['cash_flows']??null)?$_POST['cash_flows']:'';$investmentStart=is_string($_POST['start_month']??null)?$_POST['start_month']:'';
-    try{$investmentPreview=\Brebo\Office\Finance\Center\InvestmentPreview::calculate($investmentStart,$investmentRows);}catch(InvalidArgumentException $e){$error=$e->getMessage();}
+    $investmentActualRows=is_string($_POST['investment_actual_rows']??null)?$_POST['investment_actual_rows']:'';
+    $investmentActualSource=is_string($_POST['investment_actual_source']??null)?$_POST['investment_actual_source']:'';
+    try{
+      $investmentPreview=\Brebo\Office\Finance\Center\InvestmentPreview::calculate($investmentStart,$investmentRows);
+      $investmentVariance=\Brebo\Office\Finance\Center\InvestmentVariance::compare($investmentPreview,$investmentActualRows,$investmentActualSource,$today);
+    }catch(InvalidArgumentException $e){$error=$e->getMessage();}
   }elseif($method==='POST'){
     if(!$write||!is_string($_POST['csrf']??null)||!hash_equals($csrf,$_POST['csrf'])||($_POST['confirmed']??'')!=='yes'){http_response_code(403);exit('Actie niet bevestigd.');}
     try{
@@ -51,7 +56,8 @@ try{
       if(!isset($reviewPreview)){header('Location: /office-test/finance/administratie?tab='.rawurlencode($tab).(isset($reviewedPurchase)?'&purchase='.$reviewedPurchase:(isset($bookedPurchase)?'&posting='.$bookedPurchase:($action==='payment'&&$v('entity_type')==='expense'?'&posting='.$id():''))),true,303);exit;}
     }catch(InvalidArgumentException|DomainException $e){$error=$e->getMessage();$posted=$_POST;}catch(PDOException $e){$error='De registratie is niet opgeslagen. Controleer of de bron, bankreferentie of kostprijs al is verwerkt; laad de actuele stand opnieuw.';$posted=$_POST;}
   }
-  $data=$report->read($today);$data['investment_preview']=$investmentPreview;$data['investment_rows']=$investmentRows;$data['investment_start']=$investmentStart;$data['bank_access']=$ledger->bankAccess();
+  $data=$report->read($today);$data['investment_preview']=$investmentPreview;$data['investment_rows']=$investmentRows;$data['investment_start']=$investmentStart;$data['investment_variance']=$investmentVariance;$data['investment_actual_rows']=$investmentActualRows;$data['investment_actual_source']=$investmentActualSource;$data['bank_access']=$ledger->bankAccess();
+  if($tab==='purchases')$data['purchase_filters']=array_intersect_key($_GET,array_flip(['q','status','process','payment_status','sort','page','selection','selected']));
   if(isset($reviewPurchase)||isset($_GET['purchase'])){$data['purchase_preview']=$ledger->purchase($reviewPurchase??\Brebo\Office\Finance\Center\Amounts::id($_GET['purchase']));if($write&&\Brebo\Office\Finance\Center\PurchaseHourEvidence::available($db)){
     $week=is_string($_GET['hour_week']??null)?$_GET['hour_week']:'';
     $data['purchase_hour_week']=$week;

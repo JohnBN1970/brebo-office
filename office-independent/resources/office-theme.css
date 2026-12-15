@@ -93,7 +93,87 @@ html[data-office-theme=night] .office-ui .inzet-team-warning { color:#ffd18e; }
 .office-ui .inzet-new-shift form { display:flex;gap:8px;align-items:end;flex-wrap:wrap; }
 .office-ui .inzet-new-shift form :is(select,input:not([type=hidden])) { max-width:100%;min-width:0;width:auto; }
 .office-ui .inzet-live-panel table { min-width:780px;display:table; }
+.office-ui .inzet-live-panel table.inzet-live-summary { min-width:0;width:100%;table-layout:fixed;border-collapse:collapse; }
+.office-ui .inzet-live-summary :is(th,td) { padding:8px;overflow-wrap:anywhere;vertical-align:middle; }
+.office-ui .inzet-live-summary :is(th,td):last-child { width:42%;text-align:right; }
+.office-ui .inzet-live-hours { display:inline-flex;align-items:center;justify-content:center;gap:6px;max-width:100%;padding:4px 7px;border-radius:6px;font-weight:700;font-variant-numeric:tabular-nums;white-space:normal; }
+.office-ui .inzet-live-green { background:#edf9f0;color:#146339; }
+.office-ui .inzet-live-orange { background:#fff4e5;color:#92400e; }
+.office-ui .inzet-live-red { background:#fef2f2;color:#a21c1c; }
+.office-ui .inzet-live-neutral { background:var(--office-raised);color:var(--office-ink); }
+html[data-office-theme=night] .office-ui .inzet-live-green { background:#182d25;color:#a0e9b9; }
+html[data-office-theme=night] .office-ui .inzet-live-orange { background:#33291d;color:#ffd18e; }
+html[data-office-theme=night] .office-ui .inzet-live-red { background:#382329;color:#ffb6bf; }
+.office-ui .inzet-live-status-text { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
+.office-ui .inzet-live-details { margin-top:10px; }
+.office-ui .inzet-live-details > summary { cursor:pointer;color:var(--office-ink);font-weight:600; }
+.office-ui .inzet-live-panel [hidden] { display:none!important; }
 @media(max-width:700px){.office-ui :is(.inzet-week,.inzet-planning,.inzet-new-shift,.inzet-live-panel,.inzet-shift-picker){padding:10px}.office-ui .inzet-new-shift form{display:grid}.office-ui .inzet-new-shift form :is(select,input:not([type=hidden])){width:100%}}
+/* Personnel and Inzet review: existing shared theme, no local CSS or injected styles. */
+.office-ui .office-record-actions{display:flex;flex-wrap:wrap;align-items:center;gap:18px;margin:14px 0 20px}
+.office-ui .office-record-action{color:var(--office-blue);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.office-ui .office-record-action-delete{color:#a21d22}
+html[data-office-theme=night] .office-ui .office-record-action-delete{color:#ffb6b6}
+.office-ui .office-record-action:focus-visible{outline:2px solid var(--office-blue);outline-offset:3px}
+body.office-ui:is(.office-personnel-page,.office-inzet-import-page,.office-onsite-review-page) .office-shell>main{width:100%;max-width:none;min-width:0}
+body.office-ui:is(.office-personnel-page,.office-inzet-import-page,.office-onsite-review-page) main>section,
+.office-ui .office-personnel-preview{min-width:0;max-width:100%;margin:16px 0;padding:clamp(14px,2vw,24px);background:var(--office-surface);color:var(--office-ink);border:1px solid var(--office-line);border-radius:8px}
+.office-ui .office-personnel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.office-ui .office-personnel-row{display:block;padding:14px;border:1px solid var(--office-line);border-radius:8px;margin:8px 0;text-decoration:none;overflow-wrap:anywhere}
+.office-ui .office-personnel-row:hover{background:var(--office-raised)}
+.office-ui.office-personnel-page main section small,.office-ui .office-personnel-archive small,.office-ui .office-personnel-meta,.office-ui .office-personnel-hint{color:var(--office-muted)}
+.office-ui.office-personnel-page main section form,.office-ui .office-personnel-archive{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:12px 0;max-width:none;min-width:0}
+.office-ui.office-personnel-page main section form.office-personnel-edit{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}
+.office-ui .office-personnel-edit>fieldset{grid-column:1/-1}
+.office-ui.office-personnel-page main section form label,.office-ui .office-personnel-field{display:flex;flex-direction:column;gap:6px;min-width:0;font-weight:600;margin:0}
+.office-ui.office-personnel-page main section label:has(input[type=checkbox]),.office-ui .office-personnel-check,.office-ui .office-review-check{display:flex;flex-direction:row;align-items:flex-start;gap:8px}
+.office-ui.office-personnel-page main section fieldset{min-width:0;max-width:100%;border:1px solid var(--office-line);border-radius:8px;padding:12px}
+.office-ui .office-personnel-edit fieldset{display:flex;flex-wrap:wrap;gap:12px}
+.office-ui .office-personnel-preview h3{margin:0 0 8px}
+.office-ui .office-personnel-meta{margin:0 0 8px}
+.office-ui .office-personnel-hint{margin:12px 0 16px}
+.office-ui .office-personnel-preview .office-personnel-preview-fields{border:0;margin:0;padding:0;min-width:0}
+.office-ui .office-personnel-preview-fields>section{margin:0 0 16px;padding:12px;border:1px solid var(--office-line);border-radius:8px;background:var(--office-raised)}
+.office-ui .office-personnel-preview-fields h4{margin:0 0 12px}
+.office-ui .office-personnel-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;min-width:0}
+:is(.office-ui.office-personnel-page main section,.office-ui .office-personnel-preview,.office-ui .office-personnel-archive,.office-ui.office-inzet-import-page .inzet-review,.office-ui.office-onsite-review-page main>form) :is(input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea){min-width:0;max-width:100%;min-height:40px;padding:8px 10px;border:1px solid var(--office-line);border-radius:6px;background:var(--office-surface);color:var(--office-ink);font:inherit}
+.office-ui .office-personnel-field :is(input,select),.office-ui .office-personnel-edit>label :is(input,select){width:100%}
+:is(.office-ui.office-personnel-page main section,.office-ui .office-personnel-preview,.office-ui.office-onsite-review-page main>form) input:is([type=checkbox],[type=radio]){width:18px;height:18px;min-height:18px;max-width:18px;padding:0;margin:2px 0 0;flex:0 0 auto;accent-color:#175a91}
+.office-ui .office-personnel-skill{border:1px solid var(--office-line);border-radius:6px;padding:8px}
+.office-ui .office-personnel-preview .phone-flag{display:none}
+.office-ui .office-personnel-preview .phone-code-picker:has(select option[value="NL"]:checked) .phone-flag-NL,
+.office-ui .office-personnel-preview .phone-code-picker:has(select option[value="BE"]:checked) .phone-flag-BE,
+.office-ui .office-personnel-preview .phone-code-picker:has(select option[value="DE"]:checked) .phone-flag-DE,
+.office-ui .office-personnel-preview .phone-code-picker:has(select option[value="PL"]:checked) .phone-flag-PL,
+.office-ui .office-personnel-preview .phone-code-picker:has(select option[value="RO"]:checked) .phone-flag-RO,
+.office-ui .office-personnel-preview .phone-code-picker:has(select option[value="TR"]:checked) .phone-flag-TR{display:inline-flex}
+.office-ui .office-personnel-preview .phone-code-picker{display:flex;align-items:center;gap:10px;border:1px solid var(--office-line);border-radius:6px;background:var(--office-surface);padding:0 8px;min-width:0}
+.office-ui .office-personnel-preview .phone-code-picker select{border:0;background:transparent;flex:1;min-width:0}
+:is(.office-ui.office-personnel-page main section,.office-ui .office-personnel-archive,.office-ui.office-inzet-import-page .inzet-review,.office-ui.office-onsite-review-page main>form) button{padding:9px 14px;border:1px solid #175a91;border-radius:6px;background:#175a91;color:#fff;font:inherit;font-weight:650;cursor:pointer;min-height:40px;max-width:100%;white-space:normal}
+:is(.office-ui.office-personnel-page main,.office-ui .office-personnel-preview,.office-ui.office-inzet-import-page .inzet-review,.office-ui.office-onsite-review-page main) :is(button,input,select,textarea,a,summary):focus-visible{outline:2px solid var(--office-blue);outline-offset:3px}
+.office-ui.office-inzet-import-page main .inzet-review{min-width:0}
+.office-ui.office-inzet-import-page .inzet-review details{margin:14px 0}
+.office-ui.office-inzet-import-page .inzet-review summary{font-weight:650;cursor:pointer}
+.office-ui.office-inzet-import-page .inzet-review li{overflow-wrap:anywhere}
+.office-ui.office-inzet-import-page .inzet-review fieldset{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0;border:1px solid var(--office-line);border-radius:8px;padding:12px}
+:is(.office-ui.office-inzet-import-page .inzet-table-scroll,.office-ui.office-onsite-review-page .office-review-scroll){max-width:100%;min-width:0;overflow-x:auto;overscroll-behavior-inline:contain;margin:14px 0;border:1px solid var(--office-line);border-radius:8px}
+:is(.office-ui.office-inzet-import-page .inzet-table-scroll,.office-ui.office-onsite-review-page .office-review-scroll) table{width:100%;border-collapse:collapse;min-width:620px}
+.office-ui.office-inzet-import-page .inzet-table-scroll table.inzet-issues{min-width:1280px}
+:is(.office-ui.office-inzet-import-page .inzet-table-scroll,.office-ui.office-onsite-review-page .office-review-scroll) :is(th,td){text-align:left;padding:9px;border-bottom:1px solid var(--office-line);vertical-align:top}
+:is(.office-ui.office-inzet-import-page .inzet-table-scroll,.office-ui.office-onsite-review-page .office-review-scroll) th{background:var(--office-raised);color:var(--office-ink);white-space:nowrap}
+.office-ui.office-inzet-import-page .inzet-issues td:nth-child(4),.office-ui.office-inzet-import-page .inzet-issues td:nth-child(5){min-width:130px}
+.office-ui.office-inzet-import-page .inzet-issues td:last-child{min-width:280px}
+.office-ui.office-inzet-import-page .inzet-decision-form{display:grid;gap:8px;min-width:260px;max-width:none}
+.office-ui.office-inzet-import-page .inzet-decision-form :is(select,textarea){width:100%}
+.office-ui.office-inzet-import-page .inzet-decision-form textarea{resize:vertical}
+.office-ui.office-inzet-import-page .inzet-saved-note{white-space:pre-wrap;overflow-wrap:anywhere}
+.office-ui.office-onsite-review-page main .office-review-decision{display:flex;flex-wrap:wrap;align-items:end;gap:10px 12px;margin:12px 0;padding:14px;border:1px solid var(--office-line);border-radius:8px;background:var(--office-surface);max-width:none;min-width:0}
+.office-ui.office-onsite-review-page .office-review-decision>:is(p,span,small){flex:1 0 100%;min-width:0;overflow-wrap:anywhere}
+.office-ui.office-onsite-review-page .office-review-decision>label{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%}
+.office-ui.office-onsite-review-page .office-review-check{margin:8px 0}
+.office-ui :is(.office-review-scroll,.inzet-table-scroll):focus-visible{outline:2px solid var(--office-blue);outline-offset:2px}
+@media(max-width:700px){.office-ui.office-personnel-page main section form.office-personnel-edit,.office-ui .office-personnel-grid{grid-template-columns:minmax(0,1fr)}.office-ui.office-inzet-import-page .inzet-review fieldset{display:grid;grid-template-columns:minmax(0,1fr)}.office-ui.office-onsite-review-page .office-review-decision>label{flex:1 1 100%}}
+
 /* Native Inzet: no page-local presentation stylesheet. */
 .office-ui .inzet-workspace { --inzet-muted:#475569;width:100%;min-width:0;max-width:100%;padding:16px;border:1px solid var(--office-line);border-radius:12px;background:var(--office-surface);color:var(--office-ink); }
 html[data-office-theme=night] .office-ui .inzet-workspace { --inzet-muted:var(--office-muted); }
@@ -484,3 +564,13 @@ body.office-mail-page main #mail-ai .mail-invoice-fields { display:grid;grid-tem
 body.office-mail-page main #mail-ai .mail-invoice-fields dt { font-weight:600; }
 body.office-mail-page main #mail-ai .mail-invoice-fields dd { margin:0;min-width:0;overflow-wrap:anywhere; }
 @media (max-width:620px) { body.office-mail-page main #mail-ai .mail-invoice-fields { grid-template-columns:minmax(0,1fr);gap:3px; } body.office-mail-page main #mail-ai .mail-invoice-fields dd { margin-bottom:8px; } }
+
+
+/* Shared risk indicator and Inzet supplier register: use semantic classes. */
+.office-ui .office-traffic-light{display:inline-flex;align-items:center;gap:7px;cursor:help;max-width:100%}
+.office-ui .office-traffic-dot{display:inline-block;width:12px;height:12px;border-radius:50%;flex:none;background:#64748b}
+.office-ui .office-traffic-dot-red{background:#b91c1c}
+.office-ui .office-traffic-dot-orange{background:#b45309}
+.office-ui .office-traffic-dot-green{background:#15803d}
+.office-ui .office-traffic-dot-gray{background:#64748b}
+.office-ui .office-inzet-supplier-weeks{margin-top:20px;min-width:0;overflow-x:auto}

@@ -79,7 +79,9 @@ final class OfficeOnSiteApprovalService
         $in=new DateTimeImmutable($events[$inEventId]['occurred_at_utc'],new DateTimeZone('UTC'));
         $out=new DateTimeImmutable($events[$outEventId]['occurred_at_utc'],new DateTimeZone('UTC'));
         $seconds=$out->getTimestamp()-$in->getTimestamp();
-        if ($seconds<1 || $seconds>86400) throw new \DomainException('Invalid OnSite session duration');
+        // Rejection records zero payable time for a verified positive interval.
+        // Overlong evidence must be rejectable; approval retains the 24-hour limit.
+        if ($seconds<1) throw new \DomainException('Invalid OnSite session duration');
         $personId=filter_var($events[$inEventId]['person_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if (!is_int($personId)) throw new \DomainException('Unmapped OnSite person');
         $history=$this->db->prepare("SELECT event_id,person_id,project_id,zone_id,event_kind,occurred_at_utc

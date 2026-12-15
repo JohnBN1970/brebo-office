@@ -22,3 +22,19 @@ foreach (['function forManagerWeek(', 'presence_week_history_incomplete', "REPLA
  if (!str_contains($repository,$part)) throw new RuntimeException('Missing complete week guard: '.$part);
 }
 echo "ONSITE_REJECTION_CONTRACT_OK\n";
+
+
+require_once dirname(__DIR__).'/src/Inzet/OfficeOnSiteReviewPresentation.php';
+$presentation=\Brebo\Office\Inzet\OfficeOnSiteReviewPresentation::class;
+$start='2026-12-12T23:57:00Z';$end='2026-12-14T05:32:00Z';
+$seconds=(new DateTimeImmutable($end))->getTimestamp()-(new DateTimeImmutable($start))->getTimestamp();
+if($presentation::duration($seconds)!=='29:35'||!$presentation::exception($seconds)
+    ||$presentation::week($start,$end)!=='2026-W51')throw new RuntimeException('Overlong cross-week session must remain visible for review');
+if($presentation::exception(8*3600)||$presentation::duration(3*3600+9*60)!=='3:09')
+    throw new RuntimeException('Normal evidence duration format changed');
+$project=file_get_contents(dirname(__DIR__).'/public/office-project.php');
+foreach(['project-hours-action','project-hours-exception','office_onsite_hours_decisions','/inzet/onsite/uren-beoordelen?id='] as $part)
+    if(!str_contains($project,$part))throw new RuntimeException('Missing project review contract: '.$part);
+foreach(['Afkeuren (geen uren boeken)','Goedkeuren niet toegestaan.','OfficeOnSiteReviewPresentation::local($finish)'] as $part)
+    if(!str_contains($page,$part))throw new RuntimeException('Missing exceptional session handling: '.$part);
+echo "ONSITE_PROJECT_HOURS_REVIEW_CONTRACT_OK\n";

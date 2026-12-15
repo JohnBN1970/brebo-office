@@ -223,3 +223,46 @@ describe("innovation route readiness without a provider request",()=>{
     expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(probe),headers:{"Content-Type":"application/json"}}),flags)).status).toBe(401);
   });
 });
+
+
+describe("signed weekly market research through real Worker and mocked provider",()=>{
+  const flags={...enabled,OFFICE_AGENT_MARKET_WEEK_ENABLED:"enabled",OFFICE_AGENT_MARKET_WEEK_PUBLIC_VERIFIED:"enabled"};
+  const week=(date="2026-12-14")=>({kind:"market_week_research",week_end:date,public_scope_confirmed:true});
+  const isolated=()=>{
+    const guard=env.USAGE_GUARD.getByName("market-week-"+crypto.randomUUID());
+    return {...flags,USAGE_GUARD:{getByName:()=>guard}} as unknown as Env;
+  };
+  it("enforces both separate flags, signature, request schema and replay; only public date reaches provider",async()=>{
+    const f=isolated(), data=week();
+    expect((await worker.fetch(await request(data),env)).status).toBe(404);
+    for(const flag of ["OFFICE_AGENT_MARKET_WEEK_ENABLED","OFFICE_AGENT_MARKET_WEEK_PUBLIC_VERIFIED"])
+      expect((await worker.fetch(await request(data),{...f,[flag]:"disabled"})).status).toBe(404);
+    expect((await worker.fetch(new Request("https://example.test"+path,{method:"POST",body:JSON.stringify(data),headers:{"Content-Type":"application/json"}}),f)).status).toBe(401);
+    for(const bad of [{...data,actorId:"7"},{...data,projectId:"42"},{...data,question:"private"},{...data,public_scope_confirmed:false},{...data,week_end:"2026-12-13"}])
+      expect((await worker.fetch(await request(bad),f)).status).toBe(400);
+    const id=crypto.randomUUID(), response=await worker.fetch(await request(data,id),f);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store, private");
+    expect(await response.json()).toMatchObject({status:"ok",request_id:id,proposal:{humanReviewRequired:true,suggestedTools:[],source:{week_end:"2026-12-14"},
+      marketWeekResearch:{status:"sources_found",human_review_required:true,search_calls:1,response_sha256:expect.stringMatching(/^[a-f0-9]{64}$/),
+        items:[{publication_date:"2026-12-09",category:"materiaal",reserve:"Mogelijk hoger",sources:[{url:"https://www.cbs.nl/nl-nl/nieuws/voorbeeld",title:"Fictieve CI-bron"}]}]}}});
+    expect((await worker.fetch(await request(data,id),f)).status).toBe(409);
+  });
+  it("distinguishes no sources, malformed evidence, provider outage and timeout",async()=>{
+    const f=isolated();
+    const empty=await worker.fetch(await request(week("2026-12-07")),f);
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toMatchObject({proposal:{marketWeekResearch:{status:"no_sources",items:[]}}});
+    expect((await worker.fetch(await request(week("2026-11-30")),f)).status).toBe(502);
+    expect((await worker.fetch(await request(week("2026-11-23")),f)).status).toBe(502);
+    expect((await worker.fetch(await request(week("2026-11-16")),f)).status).toBe(504);
+  });
+  it("requires budget before searching and offers a no-spend signed route readiness probe",async()=>{
+    const f={...isolated(),MONTHLY_TOKEN_BUDGET:"1"} as unknown as Env;
+    const id=crypto.randomUUID(), probe={kind:"market_week_research"};
+    const response=await worker.fetch(await request(probe,id),f);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({status:"error",request_id:id,error:{code:"invalid_request",message:"Invalid weekly market research request."}});
+    expect((await worker.fetch(await request(week()),f)).status).toBe(429);
+  });
+});

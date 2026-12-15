@@ -42,7 +42,8 @@ final class OfficeCanonicalIntakeBuildingHandoff
             $mapped['source'],
             $mapped['request'],
             $mapped['relation_id'],
-            $mapped['marketing_attribution']
+            $mapped['marketing_attribution'],
+            $mapped['kozijnklaar_details'] ?? null
         );
         return [
             'request_id' => $id,

@@ -7,6 +7,14 @@ use Brebo\Office\Materials\{MaterialCatalogReadModel,OfficeMaterialAccess};
 final class OfficeCalcDraftMaterialSource
 {
     public function __construct(private readonly MaterialCatalogReadModel $catalog,private readonly OfficeMaterialAccess $access){}
+    /** Resolve immutable, explicit stock attributes without trusting client dimensions or price. */
+    public function chooseLinearStock(string $actor,int $supplierArticle,int $reviewedPrice,string $date):array
+    {
+        if(!$this->access->allows($actor,'read'))throw new \DomainException('Geen leesrecht op de materialenprijslijst.');
+        $stock=$this->catalog->currentLinearStock($supplierArticle,$reviewedPrice,$date);
+        if($stock===null)throw new \DomainException('Geen actuele beoordeelde handelslengte voor dit artikel en deze prijsrevisie.');
+        return $stock;
+    }
     public function choose(string $actor,int $supplierArticle,int $reviewedPrice,string $date):array
     {
         if(!$this->access->allows($actor,'read'))throw new \DomainException('Geen leesrecht op de materialenprijslijst.');

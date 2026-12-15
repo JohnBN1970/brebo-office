@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = (
     "projects", "builder", "wallboard", "finance", "builder-zero", "projects-zero",
     "marketing", "marketing-empty", "marketing-unavailable",
-    "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring",
+    "marketing-editor", "marketing-campaigns", "marketing-projects", "marketing-12build", "marketing-monitoring", "marketing-annual-plan",
     "project-dashboard", "project-dashboard-hours", "project-dashboard-progress",
     "project-execution", "project-handover", "project-packages", "project-dossier", "calc-start", "inzet-planning", "inzet-dashboard", "mail-inbox", "mail-reader", "sales-invoice",
 )
@@ -416,6 +416,34 @@ window.addEventListener('load', () => setTimeout(() => {
     check(!!form?.querySelector('button[value=export]'), 'Concept download missing');
     check(!!document.querySelector('.mk-content-preview'), 'Editorial preview missing');
     check(!document.querySelector('.mk-content-preview img,.mk-content-preview script'), 'Private preview loads external content');
+  }
+  if (config.fixture === 'marketing-annual-plan') {
+    const form=document.querySelector('[data-marketing-editor]');
+    const budget=form?.querySelector('[data-plan-row-editor=plan_budget]');
+    const campaign=form?.querySelector('[data-plan-row-editor=plan_campaigns]');
+    check(!!budget && !!campaign,'Structured annual plan editors missing');
+    check(budget?.querySelectorAll('[data-plan-row]').length===2 && campaign?.querySelectorAll('[data-plan-row]').length===1,'Imported plan rows changed');
+    check(document.querySelectorAll('.mk-plan-calendar .mk-plan-active').length===3,'Campaign calendar month allocation incorrect');
+    check(!form?.querySelector('button[value=ai],button[value=prompt]'),'Internal plan exposed external AI actions');
+    for(const region of document.querySelectorAll('.mk-plan-table')) {
+      check(region.getBoundingClientRect().right<=innerWidth+1 && getComputedStyle(region).overflowX==='auto','Plan table escapes its scroll region');
+    }
+    const raw=form?.elements.namedItem('plan_budget');
+    if(budget && raw) {
+      const original=raw.value;
+      budget.querySelector('[data-plan-add]')?.click();
+      const last=budget.querySelector('[data-plan-row]:last-child');
+      check(!!last && budget.querySelectorAll('[data-plan-row]').length===3,'Cannot add a budget row');
+      const label=last?.querySelector('[data-plan-field="1"]');
+      const amount=last?.querySelector('[data-plan-field="2"]');
+      if(label && amount) {
+        label.value='Fictieve extra regel';label.dispatchEvent(new Event('input',{bubbles:true}));
+        amount.value='12,50';amount.dispatchEvent(new Event('input',{bubbles:true}));
+        check(raw.value.includes('media | Fictieve extra regel | 12,50'),'Row editing did not update canonical submitted form');
+      }
+      last?.querySelector('[data-plan-remove]')?.click();
+      check(raw.value===original,'Removing temporary budget row changed original values');
+    }
   }
   if (config.fixture === 'marketing-12build') {
     check(!!document.querySelector('[data-integration-state=unverified]'), '12Build connection incorrectly claimed verified');

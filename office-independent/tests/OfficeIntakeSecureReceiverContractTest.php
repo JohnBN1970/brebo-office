@@ -7,7 +7,8 @@ if (!is_string($code)) {
 }
 $positions = [];
 foreach ([
-    'strlen($rawBody) > 8192',
+    '$maxBytes = $source === \'kozijnklaar\' ? 49152 : 8192;',
+    'strlen($rawBody) > $maxBytes',
     '$this->authenticator->verify',
     'json_decode($rawBody',
     "(\$envelope['source'] ?? null) !== \$source",

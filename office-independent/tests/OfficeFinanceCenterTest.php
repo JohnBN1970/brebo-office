@@ -24,8 +24,8 @@ INSERT INTO office_finance_invoice_lines VALUES(1,1,1,'Material','1','100','100.
 CREATE TABLE office_finance_invoice_events(id INTEGER PRIMARY KEY,invoice_id INTEGER,event_type TEXT,operator_id TEXT,event_data TEXT);
 CREATE TABLE office_inzet_people(id INTEGER PRIMARY KEY);INSERT INTO office_inzet_people VALUES(7);
 CREATE TABLE office_onsite_event_inbox(event_id TEXT,person_id INTEGER,project_id TEXT,occurred_at_utc TEXT);INSERT INTO office_onsite_event_inbox VALUES('in',7,'10','2026-11-02T07:00:00Z'),('out',7,'10','2026-11-02T08:30:00Z');
-CREATE TABLE office_inzet_approved_hours(id INTEGER PRIMARY KEY,person_id INTEGER,project_id INTEGER,work_date TEXT,approved_seconds INTEGER,approved_at TEXT);INSERT INTO office_inzet_approved_hours VALUES(1,7,10,'2026-11-02',5400,'2026-11-03');
-CREATE TABLE office_inzet_actual_labour_costs(id INTEGER PRIMARY KEY,approved_hours_id INTEGER,project_id INTEGER,work_date TEXT,amount_cents INTEGER,source_sha256 TEXT);
+CREATE TABLE office_inzet_approved_hours(id INTEGER PRIMARY KEY,person_id INTEGER,project_id INTEGER,work_date TEXT,approved_seconds INTEGER,approved_at TEXT,source_sha256 CHAR(64));INSERT INTO office_inzet_approved_hours VALUES(1,7,10,'2026-11-02',5400,'2026-11-03','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+CREATE TABLE office_inzet_actual_labour_costs(id INTEGER PRIMARY KEY,approved_hours_id INTEGER,project_id INTEGER,work_date TEXT,amount_cents INTEGER,source_sha256 CHAR(64),person_id INTEGER,approved_seconds INTEGER);
 CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY,display_name TEXT,legal_name TEXT,email TEXT,invoice_email TEXT,offer_email TEXT,street TEXT,postal_code TEXT,city TEXT,country_code TEXT,vat_number TEXT,status TEXT);
 INSERT INTO office_crm_relations VALUES(4,'Client','Client BV','general@example.com','invoice@example.com','offer@example.com','Street 1','1234AB','Town','NL','NL123','active');
 CREATE TABLE office_crm_contact_people(id INTEGER PRIMARY KEY,given_name TEXT,family_name TEXT,email TEXT,status TEXT);INSERT INTO office_crm_contact_people VALUES(8,'Jan','Test','jan@example.com','active');
@@ -47,7 +47,7 @@ ok($other->projectPurchases(20)['postings']===[],'Other project has no purchase 
 rejects(fn()=>$l->bookPurchase(1,Amounts::hash($purchase),$today));rejects(fn()=>$other->get($pid));
 rejects(fn()=>$l->payment('expense',$pid,1,'21','2026-11-03','PAY-X','g',$today));ok((int)$l->get($pid)['paid_cents']===0,'Wrong bucket rolls back');
 $l->payment('expense',$pid,1,'20','2026-11-03','PAY-1','g',$today);rejects(fn()=>$l->reverse($pid,2,'Wrong supplier'));rejects(fn()=>$l->payment('expense',$pid,2,'1','2026-11-03','PAY-1','regular',$today));ok((int)$l->get($pid)['paid_cents']===2000,'Unique bank reference rolls back all state');
-ok(count($l->hoursChoices())===1,'Canonical approved hours visible');$l->rate(7,'2026-01-01','40.00','Confirmed salary basis',$today);rejects(fn()=>$l->valueHours(1,1,$today));ok(count($l->hoursChoices())===1,'Blocked Finance valuation does not create a posting');$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256) VALUES(1,1,10,'2026-11-02',6000,'test-evidence')");ok(count($l->hoursChoices())===0,'Canonical labour cost excludes already valued approval');
+ok(count($l->hoursChoices())===1,'Canonical approved hours visible');$l->rate(7,'2026-01-01','40.00','Confirmed salary basis',$today);rejects(fn()=>$l->valueHours(1,1,$today));ok(count($l->hoursChoices())===1,'Blocked Finance valuation does not create a posting');$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds) VALUES(1,1,10,'2026-11-02',6000,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',7,5400)");ok(count($l->hoursChoices())===0,'Canonical labour cost excludes already valued approval');
 $input=['date'=>'2026-11-02','category'=>'overhead','project_id'=>'','net'=>'10.00','vat'=>'2.10','reference'=>'OH-1','description'=>'Office expense','command_key'=>str_repeat('a',32),'cash_due'=>'yes','due_date'=>'2026-11-20'];$oid=$l->manual($input,$today);rejects(fn()=>$l->manual($input,$today));
 $transient=$input;$transient['command_key']=str_repeat('b',32);$transient['reference']='Correction';$cid=$l->manual($transient,$today);$l->reverse($cid,1,'Duplicate supplier document');ok($l->get($cid)['status']==='reversed','Correction preserves original snapshot');
 $service=new OfficeSalesService($db,'1');ok(OfficeSalesParties::billing($db,10)['contact_id']===8,'Canonical project debtor and primary contact');
@@ -67,6 +67,39 @@ $r=$report->read($today);ok($r['gross_margin_cents']===null&&$r['forecast']===nu
 $planning->opening('2026-11-01','Bank closing',['a'=>['reference'=>'Ordinary bank','bucket'=>'regular','balance'=>'1000'],'b'=>['reference'=>'Blocked account','bucket'=>'g','balance'=>'100']],$today);
 $r=$report->read($today);$report->confirm(['source_hash'=>$r['source_hash'],'costs_complete'=>'yes','hours_complete'=>'yes','overhead_complete'=>'yes','cash_complete'=>'yes','reference'=>'Checked all native records'],$today);
 $r=$report->read($today);ok($r['gross_margin_cents']===-6000&&$r['operating_result_cents']===-7000,'Canonical labour costs included once in margin and operating result');
+// Both the company result and the work-budget reader reject the same stale evidence.
+require_once dirname(__DIR__).'/src/Inzet/OfficeActualLabourCostProjectReader.php';
+$reader=new \Brebo\Office\Inzet\OfficeActualLabourCostProjectReader($db);
+$verified=$r;
+$assertStale=static function(string $why)use($report,$reader,$today,$verified,$db):void{
+    $stale=$report->read($today);
+    ok($stale['valuation_stale']&&$stale['labor_cents']===null&&$stale['gross_margin_cents']===null
+        &&$stale['operating_result_cents']===null&&!$stale['cost_review_ready']
+        &&$stale['source_hash']!==$verified['source_hash'],$why);
+    rejects(fn()=>$reader->forProject(10,$today));
+    rejects(fn()=>$report->confirm(['source_hash'=>$stale['source_hash'],'hours_complete'=>'yes','reference'=>'Synthetic confirmation'],$today));
+    ok((new Report($db,'2'))->read($today)['labor_cents']===0,'Other project does not expose stale valuation');
+};
+$db->prepare("UPDATE office_inzet_approved_hours SET source_sha256=? WHERE id=1")->execute([str_repeat('A',64)]);
+$assertStale('Same seconds and amount but different case-exact approval hash invalidates the review');
+$db->prepare("UPDATE office_inzet_approved_hours SET source_sha256=? WHERE id=1")->execute([str_repeat('a',64)]);
+$db->exec('UPDATE office_inzet_approved_hours SET approved_seconds=5399 WHERE id=1');
+$assertStale('Changed approval duration invalidates confirmed result');
+$db->exec('UPDATE office_inzet_approved_hours SET approved_seconds=5400,person_id=8 WHERE id=1');
+$assertStale('Changed approval person invalidates confirmed result');
+$db->exec('UPDATE office_inzet_approved_hours SET person_id=7,project_id=20 WHERE id=1');
+$assertStale('Changed approval project invalidates confirmed result');
+$db->exec('UPDATE office_inzet_approved_hours SET project_id=10,source_sha256=NULL WHERE id=1');
+$assertStale('Missing approval hash is not a confirmed cost');
+$db->prepare("UPDATE office_inzet_approved_hours SET source_sha256=? WHERE id=1")->execute([str_repeat('a',64)]);
+$db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds)
+    SELECT 90,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds FROM office_inzet_actual_labour_costs WHERE id=1");
+$assertStale('Duplicate active valuation never yields a confirmed sum');
+$db->exec('DELETE FROM office_inzet_actual_labour_costs WHERE id=90');
+ok($report->read($today)['source_hash']===$verified['source_hash']
+    &&$report->read($today)['operating_result_cents']===-7000
+    &&$reader->forProject(10,$today)['actual_cost_cents']===6000,'Restored exact source produces the same result and project valuation');
+echo "FINANCE_SHARED_LABOUR_INTEGRITY_PASS\n";
 $f=$r['forecast']['horizons'][30];ok($f['opening']===['regular'=>101100,'g'=>8000],'Verified actual cash since closing balance');ok($f['ending']===['regular'=>95790,'g'=>8000],'30 day cash: partial receipts, G payment, purchase, overhead and partial plan');
 $otherInput=$input;$otherInput['project_id']='20';$otherInput['category']='direct';$otherInput['command_key']=str_repeat('c',32);$other->manual($otherInput,$today);
 $r=$report->read($today);ok($r['forecast']===null&&str_contains(implode(' ',$r['forecast_reasons']),'scope'),'No company balance with incomplete ACL scope');
@@ -76,10 +109,59 @@ putenv('OFFICE_CRM_RELATIONS_WRITE_ENABLED=enabled');$parties=new \Brebo\Office\
 $r['bank_access']=true;$r['customers']=$service->customers();$r['project_parties']=[10=>$parties->current(10)];$r['purchase_preview']=$purchase;$r['posting_preview']=$l->get($pid);
 foreach(['overview','purchases','hours','payments','planning','review','customers'] as $tab){$html=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,$tab,str_repeat('a',32),'Invalid <script>input</script>',['description'=>'<script>value</script>']);ok(!str_contains($html,'<script>input</script>')&&!str_contains($html,'<script>value</script>'),'Escaped UI');ok(str_contains($html,'Financiële administratie'),'All administrative pages render');}
 $investmentResult=\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',"2027-01;100;0;0\n2027-02;0;100;0");
+$splitInvestment=\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',"2027-01;120;0;20;15\n2027-02;0;200;30;25");
+ok($splitInvestment['investment']===12000&&$splitInvestment['cost']===5000&&$splitInvestment['internal_allocation']===4000,'Investment cost split totals');
+ok($splitInvestment['peak_funding']===14000&&$splitInvestment['total_planned_cash_outflow']===17000&&$splitInvestment['total_economic_outlay']===21000,'Internal allocations not included in cash funding');
+ok($splitInvestment['net_over_horizon']===3000&&$splitInvestment['economic_net_over_horizon']===-1000&&$splitInvestment['timeline'][1]['economic_cumulative']===-1000,'Economic and cash result distinguish exact cents');
+ok($splitInvestment['payback_date']==='2027-02-28','Cash break-even unchanged by internal allocations');
+foreach(["2027-01;0;0;0;0\n2027-02;0;0;0","2027-01;0;0;0;-1","2027-01;0;0;0;","2027-01;0;0;0;1.001"] as $invalidInvestmentRows){
+    $rejected=false;
+    try{\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',$invalidInvestmentRows);}
+    catch(InvalidArgumentException){$rejected=true;}
+    ok($rejected,'Invalid internal allocation or mixed format accepted');
+}
+$splitHtml=\Brebo\Office\Finance\Center\InvestmentPreview::render(['investment_preview'=>$splitInvestment],'CSRF');
+ok(str_contains($splitHtml,'Interne kostentoerekening')&&str_contains($splitHtml,'Totale bedrijfseconomische grondslag')&&str_contains($splitHtml,'Cumulatief incl. intern'),'Split forecast missing from existing investment preview');
+$varianceBudget=\Brebo\Office\Finance\Center\InvestmentPreview::calculate('2027-01',"2027-01;120;0;20;15\n2027-02;0;200;30;25\n2027-03;0;100;40;10");
+$variance=\Brebo\Office\Finance\Center\InvestmentVariance::compare($varianceBudget,"2027-01;125;0;22;15\n2027-03;0;110;35;12",'Fictieve afgesloten maanden','2027-04-01');
+ok($variance['observed_months']===2&&$variance['planned_months']===3,'Variance coverage');
+ok($variance['summary']['cost']['annual_budget']===9000&&$variance['summary']['cost']['comparable_budget']===6000&&$variance['summary']['cost']['actual']===5700&&$variance['summary']['cost']['variance']===-300&&$variance['summary']['cost']['tone']==='favorable','Only matched months compared');
+ok($variance['months'][0]['values']['investment']['variance']===500&&$variance['months'][0]['values']['investment']['tone']==='unfavorable','Cost overrun not favorable');
+ok($variance['months'][1]['values']['benefit']['actual']===null&&$variance['months'][1]['values']['benefit']['variance']===null,'Missing month must not be zero');
+ok($variance['months'][0]['values']['benefit']['actual']===0&&$variance['months'][0]['values']['benefit']['percent']===null,'Known zero and undefined denominator');
+ok($variance['summary']['economic_net']['variance']===600&&$variance['summary']['net']['variance']===800,'Internal allocation separate from cash variance');
+$noVariance=\Brebo\Office\Finance\Center\InvestmentVariance::compare($varianceBudget,'','','2027-04-01');
+ok($noVariance['summary']['cost']['actual']===null&&$noVariance['summary']['cost']['comparable_budget']===null,'Missing source presented as zero');
+foreach([["2027-04;0;0;0;0",'Fixture','2027-05-01'],["2027-03;0;0;0;0",'Fixture','2027-03-15'],["2027-01;0;0;0;0\n2027-01;0;0;0;0",'Fixture','2027-04-01'],["2027-01;0;0;0;0",'','2027-04-01'],["2027-01;0;0;0",'Fixture','2027-04-01']] as [$actualRows,$source,$cutoff]){
+    $rejected=false;
+    try{\Brebo\Office\Finance\Center\InvestmentVariance::compare($varianceBudget,$actualRows,$source,$cutoff);}catch(InvalidArgumentException){$rejected=true;}
+    ok($rejected,'Invalid variance accepted');
+}
+$varianceHtml=\Brebo\Office\Finance\Center\InvestmentPreview::render(['investment_preview'=>$varianceBudget,'investment_variance'=>$variance],'CSRF');
+ok(str_contains($varianceHtml,'Verschillenrapport')&&str_contains($varianceHtml,'Realisatie onbekend')&&str_contains($varianceHtml,'niet tegen de boekhouding geverifieerd'),'Variance report labels missing');
+$hostileVariance=\Brebo\Office\Finance\Center\InvestmentVariance::compare($varianceBudget,'2027-01;0;0;0;0','<script>unsafe</script>','2027-04-01');
+ok(!str_contains(\Brebo\Office\Finance\Center\InvestmentVariance::render($hostileVariance),'<script>unsafe</script>'),'Variance source escaped');
 $investmentHtml=\Brebo\Office\Finance\Center\View::render(array_replace($r,['investment_preview'=>$investmentResult,'investment_rows'=>'<script>unsafe</script>','investment_start'=>'2027-01']),$l->projects(),'CSRF',false,'investments',str_repeat('a',32));
 ok(str_contains($investmentHtml,'2027-02-28')&&str_contains($investmentHtml,'Kasstroomtijdlijn')&&!str_contains($investmentHtml,'<script>unsafe</script>'),'Read-only investment preview with escaped input and dated break-even');
 $purchaseHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'purchases',str_repeat('a',32));
 ok(str_contains($purchaseHtml,'Inkoopfacturen')&&str_contains($purchaseHtml,'Openstaand')&&str_contains($purchaseHtml,'/office-test/assets/office-finance-center.css'),'Purchase register and central CSS');
+$registerFixture=array_replace($r,['purchase_choices'=>[['id'=>999,'supplier_name'=>'<script>supplier</script>','invoice_number'=>'SYNTH-DRAFT','invoice_date'=>'2026-11-02','due_date'=>'2026-11-20','currency'=>'EUR','total'=>'10.00']],'postings'=>[]]);
+$registerHtml=\Brebo\Office\Finance\Center\View::render($registerFixture,$l->projects(),'CSRF',false,'purchases',str_repeat('a',32));
+ok(str_contains($registerHtml,'purchase-register')&&str_contains($registerHtml,'SYNTH-DRAFT')&&str_contains($registerHtml,'finance/dossier?id=999')&&str_contains($registerHtml,'purchase-status-draft')&&!str_contains($registerHtml,'<script>supplier</script>')&&!str_contains($registerHtml,'class="purchase-add"'),'Compact register preserves authorized draft link, escaping and read-only action boundary');
+$filtered=\Brebo\Office\Finance\Center\View::render(array_replace($registerFixture,['purchase_filters'=>['q'=>'SYNTH-DRAFT','status'=>'Concept','sort'=>'date_asc']]),$l->projects(),'CSRF',false,'purchases',str_repeat('a',32));
+ok(str_contains($filtered,'SYNTH-DRAFT')&&str_contains($filtered,'1 van 1 zichtbare facturen')&&str_contains($filtered,'value="date_asc" selected'),'Purchase register search and sorting');
+$filtered=\Brebo\Office\Finance\Center\View::render(array_replace($registerFixture,['purchase_filters'=>['q'=>'<script>bad</script>','status'=>'Betaald']]),$l->projects(),'CSRF',false,'purchases',str_repeat('a',32));
+ok(!str_contains($filtered,'<script>bad</script>')&&!str_contains($filtered,'SYNTH-DRAFT')&&str_contains($filtered,'0 van 1 zichtbare facturen'),'Purchase filters escape query and restrict rows');
+$many=[];for($i=1;$i<=26;$i++)$many[]=['id'=>$i,'supplier_name'=>'SYNTH','invoice_number'=>sprintf('PAGE-%02d',$i),'invoice_date'=>'2026-11-02','due_date'=>'2026-11-20','currency'=>'EUR','total'=>'10.00'];
+$pageFixture=array_replace($registerFixture,['purchase_choices'=>$many,'purchase_filters'=>['page'=>'2','selection'=>'review','selected'=>['draft-9']]]);
+$pageHtml=\Brebo\Office\Finance\Center\View::render($pageFixture,$l->projects(),'CSRF',false,'purchases',str_repeat('a',32));
+ok(str_contains($pageHtml,'Pagina 2 van 2')&&str_contains($pageHtml,'1 geselecteerde facturen')&&str_contains($pageHtml,'PAGE-09')&&!str_contains($pageHtml,'PAGE-01'),'Page-scoped review and pagination');
+$pageFixture['purchase_filters']['selected']=['draft-9','draft-999'];
+$pageHtml=\Brebo\Office\Finance\Center\View::render($pageFixture,$l->projects(),'CSRF',false,'purchases',str_repeat('a',32));
+ok(str_contains($pageHtml,'Selectie is niet meer volledig beschikbaar')&&!str_contains($pageHtml,'1 geselecteerde facturen'),'Reject stale or unauthorized selection without partial action');
+$splitFixture=array_replace($registerFixture,['purchase_filters'=>['process'=>'Geboekt','payment_status'=>'Betaald']]);
+$splitHtml=\Brebo\Office\Finance\Center\View::render($splitFixture,$l->projects(),'CSRF',false,'purchases',str_repeat('a',32));
+ok(str_contains($splitHtml,'name="process"')&&str_contains($splitHtml,'name="payment_status"')&&!str_contains($splitHtml,'SYNTH-DRAFT'),'Processing and payment filters independent');
 $receiptHtml=\Brebo\Office\Finance\Center\View::render($r,$l->projects(),'CSRF',true,'payments',str_repeat('a',32));
 ok(!str_contains($receiptHtml,'name="entity_type" value="expense"')&&str_contains($receiptHtml,'?tab=purchases'),'Outgoing payments belong to purchase register');
 $unpaid=$r['posting_preview'];$unpaid['status']='booked';$unpaid['cash_due']=1;$unpaid['paid_cents']=0;$unpaid['gross_cents']=10000;$r['posting_preview']=$unpaid;
@@ -167,11 +249,7 @@ $sources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'1');
 $noFinance=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'3');
 $otherSources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,'2');
 $day='2026-12-10';
-// Existing compact Finance fixture omitted these two canonical valuation columns.
-$db->exec('ALTER TABLE office_inzet_actual_labour_costs ADD COLUMN person_id INTEGER');
-$db->exec('ALTER TABLE office_inzet_actual_labour_costs ADD COLUMN approved_seconds INTEGER');
-$db->exec('UPDATE office_inzet_actual_labour_costs SET person_id=7,approved_seconds=5400 WHERE id=1');
-$db->exec("INSERT INTO office_inzet_approved_hours VALUES(2,7,10,'2026-12-03',3600,'2026-12-04'),(3,7,20,'2026-12-03',7200,'2026-12-04'),(4,7,10,'2026-12-11',3600,'2026-12-12')");
+$db->exec("INSERT INTO office_inzet_approved_hours VALUES(2,7,10,'2026-12-03',3600,'2026-12-04','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),(3,7,20,'2026-12-03',7200,'2026-12-04','cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'),(4,7,10,'2026-12-11',3600,'2026-12-12','dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd')");
 $hours=$sources->approvedHours(10,$day);
 ok($hours['seconds']===9000&&$hours['entries']===2&&$hours['months'][0]['cumulative_seconds']===5400
     &&$hours['months'][1]['cumulative_seconds']===9000,'Approved history includes unvalued hours, excludes future and other projects');
@@ -241,9 +319,9 @@ $db->exec("ALTER TABLE office_inzet_people ADD COLUMN display_name VARCHAR(200)"
 $db->exec("UPDATE office_inzet_people SET display_name='Leverancier A' WHERE id=7");
 $db->exec("INSERT INTO office_inzet_people(id,display_name) VALUES(8,'Leverancier B'),(9,'Eigen medewerker')");
 $db->exec("INSERT INTO office_inzet_approved_hours VALUES
-    (5,8,10,'2026-11-02',3600,'2026-11-03'),(6,9,10,'2026-11-02',2700,'2026-11-03')");
+    (5,8,10,'2026-11-02',3600,'2026-11-03','eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'),(6,9,10,'2026-11-02',2700,'2026-11-03','ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff')");
 $db->exec("INSERT INTO office_inzet_actual_labour_costs(id,approved_hours_id,project_id,work_date,amount_cents,source_sha256,person_id,approved_seconds) VALUES
-    (2,5,10,'2026-11-02',4500,'fixture-B',8,3600),(3,6,10,'2026-11-02',3500,'fixture-own',9,2700)");
+    (2,5,10,'2026-11-02',4500,'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',8,3600),(3,6,10,'2026-11-02',3500,'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',9,2700)");
 $db->exec("INSERT INTO office_finance_invoices VALUES
     (91,'91','Inhuur A BV','INHUUR-91','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1'),
     (92,'91','Inhuur A BV','INHUUR-92','2026-11-18','2026-12-19','EUR','60.00','12.60','72.60','draft','1'),
