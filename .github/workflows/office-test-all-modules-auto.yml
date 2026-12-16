@@ -47,6 +47,8 @@ jobs:
           php office-independent/tests/TwelveBuildLeadStagingTest.php
           php office-independent/tests/TwelveBuildSyncStoreTest.php
           php office-independent/tests/OfficeMarketingTwelveBuildSyncProjectionTest.php
+          php office-independent/tests/TwelveBuildMigrationSourceTest.php
+          bash -n office-independent/deployment/vps/twelvebuild-install.sh
           php office-independent/tests/OfficeMarketingTwelveBuildViewTest.php
       - name: Validate calculation arithmetic contracts
         run: |
