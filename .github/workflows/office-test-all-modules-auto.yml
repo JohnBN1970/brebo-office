@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       report-db:
-        image: mariadb:10.11
+        image: public.ecr.aws/docker/library/mariadb@sha256:c337adf7a93246ddfda55015e45c8c7a0c7cb04674e4fcde7f8c471dd4f1cf71 # mariadb:10.11; exact image from green run 49883768521
         env:
           MARIADB_ROOT_PASSWORD: report_ci_root
           MARIADB_DATABASE: brebo_report_studio_ci_actions
@@ -30,7 +30,7 @@ jobs:
           --health-timeout=5s
           --health-retries=12
       projectmanager-db:
-        image: mysql:8.0
+        image: public.ecr.aws/docker/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b # mysql:8.0; exact image from green run 49883768521
         env:
           MYSQL_ROOT_PASSWORD: fixture-root-only
           MYSQL_DATABASE: brebo_projectmanager_ci

@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:8.0
+        image: public.ecr.aws/docker/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b # mysql:8.0; exact image from green run 49883768521
         env:
           MYSQL_DATABASE: office_deal_intake_ci
           MYSQL_ROOT_PASSWORD: test_only
