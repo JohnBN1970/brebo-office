@@ -38,11 +38,15 @@ const providerSchema = z.object({
   languages: z.array(z.object({code:z.string().max(64)})).max(32).optional(),
 });
 
-export async function speechPreview(input: Pick<SpeechRequest, "target_language">, audio: Uint8Array<ArrayBuffer>, env: Env) {
+export async function speechPreview(input: Pick<SpeechRequest, "target_language"> & {source_language_hint?: string | undefined}, audio: Uint8Array<ArrayBuffer>, env: Env) {
   const form = new FormData();
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
   form.set("model", "gpt-transcribe");
   form.set("response_format","json");
+  if (input.source_language_hint) {
+    const hint = canonicalLanguage(input.source_language_hint);
+    if (hint) form.set("prompt", "Expected speaker language: " + hint);
+  }
   const controller = new AbortController();
   const configured = Number(env.OPENAI_TIMEOUT_MS);
   const timeout = setTimeout(()=>controller.abort(), Number.isFinite(configured)&&configured>0 ? Math.min(configured,60000):30000);
@@ -71,7 +75,12 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
   let result: ReturnType<typeof previewLanguage> | null = null;
   if (translation.success && (detected.length===1 || parsed.data.languages===undefined)) {
     try {
-      result=previewLanguage(translation.data,await translateOnSiteText(translation.data,env));
+      const independentInput = {
+        ...translation.data,
+        source_language: null
+      };
+      const independentResult = await translateOnSiteText(independentInput,env);
+      result=previewLanguage(translation.data,independentResult);
       if (parsed.data.languages===undefined && result.detected_language!==null)
         detected.push(result.detected_language);
     } catch (error) {

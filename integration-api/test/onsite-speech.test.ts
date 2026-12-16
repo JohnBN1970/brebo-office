@@ -44,6 +44,68 @@ describe("OnSite bounded speech preview",()=>{
     expect(result).toMatchObject({source_text:"Wymiar 1200 mm",detected_languages:["pl"],status:"translated",translated_text:"Maat 1200 mm",stored:false,sent:false});
     expect(mock).toHaveBeenCalledTimes(2);
   });
+  it("keeps conflicting speech language detection under review",async()=>{
+    const mock=vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        text:"Jutro zaczynamy montaz o godzinie siodmej.",
+        languages:[{code:"sv"}]
+      }))
+      .mockResolvedValueOnce(Response.json({
+        output:[{content:[{type:"output_text",text:JSON.stringify({
+          status:"translated",
+          detected_language:"pl",
+          translated_text:"Morgen beginnen we om zeven uur met de montage.",
+          warning:null
+        })}]}]
+      }));
+    vi.stubGlobal("fetch",mock);
+    const input={...request(),target_language:"nl"};
+    const result=await speechPreview(
+      input,decodeSpeechWave(input.audio_base64),env
+    );
+    expect(result).toMatchObject({
+      status:"uncertain",
+      translated_text:null,
+      human_review_required:true,
+      stored:false,
+      sent:false
+    });
+  });
+
+  it("passes the preferred language as an optional speech hint",async()=>{
+    const mock=vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        text:"Wymiar 1200 mm",
+        languages:[{code:"pl"}]
+      }))
+      .mockResolvedValueOnce(Response.json({
+        output:[{content:[{type:"output_text",text:JSON.stringify({
+          status:"translated",
+          detected_language:"pl",
+          translated_text:"Maat 1200 mm",
+          warning:null
+        })}]}]
+      }));
+    vi.stubGlobal("fetch",mock);
+    const input={
+      ...request(),
+      target_language:"nl",
+      source_language_hint:"pl"
+    };
+    const result=await speechPreview(
+      input,decodeSpeechWave(input.audio_base64),env
+    );
+    expect(mock.mock.calls[0]?.[1]?.body?.get("prompt"))
+      .toBe("Expected speaker language: pl");
+    expect(result).toMatchObject({
+      status:"translated",
+      translated_text:"Maat 1200 mm",
+      human_review_required:true,
+      stored:false,
+      sent:false
+    });
+  });
+
   it("retains transcript when translation provider fails",async()=>{
     const mock=vi.fn().mockResolvedValueOnce(Response.json({text:"Wymiar 1200 mm",languages:[{code:"pl"}]}))
       .mockResolvedValueOnce(new Response("",{status:503}));
