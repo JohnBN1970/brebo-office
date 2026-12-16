@@ -59,6 +59,10 @@ $expect(str_contains($html,'data-provider-metric="current"') && str_contains($ht
 $expect(str_contains($html,'&lt;script&gt;') && !str_contains($html,'<script>') && !str_contains($html,'<form') && !str_contains($html,'style='), 'View contains unsafe or mutable content.');
 $expect(str_contains($html,'00123456') && str_contains($html,'CRM-overdracht is nog niet vrijgegeven.'), 'Source value or review boundary missing.');
 $expect(substr_count($html,'data-provider-id=')===12, 'Provider rows not all visible.');
+$expect(str_contains($html,'class="mk-provider-board"')
+    &&substr_count($html,'class="mk-panel mk-intake mk-provider-column"')===3
+    &&substr_count($html,'<summary>Brongegevens en CRM-beoordeling</summary>')===12,
+    'Compact source cohort board or expandable CRM context missing.');
 $expect(substr_count($html,'Aanvraag openen')===12 && str_contains($html,'?aanvraag=11'), 'Clickable invitation cards missing.');
 $before=$db->reads;
 $expect($model->detail('11',false)['state']==='unavailable' && $db->reads===$before, 'Disabled detail queried source.');
