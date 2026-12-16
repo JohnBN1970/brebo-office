@@ -13,6 +13,7 @@ case "$mode" in
     --apply) [[ "$confirm" = CONFIRM-OFFICE-TEST-TWELVEBUILD-DETAILS-SCHEMA ]] || deny CONFIRM_SCHEMA_REQUIRED ;;
     --install-unit) [[ "$confirm" = CONFIRM-OFFICE-TEST-TWELVEBUILD-DETAILS-UNIT ]] || deny CONFIRM_UNIT_REQUIRED ;;
     --install-hook) [[ "$confirm" = CONFIRM-OFFICE-TEST-TWELVEBUILD-DETAILS-HOOK ]] || deny CONFIRM_HOOK_REQUIRED ;;
+    --install-file-units) [[ "$confirm" = CONFIRM-OFFICE-TEST-TWELVEBUILD-FILE-UNITS ]] || deny CONFIRM_FILE_UNITS_REQUIRED ;;
     *) deny USAGE ;;
 esac
 release="/srv/brebo/office-test/releases/$sha"
@@ -122,6 +123,34 @@ fi
 [[ "$(systemctl show "$unit" -p Result --value)" = success
     && "$(systemctl show "$unit" -p ExecMainStatus --value)" = 0
     && "$(systemctl show "$unit" -p ExecMainExitTimestampMonotonic --value)" =~ ^[1-9][0-9]*$ ]] || deny MANUAL_DETAILS_ACCEPTANCE_REQUIRED
+if [[ "$mode" = --install-file-units ]]; then
+    # The binary contract and authenticated access are separately accepted by the operator.
+    # This operation installs reviewed unit files, never enables the socket or FPM gate.
+    runuser -u brebo-12build -- test -r "$release/bin/office-twelvebuild-file.php" || deny WORKER_PATH_ACCESS_REQUIRED
+    id brebo-deploy >/dev/null 2>&1 || deny TEST_WEB_IDENTITY_REQUIRED
+    socket_unit=brebo-office-test-twelvebuild-files.socket
+    file_unit=brebo-office-test-twelvebuild-files@.service
+    copy_reviewed "$release/deployment/vps/$socket_unit" "$stage/$socket_unit" bb8f52b2321a2c9c7d4eb432f7ad69af2d93dc99
+    copy_reviewed "$release/deployment/vps/$file_unit" "$stage/$file_unit" a2b2a9fbd125afaca2584b1c919a546cb11c6879
+    [[ ! -e /run/brebo-office-test-twelvebuild-files.sock && ! -L /run/brebo-office-test-twelvebuild-files.sock ]] || deny FILE_SOCKET_ALREADY_PRESENT
+    for candidate in "$socket_unit" "$file_unit"; do
+        target="/etc/systemd/system/$candidate"
+        if [[ -e "$target" || -L "$target" ]]; then
+            [[ -f "$target" && ! -L "$target" && "$(stat -c '%U:%a' "$target")" = root:644
+                && "$(git hash-object "$target")" = "$(git hash-object "$stage/$candidate")" ]] || deny EXISTING_UNIT_REVIEW_REQUIRED
+        fi
+        [[ ! -e "/etc/systemd/system/$candidate.d" && ! -e "/run/systemd/system/$candidate.d" ]] || deny EXISTING_DROPIN_REVIEW_REQUIRED
+    done
+    check_release
+    for candidate in "$socket_unit" "$file_unit"; do
+        target="/etc/systemd/system/$candidate"
+        if [[ ! -e "$target" ]]; then install -o root -g root -m 0644 "$stage/$candidate" "$target"; fi
+    done
+    systemctl daemon-reload
+    echo TWELVEBUILD_FILE_UNITS=INSTALLED
+    echo TWELVEBUILD_FILE_SOCKET_ACTIVATION=SEPARATE_ACCEPTANCE_REQUIRED
+    exit 0
+fi
 for service in "$unit" brebo-office-test-twelvebuild.service brebo-office-test-twelvebuild.timer; do
     [[ "$(systemctl show "$service" -p ActiveState --value)" = inactive ]] || deny SERVICE_OR_TIMER_NOT_INACTIVE
 done

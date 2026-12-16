@@ -53,10 +53,17 @@ try{
     if($e->getMessage()!=='TWELVEBUILD_DETAILS_TEST_DB_REQUIRED')throw $e;
 }
 $detailInstaller=file_get_contents($root.'/deployment/vps/twelvebuild-details-install.sh');
-foreach(['OfficeTwelveBuildDetailSchema.php','brebo-office-test-twelvebuild-details.service','twelvebuild-details-on-success.conf'] as $name){
+foreach(['OfficeTwelveBuildDetailSchema.php','brebo-office-test-twelvebuild-details.service','twelvebuild-details-on-success.conf',
+    'brebo-office-test-twelvebuild-files.socket','brebo-office-test-twelvebuild-files@.service'] as $name){
     $contents=file_get_contents($root.'/deployment/vps/'.$name);
     $hash=sha1('blob '.strlen($contents)."\0".$contents);
     if(!str_contains($detailInstaller,$hash))throw new RuntimeException('Details installer reviewed blob mismatch.');
 }
 if(preg_match('/systemctl\s+(start|enable|restart)\b/',$detailInstaller))throw new RuntimeException('Details installer starts or enables services.');
+$socketSource=file_get_contents($root.'/deployment/vps/brebo-office-test-twelvebuild-files.socket');
+$fileUnitSource=file_get_contents($root.'/deployment/vps/brebo-office-test-twelvebuild-files@.service');
+foreach(['SocketUser=brebo-deploy','SocketMode=0600','Accept=yes','MaxConnections=8'] as $guard)
+    if(!str_contains($socketSource,$guard))throw new RuntimeException('File socket boundary missing.');
+foreach(['User=brebo-12build','StandardInput=socket','StandardOutput=socket','StandardError=journal','NoNewPrivileges=yes','ProtectSystem=strict'] as $guard)
+    if(!str_contains($fileUnitSource,$guard))throw new RuntimeException('File service boundary missing.');
 echo "12Build migration source and isolated database guards passed\n";

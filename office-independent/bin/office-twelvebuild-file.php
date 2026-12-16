@@ -5,7 +5,7 @@ use Brebo\Office\Integrations\TwelveBuild\{
     TwelveBuildClient,TwelveBuildFactory,TwelveBuildInvitations,TwelveBuildPrivateConfig,TwelveBuildFileTransport,TwelveBuildFileService
 };
 
-if(PHP_SAPI!=='cli'||!function_exists('posix_geteuid')||posix_geteuid()===0||$argv!==[$argv[0],'OFFICE-TEST','--serve'])exit(1);
+if(PHP_SAPI!=='cli'||!function_exists('posix_geteuid')||posix_geteuid()===0||count($argv)!==3||$argv[1]!=='OFFICE-TEST'||$argv[2]!=='--serve')exit(1);
 ini_set('display_errors','0');ini_set('log_errors','0');ini_set('zend.exception_ignore_args','1');
 $sent=false;
 try{

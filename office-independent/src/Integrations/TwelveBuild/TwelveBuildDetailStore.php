@@ -53,19 +53,24 @@ final class TwelveBuildDetailStore
                     WHEN d.source_last_updated<>i.source_last_updated OR d.source_collection<>i.collection THEN 1 ELSE 2 END,
                     d.fetched_at,i.external_id LIMIT ".(self::MAX_PER_RUN+1));
             $query->execute([$state['generation']]);$candidates=$query->fetchAll(PDO::FETCH_ASSOC);
-            $stats=['synced'=>0,'documents'=>0,'messages'=>0,'attachments'=>0,'failed'=>0,'deferred'=>0];
+            $stats=['synced'=>0,'documents'=>0,'messages'=>0,'attachments'=>0,'failed'=>0,'deferred'=>0,
+                'failed_documents'=>0,'failed_messages'=>0,'failed_mapping'=>0,'failed_publish'=>0];
             foreach($candidates as $index=>$saved){
                 if($index>=self::MAX_PER_RUN||microtime(true)-$start>self::MAX_SECONDS){$stats['deferred']++;continue;}
                 $id=$saved['external_id'];$key='id:'.$id;$mapped=$normalized[$key]??null;
                 if(!is_array($mapped)||!isset($raw[$key])||$mapped['source_last_updated']!==$saved['source_last_updated']
                     ||$mapped['collection']!==$saved['collection']){$stats['deferred']++;continue;}
+                $stage='documents';
                 try{
-                    $payload=TwelveBuildDetailMapping::build($raw[$key],$api->projectDocuments($id),$api->communication($id));
+                    $documents=$api->projectDocuments($id);
+                    $stage='messages';$messages=$api->communication($id);
+                    $stage='mapping';$payload=TwelveBuildDetailMapping::build($raw[$key],$documents,$messages);
+                    $stage='publish';
                     if(!$this->publish($saved,$payload)){$stats['deferred']++;continue;}
                     $stats['synced']++;
                     $stats['documents']+=count($payload['documents']);$stats['messages']+=count($payload['communication']);
                     foreach($payload['communication'] as $message)$stats['attachments']+=count($message['attachments']);
-                }catch(\Throwable){$stats['failed']++;}
+                }catch(\Throwable){$stats['failed']++;$stats['failed_'.$stage]++;}
             }
             return $stats;
         }finally{$this->db->query("SELECT RELEASE_LOCK('office_test_twelvebuild_details')");}

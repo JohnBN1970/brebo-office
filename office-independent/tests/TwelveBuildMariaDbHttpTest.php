@@ -105,7 +105,8 @@ $expect((int)$db->query("SELECT COUNT(*) FROM office_twelvebuild_invitations WHE
 $expect((int)$db->query('SELECT COUNT(*) FROM office_intake_requests')->fetchColumn()===0,'Worker wrote canonical intake.');
 $detailStore=new TwelveBuildDetailStore($db);
 $detailStats=$detailStore->synchronize($api);
-$expect($detailStats===['synced'=>11,'documents'=>2402,'messages'=>22,'attachments'=>85,'failed'=>0,'deferred'=>0],'Live-shaped document and message metadata counts mismatch.');
+$expect($detailStats===['synced'=>11,'documents'=>2402,'messages'=>22,'attachments'=>85,'failed'=>0,'deferred'=>0,
+    'failed_documents'=>0,'failed_messages'=>0,'failed_mapping'=>0,'failed_publish'=>0],'Live-shaped document and message metadata counts mismatch.');
 $expect((int)$db->query('SELECT COUNT(*) FROM office_twelvebuild_details')->fetchColumn()===11,'Detail rows not persisted.');
 $expect((int)$db->query("SELECT COUNT(*) FROM office_twelvebuild_details WHERE payload_json LIKE '%private-fixture-path-must-not-be-stored%'")->fetchColumn()===0,'Provider path persisted.');
 $expect($detailStore->synchronize($api)['synced']===0,'Unchanged detail replay unnecessarily refetched.');
