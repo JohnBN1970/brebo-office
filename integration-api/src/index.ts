@@ -1,3 +1,4 @@
+import { speechBudgetUnits } from "./speech-budget";
 import { analyzeRequestSchema } from "./contracts";
 import { z } from "zod";
 import { AgentEngine, type AgentContext } from "./agent-engine";
@@ -447,7 +448,14 @@ async function onsiteLanguagePreview(request: Request, env: Env, path: string, r
   }
 }
 
-async function reserveOnSitePreview(env: Env, requestId: string, units: number): Promise<Response | null> {
+
+
+async function reserveOnSitePreview(
+  env: Env,
+  requestId: string,
+  units: number,
+  budgetKind: "text" | "speech" = "text"
+): Promise<Response | null> {
   const now = Math.floor(Date.now() / 1000), requestHash = await sha256Hex(requestId);
   try {
     if (!(await env.REPLAY_GUARD.getByName(requestHash.slice(0, 2)).useOnce(requestHash, now + numberSetting(env.REPLAY_TTL_SECONDS, 600), now))) {
@@ -457,7 +465,13 @@ async function reserveOnSitePreview(env: Env, requestId: string, units: number):
       now, numberSetting(env.RATE_WINDOW_SECONDS, 60), numberSetting(env.MAX_ANALYSES_PER_WINDOW, 30),
       new Date(now * 1000).toISOString().slice(0, 7),
       units + numberSetting(env.OPENAI_MAX_OUTPUT_TOKENS, 2000),
-      numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000)
+      budgetKind === "speech"
+        ? numberSetting(
+            (env as Env & { MONTHLY_SPEECH_BUDGET?: string }).MONTHLY_SPEECH_BUDGET ?? "100000",
+            100000
+          )
+        : numberSetting(env.MONTHLY_TOKEN_BUDGET, 2000000),
+      budgetKind
     );
     if (decision === "rate_limited" || decision === "budget_exhausted") return errorResponse(429, decision, "AI usage limit reached.", requestId);
     if (decision !== "accepted") return errorResponse(503, "usage_guard_unavailable", "AI usage could not be authorized.", requestId);
@@ -490,9 +504,9 @@ async function onsiteEmployeeLanguage(request: Request, env: Env, path: string, 
   if(input.kind==="speech"){
     try{audio=decodeSpeechWave(input.audio_base64);}catch{return errorResponse(422,"invalid_audio","Expected bounded PCM WAV.",requestId);}
   }
-  // Existing shared budget plus a conservative audio-byte reservation.
-  // This is a consumption guard, not a financial quotation.
-  const usage=await reserveOnSitePreview(env,requestId,audio?audio.byteLength:new TextEncoder().encode(body).byteLength);
+  const usage = audio
+    ? await reserveOnSitePreview(env, requestId, speechBudgetUnits(audio), "speech")
+    : await reserveOnSitePreview(env, requestId, new TextEncoder().encode(body).byteLength);
   if(usage)return usage;
   try {
     const result=input.kind==="speech"&&audio
@@ -521,8 +535,9 @@ async function onsiteSpeechPreview(request: Request, env: Env, path: string, req
   if(!parsed.success)return errorResponse(422,"invalid_request","Only synthetic audio preview is accepted.",requestId);
   let audio:Uint8Array<ArrayBuffer>;
   try{audio=decodeSpeechWave(parsed.data.audio_base64);}catch{return errorResponse(422,"invalid_audio","Expected bounded PCM WAV test audio.",requestId);}
-  // Conservatively reserve by input bytes; no audio-specific live billing is enabled.
-  const usage=await reserveOnSitePreview(env,requestId,audio.byteLength);
+  const usage = await reserveOnSitePreview(
+    env, requestId, speechBudgetUnits(audio), "speech"
+  );
   if(usage)return usage;
   try {
     const result=await speechPreview(parsed.data,audio,env);
