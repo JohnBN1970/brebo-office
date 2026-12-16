@@ -45,6 +45,7 @@ jobs:
           php office-independent/tests/TwelveBuildPrivateRuntimeTest.php
           php office-independent/tests/TwelveBuildInvitationsTest.php
           php office-independent/tests/TwelveBuildLeadStagingTest.php
+          php office-independent/tests/TwelveBuildSyncStoreTest.php
       - name: Validate calculation arithmetic contracts
         run: |
           set -euo pipefail
