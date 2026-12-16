@@ -139,3 +139,6 @@
 .office-marketing-page :is(.mk-provider-folder summary,.mk-provider-secondary summary,.mk-provider-table-wrap):focus-visible{outline:3px solid var(--office-blue,#1769a6);outline-offset:2px}
 @media(max-width:1050px){.mk-provider-board{grid-template-columns:minmax(0,1fr);gap:0}}
 @media(max-width:600px){.mk-provider-table :is(th,td){padding:8px}.mk-provider-folder summary span{float:none;margin-left:10px}}
+.mk-provider-board-single{grid-template-columns:minmax(0,1fr)}
+.mk-provider-filters{grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;gap:12px;margin-bottom:12px}
+@media(max-width:700px){.mk-provider-filters{grid-template-columns:minmax(0,1fr)}.mk-provider-filters .mk-filter-actions{grid-column:auto}}
