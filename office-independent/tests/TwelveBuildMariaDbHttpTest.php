@@ -47,12 +47,12 @@ foreach([7,8,9] as $actor){
     $tokens[(string)$actor]=bin2hex(random_bytes(32));
     $session->execute([hash('sha256',$tokens[(string)$actor]),$actor,gmdate('Y-m-d H:i:s',time()+3600)]);
 }
-$row=static fn(int $id,string $revision='1760000000',string $status='closed'):array=>[
+$row=static fn(int $id,int|string $revision=1760000000,string $status='closed'):array=>[
     'id'=>$id,'status'=>$status,'lastUpdated'=>$revision,
     'project'=>['name'=>$id===11?'Fictieve <script>actuele aanvraag</script>':'Fictief archief '.$id],
     'contractor'=>['name'=>'Fictieve aannemer','cocNumber'=>$id===11?'00123456':'12345678'],
 ];
-$recent=[$row(11,'1760000000','open')];
+$recent=[$row(11,1760000000,'open')];
 $archive=array_map(static fn(int $id):array=>$row($id),range(1,10));
 $transport=static function(string $url,array $request)use(&$recent,&$archive):array{
     if(str_ends_with($url,'/tokens'))return ['token'=>'fixture-token'];
@@ -66,6 +66,7 @@ $store=new TwelveBuildSyncStore($db);
 $expect($store->synchronize($api)===['generation'=>1,'recent'=>1,'archive'=>10,'unique'=>11],'MariaDB sync 1 failed.');
 $expect($store->synchronize($api)===['generation'=>2,'recent'=>1,'archive'=>10,'unique'=>11],'MariaDB sync replay failed.');
 $expect((int)$db->query('SELECT COUNT(*) FROM office_twelvebuild_invitations')->fetchColumn()===11,'MariaDB replay created duplicates.');
+$expect((int)$db->query("SELECT COUNT(*) FROM office_twelvebuild_invitations WHERE source_last_updated='1760000000'")->fetchColumn()===11,'Integer provider revisions were not stored losslessly.');
 $expect((int)$db->query('SELECT COUNT(*) FROM office_intake_requests')->fetchColumn()===0,'Worker wrote canonical intake.');
 
 $dir=sys_get_temp_dir().'/twelvebuild-http-'.bin2hex(random_bytes(8));
@@ -134,7 +135,7 @@ try{
     $expect($request('7',$route,$fields)['status']===403,'Revoked review grant accepted.');
     $db->exec("INSERT INTO office_module_permissions VALUES(7,'marketing','review')");
     $expect($request('7',$route,array_replace($fields,['external_id'=>'1']))['status']===409,'Archive transferred.');
-    $recent=[$row(11,'1760000001','open')];
+    $recent=[$row(11,1760000001,'open')];
     $store->synchronize($api);
     $expect($request('7',$route,$fields)['status']===409,'Stale reviewed source transferred.');
     $fresh=$request('7',$route);

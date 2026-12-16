@@ -19,6 +19,11 @@ final class TwelveBuildInvitationMapping
             throw new \UnexpectedValueException('Invalid 12Build invitation identity.');
         }
         $updated = $row['lastUpdated'] ?? null;
+        // The live JSON API returns integer timestamps; older fixtures also use strings.
+        // Normalize only lossless, nonnegative integers to the existing decimal string.
+        if (is_int($updated) && $updated >= 0) {
+            $updated = (string) $updated;
+        }
         if (!is_string($updated) || !preg_match('/^[0-9]{1,20}$/D', $updated)) {
             throw new \UnexpectedValueException('Invalid 12Build source revision.');
         }
