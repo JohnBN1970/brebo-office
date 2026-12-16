@@ -151,6 +151,11 @@ try{
     $reject(fn()=>$repo->forManager(2,10),'read-only operator cannot review inbox');
     $reject(fn()=>$repo->forManager(3,10),'cross-project manager denied');
     $reject(fn()=>$repo->forManager(4,10),'inactive manager denied');
+    $reject(fn()=>$repo->overviewForManager(2,10),'overview reader denied');
+    $reject(fn()=>$repo->overviewForManager(3,10),'overview cross-project denied');
+    $reject(fn()=>$repo->overviewForManager(4,10),'overview inactive manager denied');
+    $overview=$repo->overviewForManager(1,10);
+    $check(count($overview)===1&&$overview[0]['event_id']===$event(1)&&!isset($overview[0]['original_text']),'overview pending metadata only');
     $rows=$repo->forManager(1,10);
     $check(count($rows)===1&&$rows[0]['original_text']==='Wymiar 1200 mm'&&$rows[0]['source_language']==='pl'
         &&$rows[0]['display_name']==='Fixture A'&&$rows[0]['package_code']==='WP-1','source and package provenance preserved');
@@ -161,6 +166,7 @@ try{
     $reject(fn()=>$repo->managerPhoto(1,10,$event(2),$doc),'photo not assigned to report');
     $check(count($repo->forDevice($tokens[101]))===1&&$repo->forDevice($tokens[102])===[],'receipts isolated per employee');
     $repo->review(1,10,$event(1),'Fixture vervolgactie');
+    $check($repo->overviewForManager(1,10)===[],'reviewed report disappears from pending overview');
     $check($repo->forDevice($tokens[101])[0]['reviewed_at']!==null,'personal review status');
     $reject(fn()=>$repo->review(1,10,$event(1),'overwrite'),'immutable review');
     $reject(fn()=>$repo->review(2,10,$event(1),'wrong role'),'review role denied');
