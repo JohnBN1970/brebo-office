@@ -24,8 +24,14 @@ final class OfficeMarketingTwelveBuildView
         $html = '<p class="mk-actions"><a href="'
             .self::h($url('crm/aanvragen', ['weergave' => 'lijst', 'resultaten' => 'alle'])).'">CRM-leads bekijken</a></p>';
 
+        $providerSync = $options['provider_sync'] ?? null;
+        if (is_array($providerSync)) {
+            require_once __DIR__.'/OfficeMarketingTwelveBuildSyncProjection.php';
+            $html .= OfficeMarketingTwelveBuildSyncProjection::render($providerSync);
+        }
+
         // Stored records alone are not evidence of working credentials or sync.
-        $html .= '<section class="mk-notice" role="status" data-integration-state="unverified">'
+        if (($providerSync['state'] ?? null) !== 'synced') $html .= '<section class="mk-notice" role="status" data-integration-state="unverified">'
             .'<h2>Koppeling nog niet geverifieerd</h2>'
             .'<p>De actuele instellingen, API-verbinding en laatste synchronisatie zijn nog niet vastgesteld. Opgeslagen aanvragen worden hieronder afzonderlijk getoond.</p>'
             .'<dl class="mk-lead-meta"><div><dt>Eigenaar</dt><dd>Marketing</dd></div>'
