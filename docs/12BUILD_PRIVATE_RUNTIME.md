@@ -1,26 +1,22 @@
 # 12Build private runtime configuration
 
-The connector code is versioned in Git. Credentials and runtime tokens must not be.
+## Verified read-only API contract (16 December 2026)
 
-## Hostinger configuration
+Evidence: [PR #1939 VPS acceptance](https://github.com/JohnBN1970/brebo-office/pull/1939#issuecomment-7763077246). Authentication and listing were proven with the VPS smoke test: one recent and ten archived invitations. This is separate from application acceptance.
 
-Store a PHP file **outside** the domain document root and outside any Git-managed or deployment-reconciled directory, readable only by the PHP service user. Example contents (placeholders only):
+- Base URL: https://app.12build.com/nl_NL/rest/bs_1.0 (no /api suffix).
+- POST /tokens with RFC 3986 query parameters login and apiKey; response token.
+- POST /invitation/list with query type=recent|archive, offset, limit and sort=desc, using X-Auth-Token. Response: count.total, count.result, rows.
+- Read pages until the reported total is reached. The connector rejects malformed, incomplete or changing totals, retains original rows and bounds page size and page count. A subsequent persistence layer must deduplicate by invitation ID and preserve source state/lastUpdated.
 
-```php
-<?php
-return [
-    'login' => '12build-account@example.invalid',
-    'api_key' => 'REPLACE_ON_HOSTINGER_ONLY',
-    'base_url' => 'https://app.12build.com/nl_NL/rest/bs_1.0/api',
-];
-```
+## VPS boundary
 
-Use a private absolute path selected for the actual Hostinger account. Set file mode 0600 (or the least permissive mode compatible with the PHP runtime), ensure it is not web-accessible, and exclude it from backups/log exports accessible to unauthorized users. Point the runtime to the path using `TWELVEBUILD_CONFIG_PATH`; do not put credential values in environment variables or CI logs.
+The existing root-owned /etc/brebo/office-test-12build.env (mode 0600) is the private credential source. It contains TWELVEBUILD_LOGIN and TWELVEBUILD_API_KEY. Do not copy it into the repository, release directory, webroot, PHP-FPM environment, CI or log output.
 
-Do not deploy a template containing real credentials. Never commit credentials, tokens, response dumps containing private data, or real invitations.
+A future dedicated non-root CLI synchronization service should inherit the two values through its service manager's EnvironmentFile setting. The service manager reads the root-owned file; PHP calls TwelveBuildFactory::invitationsFromProcessEnvironment() and does not open the root-only file itself. No web request can use this configuration loader. A legacy private CLI PHP configuration loader remains for compatibility and rejects other base URLs and unsafe permissions. No service, timer, grants or environment values are changed by this patch.
 
-The existing GitHub Actions secrets `TWELVEBUILD_API_KEY` and `TWELVEBUILD_LOGIN` were manually created earlier. **They are not needed for the final Hostinger runtime model.** Remove them from GitHub once Hostinger configuration has been verified and a secure migration is complete. Rotate the key if exposure is suspected.
+Authentication uses query parameters because the API requires them. Never log effective URLs, curl diagnostics, credentials, tokens or response bodies. HTTPS certificate verification is required; redirects, verbose curl and inherited proxy use are disabled. Upstream/provider logging is outside the connector's control. Use zend.exception_ignore_args=1 for the dedicated CLI service and keep runtime output restricted to sanitized counts/status. No real invitation fixtures or credentials in Git. Previously configured GitHub secrets are not needed for this runtime model; credential removal/rotation is a separate authorized operation.
 
 ## Integration status
 
-This is a configuration loader and HTTP client foundation, **not** a complete import. Verify authentication response and invitation schema with official documentation and a read-only smoke test before enabling polling. Do not auto-create CRM records until deduplication, access controls, audit and mapping have passed acceptance. Production remains untouched.
+The PHP query transport, CLI configuration and bounded read-only paging are implemented in the existing connector. The existing CI fixtures exercise these without live credentials. No polling, Marketing import, CRM creation, communication/document retrieval acceptance, outbound writes or production activation is performed in this phase. A real Office-test run of the revised PHP client and the durable Marketing sync remain necessary; do not treat the earlier direct VPS smoke test as PHP or UI acceptance.

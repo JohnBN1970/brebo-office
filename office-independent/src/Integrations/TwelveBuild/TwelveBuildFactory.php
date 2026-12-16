@@ -3,34 +3,35 @@ declare(strict_types=1);
 
 namespace Brebo\Office\Integrations\TwelveBuild;
 
-/**
- * Build the connector using only Hostinger private configuration.
- * Caller owns request scheduling and the authenticated import workflow.
- */
+/** Build a read-only connector from the existing private runtime boundary. */
 final class TwelveBuildFactory
 {
     public static function fromPrivateConfig(string $configPath): TwelveBuildClient
     {
-        $config = TwelveBuildPrivateConfig::load($configPath);
-        $login = $config['login'];
-        $key = $config['api_key'];
-        $transport = new TwelveBuildHttpTransport();
-        return new TwelveBuildClient($config['base_url'], $key, '/tokens', $transport);
+        return self::client(TwelveBuildPrivateConfig::load($configPath));
     }
 
-    /**
-     * Explicit auth callbacks avoid leaking credentials through URL parameters.
-     * Confirm 12Build response shape before enabling live polling.
-     */
-    public static function authCallbacks(array $config): array
+    public static function invitationsFromProcessEnvironment(): TwelveBuildInvitations
+    {
+        $config = TwelveBuildPrivateConfig::fromProcessEnvironment();
+        [$request, $parse] = self::authCallbacks($config);
+        return new TwelveBuildInvitations(self::client($config), $request, $parse);
+    }
+
+    private static function client(#[\SensitiveParameter] array $config): TwelveBuildClient
+    {
+        return new TwelveBuildClient($config['base_url'], $config['api_key'], '/tokens', new TwelveBuildHttpTransport());
+    }
+
+    public static function authCallbacks(#[\SensitiveParameter] array $config): array
     {
         $login = $config['login'] ?? '';
-        if (!is_string($login) || $login === '') {
+        if (!is_string($login) || trim($login) === '') {
             throw new \InvalidArgumentException('Missing 12Build login.');
         }
         return [
-            static fn (string $key): array => TwelveBuildAuthentication::request($login, $key),
-            static fn (array $response): array => TwelveBuildAuthentication::parse($response),
+            static fn (#[\SensitiveParameter] string $key): array => TwelveBuildAuthentication::request($login, $key),
+            static fn (#[\SensitiveParameter] array $response): array => TwelveBuildAuthentication::parse($response),
         ];
     }
 }

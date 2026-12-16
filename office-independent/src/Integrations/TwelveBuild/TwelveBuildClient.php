@@ -4,8 +4,7 @@ declare(strict_types=1);
 namespace Brebo\Office\Integrations\TwelveBuild;
 
 /**
- * Server-side 12Build transport. Endpoint paths and response schemas must be
- * verified against the official Postman collection before live activation.
+ * Server-side 12Build transport with bounded token caching and refresh.
  */
 final class TwelveBuildClient
 {
@@ -19,7 +18,7 @@ final class TwelveBuildClient
     /** @var callable */
     private $clock;
 
-    public function __construct(string $baseUrl, string $apiKey, string $authPath, callable $transport, ?callable $clock = null)
+    public function __construct(string $baseUrl, #[\SensitiveParameter] string $apiKey, string $authPath, callable $transport, ?callable $clock = null)
     {
         if (!str_starts_with($baseUrl, 'https://')) {
             throw new \InvalidArgumentException('12Build requires HTTPS.');
@@ -35,8 +34,7 @@ final class TwelveBuildClient
     }
 
     /**
-     * Auth request/response shapes are intentionally supplied by the caller
-     * until the official 12Build Postman collection has been inspected.
+     * Auth request/response mapping is supplied by the verified authentication adapter.
      */
     public function authenticate(callable $buildAuthRequest, callable $parseAuthResponse): void
     {
@@ -65,9 +63,9 @@ final class TwelveBuildClient
         return $this->send($path, $request, ['X-Auth-Token' => $this->token]);
     }
 
-    private function send(string $path, array $request, array $headers): array
+    private function send(string $path, #[\SensitiveParameter] array $request, #[\SensitiveParameter] array $headers): array
     {
-        if ($path === '' || $path[0] !== '/' || str_starts_with($path, '//') || str_contains($path, '..') || str_contains($path, '://')) {
+        if ($path === '' || $path[0] !== '/' || str_starts_with($path, '//') || str_contains($path, '..') || str_contains($path,\x20'://')\x20||\x20preg_match('/[?#\x00-\x20\x7f]/',\x20$path)) {
             throw new \InvalidArgumentException('Unsafe API path.');
         }
         $result = ($this->transport)($this->baseUrl . $path, $request, $headers);

@@ -1,37 +1,56 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . '/../src/Integrations/TwelveBuild/TwelveBuildClient.php';
-require_once __DIR__ . '/../src/Integrations/TwelveBuild/TwelveBuildInvitations.php';
-
+foreach (['Client', 'Authentication', 'Invitations'] as $class) {
+    require_once __DIR__ . '/../src/Integrations/TwelveBuild/TwelveBuild' . $class . '.php';
+}
 use Brebo\Office\Integrations\TwelveBuild\TwelveBuildClient;
+use Brebo\Office\Integrations\TwelveBuild\TwelveBuildAuthentication;
 use Brebo\Office\Integrations\TwelveBuild\TwelveBuildInvitations;
 
 $calls = [];
-$transport = static function (string $url, array $request, array $headers) use (&$calls): array {
+$archive = array_map(static fn (int $id): array => ['id' => 'A_' . $id, 'lastUpdated' => 'fixture', 'status' => 'archive'], range(1, 10));
+$recent = [['id' => 'R_1', 'lastUpdated' => 'fixture', 'status' => 'recent']];
+$transport = static function (string $url, array $request, array $headers) use (&$calls, $archive, $recent): array {
     $calls[] = [$url, $request, $headers];
-    return str_ends_with($url, '/tokens') ? ['token' => 'fixture-token'] : ['items' => []];
+    if (str_ends_with($url, '/tokens')) {
+        return ['token' => 'fixture-token'];
+    }
+    if (str_ends_with($url, '/invitation/list')) {
+        $q = $request['query'];
+        $rows = $q['type'] === 'recent' ? $recent : $archive;
+        $page = array_slice($rows, $q['offset'], $q['limit']);
+        return ['count' => ['total' => count($rows), 'result' => count($page)], 'rows' => $page];
+    }
+    return [];
 };
-$client = new TwelveBuildClient('https://example.invalid/api', 'fixture-key', '/tokens', $transport);
-$api = new TwelveBuildInvitations(
-    $client,
-    static fn (string $key): array => ['method' => 'POST', 'json' => ['login' => 'fixture', 'apiKey' => $key]],
-    static fn (array $response): array => ['token' => $response['token'], 'expires_in' => 3600]
+$make = static fn (callable $transport): TwelveBuildInvitations => new TwelveBuildInvitations(
+    new TwelveBuildClient('https://example.invalid', 'fixture-key', '/tokens', $transport),
+    static fn (string $key): array => TwelveBuildAuthentication::request('fixture', $key),
+    [TwelveBuildAuthentication::class, 'parse']
 );
-$api->list(['page' => 1]);
+$api = $make($transport);
+if ($api->all('recent', 4) !== $recent || $api->all('archive', 4) !== $archive) {
+    throw new RuntimeException('Invitation pagination or source row preservation failed.');
+}
 $api->communication('ABC_123');
 $api->projectDocuments('ABC_123');
-if (count($calls) !== 4) {
-    throw new RuntimeException('Unexpected number of HTTP calls.');
+if (count($calls) !== 7 || $calls[0][1] !== ['method' => 'POST', 'query' => ['login' => 'fixture', 'apiKey' => 'fixture-key']]
+    || $calls[0][2] !== []) {
+    throw new RuntimeException('Unexpected authentication or number of requests.');
 }
-if (!str_ends_with($calls[1][0], '/invitation/list') || $calls[1][1]['method'] !== 'POST') {
-    throw new RuntimeException('Invitation list route mismatch.');
+$expectedPages = [['recent', 0], ['archive', 0], ['archive', 4], ['archive', 8]];
+foreach ($expectedPages as $i => [$type, $offset]) {
+    [$url, $request, $headers] = $calls[$i + 1];
+    if (!str_ends_with($url, '/invitation/list')
+        || $request !== ['method' => 'POST', 'query' => ['type' => $type, 'offset' => $offset, 'limit' => 4, 'sort' => 'desc']]
+        || $headers !== ['X-Auth-Token' => 'fixture-token']) {
+        throw new RuntimeException('Invitation list query or authentication mismatch.');
+    }
 }
-if (!str_ends_with($calls[2][0], '/invitation/ABC_123/communication')) {
-    throw new RuntimeException('Communication route mismatch.');
-}
-if (!str_ends_with($calls[3][0], '/invitation/ABC_123/projectDocuments')) {
-    throw new RuntimeException('Document route mismatch.');
+if (!str_ends_with($calls[5][0], '/invitation/ABC_123/communication')
+    || !str_ends_with($calls[6][0], '/invitation/ABC_123/projectDocuments')) {
+    throw new RuntimeException('Communication or document route mismatch.');
 }
 foreach (['../evil', 'bad/id', ''] as $invalid) {
     try {
@@ -40,4 +59,40 @@ foreach (['../evil', 'bad/id', ''] as $invalid) {
     } catch (InvalidArgumentException $expected) {
     }
 }
-echo "12Build invitation fixture tests passed\n";
+foreach ([['type'=>'other','offset'=>0,'limit'=>4], ['type'=>'recent','offset'=>-1,'limit'=>4], ['type'=>'archive','offset'=>0,'limit'=>0]] as $invalid) {
+    try {
+        $api->list($invalid);
+        throw new RuntimeException('Invalid page request accepted.');
+    } catch (InvalidArgumentException $expected) {
+    }
+}
+$empty = $make(static fn (string $url): array => str_ends_with($url, '/tokens')
+    ? ['token' => 'fixture-token'] : ['count' => ['total' => 0, 'result' => 0], 'rows' => []]);
+if ($empty->all('recent') !== []) {
+    throw new RuntimeException('Empty collection failed.');
+}
+foreach ([
+    ['count' => ['total' => 1, 'result' => 0], 'rows' => []],
+    ['count' => ['total' => 2, 'result' => 2], 'rows' => [['id' => 'A']]],
+    ['count' => ['total' => -1, 'result' => 0], 'rows' => []],
+    ['items' => []],
+] as $badPage) {
+    $bad = $make(static fn (string $url): array => str_ends_with($url, '/tokens') ? ['token' => 'fixture-token'] : $badPage);
+    try {
+        $bad->all('recent');
+        throw new RuntimeException('Partial or invalid page accepted.');
+    } catch (UnexpectedValueException $expected) {
+    }
+}
+$changing = $make(static function (string $url, array $request): array {
+    if (str_ends_with($url, '/tokens')) {
+        return ['token' => 'fixture-token'];
+    }
+    return ['count' => ['total' => $request['query']['offset'] === 0 ? 2 : 3, 'result' => 1], 'rows' => [['id' => 'A']]];
+});
+try {
+    $changing->all('archive', 1);
+    throw new RuntimeException('Changing total accepted as a complete collection.');
+} catch (UnexpectedValueException $expected) {
+}
+echo "12Build invitation query and bounded pagination fixture tests passed\n";
