@@ -17,10 +17,12 @@ require_once $root.'/src/Intake/OfficeCanonicalIntakeSchema.php';
 require_once $root.'/deployment/vps/OfficeTwelveBuildSyncSchema.php';
 require_once $root.'/deployment/vps/OfficeTwelveBuildAutoLeadSchema.php';
 require_once $root.'/src/Integrations/TwelveBuild/OfficeTwelveBuildAutoLead.php';
+require_once $root.'/deployment/vps/OfficeTwelveBuildDetailSchema.php';
+foreach(['DetailMapping','DetailStore'] as $name)require_once $root.'/src/Integrations/TwelveBuild/TwelveBuild'.$name.'.php';
 
 use Brebo\Office\Integrations\TwelveBuild\{TwelveBuildClient,TwelveBuildAuthentication,TwelveBuildInvitations,TwelveBuildSyncStore};
 use Brebo\Office\Crm\{OfficeCrmRelationsSchema,OfficeCrmLeadSchema,OfficeIntakeLeadLinkSchema};
-use Brebo\Office\Integrations\TwelveBuild\OfficeTwelveBuildAutoLead;
+use Brebo\Office\Integrations\TwelveBuild\{OfficeTwelveBuildAutoLead,TwelveBuildDetailStore};
 use Brebo\Office\Intake\OfficeCanonicalIntakeSchema;
 
 $expect=static function(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);};
@@ -30,6 +32,10 @@ OfficeTwelveBuildSyncSchema::install($db,$root);
 OfficeTwelveBuildSyncSchema::install($db,$root);
 $expect(OfficeTwelveBuildSyncSchema::plan($db,$root)['status']==='VERIFIED','Migration not verified.');
 $expect((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===1,'Migration replay duplicated ledger.');
+$expect(OfficeTwelveBuildDetailSchema::plan($db)['status']==='PENDING','Detail migration not pending.');
+OfficeTwelveBuildDetailSchema::install($db);
+OfficeTwelveBuildDetailSchema::install($db);
+$expect(OfficeTwelveBuildDetailSchema::plan($db)['status']==='VERIFIED','Detail migration not verified.');
 $db->exec(OfficeCrmRelationsSchema::statements()[0]);
 $db->exec('CREATE TABLE office_buildings(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
 $db->exec('CREATE TABLE office_crm_opportunities(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
@@ -63,8 +69,28 @@ $row=static fn(int $id,int|string $revision=1760000000,string $status='closed'):
 ];
 $recent=[$row(11,1760000000,'open')];
 $archive=array_map(static fn(int $id):array=>$row($id),range(1,10));
-$transport=static function(string $url,array $request)use(&$recent,&$archive):array{
+$failDetails=false;
+$documents=static fn(int $count):array=>array_map(static fn(int $id):array=>[
+    'id'=>$id,'type'=>'project','name'=>'Fictieve tekening <script> '.$id,'extension'=>'pdf','size'=>1000+$id,
+    'path'=>'private-fixture-path-must-not-be-stored',
+],range(1,$count));
+$transport=static function(string $url,array $request)use(&$recent,&$archive,&$failDetails,$documents):array{
     if(str_ends_with($url,'/tokens'))return ['token'=>'fixture-token'];
+    if(preg_match('~/invitation/([0-9]+)/projectDocuments$~',$url,$m)){
+        if($failDetails&&$m[1]==='11')throw new RuntimeException('fixture detail unavailable');
+        return $documents($m[1]==='11'?102:230);
+    }
+    if(preg_match('~/invitation/([0-9]+)/communication$~',$url,$m)){
+        $attachments=$documents($m[1]==='11'?15:7);
+        foreach($attachments as &$attachment)$attachment['type']='attachment';
+        unset($attachment);
+        return [
+            ['id'=>1,'type'=>'request','subject'=>'Fictief bericht','dateSent'=>1760000000,
+                'sender'=>['contactName'=>'Fictieve afzender','email'=>'fixture@example.invalid'],
+                'description'=>"Fictieve berichttekst <script>onveilig</script>\nTweede regel",'attachments'=>$attachments],
+            ['id'=>2,'type'=>'message','subject'=>'Fictief vervolg','dateSent'=>1760000001,'description'=>'Vervolg','attachments'=>[]],
+        ];
+    }
     $q=$request['query'];$all=$q['type']==='recent'?$recent:$archive;
     $page=array_slice($all,$q['offset'],$q['limit']);
     return ['count'=>['total'=>count($all),'result'=>count($page)],'rows'=>$page];
@@ -77,6 +103,13 @@ $expect($store->synchronize($api)===['generation'=>2,'recent'=>1,'archive'=>10,'
 $expect((int)$db->query('SELECT COUNT(*) FROM office_twelvebuild_invitations')->fetchColumn()===11,'MariaDB replay created duplicates.');
 $expect((int)$db->query("SELECT COUNT(*) FROM office_twelvebuild_invitations WHERE source_last_updated='1760000000'")->fetchColumn()===11,'Integer provider revisions were not stored losslessly.');
 $expect((int)$db->query('SELECT COUNT(*) FROM office_intake_requests')->fetchColumn()===0,'Worker wrote canonical intake.');
+$detailStore=new TwelveBuildDetailStore($db);
+$detailStats=$detailStore->synchronize($api);
+$expect($detailStats===['synced'=>11,'documents'=>2402,'messages'=>22,'attachments'=>85,'failed'=>0,'deferred'=>0],'Live-shaped document and message metadata counts mismatch.');
+$expect((int)$db->query('SELECT COUNT(*) FROM office_twelvebuild_details')->fetchColumn()===11,'Detail rows not persisted.');
+$expect((int)$db->query("SELECT COUNT(*) FROM office_twelvebuild_details WHERE payload_json LIKE '%private-fixture-path-must-not-be-stored%'")->fetchColumn()===0,'Provider path persisted.');
+$expect($detailStore->synchronize($api)['synced']===0,'Unchanged detail replay unnecessarily refetched.');
+$expect((int)$db->query('SELECT COUNT(*) FROM office_intake_requests')->fetchColumn()===0,'Detail worker wrote canonical intake.');
 
 $dir=sys_get_temp_dir().'/twelvebuild-http-'.bin2hex(random_bytes(8));
 mkdir($dir,0700);mkdir($dir.'/sessions',0700);
@@ -84,6 +117,7 @@ file_put_contents($dir.'/router.php','<?php $_SERVER["HTTPS"]="on"; '
     .'if(($_GET["_case"]??"")==="schema-off")putenv("OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED=disabled"); '
     .'if(($_GET["_case"]??"")==="auto-on"){putenv("OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_TEST_TWELVEBUILD_AUTO_LEADS_ENABLED=enabled");} '
     .'if(($_GET["_case"]??"")==="auto-schema")putenv("OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED=enabled"); '
+    .'if(($_GET["_case"]??"")==="details-on")putenv("OFFICE_TWELVEBUILD_DETAILS_SCHEMA_VERIFIED=enabled"); '
     .'$routes=["/office-test/marketing/12build"=>"office-marketing-workspace.php","/office-test/crm/aanvragen/intake-koppelen"=>"office-crm-intake-lead-link.php"]; '
     .'$path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);if(!isset($routes[$path])){http_response_code(404);exit;}require '.var_export($root.'/public/',true).'.$routes[$path];');
 $socket=stream_socket_server('tcp://127.0.0.1:0');$address=stream_socket_get_name($socket,false);fclose($socket);
@@ -151,6 +185,16 @@ try{
     $expect($request('7',$route.'?aanvraag=11&_case=schema-off')['status']===503,'Disabled schema detail disclosed.');
     $expect($request('8',$route.'?aanvraag=999')['status']===404,'Unknown invitation accessed.');
     $expect($request('8',$route.'?aanvraag[]=11')['status']===400,'Array identifier accepted.');
+    $documentsView=$request('8',$route.'?aanvraag=11&_case=details-on');
+    $expect($documentsView['status']===200&&str_contains($documentsView['body'],'data-documents-state="available"')
+        &&str_contains($documentsView['body'],'Projectdocumenten (102)')&&str_contains($documentsView['body'],'Bijlagen (15)')
+        &&str_contains($documentsView['body'],'Correspondentie (2)')
+        &&str_contains($documentsView['body'],'&lt;script&gt;onveilig&lt;/script&gt;')
+        &&!str_contains($documentsView['body'],'private-fixture-path-must-not-be-stored'),'Detail document/communication projection failed.');
+    $archiveView=$request('8',$route.'?aanvraag=1&_case=details-on');
+    $expect($archiveView['status']===200&&str_contains($archiveView['body'],'Projectdocumenten (230)')
+        &&str_contains($archiveView['body'],'Bijlagen (7)'),'Archive document/attachment projection failed.');
+    $expect($request('9',$route.'?aanvraag=11&_case=details-on')['status']===403,'CRM-only actor accessed documents.');
     $fields=$inputs($page['body'])+['disciplines'=>['bouw'],'confirmed'=>'yes'];
     $expect(isset($fields['csrf'],$fields['fingerprint'],$fields['external_id']),'Review inputs absent.');
     $expect($request('7',$route,array_replace($fields,['csrf'=>'bad']))['status']===403,'Invalid CSRF accepted.');
@@ -161,6 +205,14 @@ try{
     $recent=[$row(11,1760000001,'open')];
     $store->synchronize($api);
     $expect($request('7',$route,$fields)['status']===409,'Stale reviewed source transferred.');
+    $failDetails=true;
+    $expect($detailStore->synchronize($api)['failed']===1,'Failed source detail not reported.');
+    $expect((int)$db->query("SELECT COUNT(*) FROM office_twelvebuild_details WHERE external_id='11' AND source_last_updated='1760000000'")->fetchColumn()===1,'Failed detail fetch erased previous snapshot.');
+    $staleDetail=$request('8',$route.'?aanvraag=11&_case=details-on');
+    $expect(str_contains($staleDetail['body'],'data-documents-state="stale"')&&!str_contains($staleDetail['body'],'Projectdocumenten (102)'),'Stale documents presented as current.');
+    $failDetails=false;
+    $expect($detailStore->synchronize($api)['synced']===1,'Detail retry failed.');
+    $expect(str_contains($request('8',$route.'?aanvraag=11&_case=details-on')['body'],'Projectdocumenten (102)'),'Refreshed details not visible.');
     $fresh=$request('7',$route);
     $fields=$inputs($fresh['body'])+['disciplines'=>['bouw'],'confirmed'=>'yes'];
     $expect((int)$db->query("SELECT GET_LOCK('office_test_twelvebuild_sync',0)")->fetchColumn()===1,'Fixture sync lock unavailable.');

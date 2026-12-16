@@ -129,11 +129,9 @@ final class OfficeMarketingTwelveBuildSyncProjection
         $leadHtml=is_int($lead)&&$lead>0&&is_string($detail['lead_url']??null)
             ? '<p class="mk-actions"><a href="'.self::h($detail['lead_url']).'">Geregistreerde CRM-lead openen</a></p>'
             : '<p class="mk-note">Geen automatische leadkoppeling vastgesteld.</p>';
+        require_once __DIR__.'/OfficeMarketingTwelveBuildDetails.php';
         return $html.'</dl>'.$leadHtml.'</section>'
-            .'<section class="mk-panel" data-documents-state="unverified"><h2>Projectdocumenten en bijlagen</h2>'
-            .'<p class="mk-empty">De documenten zijn nog niet opgehaald. Beschikbaarheid en download zijn nog niet geverifieerd; dit betekent niet dat er geen bijlagen zijn.</p></section>'
-            .'<section class="mk-panel" data-communication-state="unverified"><h2>Correspondentie</h2>'
-            .'<p class="mk-empty">Correspondentie is nog niet opgehaald. Er wordt niets naar 12Build verzonden.</p></section>';
+            .OfficeMarketingTwelveBuildDetails::render($detail['source_detail']??['state'=>'unverified']);
     }
 
     private function state(): ?array

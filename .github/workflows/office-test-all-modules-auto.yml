@@ -176,6 +176,7 @@ jobs:
           php office-independent/tests/OfficeMarketingTwelveBuildRelationCandidatesTest.php
           php office-independent/tests/OfficeTwelveBuildReviewHandoffTest.php
           php office-independent/tests/TwelveBuildMigrationSourceTest.php
+          php office-independent/tests/TwelveBuildDetailMappingTest.php
           bash -n office-independent/deployment/vps/twelvebuild-install.sh
           bash -n office-independent/deployment/vps/twelvebuild-auto-leads-install.sh
       - name: Verify native 12Build migration, sync and authenticated CRM handoff in disposable MariaDB
