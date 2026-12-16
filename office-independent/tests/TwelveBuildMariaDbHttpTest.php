@@ -51,6 +51,31 @@ $expect(OfficeTwelveBuildAutoLeadSchema::plan($db)['status']==='PENDING','Auto-l
 OfficeTwelveBuildAutoLeadSchema::install($db);
 OfficeTwelveBuildAutoLeadSchema::install($db);
 $expect(OfficeTwelveBuildAutoLeadSchema::plan($db)['status']==='VERIFIED','Auto-lead migration not verified.');
+// Exercise the real table-scoped runtime privileges, not only the fixture schema administrator.
+if(getenv('TWELVEBUILD_CI_ADMIN_PASSWORD')!=='report_ci_root')throw new RuntimeException('Dedicated disposable fixture admin required.');
+$admin=new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4','root',getenv('TWELVEBUILD_CI_ADMIN_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$admin->exec("CREATE USER 'twelvebuild_ci_source'@'%' IDENTIFIED BY 'source_fixture_only'");
+$admin->exec("CREATE USER 'twelvebuild_ci_leads'@'%' IDENTIFIED BY 'leads_fixture_only'");
+foreach(['office_twelvebuild_sync_state','office_twelvebuild_invitations','office_twelvebuild_details'] as $table)
+    $admin->exec("GRANT SELECT, INSERT, UPDATE ON brebo_office_test.".$table." TO 'twelvebuild_ci_source'@'%'");
+foreach(['office_crm_lead_sources','office_crm_relations','office_intake_requests','office_intake_lead_links','office_twelvebuild_sync_state','office_twelvebuild_invitations'] as $table)
+    $admin->exec("GRANT SELECT ON brebo_office_test.".$table." TO 'twelvebuild_ci_leads'@'%'");
+foreach(['office_crm_leads','office_crm_lead_events','office_twelvebuild_auto_lead_links'] as $table)
+    $admin->exec("GRANT SELECT, INSERT ON brebo_office_test.".$table." TO 'twelvebuild_ci_leads'@'%'");
+$admin=null;
+$sourceDb=new PDO($dsn,'twelvebuild_ci_source','source_fixture_only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+$leadDb=new PDO($dsn,'twelvebuild_ci_leads','leads_fixture_only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+foreach([
+    [$sourceDb,'SELECT id FROM office_crm_leads LIMIT 0'],
+    [$sourceDb,'UPDATE office_crm_leads SET title=title WHERE 1=0'],
+    [$leadDb,'UPDATE office_twelvebuild_invitations SET collection=collection WHERE 1=0'],
+    [$leadDb,'UPDATE office_crm_leads SET title=title WHERE 1=0'],
+    [$leadDb,'DELETE FROM office_crm_leads WHERE 1=0'],
+] as [$restricted,$statement]){
+    try{$restricted->exec($statement);throw new LogicException('Restricted worker received forbidden rights.');}
+    catch(PDOException $e){$expect(in_array((int)($e->errorInfo[1]??0),[1142,1143],true),'Unexpected privilege test error.');}
+}
+
 $db->exec('CREATE TABLE office_operator_accounts(id BIGINT UNSIGNED PRIMARY KEY,username VARCHAR(128),active TINYINT,can_edit_crm TINYINT) ENGINE=InnoDB');
 $db->exec('CREATE TABLE office_operator_sessions(token_hash CHAR(64) PRIMARY KEY,operator_id BIGINT UNSIGNED,expires_at DATETIME,revoked_at DATETIME NULL) ENGINE=InnoDB');
 $db->exec('CREATE TABLE office_module_permissions(operator_id BIGINT UNSIGNED,module VARCHAR(32),permission VARCHAR(32),PRIMARY KEY(operator_id,module,permission)) ENGINE=InnoDB');
@@ -97,13 +122,13 @@ $transport=static function(string $url,array $request)use(&$recent,&$archive,&$f
 };
 $api=new TwelveBuildInvitations(new TwelveBuildClient('https://example.invalid','fixture-key','/tokens',$transport),
     static fn(string $key):array=>TwelveBuildAuthentication::request('fixture',$key),[TwelveBuildAuthentication::class,'parse']);
-$store=new TwelveBuildSyncStore($db);
+$store=new TwelveBuildSyncStore($sourceDb);
 $expect($store->synchronize($api)===['generation'=>1,'recent'=>1,'archive'=>10,'unique'=>11],'MariaDB sync 1 failed.');
 $expect($store->synchronize($api)===['generation'=>2,'recent'=>1,'archive'=>10,'unique'=>11],'MariaDB sync replay failed.');
 $expect((int)$db->query('SELECT COUNT(*) FROM office_twelvebuild_invitations')->fetchColumn()===11,'MariaDB replay created duplicates.');
 $expect((int)$db->query("SELECT COUNT(*) FROM office_twelvebuild_invitations WHERE source_last_updated='1760000000'")->fetchColumn()===11,'Integer provider revisions were not stored losslessly.');
 $expect((int)$db->query('SELECT COUNT(*) FROM office_intake_requests')->fetchColumn()===0,'Worker wrote canonical intake.');
-$detailStore=new TwelveBuildDetailStore($db);
+$detailStore=new TwelveBuildDetailStore($sourceDb);
 $detailStats=$detailStore->synchronize($api);
 $expect($detailStats===['synced'=>11,'documents'=>2402,'messages'=>22,'attachments'=>85,'failed'=>0,'deferred'=>0,
     'failed_documents'=>0,'failed_messages'=>0,'failed_mapping'=>0,'failed_publish'=>0],'Live-shaped document and message metadata counts mismatch.');
@@ -111,7 +136,7 @@ $expect((int)$db->query('SELECT COUNT(*) FROM office_twelvebuild_details')->fetc
 $expect((int)$db->query("SELECT COUNT(*) FROM office_twelvebuild_details WHERE payload_json LIKE '%private-fixture-path-must-not-be-stored%'")->fetchColumn()===0,'Provider path persisted.');
 $expect($detailStore->synchronize($api)['synced']===0,'Unchanged detail replay unnecessarily refetched.');
 $fileCalls=0;
-$fileService=new TwelveBuildFileService($db,$api,static function(string $type,string $id)use(&$fileCalls):array{
+$fileService=new TwelveBuildFileService($sourceDb,$api,static function(string $type,string $id)use(&$fileCalls):array{
     $fileCalls++;$size=1000+(int)$id;$stream=tmpfile();
     fwrite($stream,'%PDF-'.str_repeat('x',$size-5));rewind($stream);
     return ['stream'=>$stream,'size'=>$size];
@@ -131,7 +156,7 @@ foreach([['11','1760000000','project','230'],['11','1760000000','attachment','16
     catch(DomainException $expected){}
 }
 $expect($fileCalls===3,'Invalid document triggered a binary fetch.');
-$badFileService=new TwelveBuildFileService($db,$api,static function():array{
+$badFileService=new TwelveBuildFileService($sourceDb,$api,static function():array{
     $stream=tmpfile();fwrite($stream,str_repeat('x',1001));rewind($stream);return ['stream'=>$stream,'size'=>1001];
 });
 try{$badFileService->open('11','1760000000','project','1');throw new LogicException('Non-PDF accepted for PDF preview.');}
@@ -274,7 +299,7 @@ try{
     $expect(is_array($saved)&&(int)$saved['intake_id']===$id&&(int)$saved['lead_id']===101&&$saved['verified_by']==='7'&&$saved['verified_at']!==null,'CRM audit link missing.');
     $expect((int)$db->query('SELECT COUNT(*) FROM office_crm_leads')->fetchColumn()===1,'CRM verification duplicated lead.');
     // Internal automatic registration is separate from the provider sync and existing human link.
-    $auto=new OfficeTwelveBuildAutoLead($db);
+    $auto=new OfficeTwelveBuildAutoLead($leadDb);
     $makeRecent=static function(int $id,string $kvk)use($row):array{
         $data=$row($id,1760000002,'open');$data['contractor']['cocNumber']=$kvk;return $data;
     };
