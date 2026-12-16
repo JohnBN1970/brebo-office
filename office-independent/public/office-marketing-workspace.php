@@ -105,6 +105,32 @@ try {
             require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildDetails.php';
             $detail['source_detail'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildDetails($db))
                 ->snapshot($detail['row'], getenv('OFFICE_TWELVEBUILD_DETAILS_SCHEMA_VERIFIED') === 'enabled');
+            $fileReady = getenv('OFFICE_TWELVEBUILD_FILE_DOWNLOAD_ENABLED') === 'enabled'
+                && ($detail['source_detail']['state'] ?? null) === 'available' && $detail['cohort'] !== 'history';
+            if ($fileReady) {
+                require_once dirname(__DIR__).'/src/Integrations/TwelveBuild/TwelveBuildDocumentSelection.php';
+                $detail['source_detail']['file_url'] = static fn(array $doc):string => $url('marketing/12build', [
+                    'aanvraag'=>$externalId,'bestand'=>$doc['id'],'type'=>$doc['type'],
+                ]);
+            }
+            if (array_key_exists('bestand', $_GET)) {
+                if (!$fileReady) { http_response_code(503); exit('Bestandsinzage nog niet beschikbaar.'); }
+                $fileId=$_GET['bestand'];$fileType=$_GET['type']??null;
+                if(!is_string($fileId)||!is_string($fileType)
+                    ||!\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::validId($fileId)
+                    ||!\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::validType($fileType)){
+                    http_response_code(400);exit('Ongeldige bestandsreferentie.');
+                }
+                $doc=\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::find($detail['source_detail']['payload'],$fileType,$fileId);
+                if($doc===null){http_response_code(404);exit('Bestand niet gevonden bij deze aanvraag.');}
+                require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildFileGateway.php';
+                session_write_close();
+                try {
+                    $file=(new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildFileGateway())->fetch($detail['row'],$doc);
+                    if(!$access->allows($actor,'read')){fclose($file['stream']);http_response_code(403);exit('Geen toegang tot dit bestand.');}
+                } catch (Throwable) { http_response_code(503);exit('Het bronbestand kon niet veilig worden opgehaald.'); }
+                \Brebo\Office\Marketing\OfficeMarketingTwelveBuildFileGateway::emit($file);exit;
+            }
             $content = \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection::renderDetail($detail, $url('marketing/12build'));
             $title = '12Build-aanvraag';
             $intro = 'Uitsluitend raadplegen. De bron blijft 12Build.';

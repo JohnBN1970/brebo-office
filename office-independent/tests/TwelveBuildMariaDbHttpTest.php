@@ -18,11 +18,11 @@ require_once $root.'/deployment/vps/OfficeTwelveBuildSyncSchema.php';
 require_once $root.'/deployment/vps/OfficeTwelveBuildAutoLeadSchema.php';
 require_once $root.'/src/Integrations/TwelveBuild/OfficeTwelveBuildAutoLead.php';
 require_once $root.'/deployment/vps/OfficeTwelveBuildDetailSchema.php';
-foreach(['DetailMapping','DetailStore'] as $name)require_once $root.'/src/Integrations/TwelveBuild/TwelveBuild'.$name.'.php';
+foreach(['DetailMapping','DetailStore','DocumentSelection','FileService'] as $name)require_once $root.'/src/Integrations/TwelveBuild/TwelveBuild'.$name.'.php';
 
 use Brebo\Office\Integrations\TwelveBuild\{TwelveBuildClient,TwelveBuildAuthentication,TwelveBuildInvitations,TwelveBuildSyncStore};
 use Brebo\Office\Crm\{OfficeCrmRelationsSchema,OfficeCrmLeadSchema,OfficeIntakeLeadLinkSchema};
-use Brebo\Office\Integrations\TwelveBuild\{OfficeTwelveBuildAutoLead,TwelveBuildDetailStore};
+use Brebo\Office\Integrations\TwelveBuild\{OfficeTwelveBuildAutoLead,TwelveBuildDetailStore,TwelveBuildFileService};
 use Brebo\Office\Intake\OfficeCanonicalIntakeSchema;
 
 $expect=static function(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);};
@@ -109,6 +109,32 @@ $expect($detailStats===['synced'=>11,'documents'=>2402,'messages'=>22,'attachmen
 $expect((int)$db->query('SELECT COUNT(*) FROM office_twelvebuild_details')->fetchColumn()===11,'Detail rows not persisted.');
 $expect((int)$db->query("SELECT COUNT(*) FROM office_twelvebuild_details WHERE payload_json LIKE '%private-fixture-path-must-not-be-stored%'")->fetchColumn()===0,'Provider path persisted.');
 $expect($detailStore->synchronize($api)['synced']===0,'Unchanged detail replay unnecessarily refetched.');
+$fileCalls=0;
+$fileService=new TwelveBuildFileService($db,$api,static function(string $type,string $id)use(&$fileCalls):array{
+    $fileCalls++;$size=1000+(int)$id;$stream=tmpfile();
+    fwrite($stream,'%PDF-'.str_repeat('x',$size-5));rewind($stream);
+    return ['stream'=>$stream,'size'=>$size];
+});
+$file=$fileService->open('11','1760000000','project','1');
+$expect($file['size']===1001&&$file['pdf']===true&&fread($file['stream'],5)==='%PDF-','Verified file service response mismatch.');
+fclose($file['stream']);
+$file=$fileService->open('11','1760000000','attachment','15');
+$expect($file['size']===1015,'Message attachment file service failed.');
+fclose($file['stream']);
+$file=$fileService->open('1','1760000000','project','230');
+$expect($file['size']===1230,'Archived project file service failed.');
+fclose($file['stream']);
+foreach([['11','1760000000','project','230'],['11','1760000000','attachment','16'],['11','1760000001','project','1'],
+    ['999','1760000000','project','1']] as $bad){
+    try{$fileService->open(...$bad);throw new LogicException('Unauthorized cross-invitation or stale file accepted.');}
+    catch(DomainException $expected){}
+}
+$expect($fileCalls===3,'Invalid document triggered a binary fetch.');
+$badFileService=new TwelveBuildFileService($db,$api,static function():array{
+    $stream=tmpfile();fwrite($stream,str_repeat('x',1001));rewind($stream);return ['stream'=>$stream,'size'=>1001];
+});
+try{$badFileService->open('11','1760000000','project','1');throw new LogicException('Non-PDF accepted for PDF preview.');}
+catch(RuntimeException $e){$expect($e->getMessage()==='TWELVEBUILD_FILE_PDF_MISMATCH','Unexpected file validation result.');}
 $expect((int)$db->query('SELECT COUNT(*) FROM office_intake_requests')->fetchColumn()===0,'Detail worker wrote canonical intake.');
 
 $dir=sys_get_temp_dir().'/twelvebuild-http-'.bin2hex(random_bytes(8));
@@ -117,7 +143,8 @@ file_put_contents($dir.'/router.php','<?php $_SERVER["HTTPS"]="on"; '
     .'if(($_GET["_case"]??"")==="schema-off")putenv("OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED=disabled"); '
     .'if(($_GET["_case"]??"")==="auto-on"){putenv("OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_TEST_TWELVEBUILD_AUTO_LEADS_ENABLED=enabled");} '
     .'if(($_GET["_case"]??"")==="auto-schema")putenv("OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED=enabled"); '
-    .'if(($_GET["_case"]??"")==="details-on")putenv("OFFICE_TWELVEBUILD_DETAILS_SCHEMA_VERIFIED=enabled"); '
+    .'if(in_array(($_GET["_case"]??""),["details-on","files-on"],true))putenv("OFFICE_TWELVEBUILD_DETAILS_SCHEMA_VERIFIED=enabled"); '
+    .'if(($_GET["_case"]??"")==="files-on")putenv("OFFICE_TWELVEBUILD_FILE_DOWNLOAD_ENABLED=enabled"); '
     .'$routes=["/office-test/marketing/12build"=>"office-marketing-workspace.php","/office-test/crm/aanvragen/intake-koppelen"=>"office-crm-intake-lead-link.php"]; '
     .'$path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);if(!isset($routes[$path])){http_response_code(404);exit;}require '.var_export($root.'/public/',true).'.$routes[$path];');
 $socket=stream_socket_server('tcp://127.0.0.1:0');$address=stream_socket_get_name($socket,false);fclose($socket);
@@ -195,6 +222,14 @@ try{
     $expect($archiveView['status']===200&&str_contains($archiveView['body'],'Projectdocumenten (230)')
         &&str_contains($archiveView['body'],'Bijlagen (7)'),'Archive document/attachment projection failed.');
     $expect($request('9',$route.'?aanvraag=11&_case=details-on')['status']===403,'CRM-only actor accessed documents.');
+    $fileView=$request('8',$route.'?aanvraag=11&_case=files-on');
+    $expect($fileView['status']===200&&str_contains($fileView['body'],'PDF openen')
+        &&str_contains($fileView['body'],'aanvraag=11&amp;bestand=1&amp;type=project'),'Verified document action missing.');
+    $expect($request('8',$route.'?aanvraag=11&bestand=1&type=project&_case=details-on')['status']===503,'Disabled binary gate allowed a file.');
+    $expect($request('9',$route.'?aanvraag=11&bestand=1&type=project&_case=files-on')['status']===403,'Unpermitted binary access accepted.');
+    $expect($request('anonymous',$route.'?aanvraag=11&bestand=1&type=project&_case=files-on')['status']===302,'Anonymous binary access accepted.');
+    $expect($request('8',$route.'?aanvraag=11&bestand=230&type=project&_case=files-on')['status']===404,'Cross-invitation binary access accepted.');
+    $expect($request('8',$route.'?aanvraag=11&bestand=1&type=invalid&_case=files-on')['status']===400,'Unsafe file route accepted.');
     $fields=$inputs($page['body'])+['disciplines'=>['bouw'],'confirmed'=>'yes'];
     $expect(isset($fields['csrf'],$fields['fingerprint'],$fields['external_id']),'Review inputs absent.');
     $expect($request('7',$route,array_replace($fields,['csrf'=>'bad']))['status']===403,'Invalid CSRF accepted.');

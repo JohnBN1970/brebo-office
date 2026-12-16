@@ -94,7 +94,7 @@ final class TwelveBuildDetailMapping
     private static function fields(array $row,array $keys,int $max): array
     {
         $out=[];
-        foreach($keys as $key)$out[$key]=self::text($row[$key]??null,$max);
+        foreach($keys as $key)$out[$key]=self::text($row[$key]??null,$max,true);
         return $out;
     }
 

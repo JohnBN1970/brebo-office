@@ -13,7 +13,10 @@ final class OfficeMarketingTwelveBuildFileGateway
 
     public function __construct(?\Closure $connect=null)
     {
-        $this->connect=$connect??static fn()=>@stream_socket_client(self::SOCKET,$errno,$error,3,STREAM_CLIENT_CONNECT);
+        $this->connect=$connect??static function(){
+            $errno=0;$error='';
+            return @stream_socket_client(self::SOCKET,$errno,$error,3,STREAM_CLIENT_CONNECT);
+        };
     }
 
     public function fetch(array $source,array $doc): array

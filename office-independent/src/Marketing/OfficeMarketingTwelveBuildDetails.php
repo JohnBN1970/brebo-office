@@ -64,15 +64,22 @@ final class OfficeMarketingTwelveBuildDetails
         return $html.'</dl>';
     }
 
-    private static function documents(array $docs): string
+    private static function documents(array $docs, ?callable $fileUrl=null): string
     {
         if($docs===[])return '<p class="mk-empty">Geen bestanden aangeleverd bij deze leesproef.</p>';
         $html='<ol class="mk-intake-list">';
         foreach($docs as $doc){
             $html.='<li data-provider-document-id="'.self::h($doc['id']).'"><div class="mk-row-heading"><strong>'
                 .self::h($doc['name']).'</strong><span>'.self::display($doc['extension']).'</span></div>'
-                .self::fields(['Type'=>$doc['type'],'Omvang (bronwaarde)'=>$doc['size']])
-                .'<p class="mk-note">Bestandsinhoud nog niet vrijgegeven voor openen.</p></li>';
+                .self::fields(['Type'=>$doc['type'],'Omvang (bronwaarde)'=>$doc['size']]);
+            if($fileUrl!==null){
+                require_once dirname(__DIR__).'/Integrations/TwelveBuild/TwelveBuildDocumentSelection.php';
+                if(\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::eligible($doc)){
+                    $label=\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::pdf($doc)?'PDF openen':'Bestand downloaden';
+                    $html.='<p class="mk-actions"><a href="'.self::h($fileUrl($doc)).'">'.self::h($label).'</a></p>';
+                }else $html.='<p class="mk-note">Bestandstype of omvang niet ondersteund voor veilig openen.</p>';
+            }else $html.='<p class="mk-note">Bestandsinhoud nog niet vrijgegeven voor openen.</p>';
+            $html.='</li>';
         }
         return $html.'</ol>';
     }
@@ -92,6 +99,7 @@ final class OfficeMarketingTwelveBuildDetails
                 .'<h2>Correspondentie</h2><p class="mk-empty">'.self::h($message).'</p></section>';
         }
         $payload=$data['payload'];$invitation=$payload['invitation'];$project=$invitation['project'];$contractor=$invitation['contractor'];
+        $fileUrl=is_callable($data['file_url']??null)?$data['file_url']:null;
         $html='<section class="mk-panel"><h2>Project- en aanvraaggegevens</h2><p class="mk-note">Laatste detailophaling: '
             .self::h($data['fetched_at']).' UTC. Opgeslagen leesmoment, geen live verbindingscontrole.</p>'
             .self::fields(['Werkpakket'=>$invitation['messageGroup'],'Fase'=>$invitation['phase'],'Deadline'=>self::date($invitation['deadlineDate']),
@@ -105,8 +113,9 @@ final class OfficeMarketingTwelveBuildDetails
                 'Website'=>$contractor['website'],'Adres'=>$contractor['address'],'Postcode'=>$contractor['zip'],'Plaats'=>$contractor['city'],
                 'Land'=>$contractor['countryCode']]).'</section>';
         $html.='<section class="mk-panel mk-intake" data-documents-state="available"><h2>Projectdocumenten ('.count($payload['documents']).')</h2>'
-            .'<p class="mk-note">Documentlijst uit 12Build. Bestandsinhoud wordt niet permanent gekopieerd. Openen volgt na verificatie van de downloadroute.</p>'
-            .self::documents($payload['documents']).'</section>';
+            .'<p class="mk-note">Documentlijst uit 12Build. Bestandsinhoud wordt niet permanent gekopieerd. '
+            .($fileUrl!==null?'Openen haalt het bestand uitsluitend op ter inzage.':'Openen volgt na verificatie van de downloadroute.').'</p>'
+            .self::documents($payload['documents'],$fileUrl).'</section>';
         $html.='<section class="mk-panel mk-intake" data-communication-state="available"><h2>Correspondentie ('.count($payload['communication']).')</h2>';
         if($payload['communication']===[])return $html.'<p class="mk-empty">Geen berichten aangeleverd.</p></section>';
         foreach($payload['communication'] as $message){
@@ -118,7 +127,7 @@ final class OfficeMarketingTwelveBuildDetails
                     'Deadline'=>self::date($message['deadlineDate'])])
                 .'<h3>Bericht</h3><p>'.nl2br(self::display($message['description']),false).'</p>'
                 .'<h3>Werkpakketbeschrijving</h3><p>'.nl2br(self::display($message['messageGroupDescription']),false).'</p>'
-                .'<h3>Bijlagen ('.count($message['attachments']).')</h3>'.self::documents($message['attachments']).'</details>';
+                .'<h3>Bijlagen ('.count($message['attachments']).')</h3>'.self::documents($message['attachments'],$fileUrl).'</details>';
         }
         return $html.'</section>';
     }
