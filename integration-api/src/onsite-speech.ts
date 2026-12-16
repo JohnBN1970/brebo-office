@@ -38,11 +38,15 @@ const providerSchema = z.object({
   languages: z.array(z.object({code:z.string().max(64)})).max(32).optional(),
 });
 
-export async function speechPreview(input: Pick<SpeechRequest, "target_language">, audio: Uint8Array<ArrayBuffer>, env: Env) {
+export async function speechPreview(input: Pick<SpeechRequest, "target_language"> & {source_language_hint?: string}, audio: Uint8Array<ArrayBuffer>, env: Env) {
   const form = new FormData();
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
   form.set("model", "gpt-transcribe");
   form.set("response_format","json");
+  if (input.source_language_hint) {
+    const hint = canonicalLanguage(input.source_language_hint);
+    if (hint) form.set("prompt", "Expected speaker language: " + hint);
+  }
   const controller = new AbortController();
   const configured = Number(env.OPENAI_TIMEOUT_MS);
   const timeout = setTimeout(()=>controller.abort(), Number.isFinite(configured)&&configured>0 ? Math.min(configured,60000):30000);

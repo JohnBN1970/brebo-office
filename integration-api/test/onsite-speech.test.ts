@@ -72,6 +72,40 @@ describe("OnSite bounded speech preview",()=>{
     });
   });
 
+  it("passes the preferred language as an optional speech hint",async()=>{
+    const mock=vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        text:"Wymiar 1200 mm",
+        languages:[{code:"pl"}]
+      }))
+      .mockResolvedValueOnce(Response.json({
+        output:[{content:[{type:"output_text",text:JSON.stringify({
+          status:"translated",
+          detected_language:"pl",
+          translated_text:"Maat 1200 mm",
+          warning:null
+        })}]}]
+      }));
+    vi.stubGlobal("fetch",mock);
+    const input={
+      ...request(),
+      target_language:"nl",
+      source_language_hint:"pl"
+    };
+    const result=await speechPreview(
+      input,decodeSpeechWave(input.audio_base64),env
+    );
+    expect(mock.mock.calls[0][1].body.get("prompt"))
+      .toBe("Expected speaker language: pl");
+    expect(result).toMatchObject({
+      status:"translated",
+      translated_text:"Maat 1200 mm",
+      human_review_required:true,
+      stored:false,
+      sent:false
+    });
+  });
+
   it("retains transcript when translation provider fails",async()=>{
     const mock=vi.fn().mockResolvedValueOnce(Response.json({text:"Wymiar 1200 mm",languages:[{code:"pl"}]}))
       .mockResolvedValueOnce(new Response("",{status:503}));

@@ -99,7 +99,7 @@ final class OnSiteAutomaticLanguage
             return ['kind'=>'text','value'=>$m['body'],'target'=>$target];
         }
         if($target!=='nl'||!in_array($job['kind'],['report_text','report_voice'],true))return null;
-        $r=$this->one("SELECT r.project_id,r.original_text,
+        $r=$this->one("SELECT r.project_id,r.person_id,r.original_text,
           (SELECT MIN(m.operator_id) FROM office_project_memberships m
             JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
             WHERE m.project_id=r.project_id AND m.permission='manage') AS manager
@@ -113,19 +113,31 @@ final class OnSiteAutomaticLanguage
             JOIN office_documents d ON d.id=a.document_id AND d.original_id=a.original_id
             WHERE a.event_id=? AND d.mime_type='audio/wav' AND d.lifecycle_status='active'",[$job['report_event_id']]);
         if(!$doc)return null;
+        $hint=null;
+        if(self::personnelEnabled()){
+            $profile=$this->one(
+                'SELECT preferred_language FROM office_inzet_personnel_details WHERE person_id=?',
+                [$r['person_id']]
+            );
+            $candidate=$profile['preferred_language']??null;
+            if(is_string($candidate)&&strlen($candidate)<=8
+                &&preg_match('/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/D',$candidate)
+                &&!in_array(strtolower(explode('-',$candidate)[0]),['und','mul','zxx'],true))
+                $hint=strtolower($candidate);
+        }
         // The separate CLI identity never opens private document files.
         // The loopback reader independently verifies the same job, live ACL,
         // lock owner and immutable attachment under the existing HTTP identity.
         if($voiceReader!==null){
             $encoded=$voiceReader((int)$job['id'],(string)$this->query('SELECT CONNECTION_ID()')->fetchColumn());
-            return $encoded===null?null:['kind'=>'speech','value'=>OnSiteEmployeeLanguageClient::wave($encoded),'target'=>$target];
+            return $encoded===null?null:['kind'=>'speech','value'=>OnSiteEmployeeLanguageClient::wave($encoded),'target'=>$target,'source_language_hint'=>$hint];
         }
         if($reports===null)throw new RuntimeException('automatic_voice_reader_required');
         $file=$reports->managerAttachment((int)$r['manager'],(int)$r['project_id'],$job['report_event_id'],(int)$doc['document_id']);
         if($file['mime_type']!=='audio/wav')return null;
         $bytes=file_get_contents($file['path'],false,null,0,960045);
         if(!is_string($bytes))throw new RuntimeException('automatic_audio_read_failed');
-        return ['kind'=>'speech','value'=>OnSiteEmployeeLanguageClient::wave(base64_encode($bytes)),'target'=>$target];
+        return ['kind'=>'speech','value'=>OnSiteEmployeeLanguageClient::wave(base64_encode($bytes)),'target'=>$target,'source_language_hint'=>$hint];
     }
     /** Read only an actively attempted, pending WAV job under the current worker lock.
      * Caller must authenticate the dedicated local bridge; no arbitrary document ID or path.
@@ -174,7 +186,7 @@ final class OnSiteAutomaticLanguage
                     $source=$this->source($job,$reports,$voiceReader);
                     if($source===null){$this->finish($id,'denied');$counts['denied']++;continue;}
                     if(!self::enabled())break;
-                    $result=$provider($source['kind'],$source['value'],$source['target']);
+                    $result=$provider($source['kind'],$source['value'],$source['target'],$source['source_language_hint']??null);
                     if(!self::enabled())break;
                     // Changed assignment, preferred language or attachment: never publish the stale projection.
                     $current=$this->source($job,$reports,$voiceReader);
