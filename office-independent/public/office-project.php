@@ -2488,7 +2488,23 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
   $attentionBlock=$dashboardAttention===[]?'<p class="project-muted">Geen signalen in de beschikbare bronnen.</p>':'<ul>';
   foreach ($dashboardAttention as $item) $attentionBlock.='<li>'.$escape($item).'</li>';
   if ($dashboardAttention!==[]) $attentionBlock.='</ul>';
-  $dashboardHtml=$dashboardView::layout(
+  $dashboardPlanHtml = '<p>Planning nog niet beschikbaar.</p>';
+  if ($planningStatus !== null) {
+    try {
+      $dashboardPlanRows = $db->prepare('SELECT a.code,a.title,a.status,a.starts_at,a.ends_at FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id WHERE a.project_id=? ORDER BY a.starts_at,a.code,a.id LIMIT 201');
+      $dashboardPlanRows->execute([(int)$projectId]);
+      $dashboardActivities = $dashboardPlanRows->fetchAll(PDO::FETCH_ASSOC);
+      if (count($dashboardActivities)>200) {
+        $dashboardPlanHtml = '<p>Meer dan 200 activiteiten. Open de volledige basisplanning.</p>';
+      } else {
+        require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanningGantt.php';
+        $dashboardPlanHtml = \Brebo\Office\Project\OfficeProjectPlanningGantt::render($dashboardActivities);
+      }
+    } catch (\Throwable $error) {
+      error_log('Office project overview planschema unavailable: '.$error::class);
+    }
+  }
+  $dashboardHtml=$dashboardPlanHtml.$dashboardView::layout(
     $metrics,$chartContent,
     '<p>'.$escape($activityCount>0 ? $activityCount.' WBS-planningsactiviteiten' : $overviewPlanLabel).'</p><p><a href="'.$escape($projectUrl.'&tab=planning').'">Planning openen</a> · <a href="'.$escape($projectUrl.'&tab=uitvoering').'">Uitvoering</a></p>',
     $attentionBlock.'<p><a href="'.$escape($projectUrl.'&tab=werkvoorbereiding').'">Kickstart en controles openen</a></p>',
