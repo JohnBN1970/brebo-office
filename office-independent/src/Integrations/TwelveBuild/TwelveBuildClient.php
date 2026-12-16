@@ -65,7 +65,7 @@ final class TwelveBuildClient
 
     private function send(string $path, #[\SensitiveParameter] array $request, #[\SensitiveParameter] array $headers): array
     {
-        if ($path === '' || $path[0] !== '/' || str_starts_with($path, '//') || str_contains($path, '..') || str_contains($path,\x20'://')\x20||\x20preg_match('/[?#\x00-\x20\x7f]/',\x20$path)) {
+        if ($path === '' || $path[0] !== '/' || str_starts_with($path, '//') || str_contains($path, '..') || str_contains($path, '://') || preg_match('/[?#\x00-\x20\x7f]/', $path)) {
             throw new \InvalidArgumentException('Unsafe API path.');
         }
         $result = ($this->transport)($this->baseUrl . $path, $request, $headers);
