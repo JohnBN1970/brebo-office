@@ -59,6 +59,10 @@ $expect(str_contains($html,'data-provider-metric="current"') && str_contains($ht
 $expect(str_contains($html,'&lt;script&gt;') && !str_contains($html,'<script>') && !str_contains($html,'<form') && !str_contains($html,'style='), 'View contains unsafe or mutable content.');
 $expect(str_contains($html,'00123456') && str_contains($html,'CRM-overdracht is nog niet vrijgegeven.'), 'Source value or review boundary missing.');
 $expect(substr_count($html,'data-provider-id=')===12, 'Provider rows not all visible.');
+$data['handoff']=['csrf'=>'fixture-token','url'=>'/office-test/marketing/12build','disciplines'=>['bouw'=>'Bouw']];
+$reviewHtml=OfficeMarketingTwelveBuildSyncProjection::render($data);
+$expect(substr_count($reviewHtml,'<form ')===1 && str_contains($reviewHtml,'name="fingerprint"')
+    && str_contains($reviewHtml,'name="confirmed"') && str_contains($reviewHtml,'name="disciplines[]"'),'Only one current review form should exist.');
 $db->readOnly=false;
 $db->exec('UPDATE office_twelvebuild_sync_state SET recent_count=99');
 $db->readOnly=true;

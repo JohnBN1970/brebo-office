@@ -122,11 +122,32 @@ final class OfficeMarketingTwelveBuildSyncProjection
                     .'<div><dt>Bronrevisie</dt><dd>'.self::h($row['source_last_updated']).'</dd></div>'
                     .'<div><dt>Eerst gezien (UTC)</dt><dd>'.self::h($row['first_seen_at']).'</dd></div></dl>'
                     .self::relation($data['relation_candidates']['12build:'.$row['external_id']] ?? ['state'=>'unavailable'])
-                    .'<p class="mk-note">CRM-overdracht is nog niet vrijgegeven.</p></li>';
+                    .self::handoff($row,$key,$data['handoff']??null).'</li>';
             }
             $html .= '</ol></section>';
         }
         return $html;
+    }
+
+    private static function handoff(array $row,string $group,mixed $options): string
+    {
+        if($group!=='recent')return '<p class="mk-note">Alleen actuele aanvragen kunnen worden overgedragen.</p>';
+        if(!is_array($options)||!is_string($options['csrf']??null)||!is_string($options['url']??null)
+            ||!is_array($options['disciplines']??null))return '<p class="mk-note">CRM-overdracht is nog niet vrijgegeven.</p>';
+        require_once dirname(__DIR__).'/Integrations/TwelveBuild/OfficeTwelveBuildReviewHandoff.php';
+        $hash=\Brebo\Office\Integrations\TwelveBuild\OfficeTwelveBuildReviewHandoff::fingerprint($row);
+        $html='<form class="office-dossier-form" method="post" action="'.self::h($options['url']).'">'
+            .'<input type="hidden" name="csrf" value="'.self::h($options['csrf']).'">'
+            .'<input type="hidden" name="action" value="review_twelvebuild">'
+            .'<input type="hidden" name="external_id" value="'.self::h($row['external_id']).'">'
+            .'<input type="hidden" name="fingerprint" value="'.self::h($hash).'">'
+            .'<fieldset><legend>Beoordelen voor CRM</legend>';
+        foreach($options['disciplines'] as $code=>$label){
+            $html.='<label><input type="checkbox" name="disciplines[]" value="'.self::h($code).'"> '.self::h($label).'</label>';
+        }
+        return $html.'<label><input type="checkbox" name="confirmed" value="yes" required> Aanvraag beoordeeld; geselecteerde disciplines zijn juist.</label>'
+            .'<p class="mk-note">Registreert een bronaanvraag zonder automatische lead of relatietoewijzing. Koppel daarna gecontroleerd aan een bestaande CRM-lead.</p>'
+            .'<button type="submit">Beoordeling vastleggen en naar CRM</button></fieldset></form>';
     }
 
     private static function relation(array $match): string

@@ -33,7 +33,7 @@ $routes = [
 if (!is_string($path) || !isset($routes[$path])) { http_response_code(404); exit; }
 $section = $routes[$path];
 if ($section === 'content' && ($_GET['view'] ?? null) === 'jaarplan') $section = 'plan';
-if ($method === 'POST' && !in_array($section, ['editor','monitoring'], true)) { header('Allow: GET'); http_response_code(405); exit; }
+if ($method === 'POST' && !in_array($section, ['editor','monitoring','twelvebuild'], true)) { header('Allow: GET'); http_response_code(405); exit; }
 if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 160000) { http_response_code(413); exit('Het formulier is te groot.'); }
 
 try {
@@ -86,6 +86,24 @@ try {
     $content = '';
     if ($section === 'twelvebuild') {
         foreach (['OfficeMarketingTwelveBuildReadModel.php','OfficeMarketingTwelveBuildView.php','OfficeMarketingTwelveBuildSyncProjection.php','OfficeMarketingTwelveBuildRelationCandidates.php'] as $file) require_once dirname(__DIR__).'/src/Marketing/'.$file;
+        require_once dirname(__DIR__).'/src/Integrations/TwelveBuild/OfficeTwelveBuildReviewHandoff.php';
+        require_once dirname(__DIR__).'/src/Intake/OfficeDisciplineCatalog.php';
+        $handoffAllowed = $canRead && $canReview && (int)$canEditCrm===1 && $operator->canEditCrm
+            && \Brebo\Office\Integrations\TwelveBuild\OfficeTwelveBuildReviewHandoff::enabled();
+        if ($method==='POST') {
+            if (!$handoffAllowed) { http_response_code(403); exit('Geen vrijgegeven beoordelings- en CRM-bewerkrecht.'); }
+            if (($_POST['action']??null)!=='review_twelvebuild' || !is_string($_POST['external_id']??null)
+                || !is_string($_POST['fingerprint']??null) || !is_array($_POST['disciplines']??null)
+                || ($_POST['confirmed']??null)!=='yes') { http_response_code(400); exit('Controleer de bronaanvraag en beoordeling.'); }
+            try {
+                $intakeId=(new \Brebo\Office\Integrations\TwelveBuild\OfficeTwelveBuildReviewHandoff($db))
+                    ->register($operator,$_POST['external_id'],$_POST['fingerprint'],$_POST['disciplines'],true);
+            } catch (DomainException) {
+                http_response_code(409); exit('Beoordeling geweigerd. Herlaad de actuele aanvraag en controleer de bestaande registratie.');
+            }
+            $_SESSION['marketing_csrf']=bin2hex(random_bytes(32));
+            header('Location: '.$url('crm/aanvragen/intake-koppelen',['intake_id'=>$intakeId]),true,303); exit;
+        }
         $snapshot = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildReadModel($db))->snapshot(OfficeMarketingAvailability::intakeAttributionReady());
         // Provider staging contains external business data: explicit Marketing read grant required.
         // Never query the staging tables from an unauthorized or unverified runtime.
@@ -96,6 +114,11 @@ try {
         if (($providerSync['state'] ?? null) === 'synced') {
             $providerSync['relation_candidates'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildRelationCandidates($db))
                 ->forGroups($providerSync['groups'], getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED') === 'enabled');
+        }
+        if ($handoffAllowed && ($providerSync['state']??null)==='synced') {
+            $catalog=\Brebo\Office\Intake\OfficeDisciplineCatalog::labels();
+            $providerSync['handoff']=['csrf'=>$csrf,'url'=>$url('marketing/12build'),
+                'disciplines'=>array_intersect_key($catalog,array_flip(\Brebo\Office\Intake\OfficeDisciplineCatalog::active()))];
         }
         $content = \Brebo\Office\Marketing\OfficeMarketingTwelveBuildView::render($snapshot, $options + [
             'provider_sync' => $providerSync,
