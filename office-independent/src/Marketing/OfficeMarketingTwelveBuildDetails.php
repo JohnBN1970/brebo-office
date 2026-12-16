@@ -84,7 +84,7 @@ final class OfficeMarketingTwelveBuildDetails
         return $html.'</ol>';
     }
 
-    public static function render(array $data): string
+    public static function render(array $data, bool $documentsOnly=false): string
     {
         $state=$data['state']??'unavailable';
         if($state!=='available'){
@@ -100,7 +100,8 @@ final class OfficeMarketingTwelveBuildDetails
         }
         $payload=$data['payload'];$invitation=$payload['invitation'];$project=$invitation['project'];$contractor=$invitation['contractor'];
         $fileUrl=is_callable($data['file_url']??null)?$data['file_url']:null;
-        $html='<section class="mk-panel"><h2>Project- en aanvraaggegevens</h2><p class="mk-note">Laatste detailophaling: '
+        $html='';
+        if (!$documentsOnly) $html='<section class="mk-panel"><h2>Project- en aanvraaggegevens</h2><p class="mk-note">Laatste detailophaling: '
             .self::h($data['fetched_at']).' UTC. Opgeslagen leesmoment, geen live verbindingscontrole.</p>'
             .self::fields(['Werkpakket'=>$invitation['messageGroup'],'Fase'=>$invitation['phase'],'Deadline'=>self::date($invitation['deadlineDate']),
                 'Reden / broninformatie'=>$invitation['reason'],'Projectnummer'=>$project['number'],'Geplande start'=>$project['plannedStart'],
