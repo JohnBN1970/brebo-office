@@ -2589,7 +2589,7 @@ if ($simpleWorkspace) {
     }
   }
   $projectDossierHtml = '<section class="project-panel"><h2>Dossier</h2><p>Alle projectgebonden documenten, notities en bestanden op één plaats.</p>'
-    .$dossierCategoryNav.$dossierSpeechNotice.$projectMailHtml.$dossierRegister.$qualityLink
+    .$dossierCategoryNav.$dossierSpeechNotice.$dossierRegister.$projectMailHtml.$qualityLink
     .'<p><a href="'.$escape($projectUrl.'&tab=oplevering').'">Restpunten en opleverrapportages</a></p>'
     .($activeTab==='dossier'?'<details class="project-dossier-tools"><summary>Opdrachtgever en projectomschrijving</summary>'.$overviewCrmHtml.$overviewScopeHtml.'</details>':'').($reportLinks!==''?'<nav class="project-tool-links" aria-label="Rapportages">'.$reportLinks.'</nav>':'')
     .(isset($managerLink)?'<p>Vergaderverslagen en projectbegeleiding: '.$managerLink.'</p>':'')
