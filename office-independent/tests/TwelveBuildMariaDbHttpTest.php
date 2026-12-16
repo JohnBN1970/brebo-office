@@ -12,12 +12,15 @@ $db=new PDO($dsn,$user,$pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATT
 if($db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test')throw new RuntimeException('Wrong fixture database.');
 foreach(['Client','Authentication','Invitations','InvitationMapping','SyncStore'] as $name)
     require_once $root.'/src/Integrations/TwelveBuild/TwelveBuild'.$name.'.php';
-foreach(['OfficeCrmRelationsSchema','OfficeIntakeLeadLinkSchema'] as $name)require_once $root.'/src/Crm/'.$name.'.php';
+foreach(['OfficeCrmRelationsSchema','OfficeCrmLeadSchema','OfficeIntakeLeadLinkSchema'] as $name)require_once $root.'/src/Crm/'.$name.'.php';
 require_once $root.'/src/Intake/OfficeCanonicalIntakeSchema.php';
 require_once $root.'/deployment/vps/OfficeTwelveBuildSyncSchema.php';
+require_once $root.'/deployment/vps/OfficeTwelveBuildAutoLeadSchema.php';
+require_once $root.'/src/Integrations/TwelveBuild/OfficeTwelveBuildAutoLead.php';
 
 use Brebo\Office\Integrations\TwelveBuild\{TwelveBuildClient,TwelveBuildAuthentication,TwelveBuildInvitations,TwelveBuildSyncStore};
-use Brebo\Office\Crm\{OfficeCrmRelationsSchema,OfficeIntakeLeadLinkSchema};
+use Brebo\Office\Crm\{OfficeCrmRelationsSchema,OfficeCrmLeadSchema,OfficeIntakeLeadLinkSchema};
+use Brebo\Office\Integrations\TwelveBuild\OfficeTwelveBuildAutoLead;
 use Brebo\Office\Intake\OfficeCanonicalIntakeSchema;
 
 $expect=static function(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);};
@@ -29,13 +32,19 @@ $expect(OfficeTwelveBuildSyncSchema::plan($db,$root)['status']==='VERIFIED','Mig
 $expect((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===1,'Migration replay duplicated ledger.');
 $db->exec(OfficeCrmRelationsSchema::statements()[0]);
 $db->exec('CREATE TABLE office_buildings(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
-$db->exec("CREATE TABLE office_crm_leads(id BIGINT UNSIGNED PRIMARY KEY,relation_id BIGINT UNSIGNED NULL,status VARCHAR(24),converted_opportunity_id BIGINT UNSIGNED NULL,title VARCHAR(255)) ENGINE=InnoDB");
+$db->exec('CREATE TABLE office_crm_opportunities(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
+foreach(OfficeCrmLeadSchema::statements() as $sql)$db->exec($sql);
+foreach(OfficeCrmLeadSchema::seedStatements() as $sql)$db->exec($sql);
 foreach(OfficeCanonicalIntakeSchema::statements() as $sql)$db->exec($sql);
 foreach(OfficeIntakeLeadLinkSchema::statements() as $sql)$db->exec($sql);
 $db->exec("INSERT INTO office_crm_relations(id,relation_kind,display_name,chamber_of_commerce,status) VALUES
  (1,'company','Fictieve relatie','00123456','active'),(2,'organization','Fictief dubbel A','12345678','active'),
  (3,'company','Fictief dubbel B','12345678','archived')");
-$db->exec("INSERT INTO office_crm_leads VALUES(101,1,'active',NULL,'Fictieve bestaande lead')");
+$db->exec("INSERT INTO office_crm_leads(id,source_id,relation_id,status,title) SELECT 101,id,1,'active','Fictieve bestaande lead' FROM office_crm_lead_sources WHERE code='platform'");
+$expect(OfficeTwelveBuildAutoLeadSchema::plan($db)['status']==='PENDING','Auto-lead migration not pending.');
+OfficeTwelveBuildAutoLeadSchema::install($db);
+OfficeTwelveBuildAutoLeadSchema::install($db);
+$expect(OfficeTwelveBuildAutoLeadSchema::plan($db)['status']==='VERIFIED','Auto-lead migration not verified.');
 $db->exec('CREATE TABLE office_operator_accounts(id BIGINT UNSIGNED PRIMARY KEY,username VARCHAR(128),active TINYINT,can_edit_crm TINYINT) ENGINE=InnoDB');
 $db->exec('CREATE TABLE office_operator_sessions(token_hash CHAR(64) PRIMARY KEY,operator_id BIGINT UNSIGNED,expires_at DATETIME,revoked_at DATETIME NULL) ENGINE=InnoDB');
 $db->exec('CREATE TABLE office_module_permissions(operator_id BIGINT UNSIGNED,module VARCHAR(32),permission VARCHAR(32),PRIMARY KEY(operator_id,module,permission)) ENGINE=InnoDB');
@@ -174,7 +183,36 @@ try{
     $saved=$db->query('SELECT intake_id,lead_id,verified_by,verified_at FROM office_intake_lead_links')->fetch(PDO::FETCH_ASSOC);
     $expect(is_array($saved)&&(int)$saved['intake_id']===$id&&(int)$saved['lead_id']===101&&$saved['verified_by']==='7'&&$saved['verified_at']!==null,'CRM audit link missing.');
     $expect((int)$db->query('SELECT COUNT(*) FROM office_crm_leads')->fetchColumn()===1,'CRM verification duplicated lead.');
+    // Internal automatic registration is separate from the provider sync and existing human link.
+    $auto=new OfficeTwelveBuildAutoLead($db);
+    $makeRecent=static function(int $id,string $kvk)use($row):array{
+        $data=$row($id,1760000002,'open');$data['contractor']['cocNumber']=$kvk;return $data;
+    };
+    $recent=[$row(11,1760000001,'open'),$makeRecent(12,'87654321'),$makeRecent(13,'12345678'),$makeRecent(14,'bad')];
+    $store->synchronize($api);
+    $expect($auto->registerCurrent()===['created'=>1,'already_registered'=>0,'review_required'=>3],'Automatic new lead/known relation gate failed.');
+    $expect($auto->registerCurrent()===['created'=>0,'already_registered'=>1,'review_required'=>3],'Automatic lead replay duplicated records.');
+    $lead=$db->query("SELECT l.id,l.title,l.stage,l.status,l.relation_id,l.external_reference FROM office_crm_leads l
+        JOIN office_twelvebuild_auto_lead_links k ON k.lead_id=l.id WHERE k.external_id='12'")->fetch(PDO::FETCH_ASSOC);
+    $expect(is_array($lead)&&$lead['stage']==='new'&&$lead['status']==='active'&&$lead['relation_id']===null
+        &&$lead['external_reference']==='12build:12','New CRM lead or external identity wrong.');
+    $leadId=(int)$lead['id'];
+    $expect((int)$db->query("SELECT COUNT(*) FROM office_crm_lead_events WHERE lead_id=".$leadId." AND actor_operator_id IS NULL AND event_type='created'")->fetchColumn()===1,'Automatic audit missing or fabricated human.');
+    $expect((int)$db->query('SELECT COUNT(*) FROM office_crm_leads')->fetchColumn()===2,'Archive or known customer created a lead.');
+    $db->exec("UPDATE office_crm_leads SET title='Handmatig aangepast' WHERE id=".$leadId);
+    $recent[1]['project']['name']='Gewijzigd bij bron';$recent[1]['lastUpdated']=1760000003;
+    $store->synchronize($api);$auto->registerCurrent();
+    $expect($db->query('SELECT title FROM office_crm_leads WHERE id='.$leadId)->fetchColumn()==='Handmatig aangepast','Automation overwrote CRM work.');
+    $recent[]=$makeRecent(15,'87654320');$recent[]=$makeRecent(16,'87654319');
+    $store->synchronize($api);
+    $db->exec("CREATE TRIGGER reject_auto_fixture BEFORE INSERT ON office_twelvebuild_auto_lead_links FOR EACH ROW BEGIN IF NEW.external_id='16' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'; END IF; END");
+    try{$auto->registerCurrent();throw new LogicException('Failed link insert accepted.');}catch(PDOException $expected){}
+    $expect((int)$db->query('SELECT COUNT(*) FROM office_crm_leads')->fetchColumn()===2
+        &&(int)$db->query('SELECT COUNT(*) FROM office_twelvebuild_auto_lead_links')->fetchColumn()===1,'Automatic lead/link/event rollback failed.');
+    $db->exec('DROP TRIGGER reject_auto_fixture');
+    $expect($auto->registerCurrent()['created']===2,'Automatic lead retry after rollback failed.');
     echo "12Build native migration, two syncs, authenticated Marketing, reviewed canonical intake and verified CRM link PASS\n";
+    echo "12Build automatic new lead identity, replay, review, audit and rollback PASS\n";
 }finally{
     proc_terminate($process);proc_close($process);
     foreach(glob($dir.'/sessions/*')?:[] as $path)@unlink($path);

@@ -97,6 +97,17 @@ final class OfficeMarketingTwelveBuildSyncProjection
         }
     }
 
+    /** Only the separately verified durable auto-created lead association; no inferred identity. */
+    public function autoLeadId(string $externalId, bool $ready = false): ?int
+    {
+        if(!$ready||!preg_match('/^[1-9][0-9]{0,127}$/D',$externalId))return null;
+        try{
+            $q=$this->db->prepare('SELECT k.lead_id FROM office_twelvebuild_auto_lead_links k JOIN office_crm_leads l ON l.id=k.lead_id WHERE k.external_id=?');
+            $q->execute([$externalId]);$id=filter_var($q->fetchColumn(),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            return $id===false?null:$id;
+        }catch(PDOException){return null;}
+    }
+
     /** Escaped internal detail view. No mutating controls or external document URLs. */
     public static function renderDetail(array $detail, string $backUrl): string
     {
@@ -114,7 +125,11 @@ final class OfficeMarketingTwelveBuildSyncProjection
             'Bronrevisie'=>$row['source_last_updated'], 'Eerst gezien (UTC)'=>$row['first_seen_at'],
             'Laatst gezien (UTC)'=>$row['last_seen_at'], 'Laatste synchronisatie (UTC)'=>$row['last_success_at'],
         ] as $label=>$value) $html.='<div><dt>'.self::h($label).'</dt><dd>'.self::h($value).'</dd></div>';
-        return $html.'</dl></section>'
+        $lead=$detail['linked_lead']??null;
+        $leadHtml=is_int($lead)&&$lead>0
+            ? '<p class="mk-actions"><a href="'.self::h(dirname(dirname($backUrl)).'/crm/aanvragen/detail?id='.$lead).'">Geregistreerde CRM-lead openen</a></p>'
+            : '<p class="mk-note">Geen automatische leadkoppeling vastgesteld.</p>';
+        return $html.'</dl>'.$leadHtml.'</section>'
             .'<section class="mk-panel" data-documents-state="unverified"><h2>Projectdocumenten en bijlagen</h2>'
             .'<p class="mk-empty">De documenten zijn nog niet opgehaald. Beschikbaarheid en download zijn nog niet geverifieerd; dit betekent niet dat er geen bijlagen zijn.</p></section>'
             .'<section class="mk-panel" data-communication-state="unverified"><h2>Correspondentie</h2>'

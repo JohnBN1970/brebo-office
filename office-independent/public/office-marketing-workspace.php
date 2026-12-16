@@ -99,11 +99,14 @@ try {
                 ->detail($externalId, getenv('OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED') === 'enabled');
             if ($detail['state'] === 'unavailable') { http_response_code(503); exit('12Build-aanvraag tijdelijk niet beschikbaar.'); }
             if ($detail['state'] === 'not_found') { http_response_code(404); exit('12Build-aanvraag niet gevonden.'); }
+            $detail['linked_lead'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection($db))
+                ->autoLeadId($externalId, getenv('OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED') === 'enabled');
             $content = \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection::renderDetail($detail, $url('marketing/12build'));
             $title = '12Build-aanvraag';
             $intro = 'Uitsluitend raadplegen. De bron blijft 12Build.';
         } else {
         $handoffAllowed = $canRead && $canReview && (int)$canEditCrm===1 && $operator->canEditCrm
+            && getenv('OFFICE_TEST_TWELVEBUILD_AUTO_LEADS_ENABLED') !== 'enabled'
             && \Brebo\Office\Integrations\TwelveBuild\OfficeTwelveBuildReviewHandoff::enabled();
         if ($method==='POST') {
             if (!$handoffAllowed) { http_response_code(403); exit('Geen vrijgegeven beoordelings- en CRM-bewerkrecht.'); }
