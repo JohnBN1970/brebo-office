@@ -40,7 +40,7 @@ try{
     if($e->getMessage()!=='TWELVEBUILD_AUTO_TEST_DB_REQUIRED')throw $e;
 }
 $installer=file_get_contents($root.'/deployment/vps/twelvebuild-auto-leads-install.sh');
-foreach(['OfficeTwelveBuildAutoLeadSchema.php','brebo-office-test-twelvebuild-auto-leads.service','twelvebuild-auto-leads-on-success.conf'] as $name){
+foreach(['OfficeTwelveBuildAutoLeadSchema.php','brebo-office-test-twelvebuild-auto-leads.service','twelvebuild-auto-leads-on-success.conf','twelvebuild-service-acceptance.py'] as $name){
     $contents=file_get_contents($root.'/deployment/vps/'.$name);
     $hash=sha1('blob '.strlen($contents)."\0".$contents);
     if(!str_contains($installer,$hash))throw new RuntimeException('Auto-lead installer reviewed blob mismatch.');
@@ -54,7 +54,7 @@ try{
 }
 $detailInstaller=file_get_contents($root.'/deployment/vps/twelvebuild-details-install.sh');
 foreach(['OfficeTwelveBuildDetailSchema.php','brebo-office-test-twelvebuild-details.service','twelvebuild-details-on-success.conf',
-    'brebo-office-test-twelvebuild-files.socket','brebo-office-test-twelvebuild-files@.service'] as $name){
+    'brebo-office-test-twelvebuild-files.socket','brebo-office-test-twelvebuild-files@.service','twelvebuild-service-acceptance.py'] as $name){
     $contents=file_get_contents($root.'/deployment/vps/'.$name);
     $hash=sha1('blob '.strlen($contents)."\0".$contents);
     if(!str_contains($detailInstaller,$hash))throw new RuntimeException('Details installer reviewed blob mismatch.');
@@ -66,4 +66,19 @@ foreach(['SocketUser=brebo-deploy','SocketMode=0600','Accept=yes','MaxConnection
     if(!str_contains($socketSource,$guard))throw new RuntimeException('File socket boundary missing.');
 foreach(['User=brebo-12build','StandardInput=socket','StandardOutput=socket','StandardError=journal','NoNewPrivileges=yes','ProtectSystem=strict'] as $guard)
     if(!str_contains($fileUnitSource,$guard))throw new RuntimeException('File service boundary missing.');
+foreach(['auto'=>$installer,'details'=>$detailInstaller] as $kind=>$source){
+    if(str_contains($source,'ExecMainExitTimestampMonotonic'))throw new RuntimeException('Transient systemd timestamp is still required.');
+    $tag=$kind==='auto'?'AUTO':'DETAILS';
+    foreach(['--accept-service','CONFIRM-OFFICE-TEST-TWELVEBUILD-'.$tag.'-ACCEPTANCE',
+        'copy_reviewed "$release/deployment/vps/twelvebuild-service-acceptance.py" "$stage/acceptance.py"',
+        '/usr/bin/python3 -I "$stage/acceptance.py" record '.$kind.' "$sha"',
+        '/usr/bin/python3 -I "$stage/acceptance.py" verify '.$kind.' "$sha"'] as $guard)
+        if(!str_contains($source,$guard))throw new RuntimeException('Explicit acceptance boundary missing.');
+    if(substr_count($source,'"$stage/acceptance.py" record ')!==1)throw new RuntimeException('Unexpected acceptance execution route.');
+    $record=strpos($source,'"$stage/acceptance.py" record ');
+    $mode=strpos($source,'if [[ "$mode" = --accept-service ]]; then');
+    $verify=strpos($source,'"$stage/acceptance.py" verify ');
+    if(!($mode!==false&&$mode<$record&&$record<$verify&&str_contains(substr($source,$record,$verify-$record),'exit 0')))
+        throw new RuntimeException('Acceptance execution is not isolated.');
+}
 echo "12Build migration source and isolated database guards passed\n";

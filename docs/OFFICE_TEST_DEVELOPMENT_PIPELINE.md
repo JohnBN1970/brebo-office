@@ -325,3 +325,50 @@ planclaim of build. Alleen een openbaar goedgekeurde, ontvangen eigen opdracht k
 afzonderlijke toestemming een AI-voorstel krijgen; de UI geeft de capability pas weer
 na brokerupdate. Geen automatische productie of GitHub-codepublicatie; de bestaande
 centrale ontwikkelstraat blijft leidend. Zie de SDK-handleiding voor de scope en beperkingen.
+
+
+### Office-test 12Build: afzonderlijke oneshot-acceptatie (#2602)
+
+De metadata- en auto-leadservices blijven afzonderlijke non-root oneshots. Hun
+tijdelijke systemd-uitvoeringstijd kan na succesvolle deactivatie verdwenen zijn.
+Gebruik geen gewijzigde unit, `RemainAfterExit`, losse drop-in of gefingeerd
+statusbewijs om de bestaande installergrens te passeren.
+
+Na groene gecombineerde CI, reguliere merge en bewezen actieve Office-test-release
+installeert bevoegd beheer uitsluitend de twee gereviewde installerblobs als
+root-owned 0700 kopieën op de bestaande paden:
+`/usr/local/sbin/office-test-twelvebuild-details-install` en
+`/usr/local/sbin/office-test-twelvebuild-auto-leads-install`.
+Vergelijk beide exacte blobs met de gereviewde PR/commit vóór en na installatie;
+de installers kopiëren en controleren de helper zelf in hun root-private staging.
+Geen nieuwe schema's, databasegrants of unitbestanden voor dit herstel.
+Verifieer de actuele schema's en houd provider, beide oneshots en timer inactief.
+Bij een bewezen eerdere fout: onderzoek eerst de oorzaak, reset uitsluitend de
+betreffende mislukte unit na herstel; geen automatische reset.
+
+Bevoegd beheer voert vervolgens met de **actieve 40-teken release-SHA** uit:
+
+    /usr/local/sbin/office-test-twelvebuild-details-install --accept-service "$SHA" CONFIRM-OFFICE-TEST-TWELVEBUILD-DETAILS-ACCEPTANCE
+    /usr/local/sbin/office-test-twelvebuild-auto-leads-install --accept-service "$SHA" CONFIRM-OFFICE-TEST-TWELVEBUILD-AUTO-ACCEPTANCE
+
+Alleen deze expliciete modus start synchroon de vooraf gecontroleerde service.
+De helper gebruikt een verse journalcursor, boot-ID, vertrouwde unit/UID/invocation
+en beide exacte PASS-markeringen, plus succesvolle systemctl-start. De root-private
+`/run/brebo-office-test-twelvebuild-acceptance`-bewijzen zijn afzonderlijk,
+gekoppeld aan actieve release/symlinkgeneratie, unitblob, UID, boot en
+configuratiehashes. Een nieuwe acceptatie trekt eerst het vorige bewijs in.
+Ontbrekende, veranderde of latere uitvoering, ontbrekende journald-gegevens,
+reboot of release/configuratiewijziging vereist verse acceptatie. Geen geheimen
+worden getoond; de unit en workerrechten blijven ongewijzigd.
+
+Verwacht `TWELVEBUILD_DETAILS_ACCEPTANCE=PASS` en
+`TWELVEBUILD_AUTO_ACCEPTANCE=PASS`. Pas daarna kan bevoegd beheer de bestaande
+`--install-file-units`- en `--install-hook`-modi met hun eigen bevestigingen
+gebruiken. Die starten geen services/timer. Doe alle detailinstallatiehandelingen
+vóór wijzigingen aan de details-env; na een configuratiewijziging is nieuwe
+acceptatie vereist als nog een installatiehandeling nodig is. Bestandsunits
+installeren is geen bewijs van binaire leverancier-download: socket en
+FPM-downloadflag blijven uit totdat de echte downloadroute en autorisatie
+afzonderlijk zijn bewezen. Controleer ingelogd PDF en berichtbijlage,
+herhaalde interne leadregistratie zonder duplicaten, daarna hooks en timer.
+Geen productie, uitgaande 12Build-mutaties of nieuwe deploymentworkflow.
