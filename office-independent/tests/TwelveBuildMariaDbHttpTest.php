@@ -128,6 +128,18 @@ try{
     $expect(str_contains($page['body'],'data-relation-state="candidate"')&&str_contains($page['body'],'data-relation-state="ambiguous"')
         &&str_contains($page['body'],'&lt;script&gt;actuele aanvraag&lt;/script&gt;'),'MySQL relation or escaped provider view failed.');
     $expect(!str_contains($request('7',$route.'?_case=schema-off')['body'],'data-provider-id='),'Disabled schema leaked provider records.');
+    $expect(substr_count($reader['body'],'Aanvraag openen')===11,'Overview missing detail links.');
+    $detail=$request('8',$route.'?aanvraag=11');
+    $expect($detail['status']===200 && str_contains($detail['body'],'data-provider-detail="11"')
+        && str_contains($detail['body'],'&lt;script&gt;actuele aanvraag&lt;/script&gt;')
+        && str_contains($detail['body'],'data-documents-state="unverified"')
+        && !str_contains($detail['body'],'name="fingerprint"'),'Read-only detail contract failed.');
+    $expect($request('8',$route.'?aanvraag=1')['status']===200,'Archived invitation cannot be opened.');
+    $expect($request('anonymous',$route.'?aanvraag=11')['status']===302,'Anonymous detail disclosed.');
+    $expect($request('9',$route.'?aanvraag=11')['status']===403,'CRM-only actor accessed provider detail.');
+    $expect($request('7',$route.'?aanvraag=11&_case=schema-off')['status']===503,'Disabled schema detail disclosed.');
+    $expect($request('8',$route.'?aanvraag=999')['status']===404,'Unknown invitation accessed.');
+    $expect($request('8',$route.'?aanvraag[]=11')['status']===400,'Array identifier accepted.');
     $fields=$inputs($page['body'])+['disciplines'=>['bouw'],'confirmed'=>'yes'];
     $expect(isset($fields['csrf'],$fields['fingerprint'],$fields['external_id']),'Review inputs absent.');
     $expect($request('7',$route,array_replace($fields,['csrf'=>'bad']))['status']===403,'Invalid CSRF accepted.');

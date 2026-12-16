@@ -88,6 +88,21 @@ try {
         foreach (['OfficeMarketingTwelveBuildReadModel.php','OfficeMarketingTwelveBuildView.php','OfficeMarketingTwelveBuildSyncProjection.php','OfficeMarketingTwelveBuildRelationCandidates.php'] as $file) require_once dirname(__DIR__).'/src/Marketing/'.$file;
         require_once dirname(__DIR__).'/src/Integrations/TwelveBuild/OfficeTwelveBuildReviewHandoff.php';
         require_once dirname(__DIR__).'/src/Intake/OfficeDisciplineCatalog.php';
+        if (array_key_exists('aanvraag', $_GET)) {
+            if ($method !== 'GET') { header('Allow: GET'); http_response_code(405); exit; }
+            if (!$canRead) { http_response_code(403); exit('Geen toegang tot deze 12Build-aanvraag.'); }
+            $externalId = $_GET['aanvraag'];
+            if (!is_string($externalId) || !preg_match('/^[1-9][0-9]{0,127}$/D', $externalId)) {
+                http_response_code(400); exit('Ongeldige aanvraagreferentie.');
+            }
+            $detail = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection($db))
+                ->detail($externalId, getenv('OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED') === 'enabled');
+            if ($detail['state'] === 'unavailable') { http_response_code(503); exit('12Build-aanvraag tijdelijk niet beschikbaar.'); }
+            if ($detail['state'] === 'not_found') { http_response_code(404); exit('12Build-aanvraag niet gevonden.'); }
+            $content = \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection::renderDetail($detail, $url('marketing/12build'));
+            $title = '12Build-aanvraag';
+            $intro = 'Uitsluitend raadplegen. De bron blijft 12Build.';
+        } else {
         $handoffAllowed = $canRead && $canReview && (int)$canEditCrm===1 && $operator->canEditCrm
             && \Brebo\Office\Integrations\TwelveBuild\OfficeTwelveBuildReviewHandoff::enabled();
         if ($method==='POST') {
@@ -126,6 +141,7 @@ try {
         ]);
         $title = '12Build';
         $intro = 'Marketing beheert dit acquisitiekanaal. Ontvangen aanvragen worden beoordeeld en gecontroleerd aan CRM gekoppeld.';
+        }
     } elseif ($section === 'monitoring') {
         foreach (['OfficeMarketingWebsiteMonitor.php','OfficeMarketingMonitoringView.php'] as $file) require_once dirname(__DIR__).'/src/Marketing/'.$file;
         $error = '';
