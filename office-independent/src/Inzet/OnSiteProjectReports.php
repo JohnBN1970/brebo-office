@@ -236,6 +236,15 @@ final class OnSiteProjectReports
             WHERE r.person_id=? ORDER BY r.received_at DESC,r.event_id DESC LIMIT 100',[$person])->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    /** Bounded project overview: no attachments, translations or review mutations. */
+    public function overviewForManager(int $operator,int $project): array {
+        $this->requireManager($operator,$project);
+        return $this->execute('SELECT r.event_id,r.kind,r.received_at,p.display_name
+            FROM office_onsite_project_reports r JOIN office_inzet_people p ON p.id=r.person_id
+            WHERE r.project_id=? AND r.reviewed_at IS NULL
+            ORDER BY r.received_at DESC,r.event_id DESC LIMIT 6',[$project])->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     public function forManager(int $operator,int $project): array {
         $this->requireManager($operator,$project);
         $rows=$this->execute('SELECT r.event_id,r.kind,r.original_text,r.source_language,r.material_request_json,r.received_at,
