@@ -64,6 +64,18 @@ $expect(str_contains($html,'class="mk-provider-board"')
     &&substr_count($html,'<summary>Brongegevens en CRM-beoordeling</summary>')===12,
     'Compact source cohort board or expandable CRM context missing.');
 $expect(substr_count($html,'Aanvraag openen')===12 && str_contains($html,'?aanvraag=11'), 'Clickable invitation cards missing.');
+$filtered=$data;
+$filtered['filter']=['url'=>'/office-test/marketing/12build','search'=>'Fictief project 2','cohort'=>'archive'];
+$filteredHtml=OfficeMarketingTwelveBuildSyncProjection::render($filtered);
+$expect(substr_count($filteredHtml,'data-provider-id=')===1
+    &&str_contains($filteredHtml,'data-provider-id="2"')&&!str_contains($filteredHtml,'data-provider-cohort="recent"')
+    &&str_contains($filteredHtml,'method="get"')&&str_contains($filteredHtml,'>11</strong>'),
+    'Read-only search changed stored counts, escaped its cohort or exposed wrong records.');
+$filtered['filter']['search']='<script>no match</script>';
+$noMatch=OfficeMarketingTwelveBuildSyncProjection::render($filtered);
+$expect(!str_contains($noMatch,'data-provider-id=')&&!str_contains($noMatch,'<script>')
+    &&str_contains($noMatch,'&lt;script&gt;no match&lt;/script&gt;')
+    &&str_contains($noMatch,'Geen treffers'),'Search did not escape its value or show a genuine no-match state.');
 $before=$db->reads;
 $expect($model->detail('11',false)['state']==='unavailable' && $db->reads===$before, 'Disabled detail queried source.');
 $expect($model->detail('01',true)['state']==='not_found' && $db->reads===$before, 'Noncanonical identity queried source.');
