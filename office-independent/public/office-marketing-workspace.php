@@ -88,7 +88,55 @@ try {
         foreach (['OfficeMarketingTwelveBuildReadModel.php','OfficeMarketingTwelveBuildView.php','OfficeMarketingTwelveBuildSyncProjection.php','OfficeMarketingTwelveBuildRelationCandidates.php'] as $file) require_once dirname(__DIR__).'/src/Marketing/'.$file;
         require_once dirname(__DIR__).'/src/Integrations/TwelveBuild/OfficeTwelveBuildReviewHandoff.php';
         require_once dirname(__DIR__).'/src/Intake/OfficeDisciplineCatalog.php';
+        if (array_key_exists('aanvraag', $_GET)) {
+            if ($method !== 'GET') { header('Allow: GET'); http_response_code(405); exit; }
+            if (!$canRead) { http_response_code(403); exit('Geen toegang tot deze 12Build-aanvraag.'); }
+            $externalId = $_GET['aanvraag'];
+            if (!is_string($externalId) || !preg_match('/^[1-9][0-9]{0,127}$/D', $externalId)) {
+                http_response_code(400); exit('Ongeldige aanvraagreferentie.');
+            }
+            $detail = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection($db))
+                ->detail($externalId, getenv('OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED') === 'enabled');
+            if ($detail['state'] === 'unavailable') { http_response_code(503); exit('12Build-aanvraag tijdelijk niet beschikbaar.'); }
+            if ($detail['state'] === 'not_found') { http_response_code(404); exit('12Build-aanvraag niet gevonden.'); }
+            $detail['linked_lead'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection($db))
+                ->autoLeadId($externalId, getenv('OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED') === 'enabled');
+            $detail['lead_url'] = is_int($detail['linked_lead']) ? $url('crm/aanvragen/detail', ['id'=>$detail['linked_lead']]) : null;
+            require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildDetails.php';
+            $detail['source_detail'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildDetails($db))
+                ->snapshot($detail['row'], getenv('OFFICE_TWELVEBUILD_DETAILS_SCHEMA_VERIFIED') === 'enabled');
+            $fileReady = getenv('OFFICE_TWELVEBUILD_FILE_DOWNLOAD_ENABLED') === 'enabled'
+                && ($detail['source_detail']['state'] ?? null) === 'available' && $detail['cohort'] !== 'history';
+            if ($fileReady) {
+                require_once dirname(__DIR__).'/src/Integrations/TwelveBuild/TwelveBuildDocumentSelection.php';
+                $detail['source_detail']['file_url'] = static fn(array $doc):string => $url('marketing/12build', [
+                    'aanvraag'=>$externalId,'bestand'=>$doc['id'],'type'=>$doc['type'],
+                ]);
+            }
+            if (array_key_exists('bestand', $_GET)) {
+                if (!$fileReady) { http_response_code(503); exit('Bestandsinzage nog niet beschikbaar.'); }
+                $fileId=$_GET['bestand'];$fileType=$_GET['type']??null;
+                if(!is_string($fileId)||!is_string($fileType)
+                    ||!\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::validId($fileId)
+                    ||!\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::validType($fileType)){
+                    http_response_code(400);exit('Ongeldige bestandsreferentie.');
+                }
+                $doc=\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::find($detail['source_detail']['payload'],$fileType,$fileId);
+                if($doc===null){http_response_code(404);exit('Bestand niet gevonden bij deze aanvraag.');}
+                require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildFileGateway.php';
+                session_write_close();
+                try {
+                    $file=(new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildFileGateway())->fetch($detail['row'],$doc);
+                    if(!$access->allows($actor,'read')){fclose($file['stream']);http_response_code(403);exit('Geen toegang tot dit bestand.');}
+                } catch (Throwable) { http_response_code(503);exit('Het bronbestand kon niet veilig worden opgehaald.'); }
+                \Brebo\Office\Marketing\OfficeMarketingTwelveBuildFileGateway::emit($file);exit;
+            }
+            $content = \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection::renderDetail($detail, $url('marketing/12build'));
+            $title = '12Build-aanvraag';
+            $intro = 'Uitsluitend raadplegen. De bron blijft 12Build.';
+        } else {
         $handoffAllowed = $canRead && $canReview && (int)$canEditCrm===1 && $operator->canEditCrm
+            && getenv('OFFICE_TEST_TWELVEBUILD_AUTO_LEADS_ENABLED') !== 'enabled'
             && \Brebo\Office\Integrations\TwelveBuild\OfficeTwelveBuildReviewHandoff::enabled();
         if ($method==='POST') {
             if (!$handoffAllowed) { http_response_code(403); exit('Geen vrijgegeven beoordelings- en CRM-bewerkrecht.'); }
@@ -126,6 +174,7 @@ try {
         ]);
         $title = '12Build';
         $intro = 'Marketing beheert dit acquisitiekanaal. Ontvangen aanvragen worden beoordeeld en gecontroleerd aan CRM gekoppeld.';
+        }
     } elseif ($section === 'monitoring') {
         foreach (['OfficeMarketingWebsiteMonitor.php','OfficeMarketingMonitoringView.php'] as $file) require_once dirname(__DIR__).'/src/Marketing/'.$file;
         $error = '';

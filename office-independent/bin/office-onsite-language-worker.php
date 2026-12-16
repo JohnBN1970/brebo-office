@@ -27,7 +27,7 @@ try{
     if(($argv[2]??'')==='--check'){echo "ONSITE_LANGUAGE_WORKER_PREFLIGHT=PASS\n";exit(0);}
     $client=new OnSiteEmployeeLanguageClient();
     $counts=(new OnSiteAutomaticLanguage($db))->work(null,
-        static fn(string $kind,string $value,string $target):array=>$kind==='speech'?$client->automaticSpeech($value,$target):$client->automaticTranslate($value,$target),
+        static fn(string $kind,string $value,string $target,?string $hint=null):array=>$kind==='speech'?$client->automaticSpeech($value,$target,$hint):$client->automaticTranslate($value,$target),
         3,static fn(int $id,string $owner):?string=>$bridge->read($id,$owner));
     foreach($counts as $key=>$count)echo 'ONSITE_LANGUAGE_'.strtoupper($key).'='.$count.PHP_EOL;
     exit($counts['failed']>0?2:0);

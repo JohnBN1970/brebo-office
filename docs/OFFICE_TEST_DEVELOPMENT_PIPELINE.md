@@ -325,3 +325,87 @@ planclaim of build. Alleen een openbaar goedgekeurde, ontvangen eigen opdracht k
 afzonderlijke toestemming een AI-voorstel krijgen; de UI geeft de capability pas weer
 na brokerupdate. Geen automatische productie of GitHub-codepublicatie; de bestaande
 centrale ontwikkelstraat blijft leidend. Zie de SDK-handleiding voor de scope en beperkingen.
+
+
+### Office-test 12Build: afzonderlijke oneshot-acceptatie (#2602)
+
+De metadata- en auto-leadservices blijven afzonderlijke non-root oneshots. Hun
+tijdelijke systemd-uitvoeringstijd kan na succesvolle deactivatie verdwenen zijn.
+Gebruik geen gewijzigde unit, `RemainAfterExit`, losse drop-in of gefingeerd
+statusbewijs om de bestaande installergrens te passeren.
+
+Na groene gecombineerde CI, reguliere merge en bewezen actieve Office-test-release
+installeert bevoegd beheer uitsluitend de twee gereviewde installerblobs als
+root-owned 0700 kopieën op de bestaande paden:
+`/usr/local/sbin/office-test-twelvebuild-details-install` en
+`/usr/local/sbin/office-test-twelvebuild-auto-leads-install`.
+Vergelijk beide exacte blobs met de gereviewde PR/commit vóór en na installatie;
+de installers kopiëren en controleren de helper zelf in hun root-private staging.
+Geen nieuwe schema's, databasegrants of unitbestanden voor dit herstel.
+Verifieer de actuele schema's en houd provider, beide oneshots en timer inactief.
+Bij een bewezen eerdere fout: onderzoek eerst de oorzaak, reset uitsluitend de
+betreffende mislukte unit na herstel; geen automatische reset.
+
+Bevoegd beheer voert vervolgens met de **actieve 40-teken release-SHA** uit:
+
+    /usr/local/sbin/office-test-twelvebuild-details-install --accept-service "$SHA" CONFIRM-OFFICE-TEST-TWELVEBUILD-DETAILS-ACCEPTANCE
+    /usr/local/sbin/office-test-twelvebuild-auto-leads-install --accept-service "$SHA" CONFIRM-OFFICE-TEST-TWELVEBUILD-AUTO-ACCEPTANCE
+
+Alleen deze expliciete modus start synchroon de vooraf gecontroleerde service.
+De helper gebruikt een verse journalcursor, boot-ID, vertrouwde unit/UID/invocation
+en beide exacte PASS-markeringen, plus succesvolle systemctl-start. De root-private
+`/run/brebo-office-test-twelvebuild-acceptance`-bewijzen zijn afzonderlijk,
+gekoppeld aan actieve release/symlinkgeneratie, unitblob, UID, boot en
+configuratiehashes. Een nieuwe acceptatie trekt eerst het vorige bewijs in.
+Ontbrekende, veranderde of latere uitvoering, ontbrekende journald-gegevens,
+reboot of release/configuratiewijziging vereist verse acceptatie. Geen geheimen
+worden getoond; de unit en workerrechten blijven ongewijzigd.
+
+Verwacht `TWELVEBUILD_DETAILS_ACCEPTANCE=PASS` en
+`TWELVEBUILD_AUTO_ACCEPTANCE=PASS`. Pas daarna kan bevoegd beheer de bestaande
+`--install-file-units`- en `--install-hook`-modi met hun eigen bevestigingen
+gebruiken. Die starten geen services/timer. Doe alle detailinstallatiehandelingen
+vóór wijzigingen aan de details-env; na een configuratiewijziging is nieuwe
+acceptatie vereist als nog een installatiehandeling nodig is. Bestandsunits
+installeren is geen bewijs van binaire leverancier-download: socket en
+FPM-downloadflag blijven uit totdat de echte downloadroute en autorisatie
+afzonderlijk zijn bewezen. Controleer ingelogd PDF en berichtbijlage,
+herhaalde interne leadregistratie zonder duplicaten, daarna hooks en timer.
+Geen productie, uitgaande 12Build-mutaties of nieuwe deploymentworkflow.
+
+
+#### 12Build bestandsdienst: gescheiden PHP-FPM-identiteit
+
+De actuele pool `[brebo-office-test]` draait als `brebo-office-test:brebo`;
+`brebo-deploy` is de deployment-/CLI-identiteit en niet de HTTP-peer.
+De eerdere socketblob `bb8f52b2321a2c9c7d4eb432f7ad69af2d93dc99`
+gaf uitsluitend deploy toegang (0600). De rechtstreekse binaire
+leveranciersproef slaagde, maar de ingelogde download bereikte geen worker.
+De gereviewde socket gebruikt daarom `SocketUser=brebo-office-test`,
+`SocketGroup=brebo`, `SocketMode=0600`. De non-root worker
+`brebo-12build`, databasegrants, root-private envs en authenticatie blijven
+ongewijzigd. De installer weigert een afwijkende of onbetrouwbare testpool;
+geen gedeelde groepstoegang, brede chmod, wijziging van FPM-user of losse drop-in.
+
+Bevoegd beheer houdt de FPM-downloadflag uit tijdens de omschakeling,
+stopt de oude socket en wacht totdat alle bestandsrequests zijn afgerond.
+Na gecombineerde groene CI, reguliere merge, bevestigde actieve release en
+root-installatie van de exacte gereviewde detailsinstaller opnieuw
+`--accept-service` uitvoeren. `--install-file-units` accepteert als
+vervangingsbron alleen de hierboven vastgelegde oude socketblob en bewaart
+een root-private backup onder `/var/backups/brebo-office-test`. Andere
+afwijkende units/drop-ins, actieve socket of lopende requests blokkeren
+vervanging. De installer start of activeert niets. Geen schemawijziging.
+
+Start vervolgens de gereviewde socket afzonderlijk en verifieer het
+daadwerkelijke pad `/run/brebo-office-test-twelvebuild-files.sock` als
+`brebo-office-test:brebo:600`. Probeer de twee reeds bewezen PDF's via
+de bestaande PHP-gateway als `brebo-office-test`, niet als `brebo-deploy`.
+Verifieer ook dat deploy en een andere niet-root identiteit zonder aparte
+privileges geen sockettoegang hebben. Pas bij succesvolle gatewayproeven
+de downloadflag in de test-FPM-pool activeren en de pool valideren/herladen;
+ingelogde PDF-/berichtbijlageproeven en afzonderlijke onbevoegde HTTP-proef
+blijven vereist. Bij falen downloadflag uit en socket gestopt houden;
+geen verruiming van permissies en geen timeractivering. De oude create-once
+FPM-provisioning met gedeelde deployidentiteit is geen passende
+bestandsdienstconfiguratie; migreer zo'n pool niet automatisch.

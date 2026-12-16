@@ -44,9 +44,11 @@ final class OnSiteEmployeeLanguageClient
     public function speech(string $encoded): array {
         return $this->send(['kind'=>'speech','target_language'=>'nl','audio_base64'=>self::wave($encoded)]);
     }
-    public function automaticSpeech(string $encoded,string $target): array {
+    public function automaticSpeech(string $encoded,string $target,?string $hint=null): array {
         if(!self::language($target))throw new InvalidArgumentException('invalid_target_language');
-        return $this->send(['kind'=>'speech','target_language'=>$target,'audio_base64'=>self::wave($encoded)],true);
+        $payload=['kind'=>'speech','target_language'=>$target,'audio_base64'=>self::wave($encoded)];
+        if($hint!==null&&self::language($hint))$payload['source_language_hint']=$hint;
+        return $this->send($payload,true);
     }
     public function automaticTranslate(string $text,string $target): array {
         return $this->translate($text,null,$target,true);

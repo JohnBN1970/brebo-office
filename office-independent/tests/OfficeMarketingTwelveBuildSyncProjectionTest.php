@@ -59,6 +59,19 @@ $expect(str_contains($html,'data-provider-metric="current"') && str_contains($ht
 $expect(str_contains($html,'&lt;script&gt;') && !str_contains($html,'<script>') && !str_contains($html,'<form') && !str_contains($html,'style='), 'View contains unsafe or mutable content.');
 $expect(str_contains($html,'00123456') && str_contains($html,'CRM-overdracht is nog niet vrijgegeven.'), 'Source value or review boundary missing.');
 $expect(substr_count($html,'data-provider-id=')===12, 'Provider rows not all visible.');
+$expect(substr_count($html,'Aanvraag openen')===12 && str_contains($html,'?aanvraag=11'), 'Clickable invitation cards missing.');
+$before=$db->reads;
+$expect($model->detail('11',false)['state']==='unavailable' && $db->reads===$before, 'Disabled detail queried source.');
+$expect($model->detail('01',true)['state']==='not_found' && $db->reads===$before, 'Noncanonical identity queried source.');
+foreach (['11'=>'recent','1'=>'archive','12'=>'history'] as $id=>$cohort) {
+    $detail=$model->detail((string)$id,true);
+    $expect($detail['state']==='available' && $detail['cohort']===$cohort, 'Detail cohort incorrect.');
+}
+$expect($model->detail('999',true)['state']==='not_found','Unknown invitation returned data.');
+$detailHtml=OfficeMarketingTwelveBuildSyncProjection::renderDetail($model->detail('11',true),'/office-test/marketing/12build');
+$expect(str_contains($detailHtml,'&lt;script&gt;Fictief&lt;/script&gt;') && !str_contains($detailHtml,'<script>')
+    && str_contains($detailHtml,'data-documents-state="unverified"') && str_contains($detailHtml,'data-communication-state="unverified"')
+    && !str_contains($detailHtml,'<form'), 'Detail not escaped, read-only or honest about unverified documents.');
 $data['handoff']=['csrf'=>'fixture-token','url'=>'/office-test/marketing/12build','disciplines'=>['bouw'=>'Bouw']];
 $reviewHtml=OfficeMarketingTwelveBuildSyncProjection::render($data);
 $expect(substr_count($reviewHtml,'<form ')===1 && str_contains($reviewHtml,'name="fingerprint"')

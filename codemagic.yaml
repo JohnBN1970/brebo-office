@@ -39,6 +39,8 @@ workflows:
       app_store_connect: "BREBO Codemagic"
     environment:
       xcode: latest
+      groups:
+        - onsite_production_release
       ios_signing:
         distribution_type: app_store
         bundle_identifier: nl.brebo.onsite
@@ -53,10 +55,12 @@ workflows:
         script: |
           cd ios/CrewPOC
           xcodegen generate
-      - name: Set OnSite build number
+      - name: Verify release configuration without publishing
         script: |
-          cd ios/CrewPOC
-          xcrun agvtool new-version -all "$BUILD_NUMBER"
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/tests -p 'test_onsite_*_build.py'
+          python3 scripts/configure-onsite-production.py
+          python3 scripts/configure-onsite-office-test-ios.py
       - name: Build and test OnSite simulator proof
         script: |
           set -euo pipefail
@@ -69,6 +73,23 @@ workflows:
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
             build test
+      - name: Generate the approved production app and set the shared build number
+        script: |
+          set -euo pipefail
+          rm -f ios/CrewPOC/Resources/Info.plist
+          (cd ios/CrewPOC && xcodegen generate)
+          python3 scripts/configure-onsite-production.py --ios
+          if [[ ! "${PROJECT_BUILD_NUMBER:-}" =~ ^[1-9][0-9]{0,8}$ ]] || [[ ! "${ONSITE_IOS_LAST_PUBLISHED_BUILD_NUMBER:-}" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+            echo "Shared counter and verified App Store build floor required" >&2
+            exit 1
+          fi
+          ONSITE_BUILD_NUMBER=$((PROJECT_BUILD_NUMBER + 13))
+          if (( ONSITE_BUILD_NUMBER <= ONSITE_IOS_LAST_PUBLISHED_BUILD_NUMBER )); then
+            echo "OnSite build number is not newer than the existing App Store build" >&2
+            exit 1
+          fi
+          cd ios/CrewPOC
+          xcrun agvtool new-version -all "$ONSITE_BUILD_NUMBER"
       - name: Apply OnSite signing profile
         script: |
           xcode-project use-profiles --project "$CM_BUILD_DIR/$XCODE_PROJECT"

@@ -1,0 +1,24 @@
+[Unit]
+Description=CompanyControl Office-test 12Build private read-only file request
+
+[Service]
+Type=exec
+User=brebo-12build
+EnvironmentFile=/etc/brebo/office-test-12build.env
+EnvironmentFile=/etc/brebo/office-test-12build-sync.env
+EnvironmentFile=/etc/brebo/office-test-12build-details.env
+WorkingDirectory=/srv/brebo/office-test/current
+ExecStart=/usr/bin/php -d display_errors=0 -d log_errors=0 -d zend.exception_ignore_args=1 /srv/brebo/office-test/current/bin/office-twelvebuild-file.php OFFICE-TEST --serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+RuntimeMaxSec=180

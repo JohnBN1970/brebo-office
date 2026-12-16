@@ -73,3 +73,52 @@ Met een al gestart testtoestel of emulator zijn deze tests reproduceerbaar met:
 ```sh
 ./gradlew -PonsiteApiBaseUrl=https://127.0.0.1:1 :app:connectedDebugAndroidTest
 ```
+
+
+## Afzonderlijke productie-vrijgave (#2609)
+
+De bestaande Android-workflow bouwt uitsluitend bij een expliciete dispatch op
+een goedgekeurde release-* tag en onder Environment production een vaste,
+ondertekende APK. De gewone PR-/emulatortests blijven op Office-test of loopback.
+De bestaande Codemagic-productieworkflow gebruikt dezelfde release-tag, SHA en
+canonieke productie-API; de aparte TestFlight-testworkflow blijft ongewijzigd.
+
+**Eerst servervrijgave:** de huidige native router, uitnodiging/download,
+werkpakketten en meldingen zijn Office-test-afgebakend. Zet niet alleen de
+mobiele URL om en verwijder geen testgrenzen om een build groen te krijgen.
+Bevoegd beheer moet de afzonderlijke native productieroutes, DB-identiteit,
+schema's, opslag-ACL, flags en pilotvrijgave bewijzen. De taal-/privacygrenzen
+blijven intact. De read-only preflight controleert daarnaast zonder tokens
+bootstrap, werkpakketten, meldingen en uitnodigingspagina; dit is geen
+geauthenticeerd ketenbewijs. Geen productie- of testdata worden aangemaakt.
+
+Configureer na servervrijgave dezelfde vier variabelen in de beschermde
+GitHub Environment production en in de Codemagic-groep onsite_production_release:
+
+- ONSITE_PRODUCTION_API_BASE_URL: https://office.brebobv.nl (canonieke live-host;
+  indien de beheerde productiecontractroute afwijkt, eerst broncontrole, geen
+  fallback).
+- ONSITE_PRODUCTION_RELEASE_TAG: bestaande goedgekeurde release-* tag.
+- ONSITE_PRODUCTION_RELEASE_SHA: volledige commit-SHA van die tag.
+- ONSITE_PRODUCTION_RUNTIME_VERIFIED: RELEASE-PRODUCTION uitsluitend na
+  gedocumenteerde vrijgave. Beide checkouts moeten daadwerkelijk op die tag-SHA staan.
+
+Voor Android: stel de goedgekeurde oplopende ONSITE_ANDROID_RELEASE_VERSION_CODE,
+de laatst uitgegeven ONSITE_ANDROID_LAST_RELEASE_VERSION_CODE (0 indien nooit
+uitgegeven) en ONSITE_ANDROID_CERT_SHA256 (64 hextekens, vaste BREBO-certificaatvingerafdruk)
+in. Plaats uitsluitend via bevoegd beheer de bestaande of blijvend geborgde
+releasekeystore in de vier Environment-secrets ONSITE_ANDROID_KEYSTORE_B64,
+ONSITE_ANDROID_KEYSTORE_PASSWORD, ONSITE_ANDROID_KEY_ALIAS en
+ONSITE_ANDROID_KEY_PASSWORD. Nooit in Git, chat of logs. Bewaar een beveiligde
+backup van de sleutel; genereer geen wegwerpsleutel op CI. De releasejob verifieert
+de handtekening, package, versie en SHA-256 en produceert een privé-artifact.
+Dit is **nog geen publicatie**: de bestaande uitnodigingsgebonden download moet
+een geverifieerde productie-APK leveren in plaats van de huidige debug-test-APK.
+
+Voor iOS: configureer in dezelfde Codemagic-groep de hoogste reeds gepubliceerde
+of naar App Store Connect geüploade ONSITE_IOS_LAST_PUBLISHED_BUILD_NUMBER. De
+bestaande gedeelde teller +13 moet strikt hoger zijn. Start brebo-onsite-ios
+op de goedgekeurde tag (tag lokaal beschikbaar); test eerst met geïsoleerde
+testmetadata en genereer daarna de productie-IPA. Upload is geen App Review
+of livepublicatie. Controleer fysieke apparaten, app-review/distributie,
+projectisolatie, intrekking, IN/UIT en Office-uren vóór vrijgave aan medewerkers.

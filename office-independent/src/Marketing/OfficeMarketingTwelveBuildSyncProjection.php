@@ -74,6 +74,66 @@ final class OfficeMarketingTwelveBuildSyncProjection
         }
     }
 
+    /** Read one persisted invitation regardless of the overview limit; no live API request. */
+    public function detail(string $externalId, bool $ready = false): array
+    {
+        if (!$ready) return ['state'=>'unavailable'];
+        if (!preg_match('/^[1-9][0-9]{0,127}$/D', $externalId)) return ['state'=>'not_found'];
+        try {
+            $query = $this->db->prepare('SELECT i.external_id,i.collection,i.source_status,i.source_last_updated,
+                i.project_name,i.contractor_name,i.contractor_coc,i.first_seen_at,i.last_seen_at,i.seen_generation,
+                s.generation,s.last_success_at FROM office_twelvebuild_invitations i
+                JOIN office_twelvebuild_sync_state s ON s.id=1
+                WHERE i.external_id=? AND s.generation>0 AND s.last_success_at IS NOT NULL');
+            $query->execute([$externalId]);
+            $row = $query->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($row) || $row['external_id'] !== $externalId) return ['state'=>'not_found'];
+            if ((int)$row['seen_generation'] < 1 || (int)$row['seen_generation'] > (int)$row['generation']
+                || !in_array($row['collection'], ['recent','archive'], true)) return ['state'=>'unavailable'];
+            $cohort = (int)$row['seen_generation'] < (int)$row['generation'] ? 'history' : $row['collection'];
+            return ['state'=>'available','cohort'=>$cohort,'row'=>$row];
+        } catch (PDOException) {
+            return ['state'=>'unavailable'];
+        }
+    }
+
+    /** Only the separately verified durable auto-created lead association; no inferred identity. */
+    public function autoLeadId(string $externalId, bool $ready = false): ?int
+    {
+        if(!$ready||!preg_match('/^[1-9][0-9]{0,127}$/D',$externalId))return null;
+        try{
+            $q=$this->db->prepare('SELECT k.lead_id FROM office_twelvebuild_auto_lead_links k JOIN office_crm_leads l ON l.id=k.lead_id WHERE k.external_id=?');
+            $q->execute([$externalId]);$id=filter_var($q->fetchColumn(),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            return $id===false?null:$id;
+        }catch(PDOException){return null;}
+    }
+
+    /** Escaped internal detail view. No mutating controls or external document URLs. */
+    public static function renderDetail(array $detail, string $backUrl): string
+    {
+        if (($detail['state']??null) !== 'available') return '<p class="mk-empty">12Build-aanvraag niet beschikbaar.</p>';
+        $row = $detail['row'];
+        $cohort = match ($detail['cohort']) {
+            'recent'=>'Actueel', 'archive'=>'Archief', default=>'Eerder ontvangen historie',
+        };
+        $html='<p class="mk-actions"><a href="'.self::h($backUrl).'">Terug naar 12Build-aanvragen</a></p>'
+            .'<section class="mk-panel" data-provider-detail="'.self::h($row['external_id']).'"><h2>'.self::h($row['project_name']).'</h2>'
+            .'<p class="mk-note">Opgeslagen brongegevens; geen live weergave van 12Build.</p><dl class="mk-lead-meta">';
+        foreach ([
+            '12Build-referentie'=>$row['external_id'], 'Groep'=>$cohort, 'Aannemer'=>$row['contractor_name']??'Niet opgegeven',
+            'KvK bronwaarde'=>$row['contractor_coc']??'Niet opgegeven', 'Bronstatus'=>$row['source_status'],
+            'Bronrevisie'=>$row['source_last_updated'], 'Eerst gezien (UTC)'=>$row['first_seen_at'],
+            'Laatst gezien (UTC)'=>$row['last_seen_at'], 'Laatste synchronisatie (UTC)'=>$row['last_success_at'],
+        ] as $label=>$value) $html.='<div><dt>'.self::h($label).'</dt><dd>'.self::h($value).'</dd></div>';
+        $lead=$detail['linked_lead']??null;
+        $leadHtml=is_int($lead)&&$lead>0&&is_string($detail['lead_url']??null)
+            ? '<p class="mk-actions"><a href="'.self::h($detail['lead_url']).'">Geregistreerde CRM-lead openen</a></p>'
+            : '<p class="mk-note">Geen automatische leadkoppeling vastgesteld.</p>';
+        require_once __DIR__.'/OfficeMarketingTwelveBuildDetails.php';
+        return $html.'</dl>'.$leadHtml.'</section>'
+            .OfficeMarketingTwelveBuildDetails::render($detail['source_detail']??['state'=>'unverified']);
+    }
+
     private function state(): ?array
     {
         $row = $this->db->query('SELECT generation,last_success_at,recent_count,archive_count FROM office_twelvebuild_sync_state WHERE id=1')->fetch(PDO::FETCH_ASSOC);
@@ -121,6 +181,7 @@ final class OfficeMarketingTwelveBuildSyncProjection
                     .'<div><dt>Bronstatus</dt><dd>'.self::h($row['source_status']).'</dd></div>'
                     .'<div><dt>Bronrevisie</dt><dd>'.self::h($row['source_last_updated']).'</dd></div>'
                     .'<div><dt>Eerst gezien (UTC)</dt><dd>'.self::h($row['first_seen_at']).'</dd></div></dl>'
+                    .'<p class="mk-actions"><a href="?aanvraag='.rawurlencode((string)$row['external_id']).'">Aanvraag openen</a></p>'
                     .self::relation($data['relation_candidates']['12build:'.$row['external_id']] ?? ['state'=>'unavailable'])
                     .self::handoff($row,$key,$data['handoff']??null).'</li>';
             }

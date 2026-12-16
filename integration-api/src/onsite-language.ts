@@ -35,13 +35,13 @@ export const languageRequestSchema = languageContentSchema.extend({
 // Only the separately authorized Office server can use the employee route.
 export const employeeLanguageSchema = z.discriminatedUnion("kind", [
   languageContentSchema.extend({text:employeeText,contract:z.literal("onsite-employee-language-v1"),kind:z.literal("text"),processing_consent:z.literal(true)}).strict(),
-  z.object({contract:z.literal("onsite-employee-language-v1"),kind:z.literal("speech"),processing_consent:z.literal(true),target_language:language,audio_base64:z.string().min(60).max(1_280_060)}).strict(),
+  z.object({contract:z.literal("onsite-employee-language-v1"),kind:z.literal("speech"),processing_consent:z.literal(true),target_language:language,source_language_hint:language.optional(),audio_base64:z.string().min(60).max(1_280_060)}).strict(),
 ]);
 
 // The automatic policy is distinct from a per-message user confirmation.
 export const automaticEmployeeLanguageSchema = z.discriminatedUnion("kind", [
   languageContentSchema.extend({text:employeeText,contract:z.literal("onsite-employee-language-v1"),kind:z.literal("text"),processing_policy:z.literal("office-automatic-v1")}).strict(),
-  z.object({contract:z.literal("onsite-employee-language-v1"),kind:z.literal("speech"),processing_policy:z.literal("office-automatic-v1"),target_language:language,audio_base64:z.string().min(60).max(1_280_060)}).strict(),
+  z.object({contract:z.literal("onsite-employee-language-v1"),kind:z.literal("speech"),processing_policy:z.literal("office-automatic-v1"),target_language:language,source_language_hint:language.optional(),audio_base64:z.string().min(60).max(1_280_060)}).strict(),
 ]);
 
 export const languageResultSchema = z.object({
