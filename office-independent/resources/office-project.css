@@ -422,4 +422,7 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 .office-project-page .project-plan-track{display:block;width:100%;height:24px;background:var(--office-raised,#edf0f3);border-radius:4px}
 .office-project-page .project-plan-unknown{fill:#64748b}
 .office-project-page .project-plan-late{fill:#9333b7}
+.office-project-page .project-plan-on-track{fill:#22a559}
+.office-project-page .project-plan-ahead{fill:#166534}
+.office-project-page .project-plan-actual{fill:#fff;stroke:#172c45;stroke-width:1;vector-effect:non-scaling-stroke}
 .office-project-page .project-plan-today{stroke:var(--office-ink,#172c45);stroke-width:2;stroke-dasharray:3 2;vector-effect:non-scaling-stroke}
