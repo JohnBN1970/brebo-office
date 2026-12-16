@@ -71,7 +71,12 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
   let result: ReturnType<typeof previewLanguage> | null = null;
   if (translation.success && (detected.length===1 || parsed.data.languages===undefined)) {
     try {
-      result=previewLanguage(translation.data,await translateOnSiteText(translation.data,env));
+      const independentInput = {
+        ...translation.data,
+        source_language: null
+      };
+      const independentResult = await translateOnSiteText(independentInput,env);
+      result=previewLanguage(translation.data,independentResult);
       if (parsed.data.languages===undefined && result.detected_language!==null)
         detected.push(result.detected_language);
     } catch (error) {
