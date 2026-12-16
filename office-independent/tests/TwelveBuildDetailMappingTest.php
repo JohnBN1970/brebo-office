@@ -34,3 +34,30 @@ $bad=$mapped;$bad['documents'][0]['path']='unexpected';
 try{TwelveBuildDetailMapping::decode(json_encode($bad,JSON_THROW_ON_ERROR));throw new LogicException('Unexpected stored field accepted.');}
 catch(UnexpectedValueException $expected){}
 echo "12Build verified live-shaped detail, document and correspondence mapping fixtures passed\n";
+
+require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildDetails.php';
+$fixtureDoc=array_replace($doc,['id'=>6,'name'=>'Fictieve offerte','extension'=>'xlsx']);
+$layoutPayload=TwelveBuildDetailMapping::build($invitation,[$doc,$fixtureDoc],[$message]);
+$layoutData=['state'=>'available','fetched_at'=>'2026-12-16 18:02:25','payload'=>$layoutPayload];
+$layout=\Brebo\Office\Marketing\OfficeMarketingTwelveBuildDetails::render($layoutData);
+$expect(str_contains($layout,'data-document-group="PDF"')&&str_contains($layout,'data-document-group="XLSX"')
+    &&str_contains($layout,'<table class="mk-provider-table"')&&str_contains($layout,'#mk-provider-documents')
+    &&str_contains($layout,'Projectdocumenten (2)')&&str_contains($layout,'Bijlagen (1)'),'Compact grouped register incomplete.');
+$expect(substr_count($layout,'data-provider-document-id=')===3
+    &&str_contains($layout,'&lt;script&gt;')&&!str_contains($layout,'<script>')&&!str_contains($layout,'private-path')
+    &&!str_contains($layout,'PDF openen')&&str_contains($layout,'Nog niet vrijgegeven'),'Read-only grouping leaks source path or download link.');
+$layoutData['file_url']=static fn(array $item):string=>'?bestand='.$item['id'].'&type='.$item['type'];
+$enabled=\Brebo\Office\Marketing\OfficeMarketingTwelveBuildDetails::render($layoutData);
+$expect(str_contains($enabled,'PDF openen')&&str_contains($enabled,'bestand=5&amp;type=project')
+    &&str_contains($enabled,'bestand=5&amp;type=attachment')&&str_contains($enabled,'Bestand downloaden'),
+    'Grouped register lost authorized document/attachment actions.');
+$dom=new DOMDocument();
+$old=libxml_use_internal_errors(true);
+$dom->loadHTML('<?xml encoding="UTF-8" ?>'.$enabled);
+libxml_clear_errors();libxml_use_internal_errors($old);
+$xpath=new DOMXPath($dom);
+$expect($xpath->query('//details[@data-document-group]')->length===3
+    &&$xpath->query('//details[@data-document-group][@open]')->length===0
+    &&$xpath->query('//table//tr[@data-provider-document-id]')->length===3,
+    'Documents are not contained in collapsed accessible groups.');
+echo "12Build compact document register and gated links passed\n";
