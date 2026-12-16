@@ -38,7 +38,7 @@ const providerSchema = z.object({
   languages: z.array(z.object({code:z.string().max(64)})).max(32).optional(),
 });
 
-export async function speechPreview(input: Pick<SpeechRequest, "target_language"> & {source_language_hint?: string}, audio: Uint8Array<ArrayBuffer>, env: Env) {
+export async function speechPreview(input: Pick<SpeechRequest, "target_language"> & {source_language_hint?: string | undefined}, audio: Uint8Array<ArrayBuffer>, env: Env) {
   const form = new FormData();
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
   form.set("model", "gpt-transcribe");

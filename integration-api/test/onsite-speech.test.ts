@@ -95,7 +95,7 @@ describe("OnSite bounded speech preview",()=>{
     const result=await speechPreview(
       input,decodeSpeechWave(input.audio_base64),env
     );
-    expect(mock.mock.calls[0][1].body.get("prompt"))
+    expect(mock.mock.calls[0]?.[1]?.body?.get("prompt"))
       .toBe("Expected speaker language: pl");
     expect(result).toMatchObject({
       status:"translated",
