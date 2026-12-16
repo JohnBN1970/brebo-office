@@ -134,24 +134,71 @@ if [[ "$mode" = --install-file-units ]]; then
     # The binary contract and authenticated access are separately accepted by the operator.
     # This operation installs reviewed unit files, never enables the socket or FPM gate.
     runuser -u brebo-12build -- test -r "$release/bin/office-twelvebuild-file.php" || deny WORKER_PATH_ACCESS_REQUIRED
-    id brebo-deploy >/dev/null 2>&1 || deny TEST_WEB_IDENTITY_REQUIRED
+    # The current dedicated FPM identity is not the deploy account.
+    # Inspect only the pool identity; never print FPM configuration or secrets.
+    pool=/etc/php/8.3/fpm/pool.d/brebo-office-test.conf
+    [[ -f "$pool" && ! -L "$pool" && "$(stat -c '%u' "$pool")" = 0 ]] || deny TEST_FPM_POOL_UNTRUSTED
+    pool_mode="$(stat -c '%a' "$pool")"
+    (( (8#$pool_mode & 0022) == 0 )) || deny TEST_FPM_POOL_UNTRUSTED
+    awk '
+        /^[[:space:]]*\[[^]]+\][[:space:]]*$/ {
+            section=$0; gsub(/[[:space:]]/,"",section)
+            if(section=="[brebo-office-test]") pools++
+            next
+        }
+        section=="[brebo-office-test]" && /^[[:space:]]*user[[:space:]]*=/ {
+            users++
+            if($0 !~ /^[[:space:]]*user[[:space:]]*=[[:space:]]*brebo-office-test[[:space:]]*$/) bad=1
+        }
+        section=="[brebo-office-test]" && /^[[:space:]]*group[[:space:]]*=/ {
+            groups++
+            if($0 !~ /^[[:space:]]*group[[:space:]]*=[[:space:]]*brebo[[:space:]]*$/) bad=1
+        }
+        END { exit !(pools==1 && users==1 && groups==1 && !bad) }
+    ' "$pool" || deny TEST_FPM_IDENTITY_MISMATCH
+    id brebo-office-test >/dev/null 2>&1 || deny TEST_WEB_IDENTITY_REQUIRED
+    [[ "$(id -u brebo-office-test)" =~ ^[1-9][0-9]*$ &&
+        "$(id -u brebo-office-test)" != "$(id -u brebo-deploy)" &&
+        "$(id -u brebo-office-test)" != "$(id -u brebo-12build)" ]] || deny TEST_FPM_IDENTITY_MISMATCH
     socket_unit=brebo-office-test-twelvebuild-files.socket
     file_unit=brebo-office-test-twelvebuild-files@.service
-    copy_reviewed "$release/deployment/vps/$socket_unit" "$stage/$socket_unit" bb8f52b2321a2c9c7d4eb432f7ad69af2d93dc99
+    copy_reviewed "$release/deployment/vps/$socket_unit" "$stage/$socket_unit" e945fc25a00cb15c3239af13786601e192559e26
     copy_reviewed "$release/deployment/vps/$file_unit" "$stage/$file_unit" a2b2a9fbd125afaca2584b1c919a546cb11c6879
     [[ ! -e /run/brebo-office-test-twelvebuild-files.sock && ! -L /run/brebo-office-test-twelvebuild-files.sock ]] || deny FILE_SOCKET_ALREADY_PRESENT
+    [[ "$(systemctl show "$socket_unit" -p ActiveState --value)" = inactive ]] || deny FILE_SOCKET_NOT_INACTIVE
+    [[ -z "$(systemctl list-units --type=service --state=active,activating,deactivating,reloading --no-legend --no-pager 'brebo-office-test-twelvebuild-files@*.service')" ]] || deny FILE_REQUESTS_STILL_RUNNING
+    # Allow only the exact previously reviewed socket blob to be replaced.
+    # The worker service, permissions and all other units remain unchanged.
+    previous_socket_blob=bb8f52b2321a2c9c7d4eb432f7ad69af2d93dc99
+    replace_socket=no
     for candidate in "$socket_unit" "$file_unit"; do
         target="/etc/systemd/system/$candidate"
         if [[ -e "$target" || -L "$target" ]]; then
-            [[ -f "$target" && ! -L "$target" && "$(stat -c '%U:%a' "$target")" = root:644
-                && "$(git hash-object "$target")" = "$(git hash-object "$stage/$candidate")" ]] || deny EXISTING_UNIT_REVIEW_REQUIRED
+            [[ -f "$target" && ! -L "$target" && "$(stat -c '%U:%G:%a' "$target")" = root:root:644 ]] || deny EXISTING_UNIT_REVIEW_REQUIRED
+            installed_blob="$(git hash-object "$target")"
+            if [[ "$installed_blob" != "$(git hash-object "$stage/$candidate")" ]]; then
+                [[ "$candidate" = "$socket_unit" && "$installed_blob" = "$previous_socket_blob" ]] || deny EXISTING_UNIT_REVIEW_REQUIRED
+                replace_socket=yes
+            fi
         fi
-        [[ ! -e "/etc/systemd/system/$candidate.d" && ! -e "/run/systemd/system/$candidate.d" ]] || deny EXISTING_DROPIN_REVIEW_REQUIRED
+        for dropin in "/etc/systemd/system/$candidate.d" "/run/systemd/system/$candidate.d"; do
+            [[ ! -e "$dropin" && ! -L "$dropin" ]] || deny EXISTING_DROPIN_REVIEW_REQUIRED
+        done
     done
     check_release
+    if [[ "$replace_socket" = yes ]]; then
+        backup_dir=/var/backups/brebo-office-test
+        [[ -d "$backup_dir" && ! -L "$backup_dir" && "$(stat -c '%U:%a' "$backup_dir")" = root:700 ]] || deny PRIVATE_BACKUP_DIR_REQUIRED
+        unit_backup="$(mktemp -d "$backup_dir/pre-twelvebuild-file-socket-XXXXXXXX")"
+        cp -a -- "/etc/systemd/system/$socket_unit" "$unit_backup/"
+        [[ "$(git hash-object "$unit_backup/$socket_unit")" = "$previous_socket_blob" ]] || deny FILE_SOCKET_BACKUP_FAILED
+        install -o root -g root -m 0644 "$stage/$socket_unit" "/etc/systemd/system/$socket_unit"
+        echo TWELVEBUILD_FILE_SOCKET_OWNER_UPDATED=YES
+    fi
     for candidate in "$socket_unit" "$file_unit"; do
         target="/etc/systemd/system/$candidate"
         if [[ ! -e "$target" ]]; then install -o root -g root -m 0644 "$stage/$candidate" "$target"; fi
+        [[ "$(git hash-object "$target")" = "$(git hash-object "$stage/$candidate")" ]] || deny REVIEWED_BLOB_MISMATCH
     done
     systemctl daemon-reload
     echo TWELVEBUILD_FILE_UNITS=INSTALLED
