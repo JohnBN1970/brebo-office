@@ -9,6 +9,7 @@ use DateTimeZone;
 use DomainException;
 
 require_once __DIR__.'/OfficeManualHoursPolicy.php';
+require_once __DIR__.'/OfficeManualHoursOverlapGuard.php';
 
 final class OfficeManualHoursService
 {
@@ -114,6 +115,27 @@ final class OfficeManualHoursService
                     'Medewerker niet beschikbaar'
                 );
             }
+
+            $team = $this->db->prepare(
+                'SELECT 1 FROM office_inzet_project_team
+                 WHERE project_id=? AND person_id=?
+                 FOR UPDATE'
+            );
+
+            $team->execute([$project,$person]);
+
+            if (!$team->fetchColumn()) {
+                throw new DomainException(
+                    'Medewerker behoort niet tot het projectteam'
+                );
+            }
+
+            (new OfficeManualHoursOverlapGuard($this->db))
+                ->assertNoOnSiteOverlap(
+                    $person,
+                    $start->getTimestamp(),
+                    $end->getTimestamp()
+                );
 
             $q = $this->db->prepare(
                 "SELECT id
