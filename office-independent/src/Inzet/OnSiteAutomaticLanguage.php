@@ -113,18 +113,9 @@ final class OnSiteAutomaticLanguage
             JOIN office_documents d ON d.id=a.document_id AND d.original_id=a.original_id
             WHERE a.event_id=? AND d.mime_type='audio/wav' AND d.lifecycle_status='active'",[$job['report_event_id']]);
         if(!$doc)return null;
+        // Detect the actual spoken language independently
+        // of the employee's preferred communication language.
         $hint=null;
-        if(self::personnelEnabled()){
-            $profile=$this->one(
-                'SELECT preferred_language FROM office_inzet_personnel_details WHERE person_id=?',
-                [$r['person_id']]
-            );
-            $candidate=$profile['preferred_language']??null;
-            if(is_string($candidate)&&strlen($candidate)<=8
-                &&preg_match('/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/D',$candidate)
-                &&!in_array(strtolower(explode('-',$candidate)[0]),['und','mul','zxx'],true))
-                $hint=strtolower($candidate);
-        }
         // The separate CLI identity never opens private document files.
         // The loopback reader independently verifies the same job, live ACL,
         // lock owner and immutable attachment under the existing HTTP identity.
