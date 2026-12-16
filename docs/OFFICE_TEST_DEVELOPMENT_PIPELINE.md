@@ -372,3 +372,40 @@ FPM-downloadflag blijven uit totdat de echte downloadroute en autorisatie
 afzonderlijk zijn bewezen. Controleer ingelogd PDF en berichtbijlage,
 herhaalde interne leadregistratie zonder duplicaten, daarna hooks en timer.
 Geen productie, uitgaande 12Build-mutaties of nieuwe deploymentworkflow.
+
+
+#### 12Build bestandsdienst: gescheiden PHP-FPM-identiteit
+
+De actuele pool `[brebo-office-test]` draait als `brebo-office-test:brebo`;
+`brebo-deploy` is de deployment-/CLI-identiteit en niet de HTTP-peer.
+De eerdere socketblob `bb8f52b2321a2c9c7d4eb432f7ad69af2d93dc99`
+gaf uitsluitend deploy toegang (0600). De rechtstreekse binaire
+leveranciersproef slaagde, maar de ingelogde download bereikte geen worker.
+De gereviewde socket gebruikt daarom `SocketUser=brebo-office-test`,
+`SocketGroup=brebo`, `SocketMode=0600`. De non-root worker
+`brebo-12build`, databasegrants, root-private envs en authenticatie blijven
+ongewijzigd. De installer weigert een afwijkende of onbetrouwbare testpool;
+geen gedeelde groepstoegang, brede chmod, wijziging van FPM-user of losse drop-in.
+
+Bevoegd beheer houdt de FPM-downloadflag uit tijdens de omschakeling,
+stopt de oude socket en wacht totdat alle bestandsrequests zijn afgerond.
+Na gecombineerde groene CI, reguliere merge, bevestigde actieve release en
+root-installatie van de exacte gereviewde detailsinstaller opnieuw
+`--accept-service` uitvoeren. `--install-file-units` accepteert als
+vervangingsbron alleen de hierboven vastgelegde oude socketblob en bewaart
+een root-private backup onder `/var/backups/brebo-office-test`. Andere
+afwijkende units/drop-ins, actieve socket of lopende requests blokkeren
+vervanging. De installer start of activeert niets. Geen schemawijziging.
+
+Start vervolgens de gereviewde socket afzonderlijk en verifieer het
+daadwerkelijke pad `/run/brebo-office-test-twelvebuild-files.sock` als
+`brebo-office-test:brebo:600`. Probeer de twee reeds bewezen PDF's via
+de bestaande PHP-gateway als `brebo-office-test`, niet als `brebo-deploy`.
+Verifieer ook dat deploy en een andere niet-root identiteit zonder aparte
+privileges geen sockettoegang hebben. Pas bij succesvolle gatewayproeven
+de downloadflag in de test-FPM-pool activeren en de pool valideren/herladen;
+ingelogde PDF-/berichtbijlageproeven en afzonderlijke onbevoegde HTTP-proef
+blijven vereist. Bij falen downloadflag uit en socket gestopt houden;
+geen verruiming van permissies en geen timeractivering. De oude create-once
+FPM-provisioning met gedeelde deployidentiteit is geen passende
+bestandsdienstconfiguratie; migreer zo'n pool niet automatisch.
