@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__).'/deployment/vps/OfficeTwelveBuildSyncSchema.php';
 require_once dirname(__DIR__).'/deployment/vps/OfficeTwelveBuildAutoLeadSchema.php';
+require_once dirname(__DIR__).'/deployment/vps/OfficeTwelveBuildDetailSchema.php';
 
 $root=realpath(dirname(__DIR__));
 $source=OfficeTwelveBuildSyncSchema::source($root);
@@ -45,4 +46,17 @@ foreach(['OfficeTwelveBuildAutoLeadSchema.php','brebo-office-test-twelvebuild-au
     if(!str_contains($installer,$hash))throw new RuntimeException('Auto-lead installer reviewed blob mismatch.');
 }
 if(preg_match('/systemctl\s+(start|enable|restart)\b/',$installer))throw new RuntimeException('Auto-lead installer starts or enables services.');
+try{
+    OfficeTwelveBuildDetailSchema::plan($db);
+    throw new LogicException('Details migration accepted non-MySQL database.');
+}catch(RuntimeException $e){
+    if($e->getMessage()!=='TWELVEBUILD_DETAILS_TEST_DB_REQUIRED')throw $e;
+}
+$detailInstaller=file_get_contents($root.'/deployment/vps/twelvebuild-details-install.sh');
+foreach(['OfficeTwelveBuildDetailSchema.php','brebo-office-test-twelvebuild-details.service','twelvebuild-details-on-success.conf'] as $name){
+    $contents=file_get_contents($root.'/deployment/vps/'.$name);
+    $hash=sha1('blob '.strlen($contents)."\0".$contents);
+    if(!str_contains($detailInstaller,$hash))throw new RuntimeException('Details installer reviewed blob mismatch.');
+}
+if(preg_match('/systemctl\s+(start|enable|restart)\b/',$detailInstaller))throw new RuntimeException('Details installer starts or enables services.');
 echo "12Build migration source and isolated database guards passed\n";

@@ -132,13 +132,20 @@ copy_reviewed "$release/deployment/vps/twelvebuild-auto-leads-on-success.conf" "
 if [[ -e "$hook_dir" || -L "$hook_dir" ]]; then
     [[ -d "$hook_dir" && ! -L "$hook_dir" && "$(stat -c '%U:%a' "$hook_dir")" = root:755 ]] || deny EXISTING_DROPIN_REVIEW_REQUIRED
     shopt -s nullglob dotglob
-    entries=("$hook_dir"/*)
-    [[ "${#entries[@]}" = 1 && "${entries[0]}" = "$hook" && -f "$hook" && ! -L "$hook"
-        && "$(stat -c '%U:%a' "$hook")" = root:644 && "$(git hash-object "$hook")" = "$(git hash-object "$stage/hook.conf")" ]] || deny EXISTING_DROPIN_REVIEW_REQUIRED
+    for entry in "$hook_dir"/*; do
+        [[ -f "$entry" && ! -L "$entry" && "$(stat -c '%U:%a' "$entry")" = root:644 ]] || deny EXISTING_DROPIN_REVIEW_REQUIRED
+        if [[ "$entry" = "$hook" ]]; then
+            [[ "$(git hash-object "$entry")" = "$(git hash-object "$stage/hook.conf")" ]] || deny EXISTING_DROPIN_REVIEW_REQUIRED
+        elif [[ "$entry" = "$hook_dir/40-twelvebuild-details.conf" ]]; then
+            [[ "$(git hash-object "$entry")" = acb3661996d12f9ba464ebe4d2a27d1d132b35d2 ]] || deny EXISTING_DROPIN_REVIEW_REQUIRED
+        else
+            deny EXISTING_DROPIN_REVIEW_REQUIRED
+        fi
+    done
 else
     install -d -o root -g root -m 0755 "$hook_dir"
-    install -o root -g root -m 0644 "$stage/hook.conf" "$hook"
 fi
+if [[ ! -e "$hook" ]]; then install -o root -g root -m 0644 "$stage/hook.conf" "$hook"; fi
 systemctl daemon-reload
 echo TWELVEBUILD_AUTO_HOOK=INSTALLED
 echo TWELVEBUILD_TIMER_ACTIVATION=SEPARATE_ACCEPTANCE_REQUIRED
