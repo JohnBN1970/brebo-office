@@ -29,6 +29,15 @@ final class OfficeTwelveBuildAutoLead
             'SELECT generation,last_success_at,recent_count FROM office_twelvebuild_sync_state WHERE id=1',
             'SELECT external_id,collection,project_name,contractor_name,contractor_coc,seen_generation FROM office_twelvebuild_invitations LIMIT 0',
         ] as $sql)$this->db->query($sql);
+        $keys=$this->db->query("SELECT INDEX_NAME,COLUMN_NAME FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_twelvebuild_auto_lead_links'
+            AND NON_UNIQUE=0 AND SUB_PART IS NULL ORDER BY INDEX_NAME,SEQ_IN_INDEX")->fetchAll(PDO::FETCH_ASSOC);
+        if($keys!==[['INDEX_NAME'=>'PRIMARY','COLUMN_NAME'=>'external_id'],['INDEX_NAME'=>'uq_twelvebuild_auto_lead','COLUMN_NAME'=>'lead_id']])
+            throw new \RuntimeException('TWELVEBUILD_AUTO_UNIQUE_KEYS_UNVERIFIED');
+        if((int)$this->db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+            AND ENGINE='InnoDB' AND TABLE_NAME IN ('office_twelvebuild_auto_lead_links','office_crm_leads','office_crm_lead_events',
+            'office_twelvebuild_sync_state','office_twelvebuild_invitations')")->fetchColumn()!==5)
+            throw new \RuntimeException('TWELVEBUILD_AUTO_TRANSACTION_ENGINE_UNVERIFIED');
         return (int)$source[0];
     }
 
@@ -45,6 +54,8 @@ final class OfficeTwelveBuildAutoLead
             throw new \RuntimeException('TWELVEBUILD_AUTO_SOURCE_BUSY');
         try {
             $this->db->beginTransaction();
+            if(!$this->exists("SELECT id FROM office_crm_lead_sources WHERE id=? AND BINARY code='platform' AND active=1 FOR UPDATE",[$source]))
+                throw new \RuntimeException('TWELVEBUILD_AUTO_SOURCE_UNAVAILABLE');
             $state=$this->db->query('SELECT generation,last_success_at,recent_count FROM office_twelvebuild_sync_state WHERE id=1 FOR UPDATE')->fetch(PDO::FETCH_ASSOC);
             if(!is_array($state)||(int)$state['generation']<1||$state['last_success_at']===null||(int)$state['recent_count']>self::LIMIT)
                 throw new \RuntimeException('TWELVEBUILD_AUTO_SNAPSHOT_UNAVAILABLE');

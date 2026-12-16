@@ -126,8 +126,8 @@ final class OfficeMarketingTwelveBuildSyncProjection
             'Laatst gezien (UTC)'=>$row['last_seen_at'], 'Laatste synchronisatie (UTC)'=>$row['last_success_at'],
         ] as $label=>$value) $html.='<div><dt>'.self::h($label).'</dt><dd>'.self::h($value).'</dd></div>';
         $lead=$detail['linked_lead']??null;
-        $leadHtml=is_int($lead)&&$lead>0
-            ? '<p class="mk-actions"><a href="'.self::h(dirname(dirname($backUrl)).'/crm/aanvragen/detail?id='.$lead).'">Geregistreerde CRM-lead openen</a></p>'
+        $leadHtml=is_int($lead)&&$lead>0&&is_string($detail['lead_url']??null)
+            ? '<p class="mk-actions"><a href="'.self::h($detail['lead_url']).'">Geregistreerde CRM-lead openen</a></p>'
             : '<p class="mk-note">Geen automatische leadkoppeling vastgesteld.</p>';
         return $html.'</dl>'.$leadHtml.'</section>'
             .'<section class="mk-panel" data-documents-state="unverified"><h2>Projectdocumenten en bijlagen</h2>'

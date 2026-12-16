@@ -10,13 +10,13 @@ if(PHP_SAPI!=='cli'||!function_exists('posix_geteuid')||posix_geteuid()===0||cou
 }
 ini_set('display_errors','0');ini_set('log_errors','0');ini_set('zend.exception_ignore_args','1');
 foreach(['OFFICE_TEST_TWELVEBUILD_AUTO_LEADS_ENABLED','OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED',
-    'OFFICE_CRM_LEADS_SCHEMA_VERIFIED','OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED','OFFICE_INTAKE_LEAD_LINK_SCHEMA_VERIFIED'] as $flag){
+    'OFFICE_CRM_LEADS_SCHEMA_VERIFIED','OFFICE_CRM_LEADS_WRITE_ENABLED','OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED','OFFICE_INTAKE_LEAD_LINK_SCHEMA_VERIFIED'] as $flag){
     if(getenv($flag,true)!=='enabled'){fwrite(STDERR,"TWELVEBUILD_AUTO_DISABLED_OR_UNVERIFIED\n");exit(1);}
 }
 try {
     require_once __DIR__.'/../src/Integrations/TwelveBuild/OfficeTwelveBuildAutoLead.php';
     $dsn=getenv('TWELVEBUILD_AUTO_DB_DSN',true);$user=getenv('TWELVEBUILD_AUTO_DB_USER',true);$password=getenv('TWELVEBUILD_AUTO_DB_PASSWORD',true);
-    if(!is_string($dsn)||!preg_match('/^mysql:host=(?:localhost|127\.0\.0\.1);(?:port=3306;)?dbname=brebo_office_test;charset=utf8mb4$/D',$dsn)
+    if(!is_string($dsn)||$dsn!=='mysql:host=localhost;dbname=brebo_office_test;charset=utf8mb4'
         ||$user!=='brebo_12build_leads'||!is_string($password)||$password==='')throw new RuntimeException('Invalid dedicated CRM worker configuration.');
     $db=new PDO($dsn,$user,$password,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     $service=new OfficeTwelveBuildAutoLead($db);

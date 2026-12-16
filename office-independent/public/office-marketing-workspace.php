@@ -101,6 +101,7 @@ try {
             if ($detail['state'] === 'not_found') { http_response_code(404); exit('12Build-aanvraag niet gevonden.'); }
             $detail['linked_lead'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection($db))
                 ->autoLeadId($externalId, getenv('OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED') === 'enabled');
+            $detail['lead_url'] = is_int($detail['linked_lead']) ? $url('crm/aanvragen/detail', ['id'=>$detail['linked_lead']]) : null;
             $content = \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection::renderDetail($detail, $url('marketing/12build'));
             $title = '12Build-aanvraag';
             $intro = 'Uitsluitend raadplegen. De bron blijft 12Build.';

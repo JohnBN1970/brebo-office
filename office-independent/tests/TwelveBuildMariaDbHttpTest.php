@@ -211,6 +211,16 @@ try{
         &&(int)$db->query('SELECT COUNT(*) FROM office_twelvebuild_auto_lead_links')->fetchColumn()===1,'Automatic lead/link/event rollback failed.');
     $db->exec('DROP TRIGGER reject_auto_fixture');
     $expect($auto->registerCurrent()['created']===2,'Automatic lead retry after rollback failed.');
+    $expect((int)$db->query('SELECT GET_LOCK(\'office_test_twelvebuild_sync\',0)')->fetchColumn()===1,'Source lock unavailable.');
+    $other=new PDO($dsn,$user,$pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+    try {
+        try{(new OfficeTwelveBuildAutoLead($other))->registerCurrent();throw new LogicException('Concurrent auto worker was accepted.');}
+        catch(RuntimeException $e){$expect($e->getMessage()==='TWELVEBUILD_AUTO_SOURCE_BUSY','Unexpected auto lock result.');}
+    } finally { $db->query("SELECT RELEASE_LOCK('office_test_twelvebuild_sync')"); }
+    $db->exec("UPDATE office_crm_lead_sources SET active=0 WHERE code='platform'");
+    try{$auto->registerCurrent();throw new LogicException('Disabled lead source was accepted.');}
+    catch(RuntimeException $e){$expect($e->getMessage()==='TWELVEBUILD_AUTO_SOURCE_UNAVAILABLE','Unexpected disabled source result.');}
+    $db->exec("UPDATE office_crm_lead_sources SET active=1 WHERE code='platform'");
     echo "12Build native migration, two syncs, authenticated Marketing, reviewed canonical intake and verified CRM link PASS\n";
     echo "12Build automatic new lead identity, replay, review, audit and rollback PASS\n";
 }finally{
