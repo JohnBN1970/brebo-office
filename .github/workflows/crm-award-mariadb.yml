@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       db:
-        image: mariadb:10.11
+        image: public.ecr.aws/docker/library/mariadb@sha256:c337adf7a93246ddfda55015e45c8c7a0c7cb04674e4fcde7f8c471dd4f1cf71
         env:
           MARIADB_ROOT_PASSWORD: ci-only
           MARIADB_DATABASE: award_ci
