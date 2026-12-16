@@ -313,7 +313,7 @@ try {
     $planningAction = $_POST['planning_action'];
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
         || getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') !== 'enabled'
-        || !$canManage || !in_array($planningAction, ['create_draft', 'update_draft'], true)) {
+        || !$canManage || !in_array($planningAction, ['create_draft', 'update_draft', 'record_progress'], true)) {
       http_response_code(403); exit('Planning bewerken niet toegestaan.');
     }
     $csrf = $_POST['csrf'] ?? null;
@@ -321,6 +321,25 @@ try {
     if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
         || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
       http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    if ($planningAction === 'record_progress') {
+      try {
+        $activityId=filter_var($_POST['activity_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $percent=filter_var($_POST['progress_percent']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>100]]);
+        $note=$_POST['progress_note']??null;
+        if ($activityId===false || $revision===false || $percent===false || !is_string($note)) throw new \DomainException('Ongeldige voortgangsgegevens.');
+        require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanningPolicy.php';
+        require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanningWriter.php';
+        (new \Brebo\Office\Project\OfficeProjectPlanningWriter($db))->recordProgress((int)$projectId,$activityId,$revision,(int)$operator->operatorId,$canManage,$percent,$note);
+        header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=uitvoering&progress_saved=1',true,303);
+        exit;
+      } catch (\DomainException $error) {
+        http_response_code(422); exit('Voortgang niet opgeslagen: '.htmlspecialchars($error->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));
+      } catch (\Throwable $error) {
+        error_log('Office progress write failed: '.$error::class);
+        http_response_code(503); exit('Voortgang tijdelijk niet beschikbaar.');
+      }
     }
     $minutes = filter_var($_POST['planned_minutes'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0, 'max_range'=>4294967295]]);
     $title = $_POST['title'] ?? null;
@@ -1289,7 +1308,34 @@ if ($activeTab === 'uitvoering' && \Brebo\Office\Intake\OfficeMount::isTest()) {
     error_log('Office execution planning unavailable: '.get_class($planError));
     $executionHtml .= '<p>Projectplanning tijdelijk niet beschikbaar.</p>';
   }
-  $executionHtml .= '<p>Werkelijke productievoortgang: geen aangesloten bron.</p></section>';
+  $executionHtml .= '</section>';
+  if (getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED')==='enabled') {
+    $executionHtml .= '<section class="project-panel"><h3>Werkelijke voortgang</h3>';
+    if (($_GET['progress_saved']??'')==='1') $executionHtml.='<p role="status">Voortgang opgeslagen.</p>';
+    try {
+      $progressQuery=$db->prepare("SELECT a.id,a.code,a.title,a.status,a.revision,e.after_json
+        FROM office_project_plan_activities a
+        LEFT JOIN office_project_plan_events e ON e.project_id=a.project_id AND e.activity_id=a.id AND e.revision_after=a.revision AND e.event_type='progress_recorded'
+        WHERE a.project_id=? AND a.status IN ('planned','ready','in_progress','done') ORDER BY a.code,a.id LIMIT 201");
+      $progressQuery->execute([(int)$projectId]);
+      $progressRows=$progressQuery->fetchAll(PDO::FETCH_ASSOC);
+      if ($progressRows===[]) $executionHtml.='<p>Geen vastgestelde activiteiten beschikbaar. Concepten worden hier niet gewijzigd.</p>';
+      foreach(array_slice($progressRows,0,200) as $row) {
+        $evidence=$row['after_json']===null?[]:json_decode((string)$row['after_json'],true,512,JSON_THROW_ON_ERROR);
+        $percent=$evidence['progress_percent']??null;
+        $executionHtml.='<article class="project-dossier-entry"><div><strong>'.$escape($row['code'].' '.$row['title']).'</strong><p>'.($percent===null?'Voortgang niet vastgesteld':$escape((string)$percent).'% · '.$escape($evidence['observed_at']??'')).'</p></div>';
+        if ($canManage && $row['status']!=='done') {
+          $executionHtml.='<details><summary>Voortgang bijwerken</summary><form method="post" class="office-dossier-form" action="'.$escape($projectUrl.'&tab=uitvoering').'"><input type="hidden" name="csrf" value="'.$escape($csrfToken).'"><input type="hidden" name="planning_action" value="record_progress"><input type="hidden" name="activity_id" value="'.(int)$row['id'].'"><input type="hidden" name="revision" value="'.(int)$row['revision'].'"><label>Werkelijk voltooid (%) <input type="number" name="progress_percent" min="0" max="100" required value="'.($percent===null?'':(int)$percent).'"></label><label>Toelichting <textarea name="progress_note" maxlength="2000" required></textarea></label><p>100% sluit deze activiteit als gereed; dit is geen kwaliteits- of opleveringsgoedkeuring.</p><button type="submit">Voortgang opslaan</button></form></details>';
+        }
+        $executionHtml.='</article>';
+      }
+      if(count($progressRows)>200)$executionHtml.='<p>Maximaal 200 activiteiten getoond.</p>';
+    } catch (\Throwable $error) {
+      error_log('Office execution progress unavailable: '.$error::class);
+      $executionHtml.='<p>Voortgang tijdelijk niet beschikbaar.</p>';
+    }
+    $executionHtml.='</section>';
+  }
 }
 $handoverHtml = '';
 if ($activeTab === 'oplevering' && (getenv('OFFICE_TEST_GOVERNANCE_ENABLED') !== 'enabled' || getenv('OFFICE_TEST_GOVERNANCE_SCHEMA_VERIFIED') !== 'enabled')) {
