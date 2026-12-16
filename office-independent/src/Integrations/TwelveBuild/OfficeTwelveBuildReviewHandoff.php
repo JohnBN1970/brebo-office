@@ -69,6 +69,13 @@ final class OfficeTwelveBuildReviewHandoff
         if((int)$this->db->query("SELECT GET_LOCK('office_test_twelvebuild_sync',0)")->fetchColumn()!==1)
             throw new \DomainException('Synchronization in progress.');
         try{
+            // A previously automatic source association must not be handed to a
+            // different lead through the legacy human-link flow.
+            if(getenv('OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED')==='enabled'){
+                $existing=$this->db->prepare('SELECT lead_id FROM office_twelvebuild_auto_lead_links WHERE external_id=?');
+                $existing->execute([$externalId]);
+                if($existing->fetchColumn()!==false)throw new \DomainException('Invitation already has an automatic CRM lead.');
+            }
             $query=$this->db->prepare("SELECT i.external_id,i.collection,i.source_status,i.source_last_updated,i.project_name,i.contractor_name,i.contractor_coc
                 FROM office_twelvebuild_invitations i JOIN office_twelvebuild_sync_state s ON s.id=1 AND s.generation=i.seen_generation
                 WHERE s.generation>0 AND s.last_success_at IS NOT NULL AND i.collection='recent' AND i.external_id=?");

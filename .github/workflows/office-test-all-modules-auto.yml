@@ -176,12 +176,17 @@ jobs:
           php office-independent/tests/OfficeMarketingTwelveBuildRelationCandidatesTest.php
           php office-independent/tests/OfficeTwelveBuildReviewHandoffTest.php
           php office-independent/tests/TwelveBuildMigrationSourceTest.php
+          php office-independent/tests/TwelveBuildDetailMappingTest.php
+          php office-independent/tests/TwelveBuildFileContractTest.php
           bash -n office-independent/deployment/vps/twelvebuild-install.sh
+          bash -n office-independent/deployment/vps/twelvebuild-auto-leads-install.sh
+          bash -n office-independent/deployment/vps/twelvebuild-details-install.sh
       - name: Verify native 12Build migration, sync and authenticated CRM handoff in disposable MariaDB
         env:
           TWELVEBUILD_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=brebo_office_test;charset=utf8mb4
           TWELVEBUILD_CI_USER: twelvebuild_ci
           TWELVEBUILD_CI_PASSWORD: twelvebuild_ci_fixture
+          TWELVEBUILD_CI_ADMIN_PASSWORD: report_ci_root
         run: |
           set -euo pipefail
           php <<'PHP'
@@ -197,6 +202,8 @@ jobs:
           $db = new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4','root','report_ci_root',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
           $db->exec('DROP DATABASE brebo_office_test');
           $db->exec("DROP USER 'twelvebuild_ci'@'%'");
+          $db->exec("DROP USER 'twelvebuild_ci_source'@'%'");
+          $db->exec("DROP USER 'twelvebuild_ci_leads'@'%'");
           PHP
       - name: Prepare disposable Marketing cohort database
         run: |
