@@ -56,7 +56,7 @@ def command(*args):
 def properties(unit):
     names = ("LoadState", "ActiveState", "FragmentPath", "DropInPaths",
              "NeedDaemonReload", "Type", "User", "Result")
-    result = command("/usr/bin/systemctl", "show", "--no-pager",
+    result = command("/usr/bin/systemctl", "show", "--no-pager", "--all",
                      "--property=" + ",".join(names), unit)
     return dict(line.split("=", 1) for line in result.splitlines() if "=" in line)
 
@@ -64,6 +64,8 @@ def properties(unit):
 def context(kind, sha):
     require(re.fullmatch(r"[a-f0-9]{40}", sha))
     release = RELEASES / sha
+    link = CURRENT.lstat()
+    require(stat.S_ISLNK(link.st_mode))
     require(CURRENT.resolve(strict=True) == release and
             (release / ".office-source-sha").read_text().strip() == sha)
     unit, user, expected, env_names, _, _ = SPECS[kind]
@@ -90,7 +92,11 @@ def context(kind, sha):
     require(re.fullmatch(r"[a-f0-9]{32}", boot))
     uid = pwd.getpwnam(user).pw_uid
     require(uid > 0)
-    return {"release": sha, "unit": unit, "blob": blob, "boot": boot,
+    current_link = CURRENT.lstat()
+    generation = (link.st_dev, link.st_ino, link.st_ctime_ns)
+    require(generation == (current_link.st_dev, current_link.st_ino, current_link.st_ctime_ns))
+    return {"release": sha, "release_link": list(generation),
+            "unit": unit, "blob": blob, "boot": boot,
             "uid": uid, "configuration": fingerprints}
 
 
