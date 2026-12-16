@@ -2504,7 +2504,49 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
       error_log('Office project overview planschema unavailable: '.$error::class);
     }
   }
-  $dashboardHtml=$dashboardPlanHtml.$dashboardView::layout(
+  $communicationHtml='<section class="project-panel" aria-label="Projectcommunicatie"><h3>Communicatie</h3>';
+  $communicationHtml.='<h4>OnSite · nog te beoordelen</h4>';
+  if ($onsiteReportsAvailable) {
+    try {
+      $communicationRows=\Brebo\Office\Inzet\OnSiteProjectReportRuntime::reports($db)->overviewForManager((int)$operator->operatorId,(int)$projectId);
+      $communicationKinds=['progress'=>'Voortgang','question'=>'Vraag','defect'=>'Gebrek','safety'=>'Veiligheid','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
+      if ($communicationRows===[]) $communicationHtml.='<p>Geen meldingen te beoordelen.</p>';
+      else {
+        $communicationHtml.='<ul>';
+        foreach(array_slice($communicationRows,0,5) as $row) {
+          $communicationHtml.='<li><a href="'.$escape('/office-test/projecten/onsite-meldingen?id='.(int)$projectId.'#melding-'.$row['event_id']).'">'.$escape(($communicationKinds[$row['kind']]??$row['kind']).' · '.$row['display_name']).'</a> · '.$escape($row['received_at']).' UTC</li>';
+        }
+        $communicationHtml.='</ul>';
+        if(count($communicationRows)>5)$communicationHtml.='<p>Meer meldingen in OnSite.</p>';
+      }
+      $communicationHtml.='<p>'.$onsiteReportsLink.'</p>';
+    } catch (\Throwable $error) {
+      $communicationHtml.='<p>OnSite-meldingen tijdelijk niet beschikbaar.</p>';
+      error_log('Office project communication OnSite unavailable: '.$error::class);
+    }
+  } else $communicationHtml.='<p>OnSite-overzicht niet beschikbaar voor deze projectcontext.</p>';
+  $communicationHtml.='<h4>Recente gekoppelde projectmail</h4>';
+  require_once dirname(__DIR__).'/src/Mail/OfficeProjectMailDossier.php';
+  if (\Brebo\Office\Mail\OfficeProjectMailDossier::enabled()
+      && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/email')) {
+    try {
+      $communicationMail=(new \Brebo\Office\Mail\OfficeProjectMailDossier($db))->linked((string)$operator->operatorId,(int)$projectId);
+      if($communicationMail===[])$communicationHtml.='<p>Geen toegankelijke gekoppelde berichten.</p>';
+      else {
+        $communicationHtml.='<ul>';
+        foreach(array_slice($communicationMail,0,5) as $row) {
+          $communicationHtml.='<li><a href="'.$escape('/office-test/email?inspect_mail='.(int)$row['id'].'#mailbord').'">'.$escape(trim((string)$row['subject'])?:'(Geen onderwerp)').'</a> · '.$escape($row['sender']).' · '.$escape($row['received_at']).'</li>';
+        }
+        $communicationHtml.='</ul>';
+      }
+      $communicationHtml.='<p><a href="'.$escape($projectUrl.'&tab=dossier&category=email').'">Alle gekoppelde projectmail</a></p>';
+    } catch (\Throwable $error) {
+      $communicationHtml.='<p>Projectmail tijdelijk niet beschikbaar.</p>';
+      error_log('Office project communication mail unavailable: '.$error::class);
+    }
+  } else $communicationHtml.='<p>Projectmail nog niet beschikbaar.</p>';
+  $communicationHtml.='</section>';
+  $dashboardHtml=$dashboardPlanHtml.$communicationHtml.$dashboardView::layout(
     $metrics,$chartContent,
     '<p>'.$escape($activityCount>0 ? $activityCount.' WBS-planningsactiviteiten' : $overviewPlanLabel).'</p><p><a href="'.$escape($projectUrl.'&tab=planning').'">Planning openen</a> · <a href="'.$escape($projectUrl.'&tab=uitvoering').'">Uitvoering</a></p>',
     $attentionBlock.'<p><a href="'.$escape($projectUrl.'&tab=werkvoorbereiding').'">Kickstart en controles openen</a></p>',
@@ -2589,7 +2631,7 @@ if ($simpleWorkspace) {
     }
   }
   $projectDossierHtml = '<section class="project-panel"><h2>Dossier</h2><p>Alle projectgebonden documenten, notities en bestanden op één plaats.</p>'
-    .$dossierCategoryNav.$dossierSpeechNotice.$projectMailHtml.$dossierRegister.$qualityLink
+    .$dossierCategoryNav.$dossierSpeechNotice.$dossierRegister.$projectMailHtml.$qualityLink
     .'<p><a href="'.$escape($projectUrl.'&tab=oplevering').'">Restpunten en opleverrapportages</a></p>'
     .($activeTab==='dossier'?'<details class="project-dossier-tools"><summary>Opdrachtgever en projectomschrijving</summary>'.$overviewCrmHtml.$overviewScopeHtml.'</details>':'').($reportLinks!==''?'<nav class="project-tool-links" aria-label="Rapportages">'.$reportLinks.'</nav>':'')
     .(isset($managerLink)?'<p>Vergaderverslagen en projectbegeleiding: '.$managerLink.'</p>':'')

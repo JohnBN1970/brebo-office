@@ -169,7 +169,7 @@ final class OfficeProjectDossier
     public static function categoryNavigation(int $project,string $tab,string $selected='',string $search='',bool $onsiteReportsAvailable=false): string
     {
         $allowed=self::forTab($tab);
-        if (!in_array($tab,['dossier','vgm'],true)) return '';
+        if ($tab !== 'vgm') return '';
         $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         $keys=$tab==='dossier'?['vergadering','werkplan','informatie','communicatie','email','foto','spraak','document','notitie']:array_keys($allowed);
         if ($selected!=='' && isset($allowed[$selected]) && !in_array($selected,$keys,true)) $keys[]=$selected;
@@ -221,7 +221,7 @@ final class OfficeProjectDossier
         $path='/office-test/projecten/detail';
         $base=$path.'?id='.$project.'&tab='.$tab;
         $options=static function(string $selected,bool $all)use($allowed,$e):string {
-            $html=$all?'<option value="">Alle categorieën</option>':'';
+            $html=$all?'<option value="">Alle documenttypen</option>':'';
             foreach($allowed as $key=>$label) $html.='<option value="'.$e($key).'"'.($selected===$key?' selected':'').'>'.$e($label).'</option>';
             return $html;
         };
@@ -230,7 +230,7 @@ final class OfficeProjectDossier
             $html.='<details class="project-dossier-tools"><summary>+ Vastleggen</summary>'
               .'<form class="office-dossier-form" method="post" enctype="multipart/form-data" action="'.$e($base).'">'
               .'<input type="hidden" name="dossier_action" value="save"><input type="hidden" name="csrf" value="'.$e($csrf).'">'
-              .'<label>Categorie<select name="category" required>'.$options($category!==''?$category:array_key_first($allowed),false).'</select></label>'
+              .'<label>Documenttype<select name="category" required>'.$options($category!==''?$category:array_key_first($allowed),false).'</select></label>'
               .'<label>Onderwerp<input name="title" maxlength="255" required></label>'
               .'<label>Notitie / verslag<textarea name="note" rows="6" maxlength="30000"></textarea></label>'
               .'<label>Of bestand (max. 25 MB)<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.txt,.eml,.docx,.xlsx,.pptx,.mp3,.m4a,.wav,.ogg,.webm,.aac,.flac"></label>'
@@ -239,7 +239,7 @@ final class OfficeProjectDossier
         }
         $html.='<form class="office-dossier-form project-dossier-filter" method="get" action="'.$e($path).'">'
           .'<input type="hidden" name="id" value="'.$project.'"><input type="hidden" name="tab" value="'.$e($tab).'">'
-          .'<label>Categorie<select name="category">'.$options($category,true).'</select></label>'
+          .'<label>Documenttype<select name="category">'.$options($category,true).'</select></label>'
           .'<label>Zoeken<input name="q" type="search" maxlength="120" value="'.$e($search).'" placeholder="Onderwerp of bestandsnaam"></label>'
           .'<button type="submit">Zoeken</button></form>';
         $entries='';
@@ -254,7 +254,7 @@ final class OfficeProjectDossier
         if ($entries==='') $html.='<p class="project-workspace-empty" role="status">Geen toegankelijke registraties gevonden.</p>';
         else {
             $html.='<div class="project-dossier-timeline" aria-label="Registraties op datum">'.$entries.'</div>';
-            if(count($rows)>200) $html.='<p>De eerste 200 resultaten. Gebruik categorie en zoekterm om verder te zoeken.</p>';
+            if(count($rows)>200) $html.='<p>De eerste 200 resultaten. Gebruik documenttype en zoekterm om verder te zoeken.</p>';
         }
         return $html.'<p class="project-muted">Documenten met extra beveiligde contexten blijven in hun eigen module. De tijdlijn toont de registratiedatum, niet de datum van een gebeurtenis.</p></div>';
     }

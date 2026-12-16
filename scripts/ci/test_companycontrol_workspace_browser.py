@@ -266,8 +266,10 @@ window.addEventListener('load', () => setTimeout(() => {
       check((isExecution ? work?.querySelectorAll('a.project-workspace-tile').length===2 && work?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent==='Werkbegroting' : !work) && primary?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent===selected,'Project card context incorrect');
       if(!isExecution) {
         const categories=document.querySelector('.project-category-grid');
-        check(categories?.querySelectorAll('a.project-category-card').length===10 && getComputedStyle(categories).display==='grid','Dossier category card grid missing');
-        check(categories?.querySelector('[aria-current=page]')?.textContent==='Werkplannen','Dossier category selection lost');
+        check(!categories,'Dossier must not show redundant category cards');
+        const filter=document.querySelector('.project-dossier-filter');
+        check(visible(filter) && visible(filter?.querySelector('select[name=category]')) && visible(filter?.querySelector('input[name=q]')),'Dossier type and search filters missing');
+        check(filter?.querySelector('select[name=category]')?.value==='werkplan','Dossier type selection lost');
         check(document.querySelectorAll('.project-dossier-entry').length===1 && visible(document.querySelector('.project-dossier-entry a[href*="dossier_document=31"]')),'Dossier timeline or protected document action missing');
       }
     }
