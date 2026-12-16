@@ -307,6 +307,74 @@ if ($inzetView) {
         echo \Brebo\Office\Inzet\OfficeInzetWeekMoneyDemo::render($allProjectSessions, $weekStart, $escape, $projectNames);
       } else {
         echo \Brebo\Office\Inzet\OfficeInzetWeekCalendar::renderKpis($allProjectSessions, $weekStart);
+        if (!$demoMode && $base === '/office-test'
+            && getenv('OFFICE_TEST_INZET_MANUAL_HOURS_ENABLED') === 'enabled'
+            && getenv('OFFICE_TEST_INZET_MANUAL_HOURS_SCHEMA_VERIFIED') === 'enabled'
+            && getenv('OFFICE_TEST_INZET_MANUAL_HOURS_WRITE_ENABLED') === 'enabled') {
+          require_once dirname(__DIR__).'/src/Inzet/OfficeManualHoursForm.php';
+          require_once dirname(__DIR__).'/src/Inzet/OfficeInzetSessionCsrf.php';
+          require_once dirname(__DIR__).'/src/Inzet/OfficeInzetManageablePeopleRepository.php';
+          $manualRepo = new \Brebo\Office\Inzet\OfficeInzetManageablePeopleRepository($db);
+          $manualProjects = [];
+          $manualPeople = [];
+          foreach ($projects as $project) {
+            $members = $manualRepo->listForOperator($operator->operatorId, (int)$project['id']);
+            if (!$members) continue;
+            $manualProjects[] = $project;
+            foreach ($members as $member) {
+              $id = (int)$member['id'];
+              $manualPeople[$id] ??= $member;
+              $manualPeople[$id]['project_ids'][] = (int)$project['id'];
+            }
+          }
+          $manualSecret = getenv('OFFICE_TEST_INZET_CSRF_SECRET');
+          if ($manualProjects && is_string($manualSecret) && strlen($manualSecret) >= 32) {
+            echo \Brebo\Office\Inzet\OfficeManualHoursForm::render(
+              $manualProjects, array_values($manualPeople), '/office-test/inzet/uren/nieuw',
+              \Brebo\Office\Inzet\OfficeInzetSessionCsrf::token($operator->sessionId, $manualSecret),
+              (new DateTimeImmutable('now', new DateTimeZone('Europe/Brussels')))->format('Y-m-d')
+            );
+            echo '<script nonce="'.$escape($liveClockNonce).'">';
+            echo <<<'JS'
+(() => {
+  const project = document.getElementById('manual-project');
+  const person = document.getElementById('manual-person');
+  if (!project || !person) return;
+  const form = project.form;
+  const output = document.createElement('output');
+  output.setAttribute('aria-live', 'polite');
+  form.querySelector('button[type="submit"]').before(output);
+  const minutes = value => {
+    if (!/^\d{2}:\d{2}$/.test(value)) return NaN;
+    const [h,m] = value.split(':').map(Number);
+    return h*60+m;
+  };
+  const format = n => Math.floor(n/60)+' uur '+(n%60)+' min';
+  const refresh = () => {
+    const gross = minutes(form.elements.end_time.value)-minutes(form.elements.start_time.value);
+    const pause = form.elements.pause_minutes.valueAsNumber;
+    output.textContent = Number.isInteger(pause) && pause >= 0 && gross > pause
+      ? 'Bruto: '+format(gross)+' | Pauze: '+format(pause)+' | Netto (indicatief): '+format(gross-pause)
+      : 'Controleer begin, einde en pauze.';
+  };
+  const filter = () => {
+    for (const option of person.options) {
+      if (!option.value) continue;
+      const allowed = (option.dataset.projects || '').split(',').includes(project.value);
+      option.hidden = !allowed;
+      option.disabled = !allowed;
+      if (!allowed && option.selected) person.value = '';
+    }
+  };
+  project.addEventListener('change', filter);
+  form.addEventListener('input', refresh);
+  filter();
+  refresh();
+})();
+JS;
+            echo '</script>';
+          }
+        }
         echo '<h3>Medewerkers · weekoverzicht</h3>';
         $exactNet=null;
         if(!$demoMode&&count($netEvidence)===count($projects)&&$netEvidence!==[]) {
