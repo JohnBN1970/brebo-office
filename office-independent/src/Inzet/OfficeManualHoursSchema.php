@@ -35,6 +35,19 @@ final class OfficeManualHoursSchema
                     CHECK (ended_at_utc > started_at_utc),
                 CONSTRAINT chk_manual_hours_net
                     CHECK (net_seconds > 0 AND net_seconds <= 86400)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS office_inzet_manual_hours_history (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                registration_id BIGINT UNSIGNED NOT NULL,
+                registration_revision INT UNSIGNED NOT NULL,
+                action ENUM('edit','cancel') NOT NULL,
+                operator_id VARCHAR(128) NOT NULL,
+                change_reason VARCHAR(1000) NOT NULL,
+                previous_state JSON NOT NULL,
+                changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_manual_history_revision (registration_id,registration_revision),
+                CONSTRAINT fk_manual_history_registration FOREIGN KEY (registration_id)
+                    REFERENCES office_inzet_manual_hours(id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         ];
     }
