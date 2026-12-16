@@ -388,6 +388,58 @@ JS;
         }
         echo \Brebo\Office\Inzet\OfficeInzetWeekCalendar::render($allProjectSessions, $weekStart, $escape, $projectNames,$exactNet);
         echo '<p>Open de projectverdeling onder een medewerker voor de uitsplitsing per werkdag.</p>';
+
+        if (!$demoMode && $base === '/office-test'
+            && getenv('OFFICE_TEST_INZET_MANUAL_HOURS_ENABLED') === 'enabled'
+            && getenv('OFFICE_TEST_INZET_MANUAL_HOURS_SCHEMA_VERIFIED') === 'enabled') {
+          echo '<h3>Handmatige uren · geselecteerde week</h3>';
+          try {
+            $manualQuery = $db->prepare("SELECT h.id,h.project_id,h.work_date,h.started_at_utc,
+              h.ended_at_utc,h.pause_minutes,h.net_seconds,h.status,p.display_name
+              FROM office_inzet_manual_hours h
+              JOIN office_inzet_people p ON p.id=h.person_id
+              WHERE h.work_date>=? AND h.work_date<?
+              AND EXISTS (SELECT 1 FROM office_project_memberships m
+                JOIN office_operator_accounts a ON a.id=m.operator_id
+                WHERE m.project_id=h.project_id AND m.operator_id=?
+                AND m.permission='manage' AND a.active=1)
+              ORDER BY h.work_date,p.display_name,h.started_at_utc,h.id LIMIT 1001");
+            $manualQuery->execute([$weekStart->format('Y-m-d'),
+              $weekStart->modify('+7 days')->format('Y-m-d'),$operator->operatorId]);
+            $manualRows=$manualQuery->fetchAll(PDO::FETCH_ASSOC);
+            if (count($manualRows)>1000) {
+              echo '<p role="status">Meer dan 1000 registraties; overzicht niet volledig beschikbaar.</p>';
+            } elseif (!$manualRows) {
+              echo '<p>Geen handmatige uren in deze week.</p>';
+            } else {
+              $labels=['pending'=>'Wacht op goedkeuring','approved'=>'Goedgekeurd',
+                'rejected'=>'Afgekeurd','cancelled'=>'Geannuleerd'];
+              $utc=new DateTimeZone('UTC');
+              $local=new DateTimeZone('Europe/Brussels');
+              echo '<table><thead><tr><th>Datum</th><th>Medewerker</th><th>Project</th>'
+                .'<th>Begin</th><th>Einde</th><th>Pauze</th><th>Netto</th><th>Status</th></tr></thead><tbody>';
+              foreach ($manualRows as $row) {
+                $start=(new DateTimeImmutable($row['started_at_utc'],$utc))->setTimezone($local);
+                $end=(new DateTimeImmutable($row['ended_at_utc'],$utc))->setTimezone($local);
+                $seconds=(int)$row['net_seconds'];
+                $values=[$row['work_date'],$row['display_name'],
+                  $projectNames[(int)$row['project_id']] ?? ('Project '.$row['project_id']),
+                  $start->format('H:i'),$end->format('H:i'),$row['pause_minutes'].' min',
+                  sprintf('%d:%02d',intdiv($seconds,3600),intdiv($seconds%3600,60)),
+                  $labels[$row['status']] ?? 'Onbekend'];
+                echo '<tr>';
+                foreach ($values as $value) echo '<td>'.$escape((string)$value).'</td>';
+                echo '</tr>';
+              }
+              echo '</tbody></table>';
+              echo '<p>Handmatige uren staan afzonderlijk van OnSite-totalen totdat de goedkeuringsketen is aangesloten.</p>';
+            }
+          } catch (Throwable $manualError) {
+            error_log('[Office manual hours overview] '.get_class($manualError));
+            echo '<p role="status">Handmatige uren tijdelijk niet beschikbaar.</p>';
+          }
+        }
+
       }
       echo '<h3>Details en afwijkingen per project</h3>';
       foreach ($projects as $project) {
