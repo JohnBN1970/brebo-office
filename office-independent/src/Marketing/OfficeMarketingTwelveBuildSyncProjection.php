@@ -160,10 +160,10 @@ final class OfficeMarketingTwelveBuildSyncProjection
             $html .= '<article class="mk-kpi" data-provider-metric="'.self::h($key).'"><span class="mk-kpi-label">'.self::h($label)
                 .'</span><strong class="mk-kpi-value">'.number_format((int)$counts[$key], 0, ',', '.').'</strong></article>';
         }
-        $html .= '</div></section>';
+        $html .= '</div></section><div class="mk-provider-board" aria-label="Aanvragen per brongroep">';
         foreach (['recent' => 'Actuele aanvragen', 'archive' => 'Archief 12Build', 'history' => 'Eerder ontvangen historie'] as $key => $title) {
             $rows = $data['groups'][$key] ?? [];
-            $html .= '<section class="mk-panel mk-intake" data-provider-cohort="'.$key.'"><h2>'.self::h($title).'</h2>';
+            $html .= '<section class="mk-panel mk-intake mk-provider-column" data-provider-cohort="'.$key.'"><h2>'.self::h($title).' <span class="mk-badge">'.(int)$counts[$key].'</span></h2>';
             if ($key === 'history') $html .= '<p class="mk-muted">Niet teruggekomen in de laatste volledige synchronisatie; niet als actuele aanvraag geteld.</p>';
             if ($rows === []) {
                 $html .= '<p class="mk-empty">Geen aanvragen in deze groep.</p></section>';
@@ -172,22 +172,23 @@ final class OfficeMarketingTwelveBuildSyncProjection
             if ((int)$counts[$key] > count($rows)) {
                 $html .= '<p class="mk-muted">De eerste '.count($rows).' van '.(int)$counts[$key].' aanvragen worden getoond.</p>';
             }
-            $html .= '<ol class="mk-intake-list">';
+            $html .= '<ol class="mk-intake-list mk-provider-cards">';
             foreach ($rows as $row) {
                 $html .= '<li data-provider-id="'.self::h($row['external_id']).'"><div class="mk-row-heading"><strong>'
-                    .self::h($row['project_name']).'</strong><span>#'.self::h($row['external_id']).'</span></div><dl class="mk-lead-meta">'
+                    .self::h($row['project_name']).'</strong><span class="mk-badge">#'.self::h($row['external_id']).'</span></div><dl class="mk-lead-meta">'
                     .'<div><dt>Aannemer</dt><dd>'.self::h($row['contractor_name'] ?? 'Niet opgegeven').'</dd></div>'
+                    .'<div><dt>Bronstatus</dt><dd>'.self::h($row['source_status']).'</dd></div></dl>'
+                    .'<p class="mk-actions"><a class="mk-link-button" href="?aanvraag='.rawurlencode((string)$row['external_id']).'">Aanvraag openen</a></p>'
+                    .'<details class="mk-provider-secondary"><summary>Brongegevens en CRM-beoordeling</summary><dl class="mk-lead-meta">'
                     .'<div><dt>KvK bronwaarde</dt><dd>'.self::h($row['contractor_coc'] ?? 'Niet opgegeven').'</dd></div>'
-                    .'<div><dt>Bronstatus</dt><dd>'.self::h($row['source_status']).'</dd></div>'
                     .'<div><dt>Bronrevisie</dt><dd>'.self::h($row['source_last_updated']).'</dd></div>'
                     .'<div><dt>Eerst gezien (UTC)</dt><dd>'.self::h($row['first_seen_at']).'</dd></div></dl>'
-                    .'<p class="mk-actions"><a href="?aanvraag='.rawurlencode((string)$row['external_id']).'">Aanvraag openen</a></p>'
                     .self::relation($data['relation_candidates']['12build:'.$row['external_id']] ?? ['state'=>'unavailable'])
-                    .self::handoff($row,$key,$data['handoff']??null).'</li>';
+                    .self::handoff($row,$key,$data['handoff']??null).'</details></li>';
             }
             $html .= '</ol></section>';
         }
-        return $html;
+        return $html.'</div>';
     }
 
     private static function handoff(array $row,string $group,mixed $options): string
