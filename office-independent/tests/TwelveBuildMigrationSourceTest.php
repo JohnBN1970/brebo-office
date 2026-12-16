@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__).'/deployment/vps/OfficeTwelveBuildSyncSchema.php';
+require_once dirname(__DIR__).'/deployment/vps/OfficeTwelveBuildAutoLeadSchema.php';
 
 $root=realpath(dirname(__DIR__));
 $source=OfficeTwelveBuildSyncSchema::source($root);
@@ -31,4 +32,17 @@ try{
 }catch(RuntimeException $e){
     if($e->getMessage()!=='TWELVEBUILD_TEST_DB_REQUIRED')throw $e;
 }
+try{
+    OfficeTwelveBuildAutoLeadSchema::plan($db);
+    throw new LogicException('Auto-lead migration accepted non-MySQL database.');
+}catch(RuntimeException $e){
+    if($e->getMessage()!=='TWELVEBUILD_AUTO_TEST_DB_REQUIRED')throw $e;
+}
+$installer=file_get_contents($root.'/deployment/vps/twelvebuild-auto-leads-install.sh');
+foreach(['OfficeTwelveBuildAutoLeadSchema.php','brebo-office-test-twelvebuild-auto-leads.service','twelvebuild-auto-leads-on-success.conf'] as $name){
+    $contents=file_get_contents($root.'/deployment/vps/'.$name);
+    $hash=sha1('blob '.strlen($contents)."\0".$contents);
+    if(!str_contains($installer,$hash))throw new RuntimeException('Auto-lead installer reviewed blob mismatch.');
+}
+if(preg_match('/systemctl\s+(start|enable|restart)\b/',$installer))throw new RuntimeException('Auto-lead installer starts or enables services.');
 echo "12Build migration source and isolated database guards passed\n";

@@ -177,6 +177,7 @@ jobs:
           php office-independent/tests/OfficeTwelveBuildReviewHandoffTest.php
           php office-independent/tests/TwelveBuildMigrationSourceTest.php
           bash -n office-independent/deployment/vps/twelvebuild-install.sh
+          bash -n office-independent/deployment/vps/twelvebuild-auto-leads-install.sh
       - name: Verify native 12Build migration, sync and authenticated CRM handoff in disposable MariaDB
         env:
           TWELVEBUILD_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=brebo_office_test;charset=utf8mb4

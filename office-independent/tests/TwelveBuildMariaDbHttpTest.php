@@ -82,6 +82,8 @@ $dir=sys_get_temp_dir().'/twelvebuild-http-'.bin2hex(random_bytes(8));
 mkdir($dir,0700);mkdir($dir.'/sessions',0700);
 file_put_contents($dir.'/router.php','<?php $_SERVER["HTTPS"]="on"; '
     .'if(($_GET["_case"]??"")==="schema-off")putenv("OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED=disabled"); '
+    .'if(($_GET["_case"]??"")==="auto-on"){putenv("OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_TEST_TWELVEBUILD_AUTO_LEADS_ENABLED=enabled");} '
+    .'if(($_GET["_case"]??"")==="auto-schema")putenv("OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED=enabled"); '
     .'$routes=["/office-test/marketing/12build"=>"office-marketing-workspace.php","/office-test/crm/aanvragen/intake-koppelen"=>"office-crm-intake-lead-link.php"]; '
     .'$path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);if(!isset($routes[$path])){http_response_code(404);exit;}require '.var_export($root.'/public/',true).'.$routes[$path];');
 $socket=stream_socket_server('tcp://127.0.0.1:0');$address=stream_socket_get_name($socket,false);fclose($socket);
@@ -197,6 +199,19 @@ try{
     $expect(is_array($lead)&&$lead['stage']==='new'&&$lead['status']==='active'&&$lead['relation_id']===null
         &&$lead['external_reference']==='12build:12','New CRM lead or external identity wrong.');
     $leadId=(int)$lead['id'];
+    $autoDetail=$request('8',$route.'?aanvraag=12&_case=auto-on');
+    $expect($autoDetail['status']===200&&str_contains($autoDetail['body'],'/office-test/crm/aanvragen/detail?id='.$leadId)
+        &&str_contains($autoDetail['body'],'Geregistreerde CRM-lead openen'),'Automatic lead detail link missing.');
+    $autoOverview=$request('7',$route.'?_case=auto-on');
+    $expect($autoOverview['status']===200&&!str_contains($autoOverview['body'],'name="fingerprint"'),'Manual handoff exposed during automatic mode.');
+    $manualOverview=$request('7',$route.'?_case=auto-schema');
+    $doc=new DOMDocument();$previous=libxml_use_internal_errors(true);
+    $doc->loadHTML('<?xml encoding="utf-8" ?>'.$manualOverview['body']);libxml_clear_errors();libxml_use_internal_errors($previous);
+    $xp=new DOMXPath($doc);$manual=[];
+    foreach($xp->query('//li[@data-provider-id="12"]//form//input[@type="hidden"]') as $node)$manual[$node->getAttribute('name')]=$node->getAttribute('value');
+    $expect(isset($manual['csrf'],$manual['fingerprint'],$manual['external_id']),'Fixture existing reviewed invitation fields missing.');
+    $expect($request('7',$route.'?_case=auto-schema',$manual+['disciplines'=>['bouw'],'confirmed'=>'yes'])['status']===409,
+        'Manual registration of an already auto-linked invitation accepted.');
     $expect((int)$db->query("SELECT COUNT(*) FROM office_crm_lead_events WHERE lead_id=".$leadId." AND actor_operator_id IS NULL AND event_type='created'")->fetchColumn()===1,'Automatic audit missing or fabricated human.');
     $expect((int)$db->query('SELECT COUNT(*) FROM office_crm_leads')->fetchColumn()===2,'Archive or known customer created a lead.');
     $db->exec("UPDATE office_crm_leads SET title='Handmatig aangepast' WHERE id=".$leadId);
