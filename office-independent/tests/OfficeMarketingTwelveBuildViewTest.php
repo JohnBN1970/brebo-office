@@ -70,4 +70,11 @@ $emptyHtml = OfficeMarketingTwelveBuildView::render($empty, ['url' => $url]);
 $emptyDom = $document($emptyHtml);
 $expect($emptyDom->query('//*[@data-data-state="empty"]/strong[text()="0"]')->length === 4, 'Verified empty intake does not show real zeros.');
 $expect(str_contains($emptyHtml, 'nog geen opgeslagen 12Build-aanvragen'), 'Empty state is ambiguous.');
+$provider = ['state'=>'synced','last_success_at'=>'2026-12-16 07:55:00','generation'=>1,
+    'counts'=>['current'=>1,'recent'=>1,'archive'=>0,'history'=>0,'stored'=>1],
+    'groups'=>['recent'=>[['external_id'=>'11','project_name'=>'Fictief project','source_status'=>'open','source_last_updated'=>'1760000000','first_seen_at'=>'2026-12-16 07:30:00']], 'archive'=>[], 'history'=>[]]];
+$providerHtml=OfficeMarketingTwelveBuildView::render($data, ['provider_sync'=>$provider]);
+$expect(str_contains($providerHtml,'data-provider-sync-state="synced"') && str_contains($providerHtml,'Fictief project'), 'Provider projection not connected to existing view.');
+$expect(!str_contains($providerHtml,'Koppeling nog niet geverifieerd') && str_contains($providerHtml,'geen live verbindingscontrole'), 'Stored snapshot misrepresented.');
+$expect(!str_contains(OfficeMarketingTwelveBuildView::render($data), 'data-provider-id='), 'Provider data visible without caller-supplied access.');
 echo 'office_marketing_twelvebuild_view=PASS'.PHP_EOL;

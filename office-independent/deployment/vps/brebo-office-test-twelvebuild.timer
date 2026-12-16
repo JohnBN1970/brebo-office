@@ -1,0 +1,11 @@
+[Unit]
+Description=CompanyControl Office-test 12Build synchronization every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+Persistent=true
+AccuracySec=1s
+Unit=brebo-office-test-twelvebuild.service
+
+[Install]
+WantedBy=timers.target

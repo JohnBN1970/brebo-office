@@ -164,6 +164,40 @@ jobs:
           php office-independent/tests/OfficeMarketingAiClientTest.php
           php office-independent/tests/OfficeIntakeReceiverEnvironmentTest.php
           php office-independent/tests/OfficeIntakeHttpRouteContractTest.php
+      - name: Verify 12Build query, durable sync, review and guarded migration contracts
+        run: |
+          set -euo pipefail
+          php office-independent/tests/TwelveBuildClientTest.php
+          php office-independent/tests/TwelveBuildPrivateRuntimeTest.php
+          php office-independent/tests/TwelveBuildInvitationsTest.php
+          php office-independent/tests/TwelveBuildLeadStagingTest.php
+          php office-independent/tests/TwelveBuildSyncStoreTest.php
+          php office-independent/tests/OfficeMarketingTwelveBuildSyncProjectionTest.php
+          php office-independent/tests/OfficeMarketingTwelveBuildRelationCandidatesTest.php
+          php office-independent/tests/OfficeTwelveBuildReviewHandoffTest.php
+          php office-independent/tests/TwelveBuildMigrationSourceTest.php
+          bash -n office-independent/deployment/vps/twelvebuild-install.sh
+      - name: Verify native 12Build migration, sync and authenticated CRM handoff in disposable MariaDB
+        env:
+          TWELVEBUILD_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=brebo_office_test;charset=utf8mb4
+          TWELVEBUILD_CI_USER: twelvebuild_ci
+          TWELVEBUILD_CI_PASSWORD: twelvebuild_ci_fixture
+        run: |
+          set -euo pipefail
+          php <<'PHP'
+          <?php
+          $db = new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4','root','report_ci_root',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec('CREATE DATABASE brebo_office_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+          $db->exec("CREATE USER 'twelvebuild_ci'@'%' IDENTIFIED BY 'twelvebuild_ci_fixture'");
+          $db->exec("GRANT ALL ON brebo_office_test.* TO 'twelvebuild_ci'@'%'");
+          PHP
+          php office-independent/tests/TwelveBuildMariaDbHttpTest.php
+          php <<'PHP'
+          <?php
+          $db = new PDO('mysql:host=127.0.0.1;port=3306;charset=utf8mb4','root','report_ci_root',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec('DROP DATABASE brebo_office_test');
+          $db->exec("DROP USER 'twelvebuild_ci'@'%'");
+          PHP
       - name: Prepare disposable Marketing cohort database
         run: |
           php <<'PHP'
