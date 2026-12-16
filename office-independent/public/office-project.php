@@ -2040,7 +2040,7 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
     if ((int)$planningSchema->fetchColumn() !== 3) {
       $planningHtml .= '<p>Planningsschema nog niet beschikbaar.</p>';
     } else {
-      $planningRows = $db->prepare('SELECT a.id,a.code,a.title,a.status,a.starts_at,a.ends_at,a.planned_minutes,a.revision,w.code AS wbs_code FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id WHERE a.project_id=? ORDER BY a.code,a.id');
+      $planningRows = $db->prepare('SELECT a.id,a.code,a.title,a.status,a.starts_at,a.ends_at,a.planned_minutes,a.revision,w.code AS wbs_code,pe.after_json AS progress_evidence FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id LEFT JOIN office_project_plan_events pe ON pe.project_id=a.project_id AND pe.activity_id=a.id AND pe.revision_after=a.revision AND pe.event_type=\'progress_recorded\' WHERE a.project_id=? ORDER BY a.code,a.id');
       $planningRows->execute([(int)$projectId]);
       $planningActivities = $planningRows->fetchAll(PDO::FETCH_ASSOC);
       // Read-only, project-scoped staffing check. Take-off and budget remain fail-closed.
@@ -2537,7 +2537,7 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
   $dashboardPlanHtml = '<p>Planning nog niet beschikbaar.</p>';
   if ($planningStatus !== null) {
     try {
-      $dashboardPlanRows = $db->prepare('SELECT a.code,a.title,a.status,a.starts_at,a.ends_at FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id WHERE a.project_id=? ORDER BY a.starts_at,a.code,a.id LIMIT 201');
+      $dashboardPlanRows = $db->prepare('SELECT a.code,a.title,a.status,a.starts_at,a.ends_at,pe.after_json AS progress_evidence FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id LEFT JOIN office_project_plan_events pe ON pe.project_id=a.project_id AND pe.activity_id=a.id AND pe.revision_after=a.revision AND pe.event_type=\'progress_recorded\' WHERE a.project_id=? ORDER BY a.starts_at,a.code,a.id LIMIT 201');
       $dashboardPlanRows->execute([(int)$projectId]);
       $dashboardActivities = $dashboardPlanRows->fetchAll(PDO::FETCH_ASSOC);
       if (count($dashboardActivities)>200) {
