@@ -62,8 +62,37 @@ foreach(['OfficeTwelveBuildDetailSchema.php','brebo-office-test-twelvebuild-deta
 if(preg_match('/systemctl\s+(start|enable|restart)\b/',$detailInstaller))throw new RuntimeException('Details installer starts or enables services.');
 $socketSource=file_get_contents($root.'/deployment/vps/brebo-office-test-twelvebuild-files.socket');
 $fileUnitSource=file_get_contents($root.'/deployment/vps/brebo-office-test-twelvebuild-files@.service');
-foreach(['SocketUser=brebo-deploy','SocketMode=0600','Accept=yes','MaxConnections=8'] as $guard)
+foreach(['SocketUser=brebo-office-test','SocketGroup=brebo','SocketMode=0600','Accept=yes','MaxConnections=8','RemoveOnStop=yes'] as $guard)
     if(!str_contains($socketSource,$guard))throw new RuntimeException('File socket boundary missing.');
+if(str_contains($socketSource,'SocketUser=brebo-deploy')||preg_match('/^SocketMode=(?!0600$)/m',$socketSource))
+    throw new RuntimeException('File socket grants access outside the dedicated HTTP identity.');
+foreach(['TEST_FPM_POOL_UNTRUSTED','TEST_FPM_IDENTITY_MISMATCH','/etc/php/8.3/fpm/pool.d/brebo-office-test.conf',
+    'id -u brebo-office-test','id -u brebo-deploy','FILE_SOCKET_NOT_INACTIVE','FILE_REQUESTS_STILL_RUNNING',
+    'previous_socket_blob=bb8f52b2321a2c9c7d4eb432f7ad69af2d93dc99','FILE_SOCKET_BACKUP_FAILED',
+    'TWELVEBUILD_FILE_SOCKET_OWNER_UPDATED=YES'] as $guard)
+    if(!str_contains($detailInstaller,$guard))throw new RuntimeException('Dedicated socket identity or controlled upgrade guard missing.');
+$identityAnchor="    awk '";
+$identityStart=strpos($detailInstaller,$identityAnchor);
+$identityEnd=$identityStart===false?false:strpos($detailInstaller,"' \"\$pool\" || deny TEST_FPM_IDENTITY_MISMATCH",$identityStart);
+if($identityStart===false||$identityEnd===false)throw new RuntimeException('FPM identity guard unavailable for fixture.');
+$identityProgram=substr($detailInstaller,$identityStart+strlen($identityAnchor),$identityEnd-$identityStart-strlen($identityAnchor));
+foreach([
+    ["[brebo-office-test]\nuser = brebo-office-test\ngroup = brebo\n",true],
+    ["[brebo-office-test]\nuser = brebo-deploy\ngroup = brebo\n",false],
+    ["[brebo-office-test]\nuser = root\ngroup = brebo\n",false],
+    ["[other]\nuser = brebo-office-test\ngroup = brebo\n",false],
+    ["[brebo-office-test]\nuser = brebo-office-test\ngroup = www-data\n",false],
+    ["[brebo-office-test]\nuser = brebo-office-test\nuser = brebo-office-test\ngroup = brebo\n",false],
+    ["[brebo-office-test]\nuser = brebo-office-test\ngroup = brebo\n[brebo-office-test]\n",false],
+] as [$poolFixture,$valid]){
+    $process=proc_open(['awk',$identityProgram],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    if(!is_resource($process))throw new RuntimeException('Cannot run isolated FPM identity fixture.');
+    fwrite($pipes[0],$poolFixture);fclose($pipes[0]);
+    $stdout=stream_get_contents($pipes[1]);fclose($pipes[1]);
+    $stderr=stream_get_contents($pipes[2]);fclose($pipes[2]);
+    $status=proc_close($process);
+    if(($status===0)!==$valid||$stdout!==''||$stderr!=='')throw new RuntimeException('FPM identity guard accepted or rejected the wrong fixture.');
+}
 foreach(['User=brebo-12build','StandardInput=socket','StandardOutput=socket','StandardError=journal','NoNewPrivileges=yes','ProtectSystem=strict'] as $guard)
     if(!str_contains($fileUnitSource,$guard))throw new RuntimeException('File service boundary missing.');
 foreach(['auto'=>$installer,'details'=>$detailInstaller] as $kind=>$source){

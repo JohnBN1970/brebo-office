@@ -3,7 +3,7 @@ Description=CompanyControl Office-test 12Build private read-only file socket
 
 [Socket]
 ListenStream=/run/brebo-office-test-twelvebuild-files.sock
-SocketUser=brebo-deploy
+SocketUser=brebo-office-test
 SocketGroup=brebo
 SocketMode=0600
 Accept=yes
