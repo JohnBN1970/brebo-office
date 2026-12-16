@@ -12,6 +12,7 @@ case "$mode" in
     --plan|--verify) [[ -z "$confirm" ]] || deny UNEXPECTED_CONFIRMATION ;;
     --apply) [[ "$confirm" = CONFIRM-OFFICE-TEST-TWELVEBUILD-DETAILS-SCHEMA ]] || deny CONFIRM_SCHEMA_REQUIRED ;;
     --install-unit) [[ "$confirm" = CONFIRM-OFFICE-TEST-TWELVEBUILD-DETAILS-UNIT ]] || deny CONFIRM_UNIT_REQUIRED ;;
+    --accept-service) [[ "$confirm" = CONFIRM-OFFICE-TEST-TWELVEBUILD-DETAILS-ACCEPTANCE ]] || deny CONFIRM_ACCEPTANCE_REQUIRED ;;
     --install-hook) [[ "$confirm" = CONFIRM-OFFICE-TEST-TWELVEBUILD-DETAILS-HOOK ]] || deny CONFIRM_HOOK_REQUIRED ;;
     --install-file-units) [[ "$confirm" = CONFIRM-OFFICE-TEST-TWELVEBUILD-FILE-UNITS ]] || deny CONFIRM_FILE_UNITS_REQUIRED ;;
     *) deny USAGE ;;
@@ -120,9 +121,15 @@ if [[ "$mode" = --install-unit ]]; then
     exit 0
 fi
 [[ -f "$dest" && ! -L "$dest" ]] || deny DETAILS_UNIT_NOT_INSTALLED
-[[ "$(systemctl show "$unit" -p Result --value)" = success
-    && "$(systemctl show "$unit" -p ExecMainStatus --value)" = 0
-    && "$(systemctl show "$unit" -p ExecMainExitTimestampMonotonic --value)" =~ ^[1-9][0-9]*$ ]] || deny MANUAL_DETAILS_ACCEPTANCE_REQUIRED
+# Copy only the pinned helper into the root-private staging directory.
+copy_reviewed "$release/deployment/vps/twelvebuild-service-acceptance.py" "$stage/acceptance.py" ab03910e307532baaa6b937f49bae66b25d04739
+if [[ "$mode" = --accept-service ]]; then
+    check_release
+    /usr/bin/python3 -I "$stage/acceptance.py" record details "$sha" || deny MANUAL_DETAILS_ACCEPTANCE_FAILED
+    echo TWELVEBUILD_DETAILS_ACCEPTANCE=PASS
+    exit 0
+fi
+/usr/bin/python3 -I "$stage/acceptance.py" verify details "$sha" || deny MANUAL_DETAILS_ACCEPTANCE_REQUIRED
 if [[ "$mode" = --install-file-units ]]; then
     # The binary contract and authenticated access are separately accepted by the operator.
     # This operation installs reviewed unit files, never enables the socket or FPM gate.
@@ -176,6 +183,7 @@ if [[ -e "$hook_dir" || -L "$hook_dir" ]]; then
 else
     install -d -o root -g root -m 0755 "$hook_dir"
 fi
+check_release
 if [[ ! -e "$hook" ]]; then install -o root -g root -m 0644 "$stage/hook.conf" "$hook"; fi
 systemctl daemon-reload
 echo TWELVEBUILD_DETAILS_HOOK=INSTALLED
