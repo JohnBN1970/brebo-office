@@ -1,7 +1,7 @@
 name: OnSite Android
 on:
   pull_request:
-    paths: ['android/**', '.github/workflows/onsite-android.yml']
+    paths: ['android/**', '.github/workflows/onsite-android.yml', 'scripts/configure-onsite-production.py', 'scripts/tests/test_onsite_production_build.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,8 @@ jobs:
         with:
           packages: 'platform-tools'
       - run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+      - name: Verify release gate fixtures (no network)
+        run: python3 -m unittest discover -s scripts/tests -p test_onsite_production_build.py
       - name: Build, contract tests and Android lint
         working-directory: android
         run: |
@@ -71,3 +73,84 @@ jobs:
             android/app/build/reports/androidTests/
             android/app/build/outputs/androidTest-results/
             android/app/build/emulator-artifacts/
+
+  production-apk:
+    # No PR, push or branch dispatch can sign production. Existing protected environment.
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/release-')
+    needs: [android, emulator]
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ONSITE_PRODUCTION_API_BASE_URL: ${{ vars.ONSITE_PRODUCTION_API_BASE_URL }}
+      ONSITE_PRODUCTION_RELEASE_SHA: ${{ vars.ONSITE_PRODUCTION_RELEASE_SHA }}
+      ONSITE_PRODUCTION_RELEASE_TAG: ${{ vars.ONSITE_PRODUCTION_RELEASE_TAG }}
+      ONSITE_PRODUCTION_RUNTIME_VERIFIED: ${{ vars.ONSITE_PRODUCTION_RUNTIME_VERIFIED }}
+      ONSITE_ANDROID_RELEASE_VERSION_CODE: ${{ vars.ONSITE_ANDROID_RELEASE_VERSION_CODE }}
+      ONSITE_ANDROID_LAST_RELEASE_VERSION_CODE: ${{ vars.ONSITE_ANDROID_LAST_RELEASE_VERSION_CODE }}
+      ONSITE_ANDROID_CERT_SHA256: ${{ vars.ONSITE_ANDROID_CERT_SHA256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check approved production contract and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "$ONSITE_PRODUCTION_RELEASE_TAG"
+          python3 scripts/configure-onsite-production.py
+          if [[ ! "$ONSITE_ANDROID_RELEASE_VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] || [[ ! "$ONSITE_ANDROID_LAST_RELEASE_VERSION_CODE" =~ ^(0|[1-9][0-9]{0,9})$ ]] || (( ONSITE_ANDROID_RELEASE_VERSION_CODE <= ONSITE_ANDROID_LAST_RELEASE_VERSION_CODE || ONSITE_ANDROID_RELEASE_VERSION_CODE <= 3 || ONSITE_ANDROID_RELEASE_VERSION_CODE > 2100000000 )); then
+            echo "Verified, strictly increasing Android release versionCode required" >&2
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+      - name: Build production APK without signing credentials
+        working-directory: android
+        run: |
+          set -euo pipefail
+          bash gradlew :app:assembleRelease -PonsiteApiBaseUrl="$ONSITE_PRODUCTION_API_BASE_URL" -PonsiteVersionCode="$ONSITE_ANDROID_RELEASE_VERSION_CODE" --console=plain
+      - name: Sign, verify and checksum the APK
+        shell: bash
+        env:
+          ONSITE_ANDROID_KEYSTORE_B64: ${{ secrets.ONSITE_ANDROID_KEYSTORE_B64 }}
+          ONSITE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ONSITE_ANDROID_KEYSTORE_PASSWORD }}
+          ONSITE_ANDROID_KEY_ALIAS: ${{ secrets.ONSITE_ANDROID_KEY_ALIAS }}
+          ONSITE_ANDROID_KEY_PASSWORD: ${{ secrets.ONSITE_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in ONSITE_ANDROID_KEYSTORE_B64 ONSITE_ANDROID_KEYSTORE_PASSWORD ONSITE_ANDROID_KEY_ALIAS ONSITE_ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then echo "Missing approved release signing material" >&2; exit 1; fi
+          done
+          [[ "$ONSITE_ANDROID_CERT_SHA256" =~ ^[A-Fa-f0-9]{64}$ ]]
+          key="$(mktemp "$RUNNER_TEMP/onsite-keystore.XXXXXX")"
+          aligned="$(mktemp "$RUNNER_TEMP/onsite-aligned.XXXXXX")"
+          trap 'rm -f "$key" "$aligned"' EXIT
+          printf '%s' "$ONSITE_ANDROID_KEYSTORE_B64" | base64 --decode > "$key"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p onsite-release
+          output="$PWD/onsite-release/BREBO-OnSite-Android.apk"
+          "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$aligned"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$ONSITE_ANDROID_KEY_ALIAS" --ks-pass env:ONSITE_ANDROID_KEYSTORE_PASSWORD --key-pass env:ONSITE_ANDROID_KEY_PASSWORD --out "$output" "$aligned"
+          "$tools/zipalign" -c -P 16 4 "$output"
+          verification="$("$tools/apksigner" verify --verbose --print-certs "$output")"
+          printf '%s\n' "$verification"
+          grep -Fx 'Number of signers: 1' <<< "$verification"
+          actual="$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/ {print $2}' <<< "$verification")"
+          test "${actual,,}" = "${ONSITE_ANDROID_CERT_SHA256,,}"
+          "$tools/aapt" dump badging "$output" | grep -F "package: name='nl.brebobv.onsite' versionCode='$ONSITE_ANDROID_RELEASE_VERSION_CODE'"
+          (cd onsite-release && sha256sum BREBO-OnSite-Android.apk > SHA256SUMS)
+          printf 'commit=%s\ntag=%s\napi=%s\nversionCode=%s\ncertificateSHA256=%s\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$ONSITE_PRODUCTION_API_BASE_URL" "$ONSITE_ANDROID_RELEASE_VERSION_CODE" "$actual" > onsite-release/RELEASE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OnSite-Android-production-${{ github.ref_name }}
+          path: onsite-release/
+          if-no-files-found: error
