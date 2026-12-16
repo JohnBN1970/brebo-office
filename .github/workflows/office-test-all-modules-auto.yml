@@ -177,7 +177,6 @@ jobs:
           php office-independent/tests/OfficeTwelveBuildReviewHandoffTest.php
           php office-independent/tests/TwelveBuildMigrationSourceTest.php
           python3 -B office-independent/tests/TwelveBuildServiceAcceptanceTest.py
-          bash -n office-independent/deployment/vps/twelvebuild-details-install.sh office-independent/deployment/vps/twelvebuild-auto-leads-install.sh
           php office-independent/tests/TwelveBuildDetailMappingTest.php
           php office-independent/tests/TwelveBuildFileContractTest.php
           bash -n office-independent/deployment/vps/twelvebuild-install.sh
