@@ -64,7 +64,9 @@ final class OfficeManualHoursForm
 
             if ($id < 1) continue;
 
-            $html .= '<option value="'.$id.'">'
+            $projectIds = array_map('intval', $person['project_ids'] ?? []);
+            $html .= '<option value="'.$id.'" data-projects="'
+                .$e(implode(',', $projectIds)).'">'
                 .$e($person['display_name'] ?? '')
                 .'</option>';
         }
