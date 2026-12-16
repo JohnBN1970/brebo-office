@@ -85,7 +85,7 @@ try {
         'can_read'=>$canRead,'can_edit'=>$canEdit,'can_review'=>$canReview,'projects'=>$access->projects($actor)];
     $content = '';
     if ($section === 'twelvebuild') {
-        foreach (['OfficeMarketingTwelveBuildReadModel.php','OfficeMarketingTwelveBuildView.php','OfficeMarketingTwelveBuildSyncProjection.php'] as $file) require_once dirname(__DIR__).'/src/Marketing/'.$file;
+        foreach (['OfficeMarketingTwelveBuildReadModel.php','OfficeMarketingTwelveBuildView.php','OfficeMarketingTwelveBuildSyncProjection.php','OfficeMarketingTwelveBuildRelationCandidates.php'] as $file) require_once dirname(__DIR__).'/src/Marketing/'.$file;
         $snapshot = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildReadModel($db))->snapshot(OfficeMarketingAvailability::intakeAttributionReady());
         // Provider staging contains external business data: explicit Marketing read grant required.
         // Never query the staging tables from an unauthorized or unverified runtime.
@@ -93,6 +93,10 @@ try {
             ? (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection($db))->snapshot(
                 getenv('OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED') === 'enabled'
             ) : null;
+        if (($providerSync['state'] ?? null) === 'synced') {
+            $providerSync['relation_candidates'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildRelationCandidates($db))
+                ->forGroups($providerSync['groups'], getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED') === 'enabled');
+        }
         $content = \Brebo\Office\Marketing\OfficeMarketingTwelveBuildView::render($snapshot, $options + [
             'provider_sync' => $providerSync,
             'can_link_intake'=>(int)$canEditCrm === 1 && OfficeMarketingAvailability::intakeLinkReady(),

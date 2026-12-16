@@ -121,11 +121,25 @@ final class OfficeMarketingTwelveBuildSyncProjection
                     .'<div><dt>Bronstatus</dt><dd>'.self::h($row['source_status']).'</dd></div>'
                     .'<div><dt>Bronrevisie</dt><dd>'.self::h($row['source_last_updated']).'</dd></div>'
                     .'<div><dt>Eerst gezien (UTC)</dt><dd>'.self::h($row['first_seen_at']).'</dd></div></dl>'
-                    .'<p class="mk-note">Relatieherkenning en CRM-overdracht zijn nog niet vrijgegeven.</p></li>';
+                    .self::relation($data['relation_candidates']['12build:'.$row['external_id']] ?? ['state'=>'unavailable'])
+                    .'<p class="mk-note">CRM-overdracht is nog niet vrijgegeven.</p></li>';
             }
             $html .= '</ol></section>';
         }
         return $html;
+    }
+
+    private static function relation(array $match): string
+    {
+        $label=match($match['state']??'unavailable') {
+            'candidate'=>'Mogelijke CRM-relatie (exact KvK; nog te beoordelen): '.($match['display_name']??''),
+            'ambiguous'=>'Meerdere CRM-relaties met dit KvK-nummer; handmatig beoordelen.',
+            'inactive_or_noncompany'=>'CRM-relatie niet actief of geen bedrijfsrelatie; handmatig beoordelen.',
+            'not_found'=>'Geen exacte KvK-match in CRM; handmatig beoordelen.',
+            'invalid_or_missing'=>'Geen geldig achtcijferig KvK-nummer aangeleverd.',
+            default=>'Relatieherkenning nog niet beschikbaar.',
+        };
+        return '<p class="mk-note" data-relation-state="'.self::h($match['state']??'unavailable').'">'.self::h($label).'</p>';
     }
 
     private static function h(mixed $value): string
