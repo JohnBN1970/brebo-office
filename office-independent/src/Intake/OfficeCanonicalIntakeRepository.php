@@ -19,7 +19,9 @@ final class OfficeCanonicalIntakeRepository
     public function register(
         string $source,
         array $request,
-        ?int $relationId = null
+        ?int $relationId = null,
+        ?array $attribution = null,
+        ?array $kozijnklaarDetails = null
     ): int {
         if (!preg_match('/^[a-z][a-z0-9_-]{1,31}$/D', $source)) {
             throw new \InvalidArgumentException('invalid_intake_source');
@@ -35,6 +37,22 @@ final class OfficeCanonicalIntakeRepository
         }
         $buildingId = $plan['building_id'] === null ? null : (int) $plan['building_id'];
 
+        if ($attribution !== null) {
+            require_once dirname(__DIR__) . '/Marketing/OfficeCampaignAttribution.php';
+            $attribution = \Brebo\Office\Marketing\OfficeCampaignAttribution::fromEnvelope($attribution);
+        }
+        $detailJson = null;
+        if ($source === 'kozijnklaar') {
+            require_once __DIR__ . '/OfficeKozijnKlaarIntakeDetails.php';
+            if ($kozijnklaarDetails === null || $relationId !== null || $buildingId !== null
+                || array_column($plan['processes'], 'discipline') !== [OfficeDisciplineCatalog::DELIVERY_INSTALLATION]
+                || ($attribution !== null && array_filter($attribution, static fn ($value): bool => $value !== null) !== [])) {
+                throw new \InvalidArgumentException('kozijnklaar_details_required_or_invalid_context');
+            }
+            $detailJson = OfficeKozijnKlaarIntakeDetails::storageJson($kozijnklaarDetails);
+        } elseif ($kozijnklaarDetails !== null) {
+            throw new \InvalidArgumentException('kozijnklaar_source_required');
+        }
         $this->db->beginTransaction();
         try {
             // Serialize retries by unique source/request identity; no duplicate event.
@@ -117,6 +135,47 @@ final class OfficeCanonicalIntakeRepository
                 }
             }
 
+            if ($attribution !== null && array_filter($attribution, static fn ($value): bool => $value !== null) !== []) {
+                $saveAttribution = $this->db->prepare(
+                    'INSERT INTO office_intake_attribution '
+                    . '(request_id, campaign_id, campaign_source_code, first_touch_channel) '
+                    . 'VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE request_id = request_id'
+                );
+                $saveAttribution->execute([$id, $attribution['campaign_id'], $attribution['campaign_source_code'], $attribution['first_touch_channel']]);
+                $checkAttribution = $this->db->prepare(
+                    'SELECT campaign_id, campaign_source_code, first_touch_channel '
+                    . 'FROM office_intake_attribution WHERE request_id = ? FOR UPDATE'
+                );
+                $checkAttribution->execute([$id]);
+                $saved = $checkAttribution->fetch(PDO::FETCH_ASSOC);
+                if (!is_array($saved) || ($saved['campaign_id'] === null ? null : (int) $saved['campaign_id']) !== $attribution['campaign_id']
+                    || $saved['campaign_source_code'] !== $attribution['campaign_source_code']
+                    || $saved['first_touch_channel'] !== $attribution['first_touch_channel']) {
+                    throw new \DomainException('intake_retry_attribution_conflict');
+                }
+            }
+            // The canonical parent is already locked. Persist the brand-specific
+            // detail in the SAME transaction as intake/events, never afterward.
+            if ($detailJson !== null) {
+                $detailHash = hash('sha256', $detailJson);
+                if (!$alreadyRecorded) {
+                    $insertDetail = $this->db->prepare(
+                        'INSERT INTO office_intake_kozijnklaar_details (request_id, payload_json, payload_sha256) VALUES (?, ?, ?)'
+                    );
+                    $insertDetail->execute([$id, $detailJson, $detailHash]);
+                }
+                $readDetail = $this->db->prepare(
+                    'SELECT payload_json, payload_sha256 FROM office_intake_kozijnklaar_details WHERE request_id = ? FOR UPDATE'
+                );
+                $readDetail->execute([$id]);
+                $savedDetail = $readDetail->fetch(PDO::FETCH_ASSOC);
+                if (!is_array($savedDetail) || !is_string($savedDetail['payload_json'])
+                    || !is_string($savedDetail['payload_sha256'])
+                    || !hash_equals($detailHash, $savedDetail['payload_sha256'])
+                    || !hash_equals($detailJson, $savedDetail['payload_json'])) {
+                    throw new \DomainException('kozijnklaar_intake_retry_conflict');
+                }
+            }
             $this->db->commit();
             return $id;
         } catch (\Throwable $exception) {

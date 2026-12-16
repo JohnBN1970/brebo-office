@@ -7,8 +7,29 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: no-referrer');
 header("Content-Security-Policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'");
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
-  header('Allow: POST'); http_response_code(405); exit;
+$method = $_SERVER['REQUEST_METHOD'] ?? '';
+// Browsers and WhatsApp previews may open the landing page without issuing or redeeming an invitation.
+if (in_array($method, ['GET', 'HEAD'], true)) {
+  if (getenv('OFFICE_BASE_PATH') !== '/office-test'
+    || getenv('OFFICE_ONSITE_ACTIVATION_ENABLED') !== 'enabled'
+    || getenv('OFFICE_ONSITE_SCHEMA_VERIFIED') !== 'enabled') {
+    http_response_code(503); exit('Activatie tijdelijk niet beschikbaar.');
+  }
+  $host = $_SERVER['HTTP_HOST'] ?? '';
+  $allowed = getenv('OFFICE_PUBLIC_HOST');
+  if (!is_string($allowed) || !in_array($allowed, ['office-test.brebobv.nl', 'brebobv.nl', 'www.brebobv.nl'], true)
+    || !hash_equals($allowed, (string)$host)
+    || empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off') {
+    http_response_code(403); exit('Ongeldige herkomst.');
+  }
+  require_once dirname(__DIR__) . '/src/Inzet/OnSiteOfficeActivationPage.php';
+  header('Content-Type: text/html; charset=utf-8');
+  header('Content-Security-Policy: ' . \Brebo\Office\Inzet\OnSiteOfficeActivationPage::landingCsp());
+  if ($method === 'GET') echo \Brebo\Office\Inzet\OnSiteOfficeActivationPage::landing();
+  exit;
+}
+if ($method !== 'POST') {
+  header('Allow: GET, HEAD, POST'); http_response_code(405); exit;
 }
 if (getenv('OFFICE_BASE_PATH') !== '/office-test'
   || getenv('OFFICE_TEST_ONSITE_INVITATION_ISSUE_ENABLED') !== 'enabled'
@@ -18,7 +39,7 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test'
 }
 $host = $_SERVER['HTTP_HOST'] ?? '';
 $allowed = getenv('OFFICE_PUBLIC_HOST');
-if (!is_string($allowed) || $allowed === '' || !hash_equals($allowed, (string)$host)
+if (!is_string($allowed) || !in_array($allowed, ['office-test.brebobv.nl', 'brebobv.nl', 'www.brebobv.nl'], true) || !hash_equals($allowed, (string)$host)
   || empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off'
   || !hash_equals('https://' . $allowed, (string)($_SERVER['HTTP_ORIGIN'] ?? ''))) {
   http_response_code(403); exit('Ongeldige herkomst.');
@@ -57,7 +78,8 @@ try {
   $invitation = $action->issue($operator->operatorId, $projectId, $personId);
   require_once dirname(__DIR__) . '/src/Inzet/OnSiteOfficeActivationPage.php';
   header('Content-Type: text/html; charset=utf-8');
-  echo \Brebo\Office\Inzet\OnSiteOfficeActivationPage::issued($invitation);
+  header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
+  echo \Brebo\Office\Inzet\OnSiteOfficeActivationPage::issued($invitation, $allowed);
 } catch (RuntimeException $error) {
   http_response_code(403); exit('Activatie niet toegestaan of niet beschikbaar.');
 } catch (Throwable $error) {

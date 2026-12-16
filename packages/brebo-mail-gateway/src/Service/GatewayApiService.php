@@ -51,6 +51,89 @@ final class GatewayApiService {
   /** @param array<string,mixed> $payload
    *  @return array{reference:string}
    */
+  public function lookupTestMailbox(string $address): array {
+    $address = strtolower(trim($address));
+    if (!str_ends_with($address, '@testmail.brebobv.nl') || !filter_var($address, FILTER_VALIDATE_EMAIL)) {
+      throw new InvalidArgumentException('Ongeldig testmailboxadres.');
+    }
+    if (!is_callable([$this->repository, 'mailboxReference'])) {
+      throw new \RuntimeException('Mailboxcontrole niet beschikbaar.');
+    }
+    $reference = $this->repository->mailboxReference($address);
+    return ['address' => $address, 'reference' => $reference];
+  }
+
+  public function getTestMailboxPasswordStatus(array $payload): array {
+    $address = $payload['address'] ?? null;
+    $reference = $payload['reference'] ?? null;
+
+    if (!is_string($address)
+        || !is_string($reference)
+        || !is_callable([$this->repository, 'testMailboxPasswordStatus'])) {
+      throw new InvalidArgumentException('Ongeldige statusaanvraag.');
+    }
+
+    return $this->repository->testMailboxPasswordStatus(
+      $address, $reference
+    );
+  }
+
+  public function requestTestMailboxActivation(array $payload): array {
+    $address = $payload['address'] ?? null;
+    $reference = $payload['reference'] ?? null;
+    $active = $payload['active'] ?? null;
+
+    if (!is_string($address)
+        || !is_string($reference)
+        || !is_bool($active)
+        || !is_callable([$this->repository, 'requestTestMailboxActivation'])) {
+      throw new InvalidArgumentException('Ongeldige activeringsaanvraag.');
+    }
+
+    return $this->repository->requestTestMailboxActivation(
+      $address, $reference, $active
+    );
+  }
+
+  public function getTestMailboxActivationStatus(array $payload): array {
+    $address = $payload['address'] ?? null;
+    $reference = $payload['reference'] ?? null;
+
+    if (!is_string($address)
+        || !is_string($reference)
+        || !is_callable([$this->repository, 'testMailboxActivationStatus'])) {
+      throw new InvalidArgumentException('Ongeldige statusaanvraag.');
+    }
+
+    return $this->repository->testMailboxActivationStatus(
+      $address, $reference
+    );
+  }
+
+  public function setTestMailboxPassword(array $payload): array {
+    $address = $payload['address'] ?? null;
+    $reference = $payload['reference'] ?? null;
+    $password = $payload['password'] ?? null;
+
+    if (!is_string($address)
+        || !is_string($reference)
+        || !is_string($password)
+        || !is_callable([$this->repository, 'storeTestMailboxPassword'])) {
+      throw new InvalidArgumentException('Ongeldige wachtwoordaanvraag.');
+    }
+
+    $this->repository->storeTestMailboxPassword(
+      $address, $reference, $password
+    );
+
+    return [
+      'address' => $address,
+      'reference' => $reference,
+      'password_stored' => true,
+      'activation_changed' => false,
+    ];
+  }
+
   public function provisionMailbox(array $payload): array {
     $address = mb_strtolower(trim((string) ($payload['address'] ?? '')));
     if (filter_var($address, FILTER_VALIDATE_EMAIL) === FALSE) {

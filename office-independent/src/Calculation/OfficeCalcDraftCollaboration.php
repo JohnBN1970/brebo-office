@@ -22,13 +22,30 @@ final class OfficeCalcDraftCollaboration
     /** Raw canonical state is also the audit evidence, never a second editable calculation. */
     public function state(int $draft):array
     {
-        $q=$this->db->prepare('SELECT id,status FROM calculations WHERE office_calculation_id=? AND office_project_id IS NULL');$q->execute([$draft]);$calculation=$q->fetch(PDO::FETCH_ASSOC)?:null;
+        $q=$this->db->prepare('SELECT c.id,c.status FROM calculations c INNER JOIN office_calc_crm_drafts d ON d.calculation_id=c.office_calculation_id WHERE d.id=? AND c.office_project_id IS NULL');$q->execute([$draft]);$calculation=$q->fetch(PDO::FETCH_ASSOC)?:null;
         $version=null;$lines=[];
         if($calculation!==null){$q=$this->db->prepare('SELECT * FROM calculation_versions WHERE calculation_id=? ORDER BY version_no DESC LIMIT 1');$q->execute([$calculation['id']]);$version=$q->fetch(PDO::FETCH_ASSOC)?:null;}
         if($version!==null){$q=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');$q->execute([$version['id']]);$lines=$q->fetchAll(PDO::FETCH_ASSOC);}
         if(count($lines)>10000)throw new DomainException('Deze calculatie vraagt de volledige werkbank voor revisiebeheer.');
         $q=$this->db->prepare('SELECT COALESCE(MAX(id),0) FROM office_calc_crm_draft_changes WHERE draft_id=?');$q->execute([$draft]);$sequence=(int)$q->fetchColumn();
-        return ['calculation'=>$calculation,'version'=>$version,'lines'=>$lines,'sequence'=>$sequence];
+        $state=['calculation'=>$calculation,'version'=>$version,'lines'=>$lines,'sequence'=>$sequence];
+        if ($version!==null && getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled') {
+            $q=$this->db->prepare('SELECT * FROM office_calc_version_headings WHERE version_id=? ORDER BY sort_order,id');
+            $q->execute([$version['id']]);$state['headings']=$q->fetchAll(PDO::FETCH_ASSOC);
+            $q=$this->db->prepare('SELECT h.heading_id,h.calculation_line_id FROM office_calc_heading_line_links h JOIN calculation_lines l ON l.id=h.calculation_line_id WHERE l.version_id=? ORDER BY h.calculation_line_id');
+            $q->execute([$version['id']]);$state['heading_links']=$q->fetchAll(PDO::FETCH_ASSOC);
+        }
+        if ($version!==null && getenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED')==='enabled') {
+            $extended=getenv('OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED')==='enabled';
+            $columns='version_id,recipe_instance_id,ak_pct,risk_pct,profit_pct'.($extended?',margin_pct':'');
+            $q=$this->db->prepare('SELECT '.$columns.' FROM office_calc_recipe_commercial_overrides WHERE version_id=? ORDER BY recipe_instance_id');
+            $q->execute([$version['id']]);$state['commercial_overrides']=$q->fetchAll(PDO::FETCH_ASSOC);
+            if ($extended) {
+                $q=$this->db->prepare('SELECT version_id,calculation_line_id,ak_pct,risk_pct,profit_pct,margin_pct FROM office_calc_line_commercial_overrides WHERE version_id=? ORDER BY calculation_line_id');
+                $q->execute([$version['id']]);$state['commercial_line_overrides']=$q->fetchAll(PDO::FETCH_ASSOC);
+            }
+        }
+        return $state;
     }
     public function token(array $state):string{return hash('sha256',json_encode($state,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));}
     public function expect(?string $expected,array $state):void
@@ -38,7 +55,7 @@ final class OfficeCalcDraftCollaboration
     /** Caller owns the draft identity row lock and transaction. Audit failure must roll back the edit. */
     public function record(int $draft,int $actor,string $kind,string $reason,array $before,array $after):void
     {
-        if(!$this->db->inTransaction()||!in_array($kind,['line_saved','collaborator_granted','collaborator_removed','revision_saved'],true)||$actor<1)throw new DomainException('Ongeldige wijzigingsregistratie.');
+        if(!$this->db->inTransaction()||!in_array($kind,['line_created','line_deleted','line_saved','collaborator_granted','collaborator_removed','revision_saved'],true)||$actor<1)throw new DomainException('Ongeldige wijzigingsregistratie.');
         $reason=trim($reason);if($reason===''||mb_strlen($reason)>1000)throw new DomainException('Geef een wijzigingsreden van maximaal 1000 tekens.');
         $old=json_encode($before,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$new=json_encode($after,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         if(strlen($old)>8000000||strlen($new)>8000000)throw new DomainException('Revisie is te groot voor deze werkbank.');

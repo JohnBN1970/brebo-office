@@ -1,0 +1,85 @@
+
+/* Scoped to the Sandbox improvement control; no change to the workbench layout. */
+.office-improve-toggle,.office-improve-close{border:1px solid #92712e;border-radius:8px;background:transparent;color:inherit;padding:8px 12px;font:inherit;font-weight:650;cursor:pointer;white-space:nowrap}
+.office-improve-toggle:focus-visible,.office-improve-close:focus-visible{outline:2px solid #477fbd;outline-offset:3px}
+.office-improve-toggle[aria-expanded=true]{background:#e8c378;color:#30220a}
+.office-improve-panel[hidden]{display:none!important}
+.office-improve-panel{position:fixed;inset:0 0 0 auto;z-index:10000;width:min(560px,100vw);height:100vh;height:100dvh;display:flex;flex-direction:column;background:#fff;color:#15263e;border-left:1px solid #b5c3d3;box-shadow:-10px 0 32px #14243c33;font:14px/1.5 system-ui,sans-serif}
+.office-improve-panel .office-improve-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;border-bottom:1px solid #b5c3d3;flex:0 0 auto}
+.office-improve-panel iframe{display:block;width:100%;min-height:0;flex:1 1 0;border:0;background:#fff}
+html[data-office-theme=night] .office-improve-panel{background:#15263e;color:#eef3f8;border-color:#485b71}
+html[data-office-theme=night] .office-improve-panel .office-improve-header{border-color:#485b71}
+@media(max-width:600px){.office-improve-panel{width:100%;border-left:0}.office-improve-panel .office-improve-header{padding:10px 12px}}
+
+/* CompanyControl Idea Box: scoped to its own page. */
+.office-innovation-page{color-scheme:light dark;margin:0;font:14px/1.5 system-ui,sans-serif;color:CanvasText;background:Canvas}
+.office-innovation-page .idea-wrap{max-width:1440px;margin:0 auto;padding:20px}.office-innovation-page .idea-hero,.office-innovation-page .idea-panel,.office-innovation-page .idea-card{border:1px solid GrayText;border-radius:12px;background:Canvas;padding:18px;margin:0 0 16px}
+.office-innovation-page .idea-hero{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;border-left:5px solid #27855b}
+.office-innovation-page .idea-kicker{font-size:.75rem;letter-spacing:.1em;font-weight:750}.office-innovation-page .idea-muted{opacity:.75}.office-innovation-page .idea-actions{display:flex;gap:10px;flex-wrap:wrap}
+.office-innovation-page .idea-button{display:inline-block;padding:9px 13px;border:1px solid GrayText;border-radius:8px;color:LinkText;background:Canvas;font:inherit;font-weight:650;text-decoration:none;cursor:pointer}
+.office-innovation-page .idea-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.office-innovation-page .idea-field{display:block;margin:12px 0}.office-innovation-page .idea-field label{display:block;font-weight:650;margin-bottom:5px}
+.office-innovation-page .idea-field input,.office-innovation-page .idea-field textarea,.office-innovation-page .idea-field select{box-sizing:border-box;width:100%;padding:10px;border:1px solid GrayText;border-radius:7px;background:Canvas;color:CanvasText;font:inherit}
+.office-innovation-page .idea-field textarea{min-height:90px}.office-innovation-page .idea-board{display:grid;grid-template-columns:repeat(8,minmax(230px,1fr));gap:12px;overflow-x:auto;padding-bottom:8px}
+.office-innovation-page .idea-column{min-width:230px;border:1px solid GrayText;border-radius:10px;padding:10px;background:color-mix(in srgb,Canvas 94%,GrayText 6%)}
+.office-innovation-page .idea-column h2{font-size:.95rem;margin:4px 0 12px}.office-innovation-page .idea-count{display:inline-block;border:1px solid GrayText;border-radius:20px;padding:1px 8px;margin-left:5px;font-size:.8rem}
+.office-innovation-page .idea-card{padding:13px;margin:0 0 10px}.office-innovation-page .idea-card h3{margin:5px 0 8px;font-size:1rem}.office-innovation-page .idea-card p{overflow-wrap:anywhere}
+.office-innovation-page .idea-card details{margin:8px 0}.office-innovation-page .idea-card summary{cursor:pointer;font-weight:650}
+.office-innovation-page .idea-card pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:6px 0}
+.office-innovation-page .idea-history{border-top:1px solid GrayText;margin-top:10px;padding-top:8px}.office-innovation-page .idea-history li{margin:6px 0}
+.office-innovation-page .idea-alert{padding:12px;border:1px solid #b7791f;border-radius:8px;margin:12px 0}.office-innovation-page .idea-empty{padding:14px;border:1px dashed GrayText;border-radius:8px}
+.office-innovation-page .idea-kpis{display:flex;gap:18px;flex-wrap:wrap}.office-innovation-page .idea-kpis strong{display:block;font-size:1.35rem}
+@media(max-width:700px){.office-innovation-page .idea-wrap{padding:12px}.office-innovation-page .idea-board{grid-template-columns:repeat(8,minmax(230px,1fr))}}
+.office-innovation-page .idea-pagination{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}
+
+/* Innovation board: compact navigation cards; review lives in a separate workspace. */
+.office-innovation-page .idea-submit-panel>summary{cursor:pointer;font-weight:700;color:LinkText}
+.office-innovation-page .idea-column{box-sizing:border-box;min-width:0;align-self:start}
+.office-innovation-page .idea-card-compact{min-width:0;padding:12px}
+.office-innovation-page .idea-card-compact h3{overflow-wrap:anywhere}
+.office-innovation-page .idea-card-compact p{margin:4px 0 8px}
+.office-innovation-page .idea-card-compact .idea-button{box-sizing:border-box;max-width:100%;margin-top:5px}
+.office-innovation-page .idea-dossier-header h2{overflow-wrap:anywhere;margin:16px 0 8px}
+.office-innovation-page .idea-dossier-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr);gap:16px;align-items:start}
+.office-innovation-page .idea-dossier-context,.office-innovation-page .idea-dossier-review{min-width:0;overflow-wrap:anywhere}
+.office-innovation-page .idea-dossier-review textarea{resize:vertical}
+.office-innovation-page .idea-dossier-review #review-assessment{min-height:320px;line-height:1.55}
+@media(max-width:900px){.office-innovation-page .idea-dossier-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Persisted review status is distinct from the existing unsaved amber concept. */
+.office-innovation-page .idea-save-confirmation{border:2px solid #27855b;border-radius:8px;padding:12px;margin:12px 0;background:color-mix(in srgb,Canvas 91%,#27855b 9%);scroll-margin-top:24px}
+.office-innovation-page .idea-save-neutral{border:1px solid GrayText;border-radius:8px;padding:12px;margin:12px 0}
+.office-innovation-page .idea-save-confirmation p,.office-innovation-page .idea-save-neutral p{margin:5px 0 0}
+.office-innovation-page .idea-saved-tag{display:inline-block;border:1px solid #27855b;border-radius:10px;padding:1px 6px;font-size:.8rem;margin-left:4px}
+.office-innovation-page .idea-research-archive{border-top:1px solid GrayText;padding-top:10px}
+.office-innovation-page .idea-archive-entry{border:1px solid GrayText;border-radius:8px;padding:8px}
+
+/* Follow the selected CompanyControl theme, not the OS-selected Canvas on nested dossier cards. */
+html[data-office-theme=night] body.office-innovation-page{color-scheme:dark}
+html[data-office-theme=day] body.office-innovation-page{color-scheme:light}
+.office-innovation-page.office-ui .idea-hero,.office-innovation-page.office-ui .idea-panel,.office-innovation-page.office-ui .idea-card{background:var(--office-surface);color:var(--office-ink);border-color:var(--office-line)}
+.office-innovation-page.office-ui .idea-column{background:var(--office-raised);color:var(--office-ink);border-color:var(--office-line)}
+.office-innovation-page.office-ui .idea-muted{color:var(--office-muted);opacity:1}
+.office-innovation-page.office-ui .idea-button{background:var(--office-raised);color:var(--office-blue);border-color:var(--office-line)}
+.office-innovation-page.office-ui .idea-submit-panel>summary{color:var(--office-blue)}
+.office-innovation-page.office-ui .idea-save-confirmation{background:color-mix(in srgb,var(--office-surface) 90%,#27855b 10%);color:var(--office-ink)}
+.office-innovation-page.office-ui .idea-save-neutral,.office-innovation-page.office-ui .idea-archive-entry,.office-innovation-page.office-ui .idea-history,.office-innovation-page.office-ui .idea-research-archive,.office-innovation-page.office-ui .idea-count{border-color:var(--office-line)}
+.office-innovation-page .idea-businesscase{border:1px solid var(--office-line,GrayText);border-left:4px solid var(--office-blue,LinkText);border-radius:8px;padding:14px;margin:16px 0;scroll-margin-top:24px}
+.office-innovation-page .idea-businesscase-action{margin:8px 0}
+.office-innovation-page.office-ui .idea-businesscase-action{background:#17639e;color:#fff;border-color:#17639e}
+html[data-office-theme=night] .office-innovation-page.office-ui .idea-businesscase-action{background:#80b6ff;color:#14243c;border-color:#80b6ff}
+.office-innovation-report{margin:0;background:#fff;color:#24354a;color-scheme:light}
+.office-innovation-report .idea-report-toolbar{max-width:210mm;margin:16px auto;padding:12px 18px;font:14px/1.5 system-ui,sans-serif;border:1px solid #b8c5d3;border-radius:8px;box-sizing:border-box}
+.office-innovation-report .idea-report-toolbar a{display:inline-block;color:#1769a6;margin:4px 12px 4px 0}
+.office-innovation-report .report-print{overflow-wrap:anywhere}
+.office-innovation-report .report-print td{overflow-wrap:anywhere}
+@media print{.office-innovation-report .idea-report-toolbar{display:none}}
+
+/* Shared investment-scenario cards; the surrounding module owns access and save state. */
+.office-investment-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:12px 0}
+.office-investment-kpi-grid .office-investment-kpi{min-width:0;padding:16px;border:1px solid var(--office-line,GrayText);border-radius:10px;background:var(--office-raised,Canvas);color:var(--office-ink,CanvasText);display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
+.office-investment-kpi-grid .office-investment-kpi span{font-weight:650;font-size:.88rem}
+.office-investment-kpi-grid .office-investment-kpi strong{font-size:clamp(1.25rem,2.1vw,1.9rem);line-height:1.2;font-variant-numeric:tabular-nums;color:var(--office-ink,CanvasText)}
+.office-investment-kpi-grid .office-investment-kpi small{font-size:.82rem;color:var(--office-muted,CanvasText)}
+.office-investment-kpi-grid .office-investment-kpi[data-tone=negative]{border-left:4px solid #c66754}
+.office-innovation-page .idea-businesscase-result{margin:16px 0 0;scroll-margin-top:24px}

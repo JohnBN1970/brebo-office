@@ -91,4 +91,40 @@ final class OfficeBuildingZoneRepository {
     $stmt->execute([$buildingId]);
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
   }
+
+  /** Revision-protected mutation; caller may own the audit transaction. */
+  public function update(string $zoneId,string $buildingId,int $revision,array $changes,\Closure $authorizedBuilding): bool {
+    $name=$changes['zone_name']??null; $lat=$changes['latitude']??null;
+    $lon=$changes['longitude']??null; $radius=$changes['radius_metres']??null;
+    if (!is_string($name) || trim($name)==='' || strlen(trim($name))>160
+      || !is_numeric($lat) || !is_numeric($lon) || !is_numeric($radius)
+      || !is_finite((float)$lat) || !is_finite((float)$lon) || !is_finite((float)$radius)
+      || abs((float)$lat)>85 || abs((float)$lon)>180 || (float)$radius<1 || (float)$radius>5000)
+      throw new InvalidArgumentException('invalid_building_zone');
+    return $this->mutate($zoneId,$buildingId,$revision,$authorizedBuilding,
+      'zone_name=?,latitude=?,longitude=?,radius_metres=?',[trim($name),(float)$lat,(float)$lon,(float)$radius]);
+  }
+
+  /** Preserve the zone identity for historical clock records. */
+  public function deactivate(string $zoneId,string $buildingId,int $revision,\Closure $authorizedBuilding): bool {
+    return $this->mutate($zoneId,$buildingId,$revision,$authorizedBuilding,'active=0',[]);
+  }
+
+  private function mutate(string $zoneId,string $buildingId,int $revision,\Closure $authorize,string $set,array $values): bool {
+    if (!preg_match('/^[1-9][0-9]{0,18}$/D',$zoneId) || !preg_match('/^[1-9][0-9]{0,18}$/D',$buildingId) || $revision<1)
+      throw new InvalidArgumentException('invalid_zone_identity');
+    $own=!$this->db->inTransaction();
+    if ($own) $this->db->beginTransaction();
+    try {
+      if ($authorize($buildingId)!==true) throw new InvalidArgumentException('unauthorized_building_zone');
+      $q=$this->db->prepare('UPDATE office_building_zones SET '.$set.',revision=revision+1 WHERE id=? AND building_id=? AND revision=? AND active=1 AND EXISTS (SELECT 1 FROM office_buildings b WHERE b.id=office_building_zones.building_id AND b.active=1)');
+      $q->execute([...$values,$zoneId,$buildingId,$revision]);
+      $ok=$q->rowCount()===1;
+      if ($own) $this->db->commit();
+      return $ok;
+    } catch (\Throwable $e) {
+      if ($own && $this->db->inTransaction()) $this->db->rollBack();
+      throw $e;
+    }
+  }
 }

@@ -44,7 +44,8 @@ final class OfficePersonnelProfileInput {
     if ($language === '') {
       $language = $defaults[strtoupper(trim($nationality))] ?? 'nl';
     }
-    if (!in_array($language, self::LANGUAGES, true)) {
+    // Existing column is VARCHAR(8): accept any base language and short locale tag.
+    if (strlen($language)>8 || !preg_match('/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/D',$language) || in_array($language,['und','mul','zxx'],true)) {
       throw new \InvalidArgumentException('Unsupported preferred language');
     }
     return $language;
@@ -58,7 +59,8 @@ final class OfficePersonnelProfileInput {
         throw new \InvalidArgumentException('Invalid skill');
       }
       $value = trim($skill);
-      $clean[mb_strtolower($value)] = $value;
+      $key = mb_strtolower($value);
+      if (!array_key_exists($key, $clean)) $clean[$key] = $value;
     }
     if (count($clean) > 100) throw new \InvalidArgumentException('Too many skills');
     return array_values($clean);

@@ -35,16 +35,22 @@ final class OfficeFinanceView {
     $dashboard = $e($url('finance'));
     $payments = $e($url('finance/betaalcentrum'));
     $newInvoice = $e($url('finance/nieuw'));
-    $html = '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Finance · BREBO Office</title><style>
-      *{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#17283a;font:16px system-ui,sans-serif}a{color:#155c87}a:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid #e9a72c;outline-offset:3px}.shell{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}aside{background:#162639;color:white;padding:26px 18px}aside strong{display:block;font-size:21px;margin-bottom:24px}aside a{display:block;color:white;padding:12px}main{padding:28px clamp(16px,4vw,52px);min-width:0}nav{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:24px}nav a{padding:10px 0}h1{margin:0 0 8px}h2{font-size:20px}.muted,small{color:#536479}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:24px 0}.card,section{background:white;border:1px solid #dce4ed;border-radius:10px;padding:20px}.card strong{display:block;font-size:26px;margin:8px 0}.table{overflow:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #dce4ed}td.amount{text-align:right;white-space:nowrap}form{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}input,button{padding:9px;border:1px solid #bfcbd7;border-radius:6px;background:white}.notice{padding:12px;background:#fff0b3;color:#473500}.queues a{display:inline-block;padding:10px 14px;background:#e6edf5;border-radius:6px;text-decoration:none}.queues [aria-current]{background:#162639;color:white}@media(max-width:760px){.shell{display:block}aside{padding:14px}aside strong{margin-bottom:10px}aside a{display:inline-block}main{padding:20px 14px}}
-      </style></head><body>';
+    $centerEnabled = OfficeMount::isTest() && getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled';
+    $html = '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Finance · BREBO Office</title>'.(OfficeMount::isTest()?'<link rel="stylesheet" href="/office-test/assets/office-finance.css" data-office-finance-style="central"><link rel="stylesheet" href="/office-test/assets/office-finance-dashboard.css">':'<style data-office-finance-style="central">'.file_get_contents(__DIR__.'/../../resources/office-finance.css').'</style>').'</head><body>';
     if (OfficeMount::isTest()) $html .= '<div class="notice" role="status">TESTOMGEVING — ' . (getenv('OFFICE_FINANCE_SOURCE_KIND') === 'live_read_only' ? 'echte Finance-bron, uitsluitend lezen' : 'geen productiegegevens') . '</div>';
-    $html .= '<div class="shell"><aside><strong>BREBO Office</strong><nav aria-label="Hoofdnavigatie"><a href="'.$home.'">Mijn werkplek</a><a href="'.$dashboard.'" aria-current="page">Finance</a></nav></aside><main><nav aria-label="Finance"><a href="'.$dashboard.'">Overzicht</a><a href="'.$payments.'">Betaalcentrum</a><a href="'.$newInvoice.'">Nieuwe inkoopfactuur</a>'.(getenv('OFFICE_SALES_ENABLED')==='enabled'?'<a href="/office-test/finance/verkoop">Verkoopfacturen</a>':'').(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'?'<a href="/office-test/finance/administratie">Administratie</a>':'').'</nav><h1>'.($view === 'new' ? 'Nieuwe inkoopfactuur' : ($view === 'invoice' ? 'Factuurcontrole' : ($view === 'payments' ? 'Betaalcentrum' : 'Finance'))).'</h1>';
+    $html .= '<div class="shell"><aside><strong>BREBO Office</strong><nav aria-label="Hoofdnavigatie"><a href="'.$home.'">Mijn werkplek</a><a href="'.$dashboard.'" aria-current="page">Finance</a></nav></aside><main><nav aria-label="Finance"><a href="'.$dashboard.'">Overzicht</a><a href="'.$payments.'">'.($centerEnabled?'Bank':'Betaalcentrum').'</a>'.($centerEnabled?'<a href="/office-test/finance/administratie?tab=purchases">Inkoopfacturen</a>':'<a href="'.$newInvoice.'">Nieuwe inkoopfactuur</a>').''.(getenv('OFFICE_SALES_ENABLED')==='enabled'?'<a href="/office-test/finance/verkoop">Verkoopfacturen</a>':'').(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'?'<a href="/office-test/finance/administratie">Administratie</a>':'').'</nav><h1>'.($view === 'new' ? 'Nieuwe inkoopfactuur' : ($view === 'invoice' ? 'Factuurcontrole' : ($view === 'payments' ? ($centerEnabled?'Bank':'Betaalcentrum') : 'Finance'))).'</h1>';
     $html .= '<p class="muted">' . ($project === null ? 'Facturen en betaalcontrole voor jouw toegankelijke projecten.' : 'Project: ' . $e($project['title'])) . '</p>';
     if ($view === 'dashboard' && OfficeMount::isTest()) $html .= self::overview($data, $url);
     if ($view === 'dashboard' && OfficeMount::isTest()) return $html . '</main></div></body></html>';
     if ($view === 'payments' && OfficeMount::isTest() && ($data['bank_read_allowed'] ?? false) === true) {
-      $html .= OfficeFinanceBankPanel::render($data['bank_snapshot'] ?? null);
+      $html .= OfficeFinanceBankPanel::render($data['bank_snapshot'] ?? null,$project===null?($data['bank_reference_check']??null):null);
+    }
+    if ($view === 'payments' && $centerEnabled && !empty($data['finance_unlinked_project'])) {
+      if (($data['bank_read_allowed'] ?? false) !== true) {
+        $html .= '<p role="status">Bankgegevens zijn voor jouw account niet beschikbaar.</p>';
+      }
+      $html .= '<section><h2>Facturen verwerken</h2><p>Inkoopfacturen controleren, boeken en betalingen registreren doe je bij de betreffende factuur.</p><p><a href="/office-test/finance/administratie?tab=purchases">Inkoopfacturen openen</a> · <a href="/office-test/finance/verkoop">Verkoopfacturen openen</a></p></section>';
+      return $html . '</main></div></body></html>';
     }
     if ($view === 'dossier') {
       $dossier = $data['registered_dossier'] ?? null;
@@ -52,20 +58,8 @@ final class OfficeFinanceView {
         throw new \OutOfBoundsException('Factuur niet beschikbaar');
       }
 
-      $html .= '<style>
-        .finance-dossier-layout{display:grid;grid-template-columns:minmax(0,55fr) minmax(0,45fr);gap:16px;align-items:start}
-        .finance-dossier-layout>div{min-width:0}
-        .finance-dossier-pdf{position:sticky;top:16px}
-        .finance-dossier-pdf iframe{display:block;width:100%;height:calc(100vh - 120px);min-height:600px;border:1px solid #dce2ea;border-radius:8px;background:white}
-        .finance-dossier-details section{margin-bottom:12px}
-        .finance-dossier-details .table{overflow-x:auto}
-        @media(max-width:1000px){
-          .finance-dossier-layout{grid-template-columns:1fr}
-          .finance-dossier-pdf{position:static}
-          .finance-dossier-pdf iframe{height:65vh;min-height:400px}
-        }
-      </style>';
-      $html .= '<div class="finance-dossier-layout">';
+      
+      $html .= '<nav class="finance-dossier-actions" aria-label="Factuuracties"><a href="/office-test/finance/administratie?tab=purchases">Terug naar inkoopregister</a><a href="'.$e($url('finance/administratie',['tab'=>'purchases','purchase'=>(int)$dossier['invoice']['id']])).'">Boekingscontrole</a></nav><div class="finance-dossier-layout">';
       $html .= '<div class="finance-dossier-pdf"><section><h2>Originele factuur</h2>';
       if (count($dossier['documents']) === 1) {
         $pdfUrl = $url('finance/dossier', [
@@ -80,12 +74,12 @@ final class OfficeFinanceView {
       $html .= '</section></div><div class="finance-dossier-details">';
       $invoice = $dossier['invoice'];
       $html .= '<section><h2>Inkoopfactuur '.$e($invoice['invoice_number']).'</h2>';
-      $html .= '<p class="muted">Office-test · Concept · Niet geboekt of betaalbaar.</p>';
+      $html .= '<p class="muted">Office-test · Concept · Niet geboekt of betaalbaar.</p><div class="finance-dossier-total"><span>Factuurtotaal incl. btw</span><strong>'.$e($invoice['currency']??'EUR').' '.$e(number_format((float)$invoice['total'],2,',','.')).'</strong></div>';
       if(!empty($data['can_import_materials']))$html.='<p><a href="'.$e(OfficeMount::route('materialen',['invoice_id'=>(int)$invoice['id']])).'">Materiaalregels naar de vaste prijslijst</a></p>';
       if (!empty($data['can_edit_dossier'])) {
       $html .= '<form method="post" action="'.$e($url('finance/dossier', ['id'=>(int)$invoice['id']])).'">';
       $html .= '<input type="hidden" name="csrf" value="'.$e($data['upload_csrf'] ?? '').'">';
-      $html .= '<input type="hidden" name="action" value="save_header">';
+      $html .= '<input type="hidden" name="action" value="save_header"><div class="finance-dossier-header-grid">';
       foreach ([
         'supplier_name' => 'Leverancier',
         'invoice_number' => 'Factuurnummer',
@@ -94,10 +88,10 @@ final class OfficeFinanceView {
       ] as $field => $label) {
         $type = in_array($field, ['invoice_date','due_date'], true) ? 'date' : 'text';
         $required = in_array($field, ['supplier_name','invoice_number'], true) ? ' required' : '';
-        $html .= '<label for="dossier-'.$field.'">'.$e($label).'</label>';
-        $html .= '<input id="dossier-'.$field.'" name="'.$field.'" type="'.$type.'" value="'.$e($invoice[$field] ?? '').'"'.$required.'>';
+        $html .= '<div><label for="dossier-'.$field.'">'.$e($label).'</label>';
+        $html .= '<input id="dossier-'.$field.'" name="'.$field.'" type="'.$type.'" value="'.$e($invoice[$field] ?? '').'"' .$required.'></div>';
       }
-      $html .= '<p><button type="submit">Opslaan als concept</button></p>';
+      $html .= '</div><p><button type="submit">Opslaan als concept</button></p>';
       $html .= '</form>';
       } else {
         $html .= '<p><strong>Leverancier:</strong> '.$e($invoice['supplier_name']).'</p>';
@@ -536,17 +530,47 @@ JS;
     if (!OfficeMount::isTest() || !isset($data['upload_csrf'])) return '<p>Alleen beschikbaar in test.</p>';
     $action = self::e(OfficeMount::route('finance/nieuw'));
     $csrf = self::e($data['upload_csrf']);
-    $html = '<section><h2>Nieuwe inkoopfactuur</h2><p>PDF, JPG of PNG (max. 10 MB). Alleen conceptopslag; geen verzending naar Moneybird.</p>';
-    if (($_GET['uploaded'] ?? '') === '1') $html .= '<p role="status">Concept opgeslagen; nog niet verwerkt.</p>';
-    $html .= '<form method="post" enctype="multipart/form-data" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><label>Document <input type="file" name="invoice_file" accept=".pdf,.jpg,.jpeg,.png" required></label><button>Nieuwe factuur uploaden</button></form></section>';
-    $html .= '<section><h2>Mijn conceptfacturen</h2><p>Privé opgeslagen; nog niet uitgelezen of geboekt.</p>';
+    $html = '<section><h2>Inkoopfacturen toevoegen</h2><p>Maximaal 20 PDF-, JPG- of PNG-bestanden per keer, elk maximaal 10 MB; de serverlimiet kan lager zijn. Elk document wordt een privéconcept, niet automatisch geboekt.</p>';
+    if(!empty($data['can_upload_drafts'])){
+      $html .= '<form method="post" enctype="multipart/form-data" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" id="finance-expected-count" name="expected_count" value=""><label>Documenten selecteren of hier slepen <input id="finance-upload-files" type="file" name="invoice_file[]" accept=".pdf,.jpg,.jpeg,.png" multiple required></label><button>Facturen uploaden</button></form>';
+      $nonce=self::e($data['finance_script_nonce']??'');
+      if($nonce!=='')$html.='<script nonce="'.$nonce.'">(function(){const f=document.getElementById("finance-upload-files"),n=document.getElementById("finance-expected-count");f.addEventListener("change",function(){n.value=String(f.files.length);f.setCustomValidity(f.files.length>20?"Selecteer maximaal 20 bestanden per keer.":"");});})();</script>';
+    }
+    if(!empty($data['upload_batch_results'])){
+      $html.='<h3>Verwerkingsresultaat</h3><div class="table"><table><thead><tr><th>Bestand</th><th>Resultaat</th></tr></thead><tbody>';
+      foreach($data['upload_batch_results'] as $row){
+        $html.='<tr><td>'.self::e($row['name']).'</td><td>'.self::e($row['message']);
+        if(isset($row['id']))$html.=' <a href="'.self::e(OfficeMount::route('finance/concept',['id'=>$row['id']])).'">Concept openen</a>';
+        $html.='</td></tr>';
+      }
+      $html.='</tbody></table></div>';
+    }
+    $html.='</section>';
+    if(array_key_exists('finance_mail_candidates',$data)&&!empty($data['can_upload_drafts'])){
+      $html.='<section><h2>Toevoegen vanuit zakelijke e-mail</h2><p>Selecteer maximaal 20 factuurbijlagen. Alleen toegankelijke zakelijke mailboxen; documenten worden niet automatisch als factuur aangemerkt.</p>';
+      if(empty($data['finance_mail_candidates']))$html.='<p>'.(!empty($data['finance_mail_unavailable'])?'Mailbron tijdelijk niet beschikbaar.':'Geen geschikte bijlagen beschikbaar.').'</p>';
+      else{
+        $html.='<form method="post" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" name="action" value="import_mail"><div class="table"><table><thead><tr><th>Sel.</th><th>Bijlage</th><th>Onderwerp</th><th>Ontvangen</th></tr></thead><tbody>';
+        foreach($data['finance_mail_candidates'] as $row)$html.='<tr><td><input type="checkbox" name="mail_attachment_ids[]" value="'.(int)$row['id'].'" aria-label="Bijlage selecteren"></td><td>'.self::e($row['filename']).'</td><td>'.self::e($row['subject']).'</td><td>'.self::e($row['received_at']).'</td></tr>';
+        $html.='</tbody></table></div><button type="submit">Geselecteerde bijlagen toevoegen</button></form>';
+      }
+      $html.='</section>';
+    }
+    $html .= '<section><h2>Mijn conceptfacturen</h2><p>Privéconcepten. Uitlezen levert uitsluitend voorstellen op; boeking vereist afzonderlijke controle.</p>';
     if (empty($data['drafts'])) return $html . '<p>Geen concepten gevonden.</p></section>';
-    $html .= '<div class="table"><table><thead><tr><th>Concept</th><th>Aangemaakt UTC</th><th>Type</th><th>Status</th></tr></thead><tbody>';
+    $write=!empty($data['can_upload_drafts']);
+    $queued=!empty($data['extraction_queue_enabled']);
+    if($queued)$html.='<p>Wachtrij actief: maximaal 20 concepten per selectie. Vernieuw voor de actuele status. Mislukte of onderbroken pogingen worden niet automatisch herhaald.</p>';
+    if($write)$html.='<form method="post" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" name="action" value="extract_batch">';
+    $html .= '<div class="table"><table><thead><tr>'.($write?'<th>Selectie</th>':'').'<th>Concept</th><th>Aangemaakt UTC</th><th>Type</th><th>Herkenning</th><th>Controle</th></tr></thead><tbody>';
     foreach ($data['drafts'] as $draft) {
       $link = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
-      $html .= '<tr><td><a href="'.$link.'">'.self::e(substr($draft['id'], 0, 12)).'</a></td><td>'.self::e($draft['created_at']).'</td><td>'.self::e($draft['mime']).'</td><td>'.self::e($draft['status']).'</td></tr>';
+      $extraction=match($draft['queue_state']??''){'queued'=>'In wachtrij','running'=>'Wordt uitgelezen','failed'=>'Mislukt; opnieuw selecteren','interrupted'=>'Onderbroken; opnieuw selecteren','denied'=>'Toegang of broncontrole geweigerd',default=>match($draft['extraction_status']??''){'extracted'=>'Uitgelezen','no_text'=>'Geen tekst',default=>'Nog niet uitgelezen'}};
+      $html .= '<tr>'.($write?'<td><input type="checkbox" name="draft_ids[]" value="'.self::e($draft['id']).'" aria-label="Concept selecteren"></td>':'').'<td><a href="'.$link.'">'.self::e(($draft['original_name']??'')?:substr($draft['id'],0,12)).'</a></td><td>'.self::e($draft['created_at']).'</td><td>'.self::e($draft['mime']).'</td><td>'.self::e($extraction).'</td><td>'.self::e($draft['status']).'</td></tr>';
     }
-    return $html . '</tbody></table></div></section>';
+    $html.='</tbody></table></div>';
+    if($write)$html.='<button type="submit">'.($queued?'Geselecteerde concepten in wachtrij plaatsen (max. 20)':'Geselecteerde concepten uitlezen (max. 2)').'</button></form>';
+    return $html.'</section>';
   }
 
   private static function draft(array $data): string {
@@ -556,8 +580,9 @@ JS;
     $src = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id'], 'document'=>'1']));
     $html = '<section><h2>Conceptfactuur '.$id.'</h2><p>Aangemaakt: '.self::e($draft['created_at']).' · '.$mime.'</p><p>Status: '.self::e($draft['status']).' — nog niet uitgelezen of gecontroleerd.</p>';
     $html .= '<p><a href="'.$src.'" target="_blank" rel="noopener noreferrer">Document openen</a></p>';
-    if ($draft['mime'] === 'application/pdf') $html .= '<iframe title="Factuurdocument" src="'.$src.'" style="width:100%;height:680px;border:1px solid #ccd5df"></iframe>';
-    else $html .= '<img src="'.$src.'" alt="Geüpload factuurdocument" style="max-width:100%;height:auto">';
+    if ($draft['mime'] === 'application/pdf') $html .= '<iframe title="Factuurdocument" src="'.$src.'" class="finance-document-frame"></iframe>';
+    else $html .= '<img src="'.$src.'" alt="Geüpload factuurdocument" class="finance-document-image">';
+    if(($draft['source_kind']??'')==='functional_mail_attachment')$html.='<p>Bron: zakelijke e-mailbijlage (origineel onveranderd).</p>';
     $extraction = $draft['extraction'] ?? null;
     $action = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
     $csrf = self::e($data['upload_csrf'] ?? '');
@@ -565,7 +590,7 @@ JS;
     $html .= '<form method="post" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" name="action" value="extract"><button type="submit">Factuur automatisch uitlezen</button></form>';
     if (($_GET['extracted'] ?? '') === '1') $html .= '<p role="status">Extractie opgeslagen. Controleer de brontekst met de PDF.</p>';
     if (is_array($extraction)) {
-      $html .= '<details><summary>Uitgelezen brontekst · '.self::e($extraction['status'] ?? '').'</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'.self::e($extraction['text'] ?? '').'</pre></details>';
+      $html .= '<details><summary>Uitgelezen brontekst · '.self::e($extraction['status'] ?? '').'</summary><pre class="finance-extracted-text">'.self::e($extraction['text'] ?? '').'</pre></details>';
     }
     $proposals = $draft['proposals'] ?? [];
     if ($proposals !== []) {
@@ -612,21 +637,21 @@ JS;
     }
     $importedCandidates = $draft['imported_duplicate_candidates'] ?? [];
     if ($importedCandidates !== []) {
-      $html .= '<p role="alert"><strong>Mogelijk dubbele geïmporteerde factuur.</strong> Hetzelfde factuurnummer bestaat in het toegankelijke Finance-register. Vergelijk leverancier, bedrag en document voordat je verdergaat.</p><ul>';
+      $html .= '<p role="alert"><strong>Mogelijk dubbele Office-factuur.</strong> Hetzelfde factuurnummer bestaat in het toegankelijke Finance-register. Vergelijk leverancier, bedrag en document voordat je verdergaat.</p><ul>';
       foreach ($importedCandidates as $candidate) {
-        $link = self::e(OfficeMount::route('finance/factuur', ['id'=>(int)$candidate['id']]));
+        $link = self::e(OfficeMount::route('finance/dossier', ['id'=>(int)$candidate['id']]));
         $html .= '<li><a href="'.$link.'">Factuur '.self::e($candidate['invoice_number']).'</a> · '.self::e($candidate['supplier_name']).' · '.self::e($candidate['status']).'</li>';
       }
       $html .= '</ul>';
     } else {
-      $html .= '<p>Geïmporteerde facturen: geen overeenkomstig factuurnummer binnen je toegankelijke Finance-register. Niet alle mogelijke bronnen zijn gecontroleerd.</p>';
+      $html .= '<p>Office-facturen: geen overeenkomstig factuurnummer binnen je toegankelijke Finance-register. Niet alle mogelijke bronnen zijn gecontroleerd.</p>';
     }
     $review = $draft['review'] ?? [];
     $action = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
     $csrf = self::e($data['upload_csrf'] ?? '');
     if (($_GET['saved'] ?? '') === '1') $html .= '<p role="status">Controlegegevens opgeslagen. Nog niet goedgekeurd.</p>';
     $html .= '<h3>Factuurgegevens controleren</h3><p>Herkenningsvoorstellen zijn alvast ingevuld waar nog geen opgeslagen waarde bestaat. Vergelijk alles met de originele factuur voordat je opslaat.</p>';
-    $html .= '<form method="post" action="'.$action.'" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px"><input type="hidden" name="csrf" value="'.$csrf.'">';
+    $html .= '<form method="post" action="'.$action.'" class="finance-edit-grid"><input type="hidden" name="csrf" value="'.$csrf.'">';
     $fields = ['supplier_name'=>'Leverancier','invoice_number'=>'Factuurnummer','invoice_date'=>'Factuurdatum (DD-MM-JJJJ)','due_date'=>'Vervaldatum (DD-MM-JJJJ)','reference'=>'Referentie / project','amount_inc_vat'=>'Totaal inclusief btw','vat_amount'=>'Btw-bedrag'];
     foreach ($fields as $name=>$label) {
       $saved = trim((string)($review[$name] ?? ''));
@@ -637,16 +662,16 @@ JS;
         $displayValue = substr($displayValue, 8, 2) . '-' . substr($displayValue, 5, 2) . '-' . substr($displayValue, 0, 4);
       }
       $value = self::e($displayValue);
-      $html .= '<label>'.self::e($label).'<input style="display:block;width:100%" name="'.$name.'" value="'.$value.'" maxlength="160"></label>';
+      $html .= '<label>'.self::e($label).'<input class="finance-full-input" name="'.$name.'" value="'.$value.'" maxlength="160"></label>';
     }
     $choices = $draft['project_choices'] ?? [];
     $selected = (int)($draft['office_project_id'] ?? 0);
-    $html .= '<label style="grid-column:1/-1">BREBO Office-project (gecontroleerde koppeling)<select name="office_project_id" style="display:block;width:100%"><option value="">Nog niet gekoppeld</option>';
+    $html .= '<label class="finance-grid-full">BREBO Office-project (gecontroleerde koppeling)<select name="office_project_id" class="finance-full-input"><option value="">Nog niet gekoppeld</option>';
     foreach ($choices as $projectId=>$projectTitle) {
       $html .= '<option value="'.(int)$projectId.'"'.($selected === (int)$projectId ? ' selected' : '').'>'.self::e($projectTitle).' (#'.(int)$projectId.')</option>';
     }
     $html .= '</select></label>';
-    if ($choices === []) $html .= '<p style="grid-column:1/-1">Geen geverifieerde projecten beschikbaar binnen je huidige toegangsrechten.</p>';
+    if ($choices === []) $html .= '<p class="finance-grid-full">Geen geverifieerde projecten beschikbaar binnen je huidige toegangsrechten.</p>';
     $lines = is_array($draft['review_lines'] ?? null) && $draft['review_lines'] !== [] ? $draft['review_lines'] : ($draft['line_proposals'] ?? []);
     $lines = array_slice($lines, 0, 30);
     // Financial check uses saved lines only; extraction proposals are never approved implicitly.
@@ -684,9 +709,9 @@ JS;
     if ($gross === '') $missing[] = 'Factuurtotaal inclusief btw ontbreekt';
     if ($invoiceVat === '') $missing[] = 'Btw-bedrag op factuur ontbreekt';
     $balanced = $complete && abs($difference) <= 1 && abs($vatDifference) <= 1;
-    $html .= '<div style="grid-column:1/-1"><h3>Factuurtotalisatie (opgeslagen regels)</h3>';
-    $html .= '<table style="max-width:560px;width:100%"><tbody>';
-    $html .= '<tr><th style="text-align:left">Subtotaal exclusief btw</th><td style="text-align:right">€ '.number_format($netCents / 100, 2, ',', '.').'</td></tr>';
+    $html .= '<div class="finance-grid-full"><h3>Factuurtotalisatie (opgeslagen regels)</h3>';
+    $html .= '<table class="finance-total-table"><tbody>';
+    $html .= '<tr><th class="finance-align-left">Subtotaal exclusief btw</th><td class="finance-align-right">€ '.number_format($netCents / 100, 2, ',', '.').'</td></tr>';
     $vatByRate = [];
     foreach ($savedLines as $line) {
       $rateText = trim((string)($line['vat_rate'] ?? ''));
@@ -699,27 +724,27 @@ JS;
     }
     ksort($vatByRate, SORT_NUMERIC);
     foreach ($vatByRate as $rate=>$cents) {
-      $html .= '<tr><th style="text-align:left">Btw '.self::e(rtrim(rtrim(number_format((float)$rate, 2, ',', ''), '0'), ',')).'%</th><td style="text-align:right">€ '.number_format($cents / 100, 2, ',', '.').'</td></tr>';
+      $html .= '<tr><th class="finance-align-left">Btw '.self::e(rtrim(rtrim(number_format((float)$rate, 2, ',', ''), '0'), ',')).'%</th><td class="finance-align-right">€ '.number_format($cents / 100, 2, ',', '.').'</td></tr>';
     }
-    $html .= '<tr><th style="text-align:left"><strong>Totaal inclusief btw</strong></th><td style="text-align:right"><strong>€ '.number_format(($netCents + $vatCents) / 100, 2, ',', '.').'</strong></td></tr>';
+    $html .= '<tr><th class="finance-align-left"><strong>Totaal inclusief btw</strong></th><td class="finance-align-right"><strong>€ '.number_format(($netCents + $vatCents) / 100, 2, ',', '.').'</strong></td></tr>';
     $html .= '</tbody></table>';
     $html .= '<p>Verschil met factuurtotaal: € '.number_format($difference / 100, 2, ',', '.').' · Verschil btw: € '.number_format($vatDifference / 100, 2, ',', '.').'</p>';
     if ($missing !== []) $html .= '<p role="alert"><strong>Ontbrekende gegevens:</strong> '.self::e(implode('; ', $missing)).'.</p>';
-    $html .= $balanced ? '<p style="color:#146c2e"><strong>Bedragen sluiten aan.</strong> Nog niet goedgekeurd of geboekt.</p>' : '<p role="alert" style="color:#a32020"><strong>Controle niet sluitend.</strong> Vul alle regelvelden en factuurbedragen in en controleer de verschillen. Nog niet goedgekeurd of geboekt.</p>';
+    $html .= $balanced ? '<p class="finance-positive"><strong>Bedragen sluiten aan.</strong> Nog niet goedgekeurd of geboekt.</p>' : '<p role="alert" class="finance-negative"><strong>Controle niet sluitend.</strong> Vul alle regelvelden en factuurbedragen in en controleer de verschillen. Nog niet goedgekeurd of geboekt.</p>';
     $html .= '</div>';
     $lineCount = min(30, max(5, count($lines) + 2));
-    $html .= '<div style="grid-column:1/-1"><h3>Factuurregels controleren en opslaan</h3><p>Lege regels worden overgeslagen. Verwijder een regel door alle velden leeg te maken. Btw is een percentage per regel; geen boeking of goedkeuring.</p><input type="hidden" name="line_count" value="'.$lineCount.'"><div class="table"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Eenheidsprijs excl. btw</th><th>Btw %</th><th>Regeltotaal excl. btw</th></tr></thead><tbody>';
+    $html .= '<div class="finance-grid-full"><h3>Factuurregels controleren en opslaan</h3><p>Lege regels worden overgeslagen. Verwijder een regel door alle velden leeg te maken. Btw is een percentage per regel; geen boeking of goedkeuring.</p><input type="hidden" name="line_count" value="'.$lineCount.'"><div class="table"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Eenheidsprijs excl. btw</th><th>Btw %</th><th>Regeltotaal excl. btw</th></tr></thead><tbody>';
     for ($i = 0; $i < $lineCount; $i++) {
       $line = $lines[$i] ?? [];
       $html .= '<tr>';
       foreach (['description'=>180,'quantity'=>20,'unit'=>20,'unit_price'=>20,'vat_rate'=>20,'line_total'=>20] as $field=>$limit) {
-        $html .= '<td><input aria-label="'.self::e($field.' regel '.($i+1)).'" name="line_'.$field.'['.$i.']" maxlength="'.$limit.'" style="width:100%;min-width:90px" value="'.self::e($line[$field] ?? '').'"></td>';
+        $html .= '<td><input aria-label="'.self::e($field.' regel '.($i+1)).'" name="line_'.$field.'['.$i.']" maxlength="'.$limit.'" class="finance-line-input" value="'.self::e($line[$field] ?? '').'"></td>';
       }
       $html .= '</tr>';
     }
     $html .= '</tbody></table></div></div>';
-    $html .= '<div id="finance-live-check" role="status" aria-live="polite" style="grid-column:1/-1"><strong>Live berekening:</strong> vul aantal, prijs en btw per regel in.</div>';
-    $html .= '<div style="grid-column:1/-1"><button type="submit">Controle opslaan</button></div></form>';
+    $html .= '<div id="finance-live-check" role="status" aria-live="polite" class="finance-grid-full"><strong>Live berekening:</strong> vul aantal, prijs en btw per regel in.</div>';
+    $html .= '<div class="finance-grid-full"><button type="submit">Controle opslaan</button></div></form>';
     $nonce = self::e($draft['script_nonce'] ?? '');
     if ($nonce !== '') $html .= '<script nonce="'.$nonce.'">(function(){
       const panel=document.getElementById("finance-live-check");
@@ -759,7 +784,7 @@ JS;
         const balanced=any&&!missing&&gross!==null&&declaredVat!==null&&Math.abs(net+vat-Math.round(gross*100))<=1&&Math.abs(vat-Math.round(declaredVat*100))<=1;
         const breakdown=Array.from(vatRates).sort((a,b)=>a[0]-b[0]).map(([rate,cents])=>"Btw "+rate+"%: "+money(cents)).join(" · ");
         panel.textContent="Live: subtotaal excl. btw "+money(net)+" · "+breakdown+" · Totaal incl. btw "+money(net+vat)+" — "+(balanced?"Bedragen sluiten aan (nog niet goedgekeurd).":"Nog niet sluitend of onvolledig. Sla op voor servercontrole.");
-        panel.style.color=balanced?"#146c2e":"#a32020";
+        panel.classList.toggle("finance-positive",balanced);panel.classList.toggle("finance-negative",!balanced);
       }
       for(const row of rows){
         const inputs=Array.from(row.querySelectorAll("input"));

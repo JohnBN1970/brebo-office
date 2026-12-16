@@ -1,0 +1,29 @@
+[Unit]
+Description=CompanyControl Sandbox local development request broker
+After=local-fs.target
+ConditionPathExists=/etc/brebo-office-test-development/serve.env
+
+[Service]
+Type=simple
+User=brebo-office-test-development
+Group=brebo-office-test-development
+EnvironmentFile=/etc/brebo-office-test-development/serve.env
+ExecStart=/usr/bin/python3 /usr/local/libexec/brebo-office-test-development/companycontrol-development-broker.py serve
+RuntimeDirectory=brebo-office-test-development
+RuntimeDirectoryMode=0750
+StateDirectory=brebo-office-test-development
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

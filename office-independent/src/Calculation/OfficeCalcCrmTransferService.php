@@ -36,6 +36,14 @@ final class OfficeCalcCrmTransferService
         require_once __DIR__ . '/OfficeCalcWorkBudgetHandoff.php';
         $key = OfficeCalcAcceptanceIdentity::key($acceptance);
         $budget = OfficeCalcWorkBudgetHandoff::prepare($acceptance, $lines);
+        $executionSources=[];$executionHash=null;
+        foreach ($lines as $line) if (array_key_exists('execution_source',$line)||array_key_exists('execution_snapshot_sha256',$line)) {
+            if (!is_array($line['execution_source']??null)||!is_string($line['execution_snapshot_sha256']??null)
+                || !preg_match('/^[a-f0-9]{64}$/D',$line['execution_snapshot_sha256'])) throw new DomainException('Invalid accepted execution source.');
+            if ($executionHash!==null&&!hash_equals($executionHash,$line['execution_snapshot_sha256'])) throw new DomainException('Cannot mix execution source snapshots.');
+            $executionHash=$line['execution_snapshot_sha256'];$executionSources[$line['line_id']]=$line['execution_source'];
+        }
+        if ($executionSources!==[]&&count($executionSources)!==count($lines)) throw new DomainException('Cannot mix legacy and execution source lines.');
         $hasDecimals = false;
         foreach ($lines as $line) {
             if (!is_array($line) || !array_key_exists('quantity_decimal', $line)) continue;
@@ -105,6 +113,28 @@ final class OfficeCalcCrmTransferService
                 }
                 throw new DomainException('CRM acceptance already transferred');
             }
+            // Check the persisted Deal draft before creating any project or budget.
+            require_once __DIR__.'/OfficeCalcDealRevisionGuard.php';
+            $multi=getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED')==='enabled';
+            if ($multi) {
+                if (getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {
+                    throw new DomainException('Quotation schema not verified');
+                }
+                require_once __DIR__.'/OfficeAcceptedQuotationCalculationGuard.php';
+                (new OfficeAcceptedQuotationCalculationGuard($this->db))->assertMatches($acceptance);
+            }
+            $draftQuery = $this->db->prepare('SELECT id, calculation_id FROM office_calc_crm_drafts WHERE opportunity_id=?'.($multi?' AND calculation_id=?':'').' FOR UPDATE');
+            $draftQuery->execute($multi?[$acceptance['crm_opportunity_id'],$acceptance['calculation_id']]:[$acceptance['crm_opportunity_id']]);
+            $drafts = $draftQuery->fetchAll(PDO::FETCH_ASSOC);
+            if (count($drafts) !== 1) {
+                throw new DomainException('Acceptance requires exactly one matching persisted Deal calculation draft');
+            }
+            foreach ($drafts as $draft) {
+                if ((string)$draft['calculation_id'] !== (string)$acceptance['calculation_id']) {
+                    throw new DomainException('Accepted calculation does not match the Deal draft');
+                }
+                (new OfficeCalcDealRevisionGuard($this->db))->assertReviewed((int)$draft['id']);
+            }
             // The verifier must also attest the stored source revision AND its
             // persisted calculation lines. Never trust request-provided amounts.
             // Project creation remains an injected native Office adapter; no
@@ -115,6 +145,24 @@ final class OfficeCalcCrmTransferService
             }
             if (!is_int($projectId) || $projectId < 1) {
                 throw new DomainException('Project creation did not return a valid ID');
+            }
+            if (getenv('OFFICE_CRM_DEAL_MULTI_BUILDINGS_SCHEMA_VERIFIED')==='enabled') {
+                require_once dirname(__DIR__).'/Buildings/OfficeDealProjectBuildingTransfer.php';
+                (new \Brebo\Office\Buildings\OfficeDealProjectBuildingTransfer($this->db))->transfer((int)$acceptance['crm_opportunity_id'],$projectId);
+            }
+            if (
+                getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED') === 'enabled'
+                && getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED') === 'enabled'
+            ) {
+                require_once dirname(__DIR__)
+                    .'/Documents/OfficeReportProjectTransfer.php';
+
+                (new \Brebo\Office\Documents\OfficeReportProjectTransfer(
+                    $this->db
+                ))->transfer(
+                    (int)$acceptance['crm_opportunity_id'],
+                    $projectId
+                );
             }
             $insert = $this->db->prepare(
                 'INSERT INTO office_calc_crm_acceptance_transfers ' .
@@ -128,6 +176,19 @@ final class OfficeCalcCrmTransferService
             $transferId = (int)$this->db->lastInsertId();
             if ($transferId < 1) {
                 throw new DomainException('Transfer was not persisted');
+            }
+            if ($multi) {
+                if (getenv('OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED')!=='enabled') {
+                    throw new DomainException('Accepted commercial basis schema not verified');
+                }
+                $sale=$acceptance['accepted_sale_cents']??null;
+                $currency=$acceptance['currency']??null;
+                if (!is_int($sale)||$sale<0||!is_string($currency)||!preg_match('/^[A-Z]{3}$/D',$currency)) {
+                    throw new DomainException('Accepted commercial basis missing');
+                }
+                $basis=$this->db->prepare("INSERT INTO office_deal_accepted_quotation_basis (transfer_id,quotation_id,quotation_version,calculation_id,calculation_version,accepted_sale_cents,currency) SELECT ?,id,version,calculation_id,calculation_version,amount_ex_vat_cents,currency FROM office_quotations WHERE id=? AND opportunity_id=? AND version=? AND calculation_id=? AND calculation_version=? AND status='accepted' AND amount_ex_vat_cents=? AND currency=?");
+                $basis->execute([$transferId,$acceptance['quotation_id'],$acceptance['crm_opportunity_id'],$acceptance['quotation_version'],$acceptance['calculation_id'],$acceptance['calculation_version'],$sale,$currency]);
+                if ($basis->rowCount()!==1) throw new DomainException('Accepted commercial basis not persisted');
             }
             $baseline = $this->db->prepare(
                 'INSERT INTO office_calc_work_budget_baselines (acceptance_transfer_id, version_number) VALUES (?, 1)'
@@ -149,6 +210,22 @@ final class OfficeCalcCrmTransferService
                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
                 );
             }
+            $scopeEnabled = getenv('OFFICE_WORK_BUDGET_BUILDING_SCOPE_VERIFIED') === 'enabled';
+            $scopeBySource = [];
+            if ($scopeEnabled) {
+                $membership = $this->db->prepare('SELECT 1 FROM office_project_buildings WHERE project_id=? AND building_id=?');
+                foreach ($lines as $line) {
+                    if (!array_key_exists('building_id', $line)) throw new DomainException('Accepted building scope missing');
+                    $building = $line['building_id'];
+                    if ($building !== null) {
+                        if (!is_int($building) || $building < 1) throw new DomainException('Invalid accepted building scope');
+                        $membership->execute([$projectId,$building]);
+                        if (!$membership->fetchColumn()) throw new DomainException('Budget building outside project');
+                    }
+                    $scopeBySource[$line['line_id']] = $building;
+                }
+                $scopeInsert = $this->db->prepare('INSERT INTO office_work_budget_building_scope (baseline_line_id,building_id) VALUES (?,?)');
+            }
             foreach ($budget['items'] as $index => $item) {
                 $values = [
                     $baselineId, $item['source_line_id'], $item['cost_type'],
@@ -161,6 +238,11 @@ final class OfficeCalcCrmTransferService
                     $values[] = $lines[$index]['budget_decimal'];
                 }
                 $lineInsert->execute($values);
+                if ($scopeEnabled) {
+                    $lineId = (int)$this->db->lastInsertId();
+                    if ($lineId < 1 || !array_key_exists($item['source_line_id'],$scopeBySource)) throw new DomainException('Budget scope source missing');
+                    $scopeInsert->execute([$lineId,$scopeBySource[$item['source_line_id']]]);
+                }
             }
             // Confirm canonical project and all written budget lines before
             // committing. Neither a generated ID nor a callback return value is
@@ -223,6 +305,27 @@ final class OfficeCalcCrmTransferService
                             throw new DomainException('Persisted decimal work budget differs from accepted source: '.$field);
                         }
                     }
+                }
+            }
+            if ($scopeEnabled) {
+                $scopeRead = $this->db->prepare('SELECT l.source_line_id,s.building_id FROM office_calc_work_budget_lines l JOIN office_work_budget_building_scope s ON s.baseline_line_id=l.id WHERE l.baseline_id=?');
+                $scopeRead->execute([$baselineId]);
+                $actualScope = [];
+                foreach ($scopeRead->fetchAll(PDO::FETCH_ASSOC) as $row) $actualScope[$row['source_line_id']] = $row['building_id'] === null ? null : (int)$row['building_id'];
+                ksort($actualScope);
+                ksort($scopeBySource);
+                if ($actualScope !== $scopeBySource) throw new DomainException('Persisted building scope differs');
+            }
+            if ($executionSources!==[]) {
+                require_once dirname(__DIR__).'/WorkingBudget/LockedBaselineExecutionReader.php';
+                require_once __DIR__.'/OfficeCalcExecutionSnapshot.php';
+                $execution=(new \Brebo\Office\WorkingBudget\LockedBaselineExecutionReader($this->db))->forBaseline($projectId,$baselineId,$actualLines);
+                if ($execution===null || !hash_equals((string)$executionHash,hash('sha256',json_encode($execution,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE))))
+                    throw new DomainException('Persisted execution source differs from accepted quotation.');
+                $executionRows=OfficeCalcExecutionSnapshot::rowsById($execution);
+                foreach ($executionSources as $lineId=>$acceptedSource) {
+                    $sourceId=$execution['financial_line_sources'][$lineId]??null;
+                    if ($sourceId===null||($executionRows[$sourceId]??null)!==$acceptedSource) throw new DomainException('Persisted execution line differs from accepted source.');
                 }
             }
             $projectCheck = $this->db->prepare('SELECT 1 FROM office_projects WHERE id = ?');

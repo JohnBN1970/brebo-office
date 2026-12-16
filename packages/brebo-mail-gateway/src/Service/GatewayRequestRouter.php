@@ -37,6 +37,48 @@ final class GatewayRequestRouter {
       if ($request->method === 'POST' && $request->path === '/v1/domains') {
         return ['status' => 200, 'body' => $this->api->provisionDomain($payload)];
       }
+      if ($request->method === 'POST' && $request->path === '/v1/mailboxes/activation') {
+        try {
+          return [
+            'status'=>200,
+            'body'=>$this->api->requestTestMailboxActivation($payload),
+          ];
+        } catch (Throwable $e) {
+          return ['status'=>422, 'body'=>['error'=>'activation_request_failed']];
+        }
+      }
+
+      if ($request->method === 'POST' && $request->path === '/v1/mailboxes/activation-status') {
+        try {
+          return [
+            'status'=>200,
+            'body'=>$this->api->getTestMailboxActivationStatus($payload),
+          ];
+        } catch (Throwable $e) {
+          return ['status'=>422, 'body'=>['error'=>'activation_status_failed']];
+        }
+      }
+
+      if ($request->method === 'POST' && $request->path === '/v1/mailboxes/password-status') {
+        try {
+          return [
+            'status' => 200,
+            'body' => $this->api->getTestMailboxPasswordStatus($payload),
+          ];
+        } catch (Throwable $e) {
+          return ['status' => 422, 'body' => ['error' => 'password_status_failed']];
+        }
+      }
+      if ($request->method === 'POST' && $request->path === '/v1/mailboxes/password') {
+        try {
+          return ['status' => 200, 'body' => $this->api->setTestMailboxPassword($payload)];
+        } catch (Throwable $e) {
+          return ['status' => 422, 'body' => ['error' => 'password_update_failed']];
+        }
+      }
+      if ($request->method === 'POST' && $request->path === '/v1/mailboxes/lookup') {
+        return ['status' => 200, 'body' => $this->api->lookupTestMailbox((string) ($payload['address'] ?? ''))];
+      }
       if ($request->method === 'POST' && $request->path === '/v1/mailboxes') {
         return ['status' => 200, 'body' => $this->api->provisionMailbox($payload)];
       }

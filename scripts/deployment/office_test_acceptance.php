@@ -60,6 +60,14 @@ function postTest(CurlHandle $h,string $url,PDO $db,int $project,string $action,
     ensureTest(in_array($status,$expected,true),$action.'_http_'.$status);
 }
 try {
+    require_once $active.'/src/Approval/OfficeInnovationIdeaSchema.php';
+    if (\Brebo\Office\Approval\OfficeInnovationIdeaSchema::ready($db)) {
+        require_once __DIR__.'/office_test_innovation_idea_acceptance.php';
+        officeTestInnovationIdeaAcceptance($db,$active,$fixture);
+    } elseif (($config['OFFICE_TEST_INNOVATION_IDEAS_ENABLED']??'')==='enabled') {
+        throw new RuntimeException('INNOVATION_IDEA_SCHEMA_NOT_READY_WHILE_FEATURE_ENABLED');
+    }
+
     // Deployment acceptance must prove the new OnSite rejection ledger exists
     // and its verified flag is active. No employee sessions are fabricated.
     $onsiteColumns=$db->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS
@@ -106,6 +114,7 @@ try {
         [$status,$html]=requestTest($h,$url);ensureTest($status===($role==='outsider'?404:200),'project_acl_'.$role);
     }
     $leader=$handles['leader'];$reviewer=$handles['reviewer'];$reader=$handles['reader'];
+    require __DIR__.'/office_test_dashboard_acceptance.php';
     $financeUrl='https://brebobv.nl/office-test/finance';
     foreach ([$financeUrl,$financeUrl.'?project_id='.$id] as $financeCheckUrl) {
         [$status,$financeHtml]=requestTest($leader,$financeCheckUrl);

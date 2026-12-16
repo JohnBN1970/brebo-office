@@ -22,8 +22,9 @@ final class OfficeNativeProjectAccess {
     return $statement->fetchColumn()!==false;
   }
   /** Read-only access is limited to active Office operators with project membership. */
-  public function canRead(int $operatorId, int $projectId): bool {
-    if ($operatorId < 1 || $projectId < 1) return false;
+  public function canRead(int|string $operatorId, int $projectId): bool {
+    $operatorId = (string)$operatorId;
+    if ($operatorId === '' || strlen($operatorId) > 128 || $projectId < 1) return false;
     $statement = $this->db->prepare(
       "SELECT 1 FROM office_projects p
        INNER JOIN office_project_memberships m ON m.project_id=p.id

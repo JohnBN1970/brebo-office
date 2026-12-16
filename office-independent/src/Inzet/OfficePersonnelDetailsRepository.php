@@ -6,6 +6,8 @@ namespace Brebo\Office\Inzet;
 
 use PDO;
 
+require_once __DIR__.'/OfficePersonnelProfileInput.php';
+
 /**
  * Personnel details belong to the existing person identity.
  * Every read/write requires verified project-scoped manage access.
@@ -63,8 +65,9 @@ final class OfficePersonnelDetailsRepository {
     $expiry = $data['vca_expiry'] ?? '';
     $skills = $data['skills'] ?? [];
     if (!is_string($nationality) || ($nationality !== '' && !isset($countries[$nationality]))
-      || !is_string($language) || !in_array($language, ['nl','en','pl','ro','tr','de'], true)
+      || !is_string($language) || trim($language)===''
       || !is_string($expiry) || !is_array($skills)) throw new \InvalidArgumentException('Invalid personnel details');
+    $language=OfficePersonnelProfileInput::language($nationality,$language);
     if ($expiry !== '') {
       $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $expiry);
       if (!$date || $date->format('Y-m-d') !== $expiry) throw new \InvalidArgumentException('Invalid VCA expiry');

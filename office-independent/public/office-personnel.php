@@ -74,6 +74,14 @@ try {
     }
     try {
       $statusAction = $_POST['personnel_action'] ?? null;
+      if ($statusAction === 'link_account') {
+        require_once dirname(__DIR__).'/src/Inzet/OfficePersonnelAccountLink.php';
+        if (!(new \Brebo\Office\Inzet\OfficePersonnelAccountLink($db))->link($operator->operatorId, $operator->sessionId, $secret, $_POST, getenv('OFFICE_BASE_PATH') === '/office-test')) {
+          http_response_code(403); exit('Koppeling niet toegestaan of reeds aanwezig.');
+        }
+        header('Location: /office-test/personeel/medewerkers/detail?status=all&person_id=' . (int)$_POST['person_id'] . '&saved=1', true, 303);
+        exit;
+      }
       if ($statusAction === 'create') {
         $createdId = (new \Brebo\Office\Inzet\OfficePersonnelCreateAction($db))->create($_POST, $operator->operatorId, $operator->sessionId, $secret);
         if ($createdId === null) { http_response_code(403); exit('Geen wijzigingsrechten.'); }
@@ -133,9 +141,9 @@ $e = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUO
 $selected = filter_input(INPUT_GET, 'person_id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $creating = ($_GET['view'] ?? '') === 'new' && $detailsEnabled && $projects !== [];
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Medewerkers · BREBO Office</title><style>body{margin:0;background:#f4f6f9;color:#1b2634;font:16px system-ui,sans-serif}main{max-width:1150px;margin:32px auto;padding:0 20px}section{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:24px;margin:16px 0}a{color:#175a91}.person{display:block;padding:14px;border:1px solid #dbe1e8;border-radius:8px;margin:8px 0;text-decoration:none}.person:hover{background:#f1f5f9}small{color:#64748b}.page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap}.page-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.page-actions button{font:inherit;padding:9px 13px;border:1px solid #aab9c9;border-radius:7px;background:#fff;color:#34465a}.page-actions button:disabled{opacity:.55;cursor:not-allowed}.page-actions .primary{background:#175a91;color:#fff;border-color:#175a91}section form label{display:inline-block;margin:8px 12px 8px 0}section input,section select{padding:8px;border:1px solid #cbd5e1;border-radius:6px;max-width:100%}section fieldset{border:1px solid #dbe1e8;border-radius:8px;margin:14px 0}section button{padding:9px 15px;border:0;border-radius:6px;background:#175a91;color:white;cursor:pointer}</style></head><body><main><div class="page-head"><div><h1>Personeel · Medewerkers</h1><p>Centraal medewerkersoverzicht. Alleen medewerkers uit projecten die je mag beheren.</p></div></div>';
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Medewerkers · BREBO Office</title></head><body class="office-personnel-page"><main><div class="office-personnel-head"><div><h1>Personeel · Medewerkers</h1><p>Centraal medewerkersoverzicht. Alleen medewerkers uit projecten die je mag beheren.</p></div></div>';
 require_once dirname(__DIR__).'/src/Intake/OfficeRecordActions.php';
-echo \Brebo\Office\Intake\OfficeRecordActions::styles();
 $personnelActions = ['new'=>'/office-test/personeel/medewerkers?view=new'];
 $personnelAllowed = ['new'=>true, 'edit'=>false, 'archive'=>false, 'delete'=>false];
 if ($detailPage && !$creating && is_int($selected) && isset($people[$selected])) {
@@ -143,11 +151,11 @@ if ($detailPage && !$creating && is_int($selected) && isset($people[$selected]))
   $personnelAllowed['edit']=true;
 }
 echo \Brebo\Office\Intake\OfficeRecordActions::render($personnelActions, $personnelAllowed);
-echo '<section><h2>Medewerkers</h2>';
 if (!$creating && !$detailPage) {
+echo '<section><h2>Medewerkers</h2>';
 echo '<form method="get" action="/office-test/personeel/medewerkers"><label for="status">Status </label><select id="status" name="status"><option value="active"' . ($status === 'active' ? ' selected' : '') . '>Actief</option><option value="inactive"' . ($status === 'inactive' ? ' selected' : '') . '>Inactief</option><option value="all"' . ($status === 'all' ? ' selected' : '') . '>Alle</option></select> <button type="submit">Filteren</button></form>';
 foreach ($people as $person) {
-  echo '<a class="person" href="/office-test/personeel/medewerkers/detail?status=' . $e($status) . '&amp;person_id=' . (int)$person['id'] . '"><strong>' . $e($person['display_name']) . '</strong> · ' . $e(($person['personnel_number'] ?? '') ?: 'Geen personeelsnummer') . ' · <strong>' . ((int)$person['active'] === 1 ? 'Actief' : 'Inactief') . '</strong><br><small>' . $e(implode(', ', $person['projects'])) . '</small></a>';
+  echo '<a class="office-personnel-row" href="/office-test/personeel/medewerkers/detail?status=' . $e($status) . '&amp;person_id=' . (int)$person['id'] . '"><strong>' . $e($person['display_name']) . '</strong> · ' . $e(($person['personnel_number'] ?? '') ?: 'Geen personeelsnummer') . ' · <strong>' . ((int)$person['active'] === 1 ? 'Actief' : 'Inactief') . '</strong><br><small>' . $e(implode(', ', $person['projects'])) . '</small></a>';
 }
 if ($people === []) echo '<p>Geen medewerkers beschikbaar.</p>';
 echo '</section>';
@@ -181,6 +189,29 @@ if ($detailPage && !$creating && is_int($selected) && isset($people[$selected]))
         if (($_GET['saved'] ?? '') === '1') echo '<p role="status">Medewerkersgegevens opgeslagen.</p>';
         echo '<section><h2>Medewerkersdossier · ' . $e($people[$selected]['display_name']) . '</h2><p>Personeelsnummer: ' . $e($people[$selected]['personnel_number'] ?? 'Niet opgegeven') . ' · ' . ((int)$people[$selected]['active'] === 1 ? 'Actief' : 'Gearchiveerd') . '</p><p>Projecten: ' . $e(implode(', ', $people[$selected]['projects'])) . '</p></section>';
         echo \Brebo\Office\Inzet\OfficePersonnelDetailsReadForm::render($details, $selected, $projectId, $csrf);
+
+        require_once dirname(__DIR__).'/src/Approval/OfficeTestSiteAdministratorAccess.php';
+        if ((new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($db))->isAuthorized($operator->operatorId, getenv('OFFICE_BASE_PATH') === '/office-test')) {
+          try {
+            $linked = $db->prepare('SELECT a.username FROM office_account_personnel_links l JOIN office_operator_accounts a ON a.id=l.operator_id WHERE l.person_id=?');
+            $linked->execute([$selected]);
+            $username = $linked->fetchColumn();
+            echo '<section><h2>Gebruikersaccount</h2>';
+            if ($username !== false) echo '<p>Gekoppeld: '.$e($username).'</p>';
+            elseif ((int)$people[$selected]['active'] === 1) {
+              $accounts = $db->query('SELECT a.id,a.username FROM office_operator_accounts a WHERE a.active=1 AND NOT EXISTS (SELECT 1 FROM office_account_personnel_links l WHERE l.operator_id=a.id) ORDER BY a.username')->fetchAll(PDO::FETCH_ASSOC);
+              if ($accounts === []) echo '<p>Geen beschikbare accounts.</p>';
+              else {
+                echo '<form method="post" action="/office-test/personeel/medewerkers"><input type="hidden" name="personnel_action" value="link_account"><input type="hidden" name="csrf_token" value="'.$e($csrf).'"><input type="hidden" name="person_id" value="'.$selected.'"><input type="hidden" name="project_id" value="'.$projectId.'"><label>Account <select name="account_id" required><option value="">Selecteer account</option>';
+                foreach ($accounts as $account) echo '<option value="'.(int)$account['id'].'">'.$e($account['username']).'</option>';
+                echo '</select></label><button type="submit">Account koppelen</button></form>';
+              }
+            } else echo '<p>Medewerker is inactief.</p>';
+            echo '</section>';
+          } catch (Throwable $linkError) {
+            echo '<p>Accountkoppeling tijdelijk niet beschikbaar.</p>';
+          }
+        }
 
         // Reuse Office-native OnSite routes; all POST actions recheck manager rights.
         if (getenv('OFFICE_ONSITE_SCHEMA_VERIFIED') === 'enabled'
@@ -223,7 +254,7 @@ if ($detailPage && !$creating && is_int($selected) && isset($people[$selected]))
           }
         }
 
-        echo '<form method="post" action="/office-test/personeel/medewerkers" style="display:flex;gap:12px;align-items:center;margin:16px 0">'
+        echo '<form method="post" action="/office-test/personeel/medewerkers" class="office-personnel-archive">'
           . '<input type="hidden" name="csrf_token" value="' . $e($csrf) . '">'
           . '<input type="hidden" name="person_id" value="' . $selected . '">'
           . '<input type="hidden" name="project_id" value="' . $projectId . '">'

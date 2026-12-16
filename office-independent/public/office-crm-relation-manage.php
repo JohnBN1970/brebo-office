@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if (!in_array($method,['GET','POST'],true)) { header('Allow: GET, POST'); http_response_code(405); exit; }
 if (getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled' || getenv('OFFICE_CRM_AUTH_MODE')!=='session_only' || getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED')!=='enabled') { http_response_code(503); exit('CRM niet beschikbaar.'); }
@@ -34,9 +34,17 @@ if (!is_int($id)) { http_response_code(400); exit('Ongeldig relatienummer.'); }
 $stmt=$db->prepare('SELECT * FROM office_crm_relations WHERE id=? LIMIT 1');$stmt->execute([$id]);$relation=$stmt->fetch(PDO::FETCH_ASSOC);
 if (!$relation) { http_response_code(404); exit('Relatie niet gevonden.'); }
 $errors=[];
+$typeService=null; $typeOptions=[]; $typeCode='';
+if (getenv('OFFICE_CRM_RELATION_TYPES_SCHEMA_VERIFIED')==='enabled') {
+    require_once dirname(__DIR__).'/src/Crm/OfficeCrmRelationTypes.php';
+    $typeService=new \Brebo\Office\Crm\OfficeCrmRelationTypes($db);
+    $typeOptions=$typeService->options();
+    $currentType=$typeService->current($id);
+    if ($currentType!==null) { $typeCode=$currentType['code']; $typeOptions[$typeCode]=$currentType['label']; }
+}
 $fields=['display_name'=>255,'legal_name'=>255,'chamber_of_commerce'=>32,'vat_number'=>48,'email'=>254,'invoice_email'=>254,'offer_email'=>254,'billing_street'=>255,'billing_postal_code'=>32,'billing_city'=>128,'billing_country_code'=>2,'phone'=>48,'street'=>255,'postal_code'=>32,'city'=>128,'country_code'=>2];
 $labels=['display_name'=>'Relatienaam','legal_name'=>'Statutaire naam','chamber_of_commerce'=>'KvK-nummer','vat_number'=>'Btw-nummer','email'=>'Algemene e-mail','invoice_email'=>'Factuur e-mail','offer_email'=>'Offerte e-mail','billing_street'=>'Factuuradres: straat en huisnummer','billing_postal_code'=>'Factuuradres: postcode','billing_city'=>'Factuuradres: plaats','billing_country_code'=>'Factuuradres: landcode','phone'=>'Telefoon','street'=>'Straat en huisnummer','postal_code'=>'Postcode','city'=>'Plaats','country_code'=>'Landcode'];
-$roles=['customer'=>'Klant','prospect'=>'Prospect','supplier'=>'Leverancier'];
+$roles=['supplier'=>'Leverancier'];
 $stmt=$db->prepare('SELECT role_code FROM office_crm_relation_roles WHERE relation_id=?');$stmt->execute([$id]);$selected=$stmt->fetchAll(PDO::FETCH_COLUMN);
 if ($method==='POST') {
  $token=$_POST['csrf']??'';
@@ -70,7 +78,7 @@ if ($method==='POST') {
  if (!$errors) {
   try {
    $db->beginTransaction();
-   $lock=$db->prepare('SELECT status FROM office_crm_relations WHERE id=? FOR UPDATE');$lock->execute([$id]);$current=$lock->fetchColumn();
+   $lock=$db->prepare('SELECT status,relation_kind FROM office_crm_relations WHERE id=? FOR UPDATE');$lock->execute([$id]);$lockedRelation=$lock->fetch(PDO::FETCH_ASSOC);$current=$lockedRelation['status']??false;
    if ($current===false) throw new RuntimeException('Relatie bestaat niet meer.');
    if ($action==='save') {
     if ($current==='archived') throw new RuntimeException('Herstel de relatie eerst.');
@@ -78,10 +86,18 @@ if ($method==='POST') {
     $updates=implode(',',array_map(static fn($c)=>$c.'=?',$cols));
     $stmt=$db->prepare('UPDATE office_crm_relations SET '.$updates.' WHERE id=?');
     $stmt->execute([...array_map(static fn($c)=>$relation[$c]!==''?$relation[$c]:null,$cols),$id]);
-    $db->prepare('DELETE FROM office_crm_relation_roles WHERE relation_id=?')->execute([$id]);
+    $db->prepare('DELETE FROM office_crm_relation_roles WHERE relation_id=? AND role_code=\'supplier\'')->execute([$id]);
     $insert=$db->prepare('INSERT INTO office_crm_relation_roles(relation_id,role_code) VALUES(?,?)');
     foreach ($selected as $role) $insert->execute([$id,$role]);
-   } elseif ($action==='archive') {
+    if ($typeService!==null) $typeService->save($id,(string)($_POST['relation_type']??$typeCode));
+    } elseif ($action==='archive') {
+    // Private customers require verified completion and payment evidence.
+    // Until the authoritative lifecycle service is connected, fail closed.
+    $customer=$db->prepare("SELECT 1 FROM office_crm_relation_roles WHERE relation_id=? AND role_code='customer' LIMIT 1");
+    $customer->execute([$id]);
+    if ($lockedRelation['relation_kind']==='person' && $customer->fetchColumn()) {
+     throw new RuntimeException('Particuliere klant kan pas worden gearchiveerd na controle van projectafronding en volledige betaling.');
+    }
     $db->prepare("UPDATE office_crm_relations SET status='archived' WHERE id=?")->execute([$id]);
    } elseif ($action==='restore') {
     $db->prepare("UPDATE office_crm_relations SET status='inactive' WHERE id=? AND status='archived'")->execute([$id]);
@@ -107,22 +123,49 @@ if ($method==='POST') {
   }
  }
 }
+// Keep the submitted classification visible after a validation error.
+if ($method==='POST' && ($_POST['action']??'')==='save' && is_string($_POST['relation_type']??null)) $typeCode=$_POST['relation_type'];
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatie beheren · BREBO Office</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f9;color:#19293a;margin:0}main{max-width:900px;margin:32px auto;padding:20px}section{background:white;border:1px solid #dbe1e8;border-radius:12px;padding:24px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:0 18px}label{display:block;margin:12px 0}input,select{padding:9px;border:1px solid #b8c5d3;border-radius:6px;max-width:100%;width:100%;box-sizing:border-box}input[type=checkbox]{width:auto}button{padding:10px 16px;border:0;border-radius:6px;background:#175a91;color:white;cursor:pointer}.danger{background:#a21d22}.error{color:#a21d22}a{color:#175a91}</style></head><body><main><p><a href="/office-test/crm/relaties?status=all">← Terug naar relaties</a></p><h1>Relatie beheren</h1><p>'.$h($relation['display_name']).' — '.$h($relation['status']).'</p>';
-foreach ($errors as $error) echo '<p class="error">'.$h($error).'</p>';
+$statusLabel=['active'=>'Actief','inactive'=>'Inactief','archived'=>'Gearchiveerd'][$relation['status']]??$relation['status'];
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatie bewerken · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-forms.css"></head><body class="office-form-page"><main><p><a href="/office-test/crm/relaties/detail?id='.$id.'">← Terug naar relatiedossier</a></p><h1>Relatie bewerken</h1><p class="office-form-intro">'.$h($relation['display_name']).' · '.$h($statusLabel).'. Velden met * zijn verplicht.</p>';
+if ($errors) {
+    echo '<div class="office-form-errors" role="alert"><p>De wijziging is niet opgeslagen:</p><ul>';
+    foreach ($errors as $error) echo '<li>'.$h($error).'</li>';
+    echo '</ul></div>';
+}
+$renderFields=static function(array $keys) use ($h,$fields,$labels,$relation): string {
+    $html='';
+    $autocomplete=['email'=>'section-relation email','phone'=>'section-relation tel','street'=>'section-relation street-address','postal_code'=>'section-relation postal-code','city'=>'section-relation address-level2','country_code'=>'section-relation country','billing_street'=>'section-billing street-address','billing_postal_code'=>'section-billing postal-code','billing_city'=>'section-billing address-level2','billing_country_code'=>'section-billing country'];
+    foreach ($keys as $key) {
+        $type=in_array($key,['email','invoice_email','offer_email'],true)?'email':($key==='phone'?'tel':'text');
+        $required=in_array($key,['display_name','country_code'],true);
+        $html.='<label>'.$h($labels[$key]).($required?' *':'').'<input type="'.$type.'" name="'.$key.'" maxlength="'.$fields[$key].'" value="'.$h($relation[$key]??'').'"'.(isset($autocomplete[$key])?' autocomplete="'.$autocomplete[$key].'"':'').($required?' required':'').'>';
+        if (in_array($key,['country_code','billing_country_code'],true)) $html.='<small class="office-form-hint">Twee letters, bijvoorbeeld NL of BE.</small>';
+        $html.='</label>';
+    }
+    return $html;
+};
 if ($relation['status']!=='archived') {
-echo '<section><h2>Gegevens en status</h2><form method="post"><input type="hidden" name="id" value="'.$id.'"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_manage_csrf']).'"><input type="hidden" name="action" value="save"><label>Type<select name="relation_kind">';
-foreach (['company'=>'Bedrijf','person'=>'Persoon'] as $value=>$label) echo '<option value="'.$value.'"'.($relation['relation_kind']===$value?' selected':'').'>'.$label.'</option>';
-echo '</select></label><div class="grid">';
-foreach ($fields as $key=>$max) echo '<label>'.$labels[$key].'<input name="'.$key.'" maxlength="'.$max.'" value="'.$h($relation[$key]??'').'"'.($key==='display_name'?' required':'').'></label>';
-echo '</div><label><input type="checkbox" name="active" value="1"'.($relation['status']==='active'?' checked':'').'> Actief</label><h2>Rollen</h2>';
-foreach ($roles as $key=>$label) echo '<label><input type="checkbox" name="roles[]" value="'.$key.'"'.(in_array($key,$selected,true)?' checked':'').'> '.$label.'</label>';
-echo '<button type="submit">Wijzigingen opslaan</button></form></section>';
+    echo '<section class="office-record-card"><form class="office-dossier-form office-record-form" method="post"><input type="hidden" name="id" value="'.$id.'"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_manage_csrf']).'"><input type="hidden" name="action" value="save"><fieldset><legend>Relatie</legend><div class="office-form-grid"><label>Registratievorm<select name="relation_kind">';
+    foreach (['company'=>'Bedrijf / organisatie','person'=>'Particulier'] as $value=>$label) echo '<option value="'.$value.'"'.($relation['relation_kind']===$value?' selected':'').'>'.$label.'</option>';
+    echo '</select></label>'.$renderFields(['display_name']);
+    if ($typeService!==null) {
+        echo '<label>Relatietype<select name="relation_type"><option value="">Niet ingevuld</option>';
+        foreach ($typeOptions as $code=>$label) echo '<option value="'.$h($code).'"'.($code===$typeCode?' selected':'').'>'.$h($label).'</option>';
+        echo '</select></label>';
+    }
+    echo '</div></fieldset><fieldset><legend>Contactgegevens</legend><div class="office-form-grid">'.$renderFields(['email','phone']).'</div></fieldset>';
+    echo '<fieldset><legend>Adres</legend><div class="office-form-grid">'.$renderFields(['street','postal_code','city','country_code']).'</div></fieldset>';
+    echo '<fieldset><legend>Bedrijfsgegevens</legend><p class="office-form-hint">Aanvullende gegevens voor een bedrijf of organisatie, indien van toepassing.</p><div class="office-form-grid">'.$renderFields(['legal_name','chamber_of_commerce','vat_number']).'</div></fieldset>';
+    echo '<fieldset><legend>Facturatie en offertes</legend><p class="office-form-hint">Leg hier de e-mailadressen voor facturen en offertes vast. Vul een afwijkend factuuradres volledig in, inclusief landcode.</p><div class="office-form-grid">'.$renderFields(['invoice_email','offer_email','billing_street','billing_postal_code','billing_city','billing_country_code']).'</div></fieldset>';
+    echo '<fieldset><legend>Rol en status</legend><div class="office-form-grid"><label><input type="checkbox" name="active" value="1"'.($relation['status']==='active'?' checked':'').'> Actieve relatie</label>';
+    foreach ($roles as $key=>$label) echo '<label><input type="checkbox" name="roles[]" value="'.$key.'"'.(in_array($key,$selected,true)?' checked':'').'> '.$h($label).'</label>';
+    echo '</div></fieldset><div class="office-form-actions"><button type="submit">Wijzigingen opslaan</button><a href="/office-test/crm/relaties/detail?id='.$id.'">Annuleren</a></div></form></section>';
 }
-echo '<section><h2>Beheeracties</h2>';
+$managementAction=$method==='POST'?($_POST['action']??''):($_GET['action']??'');
+echo '<details class="office-record-card office-form-optional"'.($relation['status']==='archived'||in_array($managementAction,['archive','restore','delete'],true)?' open':'').'><summary>Archiveren en herstellen</summary>';
 foreach (['archive'=>'Archiveren','restore'=>'Herstellen'] as $action=>$label) {
- if (($action==='archive'&&$relation['status']==='archived')||($action==='restore'&&$relation['status']!=='archived')) continue;
- echo '<form method="post"><input type="hidden" name="id" value="'.$id.'"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_manage_csrf']).'"><input type="hidden" name="action" value="'.$action.'"><button type="submit">'.$label.'</button></form>';
+    if (($action==='archive'&&$relation['status']==='archived')||($action==='restore'&&$relation['status']!=='archived')) continue;
+    echo '<form class="office-record-form" method="post"><input type="hidden" name="id" value="'.$id.'"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_manage_csrf']).'"><input type="hidden" name="action" value="'.$action.'"><div class="office-form-actions"><button type="submit">'.$label.'</button></div></form>';
 }
-echo '<p>Definitief verwijderen is beveiligd tegen verlies van gekoppelde gegevens.</p><form method="post"><input type="hidden" name="id" value="'.$id.'"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_manage_csrf']).'"><input type="hidden" name="action" value="delete"><label>Typ DELETE om verwijdering te controleren<input name="confirm_delete" autocomplete="off"></label><button class="danger" type="submit">Verwijderen controleren</button></form></section></main></body></html>';
-
+echo '<details class="office-form-optional"'.($managementAction==='delete'?' open':'').'><summary>Verwijderen controleren</summary><p class="office-form-hint">Definitief verwijderen is beveiligd tegen verlies van gekoppelde gegevens.</p><form class="office-record-form" method="post"><input type="hidden" name="id" value="'.$id.'"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_manage_csrf']).'"><input type="hidden" name="action" value="delete"><label>Typ DELETE om verwijdering te controleren<input name="confirm_delete" autocomplete="off"></label><div class="office-form-actions"><button class="danger" type="submit">Verwijderen controleren</button></div></form></details></details></main></body></html>';

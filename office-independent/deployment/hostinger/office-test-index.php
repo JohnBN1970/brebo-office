@@ -70,15 +70,59 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test'
   putenv('OFFICE_TEST_WORKSPACE_V2_ENABLED=disabled');
 }
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+$maintenanceAssets = [
+  '/office-test/assets/office-maintenance.css' => ['office-maintenance.css','text/css'],
+  '/office-test/assets/office-project.css' => ['office-project.css','text/css'],
+  '/office-test/assets/office-stock.css' => ['office-stock.css','text/css'],
+  '/office-test/assets/office-maintenance.js' => ['office-maintenance.js','application/javascript'],
+];
+if (is_string($path) && isset($maintenanceAssets[$path])) {
+  if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true)) {http_response_code(405);exit;}
+  [$asset,$type] = $maintenanceAssets[$path];
+  $file = $private.'/resources/'.$asset;
+  if (!is_file($file)) {http_response_code(404);exit;}
+  header('Content-Type: '.$type.'; charset=utf-8');
+  if ($_SERVER['REQUEST_METHOD'] === 'GET') readfile($file);
+  exit;
+}
+$calculationAssets = [
+  '/office-test/assets/office-calculation.css' => ['resources/office-calculation.css','text/css'],
+  '/office-test/assets/office-forms.css' => ['resources/office-forms.css','text/css'],
+  '/office-test/assets/office-calc-workbench.js' => ['public/office-calc-workbench.js','application/javascript'],
+  '/office-test/assets/office-calc-grid.js' => ['public/office-calc-grid.js','application/javascript'],
+];
+if (isset($calculationAssets[$path]) && in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true)) {
+  [$relativeAsset,$assetType] = $calculationAssets[$path];
+  $assetFile = $private . '/' . $relativeAsset;
+  if (!is_file($assetFile) || !is_readable($assetFile)) { http_response_code(404); exit; }
+  header('Content-Type: '.$assetType.'; charset=utf-8');
+  if ($_SERVER['REQUEST_METHOD'] === 'GET') readfile($assetFile);
+  exit;
+}
+
+// Explicit test-only route; handler repeats host, DB and feature gates.
+if ($path === '/office-test/api/customer-intake/v1/request') {
+  require $private . '/public/office-deal-customer-intake-api.php';
+  exit;
+}
 $routes = [
   '/office-test/materialen' => 'office-materials.php',
+  '/office-test/resources/voorraad' => 'office-stock.php',
+  '/office-test/instellingen/voorraad' => 'office-stock.php',
+  '/office-test/onderhoud' => 'office-maintenance.php',
+  '/office-test/beheer/ai-kennis' => 'office-ai-knowledge.php',
+  '/office-test/beheer/marktmonitor' => 'office-market-monitor.php',
   '/office-test/calculatie' => 'office-calc-crm-workbench.php',
   '/office-test/calculatie/samenwerken' => 'office-calc-crm-workbench.php',
+  '/office-test/calculatie/start' => 'office-calc-crm-start.php',
   '/office-test' => 'office-home.php',
   '/office-test/' => 'office-home.php',
   '/office-test/inloggen' => 'office-login.php',
   '/office-test/uitloggen' => 'office-logout.php',
+  '/office-test/directie' => 'office-strategy.php',
   '/office-test/mijn-dashboard' => 'office-personal-dashboard.php',
+  '/office-test/email' => 'office-email.php',
+  '/office-test/mail/controle' => 'office-mail-review.php',
   '/office-test/crm/relaties' => 'office-crm-relations.php',
   '/office-test/crm/relaties/nieuw' => 'office-crm-relation-create.php',
   '/office-test/crm/relaties/detail' => 'office-crm-relation-detail.php',
@@ -86,6 +130,12 @@ $routes = [
   '/office-test/crm/verkoopkansen' => 'office-crm-opportunities.php',
   '/office-test/crm/verkoopkansen/nieuw' => 'office-crm-opportunity-create.php',
   '/office-test/crm/verkoopkansen/fase' => 'office-crm-opportunity-transition.php',
+  '/office-test/crm/verkoopkansen/drag.js' => 'office-crm-kanban-drag.php',
+  '/office-test/crm/verkoopkansen/deal.js' => 'office-deal-ajax-asset.php',
+  '/office-test/crm/board.css' => 'office-crm-shared-board-style.php',
+  '/office-test/crm/aanvragen/stijl.css' => 'office-leads-styles.php',
+  '/office-test/crm/aanvragen/board.js' => 'office-crm-kanban-drag.php',
+  '/office-test/crm/aanvragen/fase' => 'office-crm-lead-board-transition.php',
   '/office-test/crm/aanvragen' => 'crm-new-requests.php',
   '/office-test/crm/aanvragen/detail' => 'crm-new-requests.php',
   '/office-test/projecten' => 'office-projects.php',
@@ -104,7 +154,9 @@ $routes = [
   '/office-test/finance/nieuw' => 'office-finance-new.php',
   '/office-test/finance/concept' => 'office-finance-draft.php',
   '/office-test/inzet/dienst/nieuw' => 'office-inzet-shift-create.php',
+  '/office-test/inzet/overwerk' => 'office-inzet-overtime.php',
   '/office-test/inzet/importcontrole' => 'office-inzet-import-review.php',
+  '/office-test/instellingen/integraties/ftd' => 'office-ftd-project-import.php',
   '/office-test/inzet/dienst/annuleren' => 'office-inzet-shift-cancel.php',
   '/office-test/inzet/dienst/verplaatsen' => 'office-inzet-shift-reschedule.php',
   '/office-test/inzet/aanwezigheid' => 'office-onsite-presence-review.php',
@@ -142,6 +194,15 @@ if (is_string($path)
   require $private . '/public/office-calc-project-context.php';
   exit;
 }
+// Personal mail receiver is opt-in and isolated to Office-test.
+if ($path === '/office-test/api/mail/v1/personal-push') {
+  if (getenv('OFFICE_PERSONAL_MAIL_PUSH_RECEIVER_ENABLED') !== 'enabled') {
+    http_response_code(404);
+    exit('Testpagina niet gevonden.');
+  }
+  require $private . '/public/office-personal-mail-push-receive.php';
+  exit;
+}
 // Machine-to-machine intake is opt-in and never exposed by default.
 if ($path === '/office-test/api/intake/v1/receive') {
   if (getenv('OFFICE_INTAKE_RECEIVER_ENABLED') !== 'enabled') {
@@ -173,7 +234,8 @@ if (!is_string($path) || !isset($routes[$path])) {
   exit('Testpagina niet gevonden.');
 }
 // Decorate HTML pages with the shared Office navigation while preserving page-owned module tabs.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen'], true)) {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen', '/office-test/inzet/onsite/activatie-uitgeven'], true)
+    && !($path === '/office-test/onderhoud' && (isset($_GET['report']) || ($_GET['view'] ?? '') === 'report'))) {
   require_once $private . '/src/Intake/OfficeNavigation.php';
   \Brebo\Office\Intake\OfficeNavigation::register();
 }

@@ -1,0 +1,42 @@
+name: Office Calc project labor total
+on:
+  pull_request:
+    paths:
+      - 'office-independent/src/Calculation/OfficeCalcProjectLaborTotal.php'
+      - 'office-independent/tests/OfficeCalcProjectLaborTotalTest.php'
+      - 'office-independent/public/office-calc-crm-workbench.php'
+      - 'office-independent/src/Calculation/OfficeCalcRecipeMaterialWriter.php'
+      - 'office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php'
+      - 'office-independent/tests/OfficeCalcWindowMaterialTakeoffTest.php'
+      - 'office-independent/tests/OfficeCalcWindowFullCostAcceptanceTest.php'
+      - 'office-independent/tests/OfficeCalcRecipeCatalogPriceBridgeTest.php'
+      - 'office-independent/src/Calculation/OfficeCalcMaterialPricePreview.php'
+      - 'office-independent/src/Calculation/OfficeCalcElementCostPreview.php'
+      - 'office-independent/src/Calculation/OfficeCalcLaborNorm.php'
+      - '.github/workflows/office-calc-project-labor-total.yml'
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PHP BCMath
+        run: sudo apt-get update && sudo apt-get install -y php-bcmath php-sqlite3
+      - name: Syntax and project labor totals
+        run: |
+          php -l office-independent/src/Calculation/OfficeCalcProjectLaborTotal.php
+          php -l office-independent/public/office-calc-crm-workbench.php
+          php office-independent/tests/OfficeCalcProjectLaborTotalTest.php
+      - name: Isolated material writer SQLite integration
+        run: |
+          php -m | grep -i pdo_sqlite
+          php -l office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
+          php office-independent/tests/OfficeCalcRecipeMaterialSqliteIntegrationTest.php
+      - name: Window takeoff 16 to 17 regression
+        run: php office-independent/tests/OfficeCalcWindowMaterialTakeoffTest.php
+      - name: Combined window materials labor and cost acceptance
+        run: php office-independent/tests/OfficeCalcWindowFullCostAcceptanceTest.php
+      - name: Catalog source bridge and rejected prices
+        run: |
+          php -l office-independent/tests/OfficeCalcRecipeCatalogPriceBridgeTest.php
+          php office-independent/tests/OfficeCalcRecipeCatalogPriceBridgeTest.php

@@ -25,15 +25,22 @@ final class OfficeProjectTrafficLight {
     if (in_array($status, ['gereed','completed','afgevoerd','vervallen'], true)) {
       return ['color'=>'gray','label'=>'Afgesloten','reason'=>'Project is afgesloten'];
     }
+    if(($project['planning_source']??'')==='wbs'
+      && ((int)($project['planning_draft_count']??0)>0||(int)($project['planning_missing_dates']??0)>0)) {
+      return ['color'=>'orange','label'=>'Concept / onvolledig','reason'=>'WBS-planning bevat conceptactiviteiten of ontbrekende datums'];
+    }
     $items = $project['plan_items'] ?? [];
     if ($items !== [] && count(array_filter($items, static fn(array $p): bool => !in_array(strtolower(trim((string)($p['status'] ?? ''))), ['ontrack','op schema','done','gereed','planned','gepland'], true))) === 0) {
       return ['color'=>'green','label'=>'Op schema','reason'=>'Geen geregistreerde knelpunten in de planning'];
     }
     return ['color'=>'gray','label'=>'Onbekend','reason'=>'Planning of risicostatus onvoldoende vastgesteld'];
   }
-  public static function render(array $project): string {
+  public static function render(array $project, bool $externalStyles = true): string {
     $light = self::assess($project);
     $e = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    if ($externalStyles) {
+      return '<span class="office-traffic-light" title="'.$e($light['reason']).'" aria-label="'.$e($light['label'].': '.$light['reason']).'"><span aria-hidden="true" class="office-traffic-dot office-traffic-dot-'.$e($light['color']).'"></span><span>'.$e($light['label']).'</span></span>';
+    }
     $colors = ['red'=>'#b91c1c','orange'=>'#b45309','green'=>'#15803d','gray'=>'#64748b'];
     return '<span class="office-traffic-light" title="'.$e($light['reason']).'" aria-label="'.$e($light['label'].': '.$light['reason']).'" style="display:inline-flex;align-items:center;gap:7px;cursor:help"><span aria-hidden="true" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:'.$colors[$light['color']].'"></span><span>'.$e($light['label']).'</span></span>';
   }

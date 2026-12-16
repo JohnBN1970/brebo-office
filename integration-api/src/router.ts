@@ -4,12 +4,19 @@ import { documentExtraction, type ExtractionEnv } from "./document-extraction";
 import { orderDraft } from "./order-draft";
 import { publicProjects } from "./public-projects";
 import { publicEuropakozijnIntake } from "./public-intake";
+import { marketingProposals, type MarketingProposalEnv } from "./marketing-proposals";
+
+type RouterEnv = ExtractionEnv & MarketingProposalEnv;
 
 const PUBLIC_PROJECT_DETAIL = /^\/v1\/public\/projects\/([^/]+)$/;
 
 export default {
-  async fetch(request: Request, env: ExtractionEnv): Promise<Response> {
+  async fetch(request: Request, env: RouterEnv): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === "/v1/marketing/propose") {
+      return marketingProposals(request, env);
+    }
 
     if (/^\/api\/workbench\/v2\/calculations\/[1-9][0-9]*\/calc-results$/.test(url.pathname)) {
       try {
@@ -44,7 +51,7 @@ export default {
 
     return core.fetch(request, env);
   },
-} satisfies ExportedHandler<ExtractionEnv>;
+} satisfies ExportedHandler<RouterEnv>;
 
 export { ReplayGuard, UsageGuard, SalesInvoiceDispatchGuard } from "./index";
 

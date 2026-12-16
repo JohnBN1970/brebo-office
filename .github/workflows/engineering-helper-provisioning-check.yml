@@ -1,0 +1,27 @@
+name: Engineering helper provisioning security gate
+on:
+  pull_request:
+    paths:
+      - 'scripts/deployment/provision_engineering_test_helpers.sh'
+      - '.github/workflows/engineering-helper-provisioning-check.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify installer syntax and fail-closed boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=scripts/deployment/provision_engineering_test_helpers.sh
+          bash -n "$file"
+          grep -Fq 'BLOCKED_RESTORE_VERIFICATION_NOT_IMPLEMENTED' "$file"
+          grep -Fq 'BLOCKED_NOT_AUTHORIZED' "$file"
+          grep -Fq 'visudo -cf "$sudoers_tmp"' "$file"
+          grep -Fq 'test "$(stat -c' "$file"
+          grep -Fq 'engineering-migrate.php" --plan' "$file"
+          ! grep -Eq 'engineering-migrate.php.*--apply' "$file"
+          echo 'ENGINEERING_HELPER_PROVISIONING=STATIC_PASS_NO_VPS'

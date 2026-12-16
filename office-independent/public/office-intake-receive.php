@@ -22,35 +22,56 @@ if (getenv('OFFICE_BASE_PATH') !== '/office-test'
     || empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off') {
     $fail(404, 'not_found');
 }
-$raw = file_get_contents('php://input', false, null, 0, 8193);
-if (!is_string($raw) || $raw === '' || strlen($raw) > 8192
-    || (isset($_SERVER['CONTENT_LENGTH']) && (int) $_SERVER['CONTENT_LENGTH'] > 8192)) {
-    $fail(413, 'invalid_payload_size');
+$expectedHost = getenv('OFFICE_PUBLIC_HOST');
+if (!is_string($expectedHost) || !hash_equals($expectedHost, (string)($_SERVER['HTTP_HOST'] ?? ''))) {
+    $fail(404, 'not_found');
 }
 $source = $_SERVER['HTTP_X_OFFICE_INTAKE_SOURCE'] ?? '';
 $timestamp = $_SERVER['HTTP_X_OFFICE_INTAKE_TIMESTAMP'] ?? '';
 $signature = $_SERVER['HTTP_X_OFFICE_INTAKE_SIGNATURE'] ?? '';
 $nonce = $_SERVER['HTTP_X_OFFICE_INTAKE_NONCE'] ?? '';
-if (!is_string($source) || !is_string($timestamp)
-    || !is_string($signature) || !is_string($nonce)) {
+if (!is_string($source) || !in_array($source, ['website', 'email', 'kozijnklaar'], true)
+    || !is_string($timestamp) || !is_string($signature) || !is_string($nonce)) {
     $fail(401, 'unauthorized');
 }
+$kozijnKlaarEnabled = getenv('OFFICE_KOZIJNKLAAR_INTAKE_ENABLED') === 'enabled';
+if ($source === 'kozijnklaar' && !$kozijnKlaarEnabled) {
+    $fail(404, 'not_found');
+}
+$maxBytes = $source === 'kozijnklaar' ? 49152 : 8192;
+$raw = file_get_contents('php://input', false, null, 0, $maxBytes + 1);
+if (!is_string($raw) || $raw === '' || strlen($raw) > $maxBytes
+    || (isset($_SERVER['CONTENT_LENGTH']) && (int) $_SERVER['CONTENT_LENGTH'] > $maxBytes)) {
+    $fail(413, 'invalid_payload_size');
+}
+$secretVariables = [
+    'website' => 'OFFICE_INTAKE_SECRET_WEBSITE',
+    'email' => 'OFFICE_INTAKE_SECRET_EMAIL',
+];
+if ($kozijnKlaarEnabled) {
+    $secretVariables['kozijnklaar'] = 'OFFICE_INTAKE_SECRET_KOZIJNKLAAR';
+}
 $secrets = [];
-foreach (['website' => 'OFFICE_INTAKE_SECRET_WEBSITE', 'email' => 'OFFICE_INTAKE_SECRET_EMAIL'] as $name => $variable) {
+foreach ($secretVariables as $name => $variable) {
     $secret = getenv($variable);
     if (is_string($secret) && strlen($secret) >= 32) {
         $secrets[$name] = $secret;
     }
 }
-if ($secrets === []) {
+if (!isset($secrets[$source])) {
     $fail(503, 'receiver_not_configured');
 }
 $dsn = getenv('OFFICE_INTAKE_PDO_DSN');
 $user = getenv('OFFICE_INTAKE_DB_USER');
 $password = getenv('OFFICE_INTAKE_DB_PASSWORD');
-if (!is_string($dsn)
-    || !preg_match('/^mysql:host=(?:localhost|127\\.0\\.0\\.1);dbname=u213420663_office_test;charset=utf8mb4$/D', $dsn)
-    || $user !== 'u213420663_office_test'
+require_once dirname(__DIR__).'/src/Intake/OfficeIntakeReceiverEnvironment.php';
+// Preserve the shared-host u213420663_office_test boundary and allow only the
+// separately guarded native VPS test database, never an arbitrary DSN.
+$databaseName = \Brebo\Office\Intake\OfficeIntakeReceiverEnvironment::databaseName(
+    is_string($dsn) ? $dsn : '', is_string($user) ? $user : '', $expectedHost,
+    getenv('OFFICE_VPS_TEST_ROUTER_ENABLED') === 'enabled'
+);
+if ($databaseName === null
     || !is_string($password) || $password === '') {
     $fail(503, 'receiver_not_configured');
 }
@@ -74,7 +95,7 @@ try {
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
-    if ($db->query('SELECT DATABASE()')->fetchColumn() !== 'u213420663_office_test') {
+    if ($db->query('SELECT DATABASE()')->fetchColumn() !== $databaseName) {
         $fail(503, 'receiver_not_configured');
     }
     $receiver = new \Brebo\Office\Intake\OfficeIntakeSecureReceiver(

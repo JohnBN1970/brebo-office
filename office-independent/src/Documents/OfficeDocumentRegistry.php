@@ -75,7 +75,10 @@ final class OfficeDocumentRegistry
             || ($sourceExternalId !== null && strlen($sourceExternalId) > 255)) {
             throw new InvalidArgumentException('invalid_document_registration');
         }
-        $this->db->beginTransaction();
+        $ownsTransaction = !$this->db->inTransaction();
+        if ($ownsTransaction) {
+            $this->db->beginTransaction();
+        }
         try {
             $original = $this->db->prepare('INSERT INTO office_document_originals (sha256, storage_provider, storage_key, byte_size) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)');
             $original->execute([$stored['sha256'], $stored['storage_provider'], $stored['storage_key'], $stored['size']]);
@@ -93,10 +96,12 @@ final class OfficeDocumentRegistry
             $documentId = (int) $this->db->lastInsertId();
             $source = $this->db->prepare('INSERT INTO office_document_sources (document_id, source_system, source_external_id) VALUES (?, ?, ?)');
             $source->execute([$documentId, $sourceSystem, $sourceExternalId]);
-            $this->db->commit();
+            if ($ownsTransaction) {
+                $this->db->commit();
+            }
             return $documentId;
         } catch (\Throwable $error) {
-            if ($this->db->inTransaction()) {
+            if ($ownsTransaction && $this->db->inTransaction()) {
                 $this->db->rollBack();
             }
             throw $error;

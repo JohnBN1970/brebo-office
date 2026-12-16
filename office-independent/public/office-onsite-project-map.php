@@ -28,9 +28,24 @@ try {
     new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time());
   $operator=$provider->currentOperator();
   if ($operator===null) {header('Location: /office-test/inloggen',true,302);exit;}
-  $seed=(new \Brebo\Office\Inzet\OnSiteOfficeProjectMapRepository($db))->forManager($operator->operatorId,$id);
+  // The native map repository requires an integer ID; never coerce another account identity.
+  $nativeOperatorId=filter_var($operator->operatorId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if (!is_int($nativeOperatorId) || (string)$nativeOperatorId!==$operator->operatorId) {
+    throw new RuntimeException('office_project_map_access_denied');
+  }
+  $requestedBuilding=filter_var($_GET['building_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $mapRepo=new \Brebo\Office\Inzet\OnSiteOfficeProjectMapRepository($db);
+  $seed=$mapRepo->forManager($nativeOperatorId,$id);
+  if (is_int($requestedBuilding)) {
+    try {
+      $seed=$mapRepo->forManager($nativeOperatorId,$id,$requestedBuilding);
+    } catch (InvalidArgumentException | RuntimeException $e) {
+      http_response_code(422);
+      exit('Geen geldige locatie voor dit gebouw. Selecteer een gekoppeld gebouw met geldige coördinaten.');
+    }
+  }
 } catch (InvalidArgumentException | RuntimeException $e) {
-  http_response_code(404);exit('Projectlocatie niet beschikbaar.');
+  http_response_code(404);exit('Projectlocatie niet beschikbaar: controleer beheerrechten en gekoppelde gebouwcoördinaten.');
 } catch (Throwable $e) {
   http_response_code(503);exit('Projectkaart tijdelijk niet beschikbaar.');
 }
@@ -63,8 +78,8 @@ if (getenv('OFFICE_TEST_ZONE_WRITE_ENABLED')==='enabled') {
 }
 $escape=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
-$latitude=json_encode($selectedBuilding!==null && $selectedBuilding['latitude']!==null ? (float)$selectedBuilding['latitude'] : $seed['latitude'],JSON_THROW_ON_ERROR);
-$longitude=json_encode($selectedBuilding!==null && $selectedBuilding['longitude']!==null ? (float)$selectedBuilding['longitude'] : $seed['longitude'],JSON_THROW_ON_ERROR);
+$latitude=json_encode($seed['latitude'],JSON_THROW_ON_ERROR);
+$longitude=json_encode($seed['longitude'],JSON_THROW_ON_ERROR);
 $zoneWriteEnabled=getenv('OFFICE_TEST_ZONE_WRITE_ENABLED')==='enabled';
 if ($zoneWriteEnabled) {
   $zoneCsrf=bin2hex(random_bytes(32));
@@ -78,7 +93,11 @@ $zoneList.='</ul>';
 $createdNotice=$createdZone!==null ? '<p role="status">Zone '.$escape($createdZone['zone_name']).' opgeslagen en teruggelezen uit Office-testdatabase (zone '.$escape($createdZone['id']).', revisie '.$escape($createdZone['revision']).').</p>' : '';
 $buildingOptions='<label for="building-select">Gebouw <select id="building-select" onchange="location.href=\'/office-test/inzet/projectkaart?id='.$id.'&building_id=\'+encodeURIComponent(this.value)"><option value="">Selecteer een gebouw</option>';
 foreach ($buildings as $building) {
-  $buildingOptions.='<option value="'.$escape($building['id']).'"'.($selectedBuilding!==null && (string)$selectedBuilding['id']===(string)$building['id']?' selected':'').'>'.$escape($building['building_name']).'</option>';
+  $validLocation=is_numeric($building['latitude']) && is_numeric($building['longitude'])
+    && abs((float)$building['latitude'])<=90 && abs((float)$building['longitude'])<=180
+    && ((float)$building['latitude']!==0.0 || (float)$building['longitude']!==0.0)
+    && (int)($building['active']??0)===1;
+  $buildingOptions.='<option value="'.$escape($building['id']).'"'.($validLocation?'':' disabled').($selectedBuilding!==null && (string)$selectedBuilding['id']===(string)$building['id']?' selected':'').'>'.$escape($building['building_name']).($validLocation?'':' (locatie ontbreekt of ongeldig)').'</option>';
 }
 $buildingOptions.='</select></label>';
 $saveForm=$zoneWriteEnabled && $selectedBuilding!==null ? '<form id="zone-save" method="post" action="/office-test/inzet/zone/aanmaken"><input type="hidden" name="csrf" value="'.$escape($zoneCsrf).'"><input type="hidden" name="project_id" value="'.$id.'"><input type="hidden" name="building_id" value="'.$escape($selectedBuilding['id']).'"><input type="hidden" name="zone_name" id="save-name"><input type="hidden" name="latitude" id="save-lat"><input type="hidden" name="longitude" id="save-lon"><input type="hidden" name="radius_metres" id="save-radius"><button id="save-zone" type="submit" disabled>Zone opslaan in testdatabase</button></form>' : '';

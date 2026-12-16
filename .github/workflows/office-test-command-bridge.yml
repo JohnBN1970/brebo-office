@@ -1,0 +1,37 @@
+name: Office-test read-only command bridge
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: github.ref == 'refs/heads/develop'
+    environment: office-test-vps
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: office-test-vps-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read-only Office-test diagnostics
+        env:
+          VPS_HOST: ${{ secrets.VPS_OFFICE_TEST_HOST }}
+          VPS_PORT: ${{ secrets.VPS_OFFICE_TEST_PORT }}
+          VPS_USER: ${{ secrets.VPS_OFFICE_TEST_USER }}
+          VPS_KEY: ${{ secrets.VPS_OFFICE_TEST_SSH_KEY }}
+          VPS_HOST_KEY: ${{ secrets.VPS_OFFICE_TEST_HOST_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in VPS_HOST VPS_PORT VPS_USER VPS_KEY VPS_HOST_KEY; do test -n "${!key}"; done
+          [[ "$VPS_PORT" =~ ^[0-9]+$ ]]
+          [[ "$VPS_USER" == brebo-deploy ]]
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_KEY" > ~/.ssh/office_test_vps
+          chmod 600 ~/.ssh/office_test_vps
+          trap 'rm -f ~/.ssh/office_test_vps' EXIT
+          printf '%s\n' "$VPS_HOST_KEY" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/office_test_vps -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" \
+            'bash -se' < scripts/deployment/check_office_test_governance_readiness.sh

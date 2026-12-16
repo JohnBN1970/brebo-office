@@ -1,0 +1,65 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Project;
+
+/** Read-only projection of the native planning ledger; no inferred physical progress. */
+final class OfficeProjectPlanningGantt
+{
+    /** @param list<array<string,mixed>> $activities */
+    public static function render(array $activities, ?\DateTimeImmutable $now = null): string
+    {
+        $zone = new \DateTimeZone('Europe/Amsterdam');
+        $now = ($now ?? new \DateTimeImmutable('now', $zone))->setTimezone($zone);
+        $escape = static fn(mixed $v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $scheduled = [];
+        $undated = 0;
+        foreach ($activities as $activity) {
+            if (($activity['status'] ?? '') === 'cancelled') continue;
+            $start = (string)($activity['starts_at'] ?? '');
+            $end = (string)($activity['ends_at'] ?? '');
+            $s = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $start, $zone);
+            $e = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $end, $zone);
+            if (!$s || !$e || $s->format('Y-m-d H:i:s') !== $start || $e->format('Y-m-d H:i:s') !== $end || $e <= $s) {
+                ++$undated; continue;
+            }
+            $scheduled[] = ['row'=>$activity, 'start'=>$s->getTimestamp(), 'end'=>$e->getTimestamp()];
+        }
+        if ($scheduled === []) {
+            return '<section aria-label="Planschema"><h3>Planschema</h3><p>Vul start- en einddatums in om de planning te tonen.</p></section>';
+        }
+        $min = min(array_column($scheduled, 'start'));
+        $max = max(array_column($scheduled, 'end'));
+        $span = max(1, $max - $min);
+        $timestamp = $now->getTimestamp();
+        $date = static fn(int $value): string => (new \DateTimeImmutable('@'.$value))->setTimezone($zone)->format('d-m-Y');
+        $position = static fn(float $value): string => number_format($value, 4, '.', '');
+        $standline = $timestamp >= $min && $timestamp <= $max
+            ? '<line class="project-plan-today" x1="'.$position(100*($timestamp-$min)/$span).'" x2="'.$position(100*($timestamp-$min)/$span).'" y1="0" y2="24"/>'
+            : '';
+        $html = '<section class="project-plan-overview" aria-label="Planschema"><h3>Planschema</h3>'
+            . '<p>Periode: '.$escape($date($min)).' – '.$escape($date($max)).' · Stand: '.$escape($now->format('d-m-Y H:i')).'</p>'
+            . '<p>Paars: einddatum verstreken zonder gereedmelding. Grijs: voortgang niet vastgesteld. Groen, donkergroen en rood vereisen betrouwbare voortgangs- en mijlpaalgegevens.</p>';
+        if ($undated > 0) $html .= '<p>'.$undated.' activiteiten zonder geldige planning.</p>';
+        if ($standline === '') $html .= '<p>De actuele datum ligt buiten de getoonde periode.</p>';
+        $html .= '<div class="office-planning-gantt"><table><thead><tr>'
+            . '<th scope="col">Activiteit</th><th scope="col">Planning</th><th scope="col">Periode</th><th scope="col">Status</th></tr></thead><tbody>';
+        foreach ($scheduled as $item) {
+            $row = $item['row'];
+            $left = 100 * ($item['start'] - $min) / $span;
+            $width = max(0.01, 100 * ($item['end'] - $item['start']) / $span);
+            $status = (string)($row['status'] ?? '');
+            $late = in_array($status, ['planned','ready','in_progress'], true) && $timestamp > $item['end'];
+            $label = $late ? 'Einddatum verstreken' : match($status) {
+                'done'=>'Gereed; timing onbekend', 'draft'=>'Concept', 'planned'=>'Gepland',
+                'ready'=>'Vrijgave geregistreerd', 'in_progress'=>'In uitvoering', default=>'Onbekend'
+            };
+            $html .= '<tr><th scope="row">'.$escape(($row['code'] ?? '').' '.($row['title'] ?? '')).'</th>'
+                . '<td><svg class="project-plan-track" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">'
+                . '<rect class="project-plan-bar '.($late?'project-plan-late':'project-plan-unknown').'" x="'.$position($left).'" y="4" width="'.$position(min($width,100-$left)).'" height="16"/>'
+                . $standline.'</svg></td><td>'.$escape($date($item['start'])).' – '.$escape($date($item['end'])).'</td>'
+                . '<td>'.$escape($label).'</td></tr>';
+        }
+        return $html.'</tbody></table></div></section>';
+    }
+}

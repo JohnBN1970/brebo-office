@@ -25,13 +25,17 @@ final class OfficeInzetHoursOverview {
     if ((int) $inboxCheck->fetchColumn() === 1) {
       require_once __DIR__ . '/OnSitePresenceIntervalProjector.php';
       $inboxQuery = $this->db->prepare(
-        'SELECT event_id, person_id, project_id, zone_id, event_kind, occurred_at_utc
-         FROM office_onsite_event_inbox
-         WHERE project_id = :project_id
-         ORDER BY occurred_at_utc, event_id LIMIT 10000'
+        'SELECT e.event_id, e.person_id, e.project_id, e.zone_id, e.event_kind, e.occurred_at_utc
+         FROM office_onsite_event_inbox e
+         WHERE e.project_id = :project_id
+         AND EXISTS (SELECT 1 FROM office_project_memberships m
+           JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
+           WHERE m.project_id=e.project_id AND m.operator_id=:operator AND m.permission IN (\'read\',\'manage\'))
+         ORDER BY e.occurred_at_utc, e.event_id LIMIT 10001'
       );
-      $inboxQuery->execute([':project_id' => (string) $projectId]);
+      $inboxQuery->execute([':project_id' => (string) $projectId, ':operator'=>$operatorId]);
       $inboxEvents = $inboxQuery->fetchAll(PDO::FETCH_ASSOC);
+      if (count($inboxEvents)>10000) throw new \RuntimeException('OnSite geschiedenis onvolledig');
       $projection = (new OnSitePresenceIntervalProjector())->project($inboxEvents);
       $sessions = [];
       foreach ($projection['intervals'] as $interval) {
@@ -58,7 +62,7 @@ final class OfficeInzetHoursOverview {
           'project_id' => (int) $active['project_id'],
         ];
       }
-      return ['available' => true, 'sessions' => $sessions, 'exceptions' => $exceptions];
+      return ['available' => true, 'sessions' => $sessions, 'exceptions' => $exceptions, 'active'=>$projection['active']];
     }
     // Missing tables are an unconfigured module, not an empty timesheet.
     $check = $this->db->query("SELECT COUNT(*) FROM information_schema.tables

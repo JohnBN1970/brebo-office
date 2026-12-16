@@ -6,6 +6,20 @@ require __DIR__.'/OfficeOnSiteRolloutReadiness.php';
 $candidate=realpath($argv[1]??'');
 if (($argv[2]??'')!=='OFFICE-TEST' || !$candidate || !str_starts_with($candidate,$base.'/release-ci-') || !str_ends_with($candidate,'/private')) throw new RuntimeException('INVALID_TEST_ACTIVATION');
 $config['OFFICE_PRIVATE_ROOT']=$candidate;
+require_once __DIR__.'/office_test_calc_commercial_migration.php';
+officeTestVerifyCalcCommercialSchema(officeTestDatabase($config));
+$config['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED']='enabled';
+require_once __DIR__.'/office_test_calc_structure_migration.php';
+officeTestVerifyCalcStructureSchema(officeTestDatabase($config));
+$config['OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED']='enabled';
+$config['OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED']='enabled';
+require_once __DIR__.'/office_test_calc_ai_proposals_migration.php';
+officeTestVerifyCalcAiProposalsSchema(officeTestDatabase($config));
+// Storage readiness does not enable AI requests or configure an external provider.
+$config['OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED']='enabled';
+$config['OFFICE_PERSONAL_DASHBOARD_ENABLED']='enabled';
+$config['OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED']='enabled';
+if(strlen((string)($config['OFFICE_DASHBOARD_CSRF_SECRET']??''))<32)$config['OFFICE_DASHBOARD_CSRF_SECRET']=bin2hex(random_bytes(32));
 $config['OFFICE_FINANCE_CORE_ROOT']=$candidate.'/packages/brebo-finance-core';
 // These are the existing verified Office-test sales and administration screens.
 $config['OFFICE_TEST_UI_V2_ROLLOUT_ALLOWED']='enabled';
@@ -16,6 +30,17 @@ $config['OFFICE_FINANCE_CENTER_ENABLED']='enabled';
 $config['OFFICE_SALES_SEND_ENABLED']='disabled';
 $config['OFFICE_SALES_REMINDERS_ENABLED']='disabled';
 $config['OFFICE_TEST_PROJECT_KICKSTART_ENABLED']='enabled';
+// CRM relation writes are permitted only in the isolated test environment after
+// the existing relations schema has been explicitly verified.
+if (($config['OFFICE_TEST_CRM_ENABLED']??'')==='enabled'
+    && ($config['OFFICE_CRM_AUTH_MODE']??'')==='session_only'
+    && ($config['OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED']??'')==='enabled') {
+    $config['OFFICE_CRM_RELATIONS_WRITE_ENABLED']='enabled';
+    echo "CRM_RELATIONS_TEST_WRITE=ENABLED\n";
+} else {
+    $config['OFFICE_CRM_RELATIONS_WRITE_ENABLED']='disabled';
+    echo "CRM_RELATIONS_TEST_WRITE=BLOCKED_UNVERIFIED\n";
+}
 // Read-only native work budget; monetary postings retain their separate rollout gate.
 $config['OFFICE_TEST_WORK_BUDGET_PANEL_ENABLED']='enabled';
 $config['OFFICE_TEST_WORK_BUDGET_KPIS_ENABLED']='enabled';

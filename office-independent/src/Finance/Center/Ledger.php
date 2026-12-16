@@ -4,6 +4,7 @@ namespace Brebo\Office\Finance\Center;
 use PDO;
 use Brebo\Office\Finance\OfficeFinanceAccess;
 require_once __DIR__.'/Amounts.php';
+require_once __DIR__.'/PurchaseHourEvidence.php';
 final class Ledger {
   public function __construct(private readonly PDO $db,public readonly string $actor){}
   public function authorize(bool $write=false): void{$a=new OfficeFinanceAccess($this->db,$this->actor);if(!$a->allows()||($write&&!$a->allows('draft_edit')))throw new \DomainException('Geen Finance-recht voor deze actie.');}
@@ -26,7 +27,26 @@ final class Ledger {
     $q=$this->db->prepare('SELECT * FROM office_finance_invoice_lines WHERE invoice_id=? ORDER BY line_number,id'.($lock?$this->lock():''));$q->execute([$id]);$i['lines']=$q->fetchAll(PDO::FETCH_ASSOC);if(!$i['lines'])throw new \DomainException('Factuurregels ontbreken.');foreach($i['lines'] as $l){if($l['office_project_id']===null)throw new \DomainException('Koppel alle inkoopregels eerst aan een project.');$this->project((int)$l['office_project_id']);}return $i;
   }
   public function purchaseChoices(): array{
-    $this->authorize();$q=$this->db->prepare("SELECT i.id,i.supplier_name,i.invoice_number,i.invoice_date,i.total FROM office_finance_invoices i WHERE i.status='draft' AND EXISTS (SELECT 1 FROM office_finance_invoice_lines l WHERE l.invoice_id=i.id) AND NOT EXISTS (SELECT 1 FROM office_finance_invoice_lines l WHERE l.invoice_id=i.id AND (l.office_project_id IS NULL OR NOT EXISTS (SELECT 1 FROM office_project_memberships m WHERE m.project_id=l.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage')))) ORDER BY i.id DESC");$q->execute([$this->actor]);return $q->fetchAll(PDO::FETCH_ASSOC);
+    $this->authorize();$q=$this->db->prepare("SELECT i.id,i.supplier_name,i.invoice_number,i.invoice_date,i.due_date,i.currency,i.total FROM office_finance_invoices i WHERE i.status='draft' AND EXISTS (SELECT 1 FROM office_finance_invoice_lines l WHERE l.invoice_id=i.id) AND NOT EXISTS (SELECT 1 FROM office_finance_invoice_lines l WHERE l.invoice_id=i.id AND (l.office_project_id IS NULL OR NOT EXISTS (SELECT 1 FROM office_project_memberships m WHERE m.project_id=l.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage')))) ORDER BY i.id DESC");$q->execute([$this->actor]);return $q->fetchAll(PDO::FETCH_ASSOC);
+  }
+  /** Project projection of existing purchases. Never show an invoice with inaccessible allocation lines. */
+  public function projectPurchases(int $projectId): array {
+    $this->authorize();$this->project($projectId);
+    $q=$this->db->prepare("SELECT i.id,i.supplier_name,i.invoice_number,i.invoice_date,i.currency,SUM(l.net_amount) AS project_net
+      FROM office_finance_invoices i JOIN office_finance_invoice_lines l ON l.invoice_id=i.id
+      WHERE i.status='draft' AND l.office_project_id=?
+      AND NOT EXISTS (SELECT 1 FROM office_finance_invoice_lines x WHERE x.invoice_id=i.id AND
+        (x.office_project_id IS NULL OR NOT EXISTS (SELECT 1 FROM office_project_memberships m WHERE m.project_id=x.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage'))))
+      GROUP BY i.id,i.supplier_name,i.invoice_number,i.invoice_date,i.currency ORDER BY i.id DESC LIMIT 201");
+    $q->execute([$projectId,$this->actor]);$drafts=$q->fetchAll(PDO::FETCH_ASSOC);
+    $scope=$this->scope('x');
+    $q=$this->db->prepare("SELECT p.id,p.document_ref,p.booking_date,p.status,SUM(l.net_cents) AS project_net_cents
+      FROM office_finance_postings p JOIN office_finance_posting_lines l ON l.posting_id=p.id
+      WHERE p.source_kind='purchase' AND l.office_project_id=?
+      AND NOT EXISTS (SELECT 1 FROM office_finance_posting_lines x WHERE x.posting_id=p.id AND NOT $scope)
+      GROUP BY p.id,p.document_ref,p.booking_date,p.status ORDER BY p.booking_date DESC,p.id DESC LIMIT 201");
+    $q->execute([$projectId,$this->actor,$this->actor]);
+    return ['drafts'=>$drafts,'postings'=>$q->fetchAll(PDO::FETCH_ASSOC)];
   }
   private function insert(array $p,array $lines): int{
     $net=0;$vat=0;foreach($lines as $l){$net+=$l['net_cents'];$vat+=$l['vat_cents'];}if($net<0||$vat<0||$net+$vat<=0)throw new \DomainException('Boeking moet positief zijn; gebruik tegenboeken voor een correctie.');
@@ -34,14 +54,16 @@ final class Ledger {
     $q->execute([$p['key'],$p['document_key']??null,$p['kind'],$p['source_id']??null,$p['reference'],$p['date'],$p['due']??null,$this->actor,$net,$vat,$net+$vat,$p['g_cents']??0,$p['cash_due']??1,Amounts::hash($p['snapshot']),json_encode($p['snapshot'],JSON_THROW_ON_ERROR),gmdate('c')]);$id=(int)$this->db->lastInsertId();
     $q=$this->db->prepare('INSERT INTO office_finance_posting_lines(posting_id,office_project_id,category,net_cents,vat_cents,gross_cents,description) VALUES(?,?,?,?,?,?,?)');foreach($lines as $l)$q->execute([$id,$l['project'],$l['category'],$l['net_cents'],$l['vat_cents'],$l['net_cents']+$l['vat_cents'],$l['description']]);$this->audit('cost_booked',$id,['source_kind'=>$p['kind'],'source_id'=>$p['source_id']??null]);return $id;
   }
-  public function bookPurchase(int $id,string $expectedHash,string $today,string $gAmount='0'): int{
+  public function bookPurchase(int $id,string $expectedHash,string $today,string $gAmount='0',array $approvedHours=[]): int{
     $this->authorize(true);$today=Amounts::date($today);$this->db->beginTransaction();try{
       $i=$this->purchase($id,true);if(!hash_equals(Amounts::hash($i),$expectedHash))throw new \DomainException('Concept gewijzigd; controleer opnieuw.');if($i['currency']!=='EUR')throw new \DomainException('Alleen EUR-facturen worden ondersteund.');
       $date=Amounts::date($i['invoice_date']);$due=Amounts::date($i['due_date']);if($date>$today||$due<$date)throw new \DomainException('Controleer factuur- en vervaldatum.');Amounts::text($i['supplier_name']);Amounts::text($i['invoice_number']);
       $lines=[];$net=0;$vat=0;foreach($i['lines'] as $l){$n=Amounts::cents($l['net_amount']);$v=Amounts::cents($l['vat_amount']);$net+=$n;$vat+=$v;$lines[]=['project'=>(int)$l['office_project_id'],'category'=>'direct','net_cents'=>$n,'vat_cents'=>$v,'description'=>Amounts::text($l['description'],1000)];}
       $g=Amounts::cents($gAmount);if($net!==Amounts::cents($i['subtotal'])||$vat!==Amounts::cents($i['vat_total'])||$net+$vat!==Amounts::cents($i['total'])||$g>$net+$vat)throw new \DomainException('Factuurkop, regels en betaalverdeling sluiten niet aan.');
       $dup=$this->db->prepare("SELECT 1 FROM office_finance_postings WHERE source_kind='purchase' AND document_ref=? AND status='booked' LIMIT 1");$reference=Amounts::text($i['supplier_name'].' / '.$i['invoice_number']);$dup->execute([$reference]);if($dup->fetchColumn())throw new \DomainException('Deze leveranciersfactuur is al geboekt.');
-      $posting=$this->insert(['key'=>'purchase:'.$id,'kind'=>'purchase','document_key'=>Amounts::hash([strtolower((string)($i['supplier_id']?:$i['supplier_name'])),strtolower((string)$i['invoice_number'])]),'source_id'=>$id,'reference'=>$reference,'date'=>$date,'due'=>$due,'g_cents'=>$g,'snapshot'=>$i],$lines);
+      $evidence=PurchaseHourEvidence::forActor($this->db,$this->actor);$hours=$evidence->verify($i,$approvedHours);
+      $snapshot=$i;if($hours)$snapshot['approved_hour_evidence']=$hours;
+      $posting=$this->insert(['key'=>'purchase:'.$id,'kind'=>'purchase','document_key'=>Amounts::hash([strtolower((string)($i['supplier_id']?:$i['supplier_name'])),strtolower((string)$i['invoice_number'])]),'source_id'=>$id,'reference'=>$reference,'date'=>$date,'due'=>$due,'g_cents'=>$g,'snapshot'=>$snapshot],$lines);$evidence->record($posting,$hours);
       $q=$this->db->prepare("UPDATE office_finance_invoices SET status='booked' WHERE id=? AND status='draft'");$q->execute([$id]);if($q->rowCount()!==1)throw new \DomainException('Concept gewijzigd.');$this->db->prepare('INSERT INTO office_finance_invoice_events(invoice_id,event_type,operator_id,event_data) VALUES(?,?,?,?)')->execute([$id,'finance_booked',$this->actor,json_encode(['posting_id'=>$posting,'source_hash'=>$expectedHash],JSON_THROW_ON_ERROR)]);$this->db->commit();return $posting;
     }catch(\Throwable $e){$this->db->rollBack();throw $e;}
   }
@@ -53,22 +75,27 @@ final class Ledger {
   }
   public function rate(int $person,string $from,string $value,string $reference,string $today): void{
     $this->authorize(true);Amounts::date($from);if($from>$today)throw new \InvalidArgumentException('Voer een ingegane kostprijs in.');$cents=Amounts::cents($value);if($cents<=0||$cents>1000000)throw new \InvalidArgumentException('Controleer de kostprijs per uur.');
-    $q=$this->db->prepare("SELECT 1 FROM office_inzet_people p WHERE p.id=? AND EXISTS (SELECT 1 FROM office_onsite_hours_reviews h JOIN office_project_memberships m ON HEX(CAST(m.project_id AS CHAR))=HEX(h.project_id) WHERE h.person_id=p.id AND m.operator_id=? AND m.permission IN ('read','manage'))");$q->execute([$person,$this->actor]);if(!$q->fetchColumn())throw new \DomainException('Medewerker heeft geen uren binnen jouw toegankelijke projecten.');
+    $q=$this->db->prepare("SELECT 1 FROM office_inzet_people p WHERE p.id=? AND EXISTS (SELECT 1 FROM office_inzet_approved_hours h JOIN office_project_memberships m ON m.project_id=h.project_id WHERE h.person_id=p.id AND m.operator_id=? AND m.permission IN ('read','manage'))");$q->execute([$person,$this->actor]);if(!$q->fetchColumn())throw new \DomainException('Medewerker heeft geen uren binnen jouw toegankelijke projecten.');
     $this->db->beginTransaction();try{$this->db->prepare('INSERT INTO office_finance_cost_rates(person_id,effective_from,cents_per_hour,evidence_reference,operator_id,created_at) VALUES(?,?,?,?,?,?)')->execute([$person,$from,$cents,Amounts::text($reference),$this->actor,gmdate('c')]);$this->audit('cost_rate_recorded',null,['person_id'=>$person,'effective_from'=>$from]);$this->db->commit();}catch(\Throwable $e){$this->db->rollBack();throw $e;}
   }
   public function hoursChoices(): array{
     $this->authorize();
-    // Stable source IDs prevent duplicate valuation.
-    $sql="SELECT h.id,h.person_id,h.project_id,h.reviewed_seconds,h.revision,h.approved_at,e.occurred_at_utc AS worked_at FROM office_onsite_hours_reviews h JOIN office_onsite_event_inbox e ON e.event_id=h.in_event_id AND e.person_id=h.person_id AND e.project_id=h.project_id WHERE h.approval_status='approved' AND h.reviewed_seconds>0 AND h.reviewed_seconds<=86400 AND EXISTS (SELECT 1 FROM office_project_memberships m WHERE HEX(CAST(m.project_id AS CHAR))=HEX(h.project_id) AND m.operator_id=? AND m.permission IN ('read','manage')) AND NOT EXISTS (SELECT 1 FROM office_finance_postings p WHERE p.source_kind='hours' AND p.source_id=h.id AND p.status='booked') ORDER BY h.id DESC";$q=$this->db->prepare($sql);$q->execute([$this->actor]);return $q->fetchAll(PDO::FETCH_ASSOC);
+    // Approved hours are the canonical OnSite source. Finance does not post a second labour cost.
+    $sql="SELECT h.id,h.person_id,h.project_id,h.approved_seconds AS reviewed_seconds,
+      1 AS revision,h.approved_at,CONCAT(h.work_date,'T12:00:00Z') AS worked_at
+      FROM office_inzet_approved_hours h
+      WHERE h.approved_seconds>0 AND h.approved_seconds<=86400
+      AND EXISTS (SELECT 1 FROM office_project_memberships m
+        WHERE m.project_id=h.project_id AND m.operator_id=? AND m.permission IN ('read','manage'))
+      AND NOT EXISTS (SELECT 1 FROM office_inzet_actual_labour_costs c WHERE c.approved_hours_id=h.id)".PurchaseHourEvidence::uncovered($this->db,'h.id')."
+      ORDER BY h.id DESC";
+    $q=$this->db->prepare($sql);$q->execute([$this->actor]);return $q->fetchAll(PDO::FETCH_ASSOC);
   }
   public function valueHours(int $id,int $revision,string $today): int{
-    $this->authorize(true);$this->db->beginTransaction();try{
-      $q=$this->db->prepare('SELECT * FROM office_onsite_hours_reviews WHERE id=?'.$this->lock());$q->execute([$id]);$h=$q->fetch(PDO::FETCH_ASSOC);if(!$h||$h['approval_status']!=='approved'||(int)$h['revision']!==$revision||(int)$h['reviewed_seconds']<=0||(int)$h['reviewed_seconds']>86400||empty($h['approved_at']))throw new \DomainException('Alleen actuele goedgekeurde uren kunnen worden gewaardeerd.');$project=Amounts::id($h['project_id']);$this->project($project);
-      $q=$this->db->prepare('SELECT occurred_at_utc FROM office_onsite_event_inbox WHERE event_id=? AND person_id=? AND project_id=?');$q->execute([$h['in_event_id'],$h['person_id'],$h['project_id']]);$entered=$q->fetchColumn();$q->execute([$h['out_event_id'],$h['person_id'],$h['project_id']]);$left=$q->fetchColumn();if(!$entered||!$left||strtotime((string)$left)<strtotime((string)$entered))throw new \DomainException('De bron van de goedgekeurde uren is onvolledig.');
-      $date=(new \DateTimeImmutable((string)$entered,new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/Amsterdam'))->format('Y-m-d');if($date>$today)throw new \DomainException('Uren liggen in de toekomst.');
-      $q=$this->db->prepare('SELECT * FROM office_finance_cost_rates WHERE person_id=? AND effective_from<=? ORDER BY effective_from DESC,id DESC LIMIT 1'.$this->lock());$q->execute([$h['person_id'],$date]);$rate=$q->fetch(PDO::FETCH_ASSOC);if(!$rate)throw new \DomainException('Leg eerst een bevestigde kostprijs vast die geldig is op de werkdatum.');$amount=intdiv((int)$h['reviewed_seconds']*(int)$rate['cents_per_hour']+1800,3600);
-      $posting=$this->insert(['key'=>'hours:'.$id,'kind'=>'hours','source_id'=>$id,'reference'=>'Goedgekeurde uren #'.$id,'date'=>$date,'cash_due'=>0,'snapshot'=>['review'=>$h,'rate'=>$rate,'worked_at'=>$entered]], [['project'=>$project,'category'=>'labor','net_cents'=>$amount,'vat_cents'=>0,'description'=>'Gewaardeerde goedgekeurde uren']]);$this->db->commit();return $posting;
-    }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+    $this->authorize(true);
+    // Fail closed until the Finance UI is wired to the canonical approved-labour posting service.
+    // The former implementation created a duplicate financial posting from a nonexistent review table.
+    throw new \DomainException('Urenwaardering via FinanceCenter is uitgeschakeld. Gebruik de gecontroleerde Inzet-arbeidskostenketen.');
   }
   public function payment(string $type,int $id,int $revision,string $amount,string $date,string $reference,string $bucket,string $today): void{
     $this->authorize(true);Amounts::date($date);if($date>$today||!in_array($bucket,['regular','g'],true)||!in_array($type,['expense','sale'],true))throw new \InvalidArgumentException('Controleer ontvangstdatum en rekeningsoort.');$cents=Amounts::cents($amount);$reference=Amounts::text($reference,160);if($cents<=0)throw new \InvalidArgumentException('Bedrag moet positief zijn.');
@@ -87,6 +114,6 @@ final class Ledger {
   public function sales(): \Brebo\Office\Sales\OfficeSalesService {return new \Brebo\Office\Sales\OfficeSalesService($this->db,$this->actor);}
   public function reverse(int $id,int $revision,string $reason): void{
     $this->authorize(true);$reason=Amounts::text($reason);$this->db->beginTransaction();try{$p=$this->get($id,true);if($p['status']!=='booked'||(int)$p['revision']!==$revision||(int)$p['paid_cents']!==0)throw new \DomainException('Alleen een onbetaalde actuele boeking kan worden tegengeboekt.');
-      $this->db->prepare("UPDATE office_finance_postings SET status='reversed',document_key=NULL,source_key=?,revision=revision+1 WHERE id=?")->execute([$p['source_key'].':reversed:'.$id,$id]);if($p['source_kind']==='purchase'){$this->db->prepare("UPDATE office_finance_invoices SET status='draft' WHERE id=? AND status='booked'")->execute([$p['source_id']]);$this->db->prepare('INSERT INTO office_finance_invoice_events(invoice_id,event_type,operator_id,event_data) VALUES(?,?,?,?)')->execute([$p['source_id'],'finance_reversed',$this->actor,json_encode(['posting_id'=>$id,'reason'=>$reason],JSON_THROW_ON_ERROR)]);}$this->audit('cost_reversed',$id,['reason'=>$reason]);$this->db->commit();}catch(\Throwable $e){$this->db->rollBack();throw $e;}
+      $this->db->prepare("UPDATE office_finance_postings SET status='reversed',document_key=NULL,source_key=?,revision=revision+1 WHERE id=?")->execute([$p['source_key'].':reversed:'.$id,$id]);if($p['source_kind']==='purchase'){PurchaseHourEvidence::forActor($this->db,$this->actor)->release($id);$this->db->prepare("UPDATE office_finance_invoices SET status='draft' WHERE id=? AND status='booked'")->execute([$p['source_id']]);$this->db->prepare('INSERT INTO office_finance_invoice_events(invoice_id,event_type,operator_id,event_data) VALUES(?,?,?,?)')->execute([$p['source_id'],'finance_reversed',$this->actor,json_encode(['posting_id'=>$id,'reason'=>$reason],JSON_THROW_ON_ERROR)]);}$this->audit('cost_reversed',$id,['reason'=>$reason]);$this->db->commit();}catch(\Throwable $e){$this->db->rollBack();throw $e;}
   }
 }

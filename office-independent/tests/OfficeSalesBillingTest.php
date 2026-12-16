@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/src/Sales/OfficeSalesSchema.php';
 require dirname(__DIR__).'/src/Sales/OfficeSalesService.php';
-require dirname(__DIR__).'/src/Sales/OfficeSalesPdf.php';
+require_once dirname(__DIR__).'/src/Sales/OfficeSalesPdf.php';
 require dirname(__DIR__).'/src/Sales/OfficeSalesView.php';
 use Brebo\Office\Sales\OfficeSalesBilling as Billing;
 use Brebo\Office\Sales\OfficeSalesService as Sales;
@@ -37,7 +37,19 @@ CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY,display_name TEXT,legal
 CREATE TABLE office_crm_external_identities(relation_id INTEGER,provider_code TEXT,external_id TEXT);INSERT INTO office_crm_external_identities VALUES(4,'moneybird','42');
 CREATE TABLE office_project_contracts(id INTEGER PRIMARY KEY,office_project_id INTEGER,contract_number TEXT,contract_amount TEXT,currency TEXT,status TEXT);INSERT INTO office_project_contracts VALUES(100,10,'C-100','10000.00','EUR','signed'),(200,20,'C-200','5000.00','EUR','signed');
 CREATE TABLE office_project_terms(id INTEGER PRIMARY KEY,contract_id INTEGER,term_number INTEGER,description TEXT,percentage TEXT,amount TEXT,status TEXT,due_date TEXT);INSERT INTO office_project_terms VALUES(101,100,1,'Eerste termijn','20.0000','2000.00','planned','2026-11-21'),(102,100,2,'Tweede termijn','30.0000','3000.00','planned','2026-12-21'),(103,100,3,'Slottermijn','50.0000','5000.00','planned','2026-12-31'),(201,200,1,'Ander project','100.0000','5000.00','planned','2026-11-21');");
+$db->exec("INSERT INTO office_project_contracts VALUES(300,10,'C-300','5000.00','EUR','draft')");
+$db->exec("INSERT INTO office_project_terms VALUES(301,300,1,'Concepttermijn','100.0000','5000.00','planned',NULL)");
 $one=new Sales($db,'1');$two=new Sales($db,'2');billingCheck(count($one->termChoices())===3,'Only authorized unclaimed terms');billingDenied(fn()=>$one->sourceTerm(201));
+billingDenied(fn()=>$one->termChoices(20));
+billingDenied(fn()=>$one->termDraft(301,'2026-11-07'));
+$db->exec("INSERT INTO office_project_memberships VALUES (1,20,'read')");
+billingCheck(count($one->termChoices())===4 && array_map('intval',array_column($one->termChoices(20),'id'))===[201]
+    && count($one->termChoices(10))===3,'Project scope filters terms even when both projects are accessible');
+$db->exec('DELETE FROM office_project_memberships WHERE operator_id=1 AND project_id=20');
+$remainder = ['contract_amount'=>'100.00','amount'=>'33.34','percentage'=>'33.3333'];
+billingCheck(Billing::termAmount($remainder,'33.3333')['net_cents']===3334
+    && Billing::termAmount($remainder,'34')['net_cents']===3400,
+    'Unchanged schedule percentage preserves the exact stored remainder; custom percentage recalculates');
 $draft=$one->termDraft(101,'2026-11-07');billingCheck($draft['net_cents']===200000&&$draft['term_percent_units']===200000,'Term uses contract percentage');
 billingCheck($draft['reference']==='','New term invoice leaves customer reference empty');
 $input=['relation_id'=>4,'office_project_id'=>10,'source_term_id'=>101,'term_percent'=>'20','price_mode'=>'excl','invoice_date'=>'2026-11-07','due_date'=>'2026-11-21','reference'=>'C-100','lines'=>json_decode($draft['lines_json'],true),'labor_amount'=>'800','g_percent'=>'25','g_iban'=>''];
@@ -57,11 +69,18 @@ $over=$input2;$over['source_term_id']=103;$over['term_percent']='80';$over['line
 $wrong=$input2;$wrong['office_project_id']=20;billingDenied(fn()=>$one->save($wrong));billingDenied(fn()=>$two->get($id2));
 $manual=$input2;$manual['office_project_id']='';$manual['source_term_id']=0;$manual['price_mode']='incl';$manual['lines']=[billingLine('121.00')];$manual['labor_amount']='';$manual['g_percent']='';$manual['g_iban']='';$mid=$one->save($manual);$m=$one->get($mid);billingCheck($m['price_mode']==='incl'&&(int)$m['net_cents']===10000,'Inclusive mode persists');
 $d=$one->prepare($mid,1,'invoice','test@example.com','Test',['21'=>'1'],'2026-11-07');$c=json_decode($db->query('SELECT payload_json FROM office_finance_sales_delivery WHERE id='.$d)->fetchColumn(),true);billingCheck($c['sales_invoice']['prices_are_incl_tax']===true&&$c['sales_invoice']['details_attributes'][0]['price']==='121.00','Original inclusive price is sent without lossy unit conversion');
-$html=OfficeSalesView::render([],$row2,$one->customers(),$one->projects(),[],'csrf',true,false,'2026-11-07');billingCheck(str_contains($html,'Aanneemsom en termijnen')&&str_contains($html,'5.500,00'),'Contract summary only for linked terms');
+$html=OfficeSalesView::render([],$row2,$one->customers(),$one->projects(),[],'csrf',true,false,'2026-11-07');billingCheck(str_contains($html,'/office-test/assets/office-sales.css')&&!str_contains($html,'<style>'),'Sales stylesheet is external');billingCheck(str_contains($html,'Aanneemsom en termijnen')&&str_contains($html,'5.500,00'),'Contract summary only for linked terms');
 $plain=OfficeSalesView::render([],$m,$one->customers(),$one->projects(),[],'csrf',true,false,'2026-11-07');billingCheck(!str_contains($plain,'<h3>Aanneemsom en termijnen</h3>'),'Standalone invoice has no inferred contract summary');
 $context=Billing::documentContext($row2);billingCheck($context['project']==='Project A'&&$context['contract']==='C-100'&&$row2['reference']==='KLANT-PO-42','Project and contract remain separate from the customer reference');
 $pdf=OfficeSalesPdf::render($row2);billingCheck(str_contains($pdf,'Project: Project A')&&str_contains($pdf,'Contract: C-100')&&str_contains($pdf,'Uw kenmerk: KLANT-PO-42')&&!str_contains($pdf,'Project / referentie:'),'PDF shows three separate metadata fields');billingCheck(str_contains($pdf,'Aanneemsom en termijnen')&&str_contains($pdf,'Naar G-rekening'),'PDF contains own contract and G split snapshots');
 $db->exec("UPDATE office_project_terms SET description='Gewijzigde bron' WHERE id=102");billingDenied(fn()=>$one->prepare($id2,1,'invoice','test@example.com','Test',['21'=>'1'],'2026-11-07'));billingCheck($one->get($id2)['status']==='draft','Changed source blocks send before provider call');
 if(($argv[1]??'')==='--fixture')file_put_contents($argv[2],OfficeSalesView::render([],$row2,$one->customers(),$one->projects(),[],'csrf',true,false,'2026-11-07','',false,false,[],'nonce'));
+if(($argv[1]??'')==='--workspace-fixture'){
+  require_once dirname(__DIR__).'/src/Intake/OfficeNavigation.php';
+  putenv('OFFICE_BASE_PATH=/office-test');putenv('OFFICE_TEST_NAV_V2_ENABLED=enabled');putenv('OFFICE_SALES_ENABLED=enabled');
+  $fixture=OfficeSalesView::render([],$row2,$one->customers(),$one->projects(),[],'csrf',true,false,'2026-11-07','',false,false,[],'nonce');
+  $fixture=\Brebo\Office\Intake\OfficeNavigation::decorate($fixture,'/office-test/finance/verkoop',['id'=>(int)$row2['id']],200,'text/html');
+  billingCheck(file_put_contents($argv[2],"<!-- COMPANYCONTROL TEST FIXTURE: native sales term invoice; fictitious data; no live account or credentials. -->\n".$fixture)!==false,'Sales workspace fixture saved');
+}
 if(($argv[1]??'')==='--sample')file_put_contents($argv[2],$pdf);
 echo "OFFICE_SALES_BILLING_OK\n";

@@ -127,4 +127,66 @@ class ReconciliationTest(unittest.TestCase):
             self.assertEqual((root/'candidate/modules/runtime/routes.php').read_text(),'keep-runtime')
             self.assertEqual((root/'candidate/.development-runtime-backups/modules/sales/routes.php').read_text(),'old-versioned-controller')
 
+    def test_candidate_includes_registered_migrations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('active', 'incoming', 'baseline'):
+                (root / name / 'migrations').mkdir(parents=True)
+            migration = Path('migrations/20261202_issued_quotation_documents.sql')
+            runtime = Path('migrations/previously-applied.sql')
+            (root / 'active' / runtime).write_text('existing migration')
+            (root / 'incoming' / migration).write_text('registered migration')
+
+            module.reconcile(root / 'active', root / 'candidate', root / 'incoming', root / 'baseline')
+
+            self.assertEqual((root / 'candidate' / migration).read_text(), 'registered migration')
+            self.assertEqual((root / 'candidate' / '.development-source' / migration).read_text(), 'registered migration')
+            self.assertEqual((root / 'candidate' / runtime).read_text(), 'existing migration')
+            self.assertFalse((root / 'active' / migration).exists())
+
+    def test_candidate_includes_registered_marketing_and_calc_schema(self):
+        repository = Path(__file__).resolve().parents[2]
+        marketing = Path('schema/20261209_marketing_content_revisions.sql')
+        calc = Path('schema/20261210_calc_ai_proposals.sql')
+        sources = {relative: (repository / 'office-independent' / relative).read_bytes()
+                   for relative in (marketing, calc)}
+        helper = (repository / 'scripts/deployment/office_test_marketing_content_migration.php').read_text()
+        self.assertIn("$candidate.'/" + marketing.as_posix() + "'", helper)
+        plan = (repository / 'office-independent/deployment/vps/OfficeCalcWorkbenchSchemaPlan.php').read_text()
+        self.assertIn("'" + calc.as_posix() + "'=>", plan)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('active', 'incoming', 'baseline'):
+                (root / name / 'schema').mkdir(parents=True)
+            for relative, source in sources.items():
+                (root / 'incoming' / relative).write_bytes(source)
+
+            module.reconcile(root / 'active', root / 'candidate', root / 'incoming', root / 'baseline')
+
+            for relative, source in sources.items():
+                with self.subTest(schema=relative.as_posix()):
+                    self.assertEqual((root / 'candidate' / relative).read_bytes(), source)
+                    self.assertEqual((root / 'candidate' / '.development-source' / relative).read_bytes(), source)
+                    self.assertFalse((root / 'active' / relative).exists())
+
+    def test_mail_gateway_update_keeps_runtime_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = Path('packages/brebo-mail-gateway/src/Infrastructure')
+            for name in ('active', 'incoming', 'baseline'):
+                (root / name / package).mkdir(parents=True)
+            transport = package / 'PostfixSendmailTransport.php'
+            mime_builder = package / 'QuotationPdfMimeMessage.php'
+            (root / 'active' / transport).write_text('deployed transport')
+            (root / 'incoming' / transport).write_text('transport with PDF support')
+            (root / 'incoming' / mime_builder).write_text('PDF mail envelope')
+
+            module.reconcile(root / 'active', root / 'candidate', root / 'incoming', root / 'baseline',
+                             office_test_authoritative=True)
+
+            self.assertEqual((root / 'candidate' / transport).read_text(), 'transport with PDF support')
+            self.assertEqual((root / 'candidate' / mime_builder).read_text(), 'PDF mail envelope')
+            self.assertEqual((root / 'candidate' / '.development-runtime-backups' / transport).read_text(), 'deployed transport')
+            self.assertEqual((root / 'active' / transport).read_text(), 'deployed transport')
+
 if __name__=='__main__':unittest.main()

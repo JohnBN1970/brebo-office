@@ -40,13 +40,16 @@ JS;
   }
 
   /** @param array{activation_token:string,expires_at:string} $invitation */
-  public static function issued(array $invitation): string {
+  public static function issued(array $invitation, string $publicHost): string {
+    if (!in_array($publicHost, ['office-test.brebobv.nl', 'brebobv.nl', 'www.brebobv.nl'], true)) {
+      throw new \RuntimeException('Invalid activation host');
+    }
     $token = $invitation['activation_token'];
     if (!preg_match('/^[A-Za-z0-9_-]{43}$/D', $token)) {
       throw new \RuntimeException('Invalid activation invitation');
     }
     // A URL fragment stays out of the landing request, server logs and previews.
-    $link = 'https://brebobv.nl/office-test/inzet/onsite/activatie-uitgeven#activation=' . $token;
+    $link = 'https://' . $publicHost . '/office-test/inzet/onsite/activatie-uitgeven#activation=' . $token;
     $text = 'BREBO OnSite: open deze persoonlijke link op je iPhone of Android-toestel met de BREBO OnSite-testapp: '
       . $link . "\nEenmalig te gebruiken; geldig tot " . $invitation['expires_at'] . ' UTC.';
     $whatsapp = 'https://wa.me/?text=' . rawurlencode($text);

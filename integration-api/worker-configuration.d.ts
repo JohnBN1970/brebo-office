@@ -4,7 +4,7 @@ interface __BaseEnv_Env {
 	API_VERSION: "1.2.0-draft";
 	WORKER_VERSION: "0.3.0";
 	OFFICE_PUBLICATION_BASE_URL: "https://sboffice.brebobv.nl";
-	OPENAI_MODEL: "gpt-5-mini";
+	OPENAI_MODEL: "gpt-6.1-terra";
 	MAX_INPUT_CHARS: "12000";
 	MAX_BODY_BYTES: "32768";
 	MAX_CLOCK_SKEW_SECONDS: "300";

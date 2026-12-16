@@ -1,0 +1,169 @@
+<?php
+declare(strict_types=1);
+
+/** Real isolated MariaDB + two authenticated controller hops. No external API or live records. */
+$dsn=getenv('TWELVEBUILD_CI_DSN');
+$user=getenv('TWELVEBUILD_CI_USER');
+$pass=getenv('TWELVEBUILD_CI_PASSWORD');
+if($dsn!=='mysql:host=127.0.0.1;port=3306;dbname=brebo_office_test;charset=utf8mb4'||$user!=='twelvebuild_ci'||$pass!=='twelvebuild_ci_fixture')
+    throw new RuntimeException('Dedicated disposable loopback 12Build fixture required.');
+$root=realpath(dirname(__DIR__));
+$db=new PDO($dsn,$user,$pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+if($db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test')throw new RuntimeException('Wrong fixture database.');
+foreach(['Client','Authentication','Invitations','InvitationMapping','SyncStore'] as $name)
+    require_once $root.'/src/Integrations/TwelveBuild/TwelveBuild'.$name.'.php';
+foreach(['OfficeCrmRelationsSchema','OfficeIntakeLeadLinkSchema'] as $name)require_once $root.'/src/Crm/'.$name.'.php';
+require_once $root.'/src/Intake/OfficeCanonicalIntakeSchema.php';
+require_once $root.'/deployment/vps/OfficeTwelveBuildSyncSchema.php';
+
+use Brebo\Office\Integrations\TwelveBuild\{TwelveBuildClient,TwelveBuildAuthentication,TwelveBuildInvitations,TwelveBuildSyncStore};
+use Brebo\Office\Crm\{OfficeCrmRelationsSchema,OfficeIntakeLeadLinkSchema};
+use Brebo\Office\Intake\OfficeCanonicalIntakeSchema;
+
+$expect=static function(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);};
+$db->exec('CREATE TABLE office_development_migrations(migration_id VARCHAR(128) PRIMARY KEY,checksum CHAR(64) NOT NULL) ENGINE=InnoDB');
+$expect(OfficeTwelveBuildSyncSchema::plan($db,$root)['status']==='PENDING','New migration not pending.');
+OfficeTwelveBuildSyncSchema::install($db,$root);
+OfficeTwelveBuildSyncSchema::install($db,$root);
+$expect(OfficeTwelveBuildSyncSchema::plan($db,$root)['status']==='VERIFIED','Migration not verified.');
+$expect((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===1,'Migration replay duplicated ledger.');
+$db->exec(OfficeCrmRelationsSchema::statements()[0]);
+$db->exec('CREATE TABLE office_buildings(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
+$db->exec("CREATE TABLE office_crm_leads(id BIGINT UNSIGNED PRIMARY KEY,relation_id BIGINT UNSIGNED NULL,status VARCHAR(24),converted_opportunity_id BIGINT UNSIGNED NULL,title VARCHAR(255)) ENGINE=InnoDB");
+foreach(OfficeCanonicalIntakeSchema::statements() as $sql)$db->exec($sql);
+foreach(OfficeIntakeLeadLinkSchema::statements() as $sql)$db->exec($sql);
+$db->exec("INSERT INTO office_crm_relations(id,relation_kind,display_name,chamber_of_commerce,status) VALUES
+ (1,'company','Fictieve relatie','00123456','active'),(2,'organization','Fictief dubbel A','12345678','active'),
+ (3,'company','Fictief dubbel B','12345678','archived')");
+$db->exec("INSERT INTO office_crm_leads VALUES(101,1,'active',NULL,'Fictieve bestaande lead')");
+$db->exec('CREATE TABLE office_operator_accounts(id BIGINT UNSIGNED PRIMARY KEY,username VARCHAR(128),active TINYINT,can_edit_crm TINYINT) ENGINE=InnoDB');
+$db->exec('CREATE TABLE office_operator_sessions(token_hash CHAR(64) PRIMARY KEY,operator_id BIGINT UNSIGNED,expires_at DATETIME,revoked_at DATETIME NULL) ENGINE=InnoDB');
+$db->exec('CREATE TABLE office_module_permissions(operator_id BIGINT UNSIGNED,module VARCHAR(32),permission VARCHAR(32),PRIMARY KEY(operator_id,module,permission)) ENGINE=InnoDB');
+$db->exec("INSERT INTO office_operator_accounts VALUES(7,'Fictieve reviewer',1,1),(8,'Fictieve lezer',1,0),(9,'CRM zonder Marketing',1,1)");
+$db->exec("INSERT INTO office_module_permissions VALUES(7,'marketing','read'),(7,'marketing','review'),(8,'marketing','read'),(8,'marketing','review')");
+$tokens=[];
+$session=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
+foreach([7,8,9] as $actor){
+    $tokens[(string)$actor]=bin2hex(random_bytes(32));
+    $session->execute([hash('sha256',$tokens[(string)$actor]),$actor,gmdate('Y-m-d H:i:s',time()+3600)]);
+}
+$row=static fn(int $id,string $revision='1760000000',string $status='closed'):array=>[
+    'id'=>$id,'status'=>$status,'lastUpdated'=>$revision,
+    'project'=>['name'=>$id===11?'Fictieve <script>actuele aanvraag</script>':'Fictief archief '.$id],
+    'contractor'=>['name'=>'Fictieve aannemer','cocNumber'=>$id===11?'00123456':'12345678'],
+];
+$recent=[$row(11,'1760000000','open')];
+$archive=array_map(static fn(int $id):array=>$row($id),range(1,10));
+$transport=static function(string $url,array $request)use(&$recent,&$archive):array{
+    if(str_ends_with($url,'/tokens'))return ['token'=>'fixture-token'];
+    $q=$request['query'];$all=$q['type']==='recent'?$recent:$archive;
+    $page=array_slice($all,$q['offset'],$q['limit']);
+    return ['count'=>['total'=>count($all),'result'=>count($page)],'rows'=>$page];
+};
+$api=new TwelveBuildInvitations(new TwelveBuildClient('https://example.invalid','fixture-key','/tokens',$transport),
+    static fn(string $key):array=>TwelveBuildAuthentication::request('fixture',$key),[TwelveBuildAuthentication::class,'parse']);
+$store=new TwelveBuildSyncStore($db);
+$expect($store->synchronize($api)===['generation'=>1,'recent'=>1,'archive'=>10,'unique'=>11],'MariaDB sync 1 failed.');
+$expect($store->synchronize($api)===['generation'=>2,'recent'=>1,'archive'=>10,'unique'=>11],'MariaDB sync replay failed.');
+$expect((int)$db->query('SELECT COUNT(*) FROM office_twelvebuild_invitations')->fetchColumn()===11,'MariaDB replay created duplicates.');
+$expect((int)$db->query('SELECT COUNT(*) FROM office_intake_requests')->fetchColumn()===0,'Worker wrote canonical intake.');
+
+$dir=sys_get_temp_dir().'/twelvebuild-http-'.bin2hex(random_bytes(8));
+mkdir($dir,0700);mkdir($dir.'/sessions',0700);
+file_put_contents($dir.'/router.php','<?php $_SERVER["HTTPS"]="on"; '
+    .'if(($_GET["_case"]??"")==="schema-off")putenv("OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED=disabled"); '
+    .'$routes=["/office-test/marketing/12build"=>"office-marketing-workspace.php","/office-test/crm/aanvragen/intake-koppelen"=>"office-crm-intake-lead-link.php"]; '
+    .'$path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);if(!isset($routes[$path])){http_response_code(404);exit;}require '.var_export($root.'/public/',true).'.$routes[$path];');
+$socket=stream_socket_server('tcp://127.0.0.1:0');$address=stream_socket_get_name($socket,false);fclose($socket);
+$env=array_merge(getenv(),[
+    'OFFICE_BASE_PATH'=>'/office-test','OFFICE_PUBLIC_HOST'=>$address,'OFFICE_PRIVATE_ROOT'=>$root,
+    'OFFICE_INTAKE_PDO_DSN'=>$dsn,'OFFICE_INTAKE_DB_USER'=>$user,'OFFICE_INTAKE_DB_PASSWORD'=>$pass,
+    'OFFICE_TEST_CRM_ENABLED'=>'enabled','OFFICE_CRM_AUTH_MODE'=>'session_only','OFFICE_CRM_SESSION_MODE'=>'enabled',
+    'OFFICE_LOGIN_ENABLED'=>'enabled','OFFICE_CRM_LEADS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CRM_LEADS_WRITE_ENABLED'=>'enabled',
+    'OFFICE_INTAKE_LEAD_LINK_SCHEMA_VERIFIED'=>'enabled','OFFICE_TEST_MARKETING_ENABLED'=>'enabled',
+    'OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED'=>'enabled','OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED'=>'enabled',
+    'OFFICE_TWELVEBUILD_CRM_HANDOFF_ENABLED'=>'enabled','OFFICE_MARKETING_CONTENT_SCHEMA_VERIFIED'=>'disabled',
+    'OFFICE_NATIVE_PROJECTS_ENABLED'=>'disabled','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED'=>'disabled',
+    'OFFICE_TEST_AI_PROPOSALS_ENABLED'=>'disabled',
+]);
+$process=proc_open([PHP_BINARY,'-d','session.save_path='.$dir.'/sessions','-d','session.use_strict_mode=1','-S',$address,$dir.'/router.php'],
+    [0=>['pipe','r'],1=>['file',$dir.'/server.log','a'],2=>['file',$dir.'/server.log','a']],$pipes,$root,$env);
+if(!is_resource($process))throw new RuntimeException('Fixture HTTP server unavailable.');
+$jars=['anonymous'=>[]];
+foreach($tokens as $actor=>$token)$jars[$actor]=['office_test_session'=>$token];
+$request=static function(string $actor,string $path,?array $post=null)use($address,&$jars):array{
+    $headers=['Cookie: '.implode('; ',array_map(static fn($k,$v)=>$k.'='.$v,array_keys($jars[$actor]),array_values($jars[$actor])))];
+    if($post!==null)$headers[]='Content-Type: application/x-www-form-urlencoded';
+    $ctx=stream_context_create(['http'=>['ignore_errors'=>true,'follow_location'=>0,'timeout'=>10,
+        'method'=>$post===null?'GET':'POST','header'=>implode("\r\n",$headers),'content'=>$post===null?'':http_build_query($post,'','&',PHP_QUERY_RFC3986)]]);
+    $body=file_get_contents('http://'.$address.$path,false,$ctx);$response=$http_response_header??[];
+    preg_match('~HTTP/\S+\s+(\d+)~',$response[0]??'',$m);
+    $location=null;
+    foreach($response as $header){
+        if(preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i',$header,$cookie))$jars[$actor][$cookie[1]]=$cookie[2];
+        if(str_starts_with($header,'Location: '))$location=substr($header,10);
+    }
+    return ['status'=>(int)($m[1]??0),'body'=>(string)$body,'location'=>$location];
+};
+$inputs=static function(string $html):array{
+    $dom=new DOMDocument();$previous=libxml_use_internal_errors(true);$dom->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+    libxml_clear_errors();libxml_use_internal_errors($previous);$xp=new DOMXPath($dom);$values=[];
+    foreach($xp->query('//form//input[@type="hidden"]') as $node)$values[$node->getAttribute('name')]=$node->getAttribute('value');
+    foreach($xp->query('//form//input[@name="intake_id"]') as $node)$values['intake_id']=$node->getAttribute('value');
+    return $values;
+};
+$route='/office-test/marketing/12build';
+try{
+    fclose($pipes[0]);$started=false;
+    for($i=0;$i<100;$i++){if($c=@stream_socket_client('tcp://'.$address,$errno,$errstr,0.1)){fclose($c);$started=true;break;}usleep(50000);}
+    $expect($started,'HTTP fixture did not start.');
+    $expect($request('anonymous',$route)['status']===302,'Anonymous Marketing access.');
+    $ungranted=$request('9',$route);
+    $expect($ungranted['status']===200&&!str_contains($ungranted['body'],'data-provider-id='),'CRM-only user saw provider staging.');
+    $reader=$request('8',$route);
+    $expect($reader['status']===200&&substr_count($reader['body'],'data-provider-id=')===11&&!str_contains($reader['body'],'name="fingerprint"'),'Read-only Marketing permission failed.');
+    $page=$request('7',$route);
+    $expect($page['status']===200&&substr_count($page['body'],'data-provider-id=')===11&&substr_count($page['body'],'name="fingerprint"')===1,'Reviewed Marketing workspace not available.');
+    $expect(str_contains($page['body'],'data-relation-state="candidate"')&&str_contains($page['body'],'data-relation-state="ambiguous"')
+        &&str_contains($page['body'],'&lt;script&gt;actuele aanvraag&lt;/script&gt;'),'MySQL relation or escaped provider view failed.');
+    $expect(!str_contains($request('7',$route.'?_case=schema-off')['body'],'data-provider-id='),'Disabled schema leaked provider records.');
+    $fields=$inputs($page['body'])+['disciplines'=>['bouw'],'confirmed'=>'yes'];
+    $expect(isset($fields['csrf'],$fields['fingerprint'],$fields['external_id']),'Review inputs absent.');
+    $expect($request('7',$route,array_replace($fields,['csrf'=>'bad']))['status']===403,'Invalid CSRF accepted.');
+    $db->exec("DELETE FROM office_module_permissions WHERE operator_id=7 AND module='marketing' AND permission='review'");
+    $expect($request('7',$route,$fields)['status']===403,'Revoked review grant accepted.');
+    $db->exec("INSERT INTO office_module_permissions VALUES(7,'marketing','review')");
+    $expect($request('7',$route,array_replace($fields,['external_id'=>'1']))['status']===409,'Archive transferred.');
+    $recent=[$row(11,'1760000001','open')];
+    $store->synchronize($api);
+    $expect($request('7',$route,$fields)['status']===409,'Stale reviewed source transferred.');
+    $fresh=$request('7',$route);
+    $fields=$inputs($fresh['body'])+['disciplines'=>['bouw'],'confirmed'=>'yes'];
+    $expect((int)$db->query("SELECT GET_LOCK('office_test_twelvebuild_sync',0)")->fetchColumn()===1,'Fixture sync lock unavailable.');
+    try{$expect($request('7',$route,$fields)['status']===409,'Concurrent sync review was accepted.');}
+    finally{$db->query("SELECT RELEASE_LOCK('office_test_twelvebuild_sync')");}
+    $expect($request('7',$route,array_replace($fields,['confirmed'=>'no']))['status']===400,'Missing confirmation accepted.');
+    $transfer=$request('7',$route,$fields);
+    $expect($transfer['status']===303&&is_string($transfer['location'])&&preg_match('~^/office-test/crm/aanvragen/intake-koppelen\?intake_id=[1-9][0-9]*$~D',$transfer['location'])===1,'Canonical review transfer failed.');
+    $id=(int)$db->query("SELECT id FROM office_intake_requests WHERE source='twelvebuild'")->fetchColumn();
+    $expect($id>0&&(int)$db->query('SELECT COUNT(*) FROM office_intake_requests')->fetchColumn()===1,'Canonical intake count mismatch.');
+    $expect((int)$db->query('SELECT COUNT(*) FROM office_crm_leads')->fetchColumn()===1,'Review created a duplicate lead.');
+    $fresh=$request('7',$route);
+    $retry=$request('7',$route,$inputs($fresh['body'])+['disciplines'=>['bouw'],'confirmed'=>'yes']);
+    $expect($retry['status']===303&&$retry['location']===$transfer['location'],'Canonical replay changed request id.');
+    $expect((int)$db->query('SELECT COUNT(*) FROM office_intake_events')->fetchColumn()===1,'Canonical replay duplicated intake events.');
+    $link=$request('7',$transfer['location']);
+    $expect($link['status']===200,'Existing CRM verification form unavailable.');
+    $linkFields=$inputs($link['body'])+['lead_id'=>'101','identity_verified'=>'yes'];
+    $expect($request('7',$transfer['location'],array_replace($linkFields,['identity_verified'=>'no']))['status']===400,'Unverified CRM link accepted.');
+    $linked=$request('7',$transfer['location'],$linkFields);
+    $expect($linked['status']===303&&$linked['location']==='/office-test/crm/aanvragen/detail?id=101','Verified existing lead link failed.');
+    $saved=$db->query('SELECT intake_id,lead_id,verified_by,verified_at FROM office_intake_lead_links')->fetch(PDO::FETCH_ASSOC);
+    $expect(is_array($saved)&&(int)$saved['intake_id']===$id&&(int)$saved['lead_id']===101&&$saved['verified_by']==='7'&&$saved['verified_at']!==null,'CRM audit link missing.');
+    $expect((int)$db->query('SELECT COUNT(*) FROM office_crm_leads')->fetchColumn()===1,'CRM verification duplicated lead.');
+    echo "12Build native migration, two syncs, authenticated Marketing, reviewed canonical intake and verified CRM link PASS\n";
+}finally{
+    proc_terminate($process);proc_close($process);
+    foreach(glob($dir.'/sessions/*')?:[] as $path)@unlink($path);
+    @rmdir($dir.'/sessions');@unlink($dir.'/router.php');@unlink($dir.'/server.log');@rmdir($dir);
+}

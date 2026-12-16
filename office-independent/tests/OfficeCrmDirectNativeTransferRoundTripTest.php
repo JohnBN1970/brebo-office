@@ -1,0 +1,87 @@
+<?php
+declare(strict_types=1);
+require_once dirname(__DIR__).'/src/Crm/OfficeCrmDirectProjectAcceptance.php';
+use Brebo\Office\Crm\OfficeCrmDirectProjectAcceptance;
+
+$db=new PDO('sqlite::memory:',null,null,[
+    PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
+    PDO::ATTR_EMULATE_PREPARES=>false,
+]);
+$db->exec('PRAGMA foreign_keys=ON');
+$db->exec(<<<'SQL'
+CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER UNIQUE,direct_project_id INTEGER UNIQUE);
+CREATE TABLE office_quotations(id INTEGER,opportunity_id INTEGER,status TEXT);
+CREATE TABLE office_calc_crm_drafts(id INTEGER,opportunity_id INTEGER);
+CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER UNIQUE,quotation_id INTEGER,acceptance_kind TEXT,evidence_document_id INTEGER,accepted_by_operator_id INTEGER,accepted_at TEXT,contract_amount_ex_vat_cents INTEGER,idempotency_key TEXT UNIQUE);
+CREATE TABLE office_documents(id INTEGER,original_id INTEGER,lifecycle_status TEXT);
+CREATE TABLE office_document_originals(id INTEGER,sha256 TEXT,byte_size INTEGER);
+CREATE TABLE office_document_contexts(document_id INTEGER,context_type TEXT,context_id TEXT,relation_role TEXT);
+INSERT INTO office_documents VALUES(20,21,'active');
+INSERT INTO office_document_originals VALUES(21,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',100);
+INSERT INTO office_document_contexts VALUES(20,'organization','5','contractual');
+CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER,can_edit_crm INTEGER);
+CREATE TABLE office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT);
+CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY);
+CREATE TABLE office_crm_opportunities(id INTEGER PRIMARY KEY,relation_id INTEGER,title TEXT,stage TEXT,status TEXT);
+CREATE TABLE office_projects(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,status TEXT NOT NULL);
+CREATE TABLE office_project_memberships(project_id INTEGER,operator_id INTEGER,permission TEXT);
+CREATE TABLE office_calc_crm_acceptance_transfers(crm_opportunity_id INTEGER,office_project_id INTEGER);
+CREATE TABLE office_crm_direct_project_transfers(
+    opportunity_id INTEGER PRIMARY KEY,
+    project_id INTEGER UNIQUE NOT NULL,
+    relation_id INTEGER NOT NULL,
+    FOREIGN KEY (opportunity_id) REFERENCES office_crm_opportunities(id),
+    FOREIGN KEY (project_id) REFERENCES office_projects(id),
+    FOREIGN KEY (relation_id) REFERENCES office_crm_relations(id)
+);
+INSERT INTO office_operator_accounts VALUES (7,1,1),(8,0,1),(9,1,0);
+INSERT INTO office_module_permissions VALUES (7,'projects','create'),(8,'projects','create'),(9,'projects','create');
+INSERT INTO office_crm_relations VALUES (5);
+INSERT INTO office_crm_opportunities VALUES
+    (101,5,'FICTIEF direct gegund','won','closed'),
+    (102,5,'FICTIEF niet gegund','prospect','open'),
+    (103,5,'FICTIEF via calc gegund','won','closed'),
+    (104,5,'FICTIEF zonder bevoegdheid','won','closed');
+INSERT INTO office_calc_crm_acceptance_transfers VALUES (103,77);
+SQL
+);
+$accept=new OfficeCrmDirectProjectAcceptance($db);
+function expectReject(callable $f,string $label): void {
+    try { $f(); } catch (DomainException|RuntimeException|PDOException $e) { return; }
+    throw new RuntimeException('Expected direct transfer rejection: '.$label);
+}
+expectReject(fn()=>$accept->transferForOperator(7,102),'not won');
+expectReject(fn()=>$accept->transferForOperator(7,103),'existing calculation transfer');
+expectReject(fn()=>$accept->transferForOperator(8,104),'inactive operator');
+expectReject(fn()=>$accept->transferForOperator(99,104),'unprivileged operator');
+expectReject(fn()=>$accept->transferForOperator(7,101),'missing acceptance');
+expectReject(fn()=>$accept->transferForOperator(7,101,999,'1500,25'),'missing document');
+expectReject(fn()=>$accept->transferForOperator(9,101,20,'1500,25'),'no CRM write permission');
+$db->exec("INSERT INTO office_quotations VALUES(1,101,'sent')");
+expectReject(fn()=>$accept->transferForOperator(7,101,20,'1500,25'),'issued quotation');
+$db->exec('DELETE FROM office_quotations');
+if ((int)$db->query('SELECT COUNT(*) FROM office_commercial_acceptances')->fetchColumn()!==0) throw new RuntimeException('Rejected evidence persisted');
+$first=$accept->transferForOperator(7,101,20,'1500,25');
+if ((int)$db->query('SELECT contract_amount_ex_vat_cents FROM office_commercial_acceptances')->fetchColumn()!==150025) throw new RuntimeException('Incorrect direct order value');
+if (\Brebo\Office\Crm\OfficeOrderNumbers::directAward($db,$first)!=='G-000001-01') throw new RuntimeException('Gunningsnummer ontbreekt');
+$second=$accept->transferForOperator(7,101);
+expectReject(fn()=>$accept->transferForOperator(9,101),'authorized creator cannot view other project');
+$db->exec("INSERT INTO office_project_memberships VALUES ({$first},9,'read')");
+if ($accept->transferForOperator(9,101)!==$first) throw new RuntimeException('Read-only member cannot access idempotent handoff');
+$db->exec("DELETE FROM office_project_memberships WHERE operator_id=9");
+$db->exec("DELETE FROM office_project_memberships WHERE operator_id=7");
+expectReject(fn()=>$accept->transferForOperator(7,101),'creator membership revoked');
+$db->exec("INSERT INTO office_project_memberships VALUES ({$first},7,'manage')");
+if ($accept->transferForOperator(7,101)!==$first) throw new RuntimeException('Restored creator access was not honored');
+$db->exec('INSERT INTO office_calc_crm_acceptance_transfers VALUES (101,77)');
+expectReject(fn()=>$accept->transferForOperator(7,101),'conflicting Calc mapping on repeat');
+$db->exec('DELETE FROM office_calc_crm_acceptance_transfers WHERE crm_opportunity_id=101');
+expectReject(fn()=>$accept->transferForOperator(8,101),'idempotent request by inactive actor');
+expectReject(fn()=>$accept->transferForOperator(99,101),'idempotent request by unprivileged actor');
+if ($first!==$second || $first<1) throw new RuntimeException('Direct transfer is not idempotent');
+if ((int)$db->query('SELECT COUNT(*) FROM office_projects')->fetchColumn()!==1) throw new RuntimeException('Duplicate project created');
+$project=$db->query('SELECT status FROM office_projects')->fetchColumn();
+if ($project!=='preparation') throw new RuntimeException('Direct project incorrectly started execution');
+if ((int)$db->query('SELECT COUNT(*) FROM office_project_memberships')->fetchColumn()!==1) throw new RuntimeException('Creator project access not persisted');
+if ((int)$db->query('SELECT COUNT(*) FROM office_crm_direct_project_transfers')->fetchColumn()!==1) throw new RuntimeException('Mapping was not persisted');
+echo "CRM_DIRECT_NATIVE_TRANSFER_ROUNDTRIP=PASS\n";

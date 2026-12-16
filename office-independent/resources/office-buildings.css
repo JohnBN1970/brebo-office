@@ -1,0 +1,60 @@
+.office-buildings{font:16px system-ui,sans-serif;background:var(--office-ground,#f4f6f9);color:var(--office-ink,#1b2634);margin:0}
+.office-buildings main{width:100%;max-width:1300px;margin:0 auto;padding:24px;min-width:0}
+.office-buildings main section{background:var(--office-surface,#fff);border:1px solid var(--office-line,#dbe1e8);border-radius:8px;padding:20px;margin:16px 0;scroll-margin-top:80px}
+.office-buildings main table{width:100%;border-collapse:collapse}
+.office-buildings main th,.office-buildings main td{text-align:left;padding:10px;border-bottom:1px solid var(--office-line,#dbe1e8)}
+.office-buildings main a{color:var(--office-blue,#175a91)}
+.office-buildings main dl{display:grid;grid-template-columns:minmax(120px,1fr) 3fr;gap:8px 16px}.office-buildings main dd{margin:0;overflow-wrap:anywhere}.office-buildings main dt{font-weight:600}
+.office-buildings main details{margin:12px 0}.office-buildings main summary{cursor:pointer;font-weight:600}.office-buildings main input:not([type=hidden]),.office-buildings main select,.office-buildings main button{font:inherit;padding:9px;max-width:100%}
+.office-building-address-input{width:min(500px,80%)}.office-building-map{margin:20px 0 0}.office-building-map img{max-width:100%;height:auto;border-radius:8px}
+.office-dossier-nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.office-dossier-nav a{border:1px solid var(--office-line,#dbe1e8);border-radius:6px;padding:8px 12px;text-decoration:none}
+@media(max-width:650px){.office-buildings main{padding:16px}.office-buildings main section{overflow-x:auto}.office-buildings main dl{grid-template-columns:1fr}.office-buildings main dd{margin-bottom:8px}}
+
+.office-buildings *{box-sizing:border-box}
+.office-building-projects{max-width:100%;overflow-x:auto}.office-building-projects table{min-width:460px}
+
+/* Square building map cards; no inline styles or map scripts required. */
+.office-building-card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:18px}
+.office-buildings main .office-building-card{position:relative;display:flex;flex-direction:column;justify-content:flex-end;aspect-ratio:1/1;min-width:0;overflow:hidden;isolation:isolate;border:1px solid var(--office-line,#dbe1e8);border-radius:12px;background:var(--office-ground,#e5ebf1);color:var(--office-ink,#1b2634);text-decoration:none;transition:box-shadow .18s ease,border-color .18s ease}
+.office-building-card-image{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.72;transition:opacity .2s ease;z-index:-1}
+.office-buildings main .office-building-card:hover,.office-buildings main .office-building-card:focus-visible{border-color:var(--office-blue,#175a91);box-shadow:0 6px 20px rgba(0,0,0,.16)}
+.office-building-card:hover .office-building-card-image,.office-building-card:focus-visible .office-building-card-image{opacity:1}
+.office-building-card:focus-visible{outline:3px solid var(--office-blue,#175a91);outline-offset:3px}
+.office-building-card-info{display:flex;flex-direction:column;gap:4px;padding:12px;background:var(--office-surface,#fff);overflow-wrap:anywhere;max-height:58%;overflow:auto}
+.office-building-card-info strong{font-size:1.04rem;line-height:1.3}
+.office-building-card-address,.office-building-card-counts{font-size:.82rem;line-height:1.35}
+.office-building-card-source{position:absolute;top:8px;right:8px;padding:3px 6px;border-radius:4px;background:var(--office-surface,#fff);font-size:.68rem}
+.office-building-card-pin{position:absolute;top:50%;left:50%;width:14px;height:14px;background:#175a91;border:2px solid #fff;border-radius:50% 50% 50% 0;transform:translate(-50%,-100%) rotate(-45deg);box-shadow:0 1px 5px #0006;pointer-events:none}
+.office-building-card-no-location{position:absolute;top:34%;left:12px;right:12px;text-align:center;font-size:.88rem}
+@media(prefers-reduced-motion:reduce){.office-building-card,.office-building-card-image{transition:none!important}}
+
+/* Dossier header: PDOK imagery and native building zone overlay. */
+.office-building-map-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px;align-items:start}
+.office-building-map-stage{position:relative;aspect-ratio:8/5;width:100%;overflow:hidden;border-radius:10px;background:var(--office-ground,#e5ebf1)}
+.office-building-map-stage img,.office-building-map-stage svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.office-building-map-stage img{object-fit:contain}
+.office-building-map-editable{cursor:crosshair}
+.office-building-map-centre{fill:#fff;stroke:#175a91;stroke-width:3}
+.office-building-map-zone{fill:#2476d3;fill-opacity:.22;stroke:#075ac1;stroke-width:2}
+.office-building-map-draft{fill:#f59e0b;fill-opacity:.2;stroke:#c76a00;stroke-width:2;stroke-dasharray:6 4;pointer-events:none}
+.office-building-map-tools{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:8px}
+.office-building-zone-panel h3{margin:0 0 8px}
+.office-building-zone-panel form{display:grid;gap:10px}
+.office-building-zone-panel form label{display:grid;gap:4px}
+.office-building-zone-panel form input{width:100%}
+.office-building-zone-panel form button{justify-self:start}
+.office-building-zone-list{padding-left:20px;max-height:160px;overflow:auto}
+@media(max-width:850px){.office-building-map-layout{grid-template-columns:1fr}}
+
+/* Full-width building dossier, including the operational sections below the map. */
+.office-buildings main.office-building-dossier{width:100%;max-width:none;min-width:0;margin-inline:0}
+.office-building-dossier-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.office-buildings main .office-building-dossier-grid>section{min-width:0;margin:0;overflow-x:auto}
+.office-building-dossier-grid>#opnames,.office-building-dossier-grid>#locatie{grid-column:1/-1}
+.office-building-dossier-grid>section table{max-width:100%}
+.office-building-dossier-grid>section input,.office-building-dossier-grid>section select,.office-building-dossier-grid>section textarea{max-width:100%}
+@media(max-width:1050px){.office-building-dossier-grid{grid-template-columns:minmax(0,1fr)}}
+
+.office-building-dossier-grid.office-building-dossier-single{grid-template-columns:minmax(0,1fr)}
+.office-building-dossier-grid:empty{display:none}
+.office-buildings main .office-building-tabs a[aria-current=page]{color:var(--office-ink,#175a91);background:var(--office-ground,#e5f1fb);border-color:var(--office-blue,#175a91);font-weight:750}

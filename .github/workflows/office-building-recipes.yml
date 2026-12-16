@@ -1,0 +1,31 @@
+name: Office building recipe proposals
+on:
+  pull_request:
+    paths:
+      - 'office-independent/src/Building/**'
+      - 'office-independent/tests/OfficeBuildingServiceRouterTest.php'
+      - 'office-independent/tests/OfficeBuildingRecipeProposalTest.php'
+      - 'office-independent/tests/OfficeDealBuildingRecipeContextTest.php'
+      - 'office-independent/tests/OfficeDealBuildingRealElementsTest.php'
+      - 'office-independent/public/office-calc-crm-workbench.php'
+      - '.github/workflows/office-building-recipes.yml'
+  workflow_dispatch:
+jobs:
+  recipes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PHP SQLite
+        run: sudo apt-get update && sudo apt-get install -y php-sqlite3
+      - name: Validate building recipe sources
+        run: |
+          php -l office-independent/src/Building/OfficeBuildingServiceRouter.php
+          php -l office-independent/src/Building/OfficeBuildingRecipeProposal.php
+          php -l office-independent/src/Building/OfficeDealBuildingRecipeContext.php
+          php -l office-independent/public/office-calc-crm-workbench.php
+      - name: Execute recipe integration tests
+        run: |
+          php office-independent/tests/OfficeBuildingServiceRouterTest.php
+          php office-independent/tests/OfficeBuildingRecipeProposalTest.php
+          php office-independent/tests/OfficeDealBuildingRecipeContextTest.php
+          php office-independent/tests/OfficeDealBuildingRealElementsTest.php

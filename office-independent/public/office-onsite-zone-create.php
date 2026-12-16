@@ -60,9 +60,14 @@ try {
     http_response_code(403);
     exit('Niet aangemeld.');
   }
+  $nativeOperatorId = filter_var($operator->operatorId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+  if (!is_int($nativeOperatorId) || (string) $nativeOperatorId !== $operator->operatorId) {
+    http_response_code(403);
+    exit('Geen projectbeheerrechten.');
+  }
   $access = new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
   $authorized = static fn(string $id): bool => $id === (string) $projectId
-    && $access->canManage($operator->operatorId, $projectId);
+    && $access->canManage($nativeOperatorId, $projectId);
   if (!$authorized((string) $projectId)) {
     http_response_code(403);
     exit('Geen projectbeheerrechten.');
