@@ -208,12 +208,12 @@ window.addEventListener('load', () => setTimeout(() => {
   if (!isCalcStart && !isInzet && !isMail && !isSales) check(cards.length > 0, 'No visible dashboard cards');
   if (isProjectWorkspace) {
     const primary = document.querySelector('nav.project-workspace-nav[aria-label="Projectdossier onderdelen"]');
-    const work = document.querySelector('nav.project-workspace-nav[aria-label="Werkonderdelen"]');
+    const work = document.querySelector('nav.project-workspace-nav.project-work-nav');
     const tiles = [...(primary?.querySelectorAll('a.project-workspace-tile') || [])];
-    const expected = ['Overzicht','Werk','Werkbegroting','Inzet','Inkoop','Verkoop','Dossier','VGM'];
-    const columns = config.width > 1050 ? 4 : 2;
-    check(tiles.length === 8 && tiles.every((tile,i) => tile.querySelector('.project-workspace-tile-label')?.textContent === expected[i]), 'Eight agreed project cards missing or in wrong order');
-    check(primary && getComputedStyle(primary).display === 'grid' && getComputedStyle(primary).gridTemplateColumns.split(' ').length === columns,'Project tiles do not use the responsive four/two column grid');
+    const expected = ['Overzicht','Werkvoorbereiding','Uitvoering','Finance','Dossier'];
+    const columns = config.width > 1050 ? 5 : 2;
+    check(tiles.length === 5 && tiles.every((tile,i) => tile.querySelector('.project-workspace-tile-label')?.textContent === expected[i]), 'Five agreed project cards missing or in wrong order');
+    check(primary && getComputedStyle(primary).display === 'grid' && getComputedStyle(primary).gridTemplateColumns.split(' ').length === columns,'Project tiles do not use the responsive five/two column grid');
     check(tiles.every(tile => visible(tile.querySelector('svg')) && visible(tile.querySelector('small')) && tile.getBoundingClientRect().height >= 85),'Project card icon, description or card height missing');
     check(primary?.querySelectorAll('[aria-current=page]').length === 1,'Project card selection ambiguous');
     check(!!document.querySelector('.project-workspace-heading .project-workspace-status'),'Compact project status header missing');
@@ -251,9 +251,9 @@ window.addEventListener('load', () => setTimeout(() => {
       check(!!grid && getComputedStyle(grid).display==='grid' && getComputedStyle(grid).gridTemplateColumns.split(' ').length===(config.width>650?2:1),'Dashboard card grid not responsive');
       check(!dashboard?.querySelector('[style]'),'Dashboard uses inline CSS');
     } else if (['project-handover','project-packages'].includes(config.fixture)) {
-      check(work?.querySelectorAll('a.project-workspace-tile').length === 6,'Six work cards missing');
+      check(work?.querySelectorAll('a.project-workspace-tile').length === (config.fixture==='project-handover'?4:6),'Workflow section cards missing');
       check(work && getComputedStyle(work).display === 'grid' && getComputedStyle(work).gridTemplateColumns.split(' ').length === (config.width > 1050 ? 3 : 2),'Work cards are not the agreed three/two column grid');
-      const selected=config.fixture==='project-handover'?'Oplevering':'Werkpakketten';
+      const selected=config.fixture==='project-handover'?'Oplevering':'Werkpakketten en instructies';
       check(work?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent === selected,'Work card selection incorrect');
       if(config.fixture==='project-handover') check(document.querySelectorAll('.project-handover-metric').length===5,'Five handover counters missing');
       else {
@@ -262,8 +262,8 @@ window.addEventListener('load', () => setTimeout(() => {
         check(getComputedStyle(document.querySelector('.project-package-grid')).display==='grid','Package grid CSS missing');
       }
     } else {
-      const selected=isExecution?'Werkbegroting':'Dossier';
-      check(!work && primary?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent===selected,'Project card context incorrect');
+      const selected=isExecution?'Finance':'Dossier';
+      check((isExecution ? work?.querySelectorAll('a.project-workspace-tile').length===2 && work?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent==='Werkbegroting' : !work) && primary?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent===selected,'Project card context incorrect');
       if(!isExecution) {
         const categories=document.querySelector('.project-category-grid');
         check(categories?.querySelectorAll('a.project-category-card').length===10 && getComputedStyle(categories).display==='grid','Dossier category card grid missing');
