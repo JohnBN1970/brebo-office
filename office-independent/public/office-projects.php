@@ -321,8 +321,24 @@ if ($inzetView) {
         echo \Brebo\Office\Inzet\OfficeInzetWeekCalendar::render($allProjectSessions, $weekStart, $escape, $projectNames,$exactNet);
         echo '<p>Open de projectverdeling onder een medewerker voor de uitsplitsing per werkdag.</p>';
       }
+      // Never mix real attendance details into the demonstrative calendar.
+      if (!$demoMode) {
       echo '<h3>Details en afwijkingen per project · week ' . $escape($weekStart->format('W / o')) . '</h3>';
       require_once dirname(__DIR__).'/src/Inzet/OfficeInzetCalendar.php';
+      require_once dirname(__DIR__).'/src/Dashboard/OfficeLabourWeeks.php';
+      $signalNow=new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels'));
+      $signalCount=static function(array $evidence)use($weekStart,$signalNow):?int {
+        if (getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')!=='enabled'||$evidence===[]) return null;
+        try {
+          return \Brebo\Office\Dashboard\OfficeLabourWeeks::clock($evidence,$weekStart,$signalNow)['anomalies'];
+        } catch(Throwable) {
+          return null;
+        }
+      };
+      // The portfolio is bounded to 100 projects. Do not imply completeness at that limit.
+      $totalSignals=count($projects)<100&&count($netEvidence)===count($projects)?$signalCount($netEvidence):null;
+      echo '<p role="status">Kloksignalen (alle projecten): '.($totalSignals===null?'onbekend':$totalSignals).'</p>';
+      echo '<p>Dezelfde klokcontrole als op het hoofddashboard. Bronmeldingen staan apart; projectaantallen zijn niet optelbaar bij projectoverstijgende afwijkingen.</p>';
       $weekFrom=$weekStart->getTimestamp(); $weekTo=$weekStart->modify('+7 days')->getTimestamp();
       $todayLocal=(new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels')))->setTime(0,0)->getTimestamp();
       $stamp=static fn(string $at):int=>\Brebo\Office\Inzet\OfficeInzetCalendar::timestamp($at);
@@ -332,7 +348,7 @@ if ($inzetView) {
         $detailUrl=$base.'/projecten/detail?'.http_build_query(['id'=>$projectId,'tab'=>'arbeid-inzet','year'=>$weekStart->format('o'),'week'=>$weekStart->format('W')]);
         echo '<section><h4>'.$escape((string)$project['title']).' · <a href="'.$escape($detailUrl).'">Open Arbeid / beoordelen ↗</a></h4>';
         if ($result===null||!$result['available']) {
-          echo '<p>OnSite-weekgegevens niet beschikbaar.</p></section>';
+          echo '<p>OnSite-weekgegevens niet beschikbaar. Kloksignalen: onbekend.</p></section>';
           continue;
         }
         $sessions=array_values(array_filter($result['sessions'],static fn(array $session):bool=>
@@ -343,7 +359,8 @@ if ($inzetView) {
           if(($x['reason']??'')==='open_session')return $at<$weekTo&&$at<$todayLocal&&time()>=$weekFrom;
           return $at>=$weekFrom&&$at<$weekTo;
         }));
-        echo '<p>Sessies: '.count($sessions).' · Afwijkingssignalen: '.count($exceptions).'</p>';
+        $projectSignals=isset($netEvidence[$projectId])?$signalCount([$projectId=>$netEvidence[$projectId]]):null;
+        echo '<p>Sessies: '.count($sessions).' · Kloksignalen: '.($projectSignals===null?'onbekend':$projectSignals).' · Bronmeldingen: '.count($exceptions).'</p>';
         foreach($exceptions as $exception){
           echo '<p role="status">Afwijking: '.$escape((string)$exception['reason']).' · medewerker '.(int)$exception['person_id']
             .(!isset($exception['occurred_at'])?' · week niet vastgesteld':'').'</p>';
@@ -351,10 +368,13 @@ if ($inzetView) {
         if($sessions===[]){echo '<p>Geen afgesloten sessies in deze week.</p></section>';continue;}
         echo '<table><thead><tr><th>Medewerker-ID</th><th>Start</th><th>Einde</th><th>Bruto uren in week</th><th>Actie</th></tr></thead><tbody>';
         foreach($sessions as $session){
-          $seconds=max(0,min($weekTo,$stamp((string)$session['ended_at']))-max($weekFrom,$stamp((string)$session['started_at'])));
-          echo '<tr><td>'.(int)$session['person_id'].'</td><td>'.$escape((string)$session['started_at']).'</td><td>'.$escape((string)$session['ended_at']).'</td><td>'.number_format($seconds/3600,2,',','.').'</td><td><a href="'.$escape($detailUrl).'">Controleren</a></td></tr>';
+          $startAt=$stamp((string)$session['started_at']);$endAt=$stamp((string)$session['ended_at']);
+          $seconds=max(0,min($weekTo,$endAt)-max($weekFrom,$startAt));
+          $action=($endAt<=$startAt||$endAt>$signalNow->getTimestamp()||$endAt-$startAt>86400)?'Ongeldige klokduur · beoordelen':'Controleren';
+          echo '<tr><td>'.(int)$session['person_id'].'</td><td>'.$escape((string)$session['started_at']).'</td><td>'.$escape((string)$session['ended_at']).'</td><td>'.number_format($seconds/3600,2,',','.').'</td><td><a href="'.$escape($detailUrl).'">'.$escape($action).'</a></td></tr>';
         }
         echo '</tbody></table></section>';
+      }
       }
     } catch (Throwable $error) {
       // Keep sensitive attendance details out of the browser, but log a

@@ -62,6 +62,13 @@ checkSuite($clock['actual']===3600&&$clock['incomplete']===1&&$clock['active']==
 $evidence[1]['active'][0]['entered_at']='2026-12-16 07:00:00';
 $clock=OfficeLabourWeeks::clock($evidence,$monday,$now,[]);
 checkSuite($clock['anomalies']>0&&$clock['actual']===3600,'Missing previous clock-out must be an alert and partial total');
+// A long closed interval can have no raw source exceptions, yet the clock must flag it.
+$long=$session;
+$long['ended_at']='2026-12-15 12:00:00';
+$long['duration_seconds']=108000;
+$longEvidence=[1=>['available'=>true,'active'=>[],'sessions'=>[$long],'exceptions'=>[]]];
+$longClock=OfficeLabourWeeks::clock($longEvidence,$monday,$now);
+checkSuite($longClock['anomalies']>0&&$longClock['actual']===null,'Long closed clock session must not appear as zero signals or reliable hours');
 $w=['monday'=>$monday,'year'=>2026,'week'=>51,'planned'=>28800,'actual'=>3600,'approved'=>null,
     'incomplete'=>1,'active'=>0,'anomalies'=>2,'pending'=>1,'rejected'=>0,'written'=>null,'ftd_mismatch'=>1,'ftd_review'=>false,'ongoing'=>true];
 $old=$w;$old['monday']=$monday->modify('-7 days');$old['week']=50;$old['ongoing']=false;
