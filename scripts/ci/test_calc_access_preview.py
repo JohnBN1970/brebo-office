@@ -286,6 +286,41 @@ class RevisionEvidenceTests(unittest.TestCase):
         self.assertEqual(len(r["header_evidence"]), 2)
         self.assertFalse(r["canonical_identity_verified"])
 
+
+    def test_scope_report_distinguishes_full_headers_and_rate_links(self):
+        tables = self.fixture()
+        tables["calculaties"].append(dict(tables["calculaties"][0]))
+        tables.update({
+            "data": [{"docnr": "local-id", "tariefgroep": "T"},
+                     {"docnr": "other-id", "tariefgroep": "T"},
+                     {"docnr": revision_review.NULL, "tariefgroep": "missing"}],
+            "staart": [{"docnr": "other-id"}],
+            "uren": [{"docnr": "local-id", "tariefgroep": revision_review.NULL}],
+            "tarieven": [{"docnr": "global", "tariefgroep": "T"}],
+            "uittrekstaten": [],
+        })
+        report = revision_review.scope_diagnostic(tables)
+        self.assertEqual(report["distinct_full_headers"], 1)
+        self.assertEqual(report["differing_header_columns"], [])
+        self.assertEqual(report["table_scope"]["data"], {
+            "rows": 3, "distinct_nonempty_docnr": 2, "missing_docnr": 1,
+            "rows_matching_header_docnr": 1, "group_sizes": [1, 1],
+        })
+        self.assertEqual(report["missing_rate_references"], 1)
+        self.assertEqual(report["duplicate_rate_groups"], 0)
+        self.assertFalse(report["source_identity_verified"])
+        self.assertFalse(report["import_approved"])
+        self.assertNotIn("PRIVATE", json.dumps(report))
+        self.assertNotIn("local-id", json.dumps(report))
+        tables["calculaties"][1]["calculatietitel"] = "PRIVATE CHANGED"
+        report = revision_review.scope_diagnostic(tables)
+        self.assertEqual(report["distinct_full_headers"], 2)
+        self.assertEqual(report["differing_header_columns"], ["calculatietitel"])
+        self.assertNotIn("PRIVATE", json.dumps(report))
+        tables["tarieven"].append(dict(tables["tarieven"][0]))
+        self.assertEqual(revision_review.scope_diagnostic(tables)["duplicate_rate_groups"], 1)
+
+
     def test_verified_reader_package(self):
         import csv
         import io
