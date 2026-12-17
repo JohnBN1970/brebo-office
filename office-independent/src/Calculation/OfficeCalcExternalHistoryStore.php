@@ -146,8 +146,10 @@ SQL;
     /**
      * The loader returns the exact confirmed review JSON. Its SHA binds the
      * source package, canonical identity, reviewer, date and native mapping.
-     * The current limited adapter may only save a COMPLETE simple projection.
-     * A partial financial candidate with unprojected records is not importable.
+     * The simple contract still requires a COMPLETE canonical projection.
+     * A separately confirmed archive-only contract may retain a complete raw
+     * structure in the trusted private review, with only priced native rows.
+     * Neither contract creates an active or approved calculation.
      */
     public function append(int $draft,int $actor,string $expectedRevision,string $reviewSha,
         callable $rights,callable $loadConfirmedPrivateReview):array
@@ -180,20 +182,34 @@ SQL;
             self::require(is_string($raw)&&strlen($raw)<=8000000&&hash_equals($reviewSha,hash('sha256',$raw)),
                 'Bevestigde private bronreview ontbreekt of is gewijzigd.');
             $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
-            self::require(is_array($r)&&($r['contract']??null)==='office-calc-confirmed-external-review-v1'
+            $structured=is_array($r)&&($r['contract']??null)==='office-calc-confirmed-external-structure-archive-v1';
+            self::require(is_array($r)&&($structured||($r['contract']??null)==='office-calc-confirmed-external-review-v1')
                 &&($r['draft_id']??null)===$draft&&($r['native_calculation_id']??null)===$native
                 &&($r['reviewed_by']??null)===$actor&&($r['source_retained']??null)===true
-                &&($r['identity_confirmed']??null)===true&&($r['mapping_complete']??null)===true
-                &&self::sha($r['source_manifest_sha256']??null)
-                &&is_array($r['candidate']??null)&&is_array($r['revision']??null),
-                'Bronidentiteit, volledige mapping en private bewaring vereisen bevestiging.');
-            $c=$r['candidate'];
+                &&($r['identity_confirmed']??null)===true
+                &&self::sha($r['source_manifest_sha256']??null)&&is_array($r['revision']??null)
+                &&($structured
+                    ? (($r['mapping_complete']??null)===false&&($r['archive_only']??null)===true
+                        &&($r['structure_archive_confirmed']??null)===true&&is_array($r['structure_evidence']??null)
+                        &&!array_key_exists('candidate',$r))
+                    : (($r['mapping_complete']??null)===true&&is_array($r['candidate']??null)
+                        &&!array_key_exists('structure_evidence',$r))),
+                'Bronidentiteit, volledige mapping of archiefreview, en private bewaring vereisen bevestiging.');
+            $inventory=null;
+            if ($structured) {
+                $envelope=$r['structure_evidence'];
+                self::require(($envelope['source_manifest_sha256']??null)===$r['source_manifest_sha256'],
+                    'Private bronmanifestbinding wijkt af.');
+                $inventory=OfficeCalcExternalImportPreflight::reviewStructure($envelope);
+                $c=$envelope['native_candidate'];
+            } else $c=$r['candidate'];
             self::require(($c['contract']??null)==='office-calc-access-native-candidate-v1'
                 &&($c['mapping_version']??null)==='access-v29-simple-direct-candidate-v1'
                 &&($c['rate_scope']??null)==='file_level_candidate_only'
-                &&($c['unprojected_data_ordinals']??null)===[]
-                &&is_array($c['pairs']??null)&&($c['source_row_count']??null)===count($c['pairs']),
-                'Onvolledige bronprojectie mag niet worden opgeslagen.');
+                &&is_array($c['pairs']??null)
+                &&($structured||(($c['unprojected_data_ordinals']??null)===[]
+                    &&($c['source_row_count']??null)===count($c['pairs']))),
+                'Onvolledige bronprojectie buiten de bevestigde structuurarchiefroute mag niet worden opgeslagen.');
             foreach (['source_identity_verified','source_rule_semantics_verified','commercial_reconciled',
                       'canonical_import_performed','import_approved'] as $key)
                 self::require(($c[$key]??null)===false,'Onjuiste kandidaatreviewgrens.');
@@ -205,7 +221,7 @@ SQL;
                 'Revisie hoort niet bij deze broncalculatie.');
 
             $q=$this->db->prepare('SELECT s.version_id,s.source_sha256,s.modified_at_utc,s.modified_origin,
-                       s.calculation_id,s.commercial_json,s.commercial_sha256,v.calculation_id AS native_id,v.status
+                       s.calculation_id,s.commercial_json,s.commercial_sha256,s.source_manifest_sha256,s.review_sha256,v.calculation_id AS native_id,v.status
                 FROM office_calc_external_version_sources s JOIN calculation_versions v ON v.id=s.version_id
                 WHERE s.calculation_id=?'.$lock);
             $q->execute([$native]);
@@ -224,10 +240,16 @@ SQL;
             if ($already!==null) {
                 self::require(hash_equals((string)$already['commercial_sha256'],hash('sha256',$commercialJson)),
                     'Bestaande bronrevisie heeft andere commerciële bronwaarden.');
+                // The exact confirmed private review binds raw structure and its
+                // ordinal-to-native projection, not merely the financial total.
+                self::require(hash_equals((string)$already['source_manifest_sha256'],$r['source_manifest_sha256'])
+                    &&hash_equals((string)$already['review_sha256'],$reviewSha),
+                    'Bestaande bronrevisie heeft een andere bevestigde reviewbinding.');
                 $this->verifyStored((int)$already['version_id'],$native,$c,$checked,json_decode($commercialJson,true,32,JSON_THROW_ON_ERROR));
                 $this->db->commit();
                 return ['status'=>'already_registered','version_id'=>(int)$already['version_id'],
-                    'active_version_changed'=>false,'approved_for_execution'=>false];
+                    'active_version_changed'=>false,'approved_for_execution'=>false]
+                    +($structured?['structure_archive_only'=>true,'source_record_count'=>$inventory['record_count']]:[]);
             }
             self::require(count($plan['proposals'])===1,'Unieke bronrevisie vereist.');
             $date=$plan['proposals'][0];
@@ -264,10 +286,15 @@ SQL;
             self::require($audit->token($before)===$audit->token($after),'Actieve calculatie is onverwacht gewijzigd.');
             $after['external_history']=['version_id'=>$version,'version_no'=>$number,
                 'source_sha256'=>$checked['source_sha256'],'review_sha256'=>$reviewSha,'modified_at_utc'=>$date['modified_at_utc']];
-            $audit->record($draft,$actor,'revision_saved','Historische externe calculatieversie toegevoegd',$before,$after);
+            if ($structured) $after['external_history']+=['structure_archive_only'=>true,
+                'source_record_count'=>$inventory['record_count'],'record_kinds'=>$inventory['record_kinds'],
+                'native_priced_row_count'=>count($c['pairs']),'source_manifest_sha256'=>$r['source_manifest_sha256']];
+            $audit->record($draft,$actor,'revision_saved',$structured
+                ?'Historische bronstructuur gearchiveerd; alleen financiële projectie':'Historische externe calculatieversie toegevoegd',$before,$after);
             $this->db->commit();
             return ['status'=>'historical_revision_stored','version_id'=>$version,'version_no'=>$number,
-                'active_version_changed'=>false,'approved_for_execution'=>false];
+                'active_version_changed'=>false,'approved_for_execution'=>false]
+                +($structured?['structure_archive_only'=>true,'source_record_count'=>$inventory['record_count']]:[]);
         } catch (\Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
             throw $e;
