@@ -80,6 +80,10 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: integration-api/package-lock.json
+      - name: Verify disabled legacy production deployment guard
+        run: python3 scripts/ci/test_production_release_quarantine.py
+      - name: Verify offline immutable release plan and independent approval guards
+        run: python3 scripts/ci/test_companycontrol_release_policy.py
       - name: Verify Hostinger deployment shell syntax
         run: bash -n scripts/deployment/deploy_office_test.sh
       - name: Verify VPS deployment shell syntax

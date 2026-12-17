@@ -474,6 +474,7 @@ Oudere modulemomentopnamen, PR-lijsten en testdetails zijn herleidbaar in [de vo
 | Tests | CI-run, bronpoort en functionele scenario's |
 | Office-test | Actieve VPS-SHA, HTTP en ingelogde acceptatie |
 | Restpunten | Concrete blokkade en eerstvolgende actie |
+| CompanyControl productie-releasegrens (#2485) | In controle | 13 december 2026: #2488 blokkeert de historische handmatige develop-productiejob in bron en bewaakt dit via bestaande centrale CI. Vervolgbouw bevat provider-neutrale, niet-uitvoerende releasebeleidsproef voor exact kandidaat/tag/baseline/componenten/pakket/acceptatie/planhashes, tien bewijsvoorwaarden, twee onderscheiden manifestgebonden goedkeurders, actualiteit, dubbele en concurrerende aanvragen. Fixturetests toegevoegd; zelfs volledig groen plan staat geen publicatie toe. | Exacte-head CI, onafhankelijke review, centrale integratie en bevoegd bewijs van werkelijke workflowstatus/Environment, oude refs en credentials, productie-identiteit, echt immutable pakket, authenticatie/handtekeningverificatie, werkelijke onafhankelijke goedkeuring, duurzaam releaseslot, back-up/migratie/herstel en afzonderlijke eerste live-vrijgave. Geen echte releaseaanvraag, deployment of serverwijziging. #2486/#2487 blijven afzonderlijke in-controle onderdelen; bij bundeling centrale status bewust reconciliëren. |
 
 
 ### Finance investeringsplanning #2536 — in bouw
