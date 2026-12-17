@@ -556,3 +556,166 @@ CPU/geheugen/expansie- en tijdgrenzen blijven ongewijzigd; zij vormen geen
 filesystem- of netwerk-sandbox voor native parsers. Native .calc-mapping,
 grote-archiefvervolgpasses, retentie, nieuwe relaties/projecten en
 AI-kennisopbouw blijven afzonderlijke vervolgstappen.
+
+
+## Externe calculatierevisies — private datum- en identiteitsreview (#2615)
+
+De bronreader exporteert Access-datums met expliciete ISO-datum-/tijdnotatie,
+maar een lokale Access-tijd heeft niet vanzelf een tijdzone. Gebruik bij een
+bevoegde private review de reeds geverifieerde bronpakketten, bijvoorbeeld:
+
+    python3 -B -E -s scripts/calc/import_access_revision_review.py /private/review/bron-01 --source-timezone Europe/Amsterdam
+
+Kies de tijdzone uitsluitend wanneer de werkelijke bron-tijdzone is vastgesteld;
+Europe/Amsterdam is een voorbeeld, geen standaard. De diagnose controleert
+pakketintegriteit, versie 29 en de ruwe calculatieheaders. Zij normaliseert
+gewijzigd naar UTC, onderscheidt ontbrekende en ongeldige datums, onzekere
+datumprecisie en dubbelzinnige/niet-bestaande lokale tijden rond zomertijd.
+Meerdere headers vereisen scope-review, ook bij identieke controletotalen.
+De CLI toont geen klant- of projectreferentiewaarden; de interne private
+metadata houdt de ruwe datumvelden en docnr/projectnr/offertenr/titel als
+onbewezen aanwijzingen. Niet-gecontroleerde provider- of uploaddatums zijn
+geen automatische vervanging. Een beheerder kan later aantoonbare
+provider-/bestandswijzigingsdatums als afzonderlijke fallback beoordelen.
+
+Na bevestigde koppeling aan één bestaande canonieke calculatie kan
+OfficeCalcExternalRevisionPlan chronologische revisievoorstellen opstellen.
+Bestandsnaam, datum, gelijk bedrag en een lokaal docnr alleen vormen geen
+canonieke identiteit. Bewaar alle bronrecords, inclusief ruwe tijd en
+tijdzonegrondslag, originele SHA-256 en provideridentiteit; dedupliceer
+identieke bytes binnen dezelfde geautoriseerde calculatie. Nagekomen
+historische versies wijzigen nooit bestaande versie-ID's of acceptaties.
+Dit is uitsluitend bronbewijs en een planning: automatische identiteit,
+canonieke versie-opslag, bronaliasregistratie en werkbegrotingskoppeling zijn
+nog niet vrijgegeven. Geen nieuwe database, opslagprovider of productieactie.
+
+
+## Eerste native kostenprojectie uit de private bron (#2615)
+
+De praktijkproef heeft voor alle drie de oorspronkelijke bronnen de 18
+financiële controles op weergaveprecisie bevestigd. De eenvoudige kandidaat
+met één header, één consistente docnr-scope in data/staart/uren, geen
+uittrekstaat, unieke tariefgroepen op bestandsniveau en zonder financiële
+mappingblokkades behalve de afwijkende tarief-docnr is de eerste proef voor
+de native vertaalslag. Dit bewijst geen algemene scope-regel. De tweede
+bron heeft drie headerrecords met slechts één afwijkende kolom
+(levensduur); dat zijn niet aantoonbaar drie calculaties of revisies.
+
+De nieuwe beperkte kandidaatadapter projecteert alleen compleet
+geprijsde type-0-regels met exact representeerbare arbeid en materiaal,
+expliciete eenheid/omschrijving, consistente norm en tarief, geen speciale
+kostenclassificatie, complexe hoeveelheids- of prijsregels, en één
+aantoonbare btw-grondslag op weergaveprecisie. Exacte directe componenten,
+regeltotalen en uren sluiten op de opgeslagen staart- en headerwaarden
+aan. Onondersteunde precisie of teken, incomplete kostenregel of
+onbewezen scope blokkeert de kandidaat. De ruwe bron blijft volledig
+bewaard; niet-geprojecteerde datarecords en de volledige commerciële
+staart blijven open voor semantische mapping.
+
+Bevoegde niet-root proef vanaf dezelfde gepinde checkout, buiten de
+actieve release en zonder databaseverbinding:
+
+    set -o pipefail
+    python3 -B -E -s scripts/calc/import_access_native_candidate.py /private/review/bron-03 --private-payload |
+      php scripts/calc/review_native_calc_candidate.php
+
+Python met zoneinfo en PHP met BCMath vereist. Zonder --private-payload
+toont de Python-tool uitsluitend een geminimaliseerde telling. Het
+vertrouwelijke payload mag nooit in de terminal, chat, logs of Git
+terechtkomen; alleen rechtstreeks naar de lokale PHP-poort. Beide
+programma's zijn read-only. Ook een geslaagde native controle geeft
+uitsluitend direct_costs_hours_reconciled_only; geen bevestigde
+bronidentiteit, geen volledig gemapte hiërarchie, commerciële bronsemantiek
+of toestemming voor opslag/acceptatie. De bestaande offerte- en
+werkbegrotingsketen mag pas worden gebruikt na volledige reconciliatie
+en geautoriseerde atomaire import. Nagekomen historische versies mogen
+niet de huidige hoogste-versienummerselectie onbedoeld veranderen.
+
+
+## Historische commerciële bronprijs behouden
+
+De bestaande native commerciële kernel rondt per regel/recept en per
+AK-/risico-/winstlaag op centen af. De echte v29-bronnen gebruiken ook
+componentgerichte opslagen en opeenvolgende opslaggrondslagen met
+onafgeronde tussenwaarden. Maak daarom geen fictieve native percentages
+of commerciële restcorrectie om een bronprijs te laten aansluiten.
+
+`import_access_commercial_review.py` controleert de opgeslagen staart
+in volgnr-volgorde: directe componenten (32), componentopslagen (1),
+componentensubtotaal (4), cumulatieve opslagen (8), verkoop (64),
+btw-grondslagen (256/512) en inclusief (128). De beperkte v29-proef
+ondersteunt één hoge btw-grondslag en een lege lage grondslag. Bewaar
+ruwe decimale bronwaarden; de absolute tolerantie 0,00000001 is alleen
+voor binaire Double-exportartefacten in de bronrekentoets, niet voor
+native opslag of afronding. Centbedragen zijn half-up gecontroleerd
+tegen de header. Onbekende volgorde, negatieve/andere prijsgrondslagen,
+onverwachte financiële velden of afwijkende totalen blokkeren de
+brontrace. Betekenis van individuele opslaglabels/itemstyle, scope,
+bronidentiteit en native commerciële binding blijven afzonderlijke
+beoordeling.
+
+De bestaande private native kandidaat kan met `--with-commercial-trace`
+de bronstaart uit precies hetzelfde geverifieerde pakket meenemen:
+
+    set -o pipefail
+    python3 -B -E -s scripts/calc/import_access_native_candidate.py /private/review/bron-03 --with-commercial-trace --private-payload |
+      php scripts/calc/review_native_calc_candidate.php
+
+De PHP-poort controleert dezelfde bronhash en exacte directe kostbasis;
+de Python-brontrace blijft niet-geauthenticeerd invoerbewijs, geen
+native commerciële berekening. Ook bij succes blijven
+`commercial_reconciled=false` en `import_approved=false`.
+Geen bronpayload loggen of in Git opslaan. Voor live import zijn
+canonieke, geautoriseerde opslag van de volledige historische bronrevisie
+en staartsnapshot, expliciete actuele-versieselectie en integratie met
+de bestaande offerte-/werkbegrotingsbewaking vereist.
+
+
+## Atomaire native historieopslag — eerste afgeschermde schrijfcontract
+
+De native versie-identiteit is stabiel. Een later gevonden oude bron krijgt
+het volgende vrije versienummer; de oorspronkelijke wijzigingsdatum bepaalt
+de plaats in de bronhistorie. Een speciaal niet-actief versiestatus
+`external_history` is voor deze eerste fase gereserveerd. De gewone
+werkbank, samenwerking, calculatienummer en conceptoffertebronselectie
+sluiten die status uit, onafhankelijk van de importfeatureflag. Een
+historische versie kan geen conceptofferte aanmaken. Bestaande
+offerte-/acceptatieverwijzingen en financiële snapshots worden niet
+hernumerd of gemuteerd. Een archiefversie wordt nog niet automatisch de
+actuele calculatie.
+
+`OfficeCalcExternalHistoryStore` schrijft uitsluitend vanuit CLI op een
+geïsoleerde testdatabase, na afzonderlijke schema- en importvrijgave.
+Bestaand sitebeheerrecht, CRM-/draftrecht, verwachte revisietoken en een
+bestaande open Deal met actuele conceptversie zijn verplicht. Het interne
+contract verwacht de exacte bevestigde review-JSON vanuit een vertrouwde
+private serveradapter, gebonden aan de SHA-256, native identiteit,
+bronmanifest, reviewer, complete mapping, datum en originele commerciële
+brontrace. Het is geen HTTP-ingang; er bestaat nog geen werkelijke
+reviewloader/goedkeuringsworkflow. Gebruik nooit request-JSON of losse
+booleans als vertrouwensbron.
+
+Voor deze beperkte eerste schrijfproef moeten **alle** datarecords in de
+native projectie zijn verantwoord; `unprojected_data_ordinals` moet leeg
+zijn. De eerdere echte bron 03 heeft nog niet-geprojecteerde structuur-
+en tekstrecords en blijft daarom geblokkeerd voor deze opslag. De volledige
+oorspronkelijke private bron moet bewaard blijven. Per opgeslagen versie
+wordt alleen additionele versiegebonden bron- en commerciële
+auditmetadata geregistreerd in `office_calc_external_version_sources`;
+de financiële regels blijven in `calculation_versions` en
+`calculation_lines`. De originele verkoopprijs wordt niet herberekend.
+
+Bronhash/datumcontrole, native preflight, versie- en regelinsert, exacte
+readback, commerciële bronbinding en bestaande revisieaudit vormen één
+transactie. Identieke broninhoud binnen dezelfde calculatie is idempotent;
+contradictorische datum/inhoud, incomplete mapping, gewijzigde readback of
+auditfout blokkeert of rolt alles terug. Synthetische MariaDB-proeven zijn
+toegevoegd aan de bestaande ingelogde werkbankacceptatie. De additieve
+schemafunctie is aangesloten op de bestaande testinstaller met expliciete
+opt-in `OFFICE_TEST_CALC_EXTERNAL_HISTORY_SCHEMA_INSTALL`; dit installeert
+geen rechten en activeert geen runtimeflags. Geen productie- of
+VPS-schema-installatie vanuit CI. Voor werkelijke uitrol zijn schema-
+en bronacceptatie, vertrouwde reviewloader, volledige mapping,
+actieve-versievrijgave en expliciete rollbackstrategie vereist: oudere
+releases kennen de status external_history niet. Laat geen historische
+rijen op een omgeving toe die kan terugvallen op een ongeschikte release.

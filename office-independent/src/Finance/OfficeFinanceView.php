@@ -42,12 +42,15 @@ final class OfficeFinanceView {
     $html .= '<p class="muted">' . ($project === null ? 'Facturen en betaalcontrole voor jouw toegankelijke projecten.' : 'Project: ' . $e($project['title'])) . '</p>';
     if ($view === 'dashboard' && OfficeMount::isTest()) $html .= self::overview($data, $url);
     if ($view === 'dashboard' && OfficeMount::isTest()) return $html . '</main></div></body></html>';
-    if ($view === 'payments' && OfficeMount::isTest() && ($data['bank_read_allowed'] ?? false) === true) {
-      $html .= OfficeFinanceBankPanel::render($data['bank_snapshot'] ?? null,$project===null?($data['bank_reference_check']??null):null);
+    if ($view === 'payments' && OfficeMount::isTest() && $project===null && ($data['bank_read_allowed'] ?? false) === true) {
+      $html .= OfficeFinanceBankPanel::render($data['bank_snapshot'] ?? null,$data['bank_reference_check']??null);
     }
     if ($view === 'payments' && $centerEnabled && !empty($data['finance_unlinked_project'])) {
-      if (($data['bank_read_allowed'] ?? false) !== true) {
-        $html .= '<p role="status">Bankgegevens zijn voor jouw account niet beschikbaar.</p>';
+      if ($project===null && ($data['bank_read_allowed'] ?? false) !== true) {
+        $message = ($data['bank_read_state'] ?? null)==='disabled' && OfficeMount::isTest()
+          ? 'Bankinzage is toegestaan, maar de bankkoppeling is nog niet geactiveerd in Office-test.'
+          : 'Bankgegevens zijn voor jouw account niet beschikbaar.';
+        $html .= '<p role="status">'.$e($message).'</p>';
       }
       $html .= '<section><h2>Facturen verwerken</h2><p>Inkoopfacturen controleren, boeken en betalingen registreren doe je bij de betreffende factuur.</p><p><a href="/office-test/finance/administratie?tab=purchases">Inkoopfacturen openen</a> · <a href="/office-test/finance/verkoop">Verkoopfacturen openen</a></p></section>';
       return $html . '</main></div></body></html>';

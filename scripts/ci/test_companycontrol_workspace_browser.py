@@ -351,6 +351,24 @@ window.addEventListener('load', () => setTimeout(() => {
     check(moneybird?.open && moneybird.textContent.includes('Nog niet verzonden'), 'Moneybird explanation does not open');
   }
   if (config.fixture === 'finance') {
+    const picker = document.getElementById('office-role-preview');
+    const status = document.getElementById('office-role-preview-status');
+    const groups = Array.from(document.querySelectorAll('.office-global-nav-v2 [data-office-nav-area]'));
+    check(!!picker && !!status && groups.length > 0, 'Role preview and tagged live navigation missing');
+    if (picker && status && groups.length) {
+      const initial = picker.value;
+      const choose = value => { picker.value = value; picker.dispatchEvent(new Event('change', {bubbles:true})); };
+      choose('actual');
+      check(groups.every(group => !group.hidden), 'Own account did not restore full navigation');
+      choose('RL-007');
+      const focus = new Set(['werkplek','directie','projecten','bedrijfsvoering','informatie']);
+      check(groups.every(group => group.hidden === (!focus.has(group.dataset.officeNavArea) && !group.querySelector('[aria-current="page"]'))), 'Controller preview did not filter the authorized menu correctly');
+      check(groups.some(group => group.hidden), 'Controller preview did not change navigation');
+      check(status.textContent.includes('menufocus') && status.textContent.includes('rechten ongewijzigd'), 'Role focus incorrectly implies permission changes');
+      choose('actual');
+      check(groups.every(group => !group.hidden), 'Role preview left navigation hidden after restore');
+      choose(initial);
+    }
     check(document.querySelectorAll('.fd').length === 1, 'Duplicate financial overview');
     check(visible(document.querySelector('svg.fd-donut')), 'Native invoice data did not render a debtor chart');
     check(main?.textContent.includes('€ 1.234.567,89'), 'Native long currency amount lost');

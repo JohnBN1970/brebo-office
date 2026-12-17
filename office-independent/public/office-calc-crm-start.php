@@ -186,7 +186,7 @@ if ($list) {
                 MAX(v.version_no) AS revision
                 FROM office_calc_crm_drafts d
                 LEFT JOIN calculations c ON c.office_calculation_id=d.calculation_id
-                LEFT JOIN calculation_versions v ON v.calculation_id=c.id
+                LEFT JOIN calculation_versions v ON v.calculation_id=c.id AND v.status<>\'external_history\'
                 WHERE d.id=?
                 GROUP BY c.id,c.status');
             $info->execute([$draftId]);

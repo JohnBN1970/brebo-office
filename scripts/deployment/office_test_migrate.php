@@ -525,3 +525,9 @@ if (getenv('OFFICE_TEST_STRATEGY_SCHEMA_INSTALL') === 'enabled') {
     require_once __DIR__.'/office_test_strategy_migration.php';
     officeTestMigrateStrategy($db,$candidate);
 }
+
+// External Calc history is explicitly test-only. Schema installation grants no import rights.
+if (getenv('OFFICE_TEST_CALC_EXTERNAL_HISTORY_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_calc_external_history_migration.php';
+    officeTestMigrateCalcExternalHistory($db,$candidate);
+}
