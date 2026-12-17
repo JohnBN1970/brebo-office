@@ -830,7 +830,11 @@ try {
     [$status,$page]=$send('owner',$workbench);calcCheck($status===200 && str_contains($page,'Deal gewijzigd'),'changed_deal_keeps_workbench_access');
     [$status]=$send('owner',$workbench,$form('owner')+['action'=>'review_deal_revision','deal_revision'=>'2']);calcCheck($status===303,'deal_revision_reviewed');
     calcCheck((int)$db->query('SELECT reviewed_by FROM office_calc_deal_revision_reviews WHERE draft_id=1 AND deal_revision=2')->fetchColumn()===7,'review_actor_persisted');
-    $db->exec("UPDATE calculation_versions SET status='accepted'");
+    require_once __DIR__.'/test_calc_external_history.php';
+    exerciseExternalCalcHistory($db,1,7);
+    [$status,$page]=$send('owner',$workbench);
+    calcCheck($status===200&&!str_contains($page,'FICTIEF historische importregel'),'history_append_does_not_replace_active_workbench');
+    $db->exec("UPDATE calculation_versions SET status='accepted' WHERE status<>'external_history'");
     [$status]=$send('owner',$workbench);calcCheck($status===403,'accepted_version_locked');
     echo "CALC_WORKBENCH_REAL_LOGIN_HTTP=PASS\n";
 } finally {
