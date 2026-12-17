@@ -76,4 +76,52 @@ $chart=OfficeMainKpiView::labour([$old,$w]);
 checkSuite(str_contains($chart,'office-main-week-chart')&&str_contains($chart,'week=2026-W51')&&str_contains($chart,'week=2026-W50'),'Chart must route to the selected full ISO week');
 checkSuite(str_contains($chart,'Uren vragen aandacht')&&str_contains($chart,'tab=planning&amp;year=2026&amp;week=51')&&str_contains($chart,'Deelstand'),'Clock and FTD signals, distinct week routes and partial status');
 checkSuite(str_contains(OfficeMainKpiView::labour([$w],5,false),'id=5&amp;tab=arbeid-inzet&amp;year=2026&amp;week=51'),'Project labour must route to the same week');
+// Commercial home KPIs: count actual open records, never revisions or inaccessible drafts.
+require_once __DIR__.'/../src/Dashboard/OfficeCommercialKpis.php';
+use Brebo\Office\Dashboard\OfficeCommercialKpis;
+foreach(['OFFICE_TEST_CRM_ENABLED','OFFICE_CRM_LEADS_SCHEMA_VERIFIED','OFFICE_CRM_SESSION_MODE','OFFICE_LOGIN_ENABLED',
+    'OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED','OFFICE_QUOTATIONS_SCHEMA_VERIFIED','OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED',
+    'OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'] as $flag) putenv($flag.'=enabled');
+putenv('OFFICE_CRM_AUTH_MODE=session_only');
+$salesDb=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$salesDb->exec("CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER,can_edit_crm INTEGER);
+    INSERT INTO office_operator_accounts VALUES(1,1,1),(2,1,1),(3,1,0),(4,0,1);
+    CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY,display_name TEXT);
+    INSERT INTO office_crm_relations VALUES(1,'Fictieve relatie');
+    CREATE TABLE office_crm_leads(id INTEGER PRIMARY KEY,status TEXT,stage TEXT,converted_opportunity_id INTEGER);
+    INSERT INTO office_crm_leads VALUES(1,'active','new',NULL),(2,'active','contacted',NULL),
+        (3,'archived','new',NULL),(4,'active','new',11);
+    CREATE TABLE office_crm_opportunities(id INTEGER PRIMARY KEY,relation_id INTEGER,title TEXT,status TEXT,stage TEXT,next_action TEXT,next_action_at TEXT);
+    INSERT INTO office_crm_opportunities VALUES(11,1,'Open','open','negotiation',NULL,NULL),
+        (12,1,'Wacht','open','onhold',NULL,NULL),(13,1,'Afgesloten','closed','won',NULL,NULL),
+        (14,1,'Historisch','open','lead',NULL,NULL),(15,1,'Verloren','closed','lost',NULL,NULL);
+    CREATE TABLE office_calc_crm_drafts(id INTEGER PRIMARY KEY,opportunity_id INTEGER,project_id INTEGER,created_by INTEGER);
+    INSERT INTO office_calc_crm_drafts VALUES(21,11,NULL,1),(22,11,NULL,2),(23,11,NULL,2),
+        (24,13,NULL,1),(25,11,101,1),(26,12,NULL,1);
+    CREATE TABLE office_calc_crm_draft_collaborators(draft_id INTEGER,operator_id INTEGER);
+    INSERT INTO office_calc_crm_draft_collaborators VALUES(22,1),(21,1);
+    CREATE TABLE office_quotations(id INTEGER PRIMARY KEY,opportunity_id INTEGER,version INTEGER,title TEXT,status TEXT);
+    INSERT INTO office_quotations VALUES(31,11,2,'Concept','draft'),(32,11,1,'Verzonden','sent'),
+        (33,13,1,'Gewonnen','accepted'),(34,11,1,'Afgewezen','rejected'),(35,12,1,'Goedgekeurd','approved');
+    CREATE TABLE office_quotation_versions(quotation_id INTEGER,version INTEGER);
+    INSERT INTO office_quotation_versions VALUES(31,1),(31,2),(32,1),(33,1),(34,1),(35,1);");
+$commercial=array_column(OfficeCommercialKpis::cards($salesDb,'1',true),null,'id');
+checkSuite(array_column($commercial,'value','id')===['leads'=>1,'deals'=>2,'calculations'=>2,'quotations'=>3],
+    'Commercial cards must count canonical open items, exact scope and one quotation per current version');
+checkSuite(str_contains($commercial['leads']['url'],'fase=new')&&str_contains($commercial['deals']['url'],'scope=open')
+    &&str_contains($commercial['quotations']['url'],'view=offertes'),'Commercial cards must link to their matching worklist');
+$openDeals=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($salesDb))->listForViews(true);
+checkSuite(array_column($openDeals,'id')===[11,12],'Open deal link must exclude closed and historical stages');
+$openOffers=OfficeCommercialKpis::openQuotations($salesDb,'1',1);
+checkSuite($openOffers['total']===3&&array_column($openOffers['rows'],'id')===[35,32,31],'Quotation worklist count differs from dashboard');
+$readonly=array_column(OfficeCommercialKpis::cards($salesDb,'3',true),null,'id');
+checkSuite($readonly['calculations']['value']===null&&$readonly['calculations']['url']===null,'Calc count must not expose restricted drafts');
+checkSuite(OfficeCommercialKpis::cards($salesDb,'4',true)===[]&&OfficeCommercialKpis::openQuotations($salesDb,'4',1)===null,'Inactive account leaked commercial scope');
+$salesDb->exec("UPDATE office_crm_leads SET stage='contacted' WHERE id=1");
+checkSuite(array_column(OfficeCommercialKpis::cards($salesDb,'1',true),'value','id')['leads']===0,'Known zero leads was lost');
+$salesDb->exec('DROP TABLE office_crm_leads');
+checkSuite(array_column(OfficeCommercialKpis::cards($salesDb,'1',true),'value','id')['leads']===null,'Unavailable lead source fabricated zero');
+putenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED=disabled');
+checkSuite(array_column(OfficeCommercialKpis::cards($salesDb,'1',true),'value','id')['quotations']===null
+    &&OfficeCommercialKpis::openQuotations($salesDb,'1',1)===null,'Disabled quotation source leaked counts');
 echo "OFFICE_DASHBOARD_SUITE_PASS\n";

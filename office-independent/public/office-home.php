@@ -286,7 +286,19 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
   $navItems[] = ['Mijn dashboard', 'Persoonlijke KPI-indeling',
     [['Mijn dashboard', \Brebo\Office\Intake\OfficeMount::basePath() . '/mijn-dashboard']]];
 }
-echo '<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="' . $e($logoutUrl) . '"><button type="submit">Uitloggen</button></form></header><main class="content"><nav class="office-home-tabs" aria-label="Werkplek tabbladen"><a class="office-home-tab" aria-current="page" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath() . '/') . '">Overzicht</a></nav><h1>Welkom in CompanyControl</h1><p class="intro">Jouw projecten, aandachtspunten en beschikbare werkzaamheden.</p><div class="cards">';
+echo '<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="' . $e($logoutUrl) . '"><button type="submit">Uitloggen</button></form></header><main class="content"><nav class="office-home-tabs" aria-label="Werkplek tabbladen"><a class="office-home-tab" aria-current="page" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath() . '/') . '">Overzicht</a></nav><h1>Welkom in CompanyControl</h1><p class="intro">Jouw projecten, aandachtspunten en beschikbare werkzaamheden.</p><div class="cards office-home-top-kpis">';
+if ($isTestEnvironment && $crmEnabled) {
+  require_once dirname(__DIR__).'/src/Dashboard/OfficeCommercialKpis.php';
+  foreach (\Brebo\Office\Dashboard\OfficeCommercialKpis::cards($db,(string)$operator->operatorId,$calcEnabled) as $card) {
+    $value=$card['value'];
+    echo '<section class="panel office-home-commercial-kpi" data-commercial-kpi="'.$e($card['id']).'" data-data-state="'.($value===null?'unavailable':($value===0?'zero':'available')).'"><h2>'.$e($card['label']).'</h2><div class="number">'.($value===null?'—':$e((string)$value)).'</div><p class="muted-text">'.($value===null?'Niet beschikbaar':$e($card['note'])).'</p>';
+    if ($card['url']!==null) {
+      $linkLabel=['leads'=>'Open leads','deals'=>'Open deals','calculations'=>'Open calculaties','quotations'=>'Open offertes'][$card['id']];
+      echo '<a href="'.$e($card['url']).'">'.$e($linkLabel).' →</a>';
+    }
+    echo '</section>';
+  }
+}
 if ($projectsEnabled && $myProjectCount !== null) {
   echo '<section class="panel"><h2>Mijn projecten</h2><div class="number">' . $myProjectCount . '</div><p class="muted-text">Projecten waartoe je toegang hebt</p><a href="' . $e((string)$projectsUrl) . '">Open projecten →</a></section>';
 }

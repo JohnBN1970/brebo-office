@@ -7,11 +7,11 @@ final class OfficeCrmFunnelViews {
     private static function h(mixed $value): string {
         return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
-    public static function render(array $items, string $view, string $base = '/office-test/crm/funnel', bool $calcEnabled = false): string {
+    public static function render(array $items, string $view, string $base = '/office-test/crm/funnel', bool $calcEnabled = false, bool $openOnly = false): string {
         $view = OfficeCrmFunnel::normalizeView($view);
         $out = '<nav class="crm-view-switch office-view-switch" aria-label="CRM-weergave">';
         foreach (['kanban'=>'Kanban','list'=>'Lijst','calendar'=>'Kalender'] as $key=>$label) {
-            $out .= '<a'.($key===$view?' aria-current="page"':'').' href="'.self::h($base).'?view='.$key.'">'.self::h($label).'</a> ';
+            $out .= '<a'.($key===$view?' aria-current="page"':'').' href="'.self::h($base).'?view='.$key.($openOnly?'&amp;scope=open':'').'">'.self::h($label).'</a> ';
         }
         $out .= '</nav>';
         if ($view === 'kanban') {
