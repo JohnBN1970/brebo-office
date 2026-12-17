@@ -469,3 +469,42 @@ ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===14000
     &&count($evidence->choices($l->purchase(92)))===1&&count($evidence->choices($invoiceB))===1,
     'Reversal releases only A evidence and retains the verified original source');
 echo "PURCHASE_HOUR_EVIDENCE_MIXED_CREW_PASS\n";
+
+// Real isolated ledger: full allocation of a still partially paid invoice, then split expense across two postings.
+require_once dirname(__DIR__).'/src/Finance/OfficeBankMutationLink.php';
+putenv('OFFICE_BASE_PATH=/office-test');putenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED=enabled');
+// Dedicated fixture postings prevent changes to the earlier report/dashboard assertions.
+$bankA=$input;$bankA['reference']='BANK-SPLIT-A';$bankA['command_key']=str_repeat('f',32);
+$bankB=$input;$bankB['reference']='BANK-SPLIT-B';$bankB['command_key']=str_repeat('9',32);$bankB['net']='20.00';$bankB['vat']='4.20';
+$bankExpenseA=$l->manual($bankA,$today);$bankExpenseB=$l->manual($bankB,$today);
+$makeBankMutation=static fn(string $id,string $amount):array=>['provider'=>'moneybird','transaction_id'=>'moneybird:fixture:'.$id,
+    'source_mutation_id'=>$id,'financial_account_id'=>'fixture','amount'=>$amount,'currency'=>'EUR','booking_date'=>$today,'matching_status'=>'unverified','description'=>'Synthetic mutation'];
+$bankFixture=['provider'=>'moneybird','balances_available'=>false,'accounts'=>[['id'=>'fixture','currency'=>'EUR']],
+    'transactions'=>[$makeBankMutation('payment1','30.00'),$makeBankMutation('payment2','70.00'),$makeBankMutation('expense','-36.30')]];
+$linker=new \Brebo\Office\Finance\OfficeBankMutationLink($db,'1');
+$readBank=static fn()=>\Brebo\Office\Finance\OfficeBankReferenceCheck::read($db,'1',$bankFixture,$today);
+$command=static fn(string $selection,string $amount,int $remaining)=>['confirmed'=>'yes','invoice'=>$selection,'bucket'=>'regular','allocation_amount'=>$amount,'expected_remaining'=>(string)$remaining];
+$first=$linker->review($bankFixture,$readBank(),'moneybird:fixture:payment1');
+$selection=$id.':'.$service->get($id)['revision'];
+rejects(fn()=>(new \Brebo\Office\Finance\OfficeBankMutationLink($db,'2'))->review($bankFixture,$readBank(),'moneybird:fixture:payment1'));
+$linker->confirm($first,$command($selection,'30.00',3000),$today);
+ok(($readBank()['rows'][0]['payment_state']??null)==='paid'&&(int)$service->get($id)['paid_cents']===5100,'Fully allocated payment green although invoice is partly paid');
+rejects(fn()=>$linker->confirm($first,$command($selection,'30.00',3000),$today));
+$second=$linker->review($bankFixture,$readBank(),'moneybird:fixture:payment2');
+$linker->confirm($second,$command($id.':'.$service->get($id)['revision'],'70.00',7000),$today);
+$expense=$linker->review($bankFixture,$readBank(),'moneybird:fixture:expense');
+$expenseSelection=$bankExpenseA.':'.$l->get($bankExpenseA)['revision'];
+$linker->confirm($expense,$command($expenseSelection,'12.10',3630),$today);
+$part=$readBank()['rows'][2];
+ok($part['payment_state']==='partially_paid'&&$part['remaining_cents']===2420&&(int)$l->get($bankExpenseA)['paid_cents']===1210,'Orange payment although first purchase is fully paid');
+$next=$linker->review($bankFixture,$readBank(),'moneybird:fixture:expense');
+$nextSelection=$bankExpenseB.':'.$l->get($bankExpenseB)['revision'];
+rejects(fn()=>$linker->confirm($expense,$command($nextSelection,'24.20',3630),$today));
+rejects(fn()=>$linker->confirm($next,$command($nextSelection,'24.21',2420),$today));
+rejects(fn()=>$l->payment('expense',$bankExpenseB,(int)$l->get($bankExpenseB)['revision'],'24.20',$today,'moneybird:fixture:expense:a0002','regular',$today));
+$linker->confirm($next,$command($nextSelection,'24.20',2420),$today);
+$colored=$readBank()['rows'];
+ok(array_column($colored,'payment_state')===['paid','paid','paid']&&$colored[2]['remaining_cents']===0&&count($colored[2]['targets'])===2
+    &&(int)$service->get($id)['paid_cents']===12100&&(int)$l->get($bankExpenseA)['paid_cents']===1210&&(int)$l->get($bankExpenseB)['paid_cents']===2420,'Collective payment green only after both invoices, no duplicate payment');
+rejects(fn()=>$linker->confirm($next,$command($nextSelection,'24.20',2420),$today));
+echo "OFFICE_BANK_LINK_LEDGER_PASS\n";

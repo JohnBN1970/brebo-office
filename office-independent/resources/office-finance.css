@@ -48,3 +48,11 @@
 .table.office-bank-transactions th.office-bank-control{width:23%}
 .table.office-bank-transactions code{white-space:normal;overflow-wrap:anywhere}
 @media(max-width:480px){.table.office-bank-transactions :is(th,td){padding:8px}.table.office-bank-transactions :is(th,td).office-bank-date{width:94px}.table.office-bank-transactions :is(th,td).office-bank-amount{width:132px}}
+
+/* Payment position: accessible text plus a restrained full-row tint. */
+.table.office-bank-transactions tr[data-bank-link]{cursor:pointer}
+.office-ui .table.office-bank-transactions tbody tr.office-bank-paid > td,.office-ui .office-bank-legend .office-bank-paid{background:var(--office-payment-paid-bg);color:var(--office-payment-paid-ink)}
+.office-ui .table.office-bank-transactions tbody tr.office-bank-partial > td,.office-ui .office-bank-legend .office-bank-partial{background:var(--office-payment-partial-bg);color:var(--office-payment-partial-ink)}
+.office-ui .table.office-bank-transactions tr:is(.office-bank-paid,.office-bank-partial) a{color:inherit;text-decoration:underline}
+.office-bank-legend span{display:inline-block;padding:3px 8px;border-radius:4px;font-weight:650}
+.office-bank-link-review form{display:grid;max-width:680px;gap:12px}.office-bank-link-review label:has(select){display:grid;gap:6px}.office-bank-link-review select{max-width:100%;padding:10px;font:inherit}.office-bank-link-review dl{overflow-wrap:anywhere}.office-bank-link-review button{justify-self:start}
