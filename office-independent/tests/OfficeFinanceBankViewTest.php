@@ -128,8 +128,8 @@ bankCheck($check['rows'][0]['target']===['type'=>'expense','id'=>1]
     &&!isset($check['rows'][3]['target'],$check['rows'][7]['target'],$check['rows'][8]['target'],$check['rows'][10]['target'])
     ,'Only matched and visible Office invoice/expense targets');
 bankCheck(($check['rows'][0]['payment_state']??null)==='paid'
-    &&($check['rows'][1]['payment_state']??null)==='partially_paid'
-    &&($check['rows'][2]['payment_state']??null)==='paid','Current whole invoice positions determine the row colour');
+    &&($check['rows'][1]['payment_state']??null)==='paid'
+    &&($check['rows'][2]['payment_state']??null)==='paid','Fully allocated bank amount is green even when its invoice is partially paid');
 foreach([3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18] as $i)bankCheck(!isset($check['rows'][$i]['payment_state']),'No unverified or non-invoice payment colour');
 $other=OfficeBankReferenceCheck::read($db,'4',$valid,'2026-11-05');
 bankCheck($other['rows'][0]['status']==='no_visible_reference'&&$other['rows'][7]['status']==='exact'
@@ -184,15 +184,38 @@ $linker=new OfficeBankMutationLink($db,'1');
 $unknown=$linker->review($valid,$check,'moneybird:acct:absent');$unknown['csrf']='fixture';
 bankCheck($unknown['editable']&&$unknown['type']==='sale'&&$unknown['cents']===500&&array_map('intval',array_column($unknown['options'],'id'))===[1],'Open visible sale choice only');
 $form=OfficeBankMutationLink::render($unknown);
-bankCheck(str_contains($form,'name="invoice"')&&str_contains($form,'name="confirmed"')&&str_contains($form,'fixture')&&!str_contains($form,'Fixture privé'),'Confirmed form with scoped choices');
+bankCheck(str_contains($form,'name="invoice"')&&str_contains($form,'name="allocation_amount"')&&str_contains($form,'name="expected_remaining"')&&str_contains($form,'name="confirmed"')&&str_contains($form,'fixture')&&!str_contains($form,'Fixture privé'),'Confirmed form with scoped choices');
 $matched=$linker->review($valid,$check,'moneybird:acct:sale');$matched['csrf']='fixture';
-bankCheck(!$matched['editable']&&str_contains(OfficeBankMutationLink::render($matched),'Gedeeltelijk betaald')&&!str_contains(OfficeBankMutationLink::render($matched),'name="invoice"'),'Matched mutation cannot be booked again');
+bankCheck(!$matched['editable']&&str_contains(OfficeBankMutationLink::render($matched),'Volledig gekoppeld')&&!str_contains(OfficeBankMutationLink::render($matched),'name="invoice"'),'Matched mutation cannot be booked again');
 bankBlocked(fn()=>$linker->confirm($matched,['confirmed'=>'yes','invoice'=>'1:1','bucket'=>'regular'],'2026-11-05'));
-bankBlocked(fn()=>$linker->confirm($unknown,['confirmed'=>'yes','invoice'=>'3:1','bucket'=>'regular'],'2026-11-05'));
-bankBlocked(fn()=>$linker->confirm($unknown,['invoice'=>'1:1','bucket'=>'regular'],'2026-11-05'));
+bankBlocked(fn()=>$linker->confirm($unknown,['confirmed'=>'yes','invoice'=>'3:1','bucket'=>'regular','allocation_amount'=>'5.00','expected_remaining'=>'500'],'2026-11-05'));
+bankBlocked(fn()=>$linker->confirm($unknown,['invoice'=>'1:1','bucket'=>'regular','allocation_amount'=>'5.00','expected_remaining'=>'500'],'2026-11-05'));
 $panel=OfficeFinanceBankPanel::render($valid,$check,$unknown,'fixture-nonce');
-bankCheck(substr_count($panel,'<tr class="office-bank-paid"')===2&&substr_count($panel,'<tr class="office-bank-partial"')===1
+bankCheck(substr_count($panel,'<tr class="office-bank-paid"')===3&&substr_count($panel,'<tr class="office-bank-partial"')===0
     &&str_contains($panel,'data-bank-link=')&&str_contains($panel,'dblclick')&&str_contains($panel,'id="bank-link"'),'Exact full/partial colours, form and doubleclick');
+// Two booked expense legs under one bank mutation, with no invoice-balance inference.
+$split=$bank;$split['transactions']=[$mutation('split','-100.00'),$mutation('split_full','-100.00'),$mutation('split_hidden','-100.00'),$mutation('split_gap','-100.00'),$mutation('split_over','-100.00')];
+$db->exec("INSERT INTO office_finance_cash_records VALUES
+('moneybird:acct:split','expense',1,'regular',3000,'2026-11-05'),
+('moneybird:acct:split_full','expense',1,'regular',6000,'2026-11-05'),
+('moneybird:acct:split_full:a0002','expense',5,'regular',4000,'2026-11-05'),
+('moneybird:acct:split_hidden','expense',1,'regular',3000,'2026-11-05'),
+('moneybird:acct:split_hidden:a0002','expense',2,'regular',7000,'2026-11-05'),
+('moneybird:acct:split_gap','expense',1,'regular',3000,'2026-11-05'),
+('moneybird:acct:split_gap:a0003','expense',5,'regular',4000,'2026-11-05'),
+('moneybird:acct:split_over','expense',1,'regular',6000,'2026-11-05'),
+('moneybird:acct:split_over:a0002','expense',5,'regular',5000,'2026-11-05')");
+$splitCheck=OfficeBankReferenceCheck::read($db,'1',$split,'2026-11-05');
+bankCheck(array_column($splitCheck['rows'],'status')===['partially_allocated','exact','different','different','different'],'Group totals, hidden leg, gap and over-allocation');
+bankCheck($splitCheck['rows'][0]['remaining_cents']===7000&&$splitCheck['rows'][0]['next_reference']==='moneybird:acct:split:a0002'
+    &&$splitCheck['rows'][1]['remaining_cents']===0&&count($splitCheck['rows'][1]['targets'])===2
+    &&!isset($splitCheck['rows'][2]['payment_state'],$splitCheck['rows'][2]['next_reference'],$splitCheck['rows'][2]['targets']),'No hidden target/amount or false completion');
+$part=$linker->review($split,$splitCheck,'moneybird:acct:split');$part['csrf']='fixture';
+bankCheck($part['editable']&&$part['remaining_cents']===7000&&str_contains(OfficeBankMutationLink::render($part),'Nog te koppelen'),'Partial allocation can continue');
+$splitHtml=OfficeFinanceBankPanel::render($split,$splitCheck,$part,'fixture-nonce');
+bankCheck(substr_count($splitHtml,'<tr class="office-bank-paid"')===1&&substr_count($splitHtml,'<tr class="office-bank-partial"')===1,'Allocation colors are independent of invoices');
+bankBlocked(fn()=>$linker->confirm($part,['confirmed'=>'yes','invoice'=>'5:2','bucket'=>'regular','allocation_amount'=>'70.01','expected_remaining'=>'7000'],'2026-11-05'));
+bankBlocked(fn()=>$linker->confirm($part,['confirmed'=>'yes','invoice'=>'5:2','bucket'=>'regular','allocation_amount'=>'5.00','expected_remaining'=>'7001'],'2026-11-05'));
 $data['bank_snapshot']=$valid;$data['bank_reference_check']=$check;$data['bank_read_allowed']=true;$data['project']=null;
 bankCheck(str_contains(OfficeFinanceView::render($data,'payments'),'Zichtbare registratie komt overeen'),'Authorized organisation bank view');
 $data['bank_read_allowed']=false;

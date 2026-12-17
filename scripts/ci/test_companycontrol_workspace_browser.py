@@ -680,7 +680,7 @@ def check_bank_mutation_layout(browser: str, php: str, work: Path) -> None:
         "['status'=>'not_verifiable'],"
         "['status'=>'exact','reference'=>'moneybird:fixture:paid','mutation'=>['cents'=>5000,'date'=>'2026-12-16'],"
         "'target'=>['type'=>'sale','id'=>1],'payment_state'=>'paid'],"
-        "['status'=>'receipt_only','reference'=>'moneybird:fixture:partial','mutation'=>['cents'=>2500,'date'=>'2026-12-16'],"
+        "['status'=>'partially_allocated','reference'=>'moneybird:fixture:partial','mutation'=>['cents'=>2500,'date'=>'2026-12-16'],"
         "'target'=>['type'=>'sale','id'=>2],'payment_state'=>'partially_paid']]],null,'fixture');"
     )
     panel = subprocess.check_output([php, "-r", php_source], cwd=ROOT, text=True)
@@ -697,7 +697,7 @@ window.addEventListener('load', () => {
   const cells = [...(table?.querySelectorAll('tbody td.office-bank-amount') || [])];
   check(cells.map(cell => cell.textContent).join('|') === '-€ 1.234,5678|€ 50,00|€ 25,00', 'Exact signed amount changed');
   const paid = table?.querySelector('tr.office-bank-paid'), partial = table?.querySelector('tr.office-bank-partial');
-  check(!!paid && !!partial && paid.textContent.includes('Volledig betaald') && partial.textContent.includes('Gedeeltelijk betaald'), 'Paid/partial row labels missing');
+  check(!!paid && !!partial && paid.textContent.includes('Volledig gekoppeld') && partial.textContent.includes('Gedeeltelijk gekoppeld'), 'Paid/partial row labels missing');
   check(paid && partial && getComputedStyle(paid.cells[1]).backgroundColor !== getComputedStyle(partial.cells[1]).backgroundColor, 'Distinct visible row colours missing');
   check(!!paid?.querySelector('a.office-bank-link') && paid.dataset.bankLink === paid.querySelector('a.office-bank-link').getAttribute('href'), 'Keyboard and double-click route mismatch');
   check(table?.querySelectorAll('tr[data-bank-link]').length === 2, 'Unverifiable bank row must not become linkable');

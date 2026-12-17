@@ -389,8 +389,9 @@ final class OfficeSalesService {
   }
 
   /** Operator-recorded receipt with evidence; never a bank transfer or inferred payment. */
-  public function recordReceipt(int $id, int $revision, string $amount, string $date, string $reference, string $today): void {
+  public function recordReceipt(int $id, int $revision, string $amount, string $date, string $reference, string $today,bool $bankAllocation=false): void {
     $this->authorize(true);
+    if(preg_match('/^moneybird:[A-Za-z0-9_-]{1,55}:[A-Za-z0-9_-]{1,55}:a[0-9]{4}$/D',$reference)&&!$bankAllocation)throw new \DomainException('Gebruik het koppelformulier voor een deelbetaling.');
     self::date($date); self::date($today);
     $reference=trim($reference); $amount=str_replace(',','.',$amount);
     if ($date>$today || $reference==='' || strlen($reference)>128 || preg_match('/[\x00-\x1f]/',$reference) || !preg_match('/^\d{1,10}(?:\.\d{1,2})?$/D',$amount)) throw new \InvalidArgumentException('Controleer ontvangstdatum, bedrag en bankreferentie.');

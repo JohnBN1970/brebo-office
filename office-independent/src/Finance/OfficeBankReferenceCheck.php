@@ -10,8 +10,8 @@ require_once __DIR__.'/Center/Amounts.php';
 
 /**
  * Read-only exact-reference check against existing Office cash and receipt records.
- * A matching reference is not an invoice allocation, bank account classification,
- * balance confirmation or authority to write a payment.
+ * A verified set of reference legs describes the allocated portion of one bank mutation;
+ * it does not confirm the entire invoice or a live bank balance.
  */
 final class OfficeBankReferenceCheck
 {
@@ -19,7 +19,9 @@ final class OfficeBankReferenceCheck
     private const EXACT='exact';
     private const RECEIPT_ONLY='receipt_only';
     private const ABSENT='no_visible_reference';
+    private const PARTIAL='partially_allocated';
     private const DIFFERENT='different';
+    public const MAX_ALLOCATIONS=100;
     private const INVALID='not_verifiable';
 
     private function __construct(private readonly PDO $db,private readonly string $actor) {}
@@ -79,13 +81,13 @@ final class OfficeBankReferenceCheck
         foreach($rows as $index=>$row)$parsed[$index]=is_array($row)?self::mutation($row,$accounts,$today):null;
         $refs=[];
         foreach ($parsed as $m) if($m!==null&&($occurrences[$m['reference']]??0)===1) $refs[]=$m['reference'];
-        $cash=[];$receipts=[];
+        $cash=[];$receipts=[];$occupied=[];
         if ($refs) {
             // Use one consistent read-only snapshot for cash and sales receipts.
             $own=!$this->db->inTransaction();
             if($own)$this->db->beginTransaction();
             try {
-                [$cash,$receipts]=$this->records($refs);
+                [$cash,$receipts,$occupied]=$this->records($refs);
                 if($own)$this->db->commit();
             } catch (\Throwable $e) {
                 if($own&&$this->db->inTransaction())$this->db->rollBack();
@@ -99,32 +101,77 @@ final class OfficeBankReferenceCheck
             }
             $ref=$m['reference'];
             $c=$cash[$ref]??[];$r=$receipts[$ref]??[];
-            $status=self::classify($m,$c,$r);
-            $result[$index]=['status'=>$status,'reference'=>$ref,'mutation'=>['cents'=>$m['cents'],'date'=>$m['date']]];
-            // Only already-visible matched records get a link; unmatched and conflicting
-            // rows never receive an entity identifier or inferred allocation.
-            $target=null;
-            if($status===self::EXACT&&in_array($c[0]['entity_type'],['sale','expense'],true))
-                $target=['type'=>$c[0]['entity_type'],'id'=>filter_var($c[0]['entity_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])];
-            elseif($status===self::RECEIPT_ONLY)
-                $target=['type'=>'sale','id'=>filter_var($r[0]['invoice_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])];
-            if($target!==null&&is_int($target['id'])){
-                $result[$index]['target']=$target;
-                $invoice=$target['type']==='sale'?($r[0]??null):($c[0]??null);
-                $gross=filter_var($invoice['gross_cents']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-                $paid=filter_var($invoice['paid_cents']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-                $eligible=$target['type']==='sale'?in_array($invoice['status']??null,['sent','reminder_sending'],true):(int)($invoice['cash_due']??0)===1;
-                // Colour the current total invoice position, not this single bank payment.
-                if($eligible&&is_int($gross)&&is_int($paid)&&$paid>=abs($m['cents'])&&$paid<=$gross)
-                    $result[$index]['payment_state']=$paid===$gross?'paid':'partially_paid';
-            }
+            $result[$index]=self::allocation($m,$c,$r,$occupied[$ref]??0);
+
         }
         return ['rows'=>$result,'shown'=>count($rows),'limited'=>count($snapshot['transactions'])>self::LIMIT];
     }
 
-    private function records(array $refs): array
+    /** Existing canonical reference is the first allocation; following legs are numbered so
+     * concurrent writes contend on the same unique native ledger reference. */
+    private static function allocation(array $m,array $cash,array $receipts,int $occupied): array
+    {
+        $ref=$m['reference'];$total=abs($m['cents']);
+        $out=['status'=>self::ABSENT,'reference'=>$ref,'mutation'=>['cents'=>$m['cents'],'date'=>$m['date']]];
+        $keys=array_values(array_unique([...array_keys($cash),...array_keys($receipts)]));
+        $visible=0;foreach($cash as $rows)$visible+=count($rows);foreach($receipts as $rows)$visible+=count($rows);
+        // Never show or overwrite a hidden allocation, even if a different leg is visible.
+        if($visible!==$occupied){if($visible)$out['status']=self::DIFFERENT;return $out;}
+        if(!$keys){$out['allocated_cents']=0;$out['remaining_cents']=$total;$out['next_reference']=$ref;return $out;}
+        sort($keys,SORT_STRING);
+        if(count($keys)>self::MAX_ALLOCATIONS){$out['status']=self::DIFFERENT;return $out;}
+        $allocated=0;$targets=[];$receiptOnly=false;$lastStatus=self::EXACT;
+        foreach($keys as $i=>$key){
+            $expected=$i===0?$ref:$ref.':a'.str_pad((string)($i+1),4,'0',STR_PAD_LEFT);
+            $c=$cash[$key]??[];$r=$receipts[$key]??[];$amount=filter_var($c[0]['amount_cents']??$r[0]['amount_cents']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if($key!==$expected||!is_int($amount)||$amount>$total-$allocated){$out['status']=self::DIFFERENT;return $out;}
+            $leg=$m;$leg['cents']=$m['cents']>0?$amount:-$amount;
+            $status=self::classify($leg,$c,$r);
+            if(!in_array($status,[self::EXACT,self::RECEIPT_ONLY],true)){$out['status']=self::DIFFERENT;return $out;}
+            $lastStatus=$status;$receiptOnly=$receiptOnly||$status===self::RECEIPT_ONLY;
+            $type=$status===self::RECEIPT_ONLY?'sale':$c[0]['entity_type'];
+            // A standalone plan settlement retains its original check but is not a
+            // factuurkoppeling and cannot be extended with another allocation.
+            if(!in_array($type,['sale','expense'],true)){
+                $out['status']=count($keys)===1&&$amount===$total?$status:self::DIFFERENT;return $out;
+            }
+            $id=filter_var($status===self::RECEIPT_ONLY?$r[0]['invoice_id']:$c[0]['entity_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if(!is_int($id)){$out['status']=self::DIFFERENT;return $out;}
+            $targets[]=['type'=>$type,'id'=>$id,'cents'=>$amount];
+            $allocated+=$amount;
+        }
+        $out['status']=$allocated===$total?(count($keys)===1?$lastStatus:self::EXACT):self::PARTIAL;
+        $out['payment_state']=$allocated===$total?'paid':'partially_paid';
+        $out['allocated_cents']=$allocated;$out['remaining_cents']=$total-$allocated;$out['targets']=$targets;
+        if(count($targets)===1)$out['target']=['type'=>$targets[0]['type'],'id'=>$targets[0]['id']];
+        // Receipt-only records were not written by the allocation ledger. Do not extend
+        // these without reconciling the separate historic receipt first.
+        if($allocated<$total&&!$receiptOnly&&count($keys)<self::MAX_ALLOCATIONS)
+            $out['next_reference']=$ref.':a'.str_pad((string)(count($keys)+1),4,'0',STR_PAD_LEFT);
+        return $out;
+    }
+
+    private function refWhere(string $column,array $refs): array
     {
         $in=implode(',',array_fill(0,count($refs),'?'));
+        $like=implode(' OR ',array_fill(0,count($refs),"$column LIKE ? ESCAPE '!'"));
+        $patterns=array_map(static fn($v)=>str_replace(['!','%','_'],['!!','!%','!_'],$v).':a%', $refs);
+        return ["($column IN ($in) OR $like)",[...$refs,...$patterns]];
+    }
+
+    private static function groupKey(string $ref,array $allowed): ?string
+    {
+        if(isset($allowed[$ref]))return $ref;
+        $parts=explode(':',$ref);
+        if(count($parts)<4)return null;
+        $base=implode(':',array_slice($parts,0,3));
+        return isset($allowed[$base])&&str_starts_with($ref,$base.':a')?$base:null;
+    }
+
+    private function records(array $refs): array
+    {
+        [$cashWhere,$cashArgs]=$this->refWhere('c.bank_reference',$refs);
+        [$receiptWhere,$receiptArgs]=$this->refWhere('r.evidence_reference',$refs);
         // Same all-lines scope as the existing Ledger. Never reveal unrelated project IDs,
         // customer names, amounts or a partial invoice allocation in the bank projection.
         $q=$this->db->prepare("SELECT c.bank_reference,c.entity_type,c.entity_id,c.account_bucket,c.amount_cents,c.payment_date,
@@ -133,7 +180,7 @@ final class OfficeBankReferenceCheck
             LEFT JOIN office_finance_postings p ON c.entity_type='expense' AND p.id=c.entity_id
             LEFT JOIN office_finance_sales_invoice i ON c.entity_type='sale' AND i.id=c.entity_id
             LEFT JOIN office_finance_cash_plan f ON c.entity_type IN ('plan_in','plan_out') AND f.id=c.entity_id
-            WHERE c.bank_reference IN ($in) AND (
+            WHERE $cashWhere AND (
                 (p.id IS NOT NULL AND EXISTS (SELECT 1 FROM office_finance_posting_lines l WHERE l.posting_id=p.id)
                  AND NOT EXISTS (SELECT 1 FROM office_finance_posting_lines l WHERE l.posting_id=p.id
                      AND NOT ((l.office_project_id IS NULL AND p.operator_id=?) OR EXISTS (
@@ -143,21 +190,29 @@ final class OfficeBankReferenceCheck
                 OR (f.id IS NOT NULL AND f.operator_id=? AND (f.office_project_id IS NULL OR EXISTS (
                     SELECT 1 FROM office_project_memberships m WHERE m.project_id=f.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage'))))
             )");
-        $q->execute([...$refs,...array_fill(0,6,$this->actor)]);
+        $q->execute([...$cashArgs,...array_fill(0,6,$this->actor)]);
         $cash=[];$receipts=[];$allowed=array_fill_keys($refs,true);
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
             // Exact byte reference, not a match inferred by DB collation.
-            $ref=(string)$row['bank_reference'];if(isset($allowed[$ref]))$cash[$ref][]=$row;
+            $ref=(string)$row['bank_reference'];$base=self::groupKey($ref,$allowed);if($base!==null)$cash[$base][$ref][]=$row;
         }
         $q=$this->db->prepare("SELECT r.evidence_reference,r.invoice_id,r.amount_cents,r.receipt_date,i.status,i.gross_cents,i.paid_cents
             FROM office_finance_sales_receipt r JOIN office_finance_sales_invoice i ON i.id=r.invoice_id
-            WHERE r.evidence_reference IN ($in) AND ((i.office_project_id IS NULL AND i.operator_id=?) OR EXISTS (
+            WHERE $receiptWhere AND ((i.office_project_id IS NULL AND i.operator_id=?) OR EXISTS (
             SELECT 1 FROM office_project_memberships m WHERE m.project_id=i.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage')))");
-        $q->execute([...$refs,$this->actor,$this->actor]);
+        $q->execute([...$receiptArgs,$this->actor,$this->actor]);
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
-            $ref=(string)$row['evidence_reference'];if(isset($allowed[$ref]))$receipts[$ref][]=$row;
+            $ref=(string)$row['evidence_reference'];$base=self::groupKey($ref,$allowed);if($base!==null)$receipts[$base][$ref][]=$row;
         }
-        return [$cash,$receipts];
+        // Occupancy only: compare exact scoped row counts, without disclosing any private
+        // target or amount. A hidden leg cannot make the bank mutation falsely orange/green.
+        $occupied=[];
+        foreach([['office_finance_cash_records','bank_reference'],['office_finance_sales_receipt','evidence_reference']] as [$table,$column]){
+            [$where,$args]=$this->refWhere($column,$refs);
+            $q=$this->db->prepare("SELECT $column FROM $table WHERE $where");$q->execute($args);
+            foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){$base=self::groupKey((string)$raw,$allowed);if($base!==null)$occupied[$base]=($occupied[$base]??0)+1;}
+        }
+        return [$cash,$receipts,$occupied];
     }
 
     private static function classify(array $m,array $cash,array $receipts): string
