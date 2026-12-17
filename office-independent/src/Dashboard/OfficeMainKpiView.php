@@ -106,11 +106,11 @@ final class OfficeMainKpiView
 
     public static function allocation(array $a):string
     {
-        $html='<div class="office-main-allocation"><h3>Werkbegroting · MAMOS</h3>';
+        $html='<div class="office-main-allocation"><h3>Werkbegroting</h3>';
         $total=$a['cents'];
         if($total===null||$total<=0)return $html.'<p>Geen positieve vastgestelde werkbegroting beschikbaar.</p></div>';
         $html.='<p class="office-main-note">'.(int)$a['covered'].' van '.(int)$a['projects'].' projecten met vastgestelde werkbegroting · excl. btw'.($a['covered']!==$a['projects']?' · deelportefeuille':'').'</p>';
-        $html.='<div class="office-main-pie-layout"><svg class="office-main-pie" viewBox="0 0 220 220" role="img" aria-label="Verdeling van de vastgestelde werkbegroting in vijf MAMOS-kostensoorten">';
+        $html.='<div class="office-main-pie-layout"><svg class="office-main-pie" viewBox="0 0 220 220" role="img" aria-label="Verdeling van de vastgestelde werkbegroting in vijf kostensoorten">';
         $offset=0.;
         foreach(OfficePortfolioFinance::CATEGORIES as $key=>$label){
             $amount=$a['amounts'][$key];if($amount===0)continue;
