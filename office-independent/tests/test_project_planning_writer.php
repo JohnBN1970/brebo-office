@@ -91,15 +91,48 @@ if(json_decode($progress,true,512,JSON_THROW_ON_ERROR)['progress_percent']!==50)
 if($writer->recordProgress(4,1,3,1,true,100,'Montage gereed')!==4)throw new RuntimeException('Completion revision missing');
 if($db->query('SELECT status FROM office_project_plan_activities WHERE id=1')->fetchColumn()!=='done')throw new RuntimeException('Completion status missing');
 $reject(static fn()=>$writer->recordProgress(4,1,4,1,true,80,'Closed'));
+$reject(static fn()=>$writer->createDraft(4,1,9,true,'A-040',$draft));
 $db->exec('DROP TABLE office_project_plan_events');
 try {
-    $writer->createDraft(4,1,9,true,'A-040',$draft);
+    $writer->createDraft(5,2,9,true,'A-040',$draft);
     throw new RuntimeException('Opslag zonder historie toegestaan');
 } catch (PDOException $expected) {
     if ((int)$db->query("SELECT COUNT(*) FROM office_project_plan_activities WHERE code='A-040'")->fetchColumn()!==0) {
         throw new RuntimeException('Concept bleef staan zonder audit');
     }
 }
+foreach(['OfficeProjectPlanningReadiness','OfficeProjectKickstartPolicy','OfficeProjectPlanningTakeoffGate'] as $class) require_once dirname(__DIR__).'/src/Project/'.$class.'.php';
+$db->exec('CREATE TABLE office_project_plan_events (id INTEGER PRIMARY KEY,project_id INTEGER,activity_id INTEGER,revision_before INTEGER,revision_after INTEGER,actor_user_id INTEGER,event_type TEXT,before_json TEXT,after_json TEXT)');
+$db->exec('CREATE TABLE office_inzet_project_team(project_id INTEGER,person_id INTEGER)');
+$db->exec('CREATE TABLE office_inzet_people(id INTEGER,active INTEGER)');
+$db->exec('CREATE TABLE office_calc_work_budget_baselines(id INTEGER,acceptance_transfer_id INTEGER,locked_at TEXT)');
+$db->exec('CREATE TABLE office_calc_crm_acceptance_transfers(id INTEGER,office_project_id INTEGER)');
+$db->exec('CREATE TABLE office_project_start_dossiers(id INTEGER,project_id INTEGER,scope_type TEXT,scope_id INTEGER,status TEXT,critical_open_points INTEGER,items_json TEXT)');
+$db->exec('CREATE TABLE office_project_start_questions(id INTEGER,dossier_id INTEGER,is_critical INTEGER,answer TEXT,decision_text TEXT)');
+$db->exec("INSERT INTO office_project_plan_activities VALUES (10,6,3,'B-1','Montage','2027-01-04 08:00:00','2027-01-04 12:00:00',240,'draft',1,1,1),(11,6,3,'B-2','Controle','2027-01-04 12:00:00','2027-01-04 16:00:00',240,'draft',1,1,1)");
+$db->exec("INSERT INTO office_project_plan_dependencies VALUES (6,10,11,'FS',0)");
+$revisions=[10=>1,11=>1];
+$reject(static fn()=>$writer->publishBaseline(6,1,false,$revisions));
+$reject(static fn()=>$writer->publishBaseline(6,1,true,[10=>1]));
+$reject(static fn()=>$writer->publishBaseline(6,1,true,$revisions));
+$db->exec('INSERT INTO office_inzet_people VALUES (1,1)');
+$db->exec('INSERT INTO office_inzet_project_team VALUES (6,1)');
+$db->exec('INSERT INTO office_calc_crm_acceptance_transfers VALUES (1,6)');
+$db->exec("INSERT INTO office_calc_work_budget_baselines VALUES (1,1,'2027-01-01')");
+$items=array_fill_keys(\Brebo\Office\Project\OfficeProjectKickstartPolicy::REQUIRED_ITEMS,true);
+$db->prepare("INSERT INTO office_project_start_dossiers VALUES (1,6,'project',0,'released',0,?)")->execute([json_encode($items)]);
+$db->exec("UPDATE office_project_plan_dependencies SET lag_minutes=1 WHERE project_id=6");
+$reject(static fn()=>$writer->publishBaseline(6,1,true,$revisions));
+$db->exec("UPDATE office_project_plan_dependencies SET lag_minutes=0 WHERE project_id=6");
+$db->exec("CREATE TRIGGER reject_second_audit BEFORE INSERT ON office_project_plan_events WHEN NEW.activity_id=11 BEGIN SELECT RAISE(ABORT,'audit failure'); END");
+try { $writer->publishBaseline(6,1,true,$revisions); throw new RuntimeException('Missing audit rollback'); } catch(PDOException $expected) {}
+if((int)$db->query("SELECT COUNT(*) FROM office_project_plan_activities WHERE project_id=6 AND status='draft' AND revision=1")->fetchColumn()!==2) throw new RuntimeException('Partial baseline publication');
+$db->exec('DROP TRIGGER reject_second_audit');
+if($writer->publishBaseline(6,1,true,$revisions)!==2) throw new RuntimeException('Baseline not published');
+if((int)$db->query("SELECT COUNT(*) FROM office_project_plan_events WHERE project_id=6 AND event_type='baseline_published'")->fetchColumn()!==2) throw new RuntimeException('Baseline audit missing');
+$reject(static fn()=>$writer->publishBaseline(6,1,true,[10=>2,11=>2]));
+$reject(static fn()=>$writer->updateDraft(6,10,2,1,true,['title'=>'Changed']));
+$reject(static fn()=>$writer->createDraft(6,3,1,true,'B-3',$draft));
 echo "PROJECT_PLANNING_WRITER_INTEGRATION_OK\n";
 
 require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanReader.php';
