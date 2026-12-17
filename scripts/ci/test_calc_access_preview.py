@@ -361,6 +361,95 @@ class RevisionEvidenceTests(unittest.TestCase):
                     revision_review.read_package(output, "Europe/Amsterdam")
 
 
+
+class NativeCandidateTests(unittest.TestCase):
+    def fixture(self):
+        tables = FinancialReviewTests().fixture()
+        header = tables["calculaties"][0]
+        header.update(totaalexclbtw="50.60", totaalinclbtw="61.23")
+        row = tables["data"][0]
+        null = financial.NULL
+        row.update(docnr="header", btwcode="2", omschrijving="Synthetic priced leaf", eenheid="st")
+        for key in ("recref", "objref", "usref", "celref", "postsoort", "rekenstring",
+                    "usaantal", "elaantal", "verbruik", "afrgtl", "hvhmrg1",
+                    "hvhmrg2", "prsmrg1", "prsmrg2"):
+            row[key] = null
+        heading = dict(row, recnr="2", rectype="4", omschrijving="Synthetic heading")
+        tables["data"] = [row, heading]
+        tables["uittrekstaten"] = []
+        for r in tables["uren"]:
+            r["docnr"] = "header"
+        for r in tables["staart"]:
+            r["docnr"] = "header"
+            kind = r["itemtype"]
+            if kind == "32":
+                r.update(totaal="46", materieel="0")
+            elif kind == "1":
+                r["subtotaal"] = "4.60"
+            elif kind in ("4", "64"):
+                r["totaal"] = "50.60"
+            elif kind == "256":
+                r.update(percentage="0.21", bedrag="50.60", subtotaal="10.63")
+            elif kind == "512":
+                r.update(bedrag="0", subtotaal="0")
+            elif kind == "128":
+                r["totaal"] = "61.23"
+        return tables
+
+    def mapper(self):
+        import sys
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]/"calc"), *sys.path]):
+            import import_access_native_candidate
+        return import_access_native_candidate
+
+    def test_exact_native_candidate_and_existing_php_gate(self):
+        import subprocess
+        mapper = self.mapper()
+        report = mapper.candidate(self.fixture(), "a"*64)
+        self.assertEqual(report["source_row_count"], 2)
+        self.assertEqual(report["unprojected_data_ordinals"], [2])
+        self.assertEqual(len(report["pairs"]), 1)
+        self.assertEqual(report["pairs"][0]["row"]["labour_unit_cost"], "20.0000")
+        self.assertEqual(report["source_totals"]["direct_total"], "46.00000000")
+        self.assertEqual(report["source_totals"]["labor_hours"], "1.0000")
+        self.assertFalse(report["source_identity_verified"])
+        self.assertFalse(report["import_approved"])
+        self.assertNotIn("Synthetic", json.dumps(mapper.summary(report)))
+        checker = Path(__file__).resolve().parents[1]/"calc/review_native_calc_candidate.php"
+        result = subprocess.run(["php", str(checker)], input=json.dumps(report),
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertEqual(output["status"], "direct_costs_hours_reconciled_only")
+        self.assertEqual(output["line_count"], 1)
+        self.assertFalse(output["import_approved"])
+        report["pairs"][0]["row"]["material_unit_cost"] = "9.0000"
+        result = subprocess.run(["php", str(checker)], input=json.dumps(report),
+                                capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Synthetic", result.stderr)
+
+    def test_candidate_rejects_unproven_scope_and_mapping(self):
+        mapper = self.mapper()
+        for change in (
+            lambda t: t["calculaties"].append(dict(t["calculaties"][0])),
+            lambda t: t["data"][1].update(docnr="unrelated"),
+            lambda t: t["data"][0].update(eenheid=financial.NULL),
+            lambda t: t["data"][0].update(rekenstring="2*1"),
+            lambda t: t["data"][0].update(stelpost="1"),
+            lambda t: t["data"][0].update(btwcode="1"),
+            lambda t: t["data"][0].update(aantal="2.00001"),
+            lambda t: t["data"][0].update(kosteneh="23.000000001"),
+            lambda t: t["tarieven"].append(dict(t["tarieven"][0])),
+            lambda t: t["uittrekstaten"].append({"docnr":"header"}),
+        ):
+            t = self.fixture()
+            change(t)
+            with self.assertRaises((mapper.CandidateError, ValueError)):
+                mapper.candidate(t, "a"*64)
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False)
     if result.result.wasSuccessful():
