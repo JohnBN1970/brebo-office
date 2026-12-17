@@ -111,6 +111,108 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
 
+
+financial_spec = importlib.util.spec_from_file_location(
+    "financial_review", Path(__file__).resolve().parents[1] / "calc/import_access_financial_review.py")
+financial = importlib.util.module_from_spec(financial_spec)
+financial_spec.loader.exec_module(financial)
+
+
+class FinancialReviewTests(unittest.TestCase):
+    def fixture(self):
+        null = financial.NULL
+        def row(**changes):
+            return dict({
+                "recnr": "1", "docnr": "different", "rectype": "0",
+                "aantal": "2", "prijs": "3", "norm": "0.5",
+                "minuten": "30", "kosteneh": "23", "tariefgroep": "labor",
+                "wfa": "1", "wfm": "1", "tarief": "0", "procent": "0",
+                "materieel": "0", "onderaanneming": "0", "stelpost": "0",
+                "vastbedrag": "0",
+            }, **changes)
+        return {
+            "dbspecs": [{"versie": "29"}],
+            "calculaties": [{
+                "docnr": "header", "totaaluren": "1",
+                "totaalexclbtw": "61.60", "totaalinclbtw": "74.54",
+                "btwhoog": "0.21", "btwlaag": "0.09", "btwgeen": "0",
+                "btwcode": "2", "btwmethode": "0", "koers": "1",
+            }],
+            "data": [
+                row(),
+                row(recnr="2", aantal="1", prijs="10", kosteneh="10",
+                    norm=null, minuten=null, materieel="1"),
+                row(recnr="3", rectype="4", aantal="2", kosteneh="23"),
+                row(recnr="4", aantal="7", prijs="100", kosteneh=null,
+                    norm=null, minuten=null),
+            ],
+            "staart": [
+                {"itemtype": "32", "docnr": "tail", "totaal": "56",
+                 "loon": "40", "materiaal": "6", "materieel": "10",
+                 "onderaanneming": "0", "stelpost": "0"},
+                {"itemtype": "1", "docnr": "tail", "subtotaal": "5.60"},
+                {"itemtype": "4", "docnr": "tail", "totaal": "61.60"},
+                {"itemtype": "64", "docnr": "tail", "totaal": "61.60"},
+                {"itemtype": "256", "docnr": "tail", "subtotaal": "12.94"},
+                {"itemtype": "512", "docnr": "tail", "subtotaal": "0"},
+                {"itemtype": "128", "docnr": "tail", "totaal": "74.54"},
+            ],
+            "uren": [
+                {"tariefgroep": "labor", "aantal": "1", "bedrag": "40"},
+                {"tariefgroep": null, "aantal": "1", "bedrag": "40"},
+            ],
+            "tarieven": [
+                {"docnr": "rates", "tariefgroep": "labor",
+                 "tarief": "40", "uurtarief": "1"}
+            ],
+        }
+
+    def test_numeric_hypothesis_preserves_blockers(self):
+        t = self.fixture()
+        t["calculaties"].append(dict(t["calculaties"][0]))
+        r = financial.diagnostic(t)
+        self.assertTrue(r["numeric_hypothesis_matches"])
+        self.assertTrue(all(r["checks_at_display_precision"].values()))
+        self.assertEqual(r["leaf_hypothesis_rows"], 2)
+        self.assertEqual(r["mapping_blockers"], {
+            "incomplete_financial_leaf": 1,
+            "multiple_header_records": 1,
+            "unverified_document_scope": 1,
+        })
+        self.assertFalse(r["canonical_import_performed"])
+        self.assertFalse(r["import_approved"])
+        self.assertFalse(r["source_identity_verified"])
+
+    def test_discrepancies_and_native_precision(self):
+        t = self.fixture()
+        t["data"][0]["aantal"] = "2.00001"
+        r = financial.diagnostic(t)
+        self.assertTrue(r["numeric_hypothesis_matches"])
+        self.assertEqual(r["mapping_blockers"]["native_four_decimal_precision"], 1)
+        t["data"][0]["prijs"] = "-3"
+        r = financial.diagnostic(t)
+        self.assertFalse(r["numeric_hypothesis_matches"])
+        self.assertEqual(r["mapping_blockers"]["signed_or_nonpositive_native_values"], 1)
+        self.assertEqual(r["row_mismatches"]["unit_cost_decomposition"], 1)
+        t = self.fixture()
+        t["staart"][1]["subtotaal"] = "1.00"
+        self.assertFalse(financial.diagnostic(t)["checks_at_display_precision"]["tail_ex_vat"])
+
+    def test_ambiguous_or_missing_data_fails_closed(self):
+        for mutate in (
+            lambda t: t["calculaties"].append(dict(t["calculaties"][0], totaaluren="2")),
+            lambda t: t["data"].append(dict(t["data"][0])),
+            lambda t: t["staart"].append(dict(t["staart"][0])),
+            lambda t: t["data"][0].pop("prijs"),
+            lambda t: t["data"][0].update(rectype="99"),
+            lambda t: t["tarieven"].clear(),
+        ):
+            t = self.fixture()
+            mutate(t)
+            with self.assertRaises(financial.FinancialReviewError):
+                financial.diagnostic(t)
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False)
     if result.result.wasSuccessful():
