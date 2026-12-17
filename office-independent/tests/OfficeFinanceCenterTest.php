@@ -101,6 +101,28 @@ ok($report->read($today)['source_hash']===$verified['source_hash']
     &&$reader->forProject(10,$today)['actual_cost_cents']===6000,'Restored exact source produces the same result and project valuation');
 echo "FINANCE_SHARED_LABOUR_INTEGRITY_PASS\n";
 $f=$r['forecast']['horizons'][30];ok($f['opening']===['regular'=>101100,'g'=>8000],'Verified actual cash since closing balance');ok($f['ending']===['regular'=>95790,'g'=>8000],'30 day cash: partial receipts, G payment, purchase, overhead and partial plan');
+// Real isolated ledger flow: one linked partial, then the remaining amount; no external payment calls.
+require_once dirname(__DIR__).'/src/Finance/OfficeBankMutationLink.php';
+putenv('OFFICE_BASE_PATH=/office-test');putenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED=enabled');
+$makeBankMutation=static fn(string $id,string $amount):array=>['provider'=>'moneybird','transaction_id'=>'moneybird:fixture:'.$id,
+    'source_mutation_id'=>$id,'financial_account_id'=>'fixture','amount'=>$amount,'currency'=>'EUR','booking_date'=>$today,'matching_status'=>'unverified','description'=>'Synthetic mutation'];
+$bankFixture=['provider'=>'moneybird','balances_available'=>false,'accounts'=>[['id'=>'fixture','currency'=>'EUR']],
+    'transactions'=>[$makeBankMutation('payment1','30.00'),$makeBankMutation('payment2','70.00'),$makeBankMutation('expense','-101.00')]];
+$linker=new \Brebo\Office\Finance\OfficeBankMutationLink($db,'1');
+$readBank=static fn()=>\Brebo\Office\Finance\OfficeBankReferenceCheck::read($db,'1',$bankFixture,$today);
+$first=$linker->review($bankFixture,$readBank(),'moneybird:fixture:payment1');
+$selection=$id.':'.$service->get($id)['revision'];
+rejects(fn()=>(new \Brebo\Office\Finance\OfficeBankMutationLink($db,'2'))->review($bankFixture,$readBank(),'moneybird:fixture:payment1'));
+$linker->confirm($first,['confirmed'=>'yes','invoice'=>$selection,'bucket'=>'regular'],$today);
+ok(($readBank()['rows'][0]['payment_state']??null)==='partially_paid'&&(int)$service->get($id)['paid_cents']===5100,'Partial linked invoice displays orange');
+rejects(fn()=>$linker->confirm($first,['confirmed'=>'yes','invoice'=>$selection,'bucket'=>'regular'],$today));
+$second=$linker->review($bankFixture,$readBank(),'moneybird:fixture:payment2');
+$linker->confirm($second,['confirmed'=>'yes','invoice'=>$id.':'.$service->get($id)['revision'],'bucket'=>'regular'],$today);
+$expense=$linker->review($bankFixture,$readBank(),'moneybird:fixture:expense');
+$linker->confirm($expense,['confirmed'=>'yes','invoice'=>$pid.':'.$l->get($pid)['revision'],'bucket'=>'regular'],$today);
+$colored=$readBank()['rows'];
+ok(array_column($colored,'payment_state')===['paid','paid','paid']&&(int)$service->get($id)['paid_cents']===12100&&(int)$l->get($pid)['paid_cents']===12100,'Entire invoice fully paid updates all matched mutations; no duplicate or extra payment');
+echo "OFFICE_BANK_LINK_LEDGER_PASS\n";
 $otherInput=$input;$otherInput['project_id']='20';$otherInput['category']='direct';$otherInput['command_key']=str_repeat('c',32);$other->manual($otherInput,$today);
 $r=$report->read($today);ok($r['forecast']===null&&str_contains(implode(' ',$r['forecast_reasons']),'scope'),'No company balance with incomplete ACL scope');
 rejects(fn()=>Amounts::cents('1e3'));rejects(fn()=>Amounts::date('2026-02-30'));ok((int)$db->query('SELECT COUNT(*) FROM office_finance_center_audit')->fetchColumn()>10,'Audit retained');

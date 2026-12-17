@@ -59,18 +59,18 @@ if($dsn!=='sqlite::memory:'&&($db->query('SELECT DATABASE()')->fetchColumn()!=='
 $db->exec("CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER);
 CREATE TABLE office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT);
 CREATE TABLE office_project_memberships(operator_id INTEGER,project_id INTEGER,permission TEXT);
-CREATE TABLE office_finance_postings(id INTEGER PRIMARY KEY,operator_id INTEGER,status TEXT,paid_cents INTEGER);
+CREATE TABLE office_finance_postings(id INTEGER PRIMARY KEY,operator_id INTEGER,status TEXT,paid_cents INTEGER,gross_cents INTEGER,cash_due INTEGER,revision INTEGER,document_ref VARCHAR(100),booking_date VARCHAR(10));
 CREATE TABLE office_finance_posting_lines(posting_id INTEGER,office_project_id INTEGER);
-CREATE TABLE office_finance_sales_invoice(id INTEGER PRIMARY KEY,operator_id INTEGER,office_project_id INTEGER,status TEXT,paid_cents INTEGER);
+CREATE TABLE office_finance_sales_invoice(id INTEGER PRIMARY KEY,operator_id INTEGER,office_project_id INTEGER,status TEXT,paid_cents INTEGER,gross_cents INTEGER,revision INTEGER,invoice_number VARCHAR(100),invoice_date VARCHAR(10));
 CREATE TABLE office_finance_sales_receipt(invoice_id INTEGER,amount_cents INTEGER,receipt_date TEXT,evidence_reference TEXT);
 CREATE TABLE office_finance_cash_plan(id INTEGER PRIMARY KEY,operator_id INTEGER,office_project_id INTEGER,status TEXT,direction TEXT,account_bucket TEXT);
 CREATE TABLE office_finance_cash_records(bank_reference VARCHAR(160) PRIMARY KEY,entity_type TEXT,entity_id INTEGER,account_bucket TEXT,amount_cents INTEGER,payment_date TEXT);
 INSERT INTO office_operator_accounts VALUES(1,1),(2,1),(3,0),(4,1);
 INSERT INTO office_module_permissions VALUES(1,'finance','read'),(1,'finance','bank_read'),(2,'finance','read'),(3,'finance','read'),(3,'finance','bank_read'),(4,'finance','read'),(4,'finance','bank_read');
 INSERT INTO office_project_memberships VALUES(1,10,'read'),(4,20,'manage');
-INSERT INTO office_finance_postings VALUES(1,1,'booked',6000),(2,4,'booked',6000),(3,1,'booked',6000),(4,1,'reversed',6000);
-INSERT INTO office_finance_posting_lines VALUES(1,10),(2,20),(3,10),(3,20),(4,10);
-INSERT INTO office_finance_sales_invoice VALUES(1,1,10,'sent',5000),(2,1,10,'sent',4000),(3,4,20,'sent',6000),(4,1,10,'sent',5000);
+INSERT INTO office_finance_postings VALUES(1,1,'booked',6000,6000,1,1,'Fixture betaald','2026-11-01'),(2,4,'booked',6000,10000,1,1,'Fixture privé','2026-11-01'),(3,1,'booked',6000,6000,1,1,'Fixture gemengd','2026-11-01'),(4,1,'reversed',6000,6000,1,1,'Fixture omgekeerd','2026-11-01'),(5,1,'booked',0,10000,1,2,'Fixture open','2026-11-01');
+INSERT INTO office_finance_posting_lines VALUES(1,10),(2,20),(3,10),(3,20),(4,10),(5,10);
+INSERT INTO office_finance_sales_invoice VALUES(1,1,10,'sent',5000,10000,1,'Fixture verkoop deel','2026-11-01'),(2,1,10,'sent',4000,4000,1,'Fixture verkoop vol','2026-11-01'),(3,4,20,'sent',6000,10000,1,'Fixture privé','2026-11-01'),(4,1,10,'sent',5000,4000,1,'Fixture afwijkend','2026-11-01');
 INSERT INTO office_finance_cash_plan VALUES(1,1,10,'settled','in','regular'),(2,4,20,'settled','in','regular');
 INSERT INTO office_finance_cash_records VALUES
 ('moneybird:acct:expense','expense',1,'regular',6000,'2026-11-05'),
@@ -127,6 +127,10 @@ bankCheck($check['rows'][0]['target']===['type'=>'expense','id'=>1]
     &&$check['rows'][2]['target']===['type'=>'sale','id'=>2]
     &&!isset($check['rows'][3]['target'],$check['rows'][7]['target'],$check['rows'][8]['target'],$check['rows'][10]['target'])
     ,'Only matched and visible Office invoice/expense targets');
+bankCheck(($check['rows'][0]['payment_state']??null)==='paid'
+    &&($check['rows'][1]['payment_state']??null)==='partially_paid'
+    &&($check['rows'][2]['payment_state']??null)==='paid','Current whole invoice positions determine the row colour');
+foreach([3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18] as $i)bankCheck(!isset($check['rows'][$i]['payment_state']),'No unverified or non-invoice payment colour');
 $other=OfficeBankReferenceCheck::read($db,'4',$valid,'2026-11-05');
 bankCheck($other['rows'][0]['status']==='no_visible_reference'&&$other['rows'][7]['status']==='exact'
     &&$other['rows'][14]['status']==='receipt_only','Only full authorized project scope');
@@ -172,6 +176,23 @@ bankCheck(str_contains($panel,'Zichtbare registratie komt overeen')&&str_contain
     &&str_contains($panel,'&lt;script&gt;')&&!str_contains($panel,'<script>')&&str_contains($panel,'Geen automatische betalingsbevestiging')
     &&str_contains($panel,'posting=1')&&str_contains($panel,'verkoop?id=1')&&!str_contains($panel,'posting=2')
     &&str_contains($panel,'Getoonde mutaties:')&&str_contains($panel,'Dit is geen volledige bankreconciliatie'),'Safe reconciliation labels, scope-bound links and copyable reference');
+require_once dirname(__DIR__).'/src/Finance/OfficeBankMutationLink.php';
+use Brebo\Office\Finance\OfficeBankMutationLink;
+putenv('OFFICE_FINANCE_CENTER_ENABLED=enabled');
+$db->exec("INSERT INTO office_module_permissions VALUES(1,'finance','draft_edit')");
+$linker=new OfficeBankMutationLink($db,'1');
+$unknown=$linker->review($valid,$check,'moneybird:acct:absent');$unknown['csrf']='fixture';
+bankCheck($unknown['editable']&&$unknown['type']==='sale'&&$unknown['cents']===500&&array_map('intval',array_column($unknown['options'],'id'))===[1],'Open visible sale choice only');
+$form=OfficeBankMutationLink::render($unknown);
+bankCheck(str_contains($form,'name="invoice"')&&str_contains($form,'name="confirmed"')&&str_contains($form,'fixture')&&!str_contains($form,'Fixture privé'),'Confirmed form with scoped choices');
+$matched=$linker->review($valid,$check,'moneybird:acct:sale');$matched['csrf']='fixture';
+bankCheck(!$matched['editable']&&str_contains(OfficeBankMutationLink::render($matched),'Gedeeltelijk betaald')&&!str_contains(OfficeBankMutationLink::render($matched),'name="invoice"'),'Matched mutation cannot be booked again');
+bankBlocked(fn()=>$linker->confirm($matched,['confirmed'=>'yes','invoice'=>'1:1','bucket'=>'regular'],'2026-11-05'));
+bankBlocked(fn()=>$linker->confirm($unknown,['confirmed'=>'yes','invoice'=>'3:1','bucket'=>'regular'],'2026-11-05'));
+bankBlocked(fn()=>$linker->confirm($unknown,['invoice'=>'1:1','bucket'=>'regular'],'2026-11-05'));
+$panel=OfficeFinanceBankPanel::render($valid,$check,$unknown,'fixture-nonce');
+bankCheck(substr_count($panel,'<tr class="office-bank-paid"')===2&&substr_count($panel,'<tr class="office-bank-partial"')===1
+    &&str_contains($panel,'data-bank-link=')&&str_contains($panel,'dblclick')&&str_contains($panel,'id="bank-link"'),'Exact full/partial colours, form and doubleclick');
 $data['bank_snapshot']=$valid;$data['bank_reference_check']=$check;$data['bank_read_allowed']=true;$data['project']=null;
 bankCheck(str_contains(OfficeFinanceView::render($data,'payments'),'Zichtbare registratie komt overeen'),'Authorized organisation bank view');
 $data['bank_read_allowed']=false;

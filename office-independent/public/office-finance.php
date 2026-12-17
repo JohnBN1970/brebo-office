@@ -38,7 +38,7 @@ try {
     exit;
   }
   $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-  if ($method === 'POST' && !in_array(($officeFinanceView ?? ''), ['invoice', 'new', 'draft', 'dossier'], true)) {
+  if ($method === 'POST' && !in_array(($officeFinanceView ?? ''), ['invoice', 'new', 'draft', 'dossier','payments'], true)) {
     http_response_code(405);
     exit('Upload alleen op de factuurpagina.');
   }
@@ -266,7 +266,7 @@ try {
     header('Location: ' . \Brebo\Office\Intake\OfficeMount::route('finance/concept', ['id'=>$draftId,'saved'=>'1']), true, 303);
     exit;
   }
-  if ($method === 'POST') {
+  if ($method === 'POST' && $view!=='payments') {
     // New native drafts require explicit finance edit permission and project scope.
     if ($view === 'new' && \Brebo\Office\Intake\OfficeMount::isTest()) {
       $access = new \Brebo\Office\Finance\OfficeFinanceAccess($db, $operator->operatorId);
@@ -604,6 +604,28 @@ try {
       }
     }
   }
+
+  if($view==='payments'&&($method==='POST'||isset($_GET['bank_ref']))){
+    if(!\Brebo\Office\Intake\OfficeMount::isTest()||$projectId!==null||empty($data['bank_read_allowed'])
+        ||!is_array($data['bank_snapshot']??null)||!is_array($data['bank_reference_check']??null))throw new \DomainException('Bankkoppeling niet beschikbaar.');
+    require_once dirname(__DIR__).'/src/Finance/OfficeBankMutationLink.php';
+    $ref=$method==='POST'?($_POST['bank_ref']??null):($_GET['bank_ref']??null);
+    if(!is_string($ref))throw new \OutOfBoundsException();
+    $linker=new \Brebo\Office\Finance\OfficeBankMutationLink($db,(string)$operator->operatorId);
+    $review=$linker->review($data['bank_snapshot'],$data['bank_reference_check'],$ref);
+    $review['csrf']=(string)$_SESSION['finance_upload_csrf'];
+    if($method==='POST'){
+      if(($_POST['action']??null)!=='bank_link'||!is_string($_POST['csrf']??null)
+          ||!hash_equals($review['csrf'],$_POST['csrf'])||($_POST['confirmed']??null)!=='yes')throw new \DomainException('Actie niet bevestigd.');
+      try{
+        $linker->confirm($review,$_POST,$today);
+        header('Location: /office-test/finance/betaalcentrum?bank_ref='.rawurlencode($ref).'#bank-link',true,303);exit;
+      }catch(\InvalidArgumentException|\DomainException $e){$review['error']=$e->getMessage();}
+      catch(PDOException $e){$review['error']='Koppeling niet opgeslagen. Controleer of de referentie al is verwerkt.';}
+    }
+    $data['bank_link_review']=$review;
+  }
+  if($view==='payments')$data['finance_script_nonce']=$financeScriptNonce;
 
   if ($view === 'dashboard' && \Brebo\Office\Intake\OfficeMount::isTest()
       && getenv('OFFICE_SALES_ENABLED') === 'enabled' && getenv('OFFICE_SALES_SCHEMA_VERIFIED') === 'enabled') {

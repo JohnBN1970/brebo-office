@@ -100,7 +100,7 @@ final class OfficeBankReferenceCheck
             $ref=$m['reference'];
             $c=$cash[$ref]??[];$r=$receipts[$ref]??[];
             $status=self::classify($m,$c,$r);
-            $result[$index]=['status'=>$status,'reference'=>$ref];
+            $result[$index]=['status'=>$status,'reference'=>$ref,'mutation'=>['cents'=>$m['cents'],'date'=>$m['date']]];
             // Only already-visible matched records get a link; unmatched and conflicting
             // rows never receive an entity identifier or inferred allocation.
             $target=null;
@@ -108,7 +108,16 @@ final class OfficeBankReferenceCheck
                 $target=['type'=>$c[0]['entity_type'],'id'=>filter_var($c[0]['entity_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])];
             elseif($status===self::RECEIPT_ONLY)
                 $target=['type'=>'sale','id'=>filter_var($r[0]['invoice_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])];
-            if($target!==null&&is_int($target['id']))$result[$index]['target']=$target;
+            if($target!==null&&is_int($target['id'])){
+                $result[$index]['target']=$target;
+                $invoice=$target['type']==='sale'?($r[0]??null):($c[0]??null);
+                $gross=filter_var($invoice['gross_cents']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $paid=filter_var($invoice['paid_cents']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $eligible=$target['type']==='sale'?in_array($invoice['status']??null,['sent','reminder_sending'],true):(int)($invoice['cash_due']??0)===1;
+                // Colour the current total invoice position, not this single bank payment.
+                if($eligible&&is_int($gross)&&is_int($paid)&&$paid>=abs($m['cents'])&&$paid<=$gross)
+                    $result[$index]['payment_state']=$paid===$gross?'paid':'partially_paid';
+            }
         }
         return ['rows'=>$result,'shown'=>count($rows),'limited'=>count($snapshot['transactions'])>self::LIMIT];
     }
@@ -119,7 +128,7 @@ final class OfficeBankReferenceCheck
         // Same all-lines scope as the existing Ledger. Never reveal unrelated project IDs,
         // customer names, amounts or a partial invoice allocation in the bank projection.
         $q=$this->db->prepare("SELECT c.bank_reference,c.entity_type,c.entity_id,c.account_bucket,c.amount_cents,c.payment_date,
-            p.status AS expense_status,i.status AS sale_status,f.status AS plan_status,f.direction AS plan_direction,f.account_bucket AS plan_bucket
+            p.status AS expense_status,p.gross_cents,p.paid_cents,p.cash_due,i.status AS sale_status,f.status AS plan_status,f.direction AS plan_direction,f.account_bucket AS plan_bucket
             FROM office_finance_cash_records c
             LEFT JOIN office_finance_postings p ON c.entity_type='expense' AND p.id=c.entity_id
             LEFT JOIN office_finance_sales_invoice i ON c.entity_type='sale' AND i.id=c.entity_id
@@ -140,7 +149,7 @@ final class OfficeBankReferenceCheck
             // Exact byte reference, not a match inferred by DB collation.
             $ref=(string)$row['bank_reference'];if(isset($allowed[$ref]))$cash[$ref][]=$row;
         }
-        $q=$this->db->prepare("SELECT r.evidence_reference,r.invoice_id,r.amount_cents,r.receipt_date,i.status
+        $q=$this->db->prepare("SELECT r.evidence_reference,r.invoice_id,r.amount_cents,r.receipt_date,i.status,i.gross_cents,i.paid_cents
             FROM office_finance_sales_receipt r JOIN office_finance_sales_invoice i ON i.id=r.invoice_id
             WHERE r.evidence_reference IN ($in) AND ((i.office_project_id IS NULL AND i.operator_id=?) OR EXISTS (
             SELECT 1 FROM office_project_memberships m WHERE m.project_id=i.office_project_id AND m.operator_id=? AND m.permission IN ('read','manage')))");

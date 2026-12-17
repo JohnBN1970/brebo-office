@@ -43,7 +43,7 @@ final class OfficeFinanceView {
     if ($view === 'dashboard' && OfficeMount::isTest()) $html .= self::overview($data, $url);
     if ($view === 'dashboard' && OfficeMount::isTest()) return $html . '</main></div></body></html>';
     if ($view === 'payments' && OfficeMount::isTest() && $project===null && ($data['bank_read_allowed'] ?? false) === true) {
-      $html .= OfficeFinanceBankPanel::render($data['bank_snapshot'] ?? null,$data['bank_reference_check']??null);
+      $html .= OfficeFinanceBankPanel::render($data['bank_snapshot'] ?? null,$data['bank_reference_check']??null,$data['bank_link_review']??null,$data['finance_script_nonce']??null);
     }
     if ($view === 'payments' && $centerEnabled && !empty($data['finance_unlinked_project'])) {
       if ($project===null && ($data['bank_read_allowed'] ?? false) !== true) {

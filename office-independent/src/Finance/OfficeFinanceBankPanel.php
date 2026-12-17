@@ -15,7 +15,7 @@ final class OfficeFinanceBankPanel {
     $fraction=str_pad(rtrim($parts[3]??'','0'),2,'0');
     return $parts[1].($currency==='EUR'?'€':$currency).' '.$whole.','.$fraction;
   }
-  public static function render(?array $snapshot,?array $referenceCheck=null): string {
+  public static function render(?array $snapshot,?array $referenceCheck=null,?array $linkReview=null,?string $nonce=null): string {
     $html = '<section aria-label="Bankgegevens"><h2>Bankgegevens</h2>';
     if ($snapshot === null) {
       return $html . '<p>Bankgegevens nog niet verbonden. Geen saldo beschikbaar.</p></section>';
@@ -26,7 +26,7 @@ final class OfficeFinanceBankPanel {
     $html .= '<p class="muted">Alleen lezen · Geen live banksaldo · Geen automatische betalingsbevestiging.</p>';
     $period=match($snapshot['period']??null){'this_month'=>'Deze maand','this_week'=>'Deze week (beperkte periode)',default=>'Periode niet vastgesteld'};
     $html.='<p>Periode bankmutaties: '.self::e($period).'.</p>';
-    if($referenceCheck!==null)$html.='<p>Office-controle op exact dezelfde bankreferentie, bedrag, richting en datum, uitsluitend binnen jouw financiële rechten. Rekeningsoort, factuurtoewijzing en volledige bankdekking zijn hiermee niet vastgesteld. Geen registratie betekent niet dat een factuur onbetaald is.</p><p><a href="/office-test/finance/administratie?tab=payments">Ontvangsten controleren</a> · <a href="/office-test/finance/administratie?tab=purchases">Uitgaande betalingen controleren</a></p>';
+    if($referenceCheck!==null)$html.='<p>Office-controle op exact dezelfde bankreferentie, bedrag, richting en datum, uitsluitend binnen jouw financiële rechten. De kleur toont uitsluitend de totale betaalstand van een aantoonbaar gekoppelde Office-factuur. Geen automatische boeking of volledige bankdekking. Geen registratie betekent niet dat een factuur onbetaald is.</p><p><a href="/office-test/finance/administratie?tab=payments">Ontvangsten controleren</a> · <a href="/office-test/finance/administratie?tab=purchases">Uitgaande betalingen controleren</a></p>';
     $html .= '<h3>Bankrekeningen</h3><div class="table"><table><thead><tr><th>Rekening</th><th>Identificatie</th><th>Valuta</th><th>Boeksaldo deze maand</th></tr></thead><tbody>';
     $bookBalances=[];$report=$snapshot['booked_balances']??null;
     $retrievedAt=null;
@@ -58,6 +58,8 @@ final class OfficeFinanceBankPanel {
       foreach($referenceCheck['rows']??[] as $row)if(is_array($row)&&isset($counts[$row['status']??'']))$counts[$row['status']]++;
       $html.='<p role="status">Getoonde mutaties: '.$counts['exact'].' overeenkomstig · '.$counts['receipt_only'].' ontvangst zonder rekeningsoort · '.$counts['no_visible_reference'].' zonder zichtbare registratie · '.$counts['different'].' afwijkend · '.$counts['not_verifiable'].' niet controleerbaar.</p>';
     }
+    if($linkReview!==null)$html.=OfficeBankMutationLink::render($linkReview);
+    if($referenceCheck!==null)$html.='<p class="office-bank-legend"><span class="office-bank-paid">Volledig betaald</span> <span class="office-bank-partial">Gedeeltelijk betaald</span> · Dubbelklik op een controleerbare regel of kies Koppelen.</p>';
     $html .= '<div class="table office-bank-transactions"><table><thead><tr><th scope="col" class="office-bank-date">Datum</th><th scope="col" class="office-bank-amount">Bedrag</th><th scope="col">Omschrijving</th><th scope="col" class="office-bank-reference">Office-bankreferentie</th><th scope="col" class="office-bank-control">Controle</th></tr></thead><tbody>';
     $labels=[
       'exact'=>'Zichtbare registratie komt overeen',
@@ -78,9 +80,16 @@ final class OfficeFinanceBankPanel {
         elseif($row['status']==='exact'&&($target['type']??null)==='expense')
           $link=' <a href="/office-test/finance/administratie?tab=purchases&amp;posting='.$target['id'].'">Boeking openen</a>';
       }
-      $html .= '<tr><td class="office-bank-date">'.self::e($transaction['booking_date'] ?? '').'</td><td class="office-bank-amount">'.self::e(self::amount($transaction['amount']??null,$transaction['currency']??null)??'Niet beschikbaar').'</td><td>'.self::e($transaction['description'] ?? '').'</td><td>'.($ref===''?'—':'<code>'.self::e($ref).'</code>').'</td><td>'.self::e($label).$link.'</td></tr>';
+      $verified=$ref!==''&&in_array($row['status']??null,['exact','receipt_only'],true)&&is_array($target);
+      $state=$verified?($row['payment_state']??''):'';
+      $tone=match($state){'paid'=>'office-bank-paid','partially_paid'=>'office-bank-partial',default=>''};
+      $statusText=match($state){'paid'=>'Volledig betaald','partially_paid'=>'Gedeeltelijk betaald',default=>''};
+      $linkUrl=$ref!==''&&is_array($row['mutation']??null)?'/office-test/finance/betaalcentrum?bank_ref='.rawurlencode($ref).'#bank-link':'';
+      $action=$linkUrl!==''?'<br><a class="office-bank-link" href="'.self::e($linkUrl).'">'.($verified?'Koppeling bekijken':'Koppelen').'</a>':'';
+      $html .= '<tr'.($tone!==''?' class="'.$tone.'"':'').($linkUrl!==''?' data-bank-link="'.self::e($linkUrl).'"':'').'><td class="office-bank-date">'.self::e($transaction['booking_date'] ?? '').'</td><td class="office-bank-amount">'.self::e(self::amount($transaction['amount']??null,$transaction['currency']??null)??'Niet beschikbaar').'</td><td>'.self::e($transaction['description'] ?? '').'</td><td>'.($ref===''?'—':'<code>'.self::e($ref).'</code>').'</td><td>'.($statusText!==''?'<strong>'.self::e($statusText).'</strong><br>':'').self::e($label).$link.$action.'</td></tr>';
     }
     $html.='</tbody></table></div><p>Maximaal 100 aangeleverde mutaties getoond. Dit is geen volledige bankreconciliatie.</p></section>';
+    if($nonce!==null&&$referenceCheck!==null)$html.='<script nonce="'.self::e($nonce).'">document.querySelector(".office-bank-transactions")?.addEventListener("dblclick",function(event){if(event.target.closest("a,button,input,select"))return;const row=event.target.closest("tr[data-bank-link]");if(row)location.assign(row.dataset.bankLink);});</script>';
     return $html;
   }
 }

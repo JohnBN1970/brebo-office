@@ -674,7 +674,14 @@ def check_bank_mutation_layout(browser: str, php: str, work: Path) -> None:
         "['booking_date'=>'2026-12-17','description'=>str_repeat('FICTIEVEOMSCHRIJVING',30),"
         "'amount'=>'-1234.5678','currency'=>'EUR'],"
         "['booking_date'=>'2026-12-16','description'=>str_repeat('Fictieve lange omschrijving ',50),"
-        "'amount'=>'50.00','currency'=>'EUR']]]);"
+        "'amount'=>'50.00','currency'=>'EUR','transaction_id'=>'moneybird:fixture:paid'],"
+        "['booking_date'=>'2026-12-16','description'=>'Fictieve deelbetaling','amount'=>'25.00','currency'=>'EUR',"
+        "'transaction_id'=>'moneybird:fixture:partial']]],['rows'=>["
+        "['status'=>'not_verifiable'],"
+        "['status'=>'exact','reference'=>'moneybird:fixture:paid','mutation'=>['cents'=>5000,'date'=>'2026-12-16'],"
+        "'target'=>['type'=>'sale','id'=>1],'payment_state'=>'paid'],"
+        "['status'=>'receipt_only','reference'=>'moneybird:fixture:partial','mutation'=>['cents'=>2500,'date'=>'2026-12-16'],"
+        "'target'=>['type'=>'sale','id'=>2],'payment_state'=>'partially_paid']]],null,'fixture');"
     )
     panel = subprocess.check_output([php, "-r", php_source], cwd=ROOT, text=True)
     checks = r"""
@@ -688,7 +695,12 @@ window.addEventListener('load', () => {
   check(headers.join('|') === 'Datum|Bedrag|Omschrijving|Office-bankreferentie|Controle', 'Amount must precede long descriptions');
   check(!!wrap && !!table && getComputedStyle(table).tableLayout === 'fixed', 'Bank-specific table layout missing');
   const cells = [...(table?.querySelectorAll('tbody td.office-bank-amount') || [])];
-  check(cells.map(cell => cell.textContent).join('|') === '-€ 1.234,5678|€ 50,00', 'Exact signed amount changed');
+  check(cells.map(cell => cell.textContent).join('|') === '-€ 1.234,5678|€ 50,00|€ 25,00', 'Exact signed amount changed');
+  const paid = table?.querySelector('tr.office-bank-paid'), partial = table?.querySelector('tr.office-bank-partial');
+  check(!!paid && !!partial && paid.textContent.includes('Volledig betaald') && partial.textContent.includes('Gedeeltelijk betaald'), 'Paid/partial row labels missing');
+  check(paid && partial && getComputedStyle(paid.cells[1]).backgroundColor !== getComputedStyle(partial.cells[1]).backgroundColor, 'Distinct visible row colours missing');
+  check(!!paid?.querySelector('a.office-bank-link') && paid.dataset.bankLink === paid.querySelector('a.office-bank-link').getAttribute('href'), 'Keyboard and double-click route mismatch');
+  check(table?.querySelectorAll('tr[data-bank-link]').length === 2, 'Unverifiable bank row must not become linkable');
   if (wrap) {
     const viewport = wrap.getBoundingClientRect();
     for (const cell of cells) {
