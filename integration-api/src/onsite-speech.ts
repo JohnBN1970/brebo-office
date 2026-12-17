@@ -43,6 +43,11 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
   form.set("model", "gpt-transcribe");
   form.set("response_format","json");
+  // Spelling hints only. Never suggest example measurements or force a language.
+  for (const word of ["kozijn", "stelkozijn", "negge", "glaslat", "ościeżnica", "склопакет",
+                      "zárubeň", "tâmplărie", "doğrama", "glazing bead"]) {
+    form.append("keywords[]", word);
+  }
   // Preserve the spoken language and technical quantities; a profile preference is not evidence of the recording language.
   form.set("prompt", "Transcribe verbatim in the language actually spoken, including language switches. Preserve spoken numbers, dimensions, units and construction terminology. Do not translate, correct measurements, or invent missing words.");
   const controller = new AbortController();

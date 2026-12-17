@@ -68,7 +68,7 @@ export type LanguageResult = z.infer<typeof languageResultSchema>;
 // Guard numerical tokens conservatively. This is a review signal, not a guarantee
 // that dimensions, specifications, technical vocabulary or safety are correct.
 export function numericTokens(text: string): string[] {
-  return (text.match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? []).sort();
+  return text.match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? [];
 }
 
 export function previewLanguage(input: LanguageRequest, result: LanguageResult) {

@@ -74,3 +74,14 @@ describe("Employee language contract",()=>{
       expect(employeeLanguageSchema.safeParse({...input,...invalid}).success).toBe(false);
   });
 });
+
+it("retains the transcript and withholds swapped or changed dimensions", () => {
+  const input = request({ text: "Stelkozijn 1200 × 1250 mm" });
+  for (const translated_text of ["Рама 1250 × 1200 мм", "Рама 1200 × 1200 мм"]) {
+    expect(previewLanguage(input, result({ translated_text }))).toMatchObject({
+      source_text: input.text, status: "uncertain", translated_text: null
+    });
+  }
+  expect(previewLanguage(input, result({ translated_text: "Рама 1200 × 1250 мм" })).status)
+    .toBe("translated");
+});

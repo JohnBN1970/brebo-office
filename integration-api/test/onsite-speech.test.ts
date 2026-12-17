@@ -100,6 +100,8 @@ describe("OnSite bounded speech preview",()=>{
     expect(form.get("prompt")).toContain("numbers, dimensions, units");
     expect(form.get("prompt")).not.toContain("Expected speaker language");
     expect(form.has("language")).toBe(false);
+    expect(form.getAll("keywords[]")).toContain("stelkozijn");
+    expect(form.getAll("keywords[]").join(" ")).not.toMatch(/[0-9]/);
     expect(result).toMatchObject({
       status:"translated",
       translated_text:"Maat 1200 mm",
