@@ -7,103 +7,6 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') {http_response_code(404);exit(2);}
 require_once __DIR__.'/../../office-independent/src/Calculation/OfficeCalcExternalImportPreflight.php';
 
-// Confirm the complete ordered source-record inventory is consistent with the
-// native priced projection. This is structural consistency, not source
-// authenticity, interpretation of headings or authorization for persistence.
-function reviewStructure(array $package): array
-{
-    $hash=$package['source_sha256']??null;
-    $manifest=$package['source_manifest_sha256']??null;
-    $candidate=$package['native_candidate']??null;
-    $rows=$package['source_records']??null;
-    $links=$package['records']??null;
-    $fail=static function (): never { throw new DomainException('structure evidence'); };
-    if (!is_string($hash)||!preg_match('/^[a-f0-9]{64}$/D',$hash)
-        ||!is_string($manifest)||!preg_match('/^[a-f0-9]{64}$/D',$manifest)
-        ||!is_array($candidate)||($candidate['source_sha256']??null)!==$hash
-        ||!is_array($rows)||!array_is_list($rows)||count($rows)<1||count($rows)>10000
-        ||!is_array($links)||!array_is_list($links)||count($links)!==count($rows)
-        ||($candidate['source_row_count']??null)!==count($rows)
-        ||!is_array($candidate['pairs']??null)||!array_is_list($candidate['pairs'])
-        ||!is_array($candidate['source_commercial_evidence']??null)) $fail();
-    foreach (['structure_semantics_verified','canonical_import_performed','import_approved'] as $key) {
-        if (($package[$key]??null)!==false) $fail();
-    }
-    $priced=[];
-    foreach ($candidate['pairs'] as $pair) {
-        $key=$pair['source_key']??null;
-        if (!is_string($key)||!preg_match('/^data:([1-9][0-9]{0,4})$/D',$key,$m)) $fail();
-        $ordinal=(int)$m[1];
-        if ($ordinal>count($rows)||isset($priced[$ordinal])||!is_array($pair['row']??null)) $fail();
-        $priced[$ordinal]=$pair['row'];
-    }
-    $unprojected=[];
-    $groups=[];$paragraphs=[];$closures=[];$positions=[];$sourceKeys=[];$kinds=[];
-    $empty=['','__OFFICE_NULL_REVIEW__'];
-    foreach ($rows as $i=>$row) {
-        $n=$i+1;
-        if (!is_array($row)||array_is_list($row)) $fail();
-        foreach ($row as $value) if (!is_string($value)) $fail();
-        $type=$row['rectype']??null;$group=$row['groep']??null;$paragraph=$row['paragraaf']??null;
-        if (!in_array($type,['0','4','8','16'],true)
-            ||!is_string($group)||in_array($group,$empty,true)||!is_string($paragraph)) $fail();
-        // JSON tuple keys preserve string identity, including numeric labels.
-        $g=json_encode([$group],JSON_THROW_ON_ERROR);
-        $p=json_encode([$group,$paragraph],JSON_THROW_ON_ERROR);
-        $sourceKeys[$n]=[$g,$p];
-        if (!isset($priced[$n])) $unprojected[]=$n;
-        if ($type!=='0'&&isset($priced[$n])) $fail();
-        switch ($type) {
-            case '8':
-                if (isset($groups[$g])) $fail();
-                $groups[$g]=$n;$kinds[$n]='group_candidate';break;
-            case '4':
-                if (isset($paragraphs[$p])) $fail();
-                $paragraphs[$p]=$n;$kinds[$n]='paragraph_candidate';break;
-            case '16':
-                if (isset($closures[$g])) $fail();
-                $closures[$g]=$n;$kinds[$n]='closure_candidate';break;
-            case '0':
-                foreach (['volgnr','tabs'] as $key) {
-                    if (!is_string($row[$key]??null)||in_array($row[$key],$empty,true)) $fail();
-                }
-                $pos=json_encode([$group,$paragraph,$row['volgnr'],$row['tabs']],JSON_THROW_ON_ERROR);
-                if (isset($positions[$pos])) $fail();
-                $positions[$pos]=true;
-                if (isset($priced[$n])) {
-                    if (($row['omschrijving']??null)!==($priced[$n]['description']??null)
-                        ||($row['eenheid']??null)!==($priced[$n]['unit']??null)) $fail();
-                    $kinds[$n]='priced_leaf';
-                } else {
-                    foreach (['aantal','prijs','kosteneh','norm','minuten'] as $field) {
-                        $v=$row[$field]??null;
-                        if (!is_string($v)||(!in_array($v,$empty,true)
-                            &&!preg_match('/^[+-]?0+(?:\\.0+)?(?:[eE][+-]?[0-9]{1,3})?$/D',$v))) $fail();
-                    }
-                    $kinds[$n]='nonfinancial_leaf_candidate';
-                }
-                break;
-            default:$fail();
-        }
-    }
-    if (!$groups||array_diff_key($groups,$closures)||array_diff_key($closures,$groups)
-        ||($candidate['unprojected_data_ordinals']??null)!==$unprojected) $fail();
-    $counts=[];
-    foreach ($links as $i=>$link) {
-        $n=$i+1;[$g,$p]=$sourceKeys[$n];$kind=$kinds[$n];
-        $parent=match($kind) {
-            'group_candidate'=>null,
-            'closure_candidate','paragraph_candidate'=>$groups[$g]??0,
-            default=>$paragraphs[$p]??0,
-        };
-        if ($parent===0||$parent===$n||!is_array($link)||count($link)!==3
-            ||($link['ordinal']??null)!==$n||($link['kind']??null)!==$kind
-            ||!array_key_exists('parent_ordinal',$link)||$link['parent_ordinal']!==$parent) $fail();
-        $counts[$kind]=($counts[$kind]??0)+1;
-    }
-    return ['record_count'=>count($rows),'record_kinds'=>$counts];
-}
-
 try {
     $limit=32*1024*1024;
     $raw=stream_get_contents(STDIN,$limit+1);
@@ -111,7 +14,7 @@ try {
     $candidate=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
     $structure=null;
     if (is_array($candidate)&&($candidate['contract']??null)==='office-calc-access-structure-evidence-v1') {
-        $structure=reviewStructure($candidate);
+        $structure=\Brebo\Office\Calculation\OfficeCalcExternalImportPreflight::reviewStructure($candidate);
         $candidate=$candidate['native_candidate'];
     }
     if (!is_array($candidate)||($candidate['contract']??null)!=='office-calc-access-native-candidate-v1'
