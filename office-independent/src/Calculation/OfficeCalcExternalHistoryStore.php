@@ -110,6 +110,36 @@ SQL;
         return $json;
     }
 
+    /** Validate exact native readback, also on an idempotent retry. */
+    private function verifyStored(int $version,int $native,array $c,array $checked,array $tail):void
+    {
+        // Reconcile readback of stored fields before any commit; never
+        // assume a DB driver preserved precision or source metadata.
+        $q=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
+        $q->execute([$version]);$saved=$q->fetchAll(PDO::FETCH_ASSOC);
+        self::require(count($saved)===count($c['pairs']),'Native regels ontbreken.');
+        $pairs=$c['pairs'];
+        foreach ($saved as $index=>$row) {
+            $original=$pairs[$index]['row'];
+            foreach (['line_type','description','unit','source_details','calc_labor_driver'] as $key)
+                self::require($row[$key]===$original[$key],'Native bronveld wijkt af na opslag.');
+            foreach (['quantity',...array_values(OfficeCalcLineRules::COSTS),'calc_labor_norm','calc_labor_hours','calc_labor_hourly_rate'] as $key) {
+                if ($original[$key]===null) self::require($row[$key]===null,'Native nullwaarde gewijzigd.');
+                else self::require($row[$key]!==null&&bccomp((string)$row[$key],$original[$key],8)===0,'Native precisie gewijzigd.');
+                $row[$key]=$original[$key]; // validated exact representation; PDO may omit trailing zeroes in fixtures
+            }
+            $pairs[$index]['row']=$row;
+        }
+        OfficeCalcExternalImportPreflight::review($c['source_sha256'],$c['mapping_version'],$pairs,$c['source_totals']);
+        $q=$this->db->prepare('SELECT calculation_id,status,direct_cost,sales_price FROM calculation_versions WHERE id=?');
+        $q->execute([$version]);$savedVersion=$q->fetch(PDO::FETCH_ASSOC);
+        self::require(is_array($savedVersion)&&(int)$savedVersion['calculation_id']===$native
+            &&$savedVersion['status']===OfficeCalcVersionSelection::EXTERNAL_HISTORY
+            &&bccomp((string)$savedVersion['direct_cost'],$checked['direct_total'],8)===0
+            &&bccomp((string)$savedVersion['sales_price'],$tail['sale_ex_vat_display'],2)===0,
+            'Native revisiegrondslag wijkt af na opslag.');
+    }
+
     /**
      * The loader returns the exact confirmed review JSON. Its SHA binds the
      * source package, canonical identity, reviewer, date and native mapping.
@@ -190,6 +220,7 @@ SQL;
             if ($already!==null) {
                 self::require(hash_equals((string)$already['commercial_sha256'],hash('sha256',$commercialJson)),
                     'Bestaande bronrevisie heeft andere commerciële bronwaarden.');
+                $this->verifyStored((int)$already['version_id'],$native,$c,$checked,json_decode($commercialJson,true,32,JSON_THROW_ON_ERROR));
                 $this->db->commit();
                 return ['status'=>'already_registered','version_id'=>(int)$already['version_id'],
                     'active_version_changed'=>false,'approved_for_execution'=>false];
@@ -218,31 +249,7 @@ SQL;
                     $row['subcontracting_unit_cost'],$row['other_unit_cost'],$row['calc_labor_norm'],$row['calc_labor_hours'],
                     $row['calc_labor_hourly_rate'],$row['calc_labor_driver'],$row['source_details']]);
             }
-            // Reconcile readback of stored fields before any commit; never
-            // assume a DB driver preserved precision or source metadata.
-            $q=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
-            $q->execute([$version]);$saved=$q->fetchAll(PDO::FETCH_ASSOC);
-            self::require(count($saved)===count($c['pairs']),'Native regels ontbreken.');
-            $pairs=$c['pairs'];
-            foreach ($saved as $index=>$row) {
-                $original=$pairs[$index]['row'];
-                foreach (['line_type','description','unit','source_details','calc_labor_driver'] as $key)
-                    self::require($row[$key]===$original[$key],'Native bronveld wijkt af na opslag.');
-                foreach (['quantity',...array_values(OfficeCalcLineRules::COSTS),'calc_labor_norm','calc_labor_hours','calc_labor_hourly_rate'] as $key) {
-                    if ($original[$key]===null) self::require($row[$key]===null,'Native nullwaarde gewijzigd.');
-                    else self::require($row[$key]!==null&&bccomp((string)$row[$key],$original[$key],8)===0,'Native precisie gewijzigd.');
-                    $row[$key]=$original[$key]; // validated exact representation; PDO may omit trailing zeroes in fixtures
-                }
-                $pairs[$index]['row']=$row;
-            }
-            OfficeCalcExternalImportPreflight::review($c['source_sha256'],$c['mapping_version'],$pairs,$c['source_totals']);
-            $q=$this->db->prepare('SELECT calculation_id,status,direct_cost,sales_price FROM calculation_versions WHERE id=?');
-            $q->execute([$version]);$savedVersion=$q->fetch(PDO::FETCH_ASSOC);
-            self::require(is_array($savedVersion)&&(int)$savedVersion['calculation_id']===$native
-                &&$savedVersion['status']===OfficeCalcVersionSelection::EXTERNAL_HISTORY
-                &&bccomp((string)$savedVersion['direct_cost'],$checked['direct_total'],8)===0
-                &&bccomp((string)$savedVersion['sales_price'],$tail['sale_ex_vat_display'],2)===0,
-                'Native revisiegrondslag wijkt af na opslag.');
+            $this->verifyStored($version,$native,$c,$checked,$tail);
             $q=$this->db->prepare('INSERT INTO office_calc_external_version_sources
                 (version_id,calculation_id,source_sha256,source_manifest_sha256,modified_at_utc,modified_origin,
                 mapping_version,review_sha256,commercial_json,commercial_sha256,reviewed_by,created_at)
