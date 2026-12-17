@@ -61,7 +61,9 @@ final class OfficeBankMutationLink {
                 ORDER BY CASE WHEN i.gross_cents-i.paid_cents=? THEN 0 ELSE 1 END,i.invoice_date DESC,i.id DESC LIMIT ".self::LIMIT;
             $args=[$cents,$date,$this->actor,$this->actor,$cents];
         }
-        $q=$this->db->prepare($sql);$q->execute($args);
+        $q=$this->db->prepare($sql);
+        foreach($args as $i=>$arg)$q->bindValue($i+1,$arg,is_int($arg)?PDO::PARAM_INT:PDO::PARAM_STR);
+        $q->execute();
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 

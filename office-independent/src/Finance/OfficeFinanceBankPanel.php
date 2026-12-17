@@ -64,7 +64,7 @@ final class OfficeFinanceBankPanel {
     $labels=[
       'exact'=>'Zichtbare registratie komt overeen',
       'receipt_only'=>'Ontvangst komt overeen; rekeningsoort niet vastgesteld',
-      'no_visible_reference'=>'Geen zichtbare registratie op deze referentie',
+      'no_visible_reference'=>'Geen zichtbare koppeling',
       'different'=>'Afwijkende registratie; controleren',
       'not_verifiable'=>'Niet controleerbaar',
     ];
@@ -86,7 +86,7 @@ final class OfficeFinanceBankPanel {
       $statusText=match($state){'paid'=>'Volledig betaald','partially_paid'=>'Gedeeltelijk betaald',default=>''};
       $linkUrl=$ref!==''&&is_array($row['mutation']??null)?'/office-test/finance/betaalcentrum?bank_ref='.rawurlencode($ref).'#bank-link':'';
       $action=$linkUrl!==''?'<br><a class="office-bank-link" href="'.self::e($linkUrl).'">'.($verified?'Koppeling bekijken':'Koppelen').'</a>':'';
-      $html .= '<tr'.($tone!==''?' class="'.$tone.'"':'').($linkUrl!==''?' data-bank-link="'.self::e($linkUrl).'"':'').'><td class="office-bank-date">'.self::e($transaction['booking_date'] ?? '').'</td><td class="office-bank-amount">'.self::e(self::amount($transaction['amount']??null,$transaction['currency']??null)??'Niet beschikbaar').'</td><td>'.self::e($transaction['description'] ?? '').'</td><td>'.($ref===''?'—':'<code>'.self::e($ref).'</code>').'</td><td>'.($statusText!==''?'<strong>'.self::e($statusText).'</strong><br>':'').self::e($label).$link.$action.'</td></tr>';
+      $html .= '<tr'.($tone!==''?' class="'.$tone.'"':'').($linkUrl!==''?' data-bank-link="'.self::e($linkUrl).'"':'').'><td class="office-bank-date">'.self::e($transaction['booking_date'] ?? '').'</td><td class="office-bank-amount">'.self::e(self::amount($transaction['amount']??null,$transaction['currency']??null)??'Niet beschikbaar').'</td><td>'.self::e($transaction['description'] ?? '').'</td><td>'.($ref===''?'—':'<code>'.self::e(str_starts_with($ref,'moneybird:')?substr($ref,10):$ref).'</code>').'</td><td>'.($statusText!==''?'<strong>'.self::e($statusText).'</strong><br>':'').self::e($label).$link.$action.'</td></tr>';
     }
     $html.='</tbody></table></div><p>Maximaal 100 aangeleverde mutaties getoond. Dit is geen volledige bankreconciliatie.</p></section>';
     if($nonce!==null&&$referenceCheck!==null)$html.='<script nonce="'.self::e($nonce).'">document.querySelector(".office-bank-transactions")?.addEventListener("dblclick",function(event){if(event.target.closest("a,button,input,select"))return;const row=event.target.closest("tr[data-bank-link]");if(row)location.assign(row.dataset.bankLink);});</script>';

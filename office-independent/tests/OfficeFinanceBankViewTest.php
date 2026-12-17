@@ -171,11 +171,11 @@ bankCheck(array_column($normalizedCheck['rows'],'status')===['not_verifiable','e
 bankCheck($before===$db->query('SELECT SUM(paid_cents) FROM office_finance_sales_invoice')->fetchColumn()
     &&$count===$db->query('SELECT COUNT(*) FROM office_finance_cash_records')->fetchColumn()&&!$db->inTransaction(),'Comparison does not write or leave open transaction');
 $panel=OfficeFinanceBankPanel::render($valid,$check);
-bankCheck(str_contains($panel,'Zichtbare registratie komt overeen')&&str_contains($panel,'Geen zichtbare registratie op deze referentie')
-    &&str_contains($panel,'Afwijkende registratie; controleren')&&str_contains($panel,'moneybird:acct:expense')
+bankCheck(str_contains($panel,'Zichtbare registratie komt overeen')&&str_contains($panel,'Geen zichtbare koppeling')
+    &&str_contains($panel,'Afwijkende registratie; controleren')&&str_contains($panel,'<code>acct:expense</code>')&&!str_contains($panel,'<code>moneybird:')&&str_contains($panel,'bank_ref=moneybird%3Aacct%3Aexpense')
     &&str_contains($panel,'&lt;script&gt;')&&!str_contains($panel,'<script>')&&str_contains($panel,'Geen automatische betalingsbevestiging')
     &&str_contains($panel,'posting=1')&&str_contains($panel,'verkoop?id=1')&&!str_contains($panel,'posting=2')
-    &&str_contains($panel,'Getoonde mutaties:')&&str_contains($panel,'Dit is geen volledige bankreconciliatie'),'Safe reconciliation labels, scope-bound links and copyable reference');
+    &&str_contains($panel,'Getoonde mutaties:')&&str_contains($panel,'Dit is geen volledige bankreconciliatie'),'Safe reconciliation labels, scope-bound links and provider-free visible reference');
 require_once dirname(__DIR__).'/src/Finance/OfficeBankMutationLink.php';
 use Brebo\Office\Finance\OfficeBankMutationLink;
 putenv('OFFICE_FINANCE_CENTER_ENABLED=enabled');
