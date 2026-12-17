@@ -11,6 +11,8 @@ use PDO;
  */
 final class OfficeCrmDirectProjectTransfer
 {
+    public const MANUAL_CONFIRMATION = 'manual_direct_order_confirmation:v1';
+
     public function __construct(private readonly PDO $db) {}
 
     public function transfer(int $opportunityId, callable $createProject, ?callable $recordAcceptance=null): int
@@ -62,22 +64,26 @@ final class OfficeCrmDirectProjectTransfer
                 $recordAcceptance($opportunity);
             }
             $acceptance=$this->db->prepare(
-                "SELECT a.evidence_document_id,o.sha256,a.contract_amount_ex_vat_cents
+                "SELECT a.evidence_document_id,a.evidence_reference,o.sha256,a.contract_amount_ex_vat_cents
                  FROM office_commercial_acceptances a
-                 JOIN office_documents d ON d.id=a.evidence_document_id AND d.lifecycle_status='active'
-                 JOIN office_document_originals o ON o.id=d.original_id AND o.byte_size>0
+                 LEFT JOIN office_documents d ON d.id=a.evidence_document_id AND d.lifecycle_status='active'
+                 LEFT JOIN office_document_originals o ON o.id=d.original_id AND o.byte_size>0
                  WHERE a.opportunity_id=? AND a.acceptance_kind='direct_order' AND a.quotation_id IS NULL
                    AND a.accepted_by_operator_id>0 AND a.accepted_at IS NOT NULL
                    AND a.contract_amount_ex_vat_cents>=0
+                   AND ((a.evidence_document_id IS NULL AND a.evidence_reference=?)
+                     OR (d.id IS NOT NULL AND o.id IS NOT NULL
                    AND EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=d.id
                      AND c.context_type='organization' AND c.context_id=? AND c.relation_role IN ('contractual','correspondence'))
                    AND NOT EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=d.id
-                     AND (c.context_type<>'organization' OR c.context_id<>?))".$lock
+                     AND (c.context_type<>'organization' OR c.context_id<>?))))".$lock
             );
             $relation=(string)$opportunity['relation_id'];
-            $acceptance->execute([$opportunityId,$relation,$relation]);
+            $acceptance->execute([$opportunityId,self::MANUAL_CONFIRMATION,$relation,$relation]);
             $proof=$acceptance->fetch(PDO::FETCH_ASSOC);
-            if (!$proof || !preg_match('/^[a-f0-9]{64}$/D',(string)$proof['sha256'])) {
+            $manuallyConfirmed=$proof && $proof['evidence_document_id']===null
+                && $proof['evidence_reference']===self::MANUAL_CONFIRMATION;
+            if (!$proof || (!$manuallyConfirmed && !preg_match('/^[a-f0-9]{64}$/D',(string)$proof['sha256']))) {
                 throw new DomainException('Geregistreerd opdrachtbewijs ontbreekt.');
             }
             // Adapter must persist a native Office project using this same PDO transaction.

@@ -579,10 +579,12 @@ try {
       ->visible($operator->operatorId, $projectId);
   }
 
-  if (in_array($view, ['dashboard', 'payments'], true) && \Brebo\Office\Intake\OfficeMount::isTest()
-      && ($view === 'payments' || $projectId === null)
-      && getenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED') === 'enabled') {
-    $data['bank_read_allowed'] = (new \Brebo\Office\Finance\OfficeFinanceAccess($db, $operator->operatorId))->allowsBankRead();
+  if ($view === 'payments' && \Brebo\Office\Intake\OfficeMount::isTest() && $projectId===null) {
+    $hasBankGrant = (new \Brebo\Office\Finance\OfficeFinanceAccess($db, $operator->operatorId))->allowsBankRead();
+    $bankEnabled = getenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED') === 'enabled';
+    $data['bank_read_allowed'] = $hasBankGrant && $bankEnabled;
+    // Do not reveal configuration state to an operator lacking the real bank grant.
+    $data['bank_read_state'] = !$hasBankGrant ? 'permission_missing' : ($bankEnabled ? 'ready' : 'disabled');
     if ($data['bank_read_allowed']) {
       try {
         $data['bank_snapshot'] = \Brebo\Office\Finance\OfficeMoneybirdBankApiClient::fetch();

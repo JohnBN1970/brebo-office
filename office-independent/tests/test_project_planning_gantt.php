@@ -33,4 +33,20 @@ check(!str_contains($html,' style='), 'Inline style prohibited');
 check(str_contains($html,'1 activiteiten zonder geldige planning'), 'Undated activity notice missing');
 $outside=OfficeProjectPlanningGantt::render($rows,new DateTimeImmutable('2026-12-20 12:00:00',new DateTimeZone('Europe/Amsterdam')));
 check(!str_contains($outside,'class="project-plan-today"'), 'Standline outside period must not imply a false date');
+$zone=new DateTimeZone('Europe/Amsterdam');
+$now=new DateTimeImmutable('2026-12-09 12:00:00',$zone);
+$activity=['code'=>'P-1','title'=>'Montage','starts_at'=>'2026-12-09 08:00:00','ends_at'=>'2026-12-09 16:00:00','status'=>'in_progress'];
+foreach([[50,'project-plan-on-track'],[75,'project-plan-ahead'],[25,'project-plan-late']] as [$percent,$color]){
+    $row=$activity+['progress_evidence'=>json_encode(['progress_percent'=>$percent,'observed_at'=>'2026-12-09 11:59:00','status'=>'in_progress'],JSON_THROW_ON_ERROR)];
+    $output=OfficeProjectPlanningGantt::render([$row],$now);
+    check(str_contains($output,'class="project-plan-bar '.$color.'"'),'Incorrect progress color');
+    check(str_contains($output,'class="project-plan-actual"'),'Actual bar missing');
+    check(str_contains($output,$percent.'% gemeld'),'Reported percentage missing');
+}
+$stale=$activity+['progress_evidence'=>json_encode(['progress_percent'=>75,'observed_at'=>'2026-12-08 12:00:00','status'=>'in_progress'])];
+check(str_contains(OfficeProjectPlanningGantt::render([$stale],$now),'class="project-plan-bar project-plan-unknown"'),'Stale lead must not be green');
+$future=$activity+['progress_evidence'=>json_encode(['progress_percent'=>75,'observed_at'=>'2026-12-09 13:00:00','status'=>'in_progress'])];
+check(!str_contains(OfficeProjectPlanningGantt::render([$future],$now),'class="project-plan-actual"'),'Future evidence must be ignored');
+$done=array_replace($activity,['status'=>'done','progress_evidence'=>json_encode(['progress_percent'=>100,'observed_at'=>'2026-12-09 11:00:00','status'=>'done'])]);
+check(str_contains(OfficeProjectPlanningGantt::render([$done],$now),'Vroeg gereed'),'Actual completion timing missing');
 echo "PROJECT_PLANNING_GANTT_RENDER_OK\n";

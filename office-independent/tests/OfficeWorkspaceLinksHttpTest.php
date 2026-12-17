@@ -218,7 +218,7 @@ try{
     CREATE TABLE office_calc_crm_drafts(id INTEGER PRIMARY KEY,opportunity_id INTEGER,crm_revision INTEGER,created_by INTEGER,project_id INTEGER,calculation_id INTEGER);
     CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER);
     CREATE TABLE calculations(id INTEGER PRIMARY KEY,office_calculation_id INTEGER,status TEXT);
-    CREATE TABLE calculation_versions(id INTEGER PRIMARY KEY,calculation_id INTEGER,version_no INTEGER);
+    CREATE TABLE calculation_versions(id INTEGER PRIMARY KEY,calculation_id INTEGER,version_no INTEGER,status TEXT NOT NULL DEFAULT 'draft');
     CREATE TABLE office_quotations(id INTEGER PRIMARY KEY,status TEXT);
     CREATE TABLE office_quotation_budget_bindings(quotation_id INTEGER,quotation_version INTEGER,draft_id INTEGER);
     CREATE TABLE office_order_quotation_numbers(quotation_id INTEGER,quotation_version INTEGER,series_id INTEGER,offer_revision INTEGER);
@@ -226,7 +226,7 @@ try{
     INSERT INTO office_calc_crm_drafts VALUES(301,201,1,17,NULL,401),(302,201,1,17,NULL,402);
     INSERT INTO office_order_number_series VALUES(2,401),(8,402);
     INSERT INTO calculations VALUES(501,401,'draft'),(502,402,'draft');
-    INSERT INTO calculation_versions VALUES(601,501,1),(602,502,1);
+    INSERT INTO calculation_versions VALUES(601,501,1,'draft'),(602,502,1,'draft'),(603,501,2,'external_history');
     INSERT INTO office_quotations VALUES(701,'draft');
     INSERT INTO office_quotation_budget_bindings VALUES(701,1,302);
     INSERT INTO office_order_quotation_numbers VALUES(701,1,8,1);");
@@ -240,6 +240,7 @@ try{
   foreach(['C-000002-01','C-000008-01','O-000008-01','/office-test/calculatie?draft_id=301','/office-test/calculatie?draft_id=302','+ Nieuwe calculatie'] as $expected){
     $must(str_contains($start,$expected),'Deal Calc lost existing list or action: '.$expected);
   }
+  $must(!str_contains($start,'C-000002-02'),'Historical external version must not replace the active calculation number');
   $must(!str_contains($start,'href="/office-test/crm/aanvragen/nieuw"'),'Old lead action remains in main navigation');
   [$status]=$request('/office-test/calculatie/start?opportunity_id=201',null);
   $must($status===403,'Anonymous Deal Calc start unexpectedly accessible');
@@ -294,6 +295,9 @@ try{
   $must(!str_contains($inzet,'Verborgen medewerker')&&!str_contains($inzet,'TEST-702'),'Inzet fixture leaked inaccessible employee');
   $must(strpos($inzet,'class="inzet-week"')<strpos($inzet,'<details class="inzet-planning"'),'Week roster must be before collapsed project teams');
   foreach(['inzet-status-green','inzet-status-orange','inzet-status-red','inzet-status-neutral'] as $state)$must(str_contains($inzet,$state),'Inzet status fixture missing '.$state);
+  [$status,$control]=$request('/office-test/projecten?view=inzet&tab=controle&week=2026-W50',$inzetToken);
+  $must($status===200&&str_contains($control,'Kloksignalen (alle projecten): onbekend')&&str_contains($control,'Kloksignalen: onbekend'),'Missing OnSite source must not fabricate a zero clock-signal count');
+  $must(str_contains($control,'Weekproject')&&!str_contains($control,'Verborgen projectnaam')&&str_contains($control,'tab=arbeid-inzet&amp;year=2026&amp;week=50'),'Week detail lost project scope or exact week link');
   [$status,$inzetDashboard]=$request('/office-test/projecten?view=inzet&tab=overzicht&year=2026&week=50',$inzetToken);
   $must($status===200&&str_contains($inzetDashboard,'class="inzet-dash-grid"')&&str_contains($inzetDashboard,'Geplande uren'),'Real Inzet dashboard fixture missing');
   $must(!preg_match('/<style\b/i',$inzetDashboard)&&substr_count($inzetDashboard,'href="/office-test/assets/office-theme.css"')===1,'Dashboard retained a parallel theme');

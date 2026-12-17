@@ -51,8 +51,11 @@ final class OfficeInzetHoursOverview {
         ];
       }
       $exceptions = [];
+      $eventById = array_column($inboxEvents, null, 'event_id');
       foreach ($projection['exceptions'] as $exception) {
-        $exceptions[] = $exception + ['project_id' => $projectId, 'person_id' => 0];
+        $event = $eventById[$exception['event_id']] ?? [];
+        $exceptions[] = $exception + ['project_id' => $projectId, 'person_id' => (int)($event['person_id'] ?? 0),
+          'occurred_at' => $event['occurred_at_utc'] ?? null];
       }
       foreach ($projection['active'] as $active) {
         $exceptions[] = [
@@ -60,6 +63,7 @@ final class OfficeInzetHoursOverview {
           'event_id' => $active['arrival_event_id'],
           'person_id' => (int) $active['person_id'],
           'project_id' => (int) $active['project_id'],
+          'occurred_at' => $active['entered_at'],
         ];
       }
       return ['available' => true, 'sessions' => $sessions, 'exceptions' => $exceptions, 'active'=>$projection['active']];

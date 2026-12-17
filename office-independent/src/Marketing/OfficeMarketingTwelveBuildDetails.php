@@ -64,27 +64,91 @@ final class OfficeMarketingTwelveBuildDetails
         return $html.'</dl>';
     }
 
+    /** Group by actual stored file extension, never by an unverified provider path. */
     private static function documents(array $docs, ?callable $fileUrl=null): string
     {
         if($docs===[])return '<p class="mk-empty">Geen bestanden aangeleverd bij deze leesproef.</p>';
-        $html='<ol class="mk-intake-list">';
+        $groups=[];
         foreach($docs as $doc){
-            $html.='<li data-provider-document-id="'.self::h($doc['id']).'"><div class="mk-row-heading"><strong>'
-                .self::h($doc['name']).'</strong><span>'.self::display($doc['extension']).'</span></div>'
-                .self::fields(['Type'=>$doc['type'],'Omvang (bronwaarde)'=>$doc['size']]);
-            if($fileUrl!==null){
-                require_once dirname(__DIR__).'/Integrations/TwelveBuild/TwelveBuildDocumentSelection.php';
-                if(\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::eligible($doc)){
-                    $label=\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::pdf($doc)?'PDF openen':'Bestand downloaden';
-                    $html.='<p class="mk-actions"><a href="'.self::h($fileUrl($doc)).'">'.self::h($label).'</a></p>';
-                }else $html.='<p class="mk-note">Bestandstype of omvang niet ondersteund voor veilig openen.</p>';
-            }else $html.='<p class="mk-note">Bestandsinhoud nog niet vrijgegeven voor openen.</p>';
-            $html.='</li>';
+            $extension=strtolower(ltrim((string)($doc['extension']??''),'.'));
+            $key=preg_match('/^[a-z0-9]{1,12}$/D',$extension)?strtoupper($extension):'Onbekend bestandstype';
+            $groups[$key][]=$doc;
         }
-        return $html.'</ol>';
+        ksort($groups,SORT_NATURAL|SORT_FLAG_CASE);
+        require_once dirname(__DIR__).'/Integrations/TwelveBuild/TwelveBuildDocumentSelection.php';
+        $html='<div class="mk-provider-folders">';
+        foreach($groups as $extension=>$files){
+            $html.='<details class="mk-provider-folder" data-document-group="'.self::h($extension).'">'
+                .'<summary><strong>'.self::h($extension).'</strong><span>'.count($files).' bestanden</span></summary>'
+                .'<div class="mk-provider-table-wrap" tabindex="0" role="region" aria-label="'.self::h($extension).' bestanden">'
+                .'<table class="mk-provider-table"><thead><tr><th scope="col">Bestandsnaam</th><th scope="col">Brontype</th>'
+                .'<th scope="col">Omvang (bronwaarde)</th><th scope="col">Bestand</th></tr></thead><tbody>';
+            foreach($files as $doc){
+                $html.='<tr data-provider-document-id="'.self::h($doc['id']).'"><th scope="row">'.self::h($doc['name']).'</th>'
+                    .'<td>'.self::display($doc['type']).'</td><td>'.self::display($doc['size']).'</td><td>';
+                if($fileUrl!==null&&\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::eligible($doc)){
+                    $label=\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::pdf($doc)?'PDF openen':'Bestand downloaden';
+                    $html.='<a href="'.self::h($fileUrl($doc)).'" aria-label="'.self::h($label.' – '.$doc['name']).'">'.self::h($label).'</a>';
+                }elseif($fileUrl!==null){
+                    $html.='<span class="mk-muted">Niet ondersteund</span>';
+                }else{
+                    $html.='<span class="mk-muted">Nog niet vrijgegeven</span>';
+                }
+                $html.='</td></tr>';
+            }
+            $html.='</tbody></table></div></details>';
+        }
+        return $html.'</div>';
     }
 
-    public static function render(array $data): string
+    /** Project context from the same validated snapshot, without rendering documents. */
+    public static function renderProject(array $data, bool $leadView=false): string
+    {
+        $state=$data['state']??'unavailable';
+        $html='<section'.($leadView?'':' id="mk-provider-project"').' class="mk-panel" data-project-state="'.self::h($state).'"><h2>Project- en aanvraaggegevens</h2>';
+        if($state!=='available'){
+            $message=match($state){
+                'unverified'=>'De brongegevens zijn nog niet geverifieerd.',
+                'not_synced'=>'De projectgegevens zijn nog niet opgehaald bij 12Build.',
+                'stale'=>'De aanvraag is gewijzigd. Wacht op actualisering van de projectgegevens.',
+                default=>'De projectgegevens zijn tijdelijk niet beschikbaar.',
+            };
+            return $html.'<p class="mk-empty">'.self::h($message).'</p></section>';
+        }
+        $invitation=$data['payload']['invitation'];$project=$invitation['project'];$contractor=$invitation['contractor'];
+        $html.='<p class="mk-note">Laatste detailophaling: '
+            .self::h($data['fetched_at']).' UTC. Opgeslagen leesmoment, geen live verbindingscontrole.</p>'
+            .self::fields(['Opdrachtgever'=>$project['client'],'Projectnaam'=>$project['name'],'Projectnummer'=>$project['number'],
+                'Projectadres'=>$project['address'],'Postcode'=>$project['zip'],'Plaats'=>$project['city'],'Land'=>$project['countryCode'],
+                'Werkpakket'=>$invitation['messageGroup'],'Fase'=>$invitation['phase'],'Status (12Build)'=>$invitation['status'],
+                'Deadline'=>self::date($invitation['deadlineDate']),'Reden / broninformatie'=>$invitation['reason'],
+                'Geplande start'=>$project['plannedStart'],'Geplande oplevering'=>$project['plannedComplete'],'Projectmanager'=>$project['manager'],
+                'Architect'=>$project['architect'],'Constructeur'=>$project['constructor'],'Calculator'=>$project['calculator'],
+                'Inkoper'=>$project['purchaser'],'Planner'=>$project['planner'],'Sector'=>$project['buildingSector'],
+                'Activiteit'=>$project['buildingActivity'],'Functie'=>$project['buildingFunction']])
+            .'<details class="office-form-optional mk-provider-secondary"'.($leadView?' open':'').'><summary>Aannemer (bron)</summary>'.self::fields(['Naam'=>$contractor['name'],'KvK'=>$contractor['cocNumber'],'Telefoon'=>$contractor['phone'],
+                'Website'=>$contractor['website'],'Adres'=>$contractor['address'],'Postcode'=>$contractor['zip'],'Plaats'=>$contractor['city'],
+                'Land'=>$contractor['countryCode']]).'</details>';
+        if($leadView){
+            // A message sender is a source contact, not necessarily the client or verified CRM contact.
+            $contacts=[];
+            foreach($data['payload']['communication'] as $message){
+                $sender=$message['sender'];
+                if(!array_filter($sender,static fn($value):bool=>is_string($value)&&trim($value)!==''))continue;
+                $fields=['Bedrijf'=>$message['companyName'],'Afzender'=>$sender['contactName'],'E-mail'=>$sender['email'],
+                    'Telefoon'=>$sender['phone'],'Mobiel'=>$sender['mobile']];
+                $contacts[serialize($fields)]=$fields;
+            }
+            if($contacts!==[]){
+                $html.='<details class="office-form-optional mk-provider-secondary" open><summary>Contactpersonen uit correspondentie ('.count($contacts).')</summary>';
+                foreach($contacts as $fields)$html.=self::fields($fields);
+                $html.='</details>';
+            }
+        }
+        return $html.'</section>';
+    }
+
+    public static function render(array $data, bool $documentsOnly=false): string
     {
         $state=$data['state']??'unavailable';
         if($state!=='available'){
@@ -98,25 +162,16 @@ final class OfficeMarketingTwelveBuildDetails
                 .'<p class="mk-empty">'.self::h($message).'</p></section><section class="mk-panel" data-communication-state="'.self::h($state).'">'
                 .'<h2>Correspondentie</h2><p class="mk-empty">'.self::h($message).'</p></section>';
         }
-        $payload=$data['payload'];$invitation=$payload['invitation'];$project=$invitation['project'];$contractor=$invitation['contractor'];
+        $payload=$data['payload'];
         $fileUrl=is_callable($data['file_url']??null)?$data['file_url']:null;
-        $html='<section class="mk-panel"><h2>Project- en aanvraaggegevens</h2><p class="mk-note">Laatste detailophaling: '
-            .self::h($data['fetched_at']).' UTC. Opgeslagen leesmoment, geen live verbindingscontrole.</p>'
-            .self::fields(['Werkpakket'=>$invitation['messageGroup'],'Fase'=>$invitation['phase'],'Deadline'=>self::date($invitation['deadlineDate']),
-                'Reden / broninformatie'=>$invitation['reason'],'Projectnummer'=>$project['number'],'Geplande start'=>$project['plannedStart'],
-                'Geplande oplevering'=>$project['plannedComplete'],'Opdrachtgever'=>$project['client'],'Projectmanager'=>$project['manager'],
-                'Architect'=>$project['architect'],'Constructeur'=>$project['constructor'],'Calculator'=>$project['calculator'],
-                'Inkoper'=>$project['purchaser'],'Planner'=>$project['planner'],'Sector'=>$project['buildingSector'],
-                'Activiteit'=>$project['buildingActivity'],'Functie'=>$project['buildingFunction'],'Projectadres'=>$project['address'],
-                'Postcode'=>$project['zip'],'Plaats'=>$project['city'],'Land'=>$project['countryCode']])
-            .'<h3>Aannemer (bron)</h3>'.self::fields(['Naam'=>$contractor['name'],'KvK'=>$contractor['cocNumber'],'Telefoon'=>$contractor['phone'],
-                'Website'=>$contractor['website'],'Adres'=>$contractor['address'],'Postcode'=>$contractor['zip'],'Plaats'=>$contractor['city'],
-                'Land'=>$contractor['countryCode']]).'</section>';
-        $html.='<section class="mk-panel mk-intake" data-documents-state="available"><h2>Projectdocumenten ('.count($payload['documents']).')</h2>'
-            .'<p class="mk-note">Documentlijst uit 12Build. Bestandsinhoud wordt niet permanent gekopieerd. '
+        $html='';
+        if (!$documentsOnly) $html='<nav class="mk-actions mk-provider-detail-nav" aria-label="Aanvraagonderdelen"><a href="#mk-provider-project">Projectgegevens</a><a href="#mk-provider-documents">Documenten ('.count($payload['documents']).')</a><a href="#mk-provider-communication">Correspondentie ('.count($payload['communication']).')</a></nav>'
+            .self::renderProject($data);
+        $html.='<section'.($documentsOnly?'':' id="mk-provider-documents"').' class="mk-panel mk-intake" data-documents-state="available"><h2>Projectdocumenten ('.count($payload['documents']).')</h2>'
+            .'<p class="mk-note">Open een bestandsgroep om de documenten te zien. Gegroepeerd op opgeslagen bestandstype; bronmappen en bestandsdatums zijn nog niet geverifieerd. Bestandsinhoud wordt niet permanent gekopieerd. '
             .($fileUrl!==null?'Openen haalt het bestand uitsluitend op ter inzage.':'Openen volgt na verificatie van de downloadroute.').'</p>'
             .self::documents($payload['documents'],$fileUrl).'</section>';
-        $html.='<section class="mk-panel mk-intake" data-communication-state="available"><h2>Correspondentie ('.count($payload['communication']).')</h2>';
+        $html.='<section'.($documentsOnly?'':' id="mk-provider-communication"').' class="mk-panel mk-intake" data-communication-state="available"><h2>Correspondentie ('.count($payload['communication']).')</h2>';
         if($payload['communication']===[])return $html.'<p class="mk-empty">Geen berichten aangeleverd.</p></section>';
         foreach($payload['communication'] as $message){
             $sender=$message['sender'];

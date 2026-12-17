@@ -166,7 +166,12 @@ try {
         && $detailXp->query('//div[@aria-label="Leadfasen"]/span[@aria-current="step"]')->length===1
         && str_contains($detail,'/office-test/assets/office-forms.css')
         && !str_contains($detail,'/crm/aanvragen/stijl.css'),'Lead dossier lost the shared theme, tabs or source phase');
-    $must($detailXp->query('//nav[@aria-label="Leadwerkruimte"]/a')->length===1,'Disabled tabs must not be advertised');
+    $must($detailXp->query('//nav[@aria-label="Leadwerkruimte"]/a')->length===2
+        && $detailXp->query('//nav[@aria-label="Leadwerkruimte"]/a[normalize-space(.)="Documenten"]')->length===1,
+        'Documenten tab missing or disabled optional tabs advertised');
+    [$docsStatus,$docsPage]=$request('/office-test/crm/aanvragen/detail?id=101&tab=documenten');
+    $must($docsStatus===200 && str_contains($docsPage,'Documenten van deze lead')
+        && !str_contains($docsPage,'data-provider-document-id'),'Unavailable source documents exposed or tab failed');
     [$fallbackStatus,$fallback]=$request('/office-test/crm/aanvragen/detail?id=101&tab=kwalificatie');
     $must($fallbackStatus===200 && str_contains($fallback,'winter_2026'),'Unavailable lead tab did not fall back to overview');
     $marketing=$detailXp->query('//a[normalize-space(.)="← Marketingresultaten"]')->item(0)->getAttribute('href');

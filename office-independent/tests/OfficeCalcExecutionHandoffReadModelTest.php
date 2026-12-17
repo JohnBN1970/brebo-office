@@ -20,7 +20,7 @@ foreach ([
     'office_calc_crm_drafts(id INTEGER PRIMARY KEY,opportunity_id INTEGER,calculation_id INTEGER,created_by INTEGER,project_id INTEGER)',
     'office_calc_crm_draft_collaborators(draft_id INTEGER,operator_id INTEGER)',
     'calculations(id INTEGER PRIMARY KEY,office_calculation_id INTEGER,office_project_id INTEGER)',
-    'calculation_versions(id INTEGER PRIMARY KEY,calculation_id INTEGER,version_no INTEGER,direct_cost TEXT)',
+    'calculation_versions(id INTEGER PRIMARY KEY,calculation_id INTEGER,version_no INTEGER,direct_cost TEXT,status TEXT DEFAULT \'draft\')',
     "calculation_lines(id INTEGER PRIMARY KEY,version_id INTEGER,line_type TEXT DEFAULT 'item',sort_order INTEGER DEFAULT 0,code TEXT,description TEXT,unit TEXT,quantity TEXT,
         labour_unit_cost TEXT DEFAULT '0.0000',material_unit_cost TEXT DEFAULT '0.0000',equipment_unit_cost TEXT DEFAULT '0.0000',subcontracting_unit_cost TEXT DEFAULT '0.0000',other_unit_cost TEXT DEFAULT '0.0000',
         calc_net_quantity TEXT,calc_labor_norm TEXT,calc_labor_hours TEXT,calc_labor_hourly_rate TEXT,calc_labor_driver TEXT,calc_labor_rate_code TEXT,
@@ -35,7 +35,7 @@ foreach ([
     'office_calc_work_budget_lines(id INTEGER PRIMARY KEY AUTOINCREMENT,baseline_id INTEGER,source_line_id TEXT,cost_type TEXT,quantity INTEGER,unit_cost_cents INTEGER,budget_cents INTEGER,activity_ref TEXT,quantity_decimal TEXT,unit_cost_decimal TEXT,budget_decimal TEXT)',
 ] as$table)$db->exec('CREATE TABLE '.$table);
 $db->exec("INSERT INTO office_operator_accounts VALUES(7,1,1);INSERT INTO office_crm_opportunities VALUES(11,1,NULL,'Fixture uitvoering','EUR','open','proposal');
-    INSERT INTO office_calc_crm_drafts VALUES(12,11,9001,7,NULL);INSERT INTO calculations VALUES(51,9001,NULL);INSERT INTO calculation_versions VALUES(61,51,2,'502.46900000');
+    INSERT INTO office_calc_crm_drafts VALUES(12,11,9001,7,NULL);INSERT INTO calculations VALUES(51,9001,NULL);INSERT INTO calculation_versions(id,calculation_id,version_no,direct_cost) VALUES(61,51,2,'502.46900000');
     INSERT INTO calculation_lines(id,version_id,code,description,unit,quantity,material_unit_cost) VALUES(501,61,'M:article','Fysiek <materiaal>','m','1.2345','2.0000');
     INSERT INTO calculation_lines(id,version_id,code,description,unit,quantity,labour_unit_cost,calc_labor_norm,calc_labor_hours,calc_labor_hourly_rate,calc_labor_driver,calc_labor_rate_code)
     VALUES(502,61,'L:norm','Montage','st','8.0000','62.5000','1.2500','10.0000','50.0000','norm','MONTAGE')");

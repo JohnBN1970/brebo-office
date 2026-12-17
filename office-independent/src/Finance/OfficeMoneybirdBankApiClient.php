@@ -22,7 +22,7 @@ final class OfficeMoneybirdBankApiClient {
     $signature = hash_hmac('sha256', $canonical, $secret);
     $ch = curl_init($endpoint);
     curl_setopt_array($ch, [
-      CURLOPT_RETURNTRANSFER=>true, CURLOPT_CONNECTTIMEOUT=>3, CURLOPT_TIMEOUT=>12,
+      CURLOPT_RETURNTRANSFER=>true, CURLOPT_CONNECTTIMEOUT=>3, CURLOPT_TIMEOUT=>16,
       CURLOPT_FOLLOWLOCATION=>false, CURLOPT_MAXREDIRS=>0,
       CURLOPT_HTTPHEADER=>[
         'Accept: application/json','X-BREBO-Request-Id: '.$id,

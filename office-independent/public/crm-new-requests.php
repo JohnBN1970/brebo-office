@@ -339,7 +339,13 @@ if (!isset($_SESSION['crm_lead_board_csrf'])) $_SESSION['crm_lead_board_csrf']=b
 $h = static fn(mixed $value): string => htmlspecialchars((string)($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
 $leadDetail=isset($item);
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aanvragen · BREBO Office</title>'.($leadDetail?'<link rel="stylesheet" href="'.$h($base).'/assets/office-forms.css">':'<link rel="stylesheet" href="'.$h($base).'/crm/aanvragen/stijl.css"><link rel="stylesheet" href="'.$h($base).'/crm/board.css">').'</head><body'.($leadDetail?' class="office-lead-detail"':'').'><main>'.($leadDetail?'<header class="office-dossier-head"><a href="'.$h($base).'/crm/aanvragen">← Leads</a>':'').'<p><a href="'.$h($base).'/crm/verkoopkansen">Deals</a> · <a href="'.$h($base).'/crm/relaties">Relaties</a></p>';
+$leadDocumentsRequested=$leadDetail && $base==='/office-test' && ($_GET['tab']??null)==='documenten';
+$leadSourceCss='';
+if ($leadDetail && $base==='/office-test') {
+    require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingLayout.php';
+    $leadSourceCss='<link rel="stylesheet" href="'.$h($base.\Brebo\Office\Marketing\OfficeMarketingLayout::assetPath('office-marketing.css')).'">';
+}
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aanvragen · BREBO Office</title>'.($leadDetail?'<link rel="stylesheet" href="'.$h($base).'/assets/office-forms.css">':'<link rel="stylesheet" href="'.$h($base).'/crm/aanvragen/stijl.css"><link rel="stylesheet" href="'.$h($base).'/crm/board.css">').$leadSourceCss.'</head><body'.($leadDetail?' class="office-lead-detail"':'').'><main>'.($leadDetail?'<header class="office-dossier-head"><a href="'.$h($base).'/crm/aanvragen">← Leads</a>':'').'<p><a href="'.$h($base).'/crm/verkoopkansen">Deals</a> · <a href="'.$h($base).'/crm/relaties">Relaties</a></p>';
 if (\Brebo\Office\Marketing\OfficeMarketingAvailability::enabled()) {
     $marketingFilters = [];
     if (isset($item)) {
@@ -523,10 +529,34 @@ if (isset($item)) {
         }
     }
     $leadPanels['communicatie']=ob_get_clean();
-    $leadTabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','kwalificatie'=>'Kwalificatie','communicatie'=>'Communicatie'];
+    // The document tab is available in every native test lead, even when
+    // no verified 12Build association exists. It reads documents only when selected.
+    if ($base==='/office-test') {
+        $leadPanels['documenten']='<section class="office-dossier-panel"><h2>Documenten</h2></section>';
+        if ($leadDocumentsRequested) {
+            require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingAccess.php';
+            require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildSyncProjection.php';
+            require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildDetails.php';
+            require_once dirname(__DIR__).'/src/Crm/OfficeCrmLeadSourceDocuments.php';
+            $sourceDocuments=new \Brebo\Office\Crm\OfficeCrmLeadSourceDocuments($db);
+            $leadPanels['documenten']=\Brebo\Office\Crm\OfficeCrmLeadSourceDocuments::render(
+                $sourceDocuments->snapshot((int)$item['id'],(string)$operator->operatorId));
+        }
+    }
+    $leadTabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','kwalificatie'=>'Kwalificatie','documenten'=>'Documenten','communicatie'=>'Communicatie'];
     $leadTabs=array_filter($leadTabs,static fn(string $label,string $key):bool=>trim($leadPanels[$key]??'')!=='',ARRAY_FILTER_USE_BOTH);
     $requestedTab=$_GET['tab']??'overzicht';
     $leadTab=is_string($requestedTab)&&isset($leadTabs[$requestedTab])?$requestedTab:'overzicht';
+    if ($base==='/office-test' && $leadTab==='overzicht') {
+        require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingAccess.php';
+        require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildSyncProjection.php';
+        require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildDetails.php';
+        require_once dirname(__DIR__).'/src/Crm/OfficeCrmLeadSourceDocuments.php';
+        $sourceContext=new \Brebo\Office\Crm\OfficeCrmLeadSourceDocuments($db);
+        $leadPanels['overzicht'].=\Brebo\Office\Crm\OfficeCrmLeadSourceDocuments::renderOverview(
+            $sourceContext->snapshot((int)$item['id'],(string)$operator->operatorId),
+            strcasecmp((string)$item['source_detail'],'12Build')===0);
+    }
     echo '<nav class="tabs office-dossier-tabs" aria-label="Leadwerkruimte">';
     foreach ($leadTabs as $key=>$label) echo '<a href="'.$h($base.'/crm/aanvragen/detail?id='.(int)$item['id'].'&tab='.$key).'"'.($key===$leadTab?' aria-current="page" class="active"':'').'>'.$h($label).'</a>';
     echo '</nav></header><div class="office-dossier-workspace">'.$leadPanels[$leadTab].'</div>';

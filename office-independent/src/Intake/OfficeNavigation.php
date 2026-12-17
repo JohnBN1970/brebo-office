@@ -296,7 +296,7 @@ final class OfficeNavigation {
       $links=array_values(array_filter($links,static fn(array $link):bool=>self::routeAvailable($link[1])));
       if($links===[])continue;
       $open=$selected===$key;
-      $html.='<details class="office-nav-group"'.($open?' open':'').'><summary'.($open?' aria-current="page"':'').'>'.'<svg class="office-nav-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'. (['werkplek'=>'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','marketing'=>'M3 10v4h4l12 5V5L7 10z M7 14l2 7','sales'=>'M3 17l6-6 4 4 8-10 M15 5h6v6','relaties'=>'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4','gebouwen'=>'M3 21h18 M5 21V3h10v18 M15 9h4v12 M8 7h4 M8 11h4 M8 15h4','projecten'=>'M3 7h7l2 2h9v12H3z M3 7V4h7l2 3','resources'=>'M3 16h18 M5 16v-3a7 7 0 0 1 14 0v3 M12 6v6 M3 19h18','bedrijfsvoering'=>'M3 6h18v14H3z M3 6l14-3v3 M16 12h5v4h-5z','informatie'=>'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5','werkbanken'=>'M14 6l4 4 M3 21l6-6 M14 6a5 5 0 0 0-6 6L3 17v4h4l5-5a5 5 0 0 0 6-6l-4 4-4-4z','kennis'=>'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-6'][$key]??'M4 4h16v16H4z') .'"></path></svg> '.self::h($label).'</summary><div class="office-nav-children">';
+      $html.='<details class="office-nav-group"'.($open?' open':'').' data-office-nav-area="'.self::h($key).'"><summary'.($open?' aria-current="page"':'').'>'.'<svg class="office-nav-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'. (['werkplek'=>'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','marketing'=>'M3 10v4h4l12 5V5L7 10z M7 14l2 7','sales'=>'M3 17l6-6 4 4 8-10 M15 5h6v6','relaties'=>'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4','gebouwen'=>'M3 21h18 M5 21V3h10v18 M15 9h4v12 M8 7h4 M8 11h4 M8 15h4','projecten'=>'M3 7h7l2 2h9v12H3z M3 7V4h7l2 3','resources'=>'M3 16h18 M5 16v-3a7 7 0 0 1 14 0v3 M12 6v6 M3 19h18','bedrijfsvoering'=>'M3 6h18v14H3z M3 6l14-3v3 M16 12h5v4h-5z','informatie'=>'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5','werkbanken'=>'M14 6l4 4 M3 21l6-6 M14 6a5 5 0 0 0-6 6L3 17v4h4l5-5a5 5 0 0 0 6-6l-4 4-4-4z','kennis'=>'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-6'][$key]??'M4 4h16v16H4z') .'"></path></svg> '.self::h($label).'</summary><div class="office-nav-children">';
       foreach($links as [$name,$url]) {
         $linkPath=parse_url($url,PHP_URL_PATH);$linkQuery=[];parse_str((string)parse_url($url,PHP_URL_QUERY),$linkQuery);
         $active=rtrim($activePath,'/')===rtrim((string)$linkPath,'/') && array_diff_assoc($linkQuery,$requestQuery)===[]
@@ -452,7 +452,10 @@ final class OfficeNavigation {
     require_once dirname(__DIR__).'/Approval/OfficeTestRolePermissionPolicy.php';
     $previewRoles=\Brebo\Office\Approval\OfficeTestRolePermissionPolicy::roles();
     $roleOptions='';
-    foreach($previewRoles as $code=>$label)$roleOptions.='<option value="'.self::h($code).'">'.self::h($label).'</option>';
+    foreach($previewRoles as $code=>$label) {
+      $groups=\Brebo\Office\Approval\OfficeTestRolePermissionPolicy::previewGroups($code);
+      $roleOptions.='<option value="'.self::h($code).'" data-office-preview-groups="'.self::h($groups===null?'*':implode(',',$groups)).'">'.self::h($label).'</option>';
+    }
     $rolePreview='<label class="office-role-preview">Bekijk als <select id="office-role-preview" aria-label="Bekijk Office als functie">'.$roleOptions.'</select></label><span id="office-role-preview-status" role="status" aria-live="polite"></span>';
 
     // Remove only the legacy home header, now replaced by the authenticated shared bar.

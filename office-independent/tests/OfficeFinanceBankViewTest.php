@@ -10,20 +10,35 @@ $queues = array_keys(OfficeFinanceView::QUEUES);
 $data = ['counts'=>array_fill_keys($queues,0),'amounts_inc_vat'=>array_fill_keys($queues,0),
   'queues'=>array_fill_keys($queues,[]),'generated_at'=>1,
   'bank_snapshot'=>['provider'=>'moneybird','balances_available'=>false,'period'=>'this_month',
-    'accounts'=>[['name'=>'PRIVATE_BANK_MARKER','identifier'=>'PRIVATE_IBAN_MARKER','currency'=>'EUR']], 'transactions'=>[]]];
+    'accounts'=>[['id'=>'101','name'=>'PRIVATE_BANK_MARKER','identifier'=>'PRIVATE_IBAN_MARKER','currency'=>'EUR']], 'transactions'=>[],
+    'booked_balances'=>['source'=>'moneybird_bank_balance_report','period'=>'this_month','retrieved_at'=>'2026-12-17T12:00:00.000Z',
+      'accounts'=>[['financial_account_id'=>'101','amount'=>'9876543.21']]]]];
 foreach ([null, false, 'true', 1] as $allowed) {
   $data['bank_read_allowed'] = $allowed;
   $html = OfficeFinanceView::render($data, 'payments');
   if (str_contains($html, 'PRIVATE_BANK_MARKER') || str_contains($html, 'PRIVATE_IBAN_MARKER')
-      || str_contains($html, 'aria-label="Bankgegevens"')) throw new RuntimeException('Unauthorized bank panel rendered');
+      || str_contains($html, '€ 9.876.543,21') || str_contains($html, 'aria-label="Bankgegevens"')) throw new RuntimeException('Unauthorized bank panel rendered');
 }
+$data['finance_unlinked_project'] = true;
+putenv('OFFICE_FINANCE_CENTER_ENABLED=enabled');
+$data['bank_read_allowed'] = false;
+$data['bank_read_state'] = 'permission_missing';
+$html = OfficeFinanceView::render($data, 'payments');
+if (!str_contains($html, 'Bankgegevens zijn voor jouw account niet beschikbaar.') || str_contains($html, 'nog niet geactiveerd')) throw new RuntimeException('Permission state missing or configuration leaked');
+$data['bank_read_state'] = 'disabled';
+$html = OfficeFinanceView::render($data, 'payments');
+if (!str_contains($html, 'bankkoppeling is nog niet geactiveerd') || str_contains($html, 'PRIVATE_BANK_MARKER')) throw new RuntimeException('Disabled bank state missing or bank data leaked');
+$data['bank_read_state'] = 'ready';
 $data['bank_read_allowed'] = true;
 $html = OfficeFinanceView::render($data, 'payments');
-if (!str_contains($html, 'PRIVATE_BANK_MARKER') || !str_contains($html, 'aria-label="Bankgegevens"')) throw new RuntimeException('Authorized bank panel or period missing');
+if (!str_contains($html, 'PRIVATE_BANK_MARKER') || !str_contains($html, '€ 9.876.543,21') || !str_contains($html, 'aria-label="Bankgegevens"')) throw new RuntimeException('Authorized bank panel or period missing');
 if (str_contains(OfficeFinanceView::render($data, 'dashboard'), 'PRIVATE_BANK_MARKER') || str_contains(OfficeFinanceView::render($data, 'dashboard'), 'PRIVATE_IBAN_MARKER')) throw new RuntimeException('Bank details must stay in payments, not dashboard');
 $data['project'] = ['office_project_id'=>7, 'title'=>'Project'];
 if (str_contains(OfficeFinanceView::render($data, 'dashboard'), 'PRIVATE_BANK_MARKER')) throw new RuntimeException('Organisation bank panel leaked into project overview');
+if (str_contains(OfficeFinanceView::render($data, 'payments'), 'PRIVATE_BANK_MARKER')) throw new RuntimeException('Organisation bank panel leaked into project payments');
 $data['project'] = null;
+unset($data['finance_unlinked_project'], $data['bank_read_state']);
+putenv('OFFICE_FINANCE_CENTER_ENABLED');
 putenv('OFFICE_BASE_PATH=/office');
 if (str_contains(OfficeFinanceView::render($data, 'payments'), 'PRIVATE_BANK_MARKER')) throw new RuntimeException('Bank panel in production');
 putenv('OFFICE_BASE_PATH=/office-test');
@@ -133,7 +148,7 @@ $long['transactions'][100]=$valid['transactions'][0];
 $limit=OfficeBankReferenceCheck::read($db,'1',$long,'2026-11-05');
 bankCheck($limit['rows'][0]['status']==='not_verifiable','Duplicate outside display limit invalidates visible reference');
 require_once dirname(__DIR__).'/src/Finance/OfficeMoneybirdBankSnapshot.php';
-$raw=['status'=>'ok','provider'=>'moneybird','bank'=>['balances_available'=>false,'accounts'=>[
+$raw=['status'=>'ok','provider'=>'moneybird','bank'=>['balances_available'=>false,'period'=>'this_week','accounts'=>[
     ['id'=>'acct','currency'=>'EUR'],['id'=>'float','currency'=>'EUR'],['id'=>'twice','currency'=>'EUR'],['id'=>'twice','currency'=>'XXX']],
     'transactions'=>[
       ['id'=>'expense','financial_account_id'=>'acct','amount'=>'-60.00','date'=>'2026-11-05'],
@@ -143,6 +158,7 @@ $raw=['status'=>'ok','provider'=>'moneybird','bank'=>['balances_available'=>fals
       ['id'=>'duplicate_account','financial_account_id'=>'twice','amount'=>'10.00','date'=>'2026-11-05']
     ]]];
 $normalized=\Brebo\Office\Finance\OfficeMoneybirdBankSnapshot::fromIntegrationApi($raw);
+bankCheck($normalized['period']==='this_week','Preserve fallback bank period');
 bankCheck(count($normalized['transactions'])===4
     &&$normalized['transactions'][0]['matching_status']==='ambiguous_source'
     &&$normalized['transactions'][0]['amount']==='-60.00','Raw duplicate cannot overwrite exact bank evidence');

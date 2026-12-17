@@ -89,7 +89,10 @@ foreach([7,8,9] as $actor){
 }
 $row=static fn(int $id,int|string $revision=1760000000,string $status='closed'):array=>[
     'id'=>$id,'status'=>$status,'lastUpdated'=>$revision,
-    'project'=>['name'=>$id===11?'Fictieve <script>actuele aanvraag</script>':'Fictief archief '.$id],
+    'project'=>['name'=>$id===11?'Fictieve <script>actuele aanvraag</script>':'Fictief archief '.$id,
+        'client'=>'Fictieve opdrachtgever '.$id.' <script>bron</script>','manager'=>'Fictieve projectmanager '.$id,
+        'architect'=>'Fictieve architect '.$id,'address'=>'Fictieve straat '.$id,'zip'=>'1234 AB','city'=>'Fictieve plaats',
+        'plannedStart'=>'2027-01-15','plannedComplete'=>'2027-06-30'],
     'contractor'=>['name'=>'Fictieve aannemer','cocNumber'=>$id===11?'00123456':'12345678'],
 ];
 $recent=[$row(11,1760000000,'open')];
@@ -111,7 +114,8 @@ $transport=static function(string $url,array $request)use(&$recent,&$archive,&$f
         unset($attachment);
         return [
             ['id'=>1,'type'=>'request','subject'=>'Fictief bericht','dateSent'=>1760000000,
-                'sender'=>['contactName'=>'Fictieve afzender','email'=>'fixture@example.invalid'],
+                'companyName'=>'Fictief bronbedrijf '.$m[1],
+                'sender'=>['contactName'=>'Fictieve afzender '.$m[1],'email'=>'fixture@example.invalid','phone'=>'000-0000000'],
                 'description'=>"Fictieve berichttekst <script>onveilig</script>\nTweede regel",'attachments'=>$attachments],
             ['id'=>2,'type'=>'message','subject'=>'Fictief vervolg','dateSent'=>1760000001,'description'=>'Vervolg','attachments'=>[]],
         ];
@@ -171,7 +175,9 @@ file_put_contents($dir.'/router.php','<?php $_SERVER["HTTPS"]="on"; '
     .'if(($_GET["_case"]??"")==="auto-schema")putenv("OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED=enabled"); '
     .'if(in_array(($_GET["_case"]??""),["details-on","files-on"],true))putenv("OFFICE_TWELVEBUILD_DETAILS_SCHEMA_VERIFIED=enabled"); '
     .'if(($_GET["_case"]??"")==="files-on")putenv("OFFICE_TWELVEBUILD_FILE_DOWNLOAD_ENABLED=enabled"); '
-    .'$routes=["/office-test/marketing/12build"=>"office-marketing-workspace.php","/office-test/crm/aanvragen/intake-koppelen"=>"office-crm-intake-lead-link.php"]; '
+    .'if(in_array(($_GET["_case"]??""),["lead-files","lead-metadata"],true)){putenv("OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_TWELVEBUILD_DETAILS_SCHEMA_VERIFIED=enabled");} '
+    .'if(($_GET["_case"]??"")==="lead-files")putenv("OFFICE_TWELVEBUILD_FILE_DOWNLOAD_ENABLED=enabled"); '
+    .'$routes=["/office-test/marketing/12build"=>"office-marketing-workspace.php","/office-test/crm/aanvragen/intake-koppelen"=>"office-crm-intake-lead-link.php","/office-test/crm/aanvragen/detail"=>"crm-new-requests.php"]; '
     .'$path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);if(!isset($routes[$path])){http_response_code(404);exit;}require '.var_export($root.'/public/',true).'.$routes[$path];');
 $socket=stream_socket_server('tcp://127.0.0.1:0');$address=stream_socket_get_name($socket,false);fclose($socket);
 $env=array_merge(getenv(),[
@@ -312,6 +318,82 @@ try{
     $expect(is_array($lead)&&$lead['stage']==='new'&&$lead['status']==='active'&&$lead['relation_id']===null
         &&$lead['external_reference']==='12build:12','New CRM lead or external identity wrong.');
     $leadId=(int)$lead['id'];
+    // The existing lead page must expose its Documents tab and only the
+    // documents of its durable source associations, with the same Marketing ACL.
+    $leadRoute='/office-test/crm/aanvragen/detail?id='.$leadId;
+    $leadDocs=$leadRoute.'&tab=documenten';
+    $leadOverview=$request('8',$leadRoute.'&_case=lead-files');
+    $expect($leadOverview['status']===200&&str_contains($leadOverview['body'],'&amp;tab=documenten">Documenten</a>')
+        &&!str_contains($leadOverview['body'],'data-provider-document-id'),'Documents tab absent or source documents eagerly rendered.');
+    $expect(str_contains($leadOverview['body'],'data-project-state="not_synced"')
+        &&!str_contains($leadOverview['body'],'Fictieve opdrachtgever 12'),'Unsynced lead project context presented as available.');
+    $pending=$request('8',$leadDocs.'&_case=lead-files');
+    $expect($pending['status']===200&&str_contains($pending['body'],'data-documents-state="not_synced"')
+        &&!str_contains($pending['body'],'bestand='),'Unsynced lead documents disclosed as available.');
+    $expect($detailStore->synchronize($api)['synced']===3,'New lead source details not synchronized.');
+    $beforeOverview=$db->query('SELECT * FROM office_crm_leads WHERE id='.$leadId)->fetch(PDO::FETCH_ASSOC);
+    $activeOverview=$request('8',$leadRoute.'&_case=lead-files');
+    $expect($activeOverview['status']===200
+        &&str_contains($activeOverview['body'],'data-lead-source-project="available"')
+        &&str_contains($activeOverview['body'],'data-project-state="available"')
+        &&str_contains($activeOverview['body'],'<dt>Opdrachtgever</dt><dd>Fictieve opdrachtgever 12 &lt;script&gt;bron&lt;/script&gt;')
+        &&str_contains($activeOverview['body'],'Fictieve projectmanager 12')
+        &&str_contains($activeOverview['body'],'Fictieve architect 12')
+        &&str_contains($activeOverview['body'],'Fictieve straat 12')
+        &&str_contains($activeOverview['body'],'2027-01-15')
+        &&str_contains($activeOverview['body'],'Aannemer (bron)')
+        &&str_contains($activeOverview['body'],'Fictieve afzender 12')
+        &&str_contains($activeOverview['body'],'fixture@example.invalid')
+        &&!str_contains($activeOverview['body'],'<script>bron</script>')
+        &&!str_contains($activeOverview['body'],'Fictieve opdrachtgever 11')
+        &&!str_contains($activeOverview['body'],'data-provider-document-id')
+        &&!str_contains($activeOverview['body'],'bestand='),'Overview missing or leaking exact source details.');
+    $expect($db->query('SELECT * FROM office_crm_leads WHERE id='.$leadId)->fetch(PDO::FETCH_ASSOC)===$beforeOverview,
+        'Reading source context mutated native CRM data.');
+    $reviewedOverview=$request('8','/office-test/crm/aanvragen/detail?id=101&tab=overzicht&_case=lead-files');
+    $expect($reviewedOverview['status']===200&&str_contains($reviewedOverview['body'],'Fictieve opdrachtgever 11')
+        &&!str_contains($reviewedOverview['body'],'Fictieve opdrachtgever 12'),'Reviewed existing lead project context absent or cross-linked.');
+    $restrictedOverview=$request('9',$leadRoute.'&_case=lead-files');
+    $expect($restrictedOverview['status']===200&&str_contains($restrictedOverview['body'],'data-lead-source-project="restricted"')
+        &&!str_contains($restrictedOverview['body'],'Fictieve opdrachtgever 12')
+        &&!str_contains($restrictedOverview['body'],'fixture@example.invalid'),'CRM-only operator accessed protected source project/contact data.');
+    $expect($request('anonymous',$leadRoute.'&_case=lead-files')['status']===302,'Anonymous project context access.');
+    $db->exec("UPDATE office_twelvebuild_details SET source_last_updated='1760000001' WHERE external_id='12'");
+    $staleOverview=$request('8',$leadRoute.'&_case=lead-files');
+    $expect($staleOverview['status']===200&&str_contains($staleOverview['body'],'data-project-state="stale"')
+        &&!str_contains($staleOverview['body'],'Fictieve opdrachtgever 12'),'Stale source project context was disclosed.');
+    $db->exec("UPDATE office_twelvebuild_details SET source_last_updated='1760000002' WHERE external_id='12'");
+    $leadFiles=$request('8',$leadDocs.'&_case=lead-files');
+    $expect($leadFiles['status']===200&&str_contains($leadFiles['body'],'data-lead-source-documents="available"')
+        &&str_contains($leadFiles['body'],'Projectdocumenten (230)')&&str_contains($leadFiles['body'],'Correspondentie (2)')
+        &&str_contains($leadFiles['body'],'aanvraag=12&amp;bestand=1&amp;type=project')
+        &&!str_contains($leadFiles['body'],'aanvraag=11&amp;bestand=')
+        &&!str_contains($leadFiles['body'],'private-fixture-path-must-not-be-stored')
+        &&!str_contains($leadFiles['body'],'Project- en aanvraaggegevens'),'Auto-linked lead documents not scoped or rendered correctly.');
+    $manualLeadFiles=$request('8','/office-test/crm/aanvragen/detail?id=101&tab=documenten&_case=lead-files');
+    $expect($manualLeadFiles['status']===200&&str_contains($manualLeadFiles['body'],'Projectdocumenten (102)')
+        &&str_contains($manualLeadFiles['body'],'aanvraag=11&amp;bestand=1&amp;type=project')
+        &&!str_contains($manualLeadFiles['body'],'aanvraag=12&amp;bestand='),'Reviewed lead documents missing or cross-linked.');
+    $expect($request('anonymous',$leadDocs.'&_case=lead-files')['status']===302,'Anonymous lead document access.');
+    $restricted=$request('9',$leadDocs.'&_case=lead-files');
+    $expect($restricted['status']===200&&str_contains($restricted['body'],'data-lead-source-documents="restricted"')
+        &&!str_contains($restricted['body'],'data-provider-document-id')&&!str_contains($restricted['body'],'bestand='),
+        'CRM-only reader obtained private Marketing document metadata.');
+    $metadata=$request('8',$leadDocs.'&_case=lead-metadata');
+    $expect($metadata['status']===200&&str_contains($metadata['body'],'Projectdocumenten (230)')
+        &&!str_contains($metadata['body'],'bestand='),'Lead bypassed binary feature gate.');
+    $db->exec("UPDATE office_crm_leads SET external_reference='12build:13' WHERE id=101");
+    $forged=$request('8','/office-test/crm/aanvragen/detail?id=101&tab=documenten&aanvraag=13&_case=lead-files');
+    $expect($forged['status']===200&&str_contains($forged['body'],'aanvraag=11&amp;bestand=')
+        &&!str_contains($forged['body'],'aanvraag=13&amp;bestand='),'Editable CRM reference or requested invitation bypassed verified link.');
+    $forgedOverview=$request('8','/office-test/crm/aanvragen/detail?id=101&tab=overzicht&aanvraag=13&_case=lead-files');
+    $expect($forgedOverview['status']===200&&str_contains($forgedOverview['body'],'Fictieve opdrachtgever 11')
+        &&!str_contains($forgedOverview['body'],'Fictieve opdrachtgever 13'),'Forged source reference bypassed overview association.');
+    $db->exec("UPDATE office_crm_leads SET external_reference=NULL WHERE id=101");
+    $expect($request('8','/office-test/crm/aanvragen/detail?id=999999&tab=documenten&_case=lead-files')['status']===404,
+        'Nonexistent lead document route did not fail closed.');
+    echo "12Build automatic and reviewed lead document tabs, source membership and ACL PASS\n";
+
     $autoDetail=$request('8',$route.'?aanvraag=12&_case=auto-on');
     $expect($autoDetail['status']===200&&str_contains($autoDetail['body'],'/office-test/crm/aanvragen/detail?id='.$leadId)
         &&str_contains($autoDetail['body'],'Geregistreerde CRM-lead openen'),'Automatic lead detail link missing.');

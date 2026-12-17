@@ -112,6 +112,10 @@ try{
   foreach(['projects','quality','wallboard'] as $view){
     [$status,$html]=$request('view='.$view,$token);
     $must($status===200&&str_contains($html,'</html>'),'Incomplete authenticated '.$view.' dashboard');
+    if($view==='projects'){
+      $must(str_contains($html,'id="arbeid-kpi"')&&str_contains($html,'office-main-week-chart'),'Primary portfolio hours not on projects dashboard');
+      $must(!str_contains($html,'id="financiele-kpis"'),'Main dashboard bypassed the finance grant');
+    }
     $saveFixture($view,$html);
   }
   [$status,$html]=$request('view=wallboard',$token);

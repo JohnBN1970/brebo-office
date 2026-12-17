@@ -43,12 +43,12 @@ final class OfficeCalcCrmDraftLineRepository
             $calc=['id'=>(int)$this->db->lastInsertId(),'status'=>'draft'];
         }
         if ($calc['status']!=='draft') throw new DomainException('Calc is locked');
-        $q=$this->db->prepare('SELECT id,status FROM calculation_versions WHERE calculation_id=? ORDER BY version_no DESC LIMIT 1');
-        $q->execute([(int)$calc['id']]);
-        $row=$q->fetch(PDO::FETCH_ASSOC);
+        require_once __DIR__.'/OfficeCalcVersionSelection.php';
+        $row=OfficeCalcVersionSelection::current($this->db,(int)$calc['id']);
         if (!is_array($row)) {
             if (!$create) return null;
             $insert=$this->db->prepare('INSERT INTO calculation_versions(calculation_id,version_no,status) VALUES(?,1,?)');
+            OfficeCalcVersionSelection::initialNumber($this->db,(int)$calc['id']);
             $insert->execute([(int)$calc['id'],'draft']);
             return (int)$this->db->lastInsertId();
         }

@@ -10,7 +10,10 @@ header('Referrer-Policy: same-origin');
 $notificationRequest=($_GET['onsite_notifications']??null)==='1'
   && getenv('OFFICE_BASE_PATH')==='/office-test'
   && in_array(parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH),['/office-test','/office-test/'],true);
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+$homeClockNonce=base64_encode(random_bytes(18));
+$homeClockCsp=getenv('OFFICE_BASE_PATH')==='/office-test'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled'
+  ?" script-src 'nonce-{$homeClockNonce}'; connect-src 'self';":"";
+header("Content-Security-Policy: default-src 'none'; style-src 'self';".$homeClockCsp." form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
   header('Allow: GET');
   http_response_code(405);
@@ -258,7 +261,7 @@ foreach ($modules as [$groupName, $description, $entries]) {
   $navItems[] = [$groupName, $description, $links];
 }
 $e = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mijn werkplek · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-home.css"></head><body class="office-home"><div class="shell"><aside class="sidebar"><div class="brand">CompanyControl</div><nav id="office-navigation" aria-label="Hoofdnavigatie"><a class="current" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath()) . '">Mijn werkplek</a>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mijn werkplek · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-home.css"><link rel="stylesheet" href="/office-test/assets/office-dashboard.css"></head><body class="office-home"><div class="shell"><aside class="sidebar"><div class="brand">CompanyControl</div><nav id="office-navigation" aria-label="Hoofdnavigatie"><a class="current" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath()) . '">Mijn werkplek</a>';
 foreach ($navItems as [$groupName, $description, $links]) {
   echo '<h2>' . $e($groupName) . '</h2>';
   if ($links === []) {
@@ -291,6 +294,10 @@ if ($importReviewEnabled) {
   echo '<section class="panel"><h2>Urenverantwoording</h2><div class="number">' . ($importIssueCount === null ? '—' : (string)$importIssueCount) . '</div><p class="muted-text">Afwijkingen ter controle</p><a href="' . $e(\Brebo\Office\Intake\OfficeMount::route('inzet/importcontrole')) . '#afwijkingen">Bekijk afwijkingen →</a></section>';
 }
 echo '</div>';
+if ($projectsEnabled && $isTestEnvironment) {
+  require_once dirname(__DIR__).'/src/Dashboard/OfficeMainKpiView.php';
+  echo \Brebo\Office\Dashboard\OfficeMainKpiView::dashboard($db,(string)$operator->operatorId,$financeVisible,$homeClockNonce);
+}
 require_once dirname(__DIR__).'/src/Dashboard/OfficeProjectActivity.php';
 echo \Brebo\Office\Dashboard\OfficeProjectActivity::panel($db,(string)$operator->operatorId,'panel');
 if ($recentProjectsUnavailable) {

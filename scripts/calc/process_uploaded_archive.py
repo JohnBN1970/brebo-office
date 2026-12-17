@@ -81,6 +81,13 @@ def read_job(directory):
             or len(job["hashes"]) != (job["offset"] + CHUNK_BYTES - 1) // CHUNK_BYTES
             or any(not isinstance(h, str) or not HEX.fullmatch(h) for h in job["hashes"])):
         fail("upload_inventory_metadata_invalid")
+    if "kind" in job:
+        if (job["kind"] != "calc_preview" or not 24 <= job["size"] <= CHUNK_BYTES
+                or type(job.get("deal_id")) is not int or job["deal_id"] < 1
+                or type(job.get("deal_revision")) is not int or job["deal_revision"] < 1
+                or not isinstance(job.get("name"), str)
+                or not job["name"].lower().endswith(".calc")):
+            fail("upload_inventory_metadata_invalid")
     return job
 
 
@@ -120,12 +127,12 @@ def check_capacity(root):
         fail("upload_inventory_insufficient_space")
 
 
-def process(root, owner, job_id, *, pending_only=False):
+def process(root, owner, job_id, *, pending_only=False, calc_preview=False):
     with bulk.processing_deadline():
-        return process_within_deadline(root, owner, job_id, pending_only=pending_only)
+        return process_within_deadline(root, owner, job_id, pending_only=pending_only, calc_preview=calc_preview)
 
 
-def process_within_deadline(root, owner, job_id, *, pending_only=False):
+def process_within_deadline(root, owner, job_id, *, pending_only=False, calc_preview=False):
     root = Path(root)
     if (not root.is_absolute() or root.is_symlink()
             or root.resolve().is_relative_to(preview.REPO)
@@ -138,7 +145,8 @@ def process_within_deadline(root, owner, job_id, *, pending_only=False):
     with locked(root / WORKER_LOCK, create=True):
         with locked(root / ".lock"):
             job = read_job(directory)
-            if job["owner"] != owner or job["state"] != "received_unverified":
+            if (job["owner"] != owner or job["state"] != "received_unverified"
+                    or calc_preview != (job.get("kind") == "calc_preview")):
                 fail("upload_inventory_not_received_or_forbidden")
             # CLI queue selection is only a hint. Recheck under the actual
             # worker lock so two invocations cannot reprocess a completed job.
@@ -154,6 +162,8 @@ def process_within_deadline(root, owner, job_id, *, pending_only=False):
                   "chunk_commitment": hashlib.sha256("".join(job["hashes"]).encode("ascii")).hexdigest(),
                   "canonical_records_created": False, "knowledge_approved": False,
                   "updated_at": int(time.time())}
+        if job.get("kind") == "calc_preview":
+            report.update(kind="calc_preview", deal_id=job["deal_id"], deal_revision=job["deal_revision"])
         report_path = directory / "inventory-status.json"
         if report_path.exists() or report_path.is_symlink():
             with private_file(report_path):
@@ -165,6 +175,12 @@ def process_within_deadline(root, owner, job_id, *, pending_only=False):
         publish("processing")
         try:
             archive_hash = exact_source(directory, job)
+            if job.get("kind") == "calc_preview":
+                from review_uploaded_calc import review_received_calc
+                result = review_received_calc(directory, archive_hash, job["size"])
+                if exact_source(directory, job) != archive_hash:
+                    fail("upload_inventory_source_changed")
+                return publish("calc_preview_ready", **result)
             workspace = bulk.private_directory(directory / "inventory-work", create=True)
             result = bulk.review_archive(directory / "archive.bin", workspace, inventory_only=True,
                                          inspect_documents=True)
@@ -285,6 +301,12 @@ def main():
             return 2
         print("OFFICE_ARCHIVE_PYTHON=" + ".".join(str(n) for n in sys.version_info[:3]))
         print("OFFICE_ARCHIVE_PDF_TEXT=" + ("AVAILABLE" if os.access("/usr/bin/pdftotext", os.X_OK) else "NOT_AVAILABLE"))
+        # Import the complete preview module without reading a source or DB.
+        try:
+            import review_uploaded_calc
+            print("OFFICE_CALC_PREVIEW_MODULE=AVAILABLE")
+        except ImportError:
+            print("OFFICE_CALC_PREVIEW_MODULE=NOT_AVAILABLE")
         print("OFFICE_ARCHIVE_NATIVE_CALC_READER=" + ("AVAILABLE" if all(shutil.which(n, path="/usr/bin:/bin") for n in preview.TOOLS) else "NOT_AVAILABLE"))
         return 0
     parser = argparse.ArgumentParser(description="Authorized offline upload inventory")
@@ -292,13 +314,14 @@ def main():
     parser.add_argument("--owner", required=True)
     parser.add_argument("--job", required=True)
     parser.add_argument("--pending-only", action="store_true")
+    parser.add_argument("--calc-preview", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
     try:
         bulk.cli_resource_limits()
-        result = process(args.root, args.owner, args.job, pending_only=args.pending_only)
+        result = process(args.root, args.owner, args.job, pending_only=args.pending_only, calc_preview=args.calc_preview)
         print("OFFICE_UPLOAD_INVENTORY " + result["state"])
-        return 0 if result["state"] in ("inventory_ready", "inventory_ready_with_errors", "skipped_not_pending") else 3
+        return 0 if result["state"] in ("inventory_ready", "inventory_ready_with_errors", "calc_preview_ready", "skipped_not_pending") else 3
     except (preview.ReviewError, OSError, ValueError, KeyError, TypeError, MemoryError):
         print("OFFICE_UPLOAD_INVENTORY_BLOCKED admission_failed", file=sys.stderr)
         return 2

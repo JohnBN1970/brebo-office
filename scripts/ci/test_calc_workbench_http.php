@@ -32,7 +32,7 @@ foreach ([
     'office_calc_crm_drafts(id BIGINT UNSIGNED PRIMARY KEY,opportunity_id BIGINT UNSIGNED,crm_revision BIGINT,project_id BIGINT UNSIGNED NULL,created_by BIGINT UNSIGNED,calculation_id BIGINT UNSIGNED UNIQUE,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
     'calculations(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,office_project_id BIGINT UNSIGNED NULL,office_calculation_id BIGINT UNSIGNED UNIQUE,code VARCHAR(128) UNIQUE,title VARCHAR(255),status VARCHAR(24))',
     'calculation_versions(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,calculation_id BIGINT UNSIGNED,version_no INT,status VARCHAR(24),direct_cost DECIMAL(22,8) DEFAULT 0)',
-    'calculation_lines(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,version_id BIGINT UNSIGNED,parent_id BIGINT UNSIGNED NULL,sort_order INT,line_type VARCHAR(32),code VARCHAR(128),description VARCHAR(500),unit VARCHAR(32),quantity DECIMAL(18,4),labour_unit_cost DECIMAL(18,4) DEFAULT 0,material_unit_cost DECIMAL(18,4) DEFAULT 0,equipment_unit_cost DECIMAL(18,4) DEFAULT 0,subcontracting_unit_cost DECIMAL(18,4) DEFAULT 0,other_unit_cost DECIMAL(18,4) DEFAULT 0,calc_labor_norm DECIMAL(18,4) NULL,calc_labor_hours DECIMAL(18,4) NULL,calc_labor_hourly_rate DECIMAL(18,4) NULL,calc_labor_driver VARCHAR(16) NULL,calc_labor_rate_code VARCHAR(32) NULL)',
+    'calculation_lines(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,version_id BIGINT UNSIGNED,parent_id BIGINT UNSIGNED NULL,sort_order INT,line_type VARCHAR(32),code VARCHAR(128),description VARCHAR(500),unit VARCHAR(32),quantity DECIMAL(18,4),labour_unit_cost DECIMAL(18,4) DEFAULT 0,material_unit_cost DECIMAL(18,4) DEFAULT 0,equipment_unit_cost DECIMAL(18,4) DEFAULT 0,subcontracting_unit_cost DECIMAL(18,4) DEFAULT 0,other_unit_cost DECIMAL(18,4) DEFAULT 0,calc_labor_rate_code VARCHAR(32) NULL)',
     'office_calc_deal_revision_reviews(draft_id BIGINT UNSIGNED,deal_revision BIGINT,reviewed_by BIGINT,reviewed_at DATETIME,UNIQUE(draft_id,deal_revision))',
     'office_buildings(id BIGINT UNSIGNED PRIMARY KEY,building_name VARCHAR(255),active TINYINT NOT NULL DEFAULT 1)',
     'office_housing_types(id BIGINT UNSIGNED PRIMARY KEY,building_id BIGINT UNSIGNED,code VARCHAR(32),name VARCHAR(128))',
@@ -79,6 +79,45 @@ require_once $root.'/scripts/deployment/office_test_calc_units_migration.php';
 officeTestMigrateCalcUnits($db,$office);
 officeTestMigrateCalcUnits($db,$office);
 calcCheck((int)$db->query("SELECT COUNT(*) FROM office_development_migrations WHERE migration_id='calc-unit-catalog-20261212-v1'")->fetchColumn()===1,'unit_catalog_migration_idempotent');
+require_once $root.'/scripts/deployment/office_test_calc_external_history_migration.php';
+// Real disposable MariaDB starts with the same missing prerequisite as Office-test.
+$externalFeatures=['external_labor','external_history'];
+$externalPlan=static fn()=>OfficeCalcWorkbenchSchemaPlan::plan($db,$office,$externalFeatures);
+$registryCount=static fn()=>(int)$db->query("SELECT COUNT(*) FROM office_development_migrations WHERE migration_id LIKE 'calc-external-%'")->fetchColumn();
+$rejectExternal=static function()use($db,$office):bool {
+    try{officeTestMigrateCalcExternalHistory($db,$office);}catch(RuntimeException $e){return str_starts_with($e->getMessage(),'CALC_EXTERNAL_SCHEMA_REQUIRES_REVIEW_');}
+    return false;
+};
+$db->exec("INSERT INTO calculation_lines(id,version_id,quantity,labour_unit_cost,material_unit_cost,source_details) VALUES(1,99,3.1250,42.6000,17.1000,'prior_fixture')");
+$priorRow=static fn()=>$db->query('SELECT quantity,labour_unit_cost,material_unit_cost,equipment_unit_cost,subcontracting_unit_cost,other_unit_cost,source_details FROM calculation_lines WHERE id=1')->fetch(PDO::FETCH_ASSOC);
+$priorValues=$priorRow();
+$beforeMigration=$externalPlan();
+calcCheck($beforeMigration['external_labor']['status']==='PENDING'&&$beforeMigration['external_history']['status']==='PENDING'&&$registryCount()===0,'external_missing_parents_plan_read_only');
+calcCheck(OfficeCalcWorkbenchSchemaPlan::plan($db,$office,['external_history'])['external_history']['status']==='BLOCKED','external_history_without_registered_labor_blocked');
+$db->exec('ALTER TABLE calculation_lines ADD COLUMN calc_labor_norm DECIMAL(18,4) NULL DEFAULT NULL');
+calcCheck($externalPlan()['external_labor']['status']==='BLOCKED'&&$rejectExternal()&&$registryCount()===0,'external_partial_schema_blocked_without_ddl');
+calcCheck(!isset(OfficeCalcWorkbenchSchemaPlan::metadata($db)['tables']['office_calc_external_version_sources']),'external_no_child_ddl_on_partial_parent');
+$db->exec('ALTER TABLE calculation_lines DROP COLUMN calc_labor_norm');
+officeTestMigrateCalcExternalHistory($db,$office);
+officeTestMigrateCalcExternalHistory($db,$office);
+$verified=$externalPlan();
+calcCheck($verified['external_labor']['status']==='READY'&&$verified['external_history']['status']==='READY'&&$registryCount()===2,'external_history_migration_idempotent');
+calcCheck($priorRow()===$priorValues&&$db->query('SELECT calc_labor_norm,calc_labor_hours,calc_labor_hourly_rate,calc_labor_driver FROM calculation_lines WHERE id=1')->fetch(PDO::FETCH_ASSOC)===['calc_labor_norm'=>null,'calc_labor_hours'=>null,'calc_labor_hourly_rate'=>null,'calc_labor_driver'=>null],'external_existing_costs_and_quantities_unchanged');
+$record=$db->prepare('UPDATE office_development_migrations SET checksum=? WHERE migration_id=?');
+$record->execute([str_repeat('0',64),$verified['external_labor']['migration_id']]);
+calcCheck($externalPlan()['external_labor']['status']==='BLOCKED'&&$rejectExternal(),'external_migration_checksum_drift_blocks');
+$record->execute([$verified['external_labor']['checksum'],$verified['external_labor']['migration_id']]);
+$db->prepare('DELETE FROM office_development_migrations WHERE migration_id=?')->execute([$verified['external_history']['migration_id']]);
+calcCheck($externalPlan()['external_history']['status']==='BLOCKED'&&$rejectExternal(),'external_unregistered_existing_child_requires_review');
+$db->prepare('INSERT INTO office_development_migrations(migration_id,checksum) VALUES(?,?)')->execute([$verified['external_history']['migration_id'],$verified['external_history']['checksum']]);
+calcCheck($externalPlan()['external_history']['status']==='READY'&&$priorRow()===$priorValues,'external_migration_restored_fixture_verified');
+$db->exec('ALTER TABLE office_calc_external_version_sources ADD CONSTRAINT fk_external_ci_duplicate_actor FOREIGN KEY(reviewed_by) REFERENCES calculation_versions(id)');
+calcCheck($externalPlan()['external_history']['status']==='BLOCKED'&&$rejectExternal(),'external_duplicate_foreign_key_blocks');
+$db->exec('ALTER TABLE office_calc_external_version_sources DROP FOREIGN KEY fk_external_ci_duplicate_actor');
+calcCheck($externalPlan()['external_history']['status']==='READY','external_exact_foreign_keys_restored_fixture');
+
+$db->exec('DELETE FROM calculation_lines WHERE id=1');
+$db->exec('ALTER TABLE calculation_lines AUTO_INCREMENT=1');
 $db->exec('CREATE TABLE office_test_site_administrators(operator_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
 $sql = preg_replace('/^--[^\n]*$/m', '', file_get_contents($office.'/deployment/vps/sql/office-calc-collaboration-REVIEW.sql'));
 foreach (explode(';', $sql) as $statement) if (trim($statement)!=='') $db->exec($statement);
@@ -826,7 +865,11 @@ try {
     [$status,$page]=$send('owner',$workbench);calcCheck($status===200 && str_contains($page,'Deal gewijzigd'),'changed_deal_keeps_workbench_access');
     [$status]=$send('owner',$workbench,$form('owner')+['action'=>'review_deal_revision','deal_revision'=>'2']);calcCheck($status===303,'deal_revision_reviewed');
     calcCheck((int)$db->query('SELECT reviewed_by FROM office_calc_deal_revision_reviews WHERE draft_id=1 AND deal_revision=2')->fetchColumn()===7,'review_actor_persisted');
-    $db->exec("UPDATE calculation_versions SET status='accepted'");
+    require_once __DIR__.'/test_calc_external_history.php';
+    exerciseExternalCalcHistory($db,1,7);
+    [$status,$page]=$send('owner',$workbench);
+    calcCheck($status===200&&!str_contains($page,'FICTIEF historische importregel'),'history_append_does_not_replace_active_workbench');
+    $db->exec("UPDATE calculation_versions SET status='accepted' WHERE status<>'external_history'");
     [$status]=$send('owner',$workbench);calcCheck($status===403,'accepted_version_locked');
     echo "CALC_WORKBENCH_REAL_LOGIN_HTTP=PASS\n";
 } finally {

@@ -145,7 +145,7 @@ progress.project-progress::-moz-progress-bar { background: #175a91; border-radiu
   color:var(--office-ink,#14243c); font-size:12px; font-weight:650; line-height:1.4;
 }
 .office-project-page main > section > nav.project-workspace-nav {
-  display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px;
+  display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px;
   overflow:visible; margin:18px 0; padding:0; border:0;
 }
 .office-project-page main > section > nav.project-workspace-nav.project-work-nav {
@@ -422,4 +422,7 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 .office-project-page .project-plan-track{display:block;width:100%;height:24px;background:var(--office-raised,#edf0f3);border-radius:4px}
 .office-project-page .project-plan-unknown{fill:#64748b}
 .office-project-page .project-plan-late{fill:#9333b7}
+.office-project-page .project-plan-on-track{fill:#22a559}
+.office-project-page .project-plan-ahead{fill:#166534}
+.office-project-page .project-plan-actual{fill:#fff;stroke:#172c45;stroke-width:1;vector-effect:non-scaling-stroke}
 .office-project-page .project-plan-today{stroke:var(--office-ink,#172c45);stroke-width:2;stroke-dasharray:3 2;vector-effect:non-scaling-stroke}

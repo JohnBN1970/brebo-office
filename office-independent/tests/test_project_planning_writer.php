@@ -77,6 +77,20 @@ if ($created['status']!=='draft' || (int)$created['revision']!==1 || (int)$creat
     || json_decode($audit['after_json'],true,512,JSON_THROW_ON_ERROR)['wbs_node_id']!==1) {
     throw new RuntimeException('Conceptactiviteit en aanmaakrevisie sluiten niet aan');
 }
+// Progress uses the same revision ledger, never draft activities.
+$reject(static fn()=>$writer->recordProgress(4,1,2,1,true,50,'Concept'));
+$db->exec("UPDATE office_project_plan_activities SET status='planned' WHERE id=1");
+$reject(static fn()=>$writer->recordProgress(5,1,2,1,true,50,'Wrong project'));
+$reject(static fn()=>$writer->recordProgress(4,1,2,1,false,50,'Denied'));
+$reject(static fn()=>$writer->recordProgress(4,1,2,1,true,101,'Invalid'));
+$reject(static fn()=>$writer->recordProgress(4,1,2,1,true,50,''));
+if($writer->recordProgress(4,1,2,1,true,50,'Montage half gereed')!==3)throw new RuntimeException('Progress revision missing');
+$reject(static fn()=>$writer->recordProgress(4,1,2,1,true,80,'Stale'));
+$progress=$db->query("SELECT after_json FROM office_project_plan_events WHERE activity_id=1 AND revision_after=3")->fetchColumn();
+if(json_decode($progress,true,512,JSON_THROW_ON_ERROR)['progress_percent']!==50)throw new RuntimeException('Progress evidence missing');
+if($writer->recordProgress(4,1,3,1,true,100,'Montage gereed')!==4)throw new RuntimeException('Completion revision missing');
+if($db->query('SELECT status FROM office_project_plan_activities WHERE id=1')->fetchColumn()!=='done')throw new RuntimeException('Completion status missing');
+$reject(static fn()=>$writer->recordProgress(4,1,4,1,true,80,'Closed'));
 $db->exec('DROP TABLE office_project_plan_events');
 try {
     $writer->createDraft(4,1,9,true,'A-040',$draft);

@@ -162,6 +162,14 @@ try {
         if (($providerSync['state'] ?? null) === 'synced') {
             $providerSync['relation_candidates'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildRelationCandidates($db))
                 ->forGroups($providerSync['groups'], getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED') === 'enabled');
+            // Filter only the existing authorized, bounded snapshot; no additional provider query.
+            $search=$_GET['zoeken']??'';
+            $cohort=$_GET['groep']??'all';
+            $providerSync['filter']=[
+                'url'=>$url('marketing/12build'),
+                'search'=>is_string($search)&&mb_check_encoding($search,'UTF-8')?mb_substr(trim($search),0,120,'UTF-8'):'',
+                'cohort'=>is_string($cohort)&&in_array($cohort,['all','recent','archive','history'],true)?$cohort:'all',
+            ];
         }
         if ($handoffAllowed && ($providerSync['state']??null)==='synced') {
             $catalog=\Brebo\Office\Intake\OfficeDisciplineCatalog::labels();
