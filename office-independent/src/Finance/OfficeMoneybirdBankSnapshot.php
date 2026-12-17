@@ -16,7 +16,7 @@ final class OfficeMoneybirdBankSnapshot {
 
   /**
    * @param array<string,mixed> $payload
-   * @return array{provider:string,accounts:list<array<string,string>>,transactions:list<array<string,string>>,balances_available:bool}
+   * @return array{provider:string,accounts:list<array<string,string>>,transactions:list<array<string,string>>,balances_available:bool,period:string}
    */
   public static function fromIntegrationApi(array $payload): array {
     if (($payload['status'] ?? null) !== 'ok' || ($payload['provider'] ?? null) !== 'moneybird') {
@@ -65,6 +65,6 @@ final class OfficeMoneybirdBankSnapshot {
     foreach($transactions as $key=>&$row)if($mutationOccurrences[$key]!==1
         ||($accountOccurrences[$row['financial_account_id']]??0)!==1)$row['matching_status']='ambiguous_source';
     unset($row);
-    return ['provider'=>'moneybird','accounts'=>array_values($accounts),'transactions'=>array_values($transactions),'balances_available'=>false];
+    return ['provider'=>'moneybird','accounts'=>array_values($accounts),'transactions'=>array_values($transactions),'balances_available'=>false,'period'=>in_array($bank['period']??null,['this_month','this_week'],true)?$bank['period']:'unknown'];
   }
 }

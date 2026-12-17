@@ -133,7 +133,7 @@ $long['transactions'][100]=$valid['transactions'][0];
 $limit=OfficeBankReferenceCheck::read($db,'1',$long,'2026-11-05');
 bankCheck($limit['rows'][0]['status']==='not_verifiable','Duplicate outside display limit invalidates visible reference');
 require_once dirname(__DIR__).'/src/Finance/OfficeMoneybirdBankSnapshot.php';
-$raw=['status'=>'ok','provider'=>'moneybird','bank'=>['balances_available'=>false,'accounts'=>[
+$raw=['status'=>'ok','provider'=>'moneybird','bank'=>['balances_available'=>false,'period'=>'this_week','accounts'=>[
     ['id'=>'acct','currency'=>'EUR'],['id'=>'float','currency'=>'EUR'],['id'=>'twice','currency'=>'EUR'],['id'=>'twice','currency'=>'XXX']],
     'transactions'=>[
       ['id'=>'expense','financial_account_id'=>'acct','amount'=>'-60.00','date'=>'2026-11-05'],
@@ -143,6 +143,7 @@ $raw=['status'=>'ok','provider'=>'moneybird','bank'=>['balances_available'=>fals
       ['id'=>'duplicate_account','financial_account_id'=>'twice','amount'=>'10.00','date'=>'2026-11-05']
     ]]];
 $normalized=\Brebo\Office\Finance\OfficeMoneybirdBankSnapshot::fromIntegrationApi($raw);
+bankCheck($normalized['period']==='this_week','Preserve fallback bank period');
 bankCheck(count($normalized['transactions'])===4
     &&$normalized['transactions'][0]['matching_status']==='ambiguous_source'
     &&$normalized['transactions'][0]['amount']==='-60.00','Raw duplicate cannot overwrite exact bank evidence');

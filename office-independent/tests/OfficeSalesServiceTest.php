@@ -57,6 +57,7 @@ $calls=0;
 $one->dispatch($delivery,function($op,$payload) use (&$calls): array {
   $calls++; check($op==='invoice' && $payload['sending']['email_address']==='klant@example.com','Reviewed recipient');
   check($payload['sales_invoice']['details_attributes'][0]['tax_rate_id']==='99','Explicit tax map');
+  check(isset($payload['expected']['net_cents'],$payload['expected']['gross_cents'])&&ctype_digit($payload['expected']['net_cents'])&&ctype_digit($payload['expected']['gross_cents']),'Exact immutable Office totals');
   return ['status'=>'ok','sales_invoice'=>['id'=>'77','invoice_id'=>'2026-001','state'=>'open','sent_at'=>'2026-11-07','contact_id'=>'42','workflow_id'=>'5','identity_id'=>'6','document_style_id'=>'7']];
 },'2026-11-07');
 denied(fn()=>$one->dispatch($delivery,fn()=>throw new LogicException('Duplicate provider call'),'2026-11-07'));
