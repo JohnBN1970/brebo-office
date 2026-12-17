@@ -588,3 +588,45 @@ historische versies wijzigen nooit bestaande versie-ID's of acceptaties.
 Dit is uitsluitend bronbewijs en een planning: automatische identiteit,
 canonieke versie-opslag, bronaliasregistratie en werkbegrotingskoppeling zijn
 nog niet vrijgegeven. Geen nieuwe database, opslagprovider of productieactie.
+
+
+## Eerste native kostenprojectie uit de private bron (#2615)
+
+De praktijkproef heeft voor alle drie de oorspronkelijke bronnen de 18
+financiële controles op weergaveprecisie bevestigd. De eenvoudige kandidaat
+met één header, één consistente docnr-scope in data/staart/uren, geen
+uittrekstaat, unieke tariefgroepen op bestandsniveau en zonder financiële
+mappingblokkades behalve de afwijkende tarief-docnr is de eerste proef voor
+de native vertaalslag. Dit bewijst geen algemene scope-regel. De tweede
+bron heeft drie headerrecords met slechts één afwijkende kolom
+(levensduur); dat zijn niet aantoonbaar drie calculaties of revisies.
+
+De nieuwe beperkte kandidaatadapter projecteert alleen compleet
+geprijsde type-0-regels met exact representeerbare arbeid en materiaal,
+expliciete eenheid/omschrijving, consistente norm en tarief, geen speciale
+kostenclassificatie, complexe hoeveelheids- of prijsregels, en één
+aantoonbare btw-grondslag op weergaveprecisie. Exacte directe componenten,
+regeltotalen en uren sluiten op de opgeslagen staart- en headerwaarden
+aan. Onondersteunde precisie of teken, incomplete kostenregel of
+onbewezen scope blokkeert de kandidaat. De ruwe bron blijft volledig
+bewaard; niet-geprojecteerde datarecords en de volledige commerciële
+staart blijven open voor semantische mapping.
+
+Bevoegde niet-root proef vanaf dezelfde gepinde checkout, buiten de
+actieve release en zonder databaseverbinding:
+
+    set -o pipefail
+    python3 -B -E -s scripts/calc/import_access_native_candidate.py /private/review/bron-03 --private-payload |
+      php scripts/calc/review_native_calc_candidate.php
+
+Python met zoneinfo en PHP met BCMath vereist. Zonder --private-payload
+toont de Python-tool uitsluitend een geminimaliseerde telling. Het
+vertrouwelijke payload mag nooit in de terminal, chat, logs of Git
+terechtkomen; alleen rechtstreeks naar de lokale PHP-poort. Beide
+programma's zijn read-only. Ook een geslaagde native controle geeft
+uitsluitend direct_costs_hours_reconciled_only; geen bevestigde
+bronidentiteit, geen volledig gemapte hiërarchie, commerciële bronsemantiek
+of toestemming voor opslag/acceptatie. De bestaande offerte- en
+werkbegrotingsketen mag pas worden gebruikt na volledige reconciliatie
+en geautoriseerde atomaire import. Nagekomen historische versies mogen
+niet de huidige hoogste-versienummerselectie onbedoeld veranderen.
