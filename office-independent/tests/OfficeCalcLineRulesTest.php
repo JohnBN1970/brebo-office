@@ -85,3 +85,4 @@ echo "OFFICE_CALC_LINE_RULES=PASS\n";
 
 // External mapping preflight is part of the existing native line-rule gate.
 require __DIR__.'/OfficeCalcExternalImportPreflightTest.php';
+require __DIR__.'/OfficeCalcExternalRevisionPlanTest.php';
