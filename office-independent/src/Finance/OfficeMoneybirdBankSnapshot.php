@@ -16,7 +16,7 @@ final class OfficeMoneybirdBankSnapshot {
 
   /**
    * @param array<string,mixed> $payload
-   * @return array{provider:string,accounts:list<array<string,string>>,transactions:list<array<string,string>>,balances_available:bool,period:string}
+   * @return array{provider:string,accounts:list<array<string,string>>,transactions:list<array<string,string>>,balances_available:bool,period:string,booked_balances?:array}
    */
   public static function fromIntegrationApi(array $payload): array {
     if (($payload['status'] ?? null) !== 'ok' || ($payload['provider'] ?? null) !== 'moneybird') {
@@ -65,6 +65,31 @@ final class OfficeMoneybirdBankSnapshot {
     foreach($transactions as $key=>&$row)if($mutationOccurrences[$key]!==1
         ||($accountOccurrences[$row['financial_account_id']]??0)!==1)$row['matching_status']='ambiguous_source';
     unset($row);
-    return ['provider'=>'moneybird','accounts'=>array_values($accounts),'transactions'=>array_values($transactions),'balances_available'=>false,'period'=>in_array($bank['period']??null,['this_month','this_week'],true)?$bank['period']:'unknown'];
+    $snapshot=['provider'=>'moneybird','accounts'=>array_values($accounts),'transactions'=>array_values($transactions),'balances_available'=>false,'period'=>in_array($bank['period']??null,['this_month','this_week'],true)?$bank['period']:'unknown'];
+    // Preserve the existing Finance dashboard's separate accounting-report
+    // contract; absence or invalidity cannot be replaced with a guessed zero.
+    $report=$bank['booked_balances']??null;
+    $stamp=is_array($report)?($report['retrieved_at']??null):null;
+    if(is_array($report)&&($report['source']??null)==='moneybird_bank_balance_report'
+      &&($report['period']??null)==='this_month'&&is_array($report['accounts']??null)
+      &&is_string($stamp)&&preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/D',$stamp)
+      &&count(array_unique(array_column($accounts,'currency')))===1){
+      $date=\DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i:s.v\\Z',$stamp,new \DateTimeZone('UTC'));
+      if($date!==false&&$date->format('Y-m-d\\TH:i:s.v\\Z')===$stamp){
+        $rows=[];$valid=true;
+        foreach($report['accounts'] as $row){
+          $id=is_array($row)?($row['financial_account_id']??null):null;
+          $amount=is_array($row)?($row['amount']??null):null;
+          if(!is_string($id)||!isset($accounts[$id])||($accountOccurrences[$id]??0)!==1||isset($rows[$id])
+            ||!is_string($amount)||!preg_match('/^-?\d{1,10}(?:\.\d{1,4})?$/D',$amount)){
+            $valid=false;break;
+          }
+          $rows[$id]=['financial_account_id'=>$id,'amount'=>$amount];
+        }
+        if($valid&&$rows)$snapshot['booked_balances']=['source'=>'moneybird_bank_balance_report',
+          'period'=>'this_month','retrieved_at'=>$stamp,'accounts'=>array_values($rows)];
+      }
+    }
+    return $snapshot;
   }
 }

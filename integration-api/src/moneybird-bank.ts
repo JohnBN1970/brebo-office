@@ -1,17 +1,18 @@
 import { MoneybirdResponseError } from "./moneybird";
 
 export class MoneybirdBankResponseError extends MoneybirdResponseError {
-  constructor(status: number, readonly stage: 'accounts' | 'transactions') { super(status); }
+  constructor(status: number, readonly stage: 'accounts' | 'transactions' | 'book_balances') { super(status); }
 }
 
 export interface MoneybirdBankData {
   balances_available: false;
   period: "this_month" | "this_week";
+  booked_balances?: { source: "moneybird_bank_balance_report"; period: "this_month"; retrieved_at: string; accounts: Array<{ financial_account_id: string; amount: string }> };
   accounts: Array<{ id: string; name: string; identifier: string; currency: string }>;
   transactions: Array<{ id: string; financial_account_id: string; amount: string; date: string; message: string }>;
 }
 
-/** Bank evidence only. No invoices, payment matching, writes or inferred balances. */
+/** Bank evidence and separately identified booked balances only. No live balance claim, invoice matching or writes. */
 export async function getMoneybirdBankData(env: Env): Promise<MoneybirdBankData> {
   const base = `https://moneybird.com/api/v2/${encodeURIComponent(env.MONEYBIRD_ADMINISTRATION_ID)}`;
   const accountsRaw = await bankJson(`${base}/financial_accounts.json`, env, 'accounts');
@@ -54,13 +55,39 @@ export async function getMoneybirdBankData(env: Env): Promise<MoneybirdBankData>
     mutationIds.add(id);
     transactions.push({ id, financial_account_id: accountId, amount: row.amount, date: row.date, message: text(row.message) });
   }
-  return { balances_available: false, period, accounts, transactions };
+  // This report is the accounting balance for the month, not a balance
+  // reported directly by the bank. Keep it separate from transaction evidence.
+  // A report failure must not make the otherwise working bank view disappear.
+  const result: MoneybirdBankData = { balances_available: false, period, accounts, transactions };
+  if (accounts.length > 0 && new Set(accounts.map(account => account.currency)).size === 1) {
+    try {
+      const report = record(await bankJson(`${base}/reports/bank_balance.json?period=this_month`, env, 'book_balances'));
+      if (!Array.isArray(report.financial_accounts)) throw invalidResponse();
+      const balances = new Map<string, string>();
+      for (const candidate of report.financial_accounts) {
+        const row = record(candidate);
+        const id = identifier(row.financial_account_id);
+        if (!accountIds.has(id)) continue; // omit non-bank or archived account details
+        if (row.type !== 'BankAccount' || balances.has(id) || typeof row.balance !== 'string'
+            || !/^-?\d{1,10}(?:\.\d{1,4})?$/.test(row.balance)) throw invalidResponse();
+        balances.set(id, row.balance);
+      }
+      // Never fill missing report rows with a guessed zero or derive from a partial list.
+      if (balances.size > 0) {
+        result.booked_balances = {
+          source: 'moneybird_bank_balance_report', period: 'this_month', retrieved_at: new Date().toISOString(),
+          accounts: Array.from(balances, ([financial_account_id, amount]) => ({ financial_account_id, amount })),
+        };
+      }
+    } catch { /* Optional, unavailable accounting report; keep verified bank evidence. */ }
+  }
+  return result;
 }
 
-async function bankJson(url: string, env: Env, stage: 'accounts' | 'transactions'): Promise<unknown> {
+async function bankJson(url: string, env: Env, stage: 'accounts' | 'transactions' | 'book_balances'): Promise<unknown> {
   const response = await fetch(url, {
     // Workers supports manual redirects; reject all non-2xx below without forwarding credentials.
-    method: "GET", redirect: "manual", signal: AbortSignal.timeout(4000),
+    method: "GET", redirect: "manual", signal: AbortSignal.timeout(stage === "book_balances" ? 3000 : 4000),
     headers: { Authorization: `Bearer ${env.MONEYBIRD_ACCESS_TOKEN}`, Accept: "application/json" },
   });
   if (!response.ok) throw new MoneybirdBankResponseError(response.status, stage);

@@ -5,8 +5,8 @@ const env = { MONEYBIRD_ADMINISTRATION_ID: "999", MONEYBIRD_ACCESS_TOKEN: "secre
 const account = { id: "502980359672039351", type: "BankAccount", active: true, name: "Bank", identifier: "NL00TEST", currency: "EUR" };
 const mutation = { id: "502980365165528473", financial_account_id: account.id, amount: "-12.3400", date: "2026-11-06", message: "Test" };
 
-function mockBank(accounts: unknown = [account], mutations: unknown = [mutation]) {
-  const mock = vi.fn().mockResolvedValueOnce(Response.json(accounts)).mockResolvedValueOnce(Response.json(mutations));
+function mockBank(accounts: unknown = [account], mutations: unknown = [mutation], report: unknown = { financial_accounts: [] }) {
+  const mock = vi.fn().mockResolvedValueOnce(Response.json(accounts)).mockResolvedValueOnce(Response.json(mutations)).mockResolvedValueOnce(Response.json(report));
   vi.stubGlobal("fetch", mock);
   return mock;
 }
@@ -14,7 +14,7 @@ function mockBank(accounts: unknown = [account], mutations: unknown = [mutation]
 describe("Moneybird bank-only evidence", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("reads only the configured accounts and this month's mutations with GET", async () => {
+  it("reads configured accounts, mutations and the optional booked balance report with GET", async () => {
     const fetchMock = mockBank();
     expect(await getMoneybirdBankData(env)).toEqual({
       balances_available: false, period: "this_month",
@@ -24,6 +24,7 @@ describe("Moneybird bank-only evidence", () => {
     expect(fetchMock.mock.calls.map(call => call[0])).toEqual([
       "https://moneybird.com/api/v2/999/financial_accounts.json",
       "https://moneybird.com/api/v2/999/financial_mutations.json?filter=period%3Athis_month%2Cstate%3Aall",
+      "https://moneybird.com/api/v2/999/reports/bank_balance.json?period=this_month",
     ]);
     for (const [, init] of fetchMock.mock.calls) {
       expect(init).toMatchObject({ method: "GET", redirect: "manual", headers: { Authorization: "Bearer secret-marker" } });
@@ -48,6 +49,55 @@ describe("Moneybird bank-only evidence", () => {
     const result = JSON.stringify(await getMoneybirdBankData(env));
     expect(result).not.toMatch(/private-invoice|payments|amount_open|9000|processed/);
     expect(result).toContain('"balances_available":false');
+  });
+
+  it("projects exact signed balances from the designated report only, retaining the non-live flag", async () => {
+    const second = { ...account, id: "2", name: "Second" };
+    const third = { ...account, id: "3" };
+    mockBank([account, second, third], [mutation], { total: "123", financial_accounts: [
+      { financial_account_id: account.id, type: "BankAccount", balance: "-1234.5600", name: "private-name" },
+      { financial_account_id: "2", type: "BankAccount", balance: "0.00" },
+      { financial_account_id: "9", type: "CashAccount", balance: "123" },
+    ] });
+    const data = await getMoneybirdBankData(env);
+    expect(data.balances_available).toBe(false);
+    expect(data.booked_balances).toEqual({ source: "moneybird_bank_balance_report", period: "this_month",
+      retrieved_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/), accounts: [
+        { financial_account_id: account.id, amount: "-1234.5600" },
+        { financial_account_id: "2", amount: "0.00" },
+      ] });
+    expect(JSON.stringify(data)).not.toContain("private-name");
+    expect(data.transactions).toEqual([mutation]);
+  });
+
+  it.each([
+    { financial_accounts: [{ financial_account_id: account.id, type: "BankAccount", balance: 123.45 }] },
+    { financial_accounts: [{ financial_account_id: account.id, type: "BankAccount", balance: "NaN" }] },
+    { financial_accounts: [{ financial_account_id: account.id, type: "CashAccount", balance: "123" }] },
+    { financial_accounts: Array(2).fill({ financial_account_id: account.id, type: "BankAccount", balance: "12.34" }) },
+    { private: "unusable" },
+  ])("rejects malformed or ambiguous balances without losing bank evidence", async report => {
+    mockBank([account], [mutation], report);
+    const data = await getMoneybirdBankData(env);
+    expect(data.booked_balances).toBeUndefined();
+    expect(data.transactions).toEqual([mutation]);
+  });
+
+  it("retains transaction evidence when the balance report is denied", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json([account]))
+      .mockResolvedValueOnce(Response.json([mutation]))
+      .mockResolvedValueOnce(new Response("private-provider-error", { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await getMoneybirdBankData(env)).toEqual({ balances_available: false, period: "this_month", accounts: [
+      { id: account.id, name: "Bank", identifier: "NL00TEST", currency: "EUR" },
+    ], transactions: [mutation] });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not label a report with ambiguous mixed account currencies", async () => {
+    const fetchMock = mockBank([account, { ...account, id: "2", currency: "USD" }]);
+    expect((await getMoneybirdBankData(env)).booked_balances).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("excludes non-bank and inactive accounts and their transactions", async () => {
@@ -109,9 +159,11 @@ describe("Bounded fallback when the month cannot be listed", () => {
   it("uses a smaller explicit period and does not claim complete monthly coverage", async () => {
     const mock = vi.fn().mockResolvedValueOnce(Response.json([account]))
       .mockResolvedValueOnce(new Response("private provider error", { status: 400 }))
-      .mockResolvedValueOnce(Response.json([mutation]));
+      .mockResolvedValueOnce(Response.json([mutation]))
+      .mockResolvedValueOnce(Response.json({ financial_accounts: [{ financial_account_id: account.id, type: "BankAccount", balance: "12.34" }] }));
     vi.stubGlobal("fetch", mock);
-    expect(await getMoneybirdBankData(env)).toMatchObject({ period: "this_week", transactions: [mutation] });
+    expect(await getMoneybirdBankData(env)).toMatchObject({ period: "this_week", transactions: [mutation],
+      booked_balances: { period: "this_month", accounts: [{ financial_account_id: account.id, amount: "12.34" }] } });
     expect(mock.mock.calls[2]![0]).toContain("period%3Athis_week%2Cstate%3Aall");
   });
   it("does not hide permission errors or retry them", async () => {

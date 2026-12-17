@@ -10,12 +10,14 @@ $queues = array_keys(OfficeFinanceView::QUEUES);
 $data = ['counts'=>array_fill_keys($queues,0),'amounts_inc_vat'=>array_fill_keys($queues,0),
   'queues'=>array_fill_keys($queues,[]),'generated_at'=>1,
   'bank_snapshot'=>['provider'=>'moneybird','balances_available'=>false,'period'=>'this_month',
-    'accounts'=>[['name'=>'PRIVATE_BANK_MARKER','identifier'=>'PRIVATE_IBAN_MARKER','currency'=>'EUR']], 'transactions'=>[]]];
+    'accounts'=>[['id'=>'101','name'=>'PRIVATE_BANK_MARKER','identifier'=>'PRIVATE_IBAN_MARKER','currency'=>'EUR']], 'transactions'=>[],
+    'booked_balances'=>['source'=>'moneybird_bank_balance_report','period'=>'this_month','retrieved_at'=>'2026-12-17T12:00:00.000Z',
+      'accounts'=>[['financial_account_id'=>'101','amount'=>'9876543.21']]]]];
 foreach ([null, false, 'true', 1] as $allowed) {
   $data['bank_read_allowed'] = $allowed;
   $html = OfficeFinanceView::render($data, 'payments');
   if (str_contains($html, 'PRIVATE_BANK_MARKER') || str_contains($html, 'PRIVATE_IBAN_MARKER')
-      || str_contains($html, 'aria-label="Bankgegevens"')) throw new RuntimeException('Unauthorized bank panel rendered');
+      || str_contains($html, '€ 9.876.543,21') || str_contains($html, 'aria-label="Bankgegevens"')) throw new RuntimeException('Unauthorized bank panel rendered');
 }
 $data['finance_unlinked_project'] = true;
 putenv('OFFICE_FINANCE_CENTER_ENABLED=enabled');
@@ -29,7 +31,7 @@ if (!str_contains($html, 'bankkoppeling is nog niet geactiveerd') || str_contain
 $data['bank_read_state'] = 'ready';
 $data['bank_read_allowed'] = true;
 $html = OfficeFinanceView::render($data, 'payments');
-if (!str_contains($html, 'PRIVATE_BANK_MARKER') || !str_contains($html, 'aria-label="Bankgegevens"')) throw new RuntimeException('Authorized bank panel or period missing');
+if (!str_contains($html, 'PRIVATE_BANK_MARKER') || !str_contains($html, '€ 9.876.543,21') || !str_contains($html, 'aria-label="Bankgegevens"')) throw new RuntimeException('Authorized bank panel or period missing');
 if (str_contains(OfficeFinanceView::render($data, 'dashboard'), 'PRIVATE_BANK_MARKER') || str_contains(OfficeFinanceView::render($data, 'dashboard'), 'PRIVATE_IBAN_MARKER')) throw new RuntimeException('Bank details must stay in payments, not dashboard');
 $data['project'] = ['office_project_id'=>7, 'title'=>'Project'];
 if (str_contains(OfficeFinanceView::render($data, 'dashboard'), 'PRIVATE_BANK_MARKER')) throw new RuntimeException('Organisation bank panel leaked into project overview');
