@@ -669,3 +669,53 @@ Geen bronpayload loggen of in Git opslaan. Voor live import zijn
 canonieke, geautoriseerde opslag van de volledige historische bronrevisie
 en staartsnapshot, expliciete actuele-versieselectie en integratie met
 de bestaande offerte-/werkbegrotingsbewaking vereist.
+
+
+## Atomaire native historieopslag — eerste afgeschermde schrijfcontract
+
+De native versie-identiteit is stabiel. Een later gevonden oude bron krijgt
+het volgende vrije versienummer; de oorspronkelijke wijzigingsdatum bepaalt
+de plaats in de bronhistorie. Een speciaal niet-actief versiestatus
+`external_history` is voor deze eerste fase gereserveerd. De gewone
+werkbank, samenwerking, calculatienummer en conceptoffertebronselectie
+sluiten die status uit, onafhankelijk van de importfeatureflag. Een
+historische versie kan geen conceptofferte aanmaken. Bestaande
+offerte-/acceptatieverwijzingen en financiële snapshots worden niet
+hernumerd of gemuteerd. Een archiefversie wordt nog niet automatisch de
+actuele calculatie.
+
+`OfficeCalcExternalHistoryStore` schrijft uitsluitend vanuit CLI op een
+geïsoleerde testdatabase, na afzonderlijke schema- en importvrijgave.
+Bestaand sitebeheerrecht, CRM-/draftrecht, verwachte revisietoken en een
+bestaande open Deal met actuele conceptversie zijn verplicht. Het interne
+contract verwacht de exacte bevestigde review-JSON vanuit een vertrouwde
+private serveradapter, gebonden aan de SHA-256, native identiteit,
+bronmanifest, reviewer, complete mapping, datum en originele commerciële
+brontrace. Het is geen HTTP-ingang; er bestaat nog geen werkelijke
+reviewloader/goedkeuringsworkflow. Gebruik nooit request-JSON of losse
+booleans als vertrouwensbron.
+
+Voor deze beperkte eerste schrijfproef moeten **alle** datarecords in de
+native projectie zijn verantwoord; `unprojected_data_ordinals` moet leeg
+zijn. De eerdere echte bron 03 heeft nog niet-geprojecteerde structuur-
+en tekstrecords en blijft daarom geblokkeerd voor deze opslag. De volledige
+oorspronkelijke private bron moet bewaard blijven. Per opgeslagen versie
+wordt alleen additionele versiegebonden bron- en commerciële
+auditmetadata geregistreerd in `office_calc_external_version_sources`;
+de financiële regels blijven in `calculation_versions` en
+`calculation_lines`. De originele verkoopprijs wordt niet herberekend.
+
+Bronhash/datumcontrole, native preflight, versie- en regelinsert, exacte
+readback, commerciële bronbinding en bestaande revisieaudit vormen één
+transactie. Identieke broninhoud binnen dezelfde calculatie is idempotent;
+contradictorische datum/inhoud, incomplete mapping, gewijzigde readback of
+auditfout blokkeert of rolt alles terug. Synthetische MariaDB-proeven zijn
+toegevoegd aan de bestaande ingelogde werkbankacceptatie. De additieve
+schemafunctie is aangesloten op de bestaande testinstaller met expliciete
+opt-in `OFFICE_TEST_CALC_EXTERNAL_HISTORY_SCHEMA_INSTALL`; dit installeert
+geen rechten en activeert geen runtimeflags. Geen productie- of
+VPS-schema-installatie vanuit CI. Voor werkelijke uitrol zijn schema-
+en bronacceptatie, vertrouwde reviewloader, volledige mapping,
+actieve-versievrijgave en expliciete rollbackstrategie vereist: oudere
+releases kennen de status external_history niet. Laat geen historische
+rijen op een omgeving toe die kan terugvallen op een ongeschikte release.
