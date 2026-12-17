@@ -9,8 +9,10 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
+$dashboardClockNonce=base64_encode(random_bytes(18));
+$dashboardClockCsp=getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled'?" 'nonce-{$dashboardClockNonce}'":'';
 $script=(string)file_get_contents(__DIR__.'/../resources/office-dashboard.js');
-header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'sha256-".base64_encode(hash('sha256',$script,true))."'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'sha256-".base64_encode(hash('sha256',$script,true))."'".$dashboardClockCsp."; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method=$_SERVER['REQUEST_METHOD']??'';
 if(!in_array($method,['GET','POST'],true)){header('Allow: GET, POST');http_response_code(405);exit;}
 if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_PERSONAL_DASHBOARD_ENABLED')!=='enabled'||getenv('OFFICE_DASHBOARD_PREFERENCES_SCHEMA_VERIFIED')!=='enabled'||getenv('OFFICE_CRM_SESSION_MODE')!=='enabled'){http_response_code(503);exit('Dashboard niet beschikbaar.');}
@@ -119,6 +121,8 @@ echo '</head><body><main class="office-dashboard-page"><div class="office-dash-h
 foreach($titles as $key=>$title){if($key==='finance'&&!$suite['finance'])continue;echo '<a href="/office-test/mijn-dashboard?view='.$key.'"'.($view===$key?' aria-current="page"':'').'>'.$e($title).'</a>';}
 echo '</nav>';
 if($view==='projects'){
+    require_once dirname(__DIR__).'/src/Dashboard/OfficeMainKpiView.php';
+    echo \Brebo\Office\Dashboard\OfficeMainKpiView::dashboard($db,(string)$operator->operatorId,(bool)$suite['finance'],$dashboardClockNonce);
     require_once dirname(__DIR__).'/src/Dashboard/OfficeProjectActivity.php';
     echo \Brebo\Office\Dashboard\OfficeProjectActivity::panel($db,(string)$operator->operatorId,'office-dash-panel');
 }
@@ -132,7 +136,7 @@ if($monitor){
   echo '<section class="office-dash-monitor" data-wallboard data-boards="'.$e(implode(',',array_keys($boardState['boards']))).'"><h2>Kantooroverzicht</h2><p>Alleen vrijgegeven tellingen van projecten, kwaliteit en risico’s.</p><div class="office-dash-toolbar"><button type="button" data-fullscreen>Volledig scherm</button><button type="button" data-present aria-pressed="false">Presentatiemodus</button><span>Verversing elke minuut</span><a href="?view=wallboard&amp;mode=strategy">Onze doelstellingen · strategische tijdlijn</a></div>';
 }
 $groups=$view==='projects'
-  ? ['Projectoverzicht'=>['projects','critical','waiting'],'Inzet en uren'=>['planned','approved'],'Werkbegroting en opdracht'=>['budget','contract']]
+  ? ['Projectoverzicht'=>['projects','critical','waiting'],'Werkbegroting en opdracht'=>['budget','contract']]
   : ($view==='finance'?[]:[''=>array_column($display,'id')]);
 foreach($groups as $heading=>$ids){
 $cards=array_values(array_filter($display,static fn($w)=>in_array($w['id'],$ids,true)));
