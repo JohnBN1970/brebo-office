@@ -130,14 +130,12 @@ final class OfficeBankReferenceCheck
             if(!in_array($status,[self::EXACT,self::RECEIPT_ONLY],true)){$out['status']=self::DIFFERENT;return $out;}
             $lastStatus=$status;$receiptOnly=$receiptOnly||$status===self::RECEIPT_ONLY;
             $type=$status===self::RECEIPT_ONLY?'sale':$c[0]['entity_type'];
-            // A standalone plan settlement retains its original check but is not a
-            // factuurkoppeling and cannot be extended with another allocation.
-            if(!in_array($type,['sale','expense'],true)){
-                $out['status']=count($keys)===1&&$amount===$total?$status:self::DIFFERENT;return $out;
-            }
+            if(!in_array($type,['sale','expense','plan_in','plan_out'],true)){$out['status']=self::DIFFERENT;return $out;}
             $id=filter_var($status===self::RECEIPT_ONLY?$r[0]['invoice_id']:$c[0]['entity_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             if(!is_int($id)){$out['status']=self::DIFFERENT;return $out;}
-            $targets[]=['type'=>$type,'id'=>$id,'cents'=>$amount];
+            $target=['type'=>$type,'id'=>$id,'cents'=>$amount];
+            if(in_array($type,['plan_in','plan_out'],true))$target['label']=(string)$c[0]['plan_description'];
+            $targets[]=$target;
             $allocated+=$amount;
         }
         $out['status']=$allocated===$total?(count($keys)===1?$lastStatus:self::EXACT):self::PARTIAL;
@@ -175,7 +173,7 @@ final class OfficeBankReferenceCheck
         // Same all-lines scope as the existing Ledger. Never reveal unrelated project IDs,
         // customer names, amounts or a partial invoice allocation in the bank projection.
         $q=$this->db->prepare("SELECT c.bank_reference,c.entity_type,c.entity_id,c.account_bucket,c.amount_cents,c.payment_date,
-            p.status AS expense_status,p.gross_cents,p.paid_cents,p.cash_due,i.status AS sale_status,f.status AS plan_status,f.direction AS plan_direction,f.account_bucket AS plan_bucket
+            p.status AS expense_status,p.gross_cents,p.paid_cents,p.cash_due,i.status AS sale_status,f.status AS plan_status,f.direction AS plan_direction,f.account_bucket AS plan_bucket,f.description AS plan_description,f.amount_cents AS plan_total,f.paid_cents AS plan_paid
             FROM office_finance_cash_records c
             LEFT JOIN office_finance_postings p ON c.entity_type='expense' AND p.id=c.entity_id
             LEFT JOIN office_finance_sales_invoice i ON c.entity_type='sale' AND i.id=c.entity_id
@@ -236,10 +234,11 @@ final class OfficeBankReferenceCheck
                 return !$incoming&&$r===null&&$c['expense_status']==='booked'?self::EXACT:self::DIFFERENT;
             case 'plan_in':
             case 'plan_out':
-                // A planning settlement is not an invoice settlement.
+                // A cash-only settlement is a valid bank allocation, not an invoice or VAT booking.
                 return $r===null&&$incoming===($c['entity_type']==='plan_in')
                     &&$c['plan_direction']===($incoming?'in':'out')
                     &&$c['plan_bucket']===$c['account_bucket']
+                    &&(int)$c['plan_paid']>=$cents&&(int)$c['plan_paid']<=(int)$c['plan_total']
                     &&in_array($c['plan_status'],['planned','settled'],true)?self::EXACT:self::DIFFERENT;
             default:return self::DIFFERENT;
         }

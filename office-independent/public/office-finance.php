@@ -605,6 +605,21 @@ try {
     }
   }
 
+  if($view==='dossier'&&\Brebo\Office\Intake\OfficeMount::isTest()){
+    $data['can_bank_match']=$financeAccess->allowsBankRead()&&getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'&&getenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED')==='enabled';
+  }
+  if($view==='payments'&&is_array($data['bank_snapshot']??null)&&is_array($data['bank_reference_check']??null)){
+    require_once dirname(__DIR__).'/src/Finance/OfficeBankMatchSearch.php';
+    $matchType=null;$matchId=null;
+    if(isset($_GET['match_type'])||isset($_GET['match_id'])){
+      if(!is_string($_GET['match_type']??null)||!in_array($_GET['match_type'],['sale','expense','draft'],true)
+         ||!($matchId=filter_var($_GET['match_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])))throw new \OutOfBoundsException();
+      $matchType=$_GET['match_type'];
+    }
+    try{$data['bank_match_results']=(new \Brebo\Office\Finance\OfficeBankMatchSearch($db,(string)$operator->operatorId))->read($data['bank_snapshot'],$data['bank_reference_check'],$matchType,$matchId);}
+    catch(PDOException $e){$data['bank_match_results']=null;}
+  }
+
   if($view==='payments'&&($method==='POST'||isset($_GET['bank_ref']))){
     if(!\Brebo\Office\Intake\OfficeMount::isTest()||$projectId!==null||empty($data['bank_read_allowed'])
         ||!is_array($data['bank_snapshot']??null)||!is_array($data['bank_reference_check']??null))throw new \DomainException('Bankkoppeling niet beschikbaar.');
@@ -612,7 +627,7 @@ try {
     $ref=$method==='POST'?($_POST['bank_ref']??null):($_GET['bank_ref']??null);
     if(!is_string($ref))throw new \OutOfBoundsException();
     $linker=new \Brebo\Office\Finance\OfficeBankMutationLink($db,(string)$operator->operatorId);
-    $review=$linker->review($data['bank_snapshot'],$data['bank_reference_check'],$ref);
+    $review=$linker->review($data['bank_snapshot'],$data['bank_reference_check'],$ref,$data['bank_match_results']['suggestions'][$ref]??[],$data['bank_match_results']['selected']??null);
     $review['csrf']=(string)$_SESSION['finance_upload_csrf'];
     if($method==='POST'){
       if(($_POST['action']??null)!=='bank_link'||!is_string($_POST['csrf']??null)
