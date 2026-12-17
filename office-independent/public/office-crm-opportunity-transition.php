@@ -516,11 +516,13 @@ if ($method==='POST') {
         }
         $documentInput=$_POST['evidence_document_id']??null;
         $priceInput=$_POST['contract_price']??null;
-        $returnToDeal=static function(string $message) use ($id,$operator,$documentInput,$priceInput): never {
+        $manual=($_POST['manual_acceptance']??null)==='1';
+        $returnToDeal=static function(string $message) use ($id,$operator,$documentInput,$priceInput,$manual): never {
             $_SESSION['direct_project_notice']=[
                 'deal_id'=>$id,'operator_id'=>(int)$operator->operatorId,'message'=>$message,
                 'document'=>is_string($documentInput)?substr($documentInput,0,32):'',
                 'price'=>is_string($priceInput)?substr($priceInput,0,32):'',
+                'manual'=>$manual,
             ];
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=overzicht',true,303);
             exit;
@@ -535,20 +537,25 @@ if ($method==='POST') {
             if ($hasUpload && $documentInput!==null && $documentInput!=='') {
                 $returnToDeal('Kies één opdrachtbewijs: een PDF uploaden of een bestaand documentnummer invullen.');
             }
-            if (!$hasUpload && $documentId===null) {
-                $returnToDeal('Voeg het opdrachtbewijs toe als PDF of vul het geldige documentnummer uit het relatiedossier in.');
+            if ($manual && ($hasUpload || ($documentInput!==null && $documentInput!==''))) {
+                $returnToDeal('Kies handmatige bevestiging óf een opdrachtbewijs. Laat bij handmatige bevestiging het documentnummer leeg.');
+            }
+            if (!$manual && !$hasUpload && $documentId===null) {
+                $returnToDeal('Bevestig de opdracht handmatig of voeg een geldig opdrachtbewijs toe.');
             }
             $acceptance=new \Brebo\Office\Crm\OfficeCrmDirectProjectAcceptance($db);
             $projectId=$hasUpload
                 ? $acceptance->transferUploadedForOperator((int)$operator->operatorId,$id,$upload,$price)
-                : $acceptance->transferForOperator((int)$operator->operatorId,$id,$documentId,$price);
+                : ($manual
+                    ? $acceptance->transferManuallyConfirmedForOperator((int)$operator->operatorId,$id,$price)
+                    : $acceptance->transferForOperator((int)$operator->operatorId,$id,$documentId,$price));
             unset($_SESSION['direct_project_notice']);
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: '.\Brebo\Office\Intake\OfficeMount::route('projecten/detail',['id'=>$projectId]),true,303);
             exit;
         } catch (DomainException $e) {
             $returnToDeal(match($e->getMessage()) {
-                'Geregistreerd opdrachtbewijs ontbreekt.'=>'Het opdrachtbewijs ontbreekt of is niet geldig voor deze relatie. Voeg een PDF met het echte opdrachtbewijs toe.',
+                'Geregistreerd opdrachtbewijs ontbreekt.'=>'Het opdrachtbewijs ontbreekt of is niet geldig voor deze relatie. Bevestig de opdracht handmatig of voeg een geldig PDF-opdrachtbewijs toe.',
                 'Gebruik de overdracht van de geaccepteerde offerte.'=>'Gebruik de overdracht van de geaccepteerde offerte voor deze Deal.',
                 'Ongeldige opdrachtbewijs-upload.','Upload een geldig PDF-opdrachtbewijs van maximaal 25 MB.'=>$e->getMessage(),
                 default=>'Projectoverdracht geweigerd; controleer rechten en opdrachtstatus.',
@@ -853,18 +860,24 @@ if ($tab==='calculaties' && $item['status']==='open'
 // Show only a persisted transfer; never invent a project link.
 if ($tab==='overzicht' && $item['stage']==='won') {
     $directNotice=$_SESSION['direct_project_notice']??null;
-    $directDocument=''; $directPrice='';
+    $directDocument=''; $directPrice=''; $directManual=false;
     if (is_array($directNotice) && ($directNotice['deal_id']??null)===$id
         && ($directNotice['operator_id']??null)===(int)$operator->operatorId) {
         echo '<p role="alert">'.$h($directNotice['message']).'</p>';
-        $directDocument=$directNotice['document']; $directPrice=$directNotice['price'];
+        $directDocument=$directNotice['document']; $directPrice=$directNotice['price']; $directManual=($directNotice['manual']??false)===true;
         unset($_SESSION['direct_project_notice']);
     }
     try {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmProjectHandoff.php';
+        require_once dirname(__DIR__).'/src/Crm/OfficeCrmDirectProjectTransfer.php';
         $linkedProject=(new \Brebo\Office\Crm\OfficeCrmProjectHandoff($db))->projectId($id);
         if ($linkedProject !== null) {
             echo '<p>Office-project gekoppeld: <a href="/office-test/projecten/detail?id='.$linkedProject.'">Open project #'.$linkedProject.'</a></p>';
+            $manualRecord=$db->prepare("SELECT accepted_at,accepted_by_operator_id FROM office_commercial_acceptances WHERE opportunity_id=? AND acceptance_kind='direct_order' AND evidence_document_id IS NULL AND evidence_reference=?");
+            $manualRecord->execute([$id,\Brebo\Office\Crm\OfficeCrmDirectProjectTransfer::MANUAL_CONFIRMATION]);
+            if ($manualProof=$manualRecord->fetch(PDO::FETCH_ASSOC)) {
+                echo '<p>Opdracht handmatig bevestigd op '.$h($manualProof['accepted_at']).' door Office-gebruiker #'.$h((string)$manualProof['accepted_by_operator_id']).'. Opdrachtbewijs kan worden toegevoegd aan het projectdossier.</p>';
+            }
         } else {
             echo '<p>Deze deal is gegund, maar er is nog geen bevestigde projectoverdracht. Projectaanmaak moet afzonderlijk worden afgerond.</p>';
             if (!$directEnabled) {
@@ -895,9 +908,11 @@ if ($tab==='overzicht' && $item['stage']==='won') {
                 } else {
                     echo '<form id="direct-project-form" class="office-dossier-form" method="post" enctype="multipart/form-data" action="'.$h($dealUrl.'&tab=overzicht').'">'
                         .'<input form="direct-project-form" type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input form="direct-project-form" type="hidden" name="action" value="create_direct_project">'
-                        .'<label>Opdrachtbewijs (PDF)<input form="direct-project-form" type="file" name="evidence_pdf" accept="application/pdf,.pdf"></label>'
-                        .'<label>Of: bestaand documentnummer uit het relatiedossier<input form="direct-project-form" type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_document_id" value="'.$h($directDocument).'"></label>'
                         .'<label>Overeengekomen opdrachtwaarde in euro exclusief btw<input form="direct-project-form" required inputmode="decimal" name="contract_price" value="'.$h($directPrice).'"></label>'
+                        .'<label><input form="direct-project-form" type="checkbox" name="manual_acceptance" value="1"'.($directManual?' checked':'').'> Ik bevestig dat de opdracht is gegund voor de ingevulde waarde. Opdrachtbewijs volgt eventueel later.</label>'
+                        .'<details'.($directDocument!==''?' open':'').'><summary>Opdrachtbewijs toevoegen (optioneel, in plaats van handmatige bevestiging)</summary>'
+                        .'<label>Opdrachtbewijs (PDF)<input form="direct-project-form" type="file" name="evidence_pdf" accept="application/pdf,.pdf"></label>'
+                        .'<label>Of: bestaand documentnummer uit het relatiedossier<input form="direct-project-form" type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_document_id" value="'.$h($directDocument).'"></label></details>'
                         .'<button form="direct-project-form" type="submit">Maak project voor directe opdracht</button></form>';
                 }
             }

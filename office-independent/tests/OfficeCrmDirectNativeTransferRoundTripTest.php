@@ -12,7 +12,7 @@ $db->exec(<<<'SQL'
 CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER UNIQUE,direct_project_id INTEGER UNIQUE);
 CREATE TABLE office_quotations(id INTEGER,opportunity_id INTEGER,status TEXT);
 CREATE TABLE office_calc_crm_drafts(id INTEGER,opportunity_id INTEGER);
-CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER UNIQUE,quotation_id INTEGER,acceptance_kind TEXT,evidence_document_id INTEGER,accepted_by_operator_id INTEGER,accepted_at TEXT,contract_amount_ex_vat_cents INTEGER,idempotency_key TEXT UNIQUE);
+CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER UNIQUE,quotation_id INTEGER,acceptance_kind TEXT,evidence_document_id INTEGER,evidence_reference TEXT,accepted_by_operator_id INTEGER,accepted_at TEXT,contract_amount_ex_vat_cents INTEGER,idempotency_key TEXT UNIQUE);
 CREATE TABLE office_documents(id INTEGER,original_id INTEGER,lifecycle_status TEXT);
 CREATE TABLE office_document_originals(id INTEGER,sha256 TEXT,byte_size INTEGER);
 CREATE TABLE office_document_contexts(document_id INTEGER,context_type TEXT,context_id TEXT,relation_role TEXT);
@@ -108,4 +108,30 @@ $db->exec("INSERT INTO office_crm_opportunities VALUES (105,5,'FICTIEF hele euro
 $integerProject=$accept->transferForOperator(7,105,OfficeCrmDirectProjectAcceptance::documentIdFromForm('00020'),OfficeCrmDirectProjectAcceptance::priceFromForm('125000'));
 $integerProof=$db->query('SELECT evidence_document_id,contract_amount_ex_vat_cents FROM office_commercial_acceptances WHERE opportunity_id=105')->fetch(PDO::FETCH_ASSOC);
 if ($integerProject===$first || (int)$integerProof['evidence_document_id']!==20 || (int)$integerProof['contract_amount_ex_vat_cents']!==12500000) throw new RuntimeException('Incorrect whole-euro direct project acceptance');
+$db->exec("INSERT INTO office_crm_opportunities VALUES (106,5,'FICTIEF handmatige opdracht','won','closed'),(107,5,'FICTIEF niet bevestigde opdracht','won','closed'),(108,5,'FICTIEF andere relatie','won','closed')");
+expectReject(fn()=>$accept->transferManuallyConfirmedForOperator(7,102,'1250'),'manual: not won');
+expectReject(fn()=>$accept->transferManuallyConfirmedForOperator(7,103,'1250'),'manual: existing calc transfer');
+expectReject(fn()=>$accept->transferManuallyConfirmedForOperator(9,106,'1250'),'manual: no CRM write');
+expectReject(fn()=>$accept->transferManuallyConfirmedForOperator(8,106,'1250'),'manual: inactive operator');
+expectReject(fn()=>$accept->transferManuallyConfirmedForOperator(7,106,'1e6'),'manual: invalid amount');
+$db->exec("INSERT INTO office_quotations VALUES(2,106,'accepted')");
+expectReject(fn()=>$accept->transferManuallyConfirmedForOperator(7,106,'1250'),'manual: issued quotation');
+$db->exec('DELETE FROM office_quotations');
+expectReject(fn()=>$accept->transferForOperator(7,106),'manual: absent confirmation');
+$manualProject=$accept->transferManuallyConfirmedForOperator(7,106,'1250,25');
+$manualProof=$db->query('SELECT * FROM office_commercial_acceptances WHERE opportunity_id=106')->fetch(PDO::FETCH_ASSOC);
+if ($manualProof['evidence_document_id']!==null
+    || $manualProof['evidence_reference']!==\Brebo\Office\Crm\OfficeCrmDirectProjectTransfer::MANUAL_CONFIRMATION
+    || (int)$manualProof['contract_amount_ex_vat_cents']!==125025
+    || (int)$manualProof['accepted_by_operator_id']!==7 || !$manualProof['accepted_at']) {
+    throw new RuntimeException('Manual acceptance not auditable');
+}
+if ($accept->transferManuallyConfirmedForOperator(7,106,'9999')!==$manualProject
+    || (int)$db->query('SELECT contract_amount_ex_vat_cents FROM office_commercial_acceptances WHERE opportunity_id=106')->fetchColumn()!==125025) {
+    throw new RuntimeException('Manual transfer should not duplicate or change the contract amount');
+}
+$db->exec("INSERT INTO office_commercial_acceptances (opportunity_id,acceptance_kind,evidence_reference,accepted_by_operator_id,accepted_at,contract_amount_ex_vat_cents,idempotency_key) VALUES(107,'direct_order','arbitrary reference',7,CURRENT_TIMESTAMP,12500,'invalid-proof')");
+expectReject(fn()=>$accept->transferForOperator(7,107),'arbitrary reference not manual confirmation');
+$db->exec("INSERT INTO office_document_contexts VALUES(20,'organization','6','contractual')");
+expectReject(fn()=>$accept->transferForOperator(7,108,20,'1250'),'document with conflicting context');
 echo "CRM_DIRECT_NATIVE_TRANSFER_ROUNDTRIP=PASS\n";

@@ -49,6 +49,8 @@ foreach ([
     'id="direct-project-form"', 'enctype="multipart/form-data"',
     'form="direct-project-form" type="file" name="evidence_pdf"',
     'name="contract_price"', 'transferUploadedForOperator',
+    'name="manual_acceptance"', 'transferManuallyConfirmedForOperator',
+    'Bevestig de opdracht handmatig', 'Opdracht handmatig bevestigd op',
     'Het opdrachtbewijs ontbreekt of is niet geldig voor deze relatie',
 ] as $token) {
     if (!str_contains($page,$token)) throw new RuntimeException('Missing direct transfer validation/return contract: '.$token);

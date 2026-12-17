@@ -37,6 +37,13 @@ final class OfficeCrmDirectProjectAcceptance
             $documentId===null ? null : static fn(array $deal): int => $documentId);
     }
 
+    /** Explicit operator confirmation, not a document or external signature. */
+    public function transferManuallyConfirmedForOperator(int $operatorId,int $opportunityId,string $price): int
+    {
+        return $this->transferWithEvidence($operatorId,$opportunityId,$price,
+            static fn(array $deal): ?int => null, true);
+    }
+
     /** A real, validated PDF is registered in the existing private document store
      * only inside the authorized direct-order transfer transaction. */
     public function transferUploadedForOperator(int $operatorId,int $opportunityId,array $upload,string $price): int
@@ -71,7 +78,7 @@ final class OfficeCrmDirectProjectAcceptance
         });
     }
 
-    private function transferWithEvidence(int $operatorId,int $opportunityId,?string $price,?callable $resolveEvidence): int
+    private function transferWithEvidence(int $operatorId,int $opportunityId,?string $price,?callable $resolveEvidence,bool $manual=false): int
     {
         // Check on every invocation, including idempotent repeat requests.
         // The adapter rechecks inside the creation transaction.
@@ -91,20 +98,20 @@ final class OfficeCrmDirectProjectAcceptance
         $projectId = (new OfficeCrmDirectProjectTransfer($this->db))->transfer(
             $opportunityId,
             new OfficeCrmNativeProjectAdapter($operatorId),
-            $resolveEvidence===null ? null : function(array $deal) use ($operatorId,$resolveEvidence,$price): void {
+            $resolveEvidence===null ? null : function(array $deal) use ($operatorId,$resolveEvidence,$price,$manual): void {
                 if (!preg_match('/^([0-9]{1,12})(?:[,.]([0-9]{1,2}))?$/D',$price??'',$parts)) {
                     throw new \DomainException('Controleer het bewijsdocument en de opdrachtwaarde.');
                 }
                 $documentId=$resolveEvidence($deal);
-                if ($documentId<1) throw new \DomainException('Controleer het bewijsdocument en de opdrachtwaarde.');
+                if (!$manual && ($documentId===null || $documentId<1)) throw new \DomainException('Controleer het bewijsdocument en de opdrachtwaarde.');
                 $cents=(int)$parts[1]*100+(int)str_pad($parts[2]??'',2,'0');
                 $write=$this->db->prepare("INSERT INTO office_commercial_acceptances
-                    (opportunity_id,acceptance_kind,evidence_document_id,accepted_by_operator_id,
+                    (opportunity_id,acceptance_kind,evidence_document_id,evidence_reference,accepted_by_operator_id,
                      accepted_at,contract_amount_ex_vat_cents,idempotency_key)
-                    SELECT ?,'direct_order',?,a.id,CURRENT_TIMESTAMP,?,? FROM office_operator_accounts a
+                    SELECT ?,'direct_order',?,?,a.id,CURRENT_TIMESTAMP,?,? FROM office_operator_accounts a
                     JOIN office_module_permissions g ON g.operator_id=a.id
                     WHERE a.id=? AND a.active=1 AND a.can_edit_crm=1 AND g.module='projects' AND g.permission='create'");
-                $write->execute([$deal['id'],$documentId,$cents,hash('sha256','direct-order:'.$deal['id']),$operatorId]);
+                $write->execute([$deal['id'],$documentId,$manual ? OfficeCrmDirectProjectTransfer::MANUAL_CONFIRMATION : null,$cents,hash('sha256','direct-order:'.$deal['id']),$operatorId]);
                 if ($write->rowCount()!==1) throw new \DomainException('Opdrachtacceptatie vereist CRM-schrijfrecht.');
             }
         );
