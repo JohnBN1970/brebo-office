@@ -430,6 +430,56 @@ class NativeCandidateTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("Synthetic", result.stderr)
 
+
+    def test_native_candidate_with_same_source_commercial_trace(self):
+        import subprocess
+        mapper = self.mapper()
+        tables = self.fixture()
+        # Fill the original trace controls for this synthetic source only.
+        for n, r in enumerate(tables["staart"]):
+            for field in ("itemstyle","aantal","ehprijs","percentage","loon","materiaal",
+                          "materieel","onderaanneming","stelpost","bedrag","subtotaal","totaal"):
+                r.setdefault(field, financial.NULL)
+            r.update(recnr=str(n+1), volgnr=str(n))
+            if r["itemtype"] == "1":
+                r.update(itemstyle="3", percentage="0.1", loon="4", materiaal="0.60")
+            elif r["itemtype"] == "4":
+                r.update(loon="44", materiaal="6.60", materieel="0",
+                         onderaanneming="0", stelpost="0", subtotaal="0")
+            elif r["itemtype"] == "256":
+                r.update(itemstyle="32")
+            elif r["itemtype"] == "512":
+                r.update(itemstyle="32", percentage="0.09")
+            elif r["itemtype"] == "128":
+                r.update(bedrag="50.60", subtotaal="10.63")
+        import sys
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]/"calc"), *sys.path]):
+            report = mapper.candidate_with_commercial(tables, "a"*64)
+        self.assertEqual(report["source_commercial_evidence"]["sale_ex_vat_display"], "50.60")
+        self.assertFalse(report["source_commercial_evidence"]["native_commercial_binding_verified"])
+        self.assertTrue(mapper.summary(report)["source_commercial_trace_attached"])
+        checker = Path(__file__).resolve().parents[1]/"calc/review_native_calc_candidate.php"
+        def run():
+            return subprocess.run(["php", str(checker)], input=json.dumps(report),
+                                  capture_output=True, text=True, timeout=30)
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertTrue(output["source_commercial_trace_attached"])
+        self.assertFalse(output["commercial_reconciled"])
+        self.assertFalse(output["import_approved"])
+        trace = report["source_commercial_evidence"]
+        trace["source_sha256"] = "b"*64
+        self.assertNotEqual(run().returncode, 0)
+        trace["source_sha256"] = "a"*64
+        trace["direct_source_decimal"] = "46.000000001"
+        self.assertNotEqual(run().returncode, 0)
+        trace["direct_source_decimal"] = "46"
+        trace["import_approved"] = True
+        self.assertNotEqual(run().returncode, 0)
+
+
     def test_candidate_rejects_unproven_scope_and_mapping(self):
         mapper = self.mapper()
         for change in (
