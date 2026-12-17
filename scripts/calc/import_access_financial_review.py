@@ -182,7 +182,7 @@ def _diagnostic(tables):
     }
 
 
-def read_package(directory):
+def read_verified_tables(directory, selected_tables=None):
     # Reuse the existing private source review and content-hash contract.
     import import_access_preview as preview
     import import_access_archive as archive
@@ -203,6 +203,8 @@ def read_package(directory):
     csv.field_size_limit(preview.MAX_OUTPUT)
     for t in manifest["tables"]:
         name = t["table"]
+        if selected_tables is not None and name not in selected_tables:
+            continue
         if name in tables:
             raise FinancialReviewError("duplicate_table")
         raw = (directory / t["file"]).read_bytes()
@@ -214,10 +216,17 @@ def read_package(directory):
         tables[name] = list(csv.DictReader(io.StringIO(preview.decode(raw), newline=""), strict=True))
         if len(tables[name]) != rows:
             raise FinancialReviewError("row_count_changed")
+    if selected_tables is not None and set(tables) != set(selected_tables):
+        raise FinancialReviewError("required_tables_missing")
+    return manifest, tables
+
+
+def read_package(directory):
+    manifest, tables = read_verified_tables(directory)
     result = diagnostic(tables)
     # This is the verified stored copy identity, not proof of document scope
     # or authenticity of the source records.
-    result["review_package_sha256"] = source["sha256"]
+    result["review_package_sha256"] = manifest["source"]["sha256"]
     return result
 
 
