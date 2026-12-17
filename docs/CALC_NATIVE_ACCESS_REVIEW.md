@@ -630,3 +630,42 @@ of toestemming voor opslag/acceptatie. De bestaande offerte- en
 werkbegrotingsketen mag pas worden gebruikt na volledige reconciliatie
 en geautoriseerde atomaire import. Nagekomen historische versies mogen
 niet de huidige hoogste-versienummerselectie onbedoeld veranderen.
+
+
+## Historische commerciële bronprijs behouden
+
+De bestaande native commerciële kernel rondt per regel/recept en per
+AK-/risico-/winstlaag op centen af. De echte v29-bronnen gebruiken ook
+componentgerichte opslagen en opeenvolgende opslaggrondslagen met
+onafgeronde tussenwaarden. Maak daarom geen fictieve native percentages
+of commerciële restcorrectie om een bronprijs te laten aansluiten.
+
+`import_access_commercial_review.py` controleert de opgeslagen staart
+in volgnr-volgorde: directe componenten (32), componentopslagen (1),
+componentensubtotaal (4), cumulatieve opslagen (8), verkoop (64),
+btw-grondslagen (256/512) en inclusief (128). De beperkte v29-proef
+ondersteunt één hoge btw-grondslag en een lege lage grondslag. Bewaar
+ruwe decimale bronwaarden; de absolute tolerantie 0,00000001 is alleen
+voor binaire Double-exportartefacten in de bronrekentoets, niet voor
+native opslag of afronding. Centbedragen zijn half-up gecontroleerd
+tegen de header. Onbekende volgorde, negatieve/andere prijsgrondslagen,
+onverwachte financiële velden of afwijkende totalen blokkeren de
+brontrace. Betekenis van individuele opslaglabels/itemstyle, scope,
+bronidentiteit en native commerciële binding blijven afzonderlijke
+beoordeling.
+
+De bestaande private native kandidaat kan met `--with-commercial-trace`
+de bronstaart uit precies hetzelfde geverifieerde pakket meenemen:
+
+    set -o pipefail
+    python3 -B -E -s scripts/calc/import_access_native_candidate.py /private/review/bron-03 --with-commercial-trace --private-payload |
+      php scripts/calc/review_native_calc_candidate.php
+
+De PHP-poort controleert dezelfde bronhash en exacte directe kostbasis;
+de Python-brontrace blijft niet-geauthenticeerd invoerbewijs, geen
+native commerciële berekening. Ook bij succes blijven
+`commercial_reconciled=false` en `import_approved=false`.
+Geen bronpayload loggen of in Git opslaan. Voor live import zijn
+canonieke, geautoriseerde opslag van de volledige historische bronrevisie
+en staartsnapshot, expliciete actuele-versieselectie en integratie met
+de bestaande offerte-/werkbegrotingsbewaking vereist.
