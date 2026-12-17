@@ -27,7 +27,7 @@ Voer pas na de geslaagde merge, source gate en VPS-uitrol uit op de bevoegde VPS
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat "/srv/brebo/office-test/current/.office-source-sha")" = "$CALC_SHA"
     CALC_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-migrate.php"
-    EXPECTED_BLOB="6827f623a24a8406d12c2f97f3145bdc687787a7"
+    EXPECTED_BLOB="13a3910386474aa9ee4a0b51ddfc4570a8a8839b"
     test "$(git hash-object "$CALC_SOURCE")" = "$EXPECTED_BLOB"
     sudo install -o root -g root -m 0700 "$CALC_SOURCE" /usr/local/sbin/office-test-calc-migrate.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-migrate.php)" = "$EXPECTED_BLOB"
@@ -71,7 +71,7 @@ De in issue #2338 toegevoegde CLI gebruikt een **root-owned beoordeelde kopie** 
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$CALC_SHA"
     FLAG_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-activate-flags.php"
-    FLAG_BLOB="fb8e280bae07ed3bba24098f6f9a93b509014f71"
+    FLAG_BLOB="7e2683d9b195fad9cb3924fad7d3566d791c4cf1"
     test "$(git hash-object "$FLAG_SOURCE")" = "$FLAG_BLOB"
     sudo install -o root -g root -m 0700 "$FLAG_SOURCE" /usr/local/sbin/office-test-calc-activate-flags.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-activate-flags.php)" = "$FLAG_BLOB"
@@ -132,13 +132,13 @@ Vervolg op #2616: geen nieuwe calculatie-engine. De geïsoleerde Office-test-pre
 - `calc-external-labor-prerequisite-20261217-v1`: SHA256 `8b85d999605b302f8922a591609976b5215e293e801938b6edaaf50d9731b1f7`; vier nullable arbeidsvelden, geen wijziging van bestaande waarden.
 - `calc-external-history-20261217-v1`: bestaande SHA256 `9d6ed2eb5c46517315ff9712f3274f973d4efffe7392afaa587a2f368cd0a0f4`; onveranderde herkomsttabel. Afwijkende checksum, deels aanwezige arbeidsvelden of een ongeregistreerde herkomsttabel blokkeren.
 
-Na groene centrale CI, beoordeelde merge en bevestigde Office-test-release: installeer de root-owned migrator via de bestaande beveiligde procedure hierboven; actuele blobs migrator `6827f623a24a8406d12c2f97f3145bdc687787a7`, planner `36e71267c4b7aaff5ba6c65c76508dc70e9be9f5` en bestaande algemene activator `fb8e280bae07ed3bba24098f6f9a93b509014f71`. Gebruik uitsluitend deze afgescheiden testmodus:
+Na groene centrale CI, beoordeelde merge en bevestigde Office-test-release: installeer de root-owned migrator via de bestaande beveiligde procedure hierboven; actuele blobs migrator `13a3910386474aa9ee4a0b51ddfc4570a8a8839b`, planner `79576a05fdd757b6a6383795e7259fcca0c3d95e` en bestaande algemene activator `7e2683d9b195fad9cb3924fad7d3566d791c4cf1`. Gebruik uitsluitend deze afgescheiden testmodus:
 
 ```bash
-sudo /usr/local/sbin/office-test-calc-migrate.php --plan-external "$CALC_SHA"
+sudo php /usr/local/sbin/office-test-calc-migrate.php --plan-external "$CALC_SHA"
 # Alleen na beoordeling van beide statussen en expliciete bevestiging:
-sudo /usr/local/sbin/office-test-calc-migrate.php --apply-external "$CALC_SHA" CONFIRM-OFFICE-TEST-CALC-EXTERNAL
-sudo /usr/local/sbin/office-test-calc-migrate.php --verify-external "$CALC_SHA"
+sudo php /usr/local/sbin/office-test-calc-migrate.php --apply-external "$CALC_SHA" CONFIRM-OFFICE-TEST-CALC-EXTERNAL
+sudo php /usr/local/sbin/office-test-calc-migrate.php --verify-external "$CALC_SHA"
 ```
 
 Dezelfde privéback-up, actieve-releasecontrole, isolatie en ledger blijven verplicht. Pas na `CALC_EXTERNAL_SCHEMA=VERIFIED` en afzonderlijke beoordeling mogen de testpoolflags voor arbeid en herkomst respectievelijk de externe bevestigingsroute aangezet worden. De bestaande algemene flagactivator verandert deze externe flags niet. Preview, bronhistorie en financiële bevestiging zijn afzonderlijke gates. Geen automatische productieactivering, geen import van referentiebestanden in Git, geen vervanging van de geaccepteerde versie. Een ingelogde proef met echte bewijsbron in Office-test blijft vereist voor de projectketen.

@@ -9,7 +9,7 @@ foreach ([
     'posix_geteuid() !== 0'=>'root-only',
     'CONFIRM-OFFICE-TEST-CALC-FLAGS'=>'explicit apply consent',
     'CALC_SCHEMA=VERIFIED'=>'database schema prerequisite',
-    '6827f623a24a8406d12c2f97f3145bdc687787a7'=>'reviewed migrator blob',
+    '13a3910386474aa9ee4a0b51ddfc4570a8a8839b'=>'reviewed migrator blob',
     'OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED'=>'explicit unit catalog schema flag',
     'OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED'=>'explicit print profile schema flag',
     '/etc/php/8.3/fpm/pool.d/brebo-office-test.conf'=>'dedicated test pool',

@@ -313,7 +313,21 @@ final class OfficeCalcWorkbenchSchemaPlan
     {
         $state=self::feature(self::metadata($db),$feature);
         if($state['status']!=='READY')throw new RuntimeException('CALC_'.strtoupper($feature).'_SCHEMA_NOT_VERIFIED');
-        if($feature==='external_history'&&self::feature(self::metadata($db),'external_labor')['status']!=='READY')throw new RuntimeException('CALC_EXTERNAL_LABOR_SCHEMA_NOT_VERIFIED');
+        if($feature==='external_history'){
+            if(self::feature(self::metadata($db),'external_labor')['status']!=='READY')throw new RuntimeException('CALC_EXTERNAL_LABOR_SCHEMA_NOT_VERIFIED');
+            // Preserve the original exact FK-set contract, including duplicate or cross-schema references.
+            $q=$db->query("SELECT COLUMN_NAME,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME,
+                (REFERENCED_TABLE_SCHEMA=DATABASE()) AS local_schema
+                FROM information_schema.KEY_COLUMN_USAGE
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_calc_external_version_sources'
+                  AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY COLUMN_NAME");
+            $foreign=$q->fetchAll(PDO::FETCH_ASSOC);
+            $expected=['calculation_id'=>'calculations','confirmed_by'=>'office_operator_accounts','reviewed_by'=>'office_operator_accounts','version_id'=>'calculation_versions'];
+            if(array_column($foreign,'COLUMN_NAME')!==array_keys($expected))throw new RuntimeException('CALC_EXTERNAL_HISTORY_FK_SET');
+            foreach($foreign as $fk)if($fk['REFERENCED_TABLE_NAME']!==$expected[$fk['COLUMN_NAME']]
+                ||$fk['REFERENCED_COLUMN_NAME']!=='id'||(int)$fk['local_schema']!==1)
+                throw new RuntimeException('CALC_EXTERNAL_HISTORY_FK_TARGET');
+        }
         if($feature==='structure'&&$db->query('SELECT 1 FROM office_calc_version_headings h LEFT JOIN office_calc_version_headings p ON p.id=h.parent_heading_id WHERE h.parent_heading_id IS NOT NULL AND (p.id IS NULL OR p.version_id<>h.version_id) LIMIT 1')->fetchColumn())throw new RuntimeException('CALC_STRUCTURE_PARENT_IDENTITY_MISMATCH');
     }
 

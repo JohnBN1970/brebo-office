@@ -111,6 +111,11 @@ $db->prepare('DELETE FROM office_development_migrations WHERE migration_id=?')->
 calcCheck($externalPlan()['external_history']['status']==='BLOCKED'&&$rejectExternal(),'external_unregistered_existing_child_requires_review');
 $db->prepare('INSERT INTO office_development_migrations(migration_id,checksum) VALUES(?,?)')->execute([$verified['external_history']['migration_id'],$verified['external_history']['checksum']]);
 calcCheck($externalPlan()['external_history']['status']==='READY'&&$priorRow()===$priorValues,'external_migration_restored_fixture_verified');
+$db->exec('ALTER TABLE office_calc_external_version_sources ADD CONSTRAINT fk_external_ci_duplicate_actor FOREIGN KEY(reviewed_by) REFERENCES calculation_versions(id)');
+calcCheck($externalPlan()['external_history']['status']==='BLOCKED'&&$rejectExternal(),'external_duplicate_foreign_key_blocks');
+$db->exec('ALTER TABLE office_calc_external_version_sources DROP FOREIGN KEY fk_external_ci_duplicate_actor');
+calcCheck($externalPlan()['external_history']['status']==='READY','external_exact_foreign_keys_restored_fixture');
+
 $db->exec('DELETE FROM calculation_lines WHERE id=1');
 $db->exec('ALTER TABLE calculation_lines AUTO_INCREMENT=1');
 $db->exec('CREATE TABLE office_test_site_administrators(operator_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
