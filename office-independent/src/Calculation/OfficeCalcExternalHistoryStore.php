@@ -16,8 +16,9 @@ require_once __DIR__.'/../Approval/OfficeTestSiteAdministratorAccess.php';
 /**
  * Append an immutable, inactive native historical version after a server-side
  * source review. A separately gated explicit confirmation can make a stored
- * native revision quotable (read-only), never customer-accepted. No HTTP
- * endpoint, project, quotation, acceptance or work-budget mutation here. The
+ * native revision quotable (read-only), never customer-accepted. The trusted
+ * Deal controller can join the two steps atomically. No project, quotation,
+ * acceptance or work-budget mutation here. The
  * original verified reader package must remain in the private source store.
  *
  * The supplied loader MUST be a trusted server adapter which reads an already
@@ -65,9 +66,10 @@ SQL;
         if (!$valid) throw new DomainException($reason);
     }
 
-    private function assertTest():void
+    private function assertTest(bool $confirmedUpload=false):void
     {
-        self::require(PHP_SAPI==='cli' && getenv('OFFICE_BASE_PATH')==='/office-test'
+        self::require((PHP_SAPI==='cli'||($confirmedUpload&&getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'
+            &&getenv('OFFICE_TEST_CALC_EXTERNAL_PREVIEW_ENABLED')==='enabled')) && getenv('OFFICE_BASE_PATH')==='/office-test'
             && getenv('OFFICE_TEST_CALC_EXTERNAL_HISTORY_ENABLED')==='enabled'
             && getenv('OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED')==='enabled'
             && getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED')==='enabled'
@@ -195,6 +197,89 @@ SQL;
             'external_source'=>$binding,'source_hash'=>hash('sha256',json_encode($binding,JSON_THROW_ON_ERROR))];
     }
 
+    /** Authenticated Deal controller only: exact received upload + explicit
+     * operator confirmation, no calculation editor, one canonical transaction.
+     * The browser supplies IDs, original date/price and consent, never rows.
+     */
+    public function importConfirmedUpload(int $deal,int $dealRevision,int $actor,string $job,string $previewSha,
+        string $modifiedUtc,string $sale,callable $rights,\Brebo\Office\Documents\OfficeArchiveUpload $uploads):array
+    {
+        $this->assertTest(true);
+        self::require(getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'
+            &&getenv('OFFICE_TEST_CALC_EXTERNAL_PREVIEW_ENABLED')==='enabled'
+            &&getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
+            &&getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled'
+            &&min($deal,$dealRevision,$actor)>0&&self::sha($previewSha)
+            &&preg_match('/^[a-f0-9]{32}$/D',$job)===1&&!$this->db->inTransaction(),
+            'Externe import is niet vrijgegeven.');
+        $this->db->beginTransaction();
+        try {
+            $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $q=$this->db->prepare('SELECT revision,stage,status FROM office_crm_opportunities WHERE id=?'.$lock);
+            $q->execute([$deal]);$d=$q->fetch(PDO::FETCH_ASSOC);
+            self::require(is_array($d)&&(int)$d['revision']===$dealRevision&&$d['status']==='open'
+                &&in_array($d['stage'],['prospect','opportunity','proposal','negotiation'],true)
+                &&$rights($this->db,$actor,$deal)===true,'Actuele open Deal en CRM-recht vereist.');
+            $q=$this->db->prepare('SELECT 1 FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1'.$lock);
+            $q->execute([$actor]);self::require($q->fetchColumn()!==false
+                &&(new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($this->db))->isAuthorized((string)$actor,true),
+                'Bevoegde Office-test beheerder vereist.');
+            // Full original package is re-verified in private storage before any canonical write.
+            $evidenceJson=$uploads->loadCalcPreviewEvidence((string)$actor,$deal,$dealRevision,$job,$previewSha,true);
+            $e=json_decode($evidenceJson,true,32,JSON_THROW_ON_ERROR);
+            $candidate=$e['native_candidate'];$sourcePrice=$candidate['source_commercial_evidence']['sale_ex_vat_display'];
+            self::require(bccomp(self::decimal($sale,2),$sourcePrice,2)===0&&bccomp($sale,'0',2)>0,
+                'Bevestig de exacte oorspronkelijke verkoopwaarde.');
+            $q=$this->db->prepare('SELECT id,calculation_id,project_id FROM office_calc_crm_drafts WHERE opportunity_id=?'.$lock);
+            $q->execute([$deal]);$drafts=$q->fetchAll(PDO::FETCH_ASSOC);
+            self::require(count($drafts)<=1,'Kies eerst expliciet één canonieke calculatie.');
+            if (!$drafts) {
+                $this->db->exec('INSERT INTO office_calc_calculations(project_id) VALUES(NULL)');
+                $identity=(int)$this->db->lastInsertId();
+                $q=$this->db->prepare('INSERT INTO office_calc_crm_drafts(opportunity_id,crm_revision,created_by,project_id,calculation_id) VALUES(?,?,?,NULL,?)');
+                $q->execute([$deal,$dealRevision,$actor,$identity]);$draft=(int)$this->db->lastInsertId();
+                require_once __DIR__.'/../Crm/OfficeOrderNumbers.php';
+                \Brebo\Office\Crm\OfficeOrderNumbers::reserve($this->db,'calculation_id',$identity);
+            } else {
+                $draft=(int)$drafts[0]['id'];$identity=(int)$drafts[0]['calculation_id'];
+                self::require($drafts[0]['project_id']===null,'Calculatie is al overgedragen.');
+            }
+            $audit=new OfficeCalcDraftCollaboration($this->db);
+            self::require($audit->canEdit($actor,$draft),'Calculatie is niet beschikbaar voor deze beheerder.');
+            $state=$audit->state($draft);
+            if($state['calculation']===null) {
+                $q=$this->db->prepare("INSERT INTO calculations(office_project_id,office_calculation_id,code,title,status) VALUES(NULL,?,?,?,'draft')");
+                $q->execute([$identity,'CRM-DRAFT-'.$draft,'CRM calculatie #'.$draft]);
+                $native=(int)$this->db->lastInsertId();
+            } else $native=(int)$state['calculation']['id'];
+            if($state['version']===null) {
+                OfficeCalcVersionSelection::initialNumber($this->db,$native);
+                $q=$this->db->prepare("INSERT INTO calculation_versions(calculation_id,version_no,status) VALUES(?,1,'draft')");
+                $q->execute([$native]);
+            }
+            $state=$audit->state($draft);
+            self::require($state['lines']===[]&&($state['version']['status']??null)==='draft'
+                &&($state['calculation']['status']??null)==='draft','Bestaande actieve calculatie wordt niet overschreven.');
+            $review=['contract'=>'office-calc-confirmed-external-structure-archive-v1','draft_id'=>$draft,'native_calculation_id'=>$native,
+                'reviewed_by'=>$actor,'source_retained'=>true,'identity_confirmed'=>true,'mapping_complete'=>false,
+                'archive_only'=>true,'structure_archive_confirmed'=>true,'source_manifest_sha256'=>$e['source_manifest_sha256'],
+                'upload_job_id'=>$job,'preview_review_sha256'=>$previewSha,
+                'revision'=>['calculation_id'=>$native,'source_sha256'=>$e['source_sha256'],'modified_at_utc'=>$modifiedUtc,'modified_origin'=>'filesystem_modified'],
+                'structure_evidence'=>$e];
+            $raw=json_encode($review,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+            $reviewSha=hash('sha256',$raw);$loader=static fn()=>$raw;
+            $stored=$this->appendInternal($draft,$actor,$audit->token($state),$reviewSha,$rights,$loader,true);
+            $result=$this->confirmInternal($draft,$actor,$stored['version_id'],$audit->token($audit->state($draft)),$reviewSha,$sale,$rights,$loader,true);
+            // The exact confirmation envelope is durable before DB commit. A
+            // failed commit may leave private evidence, never a partial active version.
+            $uploads->retainCalcConfirmation((string)$actor,$deal,$dealRevision,$job,$previewSha,$reviewSha,$raw);
+            $result['draft_id']=$draft;
+            $this->db->commit();return $result;
+        } catch (\Throwable $e) {
+            if($this->db->inTransaction())$this->db->rollBack();throw $e;
+        }
+    }
+
     /**
      * Explicit second step: promote a privately reviewed historical source to
      * the read-only, quotable financial basis of an otherwise empty Deal.
@@ -204,11 +289,17 @@ SQL;
     public function confirmForQuotation(int $draft,int $actor,int $version,string $expectedRevision,
         string $reviewSha,string $confirmedSaleExVat,callable $rights,callable $loadConfirmedPrivateReview):array
     {
-        $this->assertTest();
+        return $this->confirmInternal($draft,$actor,$version,$expectedRevision,$reviewSha,$confirmedSaleExVat,$rights,$loadConfirmedPrivateReview,false);
+    }
+
+    private function confirmInternal(int $draft,int $actor,int $version,string $expectedRevision,
+        string $reviewSha,string $confirmedSaleExVat,callable $rights,callable $loadConfirmedPrivateReview,bool $joined):array
+    {
+        $this->assertTest($joined);
         self::require(getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'
-            &&min($draft,$actor,$version)>0&&self::sha($reviewSha)&&!$this->db->inTransaction(),
+            &&min($draft,$actor,$version)>0&&self::sha($reviewSha)&&$this->db->inTransaction()===$joined,
             'Externe financiële vrijgave is niet beschikbaar.');
-        $this->db->beginTransaction();
+        if (!$joined) $this->db->beginTransaction();
         try {
             $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
             $q=$this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE id=?'.$lock);
@@ -225,6 +316,9 @@ SQL;
                 'Bronvrijgave vereist een lege, niet-geaccepteerde actieve calculatie.');
             $q=$this->db->prepare('SELECT id FROM calculations WHERE id=?'.$lock);
             $q->execute([$native]);self::require($q->fetchColumn()!==false,'Canonieke identiteit ontbreekt.');
+            $q=$this->db->prepare("SELECT COUNT(*) FROM calculation_versions WHERE calculation_id=? AND status<>?");
+            $q->execute([$native,OfficeCalcVersionSelection::EXTERNAL_HISTORY]);
+            self::require((int)$q->fetchColumn()===1,'Bestaande native revisiehistorie mag niet worden vervangen.');
             // Never replace an already used Deal cost basis, even if its active
             // draft now happens to be empty. Any existing quote blocks this path.
             $q=$this->db->prepare('SELECT COUNT(*) FROM office_quotation_budget_bindings WHERE draft_id=?');
@@ -281,11 +375,11 @@ SQL;
                 'commercial_sha256'=>$selected['commercial_sha256'],'rows_sha256'=>$rowsHash,'budget_projection'=>$budget,
                 'financial_scope_only'=>$structured,'customer_accepted'=>false];
             $audit->record($draft,$actor,'revision_saved','Externe financiële bron en originele verkoopwaarde bevestigd; geen klantacceptatie',$before,$after);
-            $this->db->commit();
+            if (!$joined) $this->db->commit();
             return ['status'=>'external_confirmed','version_id'=>$version,'version_no'=>(int)$after['version']['version_no'],
                 'active_version_changed'=>true,'approved_for_execution'=>false,'customer_accepted'=>false,'work_budget_line_count'=>$budget['financial_line_count']];
         } catch (\Throwable $e) {
-            if ($this->db->inTransaction()) $this->db->rollBack();
+            if (!$joined && $this->db->inTransaction()) $this->db->rollBack();
             throw $e;
         }
     }
@@ -301,10 +395,16 @@ SQL;
     public function append(int $draft,int $actor,string $expectedRevision,string $reviewSha,
         callable $rights,callable $loadConfirmedPrivateReview):array
     {
-        $this->assertTest();
-        self::require(min($draft,$actor)>0&&self::sha($reviewSha)&&!$this->db->inTransaction(),
+        return $this->appendInternal($draft,$actor,$expectedRevision,$reviewSha,$rights,$loadConfirmedPrivateReview,false);
+    }
+
+    private function appendInternal(int $draft,int $actor,string $expectedRevision,string $reviewSha,
+        callable $rights,callable $loadConfirmedPrivateReview,bool $joined):array
+    {
+        $this->assertTest($joined);
+        self::require(min($draft,$actor)>0&&self::sha($reviewSha)&&$this->db->inTransaction()===$joined,
             'Eigen geautoriseerde importtransactie vereist.');
-        $this->db->beginTransaction();
+        if (!$joined) $this->db->beginTransaction();
         try {
             $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
             $q=$this->db->prepare('SELECT id FROM office_calc_crm_drafts WHERE id=?'.$lock);
@@ -393,7 +493,7 @@ SQL;
                     &&hash_equals((string)$already['review_sha256'],$reviewSha),
                     'Bestaande bronrevisie heeft een andere bevestigde reviewbinding.');
                 $this->verifyStored((int)$already['version_id'],$native,$c,$checked,json_decode($commercialJson,true,32,JSON_THROW_ON_ERROR));
-                $this->db->commit();
+                if (!$joined) $this->db->commit();
                 return ['status'=>'already_registered','version_id'=>(int)$already['version_id'],
                     'active_version_changed'=>false,'approved_for_execution'=>false]
                     +($structured?['structure_archive_only'=>true,'source_record_count'=>$inventory['record_count']]:[]);
@@ -438,12 +538,12 @@ SQL;
                 'native_priced_row_count'=>count($c['pairs']),'source_manifest_sha256'=>$r['source_manifest_sha256']];
             $audit->record($draft,$actor,'revision_saved',$structured
                 ?'Historische bronstructuur gearchiveerd; alleen financiële projectie':'Historische externe calculatieversie toegevoegd',$before,$after);
-            $this->db->commit();
+            if (!$joined) $this->db->commit();
             return ['status'=>'historical_revision_stored','version_id'=>$version,'version_no'=>$number,
                 'active_version_changed'=>false,'approved_for_execution'=>false]
                 +($structured?['structure_archive_only'=>true,'source_record_count'=>$inventory['record_count']]:[]);
         } catch (\Throwable $e) {
-            if ($this->db->inTransaction()) $this->db->rollBack();
+            if (!$joined && $this->db->inTransaction()) $this->db->rollBack();
             throw $e;
         }
     }

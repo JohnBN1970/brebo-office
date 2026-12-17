@@ -50,15 +50,17 @@ function officeTestMigrateCalcExternalHistory(PDO $db,string $candidate):void
         'modified_at_utc'=>['varchar',27],'modified_origin'=>['varchar',24],
         'mapping_version'=>['varchar',64],'review_sha256'=>['char',64],
         'commercial_json'=>['longtext',null],'commercial_sha256'=>['char',64],
-        'reviewed_by'=>['bigint',null],'created_at'=>['datetime',null],
+        'reviewed_by'=>['bigint',null],'confirmed_by'=>['bigint',null],
+        'confirmed_at'=>['datetime',null],'confirmed_rows_sha256'=>['char',64],'created_at'=>['datetime',null],
     ];
     if (array_column($actual,'COLUMN_NAME')!==array_keys($expected)) throw new RuntimeException('CALC_EXTERNAL_HISTORY_COLUMNS_UNVERIFIED');
     foreach ($actual as $col) {
         [$type,$length]=$expected[$col['COLUMN_NAME']];
-        if ($col['DATA_TYPE']!==$type||$col['IS_NULLABLE']!=='NO'
+        $nullable=in_array($col['COLUMN_NAME'],['confirmed_by','confirmed_at','confirmed_rows_sha256'],true);
+        if ($col['DATA_TYPE']!==$type||$col['IS_NULLABLE']!==($nullable?'YES':'NO')
             ||($length!==null&&(int)$col['CHARACTER_MAXIMUM_LENGTH']!==$length)
             ||($type==='bigint'&&!str_contains(strtolower($col['COLUMN_TYPE']),'unsigned'))
-            ||(in_array($col['COLUMN_NAME'],['source_sha256','source_manifest_sha256','review_sha256','commercial_sha256','modified_at_utc'],true)
+            ||(in_array($col['COLUMN_NAME'],['source_sha256','source_manifest_sha256','review_sha256','commercial_sha256','modified_at_utc','confirmed_rows_sha256'],true)
                 &&$col['COLLATION_NAME']!=='ascii_bin')) throw new RuntimeException('CALC_EXTERNAL_HISTORY_COLUMN_TYPE_UNVERIFIED');
     }
     $q=$db->prepare('SELECT INDEX_NAME,NON_UNIQUE,COLUMN_NAME,SUB_PART FROM information_schema.STATISTICS
@@ -78,7 +80,7 @@ function officeTestMigrateCalcExternalHistory(PDO $db,string $candidate):void
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY COLUMN_NAME');
     $q->execute([$table]);$fks=$q->fetchAll(PDO::FETCH_ASSOC);
     $database=$db->query('SELECT DATABASE()')->fetchColumn();
-    $wanted=['calculation_id'=>'calculations','reviewed_by'=>'office_operator_accounts','version_id'=>'calculation_versions'];
+    $wanted=['calculation_id'=>'calculations','confirmed_by'=>'office_operator_accounts','reviewed_by'=>'office_operator_accounts','version_id'=>'calculation_versions'];
     if (array_column($fks,'COLUMN_NAME')!==array_keys($wanted)) throw new RuntimeException('CALC_EXTERNAL_HISTORY_FK_UNVERIFIED');
     foreach ($fks as $fk) if ($fk['REFERENCED_TABLE_NAME']!==$wanted[$fk['COLUMN_NAME']]
         ||$fk['REFERENCED_COLUMN_NAME']!=='id'||$fk['REFERENCED_TABLE_SCHEMA']!==$database)
@@ -89,3 +91,4 @@ function officeTestMigrateCalcExternalHistory(PDO $db,string $candidate):void
     }
     echo "OFFICE_TEST_CALC_EXTERNAL_HISTORY_SCHEMA_PASS\n";
 }
+

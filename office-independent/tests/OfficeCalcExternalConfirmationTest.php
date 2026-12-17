@@ -9,10 +9,11 @@ use Brebo\Office\Quotation\{OfficeCalculationQuotationDraft,OfficeIssuedQuotatio
 
 // Standalone disposable fixture; private evidence is synthetic unless injected
 // by a deliberately private local runtime probe. No actual database is used.
-function exerciseExternalConfirmation(?array $structure=null):void
+function exerciseExternalConfirmation(?array $structure=null,?array $realUpload=null):void
 {
     $flags=['OFFICE_BASE_PATH'=>'/office-test','OFFICE_TEST_CALC_EXTERNAL_HISTORY_ENABLED'=>'enabled',
-        'OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED'=>'enabled','OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED'=>'enabled',
+        'OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED'=>'enabled','OFFICE_TEST_CALC_EXTERNAL_PREVIEW_ENABLED'=>'enabled',
+        'OFFICE_CALC_CRM_SCHEMA_VERIFIED'=>'enabled','OFFICE_QUOTATIONS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED'=>'enabled',
         'OFFICE_CALC_DRAFT_COLLABORATION_ENABLED'=>'enabled','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'=>'enabled',
         'OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_LABOR_SCHEMA_VERIFIED'=>'enabled',
         'OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED'=>'disabled','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED'=>'disabled'];
@@ -32,9 +33,13 @@ CREATE TABLE office_calc_crm_drafts(id INTEGER PRIMARY KEY,calculation_id INTEGE
 INSERT INTO office_calc_crm_drafts VALUES(1,1,1,1,NULL,1);
 CREATE TABLE office_calc_crm_draft_collaborators(draft_id INTEGER,operator_id INTEGER);
 INSERT INTO office_calc_crm_draft_collaborators VALUES(1,2);
-CREATE TABLE calculations(id INTEGER PRIMARY KEY,office_project_id INTEGER,office_calculation_id INTEGER,status TEXT);
-INSERT INTO calculations VALUES(1,NULL,1,'draft');
-CREATE TABLE calculation_versions(id INTEGER PRIMARY KEY,calculation_id INTEGER,version_no INTEGER,status TEXT,direct_cost TEXT,sales_price TEXT);
+CREATE TABLE office_calc_calculations(id INTEGER PRIMARY KEY,project_id INTEGER);
+INSERT INTO office_calc_calculations VALUES(1,NULL);
+CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER UNIQUE);
+INSERT INTO office_order_number_series VALUES(1,1);
+CREATE TABLE calculations(id INTEGER PRIMARY KEY,office_project_id INTEGER,office_calculation_id INTEGER,status TEXT,code TEXT,title TEXT);
+INSERT INTO calculations VALUES(1,NULL,1,'draft','FICTIEF','FICTIEF');
+CREATE TABLE calculation_versions(id INTEGER PRIMARY KEY,calculation_id INTEGER,version_no INTEGER,status TEXT,direct_cost TEXT DEFAULT '0.00000000',sales_price TEXT DEFAULT '0.00');
 INSERT INTO calculation_versions VALUES(1,1,1,'draft','0.00000000','0.00');
 CREATE TABLE calculation_lines(id INTEGER PRIMARY KEY,version_id INTEGER,parent_id INTEGER,sort_order INTEGER,line_type TEXT,code TEXT,description TEXT,unit TEXT,quantity TEXT,labour_unit_cost TEXT,material_unit_cost TEXT,equipment_unit_cost TEXT,subcontracting_unit_cost TEXT,other_unit_cost TEXT,calc_labor_norm TEXT,calc_labor_hours TEXT,calc_labor_hourly_rate TEXT,calc_labor_driver TEXT,source_details TEXT);
 CREATE TABLE office_calc_external_version_sources(version_id INTEGER PRIMARY KEY,calculation_id INTEGER,source_sha256 TEXT,source_manifest_sha256 TEXT,modified_at_utc TEXT,modified_origin TEXT,mapping_version TEXT,review_sha256 TEXT,commercial_json TEXT,commercial_sha256 TEXT,reviewed_by INTEGER,confirmed_by INTEGER,confirmed_at TEXT,confirmed_rows_sha256 TEXT,created_at TEXT,UNIQUE(calculation_id,source_sha256));
@@ -107,6 +112,84 @@ SQL);
         $pdf=$render->invoke(null,['snapshot'=>$snapshot,'deal_id'=>1,'calculation_version'=>$versionNo,'quotation_version'=>1,'document_number'=>'O-CI-0001']);
         $ok(str_starts_with($pdf,'%PDF')&&!str_contains($pdf,'external_confirmed_source')&&!str_contains($pdf,$sha),'customer_pdf_no_internal_source_binding');
         $ok($result['work_budget_line_count']===count(json_decode($db->query('SELECT cost_json FROM office_quotation_budget_bindings')->fetchColumn(),true,512,JSON_THROW_ON_ERROR)['lines']),'existing_quote_budget_line_count_matches_projection');
+        // A completely new Deal now uses the same canonical identities and
+        // retained upload; no editor/launch flag or existing native draft.
+        require_once __DIR__.'/../src/Documents/OfficeArchiveUpload.php';
+        $db->exec("INSERT INTO office_crm_opportunities VALUES(2,1,'proposal','open',1,NULL,'FICTIEF upload','EUR')");
+        if($realUpload!==null) {
+            // Deliberately private local acceptance harness only, never CI input.
+            $uploads=new \Brebo\Office\Documents\OfficeArchiveUpload($realUpload['root'],static fn()=>200*1024**3);
+            $job=$realUpload['job'];$status=$uploads->status('1',$job);$previewSha=$status['inventory']['review_sha256'];
+            $right2=static fn(PDO $db,int $actor,int $deal):bool=>$actor===1&&$deal===2;
+            $activated=$store->importConfirmedUpload(2,1,1,$job,$previewSha,'2026-01-01T00:00:00Z',$sale,$right2,$uploads);
+            $ok($activated['status']==='external_confirmed'&&$activated['work_budget_line_count']===$result['work_budget_line_count'],
+                'actual_private_upload_creates_native_financial_revision_fixture_only');
+            $quote2=OfficeCalculationQuotationDraft::create($db,2,$activated['draft_id'],$activated['version_no'],1);
+            $ok($quote2>0,'actual_private_upload_creates_existing_quote_fixture_only');
+            $ok(count(glob($realUpload['root'].'/'.$job.'/calc-review/confirmation-*.json'))===1,'actual_private_upload_confirmation_retained');
+            return;
+        }
+        $root=sys_get_temp_dir().'/office-calc-confirm-'.bin2hex(random_bytes(10));
+        mkdir($root,0700);
+        $cleanup=function(string $path)use(&$cleanup):void{if(is_dir($path)){foreach(new FilesystemIterator($path,FilesystemIterator::SKIP_DOTS) as $entry)$cleanup($entry->getPathname());rmdir($path);}else unlink($path);};
+        try {
+            $uploads=new \Brebo\Office\Documents\OfficeArchiveUpload($root,static fn()=>200*1024**3);
+            $bytes="\x00\x01\x00\x00Standard Jet DB".str_repeat('x',100);
+            $sourceSha=hash('sha256',$bytes);
+            $fixture=$uploads->beginCalcPreview('1','FICTIEF.calc',strlen($bytes),2,1);
+            $job=$fixture['id'];$uploads->chunk('1',$job,0,$bytes,$sourceSha);
+            $write=static function(string $p,string $bytes):void{file_put_contents($p,$bytes);chmod($p,0600);};
+            $write($root.'/.inventory-worker.lock','');
+            $dir=$root.'/'.$job.'/calc-review';mkdir($dir,0700);mkdir($dir.'/package',0700);
+            $write($dir.'/package/source.calc',$bytes);$schema='fixture schema';$csv='fixture table';
+            $write($dir.'/package/schema-review.txt',$schema);$write($dir.'/package/table-0001.raw-csv',$csv);
+            $manifest=json_encode(['contract'=>'office-calc-access-review-v1','source'=>['file'=>'source.calc','sha256'=>$sourceSha],
+                'schema'=>['file'=>'schema-review.txt','sha256'=>hash('sha256',$schema),'bytes'=>strlen($schema)],
+                'tables'=>[['file'=>'table-0001.raw-csv','sha256'=>hash('sha256',$csv),'bytes'=>strlen($csv)]]],JSON_THROW_ON_ERROR);
+            $write($dir.'/package/manifest.json',$manifest);$manifestSha=hash('sha256',$manifest);
+            // Deliberately synthetic reader package; production worker behavior
+            // is separately tested by the actual private original-source probe.
+            if($structure===null) {
+                $candidate['source_row_count']=4;$candidate['unprojected_data_ordinals']=[1,2,4];
+                $candidate['pairs'][0]['source_key']='data:3';$candidate['pairs'][0]['evidence']['source_key']='data:3';
+                $base=['groep'=>'G','paragraaf'=>'P','aantal'=>'0','prijs'=>'0','kosteneh'=>'0','norm'=>'0','minuten'=>'0'];
+                $structure=['contract'=>'office-calc-access-structure-evidence-v1','records'=>[
+                    ['ordinal'=>1,'parent_ordinal'=>null,'kind'=>'group_candidate'],['ordinal'=>2,'parent_ordinal'=>1,'kind'=>'paragraph_candidate'],
+                    ['ordinal'=>3,'parent_ordinal'=>2,'kind'=>'priced_leaf'],['ordinal'=>4,'parent_ordinal'=>1,'kind'=>'closure_candidate']],
+                    'source_records'=>[array_merge($base,['rectype'=>'8','omschrijving'=>'FICTIEF groep']),array_merge($base,['rectype'=>'4','omschrijving'=>'FICTIEF paragraaf']),
+                        array_merge($base,['rectype'=>'0','volgnr'=>'1','tabs'=>'0','aantal'=>'2','prijs'=>'3','kosteneh'=>'23','norm'=>'0.5','minuten'=>'30','omschrijving'=>$candidate['pairs'][0]['row']['description'],'eenheid'=>'st']),
+                        array_merge($base,['rectype'=>'16'])],
+                    'structure_semantics_verified'=>false,'canonical_import_performed'=>false,'import_approved'=>false];
+            }
+            $candidate['source_sha256']=$sourceSha;$candidate['source_commercial_evidence']['source_sha256']=$sourceSha;
+            $candidate['source_totals']['direct_total']=bcadd($candidate['source_totals']['direct_total'],'0',8);
+            $candidate['source_totals']['labor_hours']=bcadd($candidate['source_totals']['labor_hours'],'0',4);
+            $structure['source_sha256']=$sourceSha;$structure['source_manifest_sha256']=$manifestSha;$structure['native_candidate']=$candidate;
+            $payload=json_encode($structure,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$previewSha=hash('sha256',$payload);
+            $write($dir.'/evidence.json',$payload);$tail=$candidate['source_commercial_evidence'];$totals=$candidate['source_totals'];
+            $summary=['contract'=>'office-archive-upload-inventory-v1','kind'=>'calc_preview','state'=>'calc_preview_ready','job_id'=>$job,'owner'=>'1',
+                'deal_id'=>2,'deal_revision'=>1,'bytes'=>strlen($bytes),'chunk_commitment'=>hash('sha256',$sourceSha),'updated_at'=>time(),
+                'canonical_records_created'=>false,'knowledge_approved'=>false,'source_sha256'=>$sourceSha,'source_manifest_sha256'=>$manifestSha,'review_sha256'=>$previewSha,
+                'record_count'=>count($structure['records']),'line_count'=>count($candidate['pairs']),'work_budget_line_count'=>$result['work_budget_line_count'],
+                'source_retained'=>true,'direct_total'=>bcadd($totals['direct_total'],'0',8),'labor_hours'=>bcadd($totals['labor_hours'],'0',4),
+                'sale_ex_vat'=>bcadd($tail['sale_ex_vat_display'],'0',2),'vat_amount'=>bcadd($tail['vat_display'],'0',2),'sale_incl_vat'=>bcadd($tail['sale_incl_vat_display'],'0',2),
+                'budget_persisted'=>false,'structure_semantics_verified'=>false,'commercial_reconciled'=>false,'import_approved'=>false];
+            $write($root.'/'.$job.'/inventory-status.json',json_encode($summary,JSON_THROW_ON_ERROR));
+            $right2=static fn(PDO $db,int $actor,int $deal):bool=>$actor===1&&$deal===2;
+            $import=static fn(string $price,string $date='2026-01-01T00:00:00Z',int $rev=1,int $actor=1)=>$store->importConfirmedUpload(2,$rev,$actor,$job,$previewSha,$date,$price,$right2,$uploads);
+            $reject(fn()=>$import(bcadd($sale,'0.01',2)),'upload_price_rejected');
+            $reject(fn()=>$import($sale,'invalid'),'upload_invalid_date_rollback');
+            $reject(fn()=>$import($sale,'2026-01-01T00:00:00Z',2),'upload_changed_deal_rejected');
+            $reject(fn()=>$import($sale,'2026-01-01T00:00:00Z',1,2),'upload_wrong_actor_rejected');
+            $ok((int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===0,'new_deal_rejected_imports_no_identity_writes');
+            $activated=$import($sale);
+            $ok($activated['status']==='external_confirmed'&&$activated['work_budget_line_count']===$result['work_budget_line_count']&&!(bool)$activated['customer_accepted'],'upload_creates_native_financial_revision_without_editor');
+            $ok(count(glob($dir.'/confirmation-*.json'))===1,'exact_confirmation_private_retention');
+            $q2=OfficeCalculationQuotationDraft::create($db,2,$activated['draft_id'],$activated['version_no'],1);
+            $ok($q2>0&&(int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===1,'new_deal_existing_quote_path');
+            $reject(fn()=>$import($sale),'repeat_upload_cannot_replace_active_source');
+            $ok((int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===1,'repeat_upload_no_duplicate_identity');
+        } finally {$cleanup($root);}
     } finally {foreach($prior as $key=>$value)putenv($value===false?$key:$key.'='.$value);}
 }
 

@@ -344,9 +344,10 @@ final class OfficeArchiveUpload
      * independently authenticate the owner, current Deal and CRM permissions.
      * Raw source evidence is never returned by any HTTP list/status route.
      */
-    public function loadCalcPreviewEvidence(string $owner,int $dealId,int $revision,string $id,string $reviewSha): string
+    public function loadCalcPreviewEvidence(string $owner,int $dealId,int $revision,string $id,string $reviewSha,bool $confirmedUpload=false): string
     {
-        if (PHP_SAPI!=='cli'||$dealId<1||$revision<1||!preg_match('/^[a-f0-9]{64}$/D',$reviewSha))
+        if ((PHP_SAPI!=='cli'&&!($confirmedUpload&&getenv('OFFICE_BASE_PATH')==='/office-test'
+            &&getenv('OFFICE_TEST_CALC_EXTERNAL_PREVIEW_ENABLED')==='enabled'&&getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'))||$dealId<1||$revision<1||!preg_match('/^[a-f0-9]{64}$/D',$reviewSha))
             throw new DomainException('calc_review_cli_required');
         $this->owner($owner);
         return $this->inventoryLocked(function() use ($owner,$dealId,$revision,$id,$reviewSha) {
@@ -411,6 +412,42 @@ final class OfficeArchiveUpload
             if (array_diff(scandir($package)?:[],['.','..',...array_keys($entries)]))
                 throw new DomainException('calc_review_invalid');
             return $raw;
+        });
+    }
+
+    /** Trusted authenticated confirmation service only. Retain the exact
+     * confirmed wrapper, not just its hash. Never exposed as an HTTP response.
+     */
+    public function retainCalcConfirmation(string $owner,int $deal,int $revision,string $id,string $previewSha,string $reviewSha,string $raw):void
+    {
+        $this->owner($owner);
+        if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')!=='enabled'
+            ||strlen($raw)>8000000||!preg_match('/^[a-f0-9]{64}$/D',$reviewSha)||!hash_equals($reviewSha,hash('sha256',$raw)))
+            throw new DomainException('calc_confirmation_invalid');
+        $this->inventoryLocked(function()use($owner,$deal,$revision,$id,$previewSha,$reviewSha,$raw):void {
+            $job=$this->own($owner,$id);$r=$this->inventorySummary($job);
+            if(($job['kind']??null)!=='calc_preview'||$job['deal_id']!==$deal||$job['deal_revision']!==$revision
+                ||$r['state']!=='calc_preview_ready'||!hash_equals($r['review_sha256'],$previewSha))
+                throw new DomainException('calc_review_scope_changed');
+            $dir=$this->root.'/'.$id.'/calc-review';$this->privateDirectory($dir);
+            $path=$dir.'/confirmation-'.$reviewSha.'.json';
+            if(file_exists($path)||is_link($path)) {
+                $this->privateFile($path);
+                if(!hash_equals($reviewSha,(string)hash_file('sha256',$path)))throw new DomainException('calc_review_hash_changed');
+                return;
+            }
+            // Bound abandoned confirmation evidence after rollback; never remove
+            // or overwrite a confirmed source or the original upload.
+            if(count(glob($dir.'/confirmation-*.json')?:[])>=8)throw new DomainException('calc_confirmation_capacity');
+            $this->capacity($this->all(),strlen($raw));
+            $tmp=tempnam($dir,'.confirm-');if($tmp===false)throw new RuntimeException('upload_storage_unavailable');
+            try {
+                if(!chmod($tmp,0600))throw new RuntimeException('upload_storage_unavailable');
+                $f=fopen($tmp,'wb');if($f===false)throw new RuntimeException('upload_storage_unavailable');
+                try {if(fwrite($f,$raw)!==strlen($raw)||!fflush($f)||!fsync($f))throw new RuntimeException('upload_storage_unavailable');}
+                finally{fclose($f);}
+                if(!chmod($tmp,0400)||!rename($tmp,$path))throw new RuntimeException('upload_storage_unavailable');
+            } finally {if(is_file($tmp))@unlink($tmp);}
         });
     }
 
