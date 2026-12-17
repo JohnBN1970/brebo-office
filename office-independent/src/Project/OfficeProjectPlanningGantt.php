@@ -39,7 +39,7 @@ final class OfficeProjectPlanningGantt
             : '';
         $html = '<section class="project-plan-overview" aria-label="Planschema"><h3>Planschema</h3>'
             . '<p>Periode: '.$escape($date($min)).' – '.$escape($date($max)).' · Stand: '.$escape($now->format('d-m-Y H:i')).'</p>'
-            . '<p>Paars: einddatum verstreken zonder gereedmelding. Grijs: voortgang niet vastgesteld. Groen, donkergroen en rood vereisen betrouwbare voortgangs- en mijlpaalgegevens.</p>';
+            . '<p>Groen: op lineaire planning (marge 1 procentpunt), donkergroen: voor, paars: achter. Grijs: onbekend of actualisatie nodig. Binnenbalk: gemelde voortgang. Vergelijking op verstreken kalendertijd, geen productiecurve; rood vereist nog kritieke afhankelijkheden.</p>';
         if ($undated > 0) $html .= '<p>'.$undated.' activiteiten zonder geldige planning.</p>';
         if ($standline === '') $html .= '<p>De actuele datum ligt buiten de getoonde periode.</p>';
         $html .= '<div class="office-planning-gantt"><table><thead><tr>'
@@ -54,9 +54,43 @@ final class OfficeProjectPlanningGantt
                 'done'=>'Gereed; timing onbekend', 'draft'=>'Concept', 'planned'=>'Gepland',
                 'ready'=>'Vrijgave geregistreerd', 'in_progress'=>'In uitvoering', default=>'Onbekend'
             };
+            $color=$late?'project-plan-late':'project-plan-unknown';
+            $actual=null;
+            $evidence=json_decode((string)($row['progress_evidence']??''),true);
+            if (is_array($evidence) && in_array($status,['planned','ready','in_progress','done'],true)
+                && is_int($evidence['progress_percent']??null) && $evidence['progress_percent']>=0 && $evidence['progress_percent']<=100
+                && ($evidence['status']??null)===$status && is_string($evidence['observed_at']??null)) {
+                $observed=\DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$evidence['observed_at'],$zone);
+                if ($observed && $observed->format('Y-m-d H:i:s')===$evidence['observed_at'] && $observed<=$now
+                    && (($status==='done')===($evidence['progress_percent']===100))) {
+                    $actual=$evidence['progress_percent'];
+                    // Interim linear elapsed-calendar baseline; not a resource-loaded production curve.
+                    $comparison=$status==='done'?$observed->getTimestamp():$timestamp;
+                    $expected=max(0,min(100,100*($comparison-$item['start'])/($item['end']-$item['start'])));
+                    $delta=$actual-$expected;
+                    if ($status==='done') {
+                        $color=$comparison>$item['end']?'project-plan-late':($comparison<$item['end']?'project-plan-ahead':'project-plan-on-track');
+                        $label=$comparison>$item['end']?'Te laat gereed':($comparison<$item['end']?'Vroeg gereed':'Op tijd gereed');
+                    } elseif ($timestamp>$item['end'] || $delta < -1) {
+                        $color='project-plan-late'; $label='Achter op lineaire planning';
+                    } elseif ($delta > 1) {
+                        $color='project-plan-ahead'; $label='Voor op lineaire planning';
+                    } elseif ($observed->format('Y-m-d')===$now->format('Y-m-d')) {
+                        $color='project-plan-on-track'; $label='Op lineaire planning';
+                    } else {
+                        $color='project-plan-unknown'; $label='Actualisatie nodig';
+                    }
+                    // Older observations cannot establish a current lead or current on-track state.
+                    if ($status!=='done' && $observed->format('Y-m-d')!==$now->format('Y-m-d') && $color==='project-plan-ahead') {
+                        $color='project-plan-unknown'; $label='Actualisatie nodig';
+                    }
+                    $label.=' · '.$actual.'% gemeld op '.$observed->format('d-m-Y H:i');
+                }
+            }
             $html .= '<tr><th scope="row">'.$escape(($row['code'] ?? '').' '.($row['title'] ?? '')).'</th>'
                 . '<td><svg class="project-plan-track" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">'
-                . '<rect class="project-plan-bar '.($late?'project-plan-late':'project-plan-unknown').'" x="'.$position($left).'" y="4" width="'.$position(min($width,100-$left)).'" height="16"/>'
+                . '<rect class="project-plan-bar '.$color.'" x="'.$position($left).'" y="4" width="'.$position(min($width,100-$left)).'" height="16"/>'
+                . ($actual!==null && $actual>0?'<rect class="project-plan-actual" x="'.$position($left).'" y="9" width="'.$position(min($width,100-$left)*$actual/100).'" height="6"/>':'')
                 . $standline.'</svg></td><td>'.$escape($date($item['start'])).' – '.$escape($date($item['end'])).'</td>'
                 . '<td>'.$escape($label).'</td></tr>';
         }

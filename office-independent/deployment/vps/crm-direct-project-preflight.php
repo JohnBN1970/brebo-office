@@ -110,7 +110,7 @@ try {
 }
 
 $required = [
-    'office_commercial_acceptances'=>['opportunity_id','quotation_id','acceptance_kind','evidence_document_id','accepted_by_operator_id','accepted_at','contract_amount_ex_vat_cents','idempotency_key'],
+    'office_commercial_acceptances'=>['opportunity_id','quotation_id','acceptance_kind','evidence_document_id','evidence_reference','accepted_by_operator_id','accepted_at','contract_amount_ex_vat_cents','idempotency_key'],
     'office_documents'=>['id','original_id','lifecycle_status'],
     'office_document_originals'=>['id','byte_size','sha256'],
     'office_document_contexts'=>['document_id','context_type','context_id','relation_role'],

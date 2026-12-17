@@ -321,6 +321,7 @@ final class OfficeSalesService {
           $details[]=['description'=>$line['description'],'amount'=>$line['quantity'],'price'=>$line['price'],'tax_rate_id'=>$tax];
         }
         $payload=['sales_invoice'=>['contact_id'=>(string)$ids[0],'reference'=>'BREBO-'.$id.($row['reference']!=='' ? ' · '.$row['reference'] : ''),'invoice_date'=>$row['invoice_date'],'due_date'=>$row['due_date'],'currency'=>'EUR','prices_are_incl_tax'=>$row['price_mode']==='incl','details_attributes'=>$details], 'sending'=>['delivery_method'=>'Email','email_address'=>$recipient,'email_message'=>$message]];
+        $payload['expected']=['net_cents'=>(string)$row['net_cents'],'gross_cents'=>(string)$row['gross_cents']];
         if((int)$row['g_cents']>0)$payload['sales_invoice']['payment_conditions']='Van dit factuurbedrag: EUR '.OfficeSalesBilling::decimal((int)$row['g_cents']).' naar G-rekening '.$row['g_iban'].' ('.OfficeSalesBilling::percentText((int)$row['g_rate_units']).'% van arbeid EUR '.OfficeSalesBilling::decimal((int)$row['labor_cents']).' exclusief btw), en EUR '.OfficeSalesBilling::decimal((int)$row['gross_cents']-(int)$row['g_cents']).' naar NL19 ABNA 0894 3515 67. Vermeld het factuurnummer.';
       } else {
         $provider=json_decode($row['provider_json']??'null',true,32,JSON_THROW_ON_ERROR);

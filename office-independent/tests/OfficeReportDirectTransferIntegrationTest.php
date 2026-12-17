@@ -51,7 +51,7 @@ $db->exec("CREATE TEMPORARY TABLE office_calc_crm_acceptance_transfers (
 $fixtures = [
     'office_calc_crm_drafts' => 'id INT PRIMARY KEY, opportunity_id INT',
     'office_quotations' => 'id INT PRIMARY KEY, opportunity_id INT, status VARCHAR(32)',
-    'office_commercial_acceptances' => 'opportunity_id INT PRIMARY KEY, evidence_document_id INT, quotation_id INT, acceptance_kind VARCHAR(32), accepted_by_operator_id INT, accepted_at DATETIME, contract_amount_ex_vat_cents BIGINT',
+    'office_commercial_acceptances' => 'opportunity_id INT PRIMARY KEY, evidence_document_id INT, evidence_reference VARCHAR(255), quotation_id INT, acceptance_kind VARCHAR(32), accepted_by_operator_id INT, accepted_at DATETIME, contract_amount_ex_vat_cents BIGINT',
     'office_documents' => 'id INT PRIMARY KEY, original_id INT, lifecycle_status VARCHAR(32)',
     'office_document_originals' => 'id INT PRIMARY KEY, byte_size INT, sha256 CHAR(64)',
     'office_document_contexts' => 'document_id INT, context_type VARCHAR(32), context_id VARCHAR(32), relation_role VARCHAR(32)',
@@ -61,7 +61,7 @@ foreach ($fixtures as $table => $definition) {
     $db->exec("CREATE TEMPORARY TABLE $table ($definition) ENGINE=InnoDB");
 }
 foreach ([1, 3] as $deal) {
-    $db->prepare("INSERT INTO office_commercial_acceptances VALUES (?,?,NULL,'direct_order',7,CURRENT_TIMESTAMP,12500)")->execute([$deal,$deal]);
+    $db->prepare("INSERT INTO office_commercial_acceptances VALUES (?,?,NULL,NULL,'direct_order',7,CURRENT_TIMESTAMP,12500)")->execute([$deal,$deal]);
     $db->prepare("INSERT INTO office_documents VALUES (?,?,'active')")->execute([$deal,$deal]);
     $db->prepare('INSERT INTO office_document_originals VALUES (?,12,?)')->execute([$deal,hash('sha256','order-'.$deal)]);
     $db->prepare("INSERT INTO office_document_contexts VALUES (?,'organization','5','contractual')")->execute([$deal]);

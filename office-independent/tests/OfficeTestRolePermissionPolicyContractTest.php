@@ -12,6 +12,20 @@ if (OfficeTestRolePermissionPolicy::expectedProjectCreate('actual')!==null
     || OfficeTestRolePermissionPolicy::expectedProjectCreate('unknown')!==null) {
     throw new RuntimeException('Real operator or unknown role must not grant rights');
 }
+$groups=['werkplek','directie','marketing','sales','relaties','gebouwen','projecten','resources','bedrijfsvoering','werkbanken','informatie','kennis','innovatie'];
+foreach ($roles as $code=>$name) {
+    $focus=OfficeTestRolePermissionPolicy::previewGroups($code);
+    if ($focus!==null && (array_diff($focus,$groups)!==[] || !in_array('werkplek',$focus,true))) {
+        throw new RuntimeException('Invalid presentation focus '.$code);
+    }
+}
+$controller=OfficeTestRolePermissionPolicy::previewGroups('RL-007');
+if (OfficeTestRolePermissionPolicy::previewGroups('actual')!==null
+    || OfficeTestRolePermissionPolicy::previewGroups('unknown')!==null
+    || !in_array('bedrijfsvoering',$controller,true)
+    || in_array('marketing',$controller,true)) {
+    throw new RuntimeException('Role focus must be independent of effective rights');
+}
 $nav=file_get_contents(dirname(__DIR__).'/src/Intake/OfficeNavigation.php');
 $page=file_get_contents(dirname(__DIR__).'/public/office-project-permission-settings.php');
 if (!str_contains($nav,'OfficeTestRolePermissionPolicy::roles()')

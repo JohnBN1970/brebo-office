@@ -19,6 +19,7 @@ import { speechRequestSchema, decodeSpeechWave, speechPreview, MAX_SPEECH_BODY_B
 import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
 import { checkMoneybirdConnection, createAndSendSalesInvoice, getBusinessHealth, listPurchaseInvoices, listSalesInvoices, MoneybirdResponseError, SalesInvoiceDispatch } from "./moneybird";
 import { analyzeWithOpenAI, ProviderResponseError, ProviderTimeoutError } from "./openai";
+import { getMoneybirdBankData, MoneybirdBankResponseError } from "./moneybird-bank";
 export { ReplayGuard } from "./replay-guard";
 export { UsageGuard } from "./usage-guard";
 export { SalesInvoiceDispatchGuard } from "./sales-invoice-dispatch-guard";
@@ -38,6 +39,8 @@ export default {
         response = await authenticatedHealth(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/connection" && request.method === "GET") {
         response = await accountingConnection(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/accounting/bank-data") {
+        response = await accountingBankData(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/purchase-invoices" && request.method === "GET") {
         response = await accountingPurchaseInvoices(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/sales-invoices" && request.method === "GET") {
@@ -65,6 +68,7 @@ export default {
       response = errorResponse(500, "internal_error", "Internal service error.", requestId);
     }
 
+    if (url.pathname === "/v1/accounting/bank-data") response.headers.set("Cache-Control", "no-store, private");
     console.log(JSON.stringify({ event: "request_completed", request_hash: await sha256Hex(requestId), endpoint: url.pathname, status: response.status, duration_ms: Date.now() - startedAt, worker_version: env.WORKER_VERSION }));
     return response;
   },
@@ -74,6 +78,33 @@ async function authenticatedHealth(request: Request, env: Env, path: string, req
   const auth = await authenticate(request, env, path, "", requestId);
   if (auth) return auth;
   return Response.json({ status: "healthy", api_version: env.API_VERSION, worker_version: env.WORKER_VERSION });
+}
+
+async function accountingBankData(request: Request, env: Env & { MONEYBIRD_BANK_READ_ENABLED?: string }, path: string, requestId: string): Promise<Response> {
+  if (typeof env.BREBO_SHARED_SECRET !== "string" || env.BREBO_SHARED_SECRET.length < 24) {
+    return errorResponse(503, "bank_not_configured", "Bank provider configuration is incomplete.", requestId);
+  }
+  const auth = await authenticate(request, env, path, "", requestId);
+  if (auth) return auth;
+  if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "Bank data is read-only.", requestId, { Allow: "GET" });
+  if (new URL(request.url).search !== "") return errorResponse(400, "invalid_request", "Bank data does not accept query parameters.", requestId);
+  if (env.MONEYBIRD_BANK_READ_ENABLED !== "enabled") return errorResponse(503, "bank_read_disabled", "Bank read is not enabled.", requestId);
+  if (!env.MONEYBIRD_ACCESS_TOKEN || !/^\d+$/.test(env.MONEYBIRD_ADMINISTRATION_ID ?? "")) {
+    return errorResponse(503, "bank_not_configured", "Bank provider configuration is incomplete.", requestId);
+  }
+  try {
+    const bank = await getMoneybirdBankData(env);
+    return Response.json({ status: "ok", request_id: requestId, provider: "moneybird", bank });
+  } catch (error) {
+    // Never log provider payloads, account numbers, bank descriptions or credentials.
+    const details = error instanceof MoneybirdResponseError
+      ? { category: error.message === "Invalid Moneybird bank response." ? "invalid_bank_response" : "provider_http_error", provider_status: error.status }
+      : { category: "bank_transport_error" };
+    return Response.json({ status:"error", request_id:safeRequestId(requestId), error:{
+      code:"bank_read_failed", message:"Bank provider read failed.", ...details,
+      ...(error instanceof MoneybirdBankResponseError ? { stage:error.stage } : {}),
+    } }, { status:502 });
+  }
 }
 
 async function accountingConnection(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
@@ -164,13 +195,17 @@ async function dispatchSalesInvoice(request: Request, env: Env, path: string, re
   }
 
   const commandHash = await sha256Hex(`sales-invoice:${value.idempotency_key}`);
+  const commandFingerprint = await sha256Hex(bodyResult);
   const guard = env.SALES_INVOICE_DISPATCH_GUARD.getByName(commandHash.slice(0, 2));
   const now = Math.floor(Date.now() / 1_000);
   const started = await guard.begin(commandHash, now + numberSetting(env.OUTBOUND_IDEMPOTENCY_TTL_SECONDS, 2_592_000), now);
   if (!started.accepted) {
     if (started.record.state === "completed" && started.record.response_json) {
       try {
-        return Response.json(JSON.parse(started.record.response_json), { status: 200, headers: { "X-BREBO-Idempotent-Replay": "true" } });
+        const recorded = JSON.parse(started.record.response_json);
+        if (recorded.command_fingerprint !== commandFingerprint)
+          return errorResponse(409, "reconciliation_required", "Stored dispatch command differs or lacks exact command proof; reconcile before retry.", requestId);
+        return Response.json(recorded, { status: 200, headers: { "X-BREBO-Idempotent-Replay": "true" } });
       } catch {
         return errorResponse(500, "dispatch_state_error", "Stored accounting result could not be read.", requestId);
       }
@@ -180,7 +215,7 @@ async function dispatchSalesInvoice(request: Request, env: Env, path: string, re
 
   try {
     const invoice = await createAndSendSalesInvoice(value as unknown as SalesInvoiceDispatch, env);
-    const responsePayload = { status: "ok", request_id: requestId, provider: "moneybird", sales_invoice: invoice };
+    const responsePayload = { status: "ok", request_id: requestId, provider: "moneybird", sales_invoice: invoice, command_fingerprint: commandFingerprint };
     await guard.complete(commandHash, JSON.stringify(responsePayload), Math.floor(Date.now() / 1_000));
     return Response.json(responsePayload);
   } catch (error) {
