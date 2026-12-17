@@ -179,10 +179,24 @@ def _candidate(tables, digest):
     }
 
 
-def read_candidate(directory):
+def candidate_with_commercial(tables, digest):
+    # Both sections are derived from the same verified immutable package.
+    # This is an import preview, not a native commercial price calculation.
+    from import_access_commercial_review import trace
+
+    report = candidate(tables, digest)
+    commercial = trace(tables, digest)
+    require(Decimal(commercial["direct_source_decimal"]) == Decimal(report["source_totals"]["direct_total"]),
+            "commercial_direct_source_mismatch")
+    report["source_commercial_evidence"] = commercial
+    return report
+
+
+def read_candidate(directory, with_commercial=False):
     manifest, tables = read_verified_tables(directory, {
         "dbspecs", "calculaties", "data", "staart", "uren", "tarieven", "uittrekstaten"})
-    return candidate(tables, manifest["source"]["sha256"])
+    mapper = candidate_with_commercial if with_commercial else candidate
+    return mapper(tables, manifest["source"]["sha256"])
 
 
 def summary(report):
@@ -190,6 +204,7 @@ def summary(report):
             "source_row_count": report["source_row_count"],
             "priced_candidate_rows": len(report["pairs"]),
             "unprojected_source_rows": len(report["unprojected_data_ordinals"]),
+            "source_commercial_trace_attached": "source_commercial_evidence" in report,
             "commercial_reconciled": False, "source_identity_verified": False,
             "canonical_import_performed": False, "import_approved": False}
 
@@ -199,12 +214,14 @@ def main():
     parser.add_argument("review_directory", type=Path)
     parser.add_argument("--private-payload", action="store_true",
                         help="Confidential native-gate payload; pipe directly to authorized local checker")
+    parser.add_argument("--with-commercial-trace", action="store_true",
+                        help="Include the independently checked original commercial tail in the private preview")
     args = parser.parse_args()
     if os.geteuid() == 0 or (args.private_payload and sys.stdout.isatty()):
         print("CALC_NATIVE_CANDIDATE_BLOCKED: private_nonroot_pipeline_required", file=sys.stderr)
         return 2
     try:
-        report = read_candidate(args.review_directory)
+        report = read_candidate(args.review_directory, args.with_commercial_trace)
     except CandidateError as e:
         print("CALC_NATIVE_CANDIDATE_BLOCKED: " + str(e), file=sys.stderr)
         return 2
