@@ -556,3 +556,35 @@ CPU/geheugen/expansie- en tijdgrenzen blijven ongewijzigd; zij vormen geen
 filesystem- of netwerk-sandbox voor native parsers. Native .calc-mapping,
 grote-archiefvervolgpasses, retentie, nieuwe relaties/projecten en
 AI-kennisopbouw blijven afzonderlijke vervolgstappen.
+
+
+## Externe calculatierevisies — private datum- en identiteitsreview (#2615)
+
+De bronreader exporteert Access-datums met expliciete ISO-datum-/tijdnotatie,
+maar een lokale Access-tijd heeft niet vanzelf een tijdzone. Gebruik bij een
+bevoegde private review de reeds geverifieerde bronpakketten, bijvoorbeeld:
+
+    python3 -B -E -s scripts/calc/import_access_revision_review.py /private/review/bron-01 --source-timezone Europe/Amsterdam
+
+Kies de tijdzone uitsluitend wanneer de werkelijke bron-tijdzone is vastgesteld;
+Europe/Amsterdam is een voorbeeld, geen standaard. De diagnose controleert
+pakketintegriteit, versie 29 en de ruwe calculatieheaders. Zij normaliseert
+gewijzigd naar UTC, onderscheidt ontbrekende en ongeldige datums, onzekere
+datumprecisie en dubbelzinnige/niet-bestaande lokale tijden rond zomertijd.
+Meerdere headers vereisen scope-review, ook bij identieke controletotalen.
+De CLI toont geen klant- of projectreferentiewaarden; de interne private
+metadata houdt de ruwe datumvelden en docnr/projectnr/offertenr/titel als
+onbewezen aanwijzingen. Niet-gecontroleerde provider- of uploaddatums zijn
+geen automatische vervanging. Een beheerder kan later aantoonbare
+provider-/bestandswijzigingsdatums als afzonderlijke fallback beoordelen.
+
+Na bevestigde koppeling aan één bestaande canonieke calculatie kan
+OfficeCalcExternalRevisionPlan chronologische revisievoorstellen opstellen.
+Bestandsnaam, datum, gelijk bedrag en een lokaal docnr alleen vormen geen
+canonieke identiteit. Bewaar alle bronrecords, inclusief ruwe tijd en
+tijdzonegrondslag, originele SHA-256 en provideridentiteit; dedupliceer
+identieke bytes binnen dezelfde geautoriseerde calculatie. Nagekomen
+historische versies wijzigen nooit bestaande versie-ID's of acceptaties.
+Dit is uitsluitend bronbewijs en een planning: automatische identiteit,
+canonieke versie-opslag, bronaliasregistratie en werkbegrotingskoppeling zijn
+nog niet vrijgegeven. Geen nieuwe database, opslagprovider of productieactie.
