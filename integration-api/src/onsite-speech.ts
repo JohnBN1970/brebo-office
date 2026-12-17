@@ -43,10 +43,8 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
   form.set("model", "gpt-transcribe");
   form.set("response_format","json");
-  if (input.source_language_hint) {
-    const hint = canonicalLanguage(input.source_language_hint);
-    if (hint) form.set("prompt", "Expected speaker language: " + hint);
-  }
+  // Preserve the spoken language and technical quantities; a profile preference is not evidence of the recording language.
+  form.set("prompt", "Transcribe verbatim in the language actually spoken, including language switches. Preserve spoken numbers, dimensions, units and construction terminology. Do not translate, correct measurements, or invent missing words.");
   const controller = new AbortController();
   const configured = Number(env.OPENAI_TIMEOUT_MS);
   const timeout = setTimeout(()=>controller.abort(), Number.isFinite(configured)&&configured>0 ? Math.min(configured,60000):30000);
