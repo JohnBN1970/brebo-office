@@ -71,13 +71,34 @@ export function numericTokens(text: string): string[] {
   return text.match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? [];
 }
 
+// Bind metric units to each number. Unknown forms require review when
+// the other side explicitly identifies a unit. Do not convert quantities.
+function metricUnits(text: string): string[] {
+  const values: string[] = [];
+  for (const match of text.matchAll(/\p{N}+(?:[.,]\p{N}+)*/gu)) {
+    const suffix = text.slice(match.index + match[0].length).trimStart().toLowerCase();
+    const word = suffix.match(/^\p{L}+/u)?.[0] ?? "";
+    if (/^(?:mm|мм|millimet(?:er|re)s?|milimetr(?:y|ów|ů|u)?|milimetri|milimetre|міліметр(?:и|ів)?)$/u.test(word)) {
+      values.push("mm");
+    } else if (/^(?:cm|см|centimet(?:er|re)s?|centymetr(?:y|ów)?|centimetr(?:y|ů|u)?|centimetri|santimetre|сантиметр(?:и|ів)?)$/u.test(word)) {
+      values.push("cm");
+    } else if (/^(?:m|м|met(?:er|re)s?|metr(?:y|ów|ů|u)?|metri|метр(?:и|ів)?)$/u.test(word)) {
+      values.push("m");
+    } else {
+      values.push("");
+    }
+  }
+  return values;
+}
+
 export function previewLanguage(input: LanguageRequest, result: LanguageResult) {
   const source = input.source_language === null ? null : canonicalLanguage(input.source_language);
   const detected = result.detected_language === null ? null : canonicalLanguage(result.detected_language);
   const target = canonicalLanguage(input.target_language);
   const conflict = source !== null && detected !== null && source !== detected;
   const numbersMatch = result.translated_text !== null &&
-    JSON.stringify(numericTokens(input.text)) === JSON.stringify(numericTokens(result.translated_text));
+    JSON.stringify(numericTokens(input.text)) === JSON.stringify(numericTokens(result.translated_text)) &&
+    JSON.stringify(metricUnits(input.text)) === JSON.stringify(metricUnits(result.translated_text));
   const usable = result.status === "translated" && detected !== null && !conflict &&
     numbersMatch && result.translated_text !== null;
   return {

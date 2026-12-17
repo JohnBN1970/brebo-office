@@ -85,3 +85,15 @@ it("retains the transcript and withholds swapped or changed dimensions", () => {
   expect(previewLanguage(input, result({ translated_text: "Рама 1200 × 1250 мм" })).status)
     .toBe("translated");
 });
+
+it("guards the units associated with each number across seven languages", () => {
+  const input = request({ text: "1200 millimeter" });
+  for (const unit of ["mm", "міліметрів", "milimetrów", "milimetrů", "milimetri", "milimetre", "millimetres"]) {
+    expect(previewLanguage(input, result({ translated_text: "1200 " + unit })).status).toBe("translated");
+  }
+  for (const value of ["1200", "1200 m", "1200 cm", "1200 метрів"]) {
+    expect(previewLanguage(input, result({ translated_text: value })).translated_text).toBeNull();
+  }
+  expect(previewLanguage(request({text:"12 cm, 12 mm"}), result({translated_text:"12 mm, 12 cm"})).status)
+    .toBe("uncertain");
+});
