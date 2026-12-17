@@ -484,6 +484,44 @@ class NativeCandidateTests(unittest.TestCase):
         self.assertNotEqual(run().returncode, 0)
 
 
+    def test_absent_formula_column_is_not_a_populated_formula(self):
+        mapper = self.mapper()
+        base = self.fixture()
+        expected = mapper.candidate(base, "a"*64)
+        self.assertTrue(expected["source_rekenstring_column_present"])
+        tables = self.fixture()
+        for row in tables["data"]:
+            row.pop("rekenstring")
+        result = mapper.candidate(tables, "a"*64)
+        self.assertFalse(result["source_rekenstring_column_present"])
+        self.assertFalse(result["source_rule_semantics_verified"])
+        self.assertFalse(result["import_approved"])
+        self.assertEqual(result["pairs"], expected["pairs"])
+        self.assertEqual(result["source_totals"], expected["source_totals"])
+        self.assertTrue(all("rekenstring" not in row for row in tables["data"]))
+        # Missing fields on individual rows are not a supported layout.
+        tables["data"][1]["rekenstring"] = financial.NULL
+        with self.assertRaisesRegex(mapper.CandidateError, "inconsistent_formula_column"):
+            mapper.candidate(tables, "a"*64)
+        # A missing or populated reference never passes as empty.
+        for field in ("recref", "objref", "usref", "celref", "postsoort"):
+            for value in (None, "synthetic-reference"):
+                tables = self.fixture()
+                for row in tables["data"]:
+                    row.pop("rekenstring")
+                if value is None:
+                    tables["data"][0].pop(field)
+                else:
+                    tables["data"][0][field] = value
+                with self.subTest(field=field, value=value):
+                    with self.assertRaisesRegex(mapper.CandidateError, "complex_rule_mapping_required"):
+                        mapper.candidate(tables, "a"*64)
+        # Even with a consistent header, actual formulas are not evaluated.
+        tables = self.fixture()
+        tables["data"][0]["rekenstring"] = "2*1"
+        with self.assertRaisesRegex(mapper.CandidateError, "complex_rule_mapping_required"):
+            mapper.candidate(tables, "a"*64)
+
     def test_candidate_rejects_unproven_scope_and_mapping(self):
         mapper = self.mapper()
         for change in (
@@ -638,7 +676,9 @@ class ExternalStructureTests(unittest.TestCase):
         # Real mapper, fictional 55-row shape: 4 groups, 8 paragraphs,
         # 7 priced leaves, 32 text candidates, 4 closures. No source data.
         t = NativeCandidateTests().commercial_fixture()
-        template = t["data"][0]
+        template = dict(t["data"][0])
+        # Match the reported source layout: the whole CSV lacks rekenstring.
+        template.pop("rekenstring")
         rows = []
         priced = []
         def add(kind, group, paragraph, **fields):
@@ -696,6 +736,8 @@ class ExternalStructureTests(unittest.TestCase):
                 "priced_leaf": 7, "nonfinancial_leaf_candidate": 32,
             })
             native = result["native_candidate"]
+            self.assertFalse(native["source_rekenstring_column_present"])
+            self.assertTrue(all("rekenstring" not in r for r in result["source_records"]))
             self.assertEqual([p["source_key"] for p in native["pairs"]],
                              ["data:" + str(i) for i in priced])
             self.assertEqual(native["source_totals"]["direct_total"], "46.00000000")
