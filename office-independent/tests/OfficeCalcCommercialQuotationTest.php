@@ -103,3 +103,6 @@ $db->prepare('UPDATE office_quotation_versions SET snapshot_json=?,snapshot_sha2
 $expect(OfficeCalculationQuotationDraft::create($db,11,12,1,7)===$quote && $db->query('SELECT snapshot_json FROM office_quotation_versions WHERE version=3')->fetchColumn()===$json,'Legacy snapshot is not silently converted or repriced');
 $expect(OfficeCalculationQuotationDraft::setSalePrice($db,11,$quote,3,7,'1300.00')===4,'Existing manual commercial flow remains available');
 echo 'OFFICE_CALC_COMMERCIAL_QUOTATION='.($mysql?'MARIADB':'SQLITE')."_PASS\n";
+
+
+require_once __DIR__.'/OfficeCalcExternalConfirmationTest.php';

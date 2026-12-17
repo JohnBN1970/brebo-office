@@ -7,13 +7,13 @@ $db->exec("CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calcul
 CREATE TABLE office_order_quotation_numbers(quotation_id INTEGER,quotation_version INTEGER,series_id INTEGER,offer_revision INTEGER,calculation_version INTEGER,snapshot_sha256 TEXT,PRIMARY KEY(quotation_id,quotation_version),UNIQUE(series_id,offer_revision));
 CREATE TABLE office_calc_crm_drafts(id INTEGER,calculation_id INTEGER,opportunity_id INTEGER);
 CREATE TABLE calculations(id INTEGER,office_calculation_id INTEGER);
-CREATE TABLE calculation_versions(id INTEGER,calculation_id INTEGER,version_no INTEGER);
+CREATE TABLE calculation_versions(id INTEGER,calculation_id INTEGER,version_no INTEGER,status TEXT);
 CREATE TABLE office_quotation_versions(quotation_id INTEGER,version INTEGER,snapshot_json TEXT,snapshot_sha256 TEXT);
 CREATE TABLE office_quotation_budget_bindings(quotation_id INTEGER,quotation_version INTEGER,draft_id INTEGER,opportunity_id INTEGER,calculation_version INTEGER,cost_json TEXT,cost_sha256 TEXT);
 INSERT INTO office_order_number_series VALUES(123,456,NULL);
 INSERT INTO office_calc_crm_drafts VALUES(12,456,7);
 INSERT INTO calculations VALUES(55,456);
-INSERT INTO calculation_versions VALUES(21,55,1);
+INSERT INTO calculation_versions VALUES(21,55,1,'draft'),(22,55,2,'external_history');
 INSERT INTO office_quotation_versions VALUES(30,1,'{}',NULL),(31,1,'{}',NULL)");
 $db->prepare('UPDATE office_quotation_versions SET snapshot_sha256=?')->execute([hash('sha256','{}')]);
 $db->beginTransaction();

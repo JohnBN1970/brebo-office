@@ -25,11 +25,11 @@ final class OfficeCalculationQuotationDraft
         $db->beginTransaction();
         try {
             $lock = $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql' ? ' FOR UPDATE' : '';
-            $q = $db->prepare('SELECT d.calculation_id, o.relation_id,o.contact_id,o.title,o.currency, c.id AS native_id, v.id AS version_id,v.direct_cost
+            $q = $db->prepare('SELECT d.calculation_id, o.relation_id,o.contact_id,o.title,o.currency, c.id AS native_id, v.id AS version_id,v.direct_cost,v.status AS version_status
                 FROM office_calc_crm_drafts d
                 JOIN office_crm_opportunities o ON o.id=d.opportunity_id
                 JOIN calculations c ON c.office_calculation_id=d.calculation_id
-                JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=?
+                JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? AND v.status<>\'external_history\'
                 JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
                 WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL AND o.status=\'open\'
                   AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id))'.$lock);
@@ -38,6 +38,7 @@ final class OfficeCalculationQuotationDraft
             if (count($sources) !== 1) throw new DomainException('Unieke calculatiebron niet beschikbaar.');
             $source = $sources[0];
 
+            $externalConfirmed=$source['version_status']==='external_confirmed';
             $commercialEnabled = \Brebo\Office\Calculation\OfficeCalcCommercialRepository::available();
             $existing = $db->prepare('SELECT b.quotation_id,q.version,q.amount_ex_vat_cents,v.snapshot_json,b.cost_json,b.cost_sha256 FROM office_quotation_budget_bindings b
                 JOIN office_quotations q ON q.id=b.quotation_id
@@ -53,7 +54,7 @@ final class OfficeCalculationQuotationDraft
             $rows=$lines->fetchAll(PDO::FETCH_ASSOC);
             if ($rows === []) throw new DomainException('Geen calculatieregels.');
             $sourceHash=self::sourceHash($rows,(string)$source['direct_cost']);
-            $manualExisting=$found!==false && !isset($existingSnapshot['commercial_breakdown']);
+            $manualExisting=!$externalConfirmed && $found!==false && !isset($existingSnapshot['commercial_breakdown']);
             if ($manualExisting) {
                 $bound=json_decode((string)$found['cost_json'],true,512,JSON_THROW_ON_ERROR);
                 $hasRules=false;
@@ -85,6 +86,9 @@ final class OfficeCalculationQuotationDraft
                         'unit_cost_decimal'=>$unit,
                         'description'=>(string)$line['description']
                     ];
+                    // Imported cost records have no verified building assignment.
+                    // Bind the explicit project-level scope; never guess a building.
+                    if ($externalConfirmed) $costLines[array_key_last($costLines)]['building_id']=null;
                     $sum=bcadd($sum,bcmul($quantity,$unit,8),8);
                 }
             }
@@ -107,7 +111,12 @@ final class OfficeCalculationQuotationDraft
                 'execution_snapshot_schema'=>1,
                 'lines'=>$customerLines
             ];
-            if ($commercialEnabled && !$manualExisting) {
+            if ($externalConfirmed) {
+                require_once __DIR__.'/../Calculation/OfficeCalcExternalHistoryStore.php';
+                $snapshot['commercial_breakdown']=\Brebo\Office\Calculation\OfficeCalcExternalHistoryStore::confirmedCommercialSnapshot($db,(int)$source['version_id']);
+                $snapshot['commercial_sale_price_ex_vat']=$snapshot['commercial_breakdown']['sales_price_ex_vat'];
+                $snapshot['amount_ex_vat_cents']=$snapshot['commercial_breakdown']['amount_ex_vat_cents'];
+            } elseif ($commercialEnabled && !$manualExisting) {
                 $commercial = new \Brebo\Office\Calculation\OfficeCalcCommercialRepository($db);
                 $commercial->refreshVersion((int)$source['version_id']);
                 $snapshot['commercial_breakdown'] = $commercial->snapshotForVersion((int)$source['version_id']);
@@ -144,7 +153,7 @@ final class OfficeCalculationQuotationDraft
             $create=$db->prepare('INSERT INTO office_quotations (relation_id,opportunity_id,contact_id,calculation_id,calculation_version,quotation_type,title,status,currency,version,created_by) VALUES (?,?,?,?,?,\'project\',?,\'draft\',?,1,?)');
             $create->execute([(int)$source['relation_id'],$dealId,$source['contact_id'],(int)$source['calculation_id'],$versionNo,(string)$source['title'],(string)$source['currency'],$actor]);
             $quotationId=(int)$db->lastInsertId();
-            if ($commercialEnabled) {
+            if ($commercialEnabled || $externalConfirmed) {
                 $amount=$db->prepare('UPDATE office_quotations SET amount_ex_vat_cents=? WHERE id=?');
                 $amount->execute([$snapshot['amount_ex_vat_cents'],$quotationId]);
             }
@@ -173,7 +182,7 @@ final class OfficeCalculationQuotationDraft
             $snapshot=json_decode($row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
             if (!is_array($snapshot)) throw new DomainException('Ongeldige offerteversie.');
             self::assertCostSnapshot($db,$row);
-            if (isset($snapshot['commercial_breakdown'])) {
+            if ($row['version_status']==='external_confirmed'||isset($snapshot['commercial_breakdown'])) {
                 self::assertCommercialSnapshot($db, $row, $snapshot);
                 if (($snapshot['commercial_breakdown']['amount_ex_vat_cents'] ?? null) !== $cents) {
                     throw new DomainException('Pas de commerciële correctie in de calculatie aan en vernieuw daarna dit offerteconcept.');
@@ -220,7 +229,7 @@ final class OfficeCalculationQuotationDraft
             }
             $snapshot = json_decode($row['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
             self::assertCostSnapshot($db,$row);
-            if (isset($snapshot['commercial_breakdown'])) self::assertCommercialSnapshot($db, $row, $snapshot);
+            if ($row['version_status']==='external_confirmed'||isset($snapshot['commercial_breakdown'])) self::assertCommercialSnapshot($db, $row, $snapshot);
             if (!is_int($snapshot['amount_ex_vat_cents'] ?? null) || $snapshot['amount_ex_vat_cents'] < 1
                 || (string)$snapshot['amount_ex_vat_cents'] !== (string)$row['amount_ex_vat_cents']) {
                 throw new DomainException('Leg eerst een geldige verkoopprijs vast.');
@@ -240,7 +249,7 @@ final class OfficeCalculationQuotationDraft
     {
         $source = $db->prepare("SELECT v.snapshot_json,v.snapshot_sha256,b.draft_id,b.calculation_version,b.cost_json,b.cost_sha256,
                 q.created_by AS quotation_creator,v.created_by AS version_creator,q.amount_ex_vat_cents,o.stage,
-                d.calculation_id AS office_calculation_id,c.id AS native_id,cv.id AS native_version_id
+                d.calculation_id AS office_calculation_id,c.id AS native_id,cv.id AS native_version_id,cv.status AS version_status
             FROM office_quotations q
             JOIN office_crm_opportunities o ON o.id=q.opportunity_id AND o.status='open' AND o.relation_id=q.relation_id
             JOIN office_quotation_versions v ON v.quotation_id=q.id AND v.version=q.version
@@ -248,7 +257,7 @@ final class OfficeCalculationQuotationDraft
               AND b.opportunity_id=q.opportunity_id AND b.calculation_version=q.calculation_version
             JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=b.opportunity_id AND d.project_id IS NULL
             JOIN calculations c ON c.office_calculation_id=d.calculation_id AND c.office_project_id IS NULL
-            JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.version_no=b.calculation_version
+            JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.version_no=b.calculation_version AND cv.status<>'external_history'
             JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
             WHERE q.id=? AND q.opportunity_id=? AND q.version=? AND q.status='draft' AND q.calculation_id IN (d.calculation_id,c.id)
               AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id))".
@@ -272,7 +281,16 @@ final class OfficeCalculationQuotationDraft
     private static function assertCommercialSnapshot(PDO $db, array $row, array $snapshot): void
     {
         $bound = $snapshot['commercial_breakdown'] ?? null;
-        if (!is_array($bound) || !\Brebo\Office\Calculation\OfficeCalcCommercialRepository::available()) {
+        if (!is_array($bound)) throw new DomainException('De vastgelegde commerciële bron ontbreekt.');
+        if ($row['version_status']==='external_confirmed') {
+            require_once __DIR__.'/../Calculation/OfficeCalcExternalHistoryStore.php';
+            $current=\Brebo\Office\Calculation\OfficeCalcExternalHistoryStore::confirmedCommercialSnapshot($db,(int)$row['native_version_id']);
+            if ($current!==$bound||($snapshot['amount_ex_vat_cents']??null)!==$current['amount_ex_vat_cents']
+                ||($snapshot['commercial_sale_price_ex_vat']??null)!==$current['sales_price_ex_vat'])
+                throw new DomainException('De bevestigde bronprijs wijkt af.');
+            return;
+        }
+        if (!\Brebo\Office\Calculation\OfficeCalcCommercialRepository::available()) {
             throw new DomainException('De vastgelegde commerciële calculatie kan niet worden gecontroleerd.');
         }
         $current = (new \Brebo\Office\Calculation\OfficeCalcCommercialRepository($db))->snapshotForVersion((int)$row['native_version_id']);
