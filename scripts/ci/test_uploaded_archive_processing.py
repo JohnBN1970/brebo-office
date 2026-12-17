@@ -61,6 +61,50 @@ class UploadInventoryTests(unittest.TestCase):
     def status(self, job):
         return self.php("echo json_encode($s->status('7',$argv[3]));", job)
 
+    def test_deal_calc_queue_is_scoped_and_never_approved(self):
+        import review_uploaded_calc as calc
+        data = b"\x00\x01\x00\x00Standard Jet DB" + b"\x00" * 100
+        job = self.php(
+            "$b=stream_get_contents(STDIN);$j=$s->beginCalcPreview('7','pilot.calc',strlen($b),14,3);"
+            "echo json_encode($s->chunk('7',$j['id'],0,$b,hash('sha256',$b)));", data=data)
+        self.assertEqual(job["kind"], "calc_preview")
+        self.assertEqual(job["deal_revision"], 3)
+        self.assertEqual(self.php("echo json_encode($s->list('7'));"), [])
+        self.assertEqual(self.php("echo json_encode($s->listCalcPreviews('8',14));"), [])
+        self.assertEqual(self.php("echo json_encode($s->listCalcPreviews('7',15));"), [])
+        self.assertEqual(len(self.php("echo json_encode($s->listCalcPreviews('7',14));")), 1)
+        with self.assertRaisesRegex(preview.ReviewError, "not_received_or_forbidden"):
+            worker.process(self.root, "7", job["id"])
+        with self.assertRaisesRegex(preview.ReviewError, "not_received_or_forbidden"):
+            worker.process(self.root, "8", job["id"], calc_preview=True)
+        evidence = {"source_sha256": hashlib.sha256(data).hexdigest(),
+                    "source_manifest_sha256": "a"*64, "record_count": 55, "line_count": 7,
+                    "structure_semantics_verified": False, "commercial_reconciled": False,
+                    "import_approved": False}
+        with patch.object(calc,"review_received_calc",return_value=evidence):
+            result = worker.process(self.root,"7",job["id"],calc_preview=True,pending_only=True)
+        self.assertEqual(result["state"], "calc_preview_ready")
+        self.assertFalse(result["canonical_records_created"])
+        self.assertFalse(result["import_approved"])
+        status = self.status(job["id"])["inventory"]
+        self.assertEqual(status["record_count"], 55)
+        self.assertEqual(status["line_count"], 7)
+        self.assertEqual((self.root/job["id"]/"archive.bin").read_bytes(),data)
+        self.assertEqual(worker.process(self.root,"7",job["id"],calc_preview=True,pending_only=True),
+                         {"state":"skipped_not_pending"})
+        # Original source, scope and boundary are checked independently.
+        path=self.root/job["id"]/"inventory-status.json"
+        bad=json.loads(path.read_text())
+        bad["deal_revision"]=4
+        path.chmod(0o600)
+        path.write_text(json.dumps(bad))
+        self.assertEqual(self.status(job["id"])["inventory"]["state"],"inventory_status_unavailable")
+        (self.root/job["id"]/"archive.bin").write_bytes(data[:-1]+b"x")
+        with patch.object(calc,"review_received_calc",return_value=evidence) as reader:
+            changed=worker.process(self.root,"7",job["id"],calc_preview=True)
+        self.assertEqual(changed["state"],"blocked")
+        reader.assert_not_called()
+
     def test_exact_upload_to_inventory_and_status(self):
         data = self.zip([("Archief/Project A/Tekeningen/gevel.pdf", b"drawing"),
                          ("Archief/Project A/Calculaties/raming.calc", b"fixture"),

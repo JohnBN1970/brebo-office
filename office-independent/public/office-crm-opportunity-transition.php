@@ -52,11 +52,61 @@ $next=$item['status']==='open' ? (\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$item[
 $directEnabled=\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_ENABLED')==='enabled'
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_SCHEMA_VERIFIED')==='enabled';
+// Test-only original .calc preview. Independent of calculation editor/launch flags.
+$calcPreviewAccess=false;
+if (\Brebo\Office\Intake\OfficeMount::isTest() && $operator->canEditCrm
+    && getenv('OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED')==='enabled'
+    && getenv('OFFICE_TEST_CALC_EXTERNAL_PREVIEW_ENABLED')==='enabled'
+    && $item['status']==='open' && in_array($item['stage'],['prospect','opportunity','proposal','negotiation'],true)) {
+    require_once dirname(__DIR__).'/src/Approval/OfficeTestSiteAdministratorAccess.php';
+    require_once dirname(__DIR__).'/src/Documents/OfficeArchiveUpload.php';
+    try {
+        $archiveRoot=realpath(getenv('OFFICE_ARCHIVE_UPLOAD_ROOT')?:'/');
+        $calcRoot=realpath(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'/');
+        $separateRoot=is_string($archiveRoot)&&is_string($calcRoot)&&$archiveRoot!=='/'&&$calcRoot!=='/'
+            && $archiveRoot!==$calcRoot && !str_starts_with($calcRoot,$archiveRoot.'/')
+            && !str_starts_with($archiveRoot,$calcRoot.'/');
+        $calcPreviewAccess=$separateRoot && $db->query('SELECT DATABASE()')->fetchColumn()==='brebo_office_test'
+            && (new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($db))->isAuthorized((string)$operator->operatorId,true);
+    } catch (Throwable $e) { $calcPreviewAccess=false; }
+}
 if ($method==='POST') {
     if (!is_string($_POST['csrf']??null) || !hash_equals((string)$_SESSION['crm_opportunity_csrf'],$_POST['csrf'])) {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='preview_external_calc') {
+        if (!$calcPreviewAccess) {http_response_code(403);exit('Externe calculatieproef niet vrijgegeven.');}
+        $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
+        $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
+        if (($origin!==''&&!hash_equals('https://'.$allowed,$origin))
+            || ($fetchSite!==''&&!in_array($fetchSite,['same-origin','none'],true))) {http_response_code(403);exit;}
+        $store=null;$job=null;$actor=(string)$operator->operatorId;
+        try {
+            $rev=filter_var($_POST['deal_revision']??null,FILTER_VALIDATE_INT);
+            $file=$_FILES['external_calc']??null;
+            if ($rev!==(int)$item['revision'] || !is_array($file) || ($file['error']??null)!==UPLOAD_ERR_OK
+                || !is_string($file['name']??null) || !is_string($file['tmp_name']??null)
+                || !is_int($file['size']??null) || $file['size']<24
+                || $file['size']>\Brebo\Office\Documents\OfficeArchiveUpload::MAX_CALC_PREVIEW_BYTES
+                || !is_uploaded_file($file['tmp_name'])) throw new DomainException('calc_upload_invalid');
+            $bytes=file_get_contents($file['tmp_name'],false,null,0,\Brebo\Office\Documents\OfficeArchiveUpload::MAX_CALC_PREVIEW_BYTES+1);
+            if (!is_string($bytes)||strlen($bytes)!==$file['size']||substr($bytes,0,19)!=="\x00\x01\x00\x00Standard Jet DB")
+                throw new DomainException('calc_source_invalid');
+            $store=new \Brebo\Office\Documents\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'');
+            $job=$store->beginCalcPreview($actor,$file['name'],strlen($bytes),$id,$rev);
+            $store->chunk($actor,$job['id'],0,$bytes,hash('sha256',$bytes));
+            $message='Bron ontvangen. De afgeschermde importworker voert de leesproef uit. Vernieuw dit tabblad om de uitslag te zien.';
+        } catch (Throwable $e) {
+            if ($store!==null && $job!==null) {
+                try { $store->cancel($actor,$job['id']); } catch (Throwable $ignored) {}
+            }
+            $message='De bron is niet bevestigd. Controleer het .calc-bestand (maximaal 8 MiB), de Deal-revisie en de importopslag.';
+        }
+        $_SESSION['external_calc_preview_notice']=['actor'=>$actor,'deal'=>$id,'message'=>$message];
+        $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=calculaties',true,303);exit;
+    }
     if (in_array($action,['customer_intake_issue','customer_intake_send','customer_intake_revoke','customer_intake_review'],true)) {
         require_once dirname(__DIR__).'/src/Crm/OfficeDealCustomerIntakePanel.php';
         $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
@@ -823,6 +873,39 @@ if ($tab==='calculaties' && $item['status']==='open'
     echo '<p><a href="/office-test/calculatie/start?opportunity_id='.$id.'">Calculatie starten of openen</a> · zonder projectaanmaak</p>';
 }
 
+
+if ($tab==='calculaties' && $calcPreviewAccess) {
+    $actor=(string)$operator->operatorId;
+    echo '<section><h2>Bestaande .calc controleren</h2><p>Office-test · leesproef van het originele bestand, zonder actieve calculatie of projectaanmaak.</p>';
+    $notice=$_SESSION['external_calc_preview_notice']??null;
+    if (is_array($notice) && ($notice['actor']??null)===$actor && ($notice['deal']??null)===$id) {
+        echo '<p role="status">'.$h($notice['message']).'</p>';
+        unset($_SESSION['external_calc_preview_notice']);
+    }
+    try {
+        $store=new \Brebo\Office\Documents\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'');
+        $jobs=$store->listCalcPreviews($actor,$id);
+        echo '<form method="post" enctype="multipart/form-data" action="'.$h('/office-test/crm/verkoopkansen/fase?id='.$id.'&tab=calculaties').'">';
+        echo '<input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="preview_external_calc"><input type="hidden" name="deal_revision" value="'.$h($item['revision']).'">';
+        echo '<label>Origineel .calc-bestand (max. 8 MiB) <input type="file" name="external_calc" accept=".calc" required></label> <button type="submit">Bestand controleren</button></form>';
+        if ($jobs) echo '<p><a href="'.$h('/office-test/crm/verkoopkansen/fase?id='.$id.'&tab=calculaties').'">Status vernieuwen</a></p><ul>';
+        foreach ($jobs as $job) {
+            $r=$job['inventory'];$state=$r['state'];
+            $label=match($state) {
+                'awaiting_inventory'=>'Wacht op de importworker',
+                'processing'=>'Wordt gecontroleerd',
+                'calc_preview_ready'=>'Leesproef geslaagd · '.$r['record_count'].' bronrecords · '.$r['line_count'].' exact gecontroleerde prijsregels',
+                'blocked'=>'Geblokkeerd · aanvullende controle nodig ('.($r['reason']??'inventory_blocked').')',
+                'not_received'=>'Ontvangst onvolledig',
+                default=>'Status tijdelijk niet beschikbaar',
+            };
+            if ($job['deal_revision']!==(int)$item['revision']) $label.=' · eerdere Deal-revisie';
+            echo '<li>'.$h($job['name']).' — '.$h($label).'</li>';
+        }
+        if ($jobs) echo '</ul>';
+    } catch (Throwable $e) { echo '<p role="status">Private importopslag niet beschikbaar.</p>'; }
+    echo '</section>';
+}
 
 // A won CRM stage alone is not proof of a created Office project.
 // Show only a persisted transfer; never invent a project link.

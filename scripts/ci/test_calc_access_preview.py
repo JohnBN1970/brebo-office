@@ -757,6 +757,26 @@ class ExternalStructureTests(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertEqual(json.loads(proc.stdout), structure_review.summary(result))
             if verify_native:
+                import review_uploaded_calc as uploaded
+                import shutil
+                job=root/"upload"
+                job.mkdir(mode=0o700)
+                (job/"archive.bin").write_bytes(source.read_bytes())
+                original_review=uploaded.preview.review
+                original_run=subprocess.run
+                def run(cmd, **kwargs):
+                    if cmd[0]=="/usr/bin/php":
+                        cmd=[shutil.which("php"),*cmd[1:]]
+                    return original_run(cmd,**kwargs)
+                with patch.object(uploaded.preview,"review",side_effect=lambda s,p: original_review(s,p,PackageReader())), \
+                     patch.object(uploaded.subprocess,"run",side_effect=run):
+                    verified=uploaded.review_received_calc(job,manifest["source"]["sha256"],source.stat().st_size)
+                self.assertEqual(verified["record_count"],55)
+                self.assertEqual(verified["line_count"],7)
+                self.assertFalse(verified["import_approved"])
+                self.assertEqual({p.name for p in job.iterdir()},{"archive.bin"})
+                with self.assertRaisesRegex(uploaded.preview.ReviewError,"source_changed"):
+                    uploaded.review_received_calc(job,"0"*64,source.stat().st_size)
                 checker = Path(__file__).resolve().parents[1] / "calc/review_native_calc_candidate.php"
                 def check(payload):
                     return subprocess.run(["php", str(checker)], input=json.dumps(payload),

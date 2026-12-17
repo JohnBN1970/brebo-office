@@ -43,17 +43,21 @@ try {
     // Read-only probe; intentionally independent of feature flags and DB.
     if ($argc===2 && $argv[1]==='--check-runtime') {
         $code=$run(['--check-runtime']);
-        if ($code===0) echo "OFFICE_ARCHIVE_CLI_RUNTIME=PASS\n";
+        if ($code===0) {
+            echo "OFFICE_ARCHIVE_CLI_RUNTIME=PASS\n";
+            echo "OFFICE_CALC_PREVIEW_BCMATH=".(extension_loaded('bcmath')?'AVAILABLE':'NOT_AVAILABLE')."\n";
+        }
         exit($code);
     }
     if (!OfficeMount::isTest() || getenv('OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED') !== 'enabled')
         throw new RuntimeException('worker_not_enabled');
     $automatic=$argc===2 && $argv[1]==='--next';
-    $owner=null; $job=null;
+    $owner=null; $job=null; $calcOnly=false;
     if (!$automatic) {
-        $options=getopt('', ['owner:','job:'], $rest);
+        $options=getopt('', ['owner:','job:','calc-preview'], $rest);
         $owner=$options['owner']??null; $job=$options['job']??null;
-        if ($rest !== $argc || count($options)!==2 || !is_string($owner) || !preg_match('/^[1-9][0-9]{0,18}$/D',$owner)
+        $calcOnly=array_key_exists('calc-preview',$options);
+        if ($rest !== $argc || count($options)!==($calcOnly?3:2) || !is_string($owner) || !preg_match('/^[1-9][0-9]{0,18}$/D',$owner)
             || !is_string($job) || !preg_match('/^[a-f0-9]{32}$/D',$job))
             throw new RuntimeException('worker_scope_invalid');
     }
@@ -64,17 +68,36 @@ try {
     $access=new OfficeTestSiteAdministratorAccess($db);
     $root=getenv('OFFICE_ARCHIVE_UPLOAD_ROOT')?:'';
     $store=new OfficeArchiveUpload($root);
+    $calcEnabled=getenv('OFFICE_TEST_CALC_EXTERNAL_PREVIEW_ENABLED')==='enabled';
+    $calcPath=getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'';
+    $archiveResolved=realpath($root);
+    $calcResolved=$calcPath!==''?realpath($calcPath):false;
+    $separateCalcRoot=$calcEnabled && is_string($archiveResolved) && is_string($calcResolved)
+        && $archiveResolved!=='/' && $calcResolved!=='/' && $calcResolved!==$archiveResolved
+        && !str_starts_with($calcResolved,$archiveResolved.'/') && !str_starts_with($archiveResolved,$calcResolved.'/');
+    if ($calcOnly) {
+        if (!$separateCalcRoot) throw new RuntimeException('worker_calc_root_invalid');
+        $root=$calcPath; $store=new OfficeArchiveUpload($root);
+    }
     if ($automatic) {
         $candidate=$store->nextPendingInventory(static fn(string $id):bool=>$access->isAuthorized($id,true));
+        if ($candidate===null && $separateCalcRoot) {
+            $root=$calcPath; $store=new OfficeArchiveUpload($root);
+            $candidate=$store->nextPendingInventory(static fn(string $id):bool=>$access->isAuthorized($id,true));
+            $calcOnly=true;
+        }
         if ($candidate===null) { echo "OFFICE_UPLOAD_INVENTORY no_pending_job\n"; exit(0); }
         $owner=$candidate['owner']; $job=$candidate['id'];
     }
     if (!$access->isAuthorized($owner,true)) throw new RuntimeException('worker_forbidden');
     $status=$store->status($owner,$job);
+    if ($calcOnly !== (($status['kind']??null)==='calc_preview'))
+        throw new RuntimeException('worker_scope_invalid');
     if ($status['state'] !== 'received_unverified') throw new RuntimeException('upload_not_received');
     unset($access,$db,$store,$status,$candidate);
     $arguments=['--root',$root,'--owner',$owner,'--job',$job];
     if ($automatic) $arguments[]='--pending-only';
+    if ($calcOnly) $arguments[]='--calc-preview';
     exit($run($arguments));
 } catch (Throwable $e) {
     fwrite(STDERR,"OFFICE_UPLOAD_INVENTORY_BLOCKED authorization_or_worker_unavailable\n");

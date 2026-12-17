@@ -5,7 +5,17 @@ declare(strict_types=1);
 // web endpoint. Input must come from an authorized private source review.
 // No database access or source/Deal identity, commercial or import approval.
 if (PHP_SAPI !== 'cli') {http_response_code(404);exit(2);}
-require_once __DIR__.'/../../office-independent/src/Calculation/OfficeCalcExternalImportPreflight.php';
+$base=dirname(__DIR__,2);
+if (basename(__DIR__)==='archive-worker' && basename(dirname(__DIR__))==='runtime') {
+    $marker=$base.'/.office-source-sha';
+    if (!preg_match('/^[a-f0-9]{40}$/D',basename($base)) || !is_file($marker) || is_link($marker)
+        || trim((string)file_get_contents($marker))!==basename($base)) exit(2);
+    $preflight=$base.'/src/Calculation/OfficeCalcExternalImportPreflight.php';
+} elseif (basename(__DIR__)==='calc' && basename(dirname(__DIR__))==='scripts') {
+    $preflight=$base.'/office-independent/src/Calculation/OfficeCalcExternalImportPreflight.php';
+} else exit(2);
+if (!is_file($preflight) || is_link($preflight)) exit(2);
+require_once $preflight;
 
 try {
     $limit=32*1024*1024;

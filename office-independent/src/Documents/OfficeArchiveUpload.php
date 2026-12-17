@@ -17,6 +17,7 @@ final class OfficeArchiveUpload
     public const SCOPE_BYTES = 50 * 1024 ** 3;
     public const RESERVE_BYTES = 5 * 1024 ** 3;
     public const CHUNK_BYTES = 8 * 1024 ** 2;
+    public const MAX_CALC_PREVIEW_BYTES = self::CHUNK_BYTES;
     private const INVENTORY_BUFFER = 512 * 1024 ** 2;
     private const INVENTORY_JOB_RESERVE = 215 * 1024 ** 2;
     private const DECISION_LIMIT = 12 * 1024 ** 2;
@@ -90,6 +91,22 @@ final class OfficeArchiveUpload
             && preg_match('/\.(?:zip|tar|tgz|tar\.gz|tar\.bz2|tar\.xz)$/iD', $name) === 1;
     }
 
+    private function validCalcName(string $name): bool
+    {
+        return strlen($name) <= 255 && !preg_match('/[\/\\\\\x00-\x1f\x7f]/', $name)
+            && preg_match('/\.calc$/iD', $name) === 1;
+    }
+
+    private function validSource(array $job): bool
+    {
+        if (!is_string($job['name']??null)) return false;
+        if (!isset($job['kind'])) return $this->validName($job['name']);
+        return $job['kind']==='calc_preview' && $this->validCalcName($job['name'])
+            && is_int($job['deal_id']??null) && $job['deal_id']>0
+            && is_int($job['deal_revision']??null) && $job['deal_revision']>0
+            && is_int($job['size']??null) && $job['size']>=24 && $job['size']<=self::MAX_CALC_PREVIEW_BYTES;
+    }
+
     private function load(string $id): array
     {
         if (!preg_match('/^[a-f0-9]{32}$/D', $id)) throw new DomainException('upload_not_found');
@@ -102,7 +119,7 @@ final class OfficeArchiveUpload
         $data = json_decode((string)file_get_contents($meta), true, 16, JSON_THROW_ON_ERROR);
         if (!is_array($data) || ($data['id'] ?? null) !== $id
             || !is_string($data['owner'] ?? null) || !preg_match('/^[1-9][0-9]{0,18}$/D', $data['owner'])
-            || !is_string($data['name'] ?? null) || !$this->validName($data['name'])
+            || !$this->validSource($data)
             || !is_int($data['size'] ?? null) || $data['size'] < 1 || $data['size'] > self::MAX_BYTES
             || !is_int($data['offset'] ?? null) || $data['offset'] < 0 || $data['offset'] > $data['size']
             || !is_int($data['created_at'] ?? null)
@@ -190,9 +207,28 @@ final class OfficeArchiveUpload
                 || ($r['chunk_commitment']??null)!==hash('sha256',implode('',$job['hashes']))
                 || ($r['canonical_records_created']??null)!==false || ($r['knowledge_approved']??null)!==false
                 || !is_int($r['updated_at']??null)
-                || !in_array($r['state']??null,['processing','blocked','inventory_ready','inventory_ready_with_errors'],true))
+                || !in_array($r['state']??null,['processing','blocked','inventory_ready','inventory_ready_with_errors','calc_preview_ready'],true))
                 throw new RuntimeException('invalid_inventory');
+            $isCalc=($job['kind']??null)==='calc_preview';
+            if ($isCalc !== (($r['kind']??null)==='calc_preview')
+                || ($isCalc && (($r['deal_id']??null)!==$job['deal_id'] || ($r['deal_revision']??null)!==$job['deal_revision']))
+                || ($isCalc && str_starts_with($r['state'],'inventory_ready'))
+                || (!$isCalc && $r['state']==='calc_preview_ready')) throw new RuntimeException('invalid_inventory');
             $out=['state'=>$r['state'],'updated_at'=>$r['updated_at']];
+            if ($r['state']==='calc_preview_ready') {
+                foreach (['source_sha256','source_manifest_sha256'] as $key) {
+                    if (!is_string($r[$key]??null)||!preg_match('/^[a-f0-9]{64}$/D',$r[$key])) throw new RuntimeException('invalid_inventory');
+                    $out[$key]=$r[$key];
+                }
+                foreach (['record_count','line_count'] as $key) {
+                    if (!is_int($r[$key]??null)||$r[$key]<1||$r[$key]>10000) throw new RuntimeException('invalid_inventory');
+                    $out[$key]=$r[$key];
+                }
+                if ($out['line_count']>$out['record_count'] || ($r['import_approved']??null)!==false
+                    || ($r['structure_semantics_verified']??null)!==false || ($r['commercial_reconciled']??null)!==false)
+                    throw new RuntimeException('invalid_inventory');
+                return $out;
+            }
             if ($r['state']==='blocked') {
                 $out['reason']=is_string($r['reason']??null)&&preg_match('/^(?:upload_inventory|calc_archive)_[a-z0-9_]{1,90}$/D',$r['reason'])?$r['reason']:'inventory_blocked';
             } elseif (str_starts_with($r['state'],'inventory_ready')) {
@@ -270,9 +306,22 @@ final class OfficeArchiveUpload
     {
         $this->owner($owner);
         return $this->locked(function () use ($owner) {
-            $rows = array_filter($this->all(), static fn(array $job): bool => $job['owner'] === $owner);
+            $rows = array_filter($this->all(), static fn(array $job): bool => $job['owner'] === $owner && !isset($job['kind']));
             usort($rows, static fn(array $a, array $b): int => $b['created_at'] <=> $a['created_at']);
             return array_map(fn(array $job): array => $this->publicData($job), array_values($rows));
+        });
+    }
+
+    /** A Deal only displays the owner's own source previews; never another Deal's files. */
+    public function listCalcPreviews(string $owner, int $dealId): array
+    {
+        $this->owner($owner);
+        if ($dealId<1) throw new DomainException('upload_invalid_deal');
+        return $this->locked(function () use ($owner,$dealId) {
+            $rows=array_filter($this->all(),static fn(array $job):bool=>$job['owner']===$owner
+                && ($job['kind']??null)==='calc_preview' && $job['deal_id']===$dealId);
+            usort($rows,static fn(array $a,array $b):int=>($b['created_at']<=>$a['created_at'])?:strcmp($b['id'],$a['id']));
+            return array_map(fn(array $job):array=>$this->publicData($job),array_values($rows));
         });
     }
 
@@ -606,7 +655,21 @@ final class OfficeArchiveUpload
         $this->owner($owner);
         if (!$this->validName($name) || $size < 1 || $size > self::MAX_BYTES)
             throw new DomainException('upload_invalid_archive');
-        return $this->locked(function () use ($owner, $name, $size) {
+        return $this->beginSource($owner,$name,$size,[]);
+    }
+
+    /** Test pilot only. Same owner quota, upload lock and immutable received bytes. */
+    public function beginCalcPreview(string $owner, string $name, int $size, int $dealId, int $revision): array
+    {
+        $this->owner($owner);
+        $scope=['kind'=>'calc_preview','deal_id'=>$dealId,'deal_revision'=>$revision];
+        if (!$this->validSource(['name'=>$name,'size'=>$size]+$scope)) throw new DomainException('upload_invalid_calc');
+        return $this->beginSource($owner,$name,$size,$scope);
+    }
+
+    private function beginSource(string $owner, string $name, int $size, array $scope): array
+    {
+        return $this->locked(function () use ($owner, $name, $size, $scope) {
             $jobs = $this->all();
             $reserved = $size + self::INVENTORY_JOB_RESERVE;
             $open = 0;
@@ -626,7 +689,7 @@ final class OfficeArchiveUpload
                 fclose($f);
                 if (!chmod($dir.'/archive.bin', 0600)) throw new RuntimeException('upload_storage_unavailable');
                 $job = ['id'=>$id, 'owner'=>$owner, 'name'=>$name, 'size'=>$size, 'offset'=>0,
-                    'hashes'=>[], 'state'=>'receiving', 'created_at'=>time()];
+                    'hashes'=>[], 'state'=>'receiving', 'created_at'=>time()]+$scope;
                 $this->persist($job);
                 return $this->publicData($job, true);
             } catch (\Throwable $e) {
