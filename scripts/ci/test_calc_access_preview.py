@@ -431,9 +431,7 @@ class NativeCandidateTests(unittest.TestCase):
         self.assertNotIn("Synthetic", result.stderr)
 
 
-    def test_native_candidate_with_same_source_commercial_trace(self):
-        import subprocess
-        mapper = self.mapper()
+    def commercial_fixture(self):
         tables = self.fixture()
         # Fill the original trace controls for this synthetic source only.
         for n, r in enumerate(tables["staart"]):
@@ -452,6 +450,12 @@ class NativeCandidateTests(unittest.TestCase):
                 r.update(itemstyle="32", percentage="0.09")
             elif r["itemtype"] == "128":
                 r.update(bedrag="50.60", subtotaal="10.63")
+        return tables
+
+    def test_native_candidate_with_same_source_commercial_trace(self):
+        import subprocess
+        mapper = self.mapper()
+        tables = self.commercial_fixture()
         import sys
         from unittest.mock import patch
         with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]/"calc"), *sys.path]):
@@ -617,9 +621,116 @@ class ExternalStructureTests(unittest.TestCase):
                         structure_review.structure(tables, "a"*64)
 
 
+    def test_verified_package_structure_and_financial_candidate(self):
+        import copy
+        import csv
+        import hashlib
+        import io
+        import os
+        import subprocess
+        import sys
+        from unittest.mock import patch
+        local_path = patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]/"calc"), *sys.path])
+        local_path.start()
+        self.addCleanup(local_path.stop)
+        import import_access_structure_review as structure_review
+
+        # Real mapper, fictional 55-row shape: 4 groups, 8 paragraphs,
+        # 7 priced leaves, 32 text candidates, 4 closures. No source data.
+        t = NativeCandidateTests().commercial_fixture()
+        template = t["data"][0]
+        rows = []
+        priced = []
+        def add(kind, group, paragraph, **fields):
+            r = dict(template, rectype=kind, groep=str(group), paragraaf=str(paragraph),
+                     recnr=str(len(rows)+1), volgnr=str(len(rows)+1), tabs="0",
+                     unknown_source_field="PRIVATE SYNTHETIC\nnotitie")
+            r.update(fields)
+            rows.append(r)
+            return len(rows)
+        for g in range(1, 5):
+            add("8", g, 0)
+            for p in (1, 2):
+                add("4", g, p)
+                if len(priced) < 7:
+                    qty = "0.50" if len(priced) == 6 else "0.25"
+                    priced.append(add("0", g, p, aantal=qty))
+                for _ in range(4):
+                    add("0", g, p, aantal=financial.NULL, prijs="0", norm="0",
+                        minuten="0", kosteneh=financial.NULL)
+            add("16", g, 0)
+        t["data"] = rows
+        before = copy.deepcopy(t)
+
+        class PackageReader(FixtureReader):
+            def run(self, tool, args, directory):
+                if tool == "mdb-tables" and args != ["--version"]:
+                    return b"" if "-t" in args else ("\n".join(t) + "\n").encode()
+                if tool == "mdb-count":
+                    return str(len(t[args[-1]])).encode()
+                if tool == "mdb-export":
+                    source_rows = t[args[-1]]
+                    fields = sorted(set().union(*(row.keys() for row in source_rows))) or ["docnr"]
+                    out = io.StringIO(newline="")
+                    writer = csv.DictWriter(out, fieldnames=fields, restval=financial.NULL)
+                    writer.writeheader()
+                    writer.writerows(source_rows)
+                    return out.getvalue().encode()
+                return super().run(tool, args, directory)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "fixture.calc"
+            source.write_bytes(b"\x00\x01\x00\x00Standard Jet DB\x00" + b"\x00" * 100)
+            package = root / "review"
+            manifest = mod.review(source, package, PackageReader())
+            result = structure_review.read_structure(package)
+            self.assertEqual(t, before)
+            self.assertEqual(result["source_records"], rows)
+            self.assertEqual(result["source_sha256"], manifest["source"]["sha256"])
+            self.assertEqual(result["source_manifest_sha256"],
+                             hashlib.sha256((package / "manifest.json").read_bytes()).hexdigest())
+            self.assertEqual([x["ordinal"] for x in result["records"]], list(range(1, 56)))
+            self.assertEqual(structure_review.summary(result)["record_kinds"], {
+                "group_candidate": 4, "paragraph_candidate": 8, "closure_candidate": 4,
+                "priced_leaf": 7, "nonfinancial_leaf_candidate": 32,
+            })
+            native = result["native_candidate"]
+            self.assertEqual([p["source_key"] for p in native["pairs"]],
+                             ["data:" + str(i) for i in priced])
+            self.assertEqual(native["source_totals"]["direct_total"], "46.00000000")
+            self.assertEqual(native["source_totals"]["labor_hours"], "1.0000")
+            self.assertEqual(native["source_commercial_evidence"]["sale_ex_vat_display"], "50.60")
+            for flag in ("structure_semantics_verified", "canonical_import_performed", "import_approved"):
+                self.assertFalse(result[flag])
+            summary = json.dumps(structure_review.summary(result))
+            self.assertNotIn("PRIVATE", summary)
+            self.assertNotIn("50.60", summary)
+            self.assertNotIn(manifest["source"]["sha256"], summary)
+            cli = Path(__file__).resolve().parents[1] / "calc/import_access_structure_review.py"
+            if os.geteuid() != 0:
+                proc = subprocess.run([sys.executable, str(cli), str(package)],
+                                      capture_output=True, text=True, timeout=30)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(proc.stdout), structure_review.summary(result))
+            # Tampering anywhere in the original package cannot be accepted.
+            exported = package / next(x["file"] for x in manifest["tables"] if x["table"] == "data")
+            exported.chmod(0o600)
+            exported.write_bytes(exported.read_bytes() + b"x")
+            with self.assertRaises(Exception):
+                structure_review.read_structure(package)
+            if os.geteuid() != 0:
+                proc = subprocess.run([sys.executable, str(cli), str(package)],
+                                      capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotIn("PRIVATE", proc.stderr)
+                self.assertEqual(proc.stdout, "")
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False)
     if result.result.wasSuccessful():
         print("OFFICE_CALC_ACCESS_REVIEW_CONTRACT=PASS synthetic_reader_only")
     else:
         raise SystemExit(1)
+
