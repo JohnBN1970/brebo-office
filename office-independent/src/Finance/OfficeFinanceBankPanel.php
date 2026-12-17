@@ -58,7 +58,7 @@ final class OfficeFinanceBankPanel {
       foreach($referenceCheck['rows']??[] as $row)if(is_array($row)&&isset($counts[$row['status']??'']))$counts[$row['status']]++;
       $html.='<p role="status">Getoonde mutaties: '.$counts['exact'].' overeenkomstig · '.$counts['receipt_only'].' ontvangst zonder rekeningsoort · '.$counts['no_visible_reference'].' zonder zichtbare registratie · '.$counts['different'].' afwijkend · '.$counts['not_verifiable'].' niet controleerbaar.</p>';
     }
-    $html .= '<div class="table"><table><thead><tr><th>Datum</th><th>Omschrijving</th><th>Bedrag</th><th>Office-bankreferentie</th><th>Controle</th></tr></thead><tbody>';
+    $html .= '<div class="table office-bank-transactions"><table><thead><tr><th scope="col" class="office-bank-date">Datum</th><th scope="col" class="office-bank-amount">Bedrag</th><th scope="col">Omschrijving</th><th scope="col" class="office-bank-reference">Office-bankreferentie</th><th scope="col" class="office-bank-control">Controle</th></tr></thead><tbody>';
     $labels=[
       'exact'=>'Zichtbare registratie komt overeen',
       'receipt_only'=>'Ontvangst komt overeen; rekeningsoort niet vastgesteld',
@@ -78,7 +78,7 @@ final class OfficeFinanceBankPanel {
         elseif($row['status']==='exact'&&($target['type']??null)==='expense')
           $link=' <a href="/office-test/finance/administratie?tab=purchases&amp;posting='.$target['id'].'">Boeking openen</a>';
       }
-      $html .= '<tr><td>'.self::e($transaction['booking_date'] ?? '').'</td><td>'.self::e($transaction['description'] ?? '').'</td><td>'.self::e(self::amount($transaction['amount']??null,$transaction['currency']??null)??'Niet beschikbaar').'</td><td>'.($ref===''?'—':'<code>'.self::e($ref).'</code>').'</td><td>'.self::e($label).$link.'</td></tr>';
+      $html .= '<tr><td class="office-bank-date">'.self::e($transaction['booking_date'] ?? '').'</td><td class="office-bank-amount">'.self::e(self::amount($transaction['amount']??null,$transaction['currency']??null)??'Niet beschikbaar').'</td><td>'.self::e($transaction['description'] ?? '').'</td><td>'.($ref===''?'—':'<code>'.self::e($ref).'</code>').'</td><td>'.self::e($label).$link.'</td></tr>';
     }
     $html.='</tbody></table></div><p>Maximaal 100 aangeleverde mutaties getoond. Dit is geen volledige bankreconciliatie.</p></section>';
     return $html;

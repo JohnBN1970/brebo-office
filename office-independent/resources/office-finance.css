@@ -37,3 +37,14 @@
 .finance-line-input{width:100%;min-width:90px}
 
 .finance-dossier-actions{margin:8px 0 16px}.finance-dossier-actions a{font-weight:600}.finance-dossier-header-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%}.finance-dossier-header-grid label{display:block;font-size:13px;font-weight:600;margin-bottom:4px}.finance-dossier-header-grid input{width:100%;min-width:0}.finance-dossier-total{display:flex;flex-direction:column;gap:4px;padding:12px 0;border-bottom:1px solid #dce4ed}.finance-dossier-total strong{font-size:24px;font-variant-numeric:tabular-nums}.finance-dossier-details th,.finance-dossier-details td{padding:7px}.finance-dossier-details .table input:not([type=checkbox]){width:100%;min-width:75px}.finance-dossier-details .table input[name$='[description]']{min-width:160px}@media(max-width:600px){.finance-dossier-header-grid{grid-template-columns:1fr}}
+
+/* Bank mutations: keep the amount next to the date. Override only this
+   table's shared max-content minimum so long descriptions cannot hide it. */
+.office-bank-transactions table,.office-ui :is(.office-shell>main,.shell>main) .table.office-bank-transactions table{width:100%;min-width:760px;table-layout:fixed}
+.table.office-bank-transactions :is(th,td){white-space:normal;overflow-wrap:anywhere}
+.table.office-bank-transactions :is(th,td).office-bank-date{width:110px;white-space:nowrap}
+.table.office-bank-transactions :is(th,td).office-bank-amount{width:160px;text-align:right;font-weight:650;font-variant-numeric:tabular-nums}
+.table.office-bank-transactions th.office-bank-reference{width:22%}
+.table.office-bank-transactions th.office-bank-control{width:23%}
+.table.office-bank-transactions code{white-space:normal;overflow-wrap:anywhere}
+@media(max-width:480px){.table.office-bank-transactions :is(th,td){padding:8px}.table.office-bank-transactions :is(th,td).office-bank-date{width:94px}.table.office-bank-transactions :is(th,td).office-bank-amount{width:142px}}
