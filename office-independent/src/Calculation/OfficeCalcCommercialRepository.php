@@ -141,6 +141,8 @@ final class OfficeCalcCommercialRepository
             $q->execute([$identity,'CRM-DRAFT-'.$draft,'CRM calculatie #'.$draft]);
             $calculation = ['id'=>(int)$this->db->lastInsertId()];
         }
+        require_once __DIR__.'/OfficeCalcVersionSelection.php';
+        OfficeCalcVersionSelection::initialNumber($this->db,(int)$calculation['id']);
         $q = $this->db->prepare("INSERT INTO calculation_versions(calculation_id,version_no,status) VALUES(?,1,'draft')");
         $q->execute([$calculation['id']]);
         return (int)$this->db->lastInsertId();
