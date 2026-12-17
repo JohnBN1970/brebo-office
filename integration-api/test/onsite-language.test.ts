@@ -74,3 +74,32 @@ describe("Employee language contract",()=>{
       expect(employeeLanguageSchema.safeParse({...input,...invalid}).success).toBe(false);
   });
 });
+
+it("retains the transcript and withholds swapped or changed dimensions", () => {
+  const input = request({ text: "Stelkozijn 1200 × 1250 mm" });
+  for (const translated_text of ["Рама 1250 × 1200 мм", "Рама 1200 × 1200 мм"]) {
+    expect(previewLanguage(input, result({ translated_text }))).toMatchObject({
+      source_text: input.text, status: "uncertain", translated_text: null
+    });
+  }
+  expect(previewLanguage(input, result({ translated_text: "Рама 1200 × 1250 мм" })).status)
+    .toBe("translated");
+});
+
+it("guards the units associated with each number across seven languages", () => {
+  const input = request({ text: "1200 millimeter" });
+  for (const unit of ["mm", "міліметрів", "milimetrów", "milimetrů", "milimetri", "milimetre", "millimetres"]) {
+    expect(previewLanguage(input, result({ translated_text: "1200 " + unit })).status).toBe("translated");
+  }
+  for (const value of ["1200", "1200 m", "1200 cm", "1200 метрів"]) {
+    expect(previewLanguage(input, result({ translated_text: value })).translated_text).toBeNull();
+  }
+  expect(previewLanguage(request({text:"12 cm, 12 mm"}), result({translated_text:"12 mm, 12 cm"})).status)
+    .toBe("uncertain");
+});
+
+it("checks Romanian linking de before the unit", () => {
+  const input = request({text:"1200 de milimetri"});
+  expect(previewLanguage(input, result({translated_text:"1200 mm"})).status).toBe("translated");
+  expect(previewLanguage(input, result({translated_text:"1200 m"})).status).toBe("uncertain");
+});

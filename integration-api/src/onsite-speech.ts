@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { canonicalLanguage, languageContentSchema, previewLanguage } from "./onsite-language";
+import { canonicalLanguage, languageContentSchema, previewLanguage, speechNeedsReview } from "./onsite-language";
 import { ProviderResponseError, ProviderTimeoutError, translateOnSiteText } from "./openai";
 
 // A deliberately narrow test transport: metadata-free PCM WAV, mono, 16 kHz,
@@ -43,10 +43,13 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
   form.set("model", "gpt-transcribe");
   form.set("response_format","json");
-  if (input.source_language_hint) {
-    const hint = canonicalLanguage(input.source_language_hint);
-    if (hint) form.set("prompt", "Expected speaker language: " + hint);
+  // Spelling hints only. Never suggest example measurements or force a language.
+  for (const word of ["kozijn", "stelkozijn", "negge", "glaslat", "ościeżnica", "склопакет",
+                      "zárubeň", "tâmplărie", "doğrama", "glazing bead"]) {
+    form.append("keywords[]", word);
   }
+  // Preserve the spoken language and technical quantities; a profile preference is not evidence of the recording language.
+  form.set("prompt", "Transcribe verbatim in the language actually spoken, including language switches. Preserve spoken numbers, dimensions, units and construction terminology. Window frame vocabulary where audible: kozijn, rama okienna, віконна рама, okenní rám, tocul ferestrei, pencere kasası. Write unambiguous measurements in digits without thousands separators. Keep unclear quantities in words. Use the original script, including Ukrainian Cyrillic when spoken. Do not translate, correct measurements, or invent missing words.");
   const controller = new AbortController();
   const configured = Number(env.OPENAI_TIMEOUT_MS);
   const timeout = setTimeout(()=>controller.abort(), Number.isFinite(configured)&&configured>0 ? Math.min(configured,60000):30000);
@@ -79,8 +82,19 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
         ...translation.data,
         source_language: null
       };
-      const independentResult = await translateOnSiteText(independentInput,env);
-      result=previewLanguage(translation.data,independentResult);
+      const independentResult = await translateOnSiteText(independentInput,env,false,true);
+      // Compare English grouped millimetres only after independent detection.
+      // Keep the original transcript for display. Never strip decimal commas
+      // from Dutch speech, codes, unlabelled numbers or the translated text.
+      const english = independentResult.detected_language?.split("-")[0] === "en";
+      const comparison = english && input.target_language.split("-")[0] === "nl"
+        ? text.replace(/(?<![\p{L}\p{N}.,])([1-9]\d{0,2}),(\d{3})(?=\s*(?:mm|millimet(?:er|re)s?)\b)/giu, "$1$2")
+        : text;
+      const checked = previewLanguage({...translation.data, text:comparison}, independentResult);
+      result = checked.status === "translated" &&
+        (speechNeedsReview(text) || speechNeedsReview(checked.translated_text ?? ""))
+        ? {...checked, status:"uncertain", translated_text:null, warning:"Check spoken dimensions and terminology against the recording."}
+        : checked;
       if (parsed.data.languages===undefined && result.detected_language!==null)
         detected.push(result.detected_language);
     } catch (error) {
