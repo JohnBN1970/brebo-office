@@ -112,6 +112,17 @@ SQL);
         $pdf=$render->invoke(null,['snapshot'=>$snapshot,'deal_id'=>1,'calculation_version'=>$versionNo,'quotation_version'=>1,'document_number'=>'O-CI-0001']);
         $ok(str_starts_with($pdf,'%PDF')&&!str_contains($pdf,'external_confirmed_source')&&!str_contains($pdf,$sha),'customer_pdf_no_internal_source_binding');
         $ok($result['work_budget_line_count']===count(json_decode($db->query('SELECT cost_json FROM office_quotation_budget_bindings')->fetchColumn(),true,512,JSON_THROW_ON_ERROR)['lines']),'existing_quote_budget_line_count_matches_projection');
+        // Verify the exact existing issued-cost reader accepts the explicit
+        // project scope; no invented building assignment is allowed.
+        $db->exec("CREATE TABLE office_order_quotation_numbers(quotation_id INTEGER,quotation_version INTEGER,calculation_version INTEGER,series_id INTEGER)");
+        $db->prepare('INSERT INTO office_order_quotation_numbers VALUES(?,1,?,1)')->execute([$quote,$versionNo]);
+        require_once __DIR__.'/../src/Quotation/OfficeIssuedQuotationCosts.php';
+        $db->beginTransaction();
+        $acceptedLines=\Brebo\Office\Quotation\OfficeIssuedQuotationCosts::read($db,1,$quote,1);
+        $db->rollBack();
+        $scopeOk=count($acceptedLines)===$result['work_budget_line_count'];
+        foreach($acceptedLines as $line)$scopeOk=$scopeOk&&array_key_exists('building_id',$line)&&$line['building_id']===null;
+        $ok($scopeOk,'existing_issued_cost_reader_project_scope_no_guessed_building');
         // A completely new Deal now uses the same canonical identities and
         // retained upload; no editor/launch flag or existing native draft.
         require_once __DIR__.'/../src/Documents/OfficeArchiveUpload.php';

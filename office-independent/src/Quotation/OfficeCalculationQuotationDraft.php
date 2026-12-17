@@ -86,6 +86,9 @@ final class OfficeCalculationQuotationDraft
                         'unit_cost_decimal'=>$unit,
                         'description'=>(string)$line['description']
                     ];
+                    // Imported cost records have no verified building assignment.
+                    // Bind the explicit project-level scope; never guess a building.
+                    if ($externalConfirmed) $costLines[array_key_last($costLines)]['building_id']=null;
                     $sum=bcadd($sum,bcmul($quantity,$unit,8),8);
                 }
             }
