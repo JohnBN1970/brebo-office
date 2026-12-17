@@ -40,7 +40,7 @@ SQL;
         $q=$db->prepare('SELECT s.id,COALESCE(MAX(v.version_no),1) AS revision
             FROM office_calc_crm_drafts d JOIN office_order_number_series s ON s.calculation_id=d.calculation_id
             LEFT JOIN calculations c ON c.office_calculation_id=d.calculation_id
-            LEFT JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.id=? GROUP BY s.id');
+            LEFT JOIN calculation_versions v ON v.calculation_id=c.id AND v.status<>\'external_history\' WHERE d.id=? GROUP BY s.id');
         $q->execute([$draft]);
         $row=$q->fetch(PDO::FETCH_ASSOC);
         return $row ? self::format('C',(int)$row['id'],(int)$row['revision']) : null;
