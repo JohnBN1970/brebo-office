@@ -30,7 +30,7 @@ $source = $_SERVER['HTTP_X_OFFICE_INTAKE_SOURCE'] ?? '';
 $timestamp = $_SERVER['HTTP_X_OFFICE_INTAKE_TIMESTAMP'] ?? '';
 $signature = $_SERVER['HTTP_X_OFFICE_INTAKE_SIGNATURE'] ?? '';
 $nonce = $_SERVER['HTTP_X_OFFICE_INTAKE_NONCE'] ?? '';
-if (!is_string($source) || !in_array($source, ['website', 'email', 'kozijnklaar'], true)
+if (!is_string($source) || !in_array($source, ['website', 'email', 'kozijnklaar', 'kozijnklaar-photo'], true)
     || !is_string($timestamp) || !is_string($signature) || !is_string($nonce)) {
     $fail(401, 'unauthorized');
 }
@@ -38,7 +38,16 @@ $kozijnKlaarEnabled = getenv('OFFICE_KOZIJNKLAAR_INTAKE_ENABLED') === 'enabled';
 if ($source === 'kozijnklaar' && !$kozijnKlaarEnabled) {
     $fail(404, 'not_found');
 }
+$photoEnabled = $kozijnKlaarEnabled
+    && getenv('OFFICE_KOZIJNKLAAR_PHOTO_RECEIVER_ENABLED') === 'enabled'
+    && getenv('OFFICE_VPS_TEST_ROUTER_ENABLED') === 'enabled';
+if ($source === 'kozijnklaar-photo' && !$photoEnabled) {
+    $fail(404, 'not_found');
+}
 $maxBytes = $source === 'kozijnklaar' ? 49152 : 8192;
+if ($source === 'kozijnklaar-photo') {
+    $maxBytes = 14000000;
+}
 $raw = file_get_contents('php://input', false, null, 0, $maxBytes + 1);
 if (!is_string($raw) || $raw === '' || strlen($raw) > $maxBytes
     || (isset($_SERVER['CONTENT_LENGTH']) && (int) $_SERVER['CONTENT_LENGTH'] > $maxBytes)) {
@@ -50,6 +59,9 @@ $secretVariables = [
 ];
 if ($kozijnKlaarEnabled) {
     $secretVariables['kozijnklaar'] = 'OFFICE_INTAKE_SECRET_KOZIJNKLAAR';
+}
+if ($photoEnabled) {
+    $secretVariables['kozijnklaar-photo'] = 'OFFICE_INTAKE_SECRET_KOZIJNKLAAR_PHOTO';
 }
 $secrets = [];
 foreach ($secretVariables as $name => $variable) {
@@ -97,6 +109,34 @@ try {
     ]);
     if ($db->query('SELECT DATABASE()')->fetchColumn() !== $databaseName) {
         $fail(503, 'receiver_not_configured');
+    }
+    if ($source === 'kozijnklaar-photo') {
+        if ($databaseName !== 'brebo_office_test'
+            || !isset($secrets['kozijnklaar'])
+            || in_array($secrets[$source], array_diff_key($secrets, [$source => true]), true)) {
+            $fail(503, 'receiver_not_configured');
+        }
+        foreach ([
+            '/Documents/OfficePrivateFileStorage.php',
+            '/Documents/OfficeDocumentRegistry.php',
+            '/Intake/OfficeKozijnKlaarPhotoRegistry.php',
+            '/Intake/OfficeKozijnKlaarPhotoReceiver.php',
+        ] as $file) {
+            require_once $src . $file;
+        }
+        $photoReceiver = new \Brebo\Office\Intake\OfficeKozijnKlaarPhotoReceiver(
+            new \Brebo\Office\Intake\OfficeIntakeSourceAuthenticator($secrets),
+            new \Brebo\Office\Intake\OfficeIntakeReplayGuard($db),
+            new \Brebo\Office\Intake\OfficeKozijnKlaarPhotoRegistry(
+                $db,
+                new \Brebo\Office\Documents\OfficePrivateFileStorage((string) getenv('OFFICE_DOCUMENT_STORAGE_ROOT')),
+                new \Brebo\Office\Documents\OfficeDocumentRegistry($db)
+            )
+        );
+        $result = $photoReceiver->receive($raw, $timestamp, $signature, $nonce, time());
+        http_response_code(202);
+        echo json_encode($result, JSON_THROW_ON_ERROR);
+        exit;
     }
     $receiver = new \Brebo\Office\Intake\OfficeIntakeSecureReceiver(
         new \Brebo\Office\Intake\OfficeIntakeSourceAuthenticator($secrets),

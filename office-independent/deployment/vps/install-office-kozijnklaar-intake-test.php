@@ -52,7 +52,7 @@ try {
     );
     $parent->execute(['brebo_office_test']);
     $row = $parent->fetch(PDO::FETCH_ASSOC);
-    if (!is_array($row) || strtolower((string) $row['COLUMN_TYPE']) !== 'bigint unsigned'
+    if (!is_array($row) || !preg_match('/^bigint(?:\\([0-9]+\\))? unsigned$/D', strtolower((string) $row['COLUMN_TYPE']))
         || $row['COLUMN_KEY'] !== 'PRI' || $row['IS_NULLABLE'] !== 'NO') {
         throw new RuntimeException('canonical_fk_target_unverified');
     }
