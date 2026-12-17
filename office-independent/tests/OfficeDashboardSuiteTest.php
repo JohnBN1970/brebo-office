@@ -45,6 +45,7 @@ foreach(array_keys(OfficePortfolioFinance::CATEGORIES) as $key)$lines[]=['cost_t
 $allocation=OfficePortfolioFinance::distribution([['currency'=>'EUR','vat_basis'=>'excluding','lines'=>$lines],null]);
 checkSuite($allocation['cents']===100000&&$allocation['covered']===1&&$allocation['projects']===2,'Exact portfolio MAMOS coverage');
 $pie=OfficeMainKpiView::allocation($allocation);
+checkSuite(str_contains($pie,'<h3>Werkbegroting</h3>')&&!str_contains($pie,'MAMOS')&&str_contains($pie,'vijf kostensoorten'),'Budget title and accessible chart label must use plain language');
 checkSuite(str_contains($pie,'€ 1.000,00')&&substr_count($pie,'<td>20,0%</td>')===5&&str_contains($pie,'deelportefeuille'),'Pie missing amounts, percentage or partial indicator');
 checkSuite(OfficePortfolioFinance::distribution([null])['cents']===null,'Unknown baseline treated as zero');
 checkSuite(OfficePortfolioFinance::read($db,'17')===null,'Finance ACL must gate portfolio');
