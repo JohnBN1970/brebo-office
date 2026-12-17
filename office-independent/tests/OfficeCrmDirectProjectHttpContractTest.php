@@ -42,4 +42,19 @@ foreach ([
 if (!str_contains($page, "if (!\$directEnabled)") || !str_contains($page, "role=\"status\"")) {
     throw new RuntimeException('Direct project blocked states must be visible and fail closed');
 }
+foreach ([
+    'OfficeCrmDirectProjectAcceptance::documentIdFromForm',
+    'OfficeCrmDirectProjectAcceptance::priceFromForm',
+    'direct_project_notice', 'role="alert"',
+    'id="direct-project-form"', 'enctype="multipart/form-data"',
+    'form="direct-project-form" type="file" name="evidence_pdf"',
+    'name="contract_price"', 'transferUploadedForOperator',
+    'Het opdrachtbewijs ontbreekt of is niet geldig voor deze relatie',
+] as $token) {
+    if (!str_contains($page,$token)) throw new RuntimeException('Missing direct transfer validation/return contract: '.$token);
+}
+foreach (['is_uploaded_file', 'OfficePrivateFileStorage', 'OfficeDocumentRegistry',
+    "attachContext(\$documentId,'organization'", 'a.can_edit_crm=1'] as $token) {
+    if (!str_contains($service,$token)) throw new RuntimeException('Missing upload evidence invariant: '.$token);
+}
 echo "CRM_DIRECT_PROJECT_HTTP_CONTRACT=PASS\n";
