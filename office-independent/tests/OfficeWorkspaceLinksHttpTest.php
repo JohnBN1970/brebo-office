@@ -111,13 +111,27 @@ try{
   echo "ONSITE_NOTIFICATION_HTTP_GUARD=PASS\n";
   [$status,$home,$headers]=$request('/office-test/',$token);
   $must($status===200&&str_contains($home,'</html>'),'Authenticated home did not render completely');
-  $must(str_contains($home,'Welkom in CompanyControl')&&str_contains($home,'href="/office-test/assets/office-home.css"'),'Home branding or external styling missing');
+  $must(str_contains($home,'<h1>Welkom in CompanyControl</h1>')&&str_contains($home,'href="/office-test/assets/office-home.css"'),'Home branding or external styling missing');
   $must(str_contains(implode(' ',$headers),"style-src 'self'")&&!str_contains($home,'<style>'),'Home CSP or inline styling regressed');
   $must(substr_count($home,'<h2>Mijn projecten</h2>')===1,'Home repeats the project KPI');
   $must(substr_count($home,'data-commercial-kpi=')===4&&str_contains($home,'data-commercial-kpi="leads" data-data-state="unavailable"'),'Commercial cards missing or absent source displayed as zero');
   $must(str_contains($home,'Toegestaan &lt;project&gt;')&&!str_contains($home,'Verborgen projectnaam'),'Home project visibility or escaping failed');
   foreach(['/office-test/gebouwen','/office-test/calculatie','/office-test/crm/relaties']as$url)$must(str_contains($home,'href="'.$url.'"'),'Home lost existing entrypoint '.$url);
   foreach(['/office-test/crm/bedrijven','/office-test/calculatie-offertes','/office-test/informatie']as$url)$must(!str_contains($home,'href="'.$url.'"'),'Home advertises an unavailable destination');
+
+  // Personal greeting uses the own active personnel link; never a requested/other account name.
+  $db->exec("CREATE TABLE office_inzet_people(id INTEGER PRIMARY KEY,display_name TEXT,active INTEGER);
+    CREATE TABLE office_account_personnel_links(operator_id INTEGER PRIMARY KEY,person_id INTEGER UNIQUE);
+    INSERT INTO office_inzet_people VALUES(701,'Fictief<&> Voorbeeld',1),(702,'VerborgenNaam Voorbeeld',1);
+    INSERT INTO office_account_personnel_links VALUES(17,701),(18,702);");
+  [$greetingStatus,$personalHome]=$request('/office-test/?operator_id=18',$token);
+  $must($greetingStatus===200&&str_contains($personalHome,'<h1>Welkom in CompanyControl, Fictief&lt;&amp;&gt;</h1>')
+    &&!str_contains($personalHome,'VerborgenNaam'),'Personal greeting must use own active profile and escape its given name');
+  $db->exec('UPDATE office_inzet_people SET active=0 WHERE id=701');
+  [$greetingStatus,$inactiveHome]=$request('/office-test/',$token);
+  $must($greetingStatus===200&&str_contains($inactiveHome,'<h1>Welkom in CompanyControl</h1>'),'Inactive profile must use generic greeting');
+  $db->exec('DROP TABLE office_account_personnel_links; DROP TABLE office_inzet_people;');
+  echo "HOME_PERSONAL_GREETING_HTTP_CONTRACT=PASS\n";
 
   [$mailStatus,$mailInbox]=$request('/office-test/email',$token);
   $must($mailStatus===200&&str_contains($mailInbox,'office-mail-page')&&str_contains($mailInbox,'Factuur &lt;proef&gt;'),'Authorized native Mail inbox fixture missing');
