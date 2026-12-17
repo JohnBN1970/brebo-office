@@ -16,9 +16,9 @@ CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER UNIQUE,quotati
 CREATE TABLE office_documents(id INTEGER,original_id INTEGER,lifecycle_status TEXT);
 CREATE TABLE office_document_originals(id INTEGER,sha256 TEXT,byte_size INTEGER);
 CREATE TABLE office_document_contexts(document_id INTEGER,context_type TEXT,context_id TEXT,relation_role TEXT);
-INSERT INTO office_documents VALUES(20,21,'active');
+INSERT INTO office_documents VALUES(1,21,'active'),(20,21,'active');
 INSERT INTO office_document_originals VALUES(21,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',100);
-INSERT INTO office_document_contexts VALUES(20,'organization','5','contractual');
+INSERT INTO office_document_contexts VALUES(1,'organization','5','contractual'),(20,'organization','5','contractual');
 CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER,can_edit_crm INTEGER);
 CREATE TABLE office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT);
 CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY);
@@ -46,6 +46,23 @@ INSERT INTO office_calc_crm_acceptance_transfers VALUES (103,77);
 SQL
 );
 $accept=new OfficeCrmDirectProjectAcceptance($db);
+foreach (['01'=>1,'00020'=>20,'010'=>10,'1'=>1] as $input=>$expected) {
+    if (OfficeCrmDirectProjectAcceptance::documentIdFromForm((string)$input)!==$expected) {
+        throw new RuntimeException('Decimal document ID normalization failed');
+    }
+}
+foreach ([null,[],0,'0','000','','-1','+1','1.0','1e0','1 2','0x1','9999999999999999999999999'] as $input) {
+    if (OfficeCrmDirectProjectAcceptance::documentIdFromForm($input)!==null) {
+        throw new RuntimeException('Invalid document ID accepted');
+    }
+}
+foreach (['125000','125000,00','125000.00','1500,25'] as $priceInput) {
+    if (OfficeCrmDirectProjectAcceptance::priceFromForm($priceInput)!==$priceInput) throw new RuntimeException('Valid decimal price rejected');
+}
+foreach ([null,[], '', '1.000,00','-1','1e6','1,123','1234567890123'] as $priceInput) {
+    if (OfficeCrmDirectProjectAcceptance::priceFromForm($priceInput)!==null) throw new RuntimeException('Invalid price accepted');
+}
+
 function expectReject(callable $f,string $label): void {
     try { $f(); } catch (DomainException|RuntimeException|PDOException $e) { return; }
     throw new RuntimeException('Expected direct transfer rejection: '.$label);
@@ -61,7 +78,10 @@ $db->exec("INSERT INTO office_quotations VALUES(1,101,'sent')");
 expectReject(fn()=>$accept->transferForOperator(7,101,20,'1500,25'),'issued quotation');
 $db->exec('DELETE FROM office_quotations');
 if ((int)$db->query('SELECT COUNT(*) FROM office_commercial_acceptances')->fetchColumn()!==0) throw new RuntimeException('Rejected evidence persisted');
-$first=$accept->transferForOperator(7,101,20,'1500,25');
+expectReject(fn()=>$accept->transferUploadedForOperator(7,101,['error'=>UPLOAD_ERR_NO_FILE],'1500,25'),'no uploaded file');
+expectReject(fn()=>$accept->transferUploadedForOperator(7,101,['error'=>UPLOAD_ERR_OK,'tmp_name'=>__FILE__,'name'=>'test.pdf'],'1500,25'),'not a genuine HTTP upload');
+$first=$accept->transferForOperator(7,101,OfficeCrmDirectProjectAcceptance::documentIdFromForm('01'),OfficeCrmDirectProjectAcceptance::priceFromForm('1500,25'));
+if ((int)$db->query('SELECT evidence_document_id FROM office_commercial_acceptances')->fetchColumn()!==1) throw new RuntimeException('Incorrect normalized evidence document ID');
 if ((int)$db->query('SELECT contract_amount_ex_vat_cents FROM office_commercial_acceptances')->fetchColumn()!==150025) throw new RuntimeException('Incorrect direct order value');
 if (\Brebo\Office\Crm\OfficeOrderNumbers::directAward($db,$first)!=='G-000001-01') throw new RuntimeException('Gunningsnummer ontbreekt');
 $second=$accept->transferForOperator(7,101);
@@ -84,4 +104,8 @@ $project=$db->query('SELECT status FROM office_projects')->fetchColumn();
 if ($project!=='preparation') throw new RuntimeException('Direct project incorrectly started execution');
 if ((int)$db->query('SELECT COUNT(*) FROM office_project_memberships')->fetchColumn()!==1) throw new RuntimeException('Creator project access not persisted');
 if ((int)$db->query('SELECT COUNT(*) FROM office_crm_direct_project_transfers')->fetchColumn()!==1) throw new RuntimeException('Mapping was not persisted');
+$db->exec("INSERT INTO office_crm_opportunities VALUES (105,5,'FICTIEF hele euro opdracht','won','closed')");
+$integerProject=$accept->transferForOperator(7,105,OfficeCrmDirectProjectAcceptance::documentIdFromForm('00020'),OfficeCrmDirectProjectAcceptance::priceFromForm('125000'));
+$integerProof=$db->query('SELECT evidence_document_id,contract_amount_ex_vat_cents FROM office_commercial_acceptances WHERE opportunity_id=105')->fetch(PDO::FETCH_ASSOC);
+if ($integerProject===$first || (int)$integerProof['evidence_document_id']!==20 || (int)$integerProof['contract_amount_ex_vat_cents']!==12500000) throw new RuntimeException('Incorrect whole-euro direct project acceptance');
 echo "CRM_DIRECT_NATIVE_TRANSFER_ROUNDTRIP=PASS\n";
