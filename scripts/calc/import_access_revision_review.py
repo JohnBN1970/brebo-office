@@ -110,6 +110,72 @@ def review_metadata(tables, source_sha256, timezone_name):
     }
 
 
+def scope_diagnostic(tables):
+    """Private, non-authorizing inventory of source relationships.
+
+    Compare full headers, not only their financial projection. Report counts
+    and known column names only; never emit raw header or docnr values.
+    A matching total or one header cannot prove document membership.
+    """
+    from collections import Counter
+
+    names = ("calculaties", "data", "staart", "uren", "tarieven", "uittrekstaten")
+    if any(name not in tables for name in names):
+        raise RevisionReviewError("scope_tables_missing")
+    headers = tables["calculaties"]
+    if not 1 <= len(headers) <= MAX_HEADERS:
+        raise RevisionReviewError("unsupported_header_count")
+    fields = set(headers[0])
+    if any(set(row) != fields for row in headers) or "docnr" not in fields:
+        raise RevisionReviewError("header_shape_changed")
+    different = sorted(field for field in fields
+                       if len({r[field] for r in headers}) > 1)
+    header_docnrs = {r["docnr"] for r in headers if r["docnr"] not in ("", NULL)}
+    groups = {}
+    for name in names:
+        rows = tables[name]
+        if any("docnr" not in r for r in rows):
+            raise RevisionReviewError("scope_field_missing")
+        ids = Counter(r["docnr"] for r in rows if r["docnr"] not in ("", NULL))
+        groups[name] = {
+            "rows": len(rows),
+            "distinct_nonempty_docnr": len(ids),
+            "missing_docnr": len(rows) - sum(ids.values()),
+            "rows_matching_header_docnr": sum(n for k, n in ids.items() if k in header_docnrs),
+            "group_sizes": sorted(ids.values(), reverse=True),
+        }
+    rate_rows = tables["tarieven"]
+    if any("tariefgroep" not in r for r in rate_rows + tables["data"] + tables["uren"]):
+        raise RevisionReviewError("rate_group_field_missing")
+    rate_groups = Counter(r["tariefgroep"] for r in rate_rows if r["tariefgroep"] not in ("", NULL))
+    missing_rate_refs = sum(r["tariefgroep"] not in rate_groups for r in tables["data"]
+                            if r["tariefgroep"] not in ("", NULL))
+    duplicate_rate_groups = sum(n > 1 for n in rate_groups.values())
+    return {
+        "contract": "office-calc-access-scope-diagnostic-v1",
+        "header_count": len(headers),
+        "distinct_full_headers": len({tuple(sorted(r.items())) for r in headers}),
+        "differing_header_columns": different,
+        "table_scope": groups,
+        "missing_rate_references": missing_rate_refs,
+        "duplicate_rate_groups": duplicate_rate_groups,
+        "source_identity_verified": False,
+        "canonical_import_performed": False,
+        "import_approved": False,
+    }
+
+
+def read_scope_package(directory):
+    from import_access_financial_review import read_verified_tables
+
+    _, tables = read_verified_tables(directory, {
+        "calculaties", "data", "staart", "uren", "tarieven", "uittrekstaten", "dbspecs"})
+    specs = tables["dbspecs"]
+    if not specs or any(r.get("versie") != "29" for r in specs):
+        raise RevisionReviewError("unsupported_source_version")
+    return scope_diagnostic(tables)
+
+
 def read_package(directory, timezone_name):
     from import_access_financial_review import read_verified_tables
 
@@ -130,12 +196,17 @@ def public_summary(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("review_directory", type=Path)
-    parser.add_argument("--source-timezone", required=True, help="Independently established IANA timezone; no default")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--source-timezone", help="Independently established IANA timezone; no default")
+    mode.add_argument("--scope-only", action="store_true", help="Report private source relationship counts without values")
     args = parser.parse_args()
     if os.geteuid() == 0:
         print("CALC_REVISION_REVIEW_BLOCKED: nonroot_required", file=sys.stderr)
         return 2
     try:
+        if args.scope_only:
+            print(json.dumps(read_scope_package(args.review_directory), indent=2))
+            return 0
         report = read_package(args.review_directory, args.source_timezone)
     except Exception:
         print("CALC_REVISION_REVIEW_BLOCKED: review_required", file=sys.stderr)
