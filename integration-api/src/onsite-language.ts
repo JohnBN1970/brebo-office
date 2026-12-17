@@ -71,22 +71,45 @@ export function numericTokens(text: string): string[] {
   return text.match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? [];
 }
 
+function metricUnit(word: string): string {
+  if (/^(?:mm|мм|millimet(?:er|re)s?|milimetr(?:y|ów|ů|u)?|milimetri|milimetre|міліметр(?:и|ів)?)$/u.test(word)) {
+    return "mm";
+  } else if (/^(?:cm|см|centimet(?:er|re)s?|centymetr(?:y|ów)?|centimetr(?:y|ů|u)?|centimetri|santimetre|сантиметр(?:и|ів)?)$/u.test(word)) {
+    return "cm";
+  } else if (/^(?:m|м|met(?:er|re)s?|metr(?:y|ów|ů|u)?|metri|метр(?:и|ів)?)$/u.test(word)) {
+    return "m";
+  } else {
+    return "";
+  }
+}
+
+// Speech may already contain an error before translation. Never guess a
+// replacement value or silently turn a suspect noun into a construction term.
+export function speechNeedsReview(text: string): boolean {
+  const lower = text.toLowerCase();
+  const units = new Set<string>();
+  for (const token of lower.matchAll(/\p{L}+/gu)) {
+    const unit = metricUnit(token[0]);
+    if (!unit) continue;
+    const prefix = lower.slice(0, token.index).trimEnd().replace(/(\d)\s+de$/u, "$1");
+    // A standalone "m" may be a letter or a contraction.
+    if (unit === "m" && token[0].length === 1 && !/\p{N}$/u.test(prefix)) continue;
+    if (!/\p{N}$/u.test(prefix)) return true;
+    units.add(unit);
+  }
+  return units.size > 1 || (units.size > 0 &&
+    (/\b(?:domein|komein)\b/u.test(lower) || /\d\s*[-–—]\s*\d/u.test(lower)));
+}
+
 // Bind metric units to each number. Unknown forms require review when
 // the other side explicitly identifies a unit. Do not convert quantities.
 function metricUnits(text: string): string[] {
   const values: string[] = [];
   for (const match of text.matchAll(/\p{N}+(?:[.,]\p{N}+)*/gu)) {
     const suffix = text.slice(match.index + match[0].length).trimStart().toLowerCase();
-    const word = suffix.match(/^\p{L}+/u)?.[0] ?? "";
-    if (/^(?:mm|мм|millimet(?:er|re)s?|milimetr(?:y|ów|ů|u)?|milimetri|milimetre|міліметр(?:и|ів)?)$/u.test(word)) {
-      values.push("mm");
-    } else if (/^(?:cm|см|centimet(?:er|re)s?|centymetr(?:y|ów)?|centimetr(?:y|ů|u)?|centimetri|santimetre|сантиметр(?:и|ів)?)$/u.test(word)) {
-      values.push("cm");
-    } else if (/^(?:m|м|met(?:er|re)s?|metr(?:y|ów|ů|u)?|metri|метр(?:и|ів)?)$/u.test(word)) {
-      values.push("m");
-    } else {
-      values.push("");
-    }
+    // Romanian uses a linking "de" before measurement units.
+    const word = suffix.match(/^(?:de\s+)?(\p{L}+)/u)?.[1] ?? "";
+    values.push(metricUnit(word));
   }
   return values;
 }

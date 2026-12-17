@@ -97,3 +97,9 @@ it("guards the units associated with each number across seven languages", () => 
   expect(previewLanguage(request({text:"12 cm, 12 mm"}), result({translated_text:"12 mm, 12 cm"})).status)
     .toBe("uncertain");
 });
+
+it("checks Romanian linking de before the unit", () => {
+  const input = request({text:"1200 de milimetri"});
+  expect(previewLanguage(input, result({translated_text:"1200 mm"})).status).toBe("translated");
+  expect(previewLanguage(input, result({translated_text:"1200 m"})).status).toBe("uncertain");
+});
