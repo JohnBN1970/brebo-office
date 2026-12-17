@@ -295,6 +295,9 @@ try{
   $must(!str_contains($inzet,'Verborgen medewerker')&&!str_contains($inzet,'TEST-702'),'Inzet fixture leaked inaccessible employee');
   $must(strpos($inzet,'class="inzet-week"')<strpos($inzet,'<details class="inzet-planning"'),'Week roster must be before collapsed project teams');
   foreach(['inzet-status-green','inzet-status-orange','inzet-status-red','inzet-status-neutral'] as $state)$must(str_contains($inzet,$state),'Inzet status fixture missing '.$state);
+  [$status,$control]=$request('/office-test/projecten?view=inzet&tab=controle&week=2026-W50',$inzetToken);
+  $must($status===200&&str_contains($control,'Kloksignalen (alle projecten): onbekend')&&str_contains($control,'Kloksignalen: onbekend'),'Missing OnSite source must not fabricate a zero clock-signal count');
+  $must(str_contains($control,'Weekproject')&&!str_contains($control,'Verborgen projectnaam')&&str_contains($control,'tab=arbeid-inzet&amp;year=2026&amp;week=50'),'Week detail lost project scope or exact week link');
   [$status,$inzetDashboard]=$request('/office-test/projecten?view=inzet&tab=overzicht&year=2026&week=50',$inzetToken);
   $must($status===200&&str_contains($inzetDashboard,'class="inzet-dash-grid"')&&str_contains($inzetDashboard,'Geplande uren'),'Real Inzet dashboard fixture missing');
   $must(!preg_match('/<style\b/i',$inzetDashboard)&&substr_count($inzetDashboard,'href="/office-test/assets/office-theme.css"')===1,'Dashboard retained a parallel theme');
