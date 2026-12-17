@@ -12,6 +12,8 @@ $deny=static function(int $status,string $reason='UNKNOWN'): never {
     exit('Calculatie niet beschikbaar (code '.$reason.').');
 };
 $collaborationEnabled=getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED')==='enabled'&&getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED')==='enabled';
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcComponentAdjustments.php';
+$componentEditorEnabled=$collaborationEnabled&&\Brebo\Office\Calculation\OfficeCalcComponentAdjustments::enabled();
 $workbenchUrl=$collaborationEnabled?'/office-test/calculatie/samenwerken':'/office-test/calculatie';
 if (getenv('OFFICE_BASE_PATH')!=='/office-test'
     || getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled'
@@ -110,6 +112,8 @@ try {
     $writeAuthorized=true;
     require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProfileRepository.php';
     $printProfileRepository=new \Brebo\Office\Calculation\OfficeCalcPrintProfileRepository($db);
+    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcUnitCatalog.php';
+    $unitCatalog=new \Brebo\Office\Calculation\OfficeCalcUnitCatalog($db);
     require __DIR__.'/office-calc-document-bootstrap.php';
     require __DIR__.'/office-calc-ai-bootstrap.php';
     $csrf=$_COOKIE['office_project_csrf']??null;
@@ -122,6 +126,17 @@ try {
         $submitted=$_POST['csrf']??null;
         if (!is_string($submitted)||!hash_equals($csrf,$submitted)) $deny(403,'CSRF_MISMATCH');
         $action=(string)($_POST['action']??'save_line');
+        if($action==='save_company_unit'){
+            if(!$collaborationEnabled||!$unitCatalog->canManage((string)$actor))$deny(403,'UNIT_CATALOG_ADMIN');
+            foreach(['unit_code','unit_label','unit_reason','expected_unit_revision'] as $name)
+                if(!is_string($_POST[$name]??null))$deny(400,'UNIT_CATALOG_INPUT');
+            $expected=filter_var($_POST['expected_unit_revision'],FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+            if(!is_int($expected))$deny(400,'UNIT_CATALOG_INPUT');
+            try{$saved=$unitCatalog->save((string)$actor,$_POST['unit_code'],$expected,$_POST['unit_label'],
+                ($_POST['unit_active']??'')==='1',$_POST['unit_reason']);}
+            catch(DomainException $e){http_response_code(409);exit(htmlspecialchars($e->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));}
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&manage_unit='.rawurlencode($saved['code']).'#calc-unit-management',true,303);exit;
+        }
         if($action==='save_company_print_profile'){
             if(!$collaborationEnabled||!$printProfileRepository->canManage((string)$actor))$deny(403,'PRINT_PROFILE_ADMIN');
             foreach(['profile_key','profile_label','profile_reason','expected_profile_revision'] as $name)
@@ -137,6 +152,14 @@ try {
         }
         require __DIR__.'/office-calc-document-actions.php';
         require __DIR__.'/office-calc-ai-actions.php';
+        if($action==='save_measured_conversion'){
+            if(!$collaborationEnabled||$documentTakeoff===null)throw new DomainException('Maatvoeringomzetting is niet beschikbaar.');
+            foreach(['line_id','geometry_basis','geometry_proposal_hash','expected_revision'] as $name)
+                if(!is_string($_POST[$name]??null))throw new DomainException('Onvolledige bevestiging van het omrekenvoorstel.');
+            $repo->saveMeasuredConversion($draft,$actor,$_POST['line_id'],$_POST['geometry_basis'],
+                $_POST['geometry_proposal_hash'],$_POST['expected_revision'],$rights,$documentTakeoff);
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&edit_line_id='.rawurlencode($_POST['line_id']),true,303);exit;
+        }
         if(!in_array($action,['quantity_control','review_recipe_dwellings','review_recipe_geometry'],true)){
         if($action==='move_calc_block'){
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcBlockOrderService.php';
@@ -178,6 +201,11 @@ try {
             if(!is_string($headingId)||($headingId!==''&&!ctype_digit($headingId)))throw new DomainException('Kies een geldige hoofdgroep.');
             $repo->assignHeading($draft,$actor,(string)($_POST['line_id']??''),$headingId===''?null:(int)$headingId,$rights,(string)($_POST['expected_revision']??''));
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-headings',true,303);exit;
+        }
+        if ($action==='apply_housing_recipe_package') {
+            if(!is_array($_POST['package']??null))throw new DomainException('Het woningtypepakket ontbreekt.');
+            $result=$repo->applyApprovedHousingPackage($draft,$actor,$_POST['package'],$rights,(string)($_POST['expected_revision']??''),$materialSource);
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&recipe_id='.rawurlencode($result['instances'][0]).'#calc-recipes',true,303);exit;
         }
         if ($action==='save_building_recipe') {
             $recipeId=$repo->saveBuildingRecipe($draft,$actor,(int)($_POST['element_id']??0),(int)($_POST['element_revision']??0),$_POST,$rights,(string)($_POST['expected_revision']??''),$materialSource);
@@ -282,7 +310,81 @@ try {
         }
         if($action!=='save_line')throw new DomainException('Onbekende calculatieactie.');
         $lineId=(string)($_POST['line_id']??'');
+        $newLine=$lineId==='';
+        $costKinds=['labor','material','equipment','subcontract','other'];
+        // Native worksheet entry records all five amounts. The stored line code
+        // remains a compatibility identity, not a required accounting choice.
+        if($collaborationEnabled&&$newLine&&($_POST['combined_entry']??'')==='1'){
+            $primary=(string)($_POST['cost_type']??'labor');
+            if(!in_array($primary,$costKinds,true))$deny(400,'INVALID_COMPONENT');
+            $suppliedLabor=trim((string)($_POST['labor_norm']??''))!==''||trim((string)($_POST['labor_hours']??''))!==''
+                ||trim((string)($_POST['labor_hourly_rate']??''))!==''||trim((string)($_POST['labor_rate_code']??''))!=='';
+            $suppliedLoss=trim((string)($_POST['material_loss_percent']??''))!=='';
+            if($suppliedLabor)$primary='labor';
+            elseif($suppliedLoss)$primary='material';
+            else {
+                $entered=[];
+                foreach($costKinds as $kind){
+                    $value=$_POST['component_'.$kind]??null;
+                    if(is_string($value)&&preg_match('/^[0-9]{1,8}(?:[.,][0-9]{1,4})?$/D',trim($value))
+                        &&bccomp(str_replace(',','.',trim($value)),'0',4)>0)$entered[]=$kind;
+                }
+                if($entered!==[]&&!in_array($primary,$entered,true))$primary=$entered[0];
+            }
+            $_POST['cost_type']=$primary;
+        }
         if ($lineId==='') $lineId=bin2hex(random_bytes(12));
+        if($collaborationEnabled&&!$newLine&&($_POST['worksheet_entry']??'')==='1'){
+            $current=null;
+            foreach($lines as $candidate)if($candidate['line_id']===$lineId){$current=$candidate;break;}
+            if($current===null)throw new DomainException('De op te slaan calculatieregel bestaat niet meer.');
+            if(trim((string)($_POST['unit']??''))!==$current['unit']){
+                if(str_starts_with($lineId,'rcp-')||($current['quantity_source_ref']??'')!==''||$current['building_element_id']!==null
+                    ||$current['price_source_type']!=='manual'||$current['rule_type']!=='normal'||$current['actual_quantity']!==null
+                    ||$current['material_loss_percent']!==null||$current['extra_labor_hours']!==null||($current['component_adjustment']??null)!==null){
+                    throw new DomainException('Wijzig de eenheid via de gekoppelde bron of het recept; deze regel is niet vrij om te rekenen.');
+                }
+                $unchanged=static function(mixed $raw,mixed $stored):bool {
+                    if(!is_string($raw))return false;
+                    $raw=str_replace(',','.',trim($raw));
+                    if($stored===null)return $raw==='';
+                    return preg_match('/^[0-9]{1,8}(?:\.[0-9]{1,4})?$/D',$raw)===1&&bccomp($raw,(string)$stored,4)===0;
+                };
+                if(!$unchanged($_POST['quantity']??null,$current['quantity_decimal'])
+                    ||(string)($_POST['cost_type']??'')!==$current['cost_type']
+                    ||trim((string)($_POST['material_loss_percent']??''))!==''
+                    ||trim((string)($_POST['extra_labor_hours']??''))!==''){
+                    throw new DomainException('Wijzig bij een eenheidsomzetting eerst uitsluitend de eenheid.');
+                }
+                foreach($costKinds as $kind)if(!$unchanged($_POST['component_'.$kind]??null,$current['cost_components'][$kind])){
+                    throw new DomainException('Sla de gewijzigde prijzen op vóór de eenheidsomzetting.');
+                }
+                require_once dirname(__DIR__).'/src/Calculation/OfficeCalcWorksheetUnitConversion.php';
+                $converted=\Brebo\Office\Calculation\OfficeCalcWorksheetUnitConversion::convert($current['unit'],trim((string)$_POST['unit']),$current['quantity_decimal'],$current['cost_components']);
+                if($current['labor_driver']!==null){
+                    foreach(['labor_hours','labor_norm','labor_hourly_rate'] as $name)if(!$unchanged($_POST[$name]??null,$current[$name])){
+                        throw new DomainException('Sla de gewijzigde arbeidswaarden op vóór de eenheidsomzetting.');
+                    }
+                    if((string)($_POST['labor_rate_code']??'')!==(string)$current['labor_rate_code']||($_POST['refresh_labor_rate']??'')==='1'){
+                        throw new DomainException('Sla het gewijzigde tarief op vóór de eenheidsomzetting.');
+                    }
+                    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcLaborNorm.php';
+                    $norm=\Brebo\Office\Calculation\OfficeCalcLaborNorm::calculate($converted['quantity'],'hours',$current['labor_hours'],$current['labor_hourly_rate']);
+                    if(bccomp($norm['labor_unit_cost'],$converted['components']['labor'],4)!==0
+                        ||bccomp(bcmul($norm['norm'],$converted['quantity'],8),$current['labor_hours'],8)!==0){
+                        throw new DomainException('De arbeidseenheidsnorm kan niet exact worden omgerekend.');
+                    }
+                    $_POST['labor_driver']='hours';
+                }else {
+                    foreach(['labor_norm','labor_hours','labor_hourly_rate','labor_rate_code'] as $field)
+                        if(trim((string)($_POST[$field]??''))!=='')throw new DomainException('Sla de arbeidsnorm op vóór de eenheidsomzetting.');
+                }
+                $_POST['quantity']=$converted['quantity'];
+                foreach($converted['components'] as $kind=>$amount)$_POST['component_'.$kind]=$amount;
+                $_POST['reason']='Exacte eenheidsomzetting '.$current['unit'].' → '.trim((string)$_POST['unit']);
+            }
+        }
+
         $exactQuantity=null;$exactUnitCost=null;$unit=null;
         if($collaborationEnabled){
             $exactQuantity=str_replace(',','.',trim((string)($_POST['quantity']??'')));
@@ -315,7 +417,9 @@ try {
         if($collaborationEnabled)$exactUnitCost=$price;
         if (!is_int($quantity)||$quantity<1) $deny(400,'QUANTITY_LEGACY_INVALID');
         // Optional adjustments are calculated only on new lines. Source quantities in Gebouwen are never written.
-        $adjustmentReason='';$adjustmentMetadata=null;
+        $adjustmentReason='';$adjustmentMetadata=null;$componentAdjustment=null;$loss='';$extra='';
+        $componentMode=($_POST['component_adjustment_mode']??null)==='1';
+        if($componentMode&&(!$componentEditorEnabled||!isset($_POST['component_labor'])||!($newLine?($_POST['combined_entry']??null)==='1':($_POST['worksheet_entry']??null)==='1')))throw new DomainException('Componentcorrecties vereisen het geautoriseerde werkblad.');
         if($collaborationEnabled&&getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED')!=='enabled'&&(
             trim((string)($_POST['material_loss_percent']??''))!==''||
             trim((string)($_POST['extra_labor_hours']??''))!==''))$deny(400,'ADJUSTMENT_SCHEMA_UNVERIFIED');
@@ -326,7 +430,18 @@ try {
                 $adjustmentMetadata=['net_quantity'=>$exactQuantity,'material_loss_percent'=>null,'extra_labor_hours'=>null];
                 $adjustmentReason='Nettohoeveelheid opnieuw vastgesteld zonder correctie';
             }
-            if($loss!==''||$extra!==''){
+            if(!$componentMode&&($loss!==''||$extra!=='')){
+                // These legacy adjustments scale the canonical row quantity.
+                // Never multiply unrelated cost columns of a combined activity.
+                if(isset($_POST['component_labor'])){
+                    $adjustedKind=$loss!==''?'material':'labor';
+                    foreach($costKinds as $kind){
+                        if($kind===$adjustedKind)continue;
+                        $amount=str_replace(',','.',trim((string)($_POST['component_'.$kind]??'')));
+                        if(preg_match('/^[0-9]{1,8}(?:\.[0-9]{1,4})?$/D',$amount)&&bccomp($amount,'0',4)!==0)
+                            throw new DomainException('Gebruik voor deze bestaande hoeveelheidsbewerking een aparte materiaal- of arbeidsregel. Andere kosten mogen niet meestijgen.');
+                    }
+                }
                 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcQuantityAdjustments.php';
                 if($loss!==''&&$extra!=='')$deny(400,'ADJUSTMENT_CONFLICT');
                 if($loss!==''){
@@ -359,12 +474,13 @@ try {
             }else $selectedRate=$laborRateCatalog->resolve($rateCode);
             $_POST['labor_hourly_rate']=(string)$selectedRate['hourly_rate'];
         }
+        $canStoreLabor=(string)($_POST['cost_type']??'')==='labor'||($collaborationEnabled&&isset($_POST['component_labor']));
         if(trim((string)($_POST['labor_norm']??''))!==''||trim((string)($_POST['labor_hours']??''))!==''){
-            if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')!=='enabled'||(string)($_POST['cost_type']??'')!=='labor'||trim((string)($_POST['labor_hourly_rate']??''))==='')$deny(400,'LABOR_INPUT_INCOMPLETE');
+            if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')!=='enabled'||!$canStoreLabor||trim((string)($_POST['labor_hourly_rate']??''))==='')$deny(400,'LABOR_INPUT_INCOMPLETE');
         }
         $labor=null;
-        if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'&&(string)($_POST['cost_type']??'')==='labor'&&trim((string)($_POST['labor_hourly_rate']??''))!==''){
-            if(!$collaborationEnabled||$loss!==''||$extra!=='')$deny(400,'LABOR_NOT_AVAILABLE');
+        if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'&&$canStoreLabor&&trim((string)($_POST['labor_hourly_rate']??''))!==''){
+            if(!$collaborationEnabled||(!$componentMode&&($loss!==''||$extra!=='')))$deny(400,'LABOR_NOT_AVAILABLE');
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcLaborNorm.php';
             $driver=(string)($_POST['labor_driver']??'norm');
             $input=str_replace(',','.',trim((string)($_POST[$driver==='hours'?'labor_hours':'labor_norm']??'')));
@@ -372,8 +488,10 @@ try {
             $labor=\Brebo\Office\Calculation\OfficeCalcLaborNorm::calculate($exactQuantity,$driver,$input,$rate);
             $labor['input']=$input;
             $labor['rate_code']=$selectedRate['code']??'';
-            $exactUnitCost=$labor['labor_unit_cost'];
-            $cost=(int)bcdiv(bcmul($exactUnitCost,'100',4),'1',0);
+            if((string)($_POST['cost_type']??'')==='labor'){
+                $exactUnitCost=$labor['labor_unit_cost'];
+                $cost=(int)bcdiv(bcmul($exactUnitCost,'100',4),'1',0);
+            }
             $adjustmentReason='Arbeid '.$labor['hours'].' uur, norm '.$labor['norm'].', tarief '.$labor['hourly_rate'].' (leidend '.$driver.')';
         }
         if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'&&$collaborationEnabled&&$labor===null){
@@ -396,6 +514,19 @@ try {
             if(!isset($components[$primary]))$deny(400,'INVALID_COMPONENT');
             if ($labor!==null) $components['labor']=$labor['labor_unit_cost'];
             $exactUnitCost=$components[$primary];
+        }
+        if($componentMode){
+            $base=\Brebo\Office\Calculation\OfficeCalcComponentAdjustments::apply($exactQuantity,$components,$labor,$loss,$extra);
+            $prior=null;
+            foreach($lines as $line)if($line['line_id']===$lineId){$prior=$line['component_adjustment']??null;break;}
+            if($base['metadata']!==null||$prior!==null){
+                $components=$base['components'];$labor=$base['labor'];
+                $componentAdjustment=$base['metadata']??[];
+                $exactUnitCost=$components[(string)$_POST['cost_type']];
+                $cost=(int)bcdiv(bcmul($exactUnitCost,'100',4),'1',0);
+                $adjustmentMetadata=['net_quantity'=>$exactQuantity,'material_loss_percent'=>null,'extra_labor_hours'=>null];
+                $adjustmentReason=($adjustmentReason!==''?$adjustmentReason.' | ':'').'Componentcorrectie: alleen materiaalverlies '.($base['metadata']['material_loss_percent']??'0').'% en extra arbeid '.($base['metadata']['extra_labor_hours']??'0').' uur.';
+            }
         }
         $buildingElementId=null;$buildingElementRevision=null;
         if(($_POST['building_element_id']??'')!==''){
@@ -421,7 +552,7 @@ try {
             if(!$collaborationEnabled||!is_int($newHeadingId))throw new DomainException('Kies een geldige eindparagraaf.');
         }
         $repo->save($draft,$actor,$lineId,(string)($_POST['cost_type']??''),(string)($_POST['description']??''),
-            $quantity,$cost,null,$rights,$collaborationEnabled?(string)($_POST['expected_revision']??''):null,(string)($_POST['reason']??'Calculatieregel gewijzigd').($adjustmentReason!==''?' | '.$adjustmentReason:''),$exactQuantity,$exactUnitCost,$unit,null,$adjustmentMetadata,$labor,$components,$buildingElementId,$buildingElementRevision,$sourceBuildingId??null,null,$newHeadingId);
+            $quantity,$cost,null,$rights,$collaborationEnabled?(string)($_POST['expected_revision']??''):null,(string)($_POST['reason']??'Calculatieregel gewijzigd').($adjustmentReason!==''?' | '.$adjustmentReason:''),$exactQuantity,$exactUnitCost,$unit,null,$adjustmentMetadata,$labor,$components,$buildingElementId,$buildingElementRevision,$sourceBuildingId??null,null,$newHeadingId,$componentAdjustment);
         header('Location: '.$workbenchUrl.'?draft_id='.$draft,true,303);exit;
         }
     }
@@ -519,7 +650,7 @@ if($materialSource!==null){
     try{if($materialQuery!=='')$materialRows=$catalog->search($materialQuery,null,(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d'),reviewedOnly:true);}catch(Throwable){$materialWarning='De prijslijst is tijdelijk niet beschikbaar. Probeer de materiaalkeuze later opnieuw.';}
     $materialRows=array_slice($materialRows,0,50);
 }
-if($collaboration!==null && $repo::linkedRecipesAvailable()){
+if($collaboration!==null && $repo::recipesAvailable()){
     try{$recipeGroups=$repo->recipeGroups($draft,$actor,$rights);}catch(DomainException $error){$actionError=$error->getMessage();}catch(Throwable){$actionError='Recepten zijn tijdelijk niet beschikbaar.';}
 }
 if($collaboration!==null && getenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED')==='enabled'){
@@ -581,6 +712,17 @@ foreach($lines as $line){
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcProjectLaborTotal.php';
 $projectLabor=\Brebo\Office\Calculation\OfficeCalcProjectLaborTotal::summarize($lines);
 $canonicalTotal=$collaborationEnabled?(string)($workspace['direct_cost']??'0'):(string)(array_sum($categoryTotals)/100);
+$dwellingPrices=null;
+if($collaborationEnabled&&$method==='GET'&&!array_key_exists('print_profile',$_GET)){
+    try{
+        require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDwellingPriceSummary.php';
+        require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDwellingSource.php';
+        $dwellingPriceSource=new \Brebo\Office\Calculation\OfficeCalcDwellingSource($db);
+        $dwellingPrices=\Brebo\Office\Calculation\OfficeCalcDwellingPriceSummary::build($lines,$recipeGroups??[],
+            $typedQuantitySource,$commercial,$canonicalTotal,
+            static fn(int $element):array=>$dwellingPriceSource->choicesForElement($draft,$actor,$element,$rights));
+    }catch(Throwable $error){error_log('Office Calc dwelling price analysis unavailable: '.$error::class);}
+}
 $printCompanyProfiles=[];$printProfileWarning='';
 if($collaborationEnabled&&$printProfileRepository::available()){
     try{$printCompanyProfiles=$printProfileRepository->latest();}
@@ -710,9 +852,13 @@ echo '</ul><p class="muted">'.$h($buildingElementsNotice).' Selectie vult omschr
 echo '<div class="metric"><span>Directe kosten</span><strong>€ '.number_format((float)$canonicalTotal,2,',','.').'</strong></div>';
 echo '<div class="metric"><span>Begrote arbeid</span><strong>'.($projectLabor['complete']?$h($projectLabor['hours']).' uur':'Onvolledig · '.$h($projectLabor['hours']).' uur bekend').'</strong></div>';
 if($commercial!==null)echo '<div class="metric"><span>Verkoop excl. btw</span><strong>€ '.number_format((int)$commercial['totals']['sale_cents']/100,2,',','.').'</strong></div>';
+if($dwellingPrices!==null)echo \Brebo\Office\Calculation\OfficeCalcDwellingPriceSummary::metrics($dwellingPrices);
+elseif($collaborationEnabled)echo '<div class="metric"><span>Prijs per woning</span><strong>Niet vastgesteld</strong></div>';
 echo '<div class="metric"><span>Regels</span><strong>'.count($lines).'</strong></div>';
 echo '<div class="metric"><span>Status</span><strong>Concept</strong></div>';
-echo '</div><nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Werkblad</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button><button type="button" role="tab" id="tab-structure" data-calc-tab="structure" aria-controls="panel-structure" aria-selected="false">Structuur</button><button type="button" role="tab" id="tab-recipes" data-calc-tab="recipes" aria-controls="panel-recipes" aria-selected="false">Recepten</button><button type="button" role="tab" id="tab-sources" data-calc-tab="sources" aria-controls="panel-sources" aria-selected="false">Bronnen</button><button type="button" role="tab" id="tab-quantities" data-calc-tab="quantities" aria-controls="panel-quantities" aria-selected="false">Hoeveelheden</button><button type="button" role="tab" id="tab-history" data-calc-tab="history" aria-controls="panel-history" aria-selected="false">Revisies</button><button type="button" role="tab" id="tab-print" data-calc-tab="print" aria-controls="panel-print" aria-selected="false">Afdrukken</button><button type="button" role="tab" id="tab-management" data-calc-tab="management" aria-controls="panel-management" aria-selected="false">Beheer</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
+echo '</div>';
+if($dwellingPrices!==null)echo \Brebo\Office\Calculation\OfficeCalcDwellingPriceSummary::render($dwellingPrices);
+echo '<nav class="sheet-tabs" role="tablist" aria-label="Calculatiebladen"><button type="button" role="tab" id="tab-data" data-calc-tab="data" aria-controls="panel-data" aria-selected="true">Werkblad</button><button type="button" role="tab" id="tab-hours" data-calc-tab="hours" aria-controls="panel-hours" aria-selected="false">Uren</button><button type="button" role="tab" id="tab-tail" data-calc-tab="tail" aria-controls="panel-tail" aria-selected="false">Staart</button><button type="button" role="tab" id="tab-structure" data-calc-tab="structure" aria-controls="panel-structure" aria-selected="false">Structuur</button><button type="button" role="tab" id="tab-recipes" data-calc-tab="recipes" aria-controls="panel-recipes" aria-selected="false">Recepten</button><button type="button" role="tab" id="tab-sources" data-calc-tab="sources" aria-controls="panel-sources" aria-selected="false">Bronnen</button><button type="button" role="tab" id="tab-quantities" data-calc-tab="quantities" aria-controls="panel-quantities" aria-selected="false">Hoeveelheden</button><button type="button" role="tab" id="tab-history" data-calc-tab="history" aria-controls="panel-history" aria-selected="false">Revisies</button><button type="button" role="tab" id="tab-print" data-calc-tab="print" aria-controls="panel-print" aria-selected="false">Afdrukken</button><button type="button" role="tab" id="tab-management" data-calc-tab="management" aria-controls="panel-management" aria-selected="false">Beheer</button></nav><div id="panel-hours" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-hours" hidden>'; 
 echo '<section class="panel" aria-label="Arbeidsbudget project"><h3>Arbeid · projecttotaal</h3><p><strong>'.$h($projectLabor['hours']).' begrote arbeidsuren</strong> uit '.$projectLabor['labor_lines'].' arbeidsregels.</p>';
 if(!$projectLabor['complete'])echo '<p role="status">Onvolledig: '.$projectLabor['unknown_lines'].' arbeidsregels hebben geen vastgelegde uren. Dit is nog geen definitief arbeidsbudget.</p>';
 echo '<p class="muted">Bij een nieuwe offerte-uitgifte worden de vastgelegde normen en uren met de calculatie bewaard. De geaccepteerde uitgifte is de bron voor het urenbudget. OnSite registreert de werkelijke uren op projectniveau.</p></section>';
@@ -735,11 +881,19 @@ require __DIR__.'/office-calc-document-panel.php';
 require __DIR__.'/office-calc-ai-panel.php';
 echo '</div><div id="panel-recipes" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-recipes" hidden>';
 require __DIR__.'/office-calc-crm-recipe-panel.php';
+require __DIR__.'/office-calc-cutting-preview-panel.php';
 echo '</div><div id="panel-data" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-data"><div id="calc-data" class="sheet-label">Data · Calculatieregels</div>';
 // Keep the quantity control computation in its original sequence, but render its output in the source panel.
 ob_start();
 require __DIR__.'/office-calc-quantity-control-panel.php';
 $calcQuantityPanelHtml=ob_get_clean();
+$unitField=static function(string $formId,string $value) use ($h):string {
+    return '<input form="'.$h($formId).'" class="calc-inline-input" name="unit" list="calc-worksheet-units" maxlength="32" value="'.$h($value).'" required aria-label="Eenheid">';
+};
+echo '<datalist id="calc-worksheet-units">';
+try{$worksheetUnitOptions=$unitCatalog->options();}catch(Throwable){$worksheetUnitOptions=$unitCatalog::standard();}
+foreach($worksheetUnitOptions as $unitOption=>$unitLabel)echo '<option value="'.$h($unitOption).'" label="'.$h($unitLabel).'"></option>';
+echo '</datalist>';
 echo '<div class="gridlayout"><section class="panel"><div class="grid-toolbar"><strong>Calculatieregels</strong> <span class="calc-grid-hint">Hoofdstukken, paragrafen en recepten inklappen; instellingen via de regel.</span></div><div class="table-scroll"><table><thead><tr><th>Nr.</th><th>Omschrijving</th><th>Kostensoort</th><th class="numeric">Hoeveelheid</th><th>Eenheid</th><th class="numeric">Verliesfactor %</th><th class="numeric">Norm</th><th class="numeric">Uren</th><th title="Discipline">Disc.</th><th class="numeric">Tarief</th><th class="numeric">Loon</th><th class="numeric">Materiaal</th><th class="numeric">Materieel</th><th class="numeric">Overig</th><th class="numeric">Ond.aann.</th><th class="numeric">Kosten/eh</th><th class="numeric">Subtotaal</th><th>Prijsbron</th><th>Btw</th><th>Controle</th><th>Actie</th></tr></thead><tbody>';
 
 $total=0;
@@ -819,8 +973,13 @@ foreach($gridEntries as $gridEntry) {
     if($editing){
         $formId='calc-inline-edit';
         $net=(string)($line['net_quantity_decimal']??$line['quantity_decimal']??$line['quantity']);
-        $lossValue=(string)($line['material_loss_percent']??'');
-        $extraValue=(string)($line['extra_labor_hours']??'');
+        $componentMeta=$line['component_adjustment']??null;
+        $componentEdit=$componentEditorEnabled&&$line['price_source_type']==='manual'&&$line['quantity_source_ref']===''
+            &&$line['building_element_id']===null&&!str_starts_with($line['line_id'],'rcp-')&&$line['rule_type']==='normal'
+            &&$line['material_loss_percent']===null&&$line['extra_labor_hours']===null;
+        $lossValue=(string)($componentMeta['material_loss_percent']??$line['material_loss_percent']??'');
+        $extraValue=(string)($componentMeta['extra_labor_hours']??$line['extra_labor_hours']??'');
+        $baseLabor=$componentMeta['base_labor']??null;
         echo '<tr class="calc-inline-row"'.$gridPath.'><td>'.$rowNumber.'</td>';
         echo '<td><input form="'.$formId.'" class="calc-inline-input calc-inline-description" name="description" maxlength="500" value="'.$h((string)$line['description']).'" required>';
         if($materialSource!==null&&(string)$line['cost_type']==='material'){
@@ -829,28 +988,60 @@ foreach($gridEntries as $gridEntry) {
             require __DIR__.'/office-calc-crm-material-panel.php';echo '</details>';
         }
         echo '</td>';
-        echo '<td><select form="'.$formId.'" class="calc-inline-input" name="cost_type">';
-        foreach($typeLabels as $kind=>$label)echo '<option value="'.$h($kind).'"'.((string)$line['cost_type']===$kind?' selected':'').'>'.$h($label).'</option>';
-        echo '</select></td>';
+        if($collaborationEnabled)echo '<td>—<input form="'.$formId.'" type="hidden" name="cost_type" value="'.$h((string)$line['cost_type']).'"></td>';
+        else {
+            echo '<td><select form="'.$formId.'" class="calc-inline-input" name="cost_type">';
+            foreach($typeLabels as $kind=>$label)echo '<option value="'.$h($kind).'"'.((string)$line['cost_type']===$kind?' selected':'').'>'.$h($label).'</option>';
+            echo '</select></td>';
+        }
         echo '<td><input form="'.$formId.'" class="calc-inline-input" type="number" name="quantity" min="0.0001" step="0.0001" value="'.$h($net).'" required></td>';
-        echo '<td><input form="'.$formId.'" class="calc-inline-input" name="unit" maxlength="32" value="'.$h((string)($line['unit']??'st')).'" required></td>';
-        echo '<td><input form="'.$formId.'" class="calc-inline-input calc-inline-factor" type="number" name="material_loss_percent" min="0" max="100" step="0.01" value="'.$h($lossValue).'" placeholder="0"></td>';
-        if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'&&(string)$line['cost_type']==='labor'){
-            echo '<td><input form="'.$formId.'" name="labor_norm" type="number" min="0" step="0.0001" value="'.$h((string)($line['labor_norm']??'')).'" placeholder="Norm"></td>';
-            echo '<td><input form="'.$formId.'" name="labor_hours" type="number" min="0" step="0.0001" value="'.$h((string)($line['labor_hours']??'')).'" placeholder="Uren"></td>';
+        echo '<td>'.$unitField($formId,(string)($line['unit']??'st'));
+        if($documentTakeoff!==null&&($line['building_element_id']??null)!==null&&($line['unit']??null)==='st'
+            &&!str_starts_with((string)$line['line_id'],'rcp-')){
+            $geometryUrl=$workbenchUrl.'?draft_id='.$draft.'&edit_line_id='.rawurlencode($line['line_id']);
+            echo '<details'.(isset($_GET['geometry_basis'])?' open':'').'><summary>Omrekenvoorstel</summary><a href="'.$h($geometryUrl.'&geometry_basis=area').'">Oppervlakte m²</a> · <a href="'.$h($geometryUrl.'&geometry_basis=perimeter').'">Omtrek m¹</a>';
+            if(is_string($_GET['geometry_basis']??null)){
+                try{
+                    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcMeasuredConversion.php';
+                    $proposal=\Brebo\Office\Calculation\OfficeCalcMeasuredConversion::forLine($db,$documentTakeoff,$actor,$draft,$line,$_GET['geometry_basis']);
+                    echo '<p data-calc-measured-conversion="verified"><strong>'.$h($proposal['quantity'].' '.$proposal['unit']).'</strong> · bronrevisie '.$proposal['element_revision'].' · oorspronkelijke '.$h($proposal['original_quantity']).' st.</p><dl>';
+                    foreach($proposal['components'] as $kind=>$price)echo '<dt>'.$h($typeLabels[$kind]).' / '.$h($proposal['unit']).'</dt><dd>€ '.$h($price).'</dd>';
+                    if($proposal['labor']!==null)echo '<dt>Arbeidsuren</dt><dd>'.$h($proposal['labor']['hours']).'</dd><dt>Norm</dt><dd>'.$h($proposal['labor']['norm']).'</dd>';
+                    echo '</dl><p>Alle bedragen per kostensoort blijven gelijk. Voorstel, niets opgeslagen.</p>';
+                    if(\Brebo\Office\Calculation\OfficeCalcMeasuredConversion::enabled()&&$collaborationEnabled){
+                        $proposalHash=\Brebo\Office\Calculation\OfficeCalcMeasuredConversion::proposalHash($proposal);
+                        echo '<form method="post" action="'.$workbenchUrl.'"><input type="hidden" name="action" value="save_measured_conversion">'
+                            .'<input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'">'
+                            .'<input type="hidden" name="line_id" value="'.$h($line['line_id']).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'">'
+                            .'<input type="hidden" name="geometry_basis" value="'.$h($proposal['basis']).'"><input type="hidden" name="geometry_proposal_hash" value="'.$h($proposalHash).'">'
+                            .'<button type="submit">Omrekening bevestigen</button></form>';
+                    }
+                }catch(Throwable){echo '<p role="status">Geen exact omrekenvoorstel beschikbaar: controleer rechten, bronrevisie, maatvoering en precisie. Niets gewijzigd.</p>';}
+            }
+            echo '</details>';
+        }
+        echo '</td>';
+        echo '<td><input form="'.$formId.'" class="calc-inline-input calc-inline-factor" type="number" name="material_loss_percent" min="0" max="100" step="0.01" value="'.$h($lossValue).'" placeholder="0" aria-label="Materiaalverlies (%)">';
+        if($componentEdit)echo '<input form="'.$formId.'" type="hidden" name="component_adjustment_mode" value="1">';
+        echo '</td>';
+        if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'&&((string)$line['cost_type']==='labor'||($collaborationEnabled&&!str_starts_with((string)$line['line_id'],'rcp-')))){
+            echo '<td><input form="'.$formId.'" name="labor_norm" type="number" min="0" step="0.0001" value="'.$h((string)($baseLabor['norm']??$line['labor_norm']??'')).'" placeholder="Norm"></td>';
+            echo '<td><input form="'.$formId.'" name="labor_hours" type="number" min="0" step="0.0001" value="'.$h((string)($baseLabor['hours']??$line['labor_hours']??'')).'" placeholder="Basisuren">';
+            if($componentEdit)echo '<label class="muted">Extra uren <input form="'.$formId.'" name="extra_labor_hours" type="number" min="0" step="0.0001" value="'.$h($extraValue).'" aria-label="Extra arbeidsuren"></label>';
+            echo '</td>';
             if($laborRateCatalog!==null){$rateOptions='<option value="">Handmatig tarief</option>';
             foreach($laborRates as $rate)if((int)$rate['active']===1)$rateOptions.='<option value="'.$h((string)$rate['code']).'" data-hourly-rate="'.$h((string)$rate['hourly_rate']).'"'.((string)($line['labor_rate_code']??'')===(string)$rate['code']?' selected':'').'>'.$h((string)$rate['code'].' · '.$rate['description']).'</option>';
             echo '<td><select form="'.$formId.'" name="labor_rate_code" class="calc-labor-discipline">'.$rateOptions.'</select></td><td><input form="'.$formId.'" name="labor_hourly_rate" type="number" min="0" step="0.0001" value="'.$h((string)($line['labor_hourly_rate']??'')).'" placeholder="€/uur"></td>';}else echo '<td>—</td><td><input form="'.$formId.'" name="labor_hourly_rate" type="number" min="0" step="0.0001" value="'.$h((string)($line['labor_hourly_rate']??'')).'" placeholder="€/uur"></td>';
         }else echo '<td>—</td><td>—</td><td>—</td><td>—</td>';
         foreach($costCells as $kind){
-            $amount=(string)($line['cost_components'][$kind]??'0');
+            $amount=(string)($kind==='material'&&$componentMeta!==null?$componentMeta['material_base_unit_cost']:($line['cost_components'][$kind]??'0'));
             echo '<td><input form="'.$formId.'" class="calc-inline-input" type="number" min="0" step="0.0001" name="component_'.$kind.'" value="'.$h($amount).'" aria-label="'.$h($typeLabels[$kind]).' per eenheid"'.(!$collaborationEnabled?' disabled':'').'></td>';
         }
         echo '<td><input form="'.$formId.'" class="calc-inline-input" name="unit_price_eur" inputmode="decimal" value="'.$h($collaborationEnabled?$unitSum:(string)$line['unit_cost_decimal']).'" '.($collaborationEnabled?'readonly':'required').'></td>';
         echo '<td class="numeric">€ '.$rowTotal.'</td><td>'.$h($sourceLabel).'</td><td>'.$h((string)($line['vat_percent']??'21')).'%</td><td>'.(!empty($line['reviewed'])?'OK':'Open').'</td>';
         echo '<td><button form="'.$formId.'" type="submit">Opslaan</button> <a href="'.$workbenchUrl.'?draft_id='.$draft.'">Annuleren</a></td></tr>';
     }else{
-        echo '<tr class="calc-collapsible-line'.(!empty($line['reviewed'])?' calc-line-reviewed':'').(in_array($line['rule_type']??'normal',['option','note'],true)?' calc-line-excluded':'').'"'.$gridPath.' tabindex="0" data-calc-row="'.$rowNumber.'"><td>'.$rowNumber.'</td><td>'.$h((string)$line['description']).(($line['rule_type']??'normal')!=='normal'?'<small class="calc-rule-label">'.$h((string)($line['rule_label']??'')).'</small>':'').'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h($displayQuantity($line['effective_quantity']??$line['quantity_decimal']??$line['quantity'])).(($line['actual_quantity']??null)!==null?'<small class="calc-rule-label">Contract: '.$h($displayQuantity($line['quantity_decimal'])).'</small>':'').'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['material_loss_percent']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)(array_key_exists('effective_labor_hours',$line)?($line['effective_labor_hours']??'—'):($line['labor_hours']??'—'))).'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
+        echo '<tr class="calc-collapsible-line'.(!empty($line['reviewed'])?' calc-line-reviewed':'').(in_array($line['rule_type']??'normal',['option','note'],true)?' calc-line-excluded':'').'"'.$gridPath.' tabindex="0" data-calc-row="'.$rowNumber.'"><td>'.$rowNumber.'</td><td>'.$h((string)$line['description']).(($line['rule_type']??'normal')!=='normal'?'<small class="calc-rule-label">'.$h((string)($line['rule_label']??'')).'</small>':'').'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h($displayQuantity($line['effective_quantity']??$line['quantity_decimal']??$line['quantity'])).(($line['actual_quantity']??null)!==null?'<small class="calc-rule-label">Contract: '.$h($displayQuantity($line['quantity_decimal'])).'</small>':'').'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['component_adjustment']['material_loss_percent']??$line['material_loss_percent']??'—')).(isset($line['component_adjustment'])?'<small class="calc-rule-label">Bruto '.$h($displayQuantity($line['component_adjustment']['material_gross_quantity']).' '.$line['unit']).'</small>':'').'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)(array_key_exists('effective_labor_hours',$line)?($line['effective_labor_hours']??'—'):($line['labor_hours']??'—'))).(isset($line['component_adjustment']['base_labor'])?'<small class="calc-rule-label">Basis '.$h($line['component_adjustment']['base_labor']['hours']).' + '.$h($line['component_adjustment']['extra_labor_hours']).'</small>':'').'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
         foreach($costCells as $kind){
             $component=(string)($line['cost_components'][$kind]??'0');
             echo '<td class="numeric">€ '.number_format((float)$component,2,',','.').'</td>';
@@ -895,33 +1086,45 @@ if($edit===null){
         require __DIR__.'/office-calc-crm-material-panel.php';echo '</details>';
     }
     echo '</td>';
-    echo '<td><select form="'.$inlineForm.'" class="calc-inline-input" name="cost_type" id="calc-inline-type"><option value="labor">Arbeid</option><option value="material">Materiaal</option><option value="equipment">Materieel</option><option value="subcontract">Onderaanneming</option><option value="other">Overig</option></select></td>';
+    if($collaborationEnabled)echo '<td>—<input form="'.$inlineForm.'" type="hidden" name="cost_type" value="labor"><input form="'.$inlineForm.'" type="hidden" name="combined_entry" value="1"></td>';
+    else echo '<td><select form="'.$inlineForm.'" class="calc-inline-input" name="cost_type" id="calc-inline-type"><option value="labor">Arbeid</option><option value="material">Materiaal</option><option value="equipment">Materieel</option><option value="subcontract">Onderaanneming</option><option value="other">Overig</option></select></td>';
     echo '<td><input form="'.$inlineForm.'" class="calc-inline-input" type="number" name="quantity" min="'.($collaborationEnabled?'0.0001':'1').'" step="'.($collaborationEnabled?'0.0001':'1').'" value="1" required></td>';
-    echo '<td><input form="'.$inlineForm.'" class="calc-inline-input" name="unit" maxlength="32" value="st" required></td>';
-    echo '<td><input form="'.$inlineForm.'" class="calc-inline-input calc-inline-factor" type="number" name="material_loss_percent" min="0" max="100" step="0.01" placeholder="0" title="Alleen voor materiaal" '.(!($collaborationEnabled&&getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED')==='enabled')?'disabled':'').'></td>';
+    echo '<td>'.$unitField($inlineForm,'st').'</td>';
+    echo '<td><input form="'.$inlineForm.'" class="calc-inline-input calc-inline-factor" type="number" name="material_loss_percent" min="0" max="100" step="0.01" placeholder="0" title="Alleen voor materiaal" '.(!($collaborationEnabled&&getenv('OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED')==='enabled')?'disabled':'').'>';
+    if($componentEditorEnabled)echo '<input form="'.$inlineForm.'" type="hidden" name="component_adjustment_mode" value="1">';
+    echo '</td>';
     if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'){
-        echo '<td><input form="'.$inlineForm.'" name="labor_norm" type="number" min="0" step="0.0001" placeholder="Norm"></td><td><input form="'.$inlineForm.'" name="labor_hours" type="number" min="0" step="0.0001" placeholder="Uren"></td>';
+        echo '<td><input form="'.$inlineForm.'" name="labor_norm" type="number" min="0" step="0.0001" placeholder="Norm"></td><td><input form="'.$inlineForm.'" name="labor_hours" type="number" min="0" step="0.0001" placeholder="Basisuren">';
+        if($componentEditorEnabled)echo '<label class="muted">Extra uren <input form="'.$inlineForm.'" name="extra_labor_hours" type="number" min="0" step="0.0001" aria-label="Extra arbeidsuren"></label>';
+        echo '</td>';
         if($laborRateCatalog!==null){
             $rateOptions='<option value="">Handmatig tarief</option>';
             foreach($laborRates as $rate)if((int)$rate['active']===1)$rateOptions.='<option value="'.$h((string)$rate['code']).'" data-hourly-rate="'.$h((string)$rate['hourly_rate']).'">'.$h((string)$rate['code'].' · '.$rate['description'].' (€ '.$rate['hourly_rate'].'/uur)').'</option>';
             echo '<td><select form="'.$inlineForm.'" name="labor_rate_code" class="calc-labor-discipline">'.$rateOptions.'</select></td><td><input form="'.$inlineForm.'" name="labor_hourly_rate" type="number" min="0" step="0.0001" placeholder="€/uur"></td>';
         }else echo '<td>—</td><td><input form="'.$inlineForm.'" name="labor_hourly_rate" type="number" min="0" step="0.0001" placeholder="€/uur"></td>';
     }else echo '<td>—</td><td>—</td><td>—</td><td>—</td>';
-    echo '<td colspan="5"><input form="'.$inlineForm.'" class="calc-inline-input" name="unit_price_eur" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,'.($collaborationEnabled?'4':'2').'})?" placeholder="Kostprijs per eenheid (€)" required></td><td>—</td><td>—</td><td>Handmatig</td><td>21%</td><td>Open</td><td><button form="'.$inlineForm.'" type="submit">Opslaan</button></td></tr>';
+    if($collaborationEnabled){
+        foreach(['labor','material','equipment','other','subcontract'] as $kind)
+            echo '<td><input form="'.$inlineForm.'" class="calc-inline-input" type="number" min="0" step="0.0001" name="component_'.$kind.'" value="0" aria-label="'.$h($typeLabels[$kind]).' per eenheid" required></td>';
+        echo '<td><output form="'.$inlineForm.'" name="component_total" aria-label="Kosten per eenheid">0,00</output></td>';
+    }else echo '<td colspan="5"><input form="'.$inlineForm.'" class="calc-inline-input" name="unit_price_eur" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,'.($collaborationEnabled?'4':'2').'})?" placeholder="Kostprijs per eenheid (€)" required></td><td>—</td>';
+    echo '<td>—</td><td>Handmatig</td><td>21%</td><td>Open</td><td><button form="'.$inlineForm.'" type="submit">Opslaan</button></td></tr>';
 }
 echo '</tbody></table></div><p class="amount">Totaal: € '.number_format($collaborationEnabled?(float)$canonicalTotal:$total/100,2,',','.').'</p></section>';
 if($ruleSummary!==null)echo '<p class="muted">Opties buiten de basis: € '.number_format((float)$ruleSummary['options_total'],2,',','.').' · '.$ruleSummary['reviewed_lines'].' van '.$ruleSummary['line_count'].' regels gecontroleerd.</p>';
 if($edit!==null){
  echo '<form id="calc-inline-edit" method="post" action="'.$workbenchUrl.'"><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="line_id" value="'.$h((string)$edit['line_id']).'">';
- if($collaborationEnabled)echo '<input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="reason" value="Calculatieregel direct in tabel gewijzigd">';
- echo '<input type="hidden" name="extra_labor_hours" value="'.$h((string)($edit['extra_labor_hours']??'')).'"><input type="hidden" name="refresh_labor_rate" value="">';
- if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled')echo '<input type="hidden" name="labor_driver" value="'.$h((string)($edit['labor_driver']??'norm')).'">';
+ if($collaborationEnabled)echo '<input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="worksheet_entry" value="1"><input type="hidden" name="reason" value="Calculatieregel direct in tabel gewijzigd">';
+ if(!($componentEdit??false))echo '<input type="hidden" name="extra_labor_hours" value="'.$h((string)($edit['extra_labor_hours']??'')).'">';
+ echo '<input type="hidden" name="refresh_labor_rate" value="">';
+ if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled')echo '<input type="hidden" name="labor_driver" value="'.$h((string)($edit['component_adjustment']['base_labor']['driver']??$edit['labor_driver']??'norm')).'">';
  echo '</form>';
 }
 if($edit===null){
  echo '<form id="calc-inline-new" method="post" action="'.$workbenchUrl.'"><input type="hidden" name="building_element_id" value=""><input type="hidden" name="building_element_revision" value=""><input type="hidden" name="source_building_id" value=""><input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'">';
  if($collaborationEnabled)echo '<input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'"><input type="hidden" name="reason" value="Nieuwe calculatieregel ingevoerd">';
- echo '<input type="hidden" name="line_id" value=""><input type="hidden" name="extra_labor_hours" value="">';
+ echo '<input type="hidden" name="line_id" value="">';
+ if(!$componentEditorEnabled)echo '<input type="hidden" name="extra_labor_hours" value="">';
  if(getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled')echo '<input type="hidden" name="labor_driver" value="norm">';
  echo '</form>';
 }
@@ -976,6 +1179,7 @@ if($collaborationEnabled){
 }else echo '<p>Afdrukprofielen zijn beschikbaar in de gezamenlijke werkbank.</p>';
 echo '</section></div><div id="panel-management" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-management" hidden>';
 require __DIR__.'/office-calc-management-panel.php';
+require __DIR__.'/office-calc-unit-management-panel.php';
 echo '</div></div></div><script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-workbench.js" defer></script>';
 if ($collaborationEnabled) {
     echo '<script nonce="'.$scriptNonce.'" src="/office-test/assets/office-calc-grid.js" defer></script>';

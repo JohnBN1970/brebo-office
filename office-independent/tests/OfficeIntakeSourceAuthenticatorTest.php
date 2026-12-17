@@ -36,4 +36,23 @@ try {
     throw new RuntimeException('weak_source_key_accepted');
 } catch (DomainException $expected) {
 }
+// Kozijn Klaar has its own independent secret and cannot reuse website credentials.
+$kkKey = str_repeat('k', 48);
+$kkBody = '{"source":"kozijnklaar","request_id":"KK-CI-1"}';
+$kkNonce = hash('sha256', 'kozijnklaar-message-1');
+$kkSignature = 'sha256=' . hash_hmac(
+    'sha256', "kozijnklaar\n" . $timestamp . "\n" . $kkNonce . "\n" . $kkBody, $kkKey
+);
+$multi = new OfficeIntakeSourceAuthenticator(['website'=>$key, 'kozijnklaar'=>$kkKey]);
+$multi->verify('kozijnklaar', $kkBody, $timestamp, $kkNonce, $kkSignature, $now);
+foreach ([
+    ['website', $kkBody, $timestamp, $kkNonce, $kkSignature, $now],
+    ['kozijnklaar', $kkBody, $timestamp, $kkNonce, $signature, $now],
+] as $bad) {
+    try {
+        $multi->verify(...$bad);
+        throw new RuntimeException('cross_source_secret_reuse_accepted');
+    } catch (DomainException $expected) {
+    }
+}
 echo "OfficeIntakeSourceAuthenticatorTest OK\n";

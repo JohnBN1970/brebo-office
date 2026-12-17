@@ -40,6 +40,36 @@ final class OfficeTestModuleAcceptanceRepository
         $stmt->execute([$module,$test,$release,$status,$notes,$operator]);
     }
 
+    /** One read statement for the complete current acceptance projection.
+     * Preserve latest() semantics, including retest when the latest result belongs
+     * to a different release. Do not copy notes or personal identifiers into release evidence.
+     */
+    public function latestForCatalog(array $catalog, string $release): array
+    {
+        $pairs=[];
+        foreach ($catalog as $module=>$tests) {
+            foreach ($tests as $test=>$label) {
+                $this->validate($module,$test,$release);
+                $pairs[$module][$test]=null;
+            }
+        }
+        $sql='SELECT a.module_key,a.test_key,a.release_sha,a.status,a.recorded_at
+              FROM office_test_module_acceptance a
+              INNER JOIN (SELECT MAX(id) AS id FROM office_test_module_acceptance
+                          GROUP BY module_key,test_key) latest ON latest.id=a.id';
+        $stmt=$this->db->query($sql);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $module=$row['module_key'];$test=$row['test_key'];
+            if (!isset($pairs[$module])||!array_key_exists($test,$pairs[$module])) continue;
+            $pairs[$module][$test]=[
+                'release_sha'=>$row['release_sha'],
+                'status'=>$row['release_sha']===$release?$row['status']:'retest',
+                'recorded_at'=>$row['recorded_at'],
+            ];
+        }
+        return $pairs;
+    }
+
     public function latest(string $module, string $test, string $release): ?array
     {
         $this->validate($module, $test, $release);

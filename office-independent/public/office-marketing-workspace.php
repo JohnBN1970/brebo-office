@@ -32,7 +32,8 @@ $routes = [
 ];
 if (!is_string($path) || !isset($routes[$path])) { http_response_code(404); exit; }
 $section = $routes[$path];
-if ($method === 'POST' && !in_array($section, ['editor','monitoring'], true)) { header('Allow: GET'); http_response_code(405); exit; }
+if ($section === 'content' && ($_GET['view'] ?? null) === 'jaarplan') $section = 'plan';
+if ($method === 'POST' && !in_array($section, ['editor','monitoring','twelvebuild'], true)) { header('Allow: GET'); http_response_code(405); exit; }
 if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 160000) { http_response_code(413); exit('Het formulier is te groot.'); }
 
 try {
@@ -61,6 +62,7 @@ try {
     $canRead = $access->allows($actor, 'read');
     $canEdit = $access->allows($actor, 'edit');
     $canReview = $access->allows($actor, 'review');
+    if ($section === 'plan' && !$canRead) { http_response_code(403); exit('Geen toegang tot interne jaarplannen.'); }
     $url = static function (string $route, array $query = []): string {
         if (!preg_match('~^[a-z0-9/-]*$~D', $route)) throw new InvalidArgumentException('Ongeldige route.');
         return OfficeMount::basePath().'/'.ltrim($route, '/').($query === [] ? '' : '?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986));
@@ -83,13 +85,104 @@ try {
         'can_read'=>$canRead,'can_edit'=>$canEdit,'can_review'=>$canReview,'projects'=>$access->projects($actor)];
     $content = '';
     if ($section === 'twelvebuild') {
-        foreach (['OfficeMarketingTwelveBuildReadModel.php','OfficeMarketingTwelveBuildView.php'] as $file) require_once dirname(__DIR__).'/src/Marketing/'.$file;
+        foreach (['OfficeMarketingTwelveBuildReadModel.php','OfficeMarketingTwelveBuildView.php','OfficeMarketingTwelveBuildSyncProjection.php','OfficeMarketingTwelveBuildRelationCandidates.php'] as $file) require_once dirname(__DIR__).'/src/Marketing/'.$file;
+        require_once dirname(__DIR__).'/src/Integrations/TwelveBuild/OfficeTwelveBuildReviewHandoff.php';
+        require_once dirname(__DIR__).'/src/Intake/OfficeDisciplineCatalog.php';
+        if (array_key_exists('aanvraag', $_GET)) {
+            if ($method !== 'GET') { header('Allow: GET'); http_response_code(405); exit; }
+            if (!$canRead) { http_response_code(403); exit('Geen toegang tot deze 12Build-aanvraag.'); }
+            $externalId = $_GET['aanvraag'];
+            if (!is_string($externalId) || !preg_match('/^[1-9][0-9]{0,127}$/D', $externalId)) {
+                http_response_code(400); exit('Ongeldige aanvraagreferentie.');
+            }
+            $detail = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection($db))
+                ->detail($externalId, getenv('OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED') === 'enabled');
+            if ($detail['state'] === 'unavailable') { http_response_code(503); exit('12Build-aanvraag tijdelijk niet beschikbaar.'); }
+            if ($detail['state'] === 'not_found') { http_response_code(404); exit('12Build-aanvraag niet gevonden.'); }
+            $detail['linked_lead'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection($db))
+                ->autoLeadId($externalId, getenv('OFFICE_TWELVEBUILD_AUTO_LEADS_SCHEMA_VERIFIED') === 'enabled');
+            $detail['lead_url'] = is_int($detail['linked_lead']) ? $url('crm/aanvragen/detail', ['id'=>$detail['linked_lead']]) : null;
+            require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildDetails.php';
+            $detail['source_detail'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildDetails($db))
+                ->snapshot($detail['row'], getenv('OFFICE_TWELVEBUILD_DETAILS_SCHEMA_VERIFIED') === 'enabled');
+            $fileReady = getenv('OFFICE_TWELVEBUILD_FILE_DOWNLOAD_ENABLED') === 'enabled'
+                && ($detail['source_detail']['state'] ?? null) === 'available' && $detail['cohort'] !== 'history';
+            if ($fileReady) {
+                require_once dirname(__DIR__).'/src/Integrations/TwelveBuild/TwelveBuildDocumentSelection.php';
+                $detail['source_detail']['file_url'] = static fn(array $doc):string => $url('marketing/12build', [
+                    'aanvraag'=>$externalId,'bestand'=>$doc['id'],'type'=>$doc['type'],
+                ]);
+            }
+            if (array_key_exists('bestand', $_GET)) {
+                if (!$fileReady) { http_response_code(503); exit('Bestandsinzage nog niet beschikbaar.'); }
+                $fileId=$_GET['bestand'];$fileType=$_GET['type']??null;
+                if(!is_string($fileId)||!is_string($fileType)
+                    ||!\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::validId($fileId)
+                    ||!\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::validType($fileType)){
+                    http_response_code(400);exit('Ongeldige bestandsreferentie.');
+                }
+                $doc=\Brebo\Office\Integrations\TwelveBuild\TwelveBuildDocumentSelection::find($detail['source_detail']['payload'],$fileType,$fileId);
+                if($doc===null){http_response_code(404);exit('Bestand niet gevonden bij deze aanvraag.');}
+                require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildFileGateway.php';
+                session_write_close();
+                try {
+                    $file=(new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildFileGateway())->fetch($detail['row'],$doc);
+                    if(!$access->allows($actor,'read')){fclose($file['stream']);http_response_code(403);exit('Geen toegang tot dit bestand.');}
+                } catch (Throwable) { http_response_code(503);exit('Het bronbestand kon niet veilig worden opgehaald.'); }
+                \Brebo\Office\Marketing\OfficeMarketingTwelveBuildFileGateway::emit($file);exit;
+            }
+            $content = \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection::renderDetail($detail, $url('marketing/12build'));
+            $title = '12Build-aanvraag';
+            $intro = 'Uitsluitend raadplegen. De bron blijft 12Build.';
+        } else {
+        $handoffAllowed = $canRead && $canReview && (int)$canEditCrm===1 && $operator->canEditCrm
+            && getenv('OFFICE_TEST_TWELVEBUILD_AUTO_LEADS_ENABLED') !== 'enabled'
+            && \Brebo\Office\Integrations\TwelveBuild\OfficeTwelveBuildReviewHandoff::enabled();
+        if ($method==='POST') {
+            if (!$handoffAllowed) { http_response_code(403); exit('Geen vrijgegeven beoordelings- en CRM-bewerkrecht.'); }
+            if (($_POST['action']??null)!=='review_twelvebuild' || !is_string($_POST['external_id']??null)
+                || !is_string($_POST['fingerprint']??null) || !is_array($_POST['disciplines']??null)
+                || ($_POST['confirmed']??null)!=='yes') { http_response_code(400); exit('Controleer de bronaanvraag en beoordeling.'); }
+            try {
+                $intakeId=(new \Brebo\Office\Integrations\TwelveBuild\OfficeTwelveBuildReviewHandoff($db))
+                    ->register($operator,$_POST['external_id'],$_POST['fingerprint'],$_POST['disciplines'],true);
+            } catch (DomainException) {
+                http_response_code(409); exit('Beoordeling geweigerd. Herlaad de actuele aanvraag en controleer de bestaande registratie.');
+            }
+            $_SESSION['marketing_csrf']=bin2hex(random_bytes(32));
+            header('Location: '.$url('crm/aanvragen/intake-koppelen',['intake_id'=>$intakeId]),true,303); exit;
+        }
         $snapshot = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildReadModel($db))->snapshot(OfficeMarketingAvailability::intakeAttributionReady());
+        // Provider staging contains external business data: explicit Marketing read grant required.
+        // Never query the staging tables from an unauthorized or unverified runtime.
+        $providerSync = $canRead
+            ? (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection($db))->snapshot(
+                getenv('OFFICE_TWELVEBUILD_SYNC_SCHEMA_VERIFIED') === 'enabled'
+            ) : null;
+        if (($providerSync['state'] ?? null) === 'synced') {
+            $providerSync['relation_candidates'] = (new \Brebo\Office\Marketing\OfficeMarketingTwelveBuildRelationCandidates($db))
+                ->forGroups($providerSync['groups'], getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED') === 'enabled');
+            // Filter only the existing authorized, bounded snapshot; no additional provider query.
+            $search=$_GET['zoeken']??'';
+            $cohort=$_GET['groep']??'all';
+            $providerSync['filter']=[
+                'url'=>$url('marketing/12build'),
+                'search'=>is_string($search)&&mb_check_encoding($search,'UTF-8')?mb_substr(trim($search),0,120,'UTF-8'):'',
+                'cohort'=>is_string($cohort)&&in_array($cohort,['all','recent','archive','history'],true)?$cohort:'all',
+            ];
+        }
+        if ($handoffAllowed && ($providerSync['state']??null)==='synced') {
+            $catalog=\Brebo\Office\Intake\OfficeDisciplineCatalog::labels();
+            $providerSync['handoff']=['csrf'=>$csrf,'url'=>$url('marketing/12build'),
+                'disciplines'=>array_intersect_key($catalog,array_flip(\Brebo\Office\Intake\OfficeDisciplineCatalog::active()))];
+        }
         $content = \Brebo\Office\Marketing\OfficeMarketingTwelveBuildView::render($snapshot, $options + [
+            'provider_sync' => $providerSync,
             'can_link_intake'=>(int)$canEditCrm === 1 && OfficeMarketingAvailability::intakeLinkReady(),
         ]);
         $title = '12Build';
         $intro = 'Marketing beheert dit acquisitiekanaal. Ontvangen aanvragen worden beoordeeld en gecontroleerd aan CRM gekoppeld.';
+        }
     } elseif ($section === 'monitoring') {
         foreach (['OfficeMarketingWebsiteMonitor.php','OfficeMarketingMonitoringView.php'] as $file) require_once dirname(__DIR__).'/src/Marketing/'.$file;
         $error = '';
@@ -120,12 +213,14 @@ try {
         } elseif ($method === 'GET') {
             $type = $_GET['type'] ?? 'website';
             if (!is_string($type) || !isset(OfficeMarketingContentView::TYPES[$type])) { http_response_code(400); exit('Ongeldig soort content.'); }
+            if ($type === 'annual_plan' && !$canRead) { http_response_code(403); exit('Geen toegang tot interne jaarplannen.'); }
             if (isset($_GET['bron'])) {
                 if (!$storageReady || !is_string($_GET['bron']) || !is_string($_GET['revisie'] ?? null)) throw new InvalidArgumentException('Ongeldige bronrevisie.');
                 $source = $store->read($actor, $_GET['bron']);
                 if ($source === null || $source['state'] !== 'approved' || (string)$source['revision'] !== $_GET['revisie']) {
                     http_response_code(409); exit('De gekozen bronrevisie is niet meer de huidige goedgekeurde inhoud.');
                 }
+                if ($type === 'annual_plan' || $source['draft']['content_type'] === 'annual_plan') { http_response_code(403); exit('Een intern jaarplan mag niet als publicatiebron worden hergebruikt.'); }
                 $draft = $source['draft'];
                 // Keep bounded source facts intact; a valid 20k-character article
                 // must not be copied into the shorter 12k source-facts field.
@@ -136,6 +231,7 @@ try {
                 $message = 'De goedgekeurde bron is overgenomen als nieuw concept. Beoordeel de tekst opnieuw voor het gekozen kanaal.';
             }
             $draft['content_type'] = $type;
+            if ($type === 'annual_plan') $draft = OfficeMarketingContentDraft::validate($draft);
             if (isset($_GET['project'])) {
                 $project = filter_var($_GET['project'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
                 if (!is_int($project) || !$access->canReadProject($actor, $project)) { http_response_code(403); exit('Geen toegang tot dit project.'); }
@@ -151,6 +247,13 @@ try {
                 || ($saved !== null && !hash_equals($id, $postId))) throw new InvalidArgumentException('Ongeldige conceptrevisie.');
             $id = $postId;
             try {
+                $savedPlan = ($saved['draft']['content_type'] ?? '') === 'annual_plan';
+                $postedPlan = ($_POST['content_type'] ?? '') === 'annual_plan';
+                if (($savedPlan || $postedPlan) && !$canRead) throw new DomainException('marketing_access_denied');
+                if ($saved !== null && !in_array($action,['submit','approve','return','archive'],true) && $savedPlan !== $postedPlan) {
+                    throw new DomainException('marketing_access_denied');
+                }
+                if (($savedPlan || $postedPlan) && in_array($action,['ai','prompt'],true)) throw new DomainException('marketing_access_denied');
                 if (in_array($action, ['submit','approve','return','archive'], true)) {
                     if (!$storageReady || $saved === null) throw new RuntimeException('marketing_storage_unavailable');
                     if ($saved['revision'] !== $expected) throw new RuntimeException('marketing_revision_conflict');
@@ -168,6 +271,7 @@ try {
                     try { $import = json_decode((string)file_get_contents($upload['tmp_name']), true, 32, JSON_THROW_ON_ERROR); }
                     catch (JsonException) { throw new InvalidArgumentException('Het bestand bevat geen geldig CompanyControl-concept.'); }
                     if (!is_array($import) || ($import['format'] ?? '') !== 'companycontrol-marketing-draft-v1' || !is_array($import['draft'] ?? null)) throw new InvalidArgumentException('Het bestand is geen CompanyControl-marketingconcept.');
+                    if (($import['draft']['content_type'] ?? '') === 'annual_plan' && !$canRead) throw new DomainException('marketing_access_denied');
                     $draft = OfficeMarketingContentDraft::validate($import['draft']);
                     $message = 'Het bestand is geopend als nieuw, onopgeslagen concept. Goedkeuringen en publicatiestatus worden niet geïmporteerd.';
                 } else $draft = OfficeMarketingContentDraft::validate($_POST);
@@ -219,24 +323,33 @@ try {
                 };
             }
         }
+        if (($draft['content_type'] ?? '') === 'annual_plan' && !$canRead) { http_response_code(403); exit('Geen toegang tot interne jaarplannen.'); }
         if (is_int($draft['project_id']) && !$access->canReadProject($actor, $draft['project_id'])) { http_response_code(403); exit('Geen toegang tot dit project.'); }
         if ($saved !== null) $history = $store->history($actor, $id);
         $draftJson = json_encode($draft, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $hasUnsavedChanges = $saved !== null && (!is_string($draftJson) || !hash_equals($saved['content_hash'], hash('sha256', $draftJson)));
-        $section = match ($draft['content_type']) { 'google_ads','social'=>'campaigns', 'website_project'=>'projects', default=>'content' };
+        $section = match ($draft['content_type']) { 'google_ads','social'=>'campaigns', 'website_project'=>'projects', 'annual_plan'=>'plan', default=>'content' };
         $projectContext = is_int($draft['project_id']) ? $draft['project_id'] : null;
+        $planResults=null;
+        if($section==='plan' && $saved!==null && $saved['state']==='approved' && !$hasUnsavedChanges && !$revisionConflict && $canRead) {
+            require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingAnnualPlanResults.php';
+            $planResults=(new \Brebo\Office\Marketing\OfficeMarketingAnnualPlanResults($db))->measure($saved['draft'],
+                OfficeMarketingAvailability::intakeAttributionReady(),getenv('OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED')==='enabled');
+        }
         $content = OfficeMarketingContentView::editor($draft, $options + [
+            'plan_results'=>$planResults,
             'saved'=>$saved,'content_id'=>$id,'action_url'=>$url(ltrim(substr($path, strlen('/office-test/')), '/'), $saved === null ? [] : ['id'=>$id]),
             'can_save'=>$storageReady && $canEdit && !$revisionConflict, 'ai_ready'=>OfficeMarketingAvailability::aiReady() && $access->allows($actor, 'ai', $projectContext) && $canEdit && !$revisionConflict,
             'expected_revision'=>$expected ?? ($saved['revision'] ?? 0),'revision_conflict'=>$revisionConflict,'has_unsaved_changes'=>$hasUnsavedChanges,
             'error'=>$error,'message'=>$message,'prompt'=>$prompt,'proposal'=>$proposal,'history'=>$history,
         ]);
-        $title = 'Marketingredactie';
-        $intro = 'Schrijf, controleer en bekijk content voor website, zoekmachines, Google Ads en social media.';
+        $title = $section === 'plan' ? 'Intern marketingjaarplan' : 'Marketingredactie';
+        $intro = $section === 'plan' ? 'Beheer strategie, begroting en planning. Uitsluitend intern.' : 'Schrijf, controleer en bekijk content voor website, zoekmachines, Google Ads en social media.';
     } else {
-        $data = $storageReady && $canRead ? $store->catalogue($actor) : ['items'=>[],'limited'=>false];
+        $data = $storageReady && $canRead ? $store->catalogue($actor,$section==='plan'?'plan':'public') : ['items'=>[],'limited'=>false];
         $content = OfficeMarketingContentView::catalogue($data, $options + ['section'=>$section]);
         [$title, $intro] = match ($section) {
+            'plan'=>['Marketingjaarplannen','Beheer interne strategie, doelen, begroting en campagnekalender per merk en jaar.'],
             'campaigns'=>['Campagnes & social', 'Werk campagnes en berichten uit vanuit dezelfde goedgekeurde inhoud.'],
             'projects'=>['Websiteprojecten', 'Marketing beheert de openbare presentatie van bestaande Office-projecten.'],
             default=>['Content & SEO', 'Beheer webteksten, vindbaarheid en herbruikbare content in één redactie.'],

@@ -226,4 +226,78 @@ try {
 }
 $assertCount('office_intake_lead_links',2);
 
+// Brand details are part of the existing canonical transaction; no separate intake.
+require_once __DIR__ . '/fixtures/OfficeKozijnKlaarIntakeFixture.php';
+require_once dirname(__DIR__) . '/src/Intake/OfficeKozijnKlaarIntakeSchema.php';
+$kk = officeKozijnKlaarFixture();
+$kkRequest = ['request_id'=>'KK-CI-1','disciplines'=>['levering_montage']];
+$beforeRequests=(int)$db->query('SELECT COUNT(*) FROM office_intake_requests')->fetchColumn();
+$beforeEvents=(int)$db->query('SELECT COUNT(*) FROM office_intake_events')->fetchColumn();
+$beforeDisciplines=(int)$db->query('SELECT COUNT(*) FROM office_intake_request_disciplines')->fetchColumn();
+try {
+    $repo->register('kozijnklaar',$kkRequest,null,null,$kk);
+    throw new RuntimeException('missing_brand_schema_accepted');
+} catch (PDOException $expected) {
+    if ($expected->getCode() !== '42S02') throw $expected;
+}
+$assertCount('office_intake_requests',$beforeRequests);
+$assertCount('office_intake_events',$beforeEvents);
+$assertCount('office_intake_request_disciplines',$beforeDisciplines);
+foreach (\Brebo\Office\Intake\OfficeKozijnKlaarIntakeSchema::statements() as $sql) $db->exec($sql);
+$kkId=$repo->register('kozijnklaar',$kkRequest,null,null,$kk);
+if ($repo->register('kozijnklaar',$kkRequest,null,null,$kk)!==$kkId) {
+    throw new RuntimeException('kozijnklaar_retry_duplicate');
+}
+$assertCount('office_intake_requests',$beforeRequests+1);
+$assertCount('office_intake_events',$beforeEvents+1);
+$assertCount('office_intake_request_disciplines',$beforeDisciplines+1);
+$assertCount('office_intake_kozijnklaar_details',1);
+$readKK=$db->prepare('SELECT payload_json,payload_sha256 FROM office_intake_kozijnklaar_details WHERE request_id=?');
+$readKK->execute([$kkId]); $savedKK=$readKK->fetch(PDO::FETCH_ASSOC);
+$expectedKK=\Brebo\Office\Intake\OfficeKozijnKlaarIntakeDetails::storageJson($kk);
+if (!is_array($savedKK) || $savedKK['payload_json']!==$expectedKK
+    || $savedKK['payload_sha256']!==hash('sha256',$expectedKK)) {
+    throw new RuntimeException('kozijnklaar_readback_mismatch');
+}
+foreach (['dimension','answer'] as $change) {
+    $changed=$kk;
+    if ($change==='dimension') $changed['designs'][0]['width_mm']=3200;
+    else $changed['benefit']['answers']['combined']='yes';
+    try {
+        $repo->register('kozijnklaar',$kkRequest,null,null,$changed);
+        throw new RuntimeException('kozijnklaar_conflicting_retry_accepted');
+    } catch (DomainException $expected) {
+        if ($expected->getMessage()!=='kozijnklaar_intake_retry_conflict') throw $expected;
+    }
+}
+foreach ([
+    ['website',$kkRequest,null,$kk],
+    ['kozijnklaar',$kkRequest,null,null],
+    ['kozijnklaar',$kkRequest,7,$kk],
+] as [$source,$request,$relation,$detail]) {
+    try {
+        $repo->register($source,$request,$relation,null,$detail);
+        throw new RuntimeException('kozijnklaar_unsafe_context_accepted');
+    } catch (InvalidArgumentException $expected) {
+    }
+}
+$assertCount('office_intake_requests',$beforeRequests+1);
+$assertCount('office_intake_events',$beforeEvents+1);
+$assertCount('office_intake_request_disciplines',$beforeDisciplines+1);
+$assertCount('office_intake_kozijnklaar_details',1);
+$readKK->execute([$kkId]);
+if ($readKK->fetch(PDO::FETCH_ASSOC)!==$savedKK) throw new RuntimeException('kozijnklaar_retry_mutated_evidence');
+// Damage in the stored record must never be treated as an idempotent success.
+$db->prepare("UPDATE office_intake_kozijnklaar_details SET payload_sha256=? WHERE request_id=?")
+    ->execute([str_repeat('0',64),$kkId]);
+try {
+    $repo->register('kozijnklaar',$kkRequest,null,null,$kk);
+    throw new RuntimeException('kozijnklaar_corrupted_digest_accepted');
+} catch (DomainException $expected) {
+    if ($expected->getMessage()!=='kozijnklaar_intake_retry_conflict') throw $expected;
+}
+$db->prepare("UPDATE office_intake_kozijnklaar_details SET payload_sha256=? WHERE request_id=?")
+    ->execute([$savedKK['payload_sha256'],$kkId]);
+if ($repo->register('kozijnklaar',$kkRequest,null,null,$kk)!==$kkId) throw new RuntimeException('kozijnklaar_retry_recovery_failed');
+echo "OfficeKozijnKlaarIntake transaction OK (rollback, retry, conflict, exact readback)\n";
 echo "OfficeCanonicalIntakeRepositoryMySqlTest OK\n";

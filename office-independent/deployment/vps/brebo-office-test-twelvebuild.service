@@ -1,0 +1,25 @@
+[Unit]
+Description=CompanyControl Office-test 12Build read-only invitation synchronization
+After=network-online.target mariadb.service
+Wants=network-online.target
+ConditionPathExists=/etc/brebo/office-test-12build.env
+ConditionPathExists=/etc/brebo/office-test-12build-sync.env
+
+[Service]
+Type=oneshot
+User=brebo-12build
+EnvironmentFile=/etc/brebo/office-test-12build.env
+EnvironmentFile=/etc/brebo/office-test-12build-sync.env
+WorkingDirectory=/srv/brebo/office-test/current
+ExecStartPre=/usr/bin/php -d display_errors=0 -d log_errors=0 -d zend.exception_ignore_args=1 /srv/brebo/office-test/current/bin/office-twelvebuild-sync.php OFFICE-TEST --check
+ExecStart=/usr/bin/php -d display_errors=0 -d log_errors=0 -d zend.exception_ignore_args=1 /srv/brebo/office-test/current/bin/office-twelvebuild-sync.php OFFICE-TEST --sync
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+TimeoutStartSec=600

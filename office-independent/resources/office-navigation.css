@@ -155,3 +155,125 @@
   .office-ui .office-menu-disclosure .office-nav-group summary { min-height: 44px; }
   .office-ui .office-menu-disclosure .office-nav-children a { min-height: 44px; display: flex; align-items: center; overflow-wrap: anywhere; }
 }
+
+/* Preserve the approved artwork; distinguish Sandbox visibly, including on mobile. */
+.office-sandbox-wordmark{display:block;color:#ffdd91;font:750 13px/1.5 system-ui,sans-serif;letter-spacing:.13em;text-transform:uppercase;margin-top:8px}.office-login-environment{color:#805600}.office-ui .office-app-controls .office-env-badge{display:inline-block;white-space:normal;line-height:1.35}.office-ui .office-sandbox-center-link{font-size:13px;font-weight:650;white-space:nowrap}
+
+/* CompanyControl Sandbox login: same-origin artwork, no script or auth changes. */
+.office-login-page {
+  isolation: isolate;
+  position: relative;
+  padding: clamp(24px, 5vh, 60px) 20px;
+  background: #030613 url("companycontrol-login-globe.svg") center bottom / cover no-repeat;
+  color: #eaf0ff;
+}
+.office-login-page::before {
+  content: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.office-login-page .office-login-motion-control { display: none; }
+/* Motion is enabled only where the independent, non-posted pause control works. */
+@supports selector(body:has(input:checked)) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    /* Same approved CSS trajectory on every viewport; independent of SVG SMIL. */
+    .office-login-page:not(:has(#office-login-motion-paused:checked))::before {
+      content: "";
+      background:
+        radial-gradient(circle, #eef6ff 0 4px, #8cb4ff 5px, #527fff99 8px, transparent 19px),
+        radial-gradient(circle, #fff 0 3px, #9ad9ff 4px, #397fffaa 7px, transparent 17px),
+        radial-gradient(circle, #e1edff 0 4px, #a4baff 5px, #547aff99 8px, transparent 20px);
+      background-size: 42px 42px, 42px 42px, 44px 44px;
+      background-repeat: no-repeat;
+      animation: office-login-travel 6s linear infinite;
+    }
+    .office-login-page .office-login-motion-control {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 28px;
+      margin: 20px 0 0;
+      color: #b6c4e3;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .office-login-page .office-login-motion-control input[type=checkbox] {
+      width: 16px;
+      height: 16px;
+      min-height: 0;
+      padding: 0;
+      margin: 0;
+      accent-color: #7892ff;
+    }
+  }
+}
+.office-login-page .office-login-card {
+  width: min(100%, 448px);
+  padding: clamp(26px, 5vw, 40px);
+  background: #091224ab;
+  color: #eaf0ff;
+  border: 1px solid #536a9b70;
+  border-radius: 22px;
+  box-shadow: 0 24px 90px #0009, 0 0 70px #5477f21c;
+}
+.office-login-page .office-login-card header { margin-bottom: 30px; text-align: center; }
+.office-login-page .office-companycontrol-logo { max-width: 290px; margin-inline: auto; }
+.office-login-page .office-companycontrol-logo > img { filter: invert(1); mix-blend-mode: screen; }
+.office-login-page .office-login-environment {
+  color: #ffdd91;
+  margin: 20px 0 12px;
+  font-size: 11px;
+  letter-spacing: .12em;
+  line-height: 1.6;
+}
+.office-login-tagline { margin: 0; color: #eef4ff; font-size: 16px; line-height: 1.45; }
+.office-login-page .office-login-card h1 { margin: 0 0 22px; color: #fff; font-size: 26px; letter-spacing: -.025em; }
+.office-login-page .office-login-card label { color: #dce5fc; font-size: 14px; }
+.office-login-page .office-login-card input:not([type=hidden]) {
+  min-height: 50px;
+  color: #f3f6ff;
+  background: #101c34;
+  border-color: #445777;
+  font-size: 16px;
+  color-scheme: dark;
+}
+.office-login-page .office-login-card button { min-height: 50px; background: #3558dc; border-color: #7892ff; }
+.office-login-page .office-login-card button:hover { background: #2947bf; }
+.office-login-page .office-login-card :is(input, button):focus-visible { outline: 3px solid #a9c5ff; outline-offset: 3px; }
+.office-login-page .office-login-card [role=alert] { color: #ffd9df; background: #401d2c; border-color: #a85d72; }
+@media (max-width: 480px) {
+  .office-login-page { padding: 16px 14px; }
+  .office-login-page .office-login-card {
+    padding: 20px;
+    border-radius: 17px;
+  }
+  .office-login-page .office-login-card header { margin-bottom: 20px; }
+  .office-login-page .office-companycontrol-logo { max-width: 230px; }
+  .office-login-page .office-login-environment { margin: 12px 0 8px; }
+  .office-login-page .office-login-card h1 { margin-bottom: 14px; font-size: 24px; }
+  .office-login-page .office-login-card form { gap: 14px; }
+  .office-login-page .office-login-motion-control { margin-top: 12px; }
+
+}
+@keyframes office-login-travel {
+  0%, 100% { background-position: -12% 72%, 106% 86%, 48% 48%; }
+  25% { background-position: 28% 58%, 70% 76%, 110% 65%; }
+  50% { background-position: 70% 58%, 25% 80%, 48% 94%; }
+  75% { background-position: 112% 72%, -8% 95%, -12% 65%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .office-login-page::before { content: none; }
+  .office-login-page .office-login-motion-control { display: none; }
+}
+@media (forced-colors: active) {
+  .office-login-page { background: Canvas; }
+  .office-login-page::before { display: none; }
+  .office-login-page .office-companycontrol-logo { background: white; forced-color-adjust: none; }
+  .office-login-page .office-companycontrol-logo > img { filter: none; mix-blend-mode: normal; }
+  .office-login-page .office-login-card { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none; }
+  .office-login-page .office-login-card :is(input, button) { border: 1px solid ButtonText; }
+}

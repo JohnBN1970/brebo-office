@@ -25,6 +25,18 @@ describe("Employee language route (synthetic fixture only)",()=>{
     expect((await worker.fetch(await request({...payload,employee_id:1}),enabled)).status).toBe(422);
     expect((await worker.fetch(await request({contract:payload.contract,kind:"speech",processing_consent:true,target_language:"nl",audio_base64:"A".repeat(9000)}),enabled)).status).toBe(422);
   });
+  it("automatic policy is distinct from consent and requires both additional gates",async()=>{
+    const {processing_consent, ...rest}=payload;
+    const automatic={...rest,processing_policy:"office-automatic-v1"};
+    const released:OnSiteEmployeeLanguageEnv={...enabled,ONSITE_EMPLOYEE_LANGUAGE_AUTOMATIC_ENABLED:"enabled",ONSITE_EMPLOYEE_LANGUAGE_AUTOMATIC_POLICY_VERIFIED:"enabled"};
+    expect((await worker.fetch(await request(automatic),enabled)).status).toBe(503);
+    expect((await worker.fetch(await request(automatic),{...released,ONSITE_EMPLOYEE_LANGUAGE_AUTOMATIC_POLICY_VERIFIED:""} as OnSiteEmployeeLanguageEnv)).status).toBe(503);
+    expect((await worker.fetch(await request(automatic),{...released,ONSITE_EMPLOYEE_LANGUAGE_PRIVACY_VERIFIED:""} as OnSiteEmployeeLanguageEnv)).status).toBe(503);
+    expect((await worker.fetch(await request({...automatic,processing_consent:true}),released)).status).toBe(422);
+    const response=await worker.fetch(await request(automatic),released);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({source_text:payload.text,translated_text:"Maat 1200 mm",status:"translated",human_review_required:true,stored:false,sent:false});
+  });
   it("accepts 8,000-byte reports and 16,000-byte instructions and their full translation",async()=>{
     for(const size of [8000,16000]) {
       const prefix="OnSiteLengthFixture Wymiar 1200 mm ";

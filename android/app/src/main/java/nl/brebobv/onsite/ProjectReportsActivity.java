@@ -6,6 +6,8 @@ import android.graphics.*;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.database.Cursor;
 import android.text.InputFilter;
 import android.view.View;
 import android.view.WindowManager;
@@ -26,11 +28,14 @@ public final class ProjectReportsActivity extends Activity {
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final List<String> projectIds=new ArrayList<>();
     private final List<byte[]> photos=new ArrayList<>();
+    private ReportAttachments.Pdf document;
+    private byte[] voiceAttachment;
+    private String pickerProject;
     private LinearLayout root,composer,materialFields,photoRows,receipts;
     private Spinner projects,kind;
     private EditText original,language,material,quantity,unit,location;
     private TextView status,dateLabel;
-    private Button send,retry,discard,cameraButton;
+    private Button send,retry,discard,cameraButton,galleryButton,pdfButton;
     private LocalDate neededOn=LocalDate.now();
     private String token,packageProject,packageNode,packageTitle;
     private int packageRevision;
@@ -85,11 +90,17 @@ public final class ProjectReportsActivity extends Activity {
                 }
             }catch(Exception ignored){}
             projects.setAdapter(adapter(names));composer.addView(projects);
+            String preferred=getIntent().getStringExtra("selected_project_id");
+            if(preferred!=null){
+                int index=projectIds.indexOf(preferred);
+                if(index<=0){finish();return;}
+                projects.setSelection(index);
+            }
         }
         label(composer,"Soort melding",16);
         kind=new Spinner(this);kind.setAdapter(adapter(Arrays.asList(LABELS)));composer.addView(kind);
         original=field(composer,"Schrijf of dicteer een bericht",8000,false);
-        button(composer,"Inspreken en vertalen",this::openSpeech);
+        button(composer,"Inspreken / spraakbericht",this::openSpeech);
         language=field(composer,"Taalcode (optioneel)",64,true);
         label(composer,"Gebruik iedere taal. Laat de taalcode leeg als deze onbekend is. Controleer AI-transcripties altijd.",13);
         materialFields=column(composer);
@@ -109,13 +120,17 @@ public final class ProjectReportsActivity extends Activity {
             public void onNothingSelected(AdapterView<?> parent){materialFields.setVisibility(View.GONE);}
         });
         materialFields.setVisibility(View.GONE);
-        label(composer,"Projectfoto's",19);photoRows=column(composer);
+        label(composer,"Bijlagen",19);photoRows=column(composer);
         cameraButton=button(composer,"Foto maken",this::takePhoto);
-        label(composer,"Maximaal 2 foto's. Office verwijdert technische fotometadata.",13);
+        galleryButton=button(composer,"Foto kiezen uit galerij",()->chooseFile(false));
+        pdfButton=button(composer,"PDF toevoegen",()->chooseFile(true));
+        label(composer,"Maximaal 2 bijlagen samen, één PDF tot 3 MB, spraak tot 30 seconden. Melding inclusief bijlagen maximaal 4,3 MB. Office verwijdert technische fotometadata.",13);
         send=button(composer,"Verzend naar CompanyControl",this::submit);
         label(root,"Mijn meldingen",20);receipts=column(root);
         button(root,"Ontvangsten vernieuwen",this::loadReceipts);
         refreshPending();loadReceipts();
+        if(state==null&&getIntent().getBooleanExtra("start_with_voice",false))
+            root.post(()->{if(!isFinishing()&&sameDevice()&&composer.getVisibility()==View.VISIBLE)openSpeech();});
     }
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
     private static boolean validId(String value){return value!=null&&value.matches("[1-9][0-9]{0,18}");}
@@ -132,8 +147,14 @@ public final class ProjectReportsActivity extends Activity {
             throw new IllegalArgumentException("Controleer de lengte en inhoud van de invoer.");
         return value;
     }
+    private String selectedProject(){
+        if(packageProject!=null)return packageProject;
+        int index=projects.getSelectedItemPosition();
+        return index>=0&&index<projectIds.size()?projectIds.get(index):"";
+    }
+    private int attachmentCount(){return ReportAttachments.count(photos.size(),document,voiceAttachment);}
     private JSONObject payload()throws Exception{
-        String project=packageProject!=null?packageProject:projectIds.get(projects.getSelectedItemPosition());
+        String project=selectedProject();
         if(!validId(project))throw new IllegalArgumentException("Kies een project.");
         String category=KINDS[kind.getSelectedItemPosition()];
         String message=text(original,8000,true);String source=text(language,64,true).trim();
@@ -146,14 +167,15 @@ public final class ProjectReportsActivity extends Activity {
             request=new JSONObject().put("material",text(material,250,false)).put("quantity",q)
                 .put("unit",text(unit,32,false)).put("needed_on",neededOn.toString()).put("delivery_location",text(location,250,false));
         }
-        if(message.trim().isEmpty()&&photos.isEmpty()&&request==JSONObject.NULL)throw new IllegalArgumentException("Schrijf een bericht, maak een foto of vul een materiaalaanvraag in.");
+        if(message.trim().isEmpty()&&attachmentCount()==0&&request==JSONObject.NULL)throw new IllegalArgumentException("Schrijf een bericht, voeg een bijlage toe of vul een materiaalaanvraag in.");
         JSONArray images=new JSONArray();
         for(byte[] photo:photos)images.put(android.util.Base64.encodeToString(photo,android.util.Base64.NO_WRAP));
-        return new JSONObject().put("contract",ReportOutbox.CONTRACT).put("event_id",UUID.randomUUID().toString())
+        JSONObject report=new JSONObject().put("contract",ReportOutbox.CONTRACT).put("event_id",UUID.randomUUID().toString())
             .put("project_id",project).put("wbs_node_id",packageNode==null?JSONObject.NULL:packageNode)
             .put("release_revision",packageNode==null?JSONObject.NULL:packageRevision).put("kind",category)
             .put("source_language",source.isEmpty()?JSONObject.NULL:source).put("original_text",message)
             .put("material_request",request).put("photos",images);
+        return ReportAttachments.append(report,photos.size(),document,voiceAttachment);
     }
     private void refreshPending(){
         if(!sameDevice()){finish();return;}
@@ -175,7 +197,7 @@ public final class ProjectReportsActivity extends Activity {
         if(busy||!sameDevice())return;
         try{
             JSONObject report=payload();
-            busy=true;send.setEnabled(false);cameraButton.setEnabled(false);
+            busy=true;send.setEnabled(false);updateAttachmentControls();
             io.execute(()->{
                 try{
                     synchronized(SyncWorker.LOCK){
@@ -186,9 +208,9 @@ public final class ProjectReportsActivity extends Activity {
                         if(!sameDevice())return;
                         busy=false;send.setEnabled(true);
                         original.setText("");language.setText("");material.setText("");quantity.setText("");unit.setText("");location.setText("");
-                        photos.clear();showPhotos();refreshPending();flush(true);
+                        photos.clear();document=null;voiceAttachment=null;showPhotos();refreshPending();flush(true);
                     });
-                }catch(Exception e){runOnUiThread(()->{if(sameDevice()){busy=false;send.setEnabled(true);cameraButton.setEnabled(photos.size()<2);status.setText("Melding kon niet veilig worden opgeslagen.");refreshPending();}});}
+                }catch(Exception e){runOnUiThread(()->{if(sameDevice()){busy=false;send.setEnabled(true);updateAttachmentControls();status.setText("Melding kon niet veilig worden opgeslagen.");refreshPending();}});}
             });
         }catch(Exception e){status.setText(e instanceof IllegalArgumentException?e.getMessage():"Melding kon niet veilig worden opgeslagen.");}
     }
@@ -203,7 +225,7 @@ public final class ProjectReportsActivity extends Activity {
             if(result==ReportOutbox.Outcome.RETRY)SyncWorker.schedule(this);
             runOnUiThread(()->{
                 if(!sameDevice())return;
-                busy=false;send.setEnabled(true);
+                busy=false;send.setEnabled(true);updateAttachmentControls();
                 status.setText(result==ReportOutbox.Outcome.RECEIVED?"Ontvangen door CompanyControl.":result==ReportOutbox.Outcome.BLOCKED?"Melding vereist aandacht.":result==ReportOutbox.Outcome.EMPTY?"Geen openstaande verzending.":"Nog niet ontvangen. Veilig bewaard voor opnieuw verzenden.");
                 refreshPending();loadReceipts();
             });
@@ -233,19 +255,23 @@ public final class ProjectReportsActivity extends Activity {
         });
     }
     private void openSpeech(){
-        if(!sameDevice()||busy)return;
-        String project=packageProject!=null?packageProject:projectIds.get(projects.getSelectedItemPosition());
+        if(!sameDevice()||busy||composer.getVisibility()!=View.VISIBLE)return;
+        String project=selectedProject();
         if(!validId(project)){status.setText("Kies eerst een project.");return;}
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},72);return;
         }
         if(voiceCapture!=null)voiceCapture.close();
         voiceCapture=new VoiceCaptureDialog(this,project,(source,detected)->{
-            if(!sameDevice())return;
+            if(!sameDevice()||busy||!project.equals(selectedProject()))return;
             boolean empty=original.getText().toString().trim().isEmpty();
             original.setText(empty?source:original.getText().toString()+"\n"+source);
             language.setText(empty&&detected!=null?detected:"");
-        });
+        },(attachmentCount()<2||voiceAttachment!=null)?audio->{
+            if(!sameDevice()||busy||!project.equals(selectedProject())||
+                (attachmentCount()>=2&&voiceAttachment==null))return;
+            voiceAttachment=audio;showPhotos();
+        }:null);
         voiceCapture.show();
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
@@ -260,7 +286,8 @@ public final class ProjectReportsActivity extends Activity {
         super.onPause();
     }
     private void takePhoto(){
-        if(!sameDevice()||busy||photos.size()>=2)return;
+        if(!sameDevice()||busy||attachmentCount()>=2)return;
+        if(!validId(selectedProject())){status.setText("Kies eerst een project.");return;}
         try{
             File folder=new File(getCacheDir(),"onsite-camera");
             if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Camera cache unavailable");
@@ -275,29 +302,92 @@ public final class ProjectReportsActivity extends Activity {
             startActivityForResult(intent,81);
         }catch(Exception e){deleteCamera();status.setText("Camera niet beschikbaar.");}
     }
+    /** The system document picker grants access only to the explicitly selected URI. */
+    private void chooseFile(boolean pdf){
+        if(!sameDevice()||busy||attachmentCount()>=2||(pdf&&document!=null))return;
+        String project=selectedProject();
+        if(!validId(project)){status.setText("Kies eerst een project.");return;}
+        try{
+            pickerProject=project;
+            Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(pdf?"application/pdf":"image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent,pdf?82:83);
+        }catch(Exception e){pickerProject=null;status.setText("Bestandskiezer niet beschikbaar.");}
+    }
+    private void importChosenFile(boolean pdf,Uri uri,String project){
+        if(uri==null||!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())||!sameDevice()||busy||
+            !validId(project)||!project.equals(selectedProject())||attachmentCount()>=2||(pdf&&document!=null))return;
+        busy=true;send.setEnabled(false);updateAttachmentControls();
+        status.setText(pdf?"PDF voorbereiden…":"Foto voorbereiden…");
+        io.execute(()->{
+            try{
+                byte[] bytes;
+                try(InputStream input=getContentResolver().openInputStream(uri)){
+                    bytes=ReportAttachments.read(input,pdf?ReportAttachments.MAX_PDF:ReportAttachments.MAX_IMAGE);
+                }
+                ReportAttachments.Pdf selected=null;byte[] image=null;
+                if(pdf){
+                    String name=null;
+                    try(Cursor cursor=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+                        if(cursor!=null&&cursor.moveToFirst())name=cursor.getString(0);
+                    }
+                    selected=new ReportAttachments.Pdf(name,bytes);
+                }else image=jpeg(bytes);
+                ReportAttachments.Pdf selectedPdf=selected;byte[] selectedImage=image;
+                runOnUiThread(()->{
+                    if(!sameDevice())return;
+                    busy=false;send.setEnabled(true);
+                    if(project.equals(selectedProject())&&attachmentCount()<2){
+                        if(pdf&&document==null)document=selectedPdf;
+                        else if(!pdf)photos.add(selectedImage);
+                        status.setText("Bijlage toegevoegd; nog niet verzonden.");
+                    }else status.setText("Project of bijlagen gewijzigd. Kies het bestand opnieuw.");
+                    showPhotos();refreshPending();
+                });
+            }catch(Exception e){runOnUiThread(()->{
+                if(!sameDevice())return;
+                busy=false;send.setEnabled(true);updateAttachmentControls();
+                status.setText(pdf?"PDF niet bruikbaar of te groot (maximaal 3 MB).":"Foto niet bruikbaar of te groot.");
+                refreshPending();
+            });}
+        });
+    }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==82||request==83){
+            String project=pickerProject;pickerProject=null;
+            if(result==RESULT_OK&&data!=null)importChosenFile(request==82,data.getData(),project);
+            return;
+        }
         if(request!=81)return;
         try{
-            if(result==RESULT_OK&&sameDevice()&&cameraFile!=null&&photos.size()<2){
+            if(result==RESULT_OK&&sameDevice()&&!busy&&cameraFile!=null&&attachmentCount()<2){
                 photos.add(jpeg(cameraFile));showPhotos();
             }
         }catch(Exception e){status.setText("Foto niet bruikbaar of te groot.");}
         finally{deleteCamera();}
     }
     private static byte[] jpeg(File file)throws Exception{
-        if(file.length()<1||file.length()>30_000_000)throw new IOException("Invalid camera file");
-        BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;BitmapFactory.decodeFile(file.getPath(),opts);
+        try(InputStream input=new FileInputStream(file)){return jpeg(ReportAttachments.read(input,ReportAttachments.MAX_IMAGE));}
+    }
+    static byte[] jpeg(byte[] bytes)throws Exception{
+        if(bytes.length<1||bytes.length>ReportAttachments.MAX_IMAGE)throw new IOException("Invalid image file");
+        BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
         if(opts.outWidth<1||opts.outHeight<1||Math.max(opts.outWidth,opts.outHeight)>20000)throw new IOException("Invalid image");
         int sample=1;while(Math.max(opts.outWidth,opts.outHeight)/sample>3200)sample*=2;
         opts.inSampleSize=sample;opts.inJustDecodeBounds=false;
-        Bitmap image=BitmapFactory.decodeFile(file.getPath(),opts);
+        Bitmap image=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
         if(image==null)throw new IOException("Invalid image");
         Bitmap scaled=null;
         try{
             // Camera orientation is in EXIF. Correct it before the metadata-free re-encode.
-            android.media.ExifInterface exif=new android.media.ExifInterface(file.getPath());
-            int orientation=exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,android.media.ExifInterface.ORIENTATION_NORMAL);
+            int orientation=android.media.ExifInterface.ORIENTATION_NORMAL;
+            try{
+                android.media.ExifInterface exif=new android.media.ExifInterface(new ByteArrayInputStream(bytes));
+                orientation=exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,orientation);
+            }catch(IOException ignored){/* A decoded image need not contain readable EXIF. */}
             Matrix matrix=new Matrix();
             switch(orientation){
                 case 2:matrix.setScale(-1,1);break;
@@ -323,14 +413,28 @@ public final class ProjectReportsActivity extends Activity {
         for(int i=0;i<photos.size();i++){
             final int index=i;
             label(photoRows,"Foto "+(i+1)+" · "+(photos.get(i).length/1024)+" KB",14);
-            button(photoRows,"Verwijder foto "+(i+1),()->{photos.remove(index);showPhotos();});
+            button(photoRows,"Verwijder foto "+(i+1),()->{if(!busy){photos.remove(index);showPhotos();}});
         }
-        cameraButton.setEnabled(photos.size()<2);
+        if(document!=null){
+            label(photoRows,document.filename,14);
+            button(photoRows,"Verwijder PDF",()->{if(!busy){document=null;showPhotos();}});
+        }
+        if(voiceAttachment!=null){
+            label(photoRows,"Spraakopname · "+((voiceAttachment.length-44)/32000)+" s",14);
+            button(photoRows,"Verwijder spraakopname",()->{if(!busy){voiceAttachment=null;showPhotos();}});
+            label(photoRows,"De opname wordt pas bij Verzenden privé opgeslagen in het projectdossier.",13);
+        }
+        updateAttachmentControls();
+    }
+    private void updateAttachmentControls(){
+        boolean available=!busy&&attachmentCount()<2;
+        cameraButton.setEnabled(available);galleryButton.setEnabled(available);
+        pdfButton.setEnabled(available&&document==null);
     }
     private void deleteCamera(){
         if(cameraUri!=null){revokeUriPermission(cameraUri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);cameraUri=null;}
         if(cameraFile!=null){cameraFile.delete();cameraFile=null;}
     }
     @Override protected void onResume(){super.onResume();if(root!=null){if(!sameDevice()){finish();return;}refreshPending();}}
-    @Override protected void onDestroy(){destroyed=true;deleteCamera();photos.clear();io.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;deleteCamera();photos.clear();document=null;voiceAttachment=null;pickerProject=null;io.shutdown();super.onDestroy();}
 }

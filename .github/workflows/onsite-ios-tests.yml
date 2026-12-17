@@ -4,6 +4,9 @@ on:
     paths:
       - 'ios/CrewPOC/**'
       - 'scripts/configure-onsite-office-test-ios.py'
+      - 'scripts/configure-onsite-production.py'
+      - 'scripts/tests/test_onsite_production_build.py'
+      - 'codemagic.yaml'
       - 'scripts/tests/test_onsite_office_test_build.py'
       - '.github/workflows/onsite-ios-tests.yml'
   workflow_dispatch:
@@ -18,7 +21,7 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Verify test metadata isolation
-        run: python3 -m unittest discover -s scripts/tests -p test_onsite_office_test_build.py
+        run: python3 -m unittest discover -s scripts/tests -p 'test_onsite_*_build.py'
       - name: Generate Office-test app
         run: |
           cd ios/CrewPOC

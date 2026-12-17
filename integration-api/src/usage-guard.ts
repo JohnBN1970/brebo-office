@@ -26,6 +26,7 @@ export class UsageGuard extends DurableObject<Env> {
     period: string,
     estimatedTokens: number,
     monthlyTokenBudget: number,
+    budgetKind: "text" | "speech" = "text",
   ): Promise<UsageDecision> {
     const windowStart = now - (now % rateWindowSeconds);
     this.ctx.storage.sql.exec("DELETE FROM rate_windows WHERE window_start < ?", windowStart);
@@ -38,11 +39,17 @@ export class UsageGuard extends DurableObject<Env> {
 
     if (currentRate >= maxRequestsPerWindow) return "rate_limited";
 
-    this.ctx.storage.sql.exec("DELETE FROM monthly_budgets WHERE period <> ?", period);
+    const budgetPeriod = budgetKind === "speech"
+      ? period + ":speech" : period;
+
+    this.ctx.storage.sql.exec(
+      "DELETE FROM monthly_budgets WHERE period NOT IN (?, ?)",
+      period, period + ":speech"
+    );
     const reserved = this.ctx.storage.sql
       .exec<{ reserved_tokens: number }>(
         "SELECT reserved_tokens FROM monthly_budgets WHERE period = ?",
-        period,
+        budgetPeriod,
       )
       .toArray()[0]?.reserved_tokens ?? 0;
 
@@ -56,7 +63,7 @@ export class UsageGuard extends DurableObject<Env> {
     this.ctx.storage.sql.exec(
       `INSERT INTO monthly_budgets (period, reserved_tokens) VALUES (?, ?)
        ON CONFLICT(period) DO UPDATE SET reserved_tokens = reserved_tokens + excluded.reserved_tokens`,
-      period,
+      budgetPeriod,
       estimatedTokens,
     );
     return "accepted";

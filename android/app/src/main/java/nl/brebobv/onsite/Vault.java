@@ -22,7 +22,10 @@ final class Vault {
     }
     synchronized void save(String token) throws Exception {
         if (token == null || token.trim().isEmpty()) throw new IllegalArgumentException("Leeg apparaattoken.");
-        if(!token.equals(token()))ReportOutbox.clear(c);
+        if(!token.equals(token())){
+            ReportOutbox.clear(c);
+            try(LocalStore store=new LocalStore(c)){store.clearSentHistory();}
+        }
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE,key());
         String value=Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)+":"+
             Base64.encodeToString(cipher.doFinal(token.getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP);
@@ -36,5 +39,8 @@ final class Vault {
         cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)));
         return new String(cipher.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)),StandardCharsets.UTF_8);
     }
-    synchronized void clear() { ReportOutbox.clear(c); c.getSharedPreferences("vault",0).edit().clear().commit(); }
+    synchronized void clear() {
+        ReportOutbox.clear(c);c.getSharedPreferences("vault",0).edit().clear().commit();
+        try(LocalStore store=new LocalStore(c)){store.clearSentHistory();}
+    }
 }

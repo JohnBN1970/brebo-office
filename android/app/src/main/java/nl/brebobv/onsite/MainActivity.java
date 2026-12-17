@@ -31,17 +31,29 @@ public final class MainActivity extends Activity {
     private boolean busy;
     private String pendingToken;
     private String displayedBootstrap;
+    private String displayedActivity;
+    private int selectedTab=0;
+    private java.time.LocalDate registrationDay=java.time.LocalDate.now();
+    private static final String[] TABS={"Vandaag","Projecten","Registraties","Mijn profiel"};
+    private static final int INK=0xff102b2a, MUTED=0xff526663, GREEN=0xff185e4c;
     private final java.util.concurrent.ExecutorService io=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){ public void run(){ updateStatus();handler.postDelayed(this,3000); }};
 
     public void onCreate(Bundle state) {
         super.onCreate(state);
-        if(state!=null)pendingToken=state.getString("pending_token");
+        if(state!=null){
+            pendingToken=state.getString("pending_token");
+            selectedTab=Math.max(0,Math.min(TABS.length-1,state.getInt("workspace_tab",0)));
+            try{registrationDay=java.time.LocalDate.parse(state.getString("registration_day",""));}catch(Exception ignored){}
+        }
         boolean start=readLink(getIntent()); render();
         if(start)activatePersonalLink();
     }
-    public void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out);out.putString("pending_token",pendingToken); }
+    public void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);out.putString("pending_token",pendingToken);
+        out.putInt("workspace_tab",selectedTab);out.putString("registration_day",registrationDay.toString());
+    }
     protected void onNewIntent(Intent i) { super.onNewIntent(i);setIntent(i);boolean start=readLink(i);render();if(start)activatePersonalLink(); }
     private boolean readLink(Intent i) {
         boolean start=false;
@@ -89,23 +101,30 @@ public final class MainActivity extends Activity {
     }
     private void render() {
         displayedBootstrap=Zones.prefs(this).getString("bootstrap","");
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(Color.rgb(245,247,244));
+        displayedActivity=null;
+        boolean active=linked();
+        if(!active)selectedTab=0;
+        LinearLayout shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackgroundColor(Color.rgb(245,247,244));
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(24),dp(24),dp(24),dp(28));
         // Keep the welcome screen visible without automatically opening the keyboard.
         root.setFocusableInTouchMode(true);
         scroll.addView(root);
         root.requestFocus();
-        scroll.setOnApplyWindowInsetsListener((v,insets)->{
+        shell.setOnApplyWindowInsetsListener((v,insets)->{
             if(Build.VERSION.SDK_INT>=30) {
                 android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime());
                 v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
             } else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
             return insets;
         });
-        setContentView(scroll);
+        shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
+        if(active)addTabs(shell);
+        setContentView(shell);
         text("BREBO  /  OP LOCATIE",12,Color.rgb(38,102,82));
         TextView title=text("OnSite",38,Color.rgb(16,43,42));title.setTypeface(null,android.graphics.Typeface.BOLD);
-        text(BuildConfig.DEBUG?"Android · testversie 0.1":"Android",13,Color.DKGRAY);
+        text("Android · "+BuildConfig.VERSION_NAME,13,MUTED);
         status=text("",15,Color.rgb(16,43,42));
         if(!linked()) {
             text("Welkom op de bouwplaats",24,Color.rgb(16,43,42));
@@ -126,47 +145,190 @@ public final class MainActivity extends Activity {
             });
         } else {
             JSONObject bootstrap=null;
-            try { bootstrap=new JSONObject(Zones.prefs(this).getString("bootstrap","{}")); }catch(Exception ignored){}
-            String employee=bootstrap==null?"":bootstrap.optJSONObject("employee")==null?"":bootstrap.optJSONObject("employee").optString("display_name","");
-            text(employee.trim().isEmpty()?"Je toestel is gekoppeld":employee,24,Color.rgb(16,43,42));
-            text("AUTOMATISCHE AANWEZIGHEID",12,Color.rgb(38,102,82));
-            text("OnSite herkent aankomst en vertrek bij je toegewezen projectzones. Office ontvangt alleen de projectzone en het tijdstip van de melding.",16,Color.DKGRAY);
-            button(Zones.allowed(this)?"Locatie-instellingen openen":"Automatische aanwezigheid instellen",()->{if(Zones.allowed(this))settings();else enable();});
-            if(Zones.prefs(this).getBoolean("consent",false))
-                button("Automatische aanwezigheid pauzeren",()->{
-                    Zones.prefs(this).edit().putBoolean("consent",false).commit();Zones.stop(this);render();
-                });
-            button("Projecten en meldingen synchroniseren",()->{SyncWorker.schedule(this);message("Synchronisatie aangevraagd.");});
-            if(Api.isCurrentOfficeTest()) {
-                button("Mijn werkpakketten",()->startActivity(new Intent(this,WorkPackagesActivity.class)));
-                button("Melding, foto of materiaal",()->startActivity(new Intent(this,ProjectReportsActivity.class)));
+            try{bootstrap=new JSONObject(displayedBootstrap);}catch(JSONException ignored){}
+            JSONObject employee=bootstrap==null?null:bootstrap.optJSONObject("employee");
+            JSONArray assigned=bootstrap==null?null:bootstrap.optJSONArray("projects");
+            if(assigned==null)assigned=new JSONArray();
+            switch(selectedTab){
+                case 1 -> renderProjects(assigned);
+                case 2 -> renderRegistrations(assigned);
+                case 3 -> renderProfile(employee);
+                default -> renderToday(employee,assigned);
             }
-            button("Inspreken (lokale test)", this::openVoiceCapture);
-            text("MIJN PROJECTZONES",12,Color.rgb(38,102,82));
-            try {
-                java.util.List<Contract.Zone> zones=Contract.zones(bootstrap);
-                if(zones.isEmpty())text("Office heeft nog geen projectzones aan je toegewezen.",16,Color.DKGRAY);
-                for(Contract.Zone z:zones) {
-                    text(z.name(),20,Color.rgb(16,43,42));
-                    text("Project "+z.projectId()+" · straal "+Math.round(z.radius())+" m",14,Color.DKGRAY);
-                }
-            }catch(Exception e) { text("Projecten worden bij de volgende synchronisatie opgehaald.",16,Color.DKGRAY); }
-            button("Toestel ontkoppelen",()->new AlertDialog.Builder(this).setTitle("Toestel ontkoppelen?")
-                .setMessage("Locatiebewaking stopt. Niet-verstuurde meldingen worden van dit toestel verwijderd. Synchroniseer eerst als je deze wilt bewaren.")
-                .setNegativeButton("Terug",null).setPositiveButton("Ontkoppelen",(d,w)->{
-                    busy=true;
-                    io.execute(()-> {
-                        synchronized(SyncWorker.LOCK) {
-                            Zones.prefs(this).edit().clear().commit();Zones.stop(this);new Vault(this).clear();
-                            try(LocalStore store=new LocalStore(this)){store.clear();}
-                            androidx.work.WorkManager.getInstance(this).cancelUniqueWork("onsite-refresh");
-                        }
-                        runOnUiThread(()->{busy=false;render();});
-                    });
-                }).show());
         }
         text("Locatiemeldingen kunnen vertraagd aankomen. Controleer je aanwezigheid bij twijfel met de uitvoerder.",13,Color.DKGRAY);
         updateStatus();
+    }
+    private void addTabs(LinearLayout shell){
+        LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setBackgroundColor(Color.WHITE);
+        for(int i=0;i<TABS.length;i++){
+            int tab=i;Button item=new Button(this);
+            item.setText(TABS[i]);item.setTextSize(12);item.setAllCaps(false);
+            item.setTag("onsite.tab."+i);item.setSelected(i==selectedTab);item.setEnabled(!busy);
+            item.setTextColor(i==selectedTab?Color.WHITE:INK);
+            item.setBackgroundTintList(android.content.res.ColorStateList.valueOf(i==selectedTab?GREEN:0xffe6ece9));
+            item.setPadding(dp(2),dp(4),dp(2),dp(4));
+            nav.addView(item,new LinearLayout.LayoutParams(0,-2,1f));
+            item.setOnClickListener(v->{selectedTab=tab;render();});
+        }
+        shell.addView(nav,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void heading(String value){TextView t=text(value,24,INK);t.setTypeface(null,android.graphics.Typeface.BOLD);}
+    private static String name(JSONObject project){
+        String id=project.optString("id","");
+        return project.optString("name","").trim().isEmpty()?"Project "+id:project.optString("name");
+    }
+    private String projectName(JSONArray assigned,String id){
+        for(int i=0;i<assigned.length();i++){
+            JSONObject p=assigned.optJSONObject(i);
+            if(p!=null&&id.equals(p.optString("id")))return name(p);
+        }
+        return "Project "+id;
+    }
+    private void projectRows(JSONArray assigned){
+        if(assigned.length()==0)text("Geen projecten toegewezen.",16,MUTED);
+        for(int i=0;i<assigned.length();i++){
+            JSONObject p=assigned.optJSONObject(i);
+            if(p==null)continue;
+            String id=p.optString("id","");
+            JSONArray zones=p.optJSONArray("zones");
+            int count=zones==null?0:zones.length();
+            button(name(p),()->showProject(p));
+            text(count==0?"Nog geen projectzone ingesteld":count+" projectzone(s)",13,MUTED);
+        }
+    }
+    private void showProject(JSONObject p){
+        if(!linked())return;
+        String id=p.optString("id","");
+        JSONArray zones=p.optJSONArray("zones");
+        StringBuilder details=new StringBuilder("Toegewezen vanuit CompanyControl");
+        if(zones==null||zones.length()==0)details.append("\nNog geen projectzone ingesteld.");
+        else for(int i=0;i<zones.length();i++){
+            JSONObject z=zones.optJSONObject(i);
+            if(z!=null)details.append("\n").append(z.optString("name","Projectzone"));
+        }
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(name(p)).setMessage(details.toString()).setNegativeButton("Terug",null);
+        if(Api.isCurrentOfficeTest()&&id.matches("[1-9][0-9]{0,18}")){
+            dialog.setPositiveButton("Melding", (d,w)->openReport(id,false));
+            dialog.setNeutralButton("Inspreken",(d,w)->openReport(id,true));
+        }
+        dialog.show();
+    }
+    private void openReport(String project,boolean voice){
+        if(!linked()||!Api.isCurrentOfficeTest())return;
+        Intent intent=new Intent(this,ProjectReportsActivity.class);
+        if(project!=null)intent.putExtra("selected_project_id",project);
+        if(voice)intent.putExtra("start_with_voice",true);
+        startActivity(intent);
+    }
+    private void renderToday(JSONObject employee,JSONArray assigned){
+        heading("Vandaag");
+        text(employee==null?"Je toestel is gekoppeld":"Hallo, "+employee.optString("display_name",""),21,INK);
+        text(java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM",java.util.Locale.forLanguageTag("nl-NL"))),15,MUTED);
+        text("AANWEZIGHEID",13,GREEN);
+        if(!Zones.allowed(this)){
+            text("Automatische aanwezigheid uit",17,INK);
+            button("Automatische aanwezigheid instellen",this::enable);
+        }else{
+            java.util.Set<String> inside=java.util.Collections.emptySet();
+            boolean fresh=Zones.prefs(this).getBoolean("registered",false)&&System.currentTimeMillis()-Zones.prefs(this).getLong("registered_at",0)<Zones.TTL;
+            try(LocalStore store=new LocalStore(this)){if(fresh)inside=store.insideZones();}
+            boolean shown=false;
+            for(int i=0;i<assigned.length();i++){
+                JSONObject p=assigned.optJSONObject(i);if(p==null)continue;
+                JSONArray zones=p.optJSONArray("zones");if(zones==null)continue;
+                for(int j=0;j<zones.length();j++){
+                    JSONObject z=zones.optJSONObject(j);
+                    if(z!=null&&inside.contains(p.optString("id")+":"+z.optString("id"))){
+                        text("Aanwezig op "+name(p),18,GREEN);shown=true;break;
+                    }
+                }
+            }
+            if(!shown)text(assigned.length()==0?"Geen project toegewezen":"Geen actuele aankomst bevestigd",16,MUTED);
+            text("Binnenkomst en vertrek worden automatisch herkend bij toegewezen zones.",14,MUTED);
+        }
+        text("MIJN WERK",13,GREEN);
+        if(Api.isCurrentOfficeTest()){
+            button("Ontvangen berichten",()->startActivity(new Intent(this,WorkPackagesActivity.class).putExtra("office_mailbox",true)));
+            button("Mijn werkpakketten",()->startActivity(new Intent(this,WorkPackagesActivity.class)));
+            button("Melding, foto of materiaal",()->openReport(null,false));
+            text("SPRAAKMELDING NAAR COMPANYCONTROL",13,GREEN);
+            boolean available=false;
+            for(int i=0;i<assigned.length();i++){
+                JSONObject p=assigned.optJSONObject(i);if(p==null)continue;
+                String id=p.optString("id","");
+                if(id.matches("[1-9][0-9]{0,18}")){button("Inspreken · "+name(p),()->openReport(id,true));available=true;}
+            }
+            if(!available)text("Geen project beschikbaar voor een spraakmelding.",14,MUTED);
+        }else button("Inspreken (lokale opname)",this::openVoiceCapture);
+        text("MIJN PROJECTEN",13,GREEN);projectRows(assigned);
+        text("LAATSTE REGISTRATIE",13,GREEN);
+        try(LocalStore store=new LocalStore(this)){
+            java.util.List<LocalStore.Registration> rows=store.history(java.time.Instant.now());
+            if(rows.isEmpty())text("Nog geen bewaarde IN/UIT-registraties.",15,MUTED);
+            else{registrationRow(rows.get(0),assigned);button("Bekijk registraties",()->{selectedTab=2;render();});}
+        }catch(Exception e){text("Registraties tijdelijk niet leesbaar.",15,MUTED);}
+    }
+    private void renderProjects(JSONArray assigned){
+        heading("Projecten");text("Toegewezen vanuit Office",15,MUTED);projectRows(assigned);
+    }
+    private void registrationRow(LocalStore.Registration row,JSONArray assigned){
+        String time=row.time().atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"));
+        text(("in".equals(row.kind())?"IN":"UIT")+" · "+time+" · "+projectName(assigned,row.project()),17,INK);
+        text("Zone "+row.zone()+" · "+row.status(),13,MUTED);
+    }
+    private void renderRegistrations(JSONArray assigned){
+        heading("Registraties");
+        button("Datum: "+registrationDay.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy")),()->{
+            new DatePickerDialog(this,(view,y,m,d)->{registrationDay=java.time.LocalDate.of(y,m+1,d);render();},
+                registrationDay.getYear(),registrationDay.getMonthValue()-1,registrationDay.getDayOfMonth()).show();
+        });
+        text("IN/UIT blijft na verzending en herstart zichtbaar. Goedgekeurde registraties verdwijnen pas na 5 dagen uit deze weergave. Aanwezigheid is geen goedgekeurde werktijd.",14,MUTED);
+        try(LocalStore store=new LocalStore(this)){
+            java.util.List<LocalStore.Registration> rows=store.history(java.time.Instant.now());boolean found=false;
+            for(LocalStore.Registration row:rows)if(row.time().atZone(java.time.ZoneId.systemDefault()).toLocalDate().equals(registrationDay)){
+                registrationRow(row,assigned);found=true;
+            }
+            if(!found){
+                text("Geen registraties voor deze dag.",16,MUTED);
+                if(!rows.isEmpty())button("Toon laatste registratiedag",()->{registrationDay=rows.get(0).time().atZone(java.time.ZoneId.systemDefault()).toLocalDate();render();});
+            }
+        }catch(Exception e){text("Registraties tijdelijk niet leesbaar.",15,MUTED);}
+        button("Vernieuw registraties",this::render);
+    }
+    private void renderProfile(JSONObject employee){
+        heading("Mijn profiel");
+        text("Medewerker",13,GREEN);
+        text(employee==null?"Naam nog niet opgehaald":employee.optString("display_name",""),21,INK);
+        String tag=employee==null?"":employee.optString("language","");
+        text("Voorkeurstaal vanuit Office",13,GREEN);
+        text(tag.trim().isEmpty()?"Nog niet opgehaald":java.util.Locale.forLanguageTag(tag).getDisplayName(java.util.Locale.forLanguageTag("nl-NL")),17,INK);
+        text("Laat de voorkeurstaal zo nodig in CompanyControl aanpassen. Gesproken taal wordt afzonderlijk herkend.",14,MUTED);
+        text("LOCATIETOEGANG",13,GREEN);
+        text(Zones.allowed(this)?"Automatische aanwezigheid toegestaan":"Locatietoestemming of activering ontbreekt",15,INK);
+        button(Zones.allowed(this)?"Locatie-instellingen openen":"Automatische aanwezigheid instellen",()->{if(Zones.allowed(this))settings();else enable();});
+        if(Zones.prefs(this).getBoolean("consent",false))
+            button("Automatische aanwezigheid pauzeren",()->{
+                Zones.prefs(this).edit().putBoolean("consent",false).commit();Zones.stop(this);render();
+            });
+        text("APPSTATUS",13,GREEN);
+        text("Gekoppeld aan Office · "+BuildConfig.VERSION_NAME,16,INK);
+        if(Api.isCurrentOfficeTest())text("Omgeving: Office-test",14,MUTED);
+        button("Projecten en meldingen synchroniseren",()->{SyncWorker.schedule(this);message("Synchronisatie aangevraagd.");});
+        button("Toestel ontkoppelen",()->new AlertDialog.Builder(this).setTitle("Toestel ontkoppelen?")
+            .setMessage("Locatiebewaking stopt. Niet-verstuurde meldingen en lokale historie worden van dit toestel verwijderd. Synchroniseer eerst als je deze wilt bewaren.")
+            .setNegativeButton("Terug",null).setPositiveButton("Ontkoppelen",(d,w)->{
+                busy=true;
+                io.execute(()->{
+                    synchronized(SyncWorker.LOCK){
+                        Zones.prefs(this).edit().clear().commit();Zones.stop(this);new Vault(this).clear();
+                        try(LocalStore store=new LocalStore(this)){store.clear();}
+                        androidx.work.WorkManager.getInstance(this).cancelUniqueWork("onsite-refresh");
+                    }
+                    runOnUiThread(()->{busy=false;render();});
+                });
+            }).show());
     }
     private void activate(String token) {
         if(busy || linked())return;
@@ -250,6 +412,9 @@ public final class MainActivity extends Activity {
         String label=!linked()?"Nog niet gekoppeld":registered?"● Automatische aanwezigheid actief":"○ Automatische aanwezigheid niet actief";
         try(LocalStore store=new LocalStore(this)) {
             int n=store.count(), rejected=store.rejected();
+            String revision=linked()?registered+":"+n+":"+rejected+":"+store.historyRevision():"";
+            if(displayedActivity!=null&&!displayedActivity.equals(revision)){render();return;}
+            displayedActivity=revision;
             if(n>0)label+="\n"+n+" melding(en) op dit toestel"+(rejected>0?" · "+rejected+" door Office geweigerd":" · wachten op verzending");
         }
         String error=Zones.prefs(this).getString("error","");

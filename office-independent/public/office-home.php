@@ -7,6 +7,9 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
+$notificationRequest=($_GET['onsite_notifications']??null)==='1'
+  && getenv('OFFICE_BASE_PATH')==='/office-test'
+  && in_array(parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH),['/office-test','/office-test/'],true);
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
   header('Allow: GET');
@@ -40,13 +43,30 @@ try {
   );
   $operator = $sessions->currentOperator();
   if ($operator === null) {
+    if($notificationRequest){header('Content-Type: application/json; charset=utf-8');http_response_code(401);exit('{"available":false}');}
     $queryRouter = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) === '/index.php';
     header('Location: ' . (\Brebo\Office\Intake\OfficeMount::isTest() ? \Brebo\Office\Intake\OfficeMount::route('inloggen') : ($queryRouter ? '/index.php?office_route=inloggen' : '/office/inloggen')), true, 302);
     exit;
   }
 } catch (Throwable $e) {
   http_response_code(503);
+  if($notificationRequest){header('Content-Type: application/json; charset=utf-8');exit('{"available":false}');}
   exit('Office is tijdelijk niet beschikbaar.');
+}
+if($notificationRequest){
+  header('Content-Type: application/json; charset=utf-8');
+  try{
+    require_once dirname(__DIR__).'/src/Inzet/OnSiteProjectReportRuntime.php';
+    require_once dirname(__DIR__).'/src/Dashboard/OfficeProjectActivity.php';
+    $runtime=\Brebo\Office\Inzet\OnSiteProjectReportRuntime::class;
+    if(!$runtime::enabled()||!$runtime::correctHost()
+      ||$db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'
+      ||$db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test')
+        throw new RuntimeException('notification_source_unavailable');
+    $db->exec("SET time_zone = '+00:00'");
+    echo json_encode(\Brebo\Office\Dashboard\OfficeProjectActivity::notificationFeed($db,(string)$operator->operatorId),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+  }catch(Throwable $e){http_response_code(503);echo '{"available":false}';}
+  exit;
 }
 // Read-only recent-work panel: disabled until the test-database schema and ACL checks are verified.
 $recentWork = [];
@@ -271,6 +291,8 @@ if ($importReviewEnabled) {
   echo '<section class="panel"><h2>Urenverantwoording</h2><div class="number">' . ($importIssueCount === null ? '—' : (string)$importIssueCount) . '</div><p class="muted-text">Afwijkingen ter controle</p><a href="' . $e(\Brebo\Office\Intake\OfficeMount::route('inzet/importcontrole')) . '#afwijkingen">Bekijk afwijkingen →</a></section>';
 }
 echo '</div>';
+require_once dirname(__DIR__).'/src/Dashboard/OfficeProjectActivity.php';
+echo \Brebo\Office\Dashboard\OfficeProjectActivity::panel($db,(string)$operator->operatorId,'panel');
 if ($recentProjectsUnavailable) {
   echo '<section class="panel"><h2>Mijn recente projecten</h2><p>Het overzicht is tijdelijk niet beschikbaar.</p></section>';
 } elseif ($myRecentProjects !== []) {

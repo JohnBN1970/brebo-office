@@ -14,7 +14,7 @@ final class OfficeInzetWeekSnapshot
         require_once __DIR__.'/OfficeInzetCalendar.php';
         $monday=OfficeInzetCalendar::monday($year,$week);
         $ids=array_values(array_unique(array_filter(array_map(static fn($p)=>(int)($p['id']??0),$projects),static fn($id)=>$id>0)));
-        $data=['year'=>$year,'week'=>$week,'monday'=>$monday,'planned'=>null,'registered'=>null,'actual_net'=>null,'approved'=>null,
+        $data=['year'=>$year,'week'=>$week,'monday'=>$monday,'planned'=>null,'registered'=>null,'actual_net'=>null,'actual_net_seconds'=>null,'approved'=>null,'ftd_comparison'=>null,
             'names'=>[],'team'=>null,'availability'=>null,'closed_holidays'=>null,'warnings'=>[]];
         $read=static function(string $label,callable $fn) use (&$data) {
             try { return $fn(); }
@@ -24,6 +24,7 @@ final class OfficeInzetWeekSnapshot
                 return null;
             }
         };
+        $registered=null;
         $codes=$read('Bedrijfskalender',static fn()=>OfficeInzetCalendar::closedCodes((string)getenv('OFFICE_TEST_INZET_CLOSED_HOLIDAYS')));
         $data['closed_holidays']=$codes;
         if ($shifts!==null || (getenv('OFFICE_TEST_INZET_SHIFTS_ENABLED')==='enabled'
@@ -43,12 +44,13 @@ final class OfficeInzetWeekSnapshot
                 require_once __DIR__.'/OfficeInzetHoursOverview.php';
                 $check=$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='office_onsite_event_inbox'");
                 if ((int)$check->fetchColumn()!==1) throw new \RuntimeException('OnSite inbox ontbreekt');
-                $sessions=[];$netAvailable=true;
+                $sessions=[];$netAvailable=true;$nativeEvidence=[];
                 require_once __DIR__.'/OfficeInzetActualTime.php';
                 $repo=new OfficeInzetHoursOverview($db);
                 foreach ($ids as $id) {
                     $result=$repo->forProject($actor,$id);
                     if (!$result['available']) throw new \RuntimeException('OnSite-bron onbeschikbaar');
+                    $nativeEvidence[$id]=$result;
                     $ambiguous=OfficeInzetActualTime::disputed($result);
                     foreach ($result['sessions'] as $s) {
                         $sessions[]=$s;
@@ -59,10 +61,11 @@ final class OfficeInzetWeekSnapshot
                     }
                 }
                 return ['gross'=>self::minutes($sessions,$monday,'started_at','ended_at'),
-                    'net'=>$netAvailable?self::minutes($sessions,$monday,'started_at','ended_at',false,true):null];
+                    'net'=>$netAvailable?self::minutes($sessions,$monday,'started_at','ended_at',false,true):null,'evidence'=>$nativeEvidence];
             });
             $data['registered']=$registered['gross']??null;
             $data['actual_net']=$registered['net']??null;
+            if($registered!==null) $data['actual_net_seconds']=$read('Exacte netto daguren',static fn()=>OfficeInzetActualTime::closedWeekNetSeconds($registered['evidence'],$monday,time()));
             if($registered!==null&&$data['actual_net']===null)$data['warnings'][]='Netto klokuren vereisen controle.';
             if (getenv('OFFICE_TEST_INZET_ONSITE_WEEK_ACTUALS_ENABLED')==='enabled') {
                 $data['approved']=$read('Goedgekeurde OnSite-uren',static function()use($db,$actor,$ids,$year,$week){
@@ -71,6 +74,12 @@ final class OfficeInzetWeekSnapshot
                 });
             } else $data['warnings'][]='Goedgekeurde weekuren nog niet vrijgegeven.';
         } else $data['warnings'][]='OnSite-urenbron nog niet geverifieerd.';
+        if (getenv('OFFICE_TEST_FTD_WEEK_READ_ENABLED')==='enabled') {
+            $data['ftd_comparison']=$read('FTD geschreven uren',static function()use($db,$actor,$ids,$year,$week,$registered){
+                require_once __DIR__.'/OfficeFtdWeekSource.php';
+                return OfficeFtdWeekSource::read($db,$actor,$ids,$year,$week,$registered['evidence']??[],time());
+            });
+        }
         if ($data['planned']===null) $data['warnings'][]='Geen bevestigde planningbron.';
         if ($ids===[]) return $data;
         $placeholders=implode(',',array_fill(0,count($ids),'?'));

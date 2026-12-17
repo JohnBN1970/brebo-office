@@ -7,14 +7,21 @@ namespace Brebo\Office\Project;
 final class OfficeProjectWorkspace
 {
     public const PRIMARY = [
-        'overzicht'=>'Overzicht', 'werk'=>'Werk', 'werkbegroting'=>'Werkbegroting',
-        'arbeid-inzet'=>'Inzet', 'inkoop'=>'Inkoop', 'verkoop'=>'Verkoop',
-        'dossier'=>'Dossier', 'vgm'=>'VGM',
+        'overzicht'=>'Overzicht', 'werkvoorbereiding'=>'Werkvoorbereiding',
+        'uitvoering'=>'Uitvoering', 'finance'=>'Finance', 'dossier'=>'Dossier',
     ];
 
-    public const WORK = [
-        'werkvoorbereiding'=>'Kickstart', 'wbs-rbs'=>'Werkpakketten', 'planning'=>'Planning',
-        'uitvoering'=>'Uitvoering', 'extra-werk'=>'Extra werk', 'oplevering'=>'Oplevering',
+    public const SECTIONS = [
+        'werkvoorbereiding'=>[
+            'werkvoorbereiding'=>'Projectinrichting / kick-off', 'gebouwen'=>'Gebouwen',
+            'planning'=>'Basisplanning', 'inkoop'=>'Inkoop',
+            'wbs-rbs'=>'Werkpakketten en instructies', 'vgm'=>'Veiligheid',
+        ],
+        'uitvoering'=>[
+            'uitvoering'=>'Werkplanning en voortgang', 'arbeid-inzet'=>'Arbeid en inzet',
+            'extra-werk'=>'Meer- en minderwerk', 'oplevering'=>'Oplevering',
+        ],
+        'finance'=>['werkbegroting'=>'Werkbegroting', 'verkoop'=>'Opdracht en facturatie'],
     ];
 
     public static function resolve(string $tab): string
@@ -23,7 +30,7 @@ final class OfficeProjectWorkspace
             'werk', 'kickstart' => 'werkvoorbereiding',
             'werkpakketten' => 'wbs-rbs',
             'inzet' => 'arbeid-inzet',
-            'financieel' => 'werkbegroting',
+            'financieel', 'finance' => 'werkbegroting',
             default => $tab,
         };
     }
@@ -31,17 +38,19 @@ final class OfficeProjectWorkspace
     public static function group(string $tab): string
     {
         $tab = self::resolve($tab);
-        if (isset(self::WORK[$tab])) return 'werk';
-        return $tab === 'gebouwen' ? 'overzicht' : $tab;
+        foreach (self::SECTIONS as $group => $sections) {
+            if (isset($sections[$tab])) return $group;
+        }
+        return $tab;
     }
 
     /** Fixed icon/label pairs, matching the agreed project card design. */
     private const DESCRIPTIONS = [
-        'overzicht'=>'Projectbeheersing','werk'=>'Planning en uitvoering',
+        'overzicht'=>'Tijd, informatie en geld','finance'=>'Kosten en resultaat','gebouwen'=>'Projectlocaties','werk'=>'Planning en uitvoering',
         'werkbegroting'=>'Budgetbewaking','arbeid-inzet'=>'Personeel en uren',
         'inkoop'=>'Bestellen en leveren','verkoop'=>'Opdracht en facturatie',
         'dossier'=>'Informatie en communicatie','vgm'=>'Veiligheid en gezondheid',
-        'werkvoorbereiding'=>'Project startklaar maken','wbs-rbs'=>'Voorbereiden en vrijgeven',
+        'werkvoorbereiding'=>'Project uitvoeringsgereed maken','wbs-rbs'=>'Voorbereiden en vrijgeven',
         'planning'=>'Werkzaamheden inplannen','uitvoering'=>'Voortgang en meldingen',
         'extra-werk'=>'Afwijkende werkzaamheden','oplevering'=>'Controle en afronding',
     ];
@@ -65,7 +74,7 @@ final class OfficeProjectWorkspace
 
     private static function icon(string $key): string
     {
-        return '<svg class="project-workspace-icon" aria-hidden="true" focusable="false" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'.self::ICONS[$key].'"/></svg>';
+        return '<svg class="project-workspace-icon" aria-hidden="true" focusable="false" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'.self::ICONS[match ($key) { 'finance'=>'werkbegroting', 'gebouwen'=>'gebouw', default=>$key }].'"/></svg>';
     }
 
     /** Header uses only the currently authorized canonical project values. */
@@ -76,6 +85,25 @@ final class OfficeProjectWorkspace
         return '<div id="project-gegevens" class="project-workspace-heading"><div class="project-workspace-heading-icon">'.self::icon('gebouw').'</div>'
             .'<div class="project-workspace-heading-text"><h1>'.$e($title).'</h1><p>'.$meta.'</p></div>'
             .'<span class="project-workspace-status" aria-label="Projectstatus">'.$e($status).'</span></div>';
+    }
+
+    public static function phaseChevron(string $status): string
+    {
+        require_once dirname(__DIR__).'/Intake/OfficePhaseChevronView.php';
+        return \Brebo\Office\Intake\OfficePhaseChevronView::project($status);
+    }
+
+    /** Project report overlay: geometry is data, CSS lives in office-project.css. */
+    public static function reportMarker(int $id,int $x,int $y,string $status): string
+    {
+        if ($id < 1 || $x < 0 || $x > 1000000 || $y < 0 || $y > 1000000) return '';
+        $cx=number_format($x/10000,4,'.','').'%';
+        $cy=number_format($y/10000,4,'.','').'%';
+        $class=match($status) {'accepted'=>'accepted','recheck'=>'recheck',default=>'open'};
+        $radius=max(12,4+strlen((string)$id)*4);
+        return '<svg class="project-report-markers" aria-hidden="true" focusable="false" width="100%" height="100%">'
+            .'<circle class="project-report-marker-'.$class.'" cx="'.$cx.'" cy="'.$cy.'" r="'.$radius.'"/>'
+            .'<text x="'.$cx.'" y="'.$cy.'" dy=".35em">'.$id.'</text></svg>';
     }
 
     public static function navigation(string $base, string $active, array $available): string
@@ -92,9 +120,9 @@ final class OfficeProjectWorkspace
             if(isset($available[self::resolve($key)])) $html.=$link($key,$label,$group===$key);
         }
         $html.='</nav>';
-        if($group==='werk') {
-            $html.='<h2 class="project-workspace-subheading">Werk</h2><nav class="office-dossier-nav project-work-nav project-workspace-nav" aria-label="Werkonderdelen">';
-            foreach(self::WORK as $key=>$label) {
+        if(isset(self::SECTIONS[$group])) {
+            $html.='<nav class="office-dossier-nav project-work-nav project-workspace-nav" aria-label="'.$e(self::PRIMARY[$group]).' onderdelen">';
+            foreach(self::SECTIONS[$group] as $key=>$label) {
                 if(isset($available[$key])) $html.=$link($key,$label,self::resolve($active)===$key);
             }
             $html.='</nav>';

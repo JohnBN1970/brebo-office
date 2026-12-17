@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       mariadb:
-        image: mariadb:10.11
+        image: public.ecr.aws/docker/library/mariadb@sha256:c337adf7a93246ddfda55015e45c8c7a0c7cb04674e4fcde7f8c471dd4f1cf71 # mariadb:10.11; exact image from green run 49883768521
         env:
           MARIADB_ROOT_PASSWORD: ci-root-only
           MARIADB_DATABASE: brebo_office_test
@@ -39,6 +39,7 @@ jobs:
           php office-independent/tests/mail-registration-integration.php
           php -l office-independent/bin/office-maildir-import.php
           php office-independent/tests/OfficeMaildirAttachmentTest.php
+          python3 office-independent/tests/test_mail_import_runtime.py
 
       - name: Run mailbox password API regression
         run: |

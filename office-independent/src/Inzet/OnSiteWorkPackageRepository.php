@@ -8,6 +8,8 @@ use DomainException;
 use InvalidArgumentException;
 use RuntimeException;
 
+require_once __DIR__.'/OnSiteTechnicalDocumentReview.php';
+
 /**
  * Releases references to the authoritative WBS and Office document registry.
  * No general project visibility grants access to employee work packages.
@@ -21,7 +23,7 @@ final class OnSiteWorkPackageRepository
 
     /** @param list<int> $recipients @param array<int,string> $documents */
     public function release(int $operatorId, int $projectId, int $nodeId, int $wbsRevision,
-        int $expectedReleaseRevision, string $instructions, array $recipients, array $documents): int
+        int $expectedReleaseRevision, string $instructions, array $recipients, array $documents, ?array $technicalReview=null): int
     {
         if (min($operatorId,$projectId,$nodeId,$wbsRevision)<1 || $expectedReleaseRevision<0
             || $expectedReleaseRevision>=2147483647 || count($recipients)>200 || count($documents)>100
@@ -39,8 +41,9 @@ final class OnSiteWorkPackageRepository
         }
         $this->db->beginTransaction();
         try {
-            // Serialize revisions on the canonical WBS node. The same lock order
-            // is used for all releases, and no existing source record is modified.
+            // Serialize allocation across WBS nodes within the same project.
+            if (!$this->one('SELECT id FROM office_projects WHERE id=?'.$this->lock(),[$projectId])) throw new DomainException('project_not_found');
+            // Same lock order for all releases; existing source records stay immutable.
             $node=$this->one('SELECT revision FROM office_project_wbs_nodes WHERE project_id=? AND id=?'.$this->lock(),
                 [$projectId,$nodeId]);
             if (!$node || (int)$node['revision']!==$wbsRevision) throw new DomainException('stale_wbs_revision');
@@ -62,16 +65,17 @@ final class OnSiteWorkPackageRepository
             }
             $originals=[];
             foreach ($documents as $id=>$kind) {
-                $document=$this->one('SELECT d.original_id FROM office_documents d
+                $document=$this->one('SELECT d.original_id,d.mime_type,o.sha256 FROM office_documents d
                     JOIN office_document_originals o ON o.id=d.original_id
                     WHERE d.id=? AND d.lifecycle_status=? AND o.storage_provider=?
                     AND EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=d.id AND c.context_type=? AND c.context_id=?)
                     AND NOT EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=d.id AND NOT (c.context_type=? AND c.context_id=?))'
                     .$this->lock(),[$id,'active','office_private','project',(string)$projectId,'project',(string)$projectId]);
                 if (!$document) throw new DomainException('document_not_releasable');
-                $originals[$id]=(int)$document['original_id'];
+                $originals[$id]=$document;
             }
             $revision=$expectedReleaseRevision+1;
+            (new OnSiteTechnicalDocumentReview($this->db))->record($operatorId,$projectId,$nodeId,$wbsRevision,$revision,$recipients,$documents,$originals,$technicalReview);
             $this->execute('INSERT INTO office_onsite_package_releases
                 (project_id,wbs_node_id,release_revision,wbs_revision,instructions,released_by) VALUES (?,?,?,?,?,?)',
                 [$projectId,$nodeId,$revision,$wbsRevision,$instructions,$operatorId]);
@@ -79,7 +83,7 @@ final class OnSiteWorkPackageRepository
                 (project_id,wbs_node_id,release_revision,person_id) VALUES (?,?,?,?)',[$projectId,$nodeId,$revision,$person]);
             foreach ($documents as $id=>$kind) $this->execute('INSERT INTO office_onsite_package_documents
                 (project_id,wbs_node_id,release_revision,document_id,original_id,category) VALUES (?,?,?,?,?,?)',
-                [$projectId,$nodeId,$revision,$id,$originals[$id],$kind]);
+                [$projectId,$nodeId,$revision,$id,(int)$originals[$id]['original_id'],$kind]);
             $this->db->commit();
             return $revision;
         } catch (\Throwable $e) {
@@ -94,6 +98,8 @@ final class OnSiteWorkPackageRepository
         $person=$this->person($token);
         $rows=$this->rows($this->visibleSql().' ORDER BY r.project_id,n.code,r.wbs_node_id LIMIT 201',[$person]);
         if (count($rows)>200) throw new RuntimeException('package_list_limit');
+        $technical=new OnSiteTechnicalDocumentReview($this->db);
+        $rows=array_values(array_filter($rows,static fn(array $row):bool=>$technical->current((int)$row['project_id'],(int)$row['wbs_node_id'],(int)$row['release_revision'])));
         foreach ($rows as &$row) {
             $row['project_id']=(string)$row['project_id'];
             $row['wbs_node_id']=(string)$row['wbs_node_id'];
@@ -109,7 +115,7 @@ final class OnSiteWorkPackageRepository
     {
         $person=$this->person($token);
         $row=$this->one($this->documentSql().' AND d.id=?',[$person,$project,$node,$revision,$document]);
-        if (!$row) throw new DomainException('package_document_not_found');
+        if (!$row || !(new OnSiteTechnicalDocumentReview($this->db))->current($project,$node,$revision)) throw new DomainException('package_document_not_found');
         return $row;
     }
 
@@ -123,7 +129,7 @@ final class OnSiteWorkPackageRepository
             $this->one('SELECT id FROM office_project_wbs_nodes WHERE project_id=? AND id=?'.$this->lock(),[$project,$node]);
             $person=$this->person($token);
             if (!$this->one($this->visibleSql().' AND r.project_id=? AND r.wbs_node_id=? AND r.release_revision=?'.$this->lock(),
-                [$person,$project,$node,$revision])) throw new DomainException('package_not_found');
+                [$person,$project,$node,$revision]) || !(new OnSiteTechnicalDocumentReview($this->db))->current($project,$node,$revision)) throw new DomainException('package_not_found');
             $this->execute('UPDATE office_onsite_package_recipients SET acknowledged_at=COALESCE(acknowledged_at,CURRENT_TIMESTAMP)
                 WHERE project_id=? AND wbs_node_id=? AND release_revision=? AND person_id=?',[$project,$node,$revision,$person]);
             $this->db->commit();
@@ -149,7 +155,7 @@ final class OnSiteWorkPackageRepository
             WHERE n.project_id=? ORDER BY n.code,n.id LIMIT 201',[$projectId]);
         $people=$this->rows('SELECT p.id,p.display_name,t.role_label FROM office_inzet_project_team t
             JOIN office_inzet_people p ON p.id=t.person_id AND p.active=1 WHERE t.project_id=? ORDER BY p.display_name,p.id LIMIT 201',[$projectId]);
-        $documents=$this->rows("SELECT d.id,d.title FROM office_documents d JOIN office_document_originals o ON o.id=d.original_id
+        $documents=$this->rows("SELECT d.id,d.title,d.mime_type,o.sha256 FROM office_documents d JOIN office_document_originals o ON o.id=d.original_id
             WHERE d.lifecycle_status='active' AND o.storage_provider='office_private'
             AND EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=d.id AND c.context_type='project' AND c.context_id=?)
             AND NOT EXISTS (SELECT 1 FROM office_document_contexts c WHERE c.document_id=d.id AND NOT (c.context_type='project' AND c.context_id=?))

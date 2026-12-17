@@ -113,6 +113,16 @@ describe("BREBO Integration API", () => {
     const budgetGuard = env.USAGE_GUARD.getByName(`budget-${crypto.randomUUID()}`);
     expect(await budgetGuard.reserve(120, 60, 10, "2026-08", 600, 1_000)).toBe("accepted");
     expect(await budgetGuard.reserve(121, 60, 10, "2026-08", 401, 1_000)).toBe("budget_exhausted");
+
+    // Speech and text budgets remain independent.
+    expect(await budgetGuard.reserve(122, 60, 10, "2026-08", 700, 1_000, "speech")).toBe("accepted");
+    expect(await budgetGuard.reserve(123, 60, 10, "2026-08", 301, 1_000, "speech")).toBe("budget_exhausted");
+    expect(await budgetGuard.reserve(124, 60, 10, "2026-08", 400, 1_000)).toBe("accepted");
+    expect(await budgetGuard.reserve(125, 60, 10, "2026-08", 1, 1_000)).toBe("budget_exhausted");
+
+    // Speech cannot bypass the shared request limit.
+    expect(await rateGuard.reserve(122, 60, 1, "2026-08", 100, 1_000, "speech")).toBe("rate_limited");
+
     expect(await budgetGuard.reserve(2_678_400, 60, 10, "2026-09", 401, 1_000)).toBe("accepted");
   });
 });

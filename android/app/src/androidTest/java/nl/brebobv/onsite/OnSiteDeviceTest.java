@@ -175,6 +175,70 @@ public class OnSiteDeviceTest {
             assertEquals("in",event.getJSONObject("event").getString("kind"));
             reopened.ack(id);
             assertEquals(0,reopened.count());
+            assertEquals(id,reopened.history(java.time.Instant.now()).get(0).id());
+            assertEquals("Verzonden naar Office",reopened.history(java.time.Instant.now()).get(0).status());
+        }
+    }
+    @Test public void historyIsNotApprovalAndDeviceSwitchClearsSentRecords() throws Exception {
+        new Vault(context).save("emulator-history-device-a");
+        try(LocalStore store=new LocalStore(context)){
+            store.enqueue(zone,"in");
+            String id=store.pending().get(0).getString("event_id");
+            store.ack(id);
+            java.time.Instant now=java.time.Instant.now();
+            assertEquals("Verzonden naar Office",store.history(now).get(0).status());
+            JSONObject snapshot=new JSONObject().put("approved_events",new JSONObject().put(id,now.minusSeconds(60).toString()));
+            store.applyApprovals(snapshot,now);
+            assertEquals("Goedgekeurd in Office",store.history(now).get(0).status());
+            assertTrue(store.history(now.plusSeconds(5*86400L)).isEmpty());
+            store.applyApprovals(new JSONObject(),now);
+            assertEquals("Goedgekeurd in Office",store.history(now).get(0).status());
+            store.applyApprovals(new JSONObject().put("approved_events",new JSONObject()),now);
+            assertEquals("Verzonden naar Office",store.history(now).get(0).status());
+        }
+        new Vault(context).save("emulator-history-device-b");
+        try(LocalStore store=new LocalStore(context)){assertTrue(store.history(java.time.Instant.now()).isEmpty());}
+    }
+    @Test public void localDatabaseUpgradeKeepsQueuedEvents() throws Exception {
+        context.deleteDatabase("onsite.db");
+        java.io.File file=context.getDatabasePath("onsite.db");
+        if(!file.getParentFile().exists())assertTrue(file.getParentFile().mkdirs());
+        try(android.database.sqlite.SQLiteDatabase old=android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file,null)){
+            old.execSQL("CREATE TABLE events(id TEXT PRIMARY KEY, payload TEXT NOT NULL, error TEXT)");
+            old.execSQL("CREATE TABLE states(zone TEXT PRIMARY KEY, kind TEXT NOT NULL)");
+            String id=java.util.UUID.randomUUID().toString();
+            JSONObject event=Contract.event(zone,"in",id,java.time.Instant.now());
+            old.execSQL("INSERT INTO events(id,payload) VALUES(?,?)",new Object[]{id,event.toString()});
+            old.execSQL("INSERT INTO states(zone,kind) VALUES(?,?)",new Object[]{zone.key(),"in"});
+            old.setVersion(1);
+        }
+        try(LocalStore upgraded=new LocalStore(context)){
+            assertEquals(1,upgraded.pending().size());
+            assertTrue(upgraded.insideZones().contains(zone.key()));
+            String id=upgraded.pending().get(0).getString("event_id");
+            upgraded.ack(id);
+            assertEquals(0,upgraded.count());
+            assertEquals(id,upgraded.history(java.time.Instant.now()).get(0).id());
+        }
+    }
+    @Test public void linkedWorkspaceShowsFourTabsAndProjectWithoutZone() throws Exception {
+        new Vault(context).save("emulator-workspace-device");
+        Zones.prefs(context).edit().putString("bootstrap",
+            "{\"employee\":{\"id\":\"42\",\"display_name\":\"Testmedewerker\",\"language\":\"pl\"},\"projects\":[{\"id\":\"123\",\"name\":\"Project zonder zone\",\"zones\":[]}]}").commit();
+        try(ActivityScenario<MainActivity> activity=ActivityScenario.launch(MainActivity.class)){
+            activity.onActivity(a->{
+                android.view.View root=a.findViewById(android.R.id.content);
+                for(int i=0;i<4;i++)assertNotNull(root.findViewWithTag("onsite.tab."+i));
+                assertNotNull(findText(root,"Project zonder zone"));
+                assertTrue(root.findViewWithTag("onsite.tab.1").performClick());
+                assertNotNull(findText(a.findViewById(android.R.id.content),"Nog geen projectzone ingesteld"));
+                assertTrue(a.findViewById(android.R.id.content).findViewWithTag("onsite.tab.2").performClick());
+                assertNotNull(findText(a.findViewById(android.R.id.content),"Geen registraties voor deze dag."));
+                assertTrue(a.findViewById(android.R.id.content).findViewWithTag("onsite.tab.3").performClick());
+                assertNotNull(findText(a.findViewById(android.R.id.content),"Voorkeurstaal vanuit Office"));
+            });
+            assertEquals("emulator-workspace-device",new Vault(context).token());
+            assertFalse(Zones.allowed(context));
         }
     }
     @Test public void duplicateArrivalIsSuppressedButDepartureIsRetained() throws Exception {
@@ -205,6 +269,40 @@ public class OnSiteDeviceTest {
         assertFalse(new String(ciphertext,java.nio.charset.StandardCharsets.UTF_8).contains("fixture 1200 mm"));
         try{ReportOutbox.read(context,"different-device-token");fail("Other identity must not read report");}catch(java.security.GeneralSecurityException expected){}
         try{ReportOutbox.enqueue(context,token,report);fail("Pending report must not be overwritten");}catch(java.io.IOException expected){}
+        new Vault(context).clear();
+        assertNull(ReportOutbox.read(context,token));
+    }
+    @Test public void selectedGalleryImageUsesBoundedJpegPipeline() throws Exception {
+        android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(2000,1000,android.graphics.Bitmap.Config.ARGB_8888);
+        image.eraseColor(android.graphics.Color.BLUE);
+        java.io.ByteArrayOutputStream png=new java.io.ByteArrayOutputStream();
+        try{assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,png));}
+        finally{image.recycle();}
+        byte[] jpeg=ProjectReportsActivity.jpeg(png.toByteArray());
+        assertTrue(jpeg.length<=1_500_000);
+        android.graphics.Bitmap decoded=android.graphics.BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
+        assertNotNull(decoded);
+        try{assertEquals(1600,decoded.getWidth());assertEquals(800,decoded.getHeight());}
+        finally{decoded.recycle();}
+        try{ProjectReportsActivity.jpeg(new byte[]{1,2,3});fail("Invalid gallery image");}
+        catch(java.io.IOException expected){}
+    }
+    @Test public void privatePdfAndVoiceSurviveEncryptedReportRetry() throws Exception {
+        String token="fixture-device-token-for-attachments";
+        new Vault(context).save(token);
+        byte[] pdf="%PDF-1.4\n%%EOF\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] wave=VoiceCaptureDialog.canonicalWave(new byte[6400]);
+        JSONObject report=new JSONObject().put("contract",ReportOutbox.CONTRACT)
+            .put("event_id","00000000-0000-4000-8000-000000000002").put("original_text","");
+        ReportAttachments.append(report,0,new ReportAttachments.Pdf("Private fixture.pdf",pdf),wave);
+        ReportOutbox.enqueue(context,token,report);
+        JSONObject reopened=ReportOutbox.read(context,token).payload();
+        assertArrayEquals(pdf,java.util.Base64.getDecoder().decode(reopened.getJSONArray("documents").getJSONObject(0).getString("base64")));
+        assertArrayEquals(wave,java.util.Base64.getDecoder().decode(reopened.getString("voice")));
+        byte[] sealed=java.nio.file.Files.readAllBytes(new java.io.File(context.getNoBackupFilesDir(),"onsite-report.sealed").toPath());
+        String ciphertext=new String(sealed,java.nio.charset.StandardCharsets.UTF_8);
+        assertFalse(ciphertext.contains("Private fixture.pdf"));
+        assertFalse(ciphertext.contains(java.util.Base64.getEncoder().encodeToString(pdf)));
         new Vault(context).clear();
         assertNull(ReportOutbox.read(context,token));
     }

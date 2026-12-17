@@ -6,6 +6,7 @@ namespace Brebo\Office\Mail;
 use Brebo\Office\Documents\OfficeAiProposalClient;
 use Brebo\Office\Documents\OfficePrivateFileStorage;
 use Brebo\Office\Finance\OfficeInvoiceExtractionProposal;
+use Brebo\Office\Finance\OfficeInvoiceSourceFields;
 use Brebo\Office\Materials\MaterialManagedExtraction;
 use Closure;
 use DomainException;
@@ -13,9 +14,11 @@ use PDO;
 use RuntimeException;
 
 require_once __DIR__.'/OfficeMailCommercialProposal.php';
+require_once __DIR__.'/OfficeMailPdfLayout.php';
 require_once dirname(__DIR__).'/Documents/OfficeAiProposalClient.php';
 require_once dirname(__DIR__).'/Documents/OfficePrivateFileStorage.php';
 require_once dirname(__DIR__).'/Finance/OfficeInvoiceExtractionProposal.php';
+require_once dirname(__DIR__).'/Finance/OfficeInvoiceSourceFields.php';
 require_once dirname(__DIR__).'/Materials/MaterialManagedExtraction.php';
 
 /** Read-only, explicitly selected commercial mail proposal. No automatic mail scan or write. */
@@ -28,7 +31,7 @@ final class OfficeMailAiPreview
         JOIN office_operator_accounts o ON o.id=a.operator_id AND o.active=1
         WHERE a.mailbox_id=b.id AND a.operator_id=:operator AND a.can_read=1)";
 
-    public function __construct(private readonly PDO $db,private readonly ?Closure $propose=null,private readonly ?Closure $extract=null) {}
+    public function __construct(private readonly PDO $db,private readonly ?Closure $propose=null,private readonly ?Closure $extract=null,private readonly ?Closure $localLayout=null) {}
 
     public static function available(): bool
     {
@@ -56,6 +59,7 @@ final class OfficeMailAiPreview
         $attachment=null;
         $attachmentHash=null;
         $pdfText='';
+        $bytes=null;
         $pdfCut=false;
         if ($attachmentId!==null) {
             $attachment=$this->attachment($actor,$messageId,$attachmentId);
@@ -78,16 +82,19 @@ final class OfficeMailAiPreview
             $extract=$this->extract ?? MaterialManagedExtraction::fromEnvironment();
             if ($extract===null) throw new RuntimeException('mail_ai_pdf_extractor_unavailable');
             $extracted=$extract($bytes,'application/pdf','mail-document.pdf');
-            unset($bytes);
             if (!is_array($extracted) || ($extracted['status']??null)!=='extracted' || !is_string($extracted['text']??null)) {
                 throw new RuntimeException('mail_ai_pdf_extraction_failed');
             }
-            $pdfText=self::bounded($extracted['text'],5500,$pdfCut);
+            // The signed provider contract forbids form-feed control bytes. Preserve
+            // page breaks as explicit separators BEFORE whitespace normalization,
+            // so financial labels never acquire values from the following page.
+            if(!preg_match('/\S/u',$extracted['text']))throw new RuntimeException('mail_ai_pdf_text_missing');
+            $pdfText=self::bounded(str_replace("\f","\n".OfficeInvoiceSourceFields::PDF_PAGE_BREAK."\n",$extracted['text']),8000,$pdfCut);
             if (trim($pdfText)==='') throw new RuntimeException('mail_ai_pdf_text_missing');
         }
         $mailCut=false;
         $subject=self::bounded((string)$message['subject'],1500,$mailCut);
-        $body=self::bounded((string)$message['body_text'],$attachmentId===null?9500:4500,$mailCut);
+        $body=self::bounded((string)$message['body_text'],$attachmentId===null?9500:2200,$mailCut);
         if (trim($subject.$body.$pdfText)==='') throw new RuntimeException('mail_ai_source_empty');
         $sourceText="Onderwerp:\n".$subject."\n\nBericht:\n".$body;
         if ($attachmentId!==null) $sourceText.="\n\nGeselecteerde PDF-tekst:\n".$pdfText;
@@ -125,14 +132,46 @@ final class OfficeMailAiPreview
         $proposal=OfficeMailCommercialProposal::prepare([
             'message_id'=>(string)$messageId,'intent'=>$observation['intent'],'confidence'=>$observation['confidence'],
         ]);
-        // Reuse FinanceCenter's established conservative text parser, never AI-generated amounts.
-        // On a truncated invoice source abstain rather than interpreting a cut-off amount.
-        $invoice=[];
-        if ($proposal['intent']==='invoice' && !($attachmentId===null?$mailCut:$pdfCut)) {
-            $invoice=OfficeInvoiceExtractionProposal::fromText($attachmentId===null?$subject."\n".$body:$pdfText);
+        $invoice=[];$invoiceWarnings=[];$numberSource=null;
+        if ($proposal['intent']==='invoice') {
+            if ($attachmentId===null?$mailCut:$pdfCut) {
+                $invoiceWarnings[]='Factuurbron begrensd; volledige factuurgegevens niet beoordeeld.';
+            } else {
+                $financialSource=$attachmentId===null?$subject."\n".$body:$pdfText;
+                if (array_key_exists('invoiceFields',$response)) {
+                    $review=OfficeInvoiceSourceFields::review($response['invoiceFields'],$financialSource);
+                    $invoice=$review['fields'];$invoiceWarnings=$review['warnings'];
+                    // Only a missing number, never replace an accepted field or resolve a conflict by guessing.
+                    $candidates=$response['invoiceFields'];
+                    if($attachmentId!==null&&is_string($bytes)&&!isset($invoice['invoice_number'])
+                        &&is_array($candidates)&&count($candidates)===7&&array_key_exists('invoice_number',$candidates)
+                        &&!in_array('Factuurvoorstel niet volledig volgens het broncontract.',$invoiceWarnings,true)
+                        &&!in_array('Tegenstrijdige factuurnummers; controleer het origineel.',$invoiceWarnings,true)){
+                        $this->assertUnchanged($actor,$messageId,$message,$attachmentId,$attachment);
+                        $layout=$this->localLayout??static fn(string $pdf):?string=>OfficeMailPdfLayout::extract($pdf);
+                        $local=$layout($bytes);
+                        if(is_string($local)&&strlen($local)<65536&&mb_check_encoding($local,'UTF-8')){
+                            $number=OfficeInvoiceSourceFields::labelledInvoiceNumber($local);
+                            $candidate=$candidates['invoice_number'];
+                            if($number!==null&&($candidate===null||(is_array($candidate)&&($candidate['value']??null)===$number['value']))){
+                                $invoice['invoice_number']=$number;
+                                $numberSource=['kind'=>'local_pdf_layout','sourceSha256'=>hash('sha256',$local),'attachmentSha256'=>$attachmentHash];
+                            }
+                        }
+                    }
+                } else {
+                    $invoice=OfficeInvoiceExtractionProposal::fromText($financialSource);
+                    $invoiceWarnings[]='Beperkte herkenning via de bestaande tekstparser; totalen en bronvelden handmatig controleren.';
+                }
+            }
         }
+        // The extra layout text stays local. Recheck ACL and original identity after the subprocess.
+        $this->assertUnchanged($actor,$messageId,$message,$attachmentId,$attachment);
+        unset($bytes);
+        $reviewText=$attachmentId!==null&&$proposal['intent']==='invoice'&&!isset($invoice['invoice_number'])?$pdfText:null;
         return ['source'=>$source,'summary'=>$observation['summary'],'evidence'=>$evidence,
-            'commercial'=>$proposal,'invoice'=>$invoice,'attachment_id'=>$attachmentId];
+            'commercial'=>$proposal,'invoice'=>$invoice,'invoice_warnings'=>$invoiceWarnings,'attachment_id'=>$attachmentId,
+            'invoice_number_source'=>$numberSource,'pdf_review_text'=>$reviewText];
     }
 
     private function message(string $actor,int $id): array
@@ -175,6 +214,7 @@ final class OfficeMailAiPreview
         $text=str_replace(["\r\n","\r"],"\n",$text);
         $clean=preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u',' ',$text);
         if (!is_string($clean)) throw new RuntimeException('mail_ai_text_unavailable');
+        $clean=preg_replace('/(?:\n[ \t]*){3,}/u',"\n\n",$clean)??$clean;
         if (strlen($clean)>$limit) { $cut=true; $clean=mb_strcut($clean,0,$limit,'UTF-8'); }
         return $clean;
     }

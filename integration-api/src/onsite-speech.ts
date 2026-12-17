@@ -38,11 +38,15 @@ const providerSchema = z.object({
   languages: z.array(z.object({code:z.string().max(64)})).max(32).optional(),
 });
 
-export async function speechPreview(input: Pick<SpeechRequest, "target_language">, audio: Uint8Array<ArrayBuffer>, env: Env) {
+export async function speechPreview(input: Pick<SpeechRequest, "target_language"> & {source_language_hint?: string | undefined}, audio: Uint8Array<ArrayBuffer>, env: Env) {
   const form = new FormData();
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
   form.set("model", "gpt-transcribe");
   form.set("response_format","json");
+  if (input.source_language_hint) {
+    const hint = canonicalLanguage(input.source_language_hint);
+    if (hint) form.set("prompt", "Expected speaker language: " + hint);
+  }
   const controller = new AbortController();
   const configured = Number(env.OPENAI_TIMEOUT_MS);
   const timeout = setTimeout(()=>controller.abort(), Number.isFinite(configured)&&configured>0 ? Math.min(configured,60000):30000);
@@ -65,9 +69,25 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
     text,
     source_language:detected.length===1?detected[0]:null,target_language:input.target_language,
   });
-  const result=translation.success && detected.length===1
-    ? previewLanguage(translation.data,await translateOnSiteText(translation.data,env))
-    : null;
+  // Explicit empty/multiple/invalid audio language results remain uncertain.
+  // Some providers return only text; in that case ask the existing text
+  // translator to identify its language, preserving the original transcript.
+  let result: ReturnType<typeof previewLanguage> | null = null;
+  if (translation.success && (detected.length===1 || parsed.data.languages===undefined)) {
+    try {
+      const independentInput = {
+        ...translation.data,
+        source_language: null
+      };
+      const independentResult = await translateOnSiteText(independentInput,env);
+      result=previewLanguage(translation.data,independentResult);
+      if (parsed.data.languages===undefined && result.detected_language!==null)
+        detected.push(result.detected_language);
+    } catch (error) {
+      // A failed second provider call must not discard a valid transcript.
+      if (!(error instanceof ProviderResponseError) && !(error instanceof ProviderTimeoutError) && !(error instanceof TypeError)) throw error;
+    }
+  }
   return {contract:"onsite-speech-v1",source_text:translation.success?text:null,detected_languages:detected,
     target_language:canonicalLanguage(input.target_language),status:result?.status??"uncertain",
     translated_text:result?.translated_text??null,

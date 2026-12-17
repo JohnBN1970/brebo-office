@@ -1,0 +1,11 @@
+[Unit]
+Description=Run approved Office-test OnSite language queue
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+Unit=brebo-office-test-onsite-language.service
+
+[Install]
+WantedBy=timers.target

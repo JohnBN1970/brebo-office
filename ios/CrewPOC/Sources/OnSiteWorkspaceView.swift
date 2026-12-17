@@ -96,6 +96,10 @@ struct OnSiteWorkspaceView: View {
             }
             if OnSiteConfiguration.isOfficeTest {
                 Section("Mijn werk") {
+                    NavigationLink { OnSiteOfficeMessagesView() } label: {
+                        Label("Ontvangen berichten", systemImage: "envelope")
+                    }
+                    .accessibilityIdentifier("onsite.office-messages.open")
                     NavigationLink { OnSiteWorkPackagesView() } label: {
                         Label("Mijn werkpakketten", systemImage: "clipboard")
                     }
@@ -231,7 +235,9 @@ struct OnSiteWorkspaceView: View {
                     .accessibilityLabel("Naam")
                     .accessibilityValue(displayName)
                     .accessibilityIdentifier("onsite.profile.name")
-                LabeledContent("Taal vanuit Office", value: Locale.current.localizedString(forIdentifier: language) ?? language)
+                LabeledContent("Voorkeurstaal vanuit Office", value: Locale.current.localizedString(forIdentifier: language) ?? language)
+                Text("Laat de voorkeurstaal zo nodig in CompanyControl aanpassen. Gesproken taal wordt afzonderlijk herkend bij een spraakmelding.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Locatietoegang") {
                 LabeledContent("Toestemming", value: locationDescription)

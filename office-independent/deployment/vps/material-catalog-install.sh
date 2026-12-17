@@ -18,6 +18,11 @@ case "$mode" in
     target=supplier-events
     mode="${mode%-supplier-events}"
     ;;
+  --plan-supplier-profiles|--apply-supplier-profiles)
+    test "$confirmation" = CONFIRM-OFFICE-TEST-MATERIAL-SUPPLIER-PROFILES
+    target=supplier-profiles
+    mode="${mode%-supplier-profiles}"
+    ;;
   --plan-lot-metadata|--apply-lot-metadata)
     test "$confirmation" = CONFIRM-OFFICE-TEST-STOCK-LOT-METADATA
     target=lot-metadata
@@ -49,6 +54,15 @@ case "$target" in
     test "$(git hash-object "$stage/schema/office-material-supplier-events.sql")" = 7e6ee96727978b5c5c4b9276ba438123cf2855f1
     migration_id=material-supplier-events-20261213-v1
     ;;
+  supplier-profiles)
+    cp "$release/deployment/vps/material-supplier-profiles-migrate.php" "$stage/migrate.php"
+    test "$(git hash-object "$stage/migrate.php")" = 4c6304dcaf9bd3771dc6c9f055e98ce9b37a2848
+    cp "$release/schema/office-material-supplier-profiles.sql" "$stage/schema/"
+    cp "$release/schema/office-material-supplier-events.sql" "$stage/schema/"
+    test "$(git hash-object "$stage/schema/office-material-supplier-profiles.sql")" = f9de5adb364ecb0f82066dd92313c8a2b43f44d0
+    test "$(git hash-object "$stage/schema/office-material-supplier-events.sql")" = 7e6ee96727978b5c5c4b9276ba438123cf2855f1
+    migration_id=material-supplier-profiles-20261213-v1
+    ;;
   lot-metadata)
     cp "$release/deployment/vps/stock-lot-metadata-migrate.php" "$stage/migrate.php"
     test "$(git hash-object "$stage/migrate.php")" = 98b3cc9d42946b9d54360372b9c866b5ed30e8af
@@ -70,6 +84,7 @@ $db=new PDO('mysql:host=localhost;dbname=brebo_office_test;charset=utf8mb4','roo
 echo match($argv[3]){
     'catalog'=>materialCatalogMigrate($db,__DIR__,$argv[1]==='--apply'),
     'supplier-events'=>materialSupplierEventsMigrate($db,__DIR__,$argv[1]==='--apply'),
+    'supplier-profiles'=>materialSupplierProfilesMigrate($db,__DIR__,$argv[1]==='--apply'),
     'lot-metadata'=>stockLotMetadataMigrate($db,__DIR__,$argv[1]==='--apply'),
     default=>throw new RuntimeException('UNKNOWN_MIGRATION_TARGET'),
 },PHP_EOL;

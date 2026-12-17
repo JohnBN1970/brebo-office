@@ -40,7 +40,10 @@ $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 $cssAssets = [
   'companycontrol-logo.png' => 'resources/companycontrol-logo.png',
   'companycontrol-mark.svg' => 'resources/companycontrol-mark.svg',
+  'companycontrol-login-globe.svg' => 'resources/companycontrol-login-globe.svg',
+  'companycontrol-login-motion.svg' => 'resources/companycontrol-login-motion.svg',
   'office-theme.js' => 'resources/office-theme.js',
+  'office-development-panel.css' => 'resources/office-development-panel.css',
   'office-calculation.css' => 'resources/office-calculation.css',
   'office-calc-workbench.js' => 'public/office-calc-workbench.js',
   'office-calc-grid.js' => 'public/office-calc-grid.js',
@@ -77,7 +80,7 @@ if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true) && is_strin
     default => 'text/css; charset=utf-8',
   };
   header('Content-Type: '.$contentType);
-  if (in_array($asset,['companycontrol-logo.png','companycontrol-mark.svg'],true)) {
+  if (in_array($asset,['companycontrol-logo.png','companycontrol-mark.svg','companycontrol-login-globe.svg','companycontrol-login-motion.svg'],true)) {
     header('Cache-Control: public, max-age=86400');
   }
   if ($_SERVER['REQUEST_METHOD'] === 'GET') readfile($file);
@@ -88,12 +91,20 @@ if ($path === '/') {
   header('Location: /office-test/', true, 302);
   exit;
 }
+// Explicit test-only route; handler repeats host, DB and feature gates.
+if ($path === '/office-test/api/customer-intake/v1/request') {
+  require $private . '/public/office-deal-customer-intake-api.php';
+  exit;
+}
 $routes = [
   '/office-test/procesformulieren' => 'office-process-forms.php',
   '/office-test/instellingen/organisatie/projectrechten' => 'office-project-permission-settings.php',
   '/office-test/instellingen/blauwdrukken' => 'office-blueprint-approval-settings.php',
   '/office-test/instellingen/systeemdiagnostiek' => 'office-system-diagnostics.php',
   '/office-test/instellingen/acceptatie' => 'office-test-module-acceptance.php',
+  '/office-test/instellingen/ontwikkelen' => 'office-development-center.php',
+  '/office-test/instellingen/ontwikkelen/opdracht' => 'office-development-request.php',
+  '/office-test/ideeenbus' => 'office-innovation-ideas.php',
   '/office-test/instellingen' => 'office-settings.php',
   '/office-test/instellingen/email' => 'office-settings.php',
   '/office-test/instellingen/integraties' => 'office-archive-import.php',
@@ -120,6 +131,7 @@ $routes = [
   '/office-test/inloggen' => 'office-login.php',
   '/office-test/uitloggen' => 'office-logout.php',
   '/office-test/mijn-account' => 'office-account.php',
+  '/office-test/directie' => 'office-strategy.php',
   '/office-test/mijn-dashboard' => 'office-personal-dashboard.php',
   '/office-test/documenten' => 'office-documents.php',
   '/office-test/documenten/nieuw' => 'office-documents.php',
@@ -153,6 +165,7 @@ $routes = [
   '/office-test/gebouwen' => 'office-buildings.php',
   '/office-test/onderhoud' => 'office-maintenance.php',
   '/office-test/beheer/ai-kennis' => 'office-ai-knowledge.php',
+  '/office-test/beheer/marktmonitor' => 'office-market-monitor.php',
   '/office-test/kwaliteit' => 'office-governance.php',
   '/office-test/risicos' => 'office-governance.php',
   '/office-test/inkoop' => 'office-governance.php',
@@ -181,6 +194,9 @@ $routes = [
   '/office-test/inzet/projectkaart' => 'office-onsite-project-map.php',
   '/office-test/inzet/zone/aanmaken' => 'office-onsite-zone-create.php',
 ];
+if ($path === '/office-test/ideeenbus' && getenv('OFFICE_TEST_INNOVATION_IDEAS_ENABLED') !== 'enabled') {
+  http_response_code(404); exit;
+}
 // Report studio remains opt-in and uses the existing test router boundary.
 if (in_array($path, ['/office-test/rapportagestudio', '/office-test/rapportagestudio/editor.js', '/office-test/rapportagestudio/autosave.js', '/office-test/rapportagestudio/style.css'], true)) {
   if (getenv('OFFICE_TEST_REPORT_STUDIO_ENABLED') !== 'enabled' || getenv('OFFICE_TEST_REPORT_SCHEMA_VERIFIED') !== 'enabled') {
@@ -256,6 +272,11 @@ if ($path === '/office-test/api/onsite/v1/language') {
   require $private . '/public/onsite-employee-language.php';
   exit;
 }
+// Dedicated loopback-only worker bridge; handler repeats host, HMAC, test DB and policy checks.
+if ($path === '/office-test/api/onsite/v1/language-voice') {
+  require $private . '/public/onsite-language-voice.php';
+  exit;
+}
 if ($path === '/office-test/api/onsite/v1/reports') {
   require $private . '/public/onsite-project-reports.php';
   exit;
@@ -274,7 +295,7 @@ if (!is_string($path) || !isset($routes[$path])) {
   exit('Testpagina niet gevonden.');
 }
 // Decorate HTML pages with the shared Office navigation while preserving page-owned module tabs.
-if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true) && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen', '/office-test/crm/aanvragen/stijl.css', '/office-test/inzet/onsite/activatie-uitgeven'], true)
+if (in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true) && !in_array($path, ['/office-test/inloggen', '/office-test/uitloggen', '/office-test/crm/aanvragen/stijl.css', '/office-test/inzet/onsite/activatie-uitgeven', '/office-test/instellingen/ontwikkelen/opdracht'], true)
     && !($path === '/office-test/onderhoud' && (isset($_GET['report']) || ($_GET['view'] ?? '') === 'report'))) {
   require_once $private . '/src/Intake/OfficeNavigation.php';
   \Brebo\Office\Intake\OfficeNavigation::register();

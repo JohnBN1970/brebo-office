@@ -154,6 +154,10 @@ final class ProjectBudgetPanel
         }
         require_once __DIR__.'/ProjectBudgetExecutionPanel.php';
         $html .= ProjectBudgetExecutionPanel::render($view['execution_snapshot']??null);
+        if(is_array($view['actuals_comparison']??null)){
+            require_once __DIR__.'/ProjectActualsComparison.php';
+            $html .= ProjectActualsComparison::render($view['actuals_comparison'],$money,($view['actuals_knowledge_create']??false)===true);
+        }
         $html .= '<p>Prognoses en afwijkingen worden pas getoond wanneer alle benodigde bronnen zijn gecontroleerd.</p></section>';
         return $html;
     }

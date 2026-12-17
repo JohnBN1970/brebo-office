@@ -15,6 +15,37 @@ $expect($methodSource['id']==='calc-commercial-method-20261210-v1'
     'Versioned commercial method migration retains reviewed SQL and explicit registry identity');
 $printSource=OfficeCalcWorkbenchSchemaPlan::source($root,'print_profiles');
 $expect($printSource['id']==='calc-print-profiles-20261211-v1'&&$printSource['checksum']===hash_file('sha256',$root.'/deployment/vps/sql/office-calc-print-profiles-20261211.sql')&&count($printSource['statements'])===1,'Registered print profile migration must match reviewed bytes');
+$unitSource=OfficeCalcWorkbenchSchemaPlan::source($root,'unit_catalog');
+$expect($unitSource['id']==='calc-unit-catalog-20261212-v1'&&$unitSource['checksum']===hash_file('sha256',$root.'/schema/office-calc-unit-catalog.sql')&&count($unitSource['statements'])===1,'Unit catalog uses the same registered SQL bytes for both installers');
+$expect(in_array('OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED',OfficeCalcWorkbenchSchemaPlan::FLAGS,true),'Unit schema flag is explicitly allowlisted');
+$priceSource=OfficeCalcWorkbenchSchemaPlan::source($root,'price_sources');
+$expect($priceSource['id']==='calc-price-sources-20261215-v1'
+    && $priceSource['checksum']===hash_file('sha256',$root.'/deployment/vps/sql/office-calc-price-sources-20261215.sql')
+    && count($priceSource['statements'])===1,
+    'Canonical Calc price-source migration uses exact reviewed bytes and one additive statement');
+$baseSchema=['tables'=>['calculation_versions'=>'InnoDB','calculation_lines'=>'InnoDB','office_operator_accounts'=>'InnoDB'],
+    'columns'=>[],'indexes'=>[],'foreign_keys'=>[],'collations'=>[],'defaults'=>[],'extras'=>[],'delete_rules'=>[]];
+foreach(['calculation_versions','calculation_lines','office_operator_accounts'] as $table){
+    $baseSchema['columns'][$table]['id']=['type'=>'bigint unsigned','nullable'=>'NO'];
+    $baseSchema['indexes'][$table.'.PRIMARY']=['unique'=>true,'columns'=>['id']];
+}
+$pending=OfficeCalcWorkbenchSchemaPlan::feature($baseSchema,'price_sources');
+$expect($pending['status']==='PENDING'&&count($pending['actions'])===8,
+    'Missing canonical price-source columns are explicitly pending and additive');
+$readySchema=$baseSchema;
+$readyTypes=['price_source_type'=>["enum('manual','article','recipe','supplier_quote')",'NO'],
+    'office_source_id'=>['varchar(128)','YES'],'source_reference'=>['varchar(255)','YES'],
+    'source_supplier'=>['varchar(255)','YES'],'source_unit_price'=>['decimal(19,4)','YES'],
+    'source_price_date'=>['date','YES'],'source_document_id'=>['varchar(128)','YES'],'source_details'=>['text','YES']];
+foreach($readyTypes as $name=>[$type,$nullable])$readySchema['columns']['calculation_lines'][$name]=['type'=>$type,'nullable'=>$nullable];
+$ready=OfficeCalcWorkbenchSchemaPlan::feature($readySchema,'price_sources');
+$expect($ready['status']==='READY'&&$ready['actions']===[]&&$ready['errors']===[],
+    'All eight exact price-source column definitions verify ready');
+$driftSchema=$readySchema;
+$driftSchema['columns']['calculation_lines']['source_details']=['type'=>'varchar(255)','nullable'=>'YES'];
+$drift=OfficeCalcWorkbenchSchemaPlan::feature($driftSchema,'price_sources');
+$expect($drift['status']==='BLOCKED'&&in_array('COLUMN_calculation_lines_source_details',$drift['errors'],true),
+    'Incompatible existing price-source column is blocked, never silently altered');
 $flags=OfficeCalcWorkbenchSchemaPlan::flags("[brebo-office-test]\nenv[OFFICE_INTAKE_DB_PASSWORD] = private-fixture-secret\nenv[OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED] = \"enabled\"\n");
 $expect($flags['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED']==='enabled'&&$flags['OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED']==='unset'&&!str_contains(json_encode($flags),'private-fixture-secret'),'Only whitelisted schema flags enter the report');
 $reject(fn()=>OfficeCalcWorkbenchSchemaPlan::flags("env[OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED] = enabled\nenv[OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED] = disabled"),'Duplicate pool flags cannot hide a disabled value');
@@ -49,6 +80,7 @@ $db=new PDO($dsn,$user,$password,$pdoOptions);
 $expect((int)$db->query('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')->fetchColumn()===0,'Schema fixture must start empty');
 require_once dirname(__DIR__,2).'/scripts/deployment/office_test_calc_commercial_migration.php';
 require_once dirname(__DIR__,2).'/scripts/deployment/office_test_calc_structure_migration.php';
+require_once dirname(__DIR__,2).'/scripts/deployment/office_test_calc_units_migration.php';
 try{
     foreach([
         'office_operator_accounts(id BIGINT UNSIGNED PRIMARY KEY)',
@@ -113,8 +145,30 @@ try{
     $db->exec('ALTER TABLE office_calc_print_profile_revisions DROP FOREIGN KEY fk_calc_print_profile_actor');
     $printPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['print_profiles']);
     $expect($printPlan['print_profiles']['status']==='BLOCKED','Registered print profile FK drift blocked');
+    $unitCount=(int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn();
+    $unitPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['unit_catalog'])['unit_catalog'];
+    $expect($unitPlan['status']==='PENDING'&&!$unitPlan['registered']&&$financial()===$before,'Unit plan does not create schema or change financial data');
+    $expect((int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===$unitCount,'Unit plan leaves registry unchanged');
+    foreach($unitSource['statements'] as $sql)$db->exec($sql);
+    $unitPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['unit_catalog'])['unit_catalog'];
+    $expect($unitPlan['status']==='REGISTER_EXISTING'&&!$unitPlan['registered'],'Existing reviewed schema is not yet a registered release');
+    officeTestMigrateCalcUnits($db,$root);
+    officeTestMigrateCalcUnits($db,$root);
+    $unitPlan=OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['unit_catalog'])['unit_catalog'];
+    $expect($unitPlan['status']==='READY'&&$unitPlan['registered']&&$financial()===$before
+        &&(int)$db->query('SELECT COUNT(*) FROM office_development_migrations')->fetchColumn()===$unitCount+1,'Unit migration registers once and preserves accepted financial data');
+    $db->beginTransaction();$reject(fn()=>officeTestMigrateCalcUnits($db,$root),'Unit DDL cannot implicitly commit a caller transaction');$expect($db->inTransaction(),'Rejected unit migration preserves caller transaction');$db->rollBack();
+    $db->prepare('UPDATE office_development_migrations SET checksum=? WHERE migration_id=?')->execute([str_repeat('0',64),$unitSource['id']]);
+    $expect(OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['unit_catalog'])['unit_catalog']['status']==='BLOCKED','Registered unit checksum mismatch is blocked');
+    $reject(fn()=>officeTestMigrateCalcUnits($db,$root),'Shared installer also rejects unit checksum drift');
+    $db->prepare('UPDATE office_development_migrations SET checksum=? WHERE migration_id=?')->execute([$unitSource['checksum'],$unitSource['id']]);
+    $db->exec('ALTER TABLE office_calc_unit_revisions DROP FOREIGN KEY fk_calc_unit_revision_actor');
+    $expect(OfficeCalcWorkbenchSchemaPlan::plan($db,$root,['unit_catalog'])['unit_catalog']['status']==='BLOCKED','Unit history foreign key drift cannot be reapproved');
+    $reject(fn()=>officeTestMigrateCalcUnits($db,$root),'Shared installer rejects the same unit schema drift');
+    $expect($financial()===$before,'Unit checks do not change financial evidence');
+    echo "OFFICE_CALC_UNIT_CATALOG_VPS_PLAN_MARIADB=PASS\n";
     echo "OFFICE_CALC_WORKBENCH_SCHEMA_MARIADB=PASS\n";
 }finally{
     if($db->inTransaction())$db->rollBack();
-    foreach(['office_calc_print_profile_revisions','office_calc_line_commercial_overrides','office_calc_heading_line_links','office_calc_version_headings','office_calc_recipe_commercial_overrides','calculation_lines','calculation_versions','office_operator_accounts','office_development_migrations'] as $table)$db->exec('DROP TABLE IF EXISTS '.$table);
+    foreach(['office_calc_unit_revisions','office_calc_print_profile_revisions','office_calc_line_commercial_overrides','office_calc_heading_line_links','office_calc_version_headings','office_calc_recipe_commercial_overrides','calculation_lines','calculation_versions','office_operator_accounts','office_development_migrations'] as $table)$db->exec('DROP TABLE IF EXISTS '.$table);
 }

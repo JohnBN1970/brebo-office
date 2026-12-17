@@ -73,4 +73,38 @@ foreach ([
     $bad=$change($input);
     $reject(fn()=>OfficeCalcBuildingRecipe::calculate($bad,$source,$prices),'Invalid, ambiguous or cyclic dependency must fail before persistence');
 }
+
+// The same recipe kernel works across disciplines, without a dwelling type or rectangular dimensions.
+$scenarios=[
+    ['description'=>'Schilderwerk gevel','quantity'=>'120','unit'=>'m²','recipe'=>'paint','factor'=>'0.25','basis'=>'area_m2','cost_type'=>'labor','line_unit'=>'uur','unit_cost'=>'40','expected'=>'1200.00000000'],
+    ['description'=>'Dakbedekking','quantity'=>'60','unit'=>'m2','recipe'=>'roof','factor'=>'1.05','basis'=>'source','cost_type'=>'material','line_unit'=>'m2','unit_cost'=>'12','expected'=>'756.00000000'],
+    ['description'=>'Installatie leiding','quantity'=>'25','unit'=>'m','recipe'=>'pipe','factor'=>'0.4','basis'=>'source','cost_type'=>'labor','line_unit'=>'uur','unit_cost'=>'50','expected'=>'500.00000000'],
+    ['description'=>'Fundering beton','quantity'=>'8','unit'=>'m3','recipe'=>'foundation','factor'=>'1','basis'=>'source','cost_type'=>'material','line_unit'=>'m3','unit_cost'=>'110','expected'=>'880.00000000'],
+    ['description'=>'Staalconstructie','quantity'=>'400','unit'=>'kg','recipe'=>'steel','factor'=>'1','basis'=>'source','cost_type'=>'subcontract','line_unit'=>'kg','unit_cost'=>'3.5','expected'=>'1400.00000000'],
+    ['description'=>'Materieelinzet','quantity'=>'3','unit'=>'dag','recipe'=>'equipment','factor'=>'1','basis'=>'source','cost_type'=>'equipment','line_unit'=>'dag','unit_cost'=>'150','expected'=>'450.00000000'],
+    ['description'=>'Bouwplaatsvoorziening','quantity'=>'1','unit'=>'post','recipe'=>'site','factor'=>'1','basis'=>'source','cost_type'=>'other','line_unit'=>'post','unit_cost'=>'250','expected'=>'250.00000000']
+];
+foreach($scenarios as $case){
+    $native=array_replace($source,['quantity'=>$case['quantity'],'unit'=>$case['unit'],'description'=>$case['description']]);
+    $general=['recipe_instance_id'=>$case['recipe'],'recipe_name'=>$case['description'],'lines'=>[
+        ['key'=>'work','description'=>$case['description'],'cost_type'=>$case['cost_type'],'unit'=>$case['line_unit'],'basis'=>$case['basis'],
+            'factor'=>$case['factor'],'unit_cost'=>$case['unit_cost']]
+    ]];
+    $projection=OfficeCalcBuildingRecipe::calculate($general,$native);
+    $expect($projection['geometry']===null&&$projection['direct_cost']===$case['expected'],'Native quantity without window geometry: '.$case['description']);
+}
+$panels=array_replace($source,['quantity'=>'10','unit'=>'st','description'=>'Plafondpanelen']);
+$panelRecipe=['recipe_instance_id'=>'ceiling','recipe_name'=>'Plafondpanelen','width_m'=>'0.6','height_m'=>'1.2','lines'=>[
+    ['key'=>'surface','description'=>'Afwerken plafondpanelen','cost_type'=>'material','unit'=>'m2','basis'=>'area_m2','factor'=>'1','unit_cost'=>'10'],
+    ['key'=>'edge','description'=>'Randafwerking','cost_type'=>'labor','unit'=>'uur','basis'=>'perimeter_m','factor'=>'0.1','unit_cost'=>'50']
+]];
+$panelResult=OfficeCalcBuildingRecipe::calculate($panelRecipe,$panels);
+$expect($panelResult['geometry']['area_total_m2']==='7.2000'&&$panelResult['geometry']['perimeter_total_m']==='36.0000'
+    &&!isset($panelResult['geometry']['discipline'],$panelResult['geometry']['housing_types'])
+    &&$panelResult['direct_cost']==='252.00000000','Generic rectangular panels require no fabricated window or housing identity');
+$linear=array_replace($source,['quantity'=>'25','unit'=>'m','description'=>'Leiding']);
+$invalid=$panelRecipe;$invalid['width_m']='';$invalid['height_m']='';
+$reject(fn()=>OfficeCalcBuildingRecipe::calculate($invalid,$linear),'A linear source must never imply area or perimeter');
+echo "OFFICE_CALC_GENERIC_RECIPE_DISCIPLINES=PASS\n";
+
 echo "OFFICE_CALC_BUILDING_RECIPE_DEPENDENCIES=PASS\n";

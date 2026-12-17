@@ -151,6 +151,11 @@ try{
     $reject(fn()=>$repo->forManager(2,10),'read-only operator cannot review inbox');
     $reject(fn()=>$repo->forManager(3,10),'cross-project manager denied');
     $reject(fn()=>$repo->forManager(4,10),'inactive manager denied');
+    $reject(fn()=>$repo->overviewForManager(2,10),'overview reader denied');
+    $reject(fn()=>$repo->overviewForManager(3,10),'overview cross-project denied');
+    $reject(fn()=>$repo->overviewForManager(4,10),'overview inactive manager denied');
+    $overview=$repo->overviewForManager(1,10);
+    $check(count($overview)===1&&$overview[0]['event_id']===$event(1)&&!isset($overview[0]['original_text']),'overview pending metadata only');
     $rows=$repo->forManager(1,10);
     $check(count($rows)===1&&$rows[0]['original_text']==='Wymiar 1200 mm'&&$rows[0]['source_language']==='pl'
         &&$rows[0]['display_name']==='Fixture A'&&$rows[0]['package_code']==='WP-1','source and package provenance preserved');
@@ -161,6 +166,7 @@ try{
     $reject(fn()=>$repo->managerPhoto(1,10,$event(2),$doc),'photo not assigned to report');
     $check(count($repo->forDevice($tokens[101]))===1&&$repo->forDevice($tokens[102])===[],'receipts isolated per employee');
     $repo->review(1,10,$event(1),'Fixture vervolgactie');
+    $check($repo->overviewForManager(1,10)===[],'reviewed report disappears from pending overview');
     $check($repo->forDevice($tokens[101])[0]['reviewed_at']!==null,'personal review status');
     $reject(fn()=>$repo->review(1,10,$event(1),'overwrite'),'immutable review');
     $reject(fn()=>$repo->review(2,10,$event(1),'wrong role'),'review role denied');
@@ -180,6 +186,88 @@ try{
     $db->exec('UPDATE office_onsite_device_tokens SET revoked_at=UTC_TIMESTAMP() WHERE person_id=101');
     $reject(fn()=>$repo->forDevice($tokens[101]),'revoked device denied');
     $reject(fn()=>$repo->submit($tokens[101],$payload),'revoked device cannot replay');
+    // PDF-only report uses the same private registry, authorization and receipt ledger.
+    $pdf="%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+    $document=['filename'=>'Fictieve tekening.pdf','base64'=>base64_encode($pdf)];
+    $docReport=$request(6,['project_id'=>'20','wbs_node_id'=>null,'release_revision'=>null,
+        'original_text'=>'','documents'=>[$document]]);
+    $reject(fn()=>$repo->submit($tokens[101],$docReport),'revoked device cannot submit PDF');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['project_id'=>'10'])),'PDF cross-project denied');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['documents'=>[
+        ['filename'=>'../bad.pdf','base64'=>base64_encode($pdf)]]])),'unsafe filename denied');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['documents'=>[
+        ['filename'=>'bad.pdf','base64'=>base64_encode('not a PDF')]]])),'wrong document content denied');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['photos'=>[$photo,$photo]])),'total attachment bound');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['documents'=>[$document,$document]])),'PDF count bound');
+    $docReceipt=$repo->submit($tokens[103],$docReport);
+    $check($docReceipt['event_id']===$event(6)&&!$docReceipt['duplicate'],'PDF-only report receipt');
+    $check($repo->submit($tokens[103],$docReport)['duplicate']===true,'PDF retry idempotent');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($docReport,['documents'=>[
+        ['filename'=>'changed.pdf','base64'=>base64_encode($pdf)]]])),'PDF changed retry denied');
+    $docRows=$repo->forManager(3,20);
+    $check(count($docRows)===1&&$docRows[0]['photos']===[]&&count($docRows[0]['documents'])===1
+      &&$docRows[0]['documents'][0]['original_filename']===$document['filename'],'PDF separate from photos');
+    $pdfId=(int)$docRows[0]['documents'][0]['document_id'];
+    $pdfFile=$repo->managerAttachment(3,20,$event(6),$pdfId);
+    $check($pdfFile['mime_type']==='application/pdf'&&file_get_contents($pdfFile['path'])===$pdf,'exact private PDF download');
+    $reject(fn()=>$repo->managerAttachment(1,20,$event(6),$pdfId),'cross-project document read denied');
+    $reject(fn()=>$repo->managerPhoto(3,20,$event(6),$pdfId),'PDF cannot be served as photo');
+    $check(count($repo->forDevice($tokens[103]))===1,'personal PDF receipt');
+    // A deliberately attached voice note needs no AI/provider/translation flags.
+    $samples=str_repeat(chr(0),6400);
+    $wave='RIFF'.pack('V',strlen($samples)+36).'WAVEfmt '.pack('VvvVVvv',16,1,1,16000,32000,2,16)
+        .'data'.pack('V',strlen($samples)).$samples;
+    $voiceReport=$request(7,['project_id'=>'20','wbs_node_id'=>null,'release_revision'=>null,
+        'original_text'=>'','voice'=>base64_encode($wave)]);
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($voiceReport,['voice'=>base64_encode('not audio')])),'invalid voice rejected');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($voiceReport,['photos'=>[$photo,$photo]])),'voice attachment bound');
+    $reject(fn()=>$repo->submit($tokens[103],array_replace($voiceReport,['project_id'=>'10'])),'voice cross-project denied');
+    $voiceReceipt=$repo->submit($tokens[103],$voiceReport);
+    $check($voiceReceipt['event_id']===$event(7)&&!$voiceReceipt['duplicate'],'voice-only report receipt');
+    $check($repo->submit($tokens[103],$voiceReport)['duplicate']===true,'voice retry idempotent');
+    $voiceRows=array_column($repo->forManager(3,20),null,'event_id');
+    $voiceRow=$voiceRows[$event(7)];
+    $check($voiceRow['photos']===[]&&$voiceRow['documents']===[]&&count($voiceRow['voice'])===1,'voice separate from photos and documents');
+    $voiceId=(int)$voiceRow['voice'][0]['document_id'];
+    $voiceFile=$repo->managerAttachment(3,20,$event(7),$voiceId);
+    $check($voiceFile['mime_type']==='audio/wav'&&file_get_contents($voiceFile['path'])===$wave,'exact private voice download');
+    $reject(fn()=>$repo->managerAttachment(1,20,$event(7),$voiceId),'cross-project voice read denied');
+    $size=strlen($wave);
+    $check(OnSiteProjectReports::voiceByteRange('bytes=0-1',$size)===[0,1],'audio probe range');
+    $check(OnSiteProjectReports::voiceByteRange('bytes=44-',$size)===[44,$size-1],'audio open end range');
+    $check(OnSiteProjectReports::voiceByteRange('bytes=-16',$size)===[$size-16,$size-1],'audio suffix range');
+    $check(OnSiteProjectReports::voiceByteRange('bytes=0-999999',$size)===[0,$size-1],'audio clamp end range');
+    foreach(['bytes=0-1,4-5','bytes='.$size.'-','bytes=9-3','bytes=-0','bytes=-','items=0-1'] as $invalid)
+        $check(OnSiteProjectReports::voiceByteRange($invalid,$size)===null,'invalid audio range denied');
+    $reject(fn()=>$repo->managerAttachment(3,20,$event(6),$voiceId),'voice cannot be played via unrelated event');
+    $check(count($repo->forDevice($tokens[103]))===2,'personal voice receipt');
+    require_once $root.'/src/Dashboard/OfficeProjectActivity.php';
+    $activity=\Brebo\Office\Dashboard\OfficeProjectActivity::class;
+    $a=$activity::rows($db,'1');$b=$activity::rows($db,'3');
+    $check(count($a)===3&&count($b)===2,'activity list uses existing manager project scope');
+    $check($activity::rows($db,'2')===[]&&$activity::rows($db,'4')===[]&&$activity::rows($db,'01')===[],
+        'activity denies read-only, inactive and noncanonical identity');
+    $aById=array_column($a,null,'event_id');$bById=array_column($b,null,'event_id');
+    $check((int)$aById[$event(1)]['photos']===2&&$aById[$event(1)]['reviewed_at']!==null
+        &&$a[0]['reviewed_at']===null,'photos bundled per report and pending before reviewed');
+    $check((int)$bById[$event(6)]['documents']===1&&(int)$bById[$event(7)]['voice']===1,
+        'PDF and voice counted independently');
+    $html=$activity::render($a);
+    $check(str_contains($html,'#melding-'.$event(1))&&str_contains($html,'2 foto')
+        &&str_contains($html,'Actie vereist')&&str_contains($html,'Beoordeeld')
+        &&!str_contains($html,'Wymiar 1200 mm')&&!str_contains($html,'Fixture B'),
+        'activity renders exact links and no report text or unrelated project');
+    $feed=$activity::notificationFeed($db,'1');$feedB=$activity::notificationFeed($db,'3');
+    $check($feed['available']===true&&$feed['operator']==='1'
+        &&$feed['pending']===2&&count($feed['items'])===2,'notification exact pending count and operator scope');
+    $check($feedB['pending']===2&&count($feedB['items'])===2,'notification second manager sees only own project');
+    foreach(['2','4','01'] as $denied)$check($activity::notificationFeed($db,$denied)['items']===[],'notification denies unprivileged operator');
+    $encoded=json_encode($feed,JSON_THROW_ON_ERROR);
+    $check(!str_contains($encoded,'Fixture B')&&!str_contains($encoded,'Wymiar 1200 mm')
+        &&!str_contains($encoded,$event(1))&&!str_contains($encoded,'original_text'),'notification excludes reviewed and private payload');
+    $check($activity::panel($db,'1')==='','activity panel disabled without test gates');
     $check(!OnSiteProjectReportRuntime::enabled(),'new feature disabled without all test gates');
     echo "ONSITE_PROJECT_REPORTS_MARIADB_PASS checks=".$checks."\n";
+    require_once __DIR__.'/OfficeOnSiteOfficeMessagesFixture.php';
+    verifyOnSiteOfficeMessages($db,$root,$storage,$tokens,$doc,$event(1));
 }finally{$cleanup($folder);}

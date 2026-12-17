@@ -215,3 +215,11 @@ body.calc-standalone .calc-document-header{padding:7px 12px;margin-bottom:6px}bo
 @media print{body.calc-print-page{background:#fff;color:#000;font:10pt Arial,sans-serif}.calc-print-page>main{max-width:none;padding:0;margin:0}.calc-print-page .calc-print-controls{display:none!important}.calc-print-page .calc-print-document{padding:0;border:0}.calc-print-page .calc-print-table-wrap{overflow:visible}.calc-print-page .calc-print-title,.calc-print-page .calc-print-section h2,.calc-print-page .calc-print-subtotal{break-after:avoid}.calc-print-page .calc-print-table tr{break-inside:avoid}.calc-print-page .calc-print-table thead{display:table-header-group}.calc-print-page .calc-print-table td,.calc-print-page .calc-print-table th{font-size:8pt;white-space:normal;min-width:0!important;padding:4px}.calc-print-page .calc-print-title p{color:#000}}
 
 .calc-company-profile-form{display:grid;gap:12px;max-width:950px}.calc-company-profile-form fieldset{margin:0;border:1px solid var(--office-line,#cbd4df);padding:10px}.calc-company-profile-form label{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.calc-company-profile-form button[type=submit]{justify-self:start}
+
+
+/* Packaged calculation recipe templates; source-controlled styles only. */
+.calc-recipe-template-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:12px 0}
+.calc-recipe-template{border:1px solid var(--office-border,#475569);border-radius:8px;padding:14px;min-width:0;background:var(--office-panel,#172033)}
+.calc-recipe-template h4{margin:0 0 8px}
+.calc-recipe-template p{margin:6px 0 12px}
+.calc-recipe-template .calc-secondary-button{display:inline-flex;align-items:center}

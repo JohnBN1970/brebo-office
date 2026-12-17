@@ -74,6 +74,169 @@ try {
     $pdf=$preview->preview('7',71,11,true);
     $must($providerCalls===2&&$extractCalls===1&&$pdf['source']['attachmentSha256']===$stored['sha256'],'Selected PDF not source bound');
     $must($pdf['invoice']['amount_inc_vat']['value']==='242.00'&&$pdf['invoice']['vat_amount']['value']==='42.00','Invoice body amount replaced selected PDF source');
+    $fields=array_fill_keys(['supplier','invoice_number','invoice_date','amount_ex_vat','vat_amount','amount_inc_vat','iban'],null);
+    $fields['supplier']=['value'=>'Fictieve Leverancier BV','evidence'=>'Leverancier: Fictieve Leverancier BV'];
+    $fields['invoice_number']=['value'=>'F-2026-01','evidence'=>'Invoice no: F-2026-01'];
+    $fields['invoice_date']=['value'=>'13-12-2026','evidence'=>'Datum: 13-12-2026'];
+    $fields['amount_ex_vat']=['value'=>'200,00','evidence'=>'Netto 200,00'];
+    $fields['vat_amount']=['value'=>'42,00','evidence'=>'BTW 42,00'];
+    $fields['amount_inc_vat']=['value'=>'242,00','evidence'=>'Bruto 242,00'];
+    $fields['iban']=['value'=>'NL00TEST0000000000','evidence'=>'IBAN NL00TEST0000000000'];
+    $invoiceSource="Leverancier: Fictieve Leverancier BV\nInvoice no: F-2026-01\nDatum: 13-12-2026\nNetto 200,00\nBTW 42,00\nBruto 242,00\nIBAN NL00TEST0000000000";
+    $generic=new OfficeMailAiPreview($db,static function($p)use($provider,$fields){$r=$provider($p);$r['invoiceFields']=$fields;return $r;},
+        static fn()=>['status'=>'extracted','text'=>$invoiceSource]);
+    $result=$generic->preview('7',71,11,true);
+    $must($result['invoice']['supplier']['value']==='Fictieve Leverancier BV'&&$result['invoice']['invoice_number']['value']==='F-2026-01'
+        &&$result['invoice']['invoice_date']['value']==='2026-12-13'&&$result['invoice']['amount_ex_vat']['value']==='200.00'
+        &&$result['invoice']['amount_inc_vat']['value']==='242.00'&&!isset($result['invoice']['iban'])&&$result['invoice_warnings']===[],'Generic source-bound fields failed');
+    $fields['amount_inc_vat']=['value'=>'241,00','evidence'=>'Bruto 241,00'];
+    $review=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($fields,str_replace('242,00','241,00',$invoiceSource));
+    $must(!isset($review['fields']['amount_ex_vat'])&&!isset($review['fields']['vat_amount'])&&!isset($review['fields']['amount_inc_vat'])&&$review['warnings']!==[],'Inconsistent totals accepted');
+    $fields['amount_inc_vat']=['value'=>'121,00','evidence'=>'Totaal incl. BTW: 121,00'];
+    $review=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($fields,$invoiceSource);
+    $must(!isset($review['fields']['amount_inc_vat']),'Mail-only amount used in PDF');
+    require_once __DIR__.'/../src/Mail/OfficeMailReadingView.php';
+    $raw="Hallo\n\n\n\n\nMet vriendelijke groet\nNaam\n\n---------- Doorgestuurd bericht ----------\nFictieve bron";
+    $reading=\Brebo\Office\Mail\OfficeMailReadingView::parts($raw);
+    $must($reading['head']==='Hallo'&&str_contains($reading['rest'],'Fictieve bron')&&str_contains($reading['rest'],'Met vriendelijke groet'),'Reading view dropped forwarded content');
+    // Live PDF shape: label and value can be concatenated by managed extraction.
+    $missingNumber=array_fill_keys(array_keys($fields),null);
+    $number='CC-TEST-20261213-01';
+    $mergedLabels="TESTDOCUMENT - FICTIEFFactuurFactuurnummer".$number."Factuurdatum13-12-2026";
+    $liveNumber=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$mergedLabels);
+    $must(($liveNumber['fields']['invoice_number']['value']??null)===$number
+        &&$liveNumber['fields']['invoice_number']['evidence']==='Factuurnummer'.$number,'Concatenated invoice label not recovered');
+    foreach(["Factuurnummer".$number,"Factuurnummer: ".$number,"Factuurnummer\n".$number,"| Factuurnummer | ".$number." |","Invoice number: ".$number] as $labelled){
+        $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$labelled);
+        $must(($n['fields']['invoice_number']['value']??null)===$number,'Explicit invoice number lost');
+    }
+    foreach(["Factuurnummer: ".$number."\nFactuurnummer: OTHER-1","Ordernummer: ".$number,"Proformafactuurnummer: ".$number,"Factuurnummer: ".$number." EXTRA","Factuurnummering2026"] as $ambiguous){
+        $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$ambiguous);
+        $must(!isset($n['fields']['invoice_number']),'Ambiguous or unlabelled invoice number invented');
+    }
+    // Do not mistake joined adjacent order, date, total or unknown fields for a number.
+    foreach([
+        "FactuurnummerINV-123OrdernummerPO-456\nFactuurdatum13-12-2026",
+        "Factuurnummer: INV-123ORDERNUMBERPO-456",
+        "FactuurnummerINV-123Totaal1210\nFactuurdatum13-12-2026",
+        "FactuurnummerINV-123TOTAL1210",
+        "FactuurnummerINV-123UnknownField45",
+        "FactuurnummerINV-123UNKNOWNFIELD45",
+        "FactuurnummerORDERNUMMER123",
+        "FactuurnummerFACTUURDATUM13-12-2026",
+    ] as $unclearBoundary){
+        $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$unclearBoundary);
+        $must(!isset($n['fields']['invoice_number']),'Fallback consumed an adjacent field');
+    }
+    foreach(["FactuurnummerINV-123Factuurdatum13-12-2026","Factuurnummer: INV-123\nOrdernummerPO-456"] as $clearBoundary){
+        $n=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($missingNumber,$clearBoundary);
+        $must(($n['fields']['invoice_number']['value']??null)==='INV-123','Unambiguous invoice number lost');
+    }
+    $wrongNumber=$missingNumber;
+    $wrongNumber['invoice_number']=['value'=>'ORDER-123','evidence'=>'Ordernummer: ORDER-123'];
+    $conflict=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($wrongNumber,"Factuurnummer: ".$number."\nOrdernummer: ORDER-123");
+    $must(!isset($conflict['fields']['invoice_number'])&&in_array('Tegenstrijdige factuurnummers; controleer het origineel.',$conflict['warnings'],true),'Conflicting AI number accepted');
+    $joinedNumber=$missingNumber;
+    $joinedNumber['invoice_number']=['value'=>$number,'evidence'=>'Factuurnummer'.$number];
+    $joined=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($joinedNumber,$mergedLabels);
+    $must(($joined['fields']['invoice_number']['value']??null)===$number,'Literal joined AI number rejected');
+    $firstSignature=\Brebo\Office\Mail\OfficeMailReadingView::parts("\nMet kleurrijke groet,\n\nTestnaam\nTestadres");
+    $must($firstSignature['head']===''&&str_starts_with($firstSignature['rest'],'Met kleurrijke groet')&&str_contains($firstSignature['rest'],'Testadres'),'Signature on first line not collapsed');
+    $firstForward=\Brebo\Office\Mail\OfficeMailReadingView::parts("----- Doorgestuurd bericht -----\nFictieve tekst");
+    $must($firstForward['head']===''&&str_contains($firstForward['rest'],'Fictieve tekst'),'Forward on first line lost');
+    $plain=\Brebo\Office\Mail\OfficeMailReadingView::parts("Korte zakelijke vraag.\nDank.");
+    $must($plain['head']==="Korte zakelijke vraag.\nDank."&&$plain['rest']==='','Ordinary message hidden');
+    $mailView=file_get_contents(__DIR__.'/../public/office-email.php');
+    $must(str_contains($mailView,'class="mail-invoice-fields"')&&str_contains($mailView,'Niet vastgesteld — controleer origineel')&&!str_contains($mailView,"if (!isset(\$mailAiResult['invoice'][\$key])) continue;"),'Missing invoice field hidden in review UI');
+    // Real synthetic invoice has side-by-side headers, not label/value on one line.
+    $columnSource="Leverancier".str_repeat(' ',58)."Factuurnummer\n"
+        ."Voorbeeld Bouwmaterialen Test BV".str_repeat(' ',37).$number."\n"
+        ."Fictieve leverancier - uitsluitend voor acceptatietest\n";
+    $labelled=\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($columnSource);
+    $must(($labelled['value']??null)===$number&&str_contains($columnSource,$labelled['evidence']),'Aligned PDF columns lost');
+    $markdown="| Leverancier | Factuurnummer | Factuurdatum |\n| --- | --- | --- |\n| Test BV | F-123 | 13-12-2026 |";
+    $must((\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($markdown)['value']??null)==='F-123','Structured table column lost');
+    foreach([
+        str_replace(str_repeat(' ',37).$number,str_repeat(' ',36).$number,$columnSource),
+        "Factuurnummer   Factuurdatum\n\f\nF-123          13-12-2026",
+        "Leverancier   Factuurnummer\nINV-123",
+        "Leverancier   Factuurnummer\n              INV-123",
+        $markdown."\n| Other BV | F-124 | 13-12-2026 |",
+        "Leverancier   Factuurnummer\nTest BV       INV-123\nOther BV      INV-456",
+        "Proformafactuurnummer: F-123",
+        "Factuurnummer: F-123\nFactuurnummer: F-124",
+    ] as $unclear){
+        $must(\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($unclear)===null,'Ambiguous PDF table association accepted');
+    }
+    $flat="Factuurnummer 123456OtherField\nTotaal incl. BTW: 242,00";
+    $localProvider=static function($payload)use($provider,$missingNumber){$r=$provider($payload);$r['invoiceFields']=$missingNumber;return $r;};
+    $localPreview=new OfficeMailAiPreview($db,$localProvider,static fn()=>['status'=>'extracted','text'=>$flat],
+        static function($input)use($bytes,$columnSource,$must){$must($input===$bytes,'Layout extraction did not receive verified original');return $columnSource;});
+    $localResult=$localPreview->preview('7',71,11,true);
+    $must(($localResult['invoice']['invoice_number']['value']??null)===$number
+        &&$localResult['invoice_number_source']['attachmentSha256']===$stored['sha256']
+        &&$localResult['invoice_number_source']['sourceSha256']===hash('sha256',$columnSource)
+        &&$localResult['pdf_review_text']===null,'Local text layer not independently source bound');
+    $unavailableLayout=new OfficeMailAiPreview($db,$localProvider,static fn()=>['status'=>'extracted','text'=>$flat],static fn()=>null);
+    $unavailableResult=$unavailableLayout->preview('7',71,11,true);
+    $must(!isset($unavailableResult['invoice']['invoice_number'])&&$unavailableResult['invoice_number_source']===null
+        &&$unavailableResult['pdf_review_text']===$flat,'Unavailable layout invented a number or hid selected source');
+    $different=$missingNumber;
+    $different['invoice_number']=['value'=>'F-999','evidence'=>'F-999'];
+    $differentPreview=new OfficeMailAiPreview($db,static function($payload)use($provider,$different){$r=$provider($payload);$r['invoiceFields']=$different;return $r;},
+        static fn()=>['status'=>'extracted','text'=>$flat],static fn()=>$columnSource);
+    $differentResult=$differentPreview->preview('7',71,11,true);
+    $must(!isset($differentResult['invoice']['invoice_number']),'Local layout silently overrode conflicting AI candidate');
+    $revokedLayout=new OfficeMailAiPreview($db,$localProvider,static fn()=>['status'=>'extracted','text'=>$flat],
+        static function()use($db,$columnSource){$db->exec('UPDATE office_mail_mailbox_access SET can_read=0 WHERE operator_id=7 AND mailbox_id=1');return $columnSource;});
+    $deny(fn()=>$revokedLayout->preview('7',71,11,true),'Revoked access during layout returned evidence');
+    $db->exec('UPDATE office_mail_mailbox_access SET can_read=1 WHERE operator_id=7 AND mailbox_id=1');
+    // Exercise the real preview normalization, not just the standalone parser.
+    $pageMarker=\Brebo\Office\Finance\OfficeInvoiceSourceFields::PDF_PAGE_BREAK;
+    foreach([
+        "Leverancier   Factuurnummer\n\f\nOther BV      INV-123\n",
+        "Leverancier   Factuurnummer\fOther BV      INV-123\n",
+        "Factuurnummer\fINV-123\n",
+        "Factuurnummer\n\f\nINV-123\n",
+        "| Leverancier | Factuurnummer |\n| --- | --- |\n\f\n| Other BV | INV-123 |",
+    ] as $acrossPages){
+        $normalized=str_replace("\f","\n".$pageMarker."\n",$acrossPages);
+        $pageProvider=static function($payload)use($localProvider,$must,$pageMarker){
+            $must(str_contains($payload['sourceText'],$pageMarker)&&!str_contains($payload['sourceText'],"\f"),'PDF page boundary lost or control byte sent to provider');
+            return $localProvider($payload);
+        };
+        $pagePreview=new OfficeMailAiPreview($db,$pageProvider,static fn()=>['status'=>'extracted','text'=>$acrossPages],static fn()=>null);
+        $pageResult=$pagePreview->preview('7',71,11,true);
+        $must(!isset($pageResult['invoice']['invoice_number'])&&str_contains($pageResult['pdf_review_text']??'',$pageMarker),'Cross-page invoice number accepted after normalization');
+        $must(\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($normalized)===null,'Explicit page separator ignored');
+    }
+    $samePagePreview=new OfficeMailAiPreview($db,$localProvider,
+        static fn()=>['status'=>'extracted','text'=>"Voorblad\f".$columnSource],static fn()=>null);
+    $samePage=$samePagePreview->preview('7',71,11,true);
+    $must(($samePage['invoice']['invoice_number']['value']??null)===$number&&$samePage['invoice_number_source']===null,'Valid same-page table lost after page separation');
+    $crossCandidate=$missingNumber;
+    $crossCandidate['invoice_number']=['value'=>'INV-123','evidence'=>"Factuurnummer\n".$pageMarker."\nINV-123"];
+    $crossEvidence=\Brebo\Office\Finance\OfficeInvoiceSourceFields::review($crossCandidate,$crossCandidate['invoice_number']['evidence']);
+    $must(!isset($crossEvidence['fields']['invoice_number']),'AI evidence crossed page boundary');
+    // Real PDF text extraction when the existing native utilities are available.
+    if(\Brebo\Office\Mail\OfficeMailPdfLayout::available()){
+        $stream="BT /F1 12 Tf 50 750 Td (Leverancier) Tj ET\nBT /F1 12 Tf 330 750 Td (Factuurnummer) Tj ET\n"
+            ."BT /F1 12 Tf 50 730 Td (Voorbeeld Test BV) Tj ET\nBT /F1 12 Tf 330 730 Td (INV-123) Tj ET\n";
+        $objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Length '.strlen($stream)." >>\nstream\n".$stream."endstream"];
+        $real="%PDF-1.4\n";$offsets=[];
+        foreach($objects as $i=>$object){$offsets[]=strlen($real);$real.=($i+1)." 0 obj\n".$object."\nendobj\n";}
+        $xref=strlen($real);$real.="xref\n0 6\n0000000000 65535 f \n";
+        foreach($offsets as $offset)$real.=sprintf("%010d 00000 n \n",$offset);
+        $real.="trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n".$xref."\n%%EOF\n";
+        $layout=\Brebo\Office\Mail\OfficeMailPdfLayout::extract($real);
+        $must(is_string($layout)&&(\Brebo\Office\Finance\OfficeInvoiceSourceFields::labelledInvoiceNumber($layout)['value']??null)==='INV-123','Real PDF layout extraction failed');
+        $must(\Brebo\Office\Mail\OfficeMailPdfLayout::extract("%PDF-1.4\ninvalid\n")===null,'Invalid PDF accepted');
+        echo "OFFICE_MAIL_NATIVE_PDF_LAYOUT=PASS\n";
+    }else{
+        echo "OFFICE_MAIL_NATIVE_PDF_LAYOUT=NOT_AVAILABLE\n";
+    }
     $before=$providerCalls;
     $unavailablePdf=new OfficeMailAiPreview($db,$provider,static fn()=>['status'=>'provider_unavailable']);
     $deny(fn()=>$unavailablePdf->preview('7',71,11,true),'Unavailable PDF silently fell back to email');
