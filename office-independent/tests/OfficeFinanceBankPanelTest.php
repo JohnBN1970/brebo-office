@@ -11,6 +11,9 @@ $panel = OfficeFinanceBankPanel::render([
 ]);
 if (str_contains($panel,'<script>') || !str_contains($panel,'&lt;script&gt;')) throw new RuntimeException('Unsafe output');
 if (!str_contains($panel,'Niet beschikbaar') || !str_contains($panel,'Niet geverifieerd')) throw new RuntimeException('Unsafe balance/payment claim');
+if (!str_contains($panel,'<th scope="col" class="office-bank-date">Datum</th><th scope="col" class="office-bank-amount">Bedrag</th><th scope="col">Omschrijving</th>')
+    || !str_contains($panel,'<td class="office-bank-date">2026-11-05</td><td class="office-bank-amount">€ 5,00</td><td>&lt;script&gt;'))
+  throw new RuntimeException('Mutation amount must precede the description and use the exact formatted provider value');
 if (!str_contains($panel, "Deze week (beperkte periode)")) throw new RuntimeException("Missing fallback coverage label");
 foreach ([$empty,$panel] as $html) {
   if (!str_contains($html,'<h2>Bankgegevens</h2>') || str_contains($html,'<h2>Bankgegevens ·')) {
