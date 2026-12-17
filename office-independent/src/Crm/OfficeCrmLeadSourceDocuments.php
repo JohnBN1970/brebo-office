@@ -10,7 +10,7 @@ use Brebo\Office\Marketing\OfficeMarketingTwelveBuildDetails;
 use Brebo\Office\Marketing\OfficeMarketingTwelveBuildSyncProjection;
 use PDO;
 
-/** Read-only source dossier. Never infer document identity from editable CRM text. */
+/** Read-only source dossier. Never infer source identity from editable CRM text. */
 final class OfficeCrmLeadSourceDocuments
 {
     public function __construct(private readonly PDO $db) {}
@@ -81,6 +81,33 @@ final class OfficeCrmLeadSourceDocuments
         } catch (\Throwable) {
             return ['state'=>'unavailable'];
         }
+    }
+
+    /** Lead overview keeps source roles separate from editable CRM customer and contact fields. */
+    public static function renderOverview(array $data, bool $knownSource=false): string
+    {
+        $state=$data['state']??'unavailable';
+        if($state!=='available'&&!$knownSource)return '';
+        $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $html='<div class="office-marketing-page" data-lead-source-project="'.$h($state).'">'
+            .'<section class="office-dossier-panel"><h2>12Build-brongegevens</h2>';
+        if($state!=='available'){
+            $message=match($state){
+                'no_source'=>'Geen geverifieerde 12Build-bronkoppeling voor deze lead.',
+                'restricted'=>'Voor inzage in 12Build-brongegevens is het bestaande Marketing-leesrecht vereist.',
+                'unverified'=>'De bronkoppeling of het bronregister is nog niet geverifieerd.',
+                default=>'Gekoppelde brongegevens zijn tijdelijk niet beschikbaar.',
+            };
+            return $html.'<p>'.$h($message).'</p></section></div>';
+        }
+        $html.='<p>Gegevens rechtstreeks uit de gekoppelde 12Build-aanvraag. Opdrachtgever, aannemer en afzender zijn bronrollen; de CRM-relatie blijft afzonderlijk beheerd.</p></section>';
+        foreach($data['sources'] as $source){
+            $id=$source['external_id'];
+            $html.='<section class="office-dossier-panel"><h3>12Build-aanvraag #'.$h($id).'</h3>'
+                .'<p><a href="'.$h(OfficeMount::route('marketing/12build',['aanvraag'=>$id])).'">Bronaanvraag openen</a></p></section>'
+                .OfficeMarketingTwelveBuildDetails::renderProject($source['details'],true);
+        }
+        return $html.'</div>';
     }
 
     public static function render(array $data): string
